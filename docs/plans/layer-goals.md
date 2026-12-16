@@ -155,3 +155,7 @@ reviewer reads the code, the proof and the agent's transcript, and judges the wo
 ticket's goal. Until CodeRabbit or Greptile is chosen, the reviewer is a fresh-context Claude agent.
 Repeat mistakes become permanent fixes, strongest first: lint rule, then hook, then reviewer rule, and
 a rules-file line only as a last resort.
+
+**Why (confirmed):** agents game tests when they can, so proof must come from CI, not the agent. One
+fresh reviewer catches what tests miss without a reviewer on every step. Turning repeat mistakes into
+lint rules stops the same bug from coming back.
