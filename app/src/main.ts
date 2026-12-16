@@ -1,26 +1,39 @@
 // Electron main process: finds or starts the engine, opens the window, and relays the window's
 // calls to the engine. The window never talks to the network itself.
-import { spawn } from "node:child_process";
-import { join, resolve } from "node:path";
+import { type StdioOptions, spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { app, BrowserWindow, ipcMain } from "electron";
-import { enginePort, type Voice } from "../../engine/src/api.ts";
+import { buildId, engineLogPath, enginePort, type Voice } from "../../engine/src/api.ts";
 import type { Channel, ConnectionState } from "./bridge.ts";
 import { ensureEngine, getSettings, putVoice } from "./engine-client.ts";
 import { launchMode } from "./launch-mode.ts";
 
 // Built to dist/app/src/main.js; the repo root is three folders up.
 const root = resolve(import.meta.dirname, "../../..");
+const engineDir = join(root, "dist/engine/src");
+const logFile = engineLogPath(process.env);
 
 // Electron's own binary runs the engine as plain Node, so no separate Node install is needed.
-// Detached: the engine keeps running after the window closes.
+// Detached: the engine keeps running after the window closes. Its output goes to the log, so a
+// failed start can say why.
 function spawnEngine(): void {
-  const entry = join(root, "dist/engine/src/main.js");
+  mkdirSync(dirname(logFile), { recursive: true });
+  const log = openSync(logFile, "w");
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
-  spawn(process.execPath, [entry], { detached: true, stdio: "ignore", env }).unref();
+  const stdio: StdioOptions = ["ignore", log, log];
+  spawn(process.execPath, [join(engineDir, "main.js")], { detached: true, stdio, env }).unref();
+  closeSync(log);
 }
 
 const connection = (async () =>
-  ensureEngine({ port: enginePort(process.env), spawn: spawnEngine }))();
+  ensureEngine({
+    port: enginePort(process.env),
+    build: await buildId(engineDir),
+    spawn: spawnEngine,
+    stop: (pid) => process.kill(pid, "SIGTERM"),
+    logFile,
+  }))();
 connection.catch(() => {}); // reported to the window through "engine:connection"
 
 const handle = (channel: Channel, handler: (...args: never[]) => Promise<unknown>) =>
@@ -45,8 +58,16 @@ app.whenReady().then(() => {
     height: 340,
     title: "iStack",
     show: mode.takeFocus,
-    webPreferences: { preload: join(import.meta.dirname, "preload.cjs") },
+    webPreferences: {
+      preload: join(import.meta.dirname, "preload.cjs"),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
   });
+  // The window shows one local page: no navigating away, no new windows.
+  window.webContents.on("will-navigate", (event) => event.preventDefault());
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   if (!mode.takeFocus) window.once("ready-to-show", () => window.showInactive());
   window.loadFile(join(root, "app/static/index.html"));
 });

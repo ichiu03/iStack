@@ -8,17 +8,20 @@ code.
 iStack is two processes on the user's laptop. The **engine** is a background Node process serving
 JSON over HTTP on 127.0.0.1 (port `ISTACK_ENGINE_PORT`, default 47474); it owns all state. The
 **app** is an Electron window, the user's one way in. On launch the app's main process probes the
-engine's `/health`, reuses it if it answers, else spawns it detached (it outlives the window). The
-window calls the main process over IPC, and the main process calls the engine.
+engine's `/health`: it reuses an engine of its own build, replaces one of another build (left over
+from before a rebuild), or spawns one detached (it outlives the window), logging to
+`engine.log` next to the settings file. The window calls the main process over IPC, and the main
+process calls the engine.
 
 ## Codemap
-- `engine/src/`: the engine. `api.ts` is the HTTP contract (types, default port, engine name);
-  `server.ts` the routes; `settings.ts` the user's settings file; `main.ts` the entry point.
+- `engine/src/`: the engine. `api.ts` is the contract and shared configuration (types, port,
+  settings and log paths, `buildId`); `server.ts` the routes; `settings.ts` the user's settings file; `main.ts` the entry point.
 - `app/src/`: the Electron app. `main.ts` (main process), `engine-client.ts` (find, start and call
   the engine), `preload.cts` (exposes `window.istack`), `bridge.ts` (that bridge's types),
   `renderer.ts` (the window's script), `launch-mode.ts` (whether a launch may take focus).
 - `app/static/`: the window's HTML and CSS.
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
+  `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 
 ## Features
@@ -33,9 +36,10 @@ window calls the main process over IPC, and the main process calls the engine.
 ## Invariants and boundaries
 - The engine owns state; the app never reads or writes the settings file itself.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
-- The window has no Node and no network: sandboxed, context-isolated, strict CSP; it reaches the
-  engine only through `window.istack` and the main process.
+- The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
+  and no new windows; it reaches the engine only through `window.istack` and the main process.
 - The engine listens on 127.0.0.1 only, refuses requests whose Host isn't 127.0.0.1 or localhost,
   requires `application/json` on writes, and sends no CORS headers, so web pages can't drive it.
-- Settings writes keep the file's other `key=value` lines and replace it atomically.
+- Settings writes keep the file's other lines (blank ones too) and replace it atomically, with a
+  temp file per write so concurrent writes are safe.
 - Tests never touch the real `~/.istack/`: they set `ISTACK_SETTINGS` and `ISTACK_ENGINE_PORT`.

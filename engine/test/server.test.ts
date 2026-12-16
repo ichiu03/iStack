@@ -1,32 +1,34 @@
 import { once } from "node:events";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { type IncomingMessage, request } from "node:http";
+import { readFile } from "node:fs/promises";
+import { type IncomingMessage, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { tempSettingsFile } from "../../test-support/helpers.ts";
 import { ENGINE_NAME } from "../src/api.ts";
 import { startEngine } from "../src/server.ts";
 
 let base: string;
 let settingsFile: string;
-let close: () => Promise<void>;
+let server: Server;
 
 beforeEach(async () => {
-  settingsFile = join(await mkdtemp(join(tmpdir(), "istack-engine-")), "settings");
-  const server = await startEngine({ port: 0, settingsFile });
+  settingsFile = await tempSettingsFile();
+  server = await startEngine({ port: 0, settingsFile, build: "test-build" });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  close = () => new Promise((done) => server.close(() => done()));
 });
-afterEach(() => close());
+afterEach(() => new Promise<void>((done) => server.close(() => done())));
 
 const putVoice = (body: string, contentType = "application/json") =>
   fetch(`${base}/settings`, { method: "PUT", headers: { "content-type": contentType }, body });
 
 describe("engine HTTP API", () => {
-  it("identifies itself on /health with its pid", async () => {
+  it("listens on 127.0.0.1 only, never on other interfaces", () => {
+    expect((server.address() as AddressInfo).address).toBe("127.0.0.1");
+  });
+
+  it("identifies itself on /health with its pid and build", async () => {
     const res = await fetch(`${base}/health`);
-    expect(await res.json()).toEqual({ name: ENGINE_NAME, pid: process.pid });
+    expect(await res.json()).toEqual({ name: ENGINE_NAME, pid: process.pid, build: "test-build" });
   });
 
   it("reports voice mode unset before anything is saved", async () => {
