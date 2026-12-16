@@ -6,7 +6,7 @@
 # Set FAST_TEST_CMD to the project's fast suite (unit tests, no e2e), e.g.
 #   "npm test --silent"   "pytest -q -m 'not e2e'"   "swift test"
 # Left empty, the hook does nothing.
-FAST_TEST_CMD="${FAST_TEST_CMD:-}"
+FAST_TEST_CMD="${FAST_TEST_CMD:-pnpm test}"
 
 [ -z "$FAST_TEST_CMD" ] && exit 0
 input=$(cat)

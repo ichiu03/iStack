@@ -1,22 +1,31 @@
 # iStack
 
 A personal software factory: a voice/text front door (Alfred) aligns with me, turns intent into scoped tickets,
-routes them to the best-fit coding agent, and brings back PRs with proof I review. Stack not chosen yet.
+routes them to the best-fit coding agent, and brings back PRs with proof I review.
 
 ## Stack
-- <language, framework, key libraries>
+- TypeScript on Node 26 (`.node-version`), ESM, pnpm 12 (`packageManager` in `package.json`).
+- Engine: plain `node:http` on 127.0.0.1, no framework. App: Electron 45, no UI framework.
+- Checks: Vitest (unit), Playwright's Electron support (e2e), Biome (lint, format, complexity
+  limit), `tsc` (types), jscpd (duplicate code, zero tolerance). CI: GitHub Actions
+  (`.github/workflows/ci.yml`).
 
 ## Commands
-- Install: `<command>`
-- Run: `<command>`
-- Test: `<command>`
-- Fast tests: `<command>`. Once `FAST_TEST_CMD` in `.claude/hooks/fast-tests.sh` is set to this,
-  they run when the implementer (or a specialist listed in `GATED_AGENTS`) finishes.
-- E2E tests: `<command>`
-- Lint/format: `<command>`
+- Install: `pnpm install`
+- Run: `pnpm start` (builds, opens the app, which starts the engine if needed); engine alone:
+  `pnpm engine`
+- Test: `pnpm test`
+- Fast tests: `pnpm test`. Set as `FAST_TEST_CMD` in `.claude/hooks/fast-tests.sh`, so they run
+  when the implementer (or a specialist listed in `GATED_AGENTS`) finishes.
+- E2E tests: `pnpm e2e` (builds first; on Linux without a display, `xvfb-run pnpm e2e`)
+- Lint/format: `pnpm lint` (Biome and `tsc`); `pnpm format` fixes formatting
+- Duplicate check: `pnpm dupes`
 
 ## Conventions
-- <naming, file layout, patterns to follow or avoid>
+- Relative imports carry the `.ts` extension and code uses only erasable TypeScript (no enums,
+  namespaces or parameter properties), so `node` runs the engine's sources directly; `tsc`
+  enforces both.
+- The engine's HTTP contract lives in `engine/src/api.ts`; change it there first.
 
 ## Context
 - **Vision:** `docs/vision.md`. Every brief links to it. Only the orchestrator edits it, with my

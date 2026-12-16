@@ -1,0 +1,50 @@
+:root {
+  color-scheme: light dark;
+  font:
+    15px / 1.5 system-ui,
+    sans-serif;
+}
+
+main {
+  max-width: 28rem;
+  margin: 2rem auto;
+  padding: 0 1.5rem;
+}
+
+h1 {
+  font-size: 1.4rem;
+  margin: 0 0 0.5rem;
+}
+
+#status::before {
+  content: "●";
+  margin-right: 0.4rem;
+  color: gray;
+}
+
+#status[data-state="connected"]::before {
+  color: #2e9d57;
+}
+
+#status[data-state="error"]::before {
+  color: #d64545;
+}
+
+.setting {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  margin-top: 1.5rem;
+  font-weight: 600;
+}
+
+.setting input {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.hint {
+  margin: 0.3rem 0 0;
+  color: gray;
+  font-size: 0.9rem;
+}
