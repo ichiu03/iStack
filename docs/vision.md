@@ -58,6 +58,10 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
 - Less scaffolding: state the goal, why it matters and what done means, then check thoroughly at the
   end. No per-step reviews, but spend extra verification (more tests, deeper review) wherever
   risk or complexity calls for it. Prevention is cheaper than rework.
+- No wasted tokens. Quality comes first, so never trade good code for savings; but when two paths
+  give the same quality, take the leaner one: plain code before an agent, one agent before several,
+  a smaller model or lower effort when it does the job just as well. Spend extra on verification
+  where risk or complexity earns it, and let the ledger show where it paid off.
 - Measure before adding. A feature earns its place by saving me minutes or dollars.
 - Buy the factory floor, build the judgment.
 - Brief output. Detail lives in pages and files, not chat.

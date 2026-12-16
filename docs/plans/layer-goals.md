@@ -97,6 +97,13 @@ and outcome of every attempt.
   approval (ticket, chosen agent, reason, budget; approve or reassign). Once the ledger shows routing
   is reliable, low-risk tickets go straight through and only medium and high-risk ones wait.
 
+**Effort level (the user, 2026-12-16):** every run gets an effort level: low, medium or high, never
+higher (above high is usually a waste). Medium is the default. High is chosen either by the user or by
+the conductor's rules for hard or high-stakes tickets (e.g. high risk, design-heavy, or a retry after a
+failure); low for mechanical work. The effort sits next to the agent in the routing reason, is stored in
+the ledger so the benchmarks show whether high paid off, and the app lets the user pick it (low, medium,
+high) alongside the agent, at dispatch approval or per ticket.
+
 **Risk levels (proposed starting defaults, pending the user's confirmation):** stored in a per-project
 config file next to `agents.yaml` (e.g. `.istack/risk.yaml`), owned and edited by the user. Drafted by
 Claude from the research: GitHub's guidance on poor fits for agents (auth, PII, incidents), Osmani's
