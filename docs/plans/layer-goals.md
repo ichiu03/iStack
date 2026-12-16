@@ -23,6 +23,11 @@ without asking the user anything.
 own lean UI to see the whole process, watch what each agent is doing, and switch agents on and off.
 Existing tools cover parts of this, but the user wants a version fitted to their own tools.
 
+**Voice mode (the user, 2026-12-16):** a visible on/off toggle in the UI decides whether Alfred asks
+questions as spoken prose (one at a time, no clickable options) or with on-screen options. Until the
+UI exists, the same setting lives in a local file outside the repo, and the user flips it by telling
+Alfred "voice on" or "voice off"; the UI toggle will later write that same setting.
+
 ## Layer 2: Tickets
 
 **Goal:** Every piece of work is a GitHub issue in one fixed format. It gives the conductor enough to
@@ -163,8 +168,8 @@ lint rules stops the same bug from coming back.
 **Quality bar (the user's words, 2026-12-16):** high throughput, but no slop. Everything works, and
 the code is clean and elegant, without repeated functions or helpers, because sloppy code is hard to
 fix once it breaks. Be preventative: spend time and tokens on verification rather than on rework.
-Target: about 5% or fewer of merged PRs reverted or reworked. This is inspired by the user's
-recollection of Lauren Tan's team (about 11,000 PRs, about 5% reverted), which hasn't been verified.
+Target: about 5% or fewer of merged PRs reverted or reworked. Inspired by Lauren Tan's team
+(about 11,000 PRs, about 5% reverted); named people are the user's inspiration, not facts to verify.
 What this means for QA:
 - The single end check is thorough, not cheap. The reviewer judges correctness and code quality:
   duplication, unnecessary helpers, fit with existing patterns.
@@ -216,7 +221,21 @@ Without measurement they can't tell whether iStack really saves them time or jus
 other layers run on the ledger: the conductor uses it to improve routing, QA uses it to check the
 5% revert target, and approval uses it to decide when low-risk work can skip the user.
 
+**Form (the user's words, confirmed):** the ledger is just a log that the conductor and adapters write
+to as they go; no agent is spun up to keep it. Reporting is a tool, not an agent: run as a daily batch,
+or whenever the user asks (later from the UI), over any time window, comparing it with the window
+before.
+
+**Done when (confirmed):**
+1. Every attempt on a real ticket writes its own ledger row automatically: agent, cost, tokens,
+   wall clock, outcome, and the user's review minutes (timed from the approval page).
+2. A report tool, run on any time window, shows the user's minutes and dollars per correctly
+   shipped ticket and the revert rate against the 5% target, by agent and ticket type, compared
+   with the previous window.
+3. Once about 30 tickets have merged, they become the golden set, which re-runs automatically on
+   any routing, prompt or model change and shows pass rate and cost against the last run.
+4. At least one real change (a routing rule or a prompt) is made because of ledger evidence, and
+   written down: the recursive-improvement loop closing.
+
 ## Still open
-- Measurement layer: goal and why confirmed; done criteria not yet aligned.
-- Risk-level research ticket (Layer 3).
-- Verify the recollected Lauren Tan figure (about 11,000 PRs, about 5% reverted).
+- Risk-level research ticket (Layer 3): the first real ticket Alfred files, at its live trial with the user.
