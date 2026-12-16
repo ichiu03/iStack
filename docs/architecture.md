@@ -25,7 +25,8 @@ window calls the main process over IPC, and the main process calls the engine.
 - Engine connection status: `app/src/engine-client.ts` (`ensureEngine`), `app/src/renderer.ts`.
 - Voice-mode toggle: `app/static/index.html`, `app/src/renderer.ts`, `engine/src/server.ts`
   (`GET`/`PUT /settings`), `engine/src/settings.ts`. Same file and `voice=on|off` line as Alfred's
-  `voice-mode.sh`: `~/.istack/settings`, or `ISTACK_SETTINGS`.
+  `voice-mode.sh`: `~/.istack/settings`, or `ISTACK_SETTINGS`; `engine/test/alfred-interop.test.ts`
+  keeps the two in step.
 
 ## Invariants and boundaries
 - The engine owns state; the app never reads or writes the settings file itself.
