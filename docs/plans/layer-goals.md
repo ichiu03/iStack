@@ -115,3 +115,6 @@ instances (e.g. several Devin sessions) can run at once, each on its own ticket 
 That's what the derived independence grade is for. What's avoided is several writers on the same
 ticket or files at once; Cognition, Devin's maker, reports that parallel writers on one task still
 fail.
+
+**Why (confirmed, to revisit):** top models change monthly, so swapping must be cheap; independent
+tickets run in parallel; two agents never edit the same code at once.
