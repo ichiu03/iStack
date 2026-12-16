@@ -134,8 +134,12 @@ criterion with its proof; a proof table linking the CI run; screenshots or video
 agent; test changes (every test added, changed or deleted, with a reason); risk and rollback; out of
 scope. The test-changes section is the anti-gaming hook.
 
-**Who writes tests (proposed, pending confirmation):** by default the worker writes the tests in the
+**Who writes tests (confirmed):** by default the worker writes the tests in the
 same PR, and each one must be seen failing before the change (the global rule). CI runs them plus the
 base branch's existing tests. Any edit or deletion of an existing test is blocked until the user
 approves it. For high-risk tickets, a separate agent first writes the acceptance tests as their own
 ticket, which blocks the implementation ticket. QA doesn't write tests; it runs and judges them.
+Refinements discussed: refactors are exempt from fail-first (their tests pass before and after); if
+the block on existing-test edits pulls the user in mostly for noise, the ledger shows it and the rule
+loosens. One check at the end stays the default; if the ledger shows bugs slipping through at a
+specific point, add a check there, not everywhere.
