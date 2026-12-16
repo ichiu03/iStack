@@ -221,7 +221,17 @@ to as they go; no agent is spun up to keep it. Reporting is a tool, not an agent
 or whenever the user asks (later from the UI), over any time window, comparing it with the window
 before.
 
+**Done when (confirmed):**
+1. Every attempt on a real ticket writes its own ledger row automatically: agent, cost, tokens,
+   wall clock, outcome, and the user's review minutes (timed from the approval page).
+2. A report tool, run on any time window, shows the user's minutes and dollars per correctly
+   shipped ticket and the revert rate against the 5% target, by agent and ticket type, compared
+   with the previous window.
+3. Once about 30 tickets have merged, they become the golden set, which re-runs automatically on
+   any routing, prompt or model change and shows pass rate and cost against the last run.
+4. At least one real change (a routing rule or a prompt) is made because of ledger evidence, and
+   written down: the recursive-improvement loop closing.
+
 ## Still open
-- Measurement layer: goal and why confirmed; done criteria not yet aligned.
 - Risk-level research ticket (Layer 3).
 - Verify the recollected Lauren Tan figure (about 11,000 PRs, about 5% reverted).
