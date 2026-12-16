@@ -1,0 +1,78 @@
+# Agent registry for this project (docs/plans/layer-goals.md, Layers 3-4).
+# The conductor routes only to enabled agents, by matching ticket labels (type, risk, size)
+# against the rules below. Agent capabilities live here, never in tickets.
+# Status: stub. Routing rules are starting guesses; the ledger replaces them with evidence.
+version: 1
+
+agents:
+  claude-code:
+    enabled: true
+    vendor: anthropic
+    models:
+      default: claude-opus-5-5
+      hard_design: claude-fable-5-2   # long, loosely defined design work
+    strengths: [feature, bugfix, refactor, test, docs, research]
+    isolation: local-worktree
+    concurrency: 2
+    cost_kind: unknown   # marginal, list_price or plan_share; set after the cost spike
+  codex:
+    enabled: true
+    vendor: openai
+    models:
+      default: astra   # GPT-6.3 Astra
+      cheap: sol       # small, mechanical tasks
+    strengths: [bugfix, chore, migration, test, docs]
+    isolation: vendor-cloud
+    concurrency: 2
+    cost_kind: unknown
+  devin:
+    enabled: false   # registered but off at launch (vision, 2026-12-16)
+    vendor: cognition
+    models:
+      default: devin
+    strengths: [chore, bugfix]
+    isolation: vendor-cloud
+    concurrency: 1
+    cost_kind: unknown
+
+# Soft budget goes in the brief; the conductor kills the run at soft x hard_multiplier.
+# Subagent tokens count toward the ticket's budget. The $200/day cap stops new runs.
+budgets:
+  S: {minutes: 45, usd: 10}
+  M: {minutes: 120, usd: 25}
+  hard_multiplier: 1.5
+  daily_cap_usd: 200
+  max_failed_attempts: 2   # then the ticket goes back to the user
+
+# First match wins. Every rule names a fallback, used when the agent is off or at capacity.
+# The matched rule and these facts are the routing reason shown at approval and logged.
+routing:
+  - name: high-risk-to-strongest
+    match: {risk: high}
+    agent: claude-code
+    model: default
+    fallback: {agent: codex, model: default}
+  - name: research-to-claude
+    match: {type: research}
+    agent: claude-code
+    model: default
+    fallback: {agent: codex, model: default}
+  - name: small-mechanical-to-cheap
+    match: {size: S, type: [chore, docs, test]}
+    agent: codex
+    model: cheap
+    fallback: {agent: claude-code, model: default}
+  - name: migration-to-codex   # the user's example: migration, low risk -> Codex/Astra, fallback Opus
+    match: {type: migration, risk: low}
+    agent: codex
+    model: default
+    fallback: {agent: claude-code, model: default}
+  - name: default
+    match: {}
+    agent: claude-code
+    model: default
+    fallback: {agent: codex, model: default}
+
+# At first every ticket waits for the user's one-tap dispatch approval. Once the ledger shows
+# routing is reliable, set low to false so low-risk tickets go straight through.
+dispatch_approval: {low: true, medium: true, high: true}

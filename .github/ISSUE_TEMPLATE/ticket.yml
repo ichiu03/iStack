@@ -1,0 +1,115 @@
+name: Ticket
+description: One unit of work in iStack's lean ticket format. Usually filed by Alfred.
+labels: ["status:triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        State outcomes, not methods. The agent gets this ticket plus `AGENTS.md`, nothing else, so link context rather than pasting it.
+        Headings here are the ticket schema: Alfred files bodies with the same `###` sections, and labels are derived from Type, Risk and Size.
+  - type: dropdown
+    id: type
+    attributes:
+      label: Type
+      options: [feature, bugfix, refactor, chore, test, docs, research, migration]
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: One or two sentences on the end state someone sees.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: What it is for, so the agent can handle cases the done criteria don't cover.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done criteria
+      description: Outcomes and how each is checked, not how to build it. A change may not edit the checks that judge it.
+      value: |
+        - [ ] <observable outcome>. Check: <command, test or real run the agent can do from its own branch>
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      value: |
+        In: <what is in>.
+        Out: <what is out, including files or areas not to touch>.
+    validations:
+      required: true
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Decisions already made
+      description: Choices the agent must not re-decide, each with who made it. Include code ownership (restructuring allowed, or minimal change only).
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Links, not pasted dumps. Files, docs, issues and PRs on the default branch.
+  - type: textarea
+    id: files
+    attributes:
+      label: Files likely touched
+      description: Paths. The conductor derives independence from these and Depends on.
+    validations:
+      required: true
+  - type: input
+    id: depends
+    attributes:
+      label: Depends on
+      description: Issue numbers, or none.
+      value: none
+    validations:
+      required: true
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Risk
+      description: From `.istack/risk.yaml`. The highest match wins; when unsure, go up a level.
+      options: [low, medium, high]
+    validations:
+      required: true
+  - type: input
+    id: risk_reason
+    attributes:
+      label: Risk reason
+      description: Which rule in `.istack/risk.yaml` matched.
+    validations:
+      required: true
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size
+      description: S is under an hour of human work, M is a few hours. Anything bigger gets split.
+      options: [S, M]
+    validations:
+      required: true
+  - type: textarea
+    id: blockers
+    attributes:
+      label: Blockers and approvals
+      value: |
+        Stop and report if: <hard blockers>. Push through: <ordinary obstacles>.
+        Needs the user's approval before: none
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Working setup
+      description: Only overrides of `AGENTS.md` (effort, time and spend, subagents, report format). Usually empty.
+  - type: textarea
+    id: readiness
+    attributes:
+      label: Readiness
+      description: Alfred's score against the 13-item readiness checklist, and where each item is met.

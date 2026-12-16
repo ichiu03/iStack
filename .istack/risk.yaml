@@ -1,0 +1,27 @@
+# Risk levels for this project (docs/plans/layer-goals.md, Layer 3). Owned and edited by the user.
+# Status: proposed defaults, pending the user's confirmation and the risk research ticket.
+# Highest match wins; when unsure, go up a level. Risk is estimated at the ticket stage and
+# recalculated from the actual diff. A model only breaks ties.
+version: 1
+status: proposed
+
+levels:
+  high:
+    areas: [auth and security, payments, migrations or data deletion, public APIs, secrets, infrastructure]
+    paths:
+      - ".github/workflows/**"   # CI judges every change
+      - ".istack/risk.yaml"      # changes the rules that judge risk
+  medium:
+    areas: [other behaviour changes, new dependencies, changes across several areas, any test change]
+    paths:
+      - "AGENTS.md"
+      - ".istack/agents.yaml"
+  low:
+    areas: [docs, copy, config values, small isolated cleanups]
+    paths: []
+
+# What each level means downstream.
+review_tier: {low: light, medium: standard, high: strong}
+plan_approval: {low: false, medium: true, high: true}
+merge: {low: auto-merge once trust is earned, medium: proof-packet skim, high: walkthrough}
+auto_merge_after: 2027-01-13   # nothing auto-merges for the first four weeks
