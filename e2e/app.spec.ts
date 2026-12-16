@@ -34,10 +34,12 @@ test.beforeEach(async () => {
   } as Record<string, string>;
 });
 
+// Engines go first: on Linux an engine the app spawned inherits Playwright's pipes to Electron,
+// and app.close() waits until every one of them closes.
 test.afterEach(async () => {
-  await Promise.all(apps.splice(0).map((app) => app.close()));
   for (const pid of enginePids) process.kill(pid, "SIGTERM");
   enginePids.clear();
+  await Promise.all(apps.splice(0).map((app) => app.close()));
 });
 
 async function health(): Promise<Health> {
@@ -114,9 +116,10 @@ test("voice-mode toggle saves through the engine and survives a restart", async 
   await toggle.click();
   await expect(toggle).toBeChecked();
   await expect.poll(() => readFile(settingsFile, "utf8")).toBe("voice=on\n");
-  await first.app.close();
-  // Stop the engine too, so the relaunch starts a fresh one that can only learn the state from the file.
+  // Stop the engine as well (first, as in afterEach), so the relaunch starts a fresh one that can
+  // only learn the state from the file.
   await killEngine((await health()).pid);
+  await first.app.close();
 
   const second = await launchApp();
   await expectConnected(second.page, "started");
