@@ -177,3 +177,19 @@ What this means for QA:
 **Done when (confirmed):** on three test PRs, a planted bug is caught by CI or the reviewer, a PR that
 weakens a test is blocked, and a mistake the reviewer flags twice becomes a lint rule or hook and
 doesn't appear a third time.
+
+## Layer 7: Human approval
+
+**Goal (confirmed):** the user reviews proof, not code. Each PR arrives as a short proof packet: what
+changed and why, a simple map of where it sits, the proof, and the reviewer's verdict. Low risk
+auto-merges once trust is earned (nothing auto-merges for the first four weeks). Medium risk gets a
+skim. High risk gets a walkthrough plus a question or two as a learning aid, not a gate. The user
+always reads the test changes.
+
+**Proof the user can see (the user's words):** concrete, visual proof. For a button change, show the
+behaviour working and the test that passed. The proof packet is an HTML page per PR with:
+- a short video and before/after screenshots of the flow, recorded by Playwright in CI (Playwright
+  drives a real browser like a user, clicking and typing, and records what happened);
+- each done criterion with pass/fail, linked to its test and CI run;
+- the test changes, and the cost and agent from the ledger.
+For non-UI changes: the command output, or an API request and response, shown the same way.
