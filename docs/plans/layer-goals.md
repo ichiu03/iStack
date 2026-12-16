@@ -103,3 +103,8 @@ ticket, in its own isolated copy of the code. Agents get the ticket plus the pro
 not extra context. Each brief states a budget, and agents can flag a broken ticket. At launch: Claude
 Code (Opus; Fable for hard design) and Codex (Astra; Sol for cheap small tasks). Devin is registered
 but off.
+
+**Subagents:** workers may spin up subagents at their own judgment, never because a rule requires it
+("Unhobbling": forced delegation added ~55% cost). They're good for reading and searching; the
+worker stays the one writer on the ticket. Subagent tokens count toward the ticket's budget and
+ledger row.
