@@ -1,0 +1,16 @@
+PASS unknown argument is rejected and files nothing
+PASS default is a dry run
+PASS files every draft with labels from the body
+PASS quoted title loses its quotes
+PASS forward reference is filled in after filing
+PASS back-to-back references are all replaced
+PASS rerun after success files nothing twice
+PASS gh failure partway stops with an error
+PASS rerun after failure skips the filed draft
+PASS missing labels are an error and file nothing
+PASS --create-labels creates them, then files
+PASS label list failure is an error
+PASS title outside front matter files nothing
+PASS unclosed front matter files nothing
+PASS reference to a missing draft files nothing
+PASS missing label section files nothing
