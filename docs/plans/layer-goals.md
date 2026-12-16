@@ -273,5 +273,11 @@ an agent had to ask mid-work, how often the user reassigned the conductor's pick
 reworked ticket is tagged with the layer that caused it (ticket, route, agent run, or QA miss). That tag
 says which benchmark to grow next.
 
+**Keeping benchmarks fresh (the user, 2026-12-16):** benchmarks feed on real work so they don't go stale.
+Each failed or reworked ticket becomes a new case in the benchmark of the layer that caused it; a kind of
+failure no benchmark catches yet seeds a new one. Cases every setup passes are retired, since they teach
+nothing. The golden set rotates in recent merged tickets so it matches the code as it is now. A monthly
+check in the upkeep loop does all three.
+
 ## Still open
 - Risk-level research ticket (Layer 3): the first real ticket Alfred files, at its live trial with the user.
