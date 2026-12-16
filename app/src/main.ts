@@ -6,6 +6,7 @@ import { app, BrowserWindow, ipcMain } from "electron";
 import { enginePort, type Voice } from "../../engine/src/api.ts";
 import type { Channel, ConnectionState } from "./bridge.ts";
 import { ensureEngine, getSettings, putVoice } from "./engine-client.ts";
+import { launchMode } from "./launch-mode.ts";
 
 // Built to dist/app/src/main.js; the repo root is three folders up.
 const root = resolve(import.meta.dirname, "../../..");
@@ -35,13 +36,18 @@ handle("engine:connection", async (): Promise<ConnectionState> => {
 handle("settings:get", async () => getSettings((await connection).url));
 handle("settings:voice", async (voice: Voice) => putVoice((await connection).url, voice));
 
+const mode = launchMode(process.env, process.platform);
+if (mode.accessory) app.setActivationPolicy("accessory");
+
 app.whenReady().then(() => {
   const window = new BrowserWindow({
     width: 520,
     height: 340,
     title: "iStack",
+    show: mode.takeFocus,
     webPreferences: { preload: join(import.meta.dirname, "preload.cjs") },
   });
+  if (!mode.takeFocus) window.once("ready-to-show", () => window.showInactive());
   window.loadFile(join(root, "app/static/index.html"));
 });
 

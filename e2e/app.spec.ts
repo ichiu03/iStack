@@ -31,6 +31,7 @@ test.beforeEach(async () => {
     ...process.env,
     ISTACK_ENGINE_PORT: String(port),
     ISTACK_SETTINGS: settingsFile,
+    ISTACK_NO_FOCUS: "1", // never pull the user off the window they're in
   } as Record<string, string>;
 });
 

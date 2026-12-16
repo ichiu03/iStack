@@ -13,7 +13,8 @@ routes them to the best-fit coding agent, and brings back PRs with proof I revie
 ## Commands
 - Install: `pnpm install`
 - Run: `pnpm start` (builds, opens the app, which starts the engine if needed); engine alone:
-  `pnpm engine`
+  `pnpm engine`. Agents launching the app set `ISTACK_NO_FOCUS=1` so it never takes the user's
+  focus (the e2e tests always do).
 - Test: `pnpm test`
 - Fast tests: `pnpm test`. Set as `FAST_TEST_CMD` in `.claude/hooks/fast-tests.sh`, so they run
   when the implementer (or a specialist listed in `GATED_AGENTS`) finishes.

@@ -16,12 +16,14 @@ window calls the main process over IPC, and the main process calls the engine.
   `server.ts` the routes; `settings.ts` the user's settings file; `main.ts` the entry point.
 - `app/src/`: the Electron app. `main.ts` (main process), `engine-client.ts` (find, start and call
   the engine), `preload.cts` (exposes `window.istack`), `bridge.ts` (that bridge's types),
-  `renderer.ts` (the window's script).
+  `renderer.ts` (the window's script), `launch-mode.ts` (whether a launch may take focus).
 - `app/static/`: the window's HTML and CSS.
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 
 ## Features
+- Quiet launch (`ISTACK_NO_FOCUS=1`, for tests and agents): `app/src/launch-mode.ts`, applied in
+  `app/src/main.ts`.
 - Engine connection status: `app/src/engine-client.ts` (`ensureEngine`), `app/src/renderer.ts`.
 - Voice-mode toggle: `app/static/index.html`, `app/src/renderer.ts`, `engine/src/server.ts`
   (`GET`/`PUT /settings`), `engine/src/settings.ts`. Same file and `voice=on|off` line as Alfred's
