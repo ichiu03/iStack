@@ -81,7 +81,7 @@ test("starts the engine when none is running and shows it connected", async () =
 });
 
 test("the window can't navigate away or open new windows", async () => {
-  const { page } = await launchApp();
+  const { app, page } = await launchApp();
   await expectConnected(page, "started");
   expect(await page.evaluate(() => window.open("https://example.com/") === null)).toBe(true);
   const navigated = page.waitForURL(/example\.com/, { timeout: 2_000 });
@@ -89,7 +89,12 @@ test("the window can't navigate away or open new windows", async () => {
     window.location.href = "https://example.com/";
   });
   await expect(navigated).rejects.toThrow();
-  await expect(page.getByTestId("engine-status")).toHaveAttribute("data-state", "connected");
+  // Ask Electron itself: Playwright counts the cancelled navigation as still pending, so page
+  // locators would wait on it forever.
+  const windows = await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().map((window) => window.webContents.getURL()),
+  );
+  expect(windows).toEqual([expect.stringMatching(/app\/static\/index\.html$/)]);
 });
 
 test("reuses an engine of the same build that is already running", async () => {
