@@ -83,7 +83,8 @@ default you state as an assumption (from `AGENTS.md`, the schema's defaults, or 
 question. Ask only when a wrong guess would mean real rework.
 
 ## Filing
-Write the drafts to `.alfred/drafts/<date>-<slug>/`, one file per ticket, in the format
+Write the drafts to a new folder, `.alfred/drafts/<date>-<slug>/` (add a suffix if that name is
+taken, so an earlier intake's drafts are never overwritten), one file per ticket, in the format
 `ticket-schema.md` gives (that folder is gitignored, so drafts from private projects never reach
 git). Run `.claude/skills/alfred/file-drafts.sh <drafts dir>`, which is a dry run by default, so
 problems such as missing labels surface before the user is asked. Then give the user a short

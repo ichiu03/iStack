@@ -1,0 +1,13 @@
+$ file-drafts.sh drafts/runA/2026-12-16-pr-template
+would file: Add a seven-section pull request template  [type:chore risk:low size:S ]
+
+$ file-drafts.sh drafts/runB/2026-12-16-triage-log
+would file: Log every Alfred triage decision to a local, untracked triage log  [type:feature risk:low size:S ]
+
+$ file-drafts.sh drafts/runC/2026-12-16-readiness-action
+would file: Score issue readiness and sync labels from the issue form on open and edit  [type:feature risk:medium size:M ]
+would file: Post a retro comment template when an issue is closed as completed  [type:feature risk:low size:S ]
+
+$ file-drafts.sh drafts/runD/2026-12-16-pr-template
+would file: Add the seven-section PR template  [type:chore risk:low size:S ]
+
