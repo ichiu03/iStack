@@ -108,3 +108,10 @@ but off.
 ("Unhobbling": forced delegation added ~55% cost). They're good for reading and searching; the
 worker stays the one writer on the ticket. Subagent tokens count toward the ticket's budget and
 ledger row.
+
+**Parallelism (clarified with the user):** "one writer" is per ticket, not per system, and applies to
+every agent, not only Claude. Parallel work happens across independent tickets: many agents or
+instances (e.g. several Devin sessions) can run at once, each on its own ticket in its own sandbox.
+That's what the derived independence grade is for. What's avoided is several writers on the same
+ticket or files at once; Cognition, Devin's maker, reports that parallel writers on one task still
+fail.
