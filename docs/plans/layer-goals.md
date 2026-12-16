@@ -193,3 +193,25 @@ behaviour working and the test that passed. The proof packet is an HTML page per
 - each done criterion with pass/fail, linked to its test and CI run;
 - the test changes, and the cost and agent from the ledger.
 For non-UI changes: the command output, or an API request and response, shown the same way.
+
+**Why (confirmed):** the user keeps understanding their own codebase while agents write most of it
+(Karpathy: you can't outsource understanding). Visual proof lets them check quickly without reading
+every line.
+
+**Done when (confirmed):** across one week of real PRs, every PR has a proof page with CI-recorded
+video or output; the user approves or rejects from that page in under five minutes; nothing merges
+without the user during the first four weeks; high-risk PRs include a walkthrough the user could
+explain back.
+
+## Layer 8: Measurement
+
+**Goal (confirmed):** one ledger row for every attempt, plus a small golden set of past tickets, so
+the user can tell whether a change to routing, prompts or models really lowered their minutes and
+dollars per correctly shipped ticket, without quality slipping. The user's review minutes are the
+primary number and dollars second (their time outweighs the tokens on most tickets). No tool
+leaderboards: they go stale with every model release.
+
+## Still open
+- Measurement layer: goal confirmed; why and done criteria not yet aligned.
+- Risk-level research ticket (Layer 3).
+- Verify the recollected Lauren Tan figure (about 11,000 PRs, about 5% reverted).

@@ -1,0 +1,61 @@
+# AGENTS.md
+
+Rules for any agent working on iStack (Claude Code, Codex, others). A worker gets its ticket plus
+this file, nothing else. Keep it short: a rule earns a line only after a repeated mistake, and each
+rule says when it applies and why.
+
+## Map
+- `docs/vision.md`: what iStack is for, non-goals, decisions. The source of truth.
+- `docs/plans/layer-goals.md`: each layer's goal, why and done criteria, in the user's words.
+- `.github/ISSUE_TEMPLATE/ticket.yml`: the ticket format. Your ticket is your brief.
+- `.istack/agents.yaml` and `.istack/risk.yaml`: agent registry, budgets and risk rules.
+
+## Commands
+None yet: there is no code. The stack is TypeScript; the scaffold ticket sets these.
+
+## Working a ticket (defaults; the ticket's Working setup overrides)
+- **Effort:** low for mechanical edits, medium by default, high for design-heavy work or slow-down
+  areas in `CLAUDE.md`.
+- **Time and spend:** S tickets 45 min and $10, M tickets 2 h and $25 (from `.istack/agents.yaml`).
+  Use what's available. Subagent tokens count toward this. If you'll clearly exceed it, stop and
+  report rather than cut corners.
+- **Branch:** `istack/<issue>/<agent>/<attempt>`, e.g. `istack/12/claude-code/1`. The ledger joins
+  on it.
+- **Scope:** stay inside the ticket's scope and files likely touched. If the right fix lies outside
+  them, say so instead of doing it.
+- **Subagents:** your call, never required (forced delegation added ~55% cost in Anthropic's
+  harness tests). Worth it for wide reading or searching; you stay the one writer on the ticket, so
+  edits never collide. Not worth it on an S ticket.
+- **Research tickets** return a report in `research_notes/` instead of code.
+- **Push back:** if the ticket is wrong, unclear or clashes with `docs/vision.md`, say so before
+  building. The goal and the why outrank the letter of the done criteria.
+- **Quality:** clean code, no duplicated functions or needless helpers; fit existing patterns.
+
+## Verification
+- Prove each done criterion with the check it names, once, at the end.
+- Some checks can't run from a branch (issue-event workflows run only from the default branch, and
+  linked files may exist only on main). Mark those inconclusive and say what step would prove them;
+  agents tripped on both in Alfred's first runs.
+- Each new test must be seen failing before the change (refactors exempt: their tests pass before
+  and after).
+- A change may not edit the checks that judge it. Editing or deleting an existing test needs the
+  user's approval. If a test or the ticket looks wrong, stop and report.
+- Flaky test: fix the cause; never re-run to green or add sleeps, because a check that passes on
+  retry teaches agents to retry instead of fix.
+
+## Stop and report
+A done criterion looks wrong or impossible, the checks seem flawed, the work needs something out of
+scope, access or secrets are missing, or an action is irreversible. After two failed attempts on one
+criterion, stop: the user chose two over three, since a third guess rarely beats a human look.
+Anything else is an ordinary obstacle: work around it and note it.
+
+## Report format
+The user reviews proof, not code, often with little context, so lead with the outcome.
+1. Result in two lines, with the PR or report link.
+2. Proof table: criterion, check, pass, fail or inconclusive.
+3. Test changes: every test file added, changed or deleted, and why.
+4. Files changed, and any outside the ticket's files likely touched.
+5. Open questions, pushback and doc notes.
+
+## Public repo
+No employer names, product details, project data, ledgers or transcripts in this repo.
