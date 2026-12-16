@@ -159,3 +159,16 @@ a rules-file line only as a last resort.
 **Why (confirmed):** agents game tests when they can, so proof must come from CI, not the agent. One
 fresh reviewer catches what tests miss without a reviewer on every step. Turning repeat mistakes into
 lint rules stops the same bug from coming back.
+
+**Quality bar (the user's words, 2026-12-16):** high throughput, but no slop. Everything works, and
+the code is clean and elegant, without repeated functions or helpers, because sloppy code is hard to
+fix once it breaks. Be preventative: spend time and tokens on verification rather than on rework.
+Target: about 5% or fewer of merged PRs reverted or reworked. This is inspired by the user's
+recollection of Lauren Tan's team (about 11,000 PRs, about 5% reverted), which hasn't been verified.
+What this means for QA:
+- The single end check is thorough, not cheap. The reviewer judges correctness and code quality:
+  duplication, unnecessary helpers, fit with existing patterns.
+- CI adds mechanical quality gates: a duplicate-code detector, lint and complexity limits.
+- The cleanup loop opens small refactor PRs against drift.
+- The ledger tracks the revert and rework rate against the 5% target.
+- Verification spend stays within the daily budget setting.
