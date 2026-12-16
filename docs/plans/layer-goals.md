@@ -94,3 +94,12 @@ Claude from the research: GitHub's guidance on poor fits for agents (auth, PII, 
 - Benchmark (user's idea): rules vs. the model deciding risk. Run the model in shadow mode next to the
   rules, log both labels per ticket, and compare them against outcomes (escaped defects, reverts) and
   the user's own calls at approval. Whichever predicts better decides.
+
+## Layer 4: Worker agents
+
+**Goal (confirmed):** Every coding agent plugs in through the same thin adapter: ticket, repo, branch
+and budget go in; PR, transcript and cost come out, so agents are swappable. One agent writes each
+ticket, in its own isolated copy of the code. Agents get the ticket plus the project's rules file,
+not extra context. Each brief states a budget, and agents can flag a broken ticket. At launch: Claude
+Code (Opus; Fable for hard design) and Codex (Astra; Sol for cheap small tasks). Devin is registered
+but off.
