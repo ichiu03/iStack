@@ -249,5 +249,22 @@ before.
 4. At least one real change (a routing rule or a prompt) is made because of ledger evidence, and
    written down: the recursive-improvement loop closing.
 
+**Benchmarks (the user, 2026-12-16): one per layer, plus one end to end.** Continuous improvement runs
+on benchmarks: a fixed set of cases per layer, re-run whenever that layer changes, so a change is
+judged against the last run rather than by feel.
+- Alfred: recorded brain dumps (the Alfred v1 practice runs are the seed), scored on readiness and
+  on whether a fresh agent can start the tickets cold.
+- Tickets: which fields predict a clean merge (the predicted-against-actual measurement).
+- Conductor: tickets whose right agent is known; does it pick it, and does it fall back correctly.
+- Workers: the golden set of past tickets with held-out tests.
+- QA: PRs with planted bugs and weakened tests; does CI or the reviewer catch each one.
+- Approval: the user's minutes per PR and the rubber-stamp proxy, from live data.
+- End to end: a recorded request run through every layer to a PR with proof, scored on outcome,
+  cost and the user's minutes.
+Alongside the benchmarks, each layer has one or two live health numbers from the ledger (e.g. how often
+an agent had to ask mid-work, how often the user reassigned the conductor's pick), and every failed or
+reworked ticket is tagged with the layer that caused it (ticket, route, agent run, or QA miss). That tag
+says which benchmark to grow next.
+
 ## Still open
 - Risk-level research ticket (Layer 3): the first real ticket Alfred files, at its live trial with the user.
