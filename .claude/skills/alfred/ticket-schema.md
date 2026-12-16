@@ -1,32 +1,32 @@
-# Ticket schema (draft)
+# Ticket schema
 
-The one place Alfred's ticket shape is defined. It follows the lean format the user confirmed in
-`docs/plans/layer-goals.md` (Layer 2), which wins over this file. The issue form in
-`.github/ISSUE_TEMPLATE/` is being built separately; when it lands, this file follows its headings.
-Change the shape here and nowhere else; `file-drafts.sh` reads only the title and the
-"Label sections:" line below.
+The one place Alfred's ticket shape is defined for Alfred. It follows the issue form,
+`.github/ISSUE_TEMPLATE/ticket.yml`, which wins over this file: same `###` headings in the same
+order, same options. When the form changes, change this file and nothing else in Alfred;
+`file-drafts.sh` reads only the title and the two label lines below.
 
-What the format is for: the conductor gets enough to route (labels: type, risk, size, plus files
-likely touched and depends-on), and the agent gets enough to work without asking, but no more. The
-ticket states outcomes, not methods. Independence and uncertainty are derived later by the
-conductor, so don't hand-set them. Budget and agent hints are deferred until the ledger shows they
-help, and agent capabilities live in the agent registry, never in tickets.
+The format is lean (`docs/plans/layer-goals.md`, Layer 2): the conductor gets enough to route, the
+agent gets enough to work without asking, but no more. The agent gets the ticket plus `AGENTS.md`,
+nothing else, so link context rather than pasting it, and state outcomes, not methods. The
+conductor derives independence and uncertainty, so don't hand-set them.
 
 ## Draft file format
 
 One file per ticket in the drafts folder, named `NN-<slug>.md`. Front matter holds only the title;
 the rest is the issue body. Refer to another ticket in the same folder as `#T<NN>` (e.g. `#T01`), in
-any order; filing swaps it for the real issue number. `file-drafts.sh` derives the labels from the
-body sections named on this line (section=label prefix), so they are written once:
+any order; filing swaps it for the real issue number. `file-drafts.sh` derives labels from the body
+sections on the first line (section=label prefix) and adds the fixed labels on the second, which
+the form also applies:
 
 Label sections: Type=type, Risk=risk, Size=size
+Fixed labels: status:triage
 
 ```markdown
 ---
 title: <imperative, names the outcome, e.g. Add rate limit to /login>
 ---
 ### Type
-<feature | bugfix | refactor | chore | test | docs | research>
+<feature | bugfix | refactor | chore | test | docs | research | migration>
 
 ### Goal
 <One or two sentences: the end state someone sees.>
@@ -59,20 +59,20 @@ clashes and how they were settled.>
 <#T01, #123, or none.>
 
 ### Risk
-<low | medium | high>, and the reason, from the risk defaults in `docs/plans/layer-goals.md`
-(Layer 3), or the project's risk config once it exists.
+<low | medium | high>
+
+### Risk reason
+<Which rule in `.istack/risk.yaml` matched. The highest match wins; when unsure, go up a level.>
 
 ### Size
-<S | M>, from the defaults below.
+<S | M>. S is under an hour of human work, M is a few hours; anything bigger gets split.
 
 ### Blockers and approvals
 Stop and report if: <hard blockers>. Push through: <ordinary obstacles>.
 Needs the user's approval before: <risky or irreversible actions, or none>.
 
 ### Working setup
-<Only what `AGENTS.md` doesn't already say, or overrides of it: effort, time and spend limits and
-which way to lean, whether subagents are worth it, report format. Once `AGENTS.md` holds a default,
-drop it from here.>
+<Only overrides of `AGENTS.md` (effort, time and spend, subagents, report format). Usually empty.>
 
 ### Readiness
 Score: <N>/13 against Alfred's readiness checklist. Cold read: <result in one line>.
@@ -82,20 +82,8 @@ Score: <N>/13 against Alfred's readiness checklist. Cold read: <result in one li
 </details>
 ```
 
-## Defaults
-
-Starting values, until `AGENTS.md` and the conductor's config hold them. State them in the
-ticket's Working setup when the user hasn't said otherwise.
-
-- **Size.** S: under an hour of human work. M: a few hours. Anything bigger is split.
-- **Time and spend.** S: 45 min wall time, $10. M: 2 h, $25. Lean "use what's available" unless
-  the ticket is urgent. These are size defaults, not per-ticket budget hints (which Layer 2
-  defers); they move to `AGENTS.md` or the conductor's config once one exists.
-- **Effort.** low for mechanical edits, medium by default, high for design-heavy work or the
-  slow-down areas in `CLAUDE.md`.
-- **Subagents.** Not worth it for an S ticket; an Explore agent for wide searches.
-- **Report.** Result in two lines, a proof table (criterion, check, pass, fail or inconclusive),
-  files changed, anything left open, and doc notes.
-- **Blockers.** Stop and report when a criterion looks wrong or impossible, the checks seem flawed,
-  or the work needs touching something out of scope. After two failed attempts on one criterion,
-  stop and report (the conductor's rule in `docs/plans/layer-goals.md`, Layer 3).
+## Where the defaults live
+- `AGENTS.md`: effort, time and spend by size, subagents, report format, verification rules, and
+  when to stop and report. Readiness items 6, 7, 10, 12 and 13 are usually met there.
+- `.istack/risk.yaml`: risk levels and what each means downstream (review tier, plan approval).
+- Size: the form's Size description, repeated above.

@@ -28,9 +28,9 @@ EOF
 chmod +x "$t/bin/gh"
 
 draft() {  # draft <file> <title line> <body extra>
-  printf -- '---\n%s\n---\n### Type\nfeature\n\n### Risk\nlow, because docs only.\n\n### Size\nS\n\n%s\n' "$2" "$3" > "$1"
+  printf -- '---\n%s\n---\n### Type\nfeature\n\n### Risk\nlow\n\n### Risk reason\nmedium: any test change\n\n### Size\nS\n\n%s\n' "$2" "$3" > "$1"
 }
-all="type:feature risk:low size:S"
+all="type:feature risk:low size:S status:triage"
 run() { local log="$1"; shift; ( export PATH="$t/bin:$PATH" GHLOG="$log"; "$here/file-drafts.sh" "$@" ) 2>&1; }
 fail=0
 check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -42,7 +42,8 @@ check "unknown argument is rejected and files nothing" '[ $rc -ne 0 ] && [ ! -s 
 out="$(FAKE_LABELS="$all" run "$t/log" "$t/d")"
 check "default is a dry run" '[ ! -s "$t/log" ] && grep -q "would file: First" <<< "$out"'
 out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"
-check "files every draft with labels from the body" 'grep -q "CREATE #41 title=\[First\] labels=\[ type:feature risk:low size:S\]" "$t/log" && grep -q "CREATE #42" "$t/log"'
+check "files every draft with labels from the body, plus status:triage" 'grep -q "CREATE #41 title=\[First\] labels=\[ type:feature risk:low size:S status:triage\]" "$t/log" && grep -q "CREATE #42" "$t/log"'
+check "risk label comes from Risk, not Risk reason" '! grep -q "risk:medium" "$t/log"'
 check "quoted title loses its quotes" 'grep -q "title=\[Second\]" "$t/log"'
 check "forward reference is filled in after filing" 'grep -A20 "EDIT #41" "$t/log" | grep -q "Blocks #42."'
 check "back-to-back references are all replaced" 'grep -A20 "CREATE #42" "$t/log" | grep -q "After #41#41 and #41."'
@@ -56,7 +57,7 @@ out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"
 check "rerun after failure skips the filed draft" '[ "$(grep -c "^CREATE" "$t/log")" = 2 ] && grep -q "already filed #41: First" <<< "$out"'
 
 fresh; draft "$t/d/01-a.md" "title: First" ""
-out="$(FAKE_LABELS="type:feature" run "$t/log" "$t/d" --file)"; rc=$?
+out="$(FAKE_LABELS="type:feature status:triage" run "$t/log" "$t/d" --file)"; rc=$?
 check "missing labels are an error and file nothing" '[ $rc -ne 0 ] && ! grep -q "^CREATE" "$t/log" 2>/dev/null && grep -q "risk:low" <<< "$out"'
 out="$(FAKE_LABELS="type:feature" run "$t/log" "$t/d" --file --create-labels)"
 check "--create-labels creates them, then files" 'grep -q "LABEL_CREATE risk:low" "$t/log" && grep -q "LABEL_CREATE size:S" "$t/log" && grep -q "^CREATE #41" "$t/log"'

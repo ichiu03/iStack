@@ -4,7 +4,7 @@
 #   --file           create the issues (only after the user has confirmed)
 #   --create-labels  create labels the repo doesn't have yet (otherwise missing labels are an error)
 # Each draft NN-<slug>.md has front matter with `title:`, then the issue body. Labels are derived
-# from body sections, per the "Label sections:" line in ticket-schema.md. `#T<NN>` in a body
+# from body sections, per the "Label sections:" line in ticket-schema.md, plus its "Fixed labels:". `#T<NN>` in a body
 # becomes the issue number of draft NN, in any order. Progress is kept in <dir>/filed.txt, so a
 # rerun after a failure skips what was already filed instead of filing it twice.
 set -euo pipefail
@@ -24,6 +24,7 @@ done
 schema="$(cd "$(dirname "$0")" && pwd)/ticket-schema.md"
 sections="$(sed -n 's/^Label sections:[[:space:]]*//p' "$schema" | head -1)"
 [ -n "$sections" ] || { echo "no 'Label sections:' line in $schema" >&2; exit 1; }
+fixed="$(sed -n 's/^Fixed labels:[[:space:]]*//p' "$schema" | head -1)"   # optional
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 state="$dir/filed.txt"; touch "$state"
@@ -61,6 +62,11 @@ for f in "${drafts[@]}"; do
     val="$(awk -v h="### $sec" '$0==h {on=1; next} on && /^### / {exit} on && NF {print $1; exit}' "$tmp/$nn.body" | sed -E 's/[^A-Za-z0-9_-]+$//')"
     [ -n "$val" ] || { echo "$f: section '### $sec' is missing or empty (needed for the $prefix label)" >&2; exit 1; }
     echo "$prefix:$val" >> "$tmp/$nn.labels"; wanted="$wanted$prefix:$val"$'\n'
+  done
+  IFS=',' read -ra extra <<< "$fixed"
+  for l in "${extra[@]:-}"; do
+    l="$(echo "$l" | xargs)"; [ -n "$l" ] || continue
+    echo "$l" >> "$tmp/$nn.labels"; wanted="$wanted$l"$'\n'
   done
 done
 

@@ -57,5 +57,10 @@ Alfred is a Claude Code project skill: `.claude/skills/alfred/` (`SKILL.md`, `ti
 - **`/pr` skill vs the repo PR template:** runs A and D both flagged that the global `/pr` skill's
   sections differ from the Layer 5 template.
 
-Changed after the final runs and not re-run: one line in `SKILL.md` so each intake gets a new
-drafts folder.
+Changed after the final runs and not re-run with Alfred (the filing tests were re-run, 17/17):
+- one line in `SKILL.md` so each intake gets a new drafts folder;
+- the voice rule: on voice, plain spoken questions, never AskUserQuestion or clickable options
+  (the user's standing rule, relayed by another session);
+- `ticket-schema.md` now follows the committed issue form (`migration` type, separate Risk and Risk
+  reason, the `status:triage` label, defaults pointing to `AGENTS.md` and `.istack/risk.yaml`), and
+  `file-drafts.sh` adds the form's fixed labels. The drafts above use the older schema.
