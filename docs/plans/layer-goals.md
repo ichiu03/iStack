@@ -211,7 +211,12 @@ dollars per correctly shipped ticket, without quality slipping. The user's revie
 primary number and dollars second (their time outweighs the tokens on most tickets). No tool
 leaderboards: they go stale with every model release.
 
+**Why (confirmed):** the user wants to improve the system recursively, and that needs evidence.
+Without measurement they can't tell whether iStack really saves them time or just feels busy. The
+other layers run on the ledger: the conductor uses it to improve routing, QA uses it to check the
+5% revert target, and approval uses it to decide when low-risk work can skip the user.
+
 ## Still open
-- Measurement layer: goal confirmed; why and done criteria not yet aligned.
+- Measurement layer: goal and why confirmed; done criteria not yet aligned.
 - Risk-level research ticket (Layer 3).
 - Verify the recollected Lauren Tan figure (about 11,000 PRs, about 5% reverted).
