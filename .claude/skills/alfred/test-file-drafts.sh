@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Tests file-drafts.sh against a fake `gh`, so nothing reaches GitHub. Prints PASS or FAIL lines.
+set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin"
+cat > "$t/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+# Fake gh. FAKE_LABELS: labels that exist. FAIL_CREATE_AT: fail the Nth issue create. LABEL_FAIL: fail label list.
+log="$GHLOG"
+case "$1 $2" in
+  "label list") [ -n "${LABEL_FAIL:-}" ] && exit 1; printf '%s\n' ${FAKE_LABELS:-}; exit 0 ;;
+  "label create") echo "LABEL_CREATE $3" >> "$log"; exit 0 ;;
+  "issue create")
+    c=$(( $(cat "$log.c" 2>/dev/null || echo 0) + 1 )); echo $c > "$log.c"
+    [ "${FAIL_CREATE_AT:-0}" = "$c" ] && { echo "boom" >&2; exit 1; }
+    n=$(( 41 + $( [ -f "$log" ] && awk '/^CREATE/ {c++} END {print c+0}' "$log" || echo 0) ))
+    shift 2; title=""; body=""; labels=""
+    while [ $# -gt 0 ]; do case "$1" in
+      --title) title="$2"; shift 2;; --body-file) body="$(cat "$2")"; shift 2;;
+      --label) labels="$labels $2"; shift 2;; *) shift;; esac; done
+    { echo "CREATE #$n title=[$title] labels=[$labels]"; echo "$body" | sed 's/^/  | /'; } >> "$log"
+    echo "https://github.com/x/y/issues/$n"; exit 0 ;;
+  "issue edit") n="$3"; shift 3; [ "$1" = "--body-file" ] && { echo "EDIT #$n"; sed 's/^/  | /' "$2"; } >> "$log"; exit 0 ;;
+esac
+exit 1
+EOF
+chmod +x "$t/bin/gh"
+
+draft() {  # draft <file> <title line> <body extra>
+  printf -- '---\n%s\n---\n### Type\nfeature\n\n### Risk\nlow, because docs only.\n\n### Size\nS\n\n%s\n' "$2" "$3" > "$1"
+}
+all="type:feature risk:low size:S"
+run() { local log="$1"; shift; ( export PATH="$t/bin:$PATH" GHLOG="$log"; "$here/file-drafts.sh" "$@" ) 2>&1; }
+fail=0
+check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
+fresh() { rm -rf "$t/d" "$t"/log*; mkdir -p "$t/d"; }
+
+fresh; draft "$t/d/01-a.md" "title: First" "Blocks #T02."; draft "$t/d/02-b.md" "title: \"Second\"" "After #T01#T01 and #T01."
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --dryrun)"; rc=$?
+check "unknown argument is rejected and files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ] && grep -q "unknown argument" <<< "$out"'
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d")"
+check "default is a dry run" '[ ! -s "$t/log" ] && grep -q "would file: First" <<< "$out"'
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"
+check "files every draft with labels from the body" 'grep -q "CREATE #41 title=\[First\] labels=\[ type:feature risk:low size:S\]" "$t/log" && grep -q "CREATE #42" "$t/log"'
+check "quoted title loses its quotes" 'grep -q "title=\[Second\]" "$t/log"'
+check "forward reference is filled in after filing" 'grep -A20 "EDIT #41" "$t/log" | grep -q "Blocks #42."'
+check "back-to-back references are all replaced" 'grep -A20 "CREATE #42" "$t/log" | grep -q "After #41#41 and #41."'
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"
+check "rerun after success files nothing twice" '[ "$(grep -c "^CREATE" "$t/log")" = 2 ] && grep -q "already filed #41" <<< "$out"'
+
+fresh; draft "$t/d/01-a.md" "title: First" ""; draft "$t/d/02-b.md" "title: Second" ""
+out="$(FAKE_LABELS="$all" FAIL_CREATE_AT=2 run "$t/log" "$t/d" --file)"; rc=$?
+check "gh failure partway stops with an error" '[ $rc -ne 0 ] && [ "$(grep -c "^CREATE" "$t/log")" = 1 ]'
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"
+check "rerun after failure skips the filed draft" '[ "$(grep -c "^CREATE" "$t/log")" = 2 ] && grep -q "already filed #41: First" <<< "$out"'
+
+fresh; draft "$t/d/01-a.md" "title: First" ""
+out="$(FAKE_LABELS="type:feature" run "$t/log" "$t/d" --file)"; rc=$?
+check "missing labels are an error and file nothing" '[ $rc -ne 0 ] && ! grep -q "^CREATE" "$t/log" 2>/dev/null && grep -q "risk:low" <<< "$out"'
+out="$(FAKE_LABELS="type:feature" run "$t/log" "$t/d" --file --create-labels)"
+check "--create-labels creates them, then files" 'grep -q "LABEL_CREATE risk:low" "$t/log" && grep -q "LABEL_CREATE size:S" "$t/log" && grep -q "^CREATE #41" "$t/log"'
+out="$(LABEL_FAIL=1 run "$t/log2" "$t/d" --file)"; rc=$?
+check "label list failure is an error" '[ $rc -ne 0 ] && [ ! -s "$t/log2" ]'
+
+fresh; draft "$t/d/01-a.md" "title: First" ""; printf -- '---\nnot-a-title: x\n---\ntitle: Hidden\n### Type\nfeature\n### Risk\nlow\n### Size\nS\n' > "$t/d/02-b.md"
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"; rc=$?
+check "title outside front matter files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ]'
+fresh; draft "$t/d/01-a.md" "title: First" ""; printf -- '---\ntitle: Open\n### Type\nfeature\n' > "$t/d/02-b.md"
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"; rc=$?
+check "unclosed front matter files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ]'
+fresh; draft "$t/d/01-a.md" "title: First" "See #T07."
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"; rc=$?
+check "reference to a missing draft files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ] && grep -q "#T07" <<< "$out"'
+fresh; printf -- '---\ntitle: No size\n---\n### Type\nfeature\n\n### Risk\nlow\n' > "$t/d/01-a.md"
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"; rc=$?
+check "missing label section files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ] && grep -q "Size" <<< "$out"'
+exit $fail

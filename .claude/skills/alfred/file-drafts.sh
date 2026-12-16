@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# File Alfred's ticket drafts as GitHub issues. Dry run unless --file is given.
+# Usage: file-drafts.sh <drafts dir> [--file] [--create-labels]
+#   --file           create the issues (only after the user has confirmed)
+#   --create-labels  create labels the repo doesn't have yet (otherwise missing labels are an error)
+# Each draft NN-<slug>.md has front matter with `title:`, then the issue body. Labels are derived
+# from body sections, per the "Label sections:" line in ticket-schema.md. `#T<NN>` in a body
+# becomes the issue number of draft NN, in any order. Progress is kept in <dir>/filed.txt, so a
+# rerun after a failure skips what was already filed instead of filing it twice.
+set -euo pipefail
+
+usage() { echo "usage: file-drafts.sh <drafts dir> [--file] [--create-labels]" >&2; exit 2; }
+[ $# -ge 1 ] || usage
+dir="$1"; shift
+do_file=false; create_labels=false
+for a in "$@"; do
+  case "$a" in
+    --file) do_file=true ;;
+    --create-labels) create_labels=true ;;
+    *) echo "unknown argument: $a" >&2; usage ;;
+  esac
+done
+[ -d "$dir" ] || { echo "no such folder: $dir" >&2; exit 1; }
+schema="$(cd "$(dirname "$0")" && pwd)/ticket-schema.md"
+sections="$(sed -n 's/^Label sections:[[:space:]]*//p' "$schema" | head -1)"
+[ -n "$sections" ] || { echo "no 'Label sections:' line in $schema" >&2; exit 1; }
+
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+state="$dir/filed.txt"; touch "$state"
+drafts=("$dir"/[0-9]*.md)
+[ -e "${drafts[0]}" ] || { echo "no NN-*.md drafts in $dir" >&2; exit 1; }
+
+num_of() { awk -v k="$1" '$1==k {print $2}' "$state"; }
+nn_of() { basename "$1" | sed -E 's/^([0-9]+).*/\1/'; }
+subst() {  # body file -> stdout, #T<NN> replaced for every draft filed so far
+  MAP="$(tr '\n' ' ' < "$state")" perl -pe 'BEGIN { %m = split " ", $ENV{MAP} }
+    s/#T(\d+)(?!\d)/exists $m{$1} ? "#$m{$1}" : "#T$1"/ge' "$1"
+}
+
+# Pass 0: check every draft before filing anything.
+all_nn=" "; for f in "${drafts[@]}"; do all_nn="$all_nn$(nn_of "$f") "; done
+wanted=""
+for f in "${drafts[@]}"; do
+  nn="$(nn_of "$f")"
+  awk 'NR==1 { if ($0 != "---") exit 1; fm=1; next }
+       fm && $0 == "---" { closed=1; fm=0; next }
+       END { exit closed ? 0 : 1 }' "$f" || { echo "$f: needs front matter opened and closed by ---" >&2; exit 1; }
+  awk 'NR==1 {fm=1; next} fm && $0=="---" {exit} fm {print}' "$f" > "$tmp/$nn.front"
+  awk 'NR==1 {fm=1; next} fm && $0=="---" {fm=0; next} !fm {print}' "$f" > "$tmp/$nn.body"
+  title="$(sed -n 's/^title:[[:space:]]*//p' "$tmp/$nn.front" | head -1 | sed -E 's/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+  [ -n "$title" ] || { echo "$f: no title in front matter" >&2; exit 1; }
+  printf '%s' "$title" > "$tmp/$nn.title"
+  grep -q '[^[:space:]]' "$tmp/$nn.body" || { echo "$f: empty body" >&2; exit 1; }
+  for ref in $(grep -oE '#T[0-9]+' "$tmp/$nn.body" | sort -u | sed 's/#T//'); do
+    case "$all_nn" in *" $ref "*) ;; *) echo "$f: refers to #T$ref, but there is no draft $ref" >&2; exit 1;; esac
+  done
+  : > "$tmp/$nn.labels"
+  IFS=',' read -ra pairs <<< "$sections"
+  for p in "${pairs[@]}"; do
+    sec="$(echo "${p%%=*}" | xargs)"; prefix="$(echo "${p#*=}" | xargs)"
+    val="$(awk -v h="### $sec" '$0==h {on=1; next} on && /^### / {exit} on && NF {print $1; exit}' "$tmp/$nn.body" | sed -E 's/[^A-Za-z0-9_-]+$//')"
+    [ -n "$val" ] || { echo "$f: section '### $sec' is missing or empty (needed for the $prefix label)" >&2; exit 1; }
+    echo "$prefix:$val" >> "$tmp/$nn.labels"; wanted="$wanted$prefix:$val"$'\n'
+  done
+done
+
+existing="$(gh label list --limit 500 --json name -q '.[].name')" || { echo "gh label list failed" >&2; exit 1; }
+missing="$(printf '%s' "$wanted" | sort -u | while read -r l; do
+  [ -n "$l" ] && ! printf '%s\n' "$existing" | grep -qxF "$l" && echo "$l"; done || true)"
+if [ -n "$missing" ]; then
+  if ! $create_labels; then
+    echo "labels missing from the repo: $(echo $missing). Rerun with --create-labels once the user agrees." >&2; exit 1
+  fi
+  for l in $missing; do
+    if $do_file; then gh label create "$l" >/dev/null && echo "created label $l"; else echo "would create label $l"; fi
+  done
+fi
+
+# Pass 1: create each issue not yet filed.
+for f in "${drafts[@]}"; do
+  nn="$(nn_of "$f")"; title="$(cat "$tmp/$nn.title")"
+  labels=(); while read -r l; do labels+=(--label "$l"); done < "$tmp/$nn.labels"
+  if [ -n "$(num_of "$nn")" ]; then echo "already filed #$(num_of "$nn"): $title"; continue; fi
+  if ! $do_file; then echo "would file: $title  [$(tr '\n' ' ' < "$tmp/$nn.labels")]"; continue; fi
+  subst "$tmp/$nn.body" > "$tmp/$nn.out"
+  url="$(gh issue create --title "$title" --body-file "$tmp/$nn.out" "${labels[@]}")"
+  echo "$nn ${url##*/}" >> "$state"
+  echo "filed #${url##*/}: $title  $url"
+done
+
+# Pass 2: fill in references to drafts that were filed after the issue that mentions them.
+$do_file || exit 0
+for f in "${drafts[@]}"; do
+  nn="$(nn_of "$f")"
+  grep -qE '#T[0-9]+' "$tmp/$nn.body" || continue
+  subst "$tmp/$nn.body" > "$tmp/$nn.final"
+  gh issue edit "$(num_of "$nn")" --body-file "$tmp/$nn.final" >/dev/null
+  echo "linked references in #$(num_of "$nn")"
+done
