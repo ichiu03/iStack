@@ -91,3 +91,6 @@ Claude from the research: GitHub's guidance on poor fits for agents (auth, PII, 
   recalculated from the actual diff. A model only breaks ties.
 - Open: the user wants more research on how to define risk. File it as a research ticket; until then
   these defaults apply, and the ledger tracks escaped defects by risk level to tune them.
+- Benchmark (user's idea): rules vs. the model deciding risk. Run the model in shadow mode next to the
+  rules, log both labels per ticket, and compare them against outcomes (escaped defects, reverts) and
+  the user's own calls at approval. Whichever predicts better decides.
