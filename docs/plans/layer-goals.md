@@ -146,3 +146,12 @@ specific point, add a check there, not everywhere.
 
 **Done when (confirmed):** a real agent PR arrives with all seven template sections filled, CI
 attaches the proof itself, and a deliberately weakened test is blocked until the user approves it.
+
+## Layer 6: QA
+
+**Goal (confirmed):** every PR is checked in two steps. First, CI runs the new tests, the base
+branch's existing tests, Playwright end-to-end tests and the test-change guard. Then one fresh AI
+reviewer reads the code, the proof and the agent's transcript, and judges the work against the
+ticket's goal. Until CodeRabbit or Greptile is chosen, the reviewer is a fresh-context Claude agent.
+Repeat mistakes become permanent fixes, strongest first: lint rule, then hook, then reviewer rule, and
+a rules-file line only as a last resort.
