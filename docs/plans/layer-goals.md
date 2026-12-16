@@ -118,3 +118,11 @@ fail.
 
 **Why (confirmed, to revisit):** top models change monthly, so swapping must be cheap; independent
 tickets run in parallel; two agents never edit the same code at once.
+
+**In the user's words:** workers do the actual work, coding or research. Their scope is clean,
+straightforward, measured and calculated. A research ticket returns a report instead of a PR, through
+the same adapter.
+
+**Done when (confirmed):** the Claude Code and Codex adapters each take the same ticket and return a
+PR, transcript and ledger cost row; two independent tickets run at once without colliding; a run that
+hits its hard budget stops cleanly; a broken ticket is flagged back rather than guessed at.
