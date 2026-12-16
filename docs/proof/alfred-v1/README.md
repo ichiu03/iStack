@@ -65,3 +65,13 @@ Changed after the final runs and not re-run with Alfred (the script tests were r
 - `ticket-schema.md` now follows the committed issue form (`migration` type, separate Risk and Risk
   reason, the `status:triage` label, defaults pointing to `AGENTS.md` and `.istack/risk.yaml`), and
   `file-drafts.sh` adds the form's fixed labels. The drafts above use the older schema.
+
+## Live trial 1 (2026-12-16, with the user, by voice)
+- Request: risk and complexity research (the user's own brain dump, spoken while driving).
+- Pushback: once, accepted. Alfred argued research can only give starting defaults and that the
+  ledger and benchmarks decide, so the ticket was kept small.
+- Questions: one real decision (whether complexity is set at intake or derived), handed to the
+  research by the user.
+- Result: filed as issue #2, self-scored 13/13. Two fresh cold readers could start without asking;
+  the first one's minor assumptions were folded into the done criteria.
+- Not exercised: criterion 1 (skipping questions on a clear request). No independent 13-item score.
