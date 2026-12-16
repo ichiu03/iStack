@@ -233,4 +233,4 @@ before.
    written down: the recursive-improvement loop closing.
 
 ## Still open
-- Risk-level research ticket (Layer 3).
+- Risk-level research ticket (Layer 3): the first real ticket Alfred files, at its live trial with the user.
