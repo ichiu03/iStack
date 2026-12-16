@@ -173,3 +173,7 @@ What this means for QA:
 - The ledger tracks the revert and rework rate against the 5% target.
 - Verification spend stays within the daily budget setting. Extra tests or deeper review are fine
   wherever risk or complexity needs them (confirmed by the user); still no per-step reviewers.
+
+**Done when (confirmed):** on three test PRs, a planted bug is caught by CI or the reviewer, a PR that
+weakens a test is blocked, and a mistake the reviewer flags twice becomes a lint rule or hook and
+doesn't appear a third time.
