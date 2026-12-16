@@ -11,7 +11,7 @@ rule says when it applies and why.
 - `.istack/agents.yaml` and `.istack/risk.yaml`: agent registry, budgets and risk rules.
 
 ## Commands
-None yet: there is no code. The first code ticket sets these.
+None yet: there is no code. The stack is TypeScript; the scaffold ticket sets these.
 
 ## Working a ticket (defaults; the ticket's Working setup overrides)
 - **Effort:** low for mechanical edits, medium by default, high for design-heavy work or slow-down

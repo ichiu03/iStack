@@ -25,6 +25,9 @@ clean merge so the format can shrink. No issues filed until the user is back at 
 - [ ] An agent starts each test ticket without asking the user anything. Needs filed tickets.
 
 ## Decisions and assumptions
+- Stack: TypeScript (the user, 2026-12-16), with SQLite for the ledger. The scaffold ticket names
+  it; agreed order: file the Phase 1 tickets, then align the measurement layer before the ledger
+  ticket starts.
 - Form headings match Alfred's `ticket-schema.md` exactly, plus one: `Risk reason` (which rule in
   `.istack/risk.yaml` matched), so Risk stays a clean dropdown. Alfred's schema should add it.
 - Independence and uncertainty are derived by the conductor, never asked. Budget and agent hints
