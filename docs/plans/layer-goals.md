@@ -163,8 +163,8 @@ lint rules stops the same bug from coming back.
 **Quality bar (the user's words, 2026-12-16):** high throughput, but no slop. Everything works, and
 the code is clean and elegant, without repeated functions or helpers, because sloppy code is hard to
 fix once it breaks. Be preventative: spend time and tokens on verification rather than on rework.
-Target: about 5% or fewer of merged PRs reverted or reworked. This is inspired by the user's
-recollection of Lauren Tan's team (about 11,000 PRs, about 5% reverted), which hasn't been verified.
+Target: about 5% or fewer of merged PRs reverted or reworked. Inspired by Lauren Tan's team
+(about 11,000 PRs, about 5% reverted); named people are the user's inspiration, not facts to verify.
 What this means for QA:
 - The single end check is thorough, not cheap. The reviewer judges correctness and code quality:
   duplication, unnecessary helpers, fit with existing patterns.
@@ -234,4 +234,3 @@ before.
 
 ## Still open
 - Risk-level research ticket (Layer 3).
-- Verify the recollected Lauren Tan figure (about 11,000 PRs, about 5% reverted).
