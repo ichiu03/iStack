@@ -216,6 +216,11 @@ Without measurement they can't tell whether iStack really saves them time or jus
 other layers run on the ledger: the conductor uses it to improve routing, QA uses it to check the
 5% revert target, and approval uses it to decide when low-risk work can skip the user.
 
+**Form (the user's words, confirmed):** the ledger is just a log that the conductor and adapters write
+to as they go; no agent is spun up to keep it. Reporting is a tool, not an agent: run as a daily batch,
+or whenever the user asks (later from the UI), over any time window, comparing it with the window
+before.
+
 ## Still open
 - Measurement layer: goal and why confirmed; done criteria not yet aligned.
 - Risk-level research ticket (Layer 3).
