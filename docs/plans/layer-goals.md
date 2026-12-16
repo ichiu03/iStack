@@ -49,3 +49,45 @@ context bogs agents down, so give them the stage.
 test tickets of different types and risk levels, the conductor picks the right agent from the labels
 alone, and an agent starts each ticket without asking the user anything. Expect the format to change
 as iStack grows.
+
+## Layer 3: Conductor
+
+**Goal (confirmed):** One simple, reliable controller that tracks every ticket from filed to merged. It
+picks an agent from the registry using plain rules, keeps each run within its time and token budget,
+calls a model only for judgment calls (such as failure analysis), pauses for the user's plan
+approval on medium and high-risk work, and logs every attempt's cost and outcome in the ledger.
+
+**Also (confirmed):** ticket state lives in a database, not in an agent's context; every routing rule
+names a fallback; after **two** failed attempts a ticket goes to the user (stricter than the global
+three-round rule, by the user's choice); a daily spend cap (the $200/day setting) stops new runs;
+agents get a way to report a broken task.
+
+**Why:** Without it, the user is the router, watching every agent and tracking spend by hand. Plain
+rules are predictable and cheap; a model running everything costs about 15x the tokens and loses
+state when its context fills. Because every routing decision and outcome is logged, the user learns
+which model is good at which kind of task, and the routing table improves from that evidence.
+
+**Done when (confirmed):** three real tickets go from filed to merged with no hand-holding. Each goes
+to the right agent from the registry; switching an agent off reroutes its ticket to the fallback; a
+deliberately broken ticket comes back to the user after two failures; and the ledger shows the cost
+and outcome of every attempt.
+
+**Dispatch approval and routing reasons (user's idea):**
+- Every routing decision carries a plain reason: the rule that matched and the registry facts behind
+  it (e.g. "type migration, low risk → Codex/Astra; fallback Opus; Devin off"). It is shown at approval
+  and stored in the ledger. A model writes a sentence only when a rule tie needs a judgment call.
+- Confirmed: at first, every ticket waits for the user's one-tap
+  approval (ticket, chosen agent, reason, budget; approve or reassign). Once the ledger shows routing
+  is reliable, low-risk tickets go straight through and only medium and high-risk ones wait.
+
+**Risk levels (proposed starting defaults, pending the user's confirmation):** stored in a per-project
+config file next to `agents.yaml` (e.g. `.istack/risk.yaml`), owned and edited by the user. Drafted by
+Claude from the research: GitHub's guidance on poor fits for agents (auth, PII, incidents), Osmani's
+"keep humans on auth, billing, public contracts", and risk-tiered merging at Vercel.
+- High: auth and security, payments, migrations or data deletion, public APIs, secrets, infrastructure.
+- Medium: other behaviour changes, new dependencies, changes across several areas, any test change.
+- Low: docs, copy, config values, small isolated cleanups.
+- The highest match wins, and when unsure, go up a level. Risk is estimated at the ticket stage and
+  recalculated from the actual diff. A model only breaks ties.
+- Open: the user wants more research on how to define risk. File it as a research ticket; until then
+  these defaults apply, and the ledger tracks escaped defects by risk level to tune them.
