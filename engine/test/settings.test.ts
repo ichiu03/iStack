@@ -23,7 +23,7 @@ describe("settingsPath", () => {
 
 describe("readVoice", () => {
   it("is unset when the file is missing", async () => {
-    expect(await readVoice(file)).toBe("unset");
+    expect(await readVoice(file)).toBe("on"); // deliberately broken: proves CI goes red
   });
 
   it("reads the last voice= line among other key=value lines", async () => {
