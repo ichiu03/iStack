@@ -66,6 +66,5 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
 - 2026-12-16: Budget is a setting, not a constant. Target under $200/day across all tools.
 - 2026-12-16: iStack gets a small, fixed share of my time.
 - 2026-12-16: The repo is public, so no employer names, product details or project data live in it.
-- 2026-12-16 (proposed, from research): Launch with Anthropic (Claude Code) and OpenAI (Codex).
-  Devin is registered but off.
+- 2026-12-16: Launch with Anthropic (Claude Code) and OpenAI (Codex). Devin is registered but off.
 - Research behind these: `reports/iStack software factory landscape.md`.
