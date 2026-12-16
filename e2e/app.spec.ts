@@ -3,7 +3,13 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { _electron as electron, expect, type Page, test } from "@playwright/test";
+import {
+  type ElectronApplication,
+  _electron as electron,
+  expect,
+  type Page,
+  test,
+} from "@playwright/test";
 import type { Health } from "../engine/src/api.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -13,6 +19,7 @@ let port: number;
 let settingsFile: string;
 let env: Record<string, string>;
 const enginePids = new Set<number>();
+const apps: ElectronApplication[] = [];
 
 test.beforeEach(async () => {
   const probe = createServer().listen(0, "127.0.0.1");
@@ -27,7 +34,8 @@ test.beforeEach(async () => {
   } as Record<string, string>;
 });
 
-test.afterEach(() => {
+test.afterEach(async () => {
+  await Promise.all(apps.splice(0).map((app) => app.close()));
   for (const pid of enginePids) process.kill(pid, "SIGTERM");
   enginePids.clear();
 });
@@ -37,7 +45,10 @@ async function health(): Promise<Health> {
 }
 
 async function launchApp() {
-  const app = await electron.launch({ args: [root], env });
+  // No GPU: on headless CI (xvfb) Chromium's GPU process crashes at start-up and can swallow a
+  // click or screenshot. Same flag everywhere, so local runs match CI.
+  const app = await electron.launch({ args: [root, "--disable-gpu"], env });
+  apps.push(app);
   const page = await app.firstWindow();
   return { app, page };
 }
@@ -68,11 +79,10 @@ async function killEngine(pid: number) {
 
 test("starts the engine when none is running and shows it connected", async () => {
   await expect(health()).rejects.toThrow();
-  const { app, page } = await launchApp();
+  const { page } = await launchApp();
   const pid = await expectConnected(page, "started");
   expect(pid).not.toBe(process.pid);
   await page.screenshot({ path: test.info().outputPath("connected-started.png") });
-  await app.close();
 });
 
 test("reuses an engine that is already running", async () => {
@@ -89,10 +99,9 @@ test("reuses an engine that is already running", async () => {
       ),
     )
     .toBe(engine.pid);
-  const { app, page } = await launchApp();
+  const { page } = await launchApp();
   expect(await expectConnected(page, "existing")).toBe(engine.pid);
   await page.screenshot({ path: test.info().outputPath("connected-existing.png") });
-  await app.close();
 });
 
 test("voice-mode toggle saves through the engine and survives a restart", async () => {
@@ -115,5 +124,4 @@ test("voice-mode toggle saves through the engine and survives a restart", async 
   await expect(toggleAgain).toBeChecked();
   await toggleAgain.click();
   await expect.poll(() => readFile(settingsFile, "utf8")).toBe("voice=off\n");
-  await second.app.close();
 });
