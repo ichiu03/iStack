@@ -197,3 +197,13 @@ For non-UI changes: the command output, or an API request and response, shown th
 **Why (confirmed):** the user keeps understanding their own codebase while agents write most of it
 (Karpathy: you can't outsource understanding). Visual proof lets them check quickly without reading
 every line.
+
+**Done when (confirmed):** across one week of real PRs, every PR has a proof page with CI-recorded
+video or output; the user approves or rejects from that page in under five minutes; nothing merges
+without the user during the first four weeks; high-risk PRs include a walkthrough the user could
+explain back.
+
+## Still open
+- Measurement and benchmarking across layers (ledger schema, golden set): not yet aligned by voice.
+- Risk-level research ticket (Layer 3).
+- Verify the recollected Lauren Tan figure (about 11,000 PRs, about 5% reverted).
