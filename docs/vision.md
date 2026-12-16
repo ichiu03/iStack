@@ -3,22 +3,69 @@
 Owned by me and the orchestrator. Agents read it; only the orchestrator edits it, with my approval.
 
 ## Why this exists
-<The problem, and who has it.>
+I'm a solo founding engineer with access to several strong coding agents. Writing code is no longer
+the slow part. The slow parts are knowing what I actually want, telling whether the work really
+meets it, and keeping my own understanding of the codebase. iStack turns intent into shipped,
+proven work while keeping me a hands-on engineer rather than a rubber stamp.
 
 ## What success looks like
-<Concrete outcomes. How we'll know it's working.>
+- My minutes and dollars per correctly shipped ticket go down month over month, measured by the ledger.
+- I can explain how any area of the codebase works without opening an agent.
+- Low-risk PRs merge without me; high-risk ones reach me with a plan I approved and proof I trust.
+- Daily spend stays under a configurable cap (target: under $200/day).
+- No PR ever merges with a weakened or deleted test that wasn't explained and approved.
 
 ## Goals
-- 
+- **Alfred:** triages each request (skip, a few questions, or a full grilling), runs a readiness
+  checklist (goal, why, testable definition of done, scope, budget, blockers), checks it against this
+  vision, and emits a ticket.
+- **Tickets:** one fixed, vendor-neutral schema with type, goal, why, acceptance criteria tied to
+  checks, footprint, and derived independence, uncertainty and risk.
+- **Conductor:** one durable state machine that routes by rules over a per-project agent registry
+  (agents switch on and off), enforces soft and hard budgets, and calls a model only at decision points.
+- **Workers:** bought agents behind a thin adapter. One writer per ticket in its own worktree or sandbox.
+- **Proof:** CI produces the evidence: e2e video and traces, a proof table, and a test-changes section
+  that I always read.
+- **Review and merge:** one fresh-context reviewer at the end, then risk-tiered merge. I approve the
+  plan for medium and high risk, and walk through high-risk results.
+- **Measurement:** a ledger row for every attempt (cost, outcome, my minutes), plus a golden set that
+  is re-run on every router, prompt or model change.
+- **Upkeep:** a scheduled loop for cleanup PRs, docs freshness, and turning repeat failures into
+  lint rules, then hooks, then reviewer rules, and prose last.
+- **Pluggable:** narrow ports for tracker, worker, reviewer and usage. Build one adapter per port,
+  and add more when a tool is actually chosen.
 
 ## Non-goals
-- <Things we're deliberately not doing.>
+- A product for outside users. It's personal first, and teammates may install it.
+- Duplex real-time voice in v1. Push-to-talk dictation in; text and multiple-choice out.
+- Building our own agents, sandboxes, AI reviewer or ticket tracker.
+- A live dashboard of every agent's terminal. The UI is a review inbox, registry toggles and cost views.
+- Learned routing before there are about 100 logged outcomes, or a knowledge graph in v1.
 
 ## Anti-goals
-- <What would make this a failure even if it technically works.>
+- Vibe coding: shipping code I don't understand.
+- iStack becoming the product, spending more of my time building the factory than the startup.
+- Trusting proof produced by the same agent that did the work.
+- Scaffolding that costs more than it saves: per-step reviewers, forced delegation, role-agent chains.
+- Lock-in to one vendor's agent, tracker or reviewer.
 
 ## Taste and principles
-- <Look, feel, tone, tradeoffs we prefer.>
+- Understanding beats throughput when they conflict.
+- Review proof, not code, but always read the test diff.
+- Agents push back. I'm describing intent, not handing down truth.
+- Less scaffolding: state the goal, why it matters and what done means, then check once at the end.
+- Measure before adding. A feature earns its place by saving me minutes or dollars.
+- Buy the factory floor, build the judgment.
+- Brief output. Detail lives in pages and files, not chat.
 
 ## Decisions
-- <YYYY-MM-DD: decision, and why. Details go in docs/ or the project CLAUDE.md.>
+- 2026-12-16: Personal tool first. Teammates may adopt it; probably never a product.
+- 2026-12-16: Third-party agents and reviewers may see the code iStack works on.
+- 2026-12-16: When a spec conflicts with this vision, Alfred flags it and talks it through with me.
+  I can hand the decision back to the agent.
+- 2026-12-16: Budget is a setting, not a constant. Target under $200/day across all tools.
+- 2026-12-16: iStack gets a small, fixed share of my time.
+- 2026-12-16: The repo is public, so no employer names, product details or project data live in it.
+- 2026-12-16 (proposed, from research): Launch with Anthropic (Claude Code) and OpenAI (Codex).
+  Devin is registered but off.
+- Research behind these: `reports/iStack software factory landscape.md`.
