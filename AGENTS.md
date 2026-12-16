@@ -58,4 +58,4 @@ The user reviews proof, not code, often with little context, so lead with the ou
 5. Open questions, pushback and doc notes.
 
 ## Public repo
-No employer names, product details, project data, ledgers or transcripts in this repo.
+No employer names, product details, project data, ledgers, or transcripts of work on other projects in this repo. Transcripts of iStack's own proof runs (`docs/proof/`) are fine once checked for private details.
