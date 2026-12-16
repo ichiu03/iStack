@@ -2,6 +2,18 @@
 
 The user's own stated goals, layer by layer. Where this file conflicts with the research report, this file wins.
 
+## Shape and stack (the user, 2026-12-16)
+
+- **A desktop app is the one way in.** The user works through an Electron app (its own window, not a
+  browser tab and not a command line): talking to Alfred by text box or voice, the toggles (voice
+  mode, agents on/off), approvals. It is lean on purpose so iStack doesn't eat startup time.
+- **A background engine does the work.** It runs on the user's laptop, keeps tickets, the ledger and
+  agent runs, and serves the app over a localhost port. The app starts it if it isn't running.
+  Nothing is hosted. Any command-line entry points are for scripts and agents, not the user.
+- **Stack:** TypeScript throughout, on Node, with SQLite (built into Node) for the ledger.
+- **Order:** the UI moves near the front. Alfred stays a Claude Code skill for now and later moves
+  inside the app.
+
 ## Layer 1: Alfred
 
 **Goal:** Turn the user's brain dump, spoken or typed, into ready GitHub issues. Alfred decides
