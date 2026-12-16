@@ -143,3 +143,6 @@ Refinements discussed: refactors are exempt from fail-first (their tests pass be
 the block on existing-test edits pulls the user in mostly for noise, the ledger shows it and the rule
 loosens. One check at the end stays the default; if the ledger shows bugs slipping through at a
 specific point, add a check there, not everywhere.
+
+**Done when (confirmed):** a real agent PR arrives with all seven template sections filled, CI
+attaches the proof itself, and a deliberately weakened test is blocked until the user approves it.
