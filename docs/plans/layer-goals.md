@@ -23,6 +23,11 @@ without asking the user anything.
 own lean UI to see the whole process, watch what each agent is doing, and switch agents on and off.
 Existing tools cover parts of this, but the user wants a version fitted to their own tools.
 
+**Voice mode (the user, 2026-12-16):** a visible on/off toggle in the UI decides whether Alfred asks
+questions as spoken prose (one at a time, no clickable options) or with on-screen options. Until the
+UI exists, the same setting lives in a local file outside the repo, and the user flips it by telling
+Alfred "voice on" or "voice off"; the UI toggle will later write that same setting.
+
 ## Layer 2: Tickets
 
 **Goal:** Every piece of work is a GitHub issue in one fixed format. It gives the conductor enough to
