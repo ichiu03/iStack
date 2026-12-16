@@ -171,4 +171,5 @@ What this means for QA:
 - CI adds mechanical quality gates: a duplicate-code detector, lint and complexity limits.
 - The cleanup loop opens small refactor PRs against drift.
 - The ledger tracks the revert and rework rate against the 5% target.
-- Verification spend stays within the daily budget setting.
+- Verification spend stays within the daily budget setting. Extra tests or deeper review are fine
+  wherever risk or complexity needs them (confirmed by the user); still no per-step reviewers.

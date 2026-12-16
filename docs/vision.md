@@ -14,6 +14,8 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
 - Low-risk PRs merge without me; high-risk ones reach me with a plan I approved and proof I trust.
 - Daily spend stays under a configurable cap (target: under $200/day).
 - No PR ever merges with a weakened or deleted test that wasn't explained and approved.
+- No slop: 5% or fewer of merged PRs are reverted or reworked, and the code stays clean and
+  elegant (no duplicated functions or needless helpers).
 
 ## Goals
 - **Alfred:** triages each request (skip, a few questions, or a full grilling), runs a readiness
@@ -53,7 +55,9 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
 - Understanding beats throughput when they conflict.
 - Review proof, not code, but always read the test diff.
 - Agents push back. I'm describing intent, not handing down truth.
-- Less scaffolding: state the goal, why it matters and what done means, then check once at the end.
+- Less scaffolding: state the goal, why it matters and what done means, then check thoroughly at the
+  end. No per-step reviews, but spend extra verification (more tests, deeper review) wherever
+  risk or complexity calls for it. Prevention is cheaper than rework.
 - Measure before adding. A feature earns its place by saving me minutes or dollars.
 - Buy the factory floor, build the judgment.
 - Brief output. Detail lives in pages and files, not chat.
@@ -65,6 +69,8 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
   I can hand the decision back to the agent.
 - 2026-12-16: Budget is a setting, not a constant. Target under $200/day across all tools.
 - 2026-12-16: iStack gets a small, fixed share of my time.
+- 2026-12-16: Quality bar is 5% or fewer of merged PRs reverted or reworked. Spend tokens on verification
+  where it's needed rather than on rework.
 - 2026-12-16: The repo is public, so no employer names, product details or project data live in it.
 - 2026-12-16: Launch with Anthropic (Claude Code) and OpenAI (Codex). Devin is registered but off.
 - Research behind these: `reports/iStack software factory landscape.md`.
