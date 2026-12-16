@@ -6,6 +6,8 @@ import { readVoice, writeVoice } from "./settings.ts";
 export interface EngineOptions {
   port: number;
   settingsFile: string;
+  /** Reported on /health; see buildId in api.ts. */
+  build: string;
 }
 
 const HOST = "127.0.0.1";
@@ -50,7 +52,8 @@ async function route(req: IncomingMessage, res: ServerResponse, options: EngineO
   if (!isLocalHost(req)) return send(res, 403, { error: "forbidden host" });
   const key = `${req.method} ${req.url}`;
   if (key === "GET /health") {
-    return send(res, 200, { name: ENGINE_NAME, pid: process.pid } satisfies Health);
+    const health: Health = { name: ENGINE_NAME, pid: process.pid, build: options.build };
+    return send(res, 200, health);
   }
   if (key === "GET /settings") {
     return send(res, 200, { voice: await readVoice(options.settingsFile) } satisfies Settings);

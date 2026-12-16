@@ -1,4 +1,7 @@
+# pnpm runs no install scripts unless allowed. Electron's downloads its binary, so it is allowed.
 allowBuilds:
   electron: true
+# pnpm refuses packages younger than its minimum release age (a supply-chain guard). Electron
+# 45.8.0 was too new when the scaffold landed; drop this exclusion once it has aged.
 minimumReleaseAgeExclude:
   - electron@45.8.0

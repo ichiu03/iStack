@@ -1,13 +1,16 @@
 // Engine entry point: `pnpm engine`, or spawned by the app when no engine is running.
-import { enginePort } from "./api.ts";
+import { buildId, enginePort, settingsPath } from "./api.ts";
 import { startEngine } from "./server.ts";
-import { settingsPath } from "./settings.ts";
 
 const port = enginePort(process.env);
 const settingsFile = settingsPath(process.env);
 
 try {
-  const server = await startEngine({ port, settingsFile });
+  const server = await startEngine({
+    port,
+    settingsFile,
+    build: await buildId(import.meta.dirname),
+  });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => server.close(() => process.exit(0)));
