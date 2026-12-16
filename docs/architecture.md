@@ -5,18 +5,34 @@ link them, and leave out how things work inside. The reviewer flags lines that n
 code.
 
 ## Overview
-<Five lines at most: what the system is, its main parts, how a request or user action flows
-through them.>
+iStack is two processes on the user's laptop. The **engine** is a background Node process serving
+JSON over HTTP on 127.0.0.1 (port `ISTACK_ENGINE_PORT`, default 47474); it owns all state. The
+**app** is an Electron window, the user's one way in. On launch the app's main process probes the
+engine's `/health`, reuses it if it answers, else spawns it detached (it outlives the window). The
+window calls the main process over IPC, and the main process calls the engine.
 
 ## Codemap
-<One line per module or folder: what lives there.>
-- `<path/>`: <what it owns>
+- `engine/src/`: the engine. `api.ts` is the HTTP contract (types, default port, engine name);
+  `server.ts` the routes; `settings.ts` the user's settings file; `main.ts` the entry point.
+- `app/src/`: the Electron app. `main.ts` (main process), `engine-client.ts` (find, start and call
+  the engine), `preload.cts` (exposes `window.istack`), `bridge.ts` (that bridge's types),
+  `renderer.ts` (the window's script).
+- `app/static/`: the window's HTML and CSS.
+- `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
+- `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 
 ## Features
-<One line per user-facing feature, with the files or types that own it. This is the feature map:
-check it before planning a change, update it when a feature ships.>
-- <Feature>: <entry point file or type>, <other key files>
+- Engine connection status: `app/src/engine-client.ts` (`ensureEngine`), `app/src/renderer.ts`.
+- Voice-mode toggle: `app/static/index.html`, `app/src/renderer.ts`, `engine/src/server.ts`
+  (`GET`/`PUT /settings`), `engine/src/settings.ts`. Same file and `voice=on|off` line as Alfred's
+  `voice-mode.sh`: `~/.istack/settings`, or `ISTACK_SETTINGS`.
 
 ## Invariants and boundaries
-<Rules the code must never break, especially what may not depend on what.>
-- <e.g. Views never call the network layer directly.>
+- The engine owns state; the app never reads or writes the settings file itself.
+- The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
+- The window has no Node and no network: sandboxed, context-isolated, strict CSP; it reaches the
+  engine only through `window.istack` and the main process.
+- The engine listens on 127.0.0.1 only, refuses requests whose Host isn't 127.0.0.1 or localhost,
+  requires `application/json` on writes, and sends no CORS headers, so web pages can't drive it.
+- Settings writes keep the file's other `key=value` lines and replace it atomically.
+- Tests never touch the real `~/.istack/`: they set `ISTACK_SETTINGS` and `ISTACK_ENGINE_PORT`.

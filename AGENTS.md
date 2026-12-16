@@ -11,7 +11,11 @@ rule says when it applies and why.
 - `.istack/agents.yaml` and `.istack/risk.yaml`: agent registry, budgets and risk rules.
 
 ## Commands
-None yet: there is no code. The stack is TypeScript; the scaffold ticket sets these.
+Run all four before you push; CI runs the same ones.
+- `pnpm install`, then `pnpm test` (unit), `pnpm lint` (Biome and `tsc`), `pnpm dupes`
+  (duplicate code; any clone fails), `pnpm e2e` (builds, then drives the Electron app).
+- Tests must never touch the real `~/.istack/`: set `ISTACK_SETTINGS` and `ISTACK_ENGINE_PORT`
+  to a temp file and a free port, as the existing tests do.
 
 ## Working a ticket (defaults; the ticket's Working setup overrides)
 - **Effort:** low for mechanical edits, medium by default, high for design-heavy work or slow-down

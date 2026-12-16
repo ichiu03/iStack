@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'" />
+    <title>iStack</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="../../dist/app/src/renderer.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>iStack</h1>
+      <p id="status" data-testid="engine-status" data-state="connecting">Connecting to the engine…</p>
+      <label class="setting">
+        <input id="voice" type="checkbox" disabled />
+        <span>Voice mode</span>
+      </label>
+      <p id="voice-hint" class="hint"></p>
+    </main>
+  </body>
+</html>
