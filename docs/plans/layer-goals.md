@@ -126,3 +126,16 @@ the same adapter.
 **Done when (confirmed):** the Claude Code and Codex adapters each take the same ticket and return a
 PR, transcript and ledger cost row; two independent tickets run at once without colliding; a run that
 hits its hard budget stops cleanly; a broken ticket is flagged back rather than guessed at.
+
+## Layer 5: PRs
+
+**Goal (confirmed):** every PR uses one fixed template: what and why (linked to the ticket); each done
+criterion with its proof; a proof table linking the CI run; screenshots or video from CI, not the
+agent; test changes (every test added, changed or deleted, with a reason); risk and rollback; out of
+scope. The test-changes section is the anti-gaming hook.
+
+**Who writes tests (proposed, pending confirmation):** by default the worker writes the tests in the
+same PR, and each one must be seen failing before the change (the global rule). CI runs them plus the
+base branch's existing tests. Any edit or deletion of an existing test is blocked until the user
+approves it. For high-risk tickets, a separate agent first writes the acceptance tests as their own
+ticket, which blocks the implementation ticket. QA doesn't write tests; it runs and judges them.
