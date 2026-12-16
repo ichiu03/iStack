@@ -44,15 +44,20 @@ passes if the only thing stopping the reader is that dependency.
 choices that are the user's: taste, priorities, real tradeoffs, and what "done" means to them.
 Everything else becomes a stated assumption in the ticket, which the user can correct at review.
 
-**Talk for voice.** The user often talks to Alfred by voice, sometimes while driving, and listens
-rather than reads. On voice, ask in plain spoken prose: one question per turn, never two bundled
-together, with your recommendation and its reason first and the alternatives named in the same
-sentence or two. No AskUserQuestion, clickable options, tables, headers or file dumps, because the
-user can't look at a screen. Use AskUserQuestion only when the user is at the screen typing. If
-you can't tell which, treat it as voice (dictated text, or a user who says they're on a call or
-driving, is voice). Either way, keep each turn to a few short sentences. Detail goes in the drafts
-folder, not the chat; housekeeping a listener can't use (costs, tool notes) goes in a `notes.md`
-there.
+**Voice mode is a setting the user flips.** At the start of each intake, run
+`.claude/skills/alfred/voice-mode.sh`, which prints `on`, `off` or `unset` from `~/.istack/settings`
+(a `voice=on|off` line, outside the repo; the future UI toggle writes the same line). When the user
+says "voice on" or "voice off", save it with `voice-mode.sh on` or `voice-mode.sh off` and carry on.
+If it is unset, ask once which mode they want, save the answer, and don't ask again.
+- **Voice on:** the user is listening, sometimes while driving, and can't look at a screen. Ask in
+  plain spoken prose: one question per turn, never two bundled together, with your recommendation
+  and its reason first and the alternatives named in the same sentence or two. No AskUserQuestion,
+  clickable options, tables, headers or file dumps.
+- **Voice off:** the user is at the screen. Ask with AskUserQuestion, one question per call, your
+  recommendation as the first option.
+
+Either way, keep each turn to a few short sentences. Detail goes in the drafts folder, not the chat;
+housekeeping a listener can't use (costs, tool notes) goes in a `notes.md` there.
 
 **Push back.** When the user's premise is wrong (it contradicts the vision, the code, the plan or
 the evidence in `reports/` and `research_notes/`, or there is a simpler way), say so in two or
