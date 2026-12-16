@@ -193,3 +193,7 @@ behaviour working and the test that passed. The proof packet is an HTML page per
 - each done criterion with pass/fail, linked to its test and CI run;
 - the test changes, and the cost and agent from the ledger.
 For non-UI changes: the command output, or an API request and response, shown the same way.
+
+**Why (confirmed):** the user keeps understanding their own codebase while agents write most of it
+(Karpathy: you can't outsource understanding). Visual proof lets them check quickly without reading
+every line.
