@@ -58,14 +58,18 @@ Decisions (2026-12-16):
 
 ## Assumptions and slow-down areas
 - **Security (slow down).** The worker's allowed-actions list is a security setting.
-  - Draft list:
+  - Allowed list (signed off by the user 2026-12-17: workers should take on any task,
+    research, reading code, implementing, bug fixes and testing):
     - read, edit and write files inside its own worktree
     - run `pnpm`/`node` project scripts
     - `git` on its own branch, including push of that branch
     - `gh pr create`/`view` and `gh issue view`
-  - No network tools beyond that, no edits outside the worktree, no skip-permissions mode.
-  - Exact flags come from Claude Code's current docs, checked by the builder. The list goes in the
-    PR for the user's sign-off, and phase 4 gets a fresh-eyes reviewer.
+    - web search and reading web pages (read-only, for research)
+  - Nothing that sends data out (no `curl`, no posting), no edits outside the worktree, no
+    skip-permissions mode. Web content can carry injected instructions; that is contained because a
+    worker can change only its own worktree and branch, and nothing merges without review.
+  - Exact flags come from Claude Code's current docs, checked by the builder. Phase 4's PR shows
+    the final list, and phase 4 gets a fresh-eyes reviewer.
 - **Concurrency and state (slow down).**
   - Ticket state and run supervision (child processes, kills, restarts) live in the engine.
   - One run per ticket. The concurrency limit comes from `agents.yaml`.
