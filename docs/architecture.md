@@ -96,10 +96,13 @@ process calls the engine.
 - The engine listens on 127.0.0.1 only, refuses requests whose Host isn't 127.0.0.1 or localhost,
   requires `application/json` on writes, and sends no CORS headers, so web pages can't drive it.
 - Settings writes keep the file's other lines (blank ones too) and replace it atomically, with a
-  temp file per write. Within the engine, writes queue up, so writes of different keys at once
-  keep each other's lines. Writes from different processes (the engine and `voice-mode.sh`) are
-  not locked: two landing within milliseconds can silently lose one line. A follow-up ticket adds
-  a shared lock.
+  temp file per write. Writes are locked across processes: the engine and `voice-mode.sh` each
+  hold a `<settings>.lock` folder (made with `mkdir`, which is atomic) while they read, change and
+  swap the file in, so neither drops the other's line. A lock older than 5 s is a crashed
+  writer's and is broken (best-effort: two writers breaking the same stale lock at once could both
+  go on); after 10 s of waiting a write fails rather than go ahead unlocked, even on a stale lock
+  that can't be removed. Both sides keep these timings in step (`engine/src/settings.ts`, `voice-mode.sh`). Within the engine,
+  writes also queue up, so its own writes never wait on each other's lock. Reads take no lock.
 - `buildId` hashes the engine folder and its subfolders, since the server runs ledger code.
 - The engine finds `.istack/agents.yaml` in the nearest folder above its code that holds a
   `package.json`: the repo, or `app.asar` in the packaged app (electron-builder's `files` list
