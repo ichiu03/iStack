@@ -219,8 +219,10 @@ interface GhState {
 }
 
 // The guard as the workflow runs it: the real script on a real git repo with a base and a PR branch,
-// and a fake `gh` holding the PR's live labels and comments.
-describe("the guard on a real repo", () => {
+// and a fake `gh` holding the PR's live labels and comments. Each test starts the guard (a node
+// process) and git 5 to 20 times: 0.1-0.6 s alone, but with other agents' tests running (load
+// average ~110 on 8 cores) a test with a single guard run took 5 s. Hence 30 s, not Vitest's 5 s.
+describe("the guard on a real repo", { timeout: 30_000 }, () => {
   // A test whose name would inject a workflow command if printed raw.
   const EVIL = "e2e/x\n::warning::injected.spec.ts";
   // Long enough that git still sees a renamed copy with one line changed as a rename.
