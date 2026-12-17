@@ -4,7 +4,7 @@ import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Route, RoutedTicket, Ticket, TicketState } from "../api.ts";
+import type { Route, RoutedTicket, Ticket, TicketKey, TicketState } from "../api.ts";
 
 /** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
 export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
@@ -256,4 +256,36 @@ export function openStore(file: string): TicketStore {
     transaction: (work) => transaction(db, work),
     close: () => db.close(),
   };
+}
+
+/** A request the conductor turns down, with the HTTP status that says why. */
+export class Refusal extends Error {
+  readonly status: 400 | 404 | 409;
+  constructor(status: 400 | 404 | 409, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * Runs `work` on the ticket inside one write transaction (`BEGIN IMMEDIATE`), if it is still in
+ * state `from`; otherwise refuses, saying why. Answers the ticket as `work` left it.
+ */
+export function onTicket(
+  store: TicketStore,
+  key: TicketKey,
+  from: TicketState,
+  why: string,
+  work: (ticket: RoutedTicket) => void,
+): RoutedTicket {
+  const { repo, number } = key;
+  return store.transaction(() => {
+    const ticket = store.routedTicket(repo, number);
+    if (!ticket) throw new Refusal(404, `no ticket ${repo}#${number}`);
+    if (ticket.state !== from) {
+      throw new Refusal(409, `ticket ${repo}#${number} is ${ticket.state}; ${why}`);
+    }
+    work(ticket);
+    return store.routedTicket(repo, number) as RoutedTicket;
+  });
 }

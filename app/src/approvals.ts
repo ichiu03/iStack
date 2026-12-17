@@ -7,6 +7,7 @@ import type {
   Effort,
   RoutedTicket,
   TicketKey,
+  WaitingTicket,
 } from "../../engine/src/api.ts";
 
 // api.ts's EFFORTS, restated: the sandboxed window can't load api.ts, which needs Node.
@@ -29,6 +30,9 @@ function element<K extends keyof HTMLElementTagNameMap>(
   return made;
 }
 
+/** Something that went partly right: its message says what happened, whole. */
+class PartlyDone extends Error {}
+
 /** The engine's own words for a refusal, without the IPC and HTTP wrapping around them. */
 function why(error: unknown): string {
   const text = (error as Error).message;
@@ -49,7 +53,8 @@ async function act(doing: string, work: () => Promise<unknown>): Promise<void> {
   try {
     await work();
   } catch (error) {
-    hint.textContent = `Couldn't ${doing}: ${why(error)}`;
+    hint.textContent =
+      error instanceof PartlyDone ? error.message : `Couldn't ${doing}: ${why(error)}`;
   }
   try {
     show(await window.istack.queue());
@@ -134,7 +139,7 @@ function effortPicker(ticket: RoutedTicket): HTMLSelectElement {
   return select;
 }
 
-function waitingItem(ticket: RoutedTicket, choices: AgentChoice[]): HTMLLIElement {
+function waitingItem(ticket: WaitingTicket, choices: AgentChoice[]): HTMLLIElement {
   const route = element(
     "div",
     { className: "route" },
@@ -142,8 +147,9 @@ function waitingItem(ticket: RoutedTicket, choices: AgentChoice[]): HTMLLIElemen
     effortPicker(ticket),
     element("span", { textContent: `budget ${budget(ticket)}` }),
   );
+  // Approves the route shown here: the engine refuses if it changed since.
   const approve = button("Approve", ticket, () =>
-    act(`approve #${ticket.number}`, () => window.istack.approve(keyOf(ticket))),
+    act(`approve #${ticket.number}`, () => window.istack.approve(keyOf(ticket), ticket.version)),
   );
   approve.disabled = ticket.github !== "open"; // the engine refuses it too
   const sendBack = button("Send back", ticket, () =>
@@ -156,7 +162,11 @@ function waitingItem(ticket: RoutedTicket, choices: AgentChoice[]): HTMLLIElemen
 function approvedItem(ticket: RoutedTicket): HTMLLIElement {
   const { agent, model, effort } = ticket.route ?? {};
   const text = `${agent} (${model}), effort ${effort}, budget ${budget(ticket)}`;
-  return item(ticket, element("div", { className: "route", textContent: text }));
+  const unapprove = button("Un-approve", ticket, () =>
+    act(`un-approve #${ticket.number}`, () => window.istack.unapprove(keyOf(ticket))),
+  );
+  const route = element("div", { className: "route", textContent: text });
+  return item(ticket, route, element("div", { className: "actions" }, unapprove));
 }
 
 /** A ticket sent to the user; Requeue (once its issue is fixed) syncs and routes it again. */
@@ -165,7 +175,12 @@ function needsUserItem(ticket: RoutedTicket): HTMLLIElement {
   const requeue = button("Requeue", ticket, () =>
     act(`requeue #${ticket.number}`, async () => {
       await window.istack.requeue(keyOf(ticket));
-      await window.istack.sync();
+      try {
+        await window.istack.sync();
+      } catch (error) {
+        const failed = `the sync after it failed: ${why(error)}`;
+        throw new PartlyDone(`Requeued #${ticket.number}, but ${failed}`);
+      }
     }),
   );
   return item(ticket, reason(ticket), element("div", { className: "actions" }, requeue));

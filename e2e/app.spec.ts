@@ -372,13 +372,37 @@ test("the approval view shows each waiting ticket's route, and approving one lea
   await expect(docs).toContainText(stored(21)?.route?.reason as string);
   await expect(row(page, "awaiting", 22)).toContainText("120 min, $25");
   await expect(row(page, "needs-user", 23)).toContainText("size L: too big: split it");
-  const view = page.getByRole("region", { name: "Approvals" });
-  await view.screenshot({ path: test.info().outputPath("approvals.png") });
 
   await page.getByRole("button", { name: "Approve #22" }).click();
   await expect(row(page, "approved", 22)).toBeVisible();
   await expect(row(page, "awaiting", 22)).toHaveCount(0);
   expect(stored(22)).toMatchObject({ state: "approved", route: { agent: "claude-code" } });
+  const view = page.getByRole("region", { name: "Approvals" });
+  await view.screenshot({ path: test.info().outputPath("approvals.png") });
+});
+
+test("un-approving an approved ticket puts it back in the queue, route unchanged", async () => {
+  const page = await launchAndSync(...TICKETS);
+  const route = stored(21)?.route;
+  await page.getByRole("button", { name: "Approve #21" }).click();
+  await expect(row(page, "approved", 21)).toBeVisible();
+  await page.getByRole("button", { name: "Un-approve #21" }).click();
+  await expect(row(page, "awaiting", 21)).toBeVisible();
+  await expect(row(page, "approved", 21)).toHaveCount(0);
+  expect(stored(21)).toMatchObject({ state: "awaiting_approval", route });
+});
+
+test("when Requeue works but the sync after it fails, the view says exactly that", async () => {
+  const page = await launchAndSync(...TICKETS);
+  await page.getByRole("button", { name: "Send back #22" }).click();
+  await expect(row(page, "needs-user", 22)).toBeVisible();
+  await writeFile(worldFile, "not json"); // GitHub stops answering
+  await page.getByRole("button", { name: "Requeue #22" }).click();
+  await expect(page.getByTestId("approvals")).toHaveAttribute("data-state", "ready");
+  await expect(page.locator("#approvals-hint")).toHaveText(
+    /^Requeued #22, but the sync after it failed: .+/,
+  );
+  expect(stored(22)?.state).toBe("new");
 });
 
 test("reassigning offers only agents that can take work, and the reason says the user chose it", async () => {

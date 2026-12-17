@@ -28,7 +28,9 @@ export interface IstackBridge {
   queue(): Promise<ApprovalQueue>;
   /** Syncs GitHub's triage issues, routes them, then answers the queue. */
   sync(): Promise<ApprovalQueue>;
-  approve(key: TicketKey): Promise<RoutedTicket>;
+  /** `version` is the route version the queue showed for it (WaitingTicket). */
+  approve(key: TicketKey, version: string): Promise<RoutedTicket>;
+  unapprove(key: TicketKey): Promise<RoutedTicket>;
   /** `model` is a key under the agent's `models:`, e.g. "default". */
   reassign(key: TicketKey, agent: string, model: string): Promise<RoutedTicket>;
   setTicketEffort(key: TicketKey, effort: Effort): Promise<RoutedTicket>;

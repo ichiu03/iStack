@@ -18,12 +18,12 @@ import {
   approvalQueue,
   approve,
   changeEffort,
-  Refusal,
   reassign,
   sendBack,
+  unapprove,
 } from "./conductor/approval.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
-import { openStore, type TicketStore } from "./conductor/store.ts";
+import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import type { Gh } from "./gh.ts";
 import { readLedger } from "./ledger/ledger.ts";
@@ -77,7 +77,7 @@ function isLocalHost(req: IncomingMessage): boolean {
   return LOCAL_NAMES.has(name);
 }
 
-/** The JSON body of a write, or undefined once an error has been sent. */
+/** The JSON object a write sends (null counts as {}), or undefined once an error has been sent. */
 async function readJson(req: IncomingMessage, res: ServerResponse) {
   // Browsers can't send application/json cross-origin without a CORS preflight, which we never grant.
   if (!req.headers["content-type"]?.startsWith("application/json")) {
@@ -85,11 +85,17 @@ async function readJson(req: IncomingMessage, res: ServerResponse) {
   }
   let body = "";
   for await (const chunk of req) body += chunk;
+  let parsed: unknown;
   try {
-    return (JSON.parse(body) ?? {}) as Record<string, unknown>;
+    parsed = JSON.parse(body) ?? {};
   } catch {
     return send(res, 400, { error: "body is not JSON" });
   }
+  // A bare 0, false or string would read as "no body" to the handlers, which then never answer.
+  if (typeof parsed !== "object" || Array.isArray(parsed)) {
+    return send(res, 400, { error: "body must be a JSON object" });
+  }
+  return parsed as Record<string, unknown>;
 }
 
 async function agentSwitches(options: EngineOptions): Promise<AgentSwitches> {
@@ -200,21 +206,28 @@ type Decide = (
   options: EngineOptions,
 ) => Promise<RoutedTicket>;
 
+/** The ticket a decision names, or why it can't be one of the engine's repo's tickets. */
+function ticketKey({ repo, number }: Record<string, unknown>, engineRepo: string) {
+  if (typeof repo !== "string" || !Number.isInteger(number)) {
+    return "repo must be owner/name and number an issue number";
+  }
+  if (repo !== engineRepo) return `this engine works on ${engineRepo}, not ${repo}`;
+  return { repo, number } as TicketKey;
+}
+
 /**
- * A POST that decides one ticket, named by `{repo, number}` in its body: answers the ticket as
- * the decision left it, or the `Refusal`'s status and message.
+ * A POST that decides one ticket, named by `{repo, number}` in its body (the engine's repo only):
+ * answers the ticket as the decision left it, or the `Refusal`'s status and message.
  */
 function decision(decide: Decide): Handler {
   return async (req, res, options) => {
     const body = await readJson(req, res);
     if (!body) return;
-    const { repo, number } = body;
-    if (typeof repo !== "string" || !Number.isInteger(number)) {
-      return send(res, 400, { error: "repo must be owner/name and number an issue number" });
-    }
+    const key = ticketKey(body, options.repo);
+    if (typeof key === "string") return send(res, 400, { error: key });
     try {
       await withStore(options.ticketsFile, async (store) => {
-        send(res, 200, await decide(store, { repo, number: number as number }, body, options));
+        send(res, 200, await decide(store, key, body, options));
       });
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
@@ -222,6 +235,14 @@ function decision(decide: Decide): Handler {
     }
   };
 }
+
+const postApprove = decision(async (store, key, { version }, options) => {
+  if (typeof version !== "string") {
+    throw new Refusal(400, "version must be the route version the queue showed");
+  }
+  const input = await routingInput(options.registryFile, options.settingsFile);
+  return approve(store, key, version, input, new Date());
+});
 
 const postReassign = decision(async (store, key, { agent, model = "default" }, options) => {
   if (typeof agent !== "string" || typeof model !== "string") {
@@ -260,8 +281,9 @@ const HANDLERS: Record<string, Handler> = {
     requeue(store, repo, number, new Date()),
   ),
   [`GET ${ROUTES.conductorQueue}`]: getQueue,
-  [`POST ${ROUTES.conductorApprove}`]: decision(async (store, key) =>
-    approve(store, key, new Date()),
+  [`POST ${ROUTES.conductorApprove}`]: postApprove,
+  [`POST ${ROUTES.conductorUnapprove}`]: decision(async (store, key) =>
+    unapprove(store, key, new Date()),
   ),
   [`POST ${ROUTES.conductorReassign}`]: postReassign,
   [`POST ${ROUTES.conductorEffort}`]: postEffort,

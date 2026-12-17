@@ -6,13 +6,17 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO, type FakeWorld, fakeGh, issue, world } from "../../test-support/github-fake.ts";
 import { type ApprovalQueue, ROUTES, type RoutedTicket, type RouteResult } from "../src/api.ts";
+import { routeTickets, routingInput } from "../src/conductor/route.ts";
+import { MIGRATIONS, openStore } from "../src/conductor/store.ts";
 import { startEngine } from "../src/server.ts";
 
 const DOCS = ["status:triage", "type:docs", "risk:low", "complexity:low", "size:S"];
 const OPUS = "claude-opus-5-5";
+const REGISTRY = join(import.meta.dirname, "..", "..", ".istack", "agents.yaml");
 const FABLE = "claude-fable-5-2";
 
 let dir: string;
@@ -30,7 +34,7 @@ beforeEach(async () => {
     settingsFile: join(dir, "settings"),
     ledgerFile: join(dir, "ledger.jsonl"),
     // The repo's own registry: claude-code is the one agent with an adapter, with two models.
-    registryFile: join(import.meta.dirname, "..", "..", ".istack", "agents.yaml"),
+    registryFile: REGISTRY,
     ticketsFile: join(dir, "conductor.db"),
     gh: fakeGh(() => github),
     repo: FAKE_REPO,
@@ -61,6 +65,14 @@ async function decide(path: string, number: unknown, extra: object = {}) {
   const res = await post(path, { repo: FAKE_REPO, number, ...extra });
   return { status: res.status, body: (await res.json()) as RoutedTicket & { error?: string } };
 }
+
+/** The route version the queue shows for waiting ticket `number`. */
+const versionOf = async (number: number) =>
+  (await queue()).awaiting_approval.find((t) => t.number === number)?.version;
+
+/** Approves ticket `number` as the user saw it in the queue just now. */
+const approve = async (number: number) =>
+  decide(ROUTES.conductorApprove, number, { version: await versionOf(number) });
 
 /** Ticket `number` with its route, as the queue shows it, without routing anything. */
 async function ticket(number: number): Promise<RoutedTicket> {
@@ -102,10 +114,10 @@ describe(`POST ${ROUTES.conductorApprove}`, () => {
   it("moves a waiting ticket to approved, keeping its route, and only once", async () => {
     await syncAndRoute();
     const before = await ticket(7);
-    const approved = await decide(ROUTES.conductorApprove, 7);
+    const approved = await approve(7);
     expect(approved.status).toBe(200);
     expect(approved.body).toMatchObject({ number: 7, state: "approved", route: before.route });
-    const again = await decide(ROUTES.conductorApprove, 7);
+    const again = await decide(ROUTES.conductorApprove, 7, { version: "any" });
     expect(again.status).toBe(409);
     expect(again.body.error).toBe(
       `ticket ${FAKE_REPO}#7 is approved; only an awaiting_approval ticket can be decided`,
@@ -116,8 +128,9 @@ describe(`POST ${ROUTES.conductorApprove}`, () => {
   it("refuses a ticket whose issue closed since the queue was read", async () => {
     await syncAndRoute();
     github = world({ ...issue(7, DOCS), state: "CLOSED" }, issue(8, ["status:triage", "size:L"]));
+    const version = await versionOf(7);
     expect((await post(ROUTES.conductorSync)).status).toBe(200); // no route pass: a stale queue
-    const refused = await decide(ROUTES.conductorApprove, 7);
+    const refused = await decide(ROUTES.conductorApprove, 7, { version });
     expect(refused.status).toBe(409);
     expect(refused.body.error).toBe(`ticket ${FAKE_REPO}#7's issue is closed; sync to withdraw it`);
     expect((await ticket(7)).state).toBe("awaiting_approval");
@@ -125,9 +138,98 @@ describe(`POST ${ROUTES.conductorApprove}`, () => {
 
   it("answers 404 for an unknown ticket and 400 for a bad body", async () => {
     await syncAndRoute();
-    expect((await decide(ROUTES.conductorApprove, 9)).status).toBe(404);
-    expect((await decide(ROUTES.conductorApprove, "7")).status).toBe(400);
-    expect((await decide(ROUTES.conductorApprove, 8)).status).toBe(409);
+    const version = await versionOf(7);
+    expect((await decide(ROUTES.conductorApprove, 9, { version })).status).toBe(404);
+    expect((await decide(ROUTES.conductorApprove, "7", { version })).status).toBe(400);
+    expect((await decide(ROUTES.conductorApprove, 8, { version })).status).toBe(409);
+    const unversioned = await decide(ROUTES.conductorApprove, 7);
+    expect(unversioned.status).toBe(400);
+    expect(unversioned.body.error).toBe("version must be the route version the queue showed");
+    expect((await ticket(7)).state).toBe("awaiting_approval");
+  });
+
+  it("refuses a route that changed since the user saw it, and approves the one they see now", async () => {
+    await syncAndRoute();
+    const seen = await versionOf(7);
+    expect(seen).toMatch(/^[0-9a-f]{16}$/);
+    await decide(ROUTES.conductorEffort, 7, { effort: "high" });
+    const refused = await decide(ROUTES.conductorApprove, 7, { version: seen });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe(
+      `ticket ${FAKE_REPO}#7's route changed since you saw it; look again before approving`,
+    );
+    expect((await ticket(7)).state).toBe("awaiting_approval");
+    expect(await versionOf(7)).not.toBe(seen);
+    expect((await approve(7)).body.state).toBe("approved");
+  });
+
+  it("refuses a ticket whose agent can no longer take work", async () => {
+    await syncAndRoute();
+    const version = await versionOf(7);
+    await writeFile(join(dir, "settings"), "agent.claude-code=off\n");
+    const refused = await decide(ROUTES.conductorApprove, 7, { version });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe(
+      `ticket ${FAKE_REPO}#7's agent can't take work: claude-code is switched off in settings; reassign it`,
+    );
+    expect((await ticket(7)).state).toBe("awaiting_approval");
+  });
+});
+
+describe(`POST ${ROUTES.conductorUnapprove}`, () => {
+  it("moves an approved ticket back to waiting, keeping its route", async () => {
+    await syncAndRoute();
+    const { route } = await ticket(7);
+    await approve(7);
+    const res = await decide(ROUTES.conductorUnapprove, 7);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ state: "awaiting_approval", route });
+    const again = await decide(ROUTES.conductorUnapprove, 7);
+    expect(again.status).toBe(409);
+    expect(again.body.error).toBe(
+      `ticket ${FAKE_REPO}#7 is awaiting_approval; only an approved ticket can be un-approved`,
+    );
+    expect((await approve(7)).body.state).toBe("approved");
+  });
+});
+
+describe("every decision route", () => {
+  it("refuses a ticket of another repo than the engine's", async () => {
+    await syncAndRoute();
+    for (const path of [
+      ROUTES.conductorApprove,
+      ROUTES.conductorUnapprove,
+      ROUTES.conductorReassign,
+      ROUTES.conductorEffort,
+      ROUTES.conductorSendBack,
+      ROUTES.conductorRequeue,
+    ]) {
+      const res = await post(path, { repo: "other/repo", number: 7 });
+      expect(res.status, path).toBe(400);
+      expect(await res.json()).toEqual({
+        error: `this engine works on ${FAKE_REPO}, not other/repo`,
+      });
+    }
+  });
+});
+
+describe("a write whose body is JSON but not an object", () => {
+  it("answers 400 rather than leaving the request open", async () => {
+    for (const body of ["0", "false", '"approve"', "[]"]) {
+      for (const [method, path] of [
+        ["POST", ROUTES.conductorApprove],
+        ["PUT", ROUTES.settings],
+      ]) {
+        const res = await fetch(`${base}${path}`, {
+          method,
+          headers: { "content-type": "application/json" },
+          body,
+          signal: AbortSignal.timeout(2000),
+        });
+        expect(res.status, `${method} ${path} ${body}`).toBe(400);
+        expect(await res.json()).toEqual({ error: "body must be a JSON object" });
+      }
+    }
   });
 });
 
@@ -135,6 +237,12 @@ describe(`POST ${ROUTES.conductorReassign}`, () => {
   it("changes the agent and model, and the reason says the user chose it", async () => {
     await syncAndRoute();
     const before = await ticket(7);
+    const same = await decide(ROUTES.conductorReassign, 7, {
+      agent: "claude-code",
+      model: "default",
+    });
+    expect(same.status).toBe(200);
+    expect(same.body.route).toEqual(before.route); // its current pick: nothing changes
     const res = await decide(ROUTES.conductorReassign, 7, {
       agent: "claude-code",
       model: "hard_design",
@@ -210,13 +318,14 @@ db.exec("COMMIT");`;
 
 describe("a decision racing another process's state change", () => {
   for (const [path, extra] of [
-    [ROUTES.conductorApprove, {}],
+    [ROUTES.conductorApprove, { version: "the one seen" }],
     [ROUTES.conductorReassign, { agent: "claude-code", model: "hard_design" }],
     [ROUTES.conductorEffort, { effort: "high" }],
   ] as const) {
     it(`${path} waits for it and refuses with 409, changing nothing`, async () => {
       await syncAndRoute();
       const before = await ticket(7);
+      const seen = path === ROUTES.conductorApprove ? { version: await versionOf(7) } : {};
       const mover = spawn(process.execPath, [
         "--input-type=module",
         "-e",
@@ -225,7 +334,7 @@ describe("a decision racing another process's state change", () => {
       ]);
       await once(mover.stdout, "data");
       const exited = once(mover, "exit"); // before the request: it may exit while one is answered
-      const res = await decide(path, 7, extra);
+      const res = await decide(path, 7, { ...extra, ...seen });
       expect(await exited).toEqual([0, null]);
       expect(res.status).toBe(409);
       expect(res.body.error).toBe(
@@ -265,5 +374,34 @@ describe("a route pass after a waiting ticket's labels changed", () => {
       state: "needs_user",
       route: { agent: null, reason: "size L: too big: split it" },
     });
+  });
+});
+
+describe("a store from before migration 4", () => {
+  it("routes a waiting ticket again once, since its route has no labels", async () => {
+    const file = join(dir, "v3.db");
+    const v3 = new DatabaseSync(file);
+    for (const migration of MIGRATIONS.slice(0, 3)) v3.exec(migration);
+    v3.exec(`INSERT INTO tickets (repo, number, title, type, risk, size, complexity, state,
+      github, filed_at, created_at, updated_at) VALUES ('${FAKE_REPO}', 7, 'Old', 'docs', 'low',
+      'S', 'low', 'awaiting_approval', 'open', '2026-12-01T00:00:00Z', '2026-12-16T00:00:00Z',
+      '2026-12-16T00:00:00Z')`);
+    v3.exec(`INSERT INTO routes VALUES ('${FAKE_REPO}', 7, 'claude-code', '${OPUS}', 'medium',
+      120, 25, 'an old route', '2026-12-16T00:00:00Z')`);
+    v3.exec("PRAGMA user_version = 3");
+    v3.close();
+    const input = await routingInput(REGISTRY, join(dir, "settings"));
+    const store = openStore(file);
+    try {
+      const first = routeTickets(store, FAKE_REPO, input, new Date());
+      expect(first.routed).toEqual([7]);
+      expect(first.tickets[0]).toMatchObject({
+        state: "awaiting_approval",
+        route: { effort: "low", minutes: 45, usd: 10 },
+      });
+      expect(routeTickets(store, FAKE_REPO, input, new Date()).routed).toEqual([]);
+    } finally {
+      store.close();
+    }
   });
 });

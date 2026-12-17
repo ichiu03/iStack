@@ -147,6 +147,7 @@ export async function syncQueue(url: string): Promise<ApprovalQueue> {
 /** The engine's decision routes on one ticket, by name; see ROUTES in api.ts. */
 export type Decision =
   | "conductorApprove"
+  | "conductorUnapprove"
   | "conductorReassign"
   | "conductorEffort"
   | "conductorSendBack"

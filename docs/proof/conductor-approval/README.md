@@ -7,11 +7,11 @@ engine's PATH (`fakeGhBin` in `test-support/github-fake.ts`); the tickets are fi
 
 ## The approval view
 
-![The Approvals section: two tickets waiting with agent, effort, budget and reason, none approved, one too big](approval-view.png)
+![The Approvals section: one ticket waiting with agent, effort, budget and reason, one approved with Un-approve, one too big](approval-view.png)
 
 `approval-view.png` comes from the e2e test "the approval view shows each waiting ticket's route,
 and approving one leaves it waiting to run" (`e2e/app.spec.ts`), taken after pressing Sync and
-before approving. The routes come from the repo's `.istack/agents.yaml`: codex has no adapter yet,
+approving #22. The routes come from the repo's `.istack/agents.yaml`: codex has no adapter yet,
 so #21 falls back to claude-code, and #23 (size L) goes to the user as too big.
 
 ## Each new test failed first
@@ -25,3 +25,19 @@ so #21 falls back to claude-code, and #23 (size L) goes to the user as too big.
   switching that check off for one run.
 - E2E: all five new tests failed with the app changes stashed (`element(s) not found` and
   `toHaveAttribute`).
+
+## Review fixes (second round)
+
+Each new test was seen failing first:
+- Engine: approve with the route version (missing → 400, changed since seen → 409), approve when
+  the agent was switched off (409), un-approve, every decision route refusing another repo, and
+  writes with a JSON body that isn't an object (`0`, `false`, a string, an array) answering 400:
+  six tests failed before the change, the last by hanging until its 2 s timeout.
+- Engine: upgrading a v3 store re-routes its waiting ticket once. It passed on the code, and
+  fails when the stale check's `IS NOT` is changed to `!=` (a route with no labels is then never
+  stale). Reassigning to the current pick changes nothing: passes, and fails with the no-op check
+  removed. Both checked by mutation for one run.
+- App: `app/test/issue-link.test.ts` (25 cases) failed before `issue-link.ts` existed.
+- E2E: un-approve, and "Requeue works but the sync after it fails" (the old view said "Couldn't
+  requeue", though it had), failed with this round's app changes stashed; so did the approve
+  flow, which now has to send the route version.

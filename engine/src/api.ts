@@ -157,13 +157,21 @@ export interface AgentChoice {
 }
 
 /**
+ * A ticket waiting for approval as the queue shows it. `version` stands for its route's agent,
+ * model, effort and budget: approving sends it back, so the user approves only what they saw.
+ */
+export interface WaitingTicket extends RoutedTicket {
+  version: string;
+}
+
+/**
  * What the approval view shows for the conductor's repo: tickets waiting for the user's approval,
  * those approved and waiting for a run, those sent to the user, and the agents a ticket may be
  * reassigned to.
  */
 export interface ApprovalQueue {
   repo: string;
-  awaiting_approval: RoutedTicket[];
+  awaiting_approval: WaitingTicket[];
   approved: RoutedTicket[];
   needs_user: RoutedTicket[];
   choices: AgentChoice[];
@@ -183,17 +191,22 @@ export interface ApprovalQueue {
  *   ticket store; 500 with gh's error when it fails, leaving the store unchanged
  * - POST conductorRoute {}: RouteResult. Routes the repo's `new` tickets whose issue is open, by
  *   `.istack/agents.yaml` and the user's switches and default effort
- * - POST conductorRequeue {repo, number}: RoutedTicket. Sends a `needs_user` ticket back to
- *   `new`, for routing again; 404 for an unknown ticket, 409 for one in any other state
  * - GET conductorQueue: ApprovalQueue, for the repo the conductor works on
- * - The user's decisions on an `awaiting_approval` ticket, each {repo, number, ...}: RoutedTicket.
- *   Each reads and changes the ticket in one transaction: 404 for an unknown ticket, 409 when it is
- *   no longer `awaiting_approval` (it moved since the queue was read), 400 for a bad value.
- *   - POST conductorApprove {repo, number}: to `approved`; also 409 when its issue isn't open
+ * - The user's decisions on one ticket, each {repo, number, ...}: RoutedTicket. Each reads and
+ *   changes the ticket in one transaction: 404 for an unknown ticket, 409 when it is no longer in
+ *   the state the decision needs (it moved since the queue was read), 400 for a bad value or a
+ *   repo other than the engine's. On an `awaiting_approval` ticket:
+ *   - POST conductorApprove {repo, number, version}: to `approved`, `version` being the queue's
+ *     (WaitingTicket); also 409 when the route changed since, its agent can't take work, or its
+ *     issue isn't open
  *   - POST conductorReassign {repo, number, agent, model?}: the agent and its model (a key under
  *     its `models:`, default "default"); 400 unless it is one of the queue's `choices`
  *   - POST conductorEffort {repo, number, effort}: low, medium or high, never higher
  *   - POST conductorSendBack {repo, number}: to `needs_user`, keeping why in the reason
+ *   On others:
+ *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`
+ *   - POST conductorRequeue {repo, number}: a `needs_user` ticket back to `new`, for routing again
+ * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {
   health: "/health",
@@ -209,6 +222,7 @@ export const ROUTES = {
   conductorReassign: "/conductor/reassign",
   conductorEffort: "/conductor/effort",
   conductorSendBack: "/conductor/send-back",
+  conductorUnapprove: "/conductor/unapprove",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */

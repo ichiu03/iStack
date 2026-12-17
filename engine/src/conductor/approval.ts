@@ -1,48 +1,19 @@
-// The user's decisions on a routed ticket: approve it, reassign its agent, change its effort or
-// send it back. Each reads and changes the ticket in one write transaction, so a ticket that moved
+// The user's decisions on a routed ticket: approve it, reassign its agent, change its effort, send
+// it back, or un-approve it. Each reads and changes the ticket in one write transaction, so a ticket that moved
 // since the user saw it is refused, never overwritten. See docs/architecture.md, "Conductor".
+import { createHash } from "node:crypto";
 import type {
   AgentChoice,
   ApprovalQueue,
   Effort,
+  Route,
   RoutedTicket,
   TicketKey,
   TicketState,
+  WaitingTicket,
 } from "../api.ts";
 import type { RoutingInput } from "./route.ts";
-import type { TicketStore } from "./store.ts";
-
-/** A request the conductor turns down, with the HTTP status that says why. */
-export class Refusal extends Error {
-  readonly status: 400 | 404 | 409;
-  constructor(status: 400 | 404 | 409, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-/**
- * Runs `work` on the ticket inside one write transaction (`BEGIN IMMEDIATE`), if it is still in
- * state `from`; otherwise refuses, saying why. Answers the ticket as `work` left it.
- */
-export function onTicket(
-  store: TicketStore,
-  key: TicketKey,
-  from: TicketState,
-  why: string,
-  work: (ticket: RoutedTicket) => void,
-): RoutedTicket {
-  const { repo, number } = key;
-  return store.transaction(() => {
-    const ticket = store.routedTicket(repo, number);
-    if (!ticket) throw new Refusal(404, `no ticket ${repo}#${number}`);
-    if (ticket.state !== from) {
-      throw new Refusal(409, `ticket ${repo}#${number} is ${ticket.state}; ${why}`);
-    }
-    work(ticket);
-    return store.routedTicket(repo, number) as RoutedTicket;
-  });
-}
+import { onTicket, Refusal, type TicketStore } from "./store.ts";
 
 const waiting = (store: TicketStore, key: TicketKey, work: (ticket: RoutedTicket) => void) =>
   onTicket(
@@ -52,6 +23,13 @@ const waiting = (store: TicketStore, key: TicketKey, work: (ticket: RoutedTicket
     "only an awaiting_approval ticket can be decided",
     work,
   );
+
+/** Stands for what the user approves: the route's agent, model, effort and budget. */
+export function routeVersion(route: Route | null): string {
+  const { agent, model, effort, minutes, usd } = route ?? {};
+  const seen = JSON.stringify([agent, model, effort, minutes, usd]);
+  return createHash("sha256").update(seen).digest("hex").slice(0, 16);
+}
 
 /** Each model of each agent that can take work: on, and with an adapter. */
 export function agentChoices({ table, unavailable }: RoutingInput): AgentChoice[] {
@@ -70,23 +48,50 @@ export function approvalQueue(
 ): ApprovalQueue {
   const tickets = store.routedTickets().filter((t) => t.repo === repo);
   const inState = (state: TicketState) => tickets.filter((t) => t.state === state);
+  const waitingTickets: WaitingTicket[] = inState("awaiting_approval").map((t) => ({
+    ...t,
+    version: routeVersion(t.route),
+  }));
   return {
     repo,
-    awaiting_approval: inState("awaiting_approval"),
+    awaiting_approval: waitingTickets,
     approved: inState("approved"),
     needs_user: inState("needs_user"),
     choices: agentChoices(input),
   };
 }
 
-/** Approves a waiting ticket whose issue is still open. Nothing runs it until phase 4. */
-export const approve = (store: TicketStore, key: TicketKey, now: Date) =>
+/** Why a waiting ticket can't be approved as it stands, or undefined when it can. */
+function approvalRefusal(ticket: RoutedTicket, version: string, input: RoutingInput) {
+  if (routeVersion(ticket.route) !== version) {
+    return "route changed since you saw it; look again before approving";
+  }
+  const off = input.unavailable.get(ticket.route?.agent ?? "");
+  if (off) return `agent can't take work: ${off}; reassign it`;
+  if (ticket.github !== "open") return `issue is ${ticket.github}; sync to withdraw it`;
+}
+
+/**
+ * Approves a waiting ticket as the user saw it (`version`, from the queue), if its agent can
+ * still take work and its issue is still open. Nothing runs it until phase 4.
+ */
+export const approve = (
+  store: TicketStore,
+  key: TicketKey,
+  version: string,
+  input: RoutingInput,
+  now: Date,
+) =>
   waiting(store, key, (ticket) => {
-    if (ticket.github !== "open") {
-      const name = `${key.repo}#${key.number}`;
-      throw new Refusal(409, `ticket ${name}'s issue is ${ticket.github}; sync to withdraw it`);
-    }
+    const refused = approvalRefusal(ticket, version, input);
+    if (refused) throw new Refusal(409, `ticket ${key.repo}#${key.number}'s ${refused}`);
     store.setState(key.repo, key.number, "approved", now);
+  });
+
+/** Moves an approved ticket back to waiting, its route as it was, before anything runs it. */
+export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
+  onTicket(store, key, "approved", "only an approved ticket can be un-approved", () => {
+    store.setState(key.repo, key.number, "awaiting_approval", now);
   });
 
 /** The model id of `agent`'s `model`, if the user may reassign a ticket to it. */

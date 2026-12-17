@@ -33,7 +33,8 @@ process calls the engine.
 - `app/src/`: the Electron app. `main.ts` (main process), `engine-client.ts` (find, start and call
   the engine), `preload.cts` (exposes `window.istack`), `bridge.ts` (that bridge's types),
   `renderer.ts` (the window's script), `approvals.ts` (the approval view, loaded by
-  `renderer.ts`), `launch-mode.ts` (whether a launch may take focus).
+  `renderer.ts`), `launch-mode.ts` (whether a launch may take focus), `issue-link.ts` (the
+  one URL the window may open).
 - `app/static/`: the window's HTML and CSS.
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
@@ -85,8 +86,8 @@ process calls the engine.
   (`POST /conductor/sync`, `POST /conductor/route`, `POST /conductor/requeue`),
   `pnpm conductor sync|route`. See "Conductor" below.
 - Approval view: `app/static/index.html`, `app/src/approvals.ts`, `engine/src/server.ts`
-  (`GET /conductor/queue`; `POST /conductor/approve`, `/reassign`, `/effort`, `/send-back`,
-  `/requeue`), `engine/src/conductor/approval.ts`. Sync runs sync then route.
+  (`GET /conductor/queue`; `POST /conductor/approve`, `/unapprove`, `/reassign`, `/effort`,
+  `/send-back`, `/requeue`), `engine/src/conductor/approval.ts`. Sync runs sync then route.
 
 ## Settings file
 `~/.istack/settings`, or `ISTACK_SETTINGS`: one `key=value` per line, shared with Alfred's
@@ -193,13 +194,19 @@ process calls the engine.
     changes `state`, so relabelling alone doesn't requeue.
 - Approval (`approval.ts`): `GET /conductor/queue` lists the repo's `awaiting_approval`,
   `approved` and `needs_user` tickets with their routes, and the `choices` a ticket may be
-  reassigned to: each model of each agent that can take work (on, with an adapter).
-  - Each decision (approve, reassign, effort, send back, and requeue) runs in `onTicket`: one
-    `BEGIN IMMEDIATE` transaction that reads the ticket, refuses (`Refusal`, mapped to its HTTP
-    status) unless it is still in the expected state, and only then writes. So a ticket that
-    moved since the user saw it answers 409 and is never overwritten, even by another process.
-  - Approve also refuses (409) a ticket whose `github` isn't `open`, so a stale queue can't
-    approve a closed issue. Reassign takes an agent and a model key, refused (400) unless it is
+  reassigned to: each model of each agent that can take work (on, with an adapter). Each waiting
+  ticket carries a `version` (`routeVersion`: a hash of its route's agent, model, effort and
+  budget).
+  - Each decision (approve, un-approve, reassign, effort, send back, and requeue) runs in
+    `onTicket` (`store.ts`): one `BEGIN IMMEDIATE` transaction that reads the ticket, refuses
+    (`Refusal`, mapped to its HTTP status) unless it is still in the expected state, and only
+    then writes. So a ticket that moved since the user saw it answers 409 and is never
+    overwritten, even by another process. Decisions name a ticket of the engine's repo only (400
+    otherwise).
+  - Approve sends the `version` the user saw, and refuses (409) when the route changed since,
+    when its agent can no longer take work (switched off, or no adapter), or when its `github`
+    isn't `open`, so a stale queue can't approve something other than what was shown. Un-approve
+    moves an `approved` ticket back to `awaiting_approval`, route unchanged. Reassign takes an agent and a model key, refused (400) unless it is
     one of the choices; effort is low, medium or high only. Both keep the state and append to the
     reason ("reassigned by the user to claude-code/hard_design", "effort high, set by the user").
     Send back moves to `needs_user` with the reason "sent back by the user; it was: …".
@@ -211,10 +218,10 @@ process calls the engine.
   | `new` | `awaiting_approval` | routed (2) |
   | `new` | `needs_user` | too big to route (size L, larger or none), or no agent available (2) |
   | `awaiting_approval` | `approved` | the user approves; reassigning agent or effort keeps the state (3) |
-  | `awaiting_approval` | `needs_user` | the user sends it back (3) |
+  | `awaiting_approval` | `needs_user` | the user sends it back, or a route pass after its labels changed finds it too big or with no agent (3) |
   | `awaiting_approval` | `new` | withdrawn: its issue closed, lost its label or is gone (2) |
   | `approved` | `running` | a run starts, within concurrency and the daily cap (4) |
-  | `approved` | `awaiting_approval` | rerouted before it starts, e.g. its agent was switched off (2-4) |
+  | `approved` | `awaiting_approval` | the user un-approves it (3), or rerouted before it starts, e.g. its agent was switched off (4) |
   | `running` | `in_review` | the run opened a PR (4) |
   | `running`, `in_review` | `awaiting_approval` | a failed run or a PR closed unmerged, below `max_failed_attempts`: a retry route (4) |
   | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
@@ -232,9 +239,10 @@ process calls the engine.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
   and no new windows; it reaches the engine only through `window.istack` and the main process.
   The one exception: a link to a GitHub issue (`https://github.com/<owner>/<name>/issues/<n>`,
-  checked in `app/src/main.ts`) opens in the user's browser.
+  exactly, by `isIssueUrl` in `app/src/issue-link.ts`) opens in the user's browser.
 - The engine listens on 127.0.0.1 only, refuses requests whose Host isn't 127.0.0.1 or localhost,
-  requires `application/json` on writes, and sends no CORS headers, so web pages can't drive it.
+  requires `application/json` on writes (a JSON object; anything else answers 400), and sends no
+  CORS headers, so web pages can't drive it.
 - Settings writes keep the file's other lines (blank ones too) and replace it atomically, with a
   temp file per write. Writes are locked across processes: the engine and `voice-mode.sh` each
   hold a `<settings>.lock` folder (made with `mkdir`, which is atomic) while they read, change and

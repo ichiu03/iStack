@@ -17,8 +17,7 @@ import {
   readRoutingTable,
 } from "../registry.ts";
 import { readAgentChoices, readEffort } from "../settings.ts";
-import { onTicket } from "./approval.ts";
-import type { TicketStore } from "./store.ts";
+import { onTicket, type TicketStore } from "./store.ts";
 
 /** Agents the conductor can run. Any other counts as off, so its tickets go to the fallback. */
 export const ADAPTERS: readonly string[] = ["claude-code"];

@@ -28,6 +28,7 @@ import {
   putVoice,
   syncQueue,
 } from "./engine-client.ts";
+import { isIssueUrl } from "./issue-link.ts";
 import { launchMode } from "./launch-mode.ts";
 
 // Built to dist/app/src/main.js; the repo root is three folders up.
@@ -81,6 +82,7 @@ handle("conductor:queue", async () => getQueue(await url()));
 handle("conductor:sync", async () => syncQueue(await url()));
 const DECISIONS: readonly Decision[] = [
   "conductorApprove",
+  "conductorUnapprove",
   "conductorReassign",
   "conductorEffort",
   "conductorSendBack",
@@ -90,9 +92,6 @@ handle("conductor:decide", async (decision: Decision, key: TicketKey, extra?: ob
   if (!DECISIONS.includes(decision)) throw new Error(`no decision "${decision}"`);
   return decide(await url(), decision, key, extra);
 });
-
-/** The one kind of page the window may open, in the user's browser: a GitHub issue. */
-const ISSUE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/;
 
 const mode = launchMode(process.env, process.platform);
 if (mode.accessory) app.setActivationPolicy("accessory");
@@ -114,7 +113,11 @@ app.whenReady().then(() => {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   // The window itself opens nothing; a ticket's link to its GitHub issue goes to the browser.
   window.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (ISSUE_URL.test(target)) shell.openExternal(target);
+    if (isIssueUrl(target)) {
+      shell.openExternal(target).catch((error: Error) => {
+        console.error(`Couldn't open ${target} in the browser: ${error.message}`);
+      });
+    }
     return { action: "deny" };
   });
   if (!mode.takeFocus) window.once("ready-to-show", () => window.showInactive());
