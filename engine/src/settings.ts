@@ -18,15 +18,18 @@ async function readSetting(file: string, key: string): Promise<string | undefine
 // Other processes (Alfred's voice-mode.sh) write the file too. Every writer holds the lock, a
 // `<file>.lock` folder (mkdir is atomic in bash and Node alike), while it reads, changes and swaps
 // the file in. voice-mode.sh uses the same lock and the same timings: keep them in step.
-export const LOCK_STALE_MS = 5_000; // a write takes milliseconds; an older lock is a crashed writer's
-const LOCK_WAIT_MS = 10_000; // then give up rather than write unlocked
-const LOCK_RETRY_MS = 10;
+// Breaking a stale lock is best-effort: two writers breaking the same one at once could both go on.
+export const lockTimings = {
+  staleMs: 5_000, // a write takes milliseconds; an older lock is a crashed writer's
+  waitMs: 10_000, // then give up rather than write unlocked
+  retryMs: 10,
+};
 
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
 async function isStale(lock: string): Promise<boolean> {
   try {
-    return Date.now() - (await stat(lock)).mtimeMs > LOCK_STALE_MS;
+    return Date.now() - (await stat(lock)).mtimeMs > lockTimings.staleMs;
   } catch (error) {
     if (errorCode(error) === "ENOENT") return false; // just released: try again
     throw error;
@@ -45,11 +48,17 @@ async function tryLock(lock: string): Promise<boolean> {
 }
 
 async function takeLock(lock: string): Promise<void> {
-  const deadline = Date.now() + LOCK_WAIT_MS;
+  const deadline = Date.now() + lockTimings.waitMs;
   while (!(await tryLock(lock))) {
-    if (await isStale(lock)) await rmdir(lock).catch(() => {});
-    else if (Date.now() > deadline) throw new Error(`${lock} is held by another writer`);
-    else await sleep(LOCK_RETRY_MS);
+    if (Date.now() > deadline) throw new Error(`${lock} is held by another writer`);
+    // A stale lock that can't be removed (not empty, say) still ends at the deadline.
+    const broken =
+      (await isStale(lock)) &&
+      (await rmdir(lock).then(
+        () => true,
+        () => false,
+      ));
+    if (!broken) await sleep(lockTimings.retryMs);
   }
 }
 

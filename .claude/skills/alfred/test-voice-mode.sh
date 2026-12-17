@@ -37,4 +37,8 @@ check "on releases the lock" '[ ! -e "$lock" ]'
 mkdir "$lock"; touch -t 202001010000 "$lock"
 vm off >/dev/null; rc=$?; out="$(vm)"
 check "on|off breaks a lock left by a crashed writer" '[ $rc -eq 0 ] && [ "$out" = off ] && [ ! -e "$lock" ]'
+printf 'voice=off\n' > "$ISTACK_SETTINGS"; mkdir "$lock"; touch "$lock/stray"; touch -t 202001010000 "$lock"
+out="$(ISTACK_SETTINGS_LOCK_WAIT=1 vm on)"; rc=$?; after="$(cat "$ISTACK_SETTINGS")"
+check "a stale lock it can't remove fails at the deadline and leaves the lock and file alone" '[ $rc -eq 1 ] && [ -e "$lock/stray" ] && [ "$after" = voice=off ]'
+rm -rf "$lock"
 exit $fail

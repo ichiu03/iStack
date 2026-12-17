@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, rmdir, utimes, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, rmdir, utimes, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { tempSettingsFile } from "../../test-support/helpers.ts";
 import { engineLogPath, settingsPath } from "../src/api.ts";
 import {
-  LOCK_STALE_MS,
+  lockTimings,
   readAgentChoices,
   readEffort,
   readVoice,
@@ -120,6 +120,10 @@ describe("agent choices", () => {
 
 describe("the lock shared with voice-mode.sh", () => {
   const lock = () => `${file}.lock`;
+  const makeStale = async (path: string) => {
+    const old = (Date.now() - lockTimings.staleMs - 1_000) / 1000;
+    await utimes(path, old, old);
+  };
 
   it("waits while another writer holds the lock, then writes and releases it", async () => {
     await mkdir(lock());
@@ -134,10 +138,25 @@ describe("the lock shared with voice-mode.sh", () => {
 
   it("breaks a lock left behind by a crashed writer", async () => {
     await mkdir(lock());
-    const old = (Date.now() - LOCK_STALE_MS - 1_000) / 1000;
-    await utimes(lock(), old, old);
+    await makeStale(lock());
     await writeEffort(file, "high");
     expect(await readFile(file, "utf8")).toBe("effort=high\n");
     await expect(access(lock())).rejects.toThrow();
+  });
+
+  it("gives up at the deadline on a stale lock it can't remove, and later writes still go", async () => {
+    const { waitMs } = lockTimings;
+    lockTimings.waitMs = 200;
+    try {
+      await mkdir(lock());
+      await writeFile(join(lock(), "stray"), "");
+      await makeStale(lock());
+      await expect(writeVoice(file, "on")).rejects.toThrow("held by another writer");
+      await rm(lock(), { recursive: true });
+      await writeVoice(file, "off");
+      expect(await readFile(file, "utf8")).toBe("voice=off\n");
+    } finally {
+      lockTimings.waitMs = waitMs;
+    }
   });
 });
