@@ -53,4 +53,6 @@ The orchestrator folds agents' doc notes in here at the end of each phase. Keep 
   `app.asar` (`app/src/main.ts`). Never turn off Electron's RunAsNode fuse (`electronFuses`
   in `package.json`), or the packaged engine won't start. The engine imports only `node:`
   built-ins, so the bundle carries no `node_modules`; adding a runtime dependency to the
-  engine means adding it to electron-builder's `files` list.
+  engine means adding it to electron-builder's `files` list. `.istack/agents.yaml` is in that list
+  too, because the engine reads it at run time; any other repo file the engine reads at run time
+  must be added there as well, or the packaged app won't find it.
