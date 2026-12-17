@@ -34,8 +34,11 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
   is re-run on every router, prompt or model change.
 - **Upkeep:** a scheduled loop for cleanup PRs, docs freshness, and turning repeat failures into
   lint rules, then hooks, then reviewer rules, and prose last.
-- **Pluggable:** narrow ports for tracker, worker, reviewer and usage. Build one adapter per port,
-  and add more when a tool is actually chosen.
+- **Pluggable:** every layer is tool-agnostic. Narrow ports for tracker (GitHub Issues, Jira,
+  Linear), code host and CI, worker, reviewer and usage; the rest of iStack only speaks the port's
+  common format. Build one adapter per port, and add more when a tool is actually chosen. Where a
+  tool is configured per workplace (Jira fields and statuses), the mapping is a setting on that
+  machine, never in this repo, so iStack runs the same on any laptop.
 
 ## Non-goals
 - A product for outside users. It's personal first, and teammates may install it.
@@ -77,4 +80,7 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
   where it's needed rather than on rework.
 - 2026-12-16: The repo is public, so no employer names, product details or project data live in it.
 - 2026-12-16: Launch with Anthropic (Claude Code) and OpenAI (Codex). Devin is registered but off.
+- 2026-12-17: Every layer is agnostic: trackers, code hosts, agents and reviewers sit behind
+  adapters (GitHub first, Jira when needed), so iStack can run on another machine against other tools.
+- 2026-12-17: Codex waits until I have a Codex subscription; Claude Code is the only worker for now.
 - Research behind these: `reports/iStack software factory landscape.md`.
