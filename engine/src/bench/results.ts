@@ -1,0 +1,173 @@
+// The benchmark's results file (`results.jsonl` beside a run's own ledger; docs/plans/benchmark-v1.md):
+// the bench-only facts about each attempt, so the ledger's v1 schema doesn't change. The harness
+// appends an `attempt` line per attempt; the blinded review page appends a `review` line for each
+// item the user times. Like the ledger, reading fails on any line it can't trust, naming it.
+import type { TranscriptQuery, TranscriptReader } from "../ledger/claude-code.ts";
+import {
+  amount,
+  type Check,
+  checkedLine,
+  count,
+  nullable,
+  oneOf,
+  type Tokens,
+  text,
+  texts,
+  time,
+  tokens,
+} from "../ledger/ledger.ts";
+import { type PricedUsage, type PriceTable, priceUsage } from "../ledger/prices.ts";
+import { readLines } from "../lines.ts";
+import { grade } from "./grade.ts";
+
+export const RESULTS_VERSION = 1;
+
+/** (a) iStack's pipeline, (b) plain Claude Code, (c) iStack with the routing judge's pick. */
+export const ARMS = ["istack", "control", "shadow"] as const;
+export type Arm = (typeof ARMS)[number];
+
+export const CHECK_RESULTS = ["pass", "fail"] as const;
+export type CheckResult = (typeof CHECK_RESULTS)[number];
+
+/** The isolated reviewer's answer; "unknown" counts as not resolved. */
+export const VERDICTS = ["ship", "fix", "unknown"] as const;
+export type Verdict = (typeof VERDICTS)[number];
+
+/** The user's own verdict in the blinded review. */
+export const USER_VERDICTS = ["ship", "fix", "reject"] as const;
+export type UserVerdict = (typeof USER_VERDICTS)[number];
+
+/** Names one attempt: a golden case, an arm, a repeat (from 1) and the try within it (1, or 2 for the retry). */
+export interface AttemptKey {
+  case: string;
+  arm: Arm;
+  repeat: number;
+  attempt: number;
+}
+
+/** One attempt, as the harness writes it. Numbers, labels, ids and paths only: never transcript text. */
+export interface AttemptResult extends AttemptKey {
+  v: typeof RESULTS_VERSION;
+  kind: "attempt";
+  recorded_at: string;
+  run: string;
+  /** The golden case's hidden tests (FAIL_TO_PASS) on the attempt's final commit, fresh checkout. */
+  hidden_tests: CheckResult;
+  /** The base commit's existing suite (PASS_TO_PASS), flaky tests listed in meta.yaml left out. */
+  suite: CheckResult;
+  /** The test guard: "pass" when it found no edit or deletion of an existing test the ticket didn't ask for. */
+  guard: CheckResult;
+  /** The transcript named the source PR, the fix commit or the repo's URL: the attempt is void. */
+  leak: boolean;
+  verdict: Verdict;
+  /** grade() of the fields above; reading refuses a line where it disagrees. */
+  resolved: boolean;
+  /** List-price dollars, from the transcript through the ledger's reader and price table. */
+  usd: number;
+  tokens: Tokens;
+  wall_clock_s: number;
+  sessions: string[];
+  /** The attempt's final diff, a file path relative to the results file; null if it made none. */
+  diff: string | null;
+  /** Set by a later `review` line; the harness writes null. */
+  review_minutes: number | null;
+  user_verdict: UserVerdict | null;
+}
+
+/** The user's timed, blinded review of one attempt. The latest one per attempt wins. */
+export interface ReviewResult extends AttemptKey {
+  v: typeof RESULTS_VERSION;
+  kind: "review";
+  recorded_at: string;
+  minutes: number;
+  verdict: UserVerdict;
+}
+
+export type ResultLine = AttemptResult | ReviewResult;
+
+const positive: Check = (v) => count(v) && (v as number) >= 1;
+
+const KEY_FIELDS: Record<keyof AttemptKey, Check> = {
+  case: text,
+  arm: oneOf(ARMS),
+  repeat: positive,
+  attempt: positive,
+};
+
+const check = oneOf(CHECK_RESULTS);
+const userVerdict = oneOf(USER_VERDICTS);
+
+const FIELDS: Record<ResultLine["kind"], Record<string, Check>> = {
+  attempt: {
+    v: count,
+    kind: text,
+    recorded_at: time,
+    run: text,
+    ...KEY_FIELDS,
+    hidden_tests: check,
+    suite: check,
+    guard: check,
+    leak: (v) => typeof v === "boolean",
+    verdict: oneOf(VERDICTS),
+    resolved: (v) => typeof v === "boolean",
+    usd: amount,
+    tokens,
+    wall_clock_s: amount,
+    sessions: texts,
+    diff: nullable(text),
+    review_minutes: nullable(amount),
+    user_verdict: nullable(userVerdict),
+  },
+  review: {
+    v: count,
+    kind: text,
+    recorded_at: time,
+    ...KEY_FIELDS,
+    minutes: amount,
+    verdict: userVerdict,
+  },
+};
+
+export function keyOf({ case: id, arm, repeat, attempt }: AttemptKey): string {
+  return JSON.stringify([id, arm, repeat, attempt]);
+}
+
+function parseResult(line: string, number: number): ResultLine {
+  const result = checkedLine<ResultLine>("Results", RESULTS_VERSION, FIELDS, line, number);
+  if (result.kind === "attempt" && result.resolved !== grade(result)) {
+    throw new Error(
+      `Results line ${number}: "resolved" is ${result.resolved} but the checks say ${grade(result)}. Fix or remove it by hand; nothing was changed.`,
+    );
+  }
+  return result;
+}
+
+export async function readResults(path: string): Promise<ResultLine[]> {
+  return (await readLines(path)).map((line, index) => parseResult(line, index + 1));
+}
+
+/** Each attempt (the latest line per key), with the latest review of it folded in. */
+export function foldResults(lines: ResultLine[]): AttemptResult[] {
+  const attempts = new Map<string, AttemptResult>();
+  for (const line of lines) {
+    const key = keyOf(line);
+    if (line.kind === "attempt") {
+      attempts.set(key, { ...line });
+      continue;
+    }
+    const attempt = attempts.get(key);
+    if (!attempt) continue;
+    attempt.review_minutes = line.minutes;
+    attempt.user_verdict = line.verdict;
+  }
+  return [...attempts.values()];
+}
+
+/** An attempt's tokens, dollars, wall clock and sessions, read the ledger's way (subagents included). */
+export async function measureAttempt(
+  reader: TranscriptReader,
+  prices: PriceTable,
+  query: TranscriptQuery,
+): Promise<PricedUsage> {
+  return priceUsage(prices, await reader.read(query));
+}
