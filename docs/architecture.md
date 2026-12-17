@@ -39,9 +39,14 @@ process calls the engine.
 - `app/src/`: the Electron app. `main.ts` (main process), `engine-client.ts` (find, start and call
   the engine), `preload.cts` (exposes `window.istack`), `bridge.ts` (that bridge's types),
   `renderer.ts` (the window's script), `approvals.ts` (the approval view, loaded by
-  `renderer.ts`), `launch-mode.ts` (whether a launch may take focus), `issue-link.ts` (the
-  one URL the window may open).
-- `app/static/`: the window's HTML and CSS.
+  `renderer.ts`), `nav.ts` (the shell's section links, loaded by `renderer.ts`), `launch-mode.ts`
+  (whether a launch may take focus), `issue-link.ts` (the one URL the window may open).
+- `app/static/`: the window's HTML and CSS. `tokens.css` holds the design tokens (colours, type,
+  spacing, radii, shadows, motion) from `docs/design/direction-cb.html`, light and dark by
+  `prefers-color-scheme`; `style.css` styles everything from them, and every animation or
+  transition takes its duration from a `--dur-*` token, which Reduce Motion sets to zero.
+  The window is one page: the section links scroll, so every control stays reachable (the e2e
+  tests use them all without navigating).
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
