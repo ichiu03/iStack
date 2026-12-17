@@ -1,6 +1,13 @@
-import type { Settings } from "../../engine/src/api.ts";
+import type {
+  AgentSwitches,
+  Effort,
+  EffortSetting,
+  LedgerReport,
+  ReportWindow,
+  Settings,
+} from "../../engine/src/api.ts";
 import type { IstackBridge } from "./bridge.ts";
-import type { EngineConnection } from "./engine-client.ts";
+import type { EngineConnection, LedgerView } from "./engine-client.ts";
 
 type ConnectionSource = EngineConnection["source"];
 
@@ -16,15 +23,130 @@ const HOW: Record<ConnectionSource, string> = {
   replaced: "replaced an outdated engine",
 };
 
-const status = document.getElementById("status") as HTMLElement;
-const voice = document.getElementById("voice") as HTMLInputElement;
-const hint = document.getElementById("voice-hint") as HTMLElement;
+const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const status = byId("status");
+const voice = byId<HTMLInputElement>("voice");
+const voiceHint = byId("voice-hint");
+const agents = byId<HTMLFieldSetElement>("agents");
+const agentsLegend = agents.querySelector("legend") as HTMLLegendElement;
+const agentsHint = byId("agents-hint");
+const effort = byId<HTMLFieldSetElement>("effort");
+const effortHint = byId("effort-hint");
+const ledgerWindow = byId<HTMLFieldSetElement>("ledger-window");
+const report = byId("ledger-report");
+
+const message = (error: unknown) => (error as Error).message;
+
+/** Loads a control's saved state; a failure shows in its hint and leaves it disabled. */
+async function load<T>(hint: HTMLElement, request: () => Promise<T>, show: (saved: T) => void) {
+  try {
+    show(await request());
+  } catch (error) {
+    hint.textContent = `Couldn't load: ${message(error)}`;
+  }
+}
+
+/** Saves through the engine, then shows what it saved; on failure undoes the click and says why. */
+async function save<T>(
+  control: HTMLInputElement | HTMLFieldSetElement,
+  hint: HTMLElement,
+  request: () => Promise<T>,
+  show: (saved: T) => void,
+  undo: () => void,
+) {
+  control.disabled = true;
+  try {
+    hint.textContent = "";
+    show(await request());
+  } catch (error) {
+    undo();
+    hint.textContent = `Couldn't save: ${message(error)}`;
+  }
+  control.disabled = false;
+}
 
 // Always show what the engine saved, never what we hoped to save.
 function showVoice(settings: Settings): void {
   voice.checked = settings.voice === "on";
   voice.disabled = false;
-  hint.textContent = settings.voice === "unset" ? "Not set yet: Alfred will ask." : "";
+  voiceHint.textContent = settings.voice === "unset" ? "Not set yet: Alfred will ask." : "";
+}
+
+function agentSwitch({ name, enabled }: AgentSwitches["agents"][number]): HTMLLabelElement {
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  const text = document.createElement("span");
+  label.className = "setting";
+  input.type = "checkbox";
+  input.checked = enabled;
+  input.dataset.agent = name;
+  text.textContent = name;
+  label.append(input, text);
+  return label;
+}
+
+function showAgents(saved: AgentSwitches): void {
+  agents.replaceChildren(agentsLegend, ...saved.agents.map(agentSwitch));
+  agents.disabled = false;
+}
+
+let savedEffort: Effort;
+
+function showEffort(saved: EffortSetting): void {
+  savedEffort = saved.effort;
+  for (const radio of effort.querySelectorAll("input"))
+    radio.checked = radio.value === saved.effort;
+  effort.disabled = false;
+}
+
+function cell(tag: "p" | "th" | "td", text: string, className = ""): HTMLElement {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  element.className = className;
+  return element;
+}
+
+/** The report as `pnpm ledger report` prints it: heading, notes, then one table per section. */
+function reportView({ heading, notes, columns, sections }: LedgerReport): HTMLElement[] {
+  const title = cell("p", heading);
+  title.dataset.testid = "ledger-heading";
+  const tables = sections.map((section) => {
+    const table = document.createElement("table");
+    table.createCaption().textContent = section.title;
+    table
+      .createTHead()
+      .insertRow()
+      .append(...columns.map((column) => cell("th", column)));
+    const body = table.createTBody();
+    for (const row of section.rows) body.insertRow().append(...row.map((text) => cell("td", text)));
+    return table;
+  });
+  return [title, ...notes.map((note) => cell("p", note, "hint")), ...tables];
+}
+
+function ledgerState(view: LedgerView): [string, HTMLElement[] | string] {
+  if (!view.ok) return ["error", `Couldn't read the ledger: ${view.error}`];
+  if (view.report.attempts === 0) return ["empty", "No attempts recorded yet"];
+  return ["filled", reportView(view.report)];
+}
+
+let ledgerRequest = 0;
+
+async function showLedger(): Promise<void> {
+  const chosen = ledgerWindow.querySelector("input:checked") as HTMLInputElement;
+  const shown = chosen.value as ReportWindow;
+  const request = ++ledgerRequest;
+  let view: LedgerView;
+  try {
+    view = await window.istack.ledgerReport(shown);
+  } catch (error) {
+    view = { ok: false, error: message(error) };
+  }
+  if (request !== ledgerRequest) return; // a later choice is on its way
+  const [state, content] = ledgerState(view);
+  if (typeof content === "string") report.textContent = content;
+  else report.replaceChildren(...content);
+  Object.assign(report.dataset, { state, window: shown });
 }
 
 async function connect(): Promise<void> {
@@ -36,18 +158,51 @@ async function connect(): Promise<void> {
   }
   Object.assign(status.dataset, { state: "connected", source: state.source, pid: state.pid });
   status.textContent = `Connected to the engine at ${state.url} (${HOW[state.source]}, pid ${state.pid})`;
-  showVoice(await window.istack.getSettings());
+  await Promise.all([
+    load(voiceHint, window.istack.getSettings, showVoice),
+    load(agentsHint, window.istack.getAgents, showAgents),
+    load(effortHint, window.istack.getEffort, showEffort),
+    showLedger(),
+  ]);
 }
 
-voice.addEventListener("change", async () => {
-  voice.disabled = true;
-  try {
-    showVoice(await window.istack.setVoice(voice.checked ? "on" : "off"));
-  } catch (error) {
-    voice.checked = !voice.checked;
-    voice.disabled = false;
-    hint.textContent = `Couldn't save: ${(error as Error).message}`;
-  }
+voice.addEventListener("change", () =>
+  save(
+    voice,
+    voiceHint,
+    () => window.istack.setVoice(voice.checked ? "on" : "off"),
+    showVoice,
+    () => {
+      voice.checked = !voice.checked;
+    },
+  ),
+);
+
+agents.addEventListener("change", (event) => {
+  const input = event.target as HTMLInputElement;
+  const name = input.dataset.agent as string;
+  save(
+    agents,
+    agentsHint,
+    () => window.istack.setAgent(name, input.checked),
+    showAgents,
+    () => {
+      input.checked = !input.checked;
+    },
+  );
 });
+
+effort.addEventListener("change", (event) => {
+  const chosen = (event.target as HTMLInputElement).value as Effort;
+  save(
+    effort,
+    effortHint,
+    () => window.istack.setEffort(chosen),
+    showEffort,
+    () => showEffort({ effort: savedEffort }),
+  );
+});
+
+ledgerWindow.addEventListener("change", showLedger);
 
 connect();

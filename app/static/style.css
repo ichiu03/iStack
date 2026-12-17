@@ -6,7 +6,7 @@
 }
 
 main {
-  max-width: 28rem;
+  max-width: 44rem;
   margin: 2rem auto;
   padding: 0 1.5rem;
 }
@@ -47,4 +47,72 @@ h1 {
   margin: 0.3rem 0 0;
   color: gray;
   font-size: 0.9rem;
+}
+
+.group {
+  border: none;
+  padding: 0;
+  margin: 1.5rem 0 0;
+}
+
+.group legend {
+  padding: 0;
+  margin-bottom: 0.3rem;
+  font-weight: 600;
+}
+
+.group .setting {
+  margin-top: 0.3rem;
+  font-weight: normal;
+}
+
+.choices {
+  display: flex;
+  gap: 1.2rem;
+}
+
+.choices label {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin: 2rem 0 0.5rem;
+}
+
+#ledger-window {
+  border: none;
+  padding: 0;
+  margin: 0 0 0.8rem;
+}
+
+#ledger-report[data-state="error"] {
+  color: #d64545;
+}
+
+#ledger-report table {
+  border-collapse: collapse;
+  margin: 0 0 1rem;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+#ledger-report caption {
+  text-align: left;
+  font-weight: 600;
+  padding: 0.4rem 0 0.2rem;
+}
+
+#ledger-report th,
+#ledger-report td {
+  text-align: left;
+  padding: 0.15rem 1rem 0.15rem 0;
+  white-space: nowrap;
+}
+
+#ledger-report th {
+  border-bottom: 1px solid gray;
+  font-weight: 600;
 }

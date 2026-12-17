@@ -14,3 +14,34 @@ export async function readLines(file: string): Promise<string[]> {
   if (lines.at(-1) === "") lines.pop();
   return lines;
 }
+
+/** A line of a small YAML file: `key: value` with its indent, or `key: null` for any other line. */
+export type YamlLine = { number: number; raw: string } & (
+  | { key: string; indent: number; value: string | undefined }
+  | { key: null }
+);
+
+/**
+ * The lines of a small, fixed-shape YAML file (the repo's `.istack/*.yaml`), blanks and comments
+ * left out. The engine has no YAML dependency: each reader checks its own file's shape.
+ */
+export function yamlLines(text: string): YamlLine[] {
+  const lines: YamlLine[] = [];
+  for (const [index, raw] of text.split("\n").entries()) {
+    const line = raw.replace(/(^|\s)#.*$/, "").trimEnd();
+    if (line === "") continue;
+    const match = /^( *)([\w.-]+):(?: (.+))?$/.exec(line);
+    const number = index + 1;
+    if (!match) {
+      lines.push({ number, raw, key: null });
+      continue;
+    }
+    const [, indent = "", key = "", value] = match;
+    lines.push({ number, raw, key, indent: indent.length, value });
+  }
+  return lines;
+}
+
+export function badYamlLine(file: string, line: YamlLine): Error {
+  return new Error(`${file} line ${line.number}: can't read "${line.raw.trim()}"`);
+}

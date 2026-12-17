@@ -9,6 +9,11 @@ const bridge: IstackBridge = {
   connection: () => invoke("engine:connection"),
   getSettings: () => invoke("settings:get"),
   setVoice: (voice) => invoke("settings:voice", voice),
+  getAgents: () => invoke("agents:get"),
+  setAgent: (name, enabled) => invoke("agents:set", name, enabled),
+  getEffort: () => invoke("effort:get"),
+  setEffort: (effort) => invoke("effort:set", effort),
+  ledgerReport: (window) => invoke("ledger:report", window),
 };
 
 contextBridge.exposeInMainWorld("istack", bridge);

@@ -78,6 +78,11 @@ export async function writeTranscript(
   return file;
 }
 
+/** Writes ledger rows as JSON Lines, one per line. */
+export async function writeLedger(file: string, rows: object[]): Promise<void> {
+  await writeFile(file, rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
+}
+
 export function attemptRow(over: Partial<AttemptRow> = {}): AttemptRow {
   return {
     v: 1,

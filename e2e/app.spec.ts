@@ -1,5 +1,5 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   type ElectronApplication,
@@ -9,7 +9,9 @@ import {
   test,
 } from "@playwright/test";
 import type { EngineConnection } from "../app/src/engine-client.ts";
+import type { ReportWindow } from "../engine/src/api.ts";
 import { engineHealth, freePort, tempSettingsFile } from "../test-support/helpers.ts";
+import { attemptRow, writeLedger } from "../test-support/ledger-fixtures.ts";
 
 const root = resolve(import.meta.dirname, "..");
 // ISTACK_APP runs the same tests against a packaged iStack.app (`pnpm e2e:mac`); by default they
@@ -21,6 +23,7 @@ const target = packagedApp
 
 let port: number;
 let settingsFile: string;
+let ledgerFile: string;
 let env: Record<string, string>;
 const apps: ElectronApplication[] = [];
 const engines: ChildProcess[] = [];
@@ -28,10 +31,13 @@ const engines: ChildProcess[] = [];
 test.beforeEach(async () => {
   port = await freePort();
   settingsFile = await tempSettingsFile();
+  // Never the user's real ledger: a temp path, missing unless a test writes a fixture there.
+  ledgerFile = join(settingsFile, "..", "ledger.jsonl");
   env = {
     ...process.env,
     ISTACK_ENGINE_PORT: String(port),
     ISTACK_SETTINGS: settingsFile,
+    ISTACK_LEDGER: ledgerFile,
     ISTACK_NO_FOCUS: "1", // never pull the user off the window they're in
   } as Record<string, string>;
 });
@@ -119,6 +125,9 @@ test("replaces an engine of another build", async () => {
   await exited;
 });
 
+/** The settings file's text, "" until the engine first writes it (expect.poll stops on a throw). */
+const savedSettings = () => readFile(settingsFile, "utf8").catch(() => "");
+
 test("voice-mode toggle saves through the engine and survives a restart", async () => {
   const first = await launchApp();
   const toggle = first.page.getByRole("checkbox", { name: "Voice mode" });
@@ -128,7 +137,7 @@ test("voice-mode toggle saves through the engine and survives a restart", async 
 
   await toggle.click();
   await expect(toggle).toBeChecked();
-  await expect.poll(() => readFile(settingsFile, "utf8")).toBe("voice=on\n");
+  await expect.poll(savedSettings).toBe("voice=on\n");
   // Stop the engine as well (first, as in afterEach), so the relaunch starts a fresh one that can
   // only learn the state from the file.
   await stopEngine();
@@ -139,5 +148,149 @@ test("voice-mode toggle saves through the engine and survives a restart", async 
   const toggleAgain = second.page.getByRole("checkbox", { name: "Voice mode" });
   await expect(toggleAgain).toBeChecked();
   await toggleAgain.click();
-  await expect.poll(() => readFile(settingsFile, "utf8")).toBe("voice=off\n");
+  await expect.poll(savedSettings).toBe("voice=off\n");
+});
+
+/** Closes the app and its engine, so a relaunch can only learn its state from the file. */
+async function restart(app: ElectronApplication) {
+  await stopEngine();
+  await app.close();
+  const next = await launchApp();
+  await expectConnected(next.page, "started");
+  return next;
+}
+
+test("agent switches start from the registry, and a flip saves and survives a restart", async () => {
+  const first = await launchApp();
+  await expectConnected(first.page, "started");
+  const agent = (page: Page, name: string) => page.getByRole("checkbox", { name, exact: true });
+  await expect(agent(first.page, "claude-code")).toBeChecked();
+  await expect(agent(first.page, "devin")).not.toBeChecked();
+  const codex = agent(first.page, "codex");
+  await expect(codex).toBeEnabled();
+  await expect(codex).toBeChecked();
+
+  await codex.click();
+  await expect(codex).not.toBeChecked();
+  await expect.poll(savedSettings).toBe("agent.codex=off\n");
+
+  const second = await restart(first.app);
+  await expect(agent(second.page, "codex")).not.toBeChecked();
+  await expect(agent(second.page, "claude-code")).toBeChecked();
+  await expect(agent(second.page, "devin")).not.toBeChecked();
+});
+
+test("default effort offers low, medium and high, starts at medium, and survives a restart", async () => {
+  const first = await launchApp();
+  await expectConnected(first.page, "started");
+  const efforts = first.page.getByRole("group", { name: "Default effort" }).getByRole("radio");
+  await expect(efforts).toHaveCount(3);
+  expect(
+    await efforts.evaluateAll((radios) => radios.map((r) => (r as HTMLInputElement).value)),
+  ).toEqual(["low", "medium", "high"]);
+  await expect(first.page.getByRole("radio", { name: "medium" })).toBeChecked();
+
+  await first.page.getByRole("radio", { name: "high" }).click();
+  await expect.poll(savedSettings).toBe("effort=high\n");
+
+  const second = await restart(first.app);
+  await expect(second.page.getByRole("radio", { name: "high" })).toBeChecked();
+  await expect(second.page.getByRole("radio", { name: "medium" })).not.toBeChecked();
+});
+
+/** `pnpm ledger report` for the test's ledger, split into the heading and each section's rows. */
+function cliReport(window: ReportWindow) {
+  const cli = join(root, "engine/src/ledger/cli.ts");
+  const out = execFileSync(process.execPath, [cli, "report", "--window", window], { env });
+  const [heading = "", ...rest] = out.toString().trim().split("\n");
+  const sections = rest
+    .join("\n")
+    .split("\n\n")
+    .slice(1)
+    .map((block) => block.split("\n").map((line) => line.split(/ {2,}/)));
+  return { heading, sections };
+}
+
+async function shownReport(page: Page) {
+  const report = page.getByTestId("ledger-report");
+  const heading = await report.getByTestId("ledger-heading").textContent();
+  const sections = await report.locator("table").evaluateAll((tables) =>
+    tables.map((table) => {
+      const title = table.querySelector("caption")?.textContent ?? "";
+      const rows = [...table.querySelectorAll("tr")].map((tr) =>
+        [...tr.children].map((cell) => cell.textContent ?? ""),
+      );
+      return [[title], ...rows];
+    }),
+  );
+  return { heading, sections };
+}
+
+test("the ledger panel shows the same groups and figures as pnpm ledger report", async () => {
+  const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  await writeLedger(ledgerFile, [
+    attemptRow({
+      pr: 1,
+      ticket: 1,
+      type: "docs",
+      usd: 0.8,
+      review_minutes: 3,
+      ended_at: daysAgo(20),
+    }),
+    attemptRow({ pr: 2, ticket: 2, usd: 3.1, review_minutes: 9, ended_at: daysAgo(10) }),
+    attemptRow({ pr: 3, ticket: 3, usd: 4.25, review_minutes: 12, ended_at: daysAgo(2) }),
+    attemptRow({
+      pr: 4,
+      ticket: 4,
+      type: "bugfix",
+      agent: "codex",
+      usd: 1.4,
+      review_minutes: 5,
+      ended_at: daysAgo(1),
+    }),
+    { v: 1, kind: "outcome", recorded_at: daysAgo(0.5), pr: 4, outcome: "reverted" },
+  ]);
+  const { page } = await launchApp();
+  await expectConnected(page, "started");
+  const report = page.getByTestId("ledger-report");
+  await expect(page.getByRole("radio", { name: "Last 7 days" })).toBeChecked();
+  for (const [label, window] of [
+    ["Last 7 days", "7d"],
+    ["Last 30 days", "30d"],
+    ["All time", "all"],
+  ] as const) {
+    await page.getByRole("radio", { name: label }).click();
+    await expect(report).toHaveAttribute("data-window", window);
+    await expect(report).toHaveAttribute("data-state", "filled");
+    expect(await shownReport(page)).toEqual(cliReport(window));
+  }
+  await page.getByRole("radio", { name: "Last 30 days" }).click();
+  await expect(report).toHaveAttribute("data-window", "30d");
+  await page.screenshot({ path: test.info().outputPath("ui-toggles.png"), fullPage: true });
+});
+
+test("the ledger panel says so when nothing is recorded yet", async () => {
+  const { page } = await launchApp(); // no ledger file at all
+  await expectConnected(page, "started");
+  const report = page.getByTestId("ledger-report");
+  await expect(report).toHaveAttribute("data-state", "empty");
+  await expect(report).toHaveText("No attempts recorded yet");
+
+  await writeFile(ledgerFile, "");
+  await page.getByRole("radio", { name: "All time" }).click();
+  await expect(report).toHaveAttribute("data-window", "all");
+  await expect(report).toHaveAttribute("data-state", "empty");
+  await expect(report).toHaveText("No attempts recorded yet");
+});
+
+test("a malformed ledger shows the reader's error, and the rest of the window still works", async () => {
+  await writeFile(ledgerFile, `${JSON.stringify(attemptRow())}\nnot json\n`);
+  const { page } = await launchApp();
+  await expectConnected(page, "started");
+  const report = page.getByTestId("ledger-report");
+  await expect(report).toHaveAttribute("data-state", "error");
+  await expect(report).toContainText("Ledger line 2: not valid JSON");
+  const voice = page.getByRole("checkbox", { name: "Voice mode" });
+  await voice.click();
+  await expect.poll(savedSettings).toBe("voice=on\n");
 });

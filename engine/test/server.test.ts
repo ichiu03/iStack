@@ -1,19 +1,44 @@
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { type IncomingMessage, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { tempSettingsFile } from "../../test-support/helpers.ts";
+import { attemptRow, writeLedger } from "../../test-support/ledger-fixtures.ts";
 import { ENGINE_NAME } from "../src/api.ts";
+import { buildReport } from "../src/ledger/report.ts";
 import { startEngine } from "../src/server.ts";
 
 let base: string;
 let settingsFile: string;
+let ledgerFile: string;
 let server: Server;
+
+const REGISTRY = `version: 1
+agents:
+  alpha:
+    enabled: true
+    strengths: [feature, bugfix]
+  beta:
+    enabled: false   # registered but off
+routing:
+  - name: default
+    agent: alpha
+`;
 
 beforeEach(async () => {
   settingsFile = await tempSettingsFile();
-  server = await startEngine({ port: 0, settingsFile, build: "test-build" });
+  ledgerFile = join(settingsFile, "..", "ledger.jsonl");
+  const registryFile = join(settingsFile, "..", "agents.yaml");
+  await writeFile(registryFile, REGISTRY);
+  server = await startEngine({
+    port: 0,
+    settingsFile,
+    ledgerFile,
+    registryFile,
+    build: "test-build",
+  });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterEach(() => new Promise<void>((done) => server.close(() => done())));
@@ -61,5 +86,121 @@ describe("engine HTTP API", () => {
 
   it("answers 404 for unknown paths", async () => {
     expect((await fetch(`${base}/nope`)).status).toBe(404);
+  });
+});
+
+const put = (path: string, body: unknown) =>
+  fetch(`${base}${path}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+const getJson = async (path: string) => (await fetch(`${base}${path}`)).json();
+const settingsText = () => readFile(settingsFile, "utf8");
+
+describe("agent switches", () => {
+  it("lists each registry agent, on or off as the registry says when nothing is saved", async () => {
+    expect(await getJson("/settings/agents")).toEqual({
+      agents: [
+        { name: "alpha", enabled: true },
+        { name: "beta", enabled: false },
+      ],
+    });
+  });
+
+  it("a saved choice wins over the registry", async () => {
+    await writeFile(settingsFile, "agent.alpha=off\nagent.beta=on\n");
+    expect(await getJson("/settings/agents")).toEqual({
+      agents: [
+        { name: "alpha", enabled: false },
+        { name: "beta", enabled: true },
+      ],
+    });
+  });
+
+  it("saves a switch as agent.<name>=on|off, keeping the other lines", async () => {
+    await writeFile(settingsFile, "voice=on\nfuture=1\n");
+    const res = await put("/settings/agents/alpha", { enabled: false });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      agents: [
+        { name: "alpha", enabled: false },
+        { name: "beta", enabled: false },
+      ],
+    });
+    expect(await settingsText()).toBe("voice=on\nfuture=1\nagent.alpha=off\n");
+    await put("/settings/agents/beta", { enabled: true });
+    expect(await settingsText()).toBe("voice=on\nfuture=1\nagent.alpha=off\nagent.beta=on\n");
+  });
+
+  it("rejects an agent the registry doesn't have, or a value that isn't true or false", async () => {
+    await writeFile(settingsFile, "voice=on\n");
+    expect((await put("/settings/agents/gamma", { enabled: true })).status).toBe(404);
+    expect((await put("/settings/agents/alpha", { enabled: "off" })).status).toBe(400);
+    expect(await settingsText()).toBe("voice=on\n");
+  });
+});
+
+describe("default effort", () => {
+  it("is medium when nothing is saved", async () => {
+    expect(await getJson("/settings/effort")).toEqual({ effort: "medium" });
+  });
+
+  it("saves low, medium or high as effort=, keeping the other lines", async () => {
+    await writeFile(settingsFile, "voice=off\nagent.beta=on\n");
+    const res = await put("/settings/effort", { effort: "high" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ effort: "high" });
+    expect(await settingsText()).toBe("voice=off\nagent.beta=on\neffort=high\n");
+    expect(await getJson("/settings/effort")).toEqual({ effort: "high" });
+  });
+
+  it("rejects any effort above high, or any other value, and leaves the file unchanged", async () => {
+    await writeFile(settingsFile, "effort=low\n");
+    for (const effort of ["max", "xhigh", "HIGH", "", null]) {
+      expect((await put("/settings/effort", { effort })).status).toBe(400);
+    }
+    expect(await settingsText()).toBe("effort=low\n");
+    expect(await getJson("/settings/effort")).toEqual({ effort: "low" });
+  });
+});
+
+describe("ledger report", () => {
+  const rows = [
+    attemptRow({ pr: 1, ticket: 1, agent: "codex", type: "docs", review_minutes: 4 }),
+    attemptRow({ pr: 2, ticket: 2, usd: 3, review_minutes: 6 }),
+  ];
+
+  it("answers with the report code's own figures, not its text", async () => {
+    await writeLedger(ledgerFile, rows);
+    const body = await getJson("/ledger/report?window=all");
+    const expected = buildReport(rows, "all", new Date());
+    expect(body).toEqual({
+      ...expected,
+      heading: expect.stringMatching(/^Ledger report: all time/),
+    });
+    expect(body.attempts).toBe(2);
+    expect(body.sections[1].rows).toEqual([
+      ["claude-code", "1", "1", "6.0", "$3.00", "0.0% ok"],
+      ["codex", "1", "1", "4.0", "$1.00", "0.0% ok"],
+    ]);
+  });
+
+  it("counts no attempts when the ledger is missing or empty", async () => {
+    expect((await getJson("/ledger/report?window=7d")).attempts).toBe(0);
+    await writeFile(ledgerFile, "");
+    expect((await getJson("/ledger/report?window=30d")).attempts).toBe(0);
+  });
+
+  it("passes on the reader's error, naming the line, for a malformed ledger", async () => {
+    await writeFile(ledgerFile, `${JSON.stringify(rows[0])}\n{not json\n`);
+    const res = await fetch(`${base}/ledger/report?window=all`);
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toMatch(/^Ledger line 2: not valid JSON/);
+  });
+
+  it("rejects a window other than 7d, 30d or all", async () => {
+    expect((await fetch(`${base}/ledger/report?window=9d`)).status).toBe(400);
+    expect((await fetch(`${base}/ledger/report`)).status).toBe(400);
   });
 });

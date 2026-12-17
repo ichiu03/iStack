@@ -1,12 +1,26 @@
 import { writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createTcpServer, type Server, type Socket } from "node:net";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startEngine } from "../../engine/src/server.ts";
 import { freePort, tempSettingsFile } from "../../test-support/helpers.ts";
-import { type EnsureOptions, ensureEngine, getSettings, putVoice } from "../src/engine-client.ts";
+import { attemptRow, writeLedger } from "../../test-support/ledger-fixtures.ts";
+import {
+  type EnsureOptions,
+  ensureEngine,
+  getAgents,
+  getEffort,
+  getReport,
+  getSettings,
+  putAgent,
+  putEffort,
+  putVoice,
+} from "../src/engine-client.ts";
 
 const BUILD = "current-build";
+const REGISTRY = resolve(import.meta.dirname, "../../.istack/agents.yaml");
+let ledgerFile: string;
 const servers: Server[] = [];
 const sockets: Socket[] = [];
 afterEach(async () => {
@@ -15,7 +29,15 @@ afterEach(async () => {
 });
 
 async function engineOn(port: number, build = BUILD): Promise<Server> {
-  const server = await startEngine({ port, settingsFile: await tempSettingsFile(), build });
+  const settingsFile = await tempSettingsFile();
+  ledgerFile = join(settingsFile, "..", "ledger.jsonl");
+  const server = await startEngine({
+    port,
+    settingsFile,
+    ledgerFile,
+    registryFile: REGISTRY,
+    build,
+  });
   servers.push(server);
   return server;
 }
@@ -109,5 +131,38 @@ describe("settings calls", () => {
     expect(await getSettings(url)).toEqual({ voice: "unset" });
     expect(await putVoice(url, "on")).toEqual({ voice: "on" });
     expect(await getSettings(url)).toEqual({ voice: "on" });
+  });
+});
+
+describe("control and ledger calls", () => {
+  async function engineUrl() {
+    const port = await freePort();
+    await engineOn(port);
+    return `http://127.0.0.1:${port}`;
+  }
+
+  it("reads and saves agent switches and the default effort through the engine", async () => {
+    const url = await engineUrl();
+    const devinOff = { name: "devin", enabled: false };
+    expect((await getAgents(url)).agents).toContainEqual(devinOff);
+    expect((await putAgent(url, "codex", false)).agents).toContainEqual({
+      name: "codex",
+      enabled: false,
+    });
+    expect(await getEffort(url)).toEqual({ effort: "medium" });
+    expect(await putEffort(url, "low")).toEqual({ effort: "low" });
+    await expect(putEffort(url, "max" as "low")).rejects.toThrow(/Engine answered 400/);
+  });
+
+  it("returns the ledger report, or the reader's error instead of throwing", async () => {
+    const url = await engineUrl();
+    await writeLedger(ledgerFile, [attemptRow()]);
+    const view = await getReport(url, "all");
+    expect(view.ok && view.report.attempts).toBe(1);
+    await writeFile(ledgerFile, "{}\n");
+    expect(await getReport(url, "all")).toEqual({
+      ok: false,
+      error: expect.stringMatching(/^Ledger line 1: unknown schema version/),
+    });
   });
 });

@@ -16,6 +16,29 @@
         <span>Voice mode</span>
       </label>
       <p id="voice-hint" class="hint"></p>
+
+      <fieldset id="agents" class="group" disabled>
+        <legend>Agents</legend>
+      </fieldset>
+      <p id="agents-hint" class="hint"></p>
+
+      <fieldset id="effort" class="group choices" disabled>
+        <legend>Default effort</legend>
+        <label><input type="radio" name="effort" value="low" /> low</label>
+        <label><input type="radio" name="effort" value="medium" /> medium</label>
+        <label><input type="radio" name="effort" value="high" /> high</label>
+      </fieldset>
+      <p id="effort-hint" class="hint"></p>
+
+      <section class="ledger" aria-labelledby="ledger-title">
+        <h2 id="ledger-title">Ledger</h2>
+        <fieldset id="ledger-window" class="choices" aria-label="Ledger window">
+          <label><input type="radio" name="window" value="7d" checked /> Last 7 days</label>
+          <label><input type="radio" name="window" value="30d" /> Last 30 days</label>
+          <label><input type="radio" name="window" value="all" /> All time</label>
+        </fieldset>
+        <div id="ledger-report" data-testid="ledger-report" data-state="loading">Loading…</div>
+      </section>
     </main>
   </body>
 </html>

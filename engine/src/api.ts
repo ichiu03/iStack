@@ -22,6 +22,57 @@ export interface Settings {
   voice: VoiceSetting;
 }
 
+/** Effort is low, medium or high, never higher; medium when nothing is saved. */
+export const EFFORTS = ["low", "medium", "high"] as const;
+export type Effort = (typeof EFFORTS)[number];
+export const DEFAULT_EFFORT: Effort = "medium";
+
+export interface EffortSetting {
+  effort: Effort;
+}
+
+/** One agent from `.istack/agents.yaml`: on if the user said so, else the registry's `enabled`. */
+export interface AgentSwitch {
+  name: string;
+  enabled: boolean;
+}
+
+export interface AgentSwitches {
+  agents: AgentSwitch[];
+}
+
+export const REPORT_WINDOWS = ["7d", "30d", "all"] as const;
+export type ReportWindow = (typeof REPORT_WINDOWS)[number];
+
+/** `pnpm ledger report` as data: the same heading, notes, groups and figures, cell for cell. */
+export interface LedgerReport {
+  /** Attempts in the whole ledger; 0 means nothing has been recorded yet. */
+  attempts: number;
+  heading: string;
+  notes: string[];
+  columns: string[];
+  sections: { title: string; rows: string[][] }[];
+}
+
+/**
+ * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
+ * answers 400 for a value it won't store, leaving the file unchanged.
+ * - GET health: Health
+ * - GET settings: Settings. PUT settings {voice: "on" | "off"}: Settings
+ * - GET agents: AgentSwitches. PUT `${agents}/<name>` {enabled: boolean}: AgentSwitches; 404
+ *   for a name not in the registry
+ * - GET effort: EffortSetting. PUT effort {effort}: EffortSetting
+ * - GET `${ledgerReport}?window=7d|30d|all`: LedgerReport; 500 with the reader's error, naming
+ *   the line, when the ledger can't be read
+ */
+export const ROUTES = {
+  health: "/health",
+  settings: "/settings",
+  agents: "/settings/agents",
+  effort: "/settings/effort",
+  ledgerReport: "/ledger/report",
+} as const;
+
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */
 export function enginePort(env: NodeJS.ProcessEnv): number {
   const raw = env.ISTACK_ENGINE_PORT;
@@ -44,12 +95,14 @@ export function engineLogPath(env: NodeJS.ProcessEnv): string {
 }
 
 /**
- * A fingerprint of the engine's code: a hash of the .js or .ts files in its folder. The app
- * compares it with a running engine's, so after a rebuild it replaces the old engine.
+ * A fingerprint of the engine's code: a hash of the .js or .ts files in its folder and below
+ * (the server serves the ledger's report). The app compares it with a running engine's, so after
+ * a rebuild it replaces the old engine.
  */
 export async function buildId(dir: string): Promise<string> {
   const hash = createHash("sha256");
-  const files = (await readdir(dir)).filter((name) => /\.(js|ts)$/.test(name)).sort();
+  const all = await readdir(dir, { recursive: true });
+  const files = all.filter((name) => /\.(js|ts)$/.test(name)).sort();
   for (const name of files) hash.update(name).update(await readFile(join(dir, name)));
   return hash.digest("hex").slice(0, 16);
 }

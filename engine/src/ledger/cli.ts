@@ -3,11 +3,12 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs, promisify } from "node:util";
+import { REPORT_WINDOWS, type ReportWindow } from "../api.ts";
 import { claudeCodeReader } from "./claude-code.ts";
 import { ledgerPath, type Outcome, readLedger } from "./ledger.ts";
 import { loadPrices } from "./prices.ts";
 import { type Gh, markOutcome, recordAttempt } from "./record.ts";
-import { renderReport, WINDOWS, type Window } from "./report.ts";
+import { renderReport } from "./report.ts";
 
 const USAGE = `Usage:
   pnpm ledger record --pr <n> [--review-minutes <n>] [--transcript <file>] [--from <ISO time>] [--to <ISO time>]
@@ -83,8 +84,8 @@ async function main(argv: string[]): Promise<string> {
     return `Marked PR ${line.pr} ${line.outcome}`;
   }
   if (command === "report") {
-    const window = values.window as Window;
-    if (!WINDOWS.includes(window)) fail("--window must be 7d, 30d or all");
+    const window = values.window as ReportWindow;
+    if (!REPORT_WINDOWS.includes(window)) fail("--window must be 7d, 30d or all");
     return renderReport(await readLedger(ledger), window, now());
   }
   return fail(`Unknown command ${JSON.stringify(command)}`);

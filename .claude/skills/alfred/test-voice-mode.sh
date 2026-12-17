@@ -23,4 +23,9 @@ printf 'voice=loud\n' > "$ISTACK_SETTINGS"; out="$(vm)"; rc=$?
 check "bad stored value reads as unset" '[ $rc -eq 3 ] && [ "$out" = unset ]'
 printf 'budget=200\n' > "$ISTACK_SETTINGS"; out="$(vm)"; rc=$?
 check "file without a voice line reads as unset" '[ $rc -eq 3 ] && [ "$out" = unset ]'
+printf 'agent.codex=off\neffort=high\nfuture.key=1\nvoice=off\nagent.devin=on\n' > "$ISTACK_SETTINGS"
+vm on >/dev/null; out="$(vm)"
+check "on keeps the app's agent and effort lines and unknown lines" '[ "$out" = on ] && [ "$(grep -v "^voice=" "$ISTACK_SETTINGS")" = "$(printf "agent.codex=off\neffort=high\nfuture.key=1\nagent.devin=on")" ]'
+printf 'voice=off\neffort=low\nagent.codex=on\n' > "$ISTACK_SETTINGS"; out="$(vm)"
+check "agent and effort lines don't change what voice reads" '[ "$out" = off ]'
 exit $fail

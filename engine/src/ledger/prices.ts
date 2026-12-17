@@ -1,7 +1,8 @@
 // The price table (`.istack/prices.yaml`): USD per million tokens, keyed by model id, with the
 // page the prices came from and the date they were checked. The engine has no YAML dependency, so
-// this reads only the table's own fixed shape and rejects anything else, naming the line.
+// this reads only the table's own fixed shape (through `yamlLines`) and rejects anything else, naming the line.
 import { readFile } from "node:fs/promises";
+import { badYamlLine, type YamlLine, yamlLines } from "../lines.ts";
 import type { Tokens } from "./ledger.ts";
 
 export type Price = Record<keyof Tokens, number>;
@@ -20,24 +21,11 @@ const PRICE_FIELDS: (keyof Tokens)[] = [
   "cache_write_1h",
 ];
 
+const FILE = ".istack/prices.yaml";
 const DEFAULT_PATH = new URL("../../../.istack/prices.yaml", import.meta.url);
 
 export async function loadPrices(path: string | URL = DEFAULT_PATH): Promise<PriceTable> {
   return parsePrices(await readFile(path, "utf8"));
-}
-
-function badLine(number: number, raw: string): Error {
-  return new Error(`.istack/prices.yaml line ${number}: can't read "${raw.trim()}"`);
-}
-
-/** A `key: value` line split into its indent, key and value; null for blanks and comments. */
-function splitLine(raw: string, number: number) {
-  const line = raw.replace(/(^|\s)#.*$/, "").trimEnd();
-  if (line === "") return null;
-  const match = /^( {0,4})([\w.-]+):(?: (.+))?$/.exec(line);
-  if (!match) throw badLine(number, raw);
-  const [, indent = "", key = "", value] = match;
-  return { indent: indent.length, key, value };
 }
 
 interface ParseState {
@@ -47,7 +35,8 @@ interface ParseState {
 }
 
 /** Files one line into the table; false if it doesn't fit the table's shape. */
-function addLine(state: ParseState, line: NonNullable<ReturnType<typeof splitLine>>): boolean {
+function addLine(state: ParseState, line: YamlLine): boolean {
+  if (line.key === null) return false;
   const { indent, key, value } = line;
   if (indent === 0) {
     state.top[key] = value ?? "";
@@ -65,9 +54,8 @@ function addLine(state: ParseState, line: NonNullable<ReturnType<typeof splitLin
 
 export function parsePrices(text: string): PriceTable {
   const state: ParseState = { top: {}, models: {}, model: null };
-  for (const [index, raw] of text.split("\n").entries()) {
-    const line = splitLine(raw, index + 1);
-    if (line && !addLine(state, line)) throw badLine(index + 1, raw);
+  for (const line of yamlLines(text)) {
+    if (!addLine(state, line)) throw badYamlLine(FILE, line);
   }
   return checkTable(state.top, state.models);
 }
