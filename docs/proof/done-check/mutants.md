@@ -5,8 +5,8 @@ covers and watching it fail. `mutate.py` applies one change at a time to the sou
 named test files, records which tests fail, and restores the file. Run it from the repo root:
 `python3 docs/proof/done-check/mutate.py "$PWD" /tmp/mutants.json` (`ONLY=<name>` runs one).
 
-Run on 2026-12-17, branch `istack/done-check/claude-code`. A mutant is caught when at least one
-test fails.
+Final run on 2026-12-17, branch `istack/done-check/claude-code` at 5cbf55f: 34 of 34 caught (a
+mutant is caught when at least one test fails).
 
 | Mutant | Tests failing |
 |---|---|
@@ -15,11 +15,13 @@ test fails.
 | guard label-only failure not recognised | 3 |
 | every guard failure treated as label-only | 1 |
 | a row with no proof counts as proven | 1 |
-| a missing row counts as proven | 1 |
+| a missing row counts as proven | 2 |
 | a named test needn't be at the head | 1 |
 | a test's CI step needn't pass | 1 |
 | a screenshot needn't be in e2e-results | 1 |
-| inconclusive ignored | 1 |
+| inconclusive ignored | 5 |
+| inconclusive read anywhere in a row | 1 |
+| criterion numbers read anywhere in a row | 1 |
 | stale verdict accepted | 1 |
 | non-ship verdict accepted | 2 |
 | unparseable verdict accepted | 1 |
@@ -34,17 +36,19 @@ test fails.
 | plain() doesn't cut length | 1 |
 | guard link taken from target_url | 1 |
 | CRLF not normalised | 1 |
-| HTML comments kept | 1 (after adding the multi-line comment test) |
+| HTML comments kept | 1 |
 | tables not read | 1 |
 | continuation lines dropped | 2 |
-| rows always matched by order | 4 |
-| unbounded path regex (backtracking) | 1 (after the timed test; the regex is the one first written) |
+| rows always matched by order | 5 |
+| unbounded path regex (backtracking) | 1 |
 | link rule: no repo prefix check | 1 |
-| link rule: dot segments allowed | removed: the round-trip check covers it, so the code went |
-| link rule: no round-trip check | 3 (after adding the encoded dot-segment case) |
+| link rule: no round-trip check | 3 |
 | pageLinks keeps other repos' links | 1 |
 
-All 32 kept mutants are caught. Three survived the first run and got a test each (marked above).
+History: on the first run three mutants survived (HTML comments kept, the unbounded regex, the
+link round-trip check); each got a test. A dot-segment check in the link rule was redundant with
+the round-trip check, so it was removed rather than tested. The two row-reading fixes found by
+running the check on PR #73 itself were tested first (both tests failed before the fix).
 
 The e2e test was checked the same way: rendering the PR's claim with `innerHTML` instead of as
 text made "the evidence view shows a PR's criteria, proof, gates and result, PR text as text" fail
