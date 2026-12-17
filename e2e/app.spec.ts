@@ -125,6 +125,9 @@ test("replaces an engine of another build", async () => {
   await exited;
 });
 
+/** The settings file's text, "" until the engine first writes it (expect.poll stops on a throw). */
+const savedSettings = () => readFile(settingsFile, "utf8").catch(() => "");
+
 test("voice-mode toggle saves through the engine and survives a restart", async () => {
   const first = await launchApp();
   const toggle = first.page.getByRole("checkbox", { name: "Voice mode" });
@@ -134,7 +137,7 @@ test("voice-mode toggle saves through the engine and survives a restart", async 
 
   await toggle.click();
   await expect(toggle).toBeChecked();
-  await expect.poll(() => readFile(settingsFile, "utf8")).toBe("voice=on\n");
+  await expect.poll(savedSettings).toBe("voice=on\n");
   // Stop the engine as well (first, as in afterEach), so the relaunch starts a fresh one that can
   // only learn the state from the file.
   await stopEngine();
@@ -145,11 +148,8 @@ test("voice-mode toggle saves through the engine and survives a restart", async 
   const toggleAgain = second.page.getByRole("checkbox", { name: "Voice mode" });
   await expect(toggleAgain).toBeChecked();
   await toggleAgain.click();
-  await expect.poll(() => readFile(settingsFile, "utf8")).toBe("voice=off\n");
+  await expect.poll(savedSettings).toBe("voice=off\n");
 });
-
-/** The settings file's text, "" until the engine first writes it (expect.poll stops on a throw). */
-const savedSettings = () => readFile(settingsFile, "utf8").catch(() => "");
 
 /** Closes the app and its engine, so a relaunch can only learn its state from the file. */
 async function restart(app: ElectronApplication) {

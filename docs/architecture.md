@@ -97,7 +97,9 @@ process calls the engine.
   requires `application/json` on writes, and sends no CORS headers, so web pages can't drive it.
 - Settings writes keep the file's other lines (blank ones too) and replace it atomically, with a
   temp file per write. Within the engine, writes queue up, so writes of different keys at once
-  keep each other's lines.
+  keep each other's lines. Writes from different processes (the engine and `voice-mode.sh`) are
+  not locked: two landing within milliseconds can silently lose one line. A follow-up ticket adds
+  a shared lock.
 - `buildId` hashes the engine folder and its subfolders, since the server runs ledger code.
 - The engine finds `.istack/agents.yaml` in the nearest folder above its code that holds a
   `package.json`: the repo, or `app.asar` in the packaged app (electron-builder's `files` list
