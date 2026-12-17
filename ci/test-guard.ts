@@ -1,17 +1,29 @@
 // The test-change guard, Layer 5's anti-gaming hook: a PR that modifies, renames or deletes a
 // protected file on the base branch (a test, or a check that judges the tests) fails until the user
 // adds the tests-approved label. Added files pass freely, except a few that could fake a check.
-// Approval is tied to a commit: when the label is added, the guard's bot records the PR's head in
-// a comment, and the PR passes only while nothing protected has changed since that commit.
-// `.github/workflows/test-guard.yml` runs the base branch's copy of this script; it only reads the
-// PR's commits with git, never runs them.
-import { execFileSync } from "node:child_process";
-import { runCli } from "../engine/src/cli-run.ts";
-import { type Gh, runGh } from "../engine/src/gh.ts";
-// The guard's bot. Agents act with the user's login, so they can't post as it.
-import { BOT } from "./proof-comment.ts";
+// Approval is tied to a commit: when the user adds the label, the guard's bot records the head the
+// PR had then, in a comment, and the PR passes only while nothing protected changes after it.
+//
+// `.github/workflows/test-guard.yml` runs this from the default branch (`ci/run-test-guard.ts`)
+// after each run of the PR-side trigger workflow, and reports a `test-guard` commit status on the
+// PR's head. The trigger runs the PR's own copy, so nothing from it is trusted beyond the run's
+// identity (workflow path, commit, repository); everything else is read live from the API, and the
+// PR's commits are only ever read with `git diff`, never checked out or run.
+import {
+  BOT,
+  type GitHub,
+  type Run as PrRun,
+  type Pull,
+  pullFor,
+  type Site,
+  skipReason,
+} from "./proof-comment.ts";
 
 export const APPROVAL_LABEL = "tests-approved";
+/** The commit status the guard reports, which a ruleset can require. */
+export const CONTEXT = "test-guard";
+/** The PR-side workflow whose runs start the guard. `workflow_run` matches by name; this by path. */
+export const TRIGGER_WORKFLOW = ".github/workflows/test-guard-trigger.yml";
 
 const APPROVAL = /^<!-- test-guard approved ([0-9a-f]{40}) -->/;
 
@@ -28,8 +40,7 @@ const ALWAYS = [
 /**
  * Protected: tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what
  * judges them: test, lint and type config, `package.json`, the review rules, the fast-test hook,
- * the CI scripts (this guard and the proof comment) with the engine code they import, and
- * everything in ALWAYS.
+ * the CI scripts in `ci/` (this guard and the proof comment), and everything in ALWAYS.
  */
 const PROTECTED = [
   /\.test\.ts$/,
@@ -40,7 +51,6 @@ const PROTECTED = [
   /^(\.jscpd\.json|tsconfig[^/]*\.json|package\.json|REVIEW\.md)$/,
   /^\.claude\/hooks\/fast-tests\.sh$/,
   /^ci\//,
-  /^engine\/src\/(cli-run|gh)\.ts$/,
   ...ALWAYS,
 ];
 
@@ -86,10 +96,11 @@ export function touchedChanges(changes: Entry[], sinceApproval: string): string[
 
 export interface Comment {
   user: { login: string } | null;
-  body: string;
+  body?: string;
+  created_at: string;
 }
 
-/** The comment the bot posts when the user adds the label, recording the head they approved. */
+/** The comment the bot posts to record the head the user approved. */
 export function approvalComment(sha: string): string {
   return (
     `<!-- test-guard approved ${sha} -->\n` +
@@ -98,13 +109,46 @@ export function approvalComment(sha: string): string {
   );
 }
 
-/** The latest head the bot recorded as approved; anyone else's comment doesn't count. */
-export function approvedSha(comments: Comment[]): string | null {
-  const shas = comments
-    .filter((comment) => comment.user?.login === BOT)
-    .map((comment) => APPROVAL.exec(comment.body)?.[1])
-    .filter((sha) => sha !== undefined);
-  return shas.at(-1) ?? null;
+/** The latest approval the bot recorded, and when; anyone else's comment doesn't count. */
+export function latestApproval(comments: Comment[]): { sha: string; at: string } | null {
+  const approvals = comments.flatMap((comment) => {
+    const sha = comment.user?.login === BOT ? APPROVAL.exec(comment.body ?? "")?.[1] : undefined;
+    return sha ? [{ sha, at: comment.created_at }] : [];
+  });
+  return approvals.at(-1) ?? null;
+}
+
+export interface LabelEvent {
+  event: string;
+  label?: { name: string };
+  created_at: string;
+}
+
+export interface TriggerRun {
+  head_sha: string;
+  created_at: string;
+}
+
+/**
+ * The head to record as approved, if the label was added since the last recorded approval: the
+ * head the PR had when the label went on, from the latest trigger run started before then. Times
+ * are whole seconds, so a push in the same second as the label counts as after it (the safe side:
+ * the older head is approved, and the push is judged against it). Null when there's nothing to
+ * record, or no earlier run to say which head the user saw.
+ */
+export function headToApprove(
+  events: LabelEvent[],
+  recorded: { at: string } | null,
+  runs: TriggerRun[],
+): string | null {
+  const labelled = events
+    .filter((e) => e.event === "labeled" && e.label?.name === APPROVAL_LABEL)
+    .map((e) => e.created_at)
+    .sort()
+    .at(-1);
+  if (!labelled || (recorded && recorded.at >= labelled)) return null;
+  const before = runs.filter((run) => run.created_at < labelled);
+  return before.sort((a, b) => a.created_at.localeCompare(b.created_at)).at(-1)?.head_sha ?? null;
 }
 
 /** The PR's approval, read live: never from the event, which can be stale. */
@@ -159,69 +203,123 @@ export function judge(changed: string[], approval: Approval): Verdict {
 }
 
 /** Removes the label; one that's already gone counts as removed. */
-export async function removeLabel(gh: Gh, issue: string): Promise<void> {
+export async function removeLabel(github: GitHub, issue: string): Promise<void> {
   try {
-    await gh(["api", "-X", "DELETE", `${issue}/labels/${APPROVAL_LABEL}`]);
+    await github.send("DELETE", `${issue}/labels/${APPROVAL_LABEL}`);
   } catch (error) {
-    if (!(error as Error).message.includes("(HTTP 404)")) throw error;
+    if (!/HTTP 404$/.test((error as Error).message)) throw error;
   }
 }
 
-const diff = (range: string) =>
-  execFileSync("git", ["diff", "--name-status", "-z", "-M", range], { encoding: "utf8" });
+/** Runs git in the guard's checkout and returns its output; injected so tests use a temp repo. */
+export type Git = (args: string[]) => string;
 
-/** Whether `sha` is in `head`'s history: false after a force-push dropped it. */
-function isAncestor(sha: string, head: string): boolean {
-  try {
-    execFileSync("git", ["merge-base", "--is-ancestor", sha, head], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
+/** A run of the trigger workflow, as the API lists it. */
+type Run = PrRun & TriggerRun & { pull_requests: { number: number }[] };
+
+/** Every page of a GitHub list (100 a page); `key` picks the list out of a wrapping object. */
+async function pages<T>(github: GitHub, path: string, key?: string): Promise<T[]> {
+  const all: T[] = [];
+  for (let page = 1; ; page++) {
+    const body = await github.get<unknown>(
+      `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`,
+    );
+    const batch = (key ? (body as Record<string, T[]>)[key] : body) as T[];
+    all.push(...batch);
+    if (batch.length < 100) return all;
   }
 }
 
-/** Every page of a GitHub list, through `gh api --paginate --slurp`. */
-async function pages<T>(gh: Gh, path: string): Promise<T[]> {
-  return (JSON.parse(await gh(["api", "--paginate", "--slurp", path])) as T[][]).flat();
-}
-
-async function readApproval(gh: Gh, issue: string, changes: Entry[], head: string) {
-  const labels = await pages<{ name: string }>(gh, `${issue}/labels`);
-  if (!labels.some((label) => label.name === APPROVAL_LABEL)) return { kind: "unlabeled" } as const;
-  const sha = approvedSha(await pages<Comment>(gh, `${issue}/comments`));
-  if (!sha) return { kind: "unrecorded" } as const;
-  if (!isAncestor(sha, head)) return { kind: "rewritten", sha } as const;
-  const since = touchedChanges(changes, diff(`${sha}..${head}`));
-  return since.length > 0
-    ? ({ kind: "changed", sha, since } as const)
-    : ({ kind: "current", sha } as const);
+/** The PR's live approval for `head`, recording a new one first if the user just added the label. */
+async function readApproval(
+  github: GitHub,
+  repo: string,
+  pull: Pull,
+  diff: (range: string) => string,
+  isAncestor: (sha: string) => boolean,
+  changes: Entry[],
+): Promise<Approval> {
+  const issue = `/repos/${repo}/issues/${pull.number}`;
+  const labels = await pages<{ name: string }>(github, `${issue}/labels`);
+  if (!labels.some((label) => label.name === APPROVAL_LABEL)) return { kind: "unlabeled" };
+  const comments = await pages<Comment>(github, `${issue}/comments`);
+  const events = await pages<LabelEvent>(github, `${issue}/events`);
+  const branch = encodeURIComponent(pull.head.ref);
+  const runs = (
+    await pages<Run>(
+      github,
+      `/repos/${repo}/actions/workflows/${TRIGGER_WORKFLOW.split("/").pop()}/runs?event=pull_request&branch=${branch}`,
+      "workflow_runs",
+    )
+  ).filter(
+    (run) =>
+      !skipReason(run, repo, TRIGGER_WORKFLOW) &&
+      run.pull_requests.some((p) => p.number === pull.number),
+  );
+  const toApprove = headToApprove(events, latestApproval(comments), runs);
+  if (toApprove)
+    await github.send("POST", `${issue}/comments`, { body: approvalComment(toApprove) });
+  const sha = toApprove ?? latestApproval(comments)?.sha;
+  if (!sha) return { kind: "unrecorded" };
+  if (!isAncestor(sha)) return { kind: "rewritten", sha };
+  const since = touchedChanges(changes, diff(`${sha}..${pull.head.sha}`));
+  return since.length > 0 ? { kind: "changed", sha, since } : { kind: "current", sha };
 }
 
 /**
- * Judges a PR: `<base> <head>` are commits already fetched. Env: PR and GITHUB_REPOSITORY name the
- * PR; LABELED is the label a `labeled` event added; GH_TOKEN lets `gh` read and write the PR.
+ * Judges the PR a trigger run tested and reports a `test-guard` status on its head; returns the
+ * log. `runUrl` links the status to this guard run's log.
  */
-async function main([base, head]: string[]): Promise<string> {
-  if (!base || !head) throw new Error("usage: node ci/test-guard.ts <base> <head>");
-  const { GITHUB_REPOSITORY, PR, LABELED } = process.env;
-  const gh = runGh();
-  const issue = `repos/${GITHUB_REPOSITORY}/issues/${PR}`;
-  let recorded = "";
-  if (LABELED === APPROVAL_LABEL) {
-    await gh(["api", "-X", "POST", `${issue}/comments`, "-f", `body=${approvalComment(head)}`]);
-    recorded = `Recorded the user's approval of ${head}.\n`;
+export async function runGuard(
+  github: GitHub,
+  site: Site,
+  runId: number,
+  git: Git,
+  runUrl?: string,
+): Promise<string> {
+  const { repo } = site;
+  const run = await github.get<Run>(`/repos/${repo}/actions/runs/${runId}`);
+  const skip = skipReason(run, repo, TRIGGER_WORKFLOW);
+  if (skip) return `Skipped: ${skip}.`;
+  const sha = run.head_sha;
+  const pull = await pullFor(github, repo, sha);
+  // A later push's run judges the newer head, and everything since approval with it.
+  if (!pull) return `Skipped: no open PR from ${repo} has ${sha} as its head.`;
+  const status = (state: string, description: string) =>
+    github.send("POST", `/repos/${repo}/statuses/${sha}`, {
+      state,
+      context: CONTEXT,
+      description: description.slice(0, 140),
+      ...(runUrl ? { target_url: runUrl } : {}),
+    });
+  await status("pending", "Checking for changes to existing tests and checks.");
+  try {
+    // The PR's commits, as data only; `refs/pull/<n>/head` is how GitHub serves any PR's head.
+    git(["fetch", "--no-tags", "origin", `refs/pull/${pull.number}/head`]);
+    const diff = (range: string) => git(["diff", "--name-status", "-z", "-M", range]);
+    const isAncestor = (ancestor: string) => {
+      try {
+        git(["merge-base", "--is-ancestor", ancestor, sha]);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    // Three dots: what the PR changed since it left its base branch, as GitHub shows it.
+    const changes = protectedChanges(diff(`refs/remotes/origin/${pull.base.ref}...${sha}`));
+    const approval: Approval =
+      changes.length > 0
+        ? await readApproval(github, repo, pull, diff, isAncestor, changes)
+        : { kind: "unlabeled" };
+    const verdict = judge(
+      changes.map((change) => change.paths[0]),
+      approval,
+    );
+    if (verdict.removeLabel) await removeLabel(github, `/repos/${repo}/issues/${pull.number}`);
+    await status(verdict.pass ? "success" : "failure", verdict.message.split("\n").at(-1) ?? "");
+    return `PR #${pull.number} at ${sha}: ${verdict.pass ? "pass" : "fail"}.\n${verdict.message}`;
+  } catch (error) {
+    await status("error", `The guard failed: ${(error as Error).message}`);
+    throw error;
   }
-  // Three dots: what the PR changed since it left the base branch, as GitHub shows it.
-  const changes = protectedChanges(diff(`${base}...${head}`));
-  const approval: Approval =
-    changes.length > 0 ? await readApproval(gh, issue, changes, head) : { kind: "unlabeled" };
-  const verdict = judge(
-    changes.map((change) => change.paths[0]),
-    approval,
-  );
-  if (verdict.removeLabel) await removeLabel(gh, issue);
-  if (!verdict.pass) throw new Error(recorded + verdict.message);
-  return recorded + verdict.message;
 }
-
-if (import.meta.main) runCli(main);

@@ -41,14 +41,15 @@ process calls the engine.
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
   PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
 - `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
-  artifact; `proof.yml`, the CI proof comment below; `test-guard.yml`, the test-change guard),
+  artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
+  test-change guard),
   `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and `pull_request_template.md` (the
   seven-section PR body from Layer 5; CI, not the agent, supplies the proof table and screenshots,
   through the CI proof comment).
 - `ci/`: scripts GitHub Actions runs, outside the app and engine. `proof-comment.ts` (the proof
   comment: render, find the PR, post or update), `github.ts` (the API client and the settings read
-  from the workflow's environment), `post-proof.ts` (the entry point), `test-guard.ts` (the
-  test-change guard); tests in `ci/test/`.
+  from the workflow's environment), `post-proof.ts` (the entry point), `test-guard.ts` and
+  `run-test-guard.ts` (the test-change guard and its entry point); tests in `ci/test/`.
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 - `out/`: `pnpm package` output, the packaged `iStack.app`. Not committed. electron-builder (config
   in `package.json` under `build`) puts `dist/`, `app/static/` and `package.json` in the app's
@@ -70,24 +71,30 @@ process calls the engine.
 - Ledger panel: `app/src/renderer.ts`, `engine/src/server.ts` (`GET /ledger/report?window=`),
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
 
-- Test-change guard (Layer 5's anti-gaming hook): `.github/workflows/test-guard.yml`, on
-  `pull_request_target` (every PR event, labels and base edits included), runs the default
-  branch's copy of `ci/test-guard.ts`, so a PR can't switch the guard off by editing it. It
-  never checks out or runs PR code: it fetches `refs/pull/<n>/head` as data and reads it with
-  `git diff --name-status -z -M` from the merge base (NUL-separated, so odd file names can't slip
-  past; names print JSON-quoted). A PR that modifies, renames or deletes a protected file fails the
-  check, which lists them, until the user approves it with the `tests-approved` label. Protected:
+- Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
+  runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
+  When it finishes, `.github/workflows/test-guard.yml` runs from the default branch on
+  `workflow_run` and runs `ci/run-test-guard.ts` (logic in `ci/test-guard.ts`), which reports a
+  `test-guard` commit status on the PR's head. It trusts nothing from the trigger run beyond its
+  identity (workflow path, commit, repository); it judges only an open same-repo PR whose head is
+  still that commit, and never checks out or runs PR code: it fetches `refs/pull/<n>/head` as data
+  and reads it with `git diff --name-status -z -M` from the merge base (NUL-separated, so odd file
+  names can't slip past; names print JSON-quoted). A PR that modifies, renames or deletes a
+  protected file fails until the user approves it with the `tests-approved` label. Protected:
   tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
-  (test, lint and type config, `package.json`, `REVIEW.md`, the fast-test hook, `ci/` with the
-  engine files the guard imports), listed as `PROTECTED` in the script. Added files pass, except those in
-  `ALWAYS` (workflows, `.github/actions/`, `.gitignore`, Biome config, `.claude/settings*.json`,
-  `.node-version`), which could fake or switch off a check.
-  Approval is tied to a commit, not to events: on the `labeled` run, the bot (`github-actions[bot]`)
-  records the PR's head in a marked comment. Every run reads the live label and the latest such
-  bot comment, and passes only if the approved commit is in the head's history and nothing the PR
+  (test, lint and type config, `package.json`, `REVIEW.md`, the fast-test hook, `ci/`), listed as
+  `PROTECTED` in the script. Added files pass, except those in `ALWAYS` (workflows,
+  `.github/actions/`, `.gitignore`, Biome config, `.claude/settings*.json`, `.node-version`), which
+  could fake or switch off a check.
+  Approval is tied to a commit, from GitHub's own records only: when the issue events show the
+  label added since the bot last recorded an approval, the guard records (in a marked comment by
+  `github-actions[bot]`) the head of the latest trigger run started before the label went on, the
+  head the user saw. A run passes only if that commit is in the head's history and nothing the PR
   protects changed since it; otherwise it removes the label and fails, saying why. The label is
   the user's: only the user adds it. Agents act with the user's `gh` login, so GitHub can't tell
   them apart; it's a rule (`AGENTS.md`), not a permission. They can't post as the bot, though.
+  Known gap: anything with `statuses: write`, including a workflow a same-repo PR adds, can post a
+  `test-guard` status of its own; see the workflow and `CLAUDE.md`.
 - Attempt ledger: `engine/src/ledger/`, see below.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
   `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,

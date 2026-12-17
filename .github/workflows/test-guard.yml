@@ -1,48 +1,55 @@
 name: Test-change guard
 
-# Layer 5's anti-gaming hook (ci/test-guard.ts): fails a PR that modifies, renames or deletes
-# an existing test, or a check that judges the tests, until the user adds the tests-approved label.
-# Approval is tied to a commit: adding the label makes the bot record the PR's head in a comment,
-# and every run reads the live label and that comment, never the event's copy. Once protected files
-# change after the approved commit, the guard removes the label. `edited` re-runs it when the PR's
+# Layer 5's anti-gaming hook (ci/test-guard.ts): after each run of the trigger workflow, reports a
+# `test-guard` commit status on the PR's head. It fails a PR that modifies, renames or deletes an
+# existing test, or a check that judges the tests, until the user adds the tests-approved label.
+# Approval is tied to the head the PR had when the label went on, which the bot records in a
+# comment; a later change to protected files removes the label. `edited` re-runs it when the PR's
 # base changes. (A PR stacked on a squash-merged parent may be falsely blocked: approve it again.)
 #
-# pull_request_target runs this file and the guard as they are on the default branch, so a PR
-# can't switch the guard off by editing it. That is safe only because this job never checks out,
-# installs or runs PR code: it fetches the PR's commits as data and reads them with `git diff`.
-# Keep it that way: no `ref:` on checkout, no build, no script from the PR.
-#
-# No concurrency cancelling: each run judges live state, so none needs to be skipped.
+# workflow_run runs this file from the default branch with a write token, so it never checks out,
+# installs or runs PR code: it checks out the default branch (for ci/), fetches the PR's commits as
+# data, reads them only with `git diff`, and reads everything else through the API. Keep it so.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+  workflow_run:
+    workflows: [Test-change guard trigger]
+    types: [completed]
 
 permissions:
+  actions: read # the trigger run, and its earlier runs to tell which head the user approved
   contents: read
-  # To read the PR's labels and comments, record an approval comment and remove the label.
-  pull-requests: write
+  pull-requests: write # labels, the approval comment, and removing the label
+  statuses: write # the test-guard status
 
 jobs:
   test-guard:
+    # Only runs for PRs from this repo, not forks. workflow_run matches workflows by name, so
+    # ci/test-guard.ts also checks the run is of .github/workflows/test-guard-trigger.yml, checks
+    # the rest again through the API, and judges only the PR's current head.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Actions are pinned to commit SHAs (tag in the comment) so a moved tag can't change CI.
+    # One at a time per branch, so two runs can't record one approval twice. A newer pending run
+    # replaces an older one; that's safe, since each run judges everything since the approval.
+    concurrency:
+      group: test-guard-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # every branch's history, so the base branch is at refs/remotes/origin/
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0 # every branch's history, so the PR's base is at refs/remotes/origin/
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      # The PR's commits, as data only. Every event value reaches the shell through env. The fetch is
-      # anonymous, which works because the repo is public; a private repo would need the token here.
-      - run: |
-          git fetch --no-tags origin "refs/pull/$PR/head"
-          node ci/test-guard.ts "refs/remotes/origin/$BASE_REF" "$HEAD"
+      # Values reach the script only through the environment, never spliced into the shell. The
+      # PR-head fetch inside is anonymous, which works because the repo is public; a private repo
+      # would need the token for it.
+      - run: node ci/run-test-guard.ts
         env:
-          PR: ${{ github.event.pull_request.number }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-          LABELED: ${{ github.event.action == 'labeled' && github.event.label.name || '' }}
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}

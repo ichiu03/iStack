@@ -1,0 +1,17 @@
+name: Test-change guard trigger
+
+# Starts the test-change guard (test-guard.yml) on each PR event it needs. A pull_request run uses
+# the PR's own copy of this file, so it does nothing and carries nothing: the guard trusts only the
+# run's identity (this file's path, the commit, the repository) and reads the rest from the API.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "The test-change guard judges this PR from the default branch once this finishes."
