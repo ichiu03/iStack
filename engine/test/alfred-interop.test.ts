@@ -1,10 +1,13 @@
 // The app's toggle and Alfred's voice-mode.sh must agree on the same file and line, and each
 // must keep the other's lines.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { tempSettingsFile } from "../../test-support/helpers.ts";
+import { EFFORTS } from "../src/api.ts";
 import {
   readAgentChoices,
   readEffort,
@@ -20,6 +23,11 @@ const alfred = (file: string, ...args: string[]) =>
   execFileSync("bash", [script, ...args], { env: { ...process.env, ISTACK_SETTINGS: file } })
     .toString()
     .trim();
+
+const alfredAsync = (file: string, ...args: string[]) =>
+  promisify(execFile)("bash", [script, ...args], {
+    env: { ...process.env, ISTACK_SETTINGS: file },
+  });
 
 it("Alfred reads what the engine writes, and the engine reads what Alfred writes", async () => {
   const file = await tempSettingsFile();
@@ -57,3 +65,24 @@ it("Alfred's own voice-mode tests pass, including against a file with the new ke
   expect(out).not.toContain("FAIL");
   expect(out).toContain("PASS on keeps the app's agent and effort lines and unknown lines");
 });
+
+// PR #12's review lost 52 lines in 400 trials of this race before the two writers shared a lock.
+it("voice-mode.sh and the engine writing at almost the same moment keep both lines", async () => {
+  const lost: string[] = [];
+  for (let trial = 0; trial < 150; trial++) {
+    const file = await tempSettingsFile();
+    const voice = trial % 2 ? "on" : "off";
+    const effort = EFFORTS[trial % EFFORTS.length] ?? "medium";
+    const alfredWrite = alfredAsync(file, voice);
+    await sleep(trial % 30); // a 0-29 ms head start for the script
+    await writeEffort(file, effort);
+    await alfredWrite;
+    const text = await readFile(file, "utf8");
+    if (
+      text !== `voice=${voice}\neffort=${effort}\n` &&
+      text !== `effort=${effort}\nvoice=${voice}\n`
+    )
+      lost.push(`trial ${trial}: ${JSON.stringify(text)}`);
+  }
+  expect(lost).toEqual([]);
+}, 60_000);

@@ -28,4 +28,13 @@ vm on >/dev/null; out="$(vm)"
 check "on keeps the app's agent and effort lines and unknown lines" '[ "$out" = on ] && [ "$(grep -v "^voice=" "$ISTACK_SETTINGS")" = "$(printf "agent.codex=off\neffort=high\nfuture.key=1\nagent.devin=on")" ]'
 printf 'voice=off\neffort=low\nagent.codex=on\n' > "$ISTACK_SETTINGS"; out="$(vm)"
 check "agent and effort lines don't change what voice reads" '[ "$out" = off ]'
+lock="$ISTACK_SETTINGS.lock"
+printf 'effort=high\n' > "$ISTACK_SETTINGS"; mkdir "$lock"
+"$here/voice-mode.sh" on >/dev/null 2>&1 & pid=$!
+sleep 0.3; waited="$(cat "$ISTACK_SETTINGS")"; rmdir "$lock"; wait $pid; rc=$?
+check "on waits while another writer holds the lock" '[ "$waited" = effort=high ] && [ $rc -eq 0 ] && [ "$(cat "$ISTACK_SETTINGS")" = "$(printf "effort=high\nvoice=on")" ]'
+check "on releases the lock" '[ ! -e "$lock" ]'
+mkdir "$lock"; touch -t 202001010000 "$lock"
+vm off >/dev/null; rc=$?; out="$(vm)"
+check "on|off breaks a lock left by a crashed writer" '[ $rc -eq 0 ] && [ "$out" = off ] && [ ! -e "$lock" ]'
 exit $fail

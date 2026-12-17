@@ -1,10 +1,12 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rmdir, utimes, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { beforeEach, describe, expect, it } from "vitest";
 import { tempSettingsFile } from "../../test-support/helpers.ts";
 import { engineLogPath, settingsPath } from "../src/api.ts";
 import {
+  LOCK_STALE_MS,
   readAgentChoices,
   readEffort,
   readVoice,
@@ -113,5 +115,29 @@ describe("agent choices", () => {
     expect((await readFile(file, "utf8")).split("\n").sort()).toEqual(
       ["", "agent.codex=off", "agent.devin=on", "effort=low", "voice=on"].sort(),
     );
+  });
+});
+
+describe("the lock shared with voice-mode.sh", () => {
+  const lock = () => `${file}.lock`;
+
+  it("waits while another writer holds the lock, then writes and releases it", async () => {
+    await mkdir(lock());
+    const write = writeVoice(file, "on");
+    await sleep(100);
+    await expect(readFile(file, "utf8")).rejects.toThrow(); // still waiting
+    await rmdir(lock());
+    await write;
+    expect(await readFile(file, "utf8")).toBe("voice=on\n");
+    await expect(access(lock())).rejects.toThrow();
+  });
+
+  it("breaks a lock left behind by a crashed writer", async () => {
+    await mkdir(lock());
+    const old = (Date.now() - LOCK_STALE_MS - 1_000) / 1000;
+    await utimes(lock(), old, old);
+    await writeEffort(file, "high");
+    expect(await readFile(file, "utf8")).toBe("effort=high\n");
+    await expect(access(lock())).rejects.toThrow();
   });
 });
