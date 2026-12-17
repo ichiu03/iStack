@@ -114,7 +114,7 @@ for f in "${drafts[@]}"; do
   nn="$(nn_of "$f")"; title="$(cat "$tmp/$nn.title")"
   labels=(); while read -r l; do labels+=(--label "$l"); done < "$tmp/$nn.labels"
   if [ -n "$(num_of "$nn")" ]; then echo "already filed #$(num_of "$nn"): $title"; continue; fi
-  if ! $do_file; then echo "would file: $title  [$(tr '\n' ' ' < "$tmp/$nn.labels")]"; continue; fi
+  if ! $do_file; then echo "would-file: $title  [$(tr '\n' ' ' < "$tmp/$nn.labels")]"; continue; fi
   subst "$tmp/$nn.body" > "$tmp/$nn.out"
   url="$(gh issue create --title "$title" --body-file "$tmp/$nn.out" "${labels[@]}")"
   echo "$nn ${url##*/}" >> "$state"
