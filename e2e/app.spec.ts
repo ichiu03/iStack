@@ -12,6 +12,12 @@ import type { EngineConnection } from "../app/src/engine-client.ts";
 import { engineHealth, freePort, tempSettingsFile } from "../test-support/helpers.ts";
 
 const root = resolve(import.meta.dirname, "..");
+// ISTACK_APP runs the same tests against a packaged iStack.app (`pnpm e2e:mac`); by default they
+// drive the repo's build.
+const packagedApp = process.env.ISTACK_APP;
+const target = packagedApp
+  ? { executablePath: join(packagedApp, "Contents/MacOS/iStack"), args: [] }
+  : { args: [root] };
 
 let port: number;
 let settingsFile: string;
@@ -42,7 +48,7 @@ test.afterEach(async () => {
 async function launchApp() {
   // No GPU: on headless CI (xvfb) Chromium's GPU process crashes at start-up and can swallow a
   // click or screenshot. Same flag everywhere, so local runs match CI.
-  const app = await electron.launch({ args: [root, "--disable-gpu"], env });
+  const app = await electron.launch({ ...target, args: [...target.args, "--disable-gpu"], env });
   apps.push(app);
   const page = await app.firstWindow();
   return { app, page };

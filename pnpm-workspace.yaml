@@ -1,6 +1,9 @@
 # pnpm runs no install scripts unless allowed. Electron's downloads its binary, so it is allowed.
+# electron-winstaller comes with electron-builder and only matters for Windows builds, so its
+# script stays off.
 allowBuilds:
   electron: true
+  electron-winstaller: false
 # pnpm refuses packages younger than its minimum release age (a supply-chain guard). Electron
 # 45.8.0 was too new when the scaffold landed; drop this exclusion once it has aged.
 minimumReleaseAgeExclude:
