@@ -24,17 +24,22 @@ process calls the engine.
   `forRepo`, which adds `-R owner/name` to every call, and `ticketLabels`). `engine/src/cli-run.ts`: the shared ending of the command-line tools.
 - `engine/src/conductor/`: the conductor (Layer 3). `store.ts` (the SQLite ticket store, its
   migrations and `TRANSITIONS`), `sync.ts` (GitHub issues into the store), `route.ts` (routing
-  and requeueing), `cli.ts` (`pnpm conductor sync|route`).
+  and requeueing), `approval.ts` (the approval queue and the user's decisions), `cli.ts`
+  (`pnpm conductor sync|route`).
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
   (`record` and `mark`, with `gh` injected), `report.ts`, `cli.ts`.
 - `app/src/`: the Electron app. `main.ts` (main process), `engine-client.ts` (find, start and call
   the engine), `preload.cts` (exposes `window.istack`), `bridge.ts` (that bridge's types),
-  `renderer.ts` (the window's script), `launch-mode.ts` (whether a launch may take focus).
+  `renderer.ts` (the window's script), `approvals.ts` (the approval view, loaded by
+  `renderer.ts`), `launch-mode.ts` (whether a launch may take focus), `issue-link.ts` (the
+  one URL the window may open).
 - `app/static/`: the window's HTML and CSS.
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
+  `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
+  PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
 - `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
   artifact; `proof.yml`, the CI proof comment below; `test-guard.yml`, the test-change guard),
   `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and `pull_request_template.md` (the
@@ -100,6 +105,9 @@ process calls the engine.
 - Conductor ticket sync and routing: `engine/src/conductor/`, `engine/src/server.ts`
   (`POST /conductor/sync`, `POST /conductor/route`, `POST /conductor/requeue`),
   `pnpm conductor sync|route`. See "Conductor" below.
+- Approval view: `app/static/index.html`, `app/src/approvals.ts`, `engine/src/server.ts`
+  (`GET /conductor/queue`; `POST /conductor/approve`, `/unapprove`, `/reassign`, `/effort`,
+  `/send-back`, `/requeue`), `engine/src/conductor/approval.ts`. Sync runs sync then route.
 
 ## Settings file
 `~/.istack/settings`, or `ISTACK_SETTINGS`: one `key=value` per line, shared with Alfred's
@@ -156,7 +164,9 @@ process calls the engine.
   any field). Rows are never deleted.
 - `routes` (migration 2), at most one per ticket, same key: `agent`, `model` (the model id),
   `effort`, `minutes` and `usd` (the soft budget), `reason`, `routed_at`. An `awaiting_approval`
-  ticket has one with an agent; a `needs_user` one has only the reason; `new` has none. Phase 4
+  ticket has one with an agent; a `needs_user` one has only the reason; `new` has none.
+  `labels` (migration 4, never in the API) holds the ticket's type, risk, size and complexity as
+  they were when the route was decided (`json_object`), so a route pass can tell they changed. Phase 4
   adds attempts (one per run: agent, effort, start and end, outcome, PR, log) by migration;
   failed attempts are counted from there.
 - GitHub: the conductor works on the `repo: owner/name` in `.istack/agents.yaml` (read by the
@@ -190,13 +200,37 @@ process calls the engine.
     an agent was passed over, the fallback, the effort and why, and the budget. E.g. "type docs,
     size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet → fallback
     claude-code/default; effort medium (default); budget 45 min, $10".
+  - Stale routes: in the same pass, an `awaiting_approval` ticket whose type, risk, size or
+    complexity differs from its route's `labels` (or whose route has none, from before migration
+    4) is routed again, which drops the user's reassignment or effort change; it is counted in
+    `routed` or `needs_user`. A title change keeps the route. `approved` tickets keep theirs
+    (phase 4 decides).
   - Withdrawal: in the same pass, an `awaiting_approval` ticket whose `github` is no longer
     `open` (closed, unlabelled or gone) goes back to `new` and loses its route, leaving the
     approval queue; relabelled, it is routed again. `approved` and `running` tickets keep their
     state for now (phase 4 decides).
   - Requeue (`requeue`, `POST /conductor/requeue`): the only way from `needs_user` back to `new`,
-    dropping the route, for the app to call once the user has fixed the ticket (phase 3). Sync
-    never changes `state`, so relabelling alone doesn't requeue.
+    dropping the route. The app's Requeue button calls it, then syncs and routes. Sync never
+    changes `state`, so relabelling alone doesn't requeue.
+- Approval (`approval.ts`): `GET /conductor/queue` lists the repo's `awaiting_approval`,
+  `approved` and `needs_user` tickets with their routes, and the `choices` a ticket may be
+  reassigned to: each model of each agent that can take work (on, with an adapter). Each waiting
+  ticket carries a `version` (`routeVersion`: a hash of its route's agent, model, effort and
+  budget).
+  - Each decision (approve, un-approve, reassign, effort, send back, and requeue) runs in
+    `onTicket` (`store.ts`): one `BEGIN IMMEDIATE` transaction that reads the ticket, refuses
+    (`Refusal`, mapped to its HTTP status) unless it is still in the expected state, and only
+    then writes. So a ticket that moved since the user saw it answers 409 and is never
+    overwritten, even by another process. Decisions name a ticket of the engine's repo only (400
+    otherwise).
+  - Approve sends the `version` the user saw, and refuses (409) when the route changed since,
+    when its agent can no longer take work (switched off, or no adapter), or when its `github`
+    isn't `open`, so a stale queue can't approve something other than what was shown. Un-approve
+    moves an `approved` ticket back to `awaiting_approval`, route unchanged. Reassign takes an agent and a model key, refused (400) unless it is
+    one of the choices; effort is low, medium or high only. Both keep the state and append to the
+    reason ("reassigned by the user to claude-code/hard_design", "effort high, set by the user").
+    Send back moves to `needs_user` with the reason "sent back by the user; it was: …".
+  - Nothing runs an approved ticket yet: it waits in `approved` for phase 4.
 - States (`TICKET_STATES` in `api.ts`, moves in `TRANSITIONS`; phase 1 only creates `new`):
 
   | From | To | When (phase) |
@@ -204,10 +238,10 @@ process calls the engine.
   | `new` | `awaiting_approval` | routed (2) |
   | `new` | `needs_user` | too big to route (size L, larger or none), or no agent available (2) |
   | `awaiting_approval` | `approved` | the user approves; reassigning agent or effort keeps the state (3) |
-  | `awaiting_approval` | `needs_user` | the user sends it back (3) |
+  | `awaiting_approval` | `needs_user` | the user sends it back, or a route pass after its labels changed finds it too big or with no agent (3) |
   | `awaiting_approval` | `new` | withdrawn: its issue closed, lost its label or is gone (2) |
   | `approved` | `running` | a run starts, within concurrency and the daily cap (4) |
-  | `approved` | `awaiting_approval` | rerouted before it starts, e.g. its agent was switched off (2-4) |
+  | `approved` | `awaiting_approval` | the user un-approves it (3), or rerouted before it starts, e.g. its agent was switched off (4) |
   | `running` | `in_review` | the run opened a PR (4) |
   | `running`, `in_review` | `awaiting_approval` | a failed run or a PR closed unmerged, below `max_failed_attempts`: a retry route (4) |
   | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
@@ -224,8 +258,11 @@ process calls the engine.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
   and no new windows; it reaches the engine only through `window.istack` and the main process.
+  The one exception: a link to a GitHub issue (`https://github.com/<owner>/<name>/issues/<n>`,
+  exactly, by `isIssueUrl` in `app/src/issue-link.ts`) opens in the user's browser.
 - The engine listens on 127.0.0.1 only, refuses requests whose Host isn't 127.0.0.1 or localhost,
-  requires `application/json` on writes, and sends no CORS headers, so web pages can't drive it.
+  requires `application/json` on writes (a JSON object; anything else answers 400), and sends no
+  CORS headers, so web pages can't drive it.
 - Settings writes keep the file's other lines (blank ones too) and replace it atomically, with a
   temp file per write. Writes are locked across processes: the engine and `voice-mode.sh` each
   hold a `<settings>.lock` folder (made with `mkdir`, which is atomic) while they read, change and

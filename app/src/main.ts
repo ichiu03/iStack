@@ -3,26 +3,32 @@
 import { type StdioOptions, spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain, shell } from "electron";
 import {
   buildId,
   type Effort,
   engineLogPath,
   enginePort,
   type ReportWindow,
+  type TicketKey,
   type Voice,
 } from "../../engine/src/api.ts";
 import type { Channel, ConnectionState } from "./bridge.ts";
 import {
+  type Decision,
+  decide,
   ensureEngine,
   getAgents,
   getEffort,
+  getQueue,
   getReport,
   getSettings,
   putAgent,
   putEffort,
   putVoice,
+  syncQueue,
 } from "./engine-client.ts";
+import { isIssueUrl } from "./issue-link.ts";
 import { launchMode } from "./launch-mode.ts";
 
 // Built to dist/app/src/main.js; the repo root is three folders up.
@@ -72,6 +78,20 @@ handle("agents:set", async (name: string, enabled: boolean) =>
 handle("effort:get", async () => getEffort(await url()));
 handle("effort:set", async (effort: Effort) => putEffort(await url(), effort));
 handle("ledger:report", async (window: ReportWindow) => getReport(await url(), window));
+handle("conductor:queue", async () => getQueue(await url()));
+handle("conductor:sync", async () => syncQueue(await url()));
+const DECISIONS: readonly Decision[] = [
+  "conductorApprove",
+  "conductorUnapprove",
+  "conductorReassign",
+  "conductorEffort",
+  "conductorSendBack",
+  "conductorRequeue",
+];
+handle("conductor:decide", async (decision: Decision, key: TicketKey, extra?: object) => {
+  if (!DECISIONS.includes(decision)) throw new Error(`no decision "${decision}"`);
+  return decide(await url(), decision, key, extra);
+});
 
 const mode = launchMode(process.env, process.platform);
 if (mode.accessory) app.setActivationPolicy("accessory");
@@ -91,7 +111,15 @@ app.whenReady().then(() => {
   });
   // The window shows one local page: no navigating away, no new windows.
   window.webContents.on("will-navigate", (event) => event.preventDefault());
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // The window itself opens nothing; a ticket's link to its GitHub issue goes to the browser.
+  window.webContents.setWindowOpenHandler(({ url: target }) => {
+    if (isIssueUrl(target)) {
+      shell.openExternal(target).catch((error: Error) => {
+        console.error(`Couldn't open ${target} in the browser: ${error.message}`);
+      });
+    }
+    return { action: "deny" };
+  });
   if (!mode.takeFocus) window.once("ready-to-show", () => window.showInactive());
   window.loadFile(join(root, "app/static/index.html"));
 });

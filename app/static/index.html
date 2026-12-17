@@ -30,6 +30,21 @@
       </fieldset>
       <p id="effort-hint" class="hint"></p>
 
+      <section class="approvals" aria-labelledby="approvals-title">
+        <h2 id="approvals-title">Approvals</h2>
+        <p class="hint">Nothing runs until you approve it.</p>
+        <fieldset id="approvals" data-testid="approvals" data-state="loading" disabled>
+          <button id="sync" type="button">Sync</button>
+          <h3>Waiting for approval</h3>
+          <ul id="awaiting" data-testid="awaiting" class="tickets" data-empty="None waiting"></ul>
+          <h3>Approved, waiting to run</h3>
+          <ul id="approved" data-testid="approved" class="tickets" data-empty="None approved"></ul>
+          <h3>Needs you</h3>
+          <ul id="needs-user" data-testid="needs-user" class="tickets" data-empty="None"></ul>
+        </fieldset>
+        <p id="approvals-hint" class="hint"></p>
+      </section>
+
       <section class="ledger" aria-labelledby="ledger-title">
         <h2 id="ledger-title">Ledger</h2>
         <fieldset id="ledger-window" class="choices" aria-label="Ledger window">

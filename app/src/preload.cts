@@ -14,6 +14,15 @@ const bridge: IstackBridge = {
   getEffort: () => invoke("effort:get"),
   setEffort: (effort) => invoke("effort:set", effort),
   ledgerReport: (window) => invoke("ledger:report", window),
+  queue: () => invoke("conductor:queue"),
+  sync: () => invoke("conductor:sync"),
+  approve: (key, version) => invoke("conductor:decide", "conductorApprove", key, { version }),
+  unapprove: (key) => invoke("conductor:decide", "conductorUnapprove", key),
+  reassign: (key, agent, model) =>
+    invoke("conductor:decide", "conductorReassign", key, { agent, model }),
+  setTicketEffort: (key, effort) => invoke("conductor:decide", "conductorEffort", key, { effort }),
+  sendBack: (key) => invoke("conductor:decide", "conductorSendBack", key),
+  requeue: (key) => invoke("conductor:decide", "conductorRequeue", key),
 };
 
 contextBridge.exposeInMainWorld("istack", bridge);
