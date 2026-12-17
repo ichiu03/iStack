@@ -21,6 +21,9 @@ routes them to the best-fit coding agent, and brings back PRs with proof I revie
 - E2E tests: `pnpm e2e` (builds first; on Linux without a display, `xvfb-run pnpm e2e`)
 - Lint/format: `pnpm lint` (Biome and `tsc`); `pnpm format` fixes formatting
 - Duplicate check: `pnpm dupes`
+- Mac app: `pnpm package` builds `out/mac-arm64/iStack.app` (Apple silicon, ad-hoc signed, no
+  Developer ID) with electron-builder. `pnpm e2e:mac` packages it and runs the e2e suite against
+  it (`ISTACK_APP` names the `.app` to test). Mac only; CI doesn't build it.
 
 ## Conventions
 - Relative imports carry the `.ts` extension and code uses only erasable TypeScript (no enums,

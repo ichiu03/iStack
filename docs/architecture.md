@@ -23,6 +23,10 @@ process calls the engine.
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
+- `out/`: `pnpm package` output, the packaged `iStack.app`. Not committed. electron-builder (config
+  in `package.json` under `build`) puts `dist/`, `app/static/` and `package.json` in the app's
+  `app.asar`. The app finds its engine relative to its own `main.js`, so the packaged app spawns the
+  engine from inside its bundle, through Electron's asar support; no path changes were needed.
 
 ## Features
 - Quiet launch (`ISTACK_NO_FOCUS=1`, for tests and agents): `app/src/launch-mode.ts`, applied in
