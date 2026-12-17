@@ -34,9 +34,13 @@ process calls the engine.
 - `app/static/`: the window's HTML and CSS.
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
-- `.github/`: `workflows/` (CI), `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and
-  `pull_request_template.md` (the seven-section PR body from Layer 5; CI, not the agent, supplies
-  the proof table and screenshots).
+- `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
+  artifact; `proof.yml`, the CI proof comment below), `ISSUE_TEMPLATE/ticket.yml` (the ticket
+  format) and `pull_request_template.md` (the seven-section PR body from Layer 5; CI, not the
+  agent, supplies the proof table and screenshots, through the CI proof comment).
+- `ci/`: scripts GitHub Actions runs, outside the app and engine. `proof-comment.ts` (the proof
+  comment: render, find the PR, post or update), `post-proof.ts` (its entry point and API client);
+  tests in `ci/test/`.
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 - `out/`: `pnpm package` output, the packaged `iStack.app`. Not committed. electron-builder (config
   in `package.json` under `build`) puts `dist/`, `app/static/` and `package.json` in the app's
@@ -62,6 +66,13 @@ process calls the engine.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
   `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,
   `complexity:`, `size:` (derived from those sections by `file-drafts.sh`) and `status:triage`.
+- CI proof comment (Layer 5): when CI finishes on a PR, `.github/workflows/proof.yml` runs
+  `ci/post-proof.ts`, which posts one comment on the PR, starting with the marker
+  `<!-- istack:ci-proof -->`, and on every later run updates that comment instead of adding one.
+  It holds the run link and result, a row per job and per workflow step (result and a link to its
+  log), and the PNGs in the `e2e-results` artifact, listed by name with a link to the artifact
+  (a zip: GitHub serves no link to one file inside it). This comment is where the PR template's
+  Proof table and Screenshots sections come from: CI fills them in, and agents leave them alone.
 - Conductor ticket sync: `engine/src/conductor/`, `engine/src/server.ts`
   (`POST /conductor/sync`), `pnpm conductor sync`. See "Conductor" below.
 
@@ -170,5 +181,13 @@ process calls the engine.
 - The engine finds `.istack/agents.yaml` in the nearest folder above its code that holds a
   `package.json`: the repo, or `app.asar` in the packaged app (electron-builder's `files` list
   carries it).
+- `proof.yml` runs from the default branch on `workflow_run`, with a write token
+  (`actions: read`, `pull-requests: write`, nothing else). It never checks out or runs PR code: it
+  checks out the default branch for `ci/` and reads the PR's run only through the API. Job, step
+  and file names are untrusted, shown only inside sanitised code spans; links are built from IDs,
+  never taken from the API. It comments only on an open PR from this repo (not a fork) whose head
+  is still the run's commit, and updates only a marked comment written by `github-actions[bot]`.
+  `workflow_run` fires only for workflow files on the default branch, so a change to `proof.yml`
+  can't run from its own PR.
 - Tests never touch the real `~/.istack/`: they set `ISTACK_SETTINGS`, `ISTACK_ENGINE_PORT`,
   `ISTACK_LEDGER` and `ISTACK_DB`, or pass the paths in. They fake `gh` (`test-support/github-fake.ts`).
