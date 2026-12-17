@@ -49,8 +49,11 @@ Run all four before you push; CI runs the same ones.
 - Each new test must be seen failing before the change (refactors exempt: their tests pass before
   and after).
 - A change may not edit the checks that judge it. Editing or deleting an existing test needs the
-  user's approval: CI's test-change guard fails until the user adds the `tests-approved` label,
-  which only the user adds. If a test or the ticket looks wrong, stop and report.
+  user's approval: CI's test-change guard fails until the user adds the `tests-approved` label.
+  The same goes for test helpers and config, `package.json`, CI workflows and the guard itself.
+- Never add or remove a PR's labels, `tests-approved` above all: only the user does. You act with
+  the user's `gh` login, so GitHub can't stop you; this rule does. If a test or the ticket looks
+  wrong, stop and report.
 - Flaky test: fix the cause; never re-run to green or add sleeps, because a check that passes on
   retry teaches agents to retry instead of fix.
 

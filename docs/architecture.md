@@ -61,12 +61,20 @@ process calls the engine.
 - Ledger panel: `app/src/renderer.ts`, `engine/src/server.ts` (`GET /ledger/report?window=`),
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
 
-- Test-change guard (Layer 5's anti-gaming hook): `.github/workflows/test-guard.yml` runs
-  `scripts/test-guard.ts` on every PR event, labels included. A PR that modifies, renames or deletes
-  a test that exists on the base branch (`*.test.ts`, anything under `e2e/`, `test-*.sh`) fails the
-  check, which lists those files, until the PR has the `tests-approved` label; added tests pass. It
-  diffs base and head from their merge base (`git diff --name-status -z`, so odd file names can't
-  slip past). The label is the user's: only the user adds it, after reviewing the test changes.
+- Test-change guard (Layer 5's anti-gaming hook): `.github/workflows/test-guard.yml`, on
+  `pull_request_target` (every PR event, labels included), runs the default branch's copy of
+  `scripts/test-guard.ts`, so a PR can't switch the guard off by editing it. It never checks out or
+  runs PR code: it fetches `refs/pull/<n>/head` as data and reads it with `git diff --name-status
+  -z` from the merge base (NUL-separated, so odd file names can't slip past; names print
+  JSON-quoted). A PR that modifies, renames or deletes a protected file fails the check, which lists
+  them, until the PR has the `tests-approved` label; added files pass. Protected: tests
+  (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them (test,
+  lint and type config, `package.json`, `.github/workflows/`, `REVIEW.md`, the fast-test hook, the
+  guard and the engine files it imports); the list is `PROTECTED` in the script. On a push, if the
+  new commits change protected files the PR changes (any of them after a force-push), the guard
+  removes the label and fails. The label is the user's: only the user adds it, after reviewing the
+  changes. Agents act with the user's `gh` login, so GitHub can't tell them apart; it's a rule
+  (`AGENTS.md`), not a permission.
 - Attempt ledger: `engine/src/ledger/`, see below.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
   `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,

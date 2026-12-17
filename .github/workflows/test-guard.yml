@@ -1,18 +1,22 @@
 name: Test-change guard
 
 # Layer 5's anti-gaming hook (scripts/test-guard.ts): fails a PR that modifies, renames or deletes
-# an existing test until the user adds the tests-approved label. Label events re-run it.
+# an existing test, or a check that judges the tests, until the user adds the tests-approved label.
+# A later push that changes protected files again removes the label. Label events re-run it.
+#
+# pull_request_target runs this file and the guard as they are on the default branch, so a PR
+# can't switch the guard off by editing it. That is safe only because this job never checks out,
+# installs or runs PR code: it fetches the PR's commits as data and reads them with `git diff`.
+# Keep it that way: no `ref:` on checkout, no build, no script from the PR.
+#
+# No concurrency cancelling: a cancelled push run could skip resetting the label.
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
-
-# A newer event (a push, a label) cancels the older run, so the latest verdict is the one that shows.
-concurrency:
-  group: test-guard-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  pull-requests: write # only to remove tests-approved when a later push changes protected files
 
 jobs:
   test-guard:
@@ -22,13 +26,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # the base and head commits, to diff from their merge base
+          fetch-depth: 0 # every branch's history, so the base branch is at refs/remotes/origin/
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      - run: node scripts/test-guard.ts "$BASE" "$HEAD"
+      # The PR's commits, as data only. Every event value reaches the shell through env.
+      - run: |
+          git fetch --no-tags origin "refs/pull/$PR/head"
+          node scripts/test-guard.ts "refs/remotes/origin/$BASE_REF" "$HEAD"
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.action == 'synchronize' && github.event.before || '' }}
           TESTS_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'tests-approved') }}
+          GH_TOKEN: ${{ github.token }}

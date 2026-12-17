@@ -62,6 +62,8 @@ The orchestrator folds agents' doc notes in here at the end of each phase. Keep 
   too, because the engine reads it at run time; any other repo file the engine reads at run time
   must be added there as well, or the packaged app won't find it.
 - 2026-12-17: the test-change guard (`.github/workflows/test-guard.yml`) fails any PR that
-  modifies, renames or deletes an existing test until it has the `tests-approved` label. The user
-  owns that label: agents never add or remove it, and list their test changes in the PR's Test
-  changes section instead. Adding a test needs no label.
+  modifies, renames or deletes an existing test, or a check that judges the tests, until it has the
+  `tests-approved` label; a later push that changes them again removes the label. The user owns
+  that label: agents never add or remove labels, and list their test changes in the PR's Test
+  changes section instead. Adding a test needs no label. The guard runs on `pull_request_target`
+  (the default branch's copy), so it must never check out, install or run PR code.
