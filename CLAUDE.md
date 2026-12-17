@@ -8,7 +8,7 @@ routes them to the best-fit coding agent, and brings back PRs with proof I revie
 - Engine: plain `node:http` on 127.0.0.1, no framework. App: Electron 45, no UI framework.
 - Checks: Vitest (unit), Playwright's Electron support (e2e), Biome (lint, format, complexity
   limit), `tsc` (types), jscpd (duplicate code, zero tolerance). CI: GitHub Actions
-  (`.github/workflows/ci.yml`; `test-guard.yml` is the test-change guard).
+  (`.github/workflows/ci.yml`; `test-guard.yml` and its trigger are the test-change guard).
 
 ## Commands
 - Install: `pnpm install`
@@ -61,11 +61,20 @@ The orchestrator folds agents' doc notes in here at the end of each phase. Keep 
   engine means adding it to electron-builder's `files` list. `.istack/agents.yaml` is in that list
   too, because the engine reads it at run time; any other repo file the engine reads at run time
   must be added there as well, or the packaged app won't find it.
-- 2026-12-17: the test-change guard (`.github/workflows/test-guard.yml`) fails any PR that
+- 2026-12-17: the test-change guard (`test-guard` commit status) fails any PR that
   modifies, renames or deletes an existing test, or a check that judges the tests, until it has the
-  `tests-approved` label. Approval is tied to the head the bot records when the label is added;
-  protected changes after that commit remove the label. The user owns
+  `tests-approved` label. Approval is tied to the head the PR had when a person last added the
+  label, worked out afresh each run from label events and trigger runs (never from the bot's
+  comment, which any workflow can fake); protected changes after that commit remove the label.
+  One status per head, failing if any open PR on that head fails. The user owns
   that label: agents never add or remove labels, and list their test changes in the PR's Test
   changes section instead. Adding a test needs no label; adding a workflow does. The guard runs on
-  `pull_request_target` (the default branch's copy), so it must never check out, install or run
-  PR code.
+  `workflow_run` from the default branch with a write token, so it must never check out, install
+  or run PR code. It isn't on `pull_request_target`: GitHub restricts that trigger on public repos
+  by default (our run 50077247395 ended in `startup_failure` saying so; see
+  https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target).
+  A ruleset matches `test-guard` by name, so the user's own `gh` login (or an agent using it) can
+  post a passing one with `gh api .../statuses/<sha>`; pin the ruleset check's source to GitHub
+  Actions to block that. A workflow with `statuses: write` (a same-repo PR can add one) can still
+  post one, so the guard is only as strong as the review of workflow changes. A GitHub App key, if
+  one is added later, goes in an environment limited to `main`, not a repo secret.
