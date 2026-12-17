@@ -1,4 +1,4 @@
-$ pnpm done-check --pr 56 --verdict docs/proof/done-check/verdict-56-stale-sample.json   # 2026-12-17T21:52Z
+$ pnpm done-check --pr 56 --verdict docs/proof/done-check/verdict-56-stale-sample.json   # 2026-12-17T23:18Z
 PR #56: Fix the e2e 'port in use by something that is not the iStack engine' flake (https://github.com/ichiu03/iStack/pull/56)
 Head 20b0718c57bd9757975c4ffab180fe37a1cc49f6
 Ticket #52: Fix the flaky e2e "Port is in use by something that is not the iStack engine" (https://github.com/ichiu03/iStack/issues/52)

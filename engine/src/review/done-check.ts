@@ -210,7 +210,7 @@ function criterionEvidence(
   verdict: ReviewResult | null,
 ): CriterionEvidence {
   const proof = claim === null ? [] : proofFor(claim, facts, link);
-  const review = verdict?.criteria.find((one) => one.criterion === criterion.id);
+  const review = verdict?.criteria.find((one) => one.id === criterion.id);
   const reviewLine = review ? plain(`${review.status}: ${review.why}`) : null;
   const status =
     review?.status === "unmet"

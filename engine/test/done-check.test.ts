@@ -18,8 +18,8 @@ const ship = (overrides: Partial<ReviewResult> = {}): ReviewResult => ({
   verdict: "ship",
   findings: [],
   criteria: [
-    { criterion: "C1", status: "met", proof: "engine/test/answer.test.ts", why: "it answers" },
-    { criterion: "C2", status: "met", proof: "answer.png", why: "it shows" },
+    { id: "C1", status: "met", proof: "engine/test/answer.test.ts", why: "it answers" },
+    { id: "C2", status: "met", proof: "answer.png", why: "it shows" },
   ],
   summary: "Looks right.",
   reviewedHead: HEAD,

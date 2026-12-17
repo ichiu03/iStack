@@ -60,7 +60,7 @@ describe("the verdict schema", () => {
     findings: [
       { file: "a.ts", line: 3, severity: "minor", title: "t", body: "b", category: "naming" },
     ],
-    criteria: [{ criterion: "C1", status: "met", proof: "a.test.ts", why: "ok" }],
+    criteria: [{ id: "C1", status: "met", proof: "a.test.ts", why: "ok" }],
     summary: "fine",
     reviewedHead: HEAD,
     adapter: "claude",
@@ -73,11 +73,22 @@ describe("the verdict schema", () => {
     expect(parseVerdict(valid)).toEqual(valid);
   });
 
+  it("accepts a finding about no one file, the engine's inDiff, and null cost fields", () => {
+    const finding = { ...valid.findings[0], file: null, line: null, inDiff: false };
+    const result = { ...valid, findings: [finding], model: null, costUsd: null, minutes: null };
+    expect(parseVerdict(result)).toEqual(result);
+  });
+
   it.each<[string, unknown, RegExp]>([
     ["not an object", [], /verdict is not an object/],
     ["an unknown verdict", { ...valid, verdict: "lgtm" }, /verdict\.verdict/],
     ["a short head", { ...valid, reviewedHead: "abc123" }, /verdict\.reviewedHead/],
     ["no findings list", { ...valid, findings: undefined }, /findings is not a list/],
+    ...["", "a//b", "./a", "a/../b", ".."].map((file): [string, unknown, RegExp] => [
+      `the finding path ${JSON.stringify(file)}`,
+      { ...valid, findings: [{ ...valid.findings[0], file }] },
+      /findings\[0\]\.file/,
+    ]),
     [
       "a bad severity",
       { ...valid, findings: [{ ...valid.findings[0], severity: "P1" }] },
@@ -85,8 +96,8 @@ describe("the verdict schema", () => {
     ],
     [
       "a bad criterion id",
-      { ...valid, criteria: [{ ...valid.criteria[0], criterion: "1" }] },
-      /criteria\[0\]\.criterion/,
+      { ...valid, criteria: [{ ...valid.criteria[0], id: "1" }] },
+      /criteria\[0\]\.id/,
     ],
     [
       "a bad criterion status",

@@ -5,22 +5,25 @@
 
 export const VERDICTS = ["ship", "fix", "block", "error"] as const;
 export const SEVERITIES = ["blocker", "major", "minor", "nit"] as const;
-export const CRITERION_REVIEWS = ["met", "unmet", "unproven", "not-judged"] as const;
+export const CRITERION_STATUSES = ["met", "unmet", "unproven", "not-judged"] as const;
 
 export interface Finding {
-  file: string;
-  line: number;
+  /** A path at the judged head; null for a finding about no one file. */
+  file: string | null;
+  line: number | null;
   severity: (typeof SEVERITIES)[number];
   title: string;
   body: string;
   criterion?: string;
   category: string;
+  /** Set by the engine: false when `file:line` isn't one of the diff's changed lines. */
+  inDiff?: boolean;
 }
 
-export interface CriterionReview {
-  /** The ticket's criterion, `C1`, `C2`, … (the field name is an assumption until result.ts lands). */
-  criterion: string;
-  status: (typeof CRITERION_REVIEWS)[number];
+export interface CriterionResult {
+  /** `C1`, `C2`, … in the order of the ticket's "Done criteria". */
+  id: string;
+  status: (typeof CRITERION_STATUSES)[number];
   /** The proof it rests on: a CI step, a test file and name, a screenshot. */
   proof: string;
   why: string;
@@ -29,23 +32,30 @@ export interface CriterionReview {
 export interface ReviewResult {
   verdict: (typeof VERDICTS)[number];
   findings: Finding[];
-  criteria: CriterionReview[];
+  criteria: CriterionResult[];
   summary: string;
   /** The commit judged. */
   reviewedHead: string;
   adapter: string;
-  model: string;
-  costUsd: number;
-  minutes: number;
+  model: string | null;
+  costUsd: number | null;
+  minutes: number | null;
 }
 
 const SHA = /^[0-9a-f]{40}$/;
-const CRITERION = /^C[1-9][0-9]*$/;
+const CRITERION = /^C[1-9][0-9]{0,2}$/;
+/** A repo path: segments not empty, `.` or `..`, no control characters (result.ts's pattern). */
+const SEGMENT = String.raw`(?:[^/.\p{Cc}][^/\p{Cc}]*|\.[^/.\p{Cc}][^/\p{Cc}]*|\.\.[^/\p{Cc}]+)`;
+const PATH = new RegExp(`^${SEGMENT}(?:/${SEGMENT})*$`, "u");
 
 type Check = (value: unknown) => boolean;
 
 const isString: Check = (value) => typeof value === "string";
 const isNumber: Check = (value) => typeof value === "number" && Number.isFinite(value);
+const orNull =
+  (check: Check): Check =>
+  (value) =>
+    value === null || check(value);
 const oneOf =
   (values: readonly string[]): Check =>
   (value) =>
@@ -54,18 +64,24 @@ const matches =
   (pattern: RegExp): Check =>
   (value) =>
     typeof value === "string" && pattern.test(value);
+const optional =
+  (check: Check): Check =>
+  (value) =>
+    value === undefined || check(value);
 
 const FINDING: Record<string, Check> = {
-  file: isString,
-  line: isNumber,
+  file: orNull(matches(PATH)),
+  line: orNull((value) => Number.isSafeInteger(value) && (value as number) >= 1),
   severity: oneOf(SEVERITIES),
   title: isString,
   body: isString,
-  category: isString,
+  criterion: optional(matches(CRITERION)),
+  category: matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  inDiff: optional((value) => typeof value === "boolean"),
 };
 const CRITERION_FIELDS: Record<string, Check> = {
-  criterion: matches(CRITERION),
-  status: oneOf(CRITERION_REVIEWS),
+  id: matches(CRITERION),
+  status: oneOf(CRITERION_STATUSES),
   proof: isString,
   why: isString,
 };
@@ -73,10 +89,10 @@ const RESULT: Record<string, Check> = {
   verdict: oneOf(VERDICTS),
   summary: isString,
   reviewedHead: matches(SHA),
-  adapter: isString,
-  model: isString,
-  costUsd: isNumber,
-  minutes: isNumber,
+  adapter: matches(/^[a-z0-9-]{1,40}$/),
+  model: orNull(isString),
+  costUsd: orNull(isNumber),
+  minutes: orNull(isNumber),
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
