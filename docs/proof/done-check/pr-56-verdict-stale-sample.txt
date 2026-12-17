@@ -1,0 +1,30 @@
+$ pnpm done-check --pr 56 --verdict docs/proof/done-check/verdict-56-stale-sample.json   # 2026-12-17T21:52Z
+PR #56: Fix the e2e 'port in use by something that is not the iStack engine' flake (https://github.com/ichiu03/iStack/pull/56)
+Head 20b0718c57bd9757975c4ffab180fe37a1cc49f6
+Ticket #52: Fix the flaky e2e "Port is in use by something that is not the iStack engine" (https://github.com/ichiu03/iStack/issues/52)
+Result: NOT DONE
+Reasons:
+  - the review verdict is stale: it judged 0000000, the head is 20b0718
+Flags:
+  - C1 is unproven: its row names no test file, CI step or screenshot
+  - the PR names no criterion numbers (C1, C2, …), so its rows were matched to criteria by order
+CI: success. run 50124773498 concluded success (https://github.com/ichiu03/iStack/actions/runs/50124773498)
+test-guard: success. Approved by the user at 20b0718c57bd9757975c4ffab180fe37a1cc49f6. (https://github.com/ichiu03/iStack/actions/runs/50126178531)
+Proof comment: current (https://github.com/ichiu03/iStack/pull/56#issuecomment-7816289257)
+Review: ship by hand-written on 0000000 (stale), 0 findings. Hand-written sample verdict to exercise --verdict; not a real review.
+Criteria:
+  C1 unproven: The cause is shown with evidence: a reproduction through the real code path that fails reliably before the fix.
+     why: its row names no test file, CI step or screenshot
+     reviewer: met: hand-written sample: no reviewer exists yet
+  C2 proven: The fix removes the cause with the smallest change, and says why.
+     why: every proof its row names checks out
+     ok test app/test/free-port.test.ts: at the head; `Run pnpm test` passed (the step, not this test alone)
+     ok test app/test/probe-stall.test.ts: at the head; `Run pnpm test` passed (the step, not this test alone)
+     reviewer: met: hand-written sample
+  C3 proven: `pnpm e2e` passes 3 times in a row locally under normal machine load; `pnpm test`, `pnpm lint` and `pnpm dupes` pass; CI `check` is green.
+     why: every proof its row names checks out
+     ok ci pnpm e2e: CI step `Run xvfb-run --auto-servernum pnpm e2e` passed on run 50124773498
+     ok ci pnpm test: CI step `Run pnpm test` passed on run 50124773498
+     ok ci pnpm lint: CI step `Run pnpm lint` passed on run 50124773498
+     ok ci pnpm dupes: CI step `Run pnpm dupes` passed on run 50124773498
+     reviewer: met: hand-written sample

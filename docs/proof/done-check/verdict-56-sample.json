@@ -1,0 +1,15 @@
+{
+  "verdict": "ship",
+  "findings": [],
+  "criteria": [
+    { "criterion": "C1", "status": "met", "proof": "PR body: forced repro through the real app", "why": "hand-written sample: no reviewer exists yet" },
+    { "criterion": "C2", "status": "met", "proof": "app/test/free-port.test.ts, app/test/probe-stall.test.ts", "why": "hand-written sample" },
+    { "criterion": "C3", "status": "met", "proof": "CI steps pnpm e2e, test, lint, dupes", "why": "hand-written sample" }
+  ],
+  "summary": "Hand-written sample verdict to exercise --verdict; not a real review.",
+  "reviewedHead": "20b0718c57bd9757975c4ffab180fe37a1cc49f6",
+  "adapter": "hand-written",
+  "model": "none",
+  "costUsd": 0,
+  "minutes": 0
+}

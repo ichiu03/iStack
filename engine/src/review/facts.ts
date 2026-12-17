@@ -1,0 +1,154 @@
+// What the done check reads from GitHub, through `gh` and the user's login: the PR and the ticket it
+// closes, CI's run on the head (found by workflow path, through the Actions API), the head's
+// `test-guard` status, CI's proof comment, and, only when the PR names them, the head's files and
+// the screenshots in CI's `e2e-results`. Every `gh` command that takes `-R` gets it; `gh api` takes
+// none, so its endpoints start `repos/<owner>/<name>/`. All of it is untrusted data.
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  E2E_ARTIFACT,
+  type Job,
+  MAX_ARTIFACT_BYTES,
+  type Run,
+  skipReason,
+} from "../../../ci/proof-comment.ts";
+import { forRepo, type Gh } from "../gh.ts";
+import { proofRefs, proofRows } from "./markdown.ts";
+
+export interface CommitStatus {
+  context: string;
+  state: string;
+  description: string | null;
+  target_url: string | null;
+}
+
+export interface IssueComment {
+  id: number;
+  body?: string;
+  user: { login: string } | null;
+}
+
+export interface PrFacts {
+  repo: string;
+  number: number;
+  title: string;
+  body: string;
+  head: string;
+  /** The issues of this repo the PR closes ("Closes #n"), as GitHub links them. */
+  closes: number[];
+  /** The ticket, when the PR closes exactly one. */
+  ticket: { number: number; title: string; body: string } | null;
+  /** CI's latest run on the head, or null when none has started. */
+  run: Run | null;
+  jobs: Job[];
+  statuses: CommitStatus[];
+  comments: IssueComment[];
+  /** Every file at the head, read only when a row names a test; null otherwise. */
+  files: string[] | null;
+  /** The `e2e-results` artifact's files, read only when a row names a screenshot. */
+  screenshots: { artifactId: number; files: string[] } | { error: string } | null;
+}
+
+interface PullView {
+  number: number;
+  title: string;
+  body: string;
+  headRefOid: string;
+  closingIssuesReferences: {
+    number: number;
+    repository: { name: string; owner: { login: string } };
+  }[];
+}
+
+const PR_FIELDS = "number,title,body,headRefOid,closingIssuesReferences";
+
+/** `gh api` on an endpoint of this repo, every page of it, parsed. */
+function api(gh: Gh, repo: string) {
+  return async <T>(endpoint: string, paginate = false): Promise<T> => {
+    const flags = paginate ? ["--paginate", "--slurp"] : [];
+    return JSON.parse(await gh(["api", ...flags, `repos/${repo}/${endpoint}`])) as T;
+  };
+}
+
+/** CI's latest run of `ci.yml` on the head, for a PR from this repo; matched by path, not name. */
+async function ciRun(get: ReturnType<typeof api>, repo: string, head: string) {
+  const { workflow_runs } = await get<{ workflow_runs: Run[] }>(
+    `actions/runs?head_sha=${head}&event=pull_request&per_page=100`,
+  );
+  const runs = workflow_runs.filter((run) => !skipReason(run, repo) && run.head_sha === head);
+  return runs.sort((a, b) => b.id - a.id)[0] ?? null;
+}
+
+/** Every file in the head commit. */
+async function headFiles(get: ReturnType<typeof api>, head: string): Promise<string[]> {
+  const { tree, truncated } = await get<{
+    tree: { path: string; type: string }[];
+    truncated: boolean;
+  }>(`git/trees/${head}?recursive=1`);
+  if (truncated) throw new Error(`GitHub listed only part of ${head}'s files; too many to check`);
+  return tree.filter((entry) => entry.type === "blob").map((entry) => entry.path);
+}
+
+/** The files in CI's `e2e-results` artifact on that run, downloaded to a temp folder and deleted. */
+async function screenshots(gh: Gh, get: ReturnType<typeof api>, runId: number) {
+  const { artifacts } = await get<{
+    artifacts: { id: number; name: string; expired: boolean; size_in_bytes: number }[];
+  }>(`actions/runs/${runId}/artifacts?name=${E2E_ARTIFACT}&per_page=100`);
+  const artifact = artifacts.find((one) => one.name === E2E_ARTIFACT && !one.expired);
+  if (!artifact) return { error: `CI uploaded no ${E2E_ARTIFACT} artifact on run ${runId}` };
+  if (!(artifact.size_in_bytes <= MAX_ARTIFACT_BYTES)) {
+    return { error: `the ${E2E_ARTIFACT} artifact is too large to download` };
+  }
+  const dir = await mkdtemp(join(tmpdir(), "istack-done-check-"));
+  try {
+    await gh(["run", "download", String(runId), "-n", E2E_ARTIFACT, "-D", dir]);
+    const files = (await readdir(dir, { recursive: true })).map((file) => file.replace(/\\/g, "/"));
+    return { artifactId: artifact.id, files };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Everything the done check needs about PR `number` of `repo`. */
+export async function readFacts(gh: Gh, repo: string, number: number): Promise<PrFacts> {
+  const cli = forRepo(gh, repo);
+  const get = api(gh, repo);
+  const pr = JSON.parse(await cli(["pr", "view", String(number), "--json", PR_FIELDS])) as PullView;
+  const head = pr.headRefOid;
+  if (!/^[0-9a-f]{40}$/.test(head)) throw new Error(`gh gave PR #${number} no head commit`);
+  const closes = pr.closingIssuesReferences
+    .filter((ref) => `${ref.repository.owner.login}/${ref.repository.name}` === repo)
+    .map((ref) => ref.number);
+  const refs = proofRows(pr.body).map(proofRefs);
+  const named = (kind: "tests" | "screenshots") => refs.some((ref) => ref[kind].length > 0);
+  // Independent reads go together: a gh call takes a while, and these are many.
+  const [ticket, run, status, comments, files] = await Promise.all([
+    closes.length === 1
+      ? cli(["issue", "view", String(closes[0]), "--json", "number,title,body"]).then(JSON.parse)
+      : null,
+    ciRun(get, repo, head),
+    get<{ statuses: CommitStatus[] }>(`commits/${head}/status`),
+    get<IssueComment[][]>(`issues/${number}/comments?per_page=100`, true),
+    named("tests") ? headFiles(get, head) : null,
+  ]);
+  const [jobs, shots] = await Promise.all([
+    run ? get<{ jobs: Job[] }>(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`) : null,
+    run && named("screenshots") ? screenshots(cli, get, run.id) : null,
+  ]);
+  return {
+    repo,
+    number: pr.number,
+    title: pr.title,
+    body: pr.body,
+    head,
+    closes,
+    ticket,
+    run,
+    jobs: jobs?.jobs ?? [],
+    statuses: status.statuses,
+    comments: comments.flat(),
+    files,
+    screenshots: shots,
+  };
+}

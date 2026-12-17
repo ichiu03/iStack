@@ -6,6 +6,7 @@ import {
   type Effort,
   type EffortSetting,
   ENGINE_NAME,
+  type EvidencePage,
   type Health,
   type LedgerReport,
   type ReportWindow,
@@ -183,3 +184,7 @@ export type Decision =
 /** One decision on a ticket, with its extra fields (agent and model, or effort). */
 export const decide = (url: string, decision: Decision, key: TicketKey, extra: object = {}) =>
   call<RoutedTicket>(url, ROUTES[decision], { ...key, ...extra }, "POST");
+
+/** Layer 6's done check on one PR, as the engine reads it from GitHub. */
+export const getEvidence = (url: string, pr: number) =>
+  call<EvidencePage>(url, `${ROUTES.evidence}?pr=${encodeURIComponent(pr)}`);

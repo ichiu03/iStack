@@ -29,6 +29,8 @@ import type { Gh } from "./gh.ts";
 import { readLedger } from "./ledger/ledger.ts";
 import { buildReport } from "./ledger/report.ts";
 import { readRegistry } from "./registry.ts";
+import { doneCheck } from "./review/done-check.ts";
+import { readFacts } from "./review/facts.ts";
 import {
   readAgentChoices,
   readEffort,
@@ -259,6 +261,19 @@ const postEffort = decision(async (store, key, { effort }) => {
   return changeEffort(store, key, effort as Effort);
 });
 
+/** The done check on `?pr=<n>`, a PR of the engine's repo; no review verdict until the reviewer lands. */
+async function getEvidence(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  options: EngineOptions,
+  url: URL,
+) {
+  const pr = Number(url.searchParams.get("pr"));
+  if (!Number.isSafeInteger(pr) || pr <= 0)
+    return send(res, 400, { error: "pr must be a PR number" });
+  send(res, 200, doneCheck(await readFacts(options.gh, options.repo, pr)));
+}
+
 const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.health}`]: async (_req, res, options) => {
     send(res, 200, { name: ENGINE_NAME, pid: process.pid, build: options.build } satisfies Health);
@@ -290,6 +305,7 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorSendBack}`]: decision(async (store, key) =>
     sendBack(store, key, new Date()),
   ),
+  [`GET ${ROUTES.evidence}`]: getEvidence,
 };
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {

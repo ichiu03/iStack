@@ -26,6 +26,12 @@ process calls the engine.
   migrations and `TRANSITIONS`), `sync.ts` (GitHub issues into the store), `route.ts` (routing
   and requeueing), `approval.ts` (the approval queue and the user's decisions), `cli.ts`
   (`pnpm conductor sync|route`).
+- `engine/src/review/`: Layer 6's done check (`pnpm done-check`). `done-check.ts` (the rules, pure,
+  and `plain`, which makes PR text plain), `facts.ts` (reads the PR, ticket, CI, guard and proof
+  comment through gh), `markdown.ts` (the ticket's done criteria and the PR body's proof rows),
+  `verdict.ts` (the review verdict's schema, a temporary copy until the reviewer's `result.ts`
+  lands), `cli.ts`. It imports `ci/proof-comment.ts`'s constants and run filter, so both read CI
+  the same way.
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -33,8 +39,9 @@ process calls the engine.
 - `app/src/`: the Electron app. `main.ts` (main process), `engine-client.ts` (find, start and call
   the engine), `preload.cts` (exposes `window.istack`), `bridge.ts` (that bridge's types),
   `renderer.ts` (the window's script), `approvals.ts` (the approval view, loaded by
-  `renderer.ts`), `launch-mode.ts` (whether a launch may take focus), `issue-link.ts` (the
-  one URL the window may open).
+  `renderer.ts`), `evidence.ts` (the evidence view), `evidence-links.ts` (the links an evidence
+  page may open), `launch-mode.ts` (whether a launch may take focus), `issue-link.ts` (the
+  issue URLs the window may open).
 - `app/static/`: the window's HTML and CSS.
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
@@ -123,6 +130,25 @@ process calls the engine.
 - Conductor ticket sync and routing: `engine/src/conductor/`, `engine/src/server.ts`
   (`POST /conductor/sync`, `POST /conductor/route`, `POST /conductor/requeue`),
   `pnpm conductor sync|route`. See "Conductor" below.
+- Done check and evidence page (Layer 6, `docs/plans/reviewer-v1.md` section 4):
+  `engine/src/review/`, `engine/src/server.ts` (`GET /evidence?pr=<n>`), `pnpm done-check --pr <n>
+  [--verdict <file>] [--json]`, and the Evidence section of the app (`app/src/evidence.ts`). Plain
+  code, no model. A PR is done (ready for the user) when on its head: CI's run of `ci.yml` (found
+  by path through the Actions API) succeeded; `test-guard` succeeded; CI's proof comment is for
+  that head (and run); the PR closes exactly one ticket of the repo, with done criteria; no
+  criterion is `unmet` by the verdict; and a given verdict is `ship` on that head and fits the
+  schema. Flags go with a done PR to the user: the guard failing only for want of
+  `tests-approved` (its two "add the label" messages, kept in step with `ci/test-guard.ts` by a
+  test), unproven or inconclusive criteria, rows matched by order, no verdict yet.
+  - Criteria are the ticket's `### Done criteria` checklist, numbered C1, C2, … The PR body's
+    "Done criteria and proof" rows (its first table, else its top-level list items) are matched by
+    the criterion numbers they name, else by order. A row's proof: a named test file at the head
+    whose CI step passed (`pnpm test` for `*.test.ts` and `test-*.sh`, `pnpm e2e` for
+    `*.spec.ts`; job-level until plan phase 4), a code span naming a CI job or step that passed,
+    or a screenshot in CI's `e2e-results` (downloaded with `gh run download` only then). Every
+    named proof must check out; "inconclusive" in the row keeps it inconclusive.
+  - gh: `-R` on every command that takes it; `gh api` has no `-R`, so its endpoints start
+    `repos/<owner>/<name>/`. The engine's route has no verdict until the reviewer is wired in.
 - Approval view: `app/static/index.html`, `app/src/approvals.ts`, `engine/src/server.ts`
   (`GET /conductor/queue`; `POST /conductor/approve`, `/unapprove`, `/reassign`, `/effort`,
   `/send-back`, `/requeue`), `engine/src/conductor/approval.ts`. Sync runs sync then route.
@@ -276,8 +302,15 @@ process calls the engine.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
   and no new windows; it reaches the engine only through `window.istack` and the main process.
-  The one exception: a link to a GitHub issue (`https://github.com/<owner>/<name>/issues/<n>`,
-  exactly, by `isIssueUrl` in `app/src/issue-link.ts`) opens in the user's browser.
+  The exceptions open in the user's browser: a link to a GitHub issue
+  (`https://github.com/<owner>/<name>/issues/<n>`, exactly, by `isIssueUrl` in
+  `app/src/issue-link.ts`), and a link the engine built for the last evidence page the main process
+  relayed (kept in the main process, each checked by `isRepoLink` in `app/src/evidence-links.ts`:
+  that page's repo, and only PR, issue, run, job, step, artifact and commit-file URLs).
+- Evidence-page text is untrusted PR text: the engine makes it plain (`plain`: no control or
+  bidi-override characters, length capped) and builds every link from the repo and IDs; the window
+  sets it only as text. Regexes over PR text stay bounded (no unbounded repeats that can
+  backtrack).
 - The engine listens on 127.0.0.1 only, refuses requests whose Host isn't 127.0.0.1 or localhost,
   requires `application/json` on writes (a JSON object; anything else answers 400), and sends no
   CORS headers, so web pages can't drive it.

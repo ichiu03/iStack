@@ -5,6 +5,7 @@ import type {
   ApprovalQueue,
   Effort,
   EffortSetting,
+  EvidencePage,
   ReportWindow,
   RoutedTicket,
   Settings,
@@ -36,6 +37,8 @@ export interface IstackBridge {
   setTicketEffort(key: TicketKey, effort: Effort): Promise<RoutedTicket>;
   sendBack(key: TicketKey): Promise<RoutedTicket>;
   requeue(key: TicketKey): Promise<RoutedTicket>;
+  /** Layer 6's done check on PR `pr` of the engine's repo, as the evidence page shows it. */
+  evidence(pr: number): Promise<EvidencePage>;
 }
 
 /** IPC channels between preload and main, one per bridge method. */
@@ -50,4 +53,5 @@ export type Channel =
   | "ledger:report"
   | "conductor:queue"
   | "conductor:sync"
-  | "conductor:decide";
+  | "conductor:decide"
+  | "evidence:get";

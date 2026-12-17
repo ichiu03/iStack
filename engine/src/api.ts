@@ -177,6 +177,81 @@ export interface ApprovalQueue {
   choices: AgentChoice[];
 }
 
+/** What a PR names as proof of a done criterion, and whether GitHub bears it out. */
+export interface Proof {
+  /** A test file at the head, a CI job or step, or a screenshot in CI's `e2e-results`. */
+  kind: "test" | "ci" | "screenshot";
+  name: string;
+  ok: boolean;
+  /** What was checked, in words: "at the head; `Run pnpm test` passed". */
+  note: string;
+  link: string | null;
+}
+
+/**
+ * proven: every proof the PR names for it checks out; unproven: none named, or one doesn't check
+ * out; inconclusive: the PR says so (shown, never counted as proven); unmet: the reviewer says so.
+ */
+export type CriterionStatus = "proven" | "unproven" | "inconclusive" | "unmet";
+
+/** One of the ticket's done criteria (C1, C2, … in order) with the PR's proof for it. */
+export interface CriterionEvidence {
+  id: string;
+  text: string;
+  /** The check the ticket names for it ("Check: …"), or null. */
+  check: string | null;
+  status: CriterionStatus;
+  /** Why it has that status, in one line. */
+  why: string;
+  /** The PR's row for it in "Done criteria and proof": the worker's claim, or null. */
+  claim: string | null;
+  proof: Proof[];
+  /** The reviewer's status and line for it, or null with no verdict. */
+  review: string | null;
+}
+
+/** A gate on the head commit: CI, or `test-guard` (which may fail only for want of the label). */
+export type GateState = "success" | "failure" | "pending" | "missing" | "needs-label";
+
+export interface Gate {
+  state: GateState;
+  /** In words: "run 123 concluded success", or the guard's own description. */
+  summary: string;
+  link: string | null;
+}
+
+/**
+ * Layer 6's done check on one PR, as the evidence page shows it, worked out from GitHub (through
+ * gh) and an optional review verdict. Every link is built by the engine from the repo and IDs,
+ * never taken from GitHub's answers or PR text; PR text is plain text, control characters removed
+ * and length capped, and the window shows it only as text.
+ */
+export interface EvidencePage {
+  repo: string;
+  pr: { number: number; title: string; head: string; link: string };
+  ticket: { number: number; title: string; goal: string; link: string } | null;
+  /** Ready for the user. Flags still go with it; reasons say why it isn't. */
+  done: boolean;
+  reasons: string[];
+  flags: string[];
+  ci: Gate;
+  guard: Gate;
+  /** CI's proof comment on the PR: for the head commit, for an older one, or none. */
+  proofComment: { state: "current" | "stale" | "missing"; link: string | null };
+  criteria: CriterionEvidence[];
+  /** The PR's "Test changes" section, as the worker wrote it. */
+  testChanges: string;
+  verdict: {
+    verdict: string;
+    reviewedHead: string;
+    /** It judged the PR's current head. */
+    current: boolean;
+    summary: string;
+    findings: number;
+    adapter: string;
+  } | null;
+}
+
 /**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
@@ -206,6 +281,9 @@ export interface ApprovalQueue {
  *   On others:
  *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`
  *   - POST conductorRequeue {repo, number}: a `needs_user` ticket back to `new`, for routing again
+ * - GET `${evidence}?pr=<n>`: EvidencePage, Layer 6's done check on that PR of the engine's repo,
+ *   read from GitHub through gh (no review verdict yet: the reviewer comes later); 400 for a bad
+ *   number, 500 with gh's error when it fails
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {
@@ -223,6 +301,7 @@ export const ROUTES = {
   conductorEffort: "/conductor/effort",
   conductorSendBack: "/conductor/send-back",
   conductorUnapprove: "/conductor/unapprove",
+  evidence: "/evidence",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */
