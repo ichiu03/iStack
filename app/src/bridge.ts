@@ -2,10 +2,13 @@
 // preload can't load local modules at run time.
 import type {
   AgentSwitches,
+  ApprovalQueue,
   Effort,
   EffortSetting,
   ReportWindow,
+  RoutedTicket,
   Settings,
+  TicketKey,
   Voice,
 } from "../../engine/src/api.ts";
 import type { EngineConnection, LedgerView } from "./engine-client.ts";
@@ -21,6 +24,16 @@ export interface IstackBridge {
   getEffort(): Promise<EffortSetting>;
   setEffort(effort: Effort): Promise<EffortSetting>;
   ledgerReport(window: ReportWindow): Promise<LedgerView>;
+  /** The conductor's approval queue. */
+  queue(): Promise<ApprovalQueue>;
+  /** Syncs GitHub's triage issues, routes them, then answers the queue. */
+  sync(): Promise<ApprovalQueue>;
+  approve(key: TicketKey): Promise<RoutedTicket>;
+  /** `model` is a key under the agent's `models:`, e.g. "default". */
+  reassign(key: TicketKey, agent: string, model: string): Promise<RoutedTicket>;
+  setTicketEffort(key: TicketKey, effort: Effort): Promise<RoutedTicket>;
+  sendBack(key: TicketKey): Promise<RoutedTicket>;
+  requeue(key: TicketKey): Promise<RoutedTicket>;
 }
 
 /** IPC channels between preload and main, one per bridge method. */
@@ -32,4 +45,7 @@ export type Channel =
   | "agents:set"
   | "effort:get"
   | "effort:set"
-  | "ledger:report";
+  | "ledger:report"
+  | "conductor:queue"
+  | "conductor:sync"
+  | "conductor:decide";

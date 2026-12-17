@@ -1,5 +1,5 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   type ElectronApplication,
@@ -9,7 +9,10 @@ import {
   test,
 } from "@playwright/test";
 import type { EngineConnection } from "../app/src/engine-client.ts";
-import type { ReportWindow } from "../engine/src/api.ts";
+import type { ReportWindow, RoutedTicket } from "../engine/src/api.ts";
+import { openStore } from "../engine/src/conductor/store.ts";
+import { readRepo } from "../engine/src/registry.ts";
+import { type FakeIssue, fakeGhBin, issue, writeWorld } from "../test-support/github-fake.ts";
 import { engineHealth, freePort, tempSettingsFile } from "../test-support/helpers.ts";
 import { attemptRow, writeLedger } from "../test-support/ledger-fixtures.ts";
 
@@ -294,4 +297,163 @@ test("a malformed ledger shows the reader's error, and the rest of the window st
   const voice = page.getByRole("checkbox", { name: "Voice mode" });
   await voice.click();
   await expect.poll(savedSettings).toBe("voice=on\n");
+});
+
+// The approval view. GitHub is a fake gh on the engine's PATH, answering from a world file the
+// test rewrites; a fake claude on the same PATH leaves a marker if anything ever runs it.
+const TRIAGE = ["status:triage"];
+const TICKETS = [
+  issue(21, [...TRIAGE, "type:docs", "risk:low", "complexity:low", "size:S"], {
+    title: "Fix a typo in the README",
+  }),
+  issue(22, [...TRIAGE, "type:feature", "risk:medium", "complexity:medium", "size:M"], {
+    title: "Show the ledger total in the window title",
+  }),
+  issue(23, [...TRIAGE, "type:feature", "risk:medium", "size:L"], {
+    title: "Rewrite the engine in another language",
+  }),
+];
+
+let worldFile: string;
+let ranClaude: string;
+
+/** Puts the fake gh (answering with `issues`) and claude on the PATH the app's engine gets. */
+async function fakeTools(...issues: FakeIssue[]) {
+  const bin = join(settingsFile, "..", "bin");
+  worldFile = join(settingsFile, "..", "world.json");
+  ranClaude = join(settingsFile, "..", "claude-ran");
+  await fakeGhBin(bin, worldFile, await readRepo(join(root, ".istack", "agents.yaml")));
+  await writeWorld(worldFile, ...issues);
+  await writeFile(join(bin, "claude"), `#!/bin/sh\ntouch "${ranClaude}"\n`, { mode: 0o755 });
+  env.PATH = `${bin}:${process.env.PATH}`;
+}
+
+/** Every ticket in the test's store with its route, read straight from the database. */
+function storedTickets(): RoutedTicket[] {
+  const store = openStore(env.ISTACK_DB as string);
+  try {
+    return store.routedTickets();
+  } finally {
+    store.close();
+  }
+}
+
+const stored = (number: number) => storedTickets().find((t) => t.number === number);
+
+/** Launches the app with the fake tools and presses Sync, which syncs then routes. */
+async function launchAndSync(...issues: FakeIssue[]) {
+  await fakeTools(...issues);
+  const { page } = await launchApp();
+  await expectConnected(page, "started");
+  const queue = page.getByTestId("approvals");
+  await expect(queue).toHaveAttribute("data-state", "ready");
+  await page.getByRole("button", { name: "Sync" }).click();
+  await expect(queue).toHaveAttribute("data-state", "ready");
+  await expect(page.getByTestId("awaiting").getByRole("listitem")).not.toHaveCount(0);
+  return page;
+}
+
+const row = (page: Page, list: string, number: number) =>
+  page.getByTestId(list).locator(`[data-number="${number}"]`);
+
+test("the approval view shows each waiting ticket's route, and approving one leaves it waiting to run", async () => {
+  const page = await launchAndSync(...TICKETS);
+  const repo = await readRepo(join(root, ".istack", "agents.yaml"));
+  await expect(page.getByTestId("awaiting").getByRole("listitem")).toHaveCount(2);
+  const docs = row(page, "awaiting", 21);
+  const link = docs.getByRole("link", { name: "#21 Fix a typo in the README" });
+  await expect(link).toHaveAttribute("href", `https://github.com/${repo}/issues/21`);
+  await expect(docs.getByRole("combobox", { name: "Agent for #21" })).toHaveValue(
+    "claude-code/default",
+  );
+  await expect(docs).toContainText("claude-opus-5-5");
+  await expect(docs.getByRole("combobox", { name: "Effort for #21" })).toHaveValue("low");
+  await expect(docs).toContainText("45 min, $10");
+  await expect(docs).toContainText(stored(21)?.route?.reason as string);
+  await expect(row(page, "awaiting", 22)).toContainText("120 min, $25");
+  await expect(row(page, "needs-user", 23)).toContainText("size L: too big: split it");
+  const view = page.getByRole("region", { name: "Approvals" });
+  await view.screenshot({ path: test.info().outputPath("approvals.png") });
+
+  await page.getByRole("button", { name: "Approve #22" }).click();
+  await expect(row(page, "approved", 22)).toBeVisible();
+  await expect(row(page, "awaiting", 22)).toHaveCount(0);
+  expect(stored(22)).toMatchObject({ state: "approved", route: { agent: "claude-code" } });
+});
+
+test("reassigning offers only agents that can take work, and the reason says the user chose it", async () => {
+  const page = await launchAndSync(...TICKETS);
+  const agent = page.getByRole("combobox", { name: "Agent for #21" });
+  const options = await agent
+    .locator("option")
+    .evaluateAll((all) => all.map((one) => (one as HTMLOptionElement).value));
+  expect(options).toEqual(["claude-code/default", "claude-code/hard_design"]);
+  await agent.selectOption("claude-code/hard_design");
+  await expect(row(page, "awaiting", 21)).toContainText(
+    "reassigned by the user to claude-code/hard_design",
+  );
+  expect(stored(21)).toMatchObject({
+    state: "awaiting_approval",
+    route: { agent: "claude-code", model: "claude-fable-5-2" },
+  });
+  expect(stored(21)?.route?.reason).toMatch(
+    /; reassigned by the user to claude-code\/hard_design$/,
+  );
+});
+
+test("the effort picker offers low, medium and high only, and a change is noted in the reason", async () => {
+  const page = await launchAndSync(...TICKETS);
+  const effort = page.getByRole("combobox", { name: "Effort for #21" });
+  const options = await effort
+    .locator("option")
+    .evaluateAll((all) => all.map((one) => (one as HTMLOptionElement).value));
+  expect(options).toEqual(["low", "medium", "high"]);
+  await effort.selectOption("high");
+  await expect(row(page, "awaiting", 21)).toContainText("effort high, set by the user");
+  expect(stored(21)).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
+});
+
+test("a ticket sent back lists with its reason, and Requeue routes it again", async () => {
+  const page = await launchAndSync(...TICKETS);
+  await page.getByRole("button", { name: "Send back #22" }).click();
+  const back = row(page, "needs-user", 22);
+  await expect(back).toContainText("sent back by the user; it was:");
+  expect(stored(22)).toMatchObject({ state: "needs_user", route: { agent: null } });
+
+  // #23's issue closes on GitHub: after a sync it is marked, with no Requeue.
+  await writeWorld(worldFile, TICKETS[0] as FakeIssue, TICKETS[1] as FakeIssue, {
+    ...(TICKETS[2] as FakeIssue),
+    state: "CLOSED",
+  });
+  await page.getByRole("button", { name: "Sync" }).click();
+  const closed = row(page, "needs-user", 23);
+  await expect(closed).toContainText("issue closed");
+  await expect(closed.getByRole("button", { name: "Requeue #23" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Requeue #22" }).click();
+  await expect(row(page, "awaiting", 22)).toBeVisible();
+  await expect(row(page, "needs-user", 22)).toHaveCount(0);
+  expect(stored(22)).toMatchObject({ state: "awaiting_approval", route: { agent: "claude-code" } });
+});
+
+test("nothing runs without approval: routed tickets wait, and approved ones stay approved", async () => {
+  const page = await launchAndSync(...TICKETS);
+  const states = () => storedTickets().map((t) => [t.number, t.state]);
+  expect(states()).toEqual([
+    [21, "awaiting_approval"],
+    [22, "awaiting_approval"],
+    [23, "needs_user"],
+  ]);
+  await page.getByRole("button", { name: "Approve #21" }).click();
+  await expect(row(page, "approved", 21)).toBeVisible();
+  for (let pass = 0; pass < 2; pass++) {
+    await page.getByRole("button", { name: "Sync" }).click();
+    await expect(page.getByTestId("approvals")).toHaveAttribute("data-state", "ready");
+  }
+  expect(states()).toEqual([
+    [21, "approved"],
+    [22, "awaiting_approval"],
+    [23, "needs_user"],
+  ]);
+  await expect(access(ranClaude)).rejects.toThrow(); // no worker was ever started
 });

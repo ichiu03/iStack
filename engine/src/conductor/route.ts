@@ -17,7 +17,7 @@ import {
   readRoutingTable,
 } from "../registry.ts";
 import { readAgentChoices, readEffort } from "../settings.ts";
-import { type Key, onTicket } from "./approval.ts";
+import { onTicket } from "./approval.ts";
 import type { TicketStore } from "./store.ts";
 
 /** Agents the conductor can run. Any other counts as off, so its tickets go to the fallback. */
@@ -189,9 +189,14 @@ export function routeTickets(
  * (`Refusal`) an unknown ticket or one in any other state.
  */
 export function requeue(store: TicketStore, repo: string, number: number, now: Date): RoutedTicket {
-  const key: Key = { repo, number };
-  return onTicket(store, key, "needs_user", "only a needs_user ticket goes back to new", () => {
-    store.clearRoute(repo, number);
-    store.setState(repo, number, "new", now);
-  });
+  return onTicket(
+    store,
+    { repo, number },
+    "needs_user",
+    "only a needs_user ticket goes back to new",
+    () => {
+      store.clearRoute(repo, number);
+      store.setState(repo, number, "new", now);
+    },
+  );
 }

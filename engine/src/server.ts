@@ -12,12 +12,12 @@ import {
   ROUTES,
   type RoutedTicket,
   type Settings,
+  type TicketKey,
 } from "./api.ts";
 import {
   approvalQueue,
   approve,
   changeEffort,
-  type Key,
   Refusal,
   reassign,
   sendBack,
@@ -195,7 +195,7 @@ async function getQueue(_req: IncomingMessage, res: ServerResponse, options: Eng
 
 type Decide = (
   store: TicketStore,
-  key: Key,
+  key: TicketKey,
   body: Record<string, unknown>,
   options: EngineOptions,
 ) => Promise<RoutedTicket>;

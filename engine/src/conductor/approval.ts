@@ -1,7 +1,14 @@
 // The user's decisions on a routed ticket: approve it, reassign its agent, change its effort or
 // send it back. Each reads and changes the ticket in one write transaction, so a ticket that moved
 // since the user saw it is refused, never overwritten. See docs/architecture.md, "Conductor".
-import type { AgentChoice, ApprovalQueue, Effort, RoutedTicket, TicketState } from "../api.ts";
+import type {
+  AgentChoice,
+  ApprovalQueue,
+  Effort,
+  RoutedTicket,
+  TicketKey,
+  TicketState,
+} from "../api.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
 
@@ -14,16 +21,13 @@ export class Refusal extends Error {
   }
 }
 
-/** Which ticket: the repo, `owner/name`, and the issue number. */
-export type Key = { repo: string; number: number };
-
 /**
  * Runs `work` on the ticket inside one write transaction (`BEGIN IMMEDIATE`), if it is still in
  * state `from`; otherwise refuses, saying why. Answers the ticket as `work` left it.
  */
 export function onTicket(
   store: TicketStore,
-  key: Key,
+  key: TicketKey,
   from: TicketState,
   why: string,
   work: (ticket: RoutedTicket) => void,
@@ -40,7 +44,7 @@ export function onTicket(
   });
 }
 
-const waiting = (store: TicketStore, key: Key, work: (ticket: RoutedTicket) => void) =>
+const waiting = (store: TicketStore, key: TicketKey, work: (ticket: RoutedTicket) => void) =>
   onTicket(
     store,
     key,
@@ -76,7 +80,7 @@ export function approvalQueue(
 }
 
 /** Approves a waiting ticket whose issue is still open. Nothing runs it until phase 4. */
-export const approve = (store: TicketStore, key: Key, now: Date) =>
+export const approve = (store: TicketStore, key: TicketKey, now: Date) =>
   waiting(store, key, (ticket) => {
     if (ticket.github !== "open") {
       const name = `${key.repo}#${key.number}`;
@@ -99,7 +103,7 @@ function choice(input: RoutingInput, agent: string, model: string): string {
 /** Gives a waiting ticket another agent and model, noting in the reason that the user chose it. */
 export function reassign(
   store: TicketStore,
-  key: Key,
+  key: TicketKey,
   pick: { agent: string; model: string },
   input: RoutingInput,
 ): RoutedTicket {
@@ -112,7 +116,7 @@ export function reassign(
 }
 
 /** Sets a waiting ticket's effort (low, medium or high), noting in the reason that the user did. */
-export const changeEffort = (store: TicketStore, key: Key, effort: Effort) =>
+export const changeEffort = (store: TicketStore, key: TicketKey, effort: Effort) =>
   waiting(store, key, ({ route }) => {
     if (!route || route.effort === effort) return;
     const reason = `${route.reason}; effort ${effort}, set by the user`;
@@ -125,7 +129,7 @@ export const changeEffort = (store: TicketStore, key: Key, effort: Effort) =>
   });
 
 /** Sends a waiting ticket to the user, keeping what its route was in the reason. */
-export const sendBack = (store: TicketStore, key: Key, now: Date) =>
+export const sendBack = (store: TicketStore, key: TicketKey, now: Date) =>
   waiting(store, key, ({ route }) => {
     store.setRoute(key.repo, key.number, {
       agent: null,

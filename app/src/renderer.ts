@@ -6,6 +6,7 @@ import type {
   ReportWindow,
   Settings,
 } from "../../engine/src/api.ts";
+import { loadApprovals } from "./approvals.ts";
 import type { IstackBridge } from "./bridge.ts";
 import type { EngineConnection, LedgerView } from "./engine-client.ts";
 
@@ -163,6 +164,7 @@ async function connect(): Promise<void> {
     load(agentsHint, window.istack.getAgents, showAgents),
     load(effortHint, window.istack.getEffort, showEffort),
     showLedger(),
+    loadApprovals(),
   ]);
 }
 

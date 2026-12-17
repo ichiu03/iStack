@@ -141,6 +141,12 @@ export interface RouteResult {
   tickets: RoutedTicket[];
 }
 
+/** Names one ticket in a request: the repo, `owner/name`, and the issue number. */
+export interface TicketKey {
+  repo: string;
+  number: number;
+}
+
 /** An agent and model the user may reassign a ticket to: the agent is on and has an adapter. */
 export interface AgentChoice {
   agent: string;
