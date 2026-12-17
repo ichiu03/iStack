@@ -69,7 +69,8 @@ medium or high.
 
 Data that stays on the local machine is not "sent" or "published". A file that a mistake could
 leave committable is medium, not high, because nothing leaves the machine without a further
-action.
+action. Opening the worker's own PR is the normal delivery step, not publishing.
+A PR template is low: agents fill it in, but it doesn't tell them how to work.
 
 ### Complexity: how much does the worker have to work out?
 
@@ -89,8 +90,8 @@ design, case handling and uncertainty the work carries.
 | **A. Open design** | 2 | The worker must design a structure the ticket leaves open: a data model, schema, algorithm, module layout, mapping between two formats, state machine, or the outline of a report. These don't count: wording, layout and placeholder choices, choosing between options the ticket names, and how to code one check. |
 | **B. Many behaviours** | 1 | The done criteria name four or more distinct behaviours or cases the change must handle, such as accepted and rejected inputs, edge cases, triggers, or who it applies to. Content requirements ("the file has these headings", "the text says X") don't count. |
 | **C. Moving parts** | 1 | The change spans three or more files of different kinds (for example a script, its test and a prompt), or changes two or more existing components. |
-| **D. Outside systems or persisted state** | 1 | Correctness depends on how a remote service or event system behaves (the GitHub API and events, vendor CLIs and services), on child processes, or on state that must hold across runs (idempotent re-runs, updating in place, no duplicates, concurrency). Local file and git operations on the worker's own machine don't count. |
-| **E. Hard to verify** | 1 | At least one done criterion can only be checked live, after merge, or by the user, not by the worker from its branch. |
+| **D. Outside systems or persisted state** | 1 | Correctness depends on how a remote service or event system behaves (the GitHub API and events, vendor CLIs and services), on child processes, or on state that must hold across runs (idempotent re-runs, updating in place, no duplicates, concurrency). Local file and git operations on the worker's own machine don't count, including a local file that grows across runs. |
+| **E. Hard to verify** | 1 | At least one done criterion can only be checked live, after merge, or by the user, not by the worker from its branch. Checks the worker runs on its own PR before merge count as from its branch. |
 
 Add up the points.
 - **High:** 4 or more points, and A is present.
@@ -235,8 +236,8 @@ No `notes.md` was read.
   `.github/workflows/**` as high.
 - runC 02: Alfred said low; the rubric says high, for the same reason.
 
-So Alfred's intake ratings did not apply the path rules in `risk.yaml`. That is worth fixing in
-Alfred's skill, in a separate ticket.
+So Alfred's intake ratings did not apply the path rules in `risk.yaml`. **Fix in progress** in a
+separate PR to Alfred's skill.
 
 ### Independent check by a fresh agent
 
@@ -244,17 +245,51 @@ The fresh agent was given only Part 1 (between the `rubric:start` and `rubric:en
 the five ticket files, with no `notes.md`. Agreement counts exact matches on the three levels. The
 target is at least 4 of 5 on each scale.
 
-> **PLACEHOLDER: the orchestrator fills this in.**
->
-> | # | Ticket | Fresh risk | Fresh complexity | Risk match | Complexity match |
-> |---|---|---|---|---|---|
-> | 1 | runA 01 | _tbd_ | _tbd_ | _tbd_ | _tbd_ |
-> | 2 | runB 01 | _tbd_ | _tbd_ | _tbd_ | _tbd_ |
-> | 3 | runC 01 | _tbd_ | _tbd_ | _tbd_ | _tbd_ |
-> | 4 | runC 02 | _tbd_ | _tbd_ | _tbd_ | _tbd_ |
-> | 5 | runD 01 | _tbd_ | _tbd_ | _tbd_ | _tbd_ |
->
-> Agreement: risk _tbd_/5, complexity _tbd_/5. Result: _tbd_.
+**Setup.** The orchestrator ran a fresh agent on the rubric as committed in 25edf62 (89 lines).
+- The agent saw the five tickets renamed ticket-1 to ticket-5, in the order above.
+- It got no `notes.md` and no other part of this report.
+- It was told to ignore the risk each ticket states.
+
+| # | Ticket | Fresh risk | Fresh complexity | Fresh signals | Risk match | Complexity match |
+|---|---|---|---|---|---|---|
+| 1 | runA 01 | low | low | none (0) | yes | yes |
+| 2 | runB 01 | medium | medium | B, C, E (3) | yes | yes |
+| 3 | runC 01 | high | high | A, B, C, D, E (6) | yes | yes |
+| 4 | runC 02 | high | medium | B, D, E (3) | yes | yes |
+| 5 | runD 01 | low | low | none (0) | yes | yes |
+
+**Agreement: risk 5/5, complexity 5/5 (target 4/5 each). The check passes.** The signals matched
+too.
+
+**Ambiguities the fresh rater raised**
+1. **PR template.** Is it text that steers agents (a prompt, so medium) or plain text nothing
+   parses (low)?
+2. **The worker's own PR.** Does opening it count as "posting where others can read it"? The
+   rater treated it as the normal delivery step.
+3. **Signal A, partly decided.** Does a design that is partly decided still count as open design?
+4. **Signal E, the worker's own PR.** Do checks run on it before merge count as local?
+5. **Signal D, a growing local file.** Does a local file that keeps growing across runs count as
+   persisted state?
+6. **Signal B, templates.** How do content requirements count for templates that handle several
+   states?
+7. **Private data.** Private data one commit away from public isn't covered by the "secrets" area
+   rule.
+
+**Fixes made after the check.** These are one-line fixes to Part 1, made after the check ran. The
+check ran on the earlier text in 25edf62.
+- **For 1:** a PR template is low.
+- **For 2:** opening the worker's own PR is delivery, not publishing.
+- **For 4:** checks on the worker's own PR before merge count as from its branch.
+- **For 5:** a local file growing across runs doesn't count for D.
+
+All four state how both raters had already read the rubric, so they shouldn't change any rating.
+
+**Open rubric gaps**
+- **3 and 6** need more than a line. Record them, and let disagreements at approval show whether
+  they matter.
+- **7** is partly covered by the existing note: a file that a mistake could leave committable is
+  medium. A dedicated "private data" area rule could go into `risk.yaml` if the ledger shows
+  escapes.
 
 ## Part 6. The benchmark that replaces the starting defaults
 
@@ -388,7 +423,7 @@ cost and time per agent and effort.
 - Add the `complexity:` label prefix to the label set. The label-sync Action (runC 01's ticket)
   would then sync six prefixes, not five.
 - Alfred's skill should apply Part 1, including the `risk.yaml` path rules it missed on the
-  practice tickets. That is a separate ticket.
+  practice tickets. The fix for the missed workflow paths is in progress, in a separate PR.
 
 ## Gaps and sources not reached
 
