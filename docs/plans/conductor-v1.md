@@ -11,13 +11,13 @@ in `docs/plans/layer-goals.md`. It is one simple, reliable controller that:
 - logs every attempt in the ledger
 
 Decisions (2026-12-16):
-- Claude Code only in v1; Codex is the next ticket.
+- Claude Code only in v1; Codex waits until the user has a Codex subscription (none as of 2026-12-17).
 - Workers run Claude Code headless in the background, in the ticket's own worktree under
   `.worktrees/`, with a fixed list of allowed actions and never a skip-all-permissions mode.
 - The user agreed to all three.
 
 ## Out of scope
-- The Codex adapter, which is the next ticket. Until it exists, an agent with no adapter counts as
+- The Codex adapter, on hold until the user has a Codex subscription. Until it exists, an agent with no adapter counts as
   off, so its tickets go to the rule's fallback.
 - Auto-merge, and letting low-risk tickets skip approval. Every ticket waits for approval in v1.
 - A model breaking rule ties, and recalculating risk from the diff. v1 uses the first matching rule,

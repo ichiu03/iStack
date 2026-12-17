@@ -179,7 +179,7 @@ attaches the proof itself, and a deliberately weakened test is blocked until the
 **Goal (confirmed):** every PR is checked in two steps. First, CI runs the new tests, the base
 branch's existing tests, Playwright end-to-end tests and the test-change guard. Then one fresh AI
 reviewer reads the code, the proof and the agent's transcript, and judges the work against the
-ticket's goal. Until CodeRabbit or Greptile is chosen, the reviewer is a fresh-context Claude agent.
+ticket's goal. The user chooses the reviewer: a fresh-context Claude agent by default, or CodeRabbit or Greptile.
 Repeat mistakes become permanent fixes, strongest first: lint rule, then hook, then reviewer rule, and
 a rules-file line only as a last resort.
 
@@ -275,6 +275,14 @@ Alongside the benchmarks, each layer has one or two live health numbers from the
 an agent had to ask mid-work, how often the user reassigned the conductor's pick), and every failed or
 reworked ticket is tagged with the layer that caused it (ticket, route, agent run, or QA miss). That tag
 says which benchmark to grow next.
+
+**Control arm (the user, 2026-12-17):** the main benchmark is an experiment with a control. The
+same ticket goes to iStack's pipeline and, as the control, to a plain Claude Code session acting as
+an ordinary orchestrator (same model, given the ticket and nothing else from iStack). Both are
+scored the same way: clean merge or rework, defects found later, the user's review minutes,
+dollars and wall clock. iStack earns its complexity only where it beats the control. Running both
+arms doubles the cost, so it runs on the golden set and on a sample of live tickets, not on every
+ticket, and the scorer doesn't know which arm produced which PR where that is practical.
 
 **Keeping benchmarks fresh (the user, 2026-12-16):** benchmarks feed on real work so they don't go stale.
 Each failed or reworked ticket becomes a new case in the benchmark of the layer that caused it; a kind of
