@@ -34,7 +34,9 @@ process calls the engine.
 - `app/static/`: the window's HTML and CSS.
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
-- `.github/`: `workflows/` (CI), `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and
+- `scripts/`: repo tooling CI runs, outside the app. `test-guard.ts` (the test-change guard).
+- `.github/`: `workflows/` (`ci.yml` the checks, `test-guard.yml` the test-change guard),
+  `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and
   `pull_request_template.md` (the seven-section PR body from Layer 5; CI, not the agent, supplies
   the proof table and screenshots).
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
@@ -58,6 +60,12 @@ process calls the engine.
 - Ledger panel: `app/src/renderer.ts`, `engine/src/server.ts` (`GET /ledger/report?window=`),
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
 
+- Test-change guard (Layer 5's anti-gaming hook): `.github/workflows/test-guard.yml` runs
+  `scripts/test-guard.ts` on every PR event, labels included. A PR that modifies, renames or deletes
+  a test that exists on the base branch (`*.test.ts`, anything under `e2e/`, `test-*.sh`) fails the
+  check, which lists those files, until the PR has the `tests-approved` label; added tests pass. It
+  diffs base and head from their merge base (`git diff --name-status -z`, so odd file names can't
+  slip past). The label is the user's: only the user adds it, after reviewing the test changes.
 - Attempt ledger: `engine/src/ledger/`, see below.
 - Conductor ticket sync: `engine/src/conductor/`, `engine/src/server.ts`
   (`POST /conductor/sync`), `pnpm conductor sync`. See "Conductor" below.
