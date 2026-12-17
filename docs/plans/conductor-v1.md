@@ -37,8 +37,9 @@ Decisions (2026-12-16):
    - The first matching rule wins.
    - An agent that is switched off in the app's settings, or has no adapter, sends the ticket to the
      fallback, and the reason says so.
-   - Effort is medium by default, high for high-risk tickets and retries, low for small chores, and
-     never above high. The user's default effort from the app applies where no rule sets one.
+   - Effort is medium by default, high for high-risk tickets and retries, low only when risk is low
+     and complexity is low, at any size (the user, 2026-12-17; a missing complexity label is not
+     low), and never above high. The user's default effort from the app applies where no rule sets one.
 3. [ ] The app shows tickets waiting for approval: ticket, agent, effort, reason and budget. The user
    can approve, reassign the agent or change the effort. Nothing runs without approval.
 4. [ ] An approved ticket runs Claude Code headless in a fresh worktree (`.worktrees/<ticket>`).
