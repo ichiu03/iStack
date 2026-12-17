@@ -51,6 +51,8 @@ async function openSynced(): Promise<Page> {
 test("Run starts an approved ticket headless, shows its log while it runs, then shows it in review", async () => {
   await w.plan({ 21: ["held-pr"] });
   const page = await openSynced();
+  const waiting = page.getByTestId("awaiting").locator('[data-number="21"]');
+  await expect(waiting.getByLabel("Issue #21 says")).toHaveText("The body of issue 21.");
   await page.getByRole("button", { name: "Approve #21" }).click();
   await page.getByRole("button", { name: "Run #21" }).click();
 
@@ -61,7 +63,7 @@ test("Run starts an approved ticket headless, shows its log while it runs, then 
   const view = page.getByRole("region", { name: "Approvals" });
   await view.screenshot({ path: test.info().outputPath("running.png") });
 
-  await writeFile(`${w.env.FAKE_CLAUDE_PLAN}.go`, ""); // the fake claude opens its PR now
+  await writeFile(`${w.env.FAKE_CLAUDE_PLAN}.go`, ""); // the fake claude asks for its PR now
   const review = page.getByTestId("in-review").locator('[data-number="21"]');
   await expect(review).toContainText("PR #121");
   await expect(review.getByLabel("Log for #21")).toContainText("ended: pr");

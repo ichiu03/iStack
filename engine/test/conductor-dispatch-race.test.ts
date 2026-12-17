@@ -22,8 +22,10 @@ const [file, registry, settings] = process.argv.slice(1);
 const store = openStore(file);
 const [input, limits] = await Promise.all([routingInput(registry, settings), readRunLimits(registry)]);
 try {
-  const claim = claimRun(store, { repo: "${REPO}", number: 7 }, input, limits,
-    { checkout: "/nowhere", runsDir: "/nowhere" }, new Date());
+  const places = { checkout: "/nowhere", runsDir: "/nowhere" };
+  const owner = { pid: process.pid, started: "now" };
+  const run = { input, limits, places, owner, author: "owner", trusted: ["owner"] };
+  const claim = claimRun(store, { repo: "${REPO}", number: 7 }, run, new Date());
   console.log("attempt" in claim ? "started" : "back");
 } catch (error) {
   console.log(error.status === 409 ? "refused" : String(error));
@@ -36,7 +38,9 @@ async function approvedStore(dir: string) {
   const labels = { type: "docs", risk: "low", size: "S", complexity: "low" };
   const facts = { repo: REPO, number: 7, title: "t", filed_at: "2026-12-01" };
   store.upsert({ ...facts, ...labels, github: "open" }, new Date());
+  store.setBody(REPO, 7, "the body");
   routeTickets(store, REPO, await routingInput(REGISTRY, settings), new Date());
+  store.approveBody(REPO, 7);
   store.setState(REPO, 7, "approved", new Date());
   store.close();
   return { file, settings };

@@ -158,10 +158,12 @@ export interface AgentChoice {
 
 /**
  * A ticket waiting for approval as the queue shows it. `version` stands for its route's agent,
- * model, effort and budget: approving sends it back, so the user approves only what they saw.
+ * model, effort and budget, and its issue's body: approving sends it back, so the user approves
+ * only what they saw. `excerpt` is the start of the issue body, whitespace collapsed.
  */
 export interface WaitingTicket extends RoutedTicket {
   version: string;
+  excerpt: string;
 }
 
 /**
@@ -178,11 +180,12 @@ export interface ApprovalQueue {
 }
 
 /**
- * How a run ended: still `running`; `pr` (it opened a PR); `failed` (it ended without one, or
- * with an error); `killed` (past its hard time or dollar budget); `orphaned` (the engine
- * stopped or restarted mid-run). The last three are failed attempts.
+ * How a run ended: still `running`; `pr` (it asked for a PR, which the engine opened); `failed`
+ * (it ended without one, or with an error); `killed` (past its hard time or dollar budget);
+ * `orphaned` (the engine stopped or restarted mid-run); `unstarted` (claude never ran: no
+ * worktree, no `claude`). Only `failed` and `killed` count toward `max_failed_attempts`.
  */
-export const RUN_OUTCOMES = ["running", "pr", "failed", "killed", "orphaned"] as const;
+export const RUN_OUTCOMES = ["running", "pr", "failed", "killed", "orphaned", "unstarted"] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 
 /** One run of a worker on a ticket: an attempt. Times are ISO strings. */
@@ -203,6 +206,12 @@ export interface Attempt {
   log: string;
   /** The Claude Code session id, so its transcript can be found. */
   session: string;
+  /**
+   * The engine process that supervises the run: its pid and start time (as `ps -o lstart`
+   * prints it), so a restarted engine takes over only runs whose engine is gone.
+   */
+  owner_pid: number;
+  owner_started: string;
   pid: number | null;
   started_at: string;
   ended_at: string | null;

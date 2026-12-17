@@ -1,7 +1,8 @@
 // Dispatch and supervision: an approved ticket runs a (fake) headless claude in its own worktree,
 // with exactly the allowed list, a log, a ledger row, budgets that hold, and two failures back to
 // the user. The fake claude (test-support/fake-claude.ts) never calls a model.
-import { readFile, writeFile } from "node:fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -9,16 +10,19 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO, type FakeWorld, issue, world } from "../../test-support/github-fake.ts";
 import {
   DOCS_TICKET,
+  FAKE_LOGIN,
   fakeRunGh,
   REGISTRY,
+  type RunIssue,
   type RunWorld,
   runWorld,
 } from "../../test-support/worker-fake.ts";
 import { type ApprovalQueue, type Attempt, ROUTES, type Runs } from "../src/api.ts";
+import { sandboxWrites, workerSettings } from "../src/conductor/claude-worker.ts";
 import { Runner } from "../src/conductor/run.ts";
 import { openStore } from "../src/conductor/store.ts";
 import { readLedger } from "../src/ledger/ledger.ts";
-import { loadPrices } from "../src/ledger/prices.ts";
+import { loadPrices, type PriceTable } from "../src/ledger/prices.ts";
 import { startEngine } from "../src/server.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -33,12 +37,15 @@ let github: FakeWorld;
 let ghCalls: string[][];
 const timing = { minuteMs: 60_000, tickMs: 20, graceMs: 300 };
 const file = (name: string) => join(w.dir, name);
+const PRICES = () => loadPrices(join(ROOT, ".istack", "prices.yaml"));
+let prices: () => Promise<PriceTable>;
 
 beforeEach(async () => {
   w = await runWorld();
   github = world(issue(7, DOCS), issue(8, FEATURE), issue(9, FEATURE));
   ghCalls = [];
   timing.minuteMs = 60_000;
+  prices = PRICES;
   const gh = fakeRunGh(() => github, w.prsFile, ghCalls);
   const paths = {
     settingsFile: file("settings"),
@@ -49,10 +56,16 @@ beforeEach(async () => {
     ...paths,
     storeFile: file("conductor.db"),
     claudeProjects: w.claudeProjects,
-    prices: () => loadPrices(join(ROOT, ".istack", "prices.yaml")),
+    prices: () => prices(),
     gh,
     // An engine started from a Claude Code session: the worker must not inherit its variables.
-    env: { ...w.env, CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli" },
+    env: {
+      ...w.env,
+      CLAUDECODE: "1",
+      CLAUDE_CODE_ENTRYPOINT: "cli",
+      CLAUDE_CODE_OAUTH_TOKEN: "test-token",
+      ANTHROPIC_API_KEY: "test-key",
+    },
     timing,
   });
   server = await startEngine({
@@ -68,7 +81,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  runner.stopAll();
+  await runner.stopAll();
   await runner.idle();
   await new Promise<void>((done) => server.close(() => done()));
 });
@@ -112,6 +125,19 @@ function stored(number: number) {
   }
 }
 
+/**
+ * Dispatches #7, whose run hangs, then lets its time budget run out (45 min × 1.5 is now
+ * 67.5 ms, long past) and waits until the run has been stopped and recorded.
+ */
+async function runPastItsTime(): Promise<void> {
+  await approve(7);
+  expect((await dispatch(7)).status).toBe(200);
+  // The worker and its child; node takes a while to start under a loaded test run.
+  await expect.poll(async () => (await w.pids()).length, { timeout: 10_000 }).toBe(2);
+  timing.minuteMs = 1;
+  await runner.idle();
+}
+
 /** Dispatches the ticket and waits until its run has ended and been recorded. */
 async function runToEnd(number: number): Promise<Attempt> {
   const started = await dispatch(number);
@@ -146,7 +172,7 @@ const FLAGS = [
   "none",
   "--strict-mcp-config",
   "--settings",
-  '{"permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"disableBypassPermissionsMode":"disable"},"attribution":{"commit":"","pr":""}}',
+  '{"permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"disableBypassPermissionsMode":"disable"},"disableAutoMode":"disable","attribution":{"commit":"","pr":""}}',
   "--add-dir",
   expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.out$/),
   "--model",
@@ -180,23 +206,21 @@ const FLAGS = [
   "Bash(git mv *)",
   "Bash(git rev-parse *)",
   "Bash(git branch --show-current)",
-  `Bash(git push -u origin ${BRANCH})`,
-  `Bash(git push origin ${BRANCH})`,
-  "Bash(gh pr create *)",
   "Bash(gh pr view *)",
   "Bash(gh issue view *)",
   "--disallowedTools",
   "Bash(curl *)",
   "Bash(wget *)",
+  "Bash(git push *)",
+  "Bash(git * --output*)",
   "Bash(gh api *)",
   "Bash(gh label *)",
   "Bash(gh issue edit *)",
   "Bash(gh issue comment *)",
+  "Bash(gh pr create *)",
   "Bash(gh pr edit *)",
   "Bash(gh pr merge *)",
   "Bash(gh pr comment *)",
-  "Bash(gh pr create *--label*)",
-  "Bash(gh pr create *-l *)",
   "Bash(node *-e *)",
   "Bash(node *--eval*)",
   "Bash(node *-p *)",
@@ -204,6 +228,9 @@ const FLAGS = [
   "Bash(pnpm exec *)",
   "Bash(pnpm dlx *)",
   "Bash(pnpm publish *)",
+  "Edit(/.claude/**)",
+  "Edit(/.git)",
+  "Edit(/.git/**)",
 ];
 
 describe(`POST ${ROUTES.conductorDispatch}`, () => {
@@ -219,13 +246,17 @@ describe(`POST ${ROUTES.conductorDispatch}`, () => {
     expect(call?.branch).toBe(BRANCH);
     expect(call?.args).toEqual(FLAGS);
     expect(call?.args).not.toContain("--dangerously-skip-permissions");
-    expect(call?.claudeEnv).toEqual([]);
+    // The engine's Claude Code session variables and API key stay out; the plan's login stays in.
+    expect(call?.claudeEnv).toEqual(["CLAUDE_CODE_OAUTH_TOKEN"]);
+    const outbox = join(file("runs"), "owner", "repo", "issue-7-1.out");
     for (const part of [
       "# Ticket #7 of owner/repo: Issue 7",
       "Effort: low. Budget: 45 min and $10",
       "stopped at 67.5 min or $15.00",
-      `\`git push -u origin ${BRANCH}\``,
-      `--body-file "${join(file("runs"), "owner", "repo", "issue-7-1.out", "pr-body.md")}"`,
+      "You don't push and you don't open the PR",
+      "(`pnpm test`, `pnpm lint`)",
+      `title (one line) to \`${outbox}/pr-title.txt\``,
+      `body to \`${outbox}/pr-body.md\``,
       "No AI attribution anywhere",
       "The body of issue 7.",
       "Run the tests before you push.",
@@ -234,15 +265,35 @@ describe(`POST ${ROUTES.conductorDispatch}`, () => {
     }
   });
 
-  it("streams the run to its log, records a ledger row from the transcript, and moves a PR to in_review", async () => {
+  it("pushes the run's branch, opens the PR it asked for, logs the run, records a ledger row, and moves it to in_review", async () => {
     await approve(7);
     const attempt = await runToEnd(7);
     expect(attempt).toMatchObject({ outcome: "pr", pr: 107, reason: null, usd: 0.012 });
     expect(stored(7).state).toBe("in_review");
+    const pushed = execFileSync("git", ["-C", w.origin, "log", "--format=%s", "-1", BRANCH]);
+    expect(String(pushed).trim()).toBe("Change for #7");
+    const create = ghCalls.find((args) => args.slice(0, 2).join(" ") === "pr create");
+    const sent = join(file("runs"), "owner", "repo", "issue-7-1.out", "pr-body.sent.md");
+    expect(create).toEqual([
+      ..."pr create --head".split(" "),
+      BRANCH,
+      ..."--title|Fix issue 7|--body-file".split("|"),
+      sent,
+      ..."-R owner/repo".split(" "),
+    ]);
+    expect(await readFile(sent, "utf8")).toMatch(/The fake's change for issue 7\.\n\nCloses #7\n$/);
     const log = await readFile(attempt.log, "utf8");
     expect(log).toContain("working on #7");
-    expect(log).toContain(`> Bash gh pr create --head ${BRANCH}`);
+    expect(log).toContain('> Bash git commit -m "Change for #7"');
+    expect(log).toContain("opened its PR: Fix issue 7");
     expect(log).toMatch(/ended: pr\n$/);
+    // The log and brief hold the issue and the run's output: the user's alone.
+    const mode = async (path: string) => (await stat(path)).mode & 0o777;
+    expect(await mode(attempt.log)).toBe(0o600);
+    expect(await mode(attempt.log.replace(/\.log$/, ".brief.md"))).toBe(0o600);
+    for (const dir of ["runs", "runs/owner", "runs/owner/repo"]) {
+      expect(await mode(file(dir)), dir).toBe(0o700);
+    }
     const rows = await readLedger(file("ledger.jsonl"));
     expect(rows).toEqual([
       expect.objectContaining({
@@ -273,7 +324,7 @@ describe(`POST ${ROUTES.conductorDispatch}`, () => {
     const attempt = await runToEnd(7);
     expect(attempt.outcome).toBe("failed");
     expect(attempt.reason).toBe(
-      "it ended without opening a PR; denied: Bash curl -s https://example.com",
+      "it ended without asking for a PR; denied: Bash curl -s https://example.com",
     );
     const log = await readFile(attempt.log, "utf8");
     expect(log).toContain("DENIED: Permission to use Bash has been denied");
@@ -337,12 +388,7 @@ describe(`POST ${ROUTES.conductorDispatch}`, () => {
 describe("budgets", () => {
   it("stops a run past its minutes × hard_multiplier, with its child processes", async () => {
     await w.plan({ 7: ["slow"] });
-    await approve(7);
-    expect((await dispatch(7)).status).toBe(200);
-    // The worker and its child; node takes a while to start under a loaded test run.
-    await expect.poll(async () => (await w.pids()).length, { timeout: 10_000 }).toBe(2);
-    timing.minuteMs = 1; // 45 min × 1.5 is now 67.5 ms, long past
-    await runner.idle();
+    await runPastItsTime();
     const attempt = stored(7).attempts[0];
     expect(attempt).toMatchObject({
       outcome: "killed",
@@ -379,7 +425,8 @@ describe("budgets", () => {
       usd_budget: 1,
     } as const;
     const places = { branch: "b", worktree: "w", log: "l", session: "s", started_at: now };
-    store.startAttempt({ ...spent, ...run, ...places });
+    const owner = { owner_pid: process.pid, owner_started: "now" };
+    store.startAttempt({ ...spent, ...run, ...places, ...owner });
     store.setAttemptUsd(spent, 200);
     store.close();
     const refused = await dispatch(7);
@@ -452,5 +499,203 @@ describe("a route pass", () => {
     await post(ROUTES.conductorRoute);
     expect(stored(7)).toMatchObject({ state: "new", route: null });
     expect(stored(8)).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
+  });
+});
+
+describe("what a run trusts", () => {
+  /** Issue 7 as GitHub shows it now. */
+  const seven = (more: Partial<RunIssue>) => {
+    github = world({ ...issue(7, DOCS), ...more } as RunIssue, issue(8, FEATURE));
+  };
+
+  it("shows the issue's body in the approval queue, and its version changes with the body", async () => {
+    await post(ROUTES.conductorSync);
+    await post(ROUTES.conductorRoute);
+    const before = (await queue()).awaiting_approval.find((t) => t.number === 7);
+    expect(before?.excerpt).toBe("The body of issue 7.");
+    seven({ body: `Now  do\nsomething else. ${"x".repeat(400)}` });
+    await post(ROUTES.conductorSync);
+    const after = (await queue()).awaiting_approval.find((t) => t.number === 7);
+    expect(after?.excerpt).toMatch(/^Now do something else\. x+…$/);
+    expect(after?.excerpt).toHaveLength(280);
+    expect(after?.version).not.toBe(before?.version);
+    const stale = { repo: FAKE_REPO, number: 7, version: before?.version };
+    expect((await post(ROUTES.conductorApprove, stale)).body.error).toBe(
+      `ticket ${FAKE_REPO}#7's issue changed since you saw it; look again before approving`,
+    );
+  });
+
+  it("sends a ticket back for approval when its issue's body changed after approval", async () => {
+    await approve(7);
+    seven({ body: "Also add a secret workflow." });
+    const refused = await dispatch(7);
+    expect(refused).toEqual({
+      status: 409,
+      body: {
+        error: `ticket ${FAKE_REPO}#7 went back for approval: the issue changed since you approved it`,
+      },
+    });
+    expect(stored(7)).toMatchObject({ state: "awaiting_approval", attempts: [] });
+    expect(await w.calls()).toEqual([]);
+    await approve(7); // the user saw the new body
+    expect((await dispatch(7)).status).toBe(200);
+  });
+
+  it("sends an issue someone else filed to the user, and runs one gh's own login filed", async () => {
+    seven({ author: "stranger" });
+    await approve(7);
+    const refused = await dispatch(7);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe(
+      `ticket ${FAKE_REPO}#7 went to you: its issue was filed by stranger, not owner or ${FAKE_LOGIN}; a worker only runs issues you filed: file it again yourself to run it`,
+    );
+    expect(stored(7)).toMatchObject({ state: "needs_user", route: { agent: null }, attempts: [] });
+    expect(await w.calls()).toEqual([]);
+    github = world(issue(7, DOCS), { ...issue(8, DOCS), author: FAKE_LOGIN } as RunIssue);
+    await approve(8);
+    expect((await dispatch(8)).status).toBe(200);
+  });
+});
+
+describe("how a run ends", () => {
+  it("records a run that couldn't start as unstarted, which doesn't count as a failure", async () => {
+    // No origin/HEAD, and a fetch that won't make one (git 2.48+ would, from the remote).
+    const git = (...args: string[]) => execFileSync("git", ["-C", w.checkout, ...args]);
+    git("remote", "set-head", "origin", "-d");
+    git("config", "remote.origin.followRemoteHEAD", "never");
+    await approve(7);
+    const attempt = await runToEnd(7);
+    expect(attempt.outcome).toBe("unstarted");
+    expect(attempt.reason).toMatch(/^couldn't start: .* has no origin\/HEAD; set it:/);
+    expect(await w.calls()).toEqual([]);
+    expect(stored(7)).toMatchObject({ state: "awaiting_approval", route: { effort: "low" } });
+    expect(await readLedger(file("ledger.jsonl"))).toEqual([]);
+  });
+
+  it("fails a run that asks for a PR without committing anything, and opens none", async () => {
+    await w.plan({ 7: ["empty-pr"] });
+    await approve(7);
+    const attempt = await runToEnd(7);
+    expect(attempt).toMatchObject({
+      outcome: "failed",
+      pr: null,
+      reason: "couldn't open its PR: it asked for a PR but committed nothing",
+    });
+    expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
+  });
+
+  it("moves a run that was stopped but already has a PR to in_review", async () => {
+    await w.plan({ 7: ["slow"] });
+    await writeFile(w.prsFile, JSON.stringify({ [BRANCH]: 107 }));
+    await runPastItsTime();
+    expect(stored(7)).toMatchObject({
+      state: "in_review",
+      attempts: [{ outcome: "killed", pr: 107 }],
+    });
+  });
+
+  it("leaves a ticket the user moved while it ran where they put it", async () => {
+    await w.plan({ 7: ["held-pr"] });
+    await approve(7);
+    expect((await dispatch(7)).status).toBe(200);
+    const store = openStore(file("conductor.db"));
+    store.setState(FAKE_REPO, 7, "needs_user", new Date());
+    store.close();
+    await writeFile(`${w.env.FAKE_CLAUDE_PLAN}.go`, "");
+    await runner.idle();
+    expect(stored(7)).toMatchObject({
+      state: "needs_user",
+      attempts: [{ outcome: "pr", pr: 107 }],
+    });
+  });
+
+  it("keeps running when its prices can't be loaded, and says so in the log", async () => {
+    prices = () => Promise.reject(new Error("prices.yaml is missing"));
+    await approve(7);
+    const attempt = await runToEnd(7);
+    expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+    const log = await readFile(attempt.log, "utf8");
+    expect(log.match(/can't price this run: prices.yaml is missing/g)).toHaveLength(1);
+  });
+});
+
+describe("after an engine restart", () => {
+  it("never kills a process that reused a gone worker's pid", async () => {
+    await approve(7);
+    const gone = spawn(process.execPath, ["-e", ""]);
+    await new Promise((done) => gone.once("exit", done));
+    const other = spawn("sleep", ["30"], { stdio: "ignore" });
+    const store = openStore(file("conductor.db"));
+    const now = new Date();
+    store.startAttempt({
+      ...{ repo: FAKE_REPO, number: 7, attempt: 1, agent: "claude-code", model: "m" },
+      ...{ effort: "low", minutes: 1, usd_budget: 1, branch: BRANCH, worktree: file("wt") },
+      ...{ log: file("runs/owner/repo/issue-7-1.log"), session: "a-session-id" },
+      ...{ started_at: now.toISOString(), owner_pid: gone.pid as number, owner_started: "then" },
+    });
+    store.setAttemptPid({ repo: FAKE_REPO, number: 7, attempt: 1 }, other.pid as number);
+    store.setState(FAKE_REPO, 7, "running", now);
+    store.close();
+    try {
+      expect(await runner.recover()).toBe(1);
+      expect(isAlive(other.pid as number)).toBe(true);
+      expect(stored(7)).toMatchObject({
+        state: "awaiting_approval",
+        attempts: [{ outcome: "orphaned" }],
+      });
+    } finally {
+      other.kill("SIGKILL");
+    }
+  });
+});
+
+describe("an engine without a checkout", () => {
+  it("answers 503 to a dispatch", async () => {
+    const bare = await startEngine({
+      port: 0,
+      settingsFile: file("settings"),
+      ledgerFile: file("ledger.jsonl"),
+      registryFile: REGISTRY,
+      ticketsFile: file("conductor.db"),
+      gh: fakeRunGh(() => github, w.prsFile),
+      repo: FAKE_REPO,
+      build: "test-build",
+    });
+    try {
+      const url = `http://127.0.0.1:${(bare.address() as AddressInfo).port}`;
+      const res = await fetch(`${url}${ROUTES.conductorDispatch}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ repo: FAKE_REPO, number: 7 }),
+      });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({
+        error: "this engine has no checkout of the repo to run workers in",
+      });
+    } finally {
+      await new Promise<void>((done) => bare.close(() => done()));
+    }
+  });
+});
+
+describe("the worker's sandbox", () => {
+  it("lets Bash write only what a commit on the run's branch needs, reach only npm and GitHub, and never leave it", () => {
+    const writes = sandboxWrites("/c/.git", "/c/.worktrees/issue-7-1", BRANCH);
+    expect(writes).toEqual([
+      "/c/.git/objects",
+      "/c/.git/worktrees/issue-7-1",
+      "/c/.git/refs/heads/istack/7/claude-code",
+      "/c/.git/logs/refs/heads/istack/7/claude-code",
+    ]);
+    expect(JSON.parse(workerSettings({ allowWrite: writes })).sandbox).toEqual({
+      enabled: true,
+      failIfUnavailable: true,
+      allowUnsandboxedCommands: false,
+      autoAllowBashIfSandboxed: false,
+      excludedCommands: ["gh pr view *", "gh issue view *"],
+      filesystem: { allowWrite: writes },
+      network: { allowedDomains: ["registry.npmjs.org", "github.com", "api.github.com"] },
+    });
+    expect(JSON.parse(workerSettings(null)).sandbox).toBeUndefined();
   });
 });

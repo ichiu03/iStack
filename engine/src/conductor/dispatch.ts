@@ -14,10 +14,29 @@ export interface RunPlaces {
   runsDir: string;
 }
 
+/** The engine process supervising runs it starts (see Attempt's `owner_*`). */
+export interface Owner {
+  pid: number;
+  started: string;
+}
+
+/** What a claim checks a ticket against, besides the store. */
+export interface ClaimInput {
+  input: RoutingInput;
+  limits: RunLimits;
+  places: RunPlaces;
+  owner: Owner;
+  /** Who filed the issue (its GitHub login), and who may file issues a worker runs. */
+  author: string;
+  trusted: string[];
+}
+
 /** Why an approved ticket no longer fits its route, or undefined when it still does. */
 function misfit(store: TicketStore, ticket: RoutedTicket, input: RoutingInput) {
   const { route } = ticket;
   if (ticket.github !== "open") return `its issue is ${ticket.github}`;
+  const body = store.body(ticket.repo, ticket.number);
+  if (!body || body.approved !== body.hash) return "the issue changed since you approved it";
   if (!route?.agent || !route.model || !route.effort) return "it has no agent";
   const off = input.unavailable.get(route.agent);
   if (off) return off;
@@ -49,7 +68,12 @@ function checkLimits(store: TicketStore, agent: string, limits: RunLimits, now: 
 }
 
 /** The ticket's next attempt: its own number, branch, worktree, log and session. */
-function nextAttempt(store: TicketStore, ticket: RoutedTicket, places: RunPlaces, now: Date) {
+function nextAttempt(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  { places, owner }: ClaimInput,
+  now: Date,
+) {
   const { repo, number } = ticket;
   const route = ticket.route as NonNullable<RoutedTicket["route"]>;
   const agent = route.agent as string;
@@ -69,45 +93,73 @@ function nextAttempt(store: TicketStore, ticket: RoutedTicket, places: RunPlaces
     worktree: join(places.checkout, ".worktrees", slug),
     log: join(places.runsDir, repo, `${slug}.log`),
     session: randomUUID(),
+    owner_pid: owner.pid,
+    owner_started: owner.started,
     started_at: now.toISOString(),
   };
   return made;
 }
 
-/** A started run, or why the ticket went back to `awaiting_approval`. */
-export type Claim = { attempt: Attempt } | { back: string };
+/** A started run, or why the ticket went back to `awaiting_approval` or to the user. */
+export type Claim = { attempt: Attempt } | { back: string; to: "awaiting_approval" | "needs_user" };
+
+/**
+ * Sends a ticket whose issue someone else filed to the user. The repo is public: anyone can
+ * file an issue, and its body becomes a worker's instructions.
+ */
+function untrusted(store: TicketStore, ticket: RoutedTicket, run: ClaimInput, now: Date) {
+  const who = run.trusted.join(" or ");
+  const why = `its issue was filed by ${run.author || "someone unknown"}, not ${who}; a worker only runs issues you filed: file it again yourself to run it`;
+  const none = { agent: null, model: null, effort: null, minutes: null, usd: null };
+  store.setRoute(ticket.repo, ticket.number, {
+    ...none,
+    reason: why,
+    routed_at: now.toISOString(),
+  });
+  store.setState(ticket.repo, ticket.number, "awaiting_approval", now);
+  store.setState(ticket.repo, ticket.number, "needs_user", now);
+  return why;
+}
+
+/** Sends a ticket that no longer fits its route back for approval, saying why on its route. */
+function sendBack(store: TicketStore, ticket: RoutedTicket, why: string, now: Date) {
+  const { repo, number, route } = ticket;
+  if (route) {
+    const { agent, model, effort } = route;
+    store.updateRoute(repo, number, {
+      agent,
+      model,
+      effort,
+      reason: `${route.reason}; not started: ${why}`,
+    });
+  }
+  store.setState(repo, number, "awaiting_approval", now);
+}
 
 /**
  * Moves an approved ticket to `running` and records its attempt, in one `BEGIN IMMEDIATE`
- * transaction that re-reads it first. A ticket that no longer fits its route (issue not open,
- * agent off, labels changed, no budget) goes back to `awaiting_approval` with the reason instead.
+ * transaction that re-reads it first. An issue filed by someone the conductor doesn't trust goes
+ * to the user; a ticket that no longer fits its route (issue not open or edited since approval,
+ * agent off, labels changed, no budget) goes back to `awaiting_approval`; both with the reason.
  * Refuses (`Refusal`, nothing written) a ticket in another state, an agent at its concurrency,
  * and any run once the day's spend has reached the daily cap.
  */
-export function claimRun(
-  store: TicketStore,
-  key: TicketKey,
-  input: RoutingInput,
-  limits: RunLimits,
-  places: RunPlaces,
-  now: Date,
-): Claim {
-  let claim: Claim = { back: "" };
+export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, now: Date): Claim {
+  let claim: Claim = { back: "", to: "awaiting_approval" };
   onTicket(store, key, "approved", "only an approved ticket can start a run", (ticket) => {
     const { repo, number, route } = ticket;
-    const why = misfit(store, ticket, input);
-    if (why && route) {
-      const reason = `${route.reason}; not started: ${why}`;
-      const { agent, model, effort } = route;
-      store.updateRoute(repo, number, { agent, model, effort, reason });
-    }
-    if (why) {
-      store.setState(repo, number, "awaiting_approval", now);
-      claim = { back: why };
+    if (!run.trusted.includes(run.author)) {
+      claim = { back: untrusted(store, ticket, run, now), to: "needs_user" };
       return;
     }
-    checkLimits(store, route?.agent as string, limits, now);
-    store.startAttempt(nextAttempt(store, ticket, places, now));
+    const why = misfit(store, ticket, run.input);
+    if (why) {
+      sendBack(store, ticket, why, now);
+      claim = { back: why, to: "awaiting_approval" };
+      return;
+    }
+    checkLimits(store, route?.agent as string, run.limits, now);
+    store.startAttempt(nextAttempt(store, ticket, run, now));
     store.setState(repo, number, "running", now);
     claim = { attempt: store.attempts(repo, number).at(-1) as Attempt };
   });

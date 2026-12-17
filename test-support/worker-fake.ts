@@ -1,6 +1,6 @@
-// What a conductor run needs in tests, faked: a git checkout to make worktrees in, a fake `claude`
-// on PATH (fake-claude.ts) with its plan, and a GitHub that also knows the PRs runs open and
-// records label edits. Nothing here touches ~/.istack or ~/.claude, or starts a real claude.
+// What a conductor run needs in tests, faked: a git checkout (with a local bare repo as its
+// origin) to make worktrees in, a fake `claude` on PATH (fake-claude.ts) with its plan, and a
+// GitHub that also knows the PRs the engine opens for runs and records label edits. Nothing here touches ~/.istack or ~/.claude, or starts a real claude.
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,6 +18,8 @@ export interface RunWorld {
   dir: string;
   /** A git repo with AGENTS.md and a package.json, as the conductor's checkout. */
   checkout: string;
+  /** The checkout's origin: a bare repo the engine pushes run branches to. */
+  origin: string;
   /** Holds the fake `claude` (and, for e2e, `gh`); put it first on PATH. */
   bin: string;
   /** For the engine's worker: PATH with `bin` first, and the fake's files. */
@@ -50,15 +52,21 @@ export async function runWorld(): Promise<RunWorld> {
   // The real path: the fake claude sees its folder that way, behind /var → /private/var on macOS.
   const dir = await realpath(await mkdtemp(join(tmpdir(), "istack-run-")));
   const checkout = join(dir, "checkout");
+  const origin = join(dir, "origin.git");
   const bin = join(dir, "bin");
   await mkdir(checkout);
   await mkdir(bin);
   await writeFile(join(checkout, "AGENTS.md"), "# AGENTS.md\nRun the tests before you push.\n");
-  const scripts = { test: "vitest run", lint: "biome check" };
+  // `engine` and `start` are scripts a worker never gets (workerScripts).
+  const scripts = { test: "vitest run", lint: "biome check", engine: "node main", start: "app" };
   await writeFile(join(checkout, "package.json"), JSON.stringify({ scripts }));
   git(checkout, "init", "-q", "-b", "main");
   git(checkout, "add", ".");
   git(checkout, "commit", "-qm", "init");
+  git(dir, "init", "-q", "--bare", "-b", "main", origin);
+  git(checkout, "remote", "add", "origin", origin);
+  git(checkout, "push", "-q", "origin", "main");
+  git(checkout, "remote", "set-head", "origin", "main");
   const file = (name: string) => join(dir, name);
   for (const name of ["calls.jsonl", "pids.txt"]) await writeFile(file(name), "");
   await writeFile(file("prs.json"), "{}");
@@ -71,6 +79,7 @@ export async function runWorld(): Promise<RunWorld> {
   return {
     dir,
     checkout,
+    origin,
     bin,
     claudeProjects: join(dir, "claude", "projects"),
     prsFile: file("prs.json"),
@@ -103,9 +112,26 @@ export const engineEnv = (w: RunWorld, port: number): Record<string, string> =>
     ISTACK_CHECKOUT: w.checkout,
   }) as Record<string, string>;
 
+/** The login the fake gh is signed in as (`gh api user`): not the repo's owner. */
+export const FAKE_LOGIN = "istack-bot";
+
+/** An issue with a body and an author (the repo's owner when not given). */
+export type RunIssue = FakeIssue & { body?: string; author?: string };
+
+/** The issue as gh shows it with its body and author, the same in `issue list` and `issue view`. */
+const shown = (one: RunIssue, repo: string) => ({
+  ...one,
+  body: one.body ?? `The body of issue ${one.number}.`,
+  author: { login: one.author ?? repo.split("/")[0] },
+});
+
+const readPrs = async (prsFile: string) =>
+  JSON.parse(await readFile(prsFile, "utf8")) as Record<string, number>;
+
 /**
- * The fake GitHub (`fakeGh`) plus what runs need: `pr list --head <branch>` from the PRs the fake
- * claude opened (`prsFile`), `issue edit` (recorded in `calls`, answered empty), and issue bodies.
+ * The fake GitHub (`fakeGh`) plus what runs need: `pr create` (PR 100 + the issue number, kept in
+ * `prsFile` by branch), `pr list --head <branch>` from that file, `issue edit` (recorded in
+ * `calls`, answered empty), issue bodies and authors, and `api user` (FAKE_LOGIN).
  */
 export function fakeRunGh(
   github: () => FakeWorld,
@@ -116,13 +142,23 @@ export function fakeRunGh(
   const issues = fakeGh(github, calls, repo);
   const runs: Record<string, Gh> = {
     "issue edit": async () => "",
+    "pr create": async (args) => {
+      const branch = args[args.indexOf("--head") + 1] ?? "";
+      const number = 100 + Number(branch.split("/")[1]);
+      const prs = { ...(await readPrs(prsFile)), [branch]: number };
+      await writeFile(prsFile, JSON.stringify(prs));
+      return `https://github.com/${repo}/pull/${number}\n`;
+    },
     "pr list": async (args) => {
-      const prs = JSON.parse(await readFile(prsFile, "utf8")) as Record<string, number>;
-      const pr = prs[args[args.indexOf("--head") + 1] ?? ""];
+      const pr = (await readPrs(prsFile))[args[args.indexOf("--head") + 1] ?? ""];
       return JSON.stringify(pr ? [{ number: pr }] : []);
     },
   };
   return async (args) => {
+    if (args.slice(0, 2).join(" ") === "api user") {
+      calls.push(args);
+      return `${FAKE_LOGIN}\n`;
+    }
     if (args.slice(-2).join(" ") !== `-R ${repo}`) {
       throw new Error(`gh call without -R ${repo} last: gh ${args.join(" ")}`);
     }
@@ -132,9 +168,9 @@ export function fakeRunGh(
       calls.push(args);
       return run(args);
     }
-    const answer = await issues(args);
-    if (command !== "issue view") return answer;
-    return JSON.stringify({ ...JSON.parse(answer), body: `The body of issue ${args[2]}.` });
+    const answer = JSON.parse(await issues(args)) as RunIssue | RunIssue[];
+    const all = Array.isArray(answer) ? answer.map((one) => shown(one, repo)) : null;
+    return JSON.stringify(all ?? shown(answer as RunIssue, repo));
   };
 }
 

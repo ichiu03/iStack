@@ -6,8 +6,11 @@ import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// "held-pr" is "pr" once the file `${FAKE_CLAUDE_PLAN}.go` exists, so a test can see it running.
-export type Behaviour = "pr" | "held-pr" | "no-pr" | "fail" | "denied" | "slow" | "costly";
+// "pr" commits and asks for a PR in its outbox (the engine opens it); "held-pr" does so once the
+// file `${FAKE_CLAUDE_PLAN}.go` exists, so a test can see it running; "empty-pr" asks for a PR
+// without committing anything.
+export type Behaviour =
+  "pr" | "held-pr" | "empty-pr" | "no-pr" | "fail" | "denied" | "slow" | "costly";
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args[args.indexOf(name) + 1] ?? "";
@@ -24,7 +27,7 @@ const behaviour: Behaviour = plan[issue]?.[Number(attempt) - 1] ?? "pr";
 const session = flag("--session-id");
 const model = flag("--model");
 const claudeEnv = Object.keys(env).filter(
-  (name) => name.startsWith("CLAUDE") && name !== "CLAUDE_CONFIG_DIR",
+  (name) => /^(CLAUDE|ANTHROPIC)/.test(name) && name !== "CLAUDE_CONFIG_DIR",
 );
 appendFileSync(
   env.FAKE_CLAUDE_CALLS ?? "",
@@ -69,30 +72,52 @@ const result = (isError: boolean, denials: object[] = []) =>
     permission_denials: denials,
   });
 
-/** Never ends on its own, with a child in its process group, whose pid goes to FAKE_CLAUDE_PIDS. */
+/**
+ * Never ends on its own, with a child in a process group of its own, as Claude Code starts its
+ * Bash commands; both pids go to FAKE_CLAUDE_PIDS.
+ */
 function hang() {
-  const child = spawn("sleep", ["1000"], { stdio: "ignore" });
+  const child = spawn("sleep", ["1000"], { stdio: "ignore", detached: true });
   appendFileSync(env.FAKE_CLAUDE_PIDS ?? "", `${process.pid} ${child.pid}\n`);
   setInterval(() => {}, 1000);
 }
 
 emit({ type: "system", subtype: "init", model, cwd, tools: ["Bash"] });
 say([{ type: "text", text: `working on #${issue}` }]);
-/** Opens a PR (in FAKE_PRS: its branch → 100 + the issue number) and ends well. */
-function openPr() {
-  say([{ type: "tool_use", name: "Bash", input: { command: `gh pr create --head ${branch}` } }]);
-  const prs = JSON.parse(readFileSync(env.FAKE_PRS ?? "", "utf8")) as Record<string, number>;
-  writeFileSync(env.FAKE_PRS ?? "", JSON.stringify({ ...prs, [branch]: 100 + Number(issue) }));
+/** Commits a change (unless told not to), asks for a PR in its outbox (`--add-dir`), ends well. */
+function askForPr(commit = true) {
+  if (commit) {
+    writeFileSync(join(cwd, `change-${issue}.md`), "a change\n");
+    const git = (...rest: string[]) =>
+      execFileSync("git", ["-c", "user.name=fake", "-c", "user.email=fake@example.com", ...rest]);
+    git("add", ".");
+    git("commit", "-qm", `Change for #${issue}`);
+    say([
+      {
+        type: "tool_use",
+        name: "Bash",
+        input: { command: `git commit -m "Change for #${issue}"` },
+      },
+    ]);
+  }
+  const box = flag("--add-dir");
+  writeFileSync(join(box, "pr-title.txt"), `Fix issue ${issue}\n`);
+  writeFileSync(
+    join(box, "pr-body.md"),
+    `## What and why\nThe fake's change for issue ${issue}.\n`,
+  );
   result(false);
 }
 
 if (behaviour === "pr") {
-  openPr();
+  askForPr();
+} else if (behaviour === "empty-pr") {
+  askForPr(false);
 } else if (behaviour === "held-pr") {
   const held = setInterval(() => {
     if (!existsSync(`${env.FAKE_CLAUDE_PLAN}.go`)) return;
     clearInterval(held);
-    openPr();
+    askForPr();
   }, 50);
 } else if (behaviour === "no-pr") {
   result(false);

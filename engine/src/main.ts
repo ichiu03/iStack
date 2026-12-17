@@ -41,6 +41,8 @@ function dispatch(gh: EngineOptions["gh"]): EngineOptions["dispatch"] {
     prices: () => loadPrices(join(dirname(registryFile), "prices.yaml")),
     gh,
     env: process.env,
+    // On unless turned off for a machine where Claude Code's sandbox can't run.
+    sandbox: process.env.ISTACK_WORKER_SANDBOX !== "0",
   });
   return { runner, places: { checkout: root, runsDir: join(dirname(ticketsFile), "runs") } };
 }
@@ -77,12 +79,13 @@ try {
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   if (left.length) {
-    await runs?.runner.recover(left);
-    console.log(`recovered ${left.length} run(s) the last engine left open`);
+    const taken = await runs?.runner.recover(left);
+    console.log(`open runs: took over ${taken} of ${left.length}; the rest have a running engine`);
   }
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.once(signal, () => {
-      runs?.runner.stopAll(); // no worker outlives the engine; the next start records them
+    process.once(signal, async () => {
+      // No worker outlives the engine; the next engine records them as orphaned.
+      await runs?.runner.stopAll().catch(() => {});
       server.close(() => process.exit(0));
     });
   }

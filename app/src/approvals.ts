@@ -103,6 +103,14 @@ function item(ticket: RoutedTicket, ...content: HTMLElement[]): HTMLLIElement {
 const reason = (ticket: RoutedTicket) =>
   element("p", { className: "hint", textContent: ticket.route?.reason ?? "" });
 
+/** The start of the issue's body: what a worker would be told, which anyone can edit. */
+const excerpt = (ticket: WaitingTicket) =>
+  element("blockquote", {
+    className: "excerpt",
+    textContent: ticket.excerpt || "(the issue has no body)",
+    ariaLabel: `Issue #${ticket.number} says`,
+  });
+
 const budget = (ticket: RoutedTicket) => `${ticket.route?.minutes} min, $${ticket.route?.usd}`;
 
 function picker(label: string, ticket: RoutedTicket, options: HTMLOptionElement[]) {
@@ -164,7 +172,7 @@ function waitingItem(ticket: WaitingTicket, choices: AgentChoice[]): HTMLLIEleme
     act(`send #${ticket.number} back`, () => window.istack.sendBack(keyOf(ticket))),
   );
   const actions = element("div", { className: "actions" }, approve, sendBack);
-  return item(ticket, route, reason(ticket), actions);
+  return item(ticket, excerpt(ticket), route, reason(ticket), actions);
 }
 
 function approvedItem(ticket: RoutedTicket): HTMLLIElement {

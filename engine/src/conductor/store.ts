@@ -1,5 +1,6 @@
 // The conductor's ticket store: SQLite through node:sqlite, on the user's machine, never in the
 // repo. Rows are never deleted. Schema and states: docs/architecture.md, "Conductor".
+import { createHash } from "node:crypto";
 import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -71,7 +72,8 @@ export const MIGRATIONS = [
   "ALTER TABLE tickets ADD COLUMN complexity TEXT",
   // 4: the labels a route was decided on, so a route pass can tell when they changed.
   "ALTER TABLE routes ADD COLUMN labels TEXT",
-  // 5: phase 4's attempts, one per run. `counted` is 0 for failures from before a requeue.
+  // 5: phase 4's attempts, one per run, and the issue bodies the user approved. `counted` is 0
+  // for failures from before a requeue; `owner_*` name the engine process supervising the run.
   `CREATE TABLE attempts (
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
@@ -85,6 +87,8 @@ export const MIGRATIONS = [
     worktree TEXT NOT NULL,
     log TEXT NOT NULL,
     session TEXT NOT NULL,
+    owner_pid INTEGER NOT NULL,
+    owner_started TEXT NOT NULL,
     pid INTEGER,
     started_at TEXT NOT NULL,
     ended_at TEXT,
@@ -95,11 +99,36 @@ export const MIGRATIONS = [
     counted INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (repo, number, attempt),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT;
+  CREATE TABLE bodies (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    hash TEXT NOT NULL,
+    excerpt TEXT NOT NULL,
+    approved TEXT,
+    PRIMARY KEY (repo, number),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT`,
 ];
 
-/** The outcomes that count as a failed attempt. */
-export const FAILURES: readonly RunOutcome[] = ["failed", "killed", "orphaned"];
+/**
+ * The outcomes that count as a failed attempt. Not `orphaned` (the engine stopped, not the run)
+ * nor `unstarted` (claude never ran).
+ */
+export const FAILURES: readonly RunOutcome[] = ["failed", "killed"];
+
+/** How long an issue body's excerpt in the approval view may be. */
+const EXCERPT = 280;
+
+/**
+ * An issue body as the store keeps it: a hash, to tell a change, and its start (at most EXCERPT
+ * characters, whitespace collapsed), to show.
+ */
+export function bodyFacts(body: string): { hash: string; excerpt: string } {
+  const hash = createHash("sha256").update(body).digest("hex");
+  const flat = body.replace(/\s+/g, " ").trim();
+  return { hash, excerpt: flat.length > EXCERPT ? `${flat.slice(0, EXCERPT - 1)}…` : flat };
+}
 
 /** A new attempt as dispatch writes it: running, with no pid, end or cost yet. */
 export type NewAttempt = Omit<Attempt, "pid" | "ended_at" | "outcome" | "reason" | "pr" | "usd">;
@@ -117,6 +146,8 @@ const NEW_ATTEMPT = [
   "worktree",
   "log",
   "session",
+  "owner_pid",
+  "owner_started",
   "started_at",
 ] as const;
 const ATTEMPT_END = ["ended_at", "outcome", "reason", "pr", "usd"] as const;
@@ -129,7 +160,12 @@ function pick<T extends object, K extends keyof T>(from: T, keys: readonly K[]) 
   >;
 }
 
-const keyOf = ({ repo, number, attempt }: AttemptKey) => ({ repo, number, attempt });
+/** An attempt's key alone. */
+export const keyOf = ({ repo, number, attempt }: AttemptKey): AttemptKey => ({
+  repo,
+  number,
+  attempt,
+});
 
 /** How an attempt ended. */
 export type AttemptEnd = Pick<Attempt, "outcome" | "reason" | "pr" | "usd"> & { ended_at: string };
@@ -144,6 +180,12 @@ const BUSY_MS = 5000;
 /** The store's file: ISTACK_DB if set, else ~/.istack/conductor.db. */
 export function storePath(env: NodeJS.ProcessEnv = process.env): string {
   return env.ISTACK_DB || join(homedir(), ".istack", "conductor.db");
+}
+
+export interface IssueBody {
+  hash: string;
+  excerpt: string;
+  approved: string | null;
 }
 
 export interface TicketStore {
@@ -183,6 +225,12 @@ export interface TicketStore {
   failedAttempts(repo: string, number: number): number;
   /** Stops counting the ticket's failures so far: the user requeued it. */
   forgetFailures(repo: string, number: number): void;
+  /** Keeps the issue's body as GitHub has it now (its hash and excerpt). */
+  setBody(repo: string, number: number, body: string): void;
+  /** The issue body's hash and excerpt as last synced, and the hash the user approved. */
+  body(repo: string, number: number): IssueBody | undefined;
+  /** Notes that the user approved the issue body as last synced. */
+  approveBody(repo: string, number: number): void;
   /** Runs `work` in one transaction: all of it lands, or none. */
   transaction<T>(work: () => T): T;
   close(): void;
@@ -298,9 +346,9 @@ export function openStore(file: string): TicketStore {
   const open = db.prepare("SELECT * FROM attempts WHERE ended_at IS NULL ORDER BY repo, number");
   const addAttempt = db.prepare(
     `INSERT INTO attempts (repo, number, attempt, agent, model, effort, minutes, usd_budget, branch,
-      worktree, log, session, started_at, outcome) VALUES (:repo, :number, :attempt, :agent,
-      :model, :effort, :minutes, :usd_budget, :branch, :worktree, :log, :session, :started_at,
-      'running')`,
+      worktree, log, session, owner_pid, owner_started, started_at, outcome) VALUES (:repo, :number,
+      :attempt, :agent, :model, :effort, :minutes, :usd_budget, :branch, :worktree, :log, :session,
+      :owner_pid, :owner_started, :started_at, 'running')`,
   );
   const pid = db.prepare(`UPDATE attempts SET pid = :pid ${attemptKey}`);
   const spend = db.prepare(`UPDATE attempts SET usd = :usd ${attemptKey}`);
@@ -319,6 +367,12 @@ export function openStore(file: string): TicketStore {
       AND outcome IN (${FAILURES.map((one) => `'${one}'`).join(", ")})`,
   );
   const forget = db.prepare(`UPDATE attempts SET counted = 0 ${key}`);
+  const putBody = db.prepare(
+    `INSERT INTO bodies (repo, number, hash, excerpt) VALUES (:repo, :number, :hash, :excerpt)
+      ON CONFLICT (repo, number) DO UPDATE SET hash = excluded.hash, excerpt = excluded.excerpt`,
+  );
+  const oneBody = db.prepare(`SELECT hash, excerpt, approved FROM bodies ${key}`);
+  const approveBody = db.prepare(`UPDATE bodies SET approved = hash ${key}`);
   /** An attempts row as an Attempt: without its `counted` flag. */
   const asAttempts = (rows: unknown[]) =>
     rows.map((row) => {
@@ -386,6 +440,9 @@ export function openStore(file: string): TicketStore {
     spentSince: (since) => (spent.get({ since }) as { usd: number }).usd,
     failedAttempts: (repo, number) => count(failed.get({ repo, number })),
     forgetFailures: (repo, number) => forget.run({ repo, number }),
+    setBody: (repo, number, body) => putBody.run({ repo, number, ...bodyFacts(body) }),
+    body: (repo, number) => oneBody.get({ repo, number }) as IssueBody | undefined,
+    approveBody: (repo, number) => approveBody.run({ repo, number }),
     transaction: (work) => transaction(db, work),
     close: () => db.close(),
   };

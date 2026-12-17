@@ -31,6 +31,17 @@ export function routeVersion(route: Route | null): string {
   return createHash("sha256").update(seen).digest("hex").slice(0, 16);
 }
 
+/** The first 8 characters of the issue body's hash as last synced; zeros when none was. */
+const bodyPart = (store: TicketStore, { repo, number }: TicketKey) =>
+  store.body(repo, number)?.hash.slice(0, 8) ?? "00000000";
+
+/**
+ * What the queue shows a waiting ticket as: 16 hex characters, the first 8 of its route version
+ * and the first 8 of its body's hash, so a refusal can say which changed.
+ */
+const queueVersion = (store: TicketStore, ticket: RoutedTicket) =>
+  `${routeVersion(ticket.route).slice(0, 8)}${bodyPart(store, ticket)}`;
+
 /** Each model of each agent that can take work: on, and with an adapter. */
 export function agentChoices({ table, unavailable }: RoutingInput): AgentChoice[] {
   return Object.entries(table.models)
@@ -50,7 +61,8 @@ export function approvalQueue(
   const inState = (state: TicketState) => tickets.filter((t) => t.state === state);
   const waitingTickets: WaitingTicket[] = inState("awaiting_approval").map((t) => ({
     ...t,
-    version: routeVersion(t.route),
+    version: queueVersion(store, t),
+    excerpt: store.body(t.repo, t.number)?.excerpt ?? "",
   }));
   return {
     repo,
@@ -62,9 +74,18 @@ export function approvalQueue(
 }
 
 /** Why a waiting ticket can't be approved as it stands, or undefined when it can. */
-function approvalRefusal(ticket: RoutedTicket, version: string, input: RoutingInput) {
-  if (routeVersion(ticket.route) !== version) {
+function approvalRefusal(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  version: string,
+  input: RoutingInput,
+) {
+  const [route, body] = [version.slice(0, 8), version.slice(8)];
+  if (routeVersion(ticket.route).slice(0, 8) !== route) {
     return "route changed since you saw it; look again before approving";
+  }
+  if (bodyPart(store, ticket) !== body) {
+    return "issue changed since you saw it; look again before approving";
   }
   const off = input.unavailable.get(ticket.route?.agent ?? "");
   if (off) return `agent can't take work: ${off}; reassign it`;
@@ -72,8 +93,9 @@ function approvalRefusal(ticket: RoutedTicket, version: string, input: RoutingIn
 }
 
 /**
- * Approves a waiting ticket as the user saw it (`version`, from the queue), if its agent can
- * still take work and its issue is still open. Nothing runs it until phase 4.
+ * Approves a waiting ticket as the user saw it (`version`, from the queue: its route and its
+ * issue's body), if its agent can still take work and its issue is still open. Notes the body
+ * approved, so a run refuses an issue edited since. Nothing runs it until the user presses Run.
  */
 export const approve = (
   store: TicketStore,
@@ -83,8 +105,9 @@ export const approve = (
   now: Date,
 ) =>
   waiting(store, key, (ticket) => {
-    const refused = approvalRefusal(ticket, version, input);
+    const refused = approvalRefusal(store, ticket, version, input);
     if (refused) throw new Refusal(409, `ticket ${key.repo}#${key.number}'s ${refused}`);
+    store.approveBody(key.repo, key.number);
     store.setState(key.repo, key.number, "approved", now);
   });
 

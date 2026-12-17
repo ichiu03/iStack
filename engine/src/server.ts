@@ -280,16 +280,19 @@ const postDispatch = decision(async (store, key, _body, options) => {
   const issue = await fetchIssue(forRepo(options.gh, key.repo), key.repo, key.number);
   const now = new Date();
   store.upsert(issue.facts, now);
-  const [input, limits] = await Promise.all([
+  store.setBody(key.repo, key.number, issue.body);
+  const [input, limits, owner, login] = await Promise.all([
     routingInput(options.registryFile, options.settingsFile),
     readRunLimits(options.registryFile),
+    runner.owner(),
+    runner.login(),
   ]);
-  const claim = claimRun(store, key, input, limits, places, now);
+  const trusted = [key.repo.split("/")[0] as string, ...(login ? [login] : [])];
+  const run = { input, limits, places, owner, author: issue.author, trusted };
+  const claim = claimRun(store, key, run, now);
   if ("back" in claim) {
-    throw new Refusal(
-      409,
-      `ticket ${key.repo}#${key.number} went back for approval: ${claim.back}`,
-    );
+    const where = claim.to === "needs_user" ? "went to you" : "went back for approval";
+    throw new Refusal(409, `ticket ${key.repo}#${key.number} ${where}: ${claim.back}`);
   }
   const ticket = store.routedTicket(key.repo, key.number) as RoutedTicket;
   await runner.start(claim.attempt, ticket, issue.body ?? "");

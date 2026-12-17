@@ -49,6 +49,14 @@ h1 {
   font-size: 0.9rem;
 }
 
+.excerpt {
+  margin: 0.3rem 0;
+  padding-left: 0.6rem;
+  border-left: 3px solid lightgray;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
 .group {
   border: none;
   padding: 0;

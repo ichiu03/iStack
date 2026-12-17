@@ -53,14 +53,22 @@ const isAlive = (pid: number) => {
   }
 };
 
-async function startEngine(): Promise<ChildProcess> {
+/** What each engine printed, by pid. */
+const printed = new Map<number, string>();
+
+async function startEngine(on = port): Promise<ChildProcess> {
   const engine = spawn(process.execPath, [MAIN], {
-    env,
-    stdio: "ignore",
+    env: { ...env, ISTACK_ENGINE_PORT: String(on) },
+    stdio: ["ignore", "pipe", "ignore"],
   });
   engines.push(engine);
+  printed.set(engine.pid as number, "");
+  engine.stdout?.on("data", (chunk) => {
+    const pid = engine.pid as number;
+    printed.set(pid, `${printed.get(pid)}${chunk}`);
+  });
   await expect
-    .poll(async () => (await engineHealth(port))?.pid, { timeout: 10_000 })
+    .poll(async () => (await engineHealth(on))?.pid, { timeout: 10_000 })
     .toBe(engine.pid);
   return engine;
 }
@@ -98,13 +106,17 @@ function stored() {
   }
 }
 
-/** The next engine records the run as orphaned and routes a retry; nothing is left running. */
+/**
+ * The next engine records the run as orphaned and routes a retry, at the route's own effort (an
+ * orphaned run isn't a failure); nothing is left running.
+ */
 async function expectRecovered(pids: number[]) {
   await startEngine();
-  await expect.poll(() => stored().attempts[0]?.outcome, { timeout: 10_000 }).toBe("orphaned");
+  // The attempt's end is recorded first, then the ticket moves on.
+  await expect.poll(() => stored().state, { timeout: 10_000 }).toBe("awaiting_approval");
   expect(pids.filter(isAlive)).toEqual([]);
   const ticket = stored();
-  expect(ticket).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
+  expect(ticket).toMatchObject({ attempts: [{ outcome: "orphaned" }], route: { effort: "low" } });
   expect(ticket.route?.reason).toMatch(
     /^retry after attempt 1 orphaned: the engine stopped or restarted mid-run/,
   );
@@ -126,6 +138,17 @@ describe("an engine restart mid-run", () => {
     await expect.poll(() => engineHealth(port)).toBeNull();
     await expect.poll(() => first.filter(isAlive)).toEqual([]);
     await expectRecovered(first);
+  }, 30_000);
+});
+
+describe("a second engine on the same store", () => {
+  it("leaves the runs of an engine that is still running alone", async () => {
+    const first = await startRun();
+    const second = await startEngine(await freePort());
+    const said = () => printed.get(second.pid as number);
+    await expect.poll(said, { timeout: 10_000 }).toContain("open runs: took over 0 of 1;");
+    expect(first.filter(isAlive)).toEqual(first);
+    expect(stored()).toMatchObject({ state: "running", attempts: [{ outcome: "running" }] });
   }, 30_000);
 });
 

@@ -1,10 +1,12 @@
 // The run supervisor: starts a claimed run (worktree, brief, headless claude), streams its output
-// to the run's log, stops it past its hard budget, and when it ends records the attempt, a ledger
-// row and where the ticket goes next. Recovers runs a stopped engine left behind. Each run is
-// its own process group, so a kill takes its child processes too. See docs/architecture.md.
+// to the run's log, stops it past its hard budget, and when it ends pushes its branch and opens
+// the PR it asked for, then records the attempt, a ledger row and where the ticket goes next.
+// Takes over runs an engine that is gone left behind. A stop reaches the run's whole process
+// tree: Claude Code starts its Bash commands in process groups of their own. See
+// docs/architecture.md, "Runs".
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { createWriteStream, type WriteStream } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -22,11 +24,15 @@ import {
   logLines,
   outbox,
   parseEvent,
+  prFiles,
   type StreamEvent,
+  sandboxWrites,
   workerEnv,
+  workerScripts,
 } from "./claude-worker.ts";
+import type { Owner } from "./dispatch.ts";
 import { decideRoute, routingInput } from "./route.ts";
-import { type AttemptKey, openStore, type TicketStore } from "./store.ts";
+import { keyOf, openStore, type TicketStore } from "./store.ts";
 
 export const NEEDS_USER_LABEL = "status:needs-user";
 
@@ -39,10 +45,12 @@ export interface RunnerDeps {
   /** Claude Code's `projects` folder, where run transcripts land. */
   claudeProjects: string;
   prices: () => Promise<PriceTable>;
-  /** gh for any repo; every call names the attempt's repo with `-R`. */
+  /** gh for any repo; every call about a repo names it with `-R`. */
   gh: Gh;
   /** The environment the worker starts from (see workerEnv). */
   env: NodeJS.ProcessEnv;
+  /** Runs the worker's Bash in Claude Code's sandbox (see workerSettings). */
+  sandbox?: boolean;
   now?: () => Date;
   /** Shorter in tests: a budget minute, the budget check, and SIGTERM's grace before SIGKILL. */
   timing?: { minuteMs: number; tickMs: number; graceMs: number };
@@ -53,8 +61,10 @@ const TIMING = { minuteMs: 60_000, tickMs: 5_000, graceMs: 10_000 };
 /** What the supervisor learns about a run while it goes. */
 interface Live {
   attempt: Attempt;
+  /** The issue's title, for a PR with none of its own. */
+  title: string;
   child?: ChildProcess;
-  log: WriteStream;
+  log?: WriteStream;
   totals: Totals;
   usd: number;
   /** `hard_multiplier` when the run started. */
@@ -63,18 +73,30 @@ interface Live {
   result?: StreamEvent;
   /** Why the supervisor stopped it, if it did. */
   stopped?: { outcome: Extract<RunOutcome, "killed" | "orphaned">; why: string };
+  /** Why the engine couldn't open the PR the run asked for. */
+  prError?: string;
+  priceError?: boolean;
   started: number;
 }
 
-const keyOf = ({ repo, number, attempt }: Attempt): AttemptKey => ({ repo, number, attempt });
-const id = (attempt: Attempt) => `${attempt.repo}#${attempt.number}/${attempt.attempt}`;
+/** How claude ended, or why it never started. */
+interface Exit {
+  code?: number | null;
+  signal?: string | null;
+  unstarted?: string;
+}
 
-/** Signals a run's whole process group; a group that is already gone is fine. */
-function signalGroup(pid: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(-pid, signal);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+const id = (attempt: Attempt) => `${attempt.repo}#${attempt.number}/${attempt.attempt}`;
+const message = (error: unknown) => (error as Error).message;
+
+/** Signals each pid, and each as a process group; one that is gone, or not ours, is skipped. */
+function signal(pids: number[], name: NodeJS.Signals, groups: number[] = []): void {
+  for (const target of [...pids, ...groups.map((pid) => -pid)]) {
+    try {
+      process.kill(target, name);
+    } catch {
+      // ESRCH (gone) or EPERM (no longer ours): nothing to stop.
+    }
   }
 }
 
@@ -90,18 +112,55 @@ const alive = (pid: number) => {
 const run = async (command: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string) =>
   (await promisify(execFile)(command, args, { env, cwd, timeout: 120_000 })).stdout;
 
-/** The repo's `pnpm` script names in the worktree, which the worker may run. */
+/** Every process below `pid`, by parent pid: Claude Code's Bash commands sit in other groups. */
+async function descendants(pid: number): Promise<number[]> {
+  const table = await run("ps", ["-A", "-o", "pid=", "-o", "ppid="], process.env).catch(() => "");
+  const children = new Map<number, number[]>();
+  for (const line of table.split("\n")) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number);
+    if (child && parent) children.set(parent, [...(children.get(parent) ?? []), child]);
+  }
+  const found: number[] = [];
+  for (let next = [pid]; next.length; ) {
+    next = next.flatMap((one) => children.get(one) ?? []);
+    found.push(...next);
+  }
+  return found;
+}
+
+/** When the process `pid` started, as `ps -o lstart` prints it; null when there is none. */
+export async function processStart(pid: number): Promise<string | null> {
+  const started = await run("ps", ["-o", "lstart=", "-p", String(pid)], process.env).catch(
+    () => "",
+  );
+  return started.trim() || null;
+}
+
+/** The repo's `pnpm` script names in the worktree. */
 async function scriptsIn(worktree: string): Promise<string[]> {
   const text = await readFile(`${worktree}/package.json`, "utf8").catch(() => "{}");
   const scripts = (JSON.parse(text) as { scripts?: Record<string, string> }).scripts ?? {};
   return Object.keys(scripts).filter((name) => /^[\w:.-]+$/.test(name));
 }
 
+/** Logs and briefs hold the issue and the run's output: readable by the user only. */
+async function privateDirs(log: string): Promise<void> {
+  const repoDir = dirname(log);
+  await mkdir(repoDir, { recursive: true, mode: 0o700 });
+  for (const dir of [repoDir, dirname(repoDir), dirname(dirname(repoDir))]) await chmod(dir, 0o700);
+}
+
+/** Whether the PR body closes the issue; GitHub's closing keywords. */
+const closes = (body: string, number: number) =>
+  new RegExp(`\\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #${number}\\b`, "i").test(body);
+
 export class Runner {
   readonly deps: RunnerDeps;
   readonly live = new Map<string, Live>();
   readonly #ended = new Set<Promise<void>>();
   #priceTable?: Promise<PriceTable>;
+  #owner?: Promise<Owner>;
+  #login?: Promise<string | null>;
 
   constructor(deps: RunnerDeps) {
     this.deps = deps;
@@ -129,32 +188,62 @@ export class Runner {
     }
   }
 
+  /** This engine process, as attempts record their owner: its pid and start time. */
+  owner(): Promise<Owner> {
+    this.#owner ??= processStart(process.pid).then((started) => ({
+      pid: process.pid,
+      started: started ?? "",
+    }));
+    return this.#owner;
+  }
+
+  /** The GitHub login gh is signed in as; null when gh can't say. */
+  login(): Promise<string | null> {
+    this.#login ??= this.deps
+      .gh(["api", "user", "--jq", ".login"])
+      .then((login) => login.trim() || null)
+      .catch(() => null);
+    return this.#login;
+  }
+
   /** Resolves once every run this Runner started has ended and been recorded. */
   async idle(): Promise<void> {
     while (this.#ended.size > 0) await Promise.all([...this.#ended]);
   }
 
-  /**
-   * Starts a claimed attempt: its worktree, its brief, then claude. Resolves once claude is
-   * running, or once a run that couldn't start has been recorded as failed.
-   */
-  async start(attempt: Attempt, ticket: RoutedTicket, body: string): Promise<void> {
-    await mkdir(dirname(attempt.log), { recursive: true });
-    const live: Live = {
+  #newLive(attempt: Attempt, title: string): Live {
+    return {
       attempt,
-      log: createWriteStream(attempt.log, { flags: "a" }),
+      title,
       totals: new Totals(),
       usd: 0,
-      hard: (await readRunLimits(this.deps.registryFile)).hard_multiplier,
+      hard: 1,
       denials: [],
       started: Date.now(),
     };
+  }
+
+  /** Opens the run's log, private to the user. */
+  async #openLog(live: Live): Promise<void> {
+    await privateDirs(live.attempt.log);
+    live.log = createWriteStream(live.attempt.log, { flags: "a", mode: 0o600 });
+    live.log.on("error", (error) => console.error(`Run log ${live.attempt.log}: ${error.message}`));
+  }
+
+  /**
+   * Starts a claimed attempt: its log, worktree and brief, then claude. Resolves once claude is
+   * running, or once a run that couldn't start has been recorded (`unstarted`).
+   */
+  async start(attempt: Attempt, ticket: RoutedTicket, body: string): Promise<void> {
+    const live = this.#newLive(attempt, ticket.title);
     this.live.set(id(attempt), live);
     let child: ChildProcess;
     try {
+      await this.#openLog(live);
+      live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
       child = await this.#launch(live, ticket, body);
     } catch (error) {
-      await this.#track(this.#end(live, { why: `couldn't start: ${(error as Error).message}` }));
+      await this.#track(this.#end(live, { unstarted: `couldn't start: ${message(error)}` }));
       return;
     }
     this.#track(new Promise((resolve) => this.#watch(live, child, resolve)));
@@ -166,43 +255,52 @@ export class Runner {
   }
 
   async #launch(live: Live, ticket: RoutedTicket, body: string): Promise<ChildProcess> {
-    const { attempt } = live;
+    const { attempt, hard } = live;
     const env = workerEnv(this.deps.env);
-    await this.#worktree(attempt, env);
-    const scripts = await scriptsIn(attempt.worktree);
+    const gitDir = await this.#worktree(attempt, env);
+    const scripts = workerScripts(await scriptsIn(attempt.worktree));
     const agents = await readFile(`${attempt.worktree}/AGENTS.md`, "utf8").catch(() => null);
-    const { hard } = live;
     const { title } = ticket;
     const brief = buildBrief({ attempt, title, body, agents, hardMultiplier: hard, scripts });
-    await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief);
-    await mkdir(outbox(attempt.log), { recursive: true });
-    const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts);
+    await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief, { mode: 0o600 });
+    await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
+    const writes = sandboxWrites(gitDir, attempt.worktree, attempt.branch);
+    const sandbox = this.deps.sandbox ? { allowWrite: writes } : null;
+    const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox);
     this.#write(live, `run ${id(attempt)}: claude in ${attempt.worktree} on ${attempt.branch}`);
     const child = spawn("claude", args, { cwd: attempt.worktree, env, detached: true });
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
       child.once("error", reject);
     });
+    child.stdin?.on("error", (error) => this.#write(live, `stdin: ${error.message}`));
     child.stdin?.end(brief);
     live.child = child;
     this.#withStore((store) => store.setAttemptPid(keyOf(attempt), child.pid as number));
     return child;
   }
 
-  /** A fresh worktree on the attempt's own branch, from the default branch when there is one. */
-  async #worktree(attempt: Attempt, env: NodeJS.ProcessEnv): Promise<void> {
+  /**
+   * A fresh worktree on the attempt's own branch, from the default branch (`origin/HEAD`, after
+   * a fetch). Answers the checkout's git folder. A checkout without `origin/HEAD` is refused: a run never
+   * starts from whatever the checkout happens to have checked out.
+   */
+  async #worktree(attempt: Attempt, env: NodeJS.ProcessEnv): Promise<string> {
     const checkout = dirname(dirname(attempt.worktree));
     const git = (...args: string[]) => run("git", ["-C", checkout, ...args], env);
-    let base = "HEAD";
-    if ((await git("remote")).split("\n").includes("origin")) {
-      await git("fetch", "--quiet", "origin");
-      base = (await git("rev-parse", "--abbrev-ref", "origin/HEAD").catch(() => "HEAD")).trim();
+    if (!(await git("remote")).split("\n").includes("origin")) {
+      throw new Error(`${checkout} has no origin remote to start from`);
     }
-    await git("worktree", "add", "--no-track", "-b", attempt.branch, attempt.worktree, base);
+    await git("fetch", "--quiet", "origin");
+    const base = await git("rev-parse", "--abbrev-ref", "origin/HEAD").catch(() => {
+      throw new Error(`${checkout} has no origin/HEAD; set it: git remote set-head origin -a`);
+    });
+    await git("worktree", "add", "--no-track", "-b", attempt.branch, attempt.worktree, base.trim());
+    return (await git("rev-parse", "--path-format=absolute", "--git-common-dir")).trim();
   }
 
   #write(live: Live, ...lines: string[]): void {
-    for (const line of lines) live.log.write(`${line}\n`);
+    for (const line of lines) live.log?.write(`${line}\n`);
   }
 
   #watch(live: Live, child: ChildProcess, resolve: () => void): void {
@@ -246,16 +344,19 @@ export class Runner {
     try {
       live.totals.add(event as Entry);
     } catch (error) {
-      this.#write(live, `can't count this message: ${(error as Error).message}`);
+      this.#write(live, `can't count this message: ${message(error)}`);
     }
-    this.#prices().then((prices) => {
-      try {
+    this.#prices()
+      .then((prices) => {
         live.usd = costUsd(prices, live.totals.byModel);
-      } catch (error) {
-        this.#write(live, `can't price this run yet: ${(error as Error).message}`);
-      }
-      this.#checkBudget(live);
-    });
+        this.#checkBudget(live);
+      })
+      .catch((error) => {
+        // The time budget and --max-budget-usd still hold; say so once.
+        if (live.priceError) return;
+        live.priceError = true;
+        this.#write(live, `can't price this run: ${message(error)}`);
+      });
   }
 
   #checkBudget(live: Live): void {
@@ -273,36 +374,63 @@ export class Runner {
     }
   }
 
-  /** Stops a run: SIGTERM to its process group, then SIGKILL after the grace period. */
-  stop(live: Live, outcome: "killed" | "orphaned", why: string): void {
+  /**
+   * Stops a run: SIGTERM to claude's group at once, then to every process below it, and SIGKILL
+   * to all of them after the grace period. Resolves once the SIGTERMs are sent.
+   */
+  async stop(live: Live, outcome: "killed" | "orphaned", why: string): Promise<void> {
     const pid = live.child?.pid;
     if (live.stopped || !pid) return;
     live.stopped = { outcome, why };
     this.#write(live, `stopping: ${why}`);
-    signalGroup(pid, "SIGTERM");
-    setTimeout(() => signalGroup(pid, "SIGKILL"), this.#timing.graceMs).unref();
+    // The tree first: a child whose parent has gone is the init process's, past finding.
+    const tree = [pid, ...(await descendants(pid))];
+    signal(tree, "SIGTERM", tree);
+    setTimeout(() => signal(tree, "SIGKILL", tree), this.#timing.graceMs).unref();
   }
 
-  /** Stops every run, as the engine shuts down; the next start records them as orphaned. */
-  stopAll(): void {
-    for (const live of this.live.values()) this.stop(live, "orphaned", "the engine stopped");
+  /** Stops every run, as the engine shuts down; the next engine records them as orphaned. */
+  async stopAll(): Promise<void> {
+    const live = [...this.live.values()];
+    await Promise.all(live.map((one) => this.stop(one, "orphaned", "the engine stopped")));
   }
 
-  /** Records how the run ended, then moves the ticket on. */
-  async #end(live: Live, exit: { code?: number | null; signal?: string | null; why?: string }) {
+  /**
+   * Records how the run ended, then moves the ticket on. The attempt's end is claimed first, in
+   * the store, so of two engines ending the same attempt only one writes its ledger row.
+   */
+  async #end(live: Live, exit: Exit) {
     const pid = live.child?.pid;
-    if (pid) signalGroup(pid, "SIGTERM"); // anything it left running in its group
+    if (pid) signal([], "SIGTERM", [pid]); // anything it left running in its group
     const { attempt } = live;
-    const pr = await this.#findPr(attempt).catch((error: Error) => {
-      this.#write(live, `couldn't look for a PR: ${error.message}`);
-      return null;
-    });
+    const pr = await this.#pr(live, exit);
     const verdict = judge(live, exit, pr);
-    const usd = await this.#ledger(live, pr, verdict.outcome);
-    await this.#settle(attempt, { ...verdict, pr, usd });
-    this.#write(live, `ended: ${verdict.outcome}${verdict.reason ? ` (${verdict.reason})` : ""}`);
-    await new Promise((resolve) => live.log.end(resolve));
+    const ended_at = this.#now().toISOString();
+    const end = { ...verdict, pr, usd: live.usd, ended_at };
+    const claimed = this.#withStore((store) => store.endAttempt(keyOf(attempt), end));
+    if (claimed) {
+      const usd = await this.#ledger(live, pr);
+      this.#withStore((store) => store.setAttemptUsd(keyOf(attempt), usd));
+      await this.#settle(attempt, end);
+    }
+    const said = verdict.reason ? ` (${verdict.reason})` : "";
+    this.#write(live, claimed ? `ended: ${verdict.outcome}${said}` : "ended elsewhere");
+    await new Promise((resolve) => (live.log ? live.log.end(resolve) : resolve(null)));
     this.live.delete(id(attempt));
+  }
+
+  /** The run's PR: one its branch already has, else the one it asked for, if it ended cleanly. */
+  async #pr(live: Live, exit: Exit): Promise<number | null> {
+    const { attempt } = live;
+    try {
+      const found = exit.unstarted ? null : await this.#findPr(attempt);
+      if (found !== null || !cleanExit(live, exit)) return found;
+      return await this.#openPr(live);
+    } catch (error) {
+      live.prError = `couldn't open its PR: ${message(error)}`;
+      this.#write(live, live.prError);
+      return null;
+    }
   }
 
   async #findPr(attempt: Attempt): Promise<number | null> {
@@ -313,10 +441,39 @@ export class Runner {
   }
 
   /**
+   * Opens the PR the run asked for in its outbox (see prFiles): pushes its branch, then `gh pr
+   * create` with its title and body, "Closes #N" added if the body lacks it. No labels, ever.
+   * Null when it asked for none.
+   */
+  async #openPr(live: Live): Promise<number | null> {
+    const { attempt } = live;
+    const files = prFiles(attempt.log);
+    const body = await readFile(files.body, "utf8").catch(() => null);
+    if (body === null) return null;
+    const wrote = await readFile(files.title, "utf8").catch(() => "");
+    const title = (wrote.split("\n")[0]?.trim() || live.title).slice(0, 256);
+    const env = workerEnv(this.deps.env);
+    const git = (...args: string[]) => run("git", ["-C", attempt.worktree, ...args], env);
+    if (Number(await git("rev-list", "--count", "origin/HEAD..HEAD")) === 0) {
+      throw new Error("it asked for a PR but committed nothing");
+    }
+    // No hooks: the worker could have written the files they run.
+    const push = ["push", "--quiet", "--no-verify", "-u", "origin"];
+    await git("-c", "core.hooksPath=/dev/null", ...push, `${attempt.branch}:${attempt.branch}`);
+    const sent = `${outbox(attempt.log)}/pr-body.sent.md`;
+    const tail = closes(body, attempt.number) ? "" : `\n\nCloses #${attempt.number}\n`;
+    await writeFile(sent, `${body.trimEnd()}${tail}`, { mode: 0o600 });
+    const gh = forRepo(this.deps.gh, attempt.repo);
+    await gh(["pr", "create", "--head", attempt.branch, "--title", title, "--body-file", sent]);
+    this.#write(live, `opened its PR: ${title}`);
+    return this.#findPr(attempt);
+  }
+
+  /**
    * Appends the run's ledger row, priced from its transcript, and answers its dollars. A run with
    * no transcript or no usage (claude never got going) gets no row, as `pnpm ledger record` does.
    */
-  async #ledger(live: Live, pr: number | null, outcome: RunOutcome): Promise<number> {
+  async #ledger(live: Live, pr: number | null): Promise<number> {
     const { attempt } = live;
     try {
       const transcript = await findTranscript(this.deps.claudeProjects, attempt.session);
@@ -341,7 +498,7 @@ export class Runner {
         started_at: attempt.started_at,
         ended_at: ended.toISOString(),
         wall_clock_s: (ended.getTime() - Date.parse(attempt.started_at)) / 1000,
-        outcome: outcome === "pr" || pr ? "open" : "failed",
+        outcome: pr ? "open" : "failed",
         review_minutes: null,
         sessions: used.sessions,
       };
@@ -349,17 +506,18 @@ export class Runner {
       this.#write(live, `ledger: $${row.usd.toFixed(2)}, ${row.models.join(", ")}`);
       return row.usd;
     } catch (error) {
-      this.#write(live, `no ledger row: ${(error as Error).message}`);
+      this.#write(live, `no ledger row: ${message(error)}`);
       return live.usd;
     }
   }
 
   /**
-   * Ends the attempt and moves its ticket: to `in_review` with a PR; after a failure, to a retry
-   * route (high effort) waiting for approval, or to the user once failures reach
-   * `max_failed_attempts`, labelling the issue `status:needs-user`.
+   * Moves the ticket of an attempt that just ended, if it is still `running`: to `in_review`
+   * with a PR; otherwise to a route waiting for approval again (high effort after a counted
+   * failure), or to the user once failures reach `max_failed_attempts`, labelling the issue
+   * `status:needs-user`.
    */
-  async #settle(attempt: Attempt, end: Verdict & { pr: number | null; usd: number }) {
+  async #settle(attempt: Attempt, end: Verdict & { pr: number | null }) {
     const [limits, input] = await Promise.all([
       readRunLimits(this.deps.registryFile),
       routingInput(this.deps.registryFile, this.deps.settingsFile),
@@ -367,8 +525,6 @@ export class Runner {
     const now = this.#now();
     const label = this.#withStore((store) =>
       store.transaction(() => {
-        const ended = { ...end, ended_at: now.toISOString() };
-        if (!store.endAttempt(keyOf(attempt), ended)) return false;
         const ticket = store.routedTicket(attempt.repo, attempt.number);
         if (ticket?.state !== "running") return false;
         return nextState(store, ticket, attempt, end, { limits, input, now });
@@ -382,28 +538,30 @@ export class Runner {
   }
 
   /**
-   * After an engine restart: every attempt still open is orphaned. Its worker, if it is still
-   * running (its command line carries the attempt's session id, so a reused pid is never
-   * killed), is stopped with its process group; then the attempt counts as failed.
+   * After an engine start: takes over the open attempts whose owner engine is gone (its pid no
+   * longer runs, or runs a process that started at another time). Attempts of an engine still
+   * running, this one included, are left alone. A run taken over is stopped, with its process
+   * tree, if its worker still runs (its command line carries the session id, so a reused pid is
+   * never killed), then recorded as orphaned. Answers how many it took over.
    */
-  async recover(open = this.openAttempts()): Promise<void> {
+  async recover(open = this.openAttempts()): Promise<number> {
+    let taken = 0;
     for (const attempt of open) {
+      if ((await processStart(attempt.owner_pid)) === attempt.owner_started) continue;
+      taken += 1;
       if (attempt.pid && (await isWorker(attempt.pid, attempt.session))) {
         await this.#reap(attempt.pid);
       }
       const live: Live = {
-        attempt,
-        log: createWriteStream(attempt.log, { flags: "a" }),
-        totals: new Totals(),
+        ...this.#newLive(attempt, ""),
         usd: attempt.usd,
-        hard: 1,
-        denials: [],
         started: Date.parse(attempt.started_at),
         stopped: { outcome: "orphaned", why: "the engine stopped or restarted mid-run" },
       };
-      await mkdir(dirname(attempt.log), { recursive: true });
+      await this.#openLog(live);
       await this.#end(live, {});
     }
+    return taken;
   }
 
   /** Every attempt the store has as not yet ended. */
@@ -411,23 +569,22 @@ export class Runner {
     return this.#withStore((store) => store.openAttempts());
   }
 
-  /** SIGTERM to the group, SIGKILL if it outlives the grace period. */
+  /** SIGTERM to the worker's tree, SIGKILL to what outlives the grace period. */
   async #reap(pid: number): Promise<void> {
-    signalGroup(pid, "SIGTERM");
+    const tree = [pid, ...(await descendants(pid))];
+    signal(tree, "SIGTERM", tree);
     const deadline = Date.now() + this.#timing.graceMs;
-    while (alive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
-    signalGroup(pid, "SIGKILL");
+    while (tree.some(alive) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    signal(tree, "SIGKILL", tree);
   }
 }
 
 /** Whether `pid` is still the worker of this session: its command line names the session id. */
 async function isWorker(pid: number, session: string): Promise<boolean> {
-  try {
-    const command = await run("ps", ["-o", "command=", "-p", String(pid)], process.env);
-    return command.includes(session);
-  } catch {
-    return false; // no such process
-  }
+  const command = await run("ps", ["-o", "command=", "-p", String(pid)], process.env).catch(
+    () => "",
+  );
+  return command.includes(session);
 }
 
 interface Verdict {
@@ -435,24 +592,26 @@ interface Verdict {
   reason: string | null;
 }
 
-/** How a run ended, and why, from how it exited, what it reported and whether it opened a PR. */
-function judge(
-  live: Live,
-  exit: { code?: number | null; signal?: string | null; why?: string },
-  pr: number | null,
-): Verdict {
+/** Whether claude finished on its own and well: the only end after which a PR is opened. */
+const cleanExit = (live: Live, exit: Exit) =>
+  !live.stopped && !exit.unstarted && exit.code === 0 && !live.result?.is_error;
+
+/** How a run ended, and why, from how it exited, what it reported and whether it has a PR. */
+function judge(live: Live, exit: Exit, pr: number | null): Verdict {
   const actions = deniedActions(live.result, live.denials);
   const denied = actions.length ? `denied: ${actions.join("; ")}` : "";
   const why = (main: string) => [main, denied].filter(Boolean).join("; ") || null;
+  if (exit.unstarted) return { outcome: "unstarted", reason: why(exit.unstarted) };
   if (live.stopped) return { outcome: live.stopped.outcome, reason: why(live.stopped.why) };
-  if (exit.why) return { outcome: "failed", reason: why(exit.why) };
   if (live.result?.is_error) {
     return { outcome: "failed", reason: why(`the run ended in an error (${live.result.subtype})`) };
   }
   if (exit.code !== 0) {
     return { outcome: "failed", reason: why(`claude exited with ${exit.code ?? exit.signal}`) };
   }
-  if (pr === null) return { outcome: "failed", reason: why("it ended without opening a PR") };
+  if (pr === null) {
+    return { outcome: "failed", reason: why(live.prError ?? "it ended without asking for a PR") };
+  }
   return { outcome: "pr", reason: why("") };
 }
 
@@ -467,11 +626,12 @@ function nextState(
   store: TicketStore,
   ticket: RoutedTicket,
   attempt: Attempt,
-  end: Verdict,
+  end: Verdict & { pr: number | null },
   { limits, input, now }: Context,
 ): boolean {
   const { repo, number } = ticket;
-  if (end.outcome === "pr") {
+  if (end.outcome === "pr" || end.pr !== null) {
+    // A PR is there to review, however the run ended.
     store.setState(repo, number, "in_review", now);
     return false;
   }
@@ -485,7 +645,8 @@ function nextState(
     store.setState(repo, number, "needs_user", now);
     return true;
   }
-  const decision = decideRoute(ticket, input, true);
+  // High effort after a failure that counts; an orphaned or unstarted run wasn't the worker's.
+  const decision = decideRoute(ticket, input, failures > 0);
   const reason = `retry after ${what}; ${decision.route.reason}`;
   store.setRoute(repo, number, { ...decision.route, reason, routed_at });
   store.setState(repo, number, decision.state, now);

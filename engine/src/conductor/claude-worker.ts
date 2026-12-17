@@ -11,38 +11,95 @@ import { ghPath } from "../gh.ts";
 const TOOLS = "Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch,Agent";
 
 /**
- * Settings for the run only. `--restricted` makes Claude Code load just these and managed
- * settings (none of the user's or the project's allow rules, hooks, plugins or MCP servers), and
- * these keep its file tools inside the worktree and bypass mode off.
+ * Where sandboxed Bash may write besides the worktree and the outbox: the parts of the checkout's
+ * `.git` a commit on the run's branch writes (see sandboxWrites).
  */
-const SETTINGS = JSON.stringify({
-  permissions: {
-    blockReadsOutsideWorkingDirectories: true,
-    blockWritesOutsideWorkingDirectories: true,
-    disableBypassPermissionsMode: "disable",
-  },
-  // No AI attribution in commits or PRs (the user's rule): empty strings hide Claude Code's
-  // default Co-Authored-By trailer and "Generated with" line.
-  attribution: { commit: "", pr: "" },
-});
+export interface Sandbox {
+  allowWrite: string[];
+}
+
+/** The parts of `gitDir` (the checkout's) that committing on `branch` in `worktree` writes. */
+export function sandboxWrites(gitDir: string, worktree: string, branch: string): string[] {
+  const refs = branch.split("/").slice(0, -1).join("/");
+  return [
+    `${gitDir}/objects`,
+    `${gitDir}/worktrees/${worktree.split("/").at(-1)}`,
+    `${gitDir}/refs/heads/${refs}`,
+    `${gitDir}/logs/refs/heads/${refs}`,
+  ];
+}
+
+/** Hosts sandboxed Bash may reach: the npm registry (`pnpm install`) and GitHub. */
+export const SANDBOX_HOSTS = ["registry.npmjs.org", "github.com", "api.github.com"];
 
 /**
- * The run's own folder outside the worktree, beside its log, that the worker may also write to:
- * it holds the PR body (`prBodyFile`), so the PR command stays on one line. A Bash rule doesn't
- * approve a multi-line `gh pr create --body "…"` (newlines split commands).
+ * Commands that run outside the sandbox: gh's views, because gh can't verify TLS inside it on
+ * macOS (docs/proof/conductor-dispatch/sandbox.md). The allowed list keeps gh to these anyway.
+ */
+const UNSANDBOXED = ["gh pr view *", "gh issue view *"];
+
+/**
+ * Settings for the run only. `--restricted` makes Claude Code load just these and managed
+ * settings (none of the user's or the project's allow rules, hooks, plugins or MCP servers), and
+ * these keep its file tools inside the worktree and its outbox, bypass and auto mode off, and no
+ * AI attribution in commits (the user's rule; `--restricted` drops the user's own setting, so
+ * Claude Code's default Co-Authored-By trailer would come back). With a sandbox, Bash commands
+ * and what they start run in Claude Code's sandbox (https://code.claude.com/docs/en/sandboxing):
+ * writes only in the worktree, the outbox, temp and `allowWrite`, network only to SANDBOX_HOSTS,
+ * no unsandboxed retry, and a run refused rather than unsandboxed if the sandbox can't start.
+ */
+export function workerSettings(sandbox: Sandbox | null): string {
+  return JSON.stringify({
+    permissions: {
+      blockReadsOutsideWorkingDirectories: true,
+      blockWritesOutsideWorkingDirectories: true,
+      disableBypassPermissionsMode: "disable",
+    },
+    disableAutoMode: "disable",
+    attribution: { commit: "", pr: "" },
+    ...(sandbox && {
+      sandbox: {
+        enabled: true,
+        failIfUnavailable: true,
+        allowUnsandboxedCommands: false,
+        autoAllowBashIfSandboxed: false,
+        excludedCommands: UNSANDBOXED,
+        filesystem: { allowWrite: sandbox.allowWrite },
+        network: { allowedDomains: SANDBOX_HOSTS },
+      },
+    }),
+  });
+}
+
+/**
+ * The run's own folder outside the worktree, beside its log: the one other place the worker may
+ * write (`--add-dir`). It leaves the PR it asks for there, and the engine opens it (run.ts).
  */
 export const outbox = (log: string) => log.replace(/\.log$/, ".out");
-export const prBodyFile = (log: string) => `${outbox(log)}/pr-body.md`;
+/** The PR the worker asks for: its title (first line) and its body, in the outbox. */
+export const prFiles = (log: string) => ({
+  title: `${outbox(log)}/pr-title.txt`,
+  body: `${outbox(log)}/pr-body.md`,
+});
 
-/** Read-only git, and changes to the worker's own branch. Push is allowed for that branch only. */
+/** Read-only git, and commits to the worker's own branch. The engine pushes, never the worker. */
 const GIT = ["status", "diff", "log", "show", "add", "commit", "restore", "rm", "mv", "rev-parse"];
+
+/** `package.json` scripts a worker never runs: they start the app or engine, or package it. */
+const ENGINE_SCRIPTS = new Set(["start", "engine", "ledger", "conductor", "package", "e2e:mac"]);
+
+/** The scripts a worker may run with pnpm. */
+export const workerScripts = (scripts: string[]) =>
+  scripts.filter((name) => !ENGINE_SCRIPTS.has(name));
 
 /**
  * What the worker may do without asking; in `dontAsk` mode everything else is denied. File reads
- * and the built-in read-only commands in the worktree need no rule. A command is allowed only as
- * written: `git -C`, `sh -c` and absolute paths match nothing here, so they are denied.
+ * and the built-in read-only commands in the worktree need no rule. Both `Edit(*)` and `Write(*)`:
+ * in Claude Code 2.1.347 `Edit(*)` alone left Write denied (seen in a real run). A command is
+ * allowed only as written: `git -C`, `sh -c` and absolute paths match nothing here, so they are
+ * denied.
  */
-export function allowedTools(branch: string, scripts: string[]): string[] {
+export function allowedTools(scripts: string[]): string[] {
   return [
     "Edit(*)",
     "Write(*)",
@@ -50,35 +107,43 @@ export function allowedTools(branch: string, scripts: string[]): string[] {
     "WebFetch",
     "Agent",
     "Bash(pnpm install *)",
-    ...scripts.flatMap((name) => [`Bash(pnpm ${name} *)`, `Bash(pnpm run ${name} *)`]),
+    ...workerScripts(scripts).flatMap((name) => [
+      `Bash(pnpm ${name} *)`,
+      `Bash(pnpm run ${name} *)`,
+    ]),
     "Bash(node *)",
     ...GIT.map((command) => `Bash(git ${command} *)`),
     "Bash(git branch --show-current)",
-    `Bash(git push -u origin ${branch})`,
-    `Bash(git push origin ${branch})`,
-    "Bash(gh pr create *)",
     "Bash(gh pr view *)",
     "Bash(gh issue view *)",
   ];
 }
 
+/** gh commands that write to GitHub. */
+const GH_WRITES = [
+  "api",
+  "label",
+  "issue edit",
+  "issue comment",
+  "pr create",
+  "pr edit",
+  "pr merge",
+  "pr comment",
+];
+
 /**
- * Denied even where an allow rule would match: sending data out, labels and other GitHub writes,
- * and running code that isn't a project file. Bash rules match command text, so these are
- * defence in depth, not a boundary (docs: "What a Bash rule doesn't match").
+ * Denied even where an allow rule would match: sending data out, pushing and every GitHub write
+ * (the engine pushes and opens the PR), git writing files anywhere (`--output`), editing Claude
+ * Code's or git's own files in the worktree, and running code that isn't a project file. Bash
+ * rules match command text, so these are defence in depth, not a boundary (docs: "What a Bash
+ * rule doesn't match").
  */
 export const DENIED = [
   "Bash(curl *)",
   "Bash(wget *)",
-  "Bash(gh api *)",
-  "Bash(gh label *)",
-  "Bash(gh issue edit *)",
-  "Bash(gh issue comment *)",
-  "Bash(gh pr edit *)",
-  "Bash(gh pr merge *)",
-  "Bash(gh pr comment *)",
-  "Bash(gh pr create *--label*)",
-  "Bash(gh pr create *-l *)",
+  "Bash(git push *)",
+  "Bash(git * --output*)",
+  ...GH_WRITES.map((command) => `Bash(gh ${command} *)`),
   "Bash(node *-e *)",
   "Bash(node *--eval*)",
   "Bash(node *-p *)",
@@ -86,9 +151,12 @@ export const DENIED = [
   "Bash(pnpm exec *)",
   "Bash(pnpm dlx *)",
   "Bash(pnpm publish *)",
+  "Edit(/.claude/**)",
+  "Edit(/.git)",
+  "Edit(/.git/**)",
 ];
 
-type Run = Pick<Attempt, "model" | "effort" | "session" | "branch" | "log">;
+type Run = Pick<Attempt, "model" | "effort" | "session" | "log">;
 
 /**
  * `claude`'s arguments for a run. The brief goes on stdin. Never a skip-permissions or bypass
@@ -96,7 +164,12 @@ type Run = Pick<Attempt, "model" | "effort" | "session" | "branch" | "log">;
  * none` nothing waits for an answer. `--max-budget-usd` is Claude Code's own stop at the hard
  * dollar budget, behind the conductor's.
  */
-export function claudeArgs(run: Run, hardUsd: number, scripts: string[]): string[] {
+export function claudeArgs(
+  run: Run,
+  hardUsd: number,
+  scripts: string[],
+  sandbox: Sandbox | null,
+): string[] {
   return [
     "-p",
     "--output-format",
@@ -111,7 +184,7 @@ export function claudeArgs(run: Run, hardUsd: number, scripts: string[]): string
     "none",
     "--strict-mcp-config",
     "--settings",
-    SETTINGS,
+    workerSettings(sandbox),
     "--add-dir",
     outbox(run.log),
     "--model",
@@ -123,26 +196,30 @@ export function claudeArgs(run: Run, hardUsd: number, scripts: string[]): string
     "--max-budget-usd",
     hardUsd.toFixed(2),
     "--allowedTools",
-    ...allowedTools(run.branch, scripts),
+    ...allowedTools(scripts),
     "--disallowedTools",
     ...DENIED,
   ];
 }
 
+/** Variables the worker keeps although their names say Claude: its config, and its login. */
+const KEPT = new Set(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"]);
+
 /**
  * The worker's environment: the engine's, minus Claude Code's own session variables (an engine
- * started from a Claude Code session would pass them on) and Electron's run-as-Node switch, with
- * the folders gh and claude install to added to PATH, since an app launched from Finder has
- * only the system PATH.
+ * started from a Claude Code session would pass them on), every `ANTHROPIC_` one (an API key or
+ * endpoint: runs bill the user's plan, never the API) and Electron's run-as-Node switch, with the
+ * folders gh and claude install to added to PATH, since an app launched from Finder has only the
+ * system PATH. Node's own fetch uses the sandbox's network proxy only when told to.
  */
 export function workerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const kept = Object.entries(env).filter(
-    ([name]) =>
-      name !== "ELECTRON_RUN_AS_NODE" &&
-      (!name.startsWith("CLAUDE") || name === "CLAUDE_CONFIG_DIR"),
-  );
+  const dropped = (name: string) =>
+    name === "ELECTRON_RUN_AS_NODE" ||
+    name.startsWith("ANTHROPIC_") ||
+    (name.startsWith("CLAUDE") && !KEPT.has(name));
+  const kept = Object.entries(env).filter(([name]) => !dropped(name));
   const path = [ghPath(env.PATH), join(homedir(), ".local", "bin")].join(delimiter);
-  return { ...Object.fromEntries(kept), PATH: path };
+  return { ...Object.fromEntries(kept), PATH: path, NODE_USE_ENV_PROXY: "1" };
 }
 
 interface Block {
