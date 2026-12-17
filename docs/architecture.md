@@ -24,8 +24,10 @@ process calls the engine.
   `forRepo`, which adds `-R owner/name` to every call, and `ticketLabels`). `engine/src/cli-run.ts`: the shared ending of the command-line tools.
 - `engine/src/conductor/`: the conductor (Layer 3). `store.ts` (the SQLite ticket store, its
   migrations and `TRANSITIONS`), `sync.ts` (GitHub issues into the store), `route.ts` (routing
-  and requeueing), `approval.ts` (the approval queue and the user's decisions), `cli.ts`
-  (`pnpm conductor sync|route`).
+  and requeueing), `approval.ts` (the approval queue and the user's decisions), `dispatch.ts`
+  (claiming an approved ticket for a run), `run.ts` (`Runner`: starts, watches, stops and settles
+  runs), `claude-worker.ts` (Claude Code's flags, allowed list and stream-json), `brief.ts` (the
+  worker's brief), `cli.ts` (`pnpm conductor sync|route`).
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -38,6 +40,9 @@ process calls the engine.
 - `app/static/`: the window's HTML and CSS.
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
+  `test-support/fake-claude.ts` is a fake `claude` (stream-json, a transcript, a plan of
+  behaviours per attempt); `worker-fake.ts` sets up a temp checkout, that fake and a gh that knows
+  the PRs runs open.
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
   PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
 - `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
@@ -108,6 +113,9 @@ process calls the engine.
 - Approval view: `app/static/index.html`, `app/src/approvals.ts`, `engine/src/server.ts`
   (`GET /conductor/queue`; `POST /conductor/approve`, `/unapprove`, `/reassign`, `/effort`,
   `/send-back`, `/requeue`), `engine/src/conductor/approval.ts`. Sync runs sync then route.
+- Runs: the approval view's Run button (`POST /conductor/dispatch`), its Running and In review
+  lists with each run's log (`GET /conductor/runs`, polled every 2 s while a run goes),
+  `engine/src/conductor/dispatch.ts`, `run.ts`, `claude-worker.ts`, `brief.ts`. See "Runs" below.
 
 ## Settings file
 `~/.istack/settings`, or `ISTACK_SETTINGS`: one `key=value` per line, shared with Alfred's
@@ -121,16 +129,18 @@ process calls the engine.
 
 ## Attempt ledger
 - A JSON Lines file on the user's machine: `~/.istack/ledger.jsonl`, or `ISTACK_LEDGER`. Never in
-  the repo. Written only by `pnpm ledger` (later by the conductor, through the same code), never by
-  an agent.
+  the repo. Written by `pnpm ledger` and by the conductor when a run ends, never by an agent.
 - Append-only. Each line has `v` (schema version, now 1) and `kind`:
-  - `attempt`: `recorded_at`, `ticket` (the issue the PR closes, or null), `pr`, `type`, `risk` and
+  - `attempt`: `recorded_at`, `ticket` (the issue the PR closes, or null), `pr` (null for a
+    conductor run that opened none), `type`, `risk` and
     `size` (the ticket's labels, or null), `agent`, `models`, `effort`, `tokens` (`input`,
     `output`, `cache_read`, `cache_write_5m`, `cache_write_1h`), `usd`, `started_at`, `ended_at`,
-    `wall_clock_s`, `outcome` (`merged`, `closed`, `open` or `reverted`), `review_minutes` (or
+    `wall_clock_s`, `outcome` (`merged`, `closed`, `open`, `reverted`, or `failed` for a run
+    with no PR), `review_minutes` (or
     null), `sessions` (transcript session ids).
   - `outcome`: `recorded_at`, `pr`, `outcome`. A later fact, such as a revert.
 - Folding: the latest attempt line per PR, with its outcome set by the latest line about that PR.
+  Rows with no PR are never merged: each is its own attempt.
 - Numbers, labels and ids only, never transcript text. A malformed line or an unknown schema
   version makes reading fail, naming the line; nothing skips or rewrites lines.
 - Dollars come from `.istack/prices.yaml` (USD per million tokens by model id, with source URL and
@@ -166,9 +176,12 @@ process calls the engine.
   `effort`, `minutes` and `usd` (the soft budget), `reason`, `routed_at`. An `awaiting_approval`
   ticket has one with an agent; a `needs_user` one has only the reason; `new` has none.
   `labels` (migration 4, never in the API) holds the ticket's type, risk, size and complexity as
-  they were when the route was decided (`json_object`), so a route pass can tell they changed. Phase 4
-  adds attempts (one per run: agent, effort, start and end, outcome, PR, log) by migration;
-  failed attempts are counted from there.
+  they were when the route was decided (`json_object`), so a route pass can tell they changed.
+- `attempts` (migration 5), one per run, keyed by `(repo, number, attempt)`: agent, model,
+  effort, `minutes` and `usd_budget` (the soft budget), branch, worktree, log, session (Claude
+  Code's session id), pid, `started_at`, `ended_at`, `outcome` (`running`, `pr`, `failed`,
+  `killed` or `orphaned`), `reason`, `pr`, `usd` (live while it runs, then final), and `counted`
+  (0 once the ticket is requeued, so its failures start again from zero).
 - GitHub: the conductor works on the `repo: owner/name` in `.istack/agents.yaml` (read by the
   engine at start and by `pnpm conductor` and `pnpm ledger record` per run), and every gh call,
   the ledger's included, names it with `-R`, so the folder gh runs in never matters. gh is
@@ -203,14 +216,15 @@ process calls the engine.
   - Stale routes: in the same pass, an `awaiting_approval` ticket whose type, risk, size or
     complexity differs from its route's `labels` (or whose route has none, from before migration
     4) is routed again, which drops the user's reassignment or effort change; it is counted in
-    `routed` or `needs_user`. A title change keeps the route. `approved` tickets keep theirs
-    (phase 4 decides).
+    `routed` or `needs_user`. A title change keeps the route. An `approved` ticket whose labels
+    changed goes back to `awaiting_approval` first (`unapproveChanged`), then is routed again the
+    same way: an approval holds for the route the user saw.
   - Withdrawal: in the same pass, an `awaiting_approval` ticket whose `github` is no longer
     `open` (closed, unlabelled or gone) goes back to `new` and loses its route, leaving the
-    approval queue; relabelled, it is routed again. `approved` and `running` tickets keep their
-    state for now (phase 4 decides).
+    approval queue; relabelled, it is routed again. An `approved` ticket whose issue closed is
+    withdrawn the same way. `running` and `in_review` tickets keep their state.
   - Requeue (`requeue`, `POST /conductor/requeue`): the only way from `needs_user` back to `new`,
-    dropping the route. The app's Requeue button calls it, then syncs and routes. Sync never
+    dropping the route and setting the ticket's attempts uncounted. The app's Requeue button calls it, then syncs and routes. Sync never
     changes `state`, so relabelling alone doesn't requeue.
 - Approval (`approval.ts`): `GET /conductor/queue` lists the repo's `awaiting_approval`,
   `approved` and `needs_user` tickets with their routes, and the `choices` a ticket may be
@@ -230,7 +244,7 @@ process calls the engine.
     one of the choices; effort is low, medium or high only. Both keep the state and append to the
     reason ("reassigned by the user to claude-code/hard_design", "effort high, set by the user").
     Send back moves to `needs_user` with the reason "sent back by the user; it was: …".
-  - Nothing runs an approved ticket yet: it waits in `approved` for phase 4.
+  - An approved ticket waits in `approved` until the user presses Run (see "Runs").
 - States (`TICKET_STATES` in `api.ts`, moves in `TRANSITIONS`; phase 1 only creates `new`):
 
   | From | To | When (phase) |
@@ -243,15 +257,72 @@ process calls the engine.
   | `approved` | `running` | a run starts, within concurrency and the daily cap (4) |
   | `approved` | `awaiting_approval` | the user un-approves it (3), or rerouted before it starts, e.g. its agent was switched off (4) |
   | `running` | `in_review` | the run opened a PR (4) |
-  | `running`, `in_review` | `awaiting_approval` | a failed run or a PR closed unmerged, below `max_failed_attempts`: a retry route (4) |
-  | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
-  | `in_review` | `merged` | its PR merged (4) |
+  | `running`, `in_review` | `awaiting_approval` | a failed, killed or orphaned run below `max_failed_attempts`: a retry route at high effort (4); a PR closed unmerged (5) |
+  | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4); from `in_review` in 5 |
+  | `in_review` | `merged` | its PR merged (5) |
   | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
 
   - `merged` is final. On engine restart, an orphaned `running` ticket counts as a failed run.
   - `github` is separate from `state`, and sync never changes `state`. Routing acts on it: a `new`
-    ticket that isn't `open` is not routed, and an `awaiting_approval` one is withdrawn to `new`.
-    Phase 4 decides for `approved`, `running` and `in_review`.
+    ticket that isn't `open` is not routed, and an `awaiting_approval` or `approved` one is
+    withdrawn to `new`. A run checks it again as it starts. `running` and `in_review` ignore it.
+  - Not yet (phase 5): `in_review` → `merged`, and a PR closed unmerged. In-review tickets stay
+    there until then.
+
+## Runs
+- Start (`POST /conductor/dispatch`, the Run button): explicit, never on approve. The engine
+  `gh issue view`s the issue (facts and body), upserts its facts, then `claimRun`
+  (`dispatch.ts`) in one `onTicket` transaction (`BEGIN IMMEDIATE`): the ticket must be
+  `approved`; if its issue isn't open, its route has no agent, the agent can't take work, its
+  labels changed since routing, or its size has no budget, it goes back to `awaiting_approval`
+  with "not started: <why>" on its reason (409). Concurrency (`concurrency` per agent in
+  `agents.yaml`, counting `running` attempts) and `daily_cap_usd` (the sum of attempts' `usd`
+  since local midnight, live runs included) answer 409 and leave it `approved`. Otherwise it
+  writes the attempt and moves the ticket to `running`. 503 when the engine has no checkout.
+- Checkout: `ISTACK_CHECKOUT`, or the repo the engine runs from (a folder with `.git`). The
+  packaged app has none unless `ISTACK_CHECKOUT` is set, so its Run answers 503.
+- Each attempt gets a fresh worktree `<checkout>/.worktrees/issue-<n>-<attempt>` on a new branch
+  `istack/<n>/<agent>/<attempt>`, cut from `origin/HEAD` after a fetch (the local `HEAD` when
+  there is no `origin`). Worktrees and branches are left for the user to remove.
+- Logs: `<runs>/<owner>/<name>/issue-<n>-<attempt>.log`, where `<runs>` is `runs/` beside the
+  ticket store (`~/.istack/runs`); the brief sits beside it as `.brief.md`. A plain text tail of
+  the stream: tool calls, text, `DENIED:` lines, stderr, and an `ended:` line.
+- The worker (`claude-worker.ts`): `claude -p` in the worktree with the brief on stdin and these
+  flags, in order: `--output-format stream-json --verbose --restricted --tools
+  Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch,Agent --permission-mode dontAsk
+  --permission-prompts none --strict-mcp-config --settings <block reads and writes outside the
+  working folders, bypass mode disabled> --model --effort --session-id --max-budget-usd <usd ×
+  hard_multiplier> --allowedTools … --disallowedTools …`. `dontAsk` denies anything not on the
+  allowed list: edits inside the worktree, web search and fetch, `pnpm install` and the
+  checkout's `package.json` scripts, `node`, a fixed set of git commands, push of its own branch
+  only, `gh pr create|view` and `gh issue view`. Denied outright: curl, wget, `gh api`, label,
+  issue edit and comment, PR edit, merge and comment, `--label` on create, `node -e|-p`, `pnpm
+  exec|dlx|publish`. Never a skip-permissions or bypass flag. Its environment drops the engine's
+  `CLAUDE*` variables (except `CLAUDE_CONFIG_DIR`) and `ELECTRON_RUN_AS_NODE`. It runs in its own
+  process group, so stopping it stops its children.
+- Known gap: Bash rules match command text, not what a script does. `pnpm` scripts and `node`
+  run arbitrary code with network access, and WebFetch can put data in a URL, so the list stops
+  mistakes, not a hostile model. Claude Code's sandbox would close it but breaks push, gh and the
+  keychain headlessly; not used yet.
+- Supervision (`run.ts`): every 5 s, and on each streamed assistant message, the run's minutes
+  and dollars (the stream's usage priced by `.istack/prices.yaml`) are checked against the
+  budget × `hard_multiplier`; past either, the group gets SIGTERM, then SIGKILL after 10 s
+  (`killed`). `--max-budget-usd` is Claude Code's own backstop.
+- End: the engine asks `gh pr list --head <branch> --state all`. A PR (with a clean exit) is
+  outcome `pr` and moves the ticket to `in_review`. Anything else (non-zero exit, an error
+  result, no PR, killed, orphaned) is a failed attempt, its reason naming any denied action. A
+  failed attempt reroutes with `retry` (effort high) to `awaiting_approval`, for the user to
+  approve again; the one that reaches `max_failed_attempts` goes to `needs_user` with no agent,
+  and the engine labels the issue `status:needs-user` (`gh issue edit --add-label`; a failure
+  there is logged, not fatal). The ledger row comes from the session's transcript
+  (`findTranscript` under `CLAUDE_CONFIG_DIR`/`~/.claude` `projects/`), through the same reader
+  as `pnpm ledger record`; no transcript or no usage, no row.
+- Engine stop and restart: on SIGINT or SIGTERM the engine stops its runs (`orphaned`). At start,
+  after it listens (so a second engine that loses the port kills nothing), it takes the attempts
+  still open from before: a pid whose command line still carries the attempt's session id is
+  stopped (group SIGTERM, then SIGKILL), and each is settled as `orphaned`, a failed attempt. So
+  no worker outlives its engine for long and no ticket stays `running`. A rebuild that replaces
+  the engine mid-run therefore costs that run an attempt.
 
 ## Invariants and boundaries
 - The engine owns state; the app never reads or writes the settings file itself.
@@ -291,3 +362,7 @@ process calls the engine.
   can't run from its own PR.
 - Tests never touch the real `~/.istack/`: they set `ISTACK_SETTINGS`, `ISTACK_ENGINE_PORT`,
   `ISTACK_LEDGER` and `ISTACK_DB`, or pass the paths in. They fake `gh` (`test-support/github-fake.ts`).
+  They never start a real `claude`: run tests put `test-support/fake-claude.ts` first on PATH,
+  with `CLAUDE_CONFIG_DIR` and `ISTACK_CHECKOUT` in a temp folder.
+- The engine reads `.istack/prices.yaml` at run time to price runs, so it is in
+  electron-builder's `files` list too.
