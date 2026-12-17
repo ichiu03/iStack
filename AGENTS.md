@@ -49,7 +49,8 @@ Run all four before you push; CI runs the same ones.
 - Each new test must be seen failing before the change (refactors exempt: their tests pass before
   and after).
 - A change may not edit the checks that judge it. Editing or deleting an existing test needs the
-  user's approval. If a test or the ticket looks wrong, stop and report.
+  user's approval: CI's test-change guard fails until the user adds the `tests-approved` label,
+  which only the user adds. If a test or the ticket looks wrong, stop and report.
 - Flaky test: fix the cause; never re-run to green or add sleeps, because a check that passes on
   retry teaches agents to retry instead of fix.
 
