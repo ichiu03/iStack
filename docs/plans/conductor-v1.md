@@ -32,7 +32,7 @@ Decisions (2026-12-16):
    built into Node, under `~/.istack/`) with their type, risk and size.
    - Syncing again changes nothing (idempotent).
    - State survives an engine restart.
-2. [ ] Each ticket gets a route from `.istack/agents.yaml`: agent, model, effort, budget and a plain
+2. [x] Each ticket gets a route from `.istack/agents.yaml`: agent, model, effort, budget and a plain
    reason naming the matched rule and its fallback.
    - The first matching rule wins.
    - An agent that is switched off in the app's settings, or has no adapter, sends the ticket to the
@@ -94,7 +94,7 @@ Each phase is one ticket filed through Alfred and built in its own worktree sess
 - [x] Phase 1: Ticket store and GitHub sync. Criterion 1. Review: standard (builder proof plus
   suite). Proof: unit tests including an idempotency property test, and a real sync of the repo's
   open issues.
-- [ ] Phase 2: Routing with reasons. Criterion 2. Review: standard. Proof: a table-driven test per
+- [x] Phase 2: Routing with reasons. Criterion 2. Review: standard. Proof: a table-driven test per
   rule, the off-agent and no-adapter fallbacks, and effort clamping.
 - [ ] Phase 3: Approval in the app. Criterion 3. Review: standard. Proof: e2e approve, reassign and
   change effort, plus a screenshot. Kept plain: the redesign comes later.
