@@ -60,11 +60,14 @@ it("voice-mode.sh on|off keeps the engine's agent and effort lines", async () =>
   expect(await readVoice(file)).toBe("on");
 });
 
+// The whole shell suite: about 45 runs of voice-mode.sh, each several processes. 1.0 s alone once
+// its lock tests stopped waiting in real time, but 2.8-3.5 s with other agents' tests running
+// (load average 50-110 on 8 cores), so it gets 20 s rather than Vitest's 5 s.
 it("Alfred's own voice-mode tests pass, including against a file with the new keys", () => {
   const out = execFileSync("bash", [resolve(alfredDir, "test-voice-mode.sh")]).toString();
   expect(out).not.toContain("FAIL");
   expect(out).toContain("PASS on keeps the app's agent and effort lines and unknown lines");
-});
+}, 20_000);
 
 // PR #12's review lost 52 lines in 400 trials of this race before the two writers shared a lock.
 it("voice-mode.sh and the engine writing at almost the same moment keep both lines", async () => {

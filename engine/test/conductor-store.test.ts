@@ -308,9 +308,10 @@ function randomWorld(next: () => number) {
 // Each walk syncs one store through a run of random worlds, so most syncs start from a store with
 // history: issues closed, reopened, relabelled or deleted since an earlier sync. 30 walks of 10
 // steps check idempotency 300 times, as 300 fresh stores did, while building a tenth of the stores
-// and running two syncs per check rather than three: under a busy machine's load the old loop
-// outran the 5 s test timeout.
-describe("sync idempotency (property)", () => {
+// and running two syncs per check rather than three. That halved its work (about 0.13 s alone), but
+// 600 real SQLite syncs still took 3.2-5.1 s with other agents' tests running (load average
+// 50-110 on 8 cores), so it gets 20 s rather than Vitest's 5 s.
+describe("sync idempotency (property)", { timeout: 20_000 }, () => {
   it("syncing any list of issues twice equals syncing it once, and never deletes", async () => {
     const hour = 3_600_000;
     for (let walk = 1; walk <= 30; walk++) {
