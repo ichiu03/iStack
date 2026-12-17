@@ -197,8 +197,8 @@ tracker.jira.work.type.Bug=bugfix
 
 The repo is public (`docs/vision.md`, 2026-12-16). Nothing in it names an employer, site, project
 key, custom field id, JQL or status name. Fixtures and the fake server use made-up values
-(`example.atlassian.net`, project `DEMO`, `customfield_10001`). The PR checklist for this work adds
-one line: "no workplace detail in the diff".
+(`example.atlassian.net`, project `DEMO`, `customfield_10001`). Each PR for this work says in its
+Risk section that the diff holds no workplace detail, and its reviewer checks that.
 
 ## 6. Security
 
