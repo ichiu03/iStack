@@ -29,7 +29,7 @@ const TRIAGE = ["status:triage", "type:feature", "risk:medium", "size:M"];
 let file: string;
 let store: TicketStore;
 let github: FakeWorld;
-const sync = (now: Date, gh = fakeGh(() => github)) => syncTickets(store, gh, now);
+const sync = (now: Date, gh = fakeGh(() => github)) => syncTickets(store, gh, R, now);
 const FACTS: TicketFacts = {
   repo: R,
   number: 5,
@@ -37,6 +37,7 @@ const FACTS: TicketFacts = {
   type: null,
   risk: null,
   size: null,
+  complexity: null,
   github: "open",
   filed_at: "2026-12-01T00:00:00Z",
 };
@@ -84,6 +85,7 @@ describe("syncTickets", () => {
         type: "feature",
         risk: "medium",
         size: "M",
+        complexity: null,
         state: "new",
         github: "open",
         filed_at: "2026-12-01T00:00:00Z",
@@ -147,7 +149,7 @@ describe("syncTickets", () => {
       T2,
       fakeGh(() => github, calls),
     );
-    expect(calls.map((args) => args.slice(0, 2).join(" "))).toEqual(["repo view", "issue list"]);
+    expect(calls.map((args) => args.slice(0, 2).join(" "))).toEqual(["issue list"]);
   });
 
   it("leaves the store unchanged when gh fails", async () => {
@@ -198,6 +200,7 @@ describe("ticket state", () => {
     await syncTickets(
       store,
       fakeGh(() => world(issue(4, TRIAGE))),
+      R,
       T0,
     );
     expect(store.setState(R, 4, "awaiting_approval", T1)).toMatchObject({
@@ -210,6 +213,7 @@ describe("ticket state", () => {
     await syncTickets(
       store,
       fakeGh(() => world(issue(4, TRIAGE))),
+      R,
       T0,
     );
     expect(() => store.setState(R, 4, "merged", T1)).toThrow("new → merged");
@@ -311,17 +315,20 @@ describe("sync idempotency (property)", () => {
       await syncTickets(
         local,
         fakeGh(() => before),
+        R,
         T0,
       );
       const known = local.tickets().map((t) => t.number);
       const once = await syncTickets(
         local,
         fakeGh(() => after),
+        R,
         T1,
       );
       const twice = await syncTickets(
         local,
         fakeGh(() => after),
+        R,
         T2,
       );
       const context = `seed ${seed}`;

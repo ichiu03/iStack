@@ -31,14 +31,17 @@ const asJson = (one: FakeIssue) => ({ ...one, labels: one.labels.map((name) => (
 export const FAKE_REPO = "owner/repo";
 
 /**
- * Answers `gh repo view`, `gh issue list --label status:triage --state open` and `gh issue view
- * <n>`, which fails as gh does for an issue not in the world (deleted).
+ * Answers `gh issue list --label status:triage --state open` and `gh issue view <n>`, which fails
+ * as gh does for an issue not in the world (deleted). Every call must end `-R owner/repo`, so gh's
+ * working folder never matters.
  */
 export function fakeGh(github: () => FakeWorld, calls: string[][] = []): Gh {
   return async (args) => {
     calls.push(args);
+    if (args.slice(-2).join(" ") !== `-R ${FAKE_REPO}`) {
+      throw new Error(`gh call without -R ${FAKE_REPO} last: gh ${args.join(" ")}`);
+    }
     const command = args.slice(0, 2).join(" ");
-    if (command === "repo view") return JSON.stringify({ nameWithOwner: FAKE_REPO });
     if (command === "issue list") {
       const open = [...github().values()].filter(
         (one) => one.state === "OPEN" && one.labels.includes("status:triage"),

@@ -40,6 +40,7 @@ beforeEach(async () => {
     registryFile,
     ticketsFile: join(settingsFile, "..", "conductor.db"),
     gh: ghUnused,
+    repo: "owner/repo",
     build: "test-build",
   });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

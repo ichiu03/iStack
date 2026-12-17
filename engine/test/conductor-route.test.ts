@@ -7,9 +7,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO, fakeGh, issue, world } from "../../test-support/github-fake.ts";
-import { ROUTES, type SyncResult } from "../src/api.ts";
+import { ROUTES, type RoutedTicket, type RouteResult, type SyncResult } from "../src/api.ts";
 import { openStore } from "../src/conductor/store.ts";
 import type { Gh } from "../src/gh.ts";
+import { readRepo } from "../src/registry.ts";
 import { startEngine } from "../src/server.ts";
 
 const TRIAGE = ["status:triage", "type:docs", "risk:low", "size:S"];
@@ -36,18 +37,23 @@ async function engine(gh: Gh = fakeGh(() => world(issue(7, TRIAGE)))) {
     registryFile: join(REPO, ".istack", "agents.yaml"),
     ticketsFile,
     gh,
+    repo: FAKE_REPO,
     build: "test-build",
   });
   servers.push(server);
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-const sync = (base: string, contentType = "application/json") =>
-  fetch(`${base}${ROUTES.conductorSync}`, {
+const post = (url: string, body: object = {}, contentType = "application/json") =>
+  fetch(url, {
     method: "POST",
     headers: { "content-type": contentType },
-    body: "{}",
+    body: JSON.stringify(body),
   });
+const sync = (base: string, contentType = "application/json") =>
+  post(`${base}${ROUTES.conductorSync}`, {}, contentType);
+const route = async (base: string) =>
+  (await (await post(`${base}${ROUTES.conductorRoute}`)).json()) as RouteResult;
 
 describe(`POST ${ROUTES.conductorSync}`, () => {
   it("syncs triage issues into the store and answers what it did", async () => {
@@ -111,7 +117,113 @@ describe("pnpm conductor sync", () => {
     const run = () => promisify(execFile)(process.execPath, [cli, "sync"], { env });
     const { stdout } = await run();
     expect(stdout).toContain("1 added, 0 updated, 1 in the store");
-    expect(stdout).toMatch(/owner\/repo#7 +new +open +docs +low +S +Fix the docs/);
+    const configured = await readRepo(join(REPO, ".istack", "agents.yaml"));
+    expect(stdout).toContain(`${configured}#7`);
+    expect(stdout).toMatch(/#7 +new +open +docs +low +S +Fix the docs/);
     expect((await run()).stdout).toContain("0 added, 0 updated");
+  });
+});
+
+describe(`POST ${ROUTES.conductorRoute}`, () => {
+  it("routes synced tickets and answers them with their routes", async () => {
+    const base = await engine(fakeGh(() => world(issue(7, TRIAGE), issue(8, ["status:triage"]))));
+    await sync(base);
+    const body = await route(base);
+    expect(body).toMatchObject({ repo: FAKE_REPO, routed: [7], needs_user: [8], withdrawn: [] });
+    expect(body.tickets[0]).toMatchObject({
+      number: 7,
+      state: "awaiting_approval",
+      route: { agent: "claude-code", effort: "medium", minutes: 45, usd: 10 },
+    });
+    expect(body.tickets[0]?.route?.reason).toContain("codex has no adapter yet → fallback");
+    expect(body.tickets[1]).toMatchObject({ state: "needs_user", route: { agent: null } });
+  });
+
+  it("obeys the user's agent switches and default effort from the settings file", async () => {
+    await writeFile(join(dir, "settings"), "agent.claude-code=off\neffort=high\n");
+    const base = await engine(fakeGh(() => world(issue(7, ["status:triage", "size:M"]))));
+    await sync(base);
+    const [off] = (await route(base)).tickets;
+    expect(off).toMatchObject({ state: "needs_user", route: { agent: null } });
+    expect(off?.route?.reason).toContain("claude-code is switched off in settings");
+    await writeFile(join(dir, "settings"), "effort=high\n");
+    await post(`${base}${ROUTES.conductorRequeue}`, { repo: FAKE_REPO, number: 7 });
+    const [on] = (await route(base)).tickets;
+    expect(on).toMatchObject({ route: { agent: "claude-code", effort: "high" } });
+  });
+
+  it("keeps stored routes across an engine restart", async () => {
+    const first = await engine();
+    await sync(first);
+    const routed = (await route(first)).tickets;
+    expect(routed[0]).toMatchObject({
+      state: "awaiting_approval",
+      route: { agent: "claude-code" },
+    });
+    await new Promise((done) => servers[0].close(done));
+    servers = [];
+    expect(await route(await engine())).toEqual({
+      repo: FAKE_REPO,
+      routed: [],
+      needs_user: [],
+      withdrawn: [],
+      tickets: routed,
+    });
+  });
+});
+
+describe(`POST ${ROUTES.conductorRequeue}`, () => {
+  it("sends a needs_user ticket back to new, and refuses any other", async () => {
+    const base = await engine(fakeGh(() => world(issue(7, TRIAGE), issue(8, ["status:triage"]))));
+    await sync(base);
+    await route(base);
+    const requeue = (number: unknown) =>
+      post(`${base}${ROUTES.conductorRequeue}`, { repo: FAKE_REPO, number });
+    const res = await requeue(8);
+    expect(res.status).toBe(200);
+    expect((await res.json()) as RoutedTicket).toMatchObject({
+      number: 8,
+      state: "new",
+      route: null,
+    });
+    const refused = await requeue(7);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({
+      error: `ticket ${FAKE_REPO}#7 is awaiting_approval; only a needs_user ticket goes back to new`,
+    });
+    expect((await requeue(9)).status).toBe(404);
+    expect((await requeue("8")).status).toBe(400);
+  });
+});
+
+describe("pnpm conductor route", () => {
+  it("routes the store's new tickets and prints each route", async () => {
+    const repo = await readRepo(join(REPO, ".istack", "agents.yaml"));
+    const store = openStore(ticketsFile);
+    store.upsert(
+      {
+        repo,
+        number: 7,
+        title: "Fix the docs",
+        type: "docs",
+        risk: "low",
+        size: "S",
+        complexity: null,
+        github: "open",
+        filed_at: "2026-12-01T00:00:00Z",
+      },
+      new Date(),
+    );
+    store.close();
+    const env = { ...process.env, ISTACK_DB: ticketsFile, ISTACK_SETTINGS: join(dir, "settings") };
+    const cli = join(REPO, "engine", "src", "conductor", "cli.ts");
+    const run = () => promisify(execFile)(process.execPath, [cli, "route"], { env });
+    const { stdout } = await run();
+    expect(stdout).toContain("Routed: 1 to approval, 0 to you, 0 withdrawn.");
+    expect(stdout).toMatch(
+      /#7 +awaiting_approval +claude-code +medium +45 min, \$10 +Fix the docs/,
+    );
+    expect(stdout).toContain("codex has no adapter yet → fallback claude-code/default");
+    expect((await run()).stdout).toContain("Routed: 0 to approval, 0 to you, 0 withdrawn.");
   });
 });

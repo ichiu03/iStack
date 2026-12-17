@@ -4,12 +4,12 @@ import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Ticket, TicketState } from "../api.ts";
+import type { Route, RoutedTicket, Ticket, TicketState } from "../api.ts";
 
-/** Where a ticket may go next. Phase 1 only syncs; later phases make these moves. */
+/** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
 export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
   new: ["awaiting_approval", "needs_user"],
-  awaiting_approval: ["approved", "needs_user"],
+  awaiting_approval: ["approved", "needs_user", "new"],
   approved: ["running", "awaiting_approval"],
   running: ["in_review", "awaiting_approval", "needs_user"],
   in_review: ["merged", "awaiting_approval", "needs_user"],
@@ -24,9 +24,9 @@ export type Change = "added" | "updated" | "unchanged";
 
 /**
  * One entry per schema version, applied in order; `PRAGMA user_version` counts those applied.
- * Later phases add entries (routes, attempts); never edit one that has shipped.
+ * Later phases add entries (attempts); never edit one that has shipped.
  */
-const MIGRATIONS = [
+export const MIGRATIONS = [
   `CREATE TABLE tickets (
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
@@ -41,9 +41,25 @@ const MIGRATIONS = [
     updated_at TEXT NOT NULL,
     PRIMARY KEY (repo, number)
   ) STRICT`,
+  // 2: phase 2's routes, one per routed ticket.
+  `CREATE TABLE routes (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    agent TEXT,
+    model TEXT,
+    effort TEXT,
+    minutes INTEGER,
+    usd REAL,
+    reason TEXT NOT NULL,
+    routed_at TEXT NOT NULL,
+    PRIMARY KEY (repo, number),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT`,
+  // 3: the `complexity:` label, for effort.
+  "ALTER TABLE tickets ADD COLUMN complexity TEXT",
 ];
 
-const FACTS = ["title", "type", "risk", "size", "github", "filed_at"] as const;
+const FACTS = ["title", "type", "risk", "size", "complexity", "github", "filed_at"] as const;
 /** How long a connection waits on another's lock before failing. */
 const BUSY_MS = 5000;
 
@@ -60,6 +76,11 @@ export interface TicketStore {
   upsert(facts: TicketFacts, now: Date): Change;
   /** Moves a ticket along `TRANSITIONS`; throws on any other move. */
   setState(repo: string, number: number, to: TicketState, now: Date): Ticket;
+  /** Every ticket with its route, or null when it has none; ordered as `tickets()`. */
+  routedTickets(): RoutedTicket[];
+  /** Stores the ticket's route, replacing any it had. */
+  setRoute(repo: string, number: number, route: Route): void;
+  clearRoute(repo: string, number: number): void;
   /** Runs `work` in one transaction: all of it lands, or none. */
   transaction<T>(work: () => T): T;
   close(): void;
@@ -148,15 +169,22 @@ export function openStore(file: string): TicketStore {
   const one = db.prepare(`SELECT * FROM tickets ${key}`);
   const all = db.prepare("SELECT * FROM tickets ORDER BY repo, number");
   const insert = db.prepare(
-    `INSERT INTO tickets (repo, number, title, type, risk, size, state, github, filed_at,
-      created_at, updated_at) VALUES (:repo, :number, :title, :type, :risk, :size, 'new',
-      :github, :filed_at, :now, :now)`,
+    `INSERT INTO tickets (repo, number, title, type, risk, size, complexity, state, github,
+      filed_at, created_at, updated_at) VALUES (:repo, :number, :title, :type, :risk, :size,
+      :complexity, 'new', :github, :filed_at, :now, :now)`,
   );
   const update = db.prepare(
     `UPDATE tickets SET title = :title, type = :type, risk = :risk, size = :size,
-      github = :github, filed_at = :filed_at, updated_at = :now ${key}`,
+      complexity = :complexity, github = :github, filed_at = :filed_at, updated_at = :now ${key}`,
   );
   const move = db.prepare(`UPDATE tickets SET state = :to, updated_at = :now ${key}`);
+  const routes = db.prepare("SELECT * FROM routes");
+  const putRoute = db.prepare(
+    `INSERT OR REPLACE INTO routes (repo, number, agent, model, effort, minutes, usd, reason,
+      routed_at) VALUES (:repo, :number, :agent, :model, :effort, :minutes, :usd, :reason,
+      :routed_at)`,
+  );
+  const dropRoute = db.prepare(`DELETE FROM routes ${key}`);
   const ticket = (repo: string, number: number) => one.get({ repo, number }) as Ticket | undefined;
 
   return {
@@ -177,6 +205,19 @@ export function openStore(file: string): TicketStore {
       move.run({ repo, number, to, now: now.toISOString() });
       return ticket(repo, number) as Ticket;
     },
+    routedTickets() {
+      const byTicket = new Map<string, Route>();
+      for (const row of routes.all() as unknown as (Route & { repo: string; number: number })[]) {
+        const { repo, number, ...route } = row;
+        byTicket.set(`${repo}#${number}`, route);
+      }
+      return (all.all() as unknown as Ticket[]).map((t) => ({
+        ...t,
+        route: byTicket.get(`${t.repo}#${t.number}`) ?? null,
+      }));
+    },
+    setRoute: (repo, number, route) => putRoute.run({ repo, number, ...route }),
+    clearRoute: (repo, number) => dropRoute.run({ repo, number }),
     transaction: (work) => transaction(db, work),
     close: () => db.close(),
   };

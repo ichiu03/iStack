@@ -39,6 +39,7 @@ async function engineOn(port: number, build = BUILD): Promise<Server> {
     registryFile: REGISTRY,
     ticketsFile: join(settingsFile, "..", "conductor.db"),
     gh: ghUnused,
+    repo: "owner/repo",
     build,
   });
   servers.push(server);

@@ -1,7 +1,7 @@
 // Sync: pull open `status:triage` issues from GitHub into the ticket store. Idempotent, and it
 // never deletes: an issue that closed or lost the label is marked so.
 import type { GithubStatus, SyncResult, Ticket } from "../api.ts";
-import { type Gh, ticketLabels } from "../gh.ts";
+import { type Gh, labelValue, ticketLabels } from "../gh.ts";
 import type { TicketFacts, TicketStore } from "./store.ts";
 
 export const TRIAGE_LABEL = "status:triage";
@@ -30,6 +30,7 @@ function facts(repo: string, issue: Issue): TicketFacts {
     number: issue.number,
     title: issue.title,
     ...ticketLabels(issue.labels),
+    complexity: labelValue(issue.labels, "complexity"),
     github: githubStatus(issue),
     filed_at: issue.createdAt,
   };
@@ -44,12 +45,6 @@ async function openTriageIssues(gh: Gh): Promise<Issue[]> {
     throw new Error(`gh listed ${issues.length} triage issues, its limit; sync can't see them all`);
   }
   return issues;
-}
-
-/** The repo gh works on here, `owner/name`. */
-async function currentRepo(gh: Gh): Promise<string> {
-  const { nameWithOwner } = JSON.parse(await gh(["repo", "view", "--json", "nameWithOwner"]));
-  return nameWithOwner;
 }
 
 /** A missing ticket's facts as GitHub now shows them, or as they were, marked gone. */
@@ -67,13 +62,18 @@ async function recheck(gh: Gh, repo: string, ticket: Ticket): Promise<TicketFact
 }
 
 /**
- * Asks GitHub for every open triage issue of the current repo, then about each of its tickets
- * the store still has as open that the list left out (closed, label removed, or deleted).
- * Writes everything in one transaction, after every gh call has succeeded, so a failing gh
- * leaves the store as it was.
+ * Asks GitHub for every open triage issue of `repo` (`owner/name`), then about each of its tickets
+ * the store still has as open that the list left out (closed, label removed, or deleted). Every gh
+ * call names the repo with `-R`, so the folder gh runs in never matters. Writes everything in one
+ * transaction, after every gh call has succeeded, so a failing gh leaves the store as it was.
  */
-export async function syncTickets(store: TicketStore, gh: Gh, now: Date): Promise<SyncResult> {
-  const repo = await currentRepo(gh);
+export async function syncTickets(
+  store: TicketStore,
+  anyRepoGh: Gh,
+  repo: string,
+  now: Date,
+): Promise<SyncResult> {
+  const gh: Gh = (args) => anyRepoGh([...args, "-R", repo]);
   const listed = (await openTriageIssues(gh)).map((issue) => facts(repo, issue));
   const seen = new Set(listed.map((issue) => issue.number));
   const missing = store
