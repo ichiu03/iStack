@@ -59,6 +59,9 @@ process calls the engine.
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
 
 - Attempt ledger: `engine/src/ledger/`, see below.
+- Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
+  `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,
+  `complexity:`, `size:` (derived from those sections by `file-drafts.sh`) and `status:triage`.
 - Conductor ticket sync: `engine/src/conductor/`, `engine/src/server.ts`
   (`POST /conductor/sync`), `pnpm conductor sync`. See "Conductor" below.
 

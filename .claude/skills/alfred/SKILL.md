@@ -79,6 +79,26 @@ high-risk work, the acceptance tests are their own ticket for a separate agent, 
 blocks the implementation (`docs/plans/layer-goals.md`, Layer 5), so the tests aren't written by
 the agent they judge.
 
+**Rate complexity: how much the worker has to work out.** It is not size (the time budget) and
+not risk (how bad a mistake is); rate each separately, from the ticket's Type, Goal, Done criteria,
+Scope, Decisions and Files likely touched. The conductor routes on it (agent, model and effort),
+and the user can correct it at approval. Score five signals:
+
+| Signal | Points | Present when |
+|---|---|---|
+| A. Open design | 2 | The worker must design a structure the ticket leaves open: data model, schema, algorithm, module layout, mapping between two formats, state machine, or a report's outline. Not wording, layout or placeholder choices, picking among options the ticket names, or how to code one check. |
+| B. Many behaviours | 1 | The done criteria name four or more distinct behaviours or cases (accepted and rejected inputs, edge cases, triggers, who it applies to). Content requirements ("has these headings", "says X") don't count. |
+| C. Moving parts | 1 | Three or more files of different kinds (say a script, its test and a prompt), or changes to two or more existing components. |
+| D. Outside systems or persisted state | 1 | Correctness depends on a remote service or event system (GitHub API and events, vendor CLIs), child processes, or state that must hold across runs (idempotent re-runs, update in place, no duplicates, concurrency). Local file and git work on the worker's machine doesn't count, even a local file that grows across runs. |
+| E. Hard to verify | 1 | A done criterion can only be checked live, after merge, or by the user. Checks the worker runs on its own PR before merge count as from its branch. |
+
+**High:** 4 or more points with A present: the worker designs a structure that handles many cases
+against outside systems or state. **Medium:** 2 or more points otherwise (without A, medium is the
+ceiling): the approach is set, but several behaviours or parts must come out right. **Low:** 0 or 1
+point: the done criteria fix the output, and what's left is wording or a mechanical edit checked
+locally. Write the signals and their points in Complexity reason. The reasons behind the signals
+are in `research_notes/risk-complexity-rubric.md` (Parts 1 and 2).
+
 **The ticket shape lives in `ticket-schema.md`.** It is still being settled, so follow that file
 rather than any memory of it, and don't restate the schema here or elsewhere.
 
@@ -96,7 +116,7 @@ taken, so an earlier intake's drafts are never overwritten), one file per ticket
 `ticket-schema.md` gives (that folder is gitignored, so drafts from private projects never reach
 git). Run `.claude/skills/alfred/file-drafts.sh <drafts dir>`, which is a dry run by default, so
 problems such as missing labels surface before the user is asked. Then give the user a short
-spoken summary: how many tickets, one line each, the scores, any pushback or vision clash and how
+spoken summary: how many tickets, one line each with its risk and complexity, the scores, any pushback or vision clash and how
 it was settled, and anything the dry run flagged. File only after the user says yes, with
 `--file` (and `--create-labels` only if the user agreed to new labels). After filing, give the
 issue links. If the user says no or wants changes, revise the drafts and ask again.
