@@ -38,6 +38,7 @@ test.beforeEach(async () => {
     ISTACK_ENGINE_PORT: String(port),
     ISTACK_SETTINGS: settingsFile,
     ISTACK_LEDGER: ledgerFile,
+    ISTACK_DB: join(settingsFile, "..", "conductor.db"), // never the user's real ticket store
     ISTACK_NO_FOCUS: "1", // never pull the user off the window they're in
   } as Record<string, string>;
 });

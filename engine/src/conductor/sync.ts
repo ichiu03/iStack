@@ -1,0 +1,93 @@
+// Sync: pull open `status:triage` issues from GitHub into the ticket store. Idempotent, and it
+// never deletes: an issue that closed or lost the label is marked so.
+import type { GithubStatus, SyncResult, Ticket } from "../api.ts";
+import { type Gh, ticketLabels } from "../gh.ts";
+import type { TicketFacts, TicketStore } from "./store.ts";
+
+export const TRIAGE_LABEL = "status:triage";
+/** gh lists 30 issues unless told otherwise; a list this long may be cut short, so sync refuses it. */
+const LIMIT = 1000;
+const FIELDS = "number,title,labels,state,createdAt";
+/** What gh says about an issue that was deleted (or that it otherwise can't find). */
+const UNRESOLVABLE = /Could not resolve to an issue/i;
+
+interface Issue {
+  number: number;
+  title: string;
+  labels: { name: string }[];
+  state: "OPEN" | "CLOSED";
+  createdAt: string;
+}
+
+function githubStatus(issue: Issue): GithubStatus {
+  if (issue.state === "CLOSED") return "closed";
+  return issue.labels.some((label) => label.name === TRIAGE_LABEL) ? "open" : "unlabelled";
+}
+
+function facts(repo: string, issue: Issue): TicketFacts {
+  return {
+    repo,
+    number: issue.number,
+    title: issue.title,
+    ...ticketLabels(issue.labels),
+    github: githubStatus(issue),
+    filed_at: issue.createdAt,
+  };
+}
+
+async function openTriageIssues(gh: Gh): Promise<Issue[]> {
+  const args = ["issue", "list", "--label", TRIAGE_LABEL, "--state", "open"];
+  const issues = JSON.parse(
+    await gh([...args, "--limit", String(LIMIT), "--json", FIELDS]),
+  ) as Issue[];
+  if (issues.length >= LIMIT) {
+    throw new Error(`gh listed ${issues.length} triage issues, its limit; sync can't see them all`);
+  }
+  return issues;
+}
+
+/** The repo gh works on here, `owner/name`. */
+async function currentRepo(gh: Gh): Promise<string> {
+  const { nameWithOwner } = JSON.parse(await gh(["repo", "view", "--json", "nameWithOwner"]));
+  return nameWithOwner;
+}
+
+/** A missing ticket's facts as GitHub now shows them, or as they were, marked gone. */
+async function recheck(gh: Gh, repo: string, ticket: Ticket): Promise<TicketFacts> {
+  try {
+    return facts(
+      repo,
+      JSON.parse(await gh(["issue", "view", String(ticket.number), "--json", FIELDS])),
+    );
+  } catch (error) {
+    if (!UNRESOLVABLE.test((error as Error).message)) throw error;
+    const { state, created_at, updated_at, ...kept } = ticket;
+    return { ...kept, github: "gone" };
+  }
+}
+
+/**
+ * Asks GitHub for every open triage issue of the current repo, then about each of its tickets
+ * the store still has as open that the list left out (closed, label removed, or deleted).
+ * Writes everything in one transaction, after every gh call has succeeded, so a failing gh
+ * leaves the store as it was.
+ */
+export async function syncTickets(store: TicketStore, gh: Gh, now: Date): Promise<SyncResult> {
+  const repo = await currentRepo(gh);
+  const listed = (await openTriageIssues(gh)).map((issue) => facts(repo, issue));
+  const seen = new Set(listed.map((issue) => issue.number));
+  const missing = store
+    .tickets()
+    .filter((t) => t.repo === repo && t.github === "open" && !seen.has(t.number));
+  const rechecked: TicketFacts[] = [];
+  for (const ticket of missing) rechecked.push(await recheck(gh, repo, ticket));
+  const result: SyncResult = { repo, added: [], updated: [], tickets: [] };
+  store.transaction(() => {
+    for (const one of [...listed, ...rechecked].sort((a, b) => a.number - b.number)) {
+      const change = store.upsert(one, now);
+      if (change !== "unchanged") result[change].push(one.number);
+    }
+  });
+  result.tickets = store.tickets();
+  return result;
+}

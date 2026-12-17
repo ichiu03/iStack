@@ -1,13 +1,14 @@
 // `pnpm ledger <record|mark|report>`: the attempt ledger's command line. See docs/architecture.md.
-import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { parseArgs, promisify } from "node:util";
+import { parseArgs } from "node:util";
 import { REPORT_WINDOWS, type ReportWindow } from "../api.ts";
+import { runCli } from "../cli-run.ts";
+import { runGh } from "../gh.ts";
 import { claudeCodeReader } from "./claude-code.ts";
 import { ledgerPath, type Outcome, readLedger } from "./ledger.ts";
 import { loadPrices } from "./prices.ts";
-import { type Gh, markOutcome, recordAttempt } from "./record.ts";
+import { markOutcome, recordAttempt } from "./record.ts";
 import { renderReport } from "./report.ts";
 
 const USAGE = `Usage:
@@ -16,8 +17,6 @@ const USAGE = `Usage:
   pnpm ledger report --window <7d|30d|all>`;
 
 const MARKS: Outcome[] = ["merged", "closed", "reverted"];
-
-const gh: Gh = async (args) => (await promisify(execFile)("gh", args)).stdout;
 
 function fail(message: string): never {
   throw new Error(`${message}\n${USAGE}`);
@@ -63,7 +62,7 @@ async function main(argv: string[]): Promise<string> {
     const deps = {
       ledger,
       now,
-      gh,
+      gh: runGh(),
       reader: claudeCodeReader(join(claudeHome, "projects")),
       prices: await loadPrices(),
     };
@@ -91,10 +90,4 @@ async function main(argv: string[]): Promise<string> {
   return fail(`Unknown command ${JSON.stringify(command)}`);
 }
 
-main(process.argv.slice(2)).then(
-  (output) => console.log(output),
-  (error: Error) => {
-    console.error(error.message);
-    process.exitCode = 1;
-  },
-);
+runCli(main);

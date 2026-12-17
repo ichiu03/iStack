@@ -1,0 +1,183 @@
+// The conductor's ticket store: SQLite through node:sqlite, on the user's machine, never in the
+// repo. Rows are never deleted. Schema and states: docs/architecture.md, "Conductor".
+import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { Ticket, TicketState } from "../api.ts";
+
+/** Where a ticket may go next. Phase 1 only syncs; later phases make these moves. */
+export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
+  new: ["awaiting_approval", "needs_user"],
+  awaiting_approval: ["approved", "needs_user"],
+  approved: ["running", "awaiting_approval"],
+  running: ["in_review", "awaiting_approval", "needs_user"],
+  in_review: ["merged", "awaiting_approval", "needs_user"],
+  merged: [],
+  needs_user: ["new"],
+};
+
+/** The ticket's GitHub facts: everything sync writes. State and timestamps are the store's. */
+export type TicketFacts = Omit<Ticket, "state" | "created_at" | "updated_at">;
+
+export type Change = "added" | "updated" | "unchanged";
+
+/**
+ * One entry per schema version, applied in order; `PRAGMA user_version` counts those applied.
+ * Later phases add entries (routes, attempts); never edit one that has shipped.
+ */
+const MIGRATIONS = [
+  `CREATE TABLE tickets (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    type TEXT,
+    risk TEXT,
+    size TEXT,
+    state TEXT NOT NULL,
+    github TEXT NOT NULL,
+    filed_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (repo, number)
+  ) STRICT`,
+];
+
+const FACTS = ["title", "type", "risk", "size", "github", "filed_at"] as const;
+/** How long a connection waits on another's lock before failing. */
+const BUSY_MS = 5000;
+
+/** The store's file: ISTACK_DB if set, else ~/.istack/conductor.db. */
+export function storePath(env: NodeJS.ProcessEnv = process.env): string {
+  return env.ISTACK_DB || join(homedir(), ".istack", "conductor.db");
+}
+
+export interface TicketStore {
+  /** Every ticket, by repo, then number. */
+  tickets(): Ticket[];
+  ticket(repo: string, number: number): Ticket | undefined;
+  /** Adds or updates a ticket's facts; updated_at moves only when one of them changed. */
+  upsert(facts: TicketFacts, now: Date): Change;
+  /** Moves a ticket along `TRANSITIONS`; throws on any other move. */
+  setState(repo: string, number: number, to: TicketState, now: Date): Ticket;
+  /** Runs `work` in one transaction: all of it lands, or none. */
+  transaction<T>(work: () => T): T;
+  close(): void;
+}
+
+function schemaVersion(db: DatabaseSync): number {
+  return (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+}
+
+function transaction<T>(db: DatabaseSync, work: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = work();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Applies missing migrations under the write lock, re-reading the version once it holds it. */
+function migrate(db: DatabaseSync, file: string): void {
+  const check = (version: number) => {
+    if (version > MIGRATIONS.length) {
+      throw new Error(
+        `${file} has schema version ${version}; this engine knows ${MIGRATIONS.length}`,
+      );
+    }
+  };
+  const seen = schemaVersion(db);
+  check(seen);
+  if (seen === MIGRATIONS.length) return;
+  transaction(db, () => {
+    const version = schemaVersion(db);
+    check(version);
+    for (const migration of MIGRATIONS.slice(version)) db.exec(migration);
+    db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`);
+  });
+}
+
+/** Creates the file readable by the user only; SQLite gives its -wal and -shm files that mode. */
+function privateFile(file: string): void {
+  mkdirSync(dirname(file), { recursive: true });
+  closeSync(openSync(file, "a", 0o600));
+  chmodSync(file, 0o600);
+}
+
+/**
+ * Switches to WAL. SQLite fails the switch at once, without waiting, while another connection
+ * is writing in the old journal mode (a fresh store opened by several processes at once), so
+ * this retries until BUSY_MS has passed.
+ */
+function useWal(db: DatabaseSync): void {
+  const deadline = Date.now() + BUSY_MS;
+  for (;;) {
+    try {
+      db.exec("PRAGMA journal_mode = WAL");
+      return;
+    } catch (error) {
+      const busy = (((error as { errcode?: number }).errcode ?? 0) & 0xff) === 5; // SQLITE_BUSY
+      if (!busy || Date.now() > deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+}
+
+function connect(file: string): DatabaseSync {
+  if (file !== ":memory:") privateFile(file);
+  // The engine and `pnpm conductor` may both have it open: wait for each other's writes.
+  const db = new DatabaseSync(file, { timeout: BUSY_MS });
+  try {
+    useWal(db);
+    migrate(db, file);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+/** Opens (creating if need be) the store at `file`; `:memory:` gives a throwaway one. */
+export function openStore(file: string): TicketStore {
+  const db = connect(file);
+  const key = "WHERE repo = :repo AND number = :number";
+  const one = db.prepare(`SELECT * FROM tickets ${key}`);
+  const all = db.prepare("SELECT * FROM tickets ORDER BY repo, number");
+  const insert = db.prepare(
+    `INSERT INTO tickets (repo, number, title, type, risk, size, state, github, filed_at,
+      created_at, updated_at) VALUES (:repo, :number, :title, :type, :risk, :size, 'new',
+      :github, :filed_at, :now, :now)`,
+  );
+  const update = db.prepare(
+    `UPDATE tickets SET title = :title, type = :type, risk = :risk, size = :size,
+      github = :github, filed_at = :filed_at, updated_at = :now ${key}`,
+  );
+  const move = db.prepare(`UPDATE tickets SET state = :to, updated_at = :now ${key}`);
+  const ticket = (repo: string, number: number) => one.get({ repo, number }) as Ticket | undefined;
+
+  return {
+    tickets: () => all.all() as unknown as Ticket[],
+    ticket,
+    upsert(facts, now) {
+      const old = ticket(facts.repo, facts.number);
+      if (old && FACTS.every((name) => old[name] === facts[name])) return "unchanged";
+      (old ? update : insert).run({ ...facts, now: now.toISOString() });
+      return old ? "updated" : "added";
+    },
+    setState(repo, number, to, now) {
+      const old = ticket(repo, number);
+      if (!old) throw new Error(`no ticket ${repo}#${number}`);
+      if (!TRANSITIONS[old.state].includes(to)) {
+        throw new Error(`ticket ${repo}#${number} can't move ${old.state} → ${to}`);
+      }
+      move.run({ repo, number, to, now: now.toISOString() });
+      return ticket(repo, number) as Ticket;
+    },
+    transaction: (work) => transaction(db, work),
+    close: () => db.close(),
+  };
+}
