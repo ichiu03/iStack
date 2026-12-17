@@ -66,14 +66,14 @@ export const HOME_SECRETS = [
 
 /**
  * The run's sandbox: besides its clone (its working folder) and outbox, it may write and read
- * only its own temp folder `tmp`; never the clone's CLONE_GIT_DENIED; and it can't read the
- * engine's own state (`engineFiles`: the mirrors, the ticket store, the ledger, the settings) or
- * HOME_SECRETS.
+ * only its own temp folder `tmp`; never the clone's CLONE_GIT_DENIED; and it can neither read nor
+ * write the engine's own state (`engineFiles`: the mirrors, the ticket store, the ledger, the
+ * settings), wherever it is, nor read HOME_SECRETS.
  */
 export function sandboxFor(clone: string, tmp: string, engineFiles: string[]): Sandbox {
   return {
     allowWrite: [tmp],
-    denyWrite: CLONE_GIT_DENIED.map((name) => `${clone}/.git/${name}`),
+    denyWrite: [...CLONE_GIT_DENIED.map((name) => `${clone}/.git/${name}`), ...engineFiles],
     allowRead: [tmp],
     denyRead: [...engineFiles, ...HOME_SECRETS.map((name) => `~/${name}`)],
   };

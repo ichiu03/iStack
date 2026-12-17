@@ -373,10 +373,10 @@ process calls the engine.
   `commondir`, `config.worktree`, `hooks`, `info`, `shallow` or `objects/info/{,http-}alternates`
   (`denyWrite`, which wins over any allowance). Reads: `blockReadsOutsideWorkingDirectories`
   hides the home folder and other users' folders except the working folders Claude Code opens
-  (the clone, the outbox, its session temp, parts of `~/.claude`, `~/.gitconfig`); `denyRead`
-  also names the engine's mirrors, ticket store, ledger and settings, and the usual credential
-  files (`~/.ssh`, `~/.aws`, `~/.npmrc`, `~/.config/gh`, `~/.git-credentials`, keychains, shell
-  history and more: `HOME_SECRETS`). Network only to `registry.npmjs.org`. No unsandboxed retry
+  (the clone, the outbox, its session temp, parts of `~/.claude`, `~/.gitconfig`). `denyRead` and
+  `denyWrite` also name the engine's mirrors, ticket store, ledger and settings, and `denyRead`
+  the usual credential files (`~/.ssh`, `~/.aws`, `~/.npmrc`, `~/.config/gh`,
+  `~/.git-credentials`, keychains, shell history and more: `HOME_SECRETS`). Network only to `registry.npmjs.org`. No unsandboxed retry
   (`allowUnsandboxedCommands: false`), and a run that can't get the sandbox is refused
   (`failIfUnavailable`). Proof: `docs/proof/conductor-dispatch/sandbox/` (probe 9 for these
   rules).

@@ -749,9 +749,12 @@ describe("the worker's sandbox", () => {
     expect(sandbox).toEqual({
       allowWrite: ["/r/issue-7-1.tmp"],
       denyWrite: [
-        ...["config", "commondir", "config.worktree", "hooks", "info", "shallow"],
-        ...["objects/info/alternates", "objects/info/http-alternates"],
-      ].map((name) => `/w/issue-7-1/.git/${name}`),
+        ...[
+          ...["config", "commondir", "config.worktree", "hooks", "info", "shallow"],
+          ...["objects/info/alternates", "objects/info/http-alternates"],
+        ].map((name) => `/w/issue-7-1/.git/${name}`),
+        ...engine,
+      ],
       allowRead: ["/r/issue-7-1.tmp"],
       denyRead: [
         ...engine,
