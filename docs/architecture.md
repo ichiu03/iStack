@@ -19,6 +19,11 @@ process calls the engine.
   settings file; `registry.ts` reads the agent registry (`.istack/agents.yaml`); `lines.ts` reads
   line-based files, including the small YAML files (`yamlLines`, shared with `prices.ts`);
   `main.ts` the entry point.
+- `engine/src/gh.ts`: GitHub through `gh` (the `Gh` type both the ledger and the conductor inject,
+  and `ticketLabels`). `engine/src/cli-run.ts`: the shared ending of the command-line tools.
+- `engine/src/conductor/`: the conductor (Layer 3). `store.ts` (the SQLite ticket store, its
+  migrations and `TRANSITIONS`), `sync.ts` (GitHub issues into the store), `cli.ts`
+  (`pnpm conductor sync`).
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -51,6 +56,8 @@ process calls the engine.
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
 
 - Attempt ledger: `engine/src/ledger/`, see below.
+- Conductor ticket sync: `engine/src/conductor/`, `engine/src/server.ts`
+  (`POST /conductor/sync`), `pnpm conductor sync`. See "Conductor" below.
 
 ## Settings file
 `~/.istack/settings`, or `ISTACK_SETTINGS`: one `key=value` per line, shared with Alfred's
@@ -88,6 +95,47 @@ process calls the engine.
 - Not counted yet: side calls Claude Code logs outside the session's `.jsonl` files (for example
   compaction, in `subagents/model-calls/*.jsonl.record`).
 
+## Conductor
+- Ticket store: SQLite through Node's built-in `node:sqlite`, at `~/.istack/conductor.db`, or
+  `ISTACK_DB`. Never in the repo. WAL mode, so the engine and `pnpm conductor` can both open it;
+  each opens it per use, never at startup.
+- Schema: `PRAGMA user_version` counts the migrations applied (`MIGRATIONS` in `store.ts`). Later
+  phases append a migration; a shipped one is never edited. A store newer than the code fails to
+  open, naming its version.
+- `tickets`, one row per issue, keyed by issue `number`: `title`; `type`, `risk`, `size` (from the
+  `type:`, `risk:`, `size:` labels, or null); `state` (the conductor's); `github` (`open`,
+  `closed` or `unlabelled`); `filed_at` (opened on GitHub); `created_at` (first synced);
+  `updated_at` (last change of any field). Rows are never deleted.
+- Later phases add their own tables by migration rather than widening `tickets`: phase 2 a route
+  per ticket (agent, model, effort, budget, reason), phase 4 attempts (one per run: agent, effort,
+  start and end, outcome, PR, log). Failed attempts are counted from there.
+- Sync (`syncTickets`): lists open issues labelled `status:triage` through `gh issue list`, then
+  `gh issue view`s each ticket the store still has as `open` that the list left out, and sets its
+  `github` to `closed` or `unlabelled`. It writes only GitHub facts (never `state`), all in one
+  transaction after every gh call succeeded, and moves `updated_at` only on a real change, so a
+  second sync changes nothing. A list of 1000 (gh's limit as called) makes it fail rather than
+  miss issues. The engine runs gh in the project folder; `pnpm conductor sync` in the current one.
+- States (`TICKET_STATES` in `api.ts`, moves in `TRANSITIONS`; phase 1 only creates `new`):
+
+  | From | To | When (phase) |
+  |---|---|---|
+  | `new` | `awaiting_approval` | routed (2) |
+  | `new` | `needs_user` | too big to route, size L (2) |
+  | `awaiting_approval` | `approved` | the user approves; reassigning agent or effort keeps the state (3) |
+  | `awaiting_approval` | `needs_user` | the user sends it back (3) |
+  | `approved` | `running` | a run starts, within concurrency and the daily cap (4) |
+  | `approved` | `awaiting_approval` | rerouted before it starts, e.g. its agent was switched off (2-4) |
+  | `running` | `in_review` | the run opened a PR (4) |
+  | `running`, `in_review` | `awaiting_approval` | a failed run or a PR closed unmerged, below `max_failed_attempts`: a retry route (4) |
+  | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
+  | `in_review` | `merged` | its PR merged (4) |
+  | `needs_user` | `new` | the user fixed the ticket (3) |
+
+  - `merged` is final. On engine restart, an orphaned `running` ticket counts as a failed run.
+  - `github` is separate from `state`: a ticket whose issue closed or lost its label keeps its
+    state, and later phases decide what that means for it (a `new` ticket that isn't `open` is
+    simply not routed).
+
 ## Invariants and boundaries
 - The engine owns state; the app never reads or writes the settings file itself.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
@@ -103,9 +151,10 @@ process calls the engine.
   go on); after 10 s of waiting a write fails rather than go ahead unlocked, even on a stale lock
   that can't be removed. Both sides keep these timings in step (`engine/src/settings.ts`, `voice-mode.sh`). Within the engine,
   writes also queue up, so its own writes never wait on each other's lock. Reads take no lock.
-- `buildId` hashes the engine folder and its subfolders, since the server runs ledger code.
+- `buildId` hashes the engine folder and its subfolders, since the server runs ledger and
+  conductor code.
 - The engine finds `.istack/agents.yaml` in the nearest folder above its code that holds a
   `package.json`: the repo, or `app.asar` in the packaged app (electron-builder's `files` list
   carries it).
-- Tests never touch the real `~/.istack/`: they set `ISTACK_SETTINGS`, `ISTACK_ENGINE_PORT` and
-  `ISTACK_LEDGER`, or pass the ledger path in.
+- Tests never touch the real `~/.istack/`: they set `ISTACK_SETTINGS`, `ISTACK_ENGINE_PORT`,
+  `ISTACK_LEDGER` and `ISTACK_DB`, or pass the paths in. They fake `gh` (`test-support/github-fake.ts`).

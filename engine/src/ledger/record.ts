@@ -1,5 +1,6 @@
 // `ledger record` and `ledger mark`: append an attempt row for a PR, or a later outcome for it.
 // GitHub facts come through `gh`, injected so tests can fake it.
+import { type Gh, ticketLabels } from "../gh.ts";
 import type { TranscriptReader } from "./claude-code.ts";
 import {
   type AttemptRow,
@@ -12,8 +13,7 @@ import {
 } from "./ledger.ts";
 import { costUsd, type PriceTable } from "./prices.ts";
 
-/** Runs `gh` with these arguments and resolves to its stdout. */
-export type Gh = (args: string[]) => Promise<string>;
+export type { Gh } from "../gh.ts";
 
 export interface RecordOptions {
   pr: number;
@@ -46,15 +46,12 @@ const OUTCOME_OF_STATE: Record<PullRequest["state"], Outcome> = {
   MERGED: "merged",
 };
 
-async function ticketLabels(gh: Gh, ticket: number | null) {
+async function labelsOf(gh: Gh, ticket: number | null) {
   if (ticket === null) return { type: null, risk: null, size: null };
   const issue = JSON.parse(await gh(["issue", "view", String(ticket), "--json", "labels"])) as {
     labels: { name: string }[];
   };
-  const label = (prefix: string) =>
-    issue.labels.find((l) => l.name.startsWith(`${prefix}:`))?.name.slice(prefix.length + 1) ??
-    null;
-  return { type: label("type"), risk: label("risk"), size: label("size") };
+  return ticketLabels(issue.labels);
 }
 
 export async function recordAttempt(options: RecordOptions, deps: RecordDeps): Promise<AttemptRow> {
@@ -71,7 +68,7 @@ export async function recordAttempt(options: RecordOptions, deps: RecordDeps): P
     recorded_at: deps.now().toISOString(),
     ticket,
     pr,
-    ...(await ticketLabels(deps.gh, ticket)),
+    ...(await labelsOf(deps.gh, ticket)),
     agent: deps.reader.agent,
     models: used.models,
     effort: used.effort,

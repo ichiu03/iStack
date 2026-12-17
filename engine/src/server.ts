@@ -12,6 +12,9 @@ import {
   ROUTES,
   type Settings,
 } from "./api.ts";
+import { openStore } from "./conductor/store.ts";
+import { syncTickets } from "./conductor/sync.ts";
+import type { Gh } from "./gh.ts";
 import { readLedger } from "./ledger/ledger.ts";
 import { buildReport } from "./ledger/report.ts";
 import { readRegistry } from "./registry.ts";
@@ -31,6 +34,10 @@ export interface EngineOptions {
   ledgerFile: string;
   /** The agent registry, `.istack/agents.yaml`; see registryPath. */
   registryFile: string;
+  /** The conductor's ticket store; see storePath. Opened per request, never at startup. */
+  ticketsFile: string;
+  /** How the conductor reaches GitHub. */
+  gh: Gh;
   /** Reported on /health; see buildId in api.ts. */
   build: string;
 }
@@ -141,6 +148,16 @@ async function getReport(
   send(res, 200, buildReport(await readLedger(options.ledgerFile), window, new Date()));
 }
 
+async function postSync(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  if (!(await readJson(req, res))) return;
+  const store = openStore(options.ticketsFile);
+  try {
+    send(res, 200, await syncTickets(store, options.gh, new Date()));
+  } finally {
+    store.close();
+  }
+}
+
 const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.health}`]: async (_req, res, options) => {
     send(res, 200, { name: ENGINE_NAME, pid: process.pid, build: options.build } satisfies Health);
@@ -157,6 +174,7 @@ const HANDLERS: Record<string, Handler> = {
   },
   [`PUT ${ROUTES.effort}`]: putEffort,
   [`GET ${ROUTES.ledgerReport}`]: getReport,
+  [`POST ${ROUTES.conductorSync}`]: postSync,
 };
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {

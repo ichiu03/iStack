@@ -4,6 +4,7 @@ import { createServer as createTcpServer, type Server, type Socket } from "node:
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startEngine } from "../../engine/src/server.ts";
+import { ghUnused } from "../../test-support/github-fake.ts";
 import { freePort, tempSettingsFile } from "../../test-support/helpers.ts";
 import { attemptRow, writeLedger } from "../../test-support/ledger-fixtures.ts";
 import {
@@ -36,6 +37,8 @@ async function engineOn(port: number, build = BUILD): Promise<Server> {
     settingsFile,
     ledgerFile,
     registryFile: REGISTRY,
+    ticketsFile: join(settingsFile, "..", "conductor.db"),
+    gh: ghUnused,
     build,
   });
   servers.push(server);

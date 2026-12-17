@@ -4,6 +4,7 @@ import { type IncomingMessage, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ghUnused } from "../../test-support/github-fake.ts";
 import { tempSettingsFile } from "../../test-support/helpers.ts";
 import { attemptRow, writeLedger } from "../../test-support/ledger-fixtures.ts";
 import { ENGINE_NAME } from "../src/api.ts";
@@ -37,6 +38,8 @@ beforeEach(async () => {
     settingsFile,
     ledgerFile,
     registryFile,
+    ticketsFile: join(settingsFile, "..", "conductor.db"),
+    gh: ghUnused,
     build: "test-build",
   });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

@@ -55,6 +55,52 @@ export interface LedgerReport {
 }
 
 /**
+ * A ticket's place in the conductor, from synced to merged. Transitions: `TRANSITIONS` in
+ * engine/src/conductor/store.ts, drawn in docs/architecture.md.
+ */
+export const TICKET_STATES = [
+  "new",
+  "awaiting_approval",
+  "approved",
+  "running",
+  "in_review",
+  "merged",
+  "needs_user",
+] as const;
+export type TicketState = (typeof TICKET_STATES)[number];
+
+/**
+ * The issue as GitHub last showed it: open and labelled `status:triage`, closed, or open but no
+ * longer labelled. A GitHub fact, kept apart from the conductor's state; nothing is deleted.
+ */
+export type GithubStatus = "open" | "closed" | "unlabelled";
+
+/** One row of the conductor's ticket store. Times are ISO strings. */
+export interface Ticket {
+  number: number;
+  title: string;
+  /** From the issue's `type:`, `risk:` and `size:` labels; null when it has none. */
+  type: string | null;
+  risk: string | null;
+  size: string | null;
+  state: TicketState;
+  github: GithubStatus;
+  /** When the issue was opened on GitHub. */
+  filed_at: string;
+  /** When the store first saw it. */
+  created_at: string;
+  /** When any field last changed; a sync that changes nothing leaves it. */
+  updated_at: string;
+}
+
+/** What a sync did: issues it added or changed, then every ticket in the store. */
+export interface SyncResult {
+  added: number[];
+  updated: number[];
+  tickets: Ticket[];
+}
+
+/**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
  * - GET health: Health
@@ -64,6 +110,8 @@ export interface LedgerReport {
  * - GET effort: EffortSetting. PUT effort {effort}: EffortSetting
  * - GET `${ledgerReport}?window=7d|30d|all`: LedgerReport; 500 with the reader's error, naming
  *   the line, when the ledger can't be read
+ * - POST conductorSync {}: SyncResult. Pulls open `status:triage` issues through `gh` into the
+ *   ticket store; 500 with gh's error when it fails, leaving the store unchanged
  */
 export const ROUTES = {
   health: "/health",
@@ -71,6 +119,7 @@ export const ROUTES = {
   agents: "/settings/agents",
   effort: "/settings/effort",
   ledgerReport: "/ledger/report",
+  conductorSync: "/conductor/sync",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */
