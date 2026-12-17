@@ -50,7 +50,9 @@ Following "Unhobbling", the ticket states outcomes, not methods.
 **Lean format (confirmed by the user):**
 - Agent reads: goal, why, done criteria (each with how it's checked), in/out of scope, decisions
   already made, and links to context (not pasted dumps). No step-by-step method.
-- Conductor reads (labels/fields): type, risk, size, files likely touched, depends-on.
+- Conductor reads (labels/fields): type, risk, complexity, size, files likely touched, depends-on.
+  Alfred rates complexity at intake with the rubric in `research_notes/risk-complexity-rubric.md`
+  (Part 1); the user can correct it at approval.
 - Derived, not hand-set: independence (from files touched and dependencies) and uncertainty (from
   type and spread of the change).
 - Deferred until measured: budget and agent hints.
