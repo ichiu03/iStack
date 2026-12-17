@@ -83,7 +83,7 @@ Decisions (2026-12-16):
 
 ## Phases
 Each phase is one ticket filed through Alfred and built in its own worktree session, in order.
-- [ ] Phase 1: Ticket store and GitHub sync. Criterion 1. Review: standard (builder proof plus
+- [x] Phase 1: Ticket store and GitHub sync. Criterion 1. Review: standard (builder proof plus
   suite). Proof: unit tests including an idempotency property test, and a real sync of the repo's
   open issues.
 - [ ] Phase 2: Routing with reasons. Criterion 2. Review: standard. Proof: a table-driven test per
