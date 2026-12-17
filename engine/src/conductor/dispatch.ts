@@ -29,14 +29,20 @@ export interface ClaimInput {
   /** Who filed the issue (its GitHub login), and who may file issues a worker runs. */
   author: string;
   trusted: string[];
+  /**
+   * The hash of the issue body as fetched for this run (bodyFacts), the one the worker will get:
+   * it must be the body approved, whatever a sync wrote to the store since.
+   */
+  bodyHash: string;
 }
 
 /** Why an approved ticket no longer fits its route, or undefined when it still does. */
-function misfit(store: TicketStore, ticket: RoutedTicket, input: RoutingInput) {
+function misfit(store: TicketStore, ticket: RoutedTicket, run: ClaimInput) {
   const { route } = ticket;
   if (ticket.github !== "open") return `its issue is ${ticket.github}`;
-  const body = store.body(ticket.repo, ticket.number);
-  if (!body || body.approved !== body.hash) return "the issue changed since you approved it";
+  const approved = store.body(ticket.repo, ticket.number)?.approved;
+  if (approved !== run.bodyHash) return "the issue changed since you approved it";
+  const { input } = run;
   if (!route?.agent || !route.model || !route.effort) return "it has no agent";
   const off = input.unavailable.get(route.agent);
   if (off) return off;
@@ -152,7 +158,7 @@ export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, no
       claim = { back: untrusted(store, ticket, run, now), to: "needs_user" };
       return;
     }
-    const why = misfit(store, ticket, run.input);
+    const why = misfit(store, ticket, run);
     if (why) {
       sendBack(store, ticket, why, now);
       claim = { back: why, to: "awaiting_approval" };

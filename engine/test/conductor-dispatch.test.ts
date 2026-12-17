@@ -2,7 +2,7 @@
 // with exactly the allowed list, a log, a ledger row, budgets that hold, and two failures back to
 // the user. The fake claude (test-support/fake-claude.ts) never calls a model.
 import { execFileSync, spawn } from "node:child_process";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -19,7 +19,7 @@ import {
 } from "../../test-support/worker-fake.ts";
 import { type ApprovalQueue, type Attempt, ROUTES, type Runs } from "../src/api.ts";
 import { sandboxWrites, workerSettings } from "../src/conductor/claude-worker.ts";
-import { Runner } from "../src/conductor/run.ts";
+import { processStart, Runner } from "../src/conductor/run.ts";
 import { openStore } from "../src/conductor/store.ts";
 import { readLedger } from "../src/ledger/ledger.ts";
 import { loadPrices, type PriceTable } from "../src/ledger/prices.ts";
@@ -67,6 +67,7 @@ beforeEach(async () => {
       ANTHROPIC_API_KEY: "test-key",
     },
     timing,
+    sandbox: true,
   });
   server = await startEngine({
     ...paths,
@@ -176,7 +177,7 @@ const FLAGS = [
   "none",
   "--strict-mcp-config",
   "--settings",
-  '{"permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"disableBypassPermissionsMode":"disable"},"disableAutoMode":"disable","attribution":{"commit":"","pr":""}}',
+  expect.any(String), // SETTINGS
   "--add-dir",
   expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.out$/),
   "--model",
@@ -188,8 +189,10 @@ const FLAGS = [
   "--max-budget-usd",
   "15.00",
   "--allowedTools",
-  "Edit(*)",
-  "Write(*)",
+  "Edit(/**)",
+  "Write(/**)",
+  expect.stringMatching(/^Edit\(\/\/.*\/runs\/owner\/repo\/issue-7-1\.out\/\*\*\)$/),
+  expect.stringMatching(/^Write\(\/\/.*\/runs\/owner\/repo\/issue-7-1\.out\/\*\*\)$/),
   "WebSearch",
   "WebFetch",
   "Agent",
@@ -210,21 +213,12 @@ const FLAGS = [
   "Bash(git mv *)",
   "Bash(git rev-parse *)",
   "Bash(git branch --show-current)",
-  "Bash(gh pr view *)",
-  "Bash(gh issue view *)",
   "--disallowedTools",
   "Bash(curl *)",
   "Bash(wget *)",
   "Bash(git push *)",
   "Bash(git * --output*)",
-  "Bash(gh api *)",
-  "Bash(gh label *)",
-  "Bash(gh issue edit *)",
-  "Bash(gh issue comment *)",
-  "Bash(gh pr create *)",
-  "Bash(gh pr edit *)",
-  "Bash(gh pr merge *)",
-  "Bash(gh pr comment *)",
+  "Bash(gh *)",
   "Bash(node *-e *)",
   "Bash(node *--eval*)",
   "Bash(node *-p *)",
@@ -250,6 +244,14 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     expect(call?.branch).toBe(BRANCH);
     expect(call?.args).toEqual(FLAGS);
     expect(call?.args).not.toContain("--dangerously-skip-permissions");
+    const outboxDir = join(file("runs"), "owner", "repo", "issue-7-1.out");
+    expect(call?.args).toContain(`Write(/${outboxDir}/**)`);
+    const settings = JSON.parse(call?.args[call.args.indexOf("--settings") + 1] ?? "");
+    const gitDir = join(w.checkout, ".git");
+    const branches = ["refs/heads/istack/7/claude-code/1", "refs/heads/main"];
+    // The settings themselves are pinned in "the worker's sandbox"; here, the run's own paths.
+    const sandbox = sandboxWrites(gitDir, join(gitDir, "worktrees", "issue-7-1"), BRANCH, branches);
+    expect(settings).toEqual(JSON.parse(workerSettings(sandbox)));
     // The engine's Claude Code session variables and API key stay out; the plan's login stays in.
     expect(call?.claudeEnv).toEqual(["CLAUDE_CODE_OAUTH_TOKEN"]);
     const outbox = join(file("runs"), "owner", "repo", "issue-7-1.out");
@@ -258,6 +260,7 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
       "Effort: low. Budget: 45 min and $10",
       "stopped at 67.5 min or $15.00",
       "You don't push and you don't open the PR",
+      "reach only the npm registry",
       "(`pnpm test`, `pnpm lint`)",
       `title (one line) to \`${outbox}/pr-title.txt\``,
       `body to \`${outbox}/pr-body.md\``,
@@ -277,7 +280,8 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     const pushed = execFileSync("git", ["-C", w.origin, "log", "--format=%s", "-1", BRANCH]);
     expect(String(pushed).trim()).toBe("Change for #7");
     const create = ghCalls.find((args) => args.slice(0, 2).join(" ") === "pr create");
-    const sent = join(file("runs"), "owner", "repo", "issue-7-1.out", "pr-body.sent.md");
+    // Out of the worker's reach: beside the log, not in its outbox.
+    const sent = join(file("runs"), "owner", "repo", "issue-7-1.pr-body.md");
     expect(create).toEqual([
       ..."pr create --head".split(" "),
       BRANCH,
@@ -291,6 +295,14 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     expect(log).toContain('> Bash git commit -m "Change for #7"');
     expect(log).toContain("opened its PR: Fix issue 7");
     expect(log).toMatch(/ended: pr\n$/);
+    // The worktree and git's folder for it are gone; the branch stays.
+    const worktree = join(w.checkout, ".worktrees", "issue-7-1");
+    await expect(stat(worktree)).rejects.toThrow(/ENOENT/);
+    await expect(stat(join(w.checkout, ".git", "worktrees", "issue-7-1"))).rejects.toThrow(
+      /ENOENT/,
+    );
+    const kept = execFileSync("git", ["-C", w.checkout, "log", "--format=%s", "-1", BRANCH]);
+    expect(String(kept).trim()).toBe("Change for #7");
     // The log and brief hold the issue and the run's output: the user's alone.
     const mode = async (path: string) => (await stat(path)).mode & 0o777;
     expect(await mode(attempt.log)).toBe(0o600);
@@ -576,6 +588,29 @@ describe("how a run ends", RUNS, () => {
     expect(await readLedger(file("ledger.jsonl"))).toEqual([]);
   });
 
+  it("starts no run whose worktree git keeps somewhere the sandbox wasn't told", async () => {
+    // A stale folder of git's for an old worktree of that name: git names the new one otherwise.
+    await mkdir(join(w.checkout, ".git", "worktrees", "issue-7-1"), { recursive: true });
+    await approve(7);
+    const attempt = await runToEnd(7);
+    expect(attempt.outcome).toBe("unstarted");
+    expect(attempt.reason).toMatch(
+      /^couldn't start: git put the worktree's folder at .*\/worktrees\/issue-7-1\d+; run git worktree prune$/,
+    );
+    expect(await w.calls()).toEqual([]);
+  });
+
+  it("never removes a folder that was at the worktree's path before the run", async () => {
+    const there = join(w.checkout, ".worktrees", "issue-7-1");
+    await mkdir(there, { recursive: true });
+    await writeFile(join(there, "notes.md"), "the user's own notes\n");
+    await approve(7);
+    const attempt = await runToEnd(7);
+    expect(attempt.outcome).toBe("unstarted");
+    expect(attempt.reason).toMatch(/^couldn't start: .*already exists/s);
+    expect(await readFile(join(there, "notes.md"), "utf8")).toBe("the user's own notes\n");
+  });
+
   it("fails a run that asks for a PR without committing anything, and opens none", async () => {
     await w.plan({ 7: ["empty-pr"] });
     await approve(7);
@@ -624,22 +659,38 @@ describe("how a run ends", RUNS, () => {
 });
 
 describe("after an engine restart", () => {
-  it("never kills a process that reused a gone worker's pid", async () => {
+  /** #7 running, as an engine with this pid and start time left it, its worker at `worker`. */
+  async function leftRunning(owner_pid: number, owner_started: string, worker: number) {
     await approve(7);
-    const gone = spawn(process.execPath, ["-e", ""]);
-    await new Promise((done) => gone.once("exit", done));
-    const other = spawn("sleep", ["30"], { stdio: "ignore" });
     const store = openStore(file("conductor.db"));
     const now = new Date();
     store.startAttempt({
       ...{ repo: FAKE_REPO, number: 7, attempt: 1, agent: "claude-code", model: "m" },
       ...{ effort: "low", minutes: 1, usd_budget: 1, branch: BRANCH, worktree: file("wt") },
       ...{ log: file("runs/owner/repo/issue-7-1.log"), session: "a-session-id" },
-      ...{ started_at: now.toISOString(), owner_pid: gone.pid as number, owner_started: "then" },
+      ...{ started_at: now.toISOString(), owner_pid, owner_started },
     });
-    store.setAttemptPid({ repo: FAKE_REPO, number: 7, attempt: 1 }, other.pid as number);
+    store.setAttemptPid({ repo: FAKE_REPO, number: 7, attempt: 1 }, worker);
     store.setState(FAKE_REPO, 7, "running", now);
     store.close();
+  }
+
+  it("leaves alone the runs of a running engine whose start time it never knew", async () => {
+    const other = spawn("sleep", ["30"], { stdio: "ignore" });
+    await leftRunning(process.pid, "", other.pid as number);
+    try {
+      expect(await runner.recover()).toBe(0);
+      expect(stored(7)).toMatchObject({ state: "running", attempts: [{ outcome: "running" }] });
+    } finally {
+      other.kill("SIGKILL");
+    }
+  });
+
+  it("never kills a process that reused a gone worker's pid", async () => {
+    const gone = spawn(process.execPath, ["-e", ""]);
+    await new Promise((done) => gone.once("exit", done));
+    const other = spawn("sleep", ["30"], { stdio: "ignore" });
+    await leftRunning(gone.pid as number, "then", other.pid as number);
     try {
       expect(await runner.recover()).toBe(1);
       expect(isAlive(other.pid as number)).toBe(true);
@@ -683,23 +734,194 @@ describe("an engine without a checkout", () => {
 });
 
 describe("the worker's sandbox", () => {
-  it("lets Bash write only what a commit on the run's branch needs, reach only npm and GitHub, and never leave it", () => {
-    const writes = sandboxWrites("/c/.git", "/c/.worktrees/issue-7-1", BRANCH);
-    expect(writes).toEqual([
-      "/c/.git/objects",
-      "/c/.git/worktrees/issue-7-1",
-      "/c/.git/refs/heads/istack/7/claude-code",
-      "/c/.git/logs/refs/heads/istack/7/claude-code",
-    ]);
-    expect(JSON.parse(workerSettings({ allowWrite: writes })).sandbox).toEqual({
+  it("lets Bash write only what a commit on the run's branch needs, never where git looks for the repository, and reach only npm", () => {
+    const branches = ["refs/heads/main", "refs/heads/istack/7/claude-code/1", "refs/heads/old"];
+    const writes = sandboxWrites("/c/.git", "/c/.git/worktrees/issue-7-1", BRANCH, branches);
+    expect(writes).toEqual({
+      allowWrite: [
+        "/c/.git/objects",
+        "/c/.git/worktrees/issue-7-1",
+        "/c/.git/refs/heads/istack/7/claude-code/1",
+        "/c/.git/refs/heads/istack/7/claude-code/1.lock",
+        "/c/.git/logs/refs/heads/istack/7/claude-code/1",
+      ],
+      denyWrite: [
+        "/c/.git/worktrees/issue-7-1/commondir",
+        "/c/.git/worktrees/issue-7-1/gitdir",
+        "/c/.git/worktrees/issue-7-1/config.worktree",
+        ...["HEAD", "ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD", "index", "packed-refs", "shallow"].map(
+          (name) => `/c/.git/${name}`,
+        ),
+        "/c/.git/info",
+        "/c/.git/modules",
+        "/c/.git/refs/tags",
+        "/c/.git/refs/remotes",
+        "/c/.git/refs/replace",
+        "/c/.git/refs/notes",
+        "/c/.git/refs/stash",
+        "/c/.git/refs/heads/main",
+        "/c/.git/refs/heads/old",
+      ],
+    });
+    const { sandbox, ...rest } = JSON.parse(workerSettings(writes));
+    expect(rest).toEqual({
+      permissions: {
+        blockReadsOutsideWorkingDirectories: true,
+        blockWritesOutsideWorkingDirectories: true,
+        disableBypassPermissionsMode: "disable",
+      },
+      disableAutoMode: "disable",
+      attribution: { commit: "", pr: "" },
+    });
+    expect(sandbox).toEqual({
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
       autoAllowBashIfSandboxed: false,
-      excludedCommands: ["gh pr view *", "gh issue view *"],
-      filesystem: { allowWrite: writes },
-      network: { allowedDomains: ["registry.npmjs.org", "github.com", "api.github.com"] },
+      filesystem: writes,
+      network: { allowedDomains: ["registry.npmjs.org"] },
     });
-    expect(JSON.parse(workerSettings(null)).sandbox).toBeUndefined();
+  });
+
+  it("is required: an engine with it off refuses every dispatch", async () => {
+    runner.deps.sandbox = false;
+    await approve(7);
+    expect(await dispatch(7)).toEqual({
+      status: 503,
+      body: {
+        error:
+          "workers run only in Claude Code's sandbox, and this engine has it off (ISTACK_WORKER_SANDBOX=0)",
+      },
+    });
+    expect(stored(7)).toMatchObject({ state: "approved", attempts: [] });
+    expect(await w.calls()).toEqual([]);
+  });
+});
+
+describe("what the engine trusts of a run's repository and outbox", RUNS, () => {
+  const pwned = () =>
+    stat(join(w.evil, "pwned")).then(
+      () => true,
+      () => false,
+    );
+  const pushedTo = (repo: string) =>
+    String(execFileSync("git", ["-C", repo, "for-each-ref", "--format=%(refname)"])).trim();
+
+  it.each(["redirect-commondir", "redirect-gitfile", "pre-push-hook"] as const)(
+    "pushes to the checkout's origin from the checkout, whatever the worker wrote (%s)",
+    async (attack) => {
+      await w.plan({ 7: [attack] });
+      await approve(7);
+      const attempt = await runToEnd(7);
+      expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+      const pushed = execFileSync("git", ["-C", w.origin, "log", "--format=%s", "-1", BRANCH]);
+      expect(String(pushed).trim()).toBe("Change for #7");
+      expect(await pwned()).toBe(false);
+      if (attack !== "pre-push-hook") expect(pushedTo(join(w.evil, "evil.git"))).toBe("");
+    },
+  );
+
+  it("never forces a push over a branch that moved on GitHub", async () => {
+    const git = (...args: string[]) =>
+      String(execFileSync("git", ["-C", w.checkout, ...args])).trim();
+    const other = git("commit-tree", "HEAD^{tree}", "-m", "someone else's");
+    git("push", "-q", "origin", `${other}:refs/heads/${BRANCH}`);
+    await approve(7);
+    const attempt = await runToEnd(7);
+    expect(attempt).toMatchObject({ outcome: "failed", pr: null });
+    expect(attempt.reason).toMatch(
+      /^couldn't open its PR: Command failed: git .* push .*rejected/s,
+    );
+    expect(String(execFileSync("git", ["-C", w.origin, "rev-parse", BRANCH])).trim()).toBe(other);
+    expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
+  });
+
+  it.each([
+    ["symlink-body", "pr-body.md is a symlink"],
+    ["devzero-title", "pr-title.txt is a symlink"],
+    ["fifo-title", "pr-title.txt is not a regular file"],
+    ["big-body", "pr-body.md is over 65536 bytes"],
+  ] as const)(
+    "opens no PR from an outbox file that isn't a small regular file (%s)",
+    async (attack, why) => {
+      await w.plan({ 7: [attack] });
+      await approve(7);
+      const attempt = await runToEnd(7);
+      expect(attempt).toMatchObject({
+        outcome: "failed",
+        pr: null,
+        reason: `couldn't open its PR: ${why}`,
+      });
+      expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
+      expect(pushedTo(w.origin)).toBe("refs/heads/main");
+    },
+  );
+
+  it("writes the body it sends outside the outbox, never through a link the worker left there", async () => {
+    await w.plan({ 7: ["symlink-sent"] });
+    await approve(7);
+    const attempt = await runToEnd(7);
+    expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+    const outboxDir = join(file("runs"), "owner", "repo", "issue-7-1.out");
+    expect(await readFile(join(outboxDir, "victim.txt"), "utf8")).toBe("the victim's own text\n");
+    const sent = await readFile(attempt.log.replace(/\.log$/, ".pr-body.md"), "utf8");
+    expect(sent).toMatch(/The fake's change for issue 7\.\n\nCloses #7\n$/);
+  });
+
+  it.each([
+    [{ number: 555, isCrossRepository: true, author: FAKE_LOGIN }, "a fork's"],
+    [{ number: 556, isCrossRepository: false, author: "someone" }, "someone else's"],
+  ])("takes no PR on the run's branch name but the engine's own (%o, %s)", async (pr) => {
+    await writeFile(w.prsFile, JSON.stringify({ [BRANCH]: pr }));
+    await approve(7);
+    const attempt = await runToEnd(7);
+    expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+    expect(ghCalls.some((args) => args[1] === "create")).toBe(true);
+  });
+
+  it("opens no PR for a run that asked for one but failed", async () => {
+    await w.plan({ 7: ["fail-pr"] });
+    await approve(7);
+    const attempt = await runToEnd(7);
+    expect(attempt).toMatchObject({ outcome: "failed", pr: null });
+    expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
+    expect(pushedTo(w.origin)).toBe("refs/heads/main");
+  });
+
+  it("opens no PR for a run that asked for one but was stopped", async () => {
+    await w.plan({ 7: ["slow-pr"] });
+    await runPastItsTime();
+    expect(stored(7).attempts).toMatchObject([{ outcome: "killed", pr: null }]);
+    expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
+    expect(pushedTo(w.origin)).toBe("refs/heads/main");
+  });
+});
+
+describe("the engine's own facts", () => {
+  it("asks gh for its login again after gh couldn't say", async () => {
+    let calls = 0;
+    const gh = async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("gh is offline");
+      return "istack-bot\n";
+    };
+    const fresh = new Runner({ ...runner.deps, gh });
+    expect(await fresh.login()).toBeNull();
+    expect(await fresh.login()).toBe("istack-bot");
+    expect(await fresh.login()).toBe("istack-bot");
+    expect(calls).toBe(2);
+  });
+
+  it("records process start times in UTC, whatever the engine's time zone", async () => {
+    const zone = process.env.TZ;
+    try {
+      process.env.TZ = "Pacific/Kiritimati"; // UTC+14: never the same clock time as UTC
+      const there = await processStart(process.pid);
+      process.env.TZ = "UTC";
+      expect(there).toBe(await processStart(process.pid));
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
   });
 });

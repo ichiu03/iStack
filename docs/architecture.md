@@ -301,14 +301,16 @@ process calls the engine.
   only one starts it): the ticket must be `approved`. An issue whose author is neither the
   repo's owner nor gh's own login (`gh api user`) goes to `needs_user` with no agent and the
   reason (409): the repo is public, and an issue's body is the worker's instructions. If its
-  body changed since approval (`bodies.approved` ≠ the synced hash), its issue isn't open, its
+  body changed since approval (`bodies.approved` ≠ the hash of the body just fetched, the one
+  the worker gets, compared inside the transaction), its issue isn't open, its
   route has no agent, the agent can't take work, its labels changed since routing, or its size
   has no budget, it goes back to `awaiting_approval` with "not started: <why>" on its reason
   (409). Concurrency (`concurrency` per agent in `agents.yaml`, counting `running` attempts) and
   `daily_cap_usd` (the sum of attempts' `usd` since local midnight, live runs included) answer
   409 and leave it `approved`. Otherwise it writes the attempt, owned by this engine (its pid
-  and `ps -o lstart` start time), and moves the ticket to `running`. 503 when the engine has no
-  checkout.
+  and `ps -o lstart` start time, in UTC), and moves the ticket to `running`. 503 when the engine
+  has no checkout, or runs with the sandbox off (`ISTACK_WORKER_SANDBOX=0`): workers run only in
+  it.
 - Approval and the body: sync stores each listed issue's body as a hash and a 280-character
   excerpt (`bodies`, migration 5). The queue shows the excerpt, and its `version` is 8 hex of
   the route's version then 8 of the body's hash, so approving after either changed is refused,
@@ -317,8 +319,12 @@ process calls the engine.
   packaged app has none unless `ISTACK_CHECKOUT` is set, so its Run answers 503.
 - Each attempt gets a fresh worktree `<checkout>/.worktrees/issue-<n>-<attempt>` on a new branch
   `istack/<n>/<agent>/<attempt>`, cut from `origin/HEAD` after a fetch. No `origin` or no
-  `origin/HEAD`: the run doesn't start (`unstarted`). Worktrees and branches are left for the
-  user to remove.
+  `origin/HEAD`: the run doesn't start (`unstarted`), nor does one whose worktree git keeps
+  anywhere but `.git/worktrees/issue-<n>-<attempt>` (a stale folder of that name; the sandbox's
+  rules name that path). After every run the engine removes the worktree and git's folder for it
+  by path (not `git worktree remove`, which trusts the worker-writable `gitdir` file; git's
+  folder only if `gitdir` still names the worktree), so nothing the worker left there is used
+  again. Branches are left for the user to remove.
 - Logs: `<runs>/<owner>/<name>/issue-<n>-<attempt>.log`, where `<runs>` is `runs/` beside the
   ticket store (`~/.istack/runs`); the brief sits beside it as `.brief.md`, and `.out/` beside
   it is the run's outbox, the one folder outside the worktree it may write to (`--add-dir`).
@@ -334,26 +340,39 @@ process calls the engine.
   worktree and outbox, web search and fetch, `pnpm install` and the checkout's `package.json`
   scripts except the ones that start or package the app (`start`, `engine`, `ledger`,
   `conductor`, `package`, `e2e:mac`), `node`, a fixed set of git commands that never leave the
-  machine, `gh pr view` and `gh issue view`. Denied outright: curl, wget, `git push`, `git …
-  --output`, every gh write (`api`, `label`, issue edit and comment, PR create, edit, merge and
-  comment), `node -e|-p`, `pnpm exec|dlx|publish`, and edits under `.claude/` and `.git`. Never
+  machine. File edits name their folders (`Edit(/**)` and `Write(/**)` for the worktree, and
+  `//<outbox>/**`), never `Edit(*)`: Claude Code adds `Edit` allow rules to the sandbox's
+  writable paths. No gh at all: the brief carries the issue. Denied outright: curl, wget,
+  `git push`, `git … --output`, `gh *`, `node -e|-p`, `pnpm exec|dlx|publish`, and edits under
+  `.claude/` and `.git`. Never
   a skip-permissions or bypass flag; `--settings` also disables bypass and auto mode and sets
   empty commit and PR attribution. Its environment drops the engine's `CLAUDE*` variables
   (except `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_OAUTH_TOKEN`), every `ANTHROPIC_*` one (runs bill
   the plan, never the API) and `ELECTRON_RUN_AS_NODE`.
-- Sandbox (on unless `ISTACK_WORKER_SANDBOX=0`): `--settings` turns on Claude Code's Bash
-  sandbox. Bash and what it starts may write only in the worktree, the outbox, temp and the
-  parts of the checkout's `.git` a commit on the run's branch needs (`sandboxWrites`: objects,
-  `worktrees/<name>`, and the branch's ref and log folders); `.git/hooks` and `.git/config` stay
-  unwritable. Network only to `registry.npmjs.org`, `github.com` and `api.github.com`. No
-  unsandboxed retry (`allowUnsandboxedCommands: false`), and a run that can't get the sandbox is
-  refused (`failIfUnavailable`). `gh pr view *` and `gh issue view *` run outside it, as gh
-  can't verify TLS inside it on macOS. Proof: `docs/proof/conductor-dispatch/sandbox/`.
+- Sandbox (always; `ISTACK_WORKER_SANDBOX=0` turns dispatch off): `--settings` turns on Claude
+  Code's Bash sandbox for every command, none excluded. Bash and what it starts may write in the
+  worktree, the outbox, temp and what a commit on the run's branch needs in the checkout's
+  `.git` (`sandboxWrites`: objects, `worktrees/<name>`, and the branch's ref, its lock and its
+  log). Claude Code itself opens most of the checkout's `.git` to commands in a worktree, so
+  `denyWrite` (which wins over any allowance) names the rest: in `worktrees/<name>`, `commondir`,
+  `gitdir` and `config.worktree` (which point git at another repository or config); HEAD,
+  ORIG_HEAD, FETCH_HEAD, MERGE_HEAD, `index`, `packed-refs`, `shallow`, `info`, `modules`, and
+  `refs/{tags,remotes,replace,notes,stash}`; and every other branch the checkout had when the run
+  started. Claude Code keeps `.git/config`, `.git/hooks` and `objects/info/alternates`
+  unwritable itself. Network only to `registry.npmjs.org`. No unsandboxed retry
+  (`allowUnsandboxedCommands: false`), and a run that can't get the sandbox is refused
+  (`failIfUnavailable`). Proof: `docs/proof/conductor-dispatch/sandbox/` (probe 8 for these
+  rules).
 - The PR: the worker commits on its branch and writes the PR's title and body to its outbox
   (`pr-title.txt`, `pr-body.md`). After a clean exit (code 0, no error result, not stopped) the
-  engine checks the branch has commits past `origin/HEAD`, pushes it (`--no-verify`, hooks off:
-  the worker could have written what they'd run), and runs `gh pr create -R <repo> --head
-  <branch> --title … --body-file …`, adding "Closes #N" if the body lacks it. No labels.
+  engine reads them as untrusted (`readOutboxFile`: `O_NOFOLLOW`, regular files only, the title
+  at most 1 KB and the body 64 KB, else the run fails with the reason), then runs git from the
+  checkout, never the worktree (whose `.git` file the worker could point at a repository and
+  config of its own): `rev-list --count origin/HEAD..refs/heads/<branch>` must be non-zero, then
+  `git -c core.hooksPath=/dev/null push --no-verify origin refs/heads/<b>:refs/heads/<b>`, full
+  refs and never forced, so a branch that moved on GitHub is refused. The body sent, with
+  "Closes #N" added if it lacks it, is written beside the log (`.pr-body.md`, 0600), outside the
+  outbox, then `gh pr create -R <repo> --head <branch> --title … --body-file …`. No labels.
 - Supervision (`run.ts`): every 5 s, and on each streamed assistant message, the run's minutes
   and dollars (the stream's usage priced by `.istack/prices.yaml`; if the prices can't load the
   log says so once, and the time budget and `--max-budget-usd` still hold) are checked against
@@ -363,8 +382,9 @@ process calls the engine.
   SIGTERM, then SIGKILL after 10 s.
 - End: the engine claims the attempt's end in the store first (so only one engine writes its
   ledger row), then the ledger row, then moves the ticket only if it is still `running` (the
-  user may have moved it). It asks `gh pr list --head <branch> --state all`, then opens the PR
-  the run asked for, as above. Any run with a PR (even a killed one) moves to `in_review`;
+  user may have moved it). It asks `gh pr list --head <branch> --state all` and takes only a PR
+  from this repo (not a fork's) opened by gh's own login, then opens the PR the run asked for,
+  as above. Any run with a PR (even a killed one) moves to `in_review`;
   `pr` is its outcome after a clean exit. Otherwise the outcome is `failed` (non-zero exit, an
   error result, no PR asked for, or the PR couldn't be opened), `killed`, `orphaned` or
   `unstarted` (it couldn't start: no `origin/HEAD`, no `claude`), its reason naming any denied
@@ -375,9 +395,12 @@ process calls the engine.
   failure there is logged, not fatal). The ledger row comes from the session's transcript
   (`findTranscript` under `CLAUDE_CONFIG_DIR`/`~/.claude` `projects/`), through the same reader
   as `pnpm ledger record`; no transcript or no usage, no row.
-- Engine stop and restart: on SIGINT or SIGTERM the engine stops its runs. At start, after it
+- Engine stop and restart: on SIGINT or SIGTERM the engine stops its runs and waits (up to
+  20 s, past the 10 s SIGKILL) until each is recorded `orphaned` ("the engine stopped") and its
+  ticket moved on, then exits; so an engine that replaces it finds nothing `running`. At start, after it
   listens (so an engine that loses the port touches nothing), it looks at the attempts still
-  open: one whose owner engine still runs (same pid and start time) is left alone, so a second
+  open: one whose owner engine still runs (same pid and start time; any start time if it was
+  never known) is left alone, so a second
   engine on the same store (another port, a test) never touches a live engine's runs. Each of
   the rest is taken over: its worker, if its command line still carries the attempt's session
   id (so a reused pid is never killed), is stopped with its tree, and the attempt is settled as
@@ -390,12 +413,21 @@ process calls the engine.
   doesn't name the command, so the attempt's reason takes it from the result's
   `permission_denials`. `--restricted` ignores the user's settings, so Claude Code's default
   Co-Authored-By trailer comes back unless `--settings` sets `attribution` to empty strings. In
-  Claude Code 2.1.347, `Edit(*)` alone left Write denied, so both are allowed.
+  Claude Code 2.1.347, `Edit` rules alone left Write denied, so both are allowed. gh fails TLS
+  inside the sandbox on macOS, one more reason the worker has no gh.
+- What is protected: the engine runs git in the checkout with its own config, no hooks and full
+  refs, so nothing the worker writes changes where the push goes or runs code in the engine; it
+  reads the outbox without following links or reading devices or FIFOs, and writes nothing
+  there. Sandboxed commands can't write the checkout's working tree, its config, hooks, HEAD,
+  index, other branches or tags, other worktrees, or anything outside the worktree, outbox and
+  temp, and reach only npm.
 - Known gap: Bash rules match command text, not what a script does; the sandbox is what limits
   `pnpm` scripts and `node`. What remains: WebFetch and WebSearch run outside the sandbox and can
-  put data in a URL; sandboxed commands can still read most of the user's files (gh's and npm's
-  credentials included) and reach the npm registry and GitHub; and a sandboxed command can write
-  git objects and the run's refs in the checkout. The list stops mistakes; the sandbox limits a
+  put data in a URL (and the brief's issue text could ask for that); sandboxed commands can read
+  most of the user's files (gh's and npm's credentials included) and publish through the npm
+  registry with npm's token; they can write git objects in the checkout (corrupting the store,
+  not a ref), create new branch names, and write reflogs and `description`; and a branch made
+  after the run started isn't denied by name. The list stops mistakes; the sandbox limits a
   hostile worker but isn't a boundary (Claude Code's docs say so). A container would be.
 
 ## Invariants and boundaries

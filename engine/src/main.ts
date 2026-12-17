@@ -41,7 +41,8 @@ function dispatch(gh: EngineOptions["gh"]): EngineOptions["dispatch"] {
     prices: () => loadPrices(join(dirname(registryFile), "prices.yaml")),
     gh,
     env: process.env,
-    // On unless turned off for a machine where Claude Code's sandbox can't run.
+    // Workers run only in Claude Code's sandbox; ISTACK_WORKER_SANDBOX=0, for a machine where
+    // it can't run, turns dispatch off.
     sandbox: process.env.ISTACK_WORKER_SANDBOX !== "0",
   });
   return { runner, places: { checkout: root, runsDir: join(dirname(ticketsFile), "runs") } };
@@ -91,10 +92,11 @@ try {
   }
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, async () => {
-      // Stop listening at once, as before runs existed; then stop the workers (no worker
-      // outlives the engine; the next engine records them as orphaned) and exit.
+      // Stop listening at once, as before runs existed; then stop the workers and record each
+      // as orphaned before exiting (SIGKILL comes 10 s after SIGTERM; 20 s at most), so an
+      // engine that replaces this one finds no ticket left running. No worker outlives it.
       const closed = new Promise((done) => server.close(done));
-      await runs?.runner.stopAll().catch(() => {});
+      await runs?.runner.shutdown(20_000).catch(() => false);
       await closed;
       process.exit(0);
     });

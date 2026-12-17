@@ -41,6 +41,7 @@ Paths below are shortened (`~`, `<temp>`); nothing else is edited.
 - `ledger.jsonl`: the two ledger rows the engine wrote (attempt 1 with `pr: null`, `outcome:
   failed`).
 - `attempts.json`: the two rows of the store's `attempts` table.
-- `sandbox/`: the review fixes' sandbox probes and a second real run (#53), with the worker in
-  Claude Code's sandbox and the engine pushing and opening the PR. Since then the worker no
-  longer pushes or runs `gh pr create`, so the commands above are those of the first design.
+- `sandbox/`: the review fixes' sandbox probes and two more real runs (#53, and #57 after the
+  second review), with the worker in Claude Code's sandbox and the engine pushing and opening
+  the PR. Since then the worker no longer pushes or runs gh at all, so the commands above are
+  those of the first design.

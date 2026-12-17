@@ -132,12 +132,22 @@ describe("an engine restart mid-run", () => {
     await expectRecovered(first);
   }, 30_000);
 
-  it("after a clean stop: the engine stops its workers, and the next one records them", async () => {
+  it("after a clean stop: the engine stops its workers and records them before it exits", async () => {
     const first = await startRun();
-    engines[0]?.kill("SIGTERM");
-    await expect.poll(() => engineHealth(port)).toBeNull();
-    await expect.poll(() => first.filter(isAlive)).toEqual([]);
-    await expectRecovered(first);
+    const engine = engines[0] as ChildProcess;
+    const exited = new Promise((done) => engine.once("exit", done));
+    engine.kill("SIGTERM");
+    await exited;
+    // No other engine has run: the stopped engine recorded its run itself.
+    expect(first.filter(isAlive)).toEqual([]);
+    const ticket = stored();
+    expect(ticket).toMatchObject({
+      state: "awaiting_approval",
+      route: { effort: "low" },
+      attempts: [{ outcome: "orphaned", reason: "the engine stopped" }],
+    });
+    await startEngine(); // finds no open run
+    expect(stored()).toEqual(ticket);
   }, 30_000);
 });
 

@@ -32,6 +32,8 @@ export interface RunWorld {
   /** Pids of the fake's process and its child, for runs that hang. */
   pids(): Promise<number[]>;
   prsFile: string;
+  /** Where the fake's attacks put their repository, `evil.git` and their `pwned` marker. */
+  evil: string;
 }
 
 export interface ClaudeCall {
@@ -69,6 +71,7 @@ export async function runWorld(): Promise<RunWorld> {
   git(checkout, "remote", "set-head", "origin", "main");
   const file = (name: string) => join(dir, name);
   for (const name of ["calls.jsonl", "pids.txt"]) await writeFile(file(name), "");
+  await mkdir(file("evil"));
   await writeFile(file("prs.json"), "{}");
   await writeFile(file("plan.json"), "{}");
   const run = [process.execPath, join(import.meta.dirname, "fake-claude.ts")];
@@ -83,6 +86,7 @@ export async function runWorld(): Promise<RunWorld> {
     bin,
     claudeProjects: join(dir, "claude", "projects"),
     prsFile: file("prs.json"),
+    evil: file("evil"),
     env: {
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
@@ -91,6 +95,7 @@ export async function runWorld(): Promise<RunWorld> {
       FAKE_CLAUDE_CALLS: file("calls.jsonl"),
       FAKE_CLAUDE_PIDS: file("pids.txt"),
       FAKE_PRS: file("prs.json"),
+      FAKE_CLAUDE_EVIL: file("evil"),
     },
     plan: (plan) => writeFile(file("plan.json"), JSON.stringify(plan)),
     calls: async () => (await lines("calls.jsonl")).map((line) => JSON.parse(line)),
@@ -125,12 +130,21 @@ const shown = (one: RunIssue, repo: string) => ({
   author: { login: one.author ?? repo.split("/")[0] },
 });
 
+/** A PR in the prs file: its number, or what `gh pr list` says of it (a fork's, someone else's). */
+export type FakePr = number | { number: number; isCrossRepository: boolean; author: string };
+
 const readPrs = async (prsFile: string) =>
-  JSON.parse(await readFile(prsFile, "utf8")) as Record<string, number>;
+  JSON.parse(await readFile(prsFile, "utf8")) as Record<string, FakePr>;
+
+/** A PR as `gh pr list --json number,isCrossRepository,author` shows it. */
+const listed = (pr: FakePr) =>
+  typeof pr === "number"
+    ? { number: pr, isCrossRepository: false, author: { login: FAKE_LOGIN } }
+    : { ...pr, author: { login: pr.author } };
 
 /**
  * The fake GitHub (`fakeGh`) plus what runs need: `pr create` (PR 100 + the issue number, kept in
- * `prsFile` by branch), `pr list --head <branch>` from that file, `issue edit` (recorded in
+ * `prsFile` by branch), `pr list --head <branch>` from that file (FakePr), `issue edit` (recorded in
  * `calls`, answered empty), issue bodies and authors, and `api user` (FAKE_LOGIN).
  */
 export function fakeRunGh(
@@ -151,7 +165,7 @@ export function fakeRunGh(
     },
     "pr list": async (args) => {
       const pr = (await readPrs(prsFile))[args[args.indexOf("--head") + 1] ?? ""];
-      return JSON.stringify(pr ? [{ number: pr }] : []);
+      return JSON.stringify(pr ? [listed(pr)] : []);
     },
   };
   return async (args) => {

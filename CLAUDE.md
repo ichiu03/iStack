@@ -83,6 +83,11 @@ The orchestrator folds agents' doc notes in here at the end of each phase. Keep 
   or the worker adds a Co-Authored-By trailer. Bash rules split commands on newlines, `&&`, `;`
   and pipes, so workers get one command per call and write text to files. In `dontAsk` mode a
   denial's message never names the command; take it from the result's `permission_denials`.
-  Claude Code's Bash sandbox is on for workers; gh fails TLS inside it on macOS, so its views are
-  excluded commands. The engine, not the worker, pushes and opens PRs. `pnpm start` or a
-  rebuild that replaces the engine mid-run stops every run (recorded `orphaned`, not counted).
+  Workers run only in Claude Code's Bash sandbox, with no gh and no excluded commands. Claude
+  Code opens most of a worktree's common `.git` to sandboxed commands and adds `Edit` allow
+  rules to the sandbox's writable paths, so `sandboxWrites` denies the rest by name and the
+  allow rules name folders (never `Edit(*)`). The engine, not the worker, pushes and opens PRs,
+  running git from the checkout (never the worktree, whose `.git` file the worker controls)
+  and reading the outbox with `readOutboxFile`. `pnpm start` or a rebuild that replaces the
+  engine mid-run stops every run (recorded `orphaned` before the old engine exits, not
+  counted).

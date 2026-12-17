@@ -28,7 +28,7 @@ import {
 import { claimRun, type RunPlaces } from "./conductor/dispatch.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import type { Runner } from "./conductor/run.ts";
-import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
+import { bodyFacts, openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { fetchIssue, syncTickets } from "./conductor/sync.ts";
 import { forRepo, type Gh } from "./gh.ts";
 import { readLedger } from "./ledger/ledger.ts";
@@ -275,6 +275,12 @@ const postDispatch = decision(async (store, key, _body, options) => {
     throw new Refusal(503, "this engine has no checkout of the repo to run workers in");
   }
   const { runner, places } = options.dispatch;
+  if (!runner.deps.sandbox) {
+    throw new Refusal(
+      503,
+      "workers run only in Claude Code's sandbox, and this engine has it off (ISTACK_WORKER_SANDBOX=0)",
+    );
+  }
   if (!store.ticket(key.repo, key.number))
     throw new Refusal(404, `no ticket ${key.repo}#${key.number}`);
   const issue = await fetchIssue(forRepo(options.gh, key.repo), key.repo, key.number);
@@ -288,7 +294,8 @@ const postDispatch = decision(async (store, key, _body, options) => {
     runner.login(),
   ]);
   const trusted = [key.repo.split("/")[0] as string, ...(login ? [login] : [])];
-  const run = { input, limits, places, owner, author: issue.author, trusted };
+  const bodyHash = bodyFacts(issue.body).hash;
+  const run = { input, limits, places, owner, author: issue.author, trusted, bodyHash };
   const claim = claimRun(store, key, run, now);
   if ("back" in claim) {
     const where = claim.to === "needs_user" ? "went to you" : "went back for approval";

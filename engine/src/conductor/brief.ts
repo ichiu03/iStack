@@ -32,11 +32,13 @@ questions or permission prompts, so finish the ticket or stop and say why.
   to it. You don't push and you don't open the PR: the engine does both when you finish.
 - Allowed: read, edit and write files in this worktree; \`pnpm install\` and the project scripts
   (${pnpm || "none"}); \`node\` on project files; git status, diff, log, show, add, commit,
-  restore, rm, mv and rev-parse; \`gh pr view\` and \`gh issue view\`; web search and reading web
-  pages. Everything else is denied: pushing, other branches, nothing outside this worktree, no
-  labels, no \`curl\` or other ways of sending data out. A denied action fails; don't work around
-  it. If the ticket needs it, say so in your final message.
-- Run each git and gh command on its own: a command chained with \`&&\`, \`;\` or a pipe, or
+  restore, rm, mv and rev-parse; web search and reading web pages. Your shell commands run in a
+  sandbox: they can write only in this worktree and your outbox, and reach only the npm registry.
+  Everything else is denied: pushing, gh, other branches, nothing outside this worktree, no
+  \`curl\` or other ways of sending data out. The ticket below is the whole issue; you don't need
+  GitHub. A denied action fails; don't work around it. If the ticket needs it, say so in your
+  final message.
+- Run each git command on its own: a command chained with \`&&\`, \`;\` or a pipe, or
   one starting with \`cd\`, is denied. Use Read, Glob and Grep to look at files, not \`ls\` or
   \`cat\`.
 - To ask for the PR when you're done: commit everything, then with the Write tool write its

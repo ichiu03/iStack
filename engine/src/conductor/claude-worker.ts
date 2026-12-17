@@ -11,44 +11,84 @@ import { ghPath } from "../gh.ts";
 const TOOLS = "Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch,Agent";
 
 /**
- * Where sandboxed Bash may write besides the worktree and the outbox: the parts of the checkout's
- * `.git` a commit on the run's branch writes (see sandboxWrites).
+ * What sandboxed Bash may write besides the worktree, the outbox and temp, and what it may not
+ * even there (see sandboxWrites).
  */
 export interface Sandbox {
   allowWrite: string[];
+  denyWrite: string[];
 }
-
-/** The parts of `gitDir` (the checkout's) that committing on `branch` in `worktree` writes. */
-export function sandboxWrites(gitDir: string, worktree: string, branch: string): string[] {
-  const refs = branch.split("/").slice(0, -1).join("/");
-  return [
-    `${gitDir}/objects`,
-    `${gitDir}/worktrees/${worktree.split("/").at(-1)}`,
-    `${gitDir}/refs/heads/${refs}`,
-    `${gitDir}/logs/refs/heads/${refs}`,
-  ];
-}
-
-/** Hosts sandboxed Bash may reach: the npm registry (`pnpm install`) and GitHub. */
-export const SANDBOX_HOSTS = ["registry.npmjs.org", "github.com", "api.github.com"];
 
 /**
- * Commands that run outside the sandbox: gh's views, because gh can't verify TLS inside it on
- * macOS (docs/proof/conductor-dispatch/sandbox/). The allowed list keeps gh to these anyway.
+ * What in the checkout's git folder holds the user's checkout and refs, or changes what git
+ * reads: HEAD and its kin, the index, packed refs, refs other than branches (replace refs swap
+ * objects), grafts and shallow, info (attributes, excludes) and submodules' repositories.
  */
-const UNSANDBOXED = ["gh pr view *", "gh issue view *"];
+const GIT_STATE = [
+  "HEAD",
+  "ORIG_HEAD",
+  "FETCH_HEAD",
+  "MERGE_HEAD",
+  "index",
+  "packed-refs",
+  "shallow",
+  "info",
+  "modules",
+  "refs/tags",
+  "refs/remotes",
+  "refs/replace",
+  "refs/notes",
+  "refs/stash",
+];
+
+/**
+ * The parts of the checkout's git folder (`gitDir`) that a commit on `branch` writes, from the
+ * worktree whose own folder in it is `adminDir`: objects, that folder, and the branch's ref, its
+ * lock and its log. Claude Code itself also opens most of the repository's git folder to
+ * sandboxed commands (docs/proof/conductor-dispatch/sandbox/), so the rest is denied by name, and
+ * a denial wins over any allowance: the files in `adminDir` that say where the repository is
+ * (`commondir`, `gitdir`) or hold config (`config.worktree`), the user's HEAD and the other
+ * state in GIT_STATE, and every other branch the checkout has (`branches`, full ref names). The
+ * sandbox protects `config` and `hooks` on its own.
+ */
+export function sandboxWrites(
+  gitDir: string,
+  adminDir: string,
+  branch: string,
+  branches: string[],
+): Sandbox {
+  const others = branches.filter((ref) => ref !== `refs/heads/${branch}`);
+  return {
+    allowWrite: [
+      `${gitDir}/objects`,
+      adminDir,
+      `${gitDir}/refs/heads/${branch}`,
+      `${gitDir}/refs/heads/${branch}.lock`,
+      `${gitDir}/logs/refs/heads/${branch}`,
+    ],
+    denyWrite: [
+      ...["commondir", "gitdir", "config.worktree"].map((name) => `${adminDir}/${name}`),
+      ...GIT_STATE.map((name) => `${gitDir}/${name}`),
+      ...others.map((ref) => `${gitDir}/${ref}`),
+    ],
+  };
+}
+
+/** The one host sandboxed Bash may reach: the npm registry, for `pnpm install`. */
+export const SANDBOX_HOSTS = ["registry.npmjs.org"];
 
 /**
  * Settings for the run only. `--restricted` makes Claude Code load just these and managed
  * settings (none of the user's or the project's allow rules, hooks, plugins or MCP servers), and
  * these keep its file tools inside the worktree and its outbox, bypass and auto mode off, and no
  * AI attribution in commits (the user's rule; `--restricted` drops the user's own setting, so
- * Claude Code's default Co-Authored-By trailer would come back). With a sandbox, Bash commands
- * and what they start run in Claude Code's sandbox (https://code.claude.com/docs/en/sandboxing):
- * writes only in the worktree, the outbox, temp and `allowWrite`, network only to SANDBOX_HOSTS,
- * no unsandboxed retry, and a run refused rather than unsandboxed if the sandbox can't start.
+ * Claude Code's default Co-Authored-By trailer would come back). Bash commands and everything
+ * they start run in Claude Code's sandbox (https://code.claude.com/docs/en/sandboxing): writes
+ * only in the worktree, the outbox, temp and `allowWrite`, never in `denyWrite`; network only to
+ * SANDBOX_HOSTS; no command excluded, no unsandboxed retry, and a run refused rather than
+ * unsandboxed if the sandbox can't start.
  */
-export function workerSettings(sandbox: Sandbox | null): string {
+export function workerSettings(sandbox: Sandbox): string {
   return JSON.stringify({
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
@@ -57,17 +97,14 @@ export function workerSettings(sandbox: Sandbox | null): string {
     },
     disableAutoMode: "disable",
     attribution: { commit: "", pr: "" },
-    ...(sandbox && {
-      sandbox: {
-        enabled: true,
-        failIfUnavailable: true,
-        allowUnsandboxedCommands: false,
-        autoAllowBashIfSandboxed: false,
-        excludedCommands: UNSANDBOXED,
-        filesystem: { allowWrite: sandbox.allowWrite },
-        network: { allowedDomains: SANDBOX_HOSTS },
-      },
-    }),
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      allowUnsandboxedCommands: false,
+      autoAllowBashIfSandboxed: false,
+      filesystem: sandbox,
+      network: { allowedDomains: SANDBOX_HOSTS },
+    },
   });
 }
 
@@ -94,15 +131,17 @@ export const workerScripts = (scripts: string[]) =>
 
 /**
  * What the worker may do without asking; in `dontAsk` mode everything else is denied. File reads
- * and the built-in read-only commands in the worktree need no rule. Both `Edit(*)` and `Write(*)`:
- * in Claude Code 2.1.347 `Edit(*)` alone left Write denied (seen in a real run). A command is
- * allowed only as written: `git -C`, `sh -c` and absolute paths match nothing here, so they are
- * denied.
+ * and the built-in read-only commands in the worktree need no rule. Writes name their folders,
+ * the worktree (`/**`, relative to it) and the outbox (`//` and its absolute path), because
+ * Claude Code also adds `Edit` allow rules to the sandbox's `allowWrite`, so `Edit(*)` could widen
+ * it. `Write` rules too: in Claude Code 2.1.347 `Edit` rules alone left Write denied. A command
+ * is allowed only as written: `git -C`, `sh -c` and absolute paths match nothing here, so they
+ * are denied. No gh at all: the brief carries the issue, and the engine opens the PR.
  */
-export function allowedTools(scripts: string[]): string[] {
+export function allowedTools(scripts: string[], outboxDir: string): string[] {
+  const writes = ["/**", `/${outboxDir}/**`];
   return [
-    "Edit(*)",
-    "Write(*)",
+    ...writes.flatMap((path) => [`Edit(${path})`, `Write(${path})`]),
     "WebSearch",
     "WebFetch",
     "Agent",
@@ -114,26 +153,12 @@ export function allowedTools(scripts: string[]): string[] {
     "Bash(node *)",
     ...GIT.map((command) => `Bash(git ${command} *)`),
     "Bash(git branch --show-current)",
-    "Bash(gh pr view *)",
-    "Bash(gh issue view *)",
   ];
 }
 
-/** gh commands that write to GitHub. */
-const GH_WRITES = [
-  "api",
-  "label",
-  "issue edit",
-  "issue comment",
-  "pr create",
-  "pr edit",
-  "pr merge",
-  "pr comment",
-];
-
 /**
- * Denied even where an allow rule would match: sending data out, pushing and every GitHub write
- * (the engine pushes and opens the PR), git writing files anywhere (`--output`), editing Claude
+ * Denied even where an allow rule would match: sending data out, pushing and gh (the engine
+ * pushes and opens the PR), git writing files anywhere (`--output`), editing Claude
  * Code's or git's own files in the worktree, and running code that isn't a project file. Bash
  * rules match command text, so these are defence in depth, not a boundary (docs: "What a Bash
  * rule doesn't match").
@@ -143,7 +168,7 @@ export const DENIED = [
   "Bash(wget *)",
   "Bash(git push *)",
   "Bash(git * --output*)",
-  ...GH_WRITES.map((command) => `Bash(gh ${command} *)`),
+  "Bash(gh *)",
   "Bash(node *-e *)",
   "Bash(node *--eval*)",
   "Bash(node *-p *)",
@@ -168,7 +193,7 @@ export function claudeArgs(
   run: Run,
   hardUsd: number,
   scripts: string[],
-  sandbox: Sandbox | null,
+  sandbox: Sandbox,
 ): string[] {
   return [
     "-p",
@@ -196,7 +221,7 @@ export function claudeArgs(
     "--max-budget-usd",
     hardUsd.toFixed(2),
     "--allowedTools",
-    ...allowedTools(scripts),
+    ...allowedTools(scripts, outbox(run.log)),
     "--disallowedTools",
     ...DENIED,
   ];

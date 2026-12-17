@@ -73,12 +73,14 @@ Decisions (2026-12-16):
     skip-permissions mode. Web content can carry injected instructions. That is limited, not
     contained: the allowed list matches command text only, so Claude Code's Bash sandbox limits
     what scripts and `node` can write and reach (the worktree, the outbox, the `.git` parts a commit
-    needs; the npm registry and GitHub), and nothing merges without review. Still open: WebFetch
+    needs; the npm registry only), and nothing merges without review. Still open: WebFetch
     can put data in a URL, and sandboxed commands can read most of the user's files. See
     `docs/architecture.md`, "Runs".
   - Narrowed in PR #39's review: the worker no longer pushes or runs `gh pr create`. It commits
     and leaves the PR's title and body in its outbox; the engine pushes and opens the PR. Its
-    `pnpm` scripts exclude the ones that start or package the app.
+    `pnpm` scripts exclude the ones that start or package the app. After the second review it has
+    no gh at all (the brief carries the issue, closing the comments channel), and workers run
+    only in the sandbox.
   - Exact flags come from Claude Code's current docs, checked by the builder. Phase 4's PR shows
     the final list, and phase 4 gets a fresh-eyes reviewer.
 - **Concurrency and state (slow down).**
