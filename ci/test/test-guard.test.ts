@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -213,35 +213,6 @@ describe("removeLabel", () => {
   });
 });
 
-/** A fake `gh` for PR 7: labels and comments in a JSON state file, each call logged. */
-const fakeGh = (state: string, log: string) => `#!${process.execPath}
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(log)}, args.join(" ") + "\\n");
-const state = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8"));
-const save = () => fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(state));
-const path = args.find((arg) => arg.startsWith("repos/"));
-const method = args.includes("-X") ? args[args.indexOf("-X") + 1] : "GET";
-if (method === "POST") {
-  const body = args[args.indexOf("-f") + 1].slice("body=".length);
-  state.comments.push({ user: { login: "github-actions[bot]" }, body });
-  save();
-  console.log("{}");
-} else if (method === "DELETE") {
-  const name = path.split("/").pop();
-  if (!state.labels.includes(name)) {
-    console.error("gh: Label does not exist (HTTP 404)");
-    process.exit(1);
-  }
-  state.labels = state.labels.filter((label) => label !== name);
-  save();
-} else if (path.endsWith("/labels")) {
-  console.log(JSON.stringify([state.labels.map((name) => ({ name }))]));
-} else {
-  console.log(JSON.stringify([state.comments]));
-}
-`;
-
 interface GhState {
   labels: string[];
   comments: { user: { login: string } | null; body: string }[];
@@ -256,7 +227,6 @@ describe("the guard on a real repo", () => {
   const LONG = Array.from({ length: 12 }, (_, i) => `expect(${i}).toBe(${i});\n`).join("");
   const script = resolve(import.meta.dirname, "..", "test-guard.ts");
   let repo = "";
-  let stateFile = "";
   // Isolate git from the user's own config (signing, hooks, quoting).
   const env = () => ({
     ...process.env,
@@ -287,8 +257,21 @@ describe("the guard on a real repo", () => {
     git("commit", "-q", "-m", name);
     return git("rev-parse", "HEAD");
   };
-  const setGh = (state: GhState) => writeFile(stateFile, JSON.stringify(state));
-  const gh = async () => JSON.parse(await readFile(stateFile, "utf8")) as GhState;
+  // The fake gh's state: one label a line, one comment's JSON a line.
+  const lines = (items: string[]) => items.map((item) => `${item}\n`).join("");
+  const setGh = async (state: GhState) => {
+    await writeFile(join(repo, ".bin", "labels"), lines(state.labels));
+    await writeFile(
+      join(repo, ".bin", "comments.jsonl"),
+      lines(state.comments.map((c) => JSON.stringify(c))),
+    );
+  };
+  const read = async (name: string) =>
+    (await readFile(join(repo, ".bin", name), "utf8")).split("\n").filter(Boolean);
+  const gh = async (): Promise<GhState> => ({
+    labels: await read("labels"),
+    comments: (await read("comments.jsonl")).map((line) => JSON.parse(line)),
+  });
   const ghCalls = async () => (await readFile(join(repo, ".bin", "calls"), "utf8")).trim();
   /** The PR labelled, with the bot's approval of `sha` recorded. */
   const approved = (sha: string) =>
@@ -315,8 +298,8 @@ describe("the guard on a real repo", () => {
 
   beforeAll(async () => {
     repo = await tempDir();
-    stateFile = join(repo, ".bin", "state.json");
-    await write(".bin/gh", fakeGh(stateFile, join(repo, ".bin", "calls")));
+    await mkdir(join(repo, ".bin"));
+    await copyFile(join(import.meta.dirname, "fixtures", "fake-gh.sh"), join(repo, ".bin", "gh"));
     await chmod(join(repo, ".bin", "gh"), 0o755);
     git("init", "-q", "-b", "main");
     await write(".git/info/exclude", ".bin/\n");
