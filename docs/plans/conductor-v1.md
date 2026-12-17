@@ -1,0 +1,100 @@
+# Conductor v1
+
+## Ask
+"Push through the settings lock and then start working on the conductor." The conductor is Layer 3
+in `docs/plans/layer-goals.md`. It is one simple, reliable controller that:
+- tracks every ticket from filed to merged
+- picks an agent by plain rules and gives a reason
+- waits for the user's one-tap approval
+- keeps runs inside their budgets
+- sends a ticket back to the user after two failures
+- logs every attempt in the ledger
+
+Decisions (2026-12-16):
+- Claude Code only in v1; Codex is the next ticket.
+- Workers run Claude Code headless in the background, in the ticket's own worktree under
+  `.worktrees/`, with a fixed list of allowed actions and never a skip-all-permissions mode.
+- The user agreed to all three.
+
+## Out of scope
+- The Codex adapter, which is the next ticket. Until it exists, an agent with no adapter counts as
+  off, so its tickets go to the rule's fallback.
+- Auto-merge, and letting low-risk tickets skip approval. Every ticket waits for approval in v1.
+- A model breaking rule ties, and recalculating risk from the diff. v1 uses the first matching rule,
+  and the ticket's risk label as filed.
+- Automating QA (the fresh reviewer) and timing review minutes on an approval page. The orchestrator
+  still reviews and merges PRs.
+- Putting Alfred in the app, and the redesign of the app's look (a separate piece of work, with
+  design directions first).
+
+## Acceptance criteria
+1. [ ] Open GitHub issues labelled `status:triage` appear in the conductor's ticket store (SQLite,
+   built into Node, under `~/.istack/`) with their type, risk and size.
+   - Syncing again changes nothing (idempotent).
+   - State survives an engine restart.
+2. [ ] Each ticket gets a route from `.istack/agents.yaml`: agent, model, effort, budget and a plain
+   reason naming the matched rule and its fallback.
+   - The first matching rule wins.
+   - An agent that is switched off in the app's settings, or has no adapter, sends the ticket to the
+     fallback, and the reason says so.
+   - Effort is medium by default, high for high-risk tickets and retries, low for small chores, and
+     never above high. The user's default effort from the app applies where no rule sets one.
+3. [ ] The app shows tickets waiting for approval: ticket, agent, effort, reason and budget. The user
+   can approve, reassign the agent or change the effort. Nothing runs without approval.
+4. [ ] An approved ticket runs Claude Code headless in a fresh worktree (`.worktrees/<ticket>`).
+   - The worker gets a brief built from the ticket and `AGENTS.md`.
+   - It may only do the agreed allowed actions; anything else fails and is reported.
+   - Its output streams to a log the app can show.
+   - When the run ends, the conductor records a ledger row with the run's real cost.
+5. [ ] Budgets hold.
+   - A run past its time or dollar budget × `hard_multiplier` is stopped.
+   - The $200 daily cap stops new runs.
+   - After two failed attempts, a ticket goes back to the user (`status:needs-user`).
+6. [ ] End to end: three real tickets go from filed to merged with no hand-holding beyond the user's
+   approvals and the orchestrator's merge.
+   - Switching an agent off reroutes its ticket.
+   - A deliberately broken ticket comes back after two failures.
+   - The ledger shows every attempt.
+
+## Assumptions and slow-down areas
+- **Security (slow down).** The worker's allowed-actions list is a security setting.
+  - Draft list:
+    - read, edit and write files inside its own worktree
+    - run `pnpm`/`node` project scripts
+    - `git` on its own branch, including push of that branch
+    - `gh pr create`/`view` and `gh issue view`
+  - No network tools beyond that, no edits outside the worktree, no skip-permissions mode.
+  - Exact flags come from Claude Code's current docs, checked by the builder. The list goes in the
+    PR for the user's sign-off, and phase 4 gets a fresh-eyes reviewer.
+- **Concurrency and state (slow down).**
+  - Ticket state and run supervision (child processes, kills, restarts) live in the engine.
+  - One run per ticket. The concurrency limit comes from `agents.yaml`.
+  - A crashed engine marks orphaned runs as failed on restart.
+- **External service.** GitHub through `gh` with the user's existing login. The conductor never
+  handles tokens itself.
+- **Cost.** Claude Code runs on the user's Claude subscription (2026-12-16), so worker runs use plan
+  limits, not a per-token bill. Ledger dollars are API list-price equivalents (about $3–6 per ticket
+  so far): a measure of usage for comparing agents, not money charged. The daily cap applies to that
+  equivalent, and the report labels it as such (phase 4). Phase 5 runs three to five real tickets.
+- **Sizes.** `agents.yaml` has budgets for S and M only. A ticket of size L goes back to the user to
+  split, with the reason "too big".
+- **Effort mapping.** Claude Code's own effort setting maps from low/medium/high. The builder checks
+  the current flag name.
+
+## Phases
+Each phase is one ticket filed through Alfred and built in its own worktree session, in order.
+- [ ] Phase 1: Ticket store and GitHub sync. Criterion 1. Review: standard (builder proof plus
+  suite). Proof: unit tests including an idempotency property test, and a real sync of the repo's
+  open issues.
+- [ ] Phase 2: Routing with reasons. Criterion 2. Review: standard. Proof: a table-driven test per
+  rule, the off-agent and no-adapter fallbacks, and effort clamping.
+- [ ] Phase 3: Approval in the app. Criterion 3. Review: standard. Proof: e2e approve, reassign and
+  change effort, plus a screenshot. Kept plain: the redesign comes later.
+- [ ] Phase 4: Headless dispatch, budgets and the ledger hook. Criteria 4 and 5. Review: strong (a
+  fresh-eyes reviewer; security and process supervision). Proof:
+  - e2e against a fake `claude` binary for success, failure, budget kill, the daily cap and two
+    failures leading to the user
+  - one real headless run on a tiny docs ticket
+- [ ] Phase 5: End-to-end proof. Criterion 6. Review: the orchestrator checks the proof and the
+  ledger. Proof: three real tickets merged, a reroute and a failure return, with the ledger report
+  in `docs/proof/conductor-v1/`.
