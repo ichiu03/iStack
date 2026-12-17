@@ -1,4 +1,6 @@
 // Layer 6's done check, rule by rule, read from a fake GitHub through the same gh calls as for real.
+import { truncate } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type Approval, judge } from "../../ci/test-guard.ts";
 import {
@@ -53,6 +55,41 @@ const guardSays = (state: string, description: string) => (world: PrWorld) => {
 };
 
 describe("the done check", () => {
+  // GitHub filters runs by head_sha, but the check doesn't trust it to: a run for another commit
+  // must never stand in for the head's.
+  it("ignores a CI run GitHub returns for another commit", async () => {
+    const world = greenWorld();
+    const other = {
+      ...(world.runs[0] as PrWorld["runs"][number]),
+      id: 950,
+      head_sha: "b".repeat(40),
+    };
+    const base = prFakeGh(() => world);
+    const gh = async (args: string[]) => {
+      const answer = await base(args);
+      if (!args.some((one) => one.includes("/actions/runs?head_sha="))) return answer;
+      const runs = JSON.parse(answer) as { workflow_runs: unknown[] };
+      return JSON.stringify({ workflow_runs: [...runs.workflow_runs, other] });
+    };
+    const page = doneCheck(await readFacts(gh, PR_REPO, 5), ship());
+    expect(page.ci.summary).toMatch(/^run 900 /);
+  });
+
+  it.each(["abc", "A".repeat(40), `${HEAD}0`, ""])(
+    "refuses a head commit that isn't 40 hex digits: %j",
+    async (head) => {
+      const world = greenWorld();
+      world.pr.headRefOid = head;
+      await expect(
+        readFacts(
+          prFakeGh(() => world),
+          PR_REPO,
+          5,
+        ),
+      ).rejects.toThrow(/gh gave PR #5 no head commit/);
+    },
+  );
+
   it("all green with a ship verdict on the head: done, nothing flagged", async () => {
     const page = await check();
     expect(page).toMatchObject({ done: true, reasons: [], flags: [] });
@@ -101,6 +138,14 @@ describe("the done check", () => {
       (w) =>
         Object.assign(w.comments[0] as object, {
           body: "<!-- istack:ci-proof -->\n[CI run 800](x) on `bbbbbbb`",
+        }),
+      /proof comment is for an older commit/,
+    ],
+    [
+      "the proof comment is for the head but an older CI run",
+      (w) =>
+        Object.assign(w.comments[0] as object, {
+          body: "<!-- istack:ci-proof -->\n[CI run 899](x) on `aaaaaaa`: **success**.",
         }),
       /proof comment is for an older commit/,
     ],
@@ -184,6 +229,37 @@ describe("the done check", () => {
       },
     );
 
+    it.each([
+      ["a file whose name only ends the same", "engine/test/my-answer.test.ts"],
+      ["a folder whose name only ends the same", "engine/xtest/answer.test.ts"],
+    ])("a test name matches whole path segments, not %s", async (_n, file) => {
+      const page = await check((w) => {
+        w.files = [file];
+        w.pr.body = PR_BODY.replace("`engine/test/answer.test.ts`", "`test/answer.test.ts`");
+      });
+      expect(page.criteria[0]?.proof[0]).toMatchObject({
+        ok: false,
+        note: "not in the head commit",
+      });
+    });
+
+    // The artifact's zip is capped before download; this caps what it unzips to (a zip bomb).
+    it("a screenshot artifact that unzips too large proves nothing", async () => {
+      const world = greenWorld();
+      const base = prFakeGh(() => world);
+      const gh = async (args: string[]) => {
+        const answer = await base(args);
+        if (args[1] === "download") {
+          const dir = args[args.indexOf("-D") + 1] as string;
+          await truncate(join(dir, "answer-shows/answer.png"), 300 * 1024 * 1024); // sparse: no real disk
+        }
+        return answer;
+      };
+      const page = doneCheck(await readFacts(gh, PR_REPO, 5), ship());
+      expect(page.criteria[1]?.status).toBe("unproven");
+      expect(page.criteria[1]?.why).toMatch(/e2e-results artifact unzips to more than 200 MB/);
+    });
+
     it("a test counts only if the step that runs it passed", async () => {
       const page = await check((w) => {
         Object.assign(w.jobs[900]?.[0]?.steps?.[0] as object, { conclusion: "failure" });
@@ -214,22 +290,22 @@ describe("the done check", () => {
       expect(page.flags.join("\n")).toMatch(/C1 is inconclusive/);
     });
 
-    // Found on this PR's own run: a row listing the cases it tests ("…; inconclusive; …") was
-    // read as the worker marking it inconclusive.
+    // The word anywhere in the row keeps the criterion inconclusive: a false inconclusive only
+    // sends the PR to the user flagged, a missed one could count unclear proof as proven.
     it.each([
       "- C1 Inconclusive: it needs a merge. `engine/test/answer.test.ts`",
       "- C1 **inconclusive** `engine/test/answer.test.ts`",
       "- C1 `engine/test/answer.test.ts` passes. Inconclusive.",
       "| C1 | `engine/test/answer.test.ts` | inconclusive |",
-    ])("the PR marking C1 inconclusive keeps it so: %s", async (c1) => {
+      "- C1 `engine/test/answer.test.ts` \u2014 inconclusive",
+      "- C1 `engine/test/answer.test.ts` \u2013 inconclusive",
+      "- C1 `engine/test/answer.test.ts` (inconclusive)",
+      "- C1 `engine/test/answer.test.ts` \u26a0\ufe0finconclusive",
+      "- C1 `engine/test/answer.test.ts` \ud83d\udfe1 inconclusive",
+      "- C1 `engine/test/answer.test.ts`. Status \u2014 inconclusive",
+      "- C1 `engine/test/answer.test.ts` covers proven; inconclusive; unmet.",
+    ])("the word inconclusive anywhere in C1's row keeps it so: %s", async (c1) => {
       expect(status(await check(row(c1)), "C1")).toBe("inconclusive");
-    });
-
-    it("a row that only names inconclusive as a case it covers isn't marked so", async () => {
-      const page = await check(
-        row("- C1 `engine/test/answer.test.ts` covers proven; inconclusive; unmet."),
-      );
-      expect(status(page, "C1")).toBe("proven");
     });
 
     it("rows without criterion numbers are matched by order, and that is flagged", async () => {
@@ -272,9 +348,25 @@ describe("the done check", () => {
       expect(page.reasons).toContain("C2 is unmet: the reviewer marks it unmet: nothing on screen");
     });
 
-    it("without one, the PR can be done but is flagged as unreviewed", async () => {
+    // Plan rule 4: a given verdict is ship on the head, so no verdict is never done.
+    it("without one, the PR is not done, though its gates pass", async () => {
       const page = await check(undefined, null);
-      expect(page).toMatchObject({ done: true, flags: ["no review verdict yet"], verdict: null });
+      expect(page).toMatchObject({
+        done: false,
+        gatesPass: true,
+        reasons: ["no review verdict yet"],
+        flags: [],
+        verdict: null,
+      });
+    });
+
+    it("without one and with a failing gate, the gates don't pass either", async () => {
+      const page = await check(
+        (w) => Object.assign(w.runs[0] as object, { conclusion: "failure" }),
+        null,
+      );
+      expect(page).toMatchObject({ done: false, gatesPass: false });
+      expect(page.reasons).toContain("no review verdict yet");
     });
   });
 });

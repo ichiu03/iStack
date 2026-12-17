@@ -69,6 +69,8 @@ function criterion(c: CriterionEvidence): HTMLElement {
 }
 
 function result(page: EvidencePage): [string, string] {
+  if (!page.done && page.gatesPass && page.verdict === null)
+    return ["unreviewed", "Gates pass, not reviewed"];
   if (!page.done) return ["not-done", "Not done"];
   return page.flags.length ? ["flagged", "Done, flagged"] : ["done", "Done"];
 }

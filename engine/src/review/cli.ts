@@ -18,6 +18,13 @@ const gate = (name: string, { state, summary, link }: Gate) =>
 const list = (title: string, items: string[]) =>
   items.length === 0 ? [] : [`${title}:`, ...items.map((item) => `  - ${item}`)];
 
+function result(page: EvidencePage): string {
+  if (page.done) return page.flags.length ? "DONE, flagged" : "DONE";
+  return page.gatesPass && page.verdict === null
+    ? "NOT DONE: gates pass, not reviewed"
+    : "NOT DONE";
+}
+
 /** The page as text for a terminal. Its PR text is already plain (see `plain` in done-check.ts). */
 export function renderText(page: EvidencePage): string {
   const { pr, ticket, verdict } = page;
@@ -35,7 +42,7 @@ export function renderText(page: EvidencePage): string {
     `PR #${pr.number}: ${pr.title} (${pr.link})`,
     `Head ${pr.head}`,
     ticket ? `Ticket #${ticket.number}: ${ticket.title} (${ticket.link})` : "Ticket: none",
-    `Result: ${page.done ? "DONE" : "NOT DONE"}${page.done && page.flags.length ? ", flagged" : ""}`,
+    `Result: ${result(page)}`,
     ...list("Reasons", page.reasons),
     ...list("Flags", page.flags),
     gate("CI", page.ci),

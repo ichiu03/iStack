@@ -3,7 +3,7 @@
 // `test-guard` status, CI's proof comment, and, only when the PR names them, the head's files and
 // the screenshots in CI's `e2e-results`. Every `gh` command that takes `-R` gets it; `gh api` takes
 // none, so its endpoints start `repos/<owner>/<name>/`. All of it is untrusted data.
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -90,6 +90,19 @@ async function headFiles(get: ReturnType<typeof api>, head: string): Promise<str
   return tree.filter((entry) => entry.type === "blob").map((entry) => entry.path);
 }
 
+/**
+ * What an artifact may unzip to. gh does the unzipping, so this can't stop a zip bomb filling the
+ * disk while it runs (the zip itself is capped first); it stops one being read as proof.
+ */
+const MAX_UNZIPPED_BYTES = 200 * 2 ** 20;
+const MAX_UNZIPPED_FILES = 10_000;
+
+async function unzippedBytes(dir: string, files: string[]) {
+  let total = 0;
+  for (const file of files) total += (await lstat(join(dir, file))).size;
+  return total;
+}
+
 /** The files in CI's `e2e-results` artifact on that run, downloaded to a temp folder and deleted. */
 async function screenshots(gh: Gh, get: ReturnType<typeof api>, runId: number) {
   const { artifacts } = await get<{
@@ -104,6 +117,14 @@ async function screenshots(gh: Gh, get: ReturnType<typeof api>, runId: number) {
   try {
     await gh(["run", "download", String(runId), "-n", E2E_ARTIFACT, "-D", dir]);
     const files = (await readdir(dir, { recursive: true })).map((file) => file.replace(/\\/g, "/"));
+    if (
+      files.length > MAX_UNZIPPED_FILES ||
+      (await unzippedBytes(dir, files)) > MAX_UNZIPPED_BYTES
+    ) {
+      return {
+        error: `the ${E2E_ARTIFACT} artifact unzips to more than ${MAX_UNZIPPED_BYTES / 2 ** 20} MB`,
+      };
+    }
     return { artifactId: artifact.id, files };
   } finally {
     await rm(dir, { recursive: true, force: true });

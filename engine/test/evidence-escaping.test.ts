@@ -104,8 +104,8 @@ describe("hostile PR text", () => {
     expect(plain("a\nb", 10, true)).toBe("a\nb");
   });
 
-  it("in a PR whose page is fine otherwise still leaves the PR done", async () => {
+  it("in a PR whose page is fine otherwise still leaves its gates passing", async () => {
     const result: EvidencePage = await page(hostileWorld());
-    expect(result.reasons).toEqual([]);
+    expect(result).toMatchObject({ gatesPass: true, reasons: ["no review verdict yet"] });
   });
 });

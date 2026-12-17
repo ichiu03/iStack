@@ -138,6 +138,36 @@ describe("a PR body's proof rows", () => {
     expect(matchRows(criteria, ["Mentions C2 midway", "b"]).byId).toBe(false);
   });
 
+  it("expand ranges of criteria (C1–C2, C3-C4) to each criterion in them", () => {
+    const criteria = [1, 2, 3, 4].map((n) => ({ id: `C${n}`, text: "x", check: null }));
+    const { claims } = matchRows(criteria, ["- C1\u2013C2: x", "- C3-C4: y"]);
+    expect([...claims.keys()]).toEqual(["C1", "C2", "C3", "C4"]);
+    expect(claims.get("C2")).toBe("- C1\u2013C2: x");
+    expect(claims.get("C4")).toBe("- C3-C4: y");
+  });
+
+  // A fenced example (in a hint, or quoting a template) is not the PR's own proof.
+  it("skip fenced code blocks, both for the section heading and for its rows", () => {
+    const fenced = [
+      "## What and why",
+      "```md",
+      "## Done criteria and proof",
+      "- C1 `engine/test/fake.test.ts` passes.",
+      "```",
+      "## Done criteria and proof",
+      "- C1 real: `engine/test/answer.test.ts`.",
+      "~~~",
+      "- C2 `engine/test/fake.test.ts`",
+      "~~~",
+      "- C2 shown: `answer.png`.",
+      "## Test changes",
+    ].join("\n");
+    expect(proofRows(fenced)).toEqual([
+      "C1 real: `engine/test/answer.test.ts`.",
+      "C2 shown: `answer.png`.",
+    ]);
+  });
+
   it("come with the Test changes section, as written", () => {
     expect(testChanges(pr56)).toMatch(/^- Added `app\/test\/free-port\.test\.ts`/);
     expect(testChanges(pr56)).toMatch(/No existing test was changed\.$/);

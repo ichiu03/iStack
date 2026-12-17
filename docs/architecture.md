@@ -152,15 +152,16 @@ process calls the engine.
   (`POST /conductor/sync`, `POST /conductor/route`, `POST /conductor/requeue`),
   `pnpm conductor sync|route`. See "Conductor" below.
 - Done check and evidence page (Layer 6, `docs/plans/reviewer-v1.md` section 4):
-  `engine/src/review/`, `engine/src/server.ts` (`GET /evidence?pr=<n>`), `pnpm done-check --pr <n>
+  `engine/src/review/`, `engine/src/server.ts` (`POST /evidence {pr}`, a JSON body so no web page can start it), `pnpm done-check --pr <n>
   [--verdict <file>] [--json]`, and the Evidence section of the app (`app/src/evidence.ts`). Plain
   code, no model. A PR is done (ready for the user) when on its head: CI's run of `ci.yml` (found
   by path through the Actions API) succeeded; `test-guard` succeeded; CI's proof comment is for
   that head (and run); the PR closes exactly one ticket of the repo, with done criteria; no
-  criterion is `unmet` by the verdict; and a given verdict is `ship` on that head and fits the
-  schema. Flags go with a done PR to the user: the guard failing only for want of
-  `tests-approved` (its two "add the label" messages, kept in step with `ci/test-guard.ts` by a
-  test), unproven or inconclusive criteria, rows matched by order, no verdict yet.
+  criterion is `unmet` by the verdict; and a verdict is given, fits the schema and is `ship` on
+  that head. With no verdict the PR isn't done; `gatesPass` says whether everything else holds
+  (shown as "Gates pass, not reviewed"). Flags go with a done PR to the user: the guard failing
+  only for want of `tests-approved` (its two "add the label" messages, kept in step with
+  `ci/test-guard.ts` by a test), unproven or inconclusive criteria, rows matched by order.
   - Criteria are the ticket's `### Done criteria` checklist, numbered C1, C2, … The PR body's
     "Done criteria and proof" rows (its first table, else its top-level list items) are matched by
     the criterion numbers they start with ("C2, C3: …"; later mentions don't count), else by
@@ -168,8 +169,15 @@ process calls the engine.
     whose CI step passed (`pnpm test` for `*.test.ts` and `test-*.sh`, `pnpm e2e` for
     `*.spec.ts`; job-level until plan phase 4), a code span naming a CI job or step that passed,
     or a screenshot in CI's `e2e-results` (downloaded with `gh run download` only then). Every
-    named proof must check out. A row marking itself inconclusive (the word at its start, after a
-    full stop, colon or table bar, or in bold) stays inconclusive, never proven.
+    named proof must check out. The word "inconclusive" anywhere in a row keeps its criterion
+    inconclusive, never proven (a false inconclusive is the safe mistake).
+  - Known gap until conductor phase 4 (PR #39): the ticket is the one the PR body closes, not
+    checked against the ticket the conductor routed; a worker could name an easier ticket of the
+    same repo (TODO in `ticketProblem`, `engine/src/review/done-check.ts`).
+  - Screenshots: the `e2e-results` zip is capped at 50 MB before download and what gh unzips at
+    200 MB and 10,000 files after; gh does the unzipping, so the second cap can't stop a zip bomb
+    filling the disk while it runs, only it being read as proof.
+  - Proof rows: fenced code blocks are skipped; `C1–C3` and `C1-C3` ranges name each criterion.
   - gh: `-R` on every command that takes it; `gh api` has no `-R`, so its endpoints start
     `repos/<owner>/<name>/`. The engine's route has no verdict until the reviewer is wired in.
 - Approval view: `app/static/index.html`, `app/src/approvals.ts`, `engine/src/server.ts`

@@ -25,6 +25,7 @@ import type { ReviewResult } from "./verdict.ts";
  * labelled, and labelled at a commit protected changes have since moved past. engine/test keeps
  * them in step with the guard's own messages.
  */
+const NO_VERDICT = "no review verdict yet";
 const NEEDS_LABEL = /(?:add the tests-approved label|add it again) to pass this check\.$/;
 
 /** The commands CI runs each kind of test file with; a test counts when that step passed. */
@@ -228,7 +229,12 @@ function criterionEvidence(
   };
 }
 
-/** Why the PR's ticket can't give criteria, or null when it can. */
+/**
+ * Why the PR's ticket can't give criteria, or null when it can.
+ * TODO(conductor phase 4, PR #39): check the ticket against the one the conductor routed this PR
+ * from. Until then the ticket is whichever one the PR body says it closes, so a worker could point
+ * its PR at an easier ticket of the same repo; the user sees which ticket it is on the page.
+ */
 function ticketProblem(facts: PrFacts, criteria: Criterion[]): string | null {
   if (facts.closes.length === 0)
     return "the PR closes no ticket, so it has no done criteria to check";
@@ -278,12 +284,14 @@ export function doneCheck(
   const ci = ciGate(facts, link);
   const guard = guardGate(facts, link);
   const comment = proofComment(facts, link);
-  const reasons = [
+  const gateReasons = [
     ...gateProblems(ci, guard, comment),
     ...[ticketProblem(facts, criteria)].filter((one) => one !== null),
     ...evidence.filter((c) => c.status === "unmet").map((c) => `${c.id} is unmet: ${c.why}`),
-    ...(verdict === null ? [] : [verdictProblem(verdict, head)].filter((one) => one !== null)),
   ];
+  // Plan rule 4: a given verdict must be ship on the head, and with none the PR isn't done.
+  const reviewReason = verdict === null ? NO_VERDICT : verdictProblem(verdict, head);
+  const reasons = reviewReason === null ? gateReasons : [...gateReasons, reviewReason];
   const flags = [
     ...(guard.state === "needs-label" ? [`needs your test approval: ${guard.summary}`] : []),
     ...evidence
@@ -294,7 +302,6 @@ export function doneCheck(
           "the PR names no criterion numbers (C1, C2, …), so its rows were matched to criteria by order",
         ]
       : []),
-    ...(verdict === null ? ["no review verdict yet"] : []),
   ];
   return {
     repo,
@@ -306,6 +313,7 @@ export function doneCheck(
       link: link.issue(facts.ticket.number),
     },
     done: reasons.length === 0,
+    gatesPass: gateReasons.length === 0,
     reasons,
     flags,
     ci,

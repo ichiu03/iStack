@@ -232,6 +232,11 @@ export interface EvidencePage {
   ticket: { number: number; title: string; goal: string; link: string } | null;
   /** Ready for the user. Flags still go with it; reasons say why it isn't. */
   done: boolean;
+  /**
+   * Everything but the review passes: CI, the guard, the proof comment, the ticket and its
+   * criteria. Not done all the same until a ship verdict on the head (plan rule 4).
+   */
+  gatesPass: boolean;
   reasons: string[];
   flags: string[];
   ci: Gate;
@@ -281,9 +286,10 @@ export interface EvidencePage {
  *   On others:
  *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`
  *   - POST conductorRequeue {repo, number}: a `needs_user` ticket back to `new`, for routing again
- * - GET `${evidence}?pr=<n>`: EvidencePage, Layer 6's done check on that PR of the engine's repo,
- *   read from GitHub through gh (no review verdict yet: the reviewer comes later); 400 for a bad
- *   number, 500 with gh's error when it fails
+ * - POST evidence {pr}: EvidencePage, Layer 6's done check on that PR of the engine's repo, read
+ *   from GitHub through gh (no review verdict until the reviewer lands, so never done yet); 400 for
+ *   a bad number, 500 with gh's error when it fails. A POST with a JSON body so that no web page
+ *   can make the engine run gh with the user's login (a GET could come from an <img>).
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {

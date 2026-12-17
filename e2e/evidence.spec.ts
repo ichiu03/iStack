@@ -74,8 +74,8 @@ test("the evidence view shows a PR's criteria, proof, gates and result, PR text 
   await check(5);
 
   const view = page.getByTestId("evidence");
-  await expect(view).toHaveAttribute("data-state", "flagged");
-  await expect(page.getByTestId("evidence-result")).toHaveText("Done, flagged");
+  await expect(view).toHaveAttribute("data-state", "unreviewed");
+  await expect(page.getByTestId("evidence-result")).toHaveText("Gates pass, not reviewed");
   const criteria = page.getByTestId("evidence-criteria");
   await expect(criteria.locator('[data-criterion="C1"]')).toHaveAttribute(
     "data-status",
@@ -83,7 +83,7 @@ test("the evidence view shows a PR's criteria, proof, gates and result, PR text 
   );
   await expect(criteria.locator('[data-criterion="C2"]')).toHaveAttribute("data-status", "proven");
   await expect(page.getByTestId("evidence-flags")).toContainText("C1 is unproven");
-  await expect(page.getByTestId("evidence-flags")).toContainText("no review verdict yet");
+  await expect(page.getByTestId("evidence-reasons")).toContainText("no review verdict yet");
   await expect(view).toContainText("CI: success run 900 concluded success");
   await expect(view).toContainText("test-guard: success No existing tests or checks changed.");
 
@@ -108,7 +108,7 @@ test("a PR whose CI failed shows not done, with the reason, after GitHub changes
   const world = greenWorld();
   const { page, check, rewrite } = await open(world);
   await check(5);
-  await expect(page.getByTestId("evidence-result")).toHaveText("Done, flagged");
+  await expect(page.getByTestId("evidence-result")).toHaveText("Gates pass, not reviewed");
 
   Object.assign(world.runs[0] as object, { conclusion: "failure" });
   await rewrite(world);

@@ -13,7 +13,7 @@ let server: Server | undefined;
 
 afterEach(() => server?.close());
 
-async function engine() {
+async function engine(watch: (args: string[]) => void = () => {}) {
   const settingsFile = await tempSettingsFile();
   const dir = join(settingsFile, "..");
   server = await startEngine({
@@ -22,35 +22,74 @@ async function engine() {
     ledgerFile: join(dir, "ledger.jsonl"),
     registryFile: join(dir, "agents.yaml"),
     ticketsFile: join(dir, "conductor.db"),
-    gh: prFakeGh(greenWorld),
+    gh: (args) => {
+      watch(args);
+      return prFakeGh(greenWorld)(args);
+    },
     repo: PR_REPO,
     build: "test",
   });
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-describe("GET /evidence", () => {
+/** POST /evidence with `pr` in a JSON body, the way the app asks. */
+const ask = async (pr: unknown) =>
+  fetch(`${await engine()}${ROUTES.evidence}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ pr }),
+  });
+
+describe("POST /evidence", () => {
   it("answers the done check on that PR of the engine's repo", async () => {
-    const res = await fetch(`${await engine()}${ROUTES.evidence}?pr=5`);
+    const res = await ask(5);
     expect(res.status).toBe(200);
     const page = (await res.json()) as EvidencePage;
     expect(page).toMatchObject({
       repo: PR_REPO,
       pr: { number: 5, head: HEAD, link: `https://github.com/${PR_REPO}/pull/5` },
-      done: true,
-      flags: ["no review verdict yet"],
+      done: false,
+      gatesPass: true,
+      reasons: ["no review verdict yet"],
     });
   });
 
-  it.each(["", "abc", "0", "-1", "1.5"])("answers 400 for pr=%j", async (pr) => {
-    const res = await fetch(`${await engine()}${ROUTES.evidence}?pr=${pr}`);
+  it.each<unknown>(["5", "abc", 0, -1, 1.5, null])("answers 400 for pr=%j", async (pr) => {
+    const res = await ask(pr);
     expect(res.status).toBe(400);
   });
 
   it("answers 500 with gh's error for a PR GitHub doesn't have", async () => {
-    const res = await fetch(`${await engine()}${ROUTES.evidence}?pr=99`);
+    const res = await ask(99);
     expect(res.status).toBe(500);
     expect(((await res.json()) as { error: string }).error).toMatch(/Could not resolve/);
+  });
+
+  // The check runs gh with the user's login, so a web page must not be able to start one: an
+  // <img> or link sends a GET, and a cross-site form can only send form or text bodies; a JSON
+  // body from another origin needs a CORS preflight, which the engine never grants.
+  it.each<[string, RequestInit, number]>([
+    ["a GET, as an <img> or link sends", { method: "GET" }, 404],
+    [
+      "a POST with a form body, as a cross-site form sends",
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: "pr=5",
+      },
+      415,
+    ],
+    [
+      "a POST with a text body",
+      { method: "POST", headers: { "content-type": "text/plain" }, body: '{"pr":5}' },
+      415,
+    ],
+  ])("refuses %s, and never runs gh", async (_name, init, code) => {
+    const calls: string[][] = [];
+    const url = await engine((args) => calls.push(args));
+    const res = await fetch(`${url}${ROUTES.evidence}?pr=5`, init);
+    expect(res.status).toBe(code);
+    expect(calls).toEqual([]);
   });
 });
 

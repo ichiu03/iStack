@@ -261,15 +261,16 @@ const postEffort = decision(async (store, key, { effort }) => {
   return changeEffort(store, key, effort as Effort);
 });
 
-/** The done check on `?pr=<n>`, a PR of the engine's repo; no review verdict until the reviewer lands. */
-async function getEvidence(
-  _req: IncomingMessage,
-  res: ServerResponse,
-  options: EngineOptions,
-  url: URL,
-) {
-  const pr = Number(url.searchParams.get("pr"));
-  if (!Number.isSafeInteger(pr) || pr <= 0)
+/**
+ * The done check on `{pr}`, a PR of the engine's repo; no review verdict until the reviewer lands.
+ * A POST with a JSON body, never a GET: it runs gh with the user's login, and a web page can send
+ * a GET (an <img>) but not a JSON body (readJson) to 127.0.0.1.
+ */
+async function postEvidence(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  const body = await readJson(req, res);
+  if (!body) return;
+  const { pr } = body;
+  if (typeof pr !== "number" || !Number.isSafeInteger(pr) || pr <= 0)
     return send(res, 400, { error: "pr must be a PR number" });
   send(res, 200, doneCheck(await readFacts(options.gh, options.repo, pr)));
 }
@@ -305,7 +306,7 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorSendBack}`]: decision(async (store, key) =>
     sendBack(store, key, new Date()),
   ),
-  [`GET ${ROUTES.evidence}`]: getEvidence,
+  [`POST ${ROUTES.evidence}`]: postEvidence,
 };
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {

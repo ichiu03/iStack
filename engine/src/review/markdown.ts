@@ -43,8 +43,28 @@ function withoutComments(text: string): string {
   }
 }
 
-/** The body as lines, without HTML comments. */
-const lines = (body: string) => withoutComments(body).replace(/\r\n?/g, "\n").split("\n");
+/** The lines outside fenced code blocks (``` or ~~~, closed by a fence of the same kind and length or more). */
+function withoutFences(all: string[]): string[] {
+  const kept: string[] = [];
+  let fence: string | null = null;
+  for (const line of all) {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence === null && mark) fence = mark;
+    else if (
+      fence !== null &&
+      mark?.[0] === fence[0] &&
+      mark.length >= fence.length &&
+      line.trim() === mark
+    )
+      fence = null;
+    else if (fence === null) kept.push(line);
+  }
+  return kept;
+}
+
+/** The body as lines, without HTML comments or fenced code blocks. */
+const lines = (body: string) =>
+  withoutFences(withoutComments(body).replace(/\r\n?/g, "\n").split("\n"));
 
 /** The lines under `heading` (`### Goal`), up to the next heading at its level or above; null if none. */
 export function section(body: string, heading: string): string[] | null {
@@ -117,25 +137,37 @@ export function proofRows(prBody: string): string[] {
 export const testChanges = (prBody: string) =>
   (section(prBody, "## Test changes") ?? []).join("\n").trim();
 
-/** Markup a row may start with: list marks, bold, a table cell's bar. */
-const LEAD = /^[\s*_#|>-]*((?:C[1-9][0-9]*)(?:\s*(?:,|&|\/|and)\s*C[1-9][0-9]*)*)\b/;
+/** Markup a row may start with (list marks, bold, a table cell's bar), then its criterion numbers. */
+const LEAD =
+  /^[\s*_#|>-]*((?:C[1-9][0-9]{0,2})(?:\s{0,3}(?:,|&|\/|and|-|\u2013|\u2014)\s{0,3}C[1-9][0-9]{0,2})*)\b/;
 
-/** The criterion numbers a row starts with ("C2, C3: …"); ones it mentions later don't count. */
-const leadingIds = (row: string) => LEAD.exec(row)?.[1] ?? "";
+/** The criterion numbers a row starts with ("C2, C3: …", "C1–C3: …"); later mentions don't count. */
+function leadingIds(row: string): string[] {
+  const lead = LEAD.exec(row)?.[1] ?? "";
+  const ids: string[] = [];
+  for (const [, from, dash, to] of lead.matchAll(
+    /C([0-9]+)(?:\s*([-\u2013\u2014])\s*(?=C([0-9]+)))?/g,
+  )) {
+    ids.push(`C${from}`);
+    // A range: the numbers between this one and the next, which the next match adds itself.
+    for (let n = Number(from) + 1; dash && n < Math.min(Number(to), Number(from) + 50); n++)
+      ids.push(`C${n}`);
+  }
+  return ids;
+}
 
 /**
- * The row marks its criterion inconclusive: the word as its own status, at the row's start (after
- * its criterion numbers), after a full stop, colon or table bar, or in bold; not in passing.
+ * The row marks its criterion inconclusive: the word anywhere in it, in any markup. A false
+ * inconclusive only flags the PR; a missed one could let unclear proof count as proven.
  */
-export const markedInconclusive = (row: string) =>
-  /(?:^[\s*_|-]*|[.:|]\s*|\*\*)inconclusive\b/i.test(row.replace(LEAD, ""));
+export const markedInconclusive = (row: string) => /inconclusive/i.test(row);
 
 /**
  * Each criterion's row: the rows that start with its number (`C2`) when any row starts with one,
  * else the row in the same place (the first row for C1). `byId` says which.
  */
 export function matchRows(criteria: Criterion[], rows: string[]) {
-  const named = (row: string) => [...leadingIds(row).matchAll(/C[1-9][0-9]*/g)].map((m) => m[0]);
+  const named = leadingIds;
   const ids = new Set(criteria.map((c) => c.id));
   const byId = rows.some((row) => named(row).some((id) => ids.has(id)));
   const claims = new Map<string, string>();

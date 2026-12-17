@@ -187,4 +187,4 @@ export const decide = (url: string, decision: Decision, key: TicketKey, extra: o
 
 /** Layer 6's done check on one PR, as the engine reads it from GitHub. */
 export const getEvidence = (url: string, pr: number) =>
-  call<EvidencePage>(url, `${ROUTES.evidence}?pr=${encodeURIComponent(pr)}`);
+  call<EvidencePage>(url, ROUTES.evidence, { pr }, "POST");
