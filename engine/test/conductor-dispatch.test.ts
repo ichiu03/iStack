@@ -589,8 +589,12 @@ describe("how a run ends", RUNS, () => {
   });
 
   it("starts no run whose worktree git keeps somewhere the sandbox wasn't told", async () => {
-    // A stale folder of git's for an old worktree of that name: git names the new one otherwise.
-    await mkdir(join(w.checkout, ".git", "worktrees", "issue-7-1"), { recursive: true });
+    // git's folder for an old, locked worktree of that name (git never prunes a locked one):
+    // git names the new one's folder otherwise.
+    const old = join(w.checkout, ".git", "worktrees", "issue-7-1");
+    await mkdir(old, { recursive: true });
+    await writeFile(join(old, "gitdir"), `${join(w.dir, "elsewhere", ".git")}\n`);
+    await writeFile(join(old, "locked"), "on a drive that isn't mounted\n");
     await approve(7);
     const attempt = await runToEnd(7);
     expect(attempt.outcome).toBe("unstarted");
@@ -824,7 +828,8 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
   it("never forces a push over a branch that moved on GitHub", async () => {
     const git = (...args: string[]) =>
       String(execFileSync("git", ["-C", w.checkout, ...args])).trim();
-    const other = git("commit-tree", "HEAD^{tree}", "-m", "someone else's");
+    const me = ["-c", "user.name=test", "-c", "user.email=test@example.com"];
+    const other = git(...me, "commit-tree", "HEAD^{tree}", "-m", "someone else's");
     git("push", "-q", "origin", `${other}:refs/heads/${BRANCH}`);
     await approve(7);
     const attempt = await runToEnd(7);
