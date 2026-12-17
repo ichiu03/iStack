@@ -258,3 +258,4 @@ export async function buildId(dir: string): Promise<string> {
   for (const name of files) hash.update(name).update(await readFile(join(dir, name)));
   return hash.digest("hex").slice(0, 16);
 }
+// proof run 14: second push
