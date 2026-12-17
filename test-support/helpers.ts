@@ -6,12 +6,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Health } from "../engine/src/api.ts";
 
+// Below every OS's ephemeral range (Linux's starts at 32768, macOS's and Windows' at 49152), which
+// is where the OS picks a port for anything that binds port 0.
+const FIRST_PORT = 20_000;
+const LAST_PORT = 32_767;
+
+/**
+ * A port nothing listens on, for an engine the test starts later. It comes from outside the
+ * ephemeral range: between this check and the engine binding it, every Electron launch binds
+ * port 0 twice (Playwright's --inspect=0 and --remote-debugging-port=0), and an ephemeral port
+ * could go to one of those, which the app then reports as "not the iStack engine".
+ */
 export async function freePort(): Promise<number> {
-  const probe = createServer().listen(0, "127.0.0.1");
-  await new Promise((done) => probe.once("listening", done));
-  const { port } = probe.address() as { port: number };
-  await new Promise((done) => probe.close(done));
-  return port;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const port = FIRST_PORT + Math.floor(Math.random() * (LAST_PORT - FIRST_PORT + 1));
+    const probe = createServer();
+    const free = await new Promise<boolean>((done) => {
+      probe.once("error", () => done(false));
+      probe.listen(port, "127.0.0.1", () => done(true));
+    });
+    if (free) {
+      await new Promise((done) => probe.close(done));
+      return port;
+    }
+  }
+  throw new Error(`No free port between ${FIRST_PORT} and ${LAST_PORT}`);
 }
 
 /** A settings file path in a fresh temp folder; the file itself doesn't exist yet. */
