@@ -1,0 +1,261 @@
+// The reviewer port (docs/plans/reviewer-v1.md, "The reviewer port"): what every reviewer adapter is
+// given and answers, and `runReview`, the engine's side of it: CI red stands in for a review, the
+// adapter's answer is checked against the schema, the fixed verdict rule is applied, and anything
+// that goes wrong is `error`, never `ship`. Nothing outside an adapter knows which reviewer ran.
+import { readFile } from "node:fs/promises";
+import { changedLines } from "./diff.ts";
+import {
+  type CriterionResult,
+  type Finding,
+  LIMITS,
+  type ReviewerOutput,
+  type ReviewResult,
+  reviewerOutputErrors,
+  reviewResultErrors,
+  type Verdict,
+} from "./result.ts";
+
+export interface CiStep {
+  number: number;
+  name: string;
+  conclusion: string | null;
+}
+
+export interface CiJob {
+  id: number;
+  name: string;
+  conclusion: string | null;
+  steps: CiStep[];
+}
+
+/**
+ * CI's results for the head commit, read from the Actions API by workflow path: `green` only when
+ * its run concluded `success`; `pending` while it runs; `missing` when no run is found.
+ */
+export interface CiResult {
+  state: "green" | "red" | "pending" | "missing";
+  runId: number | null;
+  conclusion: string | null;
+  jobs: CiJob[];
+}
+
+/** A done criterion from the ticket's "Done criteria" section, numbered `C1`, `C2`, ... */
+export interface Criterion {
+  id: string;
+  text: string;
+}
+
+export interface ReviewTicket {
+  number: number;
+  title: string;
+  goal: string;
+  why: string;
+  scope: string;
+  risk: string | null;
+  size: string | null;
+  criteria: Criterion[];
+}
+
+/** Everything a review is given, assembled by the engine, never by the reviewer. */
+export interface ReviewInput {
+  pr: {
+    repo: string;
+    number: number;
+    title: string;
+    body: string;
+    baseRef: string;
+    base: string;
+    head: string;
+    /** The diff base...head, as a file. */
+    diff: string;
+    /** A clean clone at the head commit, with no git folder; null for adapters that need none. */
+    clone: string | null;
+  };
+  ticket: ReviewTicket | null;
+  proof: {
+    ci: CiResult;
+    /** `test-guard`'s state on the head (`success`, `failure`, `pending`), or null when none. */
+    testGuard: string | null;
+    /** The PR body's sections, as the worker's claims. */
+    claims: { criteria: string | null; testChanges: string | null };
+  };
+  /** The worker's transcript tail, untrusted; adapters may ignore it. */
+  transcript: string | null;
+  /** `REVIEW.md` and `AGENTS.md` from the base branch, never from the PR's head. */
+  rules: { review: string | null; agents: string | null };
+  budget: { minutes: number; usd: number };
+  signal: AbortSignal;
+}
+
+/** An adapter's answer, before the engine checks it: `raw` should fit REVIEWER_OUTPUT_SCHEMA. */
+export interface AdapterAnswer {
+  raw: unknown;
+  model: string | null;
+  costUsd: number | null;
+}
+
+/** One reviewer. The engine speaks only this. */
+export interface Reviewer {
+  /** Short and lowercase (`claude`, `fake`): the result's `adapter`. */
+  name: string;
+  review(input: ReviewInput): Promise<AdapterAnswer>;
+}
+
+/**
+ * The fixed verdict rule, so adapters that give no verdict of their own still fit: an adapter's
+ * own `block` (or `error`) stands; any `blocker` finding or `unmet` criterion is at least `fix`;
+ * `ship` needs no `blocker` or `major` finding and no `unmet` criterion.
+ */
+export function verdictByRule(
+  own: Verdict | null,
+  findings: Pick<Finding, "severity">[],
+  criteria: Pick<CriterionResult, "status">[],
+): Verdict {
+  if (own === "block" || own === "error") return own;
+  const serious = findings.some((f) => f.severity === "blocker" || f.severity === "major");
+  const unmet = criteria.some((c) => c.status === "unmet");
+  return own === "fix" || serious || unmet ? "fix" : "ship";
+}
+
+const notJudged = (criteria: Criterion[], why: string): CriterionResult[] =>
+  criteria.map(({ id }) => ({ id, status: "not-judged", proof: "", why }));
+
+/** Text cut to the schema's summary limits: three lines, LIMITS.summary characters. */
+export const shortSummary = (text: string) =>
+  text.split("\n").slice(0, 3).join("\n").slice(0, LIMITS.summary);
+
+const minutesSince = (start: number, now: number) => Math.round((now - start) / 600) / 100;
+
+/** A review that didn't complete: no findings, every criterion not judged, and why. */
+export function errorResult(input: ReviewInput, adapter: string, why: string): ReviewResult {
+  const criteria = notJudged(input.ticket?.criteria ?? [], "the review didn't complete");
+  const base = { findings: [], criteria, reviewedHead: input.pr.head, adapter };
+  return {
+    verdict: "error",
+    ...base,
+    summary: shortSummary(why),
+    model: null,
+    costUsd: null,
+    minutes: null,
+  };
+}
+
+/** CI red: `fix`, with a blocker per failing job naming its failing steps, and no review spent. */
+export function ciRedResult(input: ReviewInput): ReviewResult {
+  const { ci } = input.proof;
+  const failed = ci.jobs.filter(
+    (job) => job.conclusion !== "success" && job.conclusion !== "skipped",
+  );
+  const findings: Finding[] = failed.slice(0, LIMITS.findings).map((job) => {
+    const steps = job.steps
+      .filter((step) => step.conclusion === "failure")
+      .map((step) => step.name);
+    return {
+      file: null,
+      line: null,
+      severity: "blocker",
+      title: `CI job ${job.name} ended ${job.conclusion ?? "unfinished"}`.slice(0, LIMITS.title),
+      body: (steps.length ? `Failing steps: ${steps.join(", ")}` : "No failing step named.").slice(
+        0,
+        LIMITS.body,
+      ),
+      category: "ci-failure",
+    };
+  });
+  const summary = `CI is red on this head (run ${ci.conclusion ?? "unfinished"}): ${failed.length} job(s) failed. No AI review was run.`;
+  const criteria = notJudged(input.ticket?.criteria ?? [], "not reviewed: CI is red");
+  return {
+    ...{ verdict: "fix", findings, criteria, summary: shortSummary(summary) },
+    ...{ reviewedHead: input.pr.head, adapter: "ci", model: null, costUsd: 0, minutes: 0 },
+  };
+}
+
+/**
+ * The adapter's criteria lined up with the ticket's: one per ticket criterion, in its order; a
+ * criterion the adapter left out is `not-judged`, and one the ticket doesn't have is dropped.
+ */
+function lineUpCriteria(ticket: Criterion[], given: CriterionResult[]): CriterionResult[] {
+  const byId = new Map(given.map((one) => [one.id, one]));
+  return ticket.map(
+    ({ id }) =>
+      byId.get(id) ?? { id, status: "not-judged", proof: "", why: "the reviewer gave none" },
+  );
+}
+
+/** Each finding marked with whether its `file:line` is one of the diff's changed lines. */
+function markInDiff(findings: ReviewerOutput["findings"], diff: string): Finding[] {
+  const changed = changedLines(diff);
+  return findings.map((finding) => ({
+    ...finding,
+    inDiff:
+      finding.file !== null &&
+      finding.line !== null &&
+      Boolean(changed.get(finding.file)?.has(finding.line)),
+  }));
+}
+
+/** The adapter's answer as a ReviewResult, or the reason it isn't one. */
+function judge(
+  input: ReviewInput,
+  adapter: string,
+  answer: AdapterAnswer,
+  diff: string,
+  minutes: number,
+) {
+  const errors = reviewerOutputErrors(answer.raw);
+  if (errors.length)
+    return `the reviewer's answer failed the schema: ${errors.slice(0, 3).join("; ")}`;
+  const output = answer.raw as ReviewerOutput;
+  const findings = markInDiff(output.findings, diff);
+  const criteria = lineUpCriteria(input.ticket?.criteria ?? [], output.criteria);
+  const result: ReviewResult = {
+    ...{ verdict: verdictByRule(output.verdict, findings, criteria), findings, criteria },
+    ...{ summary: output.summary, reviewedHead: input.pr.head, adapter },
+    ...{ model: answer.model, costUsd: answer.costUsd, minutes },
+  };
+  const invalid = reviewResultErrors(result);
+  return invalid.length
+    ? `the result failed the schema: ${invalid.slice(0, 3).join("; ")}`
+    : result;
+}
+
+/**
+ * Reviews the PR in `input` with `reviewer`. CI red gives `fix` without calling the adapter; CI
+ * not finished (or not found) gives `error`, since nothing is reviewed without CI's results. The
+ * adapter gets the budget's minutes (its signal aborts past them); a throw, a timeout or an answer
+ * that fails the schema is `error`.
+ */
+export async function runReview(
+  reviewer: Reviewer,
+  input: ReviewInput,
+  now: () => number = Date.now,
+): Promise<ReviewResult> {
+  const { ci } = input.proof;
+  if (ci.state === "red") return ciRedResult(input);
+  if (ci.state !== "green") {
+    return errorResult(
+      input,
+      reviewer.name,
+      `CI hasn't finished on ${input.pr.head} (${ci.state}): no review without its results.`,
+    );
+  }
+  const start = now();
+  const timeout = AbortSignal.timeout(input.budget.minutes * 60_000);
+  const signal = AbortSignal.any([input.signal, timeout]);
+  try {
+    const answer = await reviewer.review({ ...input, signal });
+    const diff = await readFile(input.pr.diff, "utf8");
+    const judged = judge(input, reviewer.name, answer, diff, minutesSince(start, now()));
+    if (typeof judged !== "string") return judged;
+    return {
+      ...errorResult(input, reviewer.name, judged),
+      model: answer.model,
+      costUsd: answer.costUsd,
+    };
+  } catch (error) {
+    const why = timeout.aborted
+      ? `the review took over ${input.budget.minutes} min`
+      : (error as Error).message;
+    return errorResult(input, reviewer.name, `the review failed: ${why}`);
+  }
+}
