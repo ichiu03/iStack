@@ -1,12 +1,13 @@
-$ pnpm done-check --pr 56   # 2026-12-17T21:51Z, branch istack/done-check/claude-code
+$ pnpm done-check --pr 56   # 2026-12-17T23:51Z
 PR #56: Fix the e2e 'port in use by something that is not the iStack engine' flake (https://github.com/ichiu03/iStack/pull/56)
 Head 20b0718c57bd9757975c4ffab180fe37a1cc49f6
 Ticket #52: Fix the flaky e2e "Port is in use by something that is not the iStack engine" (https://github.com/ichiu03/iStack/issues/52)
-Result: DONE, flagged
+Result: NOT DONE: gates pass, not reviewed
+Reasons:
+  - no review verdict yet
 Flags:
   - C1 is unproven: its row names no test file, CI step or screenshot
   - the PR names no criterion numbers (C1, C2, …), so its rows were matched to criteria by order
-  - no review verdict yet
 CI: success. run 50124773498 concluded success (https://github.com/ichiu03/iStack/actions/runs/50124773498)
 test-guard: success. Approved by the user at 20b0718c57bd9757975c4ffab180fe37a1cc49f6. (https://github.com/ichiu03/iStack/actions/runs/50126178531)
 Proof comment: current (https://github.com/ichiu03/iStack/pull/56#issuecomment-7816289257)

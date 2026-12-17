@@ -1,11 +1,10 @@
-$ pnpm done-check --pr 35   # 2026-12-17T21:51Z, branch istack/done-check/claude-code
+$ pnpm done-check --pr 35   # 2026-12-17T23:51Z
 PR #35: Tests: cheaper slow tests, so a busy machine doesn't time them out (https://github.com/ichiu03/iStack/pull/35)
 Head bd8bd44050c6b88613e395f381ac413c37643947
 Ticket: none
 Result: NOT DONE
 Reasons:
   - the PR closes no ticket, so it has no done criteria to check
-Flags:
   - no review verdict yet
 CI: success. run 50120778871 concluded success (https://github.com/ichiu03/iStack/actions/runs/50120778871)
 test-guard: success. Approved by the user at bd8bd44050c6b88613e395f381ac413c37643947. (https://github.com/ichiu03/iStack/actions/runs/50121276713)

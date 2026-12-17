@@ -138,12 +138,12 @@ describe("a PR body's proof rows", () => {
     expect(matchRows(criteria, ["Mentions C2 midway", "b"]).byId).toBe(false);
   });
 
-  it("expand ranges of criteria (C1–C2, C3-C4) to each criterion in them", () => {
-    const criteria = [1, 2, 3, 4].map((n) => ({ id: `C${n}`, text: "x", check: null }));
-    const { claims } = matchRows(criteria, ["- C1\u2013C2: x", "- C3-C4: y"]);
-    expect([...claims.keys()]).toEqual(["C1", "C2", "C3", "C4"]);
-    expect(claims.get("C2")).toBe("- C1\u2013C2: x");
-    expect(claims.get("C4")).toBe("- C3-C4: y");
+  it("expand ranges of criteria (C1–C3, C4 - C6) to each criterion in them", () => {
+    const criteria = [1, 2, 3, 4, 5, 6].map((n) => ({ id: `C${n}`, text: "x", check: null }));
+    const { claims } = matchRows(criteria, ["- C1\u2013C3: x", "- C4 - C6: y"]);
+    expect([...claims.keys()]).toEqual(["C1", "C2", "C3", "C4", "C5", "C6"]);
+    expect(claims.get("C2")).toBe("- C1\u2013C3: x");
+    expect(claims.get("C5")).toBe("- C4 - C6: y");
   });
 
   // A fenced example (in a hint, or quoting a template) is not the PR's own proof.
