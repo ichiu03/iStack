@@ -29,9 +29,10 @@ describe("opening a fresh store from several processes at once", () => {
   }, 60_000);
 });
 
-// Holds a write lock on a store still in the default journal mode for a moment, then lets go.
+// Holds a write lock on a store still in the default journal mode for a moment, then lets go. Its
+// COMMIT must wait out the opener's brief read of the file, or under load it fails as locked.
 const HOLD = `import { DatabaseSync } from "node:sqlite";
-const db = new DatabaseSync(process.argv[1]);
+const db = new DatabaseSync(process.argv[1], { timeout: 10_000 });
 db.exec("BEGIN IMMEDIATE");
 console.log("locked");
 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);

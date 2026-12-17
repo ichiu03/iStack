@@ -281,7 +281,7 @@ describe("ticket state", () => {
   });
 });
 
-// A small seeded generator, so a failure names the seed that reproduces it. No dependency.
+// A small seeded generator, so a failure names the walk (seed) that reproduces it. No dependency.
 function random(seed: number) {
   let s = seed;
   return () => {
@@ -305,38 +305,41 @@ function randomWorld(next: () => number) {
   return world(...issues);
 }
 
-describe("sync idempotency (property)", () => {
+// Each walk syncs one store through a run of random worlds, so most syncs start from a store with
+// history: issues closed, reopened, relabelled or deleted since an earlier sync. 30 walks of 10
+// steps check idempotency 300 times, as 300 fresh stores did, while building a tenth of the stores
+// and running two syncs per check rather than three. That halved its work (about 0.13 s alone), but
+// 600 real SQLite syncs still took 3.2-5.1 s with other agents' tests running (load average
+// 50-110 on 8 cores), so it gets 20 s rather than Vitest's 5 s.
+describe("sync idempotency (property)", { timeout: 20_000 }, () => {
   it("syncing any list of issues twice equals syncing it once, and never deletes", async () => {
-    for (let seed = 1; seed <= 300; seed++) {
-      const next = random(seed);
+    const hour = 3_600_000;
+    for (let walk = 1; walk <= 30; walk++) {
+      const next = random(walk);
       const local = openStore(":memory:");
-      const before = randomWorld(next);
-      const after = randomWorld(next);
-      await syncTickets(
-        local,
-        fakeGh(() => before),
-        R,
-        T0,
-      );
-      const known = local.tickets().map((t) => t.number);
-      const once = await syncTickets(
-        local,
-        fakeGh(() => after),
-        R,
-        T1,
-      );
-      const twice = await syncTickets(
-        local,
-        fakeGh(() => after),
-        R,
-        T2,
-      );
-      const context = `seed ${seed}`;
-      expect(twice, context).toEqual({ repo: R, added: [], updated: [], tickets: once.tickets });
-      expect(
-        once.tickets.map((t) => t.number),
-        context,
-      ).toEqual(expect.arrayContaining(known));
+      for (let step = 0; step < 10; step++) {
+        const github = randomWorld(next);
+        const known = local.tickets().map((t) => t.number);
+        const at = (hours: number) => new Date(T0.getTime() + (2 * step + hours) * hour);
+        const once = await syncTickets(
+          local,
+          fakeGh(() => github),
+          R,
+          at(0),
+        );
+        const twice = await syncTickets(
+          local,
+          fakeGh(() => github),
+          R,
+          at(1),
+        );
+        const context = `walk ${walk} step ${step}`;
+        expect(twice, context).toEqual({ repo: R, added: [], updated: [], tickets: once.tickets });
+        expect(
+          once.tickets.map((t) => t.number),
+          context,
+        ).toEqual(expect.arrayContaining(known));
+      }
       local.close();
     }
   });
