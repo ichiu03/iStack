@@ -42,20 +42,47 @@ export interface EnsureOptions {
 }
 
 const POLL_MS = 100;
+const TICK_MS = 50;
+
+/**
+ * Times out after timeoutMs in which the event loop was free to read an answer. Time it spent
+ * stalled (a busy main process on a loaded machine) doesn't count: when the loop wakes, timers run
+ * before waiting I/O is read, so a plain timer would fire first and a live engine would look
+ * foreign. It fires only on a tick that came on time, so the last I/O has been read.
+ */
+function awakeTimeout(timeoutMs: number) {
+  const controller = new AbortController();
+  let awake = 0;
+  let last = performance.now();
+  const ticker = setInterval(() => {
+    const gap = performance.now() - last;
+    last += gap;
+    awake += Math.min(gap, TICK_MS);
+    if (awake >= timeoutMs && gap < 2 * TICK_MS) {
+      controller.abort(new DOMException(`No answer within ${timeoutMs} ms`, "TimeoutError"));
+    }
+  }, TICK_MS);
+  return { signal: controller.signal, clear: () => clearInterval(ticker) };
+}
 
 /**
  * The engine's health; null if nothing listens; "foreign" if something else holds the port,
  * including something that accepts connections but never answers.
  */
 async function probe(url: string, timeoutMs: number): Promise<Health | "foreign" | null> {
-  let res: Response;
+  const timeout = awakeTimeout(timeoutMs);
   try {
-    res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(timeoutMs) });
-  } catch (error) {
-    return (error as Error).name === "TimeoutError" ? "foreign" : null;
+    let res: Response;
+    try {
+      res = await fetch(`${url}/health`, { signal: timeout.signal });
+    } catch (error) {
+      return (error as Error).name === "TimeoutError" ? "foreign" : null;
+    }
+    const body = (await res.json().catch(() => null)) as Partial<Health> | null;
+    return body?.name === ENGINE_NAME ? (body as Health) : "foreign";
+  } finally {
+    timeout.clear();
   }
-  const body = (await res.json().catch(() => null)) as Partial<Health> | null;
-  return body?.name === ENGINE_NAME ? (body as Health) : "foreign";
 }
 
 /** Polls check until it returns something other than undefined, or the time runs out. */

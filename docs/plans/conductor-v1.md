@@ -130,3 +130,20 @@ Each phase is one ticket filed through Alfred and built in its own worktree sess
     paths can't double-dispatch. Met another way: `claimRun` re-reads and moves the ticket in one
     `BEGIN IMMEDIATE` transaction (`engine/test/conductor-dispatch-race.test.ts`).
   - Decide whether retries (`running → awaiting_approval`) get their own attempt rows.
+
+## Queued after phase 4: agents as plug-ins (the user, 2026-12-17)
+
+**Why:** the user wants to connect Claude Code, Codex (Astra), Devin or any agent they choose, and have
+the conductor route each ticket to the best one with a reason. Codex stays registered and in the
+routing rules while it's off; turning it on is one switch. Claude Code is the only adapter today.
+
+1. [ ] A worker port: one interface every agent adapter implements (start a run in a worktree, stream
+   its log, report cost and the PR it opened, stop it). `claude-worker.ts` becomes the first adapter;
+   a fake second adapter in the tests proves another agent plugs in without touching the conductor.
+2. [ ] Adding an agent or model is refused until it says why it should get work: an entry in
+   `.istack/agents.yaml` with its strengths, and at least one routing rule (or an explicit "fallback
+   only") naming it, so every route the conductor shows has a reason that names the rule and the
+   agent's strengths. A check (`pnpm conductor check` or the registry loader) fails on an enabled
+   agent with no rule, a rule naming an unknown agent or model, or an agent with no adapter.
+3. [ ] The approval reason says, in plain words, why this agent and model and not the others
+   (for example "small mechanical docs change → Astra (cheap); Claude Code is the fallback").
