@@ -82,5 +82,8 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
 - 2026-12-16: Launch with Anthropic (Claude Code) and OpenAI (Codex). Devin is registered but off.
 - 2026-12-17: Every layer is agnostic: trackers, code hosts, agents and reviewers sit behind
   adapters (GitHub first, Jira when needed), so iStack can run on another machine against other tools.
+- 2026-12-17: Where someone else owns the stories (a business analyst in Jira), iStack only reads
+  them. Alfred splits a story into iStack's own work tickets linked back to it: tracker issues where
+  the team allows them, otherwise a local store. At most iStack posts a status comment on the story.
 - 2026-12-17: Codex waits until I have a Codex subscription; Claude Code is the only worker for now.
 - Research behind these: `reports/iStack software factory landscape.md`.
