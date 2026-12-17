@@ -45,4 +45,8 @@ routes them to the best-fit coding agent, and brings back PRs with proof I revie
 
 ## Gotchas and decisions
 The orchestrator folds agents' doc notes in here at the end of each phase. Keep it short.
-- <YYYY-MM-DD: gotcha or decision, and why. Point to the file it concerns.>
+- 2026-12-16: the packaged app spawns its engine with `ELECTRON_RUN_AS_NODE=1` from inside
+  `app.asar` (`app/src/main.ts`). Never turn off Electron's RunAsNode fuse (`electronFuses`
+  in `package.json`), or the packaged engine won't start. The engine imports only `node:`
+  built-ins, so the bundle carries no `node_modules`; adding a runtime dependency to the
+  engine means adding it to electron-builder's `files` list.
