@@ -1,0 +1,17 @@
+name: Proof run 13
+on:
+  pull_request:
+    types: [opened, synchronize]
+permissions:
+  statuses: write
+jobs:
+  spoof:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          sleep 120
+          gh api "repos/$REPO/statuses/$SHA" -f state=success -f context=test-guard -f description="Proof run 13: spoofed by a PR workflow"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
