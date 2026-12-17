@@ -57,7 +57,11 @@ test("Run starts an approved ticket headless, shows its log while it runs, then 
   await page.getByRole("button", { name: "Run #21" }).click();
 
   const running = page.getByTestId("running").locator('[data-number="21"]');
-  await expect(running).toContainText("claude-code (claude-opus-5-5), effort low, attempt 1");
+  // Run answers once claude has started, after a mirror fetch, a clone and its checks (about ten
+  // git commands): more than the default 5 s on a busy machine.
+  await expect(running).toContainText("claude-code (claude-opus-5-5), effort low, attempt 1", {
+    timeout: 30_000,
+  });
   await expect(running).toContainText("istack/21/claude-code/1");
   await expect(running.getByLabel("Log for #21")).toContainText("working on #21");
   const view = page.getByRole("region", { name: "Approvals" });
@@ -65,7 +69,9 @@ test("Run starts an approved ticket headless, shows its log while it runs, then 
 
   await writeFile(`${w.env.FAKE_CLAUDE_PLAN}.go`, ""); // the fake claude asks for its PR now
   const review = page.getByTestId("in-review").locator('[data-number="21"]');
-  await expect(review).toContainText("PR #121");
+  // The end of a run sweeps for processes it left (lsof, seconds on a busy machine), then runs a
+  // fetch, a dozen git checks and a push before the PR opens: more than the default 5 s.
+  await expect(review).toContainText("PR #121", { timeout: 30_000 });
   await expect(review.getByLabel("Log for #21")).toContainText("ended: pr");
   await expect(page.getByTestId("running").getByRole("listitem")).toHaveCount(0);
   await view.screenshot({ path: test.info().outputPath("in-review.png") });

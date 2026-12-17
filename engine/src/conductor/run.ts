@@ -541,17 +541,21 @@ export class Runner {
   async #sweep(live: Live): Promise<void> {
     if (live.tree) signal(live.tree, "SIGKILL", live.tree);
     const { attempt } = live;
-    for (const dir of [attempt.worktree, runTemp(attempt.log)]) {
-      const pids = await run("lsof", ["-t", "+D", dir], process.env).catch(
-        (error) => error.stdout ?? "",
-      );
-      const found = String(pids)
-        .split("\n")
-        .map(Number)
-        .filter((one) => one && one !== process.pid);
-      if (found.length) this.#write(live, `killed ${found.length} process(es) it left running`);
-      signal(found, "SIGKILL");
-    }
+    // One lsof for both folders, the user's own processes only, no name lookups: lsof reads
+    // every process's files, which takes seconds on a busy machine.
+    const user = ["-a", "-u", String(process.getuid?.() ?? "")];
+    const dirs = ["+D", attempt.worktree, "+D", runTemp(attempt.log)];
+    const lsof = ["-t", "-n", "-P", "-w", ...user, ...dirs];
+    const pids = await promisify(execFile)("lsof", lsof, { timeout: 15_000 }).then(
+      (out) => out.stdout,
+      (error) => String(error.stdout ?? ""), // 1 when it finds none
+    );
+    const found = pids
+      .split("\n")
+      .map(Number)
+      .filter((one) => one && one !== process.pid);
+    if (found.length) this.#write(live, `killed ${found.length} process(es) it left running`);
+    signal(found, "SIGKILL");
   }
 
   /**
