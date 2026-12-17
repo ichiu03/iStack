@@ -14,10 +14,13 @@ from before a rebuild), or spawns one detached (it outlives the window), logging
 process calls the engine.
 
 ## Codemap
-- `engine/src/`: the engine. `api.ts` is the contract and shared configuration (types, port,
-  settings and log paths, `buildId`); `server.ts` the routes; `settings.ts` the user's settings file; `lines.ts` reads line-based files; `main.ts` the entry point.
-- `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`), not part of the
-  engine server. `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
+- `engine/src/`: the engine. `api.ts` is the contract and shared configuration (types, `ROUTES`,
+  port, settings and log paths, `buildId`); `server.ts` the routes; `settings.ts` the user's
+  settings file; `registry.ts` reads the agent registry (`.istack/agents.yaml`); `lines.ts` reads
+  line-based files, including the small YAML files (`yamlLines`, shared with `prices.ts`);
+  `main.ts` the entry point.
+- `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
+  server only reads it, to serve the report (`buildReport`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
   (`record` and `mark`, with `gh` injected), `report.ts`, `cli.ts`.
 - `app/src/`: the Electron app. `main.ts` (main process), `engine-client.ts` (find, start and call
@@ -40,8 +43,24 @@ process calls the engine.
   (`GET`/`PUT /settings`), `engine/src/settings.ts`. Same file and `voice=on|off` line as Alfred's
   `voice-mode.sh`: `~/.istack/settings`, or `ISTACK_SETTINGS`; `engine/test/alfred-interop.test.ts`
   keeps the two in step.
+- Agent switches and default effort: `app/static/index.html`, `app/src/renderer.ts`,
+  `engine/src/server.ts` (`GET /settings/agents`, `PUT /settings/agents/<name>`,
+  `GET`/`PUT /settings/effort`), `engine/src/settings.ts`, `engine/src/registry.ts`. Stored only;
+  the conductor will obey them.
+- Ledger panel: `app/src/renderer.ts`, `engine/src/server.ts` (`GET /ledger/report?window=`),
+  serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
 
 - Attempt ledger: `engine/src/ledger/`, see below.
+
+## Settings file
+`~/.istack/settings`, or `ISTACK_SETTINGS`: one `key=value` per line, shared with Alfred's
+`voice-mode.sh`. Every writer replaces only its own key's line and keeps the rest.
+- `voice=on|off`: Alfred's voice mode. Missing or other values read as unset.
+- `effort=low|medium|high`: the default effort, never higher. Missing or other values read as
+  medium. The engine refuses to write anything else (400).
+- `agent.<name>=on|off`: the user's switch for a registry agent (`<name>` is its key in
+  `.istack/agents.yaml`, e.g. `agent.codex=off`). Missing means the registry's `enabled`. The app
+  never writes the registry: it is the project's shared default.
 
 ## Attempt ledger
 - A JSON Lines file on the user's machine: `~/.istack/ledger.jsonl`, or `ISTACK_LEDGER`. Never in
@@ -77,6 +96,11 @@ process calls the engine.
 - The engine listens on 127.0.0.1 only, refuses requests whose Host isn't 127.0.0.1 or localhost,
   requires `application/json` on writes, and sends no CORS headers, so web pages can't drive it.
 - Settings writes keep the file's other lines (blank ones too) and replace it atomically, with a
-  temp file per write so concurrent writes are safe.
+  temp file per write. Within the engine, writes queue up, so writes of different keys at once
+  keep each other's lines.
+- `buildId` hashes the engine folder and its subfolders, since the server runs ledger code.
+- The engine finds `.istack/agents.yaml` in the nearest folder above its code that holds a
+  `package.json`: the repo, or `app.asar` in the packaged app (electron-builder's `files` list
+  carries it).
 - Tests never touch the real `~/.istack/`: they set `ISTACK_SETTINGS`, `ISTACK_ENGINE_PORT` and
   `ISTACK_LEDGER`, or pass the ledger path in.

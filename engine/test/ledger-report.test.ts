@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { attemptRow, tempDir } from "../../test-support/ledger-fixtures.ts";
 import type { LedgerLine } from "../src/ledger/ledger.ts";
-import { renderReport } from "../src/ledger/report.ts";
+import { buildReport, renderReport } from "../src/ledger/report.ts";
 
 const NOW = new Date("2026-12-20T00:00:00.000Z");
 
@@ -98,6 +98,27 @@ describe("ledger report", () => {
         "feature  3         2        unknown     $4.50    0.0% ok",
       ].join("\n"),
     );
+  });
+});
+
+describe("ledger report as data", () => {
+  it("holds the same heading, notes, groups and figures that renderReport prints", () => {
+    for (const window of ["7d", "30d", "all"] as const) {
+      const report = buildReport(LEDGER, window, NOW);
+      const text = renderReport(LEDGER, window, NOW).split("\n");
+      expect(report.attempts).toBe(5);
+      expect(text.slice(0, 3)).toEqual([report.heading, ...report.notes]);
+      expect(report.sections.map((section) => section.title)).toEqual([
+        "Overall",
+        "By agent",
+        "By ticket type",
+      ]);
+      for (const { title, rows } of report.sections) {
+        const start = text.indexOf(title) + 1;
+        const printed = text.slice(start, start + rows.length + 1);
+        expect(printed.map((line) => line.split(/ {2,}/))).toEqual([report.columns, ...rows]);
+      }
+    }
   });
 });
 

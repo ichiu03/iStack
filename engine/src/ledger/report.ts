@@ -1,9 +1,8 @@
 // `ledger report`: the user's minutes and dollars per correctly shipped ticket, and the revert
 // rate against the 5% target, by agent and ticket type, for a time window against the one before.
+// The engine serves the same report as data (buildReport); renderReport prints it as text.
+import type { LedgerReport, ReportWindow } from "../api.ts";
 import { type AttemptRow, foldAttempts, type LedgerLine } from "./ledger.ts";
-
-export const WINDOWS = ["7d", "30d", "all"] as const;
-export type Window = (typeof WINDOWS)[number];
 
 const DAY_MS = 86_400_000;
 const REVERT_TARGET_PERCENT = 5;
@@ -48,23 +47,21 @@ function table(rows: string[][]): string {
     .join("\n");
 }
 
-function section(
-  title: string,
+function rowsOf(
   groupOf: (attempt: AttemptRow) => string,
   current: AttemptRow[],
   previous: AttemptRow[] | null,
-): string {
+): string[][] {
   const groups = [...new Set([...current, ...(previous ?? [])].map(groupOf))].sort();
-  const rows = groups.map((group) => {
+  return groups.map((group) => {
     const now = figures(current.filter((attempt) => groupOf(attempt) === group));
     if (!previous) return [group, ...now];
     const before = figures(previous.filter((attempt) => groupOf(attempt) === group));
     return [group, ...now.map((figure, i) => `${figure} (${before[i]})`)];
   });
-  return `${title}\n${table([HEADINGS, ...rows])}`;
 }
 
-export function renderReport(lines: LedgerLine[], window: Window, now: Date): string {
+export function buildReport(lines: LedgerLine[], window: ReportWindow, now: Date): LedgerReport {
   const attempts = foldAttempts(lines);
   const end = now.getTime();
   const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -82,10 +79,26 @@ export function renderReport(lines: LedgerLine[], window: Window, now: Date): st
     previous = attempts.filter(within(end - 2 * span));
     heading = `Ledger report: last ${days} days (${day(end - span)} to ${day(end)}), previous ${days} days in brackets`;
   }
+  return {
+    attempts: attempts.length,
+    heading,
+    notes: [
+      "Shipped: merged and not reverted. Review minutes and dollars: per shipped ticket.",
+      `Revert rate: reverted / merged, target ${REVERT_TARGET_PERCENT}% or less. unknown: an attempt has no review minutes.`,
+    ],
+    columns: HEADINGS,
+    sections: SECTIONS.map(([title, groupOf]) => ({
+      title,
+      rows: rowsOf(groupOf, current, previous),
+    })),
+  };
+}
+
+export function renderReport(lines: LedgerLine[], window: ReportWindow, now: Date): string {
+  const { heading, notes, columns, sections } = buildReport(lines, window, now);
   return [
     heading,
-    "Shipped: merged and not reverted. Review minutes and dollars: per shipped ticket.",
-    `Revert rate: reverted / merged, target ${REVERT_TARGET_PERCENT}% or less. unknown: an attempt has no review minutes.`,
-    ...SECTIONS.map(([title, groupOf]) => `\n${section(title, groupOf, current, previous)}`),
+    ...notes,
+    ...sections.map(({ title, rows }) => `\n${title}\n${table([columns, ...rows])}`),
   ].join("\n");
 }

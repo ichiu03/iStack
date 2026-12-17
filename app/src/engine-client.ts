@@ -1,6 +1,17 @@
 // How the app finds, starts and talks to the engine. No Electron imports, so it is unit-tested.
 import { readFile } from "node:fs/promises";
-import { ENGINE_NAME, type Health, type Settings, type Voice } from "../../engine/src/api.ts";
+import {
+  type AgentSwitches,
+  type Effort,
+  type EffortSetting,
+  ENGINE_NAME,
+  type Health,
+  type LedgerReport,
+  type ReportWindow,
+  ROUTES,
+  type Settings,
+  type Voice,
+} from "../../engine/src/api.ts";
 
 export interface EngineConnection {
   url: string;
@@ -8,6 +19,9 @@ export interface EngineConnection {
   /** existing: already running; started: the app spawned it; replaced: an old build was swapped. */
   source: "existing" | "started" | "replaced";
 }
+
+/** The ledger report, or the reader's error (a malformed line) to show in its place. */
+export type LedgerView = { ok: true; report: LedgerReport } | { ok: false; error: string };
 
 export interface EnsureOptions {
   port: number;
@@ -85,17 +99,35 @@ export async function ensureEngine(options: EnsureOptions): Promise<EngineConnec
   return { url, pid: health.pid, source: running ? "replaced" : "started" };
 }
 
-async function call(url: string, init?: RequestInit): Promise<Settings> {
-  const res = await fetch(`${url}/settings`, init);
-  if (!res.ok) throw new Error(`Engine answered ${res.status}: ${await res.text()}`);
-  return (await res.json()) as Settings;
-}
-
-export const getSettings = (url: string) => call(url);
-
-export const putVoice = (url: string, voice: Voice) =>
-  call(url, {
+/** A GET, or a PUT when there is a body; a non-2xx answer throws with the engine's reply. */
+async function call<T>(url: string, path: string, body?: object): Promise<T> {
+  const init = body && {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ voice }),
-  });
+    body: JSON.stringify(body),
+  };
+  const res = await fetch(`${url}${path}`, init);
+  if (!res.ok) throw new Error(`Engine answered ${res.status}: ${await res.text()}`);
+  return (await res.json()) as T;
+}
+
+export const getSettings = (url: string) => call<Settings>(url, ROUTES.settings);
+
+export const putVoice = (url: string, voice: Voice) =>
+  call<Settings>(url, ROUTES.settings, { voice });
+
+export const getAgents = (url: string) => call<AgentSwitches>(url, ROUTES.agents);
+
+export const putAgent = (url: string, name: string, enabled: boolean) =>
+  call<AgentSwitches>(url, `${ROUTES.agents}/${encodeURIComponent(name)}`, { enabled });
+
+export const getEffort = (url: string) => call<EffortSetting>(url, ROUTES.effort);
+
+export const putEffort = (url: string, effort: Effort) =>
+  call<EffortSetting>(url, ROUTES.effort, { effort });
+
+export async function getReport(url: string, window: ReportWindow): Promise<LedgerView> {
+  const res = await fetch(`${url}${ROUTES.ledgerReport}?window=${window}`);
+  const body = await res.json();
+  return res.ok ? { ok: true, report: body } : { ok: false, error: body.error };
+}

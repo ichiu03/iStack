@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { tempSettingsFile } from "../../test-support/helpers.ts";
 import { engineLogPath, settingsPath } from "../src/api.ts";
-import { readVoice, writeVoice } from "../src/settings.ts";
+import {
+  readAgentChoices,
+  readEffort,
+  readVoice,
+  writeAgent,
+  writeEffort,
+  writeVoice,
+} from "../src/settings.ts";
 
 let file: string;
 beforeEach(async () => {
@@ -65,5 +72,46 @@ describe("writeVoice", () => {
     const writes = Array.from({ length: 20 }, (_, i) => writeVoice(file, i % 2 ? "on" : "off"));
     await expect(Promise.all(writes)).resolves.toBeDefined();
     expect(await readFile(file, "utf8")).toMatch(/^voice=(on|off)\n$/);
+  });
+});
+
+describe("effort", () => {
+  it("is medium when the file or the line is missing, or holds a value above high", async () => {
+    expect(await readEffort(file)).toBe("medium");
+    await writeFile(file, "voice=on\neffort=max\n");
+    expect(await readEffort(file)).toBe("medium");
+  });
+
+  it("writes effort=, keeping every other line, blank ones too", async () => {
+    await writeFile(file, "voice=on\n\nagent.codex=off\neffort=low\n");
+    await writeEffort(file, "high");
+    expect(await readFile(file, "utf8")).toBe("voice=on\n\nagent.codex=off\neffort=high\n");
+    expect(await readEffort(file)).toBe("high");
+  });
+});
+
+describe("agent choices", () => {
+  it("reads agent.<name>=on|off lines, the last one per agent, skipping other values", async () => {
+    await writeFile(file, "agent.codex=on\nagent.devin=maybe\nvoice=on\nagent.codex=off\n");
+    expect(await readAgentChoices(file)).toEqual({ codex: false });
+  });
+
+  it("writes one agent's line, keeping every other line", async () => {
+    await writeFile(file, "voice=off\nagent.devin=on\n");
+    await writeAgent(file, "codex", false);
+    expect(await readFile(file, "utf8")).toBe("voice=off\nagent.devin=on\nagent.codex=off\n");
+    expect(await readAgentChoices(file)).toEqual({ devin: true, codex: false });
+  });
+
+  it("keeps every key when different keys are written at once", async () => {
+    await Promise.all([
+      writeVoice(file, "on"),
+      writeEffort(file, "low"),
+      writeAgent(file, "codex", false),
+      writeAgent(file, "devin", true),
+    ]);
+    expect((await readFile(file, "utf8")).split("\n").sort()).toEqual(
+      ["", "agent.codex=off", "agent.devin=on", "effort=low", "voice=on"].sort(),
+    );
   });
 });

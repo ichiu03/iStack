@@ -1,17 +1,50 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { ENGINE_NAME, type Health, type Settings } from "./api.ts";
-import { readVoice, writeVoice } from "./settings.ts";
+import {
+  type AgentSwitches,
+  EFFORTS,
+  type Effort,
+  type EffortSetting,
+  ENGINE_NAME,
+  type Health,
+  REPORT_WINDOWS,
+  type ReportWindow,
+  ROUTES,
+  type Settings,
+} from "./api.ts";
+import { readLedger } from "./ledger/ledger.ts";
+import { buildReport } from "./ledger/report.ts";
+import { readRegistry } from "./registry.ts";
+import {
+  readAgentChoices,
+  readEffort,
+  readVoice,
+  writeAgent,
+  writeEffort,
+  writeVoice,
+} from "./settings.ts";
 
 export interface EngineOptions {
   port: number;
   settingsFile: string;
+  /** The attempt ledger the report reads; see ledgerPath. */
+  ledgerFile: string;
+  /** The agent registry, `.istack/agents.yaml`; see registryPath. */
+  registryFile: string;
   /** Reported on /health; see buildId in api.ts. */
   build: string;
 }
 
+type Handler = (
+  req: IncomingMessage,
+  res: ServerResponse,
+  options: EngineOptions,
+  url: URL,
+) => Promise<void>;
+
 const HOST = "127.0.0.1";
 const LOCAL_NAMES = new Set([HOST, "localhost"]);
+const AGENT_PATH = `${ROUTES.agents}/`;
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
@@ -24,42 +57,116 @@ function isLocalHost(req: IncomingMessage): boolean {
   return LOCAL_NAMES.has(name);
 }
 
-async function readBody(req: IncomingMessage): Promise<string> {
-  let body = "";
-  for await (const chunk of req) body += chunk;
-  return body;
-}
-
-async function putSettings(req: IncomingMessage, res: ServerResponse, file: string) {
+/** The JSON body of a write, or undefined once an error has been sent. */
+async function readJson(req: IncomingMessage, res: ServerResponse) {
   // Browsers can't send application/json cross-origin without a CORS preflight, which we never grant.
   if (!req.headers["content-type"]?.startsWith("application/json")) {
     return send(res, 415, { error: "expected application/json" });
   }
-  let voice: unknown;
+  let body = "";
+  for await (const chunk of req) body += chunk;
   try {
-    voice = JSON.parse(await readBody(req))?.voice;
+    return (JSON.parse(body) ?? {}) as Record<string, unknown>;
   } catch {
     return send(res, 400, { error: "body is not JSON" });
   }
-  if (voice !== "on" && voice !== "off") {
+}
+
+async function agentSwitches(options: EngineOptions): Promise<AgentSwitches> {
+  const choices = await readAgentChoices(options.settingsFile);
+  const agents = (await readRegistry(options.registryFile)).map(({ name, enabled }) => ({
+    name,
+    enabled: choices[name] ?? enabled,
+  }));
+  return { agents };
+}
+
+async function putVoice(
+  req: IncomingMessage,
+  res: ServerResponse,
+  { settingsFile }: EngineOptions,
+) {
+  const body = await readJson(req, res);
+  if (!body) return;
+  if (body.voice !== "on" && body.voice !== "off") {
     return send(res, 400, { error: 'voice must be "on" or "off"' });
   }
-  await writeVoice(file, voice);
-  send(res, 200, { voice: await readVoice(file) } satisfies Settings);
+  await writeVoice(settingsFile, body.voice);
+  send(res, 200, { voice: await readVoice(settingsFile) } satisfies Settings);
 }
+
+async function putEffort(
+  req: IncomingMessage,
+  res: ServerResponse,
+  { settingsFile }: EngineOptions,
+) {
+  const body = await readJson(req, res);
+  if (!body) return;
+  if (!EFFORTS.includes(body.effort as Effort)) {
+    return send(res, 400, { error: `effort must be ${EFFORTS.join(", ")}; never higher` });
+  }
+  await writeEffort(settingsFile, body.effort as Effort);
+  send(res, 200, { effort: await readEffort(settingsFile) } satisfies EffortSetting);
+}
+
+async function putAgent(
+  req: IncomingMessage,
+  res: ServerResponse,
+  options: EngineOptions,
+  url: URL,
+) {
+  const name = decodeURIComponent(url.pathname.slice(AGENT_PATH.length));
+  const known = (await readRegistry(options.registryFile)).some((agent) => agent.name === name);
+  if (!known) return send(res, 404, { error: `no agent "${name}" in .istack/agents.yaml` });
+  const body = await readJson(req, res);
+  if (!body) return;
+  if (typeof body.enabled !== "boolean") {
+    return send(res, 400, { error: "enabled must be true or false" });
+  }
+  await writeAgent(options.settingsFile, name, body.enabled);
+  send(res, 200, await agentSwitches(options));
+}
+
+async function getReport(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  options: EngineOptions,
+  url: URL,
+) {
+  const window = url.searchParams.get("window") as ReportWindow;
+  if (!REPORT_WINDOWS.includes(window)) {
+    return send(res, 400, { error: `window must be ${REPORT_WINDOWS.join(", ")}` });
+  }
+  // A malformed ledger throws, naming the line; route() answers 500 with that message.
+  send(res, 200, buildReport(await readLedger(options.ledgerFile), window, new Date()));
+}
+
+const HANDLERS: Record<string, Handler> = {
+  [`GET ${ROUTES.health}`]: async (_req, res, options) => {
+    send(res, 200, { name: ENGINE_NAME, pid: process.pid, build: options.build } satisfies Health);
+  },
+  [`GET ${ROUTES.settings}`]: async (_req, res, { settingsFile }) => {
+    send(res, 200, { voice: await readVoice(settingsFile) } satisfies Settings);
+  },
+  [`PUT ${ROUTES.settings}`]: putVoice,
+  [`GET ${ROUTES.agents}`]: async (_req, res, options) =>
+    send(res, 200, await agentSwitches(options)),
+  [`PUT ${AGENT_PATH}`]: putAgent,
+  [`GET ${ROUTES.effort}`]: async (_req, res, { settingsFile }) => {
+    send(res, 200, { effort: await readEffort(settingsFile) } satisfies EffortSetting);
+  },
+  [`PUT ${ROUTES.effort}`]: putEffort,
+  [`GET ${ROUTES.ledgerReport}`]: getReport,
+};
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   if (!isLocalHost(req)) return send(res, 403, { error: "forbidden host" });
-  const key = `${req.method} ${req.url}`;
-  if (key === "GET /health") {
-    const health: Health = { name: ENGINE_NAME, pid: process.pid, build: options.build };
-    return send(res, 200, health);
-  }
-  if (key === "GET /settings") {
-    return send(res, 200, { voice: await readVoice(options.settingsFile) } satisfies Settings);
-  }
-  if (key === "PUT /settings") return putSettings(req, res, options.settingsFile);
-  send(res, 404, { error: "not found" });
+  const url = new URL(req.url ?? "/", `http://${HOST}`);
+  // `PUT /settings/agents/<name>` is filed under its prefix; every other route is exact.
+  const path = url.pathname.startsWith(AGENT_PATH) ? AGENT_PATH : url.pathname;
+  const handler = HANDLERS[`${req.method} ${path}`];
+  if (!handler) return send(res, 404, { error: "not found" });
+  await handler(req, res, options, url);
 }
 
 /** Starts the engine on 127.0.0.1 only; resolves once it is listening. */

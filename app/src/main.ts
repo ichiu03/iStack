@@ -4,9 +4,25 @@ import { type StdioOptions, spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { app, BrowserWindow, ipcMain } from "electron";
-import { buildId, engineLogPath, enginePort, type Voice } from "../../engine/src/api.ts";
+import {
+  buildId,
+  type Effort,
+  engineLogPath,
+  enginePort,
+  type ReportWindow,
+  type Voice,
+} from "../../engine/src/api.ts";
 import type { Channel, ConnectionState } from "./bridge.ts";
-import { ensureEngine, getSettings, putVoice } from "./engine-client.ts";
+import {
+  ensureEngine,
+  getAgents,
+  getEffort,
+  getReport,
+  getSettings,
+  putAgent,
+  putEffort,
+  putVoice,
+} from "./engine-client.ts";
 import { launchMode } from "./launch-mode.ts";
 
 // Built to dist/app/src/main.js; the repo root is three folders up.
@@ -46,16 +62,24 @@ handle("engine:connection", async (): Promise<ConnectionState> => {
     return { ok: false, error: (error as Error).message };
   }
 });
-handle("settings:get", async () => getSettings((await connection).url));
-handle("settings:voice", async (voice: Voice) => putVoice((await connection).url, voice));
+const url = async () => (await connection).url;
+handle("settings:get", async () => getSettings(await url()));
+handle("settings:voice", async (voice: Voice) => putVoice(await url(), voice));
+handle("agents:get", async () => getAgents(await url()));
+handle("agents:set", async (name: string, enabled: boolean) =>
+  putAgent(await url(), name, enabled),
+);
+handle("effort:get", async () => getEffort(await url()));
+handle("effort:set", async (effort: Effort) => putEffort(await url(), effort));
+handle("ledger:report", async (window: ReportWindow) => getReport(await url(), window));
 
 const mode = launchMode(process.env, process.platform);
 if (mode.accessory) app.setActivationPolicy("accessory");
 
 app.whenReady().then(() => {
   const window = new BrowserWindow({
-    width: 520,
-    height: 340,
+    width: 760,
+    height: 860,
     title: "iStack",
     show: mode.takeFocus,
     webPreferences: {
