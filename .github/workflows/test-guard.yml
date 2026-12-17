@@ -1,0 +1,48 @@
+name: Test-change guard
+
+# Layer 5's anti-gaming hook (ci/test-guard.ts): fails a PR that modifies, renames or deletes
+# an existing test, or a check that judges the tests, until the user adds the tests-approved label.
+# Approval is tied to a commit: adding the label makes the bot record the PR's head in a comment,
+# and every run reads the live label and that comment, never the event's copy. Once protected files
+# change after the approved commit, the guard removes the label. `edited` re-runs it when the PR's
+# base changes. (A PR stacked on a squash-merged parent may be falsely blocked: approve it again.)
+#
+# pull_request_target runs this file and the guard as they are on the default branch, so a PR
+# can't switch the guard off by editing it. That is safe only because this job never checks out,
+# installs or runs PR code: it fetches the PR's commits as data and reads them with `git diff`.
+# Keep it that way: no `ref:` on checkout, no build, no script from the PR.
+#
+# No concurrency cancelling: each run judges live state, so none needs to be skipped.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+  # To read the PR's labels and comments, record an approval comment and remove the label.
+  pull-requests: write
+
+jobs:
+  test-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Actions are pinned to commit SHAs (tag in the comment) so a moved tag can't change CI.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # every branch's history, so the base branch is at refs/remotes/origin/
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      # The PR's commits, as data only. Every event value reaches the shell through env. The fetch is
+      # anonymous, which works because the repo is public; a private repo would need the token here.
+      - run: |
+          git fetch --no-tags origin "refs/pull/$PR/head"
+          node ci/test-guard.ts "refs/remotes/origin/$BASE_REF" "$HEAD"
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          LABELED: ${{ github.event.action == 'labeled' && github.event.label.name || '' }}
+          GH_TOKEN: ${{ github.token }}
