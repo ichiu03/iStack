@@ -63,7 +63,9 @@ The orchestrator folds agents' doc notes in here at the end of each phase. Keep 
   must be added there as well, or the packaged app won't find it.
 - 2026-12-17: the test-change guard (`.github/workflows/test-guard.yml`) fails any PR that
   modifies, renames or deletes an existing test, or a check that judges the tests, until it has the
-  `tests-approved` label; a later push that changes them again removes the label. The user owns
+  `tests-approved` label. Approval is tied to the head the bot records when the label is added;
+  protected changes after that commit remove the label. The user owns
   that label: agents never add or remove labels, and list their test changes in the PR's Test
-  changes section instead. Adding a test needs no label; adding a workflow does. The guard runs on `pull_request_target`
-  (the default branch's copy), so it must never check out, install or run PR code.
+  changes section instead. Adding a test needs no label; adding a workflow does. The guard runs on
+  `pull_request_target` (the default branch's copy), so it must never check out, install or run
+  PR code.

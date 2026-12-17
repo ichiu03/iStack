@@ -62,20 +62,23 @@ process calls the engine.
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
 
 - Test-change guard (Layer 5's anti-gaming hook): `.github/workflows/test-guard.yml`, on
-  `pull_request_target` (every PR event, labels included), runs the default branch's copy of
-  `scripts/test-guard.ts`, so a PR can't switch the guard off by editing it. It never checks out or
-  runs PR code: it fetches `refs/pull/<n>/head` as data and reads it with `git diff --name-status
-  -z` from the merge base (NUL-separated, so odd file names can't slip past; names print
-  JSON-quoted). A PR that modifies, renames or deletes a protected file fails the check, which lists
-  them, until the PR has the `tests-approved` label. Added files pass, except under
-  `.github/workflows/`, since a new workflow could fake another check's result. Protected: tests
-  (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them (test,
-  lint and type config, `package.json`, `.github/workflows/`, `REVIEW.md`, the fast-test hook, the
-  guard and the engine files it imports); the list is `PROTECTED` in the script. On a push, if the
-  new commits change protected files the PR changes (any of them after a force-push), the guard
-  removes the label and fails. The label is the user's: only the user adds it, after reviewing the
-  changes. Agents act with the user's `gh` login, so GitHub can't tell them apart; it's a rule
-  (`AGENTS.md`), not a permission.
+  `pull_request_target` (every PR event, labels and base edits included), runs the default
+  branch's copy of `scripts/test-guard.ts`, so a PR can't switch the guard off by editing it. It
+  never checks out or runs PR code: it fetches `refs/pull/<n>/head` as data and reads it with
+  `git diff --name-status -z -M` from the merge base (NUL-separated, so odd file names can't slip
+  past; names print JSON-quoted). A PR that modifies, renames or deletes a protected file fails the
+  check, which lists them, until the user approves it with the `tests-approved` label. Protected:
+  tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
+  (test, lint and type config, `package.json`, `REVIEW.md`, the fast-test hook, the guard and the
+  engine files it imports), listed as `PROTECTED` in the script. Added files pass, except those in
+  `ALWAYS` (workflows, `.github/actions/`, `.gitignore`, Biome config, `.claude/settings*.json`,
+  `.node-version`), which could fake or switch off a check.
+  Approval is tied to a commit, not to events: on the `labeled` run, the bot (`github-actions[bot]`)
+  records the PR's head in a marked comment. Every run reads the live label and the latest such
+  bot comment, and passes only if the approved commit is in the head's history and nothing the PR
+  protects changed since it; otherwise it removes the label and fails, saying why. The label is
+  the user's: only the user adds it. Agents act with the user's `gh` login, so GitHub can't tell
+  them apart; it's a rule (`AGENTS.md`), not a permission. They can't post as the bot, though.
 - Attempt ledger: `engine/src/ledger/`, see below.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
   `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,
