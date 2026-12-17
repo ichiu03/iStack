@@ -280,8 +280,10 @@ interface PrState {
 
 // The guard as the workflow runs it, on real git repos: `origin` serves each PR's head at
 // `refs/pull/<n>/head`, `work` is where PRs are pushed from, and `runner` is the guard's checkout
-// of the default branch. GitHub is an in-memory fake holding the PRs' live state.
-describe("the guard on a real repo", () => {
+// of the default branch. GitHub is an in-memory fake holding the PRs' live state. Each test runs
+// git 20-40 times (commits, pushes, fetches): 0.4-1.1 s alone, but up to 5.5 s, past Vitest's 5 s,
+// with other agents' tests running (load average 75-105 on 8 cores). Hence 30 s.
+describe("the guard on a real repo", { timeout: 30_000 }, () => {
   const REPO = "owner/repo";
   const SITE = { server: "https://github.com", repo: REPO };
   // A test whose name would inject a workflow command if printed raw.
@@ -315,6 +317,12 @@ describe("the guard on a real repo", () => {
     GIT_AUTHOR_EMAIL: "test@example.com",
     GIT_COMMITTER_NAME: "test",
     GIT_COMMITTER_EMAIL: "test@example.com",
+    // No background upkeep after each commit, push and fetch: one process fewer for each.
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "maintenance.auto",
+    GIT_CONFIG_VALUE_0: "false",
+    GIT_CONFIG_KEY_1: "gc.auto",
+    GIT_CONFIG_VALUE_1: "0",
   };
   const gitIn = (dir: string) => (args: string[]) =>
     execFileSync("git", args, { cwd: join(root, dir), env, encoding: "utf8", stdio: "pipe" });
@@ -458,8 +466,13 @@ describe("the guard on a real repo", () => {
   /** The guard run for trigger run `id` (the latest by default), from a fresh checkout of main. */
   const guard = async (id = world.runs.length) => {
     // Only base branches: the guard must fetch the PR's commits itself.
-    gitIn("runner")(["fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
-    gitIn("runner")(["fetch", "-q", "origin", "+refs/heads/base-*:refs/remotes/origin/base-*"]);
+    gitIn("runner")([
+      "fetch",
+      "-q",
+      "origin",
+      "+refs/heads/main:refs/remotes/origin/main",
+      "+refs/heads/base-*:refs/remotes/origin/base-*",
+    ]);
     try {
       return await runGuard(github, SITE, id, gitIn("runner"), "https://github.com/run/1");
     } catch (error) {
