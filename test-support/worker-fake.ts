@@ -90,6 +90,20 @@ export async function runWorld(): Promise<RunWorld> {
 }
 
 /**
+ * The environment for an engine of its own (engine/src/main.ts, or the app's) on this world: the
+ * fakes on its PATH, its store, ledger and settings in the world's folder, `checkout` to run in.
+ */
+export const engineEnv = (w: RunWorld, port: number): Record<string, string> =>
+  ({
+    ...w.env,
+    ISTACK_ENGINE_PORT: String(port),
+    ISTACK_SETTINGS: join(w.dir, "settings"),
+    ISTACK_LEDGER: join(w.dir, "ledger.jsonl"),
+    ISTACK_DB: join(w.dir, "conductor.db"),
+    ISTACK_CHECKOUT: w.checkout,
+  }) as Record<string, string>;
+
+/**
  * The fake GitHub (`fakeGh`) plus what runs need: `pr list --head <branch>` from the PRs the fake
  * claude opened (`prsFile`), `issue edit` (recorded in `calls`, answered empty), and issue bodies.
  */

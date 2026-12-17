@@ -7,6 +7,7 @@ import { issue, writeWorld } from "../../test-support/github-fake.ts";
 import { engineHealth, freePort } from "../../test-support/helpers.ts";
 import {
   DOCS_TICKET,
+  engineEnv,
   fakeRunGhBin,
   REGISTRY,
   type RunWorld,
@@ -32,14 +33,7 @@ beforeEach(async () => {
   await writeWorld(worldFile, issue(7, DOCS_TICKET));
   await fakeRunGhBin(w.bin, worldFile, w.prsFile, repo);
   await w.plan({ 7: ["slow"] });
-  env = {
-    ...w.env,
-    ISTACK_ENGINE_PORT: String(port),
-    ISTACK_SETTINGS: join(w.dir, "settings"),
-    ISTACK_LEDGER: join(w.dir, "ledger.jsonl"),
-    ISTACK_DB: join(w.dir, "conductor.db"),
-    ISTACK_CHECKOUT: w.checkout,
-  };
+  env = engineEnv(w, port);
 });
 
 afterEach(async () => {

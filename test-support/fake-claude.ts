@@ -3,10 +3,11 @@
 // comes from the plan file in FAKE_CLAUDE_PLAN: for each issue number, one behaviour per attempt
 // (`Behaviour`), "pr" when none is given.
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export type Behaviour = "pr" | "no-pr" | "fail" | "denied" | "slow" | "costly";
+// "held-pr" is "pr" once the file `${FAKE_CLAUDE_PLAN}.go` exists, so a test can see it running.
+export type Behaviour = "pr" | "held-pr" | "no-pr" | "fail" | "denied" | "slow" | "costly";
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args[args.indexOf(name) + 1] ?? "";
@@ -77,11 +78,22 @@ function hang() {
 
 emit({ type: "system", subtype: "init", model, cwd, tools: ["Bash"] });
 say([{ type: "text", text: `working on #${issue}` }]);
-if (behaviour === "pr") {
+/** Opens a PR (in FAKE_PRS: its branch → 100 + the issue number) and ends well. */
+function openPr() {
   say([{ type: "tool_use", name: "Bash", input: { command: `gh pr create --head ${branch}` } }]);
   const prs = JSON.parse(readFileSync(env.FAKE_PRS ?? "", "utf8")) as Record<string, number>;
   writeFileSync(env.FAKE_PRS ?? "", JSON.stringify({ ...prs, [branch]: 100 + Number(issue) }));
   result(false);
+}
+
+if (behaviour === "pr") {
+  openPr();
+} else if (behaviour === "held-pr") {
+  const held = setInterval(() => {
+    if (!existsSync(`${env.FAKE_CLAUDE_PLAN}.go`)) return;
+    clearInterval(held);
+    openPr();
+  }, 50);
 } else if (behaviour === "no-pr") {
   result(false);
 } else if (behaviour === "fail") {
