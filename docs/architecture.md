@@ -466,7 +466,8 @@ process calls the engine.
   sandboxed session of the user; a process that detaches and holds no file in the clone or temp
   folder outlives the run (probe 9: a detached `sleep` did); and `pnpm install` fails inside the
   sandbox (pnpm can't take its file locks there), so a worker can run only what the repo can run
-  without installing. The secret scan catches mistakes and the obvious, not a determined worker.
+  without installing (in the real run on #59, `pnpm lint` found no `biome`, and Alfred's shell
+  tests' `mktemp -d` got the macOS per-user temp folder, which the sandbox denies). The secret scan catches mistakes and the obvious, not a determined worker.
   The sandbox limits a hostile worker but isn't a boundary (Claude Code's docs say so). A
   container would be.
 
