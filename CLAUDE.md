@@ -65,5 +65,5 @@ The orchestrator folds agents' doc notes in here at the end of each phase. Keep 
   modifies, renames or deletes an existing test, or a check that judges the tests, until it has the
   `tests-approved` label; a later push that changes them again removes the label. The user owns
   that label: agents never add or remove labels, and list their test changes in the PR's Test
-  changes section instead. Adding a test needs no label. The guard runs on `pull_request_target`
+  changes section instead. Adding a test needs no label; adding a workflow does. The guard runs on `pull_request_target`
   (the default branch's copy), so it must never check out, install or run PR code.

@@ -29,6 +29,13 @@ describe("protectedChanges", () => {
       z(["A", "engine/test/new.test.ts"], ["A", "e2e/new.spec.ts"], ["A", "REVIEW.md"]),
       [],
     ],
+    // A new workflow could fake another check's result, so even an added one needs approval.
+    ["added workflow", z(["A", ".github/workflows/ci-2.yml"]), [".github/workflows/ci-2.yml"]],
+    [
+      "file renamed into the workflows folder",
+      z(["R100", "docs/notes.yml", ".github/workflows/notes.yml"]),
+      ["docs/notes.yml"],
+    ],
     [
       "not protected",
       z(

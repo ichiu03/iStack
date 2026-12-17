@@ -1,6 +1,6 @@
 // The test-change guard, Layer 5's anti-gaming hook: a PR that modifies, renames or deletes a
 // protected file on the base branch (a test, or a check that judges the tests) fails until the user
-// adds the tests-approved label. Added files pass freely. A later push that changes protected files
+// adds the tests-approved label. Added files pass freely, except workflows. A later push that changes protected files
 // again removes the label. `.github/workflows/test-guard.yml` runs the base branch's copy of this
 // script; it only reads the PR's commits with git, never runs them.
 import { execFileSync } from "node:child_process";
@@ -8,6 +8,9 @@ import { runCli } from "../engine/src/cli-run.ts";
 import { runGh } from "../engine/src/gh.ts";
 
 export const APPROVAL_LABEL = "tests-approved";
+
+/** CI workflows: even an added one needs approval, since it could fake another check's result. */
+const WORKFLOWS = /^\.github\/workflows\//;
 
 /**
  * Protected: tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what
@@ -21,7 +24,7 @@ const PROTECTED = [
   /^test-support\//,
   /^(vitest|playwright)\.config\.ts$/,
   /^(biome\.json|\.jscpd\.json|tsconfig[^/]*\.json|package\.json|REVIEW\.md)$/,
-  /^\.github\/workflows\//,
+  WORKFLOWS,
   /^\.claude\/hooks\/fast-tests\.sh$/,
   /^scripts\/test-guard/,
   /^engine\/src\/(cli-run|gh)\.ts$/,
@@ -49,9 +52,15 @@ function entries(nameStatus: string): Entry[] {
   return parsed;
 }
 
-/** The PR diff's entries that change a protected base file: every status but added counts. */
+/**
+ * The PR diff's entries that change a protected base file (every status but added counts), or that
+ * add a workflow, by any status.
+ */
 export function protectedChanges(prDiff: string): Entry[] {
-  return entries(prDiff).filter((entry) => entry.status !== "A" && isProtected(entry.paths[0]));
+  return entries(prDiff).filter(
+    ({ status, paths }) =>
+      (status !== "A" && isProtected(paths[0])) || paths.some((path) => WORKFLOWS.test(path)),
+  );
 }
 
 /**

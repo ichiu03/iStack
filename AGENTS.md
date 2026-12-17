@@ -50,7 +50,8 @@ Run all four before you push; CI runs the same ones.
   and after).
 - A change may not edit the checks that judge it. Editing or deleting an existing test needs the
   user's approval: CI's test-change guard fails until the user adds the `tests-approved` label.
-  The same goes for test helpers and config, `package.json`, CI workflows and the guard itself.
+  The same goes for test helpers and config, `package.json`, CI workflows (new ones too) and the
+  guard itself.
 - Never add or remove a PR's labels, `tests-approved` above all: only the user does. You act with
   the user's `gh` login, so GitHub can't stop you; this rule does. If a test or the ticket looks
   wrong, stop and report.

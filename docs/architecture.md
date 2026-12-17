@@ -67,7 +67,8 @@ process calls the engine.
   runs PR code: it fetches `refs/pull/<n>/head` as data and reads it with `git diff --name-status
   -z` from the merge base (NUL-separated, so odd file names can't slip past; names print
   JSON-quoted). A PR that modifies, renames or deletes a protected file fails the check, which lists
-  them, until the PR has the `tests-approved` label; added files pass. Protected: tests
+  them, until the PR has the `tests-approved` label. Added files pass, except under
+  `.github/workflows/`, since a new workflow could fake another check's result. Protected: tests
   (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them (test,
   lint and type config, `package.json`, `.github/workflows/`, `REVIEW.md`, the fast-test hook, the
   guard and the engine files it imports); the list is `PROTECTED` in the script. On a push, if the
