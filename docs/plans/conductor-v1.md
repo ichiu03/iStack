@@ -39,7 +39,10 @@ Decisions (2026-12-16):
      fallback, and the reason says so.
    - Effort is medium by default, high for high-risk tickets and retries, low only when risk is low
      and complexity is low, at any size (the user, 2026-12-17; a missing complexity label is not
-     low), and never above high. The user's default effort from the app applies where no rule sets one.
+     low; a user default of low also applies only there), and never above high. High complexity
+     gets no fixed bump: the user wants effort on hard tickets to be a judgment call, which comes
+     after the shadow benchmark tests model-judged routing; until then the user raises it on the
+     approval screen. The user's default effort from the app applies where no rule sets one.
 3. [ ] The app shows tickets waiting for approval: ticket, agent, effort, reason and budget. The user
    can approve, reassign the agent or change the effort. Nothing runs without approval.
 4. [ ] An approved ticket runs Claude Code headless in a fresh worktree (`.worktrees/<ticket>`).
