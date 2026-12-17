@@ -15,7 +15,8 @@ routes them to the best-fit coding agent, and brings back PRs with proof I revie
 - Run: `pnpm start` (builds, opens the app, which starts the engine if needed); engine alone:
   `pnpm engine` (from the TypeScript sources, so the app replaces it: another build). Agents launching the app set `ISTACK_NO_FOCUS=1` so it never takes the user's
   focus (the e2e tests always do).
-- Test: `pnpm test`
+- Test: `pnpm test` (Alfred's shell tests, then Vitest). Alfred's alone: `pnpm test:alfred`, which
+  runs `.claude/skills/alfred/test-*.sh` (bash, against a fake `gh` and a temp settings file).
 - Fast tests: `pnpm test`. Set as `FAST_TEST_CMD` in `.claude/hooks/fast-tests.sh`, so they run
   when the implementer (or a specialist listed in `GATED_AGENTS`) finishes.
 - E2E tests: `pnpm e2e` (builds first; on Linux without a display, `xvfb-run pnpm e2e`)
