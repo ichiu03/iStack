@@ -21,6 +21,11 @@ export type YamlLine = { number: number; raw: string } & (
   | { key: null }
 );
 
+/** A YAML line without its comment or trailing space. */
+export function uncomment(raw: string): string {
+  return raw.replace(/(^|\s)#.*$/, "").trimEnd();
+}
+
 /**
  * The lines of a small, fixed-shape YAML file (the repo's `.istack/*.yaml`), blanks and comments
  * left out. The engine has no YAML dependency: each reader checks its own file's shape.
@@ -28,7 +33,7 @@ export type YamlLine = { number: number; raw: string } & (
 export function yamlLines(text: string): YamlLine[] {
   const lines: YamlLine[] = [];
   for (const [index, raw] of text.split("\n").entries()) {
-    const line = raw.replace(/(^|\s)#.*$/, "").trimEnd();
+    const line = uncomment(raw);
     if (line === "") continue;
     const match = /^( *)([\w.-]+):(?: (.+))?$/.exec(line);
     const number = index + 1;

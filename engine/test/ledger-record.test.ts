@@ -26,8 +26,16 @@ models:
     cache_read: 0.2
 `);
 
-/** A fake `gh` that answers the two queries record makes, for PR 12 closing issue 9. */
+const REPO = "owner/repo";
+
+/**
+ * A fake `gh` that answers the two queries record makes, for PR 12 closing issue 9. Like the
+ * conductor's, it refuses any call that doesn't end `-R owner/repo`.
+ */
 const fakeGh: Gh = async (args) => {
+  if (args.slice(-2).join(" ") !== `-R ${REPO}`) {
+    throw new Error(`gh call without -R ${REPO} last: gh ${args.join(" ")}`);
+  }
   const query = args.slice(0, 3).join(" ");
   if (query === "pr view 12") {
     return JSON.stringify({
@@ -80,6 +88,7 @@ async function setup(lines?: string[]) {
   const ledger = join(dir, "ledger.jsonl");
   const deps = {
     gh: fakeGh,
+    repo: REPO,
     reader: claudeCodeReader(projects),
     prices: PRICES,
     ledger,

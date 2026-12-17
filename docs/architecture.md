@@ -16,14 +16,15 @@ process calls the engine.
 ## Codemap
 - `engine/src/`: the engine. `api.ts` is the contract and shared configuration (types, `ROUTES`,
   port, settings and log paths, `buildId`); `server.ts` the routes; `settings.ts` the user's
-  settings file; `registry.ts` reads the agent registry (`.istack/agents.yaml`); `lines.ts` reads
+  settings file; `registry.ts` reads the agent registry (`.istack/agents.yaml`: agents, the
+  `repo:` the conductor works on, budgets and routing rules); `lines.ts` reads
   line-based files, including the small YAML files (`yamlLines`, shared with `prices.ts`);
   `main.ts` the entry point.
 - `engine/src/gh.ts`: GitHub through `gh` (the `Gh` type both the ledger and the conductor inject,
-  and `ticketLabels`). `engine/src/cli-run.ts`: the shared ending of the command-line tools.
+  `forRepo`, which adds `-R owner/name` to every call, and `ticketLabels`). `engine/src/cli-run.ts`: the shared ending of the command-line tools.
 - `engine/src/conductor/`: the conductor (Layer 3). `store.ts` (the SQLite ticket store, its
-  migrations and `TRANSITIONS`), `sync.ts` (GitHub issues into the store), `cli.ts`
-  (`pnpm conductor sync`).
+  migrations and `TRANSITIONS`), `sync.ts` (GitHub issues into the store), `route.ts` (routing
+  and requeueing), `cli.ts` (`pnpm conductor sync|route`).
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -53,8 +54,8 @@ process calls the engine.
   keeps the two in step.
 - Agent switches and default effort: `app/static/index.html`, `app/src/renderer.ts`,
   `engine/src/server.ts` (`GET /settings/agents`, `PUT /settings/agents/<name>`,
-  `GET`/`PUT /settings/effort`), `engine/src/settings.ts`, `engine/src/registry.ts`. Stored only;
-  the conductor will obey them.
+  `GET`/`PUT /settings/effort`), `engine/src/settings.ts`, `engine/src/registry.ts`, and
+  conductor routing (`engine/src/conductor/route.ts`), which obeys them.
 - Ledger panel: `app/src/renderer.ts`, `engine/src/server.ts` (`GET /ledger/report?window=`),
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
 
@@ -62,8 +63,9 @@ process calls the engine.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
   `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,
   `complexity:`, `size:` (derived from those sections by `file-drafts.sh`) and `status:triage`.
-- Conductor ticket sync: `engine/src/conductor/`, `engine/src/server.ts`
-  (`POST /conductor/sync`), `pnpm conductor sync`. See "Conductor" below.
+- Conductor ticket sync and routing: `engine/src/conductor/`, `engine/src/server.ts`
+  (`POST /conductor/sync`, `POST /conductor/route`, `POST /conductor/requeue`),
+  `pnpm conductor sync|route`. See "Conductor" below.
 
 ## Settings file
 `~/.istack/settings`, or `ISTACK_SETTINGS`: one `key=value` per line, shared with Alfred's
@@ -114,41 +116,74 @@ process calls the engine.
   retries for those 5 s. A store newer than the code fails to
   open, naming its version; a failed open closes its connection.
 - `tickets`, one row per issue, keyed by `(repo, number)` (`repo` is `owner/name`, so more repos
-  need no table rebuild): `title`; `type`, `risk`, `size` (from the `type:`, `risk:`, `size:`
-  labels, or null); `state` (the conductor's); `github` (`open`, `closed`, `unlabelled` or
-  `gone`); `filed_at` (opened on GitHub); `created_at` (first synced); `updated_at` (last change of
+  need no table rebuild): `title`; `type`, `risk`, `size`, `complexity` (from the `type:`,
+  `risk:`, `size:`, `complexity:` labels, or null; `complexity` came with migration 3); `state`
+  (the conductor's); `github` (`open`, `closed`, `unlabelled` or `gone`); `filed_at` (opened on GitHub); `created_at` (first synced); `updated_at` (last change of
   any field). Rows are never deleted.
-- Later phases add their own tables by migration rather than widening `tickets`: phase 2 a route
-  per ticket (agent, model, effort, budget, reason), phase 4 attempts (one per run: agent, effort,
-  start and end, outcome, PR, log). Failed attempts are counted from there.
-- Sync (`syncTickets`) works on the repo `gh repo view` names: it lists that repo's open issues
+- `routes` (migration 2), at most one per ticket, same key: `agent`, `model` (the model id),
+  `effort`, `minutes` and `usd` (the soft budget), `reason`, `routed_at`. An `awaiting_approval`
+  ticket has one with an agent; a `needs_user` one has only the reason; `new` has none. Phase 4
+  adds attempts (one per run: agent, effort, start and end, outcome, PR, log) by migration;
+  failed attempts are counted from there.
+- GitHub: the conductor works on the `repo: owner/name` in `.istack/agents.yaml` (read by the
+  engine at start and by `pnpm conductor` and `pnpm ledger record` per run), and every gh call,
+  the ledger's included, names it with `-R`, so the folder gh runs in never matters. gh is
+  looked up on PATH with `/opt/homebrew/bin` and `/usr/local/bin` added (`ghPath` in `gh.ts`),
+  since an app launched from Finder gets only the system PATH.
+- Sync (`syncTickets`) lists the repo's open issues
   labelled `status:triage` through `gh issue list`, then `gh issue view`s each of its tickets the
   store still has as `open` that the list left out, and sets its `github` to `closed`,
   `unlabelled`, or `gone` when gh can't resolve the issue (deleted), keeping the last facts. It
   writes only GitHub facts (never `state`), all in one transaction after every gh call succeeded,
   and moves `updated_at` only on a real change, so a second sync changes nothing. A list of 1000
   (gh's limit as called) makes it fail rather than miss issues. Each gh call times out after 60 s.
-  The engine runs gh in the project folder; `pnpm conductor sync` in the current one.
+- Routing (`routeTickets`, `decideRoute` in `route.ts`) takes the repo's `new` tickets whose
+  `github` is `open`, in one transaction; routing again changes nothing.
+  - Size first: a size with no entry in `budgets` (L, larger, or no `size:` label) goes to
+    `needs_user`, "too big: split it".
+  - Then the first rule under `routing:` whose `match` fits (each named label equals one of its
+    values; `{}` fits any ticket) gives agent and model. An agent that can't take work sends the
+    ticket to the rule's fallback: switched off in settings (`agent.<name>=off`), off in the
+    registry with no setting, or with no adapter (`ADAPTERS`; only `claude-code` in v1). If the
+    fallback can't either, the ticket goes to `needs_user`.
+  - Effort: high for a retry or high risk; low only for risk low and complexity low, at any
+    routable size (no `complexity:` label is not low); otherwise the user's `effort=` (medium
+    when unset), except that a default of low gives medium there: low never applies outside risk
+    low and complexity low. No rule raises effort for high complexity; that is a judgment call
+    (the user raises it at approval). Never above high. Retries come in phase 4
+    (`decideRoute`'s `retry`).
+  - The reason says it all in one line: the labels the rule matched, the rule and its pick, why
+    an agent was passed over, the fallback, the effort and why, and the budget. E.g. "type docs,
+    size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet → fallback
+    claude-code/default; effort medium (default); budget 45 min, $10".
+  - Withdrawal: in the same pass, an `awaiting_approval` ticket whose `github` is no longer
+    `open` (closed, unlabelled or gone) goes back to `new` and loses its route, leaving the
+    approval queue; relabelled, it is routed again. `approved` and `running` tickets keep their
+    state for now (phase 4 decides).
+  - Requeue (`requeue`, `POST /conductor/requeue`): the only way from `needs_user` back to `new`,
+    dropping the route, for the app to call once the user has fixed the ticket (phase 3). Sync
+    never changes `state`, so relabelling alone doesn't requeue.
 - States (`TICKET_STATES` in `api.ts`, moves in `TRANSITIONS`; phase 1 only creates `new`):
 
   | From | To | When (phase) |
   |---|---|---|
   | `new` | `awaiting_approval` | routed (2) |
-  | `new` | `needs_user` | too big to route, size L (2) |
+  | `new` | `needs_user` | too big to route (size L, larger or none), or no agent available (2) |
   | `awaiting_approval` | `approved` | the user approves; reassigning agent or effort keeps the state (3) |
   | `awaiting_approval` | `needs_user` | the user sends it back (3) |
+  | `awaiting_approval` | `new` | withdrawn: its issue closed, lost its label or is gone (2) |
   | `approved` | `running` | a run starts, within concurrency and the daily cap (4) |
   | `approved` | `awaiting_approval` | rerouted before it starts, e.g. its agent was switched off (2-4) |
   | `running` | `in_review` | the run opened a PR (4) |
   | `running`, `in_review` | `awaiting_approval` | a failed run or a PR closed unmerged, below `max_failed_attempts`: a retry route (4) |
   | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
   | `in_review` | `merged` | its PR merged (4) |
-  | `needs_user` | `new` | the user fixed the ticket (3) |
+  | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
 
   - `merged` is final. On engine restart, an orphaned `running` ticket counts as a failed run.
-  - `github` is separate from `state`: a ticket whose issue closed, lost its label or is gone
-    keeps its state, and later phases decide what that means for it (a `new` ticket that isn't
-    `open` is simply not routed).
+  - `github` is separate from `state`, and sync never changes `state`. Routing acts on it: a `new`
+    ticket that isn't `open` is not routed, and an `awaiting_approval` one is withdrawn to `new`.
+    Phase 4 decides for `approved`, `running` and `in_review`.
 
 ## Invariants and boundaries
 - The engine owns state; the app never reads or writes the settings file itself.

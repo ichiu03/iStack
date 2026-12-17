@@ -82,10 +82,11 @@ export interface Ticket {
   repo: string;
   number: number;
   title: string;
-  /** From the issue's `type:`, `risk:` and `size:` labels; null when it has none. */
+  /** From the issue's `type:`, `risk:`, `size:` and `complexity:` labels; null when it has none. */
   type: string | null;
   risk: string | null;
   size: string | null;
+  complexity: string | null;
   state: TicketState;
   github: GithubStatus;
   /** When the issue was opened on GitHub. */
@@ -105,6 +106,41 @@ export interface SyncResult {
 }
 
 /**
+ * Where the conductor sends a ticket, and why. A ticket in `awaiting_approval` has one with an
+ * agent; one in `needs_user` has only the reason (too big, or no agent available); a `new` ticket
+ * has none.
+ */
+export interface Route {
+  agent: string | null;
+  /** The model id from the agent's `models:` in `.istack/agents.yaml`. */
+  model: string | null;
+  effort: Effort | null;
+  /** The soft budget, from `budgets` by the ticket's size. */
+  minutes: number | null;
+  usd: number | null;
+  /** The matched rule, the facts behind it, the fallback, the effort and the budget, in words. */
+  reason: string;
+  routed_at: string;
+}
+
+export interface RoutedTicket extends Ticket {
+  route: Route | null;
+}
+
+/**
+ * What routing one repo did: its tickets sent to approval or to the user, those withdrawn from
+ * approval because their issue closed, lost its label or is gone (back to `new`), then every
+ * ticket in the store with its route.
+ */
+export interface RouteResult {
+  repo: string;
+  routed: number[];
+  needs_user: number[];
+  withdrawn: number[];
+  tickets: RoutedTicket[];
+}
+
+/**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
  * - GET health: Health
@@ -116,6 +152,10 @@ export interface SyncResult {
  *   the line, when the ledger can't be read
  * - POST conductorSync {}: SyncResult. Pulls open `status:triage` issues through `gh` into the
  *   ticket store; 500 with gh's error when it fails, leaving the store unchanged
+ * - POST conductorRoute {}: RouteResult. Routes the repo's `new` tickets whose issue is open, by
+ *   `.istack/agents.yaml` and the user's switches and default effort
+ * - POST conductorRequeue {repo, number}: RoutedTicket. Sends a `needs_user` ticket back to
+ *   `new`, for routing again; 404 for an unknown ticket, 409 for one in any other state
  */
 export const ROUTES = {
   health: "/health",
@@ -124,6 +164,8 @@ export const ROUTES = {
   effort: "/settings/effort",
   ledgerReport: "/ledger/report",
   conductorSync: "/conductor/sync",
+  conductorRoute: "/conductor/route",
+  conductorRequeue: "/conductor/requeue",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */

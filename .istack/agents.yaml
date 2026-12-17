@@ -3,6 +3,9 @@
 # against the rules below. Agent capabilities live here, never in tickets.
 # Status: stub. Routing rules are starting guesses; the ledger replaces them with evidence.
 version: 1
+# The GitHub repo the conductor works on: every gh call names it with -R, so the folder the engine
+# runs in never matters.
+repo: ichiu03/iStack
 
 agents:
   claude-code:
@@ -44,7 +47,8 @@ budgets:
   daily_cap_usd: 200
   max_failed_attempts: 2   # then the ticket goes back to the user
 
-# First match wins. Every rule names a fallback, used when the agent is off or at capacity.
+# First match wins. Every rule names a fallback, used when the agent is off or has no adapter yet
+# (later also at capacity). Match keys: type, risk, size; a list matches any of its values.
 # The matched rule and these facts are the routing reason shown at approval and logged.
 routing:
   - name: high-risk-to-strongest

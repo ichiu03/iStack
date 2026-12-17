@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { REPORT_WINDOWS, type ReportWindow } from "../api.ts";
 import { runCli } from "../cli-run.ts";
 import { runGh } from "../gh.ts";
+import { readRepo, registryPath } from "../registry.ts";
 import { claudeCodeReader } from "./claude-code.ts";
 import { ledgerPath, type Outcome, readLedger } from "./ledger.ts";
 import { loadPrices } from "./prices.ts";
@@ -63,6 +64,7 @@ async function main(argv: string[]): Promise<string> {
       ledger,
       now,
       gh: runGh(),
+      repo: await readRepo(registryPath(import.meta.dirname)),
       reader: claudeCodeReader(join(claudeHome, "projects")),
       prices: await loadPrices(),
     };

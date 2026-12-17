@@ -1,10 +1,11 @@
 // The agent registry (`.istack/agents.yaml`): which agents exist and whether each is on by
-// default. The app never writes it: the user's own switches live in their settings file.
+// default, the GitHub repo they work on, and the conductor's routing table. The app never writes
+// it: the user's own switches live in their settings file.
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { AgentSwitch } from "./api.ts";
-import { badYamlLine, type YamlLine, yamlLines } from "./lines.ts";
+import { badYamlLine, uncomment, type YamlLine, yamlLines } from "./lines.ts";
 
 const FILE = ".istack/agents.yaml";
 
@@ -22,10 +23,10 @@ export async function readRegistry(file: string): Promise<AgentSwitch[]> {
   return parseRegistry(await readFile(file, "utf8"));
 }
 
-/** The lines of the top-level `agents:` section. */
-function agentsSection(lines: YamlLine[]): YamlLine[] {
-  const start = lines.findIndex((line) => line.key === "agents" && line.indent === 0);
-  if (start < 0) throw new Error(`${FILE} has no \`agents:\` section`);
+/** The lines of a top-level section, such as `agents:`. */
+function section(lines: YamlLine[], name: string): YamlLine[] {
+  const start = lines.findIndex((line) => line.key === name && line.indent === 0);
+  if (start < 0) throw new Error(`${FILE} has no \`${name}:\` section`);
   const rest = lines.slice(start + 1);
   const end = rest.findIndex((line) => line.key !== null && line.indent === 0);
   return end < 0 ? rest : rest.slice(0, end);
@@ -35,7 +36,7 @@ function agentsSection(lines: YamlLine[]): YamlLine[] {
 export function parseRegistry(text: string): AgentSwitch[] {
   const agents = new Map<string, string | undefined>();
   let agent: string | undefined;
-  for (const line of agentsSection(yamlLines(text))) {
+  for (const line of section(yamlLines(text), "agents")) {
     if (line.key === null) throw badYamlLine(FILE, line);
     if (line.indent === 2 && line.value === undefined) {
       agent = line.key;
@@ -51,4 +52,138 @@ export function parseRegistry(text: string): AgentSwitch[] {
     }
     return { name, enabled: enabled === "true" };
   });
+}
+
+/** The GitHub repo the conductor works on, `owner/name`: every gh call names it with `-R`. */
+export function parseRepo(text: string): string {
+  const line = yamlLines(text).find((one) => one.key === "repo" && one.indent === 0);
+  const repo = line?.key ? line.value : undefined;
+  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+    throw new Error(`${FILE} needs a \`repo: owner/name\` line, the GitHub repo to work on`);
+  }
+  return repo;
+}
+
+export async function readRepo(file: string): Promise<string> {
+  return parseRepo(await readFile(file, "utf8"));
+}
+
+export const MATCH_KEYS = ["type", "risk", "size"] as const;
+type MatchKey = (typeof MATCH_KEYS)[number];
+
+export interface Budget {
+  minutes: number;
+  usd: number;
+}
+
+export interface Rule {
+  name: string;
+  /** The labels a ticket needs, each one of the listed values; `{}` matches any ticket. */
+  match: Partial<Record<MatchKey, string[]>>;
+  /** The agent's name and its model's key under `models:`, as are the fallback's. */
+  agent: string;
+  model: string;
+  fallback: { agent: string; model: string };
+}
+
+export interface RoutingTable {
+  /** Each agent's models: key to model id. */
+  models: Record<string, Record<string, string>>;
+  /** Budget by size; a size with none is too big to route. */
+  budgets: Record<string, Budget>;
+  /** In order: the first match wins. */
+  rules: Rule[];
+}
+
+/** A one-line flow map, `{key: value, key: [a, b]}`; a list value becomes an array. */
+function flowMap(text: string, where: string): Record<string, string | string[]> {
+  const inner = /^\{(.*)\}$/.exec(text)?.[1];
+  if (inner === undefined) throw new Error(`${FILE}: ${where} needs a {key: value} map`);
+  const map: Record<string, string | string[]> = {};
+  for (const pair of inner.split(/,(?![^[]*\])/).filter((one) => one.trim())) {
+    const [, key, value = ""] = /^\s*([\w.-]+):\s*(.*?)\s*$/.exec(pair) ?? [];
+    if (!key) throw new Error(`${FILE}: ${where} can't read "${pair.trim()}"`);
+    const list = /^\[(.*)\]$/.exec(value)?.[1];
+    map[key] = list === undefined ? value : list.split(",").map((one) => one.trim());
+  }
+  return map;
+}
+
+function parseModels(lines: YamlLine[]): RoutingTable["models"] {
+  const models: RoutingTable["models"] = {};
+  let agent: Record<string, string> | undefined;
+  let inModels = false;
+  for (const line of lines) {
+    if (line.key === null) continue;
+    if (line.indent === 2) models[line.key] = agent = {};
+    if (line.indent === 4) inModels = line.key === "models";
+    if (line.indent === 6 && inModels && agent && line.value) agent[line.key] = line.value;
+  }
+  return models;
+}
+
+function parseBudgets(lines: YamlLine[]): RoutingTable["budgets"] {
+  const budgets: RoutingTable["budgets"] = {};
+  for (const line of lines) {
+    if (line.key === null || line.indent !== 2 || !line.value?.startsWith("{")) continue;
+    const { minutes, usd } = flowMap(line.value, `budget ${line.key}`);
+    if (!(Number(minutes) > 0 && Number(usd) > 0)) {
+      throw new Error(`${FILE}: budget ${line.key} needs {minutes: <n>, usd: <n>}`);
+    }
+    budgets[line.key] = { minutes: Number(minutes), usd: Number(usd) };
+  }
+  return budgets;
+}
+
+/** Each `- name: ...` item of `routing:` as its `key: value` lines. */
+function ruleItems(lines: YamlLine[]): Record<string, string>[] {
+  const items: Record<string, string>[] = [];
+  for (const line of lines) {
+    const item = line.key === null ? /^ {2}- ([\w.-]+): (.+)$/.exec(uncomment(line.raw)) : null;
+    if (item?.[1] && item[2]) items.push({ [item[1]]: item[2] });
+    else if (line.key !== null && line.indent === 4 && line.value && items.length) {
+      (items.at(-1) as Record<string, string>)[line.key] = line.value;
+    } else throw badYamlLine(FILE, line);
+  }
+  return items;
+}
+
+function toRule(item: Record<string, string>, models: RoutingTable["models"]): Rule {
+  const where = `rule "${item.name}"`;
+  const fail = (what: string) => new Error(`${FILE}: ${where} ${what}`);
+  const known = (agent: string | undefined, model: string | undefined) => {
+    const agentModels = agent && Object.hasOwn(models, agent) ? models[agent] : undefined;
+    if (!agentModels) throw fail(`names agent "${agent}", not under agents:`);
+    if (!model || !Object.hasOwn(agentModels, model)) {
+      throw fail(`names model "${model}", not in ${agent}'s`);
+    }
+  };
+  if (!item.match || !item.fallback) throw fail("needs match: and fallback: maps");
+  const match = flowMap(item.match, where);
+  const fallback = flowMap(item.fallback, where) as Rule["fallback"];
+  if (Object.keys(match).some((key) => !MATCH_KEYS.includes(key as MatchKey))) {
+    throw fail(`can match only ${MATCH_KEYS.join(", ")}`);
+  }
+  known(item.agent, item.model);
+  known(fallback.agent, fallback.model);
+  const asList = (value: string | string[]) => (Array.isArray(value) ? value : [value]);
+  return {
+    name: item.name as string,
+    match: Object.fromEntries(Object.entries(match).map(([key, value]) => [key, asList(value)])),
+    agent: item.agent as string,
+    model: item.model as string,
+    fallback: { agent: fallback.agent, model: fallback.model },
+  };
+}
+
+export function parseRoutingTable(text: string): RoutingTable {
+  const lines = yamlLines(text);
+  const models = parseModels(section(lines, "agents"));
+  const rules = ruleItems(section(lines, "routing")).map((item) => toRule(item, models));
+  if (rules.length === 0) throw new Error(`${FILE} has no rules under \`routing:\``);
+  return { models, budgets: parseBudgets(section(lines, "budgets")), rules };
+}
+
+export async function readRoutingTable(file: string): Promise<RoutingTable> {
+  return parseRoutingTable(await readFile(file, "utf8"));
 }

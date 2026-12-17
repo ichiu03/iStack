@@ -12,7 +12,8 @@ import {
   ROUTES,
   type Settings,
 } from "./api.ts";
-import { openStore } from "./conductor/store.ts";
+import { requeue, requeueRefusal, routeTickets, routingInput } from "./conductor/route.ts";
+import { openStore, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import type { Gh } from "./gh.ts";
 import { readLedger } from "./ledger/ledger.ts";
@@ -38,6 +39,8 @@ export interface EngineOptions {
   ticketsFile: string;
   /** How the conductor reaches GitHub. */
   gh: Gh;
+  /** The GitHub repo the conductor works on, `owner/name`; see readRepo. */
+  repo: string;
   /** Reported on /health; see buildId in api.ts. */
   build: string;
 }
@@ -148,14 +151,45 @@ async function getReport(
   send(res, 200, buildReport(await readLedger(options.ledgerFile), window, new Date()));
 }
 
-async function postSync(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
-  if (!(await readJson(req, res))) return;
-  const store = openStore(options.ticketsFile);
+/** Runs `work` on the ticket store, opened for this request only. */
+async function withStore(file: string, work: (store: TicketStore) => Promise<void>) {
+  const store = openStore(file);
   try {
-    send(res, 200, await syncTickets(store, options.gh, new Date()));
+    await work(store);
   } finally {
     store.close();
   }
+}
+
+async function postSync(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  if (!(await readJson(req, res))) return;
+  await withStore(options.ticketsFile, async (store) => {
+    send(res, 200, await syncTickets(store, options.gh, options.repo, new Date()));
+  });
+}
+
+async function postRoute(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  if (!(await readJson(req, res))) return;
+  const input = await routingInput(options.registryFile, options.settingsFile);
+  await withStore(options.ticketsFile, async (store) => {
+    send(res, 200, routeTickets(store, options.repo, input, new Date()));
+  });
+}
+
+async function postRequeue(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  const body = await readJson(req, res);
+  if (!body) return;
+  const { repo, number } = body;
+  if (typeof repo !== "string" || !Number.isInteger(number)) {
+    return send(res, 400, { error: "repo must be owner/name and number an issue number" });
+  }
+  await withStore(options.ticketsFile, async (store) => {
+    const ticket = store.ticket(repo, number as number);
+    if (!ticket) return send(res, 404, { error: `no ticket ${repo}#${number}` });
+    const refused = requeueRefusal(ticket);
+    if (refused) return send(res, 409, { error: refused });
+    send(res, 200, requeue(store, repo, ticket.number, new Date()));
+  });
 }
 
 const HANDLERS: Record<string, Handler> = {
@@ -175,6 +209,8 @@ const HANDLERS: Record<string, Handler> = {
   [`PUT ${ROUTES.effort}`]: putEffort,
   [`GET ${ROUTES.ledgerReport}`]: getReport,
   [`POST ${ROUTES.conductorSync}`]: postSync,
+  [`POST ${ROUTES.conductorRoute}`]: postRoute,
+  [`POST ${ROUTES.conductorRequeue}`]: postRequeue,
 };
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {

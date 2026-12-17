@@ -1,0 +1,195 @@
+// Routing: each new ticket gets an agent, model, effort and budget from `.istack/agents.yaml`, with
+// a plain reason, and waits for the user's approval. Rules: docs/architecture.md, "Conductor".
+import type {
+  AgentSwitch,
+  Effort,
+  Route,
+  RoutedTicket,
+  RouteResult,
+  Ticket,
+  TicketState,
+} from "../api.ts";
+import {
+  MATCH_KEYS,
+  type RoutingTable,
+  type Rule,
+  readRegistry,
+  readRoutingTable,
+} from "../registry.ts";
+import { readAgentChoices, readEffort } from "../settings.ts";
+import type { TicketStore } from "./store.ts";
+
+/** Agents the conductor can run. Any other counts as off, so its tickets go to the fallback. */
+export const ADAPTERS: readonly string[] = ["claude-code"];
+
+export interface RoutingInput {
+  table: RoutingTable;
+  /** Each agent that can't take work, with why, in words. */
+  unavailable: Map<string, string>;
+  /** The user's default effort (`effort=` in settings), for tickets no effort rule covers. */
+  effort: Effort;
+}
+
+type Labels = Pick<Ticket, "type" | "risk" | "size" | "complexity">;
+
+export interface Decision {
+  state: Extract<TicketState, "awaiting_approval" | "needs_user">;
+  route: Omit<Route, "routed_at">;
+}
+
+/** Why each agent can't take work: switched off (in settings, else in the registry) or no adapter. */
+export function unavailableAgents(
+  registry: AgentSwitch[],
+  choices: Record<string, boolean>,
+): Map<string, string> {
+  const why = new Map<string, string>();
+  for (const { name, enabled } of registry) {
+    const choice = choices[name];
+    if (choice === false) why.set(name, `${name} is switched off in settings`);
+    else if (choice === undefined && !enabled) why.set(name, `${name} is off in the registry`);
+    else if (!ADAPTERS.includes(name)) why.set(name, `${name} has no adapter yet`);
+  }
+  return why;
+}
+
+/** Reads the routing table, the user's agent switches and default effort. */
+export async function routingInput(registryFile: string, settingsFile: string) {
+  const [table, registry, choices, effort] = await Promise.all([
+    readRoutingTable(registryFile),
+    readRegistry(registryFile),
+    readAgentChoices(settingsFile),
+    readEffort(settingsFile),
+  ]);
+  const input: RoutingInput = { table, unavailable: unavailableAgents(registry, choices), effort };
+  return input;
+}
+
+const matches = (rule: Rule, ticket: Labels) =>
+  MATCH_KEYS.every((key) => {
+    const wanted = rule.match[key];
+    return !wanted || wanted.includes(ticket[key] ?? "");
+  });
+
+/** The ticket's labels the rule matched on, e.g. "type docs, size S". */
+function facts(rule: Rule, ticket: Labels): string {
+  const used = MATCH_KEYS.filter((key) => rule.match[key]).map((key) => `${key} ${ticket[key]}`);
+  return used.join(", ") || "any ticket";
+}
+
+/**
+ * High for high risk and retries; low for risk low and complexity low, at any routable size (a
+ * missing `complexity:` label is not low); else the user's default, except that low never applies
+ * outside risk low and complexity low, from any source (the user, 2026-12-17). Never above high.
+ */
+function effortFor(ticket: Labels, retry: boolean, fallback: Effort): [Effort, string] {
+  if (retry) return ["high", "retry"];
+  if (ticket.risk === "high") return ["high", "high risk"];
+  if (ticket.risk === "low" && ticket.complexity === "low") {
+    return ["low", "risk low, complexity low"];
+  }
+  if (fallback === "low") return ["medium", "default low is only for risk low, complexity low"];
+  return [fallback, "default"];
+}
+
+/** The budget for a size, from the table's own keys only: `size:constructor` finds nothing. */
+const budgetFor = (table: RoutingTable, size: string | null) =>
+  size && Object.hasOwn(table.budgets, size) ? table.budgets[size] : undefined;
+
+const toUser = (reason: string): Decision => ({
+  state: "needs_user",
+  route: { agent: null, model: null, effort: null, minutes: null, usd: null, reason },
+});
+
+/**
+ * Where a ticket goes: the first matching rule's agent, or its fallback when that agent can't
+ * take work; to the user when it is too big or neither agent can take it. `retry` is a ticket
+ * coming back after a failed run.
+ */
+export function decideRoute(ticket: Labels, input: RoutingInput, retry = false): Decision {
+  const { table, unavailable } = input;
+  const budget = budgetFor(table, ticket.size);
+  if (!budget)
+    return toUser(`${ticket.size ? `size ${ticket.size}` : "no size"}: too big: split it`);
+  const rule = table.rules.find((one) => matches(one, ticket));
+  if (!rule) return toUser("no routing rule matches");
+  const { fallback } = rule;
+  let reason = `${facts(rule, ticket)} → ${rule.agent}/${rule.model} (rule ${rule.name})`;
+  let pick: { agent: string; model: string } = rule;
+  const off = unavailable.get(rule.agent);
+  if (off) {
+    reason += `; ${off} → fallback ${fallback.agent}/${fallback.model}`;
+    const fallbackOff = unavailable.get(fallback.agent);
+    if (fallbackOff) return toUser(`${reason}; ${fallbackOff} → no agent available`);
+    pick = fallback;
+  } else {
+    reason += `; fallback ${fallback.agent}/${fallback.model}`;
+  }
+  const [effort, why] = effortFor(ticket, retry, input.effort);
+  reason += `; effort ${effort} (${why}); budget ${budget.minutes} min, $${budget.usd}`;
+  const model = table.models[pick.agent]?.[pick.model] ?? null;
+  return {
+    state: "awaiting_approval",
+    route: { agent: pick.agent, model, effort, ...budget, reason },
+  };
+}
+
+/** Withdraws or routes one ticket, if it is due, noting what it did in `result`. */
+function settle(
+  store: TicketStore,
+  ticket: Ticket,
+  input: RoutingInput,
+  now: Date,
+  result: RouteResult,
+) {
+  const { repo, number, state, github } = ticket;
+  if (state === "awaiting_approval" && github !== "open") {
+    store.clearRoute(repo, number);
+    store.setState(repo, number, "new", now);
+    result.withdrawn.push(number);
+  } else if (state === "new" && github === "open") {
+    const decision = decideRoute(ticket, input);
+    store.setRoute(repo, number, { ...decision.route, routed_at: now.toISOString() });
+    store.setState(repo, number, decision.state, now);
+    result[decision.state === "needs_user" ? "needs_user" : "routed"].push(number);
+  }
+}
+
+/**
+ * Routes the repo's `new` tickets whose issue is open, and withdraws its `awaiting_approval`
+ * tickets whose issue isn't (closed, unlabelled or gone) back to `new`, dropping their route.
+ * One transaction; routing again changes nothing.
+ */
+export function routeTickets(
+  store: TicketStore,
+  repo: string,
+  input: RoutingInput,
+  now: Date,
+): RouteResult {
+  const result: RouteResult = { repo, routed: [], needs_user: [], withdrawn: [], tickets: [] };
+  store.transaction(() => {
+    for (const ticket of store.tickets().filter((t) => t.repo === repo)) {
+      settle(store, ticket, input, now, result);
+    }
+  });
+  result.tickets = store.routedTickets();
+  return result;
+}
+
+/** Why the ticket can't be requeued, or undefined when it can: only `needs_user` goes back. */
+export function requeueRefusal(ticket: Ticket): string | undefined {
+  if (ticket.state === "needs_user") return undefined;
+  const name = `${ticket.repo}#${ticket.number}`;
+  return `ticket ${name} is ${ticket.state}; only a needs_user ticket goes back to new`;
+}
+
+/** Sends a `needs_user` ticket back to `new`, without its route, so it is routed again. */
+export function requeue(store: TicketStore, repo: string, number: number, now: Date): RoutedTicket {
+  return store.transaction(() => {
+    const ticket = store.ticket(repo, number);
+    if (!ticket) throw new Error(`no ticket ${repo}#${number}`);
+    const refused = requeueRefusal(ticket);
+    if (refused) throw new Error(refused);
+    store.clearRoute(repo, number);
+    return { ...store.setState(repo, number, "new", now), route: null };
+  });
+}
