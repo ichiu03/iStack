@@ -26,6 +26,11 @@ process calls the engine.
   migrations and `TRANSITIONS`), `sync.ts` (GitHub issues into the store), `route.ts` (routing
   and requeueing), `approval.ts` (the approval queue and the user's decisions), `cli.ts`
   (`pnpm conductor sync|route`).
+- `engine/src/review/`: the AI reviewer (Layer 6, standalone until the conductor runs it). `result.ts`
+  (`ReviewResult`, its JSON Schema and validator; no dependencies), `port.ts` (`ReviewInput`,
+  `Reviewer`, `runReview`, the fixed verdict rule), `fake.ts` and `claude.ts` (adapters),
+  `gather.ts` and `clone.ts` (the input from gh and git), `comment.ts` (the PR comment), `diff.ts`,
+  `cli.ts` (`pnpm review`). See "Reviewer" below.
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -270,6 +275,48 @@ process calls the engine.
   - `github` is separate from `state`, and sync never changes `state`. Routing acts on it: a `new`
     ticket that isn't `open` is not routed, and an `awaiting_approval` one is withdrawn to `new`.
     Phase 4 decides for `approved`, `running` and `in_review`.
+
+## Reviewer
+- `pnpm review --pr <n> [--adapter fake|claude] [--post] [--model] [--effort] [--transcript]`
+  reviews one PR of the registry's repo and prints the `ReviewResult` as JSON. Not yet wired to
+  `in_review` (waits for conductor phase 4).
+- Input (`gatherInput`): `gh pr view`; the ticket from the issue the body closes (`Closes #N`),
+  its "Done criteria" checklist numbered `C1`, `C2`, ...; CI's latest run of `ci.yml` (by file,
+  not name) on the head with its jobs and steps (`green` only on `success`); `test-guard` from the
+  head's combined status; the PR body's "Done criteria and proof" and "Test changes". `gh api`
+  has no `-R`, so it names `repos/<repo>/...` in its path; every other gh call ends `-R <repo>`.
+- The copy (`copyPr`): a fresh `git init` in a temp folder fetches `refs/pull/<n>/head` and the
+  base branch from `https://github.com/<repo>.git` (`ISTACK_REMOTE_URL` overrides, for tests) with
+  no global or system config, no hooks, only https and local transports; refused if the ref moved
+  past gh's head. The diff is merge-base...head; `REVIEW.md` and `AGENTS.md` come from the base
+  branch tip. The head is checked out with `core.symlinks=false` (a symlink becomes a file holding
+  its target) and `.git` is removed. Everything is deleted after the run.
+- `runReview`: CI red gives `fix` (a blocker per failing job, `adapter: ci`) with no adapter call;
+  CI pending or missing gives `error`. Otherwise the adapter runs under the budget's minutes
+  (S 20 min/$5, M 40 min/$10 by the ticket's `size:`); its answer must fit
+  `REVIEWER_OUTPUT_SCHEMA`, criteria are lined up with the ticket's (missing ones `not-judged`),
+  findings get `inDiff`, and the verdict rule applies: an adapter's `block` stands; any blocker,
+  major or unmet criterion makes `ship` into `fix`. Any throw, timeout or schema failure is
+  `error`, never `ship`.
+- Claude adapter (`claude.ts`): `claude -p --output-format json --restricted --tools
+  Read,Glob,Grep --permission-mode dontAsk --permission-prompts none --strict-mcp-config
+  --disable-slash-commands --settings <reviewerSettings> --add-dir <clone> --json-schema
+  <REVIEWER_OUTPUT_SCHEMA> --append-system-prompt <rules> --model --effort --max-budget-usd
+  --no-session-persistence`, run in a fresh review folder (`ticket.md`, `pr.md`, `diff.patch`,
+  `ci.json`, `transcript.txt`) with the brief on stdin. Defaults `claude-fable-5-2`, effort high.
+  `--add-dir` alone would load the clone's `.claude/skills`, commands and agents;
+  `--disable-slash-commands` and the missing Skill and Agent tools stop that, and its CLAUDE.md
+  loads only with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, which the environment drops.
+  Settings deny every acting tool and `Read` of `~/.istack` and the worker's secret list, turn off
+  bypass and auto mode, and keep the sandbox on. Environment: no `ANTHROPIC_*`, no `CLAUDE*`
+  except its config folder and login, nothing named like a token or secret.
+- Comment (`comment.ts`): one comment starting `<!-- istack:review -->` then
+  `<!-- istack:review-head <sha> -->`, written by gh's own login and edited in place; `--post`
+  first marks an older one stale ("judged <sha>; the PR's head is now <sha>"), and posts nothing
+  if the head moved during the review. Reviewer text is escaped (HTML, markdown punctuation,
+  `@`, `#<n>`, `://` and `www.` defused, length-capped); file links are built from the repo, head
+  and path. The verdict is never a status, check, label or review.
+- Proof: `docs/proof/reviewer-core/`.
 
 ## Invariants and boundaries
 - The engine owns state; the app never reads or writes the settings file itself.

@@ -3,7 +3,12 @@ import { DIFF, HEAD, RED, reviewInput, reviewResult } from "../../test-support/r
 import { changedLines } from "../src/review/diff.ts";
 import { fakeReviewer } from "../src/review/fake.ts";
 import { type ReviewInput, runReview, verdictByRule } from "../src/review/port.ts";
-import { type Finding, reviewResultErrors, type Severity } from "../src/review/result.ts";
+import {
+  type Finding,
+  type ReviewResult,
+  reviewResultErrors,
+  type Severity,
+} from "../src/review/result.ts";
 
 const answer = (overrides: Record<string, unknown> = {}) => ({
   verdict: "ship",
@@ -15,6 +20,12 @@ const answer = (overrides: Record<string, unknown> = {}) => ({
   summary: "Looks right.",
   ...overrides,
 });
+
+/** A valid result whose two criteria were not judged. */
+function expectNothingJudged(result: ReviewResult) {
+  expect(result.criteria.map((c) => c.status)).toEqual(["not-judged", "not-judged"]);
+  expect(reviewResultErrors(result)).toEqual([]);
+}
 
 const finding = (severity: Severity, file = "src/add.ts", line = 10) => ({
   ...{ file, line, severity, title: `a ${severity}`, body: "why" },
@@ -71,8 +82,7 @@ describe("runReview: answers that fail the schema", () => {
     expect(result.verdict).toBe("error");
     expect(result.summary).toMatch(/failed the schema/);
     expect(result.findings).toEqual([]);
-    expect(result.criteria.map((c) => c.status)).toEqual(["not-judged", "not-judged"]);
-    expect(reviewResultErrors(result)).toEqual([]);
+    expectNothingJudged(result);
   });
 
   it("an adapter that throws is error", async () => {
@@ -195,8 +205,7 @@ describe("runReview: CI", () => {
         ...{ body: "Failing steps: Test", category: "ci-failure" },
       },
     ]);
-    expect(result.criteria.map((c) => c.status)).toEqual(["not-judged", "not-judged"]);
-    expect(reviewResultErrors(result)).toEqual([]);
+    expectNothingJudged(result);
   });
 
   it.each(["pending", "missing"] as const)(

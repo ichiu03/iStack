@@ -1,0 +1,13 @@
+$ node engine/src/review/cli.ts --pr 69 --adapter fake --post
+{
+  "verdict": "error",
+  "findings": [],
+  "criteria": [],
+  "reviewedHead": "6a025e49a8ba52a2f2104dca23b3502b7ebeeb25",
+  "adapter": "fake",
+  "summary": "CI hasn't finished on 6a025e49a8ba52a2f2104dca23b3502b7ebeeb25 (pending): no review without its results.",
+  "model": null,
+  "costUsd": null,
+  "minutes": null
+}
+Review comment edited (id 7823010007).
