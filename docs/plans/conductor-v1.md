@@ -43,7 +43,7 @@ Decisions (2026-12-16):
      gets no fixed bump: the user wants effort on hard tickets to be a judgment call, which comes
      after the shadow benchmark tests model-judged routing; until then the user raises it on the
      approval screen. The user's default effort from the app applies where no rule sets one.
-3. [ ] The app shows tickets waiting for approval: ticket, agent, effort, reason and budget. The user
+3. [x] The app shows tickets waiting for approval: ticket, agent, effort, reason and budget. The user
    can approve, reassign the agent or change the effort. Nothing runs without approval.
 4. [ ] An approved ticket runs Claude Code headless in a fresh worktree (`.worktrees/<ticket>`).
    - The worker gets a brief built from the ticket and `AGENTS.md`.
@@ -96,7 +96,7 @@ Each phase is one ticket filed through Alfred and built in its own worktree sess
   open issues.
 - [x] Phase 2: Routing with reasons. Criterion 2. Review: standard. Proof: a table-driven test per
   rule, the off-agent and no-adapter fallbacks, and effort clamping.
-- [ ] Phase 3: Approval in the app. Criterion 3. Review: standard. Proof: e2e approve, reassign and
+- [x] Phase 3: Approval in the app. Criterion 3. Review: standard. Proof: e2e approve, reassign and
   change effort, plus a screenshot. Kept plain: the redesign comes later.
 - [ ] Phase 4: Headless dispatch, budgets and the ledger hook. Criteria 4 and 5. Review: strong (a
   fresh-eyes reviewer; security and process supervision). Proof:
