@@ -2,5 +2,5 @@
 
 /** `value` limited to the range [min, max]. */
 export function clamp(value: number, min: number, max: number): number {
-  return Math.min(min, Math.max(max, value));
+  return Math.min(max, Math.max(min, value));
 }
