@@ -17,8 +17,9 @@ permissions:
 
 jobs:
   comment:
-    # Only CI runs for PRs from this repo, not forks; ci/post-proof.ts checks both again through the
-    # API, and posts only if the run's commit is still the PR's head.
+    # Only CI runs for PRs from this repo, not forks. workflow_run matches workflows by name, so
+    # ci/post-proof.ts also checks the run is of .github/workflows/ci.yml, checks the rest again
+    # through the API, and posts only if the run's commit is still the PR's head.
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository
@@ -26,7 +27,7 @@ jobs:
     timeout-minutes: 5
     # One at a time per branch, so two runs finishing together can't both post a new comment.
     concurrency:
-      group: proof-${{ github.event.workflow_run.head_branch }}
+      group: proof-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
       cancel-in-progress: false
     # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
     steps:

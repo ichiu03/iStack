@@ -3,12 +3,15 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   BOT,
+  CI_WORKFLOW,
+  changesCi,
   code,
   type GitHub,
   type Job,
   MARKER,
   postProof,
   type Run,
+  renderComment,
   zipEntryNames,
 } from "../proof-comment.ts";
 
@@ -21,6 +24,7 @@ const fixture = () => readFile(join(import.meta.dirname, "fixtures/e2e-results.z
 const run = (overrides: Partial<Run> = {}): Run => ({
   id: RUN_ID,
   event: "pull_request",
+  path: CI_WORKFLOW,
   head_sha: SHA,
   run_attempt: 1,
   status: "completed",
@@ -55,6 +59,7 @@ interface World {
   artifacts?: unknown[];
   zip?: Buffer;
   comments?: unknown[];
+  files?: unknown[];
 }
 
 /** A fake GitHub API answering the reads postProof makes, and recording its writes. */
@@ -66,6 +71,7 @@ function fakeGitHub(world: World) {
     [/\/runs\/501\/jobs\?filter=latest/, () => ({ jobs: world.jobs ?? JOBS })],
     [/\/runs\/501\/artifacts\?name=e2e-results/, () => ({ artifacts: world.artifacts ?? [] })],
     [/\/issues\/12\/comments\?per_page=100&page=1$/, () => world.comments ?? []],
+    [/\/pulls\/12\/files\?per_page=100&page=1$/, () => world.files ?? []],
   ];
   const github: GitHub = {
     get: async <T>(path: string) => {
@@ -86,7 +92,7 @@ function fakeGitHub(world: World) {
   return { github, writes };
 }
 
-const e2eArtifact = { id: 9, name: "e2e-results", expired: false };
+const e2eArtifact = { id: 9, name: "e2e-results", expired: false, size_in_bytes: 1000 };
 
 describe("zipEntryNames", () => {
   it("lists every entry of a zip made by the zip tool", async () => {
@@ -107,11 +113,49 @@ describe("zipEntryNames", () => {
     const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
     expect(() => zipEntryNames(zip.subarray(end - 30))).toThrow();
   });
+
+  it("refuses a zip64 directory rather than misreading it", async () => {
+    const zip = Buffer.from(await fixture());
+    const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    zip.writeUInt16LE(0xffff, end + 10);
+    expect(() => zipEntryNames(zip)).toThrow("zip64 archives aren't supported");
+  });
 });
 
 describe("code", () => {
   it("keeps untrusted text from ending the span or the table cell", () => {
     expect(code("a | b `c` \\ @x\n<img>")).toBe("`a _ b _c_ _ @x_<img>`");
+  });
+
+  it("cuts long text at 120 characters", () => {
+    expect(code("a".repeat(200))).toBe(`\`${"a".repeat(120)}\``);
+  });
+});
+
+describe("changesCi", () => {
+  it.each([
+    ".github/workflows/ci.yml",
+    ".github/workflows/added.yml",
+    ".github/pull_request_template.md",
+    "test-support/helpers.ts",
+    "vitest.config.ts",
+    "playwright.config.ts",
+    "package.json",
+  ])("counts %s as changing CI", (file) => expect(changesCi(file)).toBe(true));
+
+  it.each(["engine/src/server.ts", "engine/package.json", "docs/github.md", "e2e/app.spec.ts"])(
+    "doesn't count %s",
+    (file) => expect(changesCi(file)).toBe(false),
+  );
+});
+
+describe("renderComment", () => {
+  it("lists at most 50 screenshots and counts the rest", () => {
+    const files = Array.from({ length: 53 }, (_, i) => `shot-${String(i).padStart(2, "0")}.png`);
+    const body = renderComment(SITE, run(), [], { artifactId: 9, files });
+    expect(body).toContain("53 screenshots in the");
+    expect(body).toContain("- `shot-49.png`\n- and 3 more");
+    expect(body).not.toContain("shot-50.png");
   });
 });
 
@@ -134,9 +178,11 @@ describe("postProof", () => {
     expect(body).toContain(
       `2 screenshots in the [\`e2e-results\` artifact](${runUrl}/artifacts/9) (a zip; open it from the link):`,
     );
-    expect(body).toContain("- `app-ledger-panel/ui-toggles.png`");
-    expect(body).toContain("- `app-starts-the-engine/connected-started.png`");
+    expect(body).toContain(
+      "- `app-ledger-panel/ui-toggles.png`\n- `app-starts-the-engine/connected-started.png`",
+    );
     expect(body).not.toContain("error-context.md");
+    expect(body).not.toContain("Warning");
   });
 
   it("updates its own earlier comment in place, never a marked comment by someone else", async () => {
@@ -153,12 +199,47 @@ describe("postProof", () => {
     expect(writes[0]?.body).toContain("CI uploaded no `e2e-results` artifact on this run.");
   });
 
+  it("doesn't take a bot comment that only quotes the marker for its own", async () => {
+    const comments = [{ id: 4, body: `> quoted:\n${MARKER}`, user: { login: BOT } }];
+    const { github, writes } = fakeGitHub({ comments });
+    expect(await postProof(github, SITE, RUN_ID)).toBe("Posted the proof comment on PR #12.");
+    expect(writes.map(({ method }) => method)).toEqual(["POST"]);
+  });
+
+  it("warns at the top when the PR changes CI itself, naming the files", async () => {
+    const files = [
+      { filename: "engine/src/server.ts" },
+      { filename: ".github/workflows/ci.yml" },
+      { filename: "renamed.config.ts", previous_filename: "vitest.config.ts" },
+    ];
+    const { github, writes } = fakeGitHub({ files });
+    await postProof(github, SITE, RUN_ID);
+    const [marker, heading, blank, warning] = (writes[0]?.body ?? "").split("\n");
+    expect([marker, heading, blank]).toEqual([MARKER, "## Proof from CI", ""]);
+    expect(warning).toBe(
+      "> **Warning: this PR changes CI itself** (`.github/workflows/ci.yml`, `vitest.config.ts`), " +
+        "so these results come from CI as this PR changed it. Review those changes before trusting the results.",
+    );
+  });
+
+  it("finds a CI change past the first page of the PR's files", async () => {
+    const page1 = Array.from({ length: 100 }, (_, i) => ({ filename: `docs/${i}.md` }));
+    const { github, writes } = fakeGitHub({ files: page1 });
+    const get = github.get;
+    github.get = async <T>(path: string) =>
+      path.includes("/files?") && path.endsWith("page=2")
+        ? ([{ filename: "package.json" }] as T)
+        : get<T>(path);
+    await postProof(github, SITE, RUN_ID);
+    expect(writes[0]?.body).toContain("changes CI itself** (`package.json`)");
+  });
+
   it("finds its comment past the first page of comments", async () => {
     const page1 = Array.from({ length: 100 }, (_, i) => ({ id: i, body: "hi", user: null }));
     const { github, writes } = fakeGitHub({ comments: page1 });
     const get = github.get;
     github.get = async <T>(path: string) =>
-      path.endsWith("page=2")
+      path.includes("/comments?") && path.endsWith("page=2")
         ? ([{ id: 500, body: MARKER, user: { login: BOT } }] as T)
         : get<T>(path);
     expect(await postProof(github, SITE, RUN_ID)).toBe("Updated comment 500 on PR #12.");
@@ -168,6 +249,8 @@ describe("postProof", () => {
   it.each([
     ["a fork's run", run({ head_repository: { full_name: "fork/repo" } }), undefined],
     ["a push to main", run({ event: "push" }), undefined],
+    ["another workflow named CI", run({ path: ".github/workflows/fake-ci.yml" }), undefined],
+    ["a head SHA that isn't a commit SHA", run({ head_sha: "../../../user" }), undefined],
     [
       "a run whose PR has moved on",
       run(),
@@ -194,6 +277,23 @@ describe("postProof", () => {
     await postProof(github, SITE, RUN_ID);
     expect(writes[0]?.body).toContain(
       "| [`x _ y](https://evil) @owner_# hi`](https://github.com/owner/repo/actions/runs/501/job/5) | unknown |",
+    );
+  });
+
+  it("treats an expired artifact as none", async () => {
+    const artifacts = [{ ...e2eArtifact, expired: true }];
+    const { github, writes } = fakeGitHub({ artifacts, zip: await fixture() });
+    await postProof(github, SITE, RUN_ID);
+    expect(writes[0]?.body).toContain("CI uploaded no `e2e-results` artifact on this run.");
+  });
+
+  it("doesn't download an artifact over 50 MB, and says so", async () => {
+    const artifacts = [{ ...e2eArtifact, size_in_bytes: 50 * 1024 * 1024 + 1 }];
+    const { github, writes } = fakeGitHub({ artifacts }); // no zip: a download would throw
+    await postProof(github, SITE, RUN_ID);
+    expect(writes[0]?.body).toContain(
+      "artifact](https://github.com/owner/repo/actions/runs/501/artifacts/9): " +
+        "`it is 51 MB, over the 50 MB this workflow downloads`.",
     );
   });
 

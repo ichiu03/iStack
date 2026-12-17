@@ -40,8 +40,8 @@ process calls the engine.
   format) and `pull_request_template.md` (the seven-section PR body from Layer 5; CI, not the
   agent, supplies the proof table and screenshots, through the CI proof comment).
 - `ci/`: scripts GitHub Actions runs, outside the app and engine. `proof-comment.ts` (the proof
-  comment: render, find the PR, post or update), `post-proof.ts` (its entry point and API client);
-  tests in `ci/test/`.
+  comment: render, find the PR, post or update), `github.ts` (the API client and the settings read
+  from the workflow's environment), `post-proof.ts` (the entry point); tests in `ci/test/`.
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 - `out/`: `pnpm package` output, the packaged `iStack.app`. Not committed. electron-builder (config
   in `package.json` under `build`) puts `dist/`, `app/static/` and `package.json` in the app's
@@ -71,8 +71,11 @@ process calls the engine.
   `ci/post-proof.ts`, which posts one comment on the PR, starting with the marker
   `<!-- istack:ci-proof -->`, and on every later run updates that comment instead of adding one.
   It holds the run link and result, a row per job and per workflow step (result and a link to its
-  log), and the PNGs in the `e2e-results` artifact, listed by name with a link to the artifact
-  (a zip: GitHub serves no link to one file inside it). This comment is where the PR template's
+  log), and the PNGs in the `e2e-results` artifact, listed by name (the first 50) with a link to
+  the artifact (a zip: GitHub serves no link to one file inside it; artifacts over 50 MB aren't
+  downloaded). When the PR changes CI itself (anything under `.github/`, `test-support/`,
+  `vitest.config.ts`, `playwright.config.ts` or `package.json`), a warning at the top says the
+  results come from CI as the PR changed it. This comment is where the PR template's
   Proof table and Screenshots sections come from: CI fills them in, and agents leave them alone.
 - Conductor ticket sync and routing: `engine/src/conductor/`, `engine/src/server.ts`
   (`POST /conductor/sync`, `POST /conductor/route`, `POST /conductor/requeue`),
@@ -220,8 +223,13 @@ process calls the engine.
   (`actions: read`, `pull-requests: write`, nothing else). It never checks out or runs PR code: it
   checks out the default branch for `ci/` and reads the PR's run only through the API. Job, step
   and file names are untrusted, shown only inside sanitised code spans; links are built from IDs,
-  never taken from the API. It comments only on an open PR from this repo (not a fork) whose head
-  is still the run's commit, and updates only a marked comment written by `github-actions[bot]`.
+  never taken from the API. It comments only on runs of `.github/workflows/ci.yml` (`workflow_run`
+  matches by name, so a PR's own workflow named "CI" would trigger it too), and only on an open PR
+  from this repo (not a fork) whose head is still the run's commit. It updates only a marked
+  comment written by `github-actions[bot]`, but that check isn't authentication: a same-repo PR's
+  own workflow can post as `github-actions[bot]` too, and a PR can change `ci.yml` itself. The
+  real controls are the test-change guard, which also protects `.github/workflows/**`, and a
+  required check on `main`.
   `workflow_run` fires only for workflow files on the default branch, so a change to `proof.yml`
   can't run from its own PR.
 - Tests never touch the real `~/.istack/`: they set `ISTACK_SETTINGS`, `ISTACK_ENGINE_PORT`,

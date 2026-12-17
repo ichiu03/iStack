@@ -9,10 +9,20 @@ export const MARKER = "<!-- istack:ci-proof -->";
 export const BOT = "github-actions[bot]";
 /** The artifact `ci.yml` uploads Playwright's output to. */
 export const E2E_ARTIFACT = "e2e-results";
+/**
+ * The only workflow whose runs get a comment. `workflow_run` matches workflows by name, so any
+ * workflow a PR adds under the name "CI" would trigger this too; the path tells them apart.
+ */
+export const CI_WORKFLOW = ".github/workflows/ci.yml";
+/** At most this many screenshot names are listed; the rest are counted. */
+export const MAX_LISTED = 50;
+/** Artifacts larger than this aren't downloaded to list their screenshots. */
+export const MAX_ARTIFACT_BYTES = 50 * 1024 * 1024;
 
 export interface Run {
   id: number;
   event: string;
+  path: string;
   head_sha: string;
   run_attempt: number;
   status: string;
@@ -39,6 +49,12 @@ interface Artifact {
   id: number;
   name: string;
   expired: boolean;
+  size_in_bytes: number;
+}
+
+interface PullFile {
+  filename: string;
+  previous_filename?: string;
 }
 
 interface Pull {
@@ -122,16 +138,45 @@ function screenshotSection(runUrl: string, shots: Screenshots | null): string[] 
   if (shots.error) return [heading, `Couldn't list the ${link}: ${code(shots.error)}.`];
   if (shots.files.length === 0) return [heading, `The ${link} holds no screenshots.`];
   const count = shots.files.length === 1 ? "1 screenshot" : `${shots.files.length} screenshots`;
+  const more = shots.files.length - MAX_LISTED;
   return [
     heading,
     `${count} in the ${link} (a zip; open it from the link):`,
     "",
-    ...shots.files.map((file) => `- ${code(file)}`),
+    ...shots.files.slice(0, MAX_LISTED).map((file) => `- ${code(file)}`),
+    ...(more > 0 ? [`- and ${more} more`] : []),
+  ];
+}
+
+/** Files that decide how CI runs and what its tests check. */
+export function changesCi(file: string): boolean {
+  return (
+    file.startsWith(".github/") ||
+    file.startsWith("test-support/") ||
+    ["vitest.config.ts", "playwright.config.ts", "package.json"].includes(file)
+  );
+}
+
+/** A warning that the results below come from CI as this PR changed it, or nothing. */
+function ciChangeWarning(ciFiles: string[]): string[] {
+  if (ciFiles.length === 0) return [];
+  const shown = ciFiles.slice(0, 5).map(code).join(", ");
+  const rest = ciFiles.length > 5 ? ` and ${ciFiles.length - 5} more` : "";
+  return [
+    `> **Warning: this PR changes CI itself** (${shown}${rest}), so these results come from CI as ` +
+      "this PR changed it. Review those changes before trusting the results.",
+    "",
   ];
 }
 
 /** The comment's body: the marker, the run, a row per job and step, and the screenshots. */
-export function renderComment(site: Site, run: Run, jobs: Job[], shots: Screenshots | null) {
+export function renderComment(
+  site: Site,
+  run: Run,
+  jobs: Job[],
+  shots: Screenshots | null,
+  ciFiles: string[] = [],
+) {
   const runUrl = `${site.server}/${site.repo}/actions/runs/${run.id}`;
   const rows = jobs.flatMap((job) => {
     const jobUrl = `${runUrl}/job/${job.id}`;
@@ -147,6 +192,7 @@ export function renderComment(site: Site, run: Run, jobs: Job[], shots: Screensh
     MARKER,
     "## Proof from CI",
     "",
+    ...ciChangeWarning(ciFiles),
     `[CI run ${run.id}](${runUrl}) (attempt ${run.run_attempt}) on \`${run.head_sha.slice(0, 7)}\`: ` +
       `**${result(run.status, run.conclusion)}**. The Proof workflow writes this from CI's own ` +
       "results and rewrites it after every run; don't edit it.",
@@ -168,6 +214,11 @@ async function screenshots(github: GitHub, repo: string, runId: number) {
   );
   const artifact = artifacts.find((one) => one.name === E2E_ARTIFACT && !one.expired);
   if (!artifact) return null;
+  if (!(artifact.size_in_bytes <= MAX_ARTIFACT_BYTES)) {
+    const size = `${Math.ceil(artifact.size_in_bytes / 1024 / 1024)} MB`;
+    const error = `it is ${size}, over the ${MAX_ARTIFACT_BYTES / 1024 / 1024} MB this workflow downloads`;
+    return { artifactId: artifact.id, files: [], error };
+  }
   try {
     const zip = await github.download(`/repos/${repo}/actions/artifacts/${artifact.id}/zip`);
     return { artifactId: artifact.id, files: zipEntryNames(zip).filter(isPng).sort() };
@@ -185,6 +236,21 @@ async function pullFor(github: GitHub, repo: string, sha: string): Promise<numbe
   return pull?.number;
 }
 
+/** Every file the PR changes (renames count by both names), read as data through the API. */
+async function changedFiles(github: GitHub, repo: string, pull: number): Promise<string[]> {
+  const files: string[] = [];
+  // GitHub lists at most 3,000 files, 100 a page.
+  for (let page = 1; page <= 30; page++) {
+    const batch = await github.get<PullFile[]>(
+      `/repos/${repo}/pulls/${pull}/files?per_page=100&page=${page}`,
+    );
+    for (const file of batch)
+      files.push(file.filename, ...(file.previous_filename ? [file.previous_filename] : []));
+    if (batch.length < 100) break;
+  }
+  return files;
+}
+
 async function existingComment(github: GitHub, repo: string, pull: number) {
   for (let page = 1; ; page++) {
     const comments = await github.get<Comment[]>(
@@ -197,6 +263,7 @@ async function existingComment(github: GitHub, repo: string, pull: number) {
 
 /** Why a run gets no comment, or undefined if it should get one. */
 function skipReason(run: Run, repo: string): string | undefined {
+  if (run.path !== CI_WORKFLOW) return `the run was of ${code(run.path)}, not ${CI_WORKFLOW}`;
   if (run.event !== "pull_request") return `the run was for a ${run.event} event, not a PR`;
   if (run.head_repository?.full_name !== repo) return "the run tested a fork's branch";
   if (!/^[0-9a-f]{40}$/.test(run.head_sha)) return "the run's head SHA isn't a commit SHA";
@@ -215,7 +282,9 @@ export async function postProof(github: GitHub, site: Site, runId: number): Prom
   const { jobs } = await github.get<{ jobs: Job[] }>(
     `/repos/${repo}/actions/runs/${runId}/jobs?filter=latest&per_page=100`,
   );
-  const body = renderComment(site, run, jobs, await screenshots(github, repo, runId));
+  const ciFiles = [...new Set((await changedFiles(github, repo, pull)).filter(changesCi))];
+  const shots = await screenshots(github, repo, runId);
+  const body = renderComment(site, run, jobs, shots, ciFiles);
   const existing = await existingComment(github, repo, pull);
   if (existing) {
     await github.send("PATCH", `/repos/${repo}/issues/comments/${existing.id}`, { body });
