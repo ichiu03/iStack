@@ -158,8 +158,9 @@ process calls the engine.
 ## Conductor
 - Ticket store: SQLite through Node's built-in `node:sqlite`, at `~/.istack/conductor.db`, or
   `ISTACK_DB`. Never in the repo. Created 0600 (SQLite gives its `-wal` and `-shm` files the same
-  mode). WAL mode, so the engine and `pnpm conductor` can both open it; each opens it per use,
-  never at startup.
+  mode). WAL mode, so the engine and `pnpm conductor` can both open it; each opens it per use.
+  The engine's one read at startup (runs left open, see "Runs") logs a failure and starts
+  anyway.
 - Schema: `PRAGMA user_version` counts the migrations applied (`MIGRATIONS` in `store.ts`). Later
   phases append a migration; a shipped one is never edited. Opening takes the write lock
   (`BEGIN IMMEDIATE`), re-reads the version inside it and applies only what's missing, so

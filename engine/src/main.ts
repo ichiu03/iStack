@@ -45,12 +45,25 @@ function dispatch(gh: EngineOptions["gh"]): EngineOptions["dispatch"] {
   return { runner, places: { checkout: root, runsDir: join(dirname(ticketsFile), "runs") } };
 }
 
+/**
+ * Runs a stopped engine left open. A store that can't be opened (newer than this code, say)
+ * mustn't stop the engine starting: the conductor's routes report it when used.
+ */
+function leftOpen(runs: EngineOptions["dispatch"]) {
+  try {
+    return runs?.runner.openAttempts() ?? [];
+  } catch (error) {
+    console.error(`istack engine: no check for runs left open: ${(error as Error).message}`);
+    return [];
+  }
+}
+
 try {
   const gh = runGh();
   const runs = dispatch(gh);
   // Runs a stopped engine left open, noted before listening but recovered only once this engine
   // holds the port, so an engine that fails to start never touches another's runs.
-  const left = runs?.runner.openAttempts();
+  const left = leftOpen(runs);
   const server = await startEngine({
     port,
     settingsFile,
@@ -63,7 +76,7 @@ try {
     dispatch: runs,
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
-  if (left?.length) {
+  if (left.length) {
     await runs?.runner.recover(left);
     console.log(`recovered ${left.length} run(s) the last engine left open`);
   }

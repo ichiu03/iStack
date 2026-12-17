@@ -2,6 +2,7 @@
 // engines (engine/src/main.ts) in child processes, with the fake gh and claude on their PATH.
 import { type ChildProcess, spawn } from "node:child_process";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { issue, writeWorld } from "../../test-support/github-fake.ts";
 import { engineHealth, freePort } from "../../test-support/helpers.ts";
@@ -125,5 +126,14 @@ describe("an engine restart mid-run", () => {
     await expect.poll(() => engineHealth(port)).toBeNull();
     await expect.poll(() => first.filter(isAlive)).toEqual([]);
     await expectRecovered(first);
+  }, 30_000);
+});
+
+describe("an engine start", () => {
+  it("still starts when the ticket store can't be opened, as before runs existed", async () => {
+    const newer = new DatabaseSync(env.ISTACK_DB as string);
+    newer.exec("PRAGMA user_version = 99"); // a store from newer code: openStore refuses it
+    newer.close();
+    await startEngine();
   }, 30_000);
 });
