@@ -21,7 +21,18 @@ const SETTINGS = JSON.stringify({
     blockWritesOutsideWorkingDirectories: true,
     disableBypassPermissionsMode: "disable",
   },
+  // No AI attribution in commits or PRs (the user's rule): empty strings hide Claude Code's
+  // default Co-Authored-By trailer and "Generated with" line.
+  attribution: { commit: "", pr: "" },
 });
+
+/**
+ * The run's own folder outside the worktree, beside its log, that the worker may also write to:
+ * it holds the PR body (`prBodyFile`), so the PR command stays on one line. A Bash rule doesn't
+ * approve a multi-line `gh pr create --body "…"` (newlines split commands).
+ */
+export const outbox = (log: string) => log.replace(/\.log$/, ".out");
+export const prBodyFile = (log: string) => `${outbox(log)}/pr-body.md`;
 
 /** Read-only git, and changes to the worker's own branch. Push is allowed for that branch only. */
 const GIT = ["status", "diff", "log", "show", "add", "commit", "restore", "rm", "mv", "rev-parse"];
@@ -77,7 +88,7 @@ export const DENIED = [
   "Bash(pnpm publish *)",
 ];
 
-type Run = Pick<Attempt, "model" | "effort" | "session" | "branch">;
+type Run = Pick<Attempt, "model" | "effort" | "session" | "branch" | "log">;
 
 /**
  * `claude`'s arguments for a run. The brief goes on stdin. Never a skip-permissions or bypass
@@ -101,6 +112,8 @@ export function claudeArgs(run: Run, hardUsd: number, scripts: string[]): string
     "--strict-mcp-config",
     "--settings",
     SETTINGS,
+    "--add-dir",
+    outbox(run.log),
     "--model",
     run.model,
     "--effort",

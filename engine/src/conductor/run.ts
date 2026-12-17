@@ -19,6 +19,7 @@ import {
   claudeArgs,
   denial,
   logLines,
+  outbox,
   parseEvent,
   type StreamEvent,
   workerEnv,
@@ -173,6 +174,7 @@ export class Runner {
     const { title } = ticket;
     const brief = buildBrief({ attempt, title, body, agents, hardMultiplier: hard, scripts });
     await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief);
+    await mkdir(outbox(attempt.log), { recursive: true });
     const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts);
     this.#write(live, `run ${id(attempt)}: claude in ${attempt.worktree} on ${attempt.branch}`);
     const child = spawn("claude", args, { cwd: attempt.worktree, env, detached: true });
