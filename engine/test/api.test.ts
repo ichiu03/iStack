@@ -13,3 +13,4 @@ it("buildId changes when code in a subfolder changes, such as the ledger the ser
   await writeFile(join(dir, "ledger", "report.js"), "two");
   expect(await buildId(dir)).not.toBe(before);
 });
+// proof run 1: an edit to an existing test
