@@ -128,7 +128,8 @@ export interface RoutedTicket extends Ticket {
 }
 
 /**
- * What routing one repo did: its tickets sent to approval or to the user, those withdrawn from
+ * What routing one repo did: its tickets sent to approval or to the user (a waiting ticket whose
+ * labels changed since it was routed is routed again and counted here too), those withdrawn from
  * approval because their issue closed, lost its label or is gone (back to `new`), then every
  * ticket in the store with its route.
  */
@@ -138,6 +139,28 @@ export interface RouteResult {
   needs_user: number[];
   withdrawn: number[];
   tickets: RoutedTicket[];
+}
+
+/** An agent and model the user may reassign a ticket to: the agent is on and has an adapter. */
+export interface AgentChoice {
+  agent: string;
+  /** The model's key under the agent's `models:` in `.istack/agents.yaml`, e.g. "default". */
+  model: string;
+  /** The model id, as a route stores it. */
+  id: string;
+}
+
+/**
+ * What the approval view shows for the conductor's repo: tickets waiting for the user's approval,
+ * those approved and waiting for a run, those sent to the user, and the agents a ticket may be
+ * reassigned to.
+ */
+export interface ApprovalQueue {
+  repo: string;
+  awaiting_approval: RoutedTicket[];
+  approved: RoutedTicket[];
+  needs_user: RoutedTicket[];
+  choices: AgentChoice[];
 }
 
 /**
@@ -156,6 +179,15 @@ export interface RouteResult {
  *   `.istack/agents.yaml` and the user's switches and default effort
  * - POST conductorRequeue {repo, number}: RoutedTicket. Sends a `needs_user` ticket back to
  *   `new`, for routing again; 404 for an unknown ticket, 409 for one in any other state
+ * - GET conductorQueue: ApprovalQueue, for the repo the conductor works on
+ * - The user's decisions on an `awaiting_approval` ticket, each {repo, number, ...}: RoutedTicket.
+ *   Each reads and changes the ticket in one transaction: 404 for an unknown ticket, 409 when it is
+ *   no longer `awaiting_approval` (it moved since the queue was read), 400 for a bad value.
+ *   - POST conductorApprove {repo, number}: to `approved`; also 409 when its issue isn't open
+ *   - POST conductorReassign {repo, number, agent, model?}: the agent and its model (a key under
+ *     its `models:`, default "default"); 400 unless it is one of the queue's `choices`
+ *   - POST conductorEffort {repo, number, effort}: low, medium or high, never higher
+ *   - POST conductorSendBack {repo, number}: to `needs_user`, keeping why in the reason
  */
 export const ROUTES = {
   health: "/health",
@@ -166,6 +198,11 @@ export const ROUTES = {
   conductorSync: "/conductor/sync",
   conductorRoute: "/conductor/route",
   conductorRequeue: "/conductor/requeue",
+  conductorQueue: "/conductor/queue",
+  conductorApprove: "/conductor/approve",
+  conductorReassign: "/conductor/reassign",
+  conductorEffort: "/conductor/effort",
+  conductorSendBack: "/conductor/send-back",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */

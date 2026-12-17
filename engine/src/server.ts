@@ -10,9 +10,19 @@ import {
   REPORT_WINDOWS,
   type ReportWindow,
   ROUTES,
+  type RoutedTicket,
   type Settings,
 } from "./api.ts";
-import { requeue, requeueRefusal, routeTickets, routingInput } from "./conductor/route.ts";
+import {
+  approvalQueue,
+  approve,
+  changeEffort,
+  type Key,
+  Refusal,
+  reassign,
+  sendBack,
+} from "./conductor/approval.ts";
+import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import type { Gh } from "./gh.ts";
@@ -176,21 +186,57 @@ async function postRoute(req: IncomingMessage, res: ServerResponse, options: Eng
   });
 }
 
-async function postRequeue(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
-  const body = await readJson(req, res);
-  if (!body) return;
-  const { repo, number } = body;
-  if (typeof repo !== "string" || !Number.isInteger(number)) {
-    return send(res, 400, { error: "repo must be owner/name and number an issue number" });
-  }
+async function getQueue(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  const input = await routingInput(options.registryFile, options.settingsFile);
   await withStore(options.ticketsFile, async (store) => {
-    const ticket = store.ticket(repo, number as number);
-    if (!ticket) return send(res, 404, { error: `no ticket ${repo}#${number}` });
-    const refused = requeueRefusal(ticket);
-    if (refused) return send(res, 409, { error: refused });
-    send(res, 200, requeue(store, repo, ticket.number, new Date()));
+    send(res, 200, approvalQueue(store, options.repo, input));
   });
 }
+
+type Decide = (
+  store: TicketStore,
+  key: Key,
+  body: Record<string, unknown>,
+  options: EngineOptions,
+) => Promise<RoutedTicket>;
+
+/**
+ * A POST that decides one ticket, named by `{repo, number}` in its body: answers the ticket as
+ * the decision left it, or the `Refusal`'s status and message.
+ */
+function decision(decide: Decide): Handler {
+  return async (req, res, options) => {
+    const body = await readJson(req, res);
+    if (!body) return;
+    const { repo, number } = body;
+    if (typeof repo !== "string" || !Number.isInteger(number)) {
+      return send(res, 400, { error: "repo must be owner/name and number an issue number" });
+    }
+    try {
+      await withStore(options.ticketsFile, async (store) => {
+        send(res, 200, await decide(store, { repo, number: number as number }, body, options));
+      });
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      send(res, error.status, { error: error.message });
+    }
+  };
+}
+
+const postReassign = decision(async (store, key, { agent, model = "default" }, options) => {
+  if (typeof agent !== "string" || typeof model !== "string") {
+    throw new Refusal(400, "agent and model must be names from .istack/agents.yaml");
+  }
+  const input = await routingInput(options.registryFile, options.settingsFile);
+  return reassign(store, key, { agent, model }, input);
+});
+
+const postEffort = decision(async (store, key, { effort }) => {
+  if (!EFFORTS.includes(effort as Effort)) {
+    throw new Refusal(400, `effort must be ${EFFORTS.join(", ")}; never higher`);
+  }
+  return changeEffort(store, key, effort as Effort);
+});
 
 const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.health}`]: async (_req, res, options) => {
@@ -210,7 +256,18 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.ledgerReport}`]: getReport,
   [`POST ${ROUTES.conductorSync}`]: postSync,
   [`POST ${ROUTES.conductorRoute}`]: postRoute,
-  [`POST ${ROUTES.conductorRequeue}`]: postRequeue,
+  [`POST ${ROUTES.conductorRequeue}`]: decision(async (store, { repo, number }) =>
+    requeue(store, repo, number, new Date()),
+  ),
+  [`GET ${ROUTES.conductorQueue}`]: getQueue,
+  [`POST ${ROUTES.conductorApprove}`]: decision(async (store, key) =>
+    approve(store, key, new Date()),
+  ),
+  [`POST ${ROUTES.conductorReassign}`]: postReassign,
+  [`POST ${ROUTES.conductorEffort}`]: postEffort,
+  [`POST ${ROUTES.conductorSendBack}`]: decision(async (store, key) =>
+    sendBack(store, key, new Date()),
+  ),
 };
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
