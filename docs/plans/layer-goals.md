@@ -10,7 +10,8 @@ The user's own stated goals, layer by layer. Where this file conflicts with the 
 - **A background engine does the work.** It runs on the user's laptop, keeps tickets, the ledger and
   agent runs, and serves the app over a localhost port. The app starts it if it isn't running.
   Nothing is hosted. Any command-line entry points are for scripts and agents, not the user.
-- **Stack:** TypeScript throughout, on Node, with SQLite (built into Node) for the ledger.
+- **Stack:** TypeScript throughout, on Node. The ledger is a JSON Lines log (`~/.istack/ledger.jsonl`, the
+  user's "just a log"); SQLite (built into Node) is for the conductor's state.
 - **Order:** the UI moves near the front. Alfred stays a Claude Code skill for now and later moves
   inside the app.
 
