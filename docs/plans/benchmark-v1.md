@@ -36,7 +36,7 @@ question 2). Layer-goals' done-when 3 says the golden set starts at ~30 merged t
 starts smaller and grows toward it.
 
 **Freezing.** Each case is a folder `bench/golden/<id>/`. It is committed to the repo for
-review, but no test runner globs it:
+review. No test runner, lint or duplicate check globs it (the build adds the excludes):
 - `meta.yaml`:
   - source PR and issue
   - base commit: the merge base the PR was cut from
