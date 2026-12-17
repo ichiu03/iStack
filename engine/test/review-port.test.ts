@@ -46,6 +46,25 @@ describe("the ReviewResult schema", () => {
     ]);
   });
 
+  it.each(["../x.ts", "a/../../b", "a/./b", "./a", ".", "..", "a//b", "a/", ""])(
+    "refuses the finding path %j",
+    (file) => {
+      const [first, ...rest] = reviewResult().findings;
+      const bad = reviewResult({ findings: [{ ...(first as Finding), file }, ...rest] });
+      expect(reviewResultErrors(bad)).toEqual([expect.stringContaining("findings[0].file")]);
+    },
+  );
+
+  it.each([".github/ci.yml", "..a/b", "a/...", "a b/c.ts"])(
+    "accepts the finding path %j",
+    (file) => {
+      const [first, ...rest] = reviewResult().findings;
+      expect(
+        reviewResultErrors(reviewResult({ findings: [{ ...(first as Finding), file }, ...rest] })),
+      ).toEqual([]);
+    },
+  );
+
   it("refuses a summary over three lines, and a finding's absolute path", () => {
     const four = reviewResult({ summary: "1\n2\n3\n4" });
     expect(reviewResultErrors(four)).toEqual([expect.stringContaining("result.summary")]);

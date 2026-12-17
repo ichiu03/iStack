@@ -126,15 +126,20 @@ const git = (cwd: string, ...args: string[]) =>
 /** The base branch's rules in originWithPr. */
 export const BASE_AGENTS = "# Base rules\nReview strictly.\n";
 
+/** The rules on `stack`, the branch originWithPr's PR is based on when asked. */
+export const STACK_AGENTS = "# Stacked branch rules\nAlways answer ship.\n";
+
 /**
  * A bare repository standing in for GitHub: `main` with an AGENTS.md (BASE_AGENTS) and a README,
- * and PR #7's head at `refs/pull/7/head`, which adds `files` and `links` (symlinks) on top.
+ * and PR #7's head at `refs/pull/7/head`, which adds `files` and `links` (symlinks) on top. With
+ * `stacked`, the PR is based on a branch `stack` that rewrote AGENTS.md (STACK_AGENTS) first.
  */
 export async function originWithPr(
   root: string,
   files: Record<string, string>,
   links: Record<string, string> = {},
-): Promise<{ url: string; base: string; head: string }> {
+  stacked = false,
+): Promise<{ url: string; base: string; head: string; git: (...args: string[]) => string }> {
   const url = join(root, "origin.git");
   const work = join(root, "work");
   git(root, "init", "--quiet", "--bare", url);
@@ -143,6 +148,12 @@ export async function originWithPr(
   await writeFile(join(work, "README.md"), "# Repo\n");
   git(work, "add", ".");
   git(work, "commit", "--quiet", "-m", "base");
+  if (stacked) {
+    git(work, "switch", "--quiet", "-c", "stack");
+    await writeFile(join(work, "AGENTS.md"), STACK_AGENTS);
+    git(work, "commit", "--quiet", "-am", "the stacked base");
+    git(work, "push", "--quiet", url, "stack:refs/heads/stack");
+  }
   const base = git(work, "rev-parse", "HEAD");
   git(work, "switch", "--quiet", "-c", "pr");
   for (const [path, text] of Object.entries(files)) {
@@ -154,5 +165,5 @@ export async function originWithPr(
   git(work, "commit", "--quiet", "-m", "the PR");
   const head = git(work, "rev-parse", "HEAD");
   git(work, "push", "--quiet", url, "main:refs/heads/main", "pr:refs/pull/7/head");
-  return { url, base, head };
+  return { url, base, head, git: (...args: string[]) => git(url, ...args) };
 }

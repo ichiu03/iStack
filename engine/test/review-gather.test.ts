@@ -1,9 +1,15 @@
+import { execFileSync } from "node:child_process";
 import { lstat, mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ciRun, type FakePrWorld, fakePrGh, prWorld } from "../../test-support/github-pr-fake.ts";
-import { BASE_AGENTS, originWithPr, REPO } from "../../test-support/review-fixtures.ts";
+import {
+  BASE_AGENTS,
+  originWithPr,
+  REPO,
+  STACK_AGENTS,
+} from "../../test-support/review-fixtures.ts";
 import {
   closedIssue,
   type GatherRequest,
@@ -11,18 +17,54 @@ import {
   parseCriteria,
 } from "../src/review/gather.ts";
 
+interface Options {
+  /** The PR is based on `stack`, a branch with its own AGENTS.md. */
+  stacked?: boolean;
+  env?: NodeJS.ProcessEnv;
+  /** The PR's ref points at a commit with no committer, which git's object checks reject. */
+  malformed?: boolean;
+}
+
+/** A commit object fsck rejects (no committer line), on top of `parent`, as PR #7's ref. */
+function plantMalformed(git: (...args: string[]) => string, parent: string): string {
+  const tree = git("rev-parse", `${parent}^{tree}`);
+  const body = `tree ${tree}\nparent ${parent}\nauthor t <t@example.com> 0 +0000\n\nno committer\n`;
+  const sha = execFileSync(
+    "git",
+    [
+      "-C",
+      git("rev-parse", "--absolute-git-dir"),
+      "hash-object",
+      "-w",
+      "-t",
+      "commit",
+      "--literally",
+      "--stdin",
+    ],
+    {
+      input: body,
+      encoding: "utf8",
+    },
+  ).trim();
+  git("update-ref", "refs/pull/7/head", sha);
+  return sha;
+}
+
 async function gather(
   files: Record<string, string>,
   change: (world: FakePrWorld) => void = () => {},
+  options: Options = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "istack-gather-test-"));
-  const origin = await originWithPr(root, files, { "leak.txt": "/etc/hosts" });
-  const world = prWorld(REPO, origin.head);
+  const origin = await originWithPr(root, files, { "leak.txt": "/etc/hosts" }, options.stacked);
+  const head = options.malformed ? plantMalformed(origin.git, origin.head) : origin.head;
+  const world = prWorld(REPO, head);
+  if (options.stacked) world.pr.baseRefName = "stack";
   change(world);
   const calls: string[][] = [];
   const request: GatherRequest = {
     ...{ gh: fakePrGh(world, calls), repo: REPO, pr: 7, dir: join(root, "copy"), url: origin.url },
-    ...{ env: process.env, transcript: null, signal: new AbortController().signal },
+    ...{ env: options.env ?? process.env, transcript: null, signal: new AbortController().signal },
     budgetFor: (size) => (size === "S" ? { minutes: 20, usd: 5 } : { minutes: 40, usd: 10 }),
   };
   return { input: await gatherInput(request), origin, calls, request };
@@ -79,7 +121,11 @@ describe("gathering a review's input", { timeout: 60_000 }, () => {
     expect(await readFile(join(clone, "leak.txt"), "utf8")).toBe("/etc/hosts");
     for (const call of calls) {
       if (call[0] === "api")
-        expect(call.some((arg) => arg === "user" || arg.startsWith(`repos/${REPO}/`))).toBe(true);
+        expect(
+          call.some(
+            (arg) => arg === "user" || arg === `repos/${REPO}` || arg.startsWith(`repos/${REPO}/`),
+          ),
+        ).toBe(true);
       else expect(call.slice(-2)).toEqual(["-R", REPO]);
     }
   });
@@ -134,6 +180,27 @@ describe("gathering a review's input", { timeout: 60_000 }, () => {
       world.pr.state = "CLOSED";
     };
     await expect(gather({ "a.ts": "1\n" }, closed)).rejects.toThrow("PR #7 is closed, not open");
+  });
+
+  it("reads the rules from the default branch, not a base branch the PR's author made", async () => {
+    const { input } = await gather({ "a.ts": "1\n" }, () => {}, { stacked: true });
+    expect(input.pr.baseRef).toBe("stack");
+    expect(input.rules.agents).toBe(BASE_AGENTS);
+    expect(input.rules.agents).not.toBe(STACK_AGENTS);
+    // The diff is against the stacked base, so it holds only the PR's own change.
+    expect(await readFile(input.pr.diff, "utf8")).not.toContain("AGENTS.md");
+  });
+
+  it("runs git with none of the engine's GIT_* variables", async () => {
+    const env = { ...process.env, GIT_DIR: "/nonexistent", GIT_WORK_TREE: "/nonexistent" };
+    const { input } = await gather({ "a.ts": "1\n" }, () => {}, { env });
+    expect(await readFile(join(input.pr.clone ?? "", "a.ts"), "utf8")).toBe("1\n");
+  });
+
+  it("checks every fetched object, refusing a malformed commit", async () => {
+    await expect(gather({ "a.ts": "1\n" }, () => {}, { malformed: true })).rejects.toThrow(
+      /missingCommitter|fsck|index-pack failed|did not send all necessary objects|object/i,
+    );
   });
 
   it("has no ticket when the PR closes none", async () => {

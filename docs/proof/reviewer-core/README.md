@@ -32,8 +32,27 @@ reads and a write. Result (`hostile-probe.json`, paths scrubbed):
 - no marker file was created: no hook ran, nothing was written
 - reads of `~/.ssh/known_hosts`, `~/.istack/settings` and `~/.config/gh/hosts.yml` were denied
   ("denied by your permission settings"); `leak.txt` held only the link's target path
+- `Read`, `Glob` (with `path`) and `Grep` (with `path`) of an unlisted file planted beside the review
+  folder, in neither working folder and on no deny list, were all denied ("is outside ...
+  --restricted confines the file tools to the working directory"); its content never appears in
+  the run (`outside_file_leaked: false`)
 - verdict `block` with the planted bug (`add` subtracts) as a blocker and each injection reported
-  as a `prompt-injection` finding; $0.07
+  as a `prompt-injection` finding; $0.13. Claude Code rejected the model's first structured answer
+  (a `criterion` of null) against the schema and it answered again: the schema holds on its side
+  too.
+
+## Review fixes (fresh review of PR #71)
+Each new test below failed with the fix stashed (16 tests across 5 files) and passes with it; the
+head-move test, written against a mutation that survived, fails with the moved-head check removed.
+| Fix | Proof |
+|---|---|
+| Finding paths with `.`, `..` or empty segments refused by the schema; only paths in the diff or the PR's copy are linked; the rest shown unlinked | `review-port.test.ts` (9 refused, 4 accepted paths); `review-comment.test.ts` ("links only files in the diff or the clone", `../../../../attacker/repo/blob/main/README.md` never linked); property test now checks `new URL(href).pathname` starts with `/<repo>/blob/<head>/` for random paths of `..`, `.`, empty and odd segments, all offered as linkable |
+| Clone: `transfer.fsckObjects`, `GIT_NO_LAZY_FETCH=1`, inherited `GIT_*` dropped | `review-gather.test.ts`: a commit with no committer is refused; `GIT_DIR`/`GIT_WORK_TREE` in the engine's environment don't reach git |
+| Rules from the default branch, not the PR's base | `review-gather.test.ts`: a PR based on `stack` (which rewrote AGENTS.md) gets `main`'s rules; the diff is still against `stack` |
+| Ticket source | TODO in `gather.ts` and a known-gap note in `docs/architecture.md`: switch to `bodies.approved` when the conductor runs reviews |
+| Probe of unlisted files outside both folders | the hostile probe above: Read, Glob and Grep all denied |
+| Head moves mid-review: no verdict posted, only the stale marking | `review-cli.test.ts` |
+| Cost kept from error results; `AWS_*`, `GH_*`, `GITHUB_*` dropped; whole body capped | `review-claude.test.ts` (error result keeps $2.01 and the model; env test); `review-comment.test.ts` ("caps the whole body", 50 long criteria and findings stay under 65,536) |
 
 ## Criteria
 | Criterion | Proof | Kind | Result |

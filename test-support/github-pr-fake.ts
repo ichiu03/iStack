@@ -29,6 +29,8 @@ export interface FakePrWorld {
   repo: string;
   /** gh's own login. */
   me: string;
+  /** The repo's default branch; `main` when unset. */
+  defaultBranch?: string;
   pr: {
     number: number;
     title: string;
@@ -114,9 +116,17 @@ const API: [
   ],
 ];
 
+/** `gh api repos/<repo> --jq .default_branch`, the one repo field read. */
+function repoField(world: FakePrWorld, args: string[]): string {
+  if (flag(args, "--jq") !== ".default_branch")
+    throw new Error(`unexpected gh call: gh ${args.join(" ")}`);
+  return world.defaultBranch ?? "main";
+}
+
 function apiCall(world: FakePrWorld, args: string[]): string {
   const path = args.find((arg) => arg === "user" || arg.startsWith("repos/")) ?? "";
   if (path === "user") return world.me;
+  if (path === `repos/${world.repo}`) return repoField(world, args);
   const prefix = `repos/${world.repo}/`;
   if (!path.startsWith(prefix)) throw new Error(`gh api path not in ${world.repo}: ${path}`);
   const method = args.includes("--method") ? flag(args, "--method") : "GET";

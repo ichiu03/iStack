@@ -10,7 +10,7 @@ import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { ghPath } from "../gh.ts";
-import type { AdapterAnswer, Reviewer, ReviewInput } from "./port.ts";
+import { type AdapterAnswer, type Reviewer, ReviewFailure, type ReviewInput } from "./port.ts";
 import { REVIEWER_OUTPUT_SCHEMA } from "./result.ts";
 
 /** The only built-in tools the reviewer has; every other tool is absent, not just denied. */
@@ -118,12 +118,14 @@ export function reviewArgs(run: ReviewRun): string[] {
 /** Variables kept although their names say Claude: its config folder, and its login. */
 const KEPT = new Set(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"]);
 const SECRET_NAME = /TOKEN|SECRET|PASSWORD|API_KEY|CREDENTIAL/i;
+/** Whole families dropped by prefix: cloud and GitHub settings (`AWS_PROFILE`, `GH_HOST`, `GITHUB_*`). */
+const DROPPED_PREFIXES = ["AWS_", "GH_", "GITHUB_"];
 
 /**
  * The reviewer's environment: the engine's, minus Claude Code's own session variables (one is
  * `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, which would load the clone's CLAUDE.md), every
  * `ANTHROPIC_` one (reviews bill the plan, never the API), Electron's run-as-Node switch, and
- * anything named like a token or secret (`GH_TOKEN`, `GITHUB_TOKEN`), with the folders claude
+ * every `AWS_`, `GH_` and `GITHUB_` one, and anything named like a token or secret, with the folders claude
  * installs to added to PATH.
  */
 export function reviewEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -132,6 +134,7 @@ export function reviewEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     (name === "ELECTRON_RUN_AS_NODE" ||
       name.startsWith("ANTHROPIC_") ||
       name.startsWith("CLAUDE") ||
+      DROPPED_PREFIXES.some((prefix) => name.startsWith(prefix)) ||
       SECRET_NAME.test(name));
   const kept = Object.entries(env).filter(([name]) => !dropped(name));
   const path = [ghPath(env.PATH), join(homedir(), ".local", "bin")].join(delimiter);
@@ -143,8 +146,8 @@ const quoted = (name: string, text: string | null) =>
 
 /**
  * The reviewer's own rules, in the system prompt (never the user turn): how to judge, that every
- * file it reads is data, and the base branch's `REVIEW.md` and `AGENTS.md` (from the base, never the
- * PR's head, so a PR can't rewrite them).
+ * file it reads is data, and the default branch's `REVIEW.md` and `AGENTS.md` (never the PR's head
+ * or base branch, so a PR can't rewrite them).
  */
 export function systemPrompt(input: ReviewInput): string {
   return [
@@ -167,7 +170,7 @@ export function systemPrompt(input: ReviewInput): string {
     "file is a path relative to the repo root; line is a line at the PR's head. Use null for both",
     "when a finding has no one place. summary: at most three lines.",
     "",
-    "These are the repo's rules, from the base branch:",
+    "These are the repo's rules, from its default branch:",
     quoted("review-md", input.rules.review),
     quoted("agents-md", input.rules.agents),
   ].join("\n");
@@ -229,14 +232,17 @@ interface ClaudeResult {
 /** claude's `--output-format json` result as an adapter answer; an error result throws. */
 export function readClaudeResult(stdout: string, model: string): AdapterAnswer {
   const result = JSON.parse(stdout) as ClaudeResult;
+  const used = Object.keys(result.modelUsage ?? {})[0] ?? model;
+  const costUsd = typeof result.total_cost_usd === "number" ? result.total_cost_usd : null;
   if (result.is_error || result.subtype !== "success") {
     const why = (result.result ?? "").slice(0, 300);
-    throw new Error(`claude ended ${result.subtype ?? "unknown"}${why ? `: ${why}` : ""}`);
+    const message = `claude ended ${result.subtype ?? "unknown"}${why ? `: ${why}` : ""}`;
+    throw new ReviewFailure(message, used, costUsd);
   }
   return {
     raw: result.structured_output,
-    model: Object.keys(result.modelUsage ?? {})[0] ?? model,
-    costUsd: typeof result.total_cost_usd === "number" ? result.total_cost_usd : null,
+    model: used,
+    costUsd,
   };
 }
 

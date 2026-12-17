@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { type FakePrWorld, fakePrGh, writes } from "../../test-support/github-pr-fake.ts";
 import { HEAD, REPO, reviewResult } from "../../test-support/review-fixtures.ts";
+
+/** The files a review may link to: in the diff or the clone. */
+const LINKABLE = new Set(["src/add.ts", "src/other.ts"]);
+
 import {
   escapeText,
   judgedHead,
@@ -57,7 +61,7 @@ describe("the review comment", () => {
     const github = world();
     const calls: string[][] = [];
     const gh = fakePrGh(github, calls);
-    const first = await postReview(gh, REPO, 7, renderReview(reviewResult(), REPO, 42));
+    const first = await postReview(gh, REPO, 7, renderReview(reviewResult(), REPO, 42, LINKABLE));
     expect(first.action).toBe("created");
     expect(github.comments).toHaveLength(1);
     expect(github.comments[0]?.body.startsWith(`${REVIEW_MARKER}\n`)).toBe(true);
@@ -67,7 +71,7 @@ describe("the review comment", () => {
       gh,
       REPO,
       7,
-      renderReview(reviewResult({ verdict: "ship", findings: [] }), REPO, 42),
+      renderReview(reviewResult({ verdict: "ship", findings: [] }), REPO, 42, LINKABLE),
     );
     expect(second).toEqual({ id: first.id, action: "edited" });
     expect(github.comments).toHaveLength(1);
@@ -105,7 +109,7 @@ describe("the review comment", () => {
       fakePrGh(github),
       REPO,
       7,
-      renderReview(reviewResult(), REPO, null),
+      renderReview(reviewResult(), REPO, null, LINKABLE),
     );
     expect(made.action).toBe("created");
     expect(github.comments.map((c) => c.body.split("\n")[1])).toEqual([
@@ -117,7 +121,7 @@ describe("the review comment", () => {
   });
 
   it("builds file links from the repo, head and path, and marks findings outside the diff", () => {
-    const body = renderReview(reviewResult(), REPO, 42);
+    const body = renderReview(reviewResult(), REPO, 42, LINKABLE);
     expect(body).toContain(
       `[\`src/add.ts:10\`](https://github.com/owner/repo/blob/${HEAD}/src/add.ts#L10)`,
     );
@@ -129,16 +133,54 @@ describe("the review comment", () => {
         .findings.slice(0, 1)
         .map((f) => ({ ...f, file: "a dir/x](https:evil)#.ts", line: 3 })),
     });
-    expect(renderReview(odd, REPO, null)).toContain(
+    expect(renderReview(odd, REPO, null, new Set(["a dir/x](https:evil)#.ts"]))).toContain(
       `(https://github.com/owner/repo/blob/${HEAD}/a%20dir/x%5D(https%3Aevil)%23.ts#L3)`,
     );
   });
 
-  it("refuses a repo or head it can't build links from", () => {
-    expect(() => renderReview(reviewResult(), "owner/repo)/x", null)).toThrow(/not a repo/);
-    expect(() => renderReview(reviewResult({ reviewedHead: "main" }), REPO, null)).toThrow(
-      /not a commit/,
+  it("links only files in the diff or the clone, and never a path that climbs out", () => {
+    const climbing = "../../../../attacker/repo/blob/main/README.md";
+    const unknown = reviewResult({
+      findings: reviewResult()
+        .findings.slice(0, 1)
+        .flatMap((f) => [
+          { ...f, file: "src/not-in-the-pr.ts" },
+          { ...f, file: climbing },
+        ]),
+    });
+    const body = renderReview(unknown, REPO, null, new Set([...LINKABLE, climbing]));
+    expect(body).not.toContain("](https://github.com/owner/repo/blob/");
+    expect(body).toContain(
+      "`src/not-in-the-pr.ts:10` (not linked: not in the diff or the PR's files)",
     );
+    expect(links(body)).toEqual([]);
+  });
+
+  it("caps the whole body, criteria table included", () => {
+    const long = "@x ".repeat(100);
+    const big = reviewResult({
+      criteria: Array.from({ length: 50 }, (_, i) => ({
+        ...{ id: `C${i + 1}`, status: "met" as const },
+        ...{ proof: long.slice(0, 300), why: long.slice(0, 300) },
+      })),
+      findings: Array.from({ length: 50 }, () => ({
+        ...reviewResult().findings[1],
+        ...{ file: "src/add.ts", title: long.slice(0, 200), body: long.repeat(14).slice(0, 4000) },
+      })) as ReviewResult["findings"],
+    });
+    const body = renderReview(big, REPO, 42, LINKABLE);
+    expect(body.length).toBeLessThanOrEqual(65_536);
+    expect(body).toMatch(/more criteria not shown here/);
+    expect(body.endsWith("never a status, check, label or review.")).toBe(true);
+  });
+
+  it("refuses a repo or head it can't build links from", () => {
+    expect(() => renderReview(reviewResult(), "owner/repo)/x", null, LINKABLE)).toThrow(
+      /not a repo/,
+    );
+    expect(() =>
+      renderReview(reviewResult({ reviewedHead: "main" }), REPO, null, LINKABLE),
+    ).toThrow(/not a commit/);
   });
 });
 
@@ -186,11 +228,20 @@ function hostileText(next: () => number, length: number): string {
   return Array.from({ length }, () => PIECES[Math.floor(next() * PIECES.length)]).join("");
 }
 
+const SEGMENTS = ["..", ".", "", "src", "a b", "%2e%2e", "x](y)", "#", "?q", "@u", "évil", "\\.."];
+
+/** A path of random segments, dot-dot and empty ones included. */
+const hostilePath = (next: () => number) =>
+  Array.from(
+    { length: 1 + Math.floor(next() * 4) },
+    () => SEGMENTS[Math.floor(next() * SEGMENTS.length)],
+  ).join("/");
+
 function hostileResult(next: () => number): ReviewResult {
   const text = (n: number) => hostileText(next, n);
   return reviewResult({
     findings: Array.from({ length: 3 }, () => ({
-      ...{ file: `src/${text(5).replace(/\n/g, "")}.ts`, line: 1 + Math.floor(next() * 99) },
+      ...{ file: hostilePath(next), line: 1 + Math.floor(next() * 99) },
       ...{ severity: "major" as const, title: text(15), body: text(60), category: "x" },
     })),
     criteria: [{ id: "C1", status: "met", proof: text(20), why: text(20) }],
@@ -203,7 +254,13 @@ describe("property: rendered comments", () => {
   it("never hold raw HTML, a second marker, live mentions or links the engine didn't build", () => {
     const next = random(17);
     for (let i = 0; i < 300; i++) {
-      const body = renderReview(hostileResult(next), REPO, 42);
+      const result = hostileResult(next);
+      const body = renderReview(
+        result,
+        REPO,
+        42,
+        new Set(result.findings.flatMap((f) => f.file ?? [])),
+      );
       const bare = body.replace(ENGINE_TAGS, "");
       expect(bare).not.toMatch(/[<>]/);
       expect(body.match(/<!--/g)).toHaveLength(2);
@@ -211,6 +268,9 @@ describe("property: rendered comments", () => {
       for (const [link, inner, auto] of links(body)) {
         const url = inner ?? auto ?? link;
         expect(url.startsWith(`https://github.com/${REPO}/`), url).toBe(true);
+        if (url.includes("/blob/")) {
+          expect(new URL(url).pathname.startsWith(`/${REPO}/blob/${HEAD}/`), url).toBe(true);
+        }
       }
       expect(staleBody(body, NEW_HEAD).match(/<!--/g)).toHaveLength(2);
     }

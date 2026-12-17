@@ -72,7 +72,11 @@ interface IssueView {
   labels: { name: string }[];
 }
 
-/** The ticket the PR closes, read from its issue as it is now; null when it closes none. */
+/**
+ * The ticket the PR closes, read from its issue as it is now; null when it closes none.
+ * TODO(when the conductor runs reviews, after #39): judge against the body the user approved
+ * (`bodies.approved`), not the issue as it is now, which anyone who can edit it may have changed.
+ */
 export async function readTicket(gh: Gh, repo: string, body: string): Promise<ReviewTicket | null> {
   const number = closedIssue(body);
   if (number === null) return null;
@@ -161,10 +165,12 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     readTestGuard(gh, repo, head),
   ]);
   const url = request.url ?? `https://github.com/${repo}.git`;
+  const defaultBranch = (await gh(["api", `repos/${repo}`, "--jq", ".default_branch"])).trim();
   const copy = await copyPr({
     url,
     pr: number,
     baseRef: pr.baseRefName,
+    defaultBranch,
     head,
     dir: request.dir,
     env: request.env,

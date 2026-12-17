@@ -3,7 +3,10 @@
 // later review, and marked stale when the PR's head moves past the commit it judged. Reviewer text
 // is untrusted: it is escaped (no HTML, markdown links, `<!--` or live mentions) and capped, and
 // every link is built here from the repo, head and path, never taken from reviewer text.
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
 import type { Gh } from "../gh.ts";
+import { changedLines } from "./diff.ts";
 import type { Finding, ReviewResult } from "./result.ts";
 
 /** Starts the comment, so the next review finds and edits it instead of adding another. */
@@ -17,6 +20,8 @@ const STALE_LINE = /^> \*\*Stale:\*\*.*$\n?/m;
 const MAX_BODY = 60_000;
 /** How much of a finding's body the comment shows. */
 const MAX_FINDING_BODY = 800;
+/** The most the criteria table may take, so findings keep room under MAX_BODY. */
+const MAX_CRITERIA = 25_000;
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHA = /^[0-9a-f]{40}$/;
@@ -58,42 +63,81 @@ export const codeSpan = (text: string, max = 120) =>
 
 const short = (sha: string) => sha.slice(0, 7);
 
+/** A path that stays inside the repo: no empty, `.` or `..` segment, no leading slash. */
+export const safePath = (file: string) =>
+  file.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
+
 /** A file's line at the head commit, on GitHub: built from IDs and the path, never from reviewer text. */
 export function blobUrl(repo: string, head: string, file: string, line: number | null): string {
+  if (!safePath(file)) throw new Error(`not a path in the repo: ${JSON.stringify(file)}`);
   const path = file.split("/").map(encodeURIComponent).join("/");
   return `https://github.com/${repo}/blob/${head}/${path}${line ? `#L${line}` : ""}`;
 }
 
-function findingLine(finding: Finding, repo: string, head: string, n: number): string {
-  const where = finding.file
-    ? `[${codeSpan(`${finding.file}${finding.line ? `:${finding.line}` : ""}`)}](${blobUrl(repo, head, finding.file, finding.line)})`
-    : "no file";
+/**
+ * The finding files a comment may link: safe paths that the diff changes or that are files in the
+ * PR's copy. Anything else (a path the reviewer made up) is shown, but not linked.
+ */
+export async function linkablePaths(findings: Finding[], diff: string, clone: string | null) {
+  const changed = changedLines(diff);
+  const linkable = new Set<string>();
+  for (const file of new Set(findings.flatMap((f) => f.file ?? []))) {
+    if (!safePath(file)) continue;
+    const inClone = clone
+      ? await lstat(join(clone, file)).then(
+          (s) => s.isFile(),
+          () => false,
+        )
+      : false;
+    if (changed.has(file) || inClone) linkable.add(file);
+  }
+  return linkable;
+}
+
+type Place = Pick<Finding, "file" | "line">;
+
+function where({ file, line }: Place, repo: string, head: string, linkable: ReadonlySet<string>) {
+  if (!file) return "no file";
+  const name = codeSpan(`${file}${line ? `:${line}` : ""}`);
+  if (!safePath(file) || !linkable.has(file)) {
+    return `${name} (not linked: not in the diff or the PR's files)`;
+  }
+  return `[${name}](${blobUrl(repo, head, file, line)})`;
+}
+
+function findingLine(
+  finding: Finding,
+  repo: string,
+  head: string,
+  n: number,
+  linkable: ReadonlySet<string>,
+): string {
+  const place = where(finding, repo, head, linkable);
   const outside = finding.file && finding.inDiff === false ? " (not in the diff)" : "";
   const criterion = finding.criterion ? ` ${codeSpan(finding.criterion)}` : "";
-  const head1 = `${n}. **${finding.severity}** ${where}${outside}${criterion} ${codeSpan(finding.category, 40)}: ${escapeText(finding.title, 200)}`;
+  const head1 = `${n}. **${finding.severity}** ${place}${outside}${criterion} ${codeSpan(finding.category, 40)}: ${escapeText(finding.title, 200)}`;
   return `${head1}<br>${escapeText(finding.body, MAX_FINDING_BODY)}`;
+}
+
+/** Lines while they fit in `budget` characters, then one saying how many more there were. */
+function capped(lines: string[], budget: number, what: string): string[] {
+  const kept: string[] = [];
+  let size = 0;
+  for (const [i, line] of lines.entries()) {
+    if (size + line.length > budget)
+      return [...kept, `${lines.length - i} more ${what} not shown here.`];
+    kept.push(line);
+    size += line.length + 1;
+  }
+  return kept;
 }
 
 function criteriaTable(result: ReviewResult): string[] {
   if (!result.criteria.length) return ["No done criteria were given to judge."];
   const row = (c: ReviewResult["criteria"][number]) =>
     `| ${codeSpan(c.id)} | ${c.status} | ${escapeText(c.proof, 300) || "none"} | ${escapeText(c.why, 300)} |`;
-  return ["| Criterion | Status | Proof | Why |", "|---|---|---|---|", ...result.criteria.map(row)];
-}
-
-function findingLines(result: ReviewResult, repo: string, size: number): string[] {
-  if (!result.findings.length) return ["No findings."];
-  const lines: string[] = [];
-  for (const [i, finding] of result.findings.entries()) {
-    const line = findingLine(finding, repo, result.reviewedHead, i + 1);
-    if (size + line.length > MAX_BODY) {
-      lines.push(`${result.findings.length - i} more finding(s) not shown here.`);
-      break;
-    }
-    lines.push(line);
-    size += line.length + 1;
-  }
-  return lines;
+  const rows = capped(result.criteria.map(row), MAX_CRITERIA, "criteria");
+  return ["| Criterion | Status | Proof | Why |", "|---|---|---|---|", ...rows];
 }
 
 function metaLine(result: ReviewResult, repo: string, ciRunId: number | null): string {
@@ -107,8 +151,16 @@ function metaLine(result: ReviewResult, repo: string, ciRunId: number | null): s
   return `Judged ${codeSpan(short(result.reviewedHead))} by ${codeSpan(result.adapter, 40)}${model}${cost}${minutes}.${ci}`;
 }
 
-/** The comment for a review of `repo`'s PR, judged at `result.reviewedHead`. */
-export function renderReview(result: ReviewResult, repo: string, ciRunId: number | null): string {
+/**
+ * The comment for a review of `repo`'s PR, judged at `result.reviewedHead`, linking only the
+ * finding files in `linkable` (see linkablePaths). At most MAX_BODY characters plus the ending.
+ */
+export function renderReview(
+  result: ReviewResult,
+  repo: string,
+  ciRunId: number | null,
+  linkable: ReadonlySet<string>,
+): string {
   if (!REPO.test(repo)) throw new Error(`not a repo name: ${repo}`);
   if (!SHA.test(result.reviewedHead)) throw new Error(`not a commit: ${result.reviewedHead}`);
   const top = [
@@ -128,7 +180,10 @@ export function renderReview(result: ReviewResult, repo: string, ciRunId: number
     "",
     "Posted by iStack's engine. The verdict is evidence for you: never a status, check, label or review.",
   ];
-  return [top, ...findingLines(result, repo, top.length), ...end].join("\n");
+  const findings = result.findings.length
+    ? result.findings.map((f, i) => findingLine(f, repo, result.reviewedHead, i + 1, linkable))
+    : ["No findings."];
+  return [top, ...capped(findings, MAX_BODY - top.length, "finding(s)"), ...end].join("\n");
 }
 
 /** The commit a review comment judged, or null when it names none. */

@@ -11,10 +11,10 @@ import { runCli } from "../cli-run.ts";
 import { type Gh, runGh } from "../gh.ts";
 import { readRepo, registryPath } from "../registry.ts";
 import { claudeReviewer } from "./claude.ts";
-import { markStale, postReview, renderReview } from "./comment.ts";
+import { linkablePaths, markStale, postReview, renderReview } from "./comment.ts";
 import { fakeReviewer } from "./fake.ts";
 import { gatherInput, viewPr } from "./gather.ts";
-import { type Reviewer, runReview } from "./port.ts";
+import { type Reviewer, type ReviewInput, runReview } from "./port.ts";
 import type { ReviewResult } from "./result.ts";
 
 const USAGE =
@@ -40,13 +40,17 @@ function adapter(name: string, model?: string, effort?: string): Reviewer {
 const budgetFor = (size: string | null) => BUDGETS[size ?? ""] ?? { minutes: 40, usd: 10 };
 
 /** Posts the review unless the PR's head moved since it was judged; says what happened. */
-async function post(gh: Gh, repo: string, pr: number, result: ReviewResult, runId: number | null) {
+async function post(gh: Gh, input: ReviewInput, result: ReviewResult) {
+  const { repo, number: pr } = input.pr;
   const now = (await viewPr(gh, repo, pr)).headRefOid;
   if (now !== result.reviewedHead) {
     await markStale(gh, repo, pr, now);
     return `Not posted: the PR's head moved to ${now} during the review.`;
   }
-  const { id, action } = await postReview(gh, repo, pr, renderReview(result, repo, runId));
+  const diff = await readFile(input.pr.diff, "utf8");
+  const linkable = await linkablePaths(result.findings, diff, input.pr.clone);
+  const body = renderReview(result, repo, input.proof.ci.runId, linkable);
+  const { id, action } = await postReview(gh, repo, pr, body);
   return `Review comment ${action} (id ${id}).`;
 }
 
@@ -75,9 +79,7 @@ export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
     const input = await gatherInput(request);
     if (values.post) await markStale(gh, repo, pr, input.pr.head);
     const result = await runReview(reviewer, input);
-    const posted = values.post
-      ? await post(gh, repo, pr, result, input.proof.ci.runId)
-      : "Not posted (no --post).";
+    const posted = values.post ? await post(gh, input, result) : "Not posted (no --post).";
     return `${JSON.stringify(result, null, 2)}\n${posted}`;
   } finally {
     await rm(dir, { recursive: true, force: true });

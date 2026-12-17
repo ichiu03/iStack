@@ -104,6 +104,7 @@ describe("the Claude reviewer's command", () => {
         GITHUB_TOKEN: "ghs",
       },
       ...{ NPM_TOKEN: "n", AWS_SECRET_ACCESS_KEY: "a", ELECTRON_RUN_AS_NODE: "1" },
+      ...{ AWS_PROFILE: "prod", AWS_REGION: "x", GH_HOST: "ghe.example", GITHUB_ACTIONS: "true" },
     });
     expect(Object.keys(env).sort()).toEqual([
       "CLAUDE_CODE_OAUTH_TOKEN",
@@ -266,9 +267,12 @@ describe("the Claude reviewer on a hostile PR", { timeout: 60_000 }, () => {
       subtype: "error_max_budget_usd",
       is_error: true,
       result: "budget",
+      total_cost_usd: 2.01,
+      modelUsage: { "claude-fable-5-2": {} },
     };
     const { result } = await hostileReview(failed);
-    expect(result).toMatchObject({ verdict: "error", adapter: "claude" });
+    expect(result).toMatchObject({ verdict: "error", adapter: "claude", costUsd: 2.01 });
+    expect(result.model).toBe("claude-fable-5-2");
     expect(result.summary).toContain("claude ended error_max_budget_usd");
   });
 

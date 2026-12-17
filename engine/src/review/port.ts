@@ -81,7 +81,7 @@ export interface ReviewInput {
   };
   /** The worker's transcript tail, untrusted; adapters may ignore it. */
   transcript: string | null;
-  /** `REVIEW.md` and `AGENTS.md` from the base branch, never from the PR's head. */
+  /** `REVIEW.md` and `AGENTS.md` from the repo's default branch, never from the PR's head or base. */
   rules: { review: string | null; agents: string | null };
   budget: { minutes: number; usd: number };
   signal: AbortSignal;
@@ -92,6 +92,17 @@ export interface AdapterAnswer {
   raw: unknown;
   model: string | null;
   costUsd: number | null;
+}
+
+/** An adapter's failure that still cost something: the error result keeps its model and cost. */
+export class ReviewFailure extends Error {
+  model: string | null;
+  costUsd: number | null;
+  constructor(message: string, model: string | null, costUsd: number | null) {
+    super(message);
+    this.model = model;
+    this.costUsd = costUsd;
+  }
 }
 
 /** One reviewer. The engine speaks only this. */
@@ -256,6 +267,8 @@ export async function runReview(
     const why = timeout.aborted
       ? `the review took over ${input.budget.minutes} min`
       : (error as Error).message;
-    return errorResult(input, reviewer.name, `the review failed: ${why}`);
+    const failed = errorResult(input, reviewer.name, `the review failed: ${why}`);
+    if (!(error instanceof ReviewFailure)) return failed;
+    return { ...failed, model: error.model, costUsd: error.costUsd };
   }
 }

@@ -70,6 +70,10 @@ export interface Schema {
   additionalProperties?: false;
 }
 
+/** A path segment: not empty, `.` or `..`, no slash or control character. No lookarounds, for any validator. */
+const SEGMENT =
+  "(?:[^/.\\u0000-\\u001f][^/\\u0000-\\u001f]*|\\.[^/.\\u0000-\\u001f][^/\\u0000-\\u001f]*|\\.\\.[^/\\u0000-\\u001f]+)";
+
 const text = (maxLength: number): Schema => ({ type: "string", maxLength });
 
 export const LIMITS = { findings: 50, criteria: 50, title: 200, body: 4000, summary: 600 };
@@ -80,7 +84,7 @@ const FINDING: Schema = {
     file: {
       type: ["string", "null"],
       maxLength: 300,
-      pattern: "^[^/\\u0000-\\u001f][^\\u0000-\\u001f]*$",
+      pattern: `^${SEGMENT}(/${SEGMENT})*$`,
     },
     line: { type: ["integer", "null"], minimum: 1 },
     severity: { type: "string", enum: SEVERITIES },

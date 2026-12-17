@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ciRun, fakePrGh, prWorld, writes } from "../../test-support/github-pr-fake.ts";
 import { originWithPr } from "../../test-support/review-fixtures.ts";
+import type { Gh } from "../src/gh.ts";
 import { readRepo, registryPath } from "../src/registry.ts";
 import { main } from "../src/review/cli.ts";
+import { judgedHead, staleBody } from "../src/review/comment.ts";
 
 const repo = await readRepo(registryPath(join(import.meta.dirname, "../src")));
 
@@ -54,6 +56,30 @@ describe("pnpm review", { timeout: 60_000 }, () => {
       adapter: "ci",
     });
     expect(world.comments[0]?.body).toContain("CI job e2e ended failure");
+  });
+
+  it("when the head moves during the review, posts no verdict and only marks the old one stale", async () => {
+    const { gh, world, origin } = await setUp();
+    await main(["--pr", "7", "--post"], gh);
+    const before = world.comments[0]?.body ?? "";
+    // The next review would say fix (CI red); the PR gets a new head while it runs.
+    Object.assign(ciRun(world), { conclusion: "failure" });
+    const moved = "e".repeat(40);
+    let views = 0;
+    const moving: Gh = async (args) => {
+      const out = await gh(args);
+      if (args[0] === "pr" && args[1] === "view" && ++views === 1) world.pr.headRefOid = moved;
+      return out;
+    };
+    const out = await main(["--pr", "7", "--post"], moving);
+    expect(out).toMatch(/"verdict": "fix"/);
+    expect(out.endsWith(`Not posted: the PR's head moved to ${moved} during the review.`)).toBe(
+      true,
+    );
+    expect(world.comments).toHaveLength(1);
+    expect(world.comments[0]?.body).toBe(staleBody(before, moved));
+    expect(world.comments[0]?.body).toContain("### iStack review: ship");
+    expect(judgedHead(world.comments[0]?.body ?? "")).toBe(origin.head);
   });
 
   it("refuses a bad PR number or adapter", async () => {

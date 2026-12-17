@@ -285,11 +285,16 @@ process calls the engine.
   not name) on the head with its jobs and steps (`green` only on `success`); `test-guard` from the
   head's combined status; the PR body's "Done criteria and proof" and "Test changes". `gh api`
   has no `-R`, so it names `repos/<repo>/...` in its path; every other gh call ends `-R <repo>`.
-- The copy (`copyPr`): a fresh `git init` in a temp folder fetches `refs/pull/<n>/head` and the
-  base branch from `https://github.com/<repo>.git` (`ISTACK_REMOTE_URL` overrides, for tests) with
-  no global or system config, no hooks, only https and local transports; refused if the ref moved
-  past gh's head. The diff is merge-base...head; `REVIEW.md` and `AGENTS.md` come from the base
-  branch tip. The head is checked out with `core.symlinks=false` (a symlink becomes a file holding
+  Known gap: the ticket is the issue as it is now; once the conductor runs reviews it must be the
+  body the user approved (`bodies.approved`, #39), since anyone who can edit the issue could
+  change the criteria the reviewer judges.
+- The copy (`copyPr`): a fresh `git init` in a temp folder fetches `refs/pull/<n>/head`, the
+  base branch and the default branch (`gh api repos/<repo> --jq .default_branch`) from
+  `https://github.com/<repo>.git` (`ISTACK_REMOTE_URL` overrides, for tests) with no global or
+  system config, none of the engine's `GIT_*` variables, no hooks, no lazy fetch,
+  `transfer.fsckObjects`, only https and local transports; refused if the ref moved past gh's
+  head. The diff is merge-base...head; `REVIEW.md` and `AGENTS.md` come from the default branch,
+  never the base (a PR can be based on a branch its author made). The head is checked out with `core.symlinks=false` (a symlink becomes a file holding
   its target) and `.git` is removed. Everything is deleted after the run.
 - `runReview`: CI red gives `fix` (a blocker per failing job, `adapter: ci`) with no adapter call;
   CI pending or missing gives `error`. Otherwise the adapter runs under the budget's minutes
@@ -315,7 +320,9 @@ process calls the engine.
   first marks an older one stale ("judged <sha>; the PR's head is now <sha>"), and posts nothing
   if the head moved during the review. Reviewer text is escaped (HTML, markdown punctuation,
   `@`, `#<n>`, `://` and `www.` defused, length-capped); file links are built from the repo, head
-  and path. The verdict is never a status, check, label or review.
+  and path, and only for safe paths (no empty, `.` or `..` segment; the schema refuses those too)
+  that the diff changes or that are files in the PR's copy (`linkablePaths`); others are shown
+  unlinked. The criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
 - Proof: `docs/proof/reviewer-core/`.
 
 ## Invariants and boundaries
