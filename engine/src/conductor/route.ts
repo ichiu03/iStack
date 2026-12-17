@@ -17,7 +17,7 @@ import {
   readRoutingTable,
 } from "../registry.ts";
 import { readAgentChoices, readEffort } from "../settings.ts";
-import type { TicketStore } from "./store.ts";
+import { onTicket, type TicketStore } from "./store.ts";
 
 /** Agents the conductor can run. Any other counts as off, so its tickets go to the fallback. */
 export const ADAPTERS: readonly string[] = ["claude-code"];
@@ -133,7 +133,10 @@ export function decideRoute(ticket: Labels, input: RoutingInput, retry = false):
   };
 }
 
-/** Withdraws or routes one ticket, if it is due, noting what it did in `result`. */
+/**
+ * Withdraws or routes one ticket, if it is due, noting what it did in `result`. A waiting ticket
+ * whose labels changed since it was routed is routed again, dropping the user's changes to it.
+ */
 function settle(
   store: TicketStore,
   ticket: Ticket,
@@ -142,22 +145,27 @@ function settle(
   result: RouteResult,
 ) {
   const { repo, number, state, github } = ticket;
-  if (state === "awaiting_approval" && github !== "open") {
+  const waiting = state === "awaiting_approval";
+  if (waiting && github !== "open") {
     store.clearRoute(repo, number);
     store.setState(repo, number, "new", now);
     result.withdrawn.push(number);
-  } else if (state === "new" && github === "open") {
+  } else if (
+    (state === "new" && github === "open") ||
+    (waiting && store.routeIsStale(repo, number))
+  ) {
     const decision = decideRoute(ticket, input);
     store.setRoute(repo, number, { ...decision.route, routed_at: now.toISOString() });
-    store.setState(repo, number, decision.state, now);
+    if (decision.state !== state) store.setState(repo, number, decision.state, now);
     result[decision.state === "needs_user" ? "needs_user" : "routed"].push(number);
   }
 }
 
 /**
- * Routes the repo's `new` tickets whose issue is open, and withdraws its `awaiting_approval`
- * tickets whose issue isn't (closed, unlabelled or gone) back to `new`, dropping their route.
- * One transaction; routing again changes nothing.
+ * Routes the repo's `new` tickets whose issue is open, and its `awaiting_approval` tickets whose
+ * labels changed since they were routed; withdraws its `awaiting_approval` tickets whose issue
+ * isn't open (closed, unlabelled or gone) back to `new`, dropping their route. One transaction;
+ * routing again changes nothing.
  */
 export function routeTickets(
   store: TicketStore,
@@ -175,21 +183,19 @@ export function routeTickets(
   return result;
 }
 
-/** Why the ticket can't be requeued, or undefined when it can: only `needs_user` goes back. */
-export function requeueRefusal(ticket: Ticket): string | undefined {
-  if (ticket.state === "needs_user") return undefined;
-  const name = `${ticket.repo}#${ticket.number}`;
-  return `ticket ${name} is ${ticket.state}; only a needs_user ticket goes back to new`;
-}
-
-/** Sends a `needs_user` ticket back to `new`, without its route, so it is routed again. */
+/**
+ * Sends a `needs_user` ticket back to `new`, without its route, so it is routed again. Refuses
+ * (`Refusal`) an unknown ticket or one in any other state.
+ */
 export function requeue(store: TicketStore, repo: string, number: number, now: Date): RoutedTicket {
-  return store.transaction(() => {
-    const ticket = store.ticket(repo, number);
-    if (!ticket) throw new Error(`no ticket ${repo}#${number}`);
-    const refused = requeueRefusal(ticket);
-    if (refused) throw new Error(refused);
-    store.clearRoute(repo, number);
-    return { ...store.setState(repo, number, "new", now), route: null };
-  });
+  return onTicket(
+    store,
+    { repo, number },
+    "needs_user",
+    "only a needs_user ticket goes back to new",
+    () => {
+      store.clearRoute(repo, number);
+      store.setState(repo, number, "new", now);
+    },
+  );
 }

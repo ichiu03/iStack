@@ -57,10 +57,11 @@ interface PullFile {
   previous_filename?: string;
 }
 
-interface Pull {
+export interface Pull {
   number: number;
   state: string;
-  head: { sha: string; repo: { full_name: string } | null };
+  head: { sha: string; ref: string; repo: { full_name: string } | null };
+  base: { ref: string };
 }
 
 interface Comment {
@@ -72,7 +73,7 @@ interface Comment {
 /** The GitHub REST API, rooted at the API URL; injected so tests can fake it. */
 export interface GitHub {
   get<T>(path: string): Promise<T>;
-  send(method: "POST" | "PATCH", path: string, body: unknown): Promise<void>;
+  send(method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<void>;
   download(path: string): Promise<Buffer>;
 }
 
@@ -227,13 +228,15 @@ async function screenshots(github: GitHub, repo: string, runId: number) {
   }
 }
 
-/** The open PR this run tested: from this repo, with the run's commit still its head. */
-async function pullFor(github: GitHub, repo: string, sha: string): Promise<number | undefined> {
+/** The open PRs from this repo that contain `sha`, whatever their head is now. */
+export async function openPulls(github: GitHub, repo: string, sha: string): Promise<Pull[]> {
   const pulls = await github.get<Pull[]>(`/repos/${repo}/commits/${sha}/pulls?per_page=100`);
-  const pull = pulls.find(
-    (one) => one.state === "open" && one.head.sha === sha && one.head.repo?.full_name === repo,
-  );
-  return pull?.number;
+  return pulls.filter((pull) => pull.state === "open" && pull.head.repo?.full_name === repo);
+}
+
+/** The open PR this run tested: from this repo, with the run's commit still its head. */
+async function pullFor(github: GitHub, repo: string, sha: string): Promise<Pull | undefined> {
+  return (await openPulls(github, repo, sha)).find((pull) => pull.head.sha === sha);
 }
 
 /** Every file the PR changes (renames count by both names), read as data through the API. */
@@ -261,9 +264,9 @@ async function existingComment(github: GitHub, repo: string, pull: number) {
   }
 }
 
-/** Why a run gets no comment, or undefined if it should get one. */
-function skipReason(run: Run, repo: string): string | undefined {
-  if (run.path !== CI_WORKFLOW) return `the run was of ${code(run.path)}, not ${CI_WORKFLOW}`;
+/** Why a PR run of `workflow` gets nothing from us, or undefined if it should. */
+export function skipReason(run: Run, repo: string, workflow = CI_WORKFLOW): string | undefined {
+  if (run.path !== workflow) return `the run was of ${code(run.path)}, not ${workflow}`;
   if (run.event !== "pull_request") return `the run was for a ${run.event} event, not a PR`;
   if (run.head_repository?.full_name !== repo) return "the run tested a fork's branch";
   if (!/^[0-9a-f]{40}$/.test(run.head_sha)) return "the run's head SHA isn't a commit SHA";
@@ -276,7 +279,7 @@ export async function postProof(github: GitHub, site: Site, runId: number): Prom
   const run = await github.get<Run>(`/repos/${repo}/actions/runs/${runId}`);
   const skip = skipReason(run, repo);
   if (skip) return `Skipped: ${skip}.`;
-  const pull = await pullFor(github, repo, run.head_sha);
+  const pull = (await pullFor(github, repo, run.head_sha))?.number;
   if (pull === undefined)
     return `Skipped: no open PR from ${repo} has ${run.head_sha} as its head.`;
   const { jobs } = await github.get<{ jobs: Job[] }>(

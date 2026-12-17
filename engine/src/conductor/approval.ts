@@ -1,0 +1,149 @@
+// The user's decisions on a routed ticket: approve it, reassign its agent, change its effort, send
+// it back, or un-approve it. Each reads and changes the ticket in one write transaction, so a ticket that moved
+// since the user saw it is refused, never overwritten. See docs/architecture.md, "Conductor".
+import { createHash } from "node:crypto";
+import type {
+  AgentChoice,
+  ApprovalQueue,
+  Effort,
+  Route,
+  RoutedTicket,
+  TicketKey,
+  TicketState,
+  WaitingTicket,
+} from "../api.ts";
+import type { RoutingInput } from "./route.ts";
+import { onTicket, Refusal, type TicketStore } from "./store.ts";
+
+const waiting = (store: TicketStore, key: TicketKey, work: (ticket: RoutedTicket) => void) =>
+  onTicket(
+    store,
+    key,
+    "awaiting_approval",
+    "only an awaiting_approval ticket can be decided",
+    work,
+  );
+
+/** Stands for what the user approves: the route's agent, model, effort and budget. */
+export function routeVersion(route: Route | null): string {
+  const { agent, model, effort, minutes, usd } = route ?? {};
+  const seen = JSON.stringify([agent, model, effort, minutes, usd]);
+  return createHash("sha256").update(seen).digest("hex").slice(0, 16);
+}
+
+/** Each model of each agent that can take work: on, and with an adapter. */
+export function agentChoices({ table, unavailable }: RoutingInput): AgentChoice[] {
+  return Object.entries(table.models)
+    .filter(([agent]) => !unavailable.has(agent))
+    .flatMap(([agent, models]) =>
+      Object.entries(models).map(([model, id]) => ({ agent, model, id })),
+    );
+}
+
+/** The repo's tickets waiting for approval, approved, and sent to the user, with the choices. */
+export function approvalQueue(
+  store: TicketStore,
+  repo: string,
+  input: RoutingInput,
+): ApprovalQueue {
+  const tickets = store.routedTickets().filter((t) => t.repo === repo);
+  const inState = (state: TicketState) => tickets.filter((t) => t.state === state);
+  const waitingTickets: WaitingTicket[] = inState("awaiting_approval").map((t) => ({
+    ...t,
+    version: routeVersion(t.route),
+  }));
+  return {
+    repo,
+    awaiting_approval: waitingTickets,
+    approved: inState("approved"),
+    needs_user: inState("needs_user"),
+    choices: agentChoices(input),
+  };
+}
+
+/** Why a waiting ticket can't be approved as it stands, or undefined when it can. */
+function approvalRefusal(ticket: RoutedTicket, version: string, input: RoutingInput) {
+  if (routeVersion(ticket.route) !== version) {
+    return "route changed since you saw it; look again before approving";
+  }
+  const off = input.unavailable.get(ticket.route?.agent ?? "");
+  if (off) return `agent can't take work: ${off}; reassign it`;
+  if (ticket.github !== "open") return `issue is ${ticket.github}; sync to withdraw it`;
+}
+
+/**
+ * Approves a waiting ticket as the user saw it (`version`, from the queue), if its agent can
+ * still take work and its issue is still open. Nothing runs it until phase 4.
+ */
+export const approve = (
+  store: TicketStore,
+  key: TicketKey,
+  version: string,
+  input: RoutingInput,
+  now: Date,
+) =>
+  waiting(store, key, (ticket) => {
+    const refused = approvalRefusal(ticket, version, input);
+    if (refused) throw new Refusal(409, `ticket ${key.repo}#${key.number}'s ${refused}`);
+    store.setState(key.repo, key.number, "approved", now);
+  });
+
+/** Moves an approved ticket back to waiting, its route as it was, before anything runs it. */
+export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
+  onTicket(store, key, "approved", "only an approved ticket can be un-approved", () => {
+    store.setState(key.repo, key.number, "awaiting_approval", now);
+  });
+
+/** The model id of `agent`'s `model`, if the user may reassign a ticket to it. */
+function choice(input: RoutingInput, agent: string, model: string): string {
+  const models = Object.hasOwn(input.table.models, agent) ? input.table.models[agent] : undefined;
+  const why = !models
+    ? `no agent "${agent}" in .istack/agents.yaml`
+    : (input.unavailable.get(agent) ??
+      (Object.hasOwn(models, model) ? undefined : `${agent} has no model "${model}"`));
+  if (why) throw new Refusal(400, `can't reassign to ${agent}/${model}: ${why}`);
+  return models?.[model] as string;
+}
+
+/** Gives a waiting ticket another agent and model, noting in the reason that the user chose it. */
+export function reassign(
+  store: TicketStore,
+  key: TicketKey,
+  pick: { agent: string; model: string },
+  input: RoutingInput,
+): RoutedTicket {
+  const id = choice(input, pick.agent, pick.model);
+  return waiting(store, key, ({ route }) => {
+    if (!route || (route.agent === pick.agent && route.model === id)) return;
+    const reason = `${route.reason}; reassigned by the user to ${pick.agent}/${pick.model}`;
+    store.updateRoute(key.repo, key.number, { ...pick, model: id, effort: route.effort, reason });
+  });
+}
+
+/** Sets a waiting ticket's effort (low, medium or high), noting in the reason that the user did. */
+export const changeEffort = (store: TicketStore, key: TicketKey, effort: Effort) =>
+  waiting(store, key, ({ route }) => {
+    if (!route || route.effort === effort) return;
+    const reason = `${route.reason}; effort ${effort}, set by the user`;
+    store.updateRoute(key.repo, key.number, {
+      agent: route.agent,
+      model: route.model,
+      effort,
+      reason,
+    });
+  });
+
+/** Sends a waiting ticket to the user, keeping what its route was in the reason. */
+export const sendBack = (store: TicketStore, key: TicketKey, now: Date) =>
+  waiting(store, key, ({ route }) => {
+    store.setRoute(key.repo, key.number, {
+      agent: null,
+      model: null,
+      effort: null,
+      minutes: null,
+      usd: null,
+      reason: `sent back by the user; it was: ${route?.reason ?? "unrouted"}`,
+      routed_at: now.toISOString(),
+    });
+    store.setState(key.repo, key.number, "needs_user", now);
+  });

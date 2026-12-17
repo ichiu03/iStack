@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import {
   type AgentSwitches,
+  type ApprovalQueue,
   type Effort,
   type EffortSetting,
   ENGINE_NAME,
@@ -9,7 +10,9 @@ import {
   type LedgerReport,
   type ReportWindow,
   ROUTES,
+  type RoutedTicket,
   type Settings,
+  type TicketKey,
   type Voice,
 } from "../../engine/src/api.ts";
 
@@ -99,10 +102,10 @@ export async function ensureEngine(options: EnsureOptions): Promise<EngineConnec
   return { url, pid: health.pid, source: running ? "replaced" : "started" };
 }
 
-/** A GET, or a PUT when there is a body; a non-2xx answer throws with the engine's reply. */
-async function call<T>(url: string, path: string, body?: object): Promise<T> {
+/** A GET, or a PUT (or `method`) when there is a body; a non-2xx answer throws with the reply. */
+async function call<T>(url: string, path: string, body?: object, method = "PUT"): Promise<T> {
   const init = body && {
-    method: "PUT",
+    method,
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   };
@@ -131,3 +134,25 @@ export async function getReport(url: string, window: ReportWindow): Promise<Ledg
   const body = await res.json();
   return res.ok ? { ok: true, report: body } : { ok: false, error: body.error };
 }
+
+export const getQueue = (url: string) => call<ApprovalQueue>(url, ROUTES.conductorQueue);
+
+/** Syncs the repo's triage issues, routes them, then answers the approval queue. */
+export async function syncQueue(url: string): Promise<ApprovalQueue> {
+  await call(url, ROUTES.conductorSync, {}, "POST");
+  await call(url, ROUTES.conductorRoute, {}, "POST");
+  return getQueue(url);
+}
+
+/** The engine's decision routes on one ticket, by name; see ROUTES in api.ts. */
+export type Decision =
+  | "conductorApprove"
+  | "conductorUnapprove"
+  | "conductorReassign"
+  | "conductorEffort"
+  | "conductorSendBack"
+  | "conductorRequeue";
+
+/** One decision on a ticket, with its extra fields (agent and model, or effort). */
+export const decide = (url: string, decision: Decision, key: TicketKey, extra: object = {}) =>
+  call<RoutedTicket>(url, ROUTES[decision], { ...key, ...extra }, "POST");

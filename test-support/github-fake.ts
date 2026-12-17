@@ -1,4 +1,6 @@
 // A fake GitHub for conductor tests: a set of issues, and the `gh` calls sync makes against it.
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Gh } from "../engine/src/gh.ts";
 
 export interface FakeIssue {
@@ -32,14 +34,14 @@ export const FAKE_REPO = "owner/repo";
 
 /**
  * Answers `gh issue list --label status:triage --state open` and `gh issue view <n>`, which fails
- * as gh does for an issue not in the world (deleted). Every call must end `-R owner/repo`, so gh's
+ * as gh does for an issue not in the world (deleted). Every call must end `-R <repo>`, so gh's
  * working folder never matters.
  */
-export function fakeGh(github: () => FakeWorld, calls: string[][] = []): Gh {
+export function fakeGh(github: () => FakeWorld, calls: string[][] = [], repo = FAKE_REPO): Gh {
   return async (args) => {
     calls.push(args);
-    if (args.slice(-2).join(" ") !== `-R ${FAKE_REPO}`) {
-      throw new Error(`gh call without -R ${FAKE_REPO} last: gh ${args.join(" ")}`);
+    if (args.slice(-2).join(" ") !== `-R ${repo}`) {
+      throw new Error(`gh call without -R ${repo} last: gh ${args.join(" ")}`);
     }
     const command = args.slice(0, 2).join(" ");
     if (command === "issue list") {
@@ -61,3 +63,18 @@ export function fakeGh(github: () => FakeWorld, calls: string[][] = []): Gh {
 export const ghUnused: Gh = async (args) => {
   throw new Error(`this test expects no gh call, got: gh ${args.join(" ")}`);
 };
+
+/**
+ * Puts a fake `gh` in `bin` for a process to find on PATH (the app's engine, in e2e tests). It
+ * answers as `fakeGh` does for `repo`, from the issues in `worldFile`, read on every call, so a
+ * test changes GitHub by rewriting that file (`writeWorld`).
+ */
+export async function fakeGhBin(bin: string, worldFile: string, repo: string): Promise<void> {
+  const cli = join(import.meta.dirname, "github-fake-cli.ts");
+  const run = [process.execPath, cli, worldFile, repo].map((arg) => JSON.stringify(arg));
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "gh"), `#!/bin/sh\nexec ${run.join(" ")} "$@"\n`, { mode: 0o755 });
+}
+
+export const writeWorld = (worldFile: string, ...issues: FakeIssue[]) =>
+  writeFile(worldFile, JSON.stringify(issues));

@@ -4,7 +4,7 @@ import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Route, RoutedTicket, Ticket, TicketState } from "../api.ts";
+import type { Route, RoutedTicket, Ticket, TicketKey, TicketState } from "../api.ts";
 
 /** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
 export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
@@ -21,6 +21,8 @@ export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
 export type TicketFacts = Omit<Ticket, "state" | "created_at" | "updated_at">;
 
 export type Change = "added" | "updated" | "unchanged";
+
+export type RouteChange = Pick<Route, "agent" | "model" | "effort" | "reason">;
 
 /**
  * One entry per schema version, applied in order; `PRAGMA user_version` counts those applied.
@@ -57,9 +59,14 @@ export const MIGRATIONS = [
   ) STRICT`,
   // 3: the `complexity:` label, for effort.
   "ALTER TABLE tickets ADD COLUMN complexity TEXT",
+  // 4: the labels a route was decided on, so a route pass can tell when they changed.
+  "ALTER TABLE routes ADD COLUMN labels TEXT",
 ];
 
 const FACTS = ["title", "type", "risk", "size", "complexity", "github", "filed_at"] as const;
+/** The ticket's routing labels as one value, to compare with those its route was decided on. */
+const LABELS = `(SELECT json_object('type', type, 'risk', risk, 'size', size, 'complexity',
+  complexity) FROM tickets WHERE repo = :repo AND number = :number)`;
 /** How long a connection waits on another's lock before failing. */
 const BUSY_MS = 5000;
 
@@ -78,8 +85,14 @@ export interface TicketStore {
   setState(repo: string, number: number, to: TicketState, now: Date): Ticket;
   /** Every ticket with its route, or null when it has none; ordered as `tickets()`. */
   routedTickets(): RoutedTicket[];
-  /** Stores the ticket's route, replacing any it had. */
+  /** Stores the ticket's route, decided on its labels as they are now, replacing any it had. */
   setRoute(repo: string, number: number, route: Route): void;
+  /** The ticket with its route; undefined for an unknown ticket. */
+  routedTicket(repo: string, number: number): RoutedTicket | undefined;
+  /** Changes the user may make to a stored route; its budget, labels and time stay. */
+  updateRoute(repo: string, number: number, change: RouteChange): void;
+  /** Whether the ticket's type, risk, size or complexity changed since its route was decided. */
+  routeIsStale(repo: string, number: number): boolean;
   clearRoute(repo: string, number: number): void;
   /** Runs `work` in one transaction: all of it lands, or none. */
   transaction<T>(work: () => T): T;
@@ -179,13 +192,28 @@ export function openStore(file: string): TicketStore {
   );
   const move = db.prepare(`UPDATE tickets SET state = :to, updated_at = :now ${key}`);
   const routes = db.prepare("SELECT * FROM routes");
+  const oneRoute = db.prepare(`SELECT * FROM routes ${key}`);
   const putRoute = db.prepare(
     `INSERT OR REPLACE INTO routes (repo, number, agent, model, effort, minutes, usd, reason,
-      routed_at) VALUES (:repo, :number, :agent, :model, :effort, :minutes, :usd, :reason,
-      :routed_at)`,
+      routed_at, labels) VALUES (:repo, :number, :agent, :model, :effort, :minutes, :usd, :reason,
+      :routed_at, ${LABELS})`,
   );
+  const changeRoute = db.prepare(
+    `UPDATE routes SET agent = :agent, model = :model, effort = :effort, reason = :reason ${key}`,
+  );
+  // A route from before migration 4 has no labels, so it counts as stale.
+  const stale = db.prepare(`SELECT labels IS NOT ${LABELS} AS stale FROM routes ${key}`);
   const dropRoute = db.prepare(`DELETE FROM routes ${key}`);
   const ticket = (repo: string, number: number) => one.get({ repo, number }) as Ticket | undefined;
+  /** A routes row as a Route: without its key and the labels it was decided on. */
+  const asRoute = (row: unknown): Route => {
+    const { repo, number, labels, ...route } = row as Route & {
+      repo: string;
+      number: number;
+      labels: string | null;
+    };
+    return route;
+  };
 
   return {
     tickets: () => all.all() as unknown as Ticket[],
@@ -207,9 +235,8 @@ export function openStore(file: string): TicketStore {
     },
     routedTickets() {
       const byTicket = new Map<string, Route>();
-      for (const row of routes.all() as unknown as (Route & { repo: string; number: number })[]) {
-        const { repo, number, ...route } = row;
-        byTicket.set(`${repo}#${number}`, route);
+      for (const row of routes.all() as unknown as { repo: string; number: number }[]) {
+        byTicket.set(`${row.repo}#${row.number}`, asRoute(row));
       }
       return (all.all() as unknown as Ticket[]).map((t) => ({
         ...t,
@@ -217,8 +244,48 @@ export function openStore(file: string): TicketStore {
       }));
     },
     setRoute: (repo, number, route) => putRoute.run({ repo, number, ...route }),
+    routedTicket(repo, number) {
+      const found = ticket(repo, number);
+      const row = oneRoute.get({ repo, number });
+      return found && { ...found, route: row ? asRoute(row) : null };
+    },
+    updateRoute: (repo, number, change) => changeRoute.run({ repo, number, ...change }),
+    routeIsStale: (repo, number) =>
+      Boolean((stale.get({ repo, number }) as { stale: number } | undefined)?.stale),
     clearRoute: (repo, number) => dropRoute.run({ repo, number }),
     transaction: (work) => transaction(db, work),
     close: () => db.close(),
   };
+}
+
+/** A request the conductor turns down, with the HTTP status that says why. */
+export class Refusal extends Error {
+  readonly status: 400 | 404 | 409;
+  constructor(status: 400 | 404 | 409, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * Runs `work` on the ticket inside one write transaction (`BEGIN IMMEDIATE`), if it is still in
+ * state `from`; otherwise refuses, saying why. Answers the ticket as `work` left it.
+ */
+export function onTicket(
+  store: TicketStore,
+  key: TicketKey,
+  from: TicketState,
+  why: string,
+  work: (ticket: RoutedTicket) => void,
+): RoutedTicket {
+  const { repo, number } = key;
+  return store.transaction(() => {
+    const ticket = store.routedTicket(repo, number);
+    if (!ticket) throw new Refusal(404, `no ticket ${repo}#${number}`);
+    if (ticket.state !== from) {
+      throw new Refusal(409, `ticket ${repo}#${number} is ${ticket.state}; ${why}`);
+    }
+    work(ticket);
+    return store.routedTicket(repo, number) as RoutedTicket;
+  });
 }
