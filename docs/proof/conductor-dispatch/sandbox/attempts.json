@@ -1,0 +1,26 @@
+[
+  {
+    "repo": "ichiu03/iStack",
+    "number": 53,
+    "attempt": 1,
+    "agent": "claude-code",
+    "model": "claude-opus-5-5",
+    "effort": "low",
+    "minutes": 45,
+    "usd_budget": 10,
+    "branch": "istack/53/claude-code/1",
+    "worktree": "~/iStack/.worktrees/issue-53-1",
+    "log": "<temp>/real/runs/ichiu03/iStack/issue-53-1.log",
+    "session": "9e7342e0-86da-4a0f-8d82-e2b599a25b89",
+    "owner_pid": 80426,
+    "owner_started": "Thu Dec 17 13:05:18 2026",
+    "pid": 80638,
+    "started_at": "2026-12-17T18:05:33.220Z",
+    "ended_at": "2026-12-17T18:06:03.905Z",
+    "outcome": "pr",
+    "reason": null,
+    "pr": 54,
+    "usd": 0.231389,
+    "counted": 1
+  }
+]

@@ -78,3 +78,11 @@ The orchestrator folds agents' doc notes in here at the end of each phase. Keep 
   Actions to block that. A workflow with `statuses: write` (a same-repo PR can add one) can still
   post one, so the guard is only as strong as the review of workflow changes. A GitHub App key, if
   one is added later, goes in an environment limited to `main`, not a repo secret.
+- 2026-12-17: conductor workers (`engine/src/conductor/`, details in `docs/architecture.md`,
+  "Runs"). `--restricted` ignores the user's settings, so `--settings` must set `attribution`
+  or the worker adds a Co-Authored-By trailer. Bash rules split commands on newlines, `&&`, `;`
+  and pipes, so workers get one command per call and write text to files. In `dontAsk` mode a
+  denial's message never names the command; take it from the result's `permission_denials`.
+  Claude Code's Bash sandbox is on for workers; gh fails TLS inside it on macOS, so its views are
+  excluded commands. The engine, not the worker, pushes and opens PRs. `pnpm start` or a
+  rebuild that replaces the engine mid-run stops every run (recorded `orphaned`, not counted).

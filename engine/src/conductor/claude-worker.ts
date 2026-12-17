@@ -34,7 +34,7 @@ export const SANDBOX_HOSTS = ["registry.npmjs.org", "github.com", "api.github.co
 
 /**
  * Commands that run outside the sandbox: gh's views, because gh can't verify TLS inside it on
- * macOS (docs/proof/conductor-dispatch/sandbox.md). The allowed list keeps gh to these anyway.
+ * macOS (docs/proof/conductor-dispatch/sandbox/). The allowed list keeps gh to these anyway.
  */
 const UNSANDBOXED = ["gh pr view *", "gh issue view *"];
 

@@ -79,14 +79,24 @@ try {
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   if (left.length) {
-    const taken = await runs?.runner.recover(left);
-    console.log(`open runs: took over ${taken} of ${left.length}; the rest have a running engine`);
+    // The engine is up by now: a failure here is reported, never a reason to exit.
+    await runs?.runner
+      .recover(left)
+      .then((taken) =>
+        console.log(
+          `open runs: took over ${taken} of ${left.length}; the rest have a running engine`,
+        ),
+      )
+      .catch((error) => console.error(`istack engine: open runs: ${(error as Error).message}`));
   }
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, async () => {
-      // No worker outlives the engine; the next engine records them as orphaned.
+      // Stop listening at once, as before runs existed; then stop the workers (no worker
+      // outlives the engine; the next engine records them as orphaned) and exit.
+      const closed = new Promise((done) => server.close(done));
       await runs?.runner.stopAll().catch(() => {});
-      server.close(() => process.exit(0));
+      await closed;
+      process.exit(0);
     });
   }
 } catch (error) {

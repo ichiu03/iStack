@@ -157,6 +157,10 @@ const isAlive = (pid: number) => {
 
 const BRANCH = "istack/7/claude-code/1";
 
+// Suites that run workers: each run is git worktree work and a fresh node process for the fake
+// claude. The slowest test (two runs) took 12.7 s at a load average of 45-70; 5 s is the default.
+const RUNS = { timeout: 30_000 };
+
 // The signed-off allowed list, written out: a change to any flag must change this test.
 const FLAGS = [
   "-p",
@@ -233,7 +237,7 @@ const FLAGS = [
   "Edit(/.git/**)",
 ];
 
-describe(`POST ${ROUTES.conductorDispatch}`, () => {
+describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
   it("runs claude in a fresh worktree on its own branch, with the allowed list and a brief", async () => {
     await approve(7);
     const started = await dispatch(7);
@@ -385,7 +389,7 @@ describe(`POST ${ROUTES.conductorDispatch}`, () => {
   });
 });
 
-describe("budgets", () => {
+describe("budgets", RUNS, () => {
   it("stops a run past its minutes × hard_multiplier, with its child processes", async () => {
     await w.plan({ 7: ["slow"] });
     await runPastItsTime();
@@ -502,7 +506,7 @@ describe("a route pass", () => {
   });
 });
 
-describe("what a run trusts", () => {
+describe("what a run trusts", RUNS, () => {
   /** Issue 7 as GitHub shows it now. */
   const seven = (more: Partial<RunIssue>) => {
     github = world({ ...issue(7, DOCS), ...more } as RunIssue, issue(8, FEATURE));
@@ -557,7 +561,7 @@ describe("what a run trusts", () => {
   });
 });
 
-describe("how a run ends", () => {
+describe("how a run ends", RUNS, () => {
   it("records a run that couldn't start as unstarted, which doesn't count as a failure", async () => {
     // No origin/HEAD, and a fetch that won't make one (git 2.48+ would, from the remote).
     const git = (...args: string[]) => execFileSync("git", ["-C", w.checkout, ...args]);

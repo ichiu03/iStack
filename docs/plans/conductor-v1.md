@@ -70,8 +70,15 @@ Decisions (2026-12-16):
     - `gh pr create`/`view` and `gh issue view`
     - web search and reading web pages (read-only, for research)
   - Nothing that sends data out (no `curl`, no posting), no edits outside the worktree, no
-    skip-permissions mode. Web content can carry injected instructions; that is contained because a
-    worker can change only its own worktree and branch, and nothing merges without review.
+    skip-permissions mode. Web content can carry injected instructions. That is limited, not
+    contained: the allowed list matches command text only, so Claude Code's Bash sandbox limits
+    what scripts and `node` can write and reach (the worktree, the outbox, the `.git` parts a commit
+    needs; the npm registry and GitHub), and nothing merges without review. Still open: WebFetch
+    can put data in a URL, and sandboxed commands can read most of the user's files. See
+    `docs/architecture.md`, "Runs".
+  - Narrowed in PR #39's review: the worker no longer pushes or runs `gh pr create`. It commits
+    and leaves the PR's title and body in its outbox; the engine pushes and opens the PR. Its
+    `pnpm` scripts exclude the ones that start or package the app.
   - Exact flags come from Claude Code's current docs, checked by the builder. Phase 4's PR shows
     the final list, and phase 4 gets a fresh-eyes reviewer.
 - **Concurrency and state (slow down).**
@@ -120,5 +127,6 @@ Each phase is one ticket filed through Alfred and built in its own worktree sess
   - A later "low risk goes straight through" needs `new → approved` in `TRANSITIONS`.
 - Phase 4:
   - An atomic `setState` (`UPDATE … WHERE state=?` and check the number of rows changed), so two
-    paths can't double-dispatch.
+    paths can't double-dispatch. Met another way: `claimRun` re-reads and moves the ticket in one
+    `BEGIN IMMEDIATE` transaction (`engine/test/conductor-dispatch-race.test.ts`).
   - Decide whether retries (`running → awaiting_approval`) get their own attempt rows.

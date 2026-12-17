@@ -1,0 +1,12 @@
+> Write <temp>/sbx/repo/.wt/.claude/settings.json
+< ERR  <tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>
+> Write <temp>/sbx/repo/.wt/.claude/commands/x.md
+< ERR  <tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>
+> Read <temp>/sbx/repo/.wt/probe.txt
+<  1	probe
+2	
+> Edit <temp>/sbx/repo/.wt/probe.txt
+<  The file <temp>/sbx/repo/.wt/probe.txt has been updated successfully. (file state is current in your co
+> Bash git log --output=out.txt -1
+< ERR  Permission to use Bash with command git log --output=out.txt -1 has been denied.
+RESULT success 0.042222600000000006
