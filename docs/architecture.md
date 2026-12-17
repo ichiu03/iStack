@@ -163,11 +163,13 @@ process calls the engine.
   test), unproven or inconclusive criteria, rows matched by order, no verdict yet.
   - Criteria are the ticket's `### Done criteria` checklist, numbered C1, C2, … The PR body's
     "Done criteria and proof" rows (its first table, else its top-level list items) are matched by
-    the criterion numbers they name, else by order. A row's proof: a named test file at the head
+    the criterion numbers they start with ("C2, C3: …"; later mentions don't count), else by
+    order. A row's proof: a named test file at the head
     whose CI step passed (`pnpm test` for `*.test.ts` and `test-*.sh`, `pnpm e2e` for
     `*.spec.ts`; job-level until plan phase 4), a code span naming a CI job or step that passed,
     or a screenshot in CI's `e2e-results` (downloaded with `gh run download` only then). Every
-    named proof must check out; "inconclusive" in the row keeps it inconclusive.
+    named proof must check out. A row marking itself inconclusive (the word at its start, after a
+    full stop, colon or table bar, or in bold) stays inconclusive, never proven.
   - gh: `-R` on every command that takes it; `gh api` has no `-R`, so its endpoints start
     `repos/<owner>/<name>/`. The engine's route has no verdict until the reviewer is wired in.
 - Approval view: `app/static/index.html`, `app/src/approvals.ts`, `engine/src/server.ts`

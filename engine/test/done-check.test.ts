@@ -214,6 +214,24 @@ describe("the done check", () => {
       expect(page.flags.join("\n")).toMatch(/C1 is inconclusive/);
     });
 
+    // Found on this PR's own run: a row listing the cases it tests ("…; inconclusive; …") was
+    // read as the worker marking it inconclusive.
+    it.each([
+      "- C1 Inconclusive: it needs a merge. `engine/test/answer.test.ts`",
+      "- C1 **inconclusive** `engine/test/answer.test.ts`",
+      "- C1 `engine/test/answer.test.ts` passes. Inconclusive.",
+      "| C1 | `engine/test/answer.test.ts` | inconclusive |",
+    ])("the PR marking C1 inconclusive keeps it so: %s", async (c1) => {
+      expect(status(await check(row(c1)), "C1")).toBe("inconclusive");
+    });
+
+    it("a row that only names inconclusive as a case it covers isn't marked so", async () => {
+      const page = await check(
+        row("- C1 `engine/test/answer.test.ts` covers proven; inconclusive; unmet."),
+      );
+      expect(status(page, "C1")).toBe("proven");
+    });
+
     it("rows without criterion numbers are matched by order, and that is flagged", async () => {
       const page = await check((w) => {
         w.pr.body = w.pr.body.replace("- C1 ", "- ").replace("- C2 ", "- ");

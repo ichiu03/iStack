@@ -10,6 +10,7 @@ import type { CriterionEvidence, EvidencePage, Gate, Proof } from "../api.ts";
 import type { PrFacts } from "./facts.ts";
 import {
   type Criterion,
+  markedInconclusive,
   matchRows,
   parseCriteria,
   parseGoal,
@@ -192,7 +193,7 @@ function judged(claim: string | null, proof: Proof[]): Pick<CriterionEvidence, "
       why: "the PR's Done criteria and proof section has no row for it",
     };
   }
-  if (/\binconclusive\b/i.test(claim))
+  if (markedInconclusive(claim))
     return { status: "inconclusive", why: "the PR marks it inconclusive" };
   if (proof.length === 0) {
     return { status: "unproven", why: "its row names no test file, CI step or screenshot" };

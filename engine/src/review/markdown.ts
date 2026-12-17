@@ -117,12 +117,25 @@ export function proofRows(prBody: string): string[] {
 export const testChanges = (prBody: string) =>
   (section(prBody, "## Test changes") ?? []).join("\n").trim();
 
+/** Markup a row may start with: list marks, bold, a table cell's bar. */
+const LEAD = /^[\s*_#|>-]*((?:C[1-9][0-9]*)(?:\s*(?:,|&|\/|and)\s*C[1-9][0-9]*)*)\b/;
+
+/** The criterion numbers a row starts with ("C2, C3: …"); ones it mentions later don't count. */
+const leadingIds = (row: string) => LEAD.exec(row)?.[1] ?? "";
+
 /**
- * Each criterion's row: the rows that name it (`C2`) when any row names a criterion, else the row in
- * the same place (the first row for C1). `byId` says which.
+ * The row marks its criterion inconclusive: the word as its own status, at the row's start (after
+ * its criterion numbers), after a full stop, colon or table bar, or in bold; not in passing.
+ */
+export const markedInconclusive = (row: string) =>
+  /(?:^[\s*_|-]*|[.:|]\s*|\*\*)inconclusive\b/i.test(row.replace(LEAD, ""));
+
+/**
+ * Each criterion's row: the rows that start with its number (`C2`) when any row starts with one,
+ * else the row in the same place (the first row for C1). `byId` says which.
  */
 export function matchRows(criteria: Criterion[], rows: string[]) {
-  const named = (row: string) => [...row.matchAll(/\bC([1-9][0-9]*)\b/g)].map((m) => `C${m[1]}`);
+  const named = (row: string) => [...leadingIds(row).matchAll(/C[1-9][0-9]*/g)].map((m) => m[0]);
   const ids = new Set(criteria.map((c) => c.id));
   const byId = rows.some((row) => named(row).some((id) => ids.has(id)));
   const claims = new Map<string, string>();

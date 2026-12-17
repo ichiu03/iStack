@@ -124,6 +124,20 @@ describe("a PR body's proof rows", () => {
     });
   });
 
+  // Found on this PR's own run: its C4 row said "(C1 there is unproven …)" and was read as C1's.
+  it("belong to the criteria a row starts with, not ones it mentions later", () => {
+    const criteria = parseCriteria(ticket);
+    const rows = ["**C1 First.** Pass.", "- C2, C3: both. Unlike C1, these…", "| C3 | see C2 |"];
+    expect(matchRows(criteria, rows).claims).toEqual(
+      new Map([
+        ["C1", "**C1 First.** Pass."],
+        ["C2", "- C2, C3: both. Unlike C1, these…"],
+        ["C3", "- C2, C3: both. Unlike C1, these… / | C3 | see C2 |"],
+      ]),
+    );
+    expect(matchRows(criteria, ["Mentions C2 midway", "b"]).byId).toBe(false);
+  });
+
   it("come with the Test changes section, as written", () => {
     expect(testChanges(pr56)).toMatch(/^- Added `app\/test\/free-port\.test\.ts`/);
     expect(testChanges(pr56)).toMatch(/No existing test was changed\.$/);
