@@ -76,4 +76,26 @@ check "reference to a missing draft files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/
 fresh; printf -- '---\ntitle: No size\n---\n### Type\nfeature\n\n### Risk\nlow\n' > "$t/d/01-a.md"
 out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"; rc=$?
 check "missing label section files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ] && grep -q "Size" <<< "$out"'
+# Risk path rules: a draft can't rate a path below what .istack/risk.yaml says.
+printf 'levels:\n  high:\n    areas: [x]\n    paths:\n      - ".github/workflows/**"\n  medium:\n    areas: [y]\n    paths:\n      - "AGENTS.md"\n  low:\n    paths: []\nreview_tier: {low: light}\n' > "$t/risk.yaml"
+rdraft() {  # rdraft <risk> <files line>
+  printf -- '---\ntitle: R\n---\n### Type\nfeature\n\n### Files likely touched\n%s\n\n### Risk\n%s\n\n### Size\nS\n' "$2" "$1" > "$t/d/01-a.md"
+}
+rall="type:feature risk:low risk:medium risk:high size:S status:triage"
+rrun() { ISTACK_RISK_FILE="$t/risk.yaml" FAKE_LABELS="$rall" run "$t/log" "$t/d" --file; }
+fresh; rdraft low '`.github/workflows/retro.yml`'
+out="$(rrun)"; rc=$?
+check "workflow path rated low files nothing and names the rule" '[ $rc -ne 0 ] && [ ! -s "$t/log" ] && grep -q "rates high" <<< "$out"'
+fresh; rdraft medium '`src/a.ts`, `.github/workflows/retro.yml`'
+out="$(rrun)"; rc=$?
+check "workflow path rated medium files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ]'
+fresh; rdraft high '`.github/workflows/retro.yml`'
+out="$(rrun)"; rc=$?
+check "workflow path rated high is filed" '[ $rc -eq 0 ] && grep -q "risk:high" "$t/log"'
+fresh; rdraft low '`AGENTS.md`'
+out="$(rrun)"; rc=$?
+check "medium path rated low files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ] && grep -q "rates medium" <<< "$out"'
+fresh; rdraft low '`docs/readme.md`'
+out="$(rrun)"; rc=$?
+check "path no rule covers keeps its stated risk" '[ $rc -eq 0 ] && grep -q "risk:low" "$t/log"'
 exit $fail

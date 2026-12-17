@@ -53,7 +53,7 @@ clashes and how they were settled.>
 <Links, not pasted dumps: files, docs, issues and PRs that exist on the default branch.>
 
 ### Files likely touched
-<Paths.>
+<Paths, each in backticks.>
 
 ### Depends on
 <#T01, #123, or none.>
@@ -62,7 +62,7 @@ clashes and how they were settled.>
 <low | medium | high>
 
 ### Risk reason
-<Which rule in `.istack/risk.yaml` matched. The highest match wins; when unsure, go up a level.>
+<Which rule in `.istack/risk.yaml` matched. Check every path in Files likely touched against its `paths` lists first, then the areas. The highest match wins; when unsure, go up a level. `file-drafts.sh` refuses a draft whose Risk is below a path rule it matches.>
 
 ### Size
 <S | M>. S is under an hour of human work, M is a few hours; anything bigger gets split.

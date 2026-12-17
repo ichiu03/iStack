@@ -25,6 +25,32 @@ schema="$(cd "$(dirname "$0")" && pwd)/ticket-schema.md"
 sections="$(sed -n 's/^Label sections:[[:space:]]*//p' "$schema" | head -1)"
 [ -n "$sections" ] || { echo "no 'Label sections:' line in $schema" >&2; exit 1; }
 fixed="$(sed -n 's/^Fixed labels:[[:space:]]*//p' "$schema" | head -1)"   # optional
+# Path rules from risk.yaml ("<rank> <glob>" per line), so a draft can't under-rate a risky path.
+risk_file="${ISTACK_RISK_FILE:-$(git -C "$(dirname "$schema")" rev-parse --show-toplevel)/.istack/risk.yaml}"
+risk_rules=""
+[ -f "$risk_file" ] && risk_rules="$(awk '
+  /^levels:/ {in_l=1; next} in_l && /^[^ #]/ {in_l=0}
+  in_l && /^  [a-z]+:/ {lvl=$1; sub(":", "", lvl); paths=0; next}
+  in_l && /^    paths:/ {paths=1; next} in_l && /^    [a-z]/ {paths=0}
+  in_l && paths && /^      - / {g=$2; gsub(/"/, "", g); print (lvl=="high"?3:lvl=="medium"?2:1), lvl, g}
+' "$risk_file")"
+rank_of() { case "$1" in high) echo 3;; medium) echo 2;; *) echo 1;; esac; }
+check_risk_paths() {  # check_risk_paths <draft> <body file> <stated risk>
+  local stated; stated="$(rank_of "$3")"
+  local files; files="$(awk '$0=="### Files likely touched" {on=1; next} on && /^### / {exit} on' "$2" | grep -oE '`[^`]+`' | tr -d '`')" || true
+  local file rank lvl glob
+  while read -r file; do
+    [ -n "$file" ] || continue
+    while read -r rank lvl glob; do
+      [ -n "$glob" ] || continue
+      # shellcheck disable=SC2053  # the glob is meant to match as a pattern
+      if [[ "$file" == ${glob//\*\*/*} ]] && [ "$rank" -gt "$stated" ]; then
+        echo "$1: '$file' matches '$glob', which .istack/risk.yaml rates $lvl, but Risk says $3. Raise Risk to $lvl and name that rule in Risk reason." >&2
+        exit 1
+      fi
+    done <<< "$risk_rules"
+  done <<< "$files"
+}
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 state="$dir/filed.txt"; touch "$state"
@@ -63,6 +89,7 @@ for f in "${drafts[@]}"; do
     [ -n "$val" ] || { echo "$f: section '### $sec' is missing or empty (needed for the $prefix label)" >&2; exit 1; }
     echo "$prefix:$val" >> "$tmp/$nn.labels"; wanted="$wanted$prefix:$val"$'\n'
   done
+  check_risk_paths "$f" "$tmp/$nn.body" "$(sed -n 's/^risk://p' "$tmp/$nn.labels" | head -1)"
   IFS=',' read -ra extra <<< "$fixed"
   for l in "${extra[@]:-}"; do
     l="$(echo "$l" | xargs)"; [ -n "$l" ] || continue
