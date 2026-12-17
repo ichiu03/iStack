@@ -1,4 +1,4 @@
-// The GitHub REST client and settings `ci/post-proof.ts` runs with, read from the environment the
+// The GitHub REST client and settings the `ci/` entry points run with, read from the environment the
 // workflow sets (GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_API_URL, GITHUB_SERVER_URL and RUN_ID).
 import type { GitHub, Site } from "./proof-comment.ts";
 
