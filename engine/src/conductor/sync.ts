@@ -47,6 +47,17 @@ async function openTriageIssues(gh: Gh): Promise<Issue[]> {
   return issues;
 }
 
+/**
+ * One issue's facts as GitHub shows them now, and its body, for a worker's brief. `gh` names the
+ * repo with `-R` (see forRepo).
+ */
+export async function fetchIssue(gh: Gh, repo: string, number: number) {
+  const issue = JSON.parse(
+    await gh(["issue", "view", String(number), "--json", `${FIELDS},body`]),
+  ) as Issue & { body: string };
+  return { facts: facts(repo, issue), body: issue.body };
+}
+
 /** A missing ticket's facts as GitHub now shows them, or as they were, marked gone. */
 async function recheck(gh: Gh, repo: string, ticket: Ticket): Promise<TicketFacts> {
   try {

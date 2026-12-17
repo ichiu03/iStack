@@ -125,6 +125,16 @@ h3 {
   margin-top: 0.4rem;
 }
 
+.ticket .log {
+  max-height: 12rem;
+  overflow: auto;
+  margin: 0.4rem 0 0;
+  padding: 0.4rem;
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  background: rgb(128 128 128 / 0.1);
+}
+
 .ticket .mark {
   margin-left: 0.5rem;
   color: #d64545;

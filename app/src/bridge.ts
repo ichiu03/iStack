@@ -3,10 +3,12 @@
 import type {
   AgentSwitches,
   ApprovalQueue,
+  Attempt,
   Effort,
   EffortSetting,
   ReportWindow,
   RoutedTicket,
+  Runs,
   Settings,
   TicketKey,
   Voice,
@@ -36,6 +38,10 @@ export interface IstackBridge {
   setTicketEffort(key: TicketKey, effort: Effort): Promise<RoutedTicket>;
   sendBack(key: TicketKey): Promise<RoutedTicket>;
   requeue(key: TicketKey): Promise<RoutedTicket>;
+  /** Starts a worker on an approved ticket. */
+  dispatch(key: TicketKey): Promise<Attempt>;
+  /** The running and in-review tickets, with their log tails. */
+  runs(): Promise<Runs>;
 }
 
 /** IPC channels between preload and main, one per bridge method. */
@@ -50,4 +56,5 @@ export type Channel =
   | "ledger:report"
   | "conductor:queue"
   | "conductor:sync"
-  | "conductor:decide";
+  | "conductor:decide"
+  | "conductor:runs";

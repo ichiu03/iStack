@@ -1,29 +1,77 @@
 // Engine entry point: `pnpm engine`, or spawned by the app when no engine is running.
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { buildId, enginePort, settingsPath } from "./api.ts";
+import { Runner } from "./conductor/run.ts";
 import { storePath } from "./conductor/store.ts";
 import { runGh } from "./gh.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
+import { loadPrices } from "./ledger/prices.ts";
 import { readRepo, registryPath } from "./registry.ts";
-import { startEngine } from "./server.ts";
+import { type EngineOptions, startEngine } from "./server.ts";
 
 const port = enginePort(process.env);
 const settingsFile = settingsPath(process.env);
 const registryFile = registryPath(import.meta.dirname);
+const ticketsFile = storePath(process.env);
+const ledgerFile = ledgerPath(process.env);
+
+/**
+ * The git checkout workers get worktrees in: ISTACK_CHECKOUT, else the repo the engine runs from
+ * (`pnpm engine`, `pnpm start`). The packaged app has none unless ISTACK_CHECKOUT is set.
+ */
+function checkout(): string | null {
+  if (process.env.ISTACK_CHECKOUT) return process.env.ISTACK_CHECKOUT;
+  const repo = dirname(dirname(registryFile));
+  return existsSync(join(repo, ".git")) ? repo : null;
+}
+
+/** What runs workers, when there is a checkout to run them in. */
+function dispatch(gh: EngineOptions["gh"]): EngineOptions["dispatch"] {
+  const root = checkout();
+  if (!root) return undefined;
+  const claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  const runner = new Runner({
+    storeFile: ticketsFile,
+    registryFile,
+    settingsFile,
+    ledgerFile,
+    claudeProjects: join(claudeHome, "projects"),
+    prices: () => loadPrices(join(dirname(registryFile), "prices.yaml")),
+    gh,
+    env: process.env,
+  });
+  return { runner, places: { checkout: root, runsDir: join(dirname(ticketsFile), "runs") } };
+}
 
 try {
+  const gh = runGh();
+  const runs = dispatch(gh);
+  // Runs a stopped engine left open, noted before listening but recovered only once this engine
+  // holds the port, so an engine that fails to start never touches another's runs.
+  const left = runs?.runner.openAttempts();
   const server = await startEngine({
     port,
     settingsFile,
-    ledgerFile: ledgerPath(process.env),
+    ledgerFile,
     registryFile,
-    ticketsFile: storePath(process.env),
-    gh: runGh(),
+    ticketsFile,
+    gh,
     repo: await readRepo(registryFile),
     build: await buildId(import.meta.dirname),
+    dispatch: runs,
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
+  if (left?.length) {
+    await runs?.runner.recover(left);
+    console.log(`recovered ${left.length} run(s) the last engine left open`);
+  }
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.once(signal, () => server.close(() => process.exit(0)));
+    process.once(signal, () => {
+      runs?.runner.stopAll(); // no worker outlives the engine; the next start records them
+      server.close(() => process.exit(0));
+    });
   }
 } catch (error) {
   console.error(`istack engine could not start on port ${port}: ${(error as Error).message}`);

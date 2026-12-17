@@ -178,6 +178,56 @@ export interface ApprovalQueue {
 }
 
 /**
+ * How a run ended: still `running`; `pr` (it opened a PR); `failed` (it ended without one, or
+ * with an error); `killed` (past its hard time or dollar budget); `orphaned` (the engine
+ * stopped or restarted mid-run). The last three are failed attempts.
+ */
+export const RUN_OUTCOMES = ["running", "pr", "failed", "killed", "orphaned"] as const;
+export type RunOutcome = (typeof RUN_OUTCOMES)[number];
+
+/** One run of a worker on a ticket: an attempt. Times are ISO strings. */
+export interface Attempt {
+  repo: string;
+  number: number;
+  /** 1 for the ticket's first run, counting up; never reused. */
+  attempt: number;
+  agent: string;
+  model: string;
+  effort: Effort;
+  /** The soft budget the brief states; the run is stopped at these × `hard_multiplier`. */
+  minutes: number;
+  usd_budget: number;
+  branch: string;
+  worktree: string;
+  /** The run's plain-text log file. */
+  log: string;
+  /** The Claude Code session id, so its transcript can be found. */
+  session: string;
+  pid: number | null;
+  started_at: string;
+  ended_at: string | null;
+  outcome: RunOutcome;
+  /** Why it ended, in words, including any action it was denied. */
+  reason: string | null;
+  pr: number | null;
+  /** Dollars so far (API list-price equivalent): from its stream while it runs, then its transcript. */
+  usd: number;
+}
+
+/** A ticket that is running or in review, with its latest attempt and the end of its log. */
+export interface RunView extends RoutedTicket {
+  attempt: Attempt;
+  log_tail: string[];
+}
+
+/** The conductor repo's tickets that are running or in review. */
+export interface Runs {
+  repo: string;
+  running: RunView[];
+  in_review: RunView[];
+}
+
+/**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
  * - GET health: Health
@@ -206,6 +256,12 @@ export interface ApprovalQueue {
  *   On others:
  *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`
  *   - POST conductorRequeue {repo, number}: a `needs_user` ticket back to `new`, for routing again
+ *   - POST conductorDispatch {repo, number}: starts a worker on an `approved` ticket, answering
+ *     its Attempt once the run has started. 409 when the agent is at its concurrency, the day's
+ *     spend has reached `daily_cap_usd`, or the ticket no longer fits its route (issue not open,
+ *     agent off, labels changed, no budget), which also sends it back to `awaiting_approval`
+ *     with the reason; 503 when this engine has no checkout to run workers in
+ * - GET conductorRuns: Runs, the running and in-review tickets with their log tails
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {
@@ -223,6 +279,8 @@ export const ROUTES = {
   conductorEffort: "/conductor/effort",
   conductorSendBack: "/conductor/send-back",
   conductorUnapprove: "/conductor/unapprove",
+  conductorDispatch: "/conductor/dispatch",
+  conductorRuns: "/conductor/runs",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */

@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { open } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {
   type AgentSwitches,
@@ -11,6 +12,8 @@ import {
   type ReportWindow,
   ROUTES,
   type RoutedTicket,
+  type Runs,
+  type RunView,
   type Settings,
   type TicketKey,
 } from "./api.ts";
@@ -22,13 +25,15 @@ import {
   sendBack,
   unapprove,
 } from "./conductor/approval.ts";
+import { claimRun, type RunPlaces } from "./conductor/dispatch.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
+import type { Runner } from "./conductor/run.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
-import { syncTickets } from "./conductor/sync.ts";
-import type { Gh } from "./gh.ts";
+import { fetchIssue, syncTickets } from "./conductor/sync.ts";
+import { forRepo, type Gh } from "./gh.ts";
 import { readLedger } from "./ledger/ledger.ts";
 import { buildReport } from "./ledger/report.ts";
-import { readRegistry } from "./registry.ts";
+import { readRegistry, readRunLimits } from "./registry.ts";
 import {
   readAgentChoices,
   readEffort,
@@ -53,6 +58,8 @@ export interface EngineOptions {
   repo: string;
   /** Reported on /health; see buildId in api.ts. */
   build: string;
+  /** What runs workers; without it, dispatch answers 503 (no checkout to run them in). */
+  dispatch?: { runner: Runner; places: RunPlaces };
 }
 
 type Handler = (
@@ -204,7 +211,7 @@ type Decide = (
   key: TicketKey,
   body: Record<string, unknown>,
   options: EngineOptions,
-) => Promise<RoutedTicket>;
+) => Promise<unknown>;
 
 /** The ticket a decision names, or why it can't be one of the engine's repo's tickets. */
 function ticketKey({ repo, number }: Record<string, unknown>, engineRepo: string) {
@@ -259,6 +266,70 @@ const postEffort = decision(async (store, key, { effort }) => {
   return changeEffort(store, key, effort as Effort);
 });
 
+/**
+ * Starts a worker on an approved ticket: refreshes its issue from GitHub, claims the run (one
+ * transaction), then starts it, answering the attempt once claude is running.
+ */
+const postDispatch = decision(async (store, key, _body, options) => {
+  if (!options.dispatch) {
+    throw new Refusal(503, "this engine has no checkout of the repo to run workers in");
+  }
+  const { runner, places } = options.dispatch;
+  if (!store.ticket(key.repo, key.number))
+    throw new Refusal(404, `no ticket ${key.repo}#${key.number}`);
+  const issue = await fetchIssue(forRepo(options.gh, key.repo), key.repo, key.number);
+  const now = new Date();
+  store.upsert(issue.facts, now);
+  const [input, limits] = await Promise.all([
+    routingInput(options.registryFile, options.settingsFile),
+    readRunLimits(options.registryFile),
+  ]);
+  const claim = claimRun(store, key, input, limits, places, now);
+  if ("back" in claim) {
+    throw new Refusal(
+      409,
+      `ticket ${key.repo}#${key.number} went back for approval: ${claim.back}`,
+    );
+  }
+  const ticket = store.routedTicket(key.repo, key.number) as RoutedTicket;
+  await runner.start(claim.attempt, ticket, issue.body ?? "");
+  return store.attempts(key.repo, key.number).at(-1);
+});
+
+/** The last `lines` lines of a log, read from its end only. */
+async function tail(file: string, lines = 40): Promise<string[]> {
+  const handle = await open(file).catch(() => null);
+  if (!handle) return [];
+  try {
+    const { size } = await handle.stat();
+    const length = Math.min(size, 64 * 1024);
+    const { buffer } = await handle.read(Buffer.alloc(length), 0, length, size - length);
+    return buffer.toString("utf8").split("\n").filter(Boolean).slice(-lines);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function getRuns(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  await withStore(options.ticketsFile, async (store) => {
+    const shown = store
+      .routedTickets()
+      .filter((t) => t.repo === options.repo && (t.state === "running" || t.state === "in_review"));
+    const views: RunView[] = [];
+    for (const ticket of shown) {
+      const attempt = store.attempts(ticket.repo, ticket.number).at(-1);
+      if (attempt) views.push({ ...ticket, attempt, log_tail: await tail(attempt.log) });
+    }
+    const inState = (state: string) => views.filter((view) => view.state === state);
+    const runs: Runs = {
+      repo: options.repo,
+      running: inState("running"),
+      in_review: inState("in_review"),
+    };
+    send(res, 200, runs);
+  });
+}
+
 const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.health}`]: async (_req, res, options) => {
     send(res, 200, { name: ENGINE_NAME, pid: process.pid, build: options.build } satisfies Health);
@@ -290,6 +361,8 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorSendBack}`]: decision(async (store, key) =>
     sendBack(store, key, new Date()),
   ),
+  [`POST ${ROUTES.conductorDispatch}`]: postDispatch,
+  [`GET ${ROUTES.conductorRuns}`]: getRuns,
 };
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
