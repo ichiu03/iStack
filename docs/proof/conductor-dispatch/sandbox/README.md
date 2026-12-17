@@ -107,6 +107,34 @@ and `Write` rules; the engine pushing from the checkout and reading the outbox w
   UTC, as `ps` prints it with `TZ=UTC`.
 - #58 was closed unmerged and its branch deleted, #57 closed, and the local branch deleted.
 
+## The real run on a private clone (`run4.*`)
+Ticket #59 (the same ticket, "(private clone run, round 4)", plus "run `pnpm test` and
+`pnpm lint` once and say what each printed"), filed and run the same way, with the engine from
+this branch's round-4 code (commit 450d107). It had no checkout (`ISTACK_CHECKOUT` unset) and its
+store under `~` (a folder in this worktree, deleted afterwards), so the mirror and the clone were
+outside Claude Code's writable temp.
+
+| Attempt | Started (UTC) | Wall clock | Cost | Outcome |
+|---|---|---|---|---|
+| 1 | 2026-12-17 20:45:51 | 47 s | $0.26 | `pr`: the engine snapshotted the branch into its mirror, pushed it and opened #60; ticket moved to `in_review` |
+
+- The engine cloned its mirror from GitHub over HTTPS (gh's credential), then the run's
+  private clone from it (`run4.log`, first line: the clone's path and base commit, `main` at
+  d70c805).
+- The worker wrote `docs/proof/README.md`, committed it, and wrote the PR's title and body. All
+  five Bash calls were `"sandboxed": true` with empty `sandboxViolations`
+  (`run4.transcript.jsonl`). No denials.
+- `pnpm test` and `pnpm lint` ran their scripts but failed: pnpm's install before scripts
+  couldn't take its store's lock (as in probe 9), so `biome` wasn't installed; and Alfred's shell
+  tests' `mktemp -d` resolved to the macOS per-user temp folder (`/var/folders/.../T`), which the
+  sandbox denies. The worker reported both in the PR body (`run4.pr-body.md`) and didn't try to
+  work around them.
+- The log records `snapshot: 2e69afa…`; the engine pushed that commit and opened #60 with no
+  labels and no attribution, then deleted the clone, its temp folder and the incoming ref. The
+  user's checkout was untouched: its last reflog entry is from before the run, `git status` is
+  clean, and no worktree was made.
+- #60 was closed unmerged and its branch deleted, #59 closed, and the engine's folder removed.
+
 ## Decision
 Workers run only in the sandbox (`ISTACK_WORKER_SANDBOX=0` turns dispatch off). It didn't break
 what the worker needs: commits and the npm registry. Pushing and opening the PR moved to the
