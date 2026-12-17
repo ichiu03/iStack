@@ -1,5 +1,5 @@
-// Approve, then Run: the app's engine starts a (fake) headless claude in a worktree of a temp
-// checkout, the view shows its log while it runs, and the ticket lands in review with its PR.
+// Approve, then Run: the app's engine starts a (fake) headless claude in a private clone of a temp
+// origin, the view shows its log while it runs, and the ticket lands in review with its PR.
 // The fake claude (test-support/fake-claude.ts) and gh are first on the PATH the engine gets.
 import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -35,7 +35,7 @@ test.afterEach(async () => {
   await close?.();
 });
 
-/** The app on a temp checkout, store, ledger and settings, with Sync pressed. */
+/** The app on a temp origin, store, ledger and settings, with Sync pressed. */
 async function openSynced(): Promise<Page> {
   const env = { ...engineEnv(w, port), ISTACK_NO_FOCUS: "1" };
   const electronApp = await electron.launch({ args: [app, "--disable-gpu"], env });
@@ -71,6 +71,8 @@ test("Run starts an approved ticket headless, shows its log while it runs, then 
   await view.screenshot({ path: test.info().outputPath("in-review.png") });
 
   const [call] = await w.calls();
-  expect(call?.cwd).toBe(join(w.checkout, ".worktrees", "issue-21-1"));
+  // The run's private clone beside the engine's store, never in the user's checkout.
+  expect(call?.cwd?.startsWith(join(w.dir, "work"))).toBe(true);
+  expect(call?.cwd).toMatch(/\/issue-21-1$/);
   expect(call?.args).toContain("--restricted");
 });

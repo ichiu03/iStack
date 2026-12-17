@@ -1,0 +1,121 @@
+# Probe 9b: pnpm on the PATH a worker gets (none), and a commit in the clone
+> Bash pnpm install
+< ERR  Exit code 127
+(eval):1: command not found: pnpm
+> Bash pnpm test
+< ERR  Exit code 127
+(eval):1: command not found: pnpm
+> Bash pnpm lint
+< ERR  Exit code 127
+(eval):1: command not found: pnpm
+> Bash git add package.json
+<  (Bash completed with no output)
+> Bash git commit --allow-empty -m "probe 9"
+<  [istack/1/probe/1 9591917] probe 9
+> Bash git log --oneline -1
+<  9591917 probe 9
+RESULT success 0.08144760000000001
+
+# Probe 9c-f: with an engine-written pnpm shim (npm exec pnpm@12.29.0) in the run's temp bin
+## 9c
+> Bash pnpm install
+< ERR  Exit code 1
+npm warn Unknown env config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+Error:   × load configuration
+  ╰─▶ Failed to read pnpm-workspace.yaml at ~/iStack/.worktrees/conductor-dispatch/pnpm-workspace.yaml: Operation not permitted (os error 1)
+
+npm notice
+npm notice New major version of npm available! 11.21.3 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+> Bash pnpm test
+< ERR  Exit code 1
+npm warn Unknown env config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+Error:   × load configuration
+  ╰─▶ Failed to read pnpm-workspace.yaml at ~/iStack/.worktrees/conductor-dispatch/pnpm-workspace.yaml: Operation not permitted (os error 1)
+> Bash pnpm lint
+< ERR  Exit code 1
+npm warn Unknown env config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+Error:   × load configuration
+  ╰─▶ Failed to read pnpm-workspace.yaml at ~/iStack/.worktrees/conductor-dispatch/pnpm-workspace.yaml: Operation not permitted (os error 1)
+RESULT success 0.061421
+## 9d
+> Bash pnpm install
+< ERR  Exit code 1
+npm warn Unknown env config "workspace-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+Error: ERR_PNPM_STORE_DIR_OPEN_OPERATION_LOCK
+
+  × installing dependencies
+  ╰─▶ Failed to open the store operation lock at "pnpm-store-operation-locks": Operation not permitted (os error 1)
+> Bash pnpm test
+<  npm warn Unknown env config "workspace-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+[WARN] Could not lock the dependency install at <probe>/istack/work/o/r/issue-1-1: Operation not permitted (os error 1). Installing without it, which is unsafe if another pnpm is installing there concurrently.
+Error: ERR_PNPM_STORE_DIR_OPEN_OPERATION_LOCK
+
+  × installing dependencies
+  ╰─▶ Failed to open the store operation lock at "pnpm-store-operation-locks": Operation not permitted (os error 1)
+
+[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set "verifyDepsBeforeRun: false" to skip this install.
+$ node t.mjs
+tests ran
+> Bash pnpm lint
+<  npm warn Unknown env config "workspace-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+[WARN] Could not lock the dependency install at <probe>/istack/work/o/r/issue-1-1: Operation not permitted (os error 1). Installing without it, which is unsafe if another pnpm is installing there concurrently.
+Error: ERR_PNPM_STORE_DIR_OPEN_OPERATION_LOCK
+
+  × installing dependencies
+  ╰─▶ Failed to open the store operation lock at "pnpm-store-operation-locks": Operation not permitted (os error 1)
+
+[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set "verifyDepsBeforeRun: false" to skip this install.
+$ node l.mjs
+lint ran
+RESULT success 0.0700602
+## 9e
+> Bash pnpm install
+< ERR  Exit code 1
+npm warn Unknown user config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+Error: ERR_PNPM_STORE_DIR_OPEN_OPERATION_LOCK
+
+  × installing dependencies
+  ╰─▶ Failed to open the store operation lock at "pnpm-store-operation-locks": Operation not permitted (os error 1)
+> Bash pnpm test
+<  npm warn Unknown user config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+[WARN] Could not lock the dependency install at <probe>/istack/work/o/r/issue-1-1: Operation not permitted (os error 1). Installing without it, which is unsafe if another pnpm is installing there concurrently.
+Error: ERR_PNPM_STORE_DIR_OPEN_OPERATION_LOCK
+
+  × installing dependencies
+  ╰─▶ Failed to open the store operation lock at "pnpm-store-operation-locks": Operation not permitted (os error 1)
+
+[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set "verifyDepsBeforeRun: false" to skip this install.
+$ node t.mjs
+tests ran
+> Bash pnpm lint
+<  npm warn Unknown user config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+[WARN] Could not lock the dependency install at <probe>/istack/work/o/r/issue-1-1: Operation not permitted (os error 1). Installing without it, which is unsafe if another pnpm is installing there concurrently.
+Error: ERR_PNPM_STORE_DIR_OPEN_OPERATION_LOCK
+
+  × installing dependencies
+  ╰─▶ Failed to open the store operation lock at "pnpm-store-operation-locks": Operation not permitted (os error 1)
+
+[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set "verifyDepsBeforeRun: false" to skip this install.
+$ node l.mjs
+lint ran
+RESULT success 0.0663926
+## 9f
+> Bash pnpm install
+< ERR  Exit code 1
+[WARN] Could not lock the dependency install at <probe>/istack/work/o/r/issue-1-1: Operation not permitted (os error 1). Installing without it, which is unsafe if another pnpm is installing there concurrently.
+Error: ERR_PNPM_STORE_DIR_OPEN_OPERATION_LOCK
+
+  × installing dependencies
+  ╰─▶ Failed to open the store operation lock at "pnpm-store-operation-locks": Operation not permitted (os error 1)
+
+[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set "verifyDepsBeforeRun: false" to skip this install.
+Error: ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL
+
+  × Command "Chiu/iStack/.worktrees/conductor-dispatch/.sbx-probe9/istack/runs/o/r/issue-1-1.tmp/pnpm-store" not found
+RESULT success 0.0432642

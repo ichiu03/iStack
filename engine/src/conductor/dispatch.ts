@@ -7,10 +7,9 @@ import type { RunLimits } from "../registry.ts";
 import type { RoutingInput } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
 
-/** Where runs go: worktrees under the checkout's `.worktrees/`, logs under `runsDir`. */
+/** Where runs go: private clones under `workDir` (isolation.ts), logs under `runsDir`. */
 export interface RunPlaces {
-  /** The local git checkout of the conductor's repo. */
-  checkout: string;
+  workDir: string;
   runsDir: string;
 }
 
@@ -73,7 +72,7 @@ function checkLimits(store: TicketStore, agent: string, limits: RunLimits, now: 
   }
 }
 
-/** The ticket's next attempt: its own number, branch, worktree, log and session. */
+/** The ticket's next attempt: its own number, branch, clone, log and session. */
 function nextAttempt(
   store: TicketStore,
   ticket: RoutedTicket,
@@ -96,7 +95,8 @@ function nextAttempt(
     usd_budget: route.usd as number,
     // AGENTS.md's branch convention; the ledger joins on it.
     branch: `istack/${number}/${agent}/${attempt}`,
-    worktree: join(places.checkout, ".worktrees", slug),
+    // The run's private clone (the column keeps its first name).
+    worktree: join(places.workDir, repo, slug),
     log: join(places.runsDir, repo, `${slug}.log`),
     session: randomUUID(),
     owner_pid: owner.pid,

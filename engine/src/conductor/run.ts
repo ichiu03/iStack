@@ -1,13 +1,14 @@
-// The run supervisor: starts a claimed run (worktree, brief, headless claude), streams its output
-// to the run's log, stops it past its hard budget, and when it ends pushes its branch and opens
-// the PR it asked for, then records the attempt, a ledger row and where the ticket goes next.
+// The run supervisor: starts a claimed run (a private clone, brief, headless claude), streams its
+// output to the run's log, stops it past its hard budget, and when it ends snapshots its branch
+// into the engine's mirror, checks it, pushes it and opens the PR it asked for, then records the
+// attempt, a ledger row and where the ticket goes next.
 // Takes over runs an engine that is gone left behind. A stop reaches the run's whole process
 // tree: Claude Code starts its Bash commands in process groups of their own. See
 // docs/architecture.md, "Runs".
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { constants, createWriteStream, type WriteStream } from "node:fs";
-import { chmod, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { createWriteStream, type WriteStream } from "node:fs";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import type { Attempt, RoutedTicket, RunOutcome } from "../api.ts";
@@ -25,12 +26,27 @@ import {
   outbox,
   parseEvent,
   prFiles,
+  runEnv,
+  runTemp,
   type StreamEvent,
-  sandboxWrites,
+  sandboxFor,
   workerEnv,
   workerScripts,
 } from "./claude-worker.ts";
 import type { Owner } from "./dispatch.ts";
+import {
+  type Clone,
+  checkIncoming,
+  discard,
+  harvest,
+  type IsolationPlaces,
+  isolatedClone,
+  mirrorOf,
+  PR_LIMITS,
+  pushIncoming,
+  readOutboxFile,
+  serial,
+} from "./isolation.ts";
 import { decideRoute, routingInput } from "./route.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
 
@@ -49,17 +65,22 @@ export interface RunnerDeps {
   gh: Gh;
   /** The environment the worker starts from (see workerEnv). */
   env: NodeJS.ProcessEnv;
+  /** The engine's mirrors and its runs' clones (isolation.ts). */
+  isolation: IsolationPlaces;
   /**
    * Whether Claude Code's Bash sandbox can run here (see workerSettings). Workers run only in it:
    * without it, every dispatch is refused.
    */
   sandbox?: boolean;
   now?: () => Date;
-  /** Shorter in tests: a budget minute, the budget check, and SIGTERM's grace before SIGKILL. */
-  timing?: { minuteMs: number; tickMs: number; graceMs: number };
+  /**
+   * Shorter in tests: a budget minute, the budget check, SIGTERM's grace before SIGKILL, and the
+   * most the snapshot fetch from a run's clone may take.
+   */
+  timing?: { minuteMs: number; tickMs: number; graceMs: number; fetchMs?: number };
 }
 
-const TIMING = { minuteMs: 60_000, tickMs: 5_000, graceMs: 10_000 };
+const TIMING = { minuteMs: 60_000, tickMs: 5_000, graceMs: 10_000, fetchMs: 120_000 };
 
 /** What the supervisor learns about a run while it goes. */
 interface Live {
@@ -78,8 +99,10 @@ interface Live {
   stopped?: { outcome: Extract<RunOutcome, "killed" | "orphaned">; why: string };
   /** Why the engine couldn't open the PR the run asked for. */
   prError?: string;
-  /** Whether an engine made the run's worktree, so it is the engine's to remove. */
-  worktreeMade?: boolean;
+  /** The run's private clone, once made: what the engine snapshots its branch from. */
+  clone?: Clone;
+  /** The process tree a stop signalled, for the SIGKILL that follows. */
+  tree?: number[];
   priceError?: boolean;
   started: number;
 }
@@ -153,35 +176,7 @@ async function ownerRuns({ owner_pid, owner_started }: Attempt): Promise<boolean
   return started !== null && (owner_started === "" || started === owner_started);
 }
 
-/** The most the engine reads of the PR the worker asks for. */
-export const PR_LIMITS = { title: 1024, body: 64 * 1024 };
-
-/**
- * A file the worker could have written (its outbox, git's folder for its worktree), read without
- * trusting it: never through a symlink, only
- * a regular file, at most `limit` bytes. Null when there is none.
- */
-export async function readOutboxFile(path: string, limit: number): Promise<string | null> {
-  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-  const file = await open(path, flags).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    const why = error.code === "ELOOP" ? "is a symlink" : `can't be opened (${error.code})`;
-    throw new Error(`${basename(path)} ${why}`);
-  });
-  if (!file) return null;
-  try {
-    const info = await file.stat();
-    if (!info.isFile()) throw new Error(`${basename(path)} is not a regular file`);
-    if (info.size > limit) throw new Error(`${basename(path)} is over ${limit} bytes`);
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(limit + 1), 0, limit + 1, 0);
-    if (bytesRead > limit) throw new Error(`${basename(path)} is over ${limit} bytes`);
-    return buffer.toString("utf8", 0, bytesRead);
-  } finally {
-    await file.close();
-  }
-}
-
-/** The repo's `pnpm` script names in the worktree. */
+/** The repo's `pnpm` script names in the clone. */
 async function scriptsIn(worktree: string): Promise<string[]> {
   const text = await readFile(`${worktree}/package.json`, "utf8").catch(() => "{}");
   const scripts = (JSON.parse(text) as { scripts?: Record<string, string> }).scripts ?? {};
@@ -195,16 +190,28 @@ async function privateDirs(log: string): Promise<void> {
   for (const dir of [repoDir, dirname(repoDir), dirname(dirname(repoDir))]) await chmod(dir, 0o700);
 }
 
-/** The checkout an attempt's worktree was made in: `<checkout>/.worktrees/<name>`. */
-const checkoutOf = (attempt: Attempt) => dirname(dirname(attempt.worktree));
+/** GitHub's closing keywords, then the issue they close: `#N`, `owner/repo#N` or its URL. */
+const CLOSER =
+  /\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(:?\s+)((?:[\w.-]+\/[\w.-]+)?#(\d+)|https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+))\b/gi;
 
-/** Where git keeps a worktree's own files: `<git folder>/worktrees/<name>`. */
-const adminDirOf = (gitDir: string, attempt: Attempt) =>
-  join(gitDir, "worktrees", basename(attempt.worktree));
-
-/** Whether the PR body closes the issue; GitHub's closing keywords. */
-const closes = (body: string, number: number) =>
-  new RegExp(`\\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #${number}\\b`, "i").test(body);
+/**
+ * The PR body to send: closing keywords for any issue but the run's own (in its repo) dropped,
+ * keeping the reference, so a PR can't close other issues; then "Closes #N" if it lacks it.
+ */
+export function prBody(body: string, repo: string, number: number): string {
+  let closesOwn = false;
+  const kept = body.replace(
+    CLOSER,
+    (whole, _word, _gap, ref: string, short, urlRepo, urlNumber) => {
+      const target = urlRepo ?? (ref.includes("/") ? ref.split("#")[0] : repo);
+      const own =
+        target.toLowerCase() === repo.toLowerCase() && Number(short ?? urlNumber) === number;
+      closesOwn ||= own;
+      return own ? whole : ref;
+    },
+  );
+  return `${kept.trimEnd()}${closesOwn ? "" : `\n\nCloses #${number}`}\n`;
+}
 
 export class Runner {
   readonly deps: RunnerDeps;
@@ -287,7 +294,7 @@ export class Runner {
   }
 
   /**
-   * Starts a claimed attempt: its log, worktree and brief, then claude. Resolves once claude is
+   * Starts a claimed attempt: its log, clone and brief, then claude. Resolves once claude is
    * running, or once a run that couldn't start has been recorded (`unstarted`).
    */
   async start(attempt: Attempt, ticket: RoutedTicket, body: string): Promise<void> {
@@ -310,20 +317,35 @@ export class Runner {
     return ending.finally(() => this.#ended.delete(ending));
   }
 
+  /**
+   * Its private clone (isolatedClone: the Claude Code adapter's isolation), brief and outbox, then
+   * claude in the clone, sandboxed (sandboxFor), with its own temp folder (runEnv).
+   */
   async #launch(live: Live, ticket: RoutedTicket, body: string): Promise<ChildProcess> {
     const { attempt, hard } = live;
-    const env = workerEnv(this.deps.env);
-    const { gitDir, adminDir, branches } = await this.#worktree(live, env);
-    const scripts = workerScripts(await scriptsIn(attempt.worktree));
-    const agents = await readFile(`${attempt.worktree}/AGENTS.md`, "utf8").catch(() => null);
+    const { deps } = this;
+    const clone = await isolatedClone(deps.isolation, attempt, workerEnv(deps.env));
+    live.clone = clone;
+    const scripts = workerScripts(await scriptsIn(clone.dir));
+    const agents = await readFile(`${clone.dir}/AGENTS.md`, "utf8").catch(() => null);
     const { title } = ticket;
     const brief = buildBrief({ attempt, title, body, agents, hardMultiplier: hard, scripts });
     await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief, { mode: 0o600 });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
-    const sandbox = sandboxWrites(gitDir, adminDir, attempt.branch, branches);
+    const engineFiles = [
+      deps.isolation.mirrorsDir,
+      deps.storeFile,
+      deps.ledgerFile,
+      deps.settingsFile,
+    ];
+    const sandbox = sandboxFor(clone.dir, clone.tmp, engineFiles);
     const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox);
-    this.#write(live, `run ${id(attempt)}: claude in ${attempt.worktree} on ${attempt.branch}`);
-    const child = spawn("claude", args, { cwd: attempt.worktree, env, detached: true });
+    this.#write(
+      live,
+      `run ${id(attempt)}: claude in ${clone.dir} on ${attempt.branch} from ${clone.base}`,
+    );
+    const env = runEnv(deps.env, clone.tmp, clone.dir);
+    const child = spawn("claude", args, { cwd: clone.dir, env, detached: true });
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
       child.once("error", reject);
@@ -333,35 +355,6 @@ export class Runner {
     live.child = child;
     this.#withStore((store) => store.setAttemptPid(keyOf(attempt), child.pid as number));
     return child;
-  }
-
-  /**
-   * A fresh worktree on the attempt's own branch, from the default branch (`origin/HEAD`, after
-   * a fetch). Answers the checkout's git folder and the worktree's own folder in it (`adminDir`),
-   * which must be where adminDirOf says, and the checkout's branches. A checkout without `origin/HEAD` is refused: a run never
-   * starts from whatever the checkout happens to have checked out.
-   */
-  async #worktree(live: Live, env: NodeJS.ProcessEnv) {
-    const { attempt } = live;
-    const checkout = checkoutOf(attempt);
-    const git = (...args: string[]) => run("git", ["-C", checkout, ...args], env);
-    if (!(await git("remote")).split("\n").includes("origin")) {
-      throw new Error(`${checkout} has no origin remote to start from`);
-    }
-    await git("fetch", "--quiet", "origin");
-    const base = await git("rev-parse", "--abbrev-ref", "origin/HEAD").catch(() => {
-      throw new Error(`${checkout} has no origin/HEAD; set it: git remote set-head origin -a`);
-    });
-    await git("worktree", "add", "--no-track", "-b", attempt.branch, attempt.worktree, base.trim());
-    live.worktreeMade = true;
-    const gitDir = (await git("rev-parse", "--path-format=absolute", "--git-common-dir")).trim();
-    const inWorktree = ["-C", attempt.worktree, "rev-parse", "--path-format=absolute", "--git-dir"];
-    const adminDir = (await run("git", inWorktree, env)).trim();
-    if (adminDir !== adminDirOf(gitDir, attempt)) {
-      throw new Error(`git put the worktree's folder at ${adminDir}; run git worktree prune`);
-    }
-    const refs = await git("for-each-ref", "--format=%(refname)", "refs/heads");
-    return { gitDir, adminDir, branches: refs.split("\n").filter(Boolean) };
   }
 
   #write(live: Live, ...lines: string[]): void {
@@ -450,6 +443,7 @@ export class Runner {
     this.#write(live, `stopping: ${why}`);
     // The tree first: a child whose parent has gone is the init process's, past finding.
     const tree = [pid, ...(await descendants(pid))];
+    live.tree = tree;
     signal(tree, "SIGTERM", tree);
     setTimeout(() => signal(tree, "SIGKILL", tree), this.#timing.graceMs).unref();
   }
@@ -463,16 +457,19 @@ export class Runner {
   /**
    * Stops every run and waits up to `timeoutMs` for each to be recorded, so an engine that is
    * replaced leaves no ticket `running` behind it: the new engine leaves runs alone while their
-   * owner still runs. Answers whether all were recorded in time.
+   * owner still runs. Then SIGKILLs every tree it stopped, since the grace period's own SIGKILL
+   * wouldn't outlive the engine. Answers whether all were recorded in time.
    */
   async shutdown(timeoutMs: number): Promise<boolean> {
     await this.stopAll();
+    const trees = [...this.live.values()].flatMap((live) => (live.tree ? [live.tree] : []));
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<false>((done) => {
       timer = setTimeout(() => done(false), timeoutMs);
     });
     const recorded = await Promise.race([this.idle().then(() => true as const), late]);
     clearTimeout(timer);
+    for (const tree of trees) signal(tree, "SIGKILL", tree);
     return recorded;
   }
 
@@ -484,8 +481,10 @@ export class Runner {
     const pid = live.child?.pid;
     if (pid) signal([], "SIGTERM", [pid]); // anything it left running in its group
     const { attempt } = live;
+    await this.#sweep(live);
     const pr = await this.#pr(live, exit);
-    await this.#removeWorktree(live);
+    const left = await discard(this.deps.isolation, attempt, workerEnv(this.deps.env));
+    if (left) this.#write(live, `couldn't remove its clone: ${left}`);
     const verdict = judge(live, exit, pr);
     const ended_at = this.#now().toISOString();
     const end = { ...verdict, pr, usd: live.usd, ended_at };
@@ -534,61 +533,58 @@ export class Runner {
   }
 
   /**
-   * Opens the PR the run asked for in its outbox (see prFiles): pushes its branch, then `gh pr
-   * create` with its title and body, "Closes #N" added if the body lacks it. No labels, ever.
-   * Null when it asked for none. Git runs in the checkout, never in the worktree, whose `.git`
-   * file the worker could have pointed at a repository and config of its own; the push names
-   * full refs, never forces, and runs no hooks. The body sent is recorded beside the log, out of
-   * the worker's reach.
+   * Kills what the run left running before anything of it is read: its tree's SIGKILL now, and
+   * any process with a file or folder open in its clone or temp folder (`lsof +D`), which finds
+   * a daemon that left the tree. Best effort: a process that holds nothing there survives until
+   * runs get a container.
    */
-  async #openPr(live: Live): Promise<number | null> {
+  async #sweep(live: Live): Promise<void> {
+    if (live.tree) signal(live.tree, "SIGKILL", live.tree);
     const { attempt } = live;
-    const files = prFiles(attempt.log);
-    const body = await readOutboxFile(files.body, PR_LIMITS.body);
-    if (body === null) return null;
-    const wrote = (await readOutboxFile(files.title, PR_LIMITS.title)) ?? "";
-    const title = (wrote.split("\n")[0]?.trim() || live.title).slice(0, 256);
-    const env = workerEnv(this.deps.env);
-    const git = (...args: string[]) => run("git", ["-C", checkoutOf(attempt), ...args], env);
-    const ref = `refs/heads/${attempt.branch}`;
-    if (Number(await git("rev-list", "--count", `origin/HEAD..${ref}`)) === 0) {
-      throw new Error("it asked for a PR but committed nothing");
+    for (const dir of [attempt.worktree, runTemp(attempt.log)]) {
+      const pids = await run("lsof", ["-t", "+D", dir], process.env).catch(
+        (error) => error.stdout ?? "",
+      );
+      const found = String(pids)
+        .split("\n")
+        .map(Number)
+        .filter((one) => one && one !== process.pid);
+      if (found.length) this.#write(live, `killed ${found.length} process(es) it left running`);
+      signal(found, "SIGKILL");
     }
-    const push = ["push", "--quiet", "--no-verify", "origin", `${ref}:${ref}`];
-    await git("-c", "core.hooksPath=/dev/null", ...push);
-    const sent = attempt.log.replace(/\.log$/, ".pr-body.md");
-    const tail = closes(body, attempt.number) ? "" : `\n\nCloses #${attempt.number}\n`;
-    await writeFile(sent, `${body.trimEnd()}${tail}`, { mode: 0o600 });
-    const gh = forRepo(this.deps.gh, attempt.repo);
-    await gh(["pr", "create", "--head", attempt.branch, "--title", title, "--body-file", sent]);
-    this.#write(live, `opened its PR: ${title}`);
-    return this.#findPr(attempt);
   }
 
   /**
-   * Removes the run's worktree and git's folder for it, so nothing the worker left there is used
-   * again; its branch stays. Only a worktree an engine made: never a folder that was there
-   * before. By path, not with `git worktree remove`, which would trust the worktree's `gitdir`
-   * file. git's folder is removed only if its `gitdir` still names this worktree. A failure is
-   * logged.
+   * Opens the PR the run asked for in its outbox (see prFiles). First one snapshot of its branch
+   * into the mirror (harvest); everything after reads the mirror, so nothing the worker still
+   * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
+   * ancestry, size, secrets); pushed from the mirror; and `gh pr create` with its title and body
+   * (prBody). No labels, ever. Null when it asked for none. The body sent is recorded beside the
+   * log, out of the worker's reach.
    */
-  async #removeWorktree(live: Live): Promise<void> {
-    const { attempt } = live;
-    if (!live.worktreeMade) return;
-    try {
-      const env = workerEnv(this.deps.env);
-      const commonDir = ["-C", checkoutOf(attempt), "rev-parse", "--path-format=absolute"];
-      const gitDir = (await run("git", [...commonDir, "--git-common-dir"], env)).trim();
-      const adminDir = adminDirOf(gitDir, attempt);
-      const gitdirFile = join(adminDir, "gitdir");
-      const names = (await readOutboxFile(gitdirFile, 4096).catch(() => null)) ?? "";
-      await rm(attempt.worktree, { recursive: true, force: true });
-      if (names.trim() === join(attempt.worktree, ".git")) {
-        await rm(adminDir, { recursive: true, force: true });
-      }
-    } catch (error) {
-      this.#write(live, `couldn't remove its worktree: ${message(error)}`);
-    }
+  async #openPr(live: Live): Promise<number | null> {
+    const { attempt, clone } = live;
+    if (!clone) throw new Error("it has no clone");
+    const env = workerEnv(this.deps.env);
+    const files = prFiles(attempt.log);
+    const asked = await serial(mirrorOf(this.deps.isolation, attempt.repo), async () => {
+      const tip = await harvest(clone, attempt, env, this.#timing.fetchMs ?? TIMING.fetchMs);
+      this.#write(live, `snapshot: ${tip}`);
+      const body = await readOutboxFile(files.body, PR_LIMITS.body);
+      if (body === null) return null;
+      const wrote = (await readOutboxFile(files.title, PR_LIMITS.title)) ?? "";
+      await checkIncoming(clone, tip, env);
+      await pushIncoming(clone, attempt, env);
+      return { body, title: (wrote.split("\n")[0]?.trim() || live.title).slice(0, 256) };
+    });
+    if (!asked) return null;
+    const sent = attempt.log.replace(/\.log$/, ".pr-body.md");
+    await writeFile(sent, prBody(asked.body, attempt.repo, attempt.number), { mode: 0o600 });
+    const gh = forRepo(this.deps.gh, attempt.repo);
+    const { title } = asked;
+    await gh(["pr", "create", "--head", attempt.branch, "--title", title, "--body-file", sent]);
+    this.#write(live, `opened its PR: ${title}`);
+    return this.#findPr(attempt);
   }
 
   /**
@@ -679,8 +675,6 @@ export class Runner {
         usd: attempt.usd,
         started: Date.parse(attempt.started_at),
         stopped: { outcome: "orphaned", why: "the engine stopped or restarted mid-run" },
-        // A worker started, so its engine had made the worktree.
-        worktreeMade: attempt.pid !== null,
       };
       await this.#openLog(live);
       await this.#end(live, {});

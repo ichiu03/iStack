@@ -40,6 +40,34 @@ attempt's branch beside the run's.
   `docs/architecture.md`). A `denyWrite` on a path that doesn't exist yet also blocked creating
   it (a packed-only `refs/heads/main`).
 
+### Probe 9: the round-4 rules, a private clone (`probe-9*`)
+After the third review (a worker could forge objects in a worktree's shared `.git/objects`),
+runs moved to a private clone of an engine-owned mirror. The engine's own `claudeArgs`,
+`sandboxFor` and `runEnv` (`probe-9.args.json`) ran a sandboxed `node` script (`probe-9.mjs`) in a
+`--no-local` clone under `~`, with a fake mirror and engine store beside it and a fake engine
+port listening on 127.0.0.1.
+
+- 9a (`probe-9a.txt`): `EPERM` on writing the clone's `.git/config`, creating `commondir`,
+  `info/grafts` and `objects/info/alternates`, writing `hooks/pre-commit`, renaming `.git`,
+  reading or writing the mirror, reading the engine's store, `link()` of a file from outside into
+  the clone (and reading that file), listing `~/.ssh` and the home folder, writing `/tmp` and the
+  macOS per-user temp folder, and a fetch to the engine's port. The registry answered 200;
+  `api.github.com` was refused by the sandbox. `~/.npmrc` doesn't exist on this machine
+  (`ENOENT`). "write through that link: OK" only made a new file in the clone, since `link()`
+  had failed.
+- Not followed: `TMPDIR`. Claude Code sets its sandboxed commands' TMPDIR to its session temp
+  folder (`/tmp/claude-501`), which they can write. A detached `sleep` survived claude's exit
+  (its parent became pid 1) and was killed by hand: the engine's end-of-run sweep (`lsof +D` on
+  the clone and temp folder) catches only processes holding a file there.
+- 9b to 9f (`probe-9b.txt`): `pnpm`. The worker's PATH has no pnpm (Node 26 has no corepack, and
+  the user's pnpm sits in a hidden cache), so the engine writes `bin/pnpm` in the run's temp
+  folder, running the repo's pinned pnpm through `npm exec`. With it, `pnpm test` and `pnpm lint`
+  ran their scripts. pnpm needed its workspace pinned to the clone (it otherwise searched parent
+  folders the sandbox hides). `pnpm install` failed every time: pnpm couldn't take its store's
+  operation lock or the install lock in the clone ("Operation not permitted"), so the sandbox
+  seems to deny file locks. A worker can run what the repo runs without installing; installing
+  in the sandbox is an open question.
+
 ## The real run
 Ticket #53 (a copy of #37: "Add a short README to docs/proof saying what its folders hold"),
 filed with Alfred's `file-drafts.sh`, synced, routed, approved and run through the engine's HTTP

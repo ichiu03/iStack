@@ -83,11 +83,15 @@ The orchestrator folds agents' doc notes in here at the end of each phase. Keep 
   or the worker adds a Co-Authored-By trailer. Bash rules split commands on newlines, `&&`, `;`
   and pipes, so workers get one command per call and write text to files. In `dontAsk` mode a
   denial's message never names the command; take it from the result's `permission_denials`.
-  Workers run only in Claude Code's Bash sandbox, with no gh and no excluded commands. Claude
-  Code opens most of a worktree's common `.git` to sandboxed commands and adds `Edit` allow
-  rules to the sandbox's writable paths, so `sandboxWrites` denies the rest by name and the
-  allow rules name folders (never `Edit(*)`). The engine, not the worker, pushes and opens PRs,
-  running git from the checkout (never the worktree, whose `.git` file the worker controls)
-  and reading the outbox with `readOutboxFile`. `pnpm start` or a rebuild that replaces the
-  engine mid-run stops every run (recorded `orphaned` before the old engine exits, not
-  counted).
+  Workers run only in Claude Code's Bash sandbox, with no gh and no excluded commands. Each run
+  gets a private clone (`isolation.ts`) of the engine's own bare mirror (`~/.istack/mirrors`),
+  never a worktree of the user's checkout: Claude Code opens a worktree's common `.git` to
+  sandboxed commands, so a worker could forge objects `main` reads. Clone with `--no-local`
+  (a local clone hardlinks objects). The engine, not the worker, pushes and opens PRs: one
+  hardened fetch of the run's branch into the mirror, run from the mirror (never git in the
+  clone, whose config and hooks the worker could write), then checks, a secret scan and the
+  push from the mirror; `upload-pack --strict` follows a gitfile, so `harvest` checks `.git` is
+  still the folder it made. Claude Code adds `Edit` allow rules to the sandbox's writable paths,
+  so the allow rules name folders (never `Edit(*)`). `pnpm install` doesn't work in the sandbox
+  (pnpm's file locks are denied). `pnpm start` or a rebuild that replaces the engine mid-run
+  stops every run (recorded `orphaned` before the old engine exits, not counted).

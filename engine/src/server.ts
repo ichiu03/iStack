@@ -58,7 +58,7 @@ export interface EngineOptions {
   repo: string;
   /** Reported on /health; see buildId in api.ts. */
   build: string;
-  /** What runs workers; without it, dispatch answers 503 (no checkout to run them in). */
+  /** What runs workers; without it, dispatch answers 503. */
   dispatch?: { runner: Runner; places: RunPlaces };
 }
 
@@ -272,7 +272,7 @@ const postEffort = decision(async (store, key, { effort }) => {
  */
 const postDispatch = decision(async (store, key, _body, options) => {
   if (!options.dispatch) {
-    throw new Refusal(503, "this engine has no checkout of the repo to run workers in");
+    throw new Refusal(503, "this engine doesn't run workers");
   }
   const { runner, places } = options.dispatch;
   if (!runner.deps.sandbox) {

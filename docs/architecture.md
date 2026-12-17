@@ -26,8 +26,10 @@ process calls the engine.
   migrations and `TRANSITIONS`), `sync.ts` (GitHub issues into the store), `route.ts` (routing
   and requeueing), `approval.ts` (the approval queue and the user's decisions), `dispatch.ts`
   (claiming an approved ticket for a run), `run.ts` (`Runner`: starts, watches, stops and settles
-  runs), `claude-worker.ts` (Claude Code's flags, allowed list and stream-json), `brief.ts` (the
-  worker's brief), `cli.ts` (`pnpm conductor sync|route`).
+  runs), `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
+  checks and push of its branch), `secrets.ts` (the secret scan of what a run pushes),
+  `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
+  `brief.ts` (the worker's brief), `cli.ts` (`pnpm conductor sync|route`).
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -41,8 +43,8 @@ process calls the engine.
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
   `test-support/fake-claude.ts` is a fake `claude` (stream-json, a transcript, a plan of
-  behaviours per attempt); `worker-fake.ts` sets up a temp checkout, that fake and a gh that knows
-  the PRs runs open.
+  behaviours per attempt), and `fake-attacks.ts` what a hostile one does to its clone and outbox;
+  `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
   PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
 - `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
@@ -309,38 +311,52 @@ process calls the engine.
   `daily_cap_usd` (the sum of attempts' `usd` since local midnight, live runs included) answer
   409 and leave it `approved`. Otherwise it writes the attempt, owned by this engine (its pid
   and `ps -o lstart` start time, in UTC), and moves the ticket to `running`. 503 when the engine
-  has no checkout, or runs with the sandbox off (`ISTACK_WORKER_SANDBOX=0`): workers run only in
-  it.
+  runs no workers (an engine started without them, as some tests do), or runs with the sandbox
+  off (`ISTACK_WORKER_SANDBOX=0`): workers run only in it.
 - Approval and the body: sync stores each listed issue's body as a hash and a 280-character
   excerpt (`bodies`, migration 5). The queue shows the excerpt, and its `version` is 8 hex of
   the route's version then 8 of the body's hash, so approving after either changed is refused,
   naming which; approving records the body hash approved.
-- Checkout: `ISTACK_CHECKOUT`, or the repo the engine runs from (a folder with `.git`). The
-  packaged app has none unless `ISTACK_CHECKOUT` is set, so its Run answers 503.
-- Each attempt gets a fresh worktree `<checkout>/.worktrees/issue-<n>-<attempt>` on a new branch
-  `istack/<n>/<agent>/<attempt>`, cut from `origin/HEAD` after a fetch. No `origin` or no
-  `origin/HEAD`: the run doesn't start (`unstarted`), nor does one whose worktree git keeps
-  anywhere but `.git/worktrees/issue-<n>-<attempt>` (a stale folder of that name; the sandbox's
-  rules name that path). After every run the engine removes the worktree and git's folder for it
-  by path (not `git worktree remove`, which trusts the worker-writable `gitdir` file; git's
-  folder only if `gitdir` still names the worktree), so nothing the worker left there is used
-  again. Branches are left for the user to remove.
+- Isolation (`isolation.ts`, the Claude Code adapter's; `isolatedClone` is the one call, so an
+  agent that brings its own machine can skip it). The engine never touches the user's checkout
+  and needs none, so the packaged app runs workers too. Beside the ticket store (`~/.istack`):
+  - `mirrors/<owner>/<name>.git`: the engine's bare mirror of the repo, cloned once from
+    `https://github.com/<repo>.git` (gh's login as the credential helper; `ISTACK_REMOTE_URL`
+    overrides the URL for tests) with `gc.auto=0`, `core.hooksPath=/dev/null` and
+    `transfer.fsckObjects=true`, then `fetch --prune` before each run, which also sets its HEAD
+    to GitHub's default branch. One run at a time per mirror (`serial`).
+  - `work/<owner>/<name>/issue-<n>-<attempt>`: the run's private clone (the attempt's
+    `worktree` column, named before clones), `git clone --no-local --single-branch` of the
+    default branch from the mirror (never a local clone, which hardlinks objects; a clone with
+    any file of more than one link is refused), then a new branch
+    `istack/<n>/<agent>/<attempt>` and no remote. Whatever an earlier engine left at that path
+    is removed first. Every git command the engine runs has no global or system config
+    (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM`), no replace objects, no lazy fetch,
+    no hooks or fsmonitor, only `file` and `https` transports, and is killed with its process
+    group past a timeout.
+  - The run's temp folder beside its log (`.tmp/`, 0700): its TMPDIR, XDG folders, npm cache,
+    pnpm store, an empty npm user config and `bin/pnpm`, which runs the repo's pinned pnpm
+    through `npm exec` (the worker's PATH has no pnpm of the user's).
+  After every run (and for each run a restarted engine takes over) the engine deletes the
+  incoming ref, the clone and the temp folder by path, only under `work/` and the runs folder.
+  Branches are left for the user to remove.
 - Logs: `<runs>/<owner>/<name>/issue-<n>-<attempt>.log`, where `<runs>` is `runs/` beside the
   ticket store (`~/.istack/runs`); the brief sits beside it as `.brief.md`, and `.out/` beside
-  it is the run's outbox, the one folder outside the worktree it may write to (`--add-dir`).
+  it is the run's outbox, the one folder outside the clone its file tools may write to
+  (`--add-dir`).
   Logs and briefs are 0600, the folders 0700. A plain text tail of the stream: tool calls, text,
   `DENIED:` lines (each denied action, named from the result's `permission_denials`), stderr,
   and an `ended:` line.
-- The worker (`claude-worker.ts`): `claude -p` in the worktree with the brief on stdin and these
+- The worker (`claude-worker.ts`): `claude -p` in the clone with the brief on stdin and these
   flags, in order: `--output-format stream-json --verbose --restricted --tools
   Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch,Agent --permission-mode dontAsk
   --permission-prompts none --strict-mcp-config --settings <workerSettings> --add-dir <outbox>
   --model --effort --session-id --max-budget-usd <usd × hard_multiplier> --allowedTools …
   --disallowedTools …`. `dontAsk` denies anything not on the allowed list: edits inside the
-  worktree and outbox, web search and fetch, `pnpm install` and the checkout's `package.json`
+  clone and outbox, web search and fetch, `pnpm install` and the clone's `package.json`
   scripts except the ones that start or package the app (`start`, `engine`, `ledger`,
-  `conductor`, `package`, `e2e:mac`), `node`, a fixed set of git commands that never leave the
-  machine. File edits name their folders (`Edit(/**)` and `Write(/**)` for the worktree, and
+  `conductor`, `package`, `e2e`, `e2e:mac`; e2e on worker code runs only in CI), `node`, a fixed set of git commands that never leave the
+  machine. File edits name their folders (`Edit(/**)` and `Write(/**)` for the clone, and
   `//<outbox>/**`), never `Edit(*)`: Claude Code adds `Edit` allow rules to the sandbox's
   writable paths. No gh at all: the brief carries the issue. Denied outright: curl, wget,
   `git push`, `git … --output`, `gh *`, `node -e|-p`, `pnpm exec|dlx|publish`, and edits under
@@ -348,31 +364,47 @@ process calls the engine.
   a skip-permissions or bypass flag; `--settings` also disables bypass and auto mode and sets
   empty commit and PR attribution. Its environment drops the engine's `CLAUDE*` variables
   (except `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_OAUTH_TOKEN`), every `ANTHROPIC_*` one (runs bill
-  the plan, never the API) and `ELECTRON_RUN_AS_NODE`.
+  the plan, never the API) and `ELECTRON_RUN_AS_NODE`; it adds the temp folder's paths
+  (`runEnv`) and git config, by environment (`GIT_CONFIG_COUNT`), turning off hooks and
+  fsmonitor whatever the clone's config says.
 - Sandbox (always; `ISTACK_WORKER_SANDBOX=0` turns dispatch off): `--settings` turns on Claude
-  Code's Bash sandbox for every command, none excluded. Bash and what it starts may write in the
-  worktree, the outbox, temp and what a commit on the run's branch needs in the checkout's
-  `.git` (`sandboxWrites`: objects, `worktrees/<name>`, and the branch's ref, its lock and its
-  log). Claude Code itself opens most of the checkout's `.git` to commands in a worktree, so
-  `denyWrite` (which wins over any allowance) names the rest: in `worktrees/<name>`, `commondir`,
-  `gitdir` and `config.worktree` (which point git at another repository or config); HEAD,
-  ORIG_HEAD, FETCH_HEAD, MERGE_HEAD, `index`, `packed-refs`, `shallow`, `info`, `modules`, and
-  `refs/{tags,remotes,replace,notes,stash}`; and every other branch the checkout had when the run
-  started. Claude Code keeps `.git/config`, `.git/hooks` and `objects/info/alternates`
-  unwritable itself. Network only to `registry.npmjs.org`. No unsandboxed retry
+  Code's Bash sandbox for every command, none excluded (`sandboxFor`). Bash and what it starts
+  may write in the clone, the outbox and the temp folder, but never the clone's `.git/config`,
+  `commondir`, `config.worktree`, `hooks`, `info`, `shallow` or `objects/info/{,http-}alternates`
+  (`denyWrite`, which wins over any allowance). Reads: `blockReadsOutsideWorkingDirectories`
+  hides the home folder and other users' folders except the working folders Claude Code opens
+  (the clone, the outbox, its session temp, parts of `~/.claude`, `~/.gitconfig`); `denyRead`
+  also names the engine's mirrors, ticket store, ledger and settings, and the usual credential
+  files (`~/.ssh`, `~/.aws`, `~/.npmrc`, `~/.config/gh`, `~/.git-credentials`, keychains, shell
+  history and more: `HOME_SECRETS`). Network only to `registry.npmjs.org`. No unsandboxed retry
   (`allowUnsandboxedCommands: false`), and a run that can't get the sandbox is refused
-  (`failIfUnavailable`). Proof: `docs/proof/conductor-dispatch/sandbox/` (probe 8 for these
+  (`failIfUnavailable`). Proof: `docs/proof/conductor-dispatch/sandbox/` (probe 9 for these
   rules).
 - The PR: the worker commits on its branch and writes the PR's title and body to its outbox
-  (`pr-title.txt`, `pr-body.md`). After a clean exit (code 0, no error result, not stopped) the
-  engine reads them as untrusted (`readOutboxFile`: `O_NOFOLLOW`, regular files only, the title
-  at most 1 KB and the body 64 KB, else the run fails with the reason), then runs git from the
-  checkout, never the worktree (whose `.git` file the worker could point at a repository and
-  config of its own): `rev-list --count origin/HEAD..refs/heads/<branch>` must be non-zero, then
-  `git -c core.hooksPath=/dev/null push --no-verify origin refs/heads/<b>:refs/heads/<b>`, full
-  refs and never forced, so a branch that moved on GitHub is refused. The body sent, with
-  "Closes #N" added if it lacks it, is written beside the log (`.pr-body.md`, 0600), outside the
-  outbox, then `gh pr create -R <repo> --head <branch> --title … --body-file …`. No labels.
+  (`pr-title.txt`, `pr-body.md`). When the run ends the engine first kills what it left: the
+  recorded process tree, then any process with a file open under the clone or temp folder
+  (`lsof +D`; best effort). After a clean exit (code 0, no error result, not stopped), in this
+  order, one run per mirror at a time:
+  1. Snapshot (`harvest`): the clone's `.git` must still be the folder the engine made (same
+     device and inode; a gitfile or another folder fails), its config byte-identical, and none
+     of `commondir`, `config.worktree`, `objects/info/{,http-}alternates`, `info/grafts` or
+     `shallow` there. Then one fetch into the mirror, run from the mirror with no global or
+     system config, `transfer.fsckObjects`, no tags, submodules, FETCH_HEAD or maintenance, git's
+     own `git-upload-pack --strict --timeout=60` by full path, and a process timeout (2 min):
+     only `refs/heads/<branch>` crosses, to `refs/istack/incoming/<n>-<attempt>`. Everything
+     after reads the mirror, so nothing the worker changes later counts; the log records the
+     snapshot's commit.
+  2. The outbox, read as untrusted (`readOutboxFile`: `O_NOFOLLOW`, regular files with one
+     link only, the title at most 1 KB and the body 64 KB, else the run fails with the reason).
+  3. Checks (`checkIncoming`): at least one commit past the base, the tip descending from it, at
+     most 100 commits and 20 MB of new objects (`rev-list --disk-usage`), and no secret in the
+     diff (`secrets.ts`: GitHub, npm, AWS, Slack, Anthropic, OpenAI and Google key shapes,
+     private-key headers, and added `.env` files); a match fails the run before anything leaves.
+  4. Push from the mirror: `refs/istack/incoming/<n>-<a>:refs/heads/<branch>`, full refs, never
+     forced (a branch that moved on GitHub is refused), `--no-verify`.
+  5. The body, with closing keywords for any other issue dropped (the reference stays) and
+     "Closes #N" added if it lacks it, is written beside the log (`.pr-body.md`, 0600), then
+     `gh pr create -R <repo> --head <branch> --title … --body-file …`. No labels.
 - Supervision (`run.ts`): every 5 s, and on each streamed assistant message, the run's minutes
   and dollars (the stream's usage priced by `.istack/prices.yaml`; if the prices can't load the
   log says so once, and the time budget and `--max-budget-usd` still hold) are checked against
@@ -387,7 +419,7 @@ process calls the engine.
   as above. Any run with a PR (even a killed one) moves to `in_review`;
   `pr` is its outcome after a clean exit. Otherwise the outcome is `failed` (non-zero exit, an
   error result, no PR asked for, or the PR couldn't be opened), `killed`, `orphaned` or
-  `unstarted` (it couldn't start: no `origin/HEAD`, no `claude`), its reason naming any denied
+  `unstarted` (it couldn't start: GitHub unreachable, no `claude`), its reason naming any denied
   action. Only `failed` and `killed` count toward `max_failed_attempts`. The ticket reroutes to
   `awaiting_approval` for the user to approve again, at effort high only after a counted
   failure; the attempt that reaches `max_failed_attempts` sends it to `needs_user` with no
@@ -397,7 +429,8 @@ process calls the engine.
   as `pnpm ledger record`; no transcript or no usage, no row.
 - Engine stop and restart: on SIGINT or SIGTERM the engine stops its runs and waits (up to
   20 s, past the 10 s SIGKILL) until each is recorded `orphaned` ("the engine stopped") and its
-  ticket moved on, then exits; so an engine that replaces it finds nothing `running`. At start, after it
+  ticket moved on, SIGKILLs every tree it stopped (a worker that ignores SIGTERM never ends on
+  its own), then exits; so an engine that replaces it finds nothing `running`. At start, after it
   listens (so an engine that loses the port touches nothing), it looks at the attempts still
   open: one whose owner engine still runs (same pid and start time; any start time if it was
   never known) is left alone, so a second
@@ -415,20 +448,27 @@ process calls the engine.
   Co-Authored-By trailer comes back unless `--settings` sets `attribution` to empty strings. In
   Claude Code 2.1.347, `Edit` rules alone left Write denied, so both are allowed. gh fails TLS
   inside the sandbox on macOS, one more reason the worker has no gh.
-- What is protected: the engine runs git in the checkout with its own config, no hooks and full
-  refs, so nothing the worker writes changes where the push goes or runs code in the engine; it
-  reads the outbox without following links or reading devices or FIFOs, and writes nothing
-  there. Sandboxed commands can't write the checkout's working tree, its config, hooks, HEAD,
-  index, other branches or tags, other worktrees, or anything outside the worktree, outbox and
-  temp, and reach only npm.
+- What is protected: the user's checkout is never read or written by a run, and nothing a run
+  does reaches it or `main` on GitHub except one branch, pushed by the engine. The clone shares
+  no file with the mirror, so forging or unpacking objects there changes only the clone; only the
+  run's branch crosses, as objects git checks; nothing in the clone's config, hooks or git folder
+  runs in the engine or points its git elsewhere. The engine reads the outbox without following
+  links, reading devices or FIFOs, or reading hardlinked files, and writes nothing there.
+  Sandboxed commands can't write the clone's git config, hooks or pointers, or anything outside
+  the clone, outbox and temp; can't read the mirrors, the engine's state or the usual credential
+  files; and reach only npm. Proof: `engine/test/conductor-dispatch.test.ts` ("what the engine
+  trusts") and `conductor-isolation.test.ts`, with a hostile fake worker and real git.
 - Known gap: Bash rules match command text, not what a script does; the sandbox is what limits
   `pnpm` scripts and `node`. What remains: WebFetch and WebSearch run outside the sandbox and can
-  put data in a URL (and the brief's issue text could ask for that); sandboxed commands can read
-  most of the user's files (gh's and npm's credentials included) and publish through the npm
-  registry with npm's token; they can write git objects in the checkout (corrupting the store,
-  not a ref), create new branch names, and write reflogs and `description`; and a branch made
-  after the run started isn't denied by name. The list stops mistakes; the sandbox limits a
-  hostile worker but isn't a boundary (Claude Code's docs say so). A container would be.
+  put data in a URL (and the brief's issue text could ask for that); a sandboxed command can
+  publish through the npm registry if it finds a token; Claude Code sets sandboxed commands'
+  TMPDIR to its own shared session temp folder (`/tmp/claude-<uid>`), writable by every
+  sandboxed session of the user; a process that detaches and holds no file in the clone or temp
+  folder outlives the run (probe 9: a detached `sleep` did); and `pnpm install` fails inside the
+  sandbox (pnpm can't take its file locks there), so a worker can run only what the repo can run
+  without installing. The secret scan catches mistakes and the obvious, not a determined worker.
+  The sandbox limits a hostile worker but isn't a boundary (Claude Code's docs say so). A
+  container would be.
 
 ## Invariants and boundaries
 - The engine owns state; the app never reads or writes the settings file itself.
@@ -469,6 +509,7 @@ process calls the engine.
 - Tests never touch the real `~/.istack/`: they set `ISTACK_SETTINGS`, `ISTACK_ENGINE_PORT`,
   `ISTACK_LEDGER` and `ISTACK_DB`, or pass the paths in. They fake `gh` (`test-support/github-fake.ts`).
   They never start a real `claude`: run tests put `test-support/fake-claude.ts` first on PATH,
-  with `CLAUDE_CONFIG_DIR` and `ISTACK_CHECKOUT` in a temp folder.
+  with `CLAUDE_CONFIG_DIR` in a temp folder and `ISTACK_REMOTE_URL` naming a temp bare repo as
+  the repo's origin.
 - The engine reads `.istack/prices.yaml` at run time to price runs, so it is in
   electron-builder's `files` list too.

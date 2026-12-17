@@ -24,7 +24,7 @@ const [file, registry, settings] = process.argv.slice(1);
 const store = openStore(file);
 const [input, limits] = await Promise.all([routingInput(registry, settings), readRunLimits(registry)]);
 try {
-  const places = { checkout: "/nowhere", runsDir: "/nowhere" };
+  const places = { workDir: "/nowhere", runsDir: "/nowhere" };
   const owner = { pid: process.pid, started: "now" };
   const bodyHash = bodyFacts("the body").hash;
   const run = { input, limits, places, owner, author: "owner", trusted: ["owner"], bodyHash };
@@ -89,7 +89,7 @@ describe("claiming a ticket whose issue changed while it was being fetched", () 
       readRunLimits(REGISTRY),
     ]);
     const run = {
-      ...{ input, limits, places: { checkout: "/nowhere", runsDir: "/nowhere" } },
+      ...{ input, limits, places: { workDir: "/nowhere", runsDir: "/nowhere" } },
       ...{ owner: { pid: process.pid, started: "now" }, author: "owner", trusted: ["owner"] },
     };
     const store = openStore(file);

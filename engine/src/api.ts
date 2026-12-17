@@ -183,7 +183,7 @@ export interface ApprovalQueue {
  * How a run ended: still `running`; `pr` (it asked for a PR, which the engine opened); `failed`
  * (it ended without one, or with an error); `killed` (past its hard time or dollar budget);
  * `orphaned` (the engine stopped or restarted mid-run); `unstarted` (claude never ran: no
- * worktree, no `claude`). Only `failed` and `killed` count toward `max_failed_attempts`.
+ * clone, no `claude`). Only `failed` and `killed` count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = ["running", "pr", "failed", "killed", "orphaned", "unstarted"] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
@@ -201,6 +201,7 @@ export interface Attempt {
   minutes: number;
   usd_budget: number;
   branch: string;
+  /** The run's private clone (`~/.istack/work/<repo>/issue-<n>-<a>`); named when it was a worktree. */
   worktree: string;
   /** The run's plain-text log file. */
   log: string;
@@ -269,7 +270,7 @@ export interface Runs {
  *     its Attempt once the run has started. 409 when the agent is at its concurrency, the day's
  *     spend has reached `daily_cap_usd`, or the ticket no longer fits its route (issue not open,
  *     agent off, labels changed, no budget), which also sends it back to `awaiting_approval`
- *     with the reason; 503 when this engine has no checkout to run workers in
+ *     with the reason; 503 when this engine runs no workers, or has the sandbox off
  * - GET conductorRuns: Runs, the running and in-review tickets with their log tails
  * Every write answers 400 for a body that isn't a JSON object.
  */

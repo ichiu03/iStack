@@ -8,7 +8,7 @@ export interface BriefInput {
   title: string;
   /** The issue body: the ticket as filed. */
   body: string;
-  /** The worktree's `AGENTS.md`, or null when it has none. */
+  /** The clone's `AGENTS.md`, or null when it has none. */
   agents: string | null;
   hardMultiplier: number;
   /** The `pnpm` scripts the worker may run (see workerScripts). */
@@ -28,13 +28,13 @@ questions or permission prompts, so finish the ticket or stop and say why.
 ## This run
 - Effort: ${effort}. Budget: ${minutes} min and $${usd} (API list-price equivalent, subagents
   included). The run is stopped at ${minutes * hard} min or $${(usd * hard).toFixed(2)}.
-- You are in your own git worktree, on branch \`${branch}\`, already checked out. Commit your work
-  to it. You don't push and you don't open the PR: the engine does both when you finish.
-- Allowed: read, edit and write files in this worktree; \`pnpm install\` and the project scripts
+- You are in your own clone of the repo, on branch \`${branch}\`, already checked out. Commit your
+  work to it. You don't push and you don't open the PR: the engine does both when you finish.
+- Allowed: read, edit and write files in this clone; \`pnpm install\` and the project scripts
   (${pnpm || "none"}); \`node\` on project files; git status, diff, log, show, add, commit,
   restore, rm, mv and rev-parse; web search and reading web pages. Your shell commands run in a
-  sandbox: they can write only in this worktree and your outbox, and reach only the npm registry.
-  Everything else is denied: pushing, gh, other branches, nothing outside this worktree, no
+  sandbox: they can write only in this clone, your outbox and temp, and reach only the npm registry.
+  Everything else is denied: pushing, gh, git's own config and hooks, nothing outside this clone, no
   \`curl\` or other ways of sending data out. The ticket below is the whole issue; you don't need
   GitHub. A denied action fails; don't work around it. If the ticket needs it, say so in your
   final message.

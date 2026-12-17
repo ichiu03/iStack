@@ -11,66 +11,71 @@ import { ghPath } from "../gh.ts";
 const TOOLS = "Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch,Agent";
 
 /**
- * What sandboxed Bash may write besides the worktree, the outbox and temp, and what it may not
- * even there (see sandboxWrites).
+ * What sandboxed Bash may write and read besides its clone and outbox (see sandboxFor). A denial
+ * wins over any allowance.
  */
 export interface Sandbox {
   allowWrite: string[];
   denyWrite: string[];
+  allowRead: string[];
+  denyRead: string[];
 }
 
 /**
- * What in the checkout's git folder holds the user's checkout and refs, or changes what git
- * reads: HEAD and its kin, the index, packed refs, refs other than branches (replace refs swap
- * objects), grafts and shallow, info (attributes, excludes) and submodules' repositories.
+ * What in the clone's git folder says where the repository is, holds its config or hooks, or
+ * changes what git reads (grafts, shallow, alternates): nothing a commit writes.
  */
-const GIT_STATE = [
-  "HEAD",
-  "ORIG_HEAD",
-  "FETCH_HEAD",
-  "MERGE_HEAD",
-  "index",
-  "packed-refs",
-  "shallow",
+export const CLONE_GIT_DENIED = [
+  "config",
+  "commondir",
+  "config.worktree",
+  "hooks",
   "info",
-  "modules",
-  "refs/tags",
-  "refs/remotes",
-  "refs/replace",
-  "refs/notes",
-  "refs/stash",
+  "shallow",
+  "objects/info/alternates",
+  "objects/info/http-alternates",
 ];
 
 /**
- * The parts of the checkout's git folder (`gitDir`) that a commit on `branch` writes, from the
- * worktree whose own folder in it is `adminDir`: objects, that folder, and the branch's ref, its
- * lock and its log. Claude Code itself also opens most of the repository's git folder to
- * sandboxed commands (docs/proof/conductor-dispatch/sandbox/), so the rest is denied by name, and
- * a denial wins over any allowance: the files in `adminDir` that say where the repository is
- * (`commondir`, `gitdir`) or hold config (`config.worktree`), the user's HEAD and the other
- * state in GIT_STATE, and every other branch the checkout has (`branches`, full ref names). The
- * sandbox protects `config` and `hooks` on its own.
+ * Credentials and history under the home folder. `blockReadsOutsideWorkingDirectories` already
+ * hides the home folder from sandboxed commands; these stay hidden whatever re-opens it.
  */
-export function sandboxWrites(
-  gitDir: string,
-  adminDir: string,
-  branch: string,
-  branches: string[],
-): Sandbox {
-  const others = branches.filter((ref) => ref !== `refs/heads/${branch}`);
+export const HOME_SECRETS = [
+  ".ssh",
+  ".gnupg",
+  ".aws",
+  ".azure",
+  ".config/gcloud",
+  ".kube",
+  ".docker",
+  ".netrc",
+  ".npmrc",
+  ".yarnrc",
+  ".yarnrc.yml",
+  ".pypirc",
+  ".cargo/credentials",
+  ".cargo/credentials.toml",
+  ".git-credentials",
+  ".config/git/credentials",
+  ".config/gh",
+  ".claude",
+  "Library/Keychains",
+  ".zsh_history",
+  ".bash_history",
+];
+
+/**
+ * The run's sandbox: besides its clone (its working folder) and outbox, it may write and read
+ * only its own temp folder `tmp`; never the clone's CLONE_GIT_DENIED; and it can't read the
+ * engine's own state (`engineFiles`: the mirrors, the ticket store, the ledger, the settings) or
+ * HOME_SECRETS.
+ */
+export function sandboxFor(clone: string, tmp: string, engineFiles: string[]): Sandbox {
   return {
-    allowWrite: [
-      `${gitDir}/objects`,
-      adminDir,
-      `${gitDir}/refs/heads/${branch}`,
-      `${gitDir}/refs/heads/${branch}.lock`,
-      `${gitDir}/logs/refs/heads/${branch}`,
-    ],
-    denyWrite: [
-      ...["commondir", "gitdir", "config.worktree"].map((name) => `${adminDir}/${name}`),
-      ...GIT_STATE.map((name) => `${gitDir}/${name}`),
-      ...others.map((ref) => `${gitDir}/${ref}`),
-    ],
+    allowWrite: [tmp],
+    denyWrite: CLONE_GIT_DENIED.map((name) => `${clone}/.git/${name}`),
+    allowRead: [tmp],
+    denyRead: [...engineFiles, ...HOME_SECRETS.map((name) => `~/${name}`)],
   };
 }
 
@@ -80,12 +85,12 @@ export const SANDBOX_HOSTS = ["registry.npmjs.org"];
 /**
  * Settings for the run only. `--restricted` makes Claude Code load just these and managed
  * settings (none of the user's or the project's allow rules, hooks, plugins or MCP servers), and
- * these keep its file tools inside the worktree and its outbox, bypass and auto mode off, and no
+ * these keep its file tools inside the clone and its outbox, bypass and auto mode off, and no
  * AI attribution in commits (the user's rule; `--restricted` drops the user's own setting, so
  * Claude Code's default Co-Authored-By trailer would come back). Bash commands and everything
  * they start run in Claude Code's sandbox (https://code.claude.com/docs/en/sandboxing): writes
- * only in the worktree, the outbox, temp and `allowWrite`, never in `denyWrite`; network only to
- * SANDBOX_HOSTS; no command excluded, no unsandboxed retry, and a run refused rather than
+ * only in the clone, the outbox and `allowWrite`, never in `denyWrite`; reads never of `denyRead`
+ * or the rest of the home folder; network only to SANDBOX_HOSTS; no command excluded, no unsandboxed retry, and a run refused rather than
  * unsandboxed if the sandbox can't start.
  */
 export function workerSettings(sandbox: Sandbox): string {
@@ -109,10 +114,15 @@ export function workerSettings(sandbox: Sandbox): string {
 }
 
 /**
- * The run's own folder outside the worktree, beside its log: the one other place the worker may
+ * The run's own folder outside the clone, beside its log: the one other place the worker may
  * write (`--add-dir`). It leaves the PR it asks for there, and the engine opens it (run.ts).
  */
 export const outbox = (log: string) => log.replace(/\.log$/, ".out");
+/**
+ * The run's own temp folder, beside its log: its TMPDIR, caches, package store and an empty npm
+ * config, the only place outside its clone and outbox sandboxed commands may write (runEnv).
+ */
+export const runTemp = (log: string) => log.replace(/\.log$/, ".tmp");
 /** The PR the worker asks for: its title (first line) and its body, in the outbox. */
 export const prFiles = (log: string) => ({
   title: `${outbox(log)}/pr-title.txt`,
@@ -122,8 +132,19 @@ export const prFiles = (log: string) => ({
 /** Read-only git, and commits to the worker's own branch. The engine pushes, never the worker. */
 const GIT = ["status", "diff", "log", "show", "add", "commit", "restore", "rm", "mv", "rev-parse"];
 
-/** `package.json` scripts a worker never runs: they start the app or engine, or package it. */
-const ENGINE_SCRIPTS = new Set(["start", "engine", "ledger", "conductor", "package", "e2e:mac"]);
+/**
+ * `package.json` scripts a worker never runs: they start the app or engine, or package it, or
+ * (`e2e`) launch the app; e2e tests of a worker's code run only in CI.
+ */
+const ENGINE_SCRIPTS = new Set([
+  "start",
+  "engine",
+  "ledger",
+  "conductor",
+  "package",
+  "e2e",
+  "e2e:mac",
+]);
 
 /** The scripts a worker may run with pnpm. */
 export const workerScripts = (scripts: string[]) =>
@@ -131,8 +152,8 @@ export const workerScripts = (scripts: string[]) =>
 
 /**
  * What the worker may do without asking; in `dontAsk` mode everything else is denied. File reads
- * and the built-in read-only commands in the worktree need no rule. Writes name their folders,
- * the worktree (`/**`, relative to it) and the outbox (`//` and its absolute path), because
+ * and the built-in read-only commands in the clone need no rule. Writes name their folders,
+ * the clone (`/**`, relative to it) and the outbox (`//` and its absolute path), because
  * Claude Code also adds `Edit` allow rules to the sandbox's `allowWrite`, so `Edit(*)` could widen
  * it. `Write` rules too: in Claude Code 2.1.347 `Edit` rules alone left Write denied. A command
  * is allowed only as written: `git -C`, `sh -c` and absolute paths match nothing here, so they
@@ -159,7 +180,7 @@ export function allowedTools(scripts: string[], outboxDir: string): string[] {
 /**
  * Denied even where an allow rule would match: sending data out, pushing and gh (the engine
  * pushes and opens the PR), git writing files anywhere (`--output`), editing Claude
- * Code's or git's own files in the worktree, and running code that isn't a project file. Bash
+ * Code's or git's own files in the clone, and running code that isn't a project file. Bash
  * rules match command text, so these are defence in depth, not a boundary (docs: "What a Bash
  * rule doesn't match").
  */
@@ -246,6 +267,49 @@ export function workerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const path = [ghPath(env.PATH), join(homedir(), ".local", "bin")].join(delimiter);
   return { ...Object.fromEntries(kept), PATH: path, NODE_USE_ENV_PROXY: "1" };
 }
+
+/**
+ * The claude process's environment (workerEnv) for a run whose temp folder is `tmp` and clone
+ * `clone`: temp, npm's and pnpm's caches and store and corepack all there, never the user's;
+ * npm's user config an empty file there; the `pnpm` there first on PATH, with the clone as its
+ * workspace (it would otherwise look in folders the sandbox hides); and git told, whatever any
+ * config says, to run no hooks and no fsmonitor. Claude Code sets its sandboxed commands' TMPDIR
+ * to its own session temp folder whatever this says (probe 9).
+ */
+export function runEnv(env: NodeJS.ProcessEnv, tmp: string, clone: string): NodeJS.ProcessEnv {
+  const base = workerEnv(env);
+  return {
+    ...base,
+    PATH: [join(tmp, "bin"), base.PATH].join(delimiter),
+    pnpm_config_workspace_dir: clone,
+    TMPDIR: join(tmp, "tmp"),
+    XDG_CACHE_HOME: join(tmp, "cache"),
+    XDG_CONFIG_HOME: join(tmp, "config"),
+    XDG_DATA_HOME: join(tmp, "data"),
+    XDG_STATE_HOME: join(tmp, "state"),
+    COREPACK_HOME: join(tmp, "corepack"),
+    NPM_CONFIG_USERCONFIG: join(tmp, "npmrc"),
+    npm_config_cache: join(tmp, "npm-cache"),
+    pnpm_config_store_dir: join(tmp, "pnpm-store"),
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "core.fsmonitor",
+    GIT_CONFIG_VALUE_0: "false",
+    GIT_CONFIG_KEY_1: "core.hooksPath",
+    GIT_CONFIG_VALUE_1: "/dev/null",
+  };
+}
+
+/** The folders runEnv names, made before the run (0700), and its empty npm config. */
+export const RUN_TEMP_DIRS = [
+  "tmp",
+  "cache",
+  "config",
+  "data",
+  "state",
+  "corepack",
+  "npm-cache",
+  "pnpm-store",
+];
 
 interface Block {
   type?: string;

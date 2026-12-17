@@ -1,5 +1,4 @@
 // Engine entry point: `pnpm engine`, or spawned by the app when no engine is running.
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildId, enginePort, settingsPath } from "./api.ts";
@@ -18,19 +17,19 @@ const ticketsFile = storePath(process.env);
 const ledgerFile = ledgerPath(process.env);
 
 /**
- * The git checkout workers get worktrees in: ISTACK_CHECKOUT, else the repo the engine runs from
- * (`pnpm engine`, `pnpm start`). The packaged app has none unless ISTACK_CHECKOUT is set.
+ * What runs workers. Beside the ticket store (`~/.istack`): `mirrors/` (the engine's own mirror
+ * of each repo, from GitHub), `work/` (each run's private clone) and `runs/` (logs). The engine
+ * never touches the user's checkout. ISTACK_REMOTE_URL, for tests, names the repo's origin
+ * instead of GitHub.
  */
-function checkout(): string | null {
-  if (process.env.ISTACK_CHECKOUT) return process.env.ISTACK_CHECKOUT;
-  const repo = dirname(dirname(registryFile));
-  return existsSync(join(repo, ".git")) ? repo : null;
-}
-
-/** What runs workers, when there is a checkout to run them in. */
 function dispatch(gh: EngineOptions["gh"]): EngineOptions["dispatch"] {
-  const root = checkout();
-  if (!root) return undefined;
+  const home = dirname(ticketsFile);
+  const remoteUrl = process.env.ISTACK_REMOTE_URL;
+  const isolation = {
+    mirrorsDir: join(home, "mirrors"),
+    workDir: join(home, "work"),
+    ...(remoteUrl && { remote: () => remoteUrl }),
+  };
   const claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   const runner = new Runner({
     storeFile: ticketsFile,
@@ -41,11 +40,12 @@ function dispatch(gh: EngineOptions["gh"]): EngineOptions["dispatch"] {
     prices: () => loadPrices(join(dirname(registryFile), "prices.yaml")),
     gh,
     env: process.env,
+    isolation,
     // Workers run only in Claude Code's sandbox; ISTACK_WORKER_SANDBOX=0, for a machine where
     // it can't run, turns dispatch off.
     sandbox: process.env.ISTACK_WORKER_SANDBOX !== "0",
   });
-  return { runner, places: { checkout: root, runsDir: join(dirname(ticketsFile), "runs") } };
+  return { runner, places: { workDir: isolation.workDir, runsDir: join(home, "runs") } };
 }
 
 /**

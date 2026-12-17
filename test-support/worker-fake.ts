@@ -1,5 +1,5 @@
-// What a conductor run needs in tests, faked: a git checkout (with a local bare repo as its
-// origin) to make worktrees in, a fake `claude` on PATH (fake-claude.ts) with its plan, and a
+// What a conductor run needs in tests, faked: a local bare repo as the repo's origin on GitHub
+// (seeded from a checkout, which a run must never touch), a fake `claude` on PATH (fake-claude.ts) with its plan, and a
 // GitHub that also knows the PRs the engine opens for runs and records label edits. Nothing here touches ~/.istack or ~/.claude, or starts a real claude.
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
@@ -16,9 +16,9 @@ export const DOCS_TICKET = ["status:triage", "type:docs", "risk:low", "complexit
 
 export interface RunWorld {
   dir: string;
-  /** A git repo with AGENTS.md and a package.json, as the conductor's checkout. */
+  /** A git repo with AGENTS.md and a package.json: the user's checkout, which runs never touch. */
   checkout: string;
-  /** The checkout's origin: a bare repo the engine pushes run branches to. */
+  /** The repo on "GitHub": a bare repo the engine mirrors and pushes run branches to. */
   origin: string;
   /** Holds the fake `claude` (and, for e2e, `gh`); put it first on PATH. */
   bin: string;
@@ -32,7 +32,7 @@ export interface RunWorld {
   /** Pids of the fake's process and its child, for runs that hang. */
   pids(): Promise<number[]>;
   prsFile: string;
-  /** Where the fake's attacks put their repository, `evil.git` and their `pwned` marker. */
+  /** Where the fake's attacks put their files and their `pwned-*` markers. */
   evil: string;
 }
 
@@ -43,6 +43,8 @@ export interface ClaudeCall {
   brief: string;
   behaviour: Behaviour;
   claudeEnv: string[];
+  /** Files in its folder with more than one link. */
+  linked: string[];
 }
 
 const git = (cwd: string, ...args: string[]) =>
@@ -105,7 +107,8 @@ export async function runWorld(): Promise<RunWorld> {
 
 /**
  * The environment for an engine of its own (engine/src/main.ts, or the app's) on this world: the
- * fakes on its PATH, its store, ledger and settings in the world's folder, `checkout` to run in.
+ * fakes on its PATH, its store, ledger and settings in the world's folder (its mirrors, clones
+ * and logs beside them), and the world's origin as the repo's.
  */
 export const engineEnv = (w: RunWorld, port: number): Record<string, string> =>
   ({
@@ -114,7 +117,7 @@ export const engineEnv = (w: RunWorld, port: number): Record<string, string> =>
     ISTACK_SETTINGS: join(w.dir, "settings"),
     ISTACK_LEDGER: join(w.dir, "ledger.jsonl"),
     ISTACK_DB: join(w.dir, "conductor.db"),
-    ISTACK_CHECKOUT: w.checkout,
+    ISTACK_REMOTE_URL: w.origin,
   }) as Record<string, string>;
 
 /** The login the fake gh is signed in as (`gh api user`): not the repo's owner. */

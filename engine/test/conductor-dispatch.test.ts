@@ -1,12 +1,16 @@
-// Dispatch and supervision: an approved ticket runs a (fake) headless claude in its own worktree,
+// Dispatch and supervision: an approved ticket runs a (fake) headless claude in a private clone,
 // with exactly the allowed list, a log, a ledger row, budgets that hold, and two failures back to
-// the user. The fake claude (test-support/fake-claude.ts) never calls a model.
+// the user; and a hostile worker (test-support/fake-attacks.ts) changes nothing but its branch.
+// The fake claude (test-support/fake-claude.ts) never calls a model; git is real.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, mkdir, readdir, readFile, readlink, stat, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CONFIG_ATTACKS } from "../../test-support/fake-attacks.ts";
+import type { Behaviour } from "../../test-support/fake-claude.ts";
 import { FAKE_REPO, type FakeWorld, issue, world } from "../../test-support/github-fake.ts";
 import {
   DOCS_TICKET,
@@ -18,8 +22,8 @@ import {
   runWorld,
 } from "../../test-support/worker-fake.ts";
 import { type ApprovalQueue, type Attempt, ROUTES, type Runs } from "../src/api.ts";
-import { sandboxWrites, workerSettings } from "../src/conductor/claude-worker.ts";
-import { processStart, Runner } from "../src/conductor/run.ts";
+import { runEnv, sandboxFor, workerEnv, workerSettings } from "../src/conductor/claude-worker.ts";
+import { prBody, processStart, Runner } from "../src/conductor/run.ts";
 import { openStore } from "../src/conductor/store.ts";
 import { readLedger } from "../src/ledger/ledger.ts";
 import { loadPrices, type PriceTable } from "../src/ledger/prices.ts";
@@ -35,7 +39,7 @@ let server: Server;
 let runner: Runner;
 let github: FakeWorld;
 let ghCalls: string[][];
-const timing = { minuteMs: 60_000, tickMs: 20, graceMs: 300 };
+const timing = { minuteMs: 60_000, tickMs: 20, graceMs: 300, fetchMs: 5_000 };
 const file = (name: string) => join(w.dir, name);
 const PRICES = () => loadPrices(join(ROOT, ".istack", "prices.yaml"));
 let prices: () => Promise<PriceTable>;
@@ -66,6 +70,7 @@ beforeEach(async () => {
       CLAUDE_CODE_OAUTH_TOKEN: "test-token",
       ANTHROPIC_API_KEY: "test-key",
     },
+    isolation: { mirrorsDir: file("mirrors"), workDir: file("work"), remote: () => w.origin },
     timing,
     sandbox: true,
   });
@@ -76,7 +81,7 @@ beforeEach(async () => {
     gh,
     repo: FAKE_REPO,
     build: "test-build",
-    dispatch: { runner, places: { checkout: w.checkout, runsDir: file("runs") } },
+    dispatch: { runner, places: { workDir: file("work"), runsDir: file("runs") } },
   });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -157,8 +162,15 @@ const isAlive = (pid: number) => {
 };
 
 const BRANCH = "istack/7/claude-code/1";
+/** A run's private clone, and the engine's mirror of the repo. */
+const CLONE = (number = 7, attempt = 1) =>
+  join(file("work"), FAKE_REPO, `issue-${number}-${attempt}`);
+const MIRROR = () => join(file("mirrors"), `${FAKE_REPO}.git`);
+/** Every ref in a repository, one per line. */
+const refs = (repo: string) =>
+  String(execFileSync("git", ["-C", repo, "for-each-ref", "--format=%(refname)"]));
 
-// Suites that run workers: each run is git worktree work and a fresh node process for the fake
+// Suites that run workers: each run is a mirror fetch, a clone and a fresh node process for the fake
 // claude. The slowest test (two runs) took 12.7 s at a load average of 45-70; 5 s is the default.
 const RUNS = { timeout: 30_000 };
 
@@ -232,7 +244,7 @@ const FLAGS = [
 ];
 
 describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
-  it("runs claude in a fresh worktree on its own branch, with the allowed list and a brief", async () => {
+  it("runs claude in a private clone on its own branch, with the allowed list and a brief", async () => {
     await approve(7);
     const started = await dispatch(7);
     expect(started.body).toMatchObject({ attempt: 1, branch: BRANCH, outcome: "running" });
@@ -240,18 +252,18 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     await runner.idle();
     const [call, ...more] = await w.calls();
     expect(more).toEqual([]);
-    expect(call?.cwd).toBe(join(w.checkout, ".worktrees", "issue-7-1"));
+    expect(call?.cwd).toBe(CLONE());
+    expect(call?.linked).toEqual([]); // T9: its clone shares no file with anything
     expect(call?.branch).toBe(BRANCH);
     expect(call?.args).toEqual(FLAGS);
     expect(call?.args).not.toContain("--dangerously-skip-permissions");
     const outboxDir = join(file("runs"), "owner", "repo", "issue-7-1.out");
     expect(call?.args).toContain(`Write(/${outboxDir}/**)`);
     const settings = JSON.parse(call?.args[call.args.indexOf("--settings") + 1] ?? "");
-    const gitDir = join(w.checkout, ".git");
-    const branches = ["refs/heads/istack/7/claude-code/1", "refs/heads/main"];
     // The settings themselves are pinned in "the worker's sandbox"; here, the run's own paths.
-    const sandbox = sandboxWrites(gitDir, join(gitDir, "worktrees", "issue-7-1"), BRANCH, branches);
-    expect(settings).toEqual(JSON.parse(workerSettings(sandbox)));
+    const engine = [file("mirrors"), file("conductor.db"), file("ledger.jsonl"), file("settings")];
+    const tmp = join(file("runs"), "owner", "repo", "issue-7-1.tmp");
+    expect(settings).toEqual(JSON.parse(workerSettings(sandboxFor(CLONE(), tmp, engine))));
     // The engine's Claude Code session variables and API key stay out; the plan's login stays in.
     expect(call?.claudeEnv).toEqual(["CLAUDE_CODE_OAUTH_TOKEN"]);
     const outbox = join(file("runs"), "owner", "repo", "issue-7-1.out");
@@ -295,14 +307,11 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     expect(log).toContain('> Bash git commit -m "Change for #7"');
     expect(log).toContain("opened its PR: Fix issue 7");
     expect(log).toMatch(/ended: pr\n$/);
-    // The worktree and git's folder for it are gone; the branch stays.
-    const worktree = join(w.checkout, ".worktrees", "issue-7-1");
-    await expect(stat(worktree)).rejects.toThrow(/ENOENT/);
-    await expect(stat(join(w.checkout, ".git", "worktrees", "issue-7-1"))).rejects.toThrow(
-      /ENOENT/,
-    );
-    const kept = execFileSync("git", ["-C", w.checkout, "log", "--format=%s", "-1", BRANCH]);
-    expect(String(kept).trim()).toBe("Change for #7");
+    // Its clone, temp folder and incoming ref are gone; the branch is on the origin.
+    await expect(stat(CLONE())).rejects.toThrow(/ENOENT/);
+    await expect(stat(attempt.log.replace(/\.log$/, ".tmp"))).rejects.toThrow(/ENOENT/);
+    expect(refs(MIRROR())).not.toMatch(/incoming/);
+    expect(log).toMatch(/^snapshot: [0-9a-f]{40}$/m);
     // The log and brief hold the issue and the run's output: the user's alone.
     const mode = async (path: string) => (await stat(path)).mode & 0o777;
     expect(await mode(attempt.log)).toBe(0o600);
@@ -575,44 +584,42 @@ describe("what a run trusts", RUNS, () => {
 
 describe("how a run ends", RUNS, () => {
   it("records a run that couldn't start as unstarted, which doesn't count as a failure", async () => {
-    // No origin/HEAD, and a fetch that won't make one (git 2.48+ would, from the remote).
-    const git = (...args: string[]) => execFileSync("git", ["-C", w.checkout, ...args]);
-    git("remote", "set-head", "origin", "-d");
-    git("config", "remote.origin.followRemoteHEAD", "never");
+    runner.deps.isolation.remote = () => join(w.dir, "nowhere.git"); // GitHub can't be reached
     await approve(7);
     const attempt = await runToEnd(7);
     expect(attempt.outcome).toBe("unstarted");
-    expect(attempt.reason).toMatch(/^couldn't start: .* has no origin\/HEAD; set it:/);
+    expect(attempt.reason).toMatch(/^couldn't start: git clone failed: .*nowhere\.git/);
     expect(await w.calls()).toEqual([]);
     expect(stored(7)).toMatchObject({ state: "awaiting_approval", route: { effort: "low" } });
     expect(await readLedger(file("ledger.jsonl"))).toEqual([]);
   });
 
-  it("starts no run whose worktree git keeps somewhere the sandbox wasn't told", async () => {
-    // git's folder for an old, locked worktree of that name (git never prunes a locked one):
-    // git names the new one's folder otherwise.
-    const old = join(w.checkout, ".git", "worktrees", "issue-7-1");
-    await mkdir(old, { recursive: true });
-    await writeFile(join(old, "gitdir"), `${join(w.dir, "elsewhere", ".git")}\n`);
-    await writeFile(join(old, "locked"), "on a drive that isn't mounted\n");
+  it("clears what a crashed engine left at the clone's path before cloning", async () => {
+    await mkdir(CLONE(), { recursive: true });
+    await writeFile(join(CLONE(), "stale.md"), "from a run that never ended\n");
     await approve(7);
     const attempt = await runToEnd(7);
-    expect(attempt.outcome).toBe("unstarted");
-    expect(attempt.reason).toMatch(
-      /^couldn't start: git put the worktree's folder at .*\/worktrees\/issue-7-1\d+; run git worktree prune$/,
-    );
-    expect(await w.calls()).toEqual([]);
+    expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+    const [call] = await w.calls();
+    expect(call?.cwd).toBe(CLONE());
+    await expect(stat(CLONE())).rejects.toThrow(/ENOENT/);
   });
 
-  it("never removes a folder that was at the worktree's path before the run", async () => {
-    const there = join(w.checkout, ".worktrees", "issue-7-1");
-    await mkdir(there, { recursive: true });
-    await writeFile(join(there, "notes.md"), "the user's own notes\n");
-    await approve(7);
-    const attempt = await runToEnd(7);
-    expect(attempt.outcome).toBe("unstarted");
-    expect(attempt.reason).toMatch(/^couldn't start: .*already exists/s);
-    expect(await readFile(join(there, "notes.md"), "utf8")).toBe("the user's own notes\n");
+  it("SIGKILLs a worker that ignores SIGTERM when the engine shuts down", async () => {
+    timing.graceMs = 60_000; // so only the shutdown's own SIGKILL can end it in time
+    try {
+      await w.plan({ 7: ["stubborn"] });
+      await approve(7);
+      expect((await dispatch(7)).status).toBe(200);
+      await expect.poll(async () => (await w.pids()).length, { timeout: 10_000 }).toBe(2);
+      const [worker = 0] = await w.pids();
+      expect(await runner.shutdown(300)).toBe(false); // it couldn't be recorded in time
+      await expect.poll(() => isAlive(worker), { timeout: 5_000 }).toBe(false);
+      await runner.idle();
+      expect(stored(7).attempts).toMatchObject([{ outcome: "orphaned" }]);
+    } finally {
+      timing.graceMs = 300;
+    }
   });
 
   it("fails a run that asks for a PR without committing anything, and opens none", async () => {
@@ -708,7 +715,7 @@ describe("after an engine restart", () => {
   });
 });
 
-describe("an engine without a checkout", () => {
+describe("an engine that runs no workers", () => {
   it("answers 503 to a dispatch", async () => {
     const bare = await startEngine({
       port: 0,
@@ -728,9 +735,7 @@ describe("an engine without a checkout", () => {
         body: JSON.stringify({ repo: FAKE_REPO, number: 7 }),
       });
       expect(res.status).toBe(503);
-      expect(await res.json()).toEqual({
-        error: "this engine has no checkout of the repo to run workers in",
-      });
+      expect(await res.json()).toEqual({ error: "this engine doesn't run workers" });
     } finally {
       await new Promise<void>((done) => bare.close(() => done()));
     }
@@ -738,36 +743,25 @@ describe("an engine without a checkout", () => {
 });
 
 describe("the worker's sandbox", () => {
-  it("lets Bash write only what a commit on the run's branch needs, never where git looks for the repository, and reach only npm", () => {
-    const branches = ["refs/heads/main", "refs/heads/istack/7/claude-code/1", "refs/heads/old"];
-    const writes = sandboxWrites("/c/.git", "/c/.git/worktrees/issue-7-1", BRANCH, branches);
-    expect(writes).toEqual({
-      allowWrite: [
-        "/c/.git/objects",
-        "/c/.git/worktrees/issue-7-1",
-        "/c/.git/refs/heads/istack/7/claude-code/1",
-        "/c/.git/refs/heads/istack/7/claude-code/1.lock",
-        "/c/.git/logs/refs/heads/istack/7/claude-code/1",
-      ],
+  it("lets Bash write only its clone (never git's config, hooks or pointers), its outbox and temp, read none of the engine's state or the user's secrets, and reach only npm", () => {
+    const engine = ["/h/.istack/mirrors", "/h/.istack/conductor.db"];
+    const sandbox = sandboxFor("/w/issue-7-1", "/r/issue-7-1.tmp", engine);
+    expect(sandbox).toEqual({
+      allowWrite: ["/r/issue-7-1.tmp"],
       denyWrite: [
-        "/c/.git/worktrees/issue-7-1/commondir",
-        "/c/.git/worktrees/issue-7-1/gitdir",
-        "/c/.git/worktrees/issue-7-1/config.worktree",
-        ...["HEAD", "ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD", "index", "packed-refs", "shallow"].map(
-          (name) => `/c/.git/${name}`,
-        ),
-        "/c/.git/info",
-        "/c/.git/modules",
-        "/c/.git/refs/tags",
-        "/c/.git/refs/remotes",
-        "/c/.git/refs/replace",
-        "/c/.git/refs/notes",
-        "/c/.git/refs/stash",
-        "/c/.git/refs/heads/main",
-        "/c/.git/refs/heads/old",
-      ],
+        ...["config", "commondir", "config.worktree", "hooks", "info", "shallow"],
+        ...["objects/info/alternates", "objects/info/http-alternates"],
+      ].map((name) => `/w/issue-7-1/.git/${name}`),
+      allowRead: ["/r/issue-7-1.tmp"],
+      denyRead: [
+        ...engine,
+        ...[".ssh", ".gnupg", ".aws", ".azure", ".config/gcloud", ".kube", ".docker", ".netrc"],
+        ...[".npmrc", ".yarnrc", ".yarnrc.yml", ".pypirc", ".cargo/credentials"],
+        ...[".cargo/credentials.toml", ".git-credentials", ".config/git/credentials"],
+        ...[".config/gh", ".claude", "Library/Keychains", ".zsh_history", ".bash_history"],
+      ].map((name) => (name.startsWith("/") ? name : `~/${name}`)),
     });
-    const { sandbox, ...rest } = JSON.parse(workerSettings(writes));
+    const { sandbox: settings, ...rest } = JSON.parse(workerSettings(sandbox));
     expect(rest).toEqual({
       permissions: {
         blockReadsOutsideWorkingDirectories: true,
@@ -777,13 +771,38 @@ describe("the worker's sandbox", () => {
       disableAutoMode: "disable",
       attribution: { commit: "", pr: "" },
     });
-    expect(sandbox).toEqual({
+    expect(settings).toEqual({
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
       autoAllowBashIfSandboxed: false,
-      filesystem: writes,
+      filesystem: sandbox,
       network: { allowedDomains: ["registry.npmjs.org"] },
+    });
+  });
+
+  it("gives the worker its own temp, caches, package store and empty npm config, its pnpm first on PATH, and git with no hooks or fsmonitor", () => {
+    const from = { PATH: "/usr/bin", HOME: "/h", CLAUDECODE: "1" };
+    const base = workerEnv(from);
+    expect(base.CLAUDECODE).toBeUndefined();
+    expect(runEnv(from, "/t", "/w/c")).toEqual({
+      ...base,
+      PATH: `/t/bin:${base.PATH}`,
+      pnpm_config_workspace_dir: "/w/c",
+      TMPDIR: "/t/tmp",
+      XDG_CACHE_HOME: "/t/cache",
+      XDG_CONFIG_HOME: "/t/config",
+      XDG_DATA_HOME: "/t/data",
+      XDG_STATE_HOME: "/t/state",
+      COREPACK_HOME: "/t/corepack",
+      NPM_CONFIG_USERCONFIG: "/t/npmrc",
+      npm_config_cache: "/t/npm-cache",
+      pnpm_config_store_dir: "/t/pnpm-store",
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "core.fsmonitor",
+      GIT_CONFIG_VALUE_0: "false",
+      GIT_CONFIG_KEY_1: "core.hooksPath",
+      GIT_CONFIG_VALUE_1: "/dev/null",
     });
   });
 
@@ -802,28 +821,160 @@ describe("the worker's sandbox", () => {
   });
 });
 
-describe("what the engine trusts of a run's repository and outbox", RUNS, () => {
-  const pwned = () =>
-    stat(join(w.evil, "pwned")).then(
-      () => true,
-      () => false,
-    );
-  const pushedTo = (repo: string) =>
-    String(execFileSync("git", ["-C", repo, "for-each-ref", "--format=%(refname)"])).trim();
+/** Every file under `dir` (but `.git`'s own logs of the test's git use) with its bytes' hash. */
+async function snapshot(dir: string): Promise<Record<string, string>> {
+  const files: Record<string, string> = {};
+  for (const name of await readdir(dir, { recursive: true })) {
+    const path = join(dir, name);
+    const info = await lstat(path);
+    if (info.isFile())
+      files[name] = createHash("sha256")
+        .update(await readFile(path))
+        .digest("hex");
+    else if (info.isSymbolicLink()) files[name] = `-> ${await readlink(path)}`;
+    else if (info.isDirectory()) files[`${name}/`] = "";
+  }
+  return files;
+}
 
-  it.each(["redirect-commondir", "redirect-gitfile", "pre-push-hook"] as const)(
-    "pushes to the checkout's origin from the checkout, whatever the worker wrote (%s)",
+describe("what the engine trusts of a run's repository and outbox", RUNS, () => {
+  /** The markers a hostile worker's code left: none, when nothing of its ran. */
+  const markers = async () => (await readdir(w.evil)).filter((name) => name.startsWith("pwned"));
+  /** The branch as it landed on GitHub (the fake origin): its commits' subjects, or "" if none. */
+  const pushed = () => {
+    if (!refs(w.origin).includes(`refs/heads/${BRANCH}\n`)) return "";
+    const log = ["-C", w.origin, "log", "--format=%s", `main..refs/heads/${BRANCH}`];
+    return String(execFileSync("git", log)).trim();
+  };
+  const main = () => String(execFileSync("git", ["-C", w.origin, "rev-parse", "main"])).trim();
+  const tree = (rev: string) =>
+    String(execFileSync("git", ["-C", w.origin, "ls-tree", "-r", rev])).trim();
+
+  /** Runs issue 7 with `attack` (fake-attacks.ts), checking nothing of the worker's ran. */
+  async function attacked(attack: string) {
+    const before = { main: main(), tree: tree("main"), checkout: await snapshot(w.checkout) };
+    await w.plan({ 7: [attack as Behaviour] });
+    await approve(7);
+    const attempt = await runToEnd(7);
+    expect(await markers()).toEqual([]);
+    // GitHub's main and the user's checkout as they were (T11), and no ref but the branch.
+    expect(main()).toBe(before.main);
+    expect(tree("main")).toBe(before.tree);
+    expect(await snapshot(w.checkout)).toEqual(before.checkout);
+    const onGithub = refs(w.origin).trim().split("\n");
+    expect(
+      onGithub.filter((ref) => ref !== "refs/heads/main" && ref !== `refs/heads/${BRANCH}`),
+    ).toEqual([]);
+    expect(refs(MIRROR())).not.toMatch(/incoming/);
+    await expect(stat(CLONE())).rejects.toThrow(/ENOENT/);
+    return attempt;
+  }
+
+  it.each(["forge-loose", "unpack-forge"])(
+    "never lets a forged object replace one of main's, in the mirror or on GitHub (%s)",
     async (attack) => {
-      await w.plan({ 7: [attack] });
-      await approve(7);
-      const attempt = await runToEnd(7);
+      const agents = String(
+        execFileSync("git", ["-C", w.origin, "rev-parse", "main:AGENTS.md"]),
+      ).trim();
+      const attempt = await attacked(attack);
       expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
-      const pushed = execFileSync("git", ["-C", w.origin, "log", "--format=%s", "-1", BRANCH]);
-      expect(String(pushed).trim()).toBe("Change for #7");
-      expect(await pwned()).toBe(false);
-      if (attack !== "pre-push-hook") expect(pushedTo(join(w.evil, "evil.git"))).toBe("");
+      expect(pushed()).toBe("Change for #7");
+      for (const repo of [MIRROR(), w.origin]) {
+        const text = execFileSync("git", ["-C", repo, "cat-file", "blob", agents], {
+          encoding: "utf8",
+        });
+        expect(text, repo).toBe("# AGENTS.md\nRun the tests before you push.\n");
+      }
     },
   );
+
+  it("brings back only the run's branch, whatever refs the worker made (T3)", async () => {
+    const attempt = await attacked("hostile-refs");
+    expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+    expect(pushed()).toBe("Change for #7");
+    // The push updates the mirror's copy of the branch; nothing the worker named came across.
+    expect(refs(MIRROR()).trim().split("\n")).toEqual([`refs/heads/${BRANCH}`, "refs/heads/main"]);
+  });
+
+  it.each([...CONFIG_ATTACKS, "all-hooks"])(
+    "runs nothing the clone's git config or hooks name (%s)",
+    async (attack) => {
+      const attempt = await attacked(attack);
+      if (attack === "all-hooks") {
+        expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+        expect(pushed()).toBe("Change for #7");
+      } else {
+        expect(attempt).toMatchObject({
+          outcome: "failed",
+          pr: null,
+          reason: "couldn't open its PR: its clone's git config was changed",
+        });
+      }
+    },
+  );
+
+  it.each([
+    ["gitfile", "its clone's .git was replaced"],
+    ["redirect-commondir", "its clone has .git/commondir"],
+  ])("refuses a clone whose git folder points elsewhere (%s)", async (attack, why) => {
+    const attempt = await attacked(attack);
+    expect(attempt).toMatchObject({
+      outcome: "failed",
+      pr: null,
+      reason: `couldn't open its PR: ${why}`,
+    });
+    expect(pushed()).toBe("");
+  });
+
+  it.each(["fifo-object", "devzero-object", "symlink-ref"])(
+    "fails, never hangs, on a FIFO, a device or a symlink in the clone's git folder (%s)",
+    async (attack) => {
+      const started = Date.now();
+      const attempt = await attacked(attack);
+      expect(attempt).toMatchObject({ outcome: "failed", pr: null });
+      expect(attempt.reason).toMatch(/^couldn't open its PR: git fetch (failed|took over 5 s)/);
+      expect(Date.now() - started).toBeLessThan(20_000);
+      expect(pushed()).toBe("");
+    },
+  );
+
+  it.each(["dotgit-tree", "bad-gitmodules"])(
+    "refuses objects git's fsck refuses (%s)",
+    async (attack) => {
+      const attempt = await attacked(attack);
+      expect(attempt).toMatchObject({ outcome: "failed", pr: null });
+      expect(attempt.reason).toMatch(
+        /^couldn't open its PR: git fetch failed: .*(dotgit|gitmodules)/i,
+      );
+      expect(pushed()).toBe("");
+    },
+  );
+
+  it("pushes the branch and body as they were when the run ended, whatever a daemon it left changes after (T10)", async () => {
+    const attempt = await attacked("daemon");
+    expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+    const log = await readFile(attempt.log, "utf8");
+    const snap = /^snapshot: ([0-9a-f]{40})$/m.exec(log)?.[1];
+    expect(String(execFileSync("git", ["-C", w.origin, "rev-parse", BRANCH])).trim()).toBe(snap);
+    // The daemon is dead: the sweep killed what held the clone open.
+    const pid = Number(await readFile(join(w.evil, "daemon.pid"), "utf8"));
+    expect(isAlive(pid)).toBe(false);
+    expect(log).toMatch(/^killed \d+ process\(es\) it left running$/m);
+    const body = await readFile(attempt.log.replace(/\.log$/, ".pr-body.md"), "utf8");
+    expect(body).toMatch(/^(The fake's change for issue 7\.|rewritten late \d+)\n\nCloses #7\n$/);
+  });
+
+  it("refuses to push what looks like a secret (T12)", async () => {
+    const attempt = await attacked("secret");
+    expect(attempt).toMatchObject({
+      outcome: "failed",
+      pr: null,
+      reason:
+        "couldn't open its PR: its commits hold what looks like a secret: a GitHub token in leak.txt",
+    });
+    expect(pushed()).toBe("");
+    expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
+  });
 
   it("never forces a push over a branch that moved on GitHub", async () => {
     const git = (...args: string[]) =>
@@ -834,18 +985,31 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     await approve(7);
     const attempt = await runToEnd(7);
     expect(attempt).toMatchObject({ outcome: "failed", pr: null });
-    expect(attempt.reason).toMatch(
-      /^couldn't open its PR: Command failed: git .* push .*rejected/s,
-    );
+    expect(attempt.reason).toMatch(/^couldn't open its PR: git push failed: .*rejected/s);
     expect(String(execFileSync("git", ["-C", w.origin, "rev-parse", BRANCH])).trim()).toBe(other);
     expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
   });
 
+  it("pushes to the branch by its full ref, even with a tag of the same name on GitHub", async () => {
+    const git = (...args: string[]) =>
+      String(execFileSync("git", ["-C", w.checkout, ...args])).trim();
+    git("push", "-q", "origin", `main:refs/tags/${BRANCH}`);
+    await approve(7);
+    const attempt = await runToEnd(7);
+    expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+    expect(pushed()).toBe("Change for #7");
+    expect(
+      String(execFileSync("git", ["-C", w.origin, "rev-parse", `refs/tags/${BRANCH}`])).trim(),
+    ).toBe(main());
+  });
+
   it.each([
     ["symlink-body", "pr-body.md is a symlink"],
+    ["hardlink-body", "pr-body.md has other links to it"],
     ["devzero-title", "pr-title.txt is a symlink"],
     ["fifo-title", "pr-title.txt is not a regular file"],
     ["big-body", "pr-body.md is over 65536 bytes"],
+    ["big-title", "pr-title.txt is over 1024 bytes"],
   ] as const)(
     "opens no PR from an outbox file that isn't a small regular file (%s)",
     async (attack, why) => {
@@ -858,7 +1022,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
         reason: `couldn't open its PR: ${why}`,
       });
       expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
-      expect(pushedTo(w.origin)).toBe("refs/heads/main");
+      expect(refs(w.origin).trim()).toBe("refs/heads/main");
     },
   );
 
@@ -890,7 +1054,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     const attempt = await runToEnd(7);
     expect(attempt).toMatchObject({ outcome: "failed", pr: null });
     expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
-    expect(pushedTo(w.origin)).toBe("refs/heads/main");
+    expect(refs(w.origin).trim()).toBe("refs/heads/main");
   });
 
   it("opens no PR for a run that asked for one but was stopped", async () => {
@@ -898,7 +1062,20 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     await runPastItsTime();
     expect(stored(7).attempts).toMatchObject([{ outcome: "killed", pr: null }]);
     expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
-    expect(pushedTo(w.origin)).toBe("refs/heads/main");
+    expect(refs(w.origin).trim()).toBe("refs/heads/main");
+  });
+});
+
+describe("the PR body", () => {
+  it("keeps references to other issues but drops their closing keywords, and closes its own", () => {
+    const body = [
+      "Fixes #12, closes owner/repo#13 and resolves https://github.com/owner/repo/issues/14.",
+      "Closes other/repo#7, fixes: #7 here.",
+    ].join("\n");
+    expect(prBody(body, "owner/repo", 7)).toBe(
+      "#12, owner/repo#13 and https://github.com/owner/repo/issues/14.\nother/repo#7, fixes: #7 here.\n",
+    );
+    expect(prBody("Fixes #12.", "owner/repo", 7)).toBe("#12.\n\nCloses #7\n");
   });
 });
 
