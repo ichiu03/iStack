@@ -98,3 +98,19 @@ Each phase is one ticket filed through Alfred and built in its own worktree sess
 - [ ] Phase 5: End-to-end proof. Criterion 6. Review: the orchestrator checks the proof and the
   ledger. Proof: three real tickets merged, a reroute and a failure return, with the ledger report
   in `docs/proof/conductor-v1/`.
+
+## Carried from the phase 1 review (2026-12-17)
+- Phase 2:
+  - Pass a configured repo slug as `-R owner/repo` on every `gh` call, and make the engine find
+    `gh` when launched from Finder (absolute or configured path, or an augmented PATH). The
+    packaged app can't sync until this lands. Fix the architecture doc's "runs gh in the project
+    folder" line.
+  - Route only `state = new` and `github = open`. Decide what happens to a ticket in
+    `awaiting_approval`, `approved` or `running` whose issue closes, loses its label or is `gone`.
+  - Decide who moves `needs_user → new`. When the user relabels `status:triage`, the row flips to
+    `github = open` but sync never touches `state`.
+  - A later "low risk goes straight through" needs `new → approved` in `TRANSITIONS`.
+- Phase 4:
+  - An atomic `setState` (`UPDATE … WHERE state=?` and check the number of rows changed), so two
+    paths can't double-dispatch.
+  - Decide whether retries (`running → awaiting_approval`) get their own attempt rows.
