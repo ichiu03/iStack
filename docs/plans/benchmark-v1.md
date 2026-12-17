@@ -277,7 +277,11 @@ but it can still miss problems that both arms share.
 - [ ] Phase 5: Shadow routing. Criterion 6. Review: standard. Proof: `shadow.jsonl` agreement
   table (judge, rules, user), the arm (c) report, and the decision with its numbers.
 
-## Open questions for the user
+## Decisions (the user, 2026-12-17: "yes to all defaults")
+All six defaults below are accepted as written: a $600 cap per run, 12 cases growing to 20, X = 20%
+(the second rule stays off), on-demand runs with a change flag, vanilla Claude Code as the control, 3
+repeats.
+
 1. **Budget for one full run:** default a $600 list-price-equivalent cap (estimate about $480),
    spread over days by the $200/day cap.
 2. **Golden-set size:** default to start at 12, grow to 20, and trend toward layer-goals' ~30.
