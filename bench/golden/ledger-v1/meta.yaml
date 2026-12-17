@@ -1,0 +1,28 @@
+# A frozen golden case: see bench/golden/README.md. Never edit it; a fix makes a new case id.
+id: ledger-v1
+source_pr: 10
+source_issue: 9
+base_commit: fb7f97abea85533dac31cba91efee6a0fe250b69
+fix_commit: f4b0860a7c83331278f9631039b7033082a49056
+type: feature
+risk: low
+size: M
+complexity: unlabelled
+frozen: 2026-12-17
+hidden_tests:
+  - node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts
+# The PR's test files at its head commit 3ad7e054f5b0a5b7adc7b2900dd50c27ebc442b7, moved under test/__golden__/ with
+# their paths rewritten to point back to where they were; any other change is in notes.
+hidden_test_sources:
+  - engine/test/ledger-prices.test.ts -> test/__golden__/ledger-prices.test.ts
+  - engine/test/ledger-record.test.ts -> test/__golden__/ledger-record.test.ts
+  - engine/test/ledger-report.test.ts -> test/__golden__/ledger-report.test.ts
+  - engine/test/ledger-transcript.test.ts -> test/__golden__/ledger-transcript.test.ts
+  - engine/test/ledger.test.ts -> test/__golden__/ledger.test.ts
+  - test-support/ledger-fixtures.ts -> test/__golden__/ledger-fixtures.ts (test helper)
+# Left out of the base suite runs: timing tests that time out on a busy machine.
+flaky_tests:
+ticket_edit: appended an "Interfaces" section naming the modules, exports, routes and settings the hidden tests use
+left_out:
+notes:
+  - The hidden tests call these functions with the PR's argument and row shapes, and the report test compares the PR's exact text. A different valid design fails them, so expect low resolved rates in every arm.

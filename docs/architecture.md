@@ -30,6 +30,12 @@ process calls the engine.
   server only reads it, to serve the report (`buildReport`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
   (`record` and `mark`, with `gh` injected), `report.ts`, `cli.ts`.
+- `engine/src/bench/`: the benchmark (Layer 8, `docs/plans/benchmark-v1.md`). `golden.ts` (the
+  golden case format, `readCase`/`readCases`), `validate.ts` (golden-case validation in throwaway
+  repos), `cli.ts` (`node engine/src/bench/cli.ts validate`).
+- `bench/golden/<id>/`: the golden set, frozen tickets from this repo's history with their PR's
+  tests held back (`hidden-tests.patch`); the format is in `bench/golden/README.md`. No test
+  runner, lint or duplicate check reads it.
 - `app/src/`: the Electron app. `main.ts` (main process), `engine-client.ts` (find, start and call
   the engine), `preload.cts` (exposes `window.istack`), `bridge.ts` (that bridge's types),
   `renderer.ts` (the window's script), `approvals.ts` (the approval view, loaded by
@@ -107,6 +113,10 @@ process calls the engine.
   If the guard later moves to a GitHub App, keep its key in an environment limited to `main`, not
   in a repo secret that any workflow could read.
 - Attempt ledger: `engine/src/ledger/`, see below.
+- Golden set and its validation: `bench/golden/`, `engine/src/bench/`. Validation spends no model
+  tokens: per case, a throwaway repo under the temp folder holding only the base and fix commits
+  (fetched by id from this checkout, which it never changes); the suite green twice and the hidden
+  tests failing at the base, the hidden tests passing at the fix.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
   `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,
   `complexity:`, `size:` (derived from those sections by `file-drafts.sh`) and `status:triage`.
