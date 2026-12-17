@@ -11,7 +11,7 @@ import {
   readLedger,
   SCHEMA_VERSION,
 } from "./ledger.ts";
-import { costUsd, type PriceTable } from "./prices.ts";
+import { type PriceTable, priceUsage } from "./prices.ts";
 
 export type { Gh } from "../gh.ts";
 
@@ -63,6 +63,7 @@ export async function recordAttempt(options: RecordOptions, deps: RecordDeps): P
   const pull = JSON.parse(await gh(["pr", "view", String(pr), "--json", fields])) as PullRequest;
   const ticket = pull.closingIssuesReferences[0]?.number ?? null;
   const used = await deps.reader.read({ branch: pull.headRefName, transcript, from, to });
+  const priced = priceUsage(deps.prices, used);
   const row: AttemptRow = {
     v: SCHEMA_VERSION,
     kind: "attempt",
@@ -71,16 +72,16 @@ export async function recordAttempt(options: RecordOptions, deps: RecordDeps): P
     pr,
     ...(await labelsOf(gh, ticket)),
     agent: deps.reader.agent,
-    models: used.models,
-    effort: used.effort,
-    tokens: used.tokens,
-    usd: costUsd(deps.prices, used.byModel),
-    started_at: used.startedAt,
-    ended_at: used.endedAt,
-    wall_clock_s: (Date.parse(used.endedAt) - Date.parse(used.startedAt)) / 1000,
+    models: priced.models,
+    effort: priced.effort,
+    tokens: priced.tokens,
+    usd: priced.usd,
+    started_at: priced.started_at,
+    ended_at: priced.ended_at,
+    wall_clock_s: priced.wall_clock_s,
     outcome: OUTCOME_OF_STATE[pull.state],
     review_minutes: reviewMinutes ?? null,
-    sessions: used.sessions,
+    sessions: priced.sessions,
   };
   await appendLine(deps.ledger, row);
   return row;

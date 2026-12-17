@@ -4,67 +4,94 @@
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'" />
     <title>iStack</title>
+    <link rel="stylesheet" href="tokens.css" />
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="../../dist/app/src/renderer.js"></script>
     <script type="module" src="../../dist/app/src/evidence.js"></script>
   </head>
   <body>
-    <main>
-      <h1>iStack</h1>
-      <p id="status" data-testid="engine-status" data-state="connecting">Connecting to the engine…</p>
-      <label class="setting">
-        <input id="voice" type="checkbox" disabled />
-        <span>Voice mode</span>
-      </label>
-      <p id="voice-hint" class="hint"></p>
+    <div class="app">
+      <header class="top" data-testid="shell-header">
+        <div class="logo" aria-hidden="true">i</div>
+        <div class="hello">
+          <h1>iStack</h1>
+          <p id="status" data-testid="engine-status" data-state="connecting">Connecting to the engine…</p>
+        </div>
+      </header>
 
-      <fieldset id="agents" class="group" disabled>
-        <legend>Agents</legend>
-      </fieldset>
-      <p id="agents-hint" class="hint"></p>
+      <nav class="tabs" aria-label="Sections" data-testid="shell-nav">
+        <a class="tab" href="#approvals-section" aria-current="true">Approvals</a>
+        <a class="tab" href="#settings">Settings</a>
+        <a class="tab" href="#ledger">Ledger</a>
+      </nav>
 
-      <fieldset id="effort" class="group choices" disabled>
-        <legend>Default effort</legend>
-        <label><input type="radio" name="effort" value="low" /> low</label>
-        <label><input type="radio" name="effort" value="medium" /> medium</label>
-        <label><input type="radio" name="effort" value="high" /> high</label>
-      </fieldset>
-      <p id="effort-hint" class="hint"></p>
+      <main>
+        <section id="approvals-section" class="screen approvals" aria-labelledby="approvals-title">
+          <h2 id="approvals-title" tabindex="-1">Approvals</h2>
+          <p class="lede">Nothing runs until you approve it.</p>
+          <fieldset id="approvals" data-testid="approvals" data-state="loading" class="card" disabled>
+            <button id="sync" type="button">Sync</button>
+            <h3>Waiting for approval</h3>
+            <ul id="awaiting" data-testid="awaiting" class="tickets" data-empty="None waiting"></ul>
+            <h3>Approved, waiting to run</h3>
+            <ul id="approved" data-testid="approved" class="tickets" data-empty="None approved"></ul>
+            <h3>Needs you</h3>
+            <ul id="needs-user" data-testid="needs-user" class="tickets" data-empty="None"></ul>
+          </fieldset>
+          <p id="approvals-hint" class="hint"></p>
+        </section>
 
-      <section class="approvals" aria-labelledby="approvals-title">
-        <h2 id="approvals-title">Approvals</h2>
-        <p class="hint">Nothing runs until you approve it.</p>
-        <fieldset id="approvals" data-testid="approvals" data-state="loading" disabled>
-          <button id="sync" type="button">Sync</button>
-          <h3>Waiting for approval</h3>
-          <ul id="awaiting" data-testid="awaiting" class="tickets" data-empty="None waiting"></ul>
-          <h3>Approved, waiting to run</h3>
-          <ul id="approved" data-testid="approved" class="tickets" data-empty="None approved"></ul>
-          <h3>Needs you</h3>
-          <ul id="needs-user" data-testid="needs-user" class="tickets" data-empty="None"></ul>
-        </fieldset>
-        <p id="approvals-hint" class="hint"></p>
-      </section>
+        <section id="settings" class="screen" aria-labelledby="settings-title" data-testid="settings">
+          <h2 id="settings-title" tabindex="-1">Settings</h2>
+          <p class="lede">Each change saves through the engine.</p>
+          <div class="sets">
+            <div class="set">
+              <label class="set-top">
+                <span>Voice mode</span>
+                <span class="sw"><input id="voice" type="checkbox" disabled /><i aria-hidden="true"></i></span>
+              </label>
+              <small>Alfred asks one question at a time</small>
+              <p id="voice-hint" class="hint"></p>
+            </div>
+            <div class="set">
+              <fieldset id="effort" class="choices" disabled>
+                <legend class="set-top">Default effort</legend>
+                <span class="seg">
+                  <label><input type="radio" name="effort" value="low" /><span>low</span></label>
+                  <label><input type="radio" name="effort" value="medium" /><span>medium</span></label>
+                  <label><input type="radio" name="effort" value="high" /><span>high</span></label>
+                </span>
+              </fieldset>
+              <small>For tickets that don't set their own</small>
+              <p id="effort-hint" class="hint"></p>
+            </div>
+          </div>
+          <fieldset id="agents" class="sets agents" disabled>
+            <legend>Agents</legend>
+          </fieldset>
+          <p id="agents-hint" class="hint"></p>
+        </section>
 
-      <section class="evidence" aria-labelledby="evidence-title">
-        <h2 id="evidence-title">Evidence</h2>
-        <p class="hint">Layer 6's done check on one PR, from GitHub's own records.</p>
-        <form id="evidence-form" class="choices">
-          <label>PR <input id="evidence-pr" type="number" min="1" required /></label>
-          <button type="submit">Check</button>
-        </form>
-        <div id="evidence" data-testid="evidence" data-state="idle"></div>
-      </section>
+        <section id="evidence-section" class="screen evidence" aria-labelledby="evidence-title">
+          <h2 id="evidence-title" tabindex="-1">Evidence</h2>
+          <p class="lede">Layer 6's done check on one PR, from GitHub's own records.</p>
+          <form id="evidence-form" class="choices">
+            <label>PR <input id="evidence-pr" type="number" min="1" required /></label>
+            <button type="submit">Check</button>
+          </form>
+          <div id="evidence" data-testid="evidence" data-state="idle"></div>
+        </section>
 
-      <section class="ledger" aria-labelledby="ledger-title">
-        <h2 id="ledger-title">Ledger</h2>
-        <fieldset id="ledger-window" class="choices" aria-label="Ledger window">
-          <label><input type="radio" name="window" value="7d" checked /> Last 7 days</label>
-          <label><input type="radio" name="window" value="30d" /> Last 30 days</label>
-          <label><input type="radio" name="window" value="all" /> All time</label>
-        </fieldset>
-        <div id="ledger-report" data-testid="ledger-report" data-state="loading">Loading…</div>
-      </section>
-    </main>
+        <section id="ledger" class="screen ledger" aria-labelledby="ledger-title" data-testid="ledger">
+          <h2 id="ledger-title" tabindex="-1">Ledger</h2>
+          <fieldset id="ledger-window" class="seg" aria-label="Ledger window">
+            <label><input type="radio" name="window" value="7d" checked /><span>Last 7 days</span></label>
+            <label><input type="radio" name="window" value="30d" /><span>Last 30 days</span></label>
+            <label><input type="radio" name="window" value="all" /><span>All time</span></label>
+          </fieldset>
+          <div id="ledger-report" data-testid="ledger-report" data-state="loading">Loading…</div>
+        </section>
+      </main>
+    </div>
   </body>
 </html>

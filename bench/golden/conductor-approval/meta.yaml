@@ -1,0 +1,29 @@
+# A frozen golden case: see bench/golden/README.md. Never edit it; a fix makes a new case id.
+id: conductor-approval
+source_pr: 31
+source_issue: 28
+base_commit: c427313ccb6f067a9bf52fd593bf3a7e20c5c0e2
+fix_commit: 28a66c02e8e965073c3959ce692fa94ec3c7e4fc
+type: feature
+risk: medium
+size: M
+complexity: high
+frozen: 2026-12-17
+hidden_tests:
+  - node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts
+# The PR's test files at its head commit acfec7228446fe9c6ddd75d27256900a2964ef76, moved under test/__golden__/ with
+# their paths rewritten to point back to where they were; any other change is in notes.
+hidden_test_sources:
+  - app/test/issue-link.test.ts -> test/__golden__/issue-link.test.ts
+  - engine/test/conductor-approval.test.ts -> test/__golden__/conductor-approval.test.ts
+  - engine/test/conductor-routing.test.ts -> test/__golden__/conductor-routing.test.ts
+  - test-support/github-fake.ts -> test/__golden__/github-fake.ts (test helper)
+  - test-support/github-fake-cli.ts -> test/__golden__/github-fake-cli.ts (test helper)
+# Left out of the base suite runs: timing tests that time out on a busy machine.
+flaky_tests:
+  - voice-mode.sh and the engine writing at almost the same moment keep both lines
+ticket_edit: appended an "Interfaces" section naming the modules, exports, routes and settings the hidden tests use
+left_out:
+  - e2e/app.spec.ts (Playwright; needs the built Electron app, left out of v0 hidden tests)
+notes:
+  - The approval view itself is only checked by the e2e tests, which v0 leaves out; the reviewer verdict covers it.

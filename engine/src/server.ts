@@ -68,19 +68,19 @@ const HOST = "127.0.0.1";
 const LOCAL_NAMES = new Set([HOST, "localhost"]);
 const AGENT_PATH = `${ROUTES.agents}/`;
 
-function send(res: ServerResponse, status: number, body: unknown): void {
+export function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
 }
 
 // Only this machine's own names: a web page that rebinds its domain to 127.0.0.1 is refused.
-function isLocalHost(req: IncomingMessage): boolean {
+export function isLocalHost(req: IncomingMessage): boolean {
   const name = (req.headers.host ?? "").replace(/:\d+$/, "");
   return LOCAL_NAMES.has(name);
 }
 
 /** The JSON object a write sends (null counts as {}), or undefined once an error has been sent. */
-async function readJson(req: IncomingMessage, res: ServerResponse) {
+export async function readJson(req: IncomingMessage, res: ServerResponse) {
   // Browsers can't send application/json cross-origin without a CORS preflight, which we never grant.
   if (!req.headers["content-type"]?.startsWith("application/json")) {
     return send(res, 415, { error: "expected application/json" });

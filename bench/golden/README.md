@@ -1,0 +1,48 @@
+# Golden set
+
+Frozen tickets from this repo's own history, for the benchmark in `docs/plans/benchmark-v1.md`.
+Each folder is one case. No test runner, lint or duplicate check reads this folder.
+
+## A case
+`<id>/` (the id is a slug, never the issue or PR number):
+- `ticket.md`: the issue body as filed, verbatim. One edit is allowed and logged in `meta.yaml`
+  (`ticket_edit`): an appended "Interfaces" section naming modules, exports, routes or settings
+  that the hidden tests use but the ticket didn't state.
+- `hidden-tests.patch`: the tests the real PR added or changed (the FAIL_TO_PASS set), as new
+  files under `test/__golden__/`, so the patch applies cleanly on top of any arm's result. Each
+  file is the PR's version at its head commit, with only its paths rewritten to point back to
+  where it lived. Test helpers the PR added or changed come along; `test/__golden__/vitest.config.ts`
+  runs them whatever the checkout's own config includes, with a 30 s timeout for a busy machine.
+  A PR test file that already passes at the base commit tests nothing new and is left out.
+- `meta.yaml`, a fixed shape: `key: value` lines and `key:` lists of `  - item` lines, whole-line
+  comments only (`engine/src/bench/golden.ts` reads it):
+  - `id`, `source_pr`, `source_issue`
+  - `base_commit`: the merge base the PR was cut from; every arm starts here
+  - `fix_commit`: the PR's merge commit
+  - `type`, `risk`, `size`, `complexity`: the issue's labels (`unlabelled` if it had none)
+  - `frozen`: the date
+  - `hidden_tests`: shell commands, run from the checkout root after `pnpm install` and
+    `git apply hidden-tests.patch`; each must fail at the base commit and pass at the fix
+  - `hidden_test_sources`: where each hidden file came from
+  - `flaky_tests`: full names of base-suite tests that flake; they're left out of the suite runs
+    and never used to grade
+  - `ticket_edit`, `left_out` (PR tests not used, and why), `notes` (fairness caveats)
+
+The whole existing suite at the base commit (`pnpm test`) is the PASS_TO_PASS set.
+
+A case is immutable once frozen. A fix makes a new case id.
+
+## Validation
+Before every benchmark run, with no model tokens:
+
+```bash
+node engine/src/bench/cli.ts validate [--only <id,id>] [--concurrency <n>] [--keep]
+```
+
+Each case gets a throwaway repo in a temp folder (never this checkout or `~/.istack/`) holding
+only its base and fix commits. At the base commit the suite must pass twice and the hidden tests
+must fail; at the fix commit the hidden tests must pass. The suite runs with 60 s test and hook
+timeouts instead of Vitest's 5 s: older commits predate the suite's fixes for a busy machine, and
+a timeout judges speed, not behaviour. Tests with their own timeout keep it; a timing test that
+still flakes goes in `flaky_tests`. It prints a table and exits 1 if any case fails. A failing case is skipped and reported, never patched quietly. Cases run in parallel, by
+default a third of the cores' worth (each suite uses several).
