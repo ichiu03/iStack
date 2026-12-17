@@ -1,0 +1,50 @@
+run ichiu03/iStack#37/2: claude in ~/iStack/.worktrees/issue-37-2 on istack/37/claude-code/2
+started: claude-opus-5-5, session a01825e8-ec6c-4665-85cf-996c0316caeb
+> Glob docs/proof/**/*
+> Read ~/iStack/.worktrees/issue-37-2/.github/pull_request_template.md
+Folder names are clear enough; I'll skim the first lines of a few READMEs for accuracy.
+> Grep ^#
+> Grep ^# 
+> Write ~/iStack/.worktrees/issue-37-2/docs/proof/README.md
+> Bash git add docs/proof/README.md
+> Bash git add docs/proof/README.md
+> Write ~/.istack/runs/ichiu03/iStack/issue-37-2.out/pr-body.md
+> Bash git commit -m "Add docs/proof README listing what each folder proves (#37)"
+> Bash git push -u origin istack/37/claude-code/2
+The branch is pushed. Now I'm opening the PR.
+> Bash gh pr create --head istack/37/claude-code/2 --title "Add docs/proof README listing what each folder proves" --body-file "~/.istack/runs/ichiu03/iStack/issue-37-2.out/pr-body.md"
+1. **Result:** I added `docs/proof/README.md` with one bullet for each of the 8 subfolders, saying which feature that folder proves. PR: https://github.com/ichiu03/iStack/pull/38 (Closes #37).
+
+2. **Proof table**
+
+| Criterion | Check | Result |
+|---|---|---|
+| README exists with one bullet per subfolder | Read it against the folder list: 8 folders, 8 bullets | pass |
+| No other file changes | The commit changes only `docs/proof/README.md` | pass |
+
+3. **Test changes:** None.
+
+4. **Files changed:** Only `docs/proof/README.md`, so nothing outside the ticket's likely-touched files.
+
+5. **Notes:**
+   - `scaffold/` has no README of its own. I wrote its bullet from its two screenshots, `connected-existing.png` and `connected-started.png`.
+   - I didn't run `pnpm test`, `lint`, `dupes` or `e2e` locally because this is a docs-only change; CI will run them on the PR.
+result: success, $0.16 estimated
+1. **Result:** I added `docs/proof/README.md` with one bullet for each of the 8 subfolders, saying which feature that folder proves. PR: https://github.com/ichiu03/iStack/pull/38 (Closes #37).
+
+2. **Proof table**
+
+| Criterion | Check | Result |
+|---|---|---|
+| README exists with one bullet per subfolder | Read it against the folder list: 8 folders, 8 bullets | pass |
+| No other file changes | The commit changes only `docs/proof/README.md` | pass |
+
+3. **Test changes:** None.
+
+4. **Files changed:** Only `docs/proof/README.md`, so nothing outside the ticket's likely-touched files.
+
+5. **Notes:**
+   - `scaffold/` has no README of its own. I wrote its bullet from its two screenshots, `connected-existing.png` and `connected-started.png`.
+   - I didn't run `pnpm test`, `lint`, `dupes` or `e2e` locally because this is a docs-only change; CI will run them on the PR.
+ledger: $0.16, claude-opus-5-5
+ended: pr

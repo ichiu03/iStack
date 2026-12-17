@@ -173,10 +173,12 @@ export interface StreamEvent {
 const short = (text: string, most = 300) => (text.length > most ? `${text.slice(0, most)}…` : text);
 
 /** A tool call in one line: its command, path, URL or query, else its input. */
-function toolLine({ name, input = {} }: Block): string {
+function toolCall(name: unknown, input: Record<string, unknown> = {}): string {
   const what = input.command ?? input.file_path ?? input.url ?? input.query ?? input.pattern;
-  return `> ${name} ${short(typeof what === "string" ? what : JSON.stringify(input))}`;
+  return `${name} ${short(typeof what === "string" ? what : JSON.stringify(input))}`;
 }
+
+const toolLine = ({ name, input }: Block) => `> ${toolCall(name, input)}`;
 
 function blockLines(block: Block): string[] {
   if (block.type === "text" && block.text) return block.text.split("\n");
@@ -206,6 +208,19 @@ export function parseEvent(line: string): StreamEvent | undefined {
 /** What a denied action was, in Claude Code's words. */
 export const denial = (event: StreamEvent) => String(event.message_text ?? event.tool_name);
 
+type Denied = { tool_name?: unknown; tool_input?: Record<string, unknown> };
+
+/**
+ * The actions a run was denied, each once: from its result's `permission_denials`, which name the
+ * tool and its input, else Claude Code's messages. In `dontAsk` mode those messages are generic
+ * ("Permission to use Bash has been denied because…"), so they never say which command.
+ */
+export function deniedActions(result: StreamEvent | undefined, messages: string[]): string[] {
+  const denials = (result?.permission_denials ?? []) as Denied[];
+  const named = denials.map((one) => toolCall(one.tool_name, one.tool_input));
+  return [...new Set(named.length ? named : messages.map((text) => short(text, 120)))];
+}
+
 const content = (event: StreamEvent) => {
   const blocks = event.message?.content;
   return Array.isArray(blocks) ? blocks.flatMap(blockLines) : [];
@@ -214,7 +229,8 @@ const content = (event: StreamEvent) => {
 function resultLines(event: StreamEvent): string[] {
   const cost = event.total_cost_usd?.toFixed(2) ?? "?";
   const end = `result: ${event.subtype}${event.is_error ? " (error)" : ""}, $${cost} estimated`;
-  return [end, ...(event.result ? event.result.split("\n") : [])];
+  const denied = deniedActions(event, []).map((action) => `DENIED: ${action}`);
+  return [...denied, end, ...(event.result ? event.result.split("\n") : [])];
 }
 
 /** The log lines of each kind of event, by `type` or `type/subtype`; other events add none. */

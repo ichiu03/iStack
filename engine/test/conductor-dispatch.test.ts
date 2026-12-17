@@ -273,9 +273,11 @@ describe(`POST ${ROUTES.conductorDispatch}`, () => {
     const attempt = await runToEnd(7);
     expect(attempt.outcome).toBe("failed");
     expect(attempt.reason).toBe(
-      "it ended without opening a PR; denied: Permission to use Bash with command curl -s https://example.com has been denied.",
+      "it ended without opening a PR; denied: Bash curl -s https://example.com",
     );
-    expect(await readFile(attempt.log, "utf8")).toContain("DENIED: Permission to use Bash");
+    const log = await readFile(attempt.log, "utf8");
+    expect(log).toContain("DENIED: Permission to use Bash has been denied");
+    expect(log).toContain("DENIED: Bash curl -s https://example.com\nresult: success");
     const ticket = stored(7);
     expect(ticket).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
     expect(ticket.route?.reason).toMatch(/^retry after attempt 1 failed: it ended without/);

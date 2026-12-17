@@ -102,13 +102,15 @@ if (behaviour === "pr") {
 } else if (behaviour === "denied") {
   const input = { command: "curl -s https://example.com" };
   say([{ type: "tool_use", name: "Bash", input }]);
-  const message = `Permission to use Bash with command ${input.command} has been denied.`;
+  // As Claude Code says it in dontAsk mode: the message doesn't name the command.
+  const message =
+    "Permission to use Bash has been denied because Claude Code is running in don't ask mode.";
   emit({ type: "system", subtype: "permission_denied", tool_name: "Bash", message });
   emit({
     type: "user",
     message: { content: [{ type: "tool_result", content: message, is_error: true }] },
   });
-  result(false, [{ tool_name: "Bash", tool_input: input }]);
+  result(false, [{ tool_name: "Bash", tool_use_id: "toolu_1", tool_input: input }]);
 } else if (behaviour === "costly") {
   hang();
   say([{ type: "text", text: "thinking hard" }], 2_000_000);

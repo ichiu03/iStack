@@ -285,14 +285,18 @@ process calls the engine.
   `istack/<n>/<agent>/<attempt>`, cut from `origin/HEAD` after a fetch (the local `HEAD` when
   there is no `origin`). Worktrees and branches are left for the user to remove.
 - Logs: `<runs>/<owner>/<name>/issue-<n>-<attempt>.log`, where `<runs>` is `runs/` beside the
-  ticket store (`~/.istack/runs`); the brief sits beside it as `.brief.md`. A plain text tail of
-  the stream: tool calls, text, `DENIED:` lines, stderr, and an `ended:` line.
+  ticket store (`~/.istack/runs`); the brief sits beside it as `.brief.md`, and `.out/` beside
+  it is the run's outbox, the one folder outside the worktree it may write to (`--add-dir`),
+  which holds the PR body. A plain text tail of the stream: tool calls, text, `DENIED:` lines
+  (each denied action, named from the result's `permission_denials`), stderr, and an `ended:`
+  line.
 - The worker (`claude-worker.ts`): `claude -p` in the worktree with the brief on stdin and these
   flags, in order: `--output-format stream-json --verbose --restricted --tools
   Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch,Agent --permission-mode dontAsk
   --permission-prompts none --strict-mcp-config --settings <block reads and writes outside the
-  working folders, bypass mode disabled> --model --effort --session-id --max-budget-usd <usd ×
-  hard_multiplier> --allowedTools … --disallowedTools …`. `dontAsk` denies anything not on the
+  working folders, bypass mode disabled, empty commit and PR attribution> --add-dir <outbox>
+  --model --effort --session-id --max-budget-usd <usd × hard_multiplier> --allowedTools …
+  --disallowedTools …`. `dontAsk` denies anything not on the
   allowed list: edits inside the worktree, web search and fetch, `pnpm install` and the
   checkout's `package.json` scripts, `node`, a fixed set of git commands, push of its own branch
   only, `gh pr create|view` and `gh issue view`. Denied outright: curl, wget, `gh api`, label,
@@ -300,6 +304,13 @@ process calls the engine.
   exec|dlx|publish`. Never a skip-permissions or bypass flag. Its environment drops the engine's
   `CLAUDE*` variables (except `CLAUDE_CONFIG_DIR`) and `ELECTRON_RUN_AS_NODE`. It runs in its own
   process group, so stopping it stops its children.
+- Gotchas from the first real run (`docs/proof/conductor-dispatch/`): Bash rules treat newlines
+  and `&&`, `;`, pipes as command separators, and `cd`, `ls`, `cat` aren't allowed, so the brief
+  asks for one command per call and the PR body in a file (`gh pr create --body-file`); a
+  multi-line `--body` was denied. In `dontAsk` mode a denial's message doesn't name the command,
+  so the attempt's reason takes it from the result's `permission_denials`. `--restricted` ignores
+  the user's settings, so Claude Code's default Co-Authored-By trailer comes back unless
+  `--settings` sets `attribution` to empty strings.
 - Known gap: Bash rules match command text, not what a script does. `pnpm` scripts and `node`
   run arbitrary code with network access, and WebFetch can put data in a URL, so the list stops
   mistakes, not a hostile model. Claude Code's sandbox would close it but breaks push, gh and the

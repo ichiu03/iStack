@@ -18,6 +18,7 @@ import { buildBrief } from "./brief.ts";
 import {
   claudeArgs,
   denial,
+  deniedActions,
   logLines,
   outbox,
   parseEvent,
@@ -440,7 +441,8 @@ function judge(
   exit: { code?: number | null; signal?: string | null; why?: string },
   pr: number | null,
 ): Verdict {
-  const denied = live.denials.length ? `denied: ${live.denials.join("; ")}` : "";
+  const actions = deniedActions(live.result, live.denials);
+  const denied = actions.length ? `denied: ${actions.join("; ")}` : "";
   const why = (main: string) => [main, denied].filter(Boolean).join("; ") || null;
   if (live.stopped) return { outcome: live.stopped.outcome, reason: why(live.stopped.why) };
   if (exit.why) return { outcome: "failed", reason: why(exit.why) };
