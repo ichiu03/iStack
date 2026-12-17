@@ -254,8 +254,9 @@ before.
 2. A report tool, run on any time window, shows the user's minutes and dollars per correctly
    shipped ticket and the revert rate against the 5% target, by agent and ticket type, compared
    with the previous window.
-3. Once about 30 tickets have merged, they become the golden set, which re-runs automatically on
-   any routing, prompt or model change and shows pass rate and cost against the last run.
+3. A golden set of 12 past tickets (growing to 20) runs on demand, flagged when routing, a prompt,
+   the model or Claude Code changed since the last run, and shows pass rate and cost against the
+   last run (changed 2026-12-17 by the user's acceptance of `benchmark-v1.md`'s defaults).
 4. At least one real change (a routing rule or a prompt) is made because of ledger evidence, and
    written down: the recursive-improvement loop closing.
 

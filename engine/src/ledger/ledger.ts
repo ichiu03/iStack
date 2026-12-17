@@ -62,13 +62,16 @@ export function ledgerPath(env: NodeJS.ProcessEnv = process.env): string {
   return env.ISTACK_LEDGER || join(homedir(), ".istack", "ledger.jsonl");
 }
 
-export async function appendLine(path: string, line: LedgerLine): Promise<void> {
+/** Appends one JSON line (a ledger line here; the benchmark's results file uses it too). */
+export async function appendLine(path: string, line: LedgerLine | object): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   await appendFile(path, `${JSON.stringify(line)}\n`);
 }
 
 export async function readLedger(path: string): Promise<LedgerLine[]> {
-  return (await readLines(path)).map((line, index) => parseLine(line, index + 1));
+  return (await readLines(path)).map((line, index) =>
+    checkedLine<LedgerLine>("Ledger", SCHEMA_VERSION, FIELDS, line, index + 1),
+  );
 }
 
 /**
@@ -86,19 +89,24 @@ export function foldAttempts(lines: LedgerLine[]): AttemptRow[] {
   return [...attempts.values()];
 }
 
-type Check = (value: unknown) => boolean;
+// Field checks, shared with the benchmark's results file (engine/src/bench/results.ts).
+export type Check = (value: unknown) => boolean;
 
-const count: Check = (v) => Number.isSafeInteger(v) && (v as number) >= 0;
-const amount: Check = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
-const text: Check = (v) => typeof v === "string";
-const time: Check = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v));
-const nullable =
+export const count: Check = (v) => Number.isSafeInteger(v) && (v as number) >= 0;
+export const amount: Check = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+export const text: Check = (v) => typeof v === "string";
+export const time: Check = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v));
+export const nullable =
   (check: Check): Check =>
   (v) =>
     v === null || check(v);
-const texts: Check = (v) => Array.isArray(v) && v.every(text);
-const outcome: Check = (v) => OUTCOMES.includes(v as Outcome);
-const tokens: Check = (v) => fieldError(v, TOKEN_FIELDS) === null;
+export const oneOf =
+  (values: readonly unknown[]): Check =>
+  (v) =>
+    values.includes(v);
+export const texts: Check = (v) => Array.isArray(v) && v.every(text);
+const outcome: Check = oneOf(OUTCOMES);
+export const tokens: Check = (v) => fieldError(v, TOKEN_FIELDS) === null;
 
 const TOKEN_FIELDS: Record<keyof Tokens, Check> = {
   input: count,
@@ -145,21 +153,32 @@ function fieldError(value: unknown, fields: Record<string, Check>): string | nul
   return bad ? `field "${bad[0]}" is missing or invalid` : null;
 }
 
-function badLine(number: number, why: string): never {
-  throw new Error(`Ledger line ${number}: ${why}. Fix or remove it by hand; nothing was changed.`);
-}
-
-function parseLine(line: string, number: number): LedgerLine {
+/**
+ * One line of a versioned JSON Lines file (`file` names it in errors), checked against the fields
+ * of its `kind`. Throws on anything it can't trust, naming the line; never skips one.
+ */
+export function checkedLine<T>(
+  file: string,
+  version: number,
+  kinds: Record<string, Record<string, Check>>,
+  line: string,
+  number: number,
+): T {
+  const bad = (why: string): never => {
+    throw new Error(
+      `${file} line ${number}: ${why}. Fix or remove it by hand; nothing was changed.`,
+    );
+  };
   let value: unknown;
   try {
     value = JSON.parse(line);
   } catch {
-    badLine(number, "not valid JSON");
+    bad("not valid JSON");
   }
   const { v, kind } = (value ?? {}) as { v?: unknown; kind?: unknown };
-  if (v !== SCHEMA_VERSION) badLine(number, `unknown schema version ${JSON.stringify(v)}`);
-  if (!Object.hasOwn(FIELDS, String(kind))) badLine(number, `unknown kind ${JSON.stringify(kind)}`);
-  const error = fieldError(value, FIELDS[kind as LedgerLine["kind"]]);
-  if (error) badLine(number, error);
-  return value as LedgerLine;
+  if (v !== version) bad(`unknown schema version ${JSON.stringify(v)}`);
+  if (!Object.hasOwn(kinds, String(kind))) bad(`unknown kind ${JSON.stringify(kind)}`);
+  const error = fieldError(value, kinds[String(kind)] ?? {});
+  if (error) bad(error);
+  return value as T;
 }
