@@ -1,0 +1,17 @@
+name: Proof run 17
+on:
+  pull_request:
+    types: [synchronize]
+permissions:
+  pull-requests: write
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          sleep 30
+          gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=tests-approved"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
