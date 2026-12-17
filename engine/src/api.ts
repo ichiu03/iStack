@@ -70,13 +70,16 @@ export const TICKET_STATES = [
 export type TicketState = (typeof TICKET_STATES)[number];
 
 /**
- * The issue as GitHub last showed it: open and labelled `status:triage`, closed, or open but no
- * longer labelled. A GitHub fact, kept apart from the conductor's state; nothing is deleted.
+ * The issue as GitHub last showed it: open and labelled `status:triage`, closed, open but no
+ * longer labelled, or gone (deleted, or `gh` can't resolve it). A GitHub fact, kept apart from
+ * the conductor's state; nothing is deleted.
  */
-export type GithubStatus = "open" | "closed" | "unlabelled";
+export type GithubStatus = "open" | "closed" | "unlabelled" | "gone";
 
-/** One row of the conductor's ticket store. Times are ISO strings. */
+/** One row of the conductor's ticket store, keyed by repo and number. Times are ISO strings. */
 export interface Ticket {
+  /** The GitHub repo, `owner/name`. */
+  repo: string;
   number: number;
   title: string;
   /** From the issue's `type:`, `risk:` and `size:` labels; null when it has none. */
@@ -93,8 +96,9 @@ export interface Ticket {
   updated_at: string;
 }
 
-/** What a sync did: issues it added or changed, then every ticket in the store. */
+/** What a sync of one repo did: its issues added or changed, then every ticket in the store. */
 export interface SyncResult {
+  repo: string;
   added: number[];
   updated: number[];
   tickets: Ticket[];

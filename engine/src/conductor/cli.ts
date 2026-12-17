@@ -9,8 +9,8 @@ import { syncTickets } from "./sync.ts";
 const USAGE = "Usage: pnpm conductor sync";
 
 function row(t: Ticket): string {
-  const cells = [`#${t.number}`, t.state, t.github, t.type, t.risk, t.size];
-  return [...cells.map((cell) => (cell ?? "-").padEnd(10)), t.title].join(" ");
+  const cells = [`${t.repo}#${t.number}`, t.state, t.github, t.type, t.risk, t.size];
+  return [...cells.map((cell, i) => (cell ?? "-").padEnd(i ? 10 : 20)), t.title].join(" ");
 }
 
 async function main(argv: string[]): Promise<string> {
@@ -21,7 +21,7 @@ async function main(argv: string[]): Promise<string> {
     const header = ["ticket", "state", "github", "type", "risk", "size"];
     return [
       `Synced: ${added.length} added, ${updated.length} updated, ${tickets.length} in the store.`,
-      [...header.map((cell) => cell.padEnd(10)), "title"].join(" "),
+      [...header.map((cell, i) => cell.padEnd(i ? 10 : 20)), "title"].join(" "),
       ...tickets.map(row),
     ].join("\n");
   } finally {

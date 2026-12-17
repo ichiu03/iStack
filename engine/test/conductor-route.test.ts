@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { fakeGh, issue, world } from "../../test-support/github-fake.ts";
+import { FAKE_REPO, fakeGh, issue, world } from "../../test-support/github-fake.ts";
 import { ROUTES, type SyncResult } from "../src/api.ts";
 import { openStore } from "../src/conductor/store.ts";
 import type { Gh } from "../src/gh.ts";
@@ -56,7 +56,14 @@ describe(`POST ${ROUTES.conductorSync}`, () => {
     const body = (await res.json()) as SyncResult;
     expect(body.added).toEqual([7]);
     expect(body.tickets).toEqual([
-      expect.objectContaining({ number: 7, type: "docs", risk: "low", size: "S", state: "new" }),
+      expect.objectContaining({
+        repo: FAKE_REPO,
+        number: 7,
+        type: "docs",
+        risk: "low",
+        size: "S",
+        state: "new",
+      }),
     ]);
   });
 
@@ -68,7 +75,7 @@ describe(`POST ${ROUTES.conductorSync}`, () => {
     const first = await engine();
     await sync(first);
     const store = openStore(ticketsFile);
-    store.setState(7, "awaiting_approval", new Date());
+    store.setState(FAKE_REPO, 7, "awaiting_approval", new Date());
     store.close();
     await new Promise((done) => servers[0].close(done));
     servers = [];
@@ -95,14 +102,16 @@ describe("pnpm conductor sync", () => {
     ]);
     await writeFile(join(dir, "list.json"), list);
     await mkdir(bin);
-    await writeFile(join(bin, "gh"), `#!/bin/sh\ncat "${join(dir, "list.json")}"\n`);
+    const repo = JSON.stringify({ nameWithOwner: "owner/repo" });
+    const script = `#!/bin/sh\n[ "$1" = repo ] && echo '${repo}' || cat "${join(dir, "list.json")}"\n`;
+    await writeFile(join(bin, "gh"), script);
     await chmod(join(bin, "gh"), 0o755);
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, ISTACK_DB: ticketsFile };
     const cli = join(REPO, "engine", "src", "conductor", "cli.ts");
     const run = () => promisify(execFile)(process.execPath, [cli, "sync"], { env });
     const { stdout } = await run();
     expect(stdout).toContain("1 added, 0 updated, 1 in the store");
-    expect(stdout).toMatch(/#7 +new +open +docs +low +S +Fix the docs/);
+    expect(stdout).toMatch(/owner\/repo#7 +new +open +docs +low +S +Fix the docs/);
     expect((await run()).stdout).toContain("0 added, 0 updated");
   });
 });

@@ -1,6 +1,6 @@
 // The conductor's ticket store: SQLite through node:sqlite, on the user's machine, never in the
 // repo. Rows are never deleted. Schema and states: docs/architecture.md, "Conductor".
-import { mkdirSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -28,7 +28,8 @@ export type Change = "added" | "updated" | "unchanged";
  */
 const MIGRATIONS = [
   `CREATE TABLE tickets (
-    number INTEGER PRIMARY KEY,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
     title TEXT NOT NULL,
     type TEXT,
     risk TEXT,
@@ -37,11 +38,14 @@ const MIGRATIONS = [
     github TEXT NOT NULL,
     filed_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (repo, number)
   ) STRICT`,
 ];
 
 const FACTS = ["title", "type", "risk", "size", "github", "filed_at"] as const;
+/** How long a connection waits on another's lock before failing. */
+const BUSY_MS = 5000;
 
 /** The store's file: ISTACK_DB if set, else ~/.istack/conductor.db. */
 export function storePath(env: NodeJS.ProcessEnv = process.env): string {
@@ -49,86 +53,131 @@ export function storePath(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export interface TicketStore {
-  /** Every ticket, by number. */
+  /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
-  ticket(number: number): Ticket | undefined;
+  ticket(repo: string, number: number): Ticket | undefined;
   /** Adds or updates a ticket's facts; updated_at moves only when one of them changed. */
   upsert(facts: TicketFacts, now: Date): Change;
   /** Moves a ticket along `TRANSITIONS`; throws on any other move. */
-  setState(number: number, to: TicketState, now: Date): Ticket;
+  setState(repo: string, number: number, to: TicketState, now: Date): Ticket;
   /** Runs `work` in one transaction: all of it lands, or none. */
   transaction<T>(work: () => T): T;
   close(): void;
 }
 
-function migrate(db: DatabaseSync, file: string): void {
-  const { user_version: version } = db.prepare("PRAGMA user_version").get() as {
-    user_version: number;
-  };
-  if (version > MIGRATIONS.length) {
-    throw new Error(
-      `${file} has schema version ${version}; this engine knows ${MIGRATIONS.length}`,
-    );
-  }
-  for (let next = version; next < MIGRATIONS.length; next++) {
-    db.exec("BEGIN IMMEDIATE");
-    db.exec(MIGRATIONS[next]);
-    db.exec(`PRAGMA user_version = ${next + 1}`);
+function schemaVersion(db: DatabaseSync): number {
+  return (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+}
+
+function transaction<T>(db: DatabaseSync, work: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = work();
     db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Applies missing migrations under the write lock, re-reading the version once it holds it. */
+function migrate(db: DatabaseSync, file: string): void {
+  const check = (version: number) => {
+    if (version > MIGRATIONS.length) {
+      throw new Error(
+        `${file} has schema version ${version}; this engine knows ${MIGRATIONS.length}`,
+      );
+    }
+  };
+  const seen = schemaVersion(db);
+  check(seen);
+  if (seen === MIGRATIONS.length) return;
+  transaction(db, () => {
+    const version = schemaVersion(db);
+    check(version);
+    for (const migration of MIGRATIONS.slice(version)) db.exec(migration);
+    db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`);
+  });
+}
+
+/** Creates the file readable by the user only; SQLite gives its -wal and -shm files that mode. */
+function privateFile(file: string): void {
+  mkdirSync(dirname(file), { recursive: true });
+  closeSync(openSync(file, "a", 0o600));
+  chmodSync(file, 0o600);
+}
+
+/**
+ * Switches to WAL. SQLite fails the switch at once, without waiting, while another connection
+ * is writing in the old journal mode (a fresh store opened by several processes at once), so
+ * this retries until BUSY_MS has passed.
+ */
+function useWal(db: DatabaseSync): void {
+  const deadline = Date.now() + BUSY_MS;
+  for (;;) {
+    try {
+      db.exec("PRAGMA journal_mode = WAL");
+      return;
+    } catch (error) {
+      const busy = (((error as { errcode?: number }).errcode ?? 0) & 0xff) === 5; // SQLITE_BUSY
+      if (!busy || Date.now() > deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+}
+
+function connect(file: string): DatabaseSync {
+  if (file !== ":memory:") privateFile(file);
+  // The engine and `pnpm conductor` may both have it open: wait for each other's writes.
+  const db = new DatabaseSync(file, { timeout: BUSY_MS });
+  try {
+    useWal(db);
+    migrate(db, file);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
   }
 }
 
 /** Opens (creating if need be) the store at `file`; `:memory:` gives a throwaway one. */
 export function openStore(file: string): TicketStore {
-  if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
-  // The engine and `pnpm conductor` may both have it open: wait for each other's writes.
-  const db = new DatabaseSync(file, { timeout: 5000 });
-  db.exec("PRAGMA journal_mode = WAL");
-  migrate(db, file);
-  const one = db.prepare("SELECT * FROM tickets WHERE number = ?");
-  const all = db.prepare("SELECT * FROM tickets ORDER BY number");
+  const db = connect(file);
+  const key = "WHERE repo = :repo AND number = :number";
+  const one = db.prepare(`SELECT * FROM tickets ${key}`);
+  const all = db.prepare("SELECT * FROM tickets ORDER BY repo, number");
   const insert = db.prepare(
-    `INSERT INTO tickets (number, title, type, risk, size, state, github, filed_at, created_at,
-      updated_at) VALUES (:number, :title, :type, :risk, :size, 'new', :github, :filed_at, :now,
-      :now)`,
+    `INSERT INTO tickets (repo, number, title, type, risk, size, state, github, filed_at,
+      created_at, updated_at) VALUES (:repo, :number, :title, :type, :risk, :size, 'new',
+      :github, :filed_at, :now, :now)`,
   );
   const update = db.prepare(
     `UPDATE tickets SET title = :title, type = :type, risk = :risk, size = :size,
-      github = :github, filed_at = :filed_at, updated_at = :now WHERE number = :number`,
+      github = :github, filed_at = :filed_at, updated_at = :now ${key}`,
   );
-  const move = db.prepare("UPDATE tickets SET state = ?, updated_at = ? WHERE number = ?");
-  const ticket = (number: number) => one.get(number) as Ticket | undefined;
+  const move = db.prepare(`UPDATE tickets SET state = :to, updated_at = :now ${key}`);
+  const ticket = (repo: string, number: number) => one.get({ repo, number }) as Ticket | undefined;
 
-  const store: TicketStore = {
+  return {
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {
-      const old = ticket(facts.number);
-      if (old && FACTS.every((key) => old[key] === facts[key])) return "unchanged";
+      const old = ticket(facts.repo, facts.number);
+      if (old && FACTS.every((name) => old[name] === facts[name])) return "unchanged";
       (old ? update : insert).run({ ...facts, now: now.toISOString() });
       return old ? "updated" : "added";
     },
-    setState(number, to, now) {
-      const old = ticket(number);
-      if (!old) throw new Error(`no ticket #${number}`);
+    setState(repo, number, to, now) {
+      const old = ticket(repo, number);
+      if (!old) throw new Error(`no ticket ${repo}#${number}`);
       if (!TRANSITIONS[old.state].includes(to)) {
-        throw new Error(`ticket #${number} can't move ${old.state} → ${to}`);
+        throw new Error(`ticket ${repo}#${number} can't move ${old.state} → ${to}`);
       }
-      move.run(to, now.toISOString(), number);
-      return ticket(number) as Ticket;
+      move.run({ repo, number, to, now: now.toISOString() });
+      return ticket(repo, number) as Ticket;
     },
-    transaction(work) {
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        const result = work();
-        db.exec("COMMIT");
-        return result;
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-    },
+    transaction: (work) => transaction(db, work),
     close: () => db.close(),
   };
-  return store;
 }

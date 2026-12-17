@@ -97,24 +97,32 @@ process calls the engine.
 
 ## Conductor
 - Ticket store: SQLite through Node's built-in `node:sqlite`, at `~/.istack/conductor.db`, or
-  `ISTACK_DB`. Never in the repo. WAL mode, so the engine and `pnpm conductor` can both open it;
-  each opens it per use, never at startup.
+  `ISTACK_DB`. Never in the repo. Created 0600 (SQLite gives its `-wal` and `-shm` files the same
+  mode). WAL mode, so the engine and `pnpm conductor` can both open it; each opens it per use,
+  never at startup.
 - Schema: `PRAGMA user_version` counts the migrations applied (`MIGRATIONS` in `store.ts`). Later
-  phases append a migration; a shipped one is never edited. A store newer than the code fails to
-  open, naming its version.
-- `tickets`, one row per issue, keyed by issue `number`: `title`; `type`, `risk`, `size` (from the
-  `type:`, `risk:`, `size:` labels, or null); `state` (the conductor's); `github` (`open`,
-  `closed` or `unlabelled`); `filed_at` (opened on GitHub); `created_at` (first synced);
-  `updated_at` (last change of any field). Rows are never deleted.
+  phases append a migration; a shipped one is never edited. Opening takes the write lock
+  (`BEGIN IMMEDIATE`), re-reads the version inside it and applies only what's missing, so
+  processes opening a fresh store at once don't race. Every connection waits up to 5 s for
+  another's lock; the switch to WAL, which SQLite fails at once while another connection writes,
+  retries for those 5 s. A store newer than the code fails to
+  open, naming its version; a failed open closes its connection.
+- `tickets`, one row per issue, keyed by `(repo, number)` (`repo` is `owner/name`, so more repos
+  need no table rebuild): `title`; `type`, `risk`, `size` (from the `type:`, `risk:`, `size:`
+  labels, or null); `state` (the conductor's); `github` (`open`, `closed`, `unlabelled` or
+  `gone`); `filed_at` (opened on GitHub); `created_at` (first synced); `updated_at` (last change of
+  any field). Rows are never deleted.
 - Later phases add their own tables by migration rather than widening `tickets`: phase 2 a route
   per ticket (agent, model, effort, budget, reason), phase 4 attempts (one per run: agent, effort,
   start and end, outcome, PR, log). Failed attempts are counted from there.
-- Sync (`syncTickets`): lists open issues labelled `status:triage` through `gh issue list`, then
-  `gh issue view`s each ticket the store still has as `open` that the list left out, and sets its
-  `github` to `closed` or `unlabelled`. It writes only GitHub facts (never `state`), all in one
-  transaction after every gh call succeeded, and moves `updated_at` only on a real change, so a
-  second sync changes nothing. A list of 1000 (gh's limit as called) makes it fail rather than
-  miss issues. The engine runs gh in the project folder; `pnpm conductor sync` in the current one.
+- Sync (`syncTickets`) works on the repo `gh repo view` names: it lists that repo's open issues
+  labelled `status:triage` through `gh issue list`, then `gh issue view`s each of its tickets the
+  store still has as `open` that the list left out, and sets its `github` to `closed`,
+  `unlabelled`, or `gone` when gh can't resolve the issue (deleted), keeping the last facts. It
+  writes only GitHub facts (never `state`), all in one transaction after every gh call succeeded,
+  and moves `updated_at` only on a real change, so a second sync changes nothing. A list of 1000
+  (gh's limit as called) makes it fail rather than miss issues. Each gh call times out after 60 s.
+  The engine runs gh in the project folder; `pnpm conductor sync` in the current one.
 - States (`TICKET_STATES` in `api.ts`, moves in `TRANSITIONS`; phase 1 only creates `new`):
 
   | From | To | When (phase) |
@@ -132,9 +140,9 @@ process calls the engine.
   | `needs_user` | `new` | the user fixed the ticket (3) |
 
   - `merged` is final. On engine restart, an orphaned `running` ticket counts as a failed run.
-  - `github` is separate from `state`: a ticket whose issue closed or lost its label keeps its
-    state, and later phases decide what that means for it (a `new` ticket that isn't `open` is
-    simply not routed).
+  - `github` is separate from `state`: a ticket whose issue closed, lost its label or is gone
+    keeps its state, and later phases decide what that means for it (a `new` ticket that isn't
+    `open` is simply not routed).
 
 ## Invariants and boundaries
 - The engine owns state; the app never reads or writes the settings file itself.
