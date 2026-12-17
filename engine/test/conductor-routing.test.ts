@@ -20,7 +20,7 @@ import {
 } from "../src/conductor/store.ts";
 import { syncTickets } from "../src/conductor/sync.ts";
 import { ghPath } from "../src/gh.ts";
-import { parseRoutingTable, readRoutingTable } from "../src/registry.ts";
+import { parseRepo, parseRoutingTable, readRoutingTable } from "../src/registry.ts";
 
 const REGISTRY = resolve(import.meta.dirname, "../../.istack/agents.yaml");
 const T0 = new Date("2026-12-17T10:00:00.000Z");
@@ -153,6 +153,16 @@ describe("fallbacks", () => {
   });
 });
 
+/**
+ * The whole effort rule, written out: high for a retry or high risk; low exactly for risk low and
+ * complexity low; else the user's default, which is never low there (the user, 2026-12-17).
+ */
+function expectedEffort(ticket: Labels, retry: boolean, effort: Effort): Effort {
+  if (retry || ticket.risk === "high") return "high";
+  if (ticket.risk === "low" && ticket.complexity === "low") return "low";
+  return effort === "low" ? "medium" : effort;
+}
+
 describe("effort", () => {
   const LOW = "low (risk low, complexity low)";
   const MEDIUM = "medium (default)";
@@ -163,6 +173,14 @@ describe("effort", () => {
     ["low for low risk and complexity", labels("docs", "low", "S", "low"), false, "low", LOW],
     ["low at size M too, any type", labels("feature", "low", "M", "low"), false, "low", LOW],
     ["not low for medium risk", labels("docs", "medium", "S", "low"), false, "medium", MEDIUM],
+    // The user, 2026-12-17: no rule raises effort for high complexity; that is a judgment call.
+    [
+      "the default for high complexity",
+      labels("feature", "low", "M", "high"),
+      false,
+      "medium",
+      MEDIUM,
+    ],
     [
       "not low for medium complexity",
       labels("docs", "low", "S", "medium"),
@@ -187,23 +205,31 @@ describe("effort", () => {
     const low = await input({}, "low");
     const high = await input({}, "high");
     expect(decideRoute(labels("feature", "medium", "M"), high).route.effort).toBe("high");
-    expect(decideRoute(labels("feature", "medium", "M"), low).route.effort).toBe("low");
+    // The user, 2026-12-17: a default of low applies only to risk low and complexity low.
+    const notLow = decideRoute(labels("feature", "medium", "M"), low).route;
+    expect(notLow.effort).toBe("medium");
+    expect(notLow.reason).toContain(
+      "effort medium (default low is only for risk low, complexity low)",
+    );
+    expect(decideRoute(labels("feature", "low", "M", "medium"), low).route.effort).toBe("medium");
+    expect(decideRoute(labels("feature", "low", "M", "low"), low).route.effort).toBe("low");
     expect(decideRoute(labels("feature", "high", "M"), low).route.effort).toBe("high");
     expect(decideRoute(labels("chore", "low", "S", "low"), high).route.effort).toBe("low");
   });
 
-  it("is never above high, for any labels, retry and default (property)", async () => {
+  it("is low exactly for no retry, risk low and complexity low, whatever the default (property)", async () => {
     const types = ["feature", "bugfix", "chore", "docs", "test", "research", "migration", null];
     const levels = ["low", "medium", "high", null];
+    const defaults = EFFORTS;
     const inputs = new Map(
-      await Promise.all(EFFORTS.map(async (e) => [e, await input({}, e)] as const)),
+      await Promise.all(defaults.map(async (e) => [e, await input({}, e)] as const)),
     );
     const cases = types.flatMap((type) =>
       levels.flatMap((risk) =>
         levels.flatMap((complexity) =>
           ["S", "M"].flatMap((size) =>
             [false, true].flatMap((retry) =>
-              EFFORTS.map((effort) => ({ type, risk, complexity, size, retry, effort })),
+              defaults.map((effort) => ({ type, risk, complexity, size, retry, effort })),
             ),
           ),
         ),
@@ -212,7 +238,8 @@ describe("effort", () => {
     expect(cases).toHaveLength(8 * 4 * 4 * 2 * 2 * 3);
     for (const { retry, effort, ...ticket } of cases) {
       const { route } = decideRoute(ticket, inputs.get(effort) as RoutingInput, retry);
-      expect(EFFORTS, JSON.stringify({ ...ticket, retry, effort })).toContain(route.effort);
+      const context = JSON.stringify({ ...ticket, retry, effort });
+      expect(route.effort, context).toBe(expectedEffort(ticket, retry, effort));
     }
   });
 });
@@ -222,10 +249,29 @@ describe("too big", () => {
     ["L", "size L: too big: split it"],
     ["XL", "size XL: too big: split it"],
     [null, "no size: too big: split it"],
+    ["constructor", "size constructor: too big: split it"],
+    ["toString", "size toString: too big: split it"],
   ])("sends size %s to the user", async (size, reason) => {
     const { state, route } = decideRoute(labels("feature", "low", size), await input());
     expect(state).toBe("needs_user");
     expect(route).toMatchObject({ agent: null, reason });
+  });
+});
+
+describe("repo", () => {
+  it("reads the top-level repo: owner/name", () => {
+    expect(parseRepo("version: 1\nrepo: owner/name.js   # the project\nagents:\n")).toBe(
+      "owner/name.js",
+    );
+  });
+
+  it.each([
+    ["no repo line", "version: 1\n"],
+    ["an owner alone", "repo: owner\n"],
+    ["a quoted value", 'repo: "owner/name"\n'],
+    ["a repo line nested under another key", "agents:\n  repo: owner/name\n"],
+  ])("refuses %s, saying what it needs", (_name, text) => {
+    expect(() => parseRepo(text)).toThrow("needs a `repo: owner/name` line");
   });
 });
 
@@ -251,10 +297,33 @@ describe("routing table", () => {
     expect(table.budgets).toEqual({ S: { minutes: 1, usd: 2 } });
   });
 
+  it("rejects a rule matching on a label other than type, risk or size", () => {
+    const odd = "  - name: r\n    match: {colour: red}\n    agent: a\n    model: default\n";
+    expect(() =>
+      parseRoutingTable(text(`${odd}    fallback: {agent: a, model: default}\n`)),
+    ).toThrow(/rule "r" can match only type, risk, size/);
+  });
+
+  it.each([
+    ["zero minutes", "{minutes: 0, usd: 2}"],
+    ["no usd", "{minutes: 1}"],
+    ["a word for a number", "{minutes: many, usd: 2}"],
+  ])("rejects a budget with %s", (_name, budget) => {
+    const bad = text(`${rule}    fallback: {agent: a, model: default}\n`).replace(
+      "{minutes: 1, usd: 2}",
+      budget,
+    );
+    expect(() => parseRoutingTable(bad)).toThrow(/budget S needs \{minutes: <n>, usd: <n>\}/);
+  });
+
   it("rejects a rule without a fallback, or naming an unknown agent or model", () => {
     expect(() => parseRoutingTable(text(rule))).toThrow(/rule "r".*fallback/);
     const bad = `${rule}    fallback: {agent: b, model: default}\n`;
     expect(() => parseRoutingTable(text(bad))).toThrow(/rule "r".*agent "b"/);
+    const inherited = `${rule}    fallback: {agent: constructor, model: name}\n`;
+    expect(() => parseRoutingTable(text(inherited))).toThrow(/rule "r".*agent "constructor"/);
+    const inheritedModel = `${rule}    fallback: {agent: a, model: toString}\n`;
+    expect(() => parseRoutingTable(text(inheritedModel))).toThrow(/rule "r".*model "toString"/);
     const model = `${rule}    fallback: {agent: a, model: cheap}\n`;
     expect(() => parseRoutingTable(text(model))).toThrow(/rule "r".*model "cheap"/);
   });

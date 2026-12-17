@@ -152,8 +152,11 @@ function toRule(item: Record<string, string>, models: RoutingTable["models"]): R
   const where = `rule "${item.name}"`;
   const fail = (what: string) => new Error(`${FILE}: ${where} ${what}`);
   const known = (agent: string | undefined, model: string | undefined) => {
-    if (!agent || !models[agent]) throw fail(`names agent "${agent}", not under agents:`);
-    if (!model || !models[agent][model]) throw fail(`names model "${model}", not in ${agent}'s`);
+    const agentModels = agent && Object.hasOwn(models, agent) ? models[agent] : undefined;
+    if (!agentModels) throw fail(`names agent "${agent}", not under agents:`);
+    if (!model || !Object.hasOwn(agentModels, model)) {
+      throw fail(`names model "${model}", not in ${agent}'s`);
+    }
   };
   if (!item.match || !item.fallback) throw fail("needs match: and fallback: maps");
   const match = flowMap(item.match, where);

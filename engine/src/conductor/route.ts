@@ -60,7 +60,8 @@ export async function routingInput(registryFile: string, settingsFile: string) {
     readAgentChoices(settingsFile),
     readEffort(settingsFile),
   ]);
-  return { table, unavailable: unavailableAgents(registry, choices), effort } as RoutingInput;
+  const input: RoutingInput = { table, unavailable: unavailableAgents(registry, choices), effort };
+  return input;
 }
 
 const matches = (rule: Rule, ticket: Labels) =>
@@ -76,8 +77,9 @@ function facts(rule: Rule, ticket: Labels): string {
 }
 
 /**
- * High for high risk and retries; low only for risk low and complexity low, at any routable size
- * (a missing `complexity:` label is not low); else the user's default. Never above high.
+ * High for high risk and retries; low for risk low and complexity low, at any routable size (a
+ * missing `complexity:` label is not low); else the user's default, except that low never applies
+ * outside risk low and complexity low, from any source (the user, 2026-12-17). Never above high.
  */
 function effortFor(ticket: Labels, retry: boolean, fallback: Effort): [Effort, string] {
   if (retry) return ["high", "retry"];
@@ -85,8 +87,13 @@ function effortFor(ticket: Labels, retry: boolean, fallback: Effort): [Effort, s
   if (ticket.risk === "low" && ticket.complexity === "low") {
     return ["low", "risk low, complexity low"];
   }
+  if (fallback === "low") return ["medium", "default low is only for risk low, complexity low"];
   return [fallback, "default"];
 }
+
+/** The budget for a size, from the table's own keys only: `size:constructor` finds nothing. */
+const budgetFor = (table: RoutingTable, size: string | null) =>
+  size && Object.hasOwn(table.budgets, size) ? table.budgets[size] : undefined;
 
 const toUser = (reason: string): Decision => ({
   state: "needs_user",
@@ -100,7 +107,7 @@ const toUser = (reason: string): Decision => ({
  */
 export function decideRoute(ticket: Labels, input: RoutingInput, retry = false): Decision {
   const { table, unavailable } = input;
-  const budget = ticket.size ? table.budgets[ticket.size] : undefined;
+  const budget = budgetFor(table, ticket.size);
   if (!budget)
     return toUser(`${ticket.size ? `size ${ticket.size}` : "no size"}: too big: split it`);
   const rule = table.rules.find((one) => matches(one, ticket));

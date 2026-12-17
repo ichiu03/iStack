@@ -28,6 +28,11 @@ export function runGh(): Gh {
     (await promisify(execFile)("gh", args, { env, timeout: GH_TIMEOUT_MS })).stdout;
 }
 
+/** This gh with `-R repo` on every call, so the folder gh runs in never matters. */
+export function forRepo(gh: Gh, repo: string): Gh {
+  return (args) => gh([...args, "-R", repo]);
+}
+
 export interface TicketLabels {
   type: string | null;
   risk: string | null;

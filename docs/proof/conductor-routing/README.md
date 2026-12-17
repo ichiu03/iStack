@@ -52,10 +52,11 @@ not stored, no withdrawal, requeue from any state, complexity ignored or not syn
 | A route per rule; first match wins | `conductor-routing.test.ts` "routing rules": one row per rule in `.istack/agents.yaml`, plus first-match and all-fields cases, and the budget by size |
 | Off and no-adapter fallbacks, reason says so | `conductor-routing.test.ts` "fallbacks": no adapter (the exact reason), switched off in settings, off in the registry |
 | Agent and fallback both unavailable → `needs_user` | `conductor-routing.test.ts` "fallbacks", and `conductor-route.test.ts` "obeys the user's agent switches" |
-| Effort: medium default, high for high risk and retries, low for risk low and complexity low at any size, the user's default, never above high | `conductor-routing.test.ts` "effort", including a property test over every label, retry and default combination |
-| Too big (L, larger, no size) → `needs_user` | `conductor-routing.test.ts` "too big" |
+| Effort: medium default, high for high risk and retries, low exactly for risk low and complexity low at any size (a user default of low gives medium elsewhere), no rule for high complexity, never above high | `conductor-routing.test.ts` "effort", including a property test that checks the whole rule over every label, retry and default combination |
+| Too big (L, larger, no size, or a size naming an inherited property like `constructor`) → `needs_user` | `conductor-routing.test.ts` "too big" |
+| The registry's `repo:`, match keys, budgets, agents and models are checked | `conductor-routing.test.ts` "repo" and "routing table" |
 | Routes stored, state moves, survive a restart | `conductor-routing.test.ts` "routing the store", and `conductor-route.test.ts` "keeps stored routes across an engine restart" |
 | Migration from a v1 store | `conductor-routing.test.ts` "store migration" |
 | Engine route and `pnpm conductor route` | `conductor-route.test.ts` `POST /conductor/route`, `POST /conductor/requeue`, "pnpm conductor route" |
-| `-R` on every gh call; gh found from Finder | `conductor-routing.test.ts` "gh"; the fake gh (`test-support/github-fake.ts`) also refuses any call without `-R` |
+| `-R` on every gh call, the ledger's too; gh found from Finder | `conductor-routing.test.ts` "gh"; the conductor's fake gh (`test-support/github-fake.ts`) and the ledger's (`ledger-record.test.ts`) refuse any call without `-R` |
 | Withdrawal and requeue | `conductor-routing.test.ts` "withdraws ..." and "requeues ..." |

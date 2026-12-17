@@ -21,7 +21,7 @@ process calls the engine.
   line-based files, including the small YAML files (`yamlLines`, shared with `prices.ts`);
   `main.ts` the entry point.
 - `engine/src/gh.ts`: GitHub through `gh` (the `Gh` type both the ledger and the conductor inject,
-  and `ticketLabels`). `engine/src/cli-run.ts`: the shared ending of the command-line tools.
+  `forRepo`, which adds `-R owner/name` to every call, and `ticketLabels`). `engine/src/cli-run.ts`: the shared ending of the command-line tools.
 - `engine/src/conductor/`: the conductor (Layer 3). `store.ts` (the SQLite ticket store, its
   migrations and `TRANSITIONS`), `sync.ts` (GitHub issues into the store), `route.ts` (routing
   and requeueing), `cli.ts` (`pnpm conductor sync|route`).
@@ -117,8 +117,8 @@ process calls the engine.
   open, naming its version; a failed open closes its connection.
 - `tickets`, one row per issue, keyed by `(repo, number)` (`repo` is `owner/name`, so more repos
   need no table rebuild): `title`; `type`, `risk`, `size`, `complexity` (from the `type:`,
-  `risk:`, `size:`, `complexity:` labels, or null; `complexity` came with migration 3); `state` (the conductor's); `github` (`open`, `closed`, `unlabelled` or
-  `gone`); `filed_at` (opened on GitHub); `created_at` (first synced); `updated_at` (last change of
+  `risk:`, `size:`, `complexity:` labels, or null; `complexity` came with migration 3); `state`
+  (the conductor's); `github` (`open`, `closed`, `unlabelled` or `gone`); `filed_at` (opened on GitHub); `created_at` (first synced); `updated_at` (last change of
   any field). Rows are never deleted.
 - `routes` (migration 2), at most one per ticket, same key: `agent`, `model` (the model id),
   `effort`, `minutes` and `usd` (the soft budget), `reason`, `routed_at`. An `awaiting_approval`
@@ -126,10 +126,10 @@ process calls the engine.
   adds attempts (one per run: agent, effort, start and end, outcome, PR, log) by migration;
   failed attempts are counted from there.
 - GitHub: the conductor works on the `repo: owner/name` in `.istack/agents.yaml` (read by the
-  engine at start and by `pnpm conductor` per run), and every gh call names it with `-R`, so the
-  folder gh runs in never matters. gh is looked up on PATH with `/opt/homebrew/bin` and
-  `/usr/local/bin` added (`ghPath` in `gh.ts`), since an app launched from Finder gets only the
-  system PATH.
+  engine at start and by `pnpm conductor` and `pnpm ledger record` per run), and every gh call,
+  the ledger's included, names it with `-R`, so the folder gh runs in never matters. gh is
+  looked up on PATH with `/opt/homebrew/bin` and `/usr/local/bin` added (`ghPath` in `gh.ts`),
+  since an app launched from Finder gets only the system PATH.
 - Sync (`syncTickets`) lists the repo's open issues
   labelled `status:triage` through `gh issue list`, then `gh issue view`s each of its tickets the
   store still has as `open` that the list left out, and sets its `github` to `closed`,
@@ -148,7 +148,10 @@ process calls the engine.
     fallback can't either, the ticket goes to `needs_user`.
   - Effort: high for a retry or high risk; low only for risk low and complexity low, at any
     routable size (no `complexity:` label is not low); otherwise the user's `effort=` (medium
-    when unset). Never above high. Retries come in phase 4 (`decideRoute`'s `retry`).
+    when unset), except that a default of low gives medium there: low never applies outside risk
+    low and complexity low. No rule raises effort for high complexity; that is a judgment call
+    (the user raises it at approval). Never above high. Retries come in phase 4
+    (`decideRoute`'s `retry`).
   - The reason says it all in one line: the labels the rule matched, the rule and its pick, why
     an agent was passed over, the fallback, the effort and why, and the budget. E.g. "type docs,
     size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet → fallback

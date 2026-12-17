@@ -108,8 +108,7 @@ describe("pnpm conductor sync", () => {
     ]);
     await writeFile(join(dir, "list.json"), list);
     await mkdir(bin);
-    const repo = JSON.stringify({ nameWithOwner: "owner/repo" });
-    const script = `#!/bin/sh\n[ "$1" = repo ] && echo '${repo}' || cat "${join(dir, "list.json")}"\n`;
+    const script = `#!/bin/sh\ncat "${join(dir, "list.json")}"\n`;
     await writeFile(join(bin, "gh"), script);
     await chmod(join(bin, "gh"), 0o755);
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, ISTACK_DB: ticketsFile };
