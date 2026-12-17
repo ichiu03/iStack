@@ -1,5 +1,9 @@
 # Tracker port and read-only Jira intake
 
+> **Parked (the user, 2026-12-17):** Jira is only needed for work use, not personal use, so this isn't
+> being built now. One answer is recorded: no status comment on the BA's story. Revisit before using
+> iStack at a workplace with Jira.
+
 Status: design, not built. Build starts once conductor phase 4 (dispatch, budgets, attempts) lands.
 
 ## Why
