@@ -45,7 +45,8 @@ Decisions (2026-12-16):
      approval screen. The user's default effort from the app applies where no rule sets one.
 3. [x] The app shows tickets waiting for approval: ticket, agent, effort, reason and budget. The user
    can approve, reassign the agent or change the effort. Nothing runs without approval.
-4. [ ] An approved ticket runs Claude Code headless in a fresh worktree (`.worktrees/<ticket>`).
+4. [ ] An approved ticket runs Claude Code headless in a private clone of the engine's mirror
+   (`~/.istack/work/<owner>/<repo>/issue-<n>-<attempt>`), never the user's checkout.
    - The worker gets a brief built from the ticket and `AGENTS.md`.
    - It may only do the agreed allowed actions; anything else fails and is reported.
    - Its output streams to a log the app can show.
@@ -73,8 +74,11 @@ Decisions (2026-12-16):
     skip-permissions mode. Web content can carry injected instructions. That is limited, not
     contained: the allowed list matches command text only, so Claude Code's Bash sandbox limits
     what scripts and `node` can write and reach (the worktree, the outbox, the `.git` parts a commit
-    needs; the npm registry only), and nothing merges without review. Still open: WebFetch
-    can put data in a URL, and sandboxed commands can read most of the user's files. See
+    needs; the npm registry only), and nothing merges without review. Since PR #39's fifth
+    review the worker gets an allowlisted environment (no engine token reaches it) and its own
+    temp folder, and can't read Claude Code's shared one. Still open: WebFetch can put data in a
+    URL, sandboxed commands can read the user's files outside the denied list, and a process the
+    worker leaves running that holds nothing in its folders survives the run. See
     `docs/architecture.md`, "Runs".
   - Narrowed in PR #39's review: the worker no longer pushes or runs `gh pr create`. It commits
     and leaves the PR's title and body in its outbox; the engine pushes and opens the PR. Its

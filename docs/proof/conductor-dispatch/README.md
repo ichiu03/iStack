@@ -3,7 +3,8 @@
 Phase 4 of `docs/plans/conductor-v1.md`. A tiny docs ticket, #37 ("Add a short README to
 docs/proof saying what its folders hold"), filed through Alfred, routed, approved and run by the
 engine on real Claude Code (2.1.347, `claude-opus-5-5`, effort low). The engine ran from this
-branch with a temp store, ledger and settings, and the main checkout as `ISTACK_CHECKOUT`.
+branch with a temp store, ledger and settings, and the main checkout as `ISTACK_CHECKOUT` (that
+round's code: runs have used private clones, without that variable, since round 4).
 Paths below are shortened (`~`, `<temp>`); nothing else is edited.
 
 | Attempt | Started (UTC) | Wall clock | Cost | Outcome |

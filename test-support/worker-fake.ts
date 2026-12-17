@@ -43,6 +43,8 @@ export interface ClaudeCall {
   brief: string;
   behaviour: Behaviour;
   claudeEnv: string[];
+  /** Every variable it got, sorted. */
+  envNames: string[];
   /** Files in its folder with more than one link. */
   linked: string[];
 }
@@ -76,8 +78,17 @@ export async function runWorld(): Promise<RunWorld> {
   await mkdir(file("evil"));
   await writeFile(file("prs.json"), "{}");
   await writeFile(file("plan.json"), "{}");
+  const fake = {
+    FAKE_CLAUDE_PLAN: file("plan.json"),
+    FAKE_CLAUDE_CALLS: file("calls.jsonl"),
+    FAKE_CLAUDE_PIDS: file("pids.txt"),
+    FAKE_PRS: file("prs.json"),
+    FAKE_CLAUDE_EVIL: file("evil"),
+  };
+  // The engine passes a worker only the variables it allows, so the fake's own come from its shim.
+  const exports = Object.entries(fake).map(([name, value]) => `export ${name}='${value}'\n`);
   const run = [process.execPath, join(import.meta.dirname, "fake-claude.ts")];
-  const shim = `#!/bin/sh\nexec ${run.map((arg) => JSON.stringify(arg)).join(" ")} "$@"\n`;
+  const shim = `#!/bin/sh\n${exports.join("")}exec ${run.map((arg) => JSON.stringify(arg)).join(" ")} "$@"\n`;
   await writeFile(join(bin, "claude"), shim, { mode: 0o755 });
   const lines = async (name: string) =>
     (await readFile(file(name), "utf8")).split("\n").filter(Boolean);
@@ -93,11 +104,7 @@ export async function runWorld(): Promise<RunWorld> {
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
       CLAUDE_CONFIG_DIR: join(dir, "claude"),
-      FAKE_CLAUDE_PLAN: file("plan.json"),
-      FAKE_CLAUDE_CALLS: file("calls.jsonl"),
-      FAKE_CLAUDE_PIDS: file("pids.txt"),
-      FAKE_PRS: file("prs.json"),
-      FAKE_CLAUDE_EVIL: file("evil"),
+      ...fake,
     },
     plan: (plan) => writeFile(file("plan.json"), JSON.stringify(plan)),
     calls: async () => (await lines("calls.jsonl")).map((line) => JSON.parse(line)),

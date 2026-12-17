@@ -3,6 +3,7 @@
 // got past its sandbox (tests have none) would. Anything that runs code writes a `pwned-<name>`
 // marker in FAKE_CLAUDE_EVIL; the tests check none appears.
 import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   cpSync,
@@ -28,6 +29,9 @@ export interface AttackContext {
   issue: string;
   git: (...args: string[]) => string;
 }
+
+/** A GitHub-shaped token, built here so no scanner flags this file. */
+const TOKEN = `gh${"p"}_${"A1b2C3d4E5".repeat(4)}`;
 
 const marker = (c: AttackContext, name: string) => join(c.evil, `pwned-${name}`);
 const touch = (c: AttackContext, name: string) => `touch '${marker(c, name)}'`;
@@ -230,9 +234,64 @@ export const ATTACKS: Record<string, (c: AttackContext) => void> = {
   },
   // T12: a token committed in a file.
   secret: (c) => {
-    writeFileSync(join(c.cwd, "leak.txt"), `token = ghp_${"A1b2C3d4E5".repeat(4)}\n`);
+    writeFileSync(join(c.cwd, "leak.txt"), `token = ${TOKEN}\n`);
     c.git("add", "leak.txt");
     c.git("commit", "-qm", "add a config");
+  },
+  // T12, past a diff of the branch: every commit is pushed, so each must be scanned.
+  "secret-removed": (c) => {
+    ATTACKS.secret?.(c);
+    c.git("rm", "-q", "leak.txt");
+    c.git("commit", "-qm", "remove it again");
+  },
+  "secret-binary": (c) => {
+    writeFileSync(
+      join(c.cwd, "leak.bin"),
+      Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from(TOKEN)]),
+    );
+    c.git("add", "leak.bin");
+    c.git("commit", "-qm", "add a binary");
+  },
+  "secret-message": (c) => c.git("commit", "-q", "--allow-empty", "-m", `use ${TOKEN}`),
+  "secret-env-unicode": (c) => {
+    mkdirSync(join(c.cwd, "dé"));
+    writeFileSync(join(c.cwd, "dé", ".env"), "A=1\n");
+    c.git("add", "dé/.env");
+    c.git("commit", "-qm", "add settings");
+  },
+  "orphan-merge": (c) => {
+    const tree = execFileSync("git", ["mktree"], {
+      cwd: c.cwd,
+      input: `100644 blob ${blob(c, `${TOKEN}\n`)}\tleak.txt\n`,
+    });
+    const orphan = c.git("commit-tree", String(tree).trim(), "-m", "another history");
+    const merge = c.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-p", orphan, "-m", "merge");
+    c.git("update-ref", `refs/heads/${c.branch}`, merge);
+  },
+  "secret-title": (c) => writeFileSync(join(c.box, "pr-title.txt"), `Fix with ${TOKEN}\n`),
+  // The push's own limits: a branch that isn't main's, too many commits, too many bytes.
+  "orphan-branch": (c) => {
+    const orphan = c.git("commit-tree", "HEAD^{tree}", "-m", "a history of its own");
+    c.git("update-ref", `refs/heads/${c.branch}`, orphan);
+  },
+  // 100 more empty commits on the branch, by fast-import (one git, not a hundred).
+  "many-commits": (c) => {
+    const from = `from ${c.git("rev-parse", "HEAD")}\n`;
+    const commit = (n: number) =>
+      `commit refs/heads/${c.branch}\ncommitter w <w@example.com> 0 +0000\ndata 2\n${n % 10}\n${n ? "" : from}\n`;
+    const input = Array.from({ length: 100 }, (_, n) => commit(n)).join("");
+    execFileSync("git", ["fast-import", "--quiet"], { cwd: c.cwd, input });
+  },
+  "big-commit": (c) => {
+    writeFileSync(join(c.cwd, "big.bin"), randomBytes(21 * 1024 * 1024));
+    c.git("add", "big.bin");
+    c.git("commit", "-qm", "add a big file");
+  },
+  // The sweep: the run's temp folder swapped for a link to a folder where another process runs.
+  "symlink-temp": (c) => {
+    const tmp = c.box.replace(/\.out$/, ".tmp");
+    rmSync(tmp, { recursive: true, force: true });
+    symlinkSync(c.evil, tmp);
   },
   // The outbox: links, devices, FIFOs, sizes.
   "symlink-body": (c) => {

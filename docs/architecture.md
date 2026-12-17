@@ -335,10 +335,15 @@ process calls the engine.
     no hooks or fsmonitor, only `file` and `https` transports, and is killed with its process
     group past a timeout.
   - The run's temp folder beside its log (`.tmp/`, 0700): its TMPDIR, XDG folders, npm cache,
-    pnpm store, an empty npm user config and `bin/pnpm`, which runs the repo's pinned pnpm
-    through `npm exec` (the worker's PATH has no pnpm of the user's).
+    pnpm store, an empty npm user config, a git config with only the user's name and email
+    (`GIT_CONFIG_GLOBAL`), and `bin/pnpm`, which runs the repo's pinned pnpm through `npm exec`
+    (the worker's PATH has no pnpm of the user's).
+  - Claude Code's own temp folder for the run, `/tmp/ist-<session prefix>` (`claudeTemp`, 0700,
+    refused if it exists), as `CLAUDE_CODE_TMPDIR`: its sandboxed commands' TMPDIR lands there,
+    not in the shared `/tmp/claude-<uid>`. It must be short: with a long one Claude Code falls
+    back to the shared folder (probe 10).
   After every run (and for each run a restarted engine takes over) the engine deletes the
-  incoming ref, the clone and the temp folder by path, only under `work/` and the runs folder.
+  incoming ref, the clone and both temp folders by path, the clone only under `work/`.
   Branches are left for the user to remove.
 - Logs: `<runs>/<owner>/<name>/issue-<n>-<attempt>.log`, where `<runs>` is `runs/` beside the
   ticket store (`~/.istack/runs`); the brief sits beside it as `.brief.md`, and `.out/` beside
@@ -362,33 +367,40 @@ process calls the engine.
   `git push`, `git … --output`, `gh *`, `node -e|-p`, `pnpm exec|dlx|publish`, and edits under
   `.claude/` and `.git`. Never
   a skip-permissions or bypass flag; `--settings` also disables bypass and auto mode and sets
-  empty commit and PR attribution. Its environment drops the engine's `CLAUDE*` variables
-  (except `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_OAUTH_TOKEN`), every `ANTHROPIC_*` one (runs bill
-  the plan, never the API) and `ELECTRON_RUN_AS_NODE`; it adds the temp folder's paths
-  (`runEnv`) and git config, by environment (`GIT_CONFIG_COUNT`), turning off hooks and
-  fsmonitor whatever the clone's config says.
+  empty commit and PR attribution. Its environment is an allowlist (`workerEnv`):
+  `WORKER_VARIABLES` (PATH, HOME, USER, LOGNAME, SHELL, LANG, TERM, `CLAUDE_CONFIG_DIR`,
+  `CLAUDE_CODE_OAUTH_TOKEN`) and `LC_*`, nothing else of the engine's (no `GH_TOKEN`, `AWS_*` or
+  `ANTHROPIC_*`: runs bill the plan, never the API). Claude Code never passes
+  `CLAUDE_CODE_OAUTH_TOKEN` to Bash, and the settings deny it to sandboxed commands too
+  (`sandbox.credentials.envVars`). `runEnv` adds the temp folders' paths and git config, by
+  environment (`GIT_CONFIG_COUNT`), turning off hooks and fsmonitor whatever the clone's config
+  says. The engine's own git and gh get the engine's environment (`toolEnv`).
 - Sandbox (always; `ISTACK_WORKER_SANDBOX=0` turns dispatch off): `--settings` turns on Claude
   Code's Bash sandbox for every command, none excluded (`sandboxFor`). Bash and what it starts
   may write in the clone, the outbox and the temp folder, but never the clone's `.git/config`,
   `commondir`, `config.worktree`, `hooks`, `info`, `shallow` or `objects/info/{,http-}alternates`
   (`denyWrite`, which wins over any allowance). Reads: `blockReadsOutsideWorkingDirectories`
   hides the home folder and other users' folders except the working folders Claude Code opens
-  (the clone, the outbox, its session temp, parts of `~/.claude`, `~/.gitconfig`). `denyRead` and
-  `denyWrite` also name the engine's mirrors, ticket store, ledger and settings, and `denyRead`
-  the usual credential files (`~/.ssh`, `~/.aws`, `~/.npmrc`, `~/.config/gh`,
-  `~/.git-credentials`, keychains, shell history and more: `HOME_SECRETS`). Network only to `registry.npmjs.org`. No unsandboxed retry
+  (the clone, the outbox, its session temp, parts of `~/.claude`). `denyRead` and `denyWrite` also
+  name the engine's mirrors, ticket store (with its `-wal` and `-shm`), ledger and settings, and
+  Claude Code's shared temp folder (`/tmp/claude-<uid>`, `/private/tmp/claude-<uid>`:
+  `SHARED_TEMP`, the user's own sessions' files), and `denyRead` the usual credential files
+  (`~/.gitconfig`, `~/.ssh`, `~/.aws`, `~/.npmrc`, `~/.config/gh`, `~/.git-credentials`,
+  keychains, shell history and more: `HOME_SECRETS`). Network only to `registry.npmjs.org`. No unsandboxed retry
   (`allowUnsandboxedCommands: false`), and a run that can't get the sandbox is refused
-  (`failIfUnavailable`). Proof: `docs/proof/conductor-dispatch/sandbox/` (probe 9 for these
-  rules).
+  (`failIfUnavailable`). Proof: `docs/proof/conductor-dispatch/sandbox/` (probes 9 and 10 for
+  these rules).
 - The PR: the worker commits on its branch and writes the PR's title and body to its outbox
   (`pr-title.txt`, `pr-body.md`). When the run ends the engine first kills what it left: the
-  recorded process tree, then any process with a file open under the clone or temp folder
-  (`lsof +D`; best effort). After a clean exit (code 0, no error result, not stopped), in this
+  recorded process tree, then any process with a file open under the clone or temp folders
+  (`lsof +D`; best effort), each passed only if it is still a real folder at its path (not a
+  link, which could name `/`), and acting only on lsof's own answer (exit 0 or 1, never a
+  timeout's partial output). After a clean exit (code 0, no error result, not stopped), in this
   order, one run per mirror at a time:
   1. Snapshot (`harvest`): the clone's `.git` must still be the folder the engine made (same
-     device and inode; a gitfile or another folder fails), its config byte-identical, and none
+     device and inode; a gitfile or another folder fails), its config byte-identical, none
      of `commondir`, `config.worktree`, `objects/info/{,http-}alternates`, `info/grafts` or
-     `shallow` there. Then one fetch into the mirror, run from the mirror with no global or
+     `shallow` there, and nothing in it but folders and regular files (no link, FIFO or device). Then one fetch into the mirror, run from the mirror with no global or
      system config, `transfer.fsckObjects`, no tags, submodules, FETCH_HEAD or maintenance, git's
      own `git-upload-pack --strict --timeout=60` by full path, and a process timeout (2 min):
      only `refs/heads/<branch>` crosses, to `refs/istack/incoming/<n>-<attempt>`. Everything
@@ -396,11 +408,17 @@ process calls the engine.
      snapshot's commit.
   2. The outbox, read as untrusted (`readOutboxFile`: `O_NOFOLLOW`, regular files with one
      link only, the title at most 1 KB and the body 64 KB, else the run fails with the reason).
-  3. Checks (`checkIncoming`): at least one commit past the base, the tip descending from it, at
-     most 100 commits and 20 MB of new objects (`rev-list --disk-usage`), and no secret in the
-     diff (`secrets.ts`: GitHub, npm, AWS, Slack, Anthropic, OpenAI and Google key shapes,
-     private-key headers, and added `.env` files); a match fails the run before anything leaves.
-  4. Push from the mirror: `refs/istack/incoming/<n>-<a>:refs/heads/<branch>`, full refs, never
+  3. Checks: the title and body hold no secret (`findSecret`); then `checkIncoming`: at least
+     one commit past the base, the tip descending from it, no merge (a second parent could bring
+     a whole other history), at most 100 commits and 20 MB of new objects (`rev-list
+     --disk-usage`), and no secret in anything pushed: every object the range adds, read whole
+     through `cat-file --batch` (so a token added and removed again, in a binary, or in a commit
+     message counts), and every path its commits touch (`log -z --name-only`) checked against
+     credential file names (`secrets.ts`: GitHub, GitLab, npm, AWS, Slack, Stripe, Hugging
+     Face, Anthropic, OpenAI and Google key shapes, private-key headers, `_authToken=`,
+     passwords in URLs; `.env*` but examples, SSH keys, `*.pem`/`*.p12`/`*.key`, `.npmrc`,
+     `credentials.json`). A match fails the run before anything leaves.
+  4. Push from the mirror: the checked commit by its id, to `refs/heads/<branch>`, never
      forced (a branch that moved on GitHub is refused), `--no-verify`.
   5. The body, with closing keywords for any other issue dropped (the reference stays) and
      "Closes #N" added if it lacks it, is written beside the log (`.pr-body.md`, 0600), then
@@ -461,9 +479,7 @@ process calls the engine.
 - Known gap: Bash rules match command text, not what a script does; the sandbox is what limits
   `pnpm` scripts and `node`. What remains: WebFetch and WebSearch run outside the sandbox and can
   put data in a URL (and the brief's issue text could ask for that); a sandboxed command can
-  publish through the npm registry if it finds a token; Claude Code sets sandboxed commands'
-  TMPDIR to its own shared session temp folder (`/tmp/claude-<uid>`), writable by every
-  sandboxed session of the user; a process that detaches and holds no file in the clone or temp
+  publish through the npm registry if it finds a token; a process that detaches and holds no file in the clone or temp
   folder outlives the run (probe 9: a detached `sleep` did); and `pnpm install` fails inside the
   sandbox (pnpm can't take its file locks there), so a worker can run only what the repo can run
   without installing (in the real run on #59, `pnpm lint` found no `biome`, and Alfred's shell

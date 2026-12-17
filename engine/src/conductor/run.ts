@@ -7,8 +7,8 @@
 // docs/architecture.md, "Runs".
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { createWriteStream, type WriteStream } from "node:fs";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { chmod, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import type { Attempt, RoutedTicket, RunOutcome } from "../api.ts";
@@ -20,6 +20,7 @@ import { type RunLimits, readRunLimits } from "../registry.ts";
 import { buildBrief } from "./brief.ts";
 import {
   claudeArgs,
+  claudeTemp,
   denial,
   deniedActions,
   logLines,
@@ -30,7 +31,7 @@ import {
   runTemp,
   type StreamEvent,
   sandboxFor,
-  workerEnv,
+  toolEnv,
   workerScripts,
 } from "./claude-worker.ts";
 import type { Owner } from "./dispatch.ts";
@@ -48,6 +49,7 @@ import {
   serial,
 } from "./isolation.ts";
 import { decideRoute, routingInput } from "./route.ts";
+import { findSecret } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
 
 export const NEEDS_USER_LABEL = "status:needs-user";
@@ -139,6 +141,14 @@ const alive = (pid: number) => {
 
 const run = async (command: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string) =>
   (await promisify(execFile)(command, args, { env, cwd, timeout: 120_000 })).stdout;
+
+/** Whether `path` is a folder itself, not a link to one, and resolves to where it says. */
+async function isRealFolder(path: string): Promise<boolean> {
+  const info = await lstat(path).catch(() => null);
+  if (!info?.isDirectory()) return false;
+  const parent = await realpath(dirname(path)).catch(() => "");
+  return (await realpath(path).catch(() => null)) === join(parent, basename(path));
+}
 
 /** Every process below `pid`, by parent pid: Claude Code's Bash commands sit in other groups. */
 async function descendants(pid: number): Promise<number[]> {
@@ -324,7 +334,7 @@ export class Runner {
   async #launch(live: Live, ticket: RoutedTicket, body: string): Promise<ChildProcess> {
     const { attempt, hard } = live;
     const { deps } = this;
-    const clone = await isolatedClone(deps.isolation, attempt, workerEnv(deps.env));
+    const clone = await isolatedClone(deps.isolation, attempt, toolEnv(deps.env));
     live.clone = clone;
     const scripts = workerScripts(await scriptsIn(clone.dir));
     const agents = await readFile(`${clone.dir}/AGENTS.md`, "utf8").catch(() => null);
@@ -332,9 +342,10 @@ export class Runner {
     const brief = buildBrief({ attempt, title, body, agents, hardMultiplier: hard, scripts });
     await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief, { mode: 0o600 });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
+    const store = deps.storeFile;
     const engineFiles = [
       deps.isolation.mirrorsDir,
-      deps.storeFile,
+      ...[store, `${store}-wal`, `${store}-shm`],
       deps.ledgerFile,
       deps.settingsFile,
     ];
@@ -344,7 +355,7 @@ export class Runner {
       live,
       `run ${id(attempt)}: claude in ${clone.dir} on ${attempt.branch} from ${clone.base}`,
     );
-    const env = runEnv(deps.env, clone.tmp, clone.dir);
+    const env = runEnv(deps.env, clone.tmp, clone.dir, attempt.session);
     const child = spawn("claude", args, { cwd: clone.dir, env, detached: true });
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
@@ -483,7 +494,7 @@ export class Runner {
     const { attempt } = live;
     await this.#sweep(live);
     const pr = await this.#pr(live, exit);
-    const left = await discard(this.deps.isolation, attempt, workerEnv(this.deps.env));
+    const left = await discard(this.deps.isolation, attempt, toolEnv(this.deps.env));
     if (left) this.#write(live, `couldn't remove its clone: ${left}`);
     const verdict = judge(live, exit, pr);
     const ended_at = this.#now().toISOString();
@@ -535,20 +546,26 @@ export class Runner {
   /**
    * Kills what the run left running before anything of it is read: its tree's SIGKILL now, and
    * any process with a file or folder open in its clone or temp folder (`lsof +D`), which finds
-   * a daemon that left the tree. Best effort: a process that holds nothing there survives until
-   * runs get a container.
+   * a daemon that left the tree. Only folders that are still the real folders at those paths (the
+   * worker could swap one for a link to `/`, and lsof would list every process), and only on
+   * lsof's own answer (exit 0, or 1 for none), never a timeout's partial one. Best effort: a
+   * process that holds nothing there survives until runs get a container.
    */
   async #sweep(live: Live): Promise<void> {
     if (live.tree) signal(live.tree, "SIGKILL", live.tree);
     const { attempt } = live;
+    const dirs = [];
+    for (const dir of [attempt.worktree, runTemp(attempt.log), claudeTemp(attempt.session)]) {
+      if (await isRealFolder(dir)) dirs.push("+D", dir);
+    }
+    if (!dirs.length) return;
     // One lsof for both folders, the user's own processes only, no name lookups: lsof reads
     // every process's files, which takes seconds on a busy machine.
     const user = ["-a", "-u", String(process.getuid?.() ?? "")];
-    const dirs = ["+D", attempt.worktree, "+D", runTemp(attempt.log)];
     const lsof = ["-t", "-n", "-P", "-w", ...user, ...dirs];
     const pids = await promisify(execFile)("lsof", lsof, { timeout: 15_000 }).then(
       (out) => out.stdout,
-      (error) => String(error.stdout ?? ""), // 1 when it finds none
+      (error) => (error.code === 1 && !error.killed ? String(error.stdout ?? "") : ""),
     );
     const found = pids
       .split("\n")
@@ -569,7 +586,7 @@ export class Runner {
   async #openPr(live: Live): Promise<number | null> {
     const { attempt, clone } = live;
     if (!clone) throw new Error("it has no clone");
-    const env = workerEnv(this.deps.env);
+    const env = toolEnv(this.deps.env);
     const files = prFiles(attempt.log);
     const asked = await serial(mirrorOf(this.deps.isolation, attempt.repo), async () => {
       const tip = await harvest(clone, attempt, env, this.#timing.fetchMs ?? TIMING.fetchMs);
@@ -577,8 +594,11 @@ export class Runner {
       const body = await readOutboxFile(files.body, PR_LIMITS.body);
       if (body === null) return null;
       const wrote = (await readOutboxFile(files.title, PR_LIMITS.title)) ?? "";
+      const secret = findSecret(`${wrote}\n${body}`);
+      if (secret)
+        throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
       await checkIncoming(clone, tip, env);
-      await pushIncoming(clone, attempt, env);
+      await pushIncoming(clone, attempt, tip, env);
       return { body, title: (wrote.split("\n")[0]?.trim() || live.title).slice(0, 256) };
     });
     if (!asked) return null;

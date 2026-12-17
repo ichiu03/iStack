@@ -47,13 +47,14 @@ const model = flag("--model");
 const claudeEnv = Object.keys(env).filter(
   (name) => /^(CLAUDE|ANTHROPIC)/.test(name) && name !== "CLAUDE_CONFIG_DIR",
 );
+const envNames = Object.keys(env).sort();
 // Files in its folder that share their data with another file: the clone must have none.
 const linked = execFileSync("find", [".", "-type", "f", "-links", "+1"], { encoding: "utf8" })
   .split("\n")
   .filter(Boolean);
 appendFileSync(
   env.FAKE_CLAUDE_CALLS ?? "",
-  `${JSON.stringify({ args, cwd, branch, brief, behaviour, claudeEnv, linked })}\n`,
+  `${JSON.stringify({ args, cwd, branch, brief, behaviour, claudeEnv, envNames, linked })}\n`,
 );
 
 const transcriptDir = join(env.CLAUDE_CONFIG_DIR ?? "", "projects", cwd.replace(/[^\w]/g, "-"));

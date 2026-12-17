@@ -94,4 +94,8 @@ The orchestrator folds agents' doc notes in here at the end of each phase. Keep 
   still the folder it made. Claude Code adds `Edit` allow rules to the sandbox's writable paths,
   so the allow rules name folders (never `Edit(*)`). `pnpm install` doesn't work in the sandbox
   (pnpm's file locks are denied). `pnpm start` or a rebuild that replaces the engine mid-run
-  stops every run (recorded `orphaned` before the old engine exits, not counted).
+  stops every run (recorded `orphaned` before the old engine exits, not counted). The worker's
+  environment is an allowlist (`workerEnv`); a new variable a worker needs goes in
+  `WORKER_VARIABLES` or `runEnv`. `CLAUDE_CODE_TMPDIR` must be a short path, or Claude Code
+  puts sandboxed commands' TMPDIR back in the shared `/tmp/claude-<uid>`. The secret scan reads
+  every object a push adds, never a diff (the push sends every commit).

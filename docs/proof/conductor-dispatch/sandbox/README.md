@@ -68,11 +68,35 @@ port listening on 127.0.0.1.
   seems to deny file locks. A worker can run what the repo runs without installing; installing
   in the sandbox is an open question.
 
+### Probe 10: the round-5 environment and temp folder (`probe-10*`)
+After the fourth review (the worker inherited the engine's whole environment, and sandboxed
+commands shared Claude Code's temp folder, `/tmp/claude-501`, with the user's own sessions),
+`probe-10.ts` built a clone with the engine's `isolatedClone`, `sandboxFor`, `claudeArgs` and
+`runEnv`, added a decoy variable denied through `sandbox.credentials.envVars`, and had a headless
+`claude` (2.1.347, `claude-sonnet-5`) run a `node` script in the sandbox, then commit.
+
+- 10a (`probe-10a.txt`, the engine's settings before this fix): the decoy and
+  `CLAUDE_CODE_OAUTH_TOKEN` were absent, and the variables were only the allowed ones plus Claude
+  Code's and the sandbox's own (no engine token). `~/.gitconfig`: `EPERM`; the commit still took
+  the user's name and email from the run's own `GIT_CONFIG_GLOBAL`. But the script's TMPDIR was
+  `/tmp/claude-501`, and it listed `/tmp/claude-501/s` (82 entries), read a file in another
+  session's scratchpad and wrote one there.
+- 10b (`probe-10b.txt`): `CLAUDE_CODE_TMPDIR` set to a folder in the run's temp, and
+  `/tmp/claude-501` denied. Every read and write there was refused, but Claude Code ignored the
+  long override for sandboxed commands (its docs: "a short fallback `$TMPDIR` under the system
+  default when your override is a long path"), so every Bash call failed writing its working-folder
+  file under `/tmp/claude-501`.
+- 10c (`probe-10c.txt`): `CLAUDE_CODE_TMPDIR=/tmp/ist-<id>` (short). The script's TMPDIR was
+  `/tmp/ist-<id>/claude-501`, writable; `/tmp/claude-501` and the other session's files: `EPERM`;
+  every Bash call and the commit worked. The engine now does this: `claudeTemp(session)`, made
+  `0700` when the clone is (and refused if it exists), denied nothing else, removed with the run.
+
 ## The real run
 Ticket #53 (a copy of #37: "Add a short README to docs/proof saying what its folders hold"),
 filed with Alfred's `file-drafts.sh`, synced, routed, approved and run through the engine's HTTP
 routes. The engine ran from this branch (commit b94faf4) with a temp store, ledger and settings
-on a free port, and the main checkout as `ISTACK_CHECKOUT`, so the worktree and its `.git` were
+on a free port, and the main checkout as `ISTACK_CHECKOUT` (that round's code; private clones
+replaced worktrees and the variable in round 4), so the worktree and its `.git` were
 under `~`, outside the sandbox's temp folder.
 
 | Attempt | Started (UTC) | Wall clock | Cost | Outcome |
@@ -137,6 +161,9 @@ outside Claude Code's writable temp.
 
 ## Decision
 Workers run only in the sandbox (`ISTACK_WORKER_SANDBOX=0` turns dispatch off). It didn't break
-what the worker needs: commits and the npm registry. Pushing and opening the PR moved to the
-engine, outside the sandbox, so the keychain isn't needed inside it; after the second review the
-worker has no gh at all, and the engine runs git from the checkout, not the worktree.
+what the worker needs: commits and the npm registry (`pnpm install` aside, a follow-up). Pushing
+and opening the PR are the engine's, outside the sandbox, so the keychain isn't needed inside it;
+the worker has no gh at all. Each run works in a private clone of the engine's mirror, never the
+user's checkout, and the engine runs git only from the mirror. The worker gets an allowlisted
+environment (no engine token), its own temp folder for Claude Code, and no read of Claude Code's
+shared temp or `~/.gitconfig`.

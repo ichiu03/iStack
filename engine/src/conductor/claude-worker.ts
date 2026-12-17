@@ -41,6 +41,7 @@ export const CLONE_GIT_DENIED = [
  * hides the home folder from sandboxed commands; these stay hidden whatever re-opens it.
  */
 export const HOME_SECRETS = [
+  ".gitconfig",
   ".ssh",
   ".gnupg",
   ".aws",
@@ -68,16 +69,35 @@ export const HOME_SECRETS = [
  * The run's sandbox: besides its clone (its working folder) and outbox, it may write and read
  * only its own temp folder `tmp`; never the clone's CLONE_GIT_DENIED; and it can neither read nor
  * write the engine's own state (`engineFiles`: the mirrors, the ticket store, the ledger, the
- * settings), wherever it is, nor read HOME_SECRETS.
+ * settings), wherever it is, nor read HOME_SECRETS. Nor Claude Code's shared temp folder
+ * (SHARED_TEMP), which holds the user's own sessions' files: the run's Claude Code has its own
+ * (claudeTemp).
  */
 export function sandboxFor(clone: string, tmp: string, engineFiles: string[]): Sandbox {
   return {
     allowWrite: [tmp],
-    denyWrite: [...CLONE_GIT_DENIED.map((name) => `${clone}/.git/${name}`), ...engineFiles],
+    denyWrite: [
+      ...CLONE_GIT_DENIED.map((name) => `${clone}/.git/${name}`),
+      ...engineFiles,
+      ...SHARED_TEMP,
+    ],
     allowRead: [tmp],
-    denyRead: [...engineFiles, ...HOME_SECRETS.map((name) => `~/${name}`)],
+    denyRead: [...engineFiles, ...HOME_SECRETS.map((name) => `~/${name}`), ...SHARED_TEMP],
   };
 }
+
+/** Claude Code's default temp folder, shared by every session of this user. */
+export const SHARED_TEMP = ["/tmp", "/private/tmp"].map(
+  (dir) => `${dir}/claude-${process.getuid?.()}`,
+);
+
+/**
+ * The run's own temp folder for Claude Code (`CLAUDE_CODE_TMPDIR`; it adds `claude-<uid>`), so
+ * its sandboxed commands' TMPDIR is there, not in SHARED_TEMP. Short on purpose: with a long
+ * override Claude Code falls back to the shared folder (probe 10). From the session id, so a
+ * restarted engine can remove it.
+ */
+export const claudeTemp = (session: string) => `/tmp/ist-${session.slice(0, 8)}`;
 
 /** The one host sandboxed Bash may reach: the npm registry, for `pnpm install`. */
 export const SANDBOX_HOSTS = ["registry.npmjs.org"];
@@ -109,6 +129,7 @@ export function workerSettings(sandbox: Sandbox): string {
       autoAllowBashIfSandboxed: false,
       filesystem: sandbox,
       network: { allowedDomains: SANDBOX_HOSTS },
+      credentials: { envVars: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", mode: "deny" }] },
     },
   });
 }
@@ -248,24 +269,44 @@ export function claudeArgs(
   ];
 }
 
-/** Variables the worker keeps although their names say Claude: its config, and its login. */
-const KEPT = new Set(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"]);
+/**
+ * The environment for the engine's own tools (git, gh): the engine's, without Electron's
+ * run-as-Node switch, with the folders gh and claude install to added to PATH, since an app
+ * launched from Finder has only the system PATH.
+ */
+export function toolEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const { ELECTRON_RUN_AS_NODE: _, ...rest } = env;
+  return { ...rest, PATH: [ghPath(env.PATH), join(homedir(), ".local", "bin")].join(delimiter) };
+}
 
 /**
- * The worker's environment: the engine's, minus Claude Code's own session variables (an engine
- * started from a Claude Code session would pass them on), every `ANTHROPIC_` one (an API key or
- * endpoint: runs bill the user's plan, never the API) and Electron's run-as-Node switch, with the
- * folders gh and claude install to added to PATH, since an app launched from Finder has only the
- * system PATH. Node's own fetch uses the sandbox's network proxy only when told to.
+ * The only variables a worker gets from the engine (plus `LC_*`), so no token in the engine's
+ * environment (`GH_TOKEN`, `AWS_*`, an API key) reaches it. `CLAUDE_CODE_OAUTH_TOKEN` is claude's
+ * own login where it signs in that way; Claude Code never passes it to Bash or hooks (docs:
+ * https://code.claude.com/docs/en/env-vars, "What the subprocess environment scrub removes"),
+ * and the sandbox denies it to sandboxed commands as well (workerSettings).
+ */
+export const WORKER_VARIABLES = [
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "LANG",
+  "TERM",
+  "CLAUDE_CONFIG_DIR",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+];
+
+/**
+ * The worker's environment: WORKER_VARIABLES and `LC_*` from toolEnv, nothing else (none of
+ * Claude Code's session variables, no `ANTHROPIC_` key: runs bill the user's plan, never the
+ * API). Node's own fetch uses the sandbox's network proxy only when told to.
  */
 export function workerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const dropped = (name: string) =>
-    name === "ELECTRON_RUN_AS_NODE" ||
-    name.startsWith("ANTHROPIC_") ||
-    (name.startsWith("CLAUDE") && !KEPT.has(name));
-  const kept = Object.entries(env).filter(([name]) => !dropped(name));
-  const path = [ghPath(env.PATH), join(homedir(), ".local", "bin")].join(delimiter);
-  return { ...Object.fromEntries(kept), PATH: path, NODE_USE_ENV_PROXY: "1" };
+  const passed = (name: string) => WORKER_VARIABLES.includes(name) || name.startsWith("LC_");
+  const kept = Object.entries(toolEnv(env)).filter(([name]) => passed(name));
+  return { ...Object.fromEntries(kept), NODE_USE_ENV_PROXY: "1" };
 }
 
 /**
@@ -276,10 +317,16 @@ export function workerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * config says, to run no hooks and no fsmonitor. Claude Code sets its sandboxed commands' TMPDIR
  * to its own session temp folder whatever this says (probe 9).
  */
-export function runEnv(env: NodeJS.ProcessEnv, tmp: string, clone: string): NodeJS.ProcessEnv {
+export function runEnv(
+  env: NodeJS.ProcessEnv,
+  tmp: string,
+  clone: string,
+  session: string,
+): NodeJS.ProcessEnv {
   const base = workerEnv(env);
   return {
     ...base,
+    CLAUDE_CODE_TMPDIR: claudeTemp(session),
     PATH: [join(tmp, "bin"), base.PATH].join(delimiter),
     pnpm_config_workspace_dir: clone,
     TMPDIR: join(tmp, "tmp"),
@@ -289,6 +336,7 @@ export function runEnv(env: NodeJS.ProcessEnv, tmp: string, clone: string): Node
     XDG_STATE_HOME: join(tmp, "state"),
     COREPACK_HOME: join(tmp, "corepack"),
     NPM_CONFIG_USERCONFIG: join(tmp, "npmrc"),
+    GIT_CONFIG_GLOBAL: join(tmp, "gitconfig"),
     npm_config_cache: join(tmp, "npm-cache"),
     pnpm_config_store_dir: join(tmp, "pnpm-store"),
     GIT_CONFIG_COUNT: "2",

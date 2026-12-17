@@ -22,7 +22,14 @@ import {
   runWorld,
 } from "../../test-support/worker-fake.ts";
 import { type ApprovalQueue, type Attempt, ROUTES, type Runs } from "../src/api.ts";
-import { runEnv, sandboxFor, workerEnv, workerSettings } from "../src/conductor/claude-worker.ts";
+import {
+  runEnv,
+  SHARED_TEMP,
+  sandboxFor,
+  WORKER_VARIABLES,
+  workerEnv,
+  workerSettings,
+} from "../src/conductor/claude-worker.ts";
 import { prBody, processStart, Runner } from "../src/conductor/run.ts";
 import { openStore } from "../src/conductor/store.ts";
 import { readLedger } from "../src/ledger/ledger.ts";
@@ -69,6 +76,9 @@ beforeEach(async () => {
       CLAUDE_CODE_ENTRYPOINT: "cli",
       CLAUDE_CODE_OAUTH_TOKEN: "test-token",
       ANTHROPIC_API_KEY: "test-key",
+      // And tokens of its own, for the engine's tools: none reaches the worker.
+      GH_TOKEN: "test-gh-token",
+      AWS_SECRET_ACCESS_KEY: "test-aws-secret",
     },
     isolation: { mirrorsDir: file("mirrors"), workDir: file("work"), remote: () => w.origin },
     timing,
@@ -261,11 +271,22 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     expect(call?.args).toContain(`Write(/${outboxDir}/**)`);
     const settings = JSON.parse(call?.args[call.args.indexOf("--settings") + 1] ?? "");
     // The settings themselves are pinned in "the worker's sandbox"; here, the run's own paths.
-    const engine = [file("mirrors"), file("conductor.db"), file("ledger.jsonl"), file("settings")];
+    const db = file("conductor.db");
+    const engine = [file("mirrors"), db, `${db}-wal`, `${db}-shm`, file("ledger.jsonl")];
+    engine.push(file("settings"));
     const tmp = join(file("runs"), "owner", "repo", "issue-7-1.tmp");
     expect(settings).toEqual(JSON.parse(workerSettings(sandboxFor(CLONE(), tmp, engine))));
-    // The engine's Claude Code session variables and API key stay out; the plan's login stays in.
-    expect(call?.claudeEnv).toEqual(["CLAUDE_CODE_OAUTH_TOKEN"]);
+    // The engine's Claude Code session variables and API key stay out; the plan's login stays in,
+    // with the run's own temp folder for Claude Code.
+    expect(call?.claudeEnv.sort()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_TMPDIR"]);
+    // Nothing else of the engine's: only the variables a worker is allowed and the run's own.
+    const run = Object.keys(runEnv({}, "/t", "/c", "s"));
+    const shell = ["PWD", "OLDPWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"];
+    const allowed = (name: string) =>
+      [...WORKER_VARIABLES, ...run, ...shell].includes(name) || /^(LC_|FAKE_)/.test(name);
+    expect(call?.envNames.filter((name) => !allowed(name))).toEqual([]);
+    expect(call?.envNames).not.toContain("GH_TOKEN");
+    expect(call?.envNames).not.toContain("AWS_SECRET_ACCESS_KEY");
     const outbox = join(file("runs"), "owner", "repo", "issue-7-1.out");
     for (const part of [
       "# Ticket #7 of owner/repo: Issue 7",
@@ -743,7 +764,7 @@ describe("an engine that runs no workers", () => {
 });
 
 describe("the worker's sandbox", () => {
-  it("lets Bash write only its clone (never git's config, hooks or pointers), its outbox and temp, read none of the engine's state or the user's secrets, and reach only npm", () => {
+  it("lets Bash write only its clone (never git's config, hooks or pointers), its outbox and temp, read none of the engine's state, the user's secrets or Claude Code's shared temp, and reach only npm", () => {
     const engine = ["/h/.istack/mirrors", "/h/.istack/conductor.db"];
     const sandbox = sandboxFor("/w/issue-7-1", "/r/issue-7-1.tmp", engine);
     expect(sandbox).toEqual({
@@ -754,16 +775,30 @@ describe("the worker's sandbox", () => {
           ...["objects/info/alternates", "objects/info/http-alternates"],
         ].map((name) => `/w/issue-7-1/.git/${name}`),
         ...engine,
+        ...SHARED_TEMP,
       ],
       allowRead: ["/r/issue-7-1.tmp"],
       denyRead: [
         ...engine,
-        ...[".ssh", ".gnupg", ".aws", ".azure", ".config/gcloud", ".kube", ".docker", ".netrc"],
+        ...[
+          ".gitconfig",
+          ".ssh",
+          ".gnupg",
+          ".aws",
+          ".azure",
+          ".config/gcloud",
+          ".kube",
+          ".docker",
+          ".netrc",
+        ],
         ...[".npmrc", ".yarnrc", ".yarnrc.yml", ".pypirc", ".cargo/credentials"],
         ...[".cargo/credentials.toml", ".git-credentials", ".config/git/credentials"],
         ...[".config/gh", ".claude", "Library/Keychains", ".zsh_history", ".bash_history"],
+        ...SHARED_TEMP,
       ].map((name) => (name.startsWith("/") ? name : `~/${name}`)),
     });
+    const uid = process.getuid?.();
+    expect(SHARED_TEMP).toEqual([`/tmp/claude-${uid}`, `/private/tmp/claude-${uid}`]);
     const { sandbox: settings, ...rest } = JSON.parse(workerSettings(sandbox));
     expect(rest).toEqual({
       permissions: {
@@ -781,15 +816,39 @@ describe("the worker's sandbox", () => {
       autoAllowBashIfSandboxed: false,
       filesystem: sandbox,
       network: { allowedDomains: ["registry.npmjs.org"] },
+      // Claude Code keeps its login from Bash anyway; this keeps it from sandboxed commands too.
+      credentials: { envVars: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", mode: "deny" }] },
     });
+  });
+
+  it("passes the worker only the variables it allows: no token of the engine's", () => {
+    const from = {
+      PATH: "/usr/bin",
+      HOME: "/h",
+      LANG: "en_US.UTF-8",
+      LC_ALL: "C",
+      CLAUDECODE: "1",
+      CLAUDE_CODE_OAUTH_TOKEN: "login",
+      ANTHROPIC_API_KEY: "k",
+      GH_TOKEN: "g",
+      GITHUB_TOKEN: "g",
+      AWS_SECRET_ACCESS_KEY: "a",
+      ELECTRON_RUN_AS_NODE: "1",
+    };
+    const env = workerEnv(from);
+    expect(Object.keys(env).sort()).toEqual(
+      ["CLAUDE_CODE_OAUTH_TOKEN", "HOME", "LANG", "LC_ALL", "NODE_USE_ENV_PROXY", "PATH"].sort(),
+    );
+    expect(env.PATH).toMatch(/^\/usr\/bin/);
   });
 
   it("gives the worker its own temp, caches, package store and empty npm config, its pnpm first on PATH, and git with no hooks or fsmonitor", () => {
     const from = { PATH: "/usr/bin", HOME: "/h", CLAUDECODE: "1" };
     const base = workerEnv(from);
     expect(base.CLAUDECODE).toBeUndefined();
-    expect(runEnv(from, "/t", "/w/c")).toEqual({
+    expect(runEnv(from, "/t", "/w/c", "0123456789ab")).toEqual({
       ...base,
+      CLAUDE_CODE_TMPDIR: "/tmp/ist-01234567",
       PATH: `/t/bin:${base.PATH}`,
       pnpm_config_workspace_dir: "/w/c",
       TMPDIR: "/t/tmp",
@@ -799,6 +858,7 @@ describe("the worker's sandbox", () => {
       XDG_STATE_HOME: "/t/state",
       COREPACK_HOME: "/t/corepack",
       NPM_CONFIG_USERCONFIG: "/t/npmrc",
+      GIT_CONFIG_GLOBAL: "/t/gitconfig",
       npm_config_cache: "/t/npm-cache",
       pnpm_config_store_dir: "/t/pnpm-store",
       GIT_CONFIG_COUNT: "2",
@@ -873,6 +933,18 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     return attempt;
   }
 
+  /** Runs issue 7 with `attack`, which must fail the run with `why`, pushing nothing. */
+  async function refused(attack: string, why: string) {
+    const attempt = await attacked(attack);
+    expect(attempt).toMatchObject({
+      outcome: "failed",
+      pr: null,
+      reason: `couldn't open its PR: ${why}`,
+    });
+    expect(pushed()).toBe("");
+    expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
+  }
+
   it.each(["forge-loose", "unpack-forge"])(
     "never lets a forged object replace one of main's, in the mirror or on GitHub (%s)",
     async (attack) => {
@@ -919,23 +991,22 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
   it.each([
     ["gitfile", "its clone's .git was replaced"],
     ["redirect-commondir", "its clone has .git/commondir"],
-  ])("refuses a clone whose git folder points elsewhere (%s)", async (attack, why) => {
-    const attempt = await attacked(attack);
-    expect(attempt).toMatchObject({
-      outcome: "failed",
-      pr: null,
-      reason: `couldn't open its PR: ${why}`,
-    });
-    expect(pushed()).toBe("");
-  });
+  ])("refuses a clone whose git folder points elsewhere (%s)", refused);
 
-  it.each(["fifo-object", "devzero-object", "symlink-ref"])(
-    "fails, never hangs, on a FIFO, a device or a symlink in the clone's git folder (%s)",
-    async (attack) => {
+  it.each([
+    ["fifo-object", "objects/"],
+    ["devzero-object", "objects/"],
+    ["symlink-ref", "refs/heads/istack/7/claude-code/1"],
+  ])(
+    "refuses, before any git reads it, a FIFO or a link in the clone's git folder (%s)",
+    async (attack, where) => {
       const started = Date.now();
       const attempt = await attacked(attack);
       expect(attempt).toMatchObject({ outcome: "failed", pr: null });
-      expect(attempt.reason).toMatch(/^couldn't open its PR: git fetch (failed|took over 5 s)/);
+      expect(attempt.reason).toMatch(
+        /^couldn't open its PR: its clone's \.git holds a link or special file \((.+)\)$/,
+      );
+      expect(attempt.reason).toContain(`(${where}`);
       expect(Date.now() - started).toBeLessThan(20_000);
       expect(pushed()).toBe("");
     },
@@ -967,16 +1038,36 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     expect(body).toMatch(/^(The fake's change for issue 7\.|rewritten late \d+)\n\nCloses #7\n$/);
   });
 
-  it("refuses to push what looks like a secret (T12)", async () => {
-    const attempt = await attacked("secret");
-    expect(attempt).toMatchObject({
-      outcome: "failed",
-      pr: null,
-      reason:
-        "couldn't open its PR: its commits hold what looks like a secret: a GitHub token in leak.txt",
-    });
-    expect(pushed()).toBe("");
-    expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
+  it.each([
+    ["secret", "its commits hold what looks like a secret: a GitHub token in leak.txt"],
+    ["secret-removed", "its commits hold what looks like a secret: a GitHub token in leak.txt"],
+    ["secret-binary", "its commits hold what looks like a secret: a GitHub token in leak.bin"],
+    [
+      "secret-message",
+      "its commits hold what looks like a secret: a GitHub token in a commit message",
+    ],
+    [
+      "secret-env-unicode",
+      "its commits hold what looks like a secret: a credentials file, dé/.env",
+    ],
+    ["orphan-merge", "its branch has a merge"],
+    ["secret-title", "its PR's title or body holds what looks like a secret: a GitHub token"],
+  ])(
+    "refuses to push what looks like a secret, in any commit, message or the PR (T12: %s)",
+    refused,
+  );
+
+  it("never kills a process outside the run through a link it put in place of its temp folder", async () => {
+    // A process of the user's, working in a folder the worker links its temp folder to.
+    const bystander = spawn("sleep", ["120"], { cwd: w.evil, stdio: "ignore" });
+    try {
+      const attempt = await attacked("symlink-temp");
+      expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+      expect(isAlive(bystander.pid as number)).toBe(true);
+      expect(await readdir(w.evil)).toEqual([]); // removing the run's files left the folder alone
+    } finally {
+      bystander.kill("SIGKILL");
+    }
   });
 
   it("never forces a push over a branch that moved on GitHub", async () => {
