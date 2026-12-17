@@ -63,7 +63,12 @@ function randomLine(r: ReturnType<typeof random>): LedgerLine {
 }
 
 describe("ledger file", () => {
-  it("round-trips any valid row exactly through write and read (property, 500 cases)", async () => {
+  // Each case is a real append: four file-system calls, each a round trip through Node's thread
+  // pool. About 0.2 s alone, but up to 4.2 s with other agents' tests running (load average 50-110
+  // on 8 cores), close to Vitest's 5 s, so it gets 20 s.
+  it("round-trips any valid row exactly through write and read (property, 500 cases)", {
+    timeout: 20_000,
+  }, async () => {
     const r = random(20261216);
     const file = join(await tempDir(), "ledger.jsonl");
     const written = Array.from({ length: 500 }, () => randomLine(r));

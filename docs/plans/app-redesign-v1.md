@@ -7,7 +7,8 @@
   Follows system light/dark.
 - **Warmth (B):** B's plain-language reason box and its quick open-card approve / send back, inside
   C's inspector; B's friendlier type, spacing and motion (stamp on approve, undo toast).
-- Mockups: `docs/design/direction-c.html`, `docs/design/direction-b.html`.
+- Mockups: `docs/design/direction-cb.html` is the combined target (the user, 2026-12-17: keep C's
+  terracotta accent, not B's indigo). Sources: `direction-c.html`, `direction-b.html`.
 
 **Starts after** conductor phase 4 (PR #39) merges, since both change the approval screen and phase 4
 adds the run log the Running station shows.
