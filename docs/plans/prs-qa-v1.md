@@ -10,7 +10,7 @@ Goals are the confirmed ones in `docs/plans/layer-goals.md`, Layers 5 and 6.
 - Workflow pieces each get their own workflow file, so parallel work doesn't collide in `ci.yml`.
 
 ## Pieces
-- [ ] **A. PR template** (risk low, review light). `.github/pull_request_template.md` with the
+- [x] **A. PR template** (risk low, review light). `.github/pull_request_template.md` with the
   seven Layer 5 sections in order: What and why; Done criteria and proof; Proof table; Screenshots
   or video; Test changes; Risk and rollback; Out of scope. The proof table and screenshots
   sections say CI fills them in and the agent must not. Proof: `grep '^## '` shows the seven in
