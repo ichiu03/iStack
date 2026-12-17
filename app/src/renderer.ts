@@ -9,6 +9,7 @@ import type {
 import { loadApprovals } from "./approvals.ts";
 import type { IstackBridge } from "./bridge.ts";
 import type { EngineConnection, LedgerView } from "./engine-client.ts";
+import "./nav.ts";
 
 type ConnectionSource = EngineConnection["source"];
 
@@ -73,17 +74,24 @@ function showVoice(settings: Settings): void {
   voiceHint.textContent = settings.voice === "unset" ? "Not set yet: Alfred will ask." : "";
 }
 
-function agentSwitch({ name, enabled }: AgentSwitches["agents"][number]): HTMLLabelElement {
-  const label = document.createElement("label");
-  const input = document.createElement("input");
-  const text = document.createElement("span");
-  label.className = "setting";
-  input.type = "checkbox";
-  input.checked = enabled;
+/** One agent's card: its name and switch (the label names the checkbox), and whether it takes work. */
+function agentSwitch({ name, enabled }: AgentSwitches["agents"][number]): HTMLDivElement {
+  const card = Object.assign(document.createElement("div"), { className: "set" });
+  const label = Object.assign(document.createElement("label"), { className: "set-top" });
+  const track = Object.assign(document.createElement("span"), { className: "sw" });
+  const input = Object.assign(document.createElement("input"), {
+    type: "checkbox",
+    checked: enabled,
+  });
+  const knob = document.createElement("i");
+  const note = document.createElement("small");
   input.dataset.agent = name;
-  text.textContent = name;
-  label.append(input, text);
-  return label;
+  knob.setAttribute("aria-hidden", "true");
+  note.textContent = enabled ? "Takes work" : "Off for now";
+  track.append(input, knob);
+  label.append(Object.assign(document.createElement("span"), { textContent: name }), track);
+  card.append(label, note);
+  return card;
 }
 
 function showAgents(saved: AgentSwitches): void {
@@ -100,7 +108,7 @@ function showEffort(saved: EffortSetting): void {
   effort.disabled = false;
 }
 
-function cell(tag: "p" | "th" | "td", text: string, className = ""): HTMLElement {
+function cell(tag: keyof HTMLElementTagNameMap, text: string, className = ""): HTMLElement {
   const element = document.createElement(tag);
   element.textContent = text;
   element.className = className;
@@ -122,7 +130,23 @@ function reportView({ heading, notes, columns, sections }: LedgerReport): HTMLEl
     for (const row of section.rows) body.insertRow().append(...row.map((text) => cell("td", text)));
     return table;
   });
-  return [title, ...notes.map((note) => cell("p", note, "hint")), ...tables];
+  const overall = sections[0]?.rows[0];
+  const figures = overall ? [kpis(columns, overall)] : [];
+  return [title, ...notes.map((note) => cell("p", note, "hint")), ...figures, ...tables];
+}
+
+/** The Overall row as tiles, dollars in the accent; a bracketed figure shows as previous. */
+function kpis(columns: string[], overall: string[]): HTMLElement {
+  const tiles = columns.slice(1).map((column, i) => {
+    const [, now, before] = /^(.*) \((.*)\)$/.exec(overall[i + 1] ?? "") ?? ["", overall[i + 1]];
+    const tile = cell("div", "", column === "dollars" ? "kpi lead" : "kpi");
+    tile.append(cell("b", now ?? "", "kpi-value"), cell("span", column, "kpi-label"));
+    if (before !== undefined) tile.append(cell("span", `previous ${before}`, "kpi-before"));
+    return tile;
+  });
+  const strip = cell("div", "", "kpis");
+  strip.append(...tiles);
+  return strip;
 }
 
 function ledgerState(view: LedgerView): [string, HTMLElement[] | string] {
