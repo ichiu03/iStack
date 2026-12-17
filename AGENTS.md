@@ -8,8 +8,9 @@ rule says when it applies and why.
 - `docs/vision.md`: what iStack is for, non-goals, decisions. The source of truth.
 - `docs/plans/layer-goals.md`: each layer's goal, why and done criteria, in the user's words.
 - `.github/ISSUE_TEMPLATE/ticket.yml`: the ticket format. Your ticket is your brief.
-- `.github/pull_request_template.md`: the PR format, seven sections. Open your PR without `--body`
-  so it pre-fills, then fill in every section except Proof table and Screenshots or video, which
+- `.github/pull_request_template.md`: the PR format, seven sections. Open your PR with
+  `gh pr create --body-file .github/pull_request_template.md` (a headless `gh` refuses to open one
+  without a body), then fill in every section except Proof table and Screenshots or video, which
   CI posts as a PR comment.
 - `.istack/agents.yaml` and `.istack/risk.yaml`: agent registry, budgets and risk rules.
 
