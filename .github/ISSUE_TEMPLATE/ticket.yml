@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         State outcomes, not methods. The agent gets this ticket plus `AGENTS.md`, nothing else, so link context rather than pasting it.
-        Headings here are the ticket schema: Alfred files bodies with the same `###` sections, and labels are derived from Type, Risk and Size.
+        Headings here are the ticket schema: Alfred files bodies with the same `###` sections, and labels are derived from Type, Risk, Complexity and Size.
   - type: dropdown
     id: type
     attributes:
@@ -84,6 +84,21 @@ body:
     attributes:
       label: Risk reason
       description: Which rule in `.istack/risk.yaml` matched.
+    validations:
+      required: true
+  - type: dropdown
+    id: complexity
+    attributes:
+      label: Complexity
+      description: How much the worker must work out, not size. Score the signals in Alfred's SKILL.md (Rate complexity).
+      options: [low, medium, high]
+    validations:
+      required: true
+  - type: input
+    id: complexity_reason
+    attributes:
+      label: Complexity reason
+      description: The signals present and their points, e.g. "B, C, E (3)", or "none (0)".
     validations:
       required: true
   - type: dropdown

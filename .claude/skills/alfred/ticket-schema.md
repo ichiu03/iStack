@@ -18,7 +18,7 @@ any order; filing swaps it for the real issue number. `file-drafts.sh` derives l
 sections on the first line (section=label prefix) and adds the fixed labels on the second, which
 the form also applies:
 
-Label sections: Type=type, Risk=risk, Size=size
+Label sections: Type=type, Risk=risk, Complexity=complexity, Size=size
 Fixed labels: status:triage
 
 ```markdown
@@ -63,6 +63,12 @@ clashes and how they were settled.>
 
 ### Risk reason
 <Which rule in `.istack/risk.yaml` matched. Check every path in Files likely touched against its `paths` lists first, then the areas. The highest match wins; when unsure, go up a level. `file-drafts.sh` refuses a draft whose Risk is below a path rule it matches.>
+
+### Complexity
+<low | medium | high>, from the signals in SKILL.md's "Rate complexity". Not size: how much the worker must work out.
+
+### Complexity reason
+<The signals present with their points and total, e.g. "B, C, E (3): script, test and prompt; six cases; the user runs it live", or "none (0)".>
 
 ### Size
 <S | M>. S is under an hour of human work, M is a few hours; anything bigger gets split.

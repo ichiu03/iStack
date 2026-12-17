@@ -8,12 +8,17 @@ rule says when it applies and why.
 - `docs/vision.md`: what iStack is for, non-goals, decisions. The source of truth.
 - `docs/plans/layer-goals.md`: each layer's goal, why and done criteria, in the user's words.
 - `.github/ISSUE_TEMPLATE/ticket.yml`: the ticket format. Your ticket is your brief.
+- `.github/pull_request_template.md`: the PR format, seven sections. Open your PR with
+  `gh pr create --body-file .github/pull_request_template.md` (a headless `gh` refuses to open one
+  without a body), then fill in every section except Proof table and Screenshots or video, which
+  CI posts as a PR comment.
 - `.istack/agents.yaml` and `.istack/risk.yaml`: agent registry, budgets and risk rules.
 
 ## Commands
 Run all four before you push; CI runs the same ones.
-- `pnpm install`, then `pnpm test` (unit), `pnpm lint` (Biome and `tsc`), `pnpm dupes`
-  (duplicate code; any clone fails), `pnpm e2e` (builds, then drives the Electron app).
+- `pnpm install`, then `pnpm test` (unit, plus Alfred's shell tests), `pnpm lint` (Biome and
+  `tsc`), `pnpm dupes` (duplicate code; any clone fails), `pnpm e2e` (builds, then drives the
+  Electron app).
 - Tests must never touch the real `~/.istack/`: set `ISTACK_SETTINGS` and `ISTACK_ENGINE_PORT`
   to a temp file and a free port, using `test-support/helpers.ts` like the existing tests.
 - Launch the app only with `ISTACK_NO_FOCUS=1`, so it never pulls the user off their window.

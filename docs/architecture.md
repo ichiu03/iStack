@@ -35,6 +35,9 @@ process calls the engine.
 - `app/static/`: the window's HTML and CSS.
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
+- `.github/`: `workflows/` (CI), `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and
+  `pull_request_template.md` (the seven-section PR body from Layer 5; CI, not the agent, supplies
+  the proof table and screenshots).
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 - `out/`: `pnpm package` output, the packaged `iStack.app`. Not committed. electron-builder (config
   in `package.json` under `build`) puts `dist/`, `app/static/` and `package.json` in the app's
@@ -57,6 +60,9 @@ process calls the engine.
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
 
 - Attempt ledger: `engine/src/ledger/`, see below.
+- Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
+  `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,
+  `complexity:`, `size:` (derived from those sections by `file-drafts.sh`) and `status:triage`.
 - Conductor ticket sync and routing: `engine/src/conductor/`, `engine/src/server.ts`
   (`POST /conductor/sync`, `POST /conductor/route`, `POST /conductor/requeue`),
   `pnpm conductor sync|route`. See "Conductor" below.
