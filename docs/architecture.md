@@ -30,6 +30,12 @@ process calls the engine.
   server only reads it, to serve the report (`buildReport`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
   (`record` and `mark`, with `gh` injected), `report.ts`, `cli.ts`.
+- `engine/src/bench/`: benchmark scoring (`docs/plans/benchmark-v1.md`, phase 3), a command-line
+  tool (`node engine/src/bench/cli.ts report|review`; no `package.json` script, which the test
+  guard protects). `results.ts` (the results file's schema, read and fold, `measureAttempt`
+  through the ledger's reader and price table), `grade.ts` (resolved or not), `stats.ts` (seeded
+  bootstrap, exact sign test), `compare.ts` (per-case pooling, ratios, the decision rule),
+  `report.ts` (the markdown report), `review.ts` and `review-page.ts` (the blinded review timer).
 - `app/src/`: the Electron app. `main.ts` (main process), `engine-client.ts` (find, start and call
   the engine), `preload.cts` (exposes `window.istack`), `bridge.ts` (that bridge's types),
   `renderer.ts` (the window's script), `approvals.ts` (the approval view, loaded by
@@ -107,6 +113,7 @@ process calls the engine.
   If the guard later moves to a GitHub App, keep its key in an environment limited to `main`, not
   in a repo secret that any workflow could read.
 - Attempt ledger: `engine/src/ledger/`, see below.
+- Benchmark scoring and blinded review timer: `engine/src/bench/`, see "Benchmark results" below.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
   `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,
   `complexity:`, `size:` (derived from those sections by `file-drafts.sh`) and `status:triage`.
@@ -126,6 +133,37 @@ process calls the engine.
 - Approval view: `app/static/index.html`, `app/src/approvals.ts`, `engine/src/server.ts`
   (`GET /conductor/queue`; `POST /conductor/approve`, `/unapprove`, `/reassign`, `/effort`,
   `/send-back`, `/requeue`), `engine/src/conductor/approval.ts`. Sync runs sync then route.
+
+## Benchmark results
+- `results.jsonl` beside a bench run's own ledger, never in the repo (the synthetic dry run in
+  `docs/proof/benchmark-v1/` excepted). JSON Lines with `v` (now 1) and `kind`, append-only, read
+  like the ledger: a bad line fails, naming it. Field checks and `checkedLine` are shared with
+  `engine/src/ledger/ledger.ts`.
+  - `attempt` (the harness writes one per attempt): `recorded_at`, `run`, `case` (golden id),
+    `arm` (`istack`, `control` or `shadow`), `repeat` (from 1), `attempt` (1, or 2 for the retry),
+    `hidden_tests`, `suite` and `guard` (`pass` or `fail`), `leak` (the transcript named the fix:
+    void), `verdict` (the reviewer's `ship`, `fix` or `unknown`), `resolved`, `usd`, `tokens`,
+    `wall_clock_s`, `sessions`, `diff` (the final diff's path, relative to the results file, or
+    null), `review_minutes` and `user_verdict` (null as written).
+  - `review` (the review page appends): the attempt's `case`, `arm`, `repeat`, `attempt`, plus
+    `minutes` and the user's `verdict` (`ship`, `fix` or `reject`). Folding sets the attempt's
+    `review_minutes` and `user_verdict` from its latest review.
+- Resolved: hidden tests, suite and guard pass, the reviewer says ship, and no leak. Reading
+  refuses a line whose `resolved` disagrees with `grade`.
+- The ticket is the unit: repeats and retries pool per case and arm; a repeat is resolved when any
+  of its tries is; a case is resolved by an arm when a majority of its repeats are. Cost per
+  correctly shipped ticket is a ratio of sums over cases (dollars over all attempts ÷ resolved
+  repeats; minutes over timed reviews ÷ reviews). Intervals: 90% percentile bootstrap over cases,
+  10,000 resamples, seeded, bounds at mirrored ranks without interpolation (so swapping arms
+  inverts them exactly). Sign test: exact, two-sided, at 0.05; below 6 discordant cases the report
+  says nothing can be significant. Decision: the plan's four clauses with X = 20% (`SAVING`), on
+  minutes when any case is timed in both arms, else dollars; dollars are shown second.
+- Review page: `node engine/src/bench/cli.ts review --results <file> --golden <dir>` serves
+  127.0.0.1 only (Host checked, JSON-only writes, CSP, text inserted as text). It shows 6 cases × 2
+  arms, one resolved attempt each, shuffled from a seed (default: from the run ids, so a restart
+  shows the same sample and skips what's reviewed). The page gets only a position, the ticket and
+  the diff, never the arm. The timer runs server-side from the latest open of a review to its
+  verdict, so a reload restarts it.
 
 ## Settings file
 `~/.istack/settings`, or `ISTACK_SETTINGS`: one `key=value` per line, shared with Alfred's
