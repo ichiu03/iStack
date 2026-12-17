@@ -49,6 +49,10 @@ routes them to the best-fit coding agent, and brings back PRs with proof I revie
 
 ## Gotchas and decisions
 The orchestrator folds agents' doc notes in here at the end of each phase. Keep it short.
+- 2026-12-16: worker worktrees live in `.worktrees/<ticket-slug>` inside the main checkout
+  (gitignored), never as sibling folders in the home folder. The orchestrator creates the worktree
+  and starts the worker session inside it, so transcripts carry the right `gitBranch` for the
+  ledger. Remove a worktree and its local branch once its PR merges.
 - 2026-12-16: the packaged app spawns its engine with `ELECTRON_RUN_AS_NODE=1` from inside
   `app.asar` (`app/src/main.ts`). Never turn off Electron's RunAsNode fuse (`electronFuses`
   in `package.json`), or the packaged engine won't start. The engine imports only `node:`

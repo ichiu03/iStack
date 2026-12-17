@@ -8,3 +8,6 @@ dist/
 test-results/
 playwright-report/
 out/
+
+# Agent worktrees (one per ticket), kept inside the repo so they never clutter the home folder
+.worktrees/
