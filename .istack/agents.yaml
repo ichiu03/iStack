@@ -14,7 +14,7 @@ agents:
     strengths: [feature, bugfix, refactor, test, docs, research]
     isolation: local-worktree
     concurrency: 2
-    cost_kind: unknown   # marginal, list_price or plan_share; set after the cost spike
+    cost_kind: plan_share   # runs on the user's Claude subscription: ledger dollars are API list-price equivalents, not charges
   codex:
     enabled: true
     vendor: openai
