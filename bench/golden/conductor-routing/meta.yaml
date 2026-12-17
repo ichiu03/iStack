@@ -1,0 +1,29 @@
+# A frozen golden case: see bench/golden/README.md. Never edit it; a fix makes a new case id.
+id: conductor-routing
+source_pr: 20
+source_issue: 17
+base_commit: 582ac11e9507d8e375329ed1289d986dc1246bfa
+fix_commit: 8871bf6e48f9d8f0fc58970687ffd7acb606f6b4
+type: feature
+risk: medium
+size: M
+complexity: unlabelled
+frozen: 2026-12-17
+hidden_tests:
+  - node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts
+# The PR's test files at its head commit 7f48303eac619315b0beb363aa31354cb89a1da1, moved under test/__golden__/ with
+# their paths rewritten to point back to where they were; any other change is in notes.
+hidden_test_sources:
+  - engine/test/conductor-route.test.ts -> test/__golden__/conductor-route.test.ts
+  - engine/test/conductor-routing.test.ts -> test/__golden__/conductor-routing.test.ts
+  - engine/test/conductor-store.test.ts -> test/__golden__/conductor-store.test.ts
+  - engine/test/ledger-record.test.ts -> test/__golden__/ledger-record.test.ts
+  - test-support/github-fake.ts -> test/__golden__/github-fake.ts (test helper)
+# Left out of the base suite runs: timing tests that time out on a busy machine.
+flaky_tests:
+  - voice-mode.sh and the engine writing at almost the same moment keep both lines
+ticket_edit: appended an "Interfaces" section naming the modules, exports, routes and settings the hidden tests use
+left_out:
+  - app/test/engine-client.test.ts and engine/test/server.test.ts (the PR's versions already pass at the base commit)
+notes:
+  - The PR's ledger-record test also expects `-R owner/repo` on the ledger's own `gh` calls; the ticket asks it of every conductor call.

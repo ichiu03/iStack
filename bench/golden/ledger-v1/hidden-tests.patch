@@ -1,0 +1,814 @@
+diff --git a/test/__golden__/ledger-fixtures.ts b/test/__golden__/ledger-fixtures.ts
+new file mode 100644
+index 0000000..1325597
+--- /dev/null
++++ b/test/__golden__/ledger-fixtures.ts
+@@ -0,0 +1,104 @@
++// Builders for the ledger tests: Claude Code transcript lines and ledger rows. Transcripts are
++// written into a temp "projects" folder laid out like ~/.claude/projects.
++import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import type { AttemptRow } from "../../engine/src/ledger/ledger.ts";
++
++export async function tempDir(): Promise<string> {
++  return mkdtemp(join(tmpdir(), "istack-test-"));
++}
++
++/** Usage as Claude Code writes it: cache writes split into 5-minute and 1-hour tokens. */
++export function usage(
++  input: number,
++  output: number,
++  read: number,
++  write5m: number,
++  write1h: number,
++) {
++  return {
++    input_tokens: input,
++    output_tokens: output,
++    cache_read_input_tokens: read,
++    cache_creation_input_tokens: write5m + write1h,
++    cache_creation: { ephemeral_5m_input_tokens: write5m, ephemeral_1h_input_tokens: write1h },
++  };
++}
++
++interface LineSpec {
++  ts: string;
++  branch?: string;
++  session?: string;
++}
++
++export function userLine({ ts, branch = "HEAD", session = "s1" }: LineSpec): string {
++  return JSON.stringify({
++    type: "user",
++    timestamp: ts,
++    gitBranch: branch,
++    sessionId: session,
++    message: { role: "user", content: "secret prompt text" },
++  });
++}
++
++export function assistantLine(
++  spec: LineSpec & { id: string; model?: string; effort?: string; usage: object },
++): string {
++  const {
++    ts,
++    branch = "HEAD",
++    session = "s1",
++    id,
++    model = "claude-opus-5-5",
++    effort = "high",
++  } = spec;
++  return JSON.stringify({
++    type: "assistant",
++    timestamp: ts,
++    gitBranch: branch,
++    sessionId: session,
++    effort,
++    message: { id, model, role: "assistant", usage: spec.usage, content: [{ type: "text" }] },
++  });
++}
++
++/** Writes a session transcript (or, with `subagent`, one of its subagent transcripts). */
++export async function writeTranscript(
++  projectsDir: string,
++  session: string,
++  lines: string[],
++  subagent?: string,
++): Promise<string> {
++  const folder = join(projectsDir, "-work-folder");
++  const dir = subagent ? join(folder, session, "subagents") : folder;
++  await mkdir(dir, { recursive: true });
++  const file = join(dir, `${subagent ?? session}.jsonl`);
++  await writeFile(file, `${lines.join("\n")}\n`);
++  return file;
++}
++
++export function attemptRow(over: Partial<AttemptRow> = {}): AttemptRow {
++  return {
++    v: 1,
++    kind: "attempt",
++    recorded_at: "2026-12-16T00:00:00.000Z",
++    ticket: 9,
++    pr: 10,
++    type: "feature",
++    risk: "low",
++    size: "M",
++    agent: "claude-code",
++    models: ["claude-opus-5-5"],
++    effort: ["high"],
++    tokens: { input: 1, output: 2, cache_read: 3, cache_write_5m: 4, cache_write_1h: 5 },
++    usd: 1,
++    started_at: "2026-12-15T00:00:00.000Z",
++    ended_at: "2026-12-15T01:00:00.000Z",
++    wall_clock_s: 3600,
++    outcome: "merged",
++    review_minutes: null,
++    sessions: ["s1"],
++    ...over,
++  };
++}
+diff --git a/test/__golden__/ledger-prices.test.ts b/test/__golden__/ledger-prices.test.ts
+new file mode 100644
+index 0000000..6232488
+--- /dev/null
++++ b/test/__golden__/ledger-prices.test.ts
+@@ -0,0 +1,58 @@
++import { describe, expect, it } from "vitest";
++import { costUsd, loadPrices, parsePrices } from "../../engine/src/ledger/prices.ts";
++
++const TABLE = `# a comment
++source: https://example.com/pricing
++checked: 2026-12-16
++models:
++  model-a:
++    input: 4
++    output: 20
++    cache_write_5m: 5
++    cache_write_1h: 8
++    cache_read: 0.2 # per million
++`;
++
++describe("price table", () => {
++  it("parses the source, the date checked and each model's prices", () => {
++    expect(parsePrices(TABLE)).toEqual({
++      source: "https://example.com/pricing",
++      checked: "2026-12-16",
++      models: {
++        "model-a": { input: 4, output: 20, cache_write_5m: 5, cache_write_1h: 8, cache_read: 0.2 },
++      },
++    });
++  });
++
++  it("loads the repo's table, which carries its source and the date it was checked", async () => {
++    const table = await loadPrices();
++    expect(table.source).toMatch(/^https:\/\/[a-z.]*(anthropic|claude)\.com\//);
++    expect(table.checked).toMatch(/^\d{4}-\d{2}-\d{2}$/);
++    expect(table.models["claude-opus-5-5"]).toBeDefined();
++  });
++
++  it("prices 5-minute and 1-hour cache writes separately", () => {
++    const table = parsePrices(TABLE);
++    const tokens = {
++      input: 1_000_000,
++      output: 1_000_000,
++      cache_read: 1_000_000,
++      cache_write_5m: 1_000_000,
++      cache_write_1h: 2_000_000,
++    };
++    expect(costUsd(table, { "model-a": tokens })).toBeCloseTo(4 + 20 + 0.2 + 5 + 16, 9);
++  });
++
++  it("fails and names a model missing from the table, never guessing", () => {
++    const table = parsePrices(TABLE);
++    const tokens = { input: 1, output: 0, cache_read: 0, cache_write_5m: 0, cache_write_1h: 0 };
++    expect(() => costUsd(table, { "model-z": tokens })).toThrow(/model-z/);
++  });
++
++  it("rejects a table it can't read, naming the line", () => {
++    expect(() => parsePrices(`${TABLE}  model-b\n`)).toThrow(/line 11/);
++    expect(() => parsePrices(TABLE.replace("    output: 20\n", ""))).toThrow(
++      /model-a.*missing output/,
++    );
++  });
++});
+diff --git a/test/__golden__/ledger-record.test.ts b/test/__golden__/ledger-record.test.ts
+new file mode 100644
+index 0000000..15d9024
+--- /dev/null
++++ b/test/__golden__/ledger-record.test.ts
+@@ -0,0 +1,178 @@
++import { readFile } from "node:fs/promises";
++import { join } from "node:path";
++import { describe, expect, it } from "vitest";
++import {
++  assistantLine,
++  tempDir,
++  usage,
++  userLine,
++  writeTranscript,
++} from "./ledger-fixtures.ts";
++import { claudeCodeReader } from "../../engine/src/ledger/claude-code.ts";
++import { foldAttempts, readLedger } from "../../engine/src/ledger/ledger.ts";
++import { parsePrices } from "../../engine/src/ledger/prices.ts";
++import { type Gh, markOutcome, recordAttempt } from "../../engine/src/ledger/record.ts";
++
++const BRANCH = "istack/9/claude-code/1";
++const NOW = new Date("2026-12-17T12:00:00.000Z");
++const PRICES = parsePrices(`source: https://example.com/pricing
++checked: 2026-12-16
++models:
++  claude-opus-5-5:
++    input: 4
++    output: 20
++    cache_write_5m: 5
++    cache_write_1h: 8
++    cache_read: 0.2
++`);
++
++/** A fake `gh` that answers the two queries record makes, for PR 12 closing issue 9. */
++const fakeGh: Gh = async (args) => {
++  const query = args.slice(0, 3).join(" ");
++  if (query === "pr view 12") {
++    return JSON.stringify({
++      headRefName: BRANCH,
++      state: "MERGED",
++      closingIssuesReferences: [{ number: 9 }],
++    });
++  }
++  if (query === "issue view 9") {
++    return JSON.stringify({
++      labels: [
++        { name: "type:feature" },
++        { name: "risk:low" },
++        { name: "status:triage" },
++        { name: "size:M" },
++      ],
++    });
++  }
++  throw new Error(`unexpected gh call: ${args.join(" ")}`);
++};
++
++async function setup(lines?: string[]) {
++  const dir = await tempDir();
++  const projects = join(dir, "projects");
++  await writeTranscript(
++    projects,
++    "s1",
++    lines ?? [
++      userLine({ ts: "2026-12-16T10:00:00Z", branch: BRANCH }),
++      assistantLine({
++        id: "m1",
++        ts: "2026-12-16T10:00:05Z",
++        branch: BRANCH,
++        usage: usage(1000, 2000, 0, 0, 0),
++      }),
++      assistantLine({
++        id: "m1",
++        ts: "2026-12-16T10:00:06Z",
++        branch: BRANCH,
++        usage: usage(1000, 2000, 0, 0, 0),
++      }),
++      assistantLine({
++        id: "m2",
++        ts: "2026-12-16T10:20:00Z",
++        branch: BRANCH,
++        usage: usage(0, 0, 1_000_000, 0, 1_000_000),
++      }),
++    ],
++  );
++  const ledger = join(dir, "ledger.jsonl");
++  const deps = {
++    gh: fakeGh,
++    reader: claudeCodeReader(projects),
++    prices: PRICES,
++    ledger,
++    now: () => NOW,
++  };
++  return { ledger, deps };
++}
++
++describe("ledger record", () => {
++  it("appends one row for the PR's attempt, from its transcripts and gh", async () => {
++    const { ledger, deps } = await setup();
++    await recordAttempt({ pr: 12 }, deps);
++    expect(await readLedger(ledger)).toEqual([
++      {
++        v: 1,
++        kind: "attempt",
++        recorded_at: NOW.toISOString(),
++        ticket: 9,
++        pr: 12,
++        type: "feature",
++        risk: "low",
++        size: "M",
++        agent: "claude-code",
++        models: ["claude-opus-5-5"],
++        effort: ["high"],
++        tokens: {
++          input: 1000,
++          output: 2000,
++          cache_read: 1_000_000,
++          cache_write_5m: 0,
++          cache_write_1h: 1_000_000,
++        },
++        usd: 8.244, // 1000 in at $4, 2000 out at $20, 1M read at $0.20, 1M 1h writes at $8
++        started_at: "2026-12-16T10:00:00.000Z",
++        ended_at: "2026-12-16T10:20:00.000Z",
++        wall_clock_s: 1200,
++        outcome: "merged",
++        review_minutes: null,
++        sessions: ["s1"],
++      },
++    ]);
++  });
++
++  it("stores the user's review minutes when given", async () => {
++    const { ledger, deps } = await setup();
++    await recordAttempt({ pr: 12, reviewMinutes: 7.5 }, deps);
++    expect((await readLedger(ledger))[0]).toMatchObject({ review_minutes: 7.5 });
++  });
++
++  it("never writes a zero-token row: no matching transcript entries makes it fail", async () => {
++    const { ledger, deps } = await setup([
++      assistantLine({ id: "m1", ts: "2026-12-16T10:00:05Z", usage: usage(1, 1, 0, 0, 0) }),
++    ]);
++    await expect(recordAttempt({ pr: 12 }, deps)).rejects.toThrow(/--transcript/);
++    await expect(readFile(ledger)).rejects.toThrow(/ENOENT/);
++  });
++
++  it("fails and names a model the price table doesn't have, writing nothing", async () => {
++    const { ledger, deps } = await setup([
++      assistantLine({
++        id: "m1",
++        ts: "2026-12-16T10:00:05Z",
++        branch: BRANCH,
++        model: "claude-new-9",
++        usage: usage(1, 1, 0, 0, 0),
++      }),
++    ]);
++    await expect(recordAttempt({ pr: 12 }, deps)).rejects.toThrow(/claude-new-9/);
++    await expect(readFile(ledger)).rejects.toThrow(/ENOENT/);
++  });
++});
++
++describe("ledger mark", () => {
++  it("appends an outcome line, and the latest outcome is the attempt's outcome", async () => {
++    const { ledger, deps } = await setup();
++    await recordAttempt({ pr: 12 }, deps);
++    await markOutcome(12, "reverted", deps);
++    const lines = await readLedger(ledger);
++    expect(lines[1]).toEqual({
++      v: 1,
++      kind: "outcome",
++      recorded_at: NOW.toISOString(),
++      pr: 12,
++      outcome: "reverted",
++    });
++    expect(foldAttempts(lines)[0]?.outcome).toBe("reverted");
++    await markOutcome(12, "merged", deps);
++    expect(foldAttempts(await readLedger(ledger))[0]?.outcome).toBe("merged");
++  });
++
++  it("refuses to mark a PR the ledger has no attempt for", async () => {
++    const { ledger, deps } = await setup();
++    await expect(markOutcome(99, "reverted", deps)).rejects.toThrow(/PR 99/);
++    await expect(readFile(ledger)).rejects.toThrow(/ENOENT/);
++  });
++});
+diff --git a/test/__golden__/ledger-report.test.ts b/test/__golden__/ledger-report.test.ts
+new file mode 100644
+index 0000000..8e57be8
+--- /dev/null
++++ b/test/__golden__/ledger-report.test.ts
+@@ -0,0 +1,122 @@
++import { execFile } from "node:child_process";
++import { writeFile } from "node:fs/promises";
++import { join } from "node:path";
++import { promisify } from "node:util";
++import { describe, expect, it } from "vitest";
++import { attemptRow, tempDir } from "./ledger-fixtures.ts";
++import type { LedgerLine } from "../../engine/src/ledger/ledger.ts";
++import { renderReport } from "../../engine/src/ledger/report.ts";
++
++const NOW = new Date("2026-12-20T00:00:00.000Z");
++
++// Current 7-day window: 10, 11 (reverted later) and 12 (no review minutes). Previous: 5.
++// Only "all" reaches 1.
++const LEDGER: LedgerLine[] = [
++  attemptRow({
++    pr: 1,
++    ticket: 1,
++    type: "docs",
++    usd: 1,
++    review_minutes: 2,
++    ended_at: "2026-12-01T10:00:00.000Z",
++  }),
++  attemptRow({ pr: 5, ticket: 5, usd: 3, review_minutes: 6, ended_at: "2026-12-10T10:00:00.000Z" }),
++  attemptRow({
++    pr: 10,
++    ticket: 9,
++    usd: 4,
++    review_minutes: 10,
++    ended_at: "2026-12-15T10:00:00.000Z",
++  }),
++  attemptRow({
++    pr: 11,
++    ticket: 11,
++    type: "bugfix",
++    agent: "codex",
++    usd: 1.5,
++    review_minutes: 5,
++    ended_at: "2026-12-16T10:00:00.000Z",
++  }),
++  attemptRow({
++    pr: 12,
++    ticket: 12,
++    usd: 2,
++    outcome: "closed",
++    ended_at: "2026-12-17T10:00:00.000Z",
++  }),
++  { v: 1, kind: "outcome", recorded_at: "2026-12-18T00:00:00.000Z", pr: 11, outcome: "reverted" },
++];
++
++const LEGEND = [
++  "Shipped: merged and not reverted. Review minutes and dollars: per shipped ticket.",
++  "Revert rate: reverted / merged, target 5% or less. unknown: an attempt has no review minutes.",
++];
++
++describe("ledger report", () => {
++  it("prints the 7-day window against the 7 days before", () => {
++    expect(renderReport(LEDGER, "7d", NOW)).toBe(
++      [
++        "Ledger report: last 7 days (2026-12-13 to 2026-12-20), previous 7 days in brackets",
++        ...LEGEND,
++        "",
++        "Overall",
++        "group  attempts  shipped  review min     dollars        revert rate",
++        "all    3 (1)     1 (1)    unknown (6.0)  $7.50 ($3.00)  50.0% over (0.0% ok)",
++        "",
++        "By agent",
++        "group        attempts  shipped  review min     dollars        revert rate",
++        "claude-code  2 (1)     1 (1)    unknown (6.0)  $6.00 ($3.00)  0.0% ok (0.0% ok)",
++        "codex        1 (0)     0 (0)    n/a (n/a)      n/a (n/a)      100.0% over (n/a)",
++        "",
++        "By ticket type",
++        "group    attempts  shipped  review min     dollars        revert rate",
++        "bugfix   1 (0)     0 (0)    n/a (n/a)      n/a (n/a)      100.0% over (n/a)",
++        "feature  2 (1)     1 (1)    unknown (6.0)  $6.00 ($3.00)  0.0% ok (0.0% ok)",
++      ].join("\n"),
++    );
++  });
++
++  it("prints all time with no previous window", () => {
++    expect(renderReport(LEDGER, "all", NOW)).toBe(
++      [
++        "Ledger report: all time to 2026-12-20, no previous window",
++        ...LEGEND,
++        "",
++        "Overall",
++        "group  attempts  shipped  review min  dollars  revert rate",
++        "all    5         3        unknown     $3.83    25.0% over",
++        "",
++        "By agent",
++        "group        attempts  shipped  review min  dollars  revert rate",
++        "claude-code  4         3        unknown     $3.33    0.0% ok",
++        "codex        1         0        n/a         n/a      100.0% over",
++        "",
++        "By ticket type",
++        "group    attempts  shipped  review min  dollars  revert rate",
++        "bugfix   1         0        n/a         n/a      100.0% over",
++        "docs     1         1        2.0         $1.00    0.0% ok",
++        "feature  3         2        unknown     $4.50    0.0% ok",
++      ].join("\n"),
++    );
++  });
++});
++
++describe("ledger command", () => {
++  const run = promisify(execFile);
++  const cli = join((import.meta.dirname + "/../../engine/test"), "..", "src", "ledger", "cli.ts");
++
++  it("prints the report for the ledger ISTACK_LEDGER names", async () => {
++    const file = join(await tempDir(), "ledger.jsonl");
++    await writeFile(file, LEDGER.map((line) => `${JSON.stringify(line)}\n`).join(""));
++    const env = { ...process.env, ISTACK_LEDGER: file };
++    const { stdout } = await run(process.execPath, [cli, "report", "--window", "all"], { env });
++    expect(stdout).toContain("feature  3         2        unknown     $4.50    0.0% ok");
++  });
++
++  it("rejects a window it doesn't know", async () => {
++    const env = { ...process.env, ISTACK_LEDGER: join(await tempDir(), "ledger.jsonl") };
++    await expect(run(process.execPath, [cli, "report", "--window", "9d"], { env })).rejects.toThrow(
++      /--window must be 7d, 30d or all/,
++    );
++  });
++});
+diff --git a/test/__golden__/ledger-transcript.test.ts b/test/__golden__/ledger-transcript.test.ts
+new file mode 100644
+index 0000000..84777d8
+--- /dev/null
++++ b/test/__golden__/ledger-transcript.test.ts
+@@ -0,0 +1,158 @@
++import { describe, expect, it } from "vitest";
++import {
++  assistantLine,
++  tempDir,
++  usage,
++  userLine,
++  writeTranscript,
++} from "./ledger-fixtures.ts";
++import { claudeCodeReader } from "../../engine/src/ledger/claude-code.ts";
++
++const BRANCH = "istack/9/claude-code/1";
++
++describe("Claude Code transcript reader", () => {
++  it("counts a streamed message once, though it appears on several lines with the same id", async () => {
++    const projects = await tempDir();
++    const streamed = { id: "msg_a", branch: BRANCH, usage: usage(10, 100, 1000, 0, 500) };
++    await writeTranscript(projects, "s1", [
++      userLine({ ts: "2026-12-16T10:00:00Z", branch: BRANCH }),
++      assistantLine({ ...streamed, ts: "2026-12-16T10:00:05Z" }),
++      assistantLine({ ...streamed, ts: "2026-12-16T10:00:06Z" }),
++      assistantLine({ ...streamed, ts: "2026-12-16T10:00:07Z" }),
++      assistantLine({
++        id: "msg_b",
++        branch: BRANCH,
++        ts: "2026-12-16T10:00:30Z",
++        usage: usage(1, 20, 2000, 300, 0),
++      }),
++    ]);
++    const read = await claudeCodeReader(projects).read({ branch: BRANCH });
++    expect(read.tokens).toEqual({
++      input: 11,
++      output: 120,
++      cache_read: 3000,
++      cache_write_5m: 300,
++      cache_write_1h: 500,
++    });
++    expect(read.byModel["claude-opus-5-5"]).toEqual(read.tokens);
++  });
++
++  it("matches only the PR branch's entries, subagent transcripts included", async () => {
++    const projects = await tempDir();
++    await writeTranscript(projects, "s1", [
++      userLine({ ts: "2026-12-16T09:00:00Z", branch: "main" }),
++      assistantLine({
++        id: "m0",
++        ts: "2026-12-16T09:00:01Z",
++        branch: "main",
++        usage: usage(9, 9, 9, 9, 9),
++      }),
++      userLine({ ts: "2026-12-16T10:00:00Z", branch: BRANCH }),
++      assistantLine({
++        id: "m1",
++        ts: "2026-12-16T10:01:00Z",
++        branch: BRANCH,
++        usage: usage(1, 1, 0, 0, 0),
++      }),
++    ]);
++    await writeTranscript(
++      projects,
++      "s1",
++      [
++        assistantLine({
++          id: "m2",
++          ts: "2026-12-16T10:30:00Z",
++          branch: BRANCH,
++          model: "claude-sonnet-5-5",
++          effort: "medium",
++          usage: usage(2, 2, 0, 0, 0),
++        }),
++      ],
++      "agent-x",
++    );
++    const read = await claudeCodeReader(projects).read({ branch: BRANCH });
++    expect(read.tokens.input).toBe(3);
++    expect(read.models).toEqual(["claude-opus-5-5", "claude-sonnet-5-5"]);
++    expect(read.effort).toEqual(["high", "medium"]);
++    expect(read.startedAt).toBe("2026-12-16T10:00:00.000Z");
++    expect(read.endedAt).toBe("2026-12-16T10:30:00.000Z");
++    expect(read.sessions).toEqual(["s1"]);
++  });
++
++  it("reads a named transcript within a time window, whatever its gitBranch says", async () => {
++    const projects = await tempDir();
++    const file = await writeTranscript(projects, "s2", [
++      userLine({ ts: "2026-12-16T10:00:00Z", session: "s2" }),
++      assistantLine({
++        id: "a",
++        ts: "2026-12-16T10:05:00Z",
++        session: "s2",
++        usage: usage(1, 0, 0, 0, 0),
++      }),
++      assistantLine({
++        id: "b",
++        ts: "2026-12-16T11:05:00Z",
++        session: "s2",
++        usage: usage(10, 0, 0, 0, 0),
++      }),
++      assistantLine({
++        id: "c",
++        ts: "2026-12-16T12:05:00Z",
++        session: "s2",
++        usage: usage(100, 0, 0, 0, 0),
++      }),
++    ]);
++    await writeTranscript(
++      projects,
++      "s2",
++      [
++        assistantLine({
++          id: "d",
++          ts: "2026-12-16T11:30:00Z",
++          session: "s2",
++          usage: usage(1000, 0, 0, 0, 0),
++        }),
++      ],
++      "agent-y",
++    );
++    const read = await claudeCodeReader(projects).read({
++      transcript: file,
++      from: new Date("2026-12-16T11:00:00Z"),
++      to: new Date("2026-12-16T12:00:00Z"),
++    });
++    expect(read.tokens.input).toBe(1010);
++    expect(read.startedAt).toBe("2026-12-16T11:05:00.000Z");
++    expect(read.endedAt).toBe("2026-12-16T11:30:00.000Z");
++  });
++
++  it("ignores Claude Code's synthetic error messages", async () => {
++    const projects = await tempDir();
++    await writeTranscript(projects, "s1", [
++      assistantLine({
++        id: "m1",
++        ts: "2026-12-16T10:00:00Z",
++        branch: BRANCH,
++        usage: usage(1, 1, 0, 0, 0),
++      }),
++      assistantLine({
++        id: "m2",
++        ts: "2026-12-16T10:01:00Z",
++        branch: BRANCH,
++        model: "<synthetic>",
++        usage: usage(0, 0, 0, 0, 0),
++      }),
++    ]);
++    const read = await claudeCodeReader(projects).read({ branch: BRANCH });
++    expect(read.models).toEqual(["claude-opus-5-5"]);
++  });
++
++  it("fails loudly when no entry matches, pointing to --transcript and --from/--to", async () => {
++    const projects = await tempDir();
++    await writeTranscript(projects, "s1", [
++      assistantLine({ id: "m1", ts: "2026-12-16T10:00:00Z", usage: usage(1, 1, 0, 0, 0) }),
++    ]);
++    await expect(claudeCodeReader(projects).read({ branch: BRANCH })).rejects.toThrow(
++      /no Claude Code usage.*istack\/9\/claude-code\/1[\s\S]*--transcript[\s\S]*--from/,
++    );
++  });
++});
+diff --git a/test/__golden__/ledger.test.ts b/test/__golden__/ledger.test.ts
+new file mode 100644
+index 0000000..61dfc16
+--- /dev/null
++++ b/test/__golden__/ledger.test.ts
+@@ -0,0 +1,138 @@
++import { readFile, writeFile } from "node:fs/promises";
++import { homedir } from "node:os";
++import { join } from "node:path";
++import { describe, expect, it } from "vitest";
++import { attemptRow, tempDir } from "./ledger-fixtures.ts";
++import {
++  appendLine,
++  foldAttempts,
++  type LedgerLine,
++  ledgerPath,
++  readLedger,
++} from "../../engine/src/ledger/ledger.ts";
++
++/** A small seeded generator (mulberry32), so a failing case can be replayed. */
++function random(seed: number) {
++  let a = seed;
++  const next = () => {
++    a = (a + 0x6d2b79f5) | 0;
++    let t = Math.imul(a ^ (a >>> 15), 1 | a);
++    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
++    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
++  };
++  const int = (max: number) => Math.floor(next() * max);
++  const pick = <T>(items: readonly T[]): T => items[int(items.length)] as T;
++  const maybe = <T>(value: T): T | null => (next() < 0.3 ? null : value);
++  const text = () =>
++    Array.from({ length: 1 + int(12) }, () => pick([...'abcxyz-_/:.019 é"\\'])).join("");
++  const time = () => new Date(int(4e12)).toISOString();
++  return { next, int, pick, maybe, text, time };
++}
++
++function randomLine(r: ReturnType<typeof random>): LedgerLine {
++  const outcome = r.pick(["merged", "closed", "open", "reverted"] as const);
++  if (r.next() < 0.3) {
++    return { v: 1, kind: "outcome", recorded_at: r.time(), pr: r.int(1e6), outcome };
++  }
++  const count = () => r.int(Number.MAX_SAFE_INTEGER);
++  return attemptRow({
++    recorded_at: r.time(),
++    ticket: r.maybe(r.int(1e6)),
++    pr: r.int(1e6),
++    type: r.maybe(r.text()),
++    risk: r.maybe(r.text()),
++    size: r.maybe(r.text()),
++    agent: r.text(),
++    models: Array.from({ length: r.int(3) }, r.text),
++    effort: Array.from({ length: r.int(3) }, r.text),
++    tokens: {
++      input: count(),
++      output: count(),
++      cache_read: count(),
++      cache_write_5m: count(),
++      cache_write_1h: count(),
++    },
++    usd: r.next() * 1000,
++    started_at: r.time(),
++    ended_at: r.time(),
++    wall_clock_s: r.int(1e7),
++    outcome,
++    review_minutes: r.maybe(r.next() * 600),
++    sessions: Array.from({ length: r.int(3) }, r.text),
++  });
++}
++
++describe("ledger file", () => {
++  it("round-trips any valid row exactly through write and read (property, 500 cases)", async () => {
++    const r = random(20261216);
++    const file = join(await tempDir(), "ledger.jsonl");
++    const written = Array.from({ length: 500 }, () => randomLine(r));
++    for (const line of written) await appendLine(file, line);
++    expect(await readLedger(file)).toEqual(written);
++  });
++
++  it("is append-only: each write adds one line and keeps the ones before", async () => {
++    const file = join(await tempDir(), "nested", "ledger.jsonl");
++    await appendLine(file, attemptRow({ pr: 1 }));
++    const before = await readFile(file, "utf8");
++    await appendLine(file, {
++      v: 1,
++      kind: "outcome",
++      recorded_at: "2026-12-17T00:00:00.000Z",
++      pr: 1,
++      outcome: "reverted",
++    });
++    const after = await readFile(file, "utf8");
++    expect(after.startsWith(before)).toBe(true);
++    expect(after.trimEnd().split("\n")).toHaveLength(2);
++  });
++
++  it("fails loudly on a malformed line, naming its number, and leaves the file alone", async () => {
++    const file = join(await tempDir(), "ledger.jsonl");
++    const content = `${JSON.stringify(attemptRow())}\n{"v":1,"kind":"attempt"\n`;
++    await writeFile(file, content);
++    await expect(readLedger(file)).rejects.toThrow(/line 2/);
++    expect(await readFile(file, "utf8")).toBe(content);
++  });
++
++  it("fails loudly on a line with a field missing or of the wrong type", async () => {
++    const file = join(await tempDir(), "ledger.jsonl");
++    const { usd: _, ...noUsd } = attemptRow();
++    await writeFile(file, `${JSON.stringify(noUsd)}\n`);
++    await expect(readLedger(file)).rejects.toThrow(/line 1.*usd/);
++    await writeFile(
++      file,
++      `${JSON.stringify(attemptRow())}\n${JSON.stringify(attemptRow({ pr: -1 }))}\n`,
++    );
++    await expect(readLedger(file)).rejects.toThrow(/line 2.*pr/);
++  });
++
++  it("fails loudly on a schema version it doesn't know", async () => {
++    const file = join(await tempDir(), "ledger.jsonl");
++    await writeFile(file, `${JSON.stringify({ ...attemptRow(), v: 2 })}\n`);
++    await expect(readLedger(file)).rejects.toThrow(/line 1.*schema version 2/);
++  });
++
++  it("reads a ledger that doesn't exist yet as empty", async () => {
++    expect(await readLedger(join(await tempDir(), "none.jsonl"))).toEqual([]);
++  });
++
++  it("folds outcome lines into their attempt, the latest outcome winning", () => {
++    const at = "2026-12-17T00:00:00.000Z";
++    const folded = foldAttempts([
++      attemptRow({ pr: 1, outcome: "open" }),
++      attemptRow({ pr: 2, outcome: "merged" }),
++      { v: 1, kind: "outcome", recorded_at: at, pr: 1, outcome: "merged" },
++      { v: 1, kind: "outcome", recorded_at: at, pr: 1, outcome: "reverted" },
++    ]);
++    expect(folded.map((a) => [a.pr, a.outcome])).toEqual([
++      [1, "reverted"],
++      [2, "merged"],
++    ]);
++  });
++
++  it("lives at ~/.istack/ledger.jsonl unless ISTACK_LEDGER says otherwise", () => {
++    expect(ledgerPath({})).toBe(join(homedir(), ".istack", "ledger.jsonl"));
++    expect(ledgerPath({ ISTACK_LEDGER: "/x/l.jsonl" })).toBe("/x/l.jsonl");
++  });
++});
+diff --git a/test/__golden__/vitest.config.ts b/test/__golden__/vitest.config.ts
+new file mode 100644
+index 0000000..04cbd78
+--- /dev/null
++++ b/test/__golden__/vitest.config.ts
+@@ -0,0 +1,14 @@
++// The hidden tests of one golden case (bench/golden/<id>/hidden-tests.patch), run on their own
++// from the checkout root, whatever the checkout's own vitest.config.ts includes. The longer
++// timeout is for a machine busy with other benchmark runs: it judges behaviour, not speed.
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { defineConfig } from "vitest/config";
++
++export default defineConfig({
++  test: {
++    include: ["test/__golden__/**/*.test.ts"],
++    testTimeout: 30_000,
++    env: { NODE_COMPILE_CACHE: join(tmpdir(), "istack-test-compile-cache") },
++  },
++});
