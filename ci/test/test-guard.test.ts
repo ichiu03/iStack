@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { tempDir } from "../../test-support/ledger-fixtures.ts";
@@ -177,9 +177,10 @@ describe("latestApproval", () => {
 });
 
 describe("headToApprove", () => {
-  const labelled = (s: number): LabelEvent => ({
+  const labelled = (s: number, type = "User"): LabelEvent => ({
     event: "labeled",
     label: { name: APPROVAL_LABEL },
+    actor: { type },
     created_at: at(s),
   });
   const runs = [
@@ -189,24 +190,24 @@ describe("headToApprove", () => {
   ];
 
   it.each([
-    ["the head of the latest run before the label went on", [labelled(25)], null, SHA],
-    ["the latest of several label events", [labelled(15), labelled(25)], null, SHA],
+    ["the head of the latest run before the label went on", [labelled(25)], SHA],
+    ["the latest of several label events", [labelled(15), labelled(25)], SHA],
     // A push in the same second as the label counts as after it: the older head is approved.
-    ["a run in the label's own second as after it", [labelled(20)], null, OLDER],
-    ["nothing when that label is already recorded", [labelled(25)], { at: at(26) }, null],
-    ["a newer label after an older record", [labelled(25)], { at: at(12) }, SHA],
-    ["nothing without a run before the label", [labelled(5)], null, null],
+    ["a run in the label's own second as after it", [labelled(20)], OLDER],
+    ["nothing without a run before the label", [labelled(5)], null],
+    // A workflow's token can add labels too; only a person's label approves.
+    ["nothing for a label a bot added", [labelled(25, "Bot")], null],
+    ["nothing when a bot re-added it after a person", [labelled(15), labelled(25, "Bot")], null],
     [
       "nothing for other labels or events",
       [
-        { event: "labeled", label: { name: "bug" }, created_at: at(25) },
+        { ...labelled(25), label: { name: "bug" } },
         { ...labelled(25), event: "unlabeled" },
       ],
       null,
-      null,
     ],
-  ])("%s", (_kind, events, recorded, expected) => {
-    expect(headToApprove(events as LabelEvent[], recorded, runs)).toBe(expected);
+  ])("%s", (_kind, events, expected) => {
+    expect(headToApprove(events, runs)).toBe(expected);
   });
 });
 
@@ -214,7 +215,7 @@ describe("judge", () => {
   const changed = ["engine/test/sum.test.ts"];
   const cases: [string, Approval, boolean, boolean, string][] = [
     ["not labelled", { kind: "unlabeled" }, false, false, `add the ${APPROVAL_LABEL} label`],
-    ["labelled, no approval recorded", { kind: "unrecorded" }, false, true, "no approval"],
+    ["labelled, approved head unknown", { kind: "unrecorded" }, false, true, "can't tell"],
     ["approved commit rewritten away", { kind: "rewritten", sha: SHA }, false, true, "history"],
     [
       "protected files changed since approval",
@@ -256,9 +257,30 @@ describe("removeLabel", () => {
   });
 });
 
-// The guard as the workflow runs it, on real git repos: `origin` serves the PR's head at
-// `refs/pull/7/head`, `work` is where the PR is pushed from, and `runner` is the guard's checkout
-// of the default branch. GitHub is an in-memory fake holding the PR's live state.
+// The default branch's ci/ runs with a write token, so it must not reach code a PR could change
+// without the guard noticing: every import stays inside ci/ (protected) or is a node: built-in.
+it("keeps the CI scripts' imports inside ci/", async () => {
+  const dir = join(import.meta.dirname, "..");
+  const files = (await readdir(dir)).filter((name) => name.endsWith(".ts"));
+  const imports = await Promise.all(
+    files.map(async (name) =>
+      [...(await readFile(join(dir, name), "utf8")).matchAll(/from "([^"]+)"/g)].map((m) => m[1]),
+    ),
+  );
+  expect(imports.flat().filter((spec) => !/^(node:|\.\/[\w-]+\.ts$)/.test(spec))).toEqual([]);
+});
+
+interface PrState {
+  base: string;
+  open: boolean;
+  labels: string[];
+  comments: Comment[];
+  events: LabelEvent[];
+}
+
+// The guard as the workflow runs it, on real git repos: `origin` serves each PR's head at
+// `refs/pull/<n>/head`, `work` is where PRs are pushed from, and `runner` is the guard's checkout
+// of the default branch. GitHub is an in-memory fake holding the PRs' live state.
 describe("the guard on a real repo", () => {
   const REPO = "owner/repo";
   const SITE = { server: "https://github.com", repo: REPO };
@@ -271,14 +293,18 @@ describe("the guard on a real repo", () => {
   let branch = "";
   let world: {
     head: string;
-    base: string;
-    open: boolean;
-    labels: string[];
-    comments: Comment[];
-    events: LabelEvent[];
-    runs: { id: number; head_sha: string; created_at: string; path: string; fork?: boolean }[];
+    prs: Record<number, PrState>;
+    runs: {
+      id: number;
+      head_sha: string;
+      created_at: string;
+      path: string;
+      fork?: boolean;
+      pr?: number;
+    }[];
     statuses: { sha: string; state: string; context: string; description: string }[];
     reads: string[];
+    failErrorStatus?: boolean;
   };
 
   const env = {
@@ -294,16 +320,17 @@ describe("the guard on a real repo", () => {
     execFileSync("git", args, { cwd: join(root, dir), env, encoding: "utf8", stdio: "pipe" });
   const work = (...args: string[]) => gitIn("work")(args).trim();
   const tick = () => at(++clock);
+  const pr = (n = 7) => world.prs[n];
 
-  /** The fake API: every path the guard reads or writes, over `world`. */
   type Body = Record<string, string>;
   /** What the fake API answers, by method and path (the repo prefix and query dropped). */
   const reads: [RegExp, (match: RegExpExecArray) => unknown][] = [
     [/^\/actions\/runs\/(\d+)$/, (m) => trigger(Number(m[1]))],
-    [/^\/commits\/[0-9a-f]+\/pulls$/, () => [pull()]],
-    [/^\/issues\/7\/labels$/, () => world.labels.map((name) => ({ name }))],
-    [/^\/issues\/7\/comments$/, () => world.comments],
-    [/^\/issues\/7\/events$/, () => world.events],
+    // Every open PR is on the shared head here; the guard must judge each one.
+    [/^\/commits\/[0-9a-f]+\/pulls$/, () => Object.keys(world.prs).reverse().map(Number).map(pull)],
+    [/^\/issues\/(\d+)\/labels$/, (m) => pr(Number(m[1])).labels.map((name) => ({ name }))],
+    [/^\/issues\/(\d+)\/comments$/, (m) => pr(Number(m[1])).comments],
+    [/^\/issues\/(\d+)\/events$/, (m) => pr(Number(m[1])).events],
     [
       /^\/actions\/workflows\/test-guard-trigger\.yml\/runs$/,
       () => ({ workflow_runs: world.runs.map((one) => trigger(one.id)) }),
@@ -312,26 +339,32 @@ describe("the guard on a real repo", () => {
   const writes: [RegExp, (match: RegExpExecArray, body: Body) => void][] = [
     [
       /^POST \/statuses\/([0-9a-f]{40})$/,
-      (m, body) =>
+      (m, body) => {
+        if (world.failErrorStatus && body.state === "error")
+          throw new Error("POST status: HTTP 500");
         world.statuses.push({
           sha: m[1],
           state: body.state,
           context: body.context,
           description: body.description,
-        }),
+        });
+      },
     ],
     [
-      /^POST \/issues\/7\/comments$/,
-      (_m, body) => world.comments.push({ user: bot, body: body.body, created_at: tick() }),
+      /^POST \/issues\/(\d+)\/comments$/,
+      (m, body) =>
+        pr(Number(m[1])).comments.push({ user: bot, body: body.body, created_at: tick() }),
     ],
     [
-      new RegExp(`^DELETE /issues/7/labels/${APPROVAL_LABEL}$`),
+      new RegExp(`^DELETE /issues/(\\d+)/labels/${APPROVAL_LABEL}$`),
       (m) => {
-        if (!world.labels.includes(APPROVAL_LABEL)) throw new Error(`${m[0]}: HTTP 404`);
-        world.labels = [];
-        world.events.push({
+        const state = pr(Number(m[1]));
+        if (!state.labels.includes(APPROVAL_LABEL)) throw new Error(`${m[0]}: HTTP 404`);
+        state.labels = [];
+        state.events.push({
           event: "unlabeled",
           label: { name: APPROVAL_LABEL },
+          actor: { type: "Bot" },
           created_at: tick(),
         });
       },
@@ -358,11 +391,11 @@ describe("the guard on a real repo", () => {
     },
     download: async () => Buffer.from(""),
   };
-  const pull = () => ({
-    number: 7,
-    state: world.open ? "open" : "closed",
+  const pull = (number: number) => ({
+    number,
+    state: pr(number).open ? "open" : "closed",
     head: { sha: world.head, ref: branch, repo: { full_name: REPO } },
-    base: { ref: world.base },
+    base: { ref: pr(number).base },
   });
   const trigger = (id: number) => {
     const one = world.runs.find((r) => r.id === id);
@@ -371,7 +404,7 @@ describe("the guard on a real repo", () => {
       ...one,
       event: "pull_request",
       head_repository: { full_name: one.fork ? "someone/fork" : REPO },
-      pull_requests: [{ number: 7 }],
+      pull_requests: [{ number: one.pr ?? 7 }],
     };
   };
   /** A PR event: the trigger workflow runs on the head as it is now. */
@@ -389,16 +422,21 @@ describe("the guard on a real repo", () => {
     await mkdir(dirname(join(root, "work", path)), { recursive: true });
     await writeFile(join(root, "work", path), text);
   };
-  /** Commits these files on the PR branch and pushes it (no event, as for a closed PR). */
-  const commit = async (files: Record<string, string | null>) => {
+  /** Commits these files on the checked-out branch, returning the new commit. */
+  const save = async (files: Record<string, string | null>) => {
     for (const [path, text] of Object.entries(files)) {
       if (text === null) work("rm", "-q", path);
       else await write(path, text);
     }
     work("add", "-A");
     work("commit", "-q", "-m", `change ${world.runs.length}.${clock}`);
-    work("push", "-q", "-f", "origin", `HEAD:refs/heads/${branch}`, "HEAD:refs/pull/7/head");
-    world.head = work("rev-parse", "HEAD");
+    return work("rev-parse", "HEAD");
+  };
+  /** Commits on the PR branch and pushes it, with no event (as for a closed PR). */
+  const commit = async (files: Record<string, string | null>) => {
+    world.head = await save(files);
+    const refs = Object.keys(world.prs).map((n) => `HEAD:refs/pull/${n}/head`);
+    work("push", "-q", "-f", "origin", `HEAD:refs/heads/${branch}`, ...refs);
     return world.head;
   };
   /** A push to the open PR, and the trigger run it starts; returns that run's id. */
@@ -406,16 +444,22 @@ describe("the guard on a real repo", () => {
     await commit(files);
     return event();
   };
-  /** The user adds the label, which starts a trigger run of its own. */
-  const label = () => {
-    world.labels.push(APPROVAL_LABEL);
-    world.events.push({ event: "labeled", label: { name: APPROVAL_LABEL }, created_at: tick() });
-    return event();
+  /** Someone adds the label (a person unless `type` says otherwise); a trigger run follows. */
+  const label = (n = 7, type = "User") => {
+    pr(n).labels.push(APPROVAL_LABEL);
+    pr(n).events.push({
+      event: "labeled",
+      label: { name: APPROVAL_LABEL },
+      actor: { type },
+      created_at: tick(),
+    });
+    return event({ pr: n });
   };
   /** The guard run for trigger run `id` (the latest by default), from a fresh checkout of main. */
   const guard = async (id = world.runs.length) => {
-    // Only the base branch: the guard must fetch the PR's commits itself.
+    // Only base branches: the guard must fetch the PR's commits itself.
     gitIn("runner")(["fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
+    gitIn("runner")(["fetch", "-q", "origin", "+refs/heads/base-*:refs/remotes/origin/base-*"]);
     try {
       return await runGuard(github, SITE, id, gitIn("runner"), "https://github.com/run/1");
     } catch (error) {
@@ -424,12 +468,12 @@ describe("the guard on a real repo", () => {
   };
   const verdict = (sha = world.head) =>
     world.statuses.filter((s) => s.sha === sha && s.context === CONTEXT).at(-1)?.state;
-  const approvals = () => world.comments.flatMap((c) => latestApproval([c])?.sha ?? []);
+  const approvals = (n = 7) => pr(n).comments.flatMap((c) => latestApproval([c])?.sha ?? []);
   /** Runs the guard on the latest run, expecting a fail that removes the label. */
-  const expectReset = async () => {
-    const log = await guard();
+  const expectReset = async (id?: number) => {
+    const log = await guard(id);
     expect(verdict()).toBe("failure");
-    expect(world.labels).toEqual([]);
+    expect(pr().labels).toEqual([]);
     return log;
   };
   /** A PR whose test change the user approved through the label. */
@@ -439,6 +483,13 @@ describe("the guard on a real repo", () => {
     expect(await guard()).toContain("pass");
     return world.head;
   };
+  const newPr = (base = "main"): PrState => ({
+    base,
+    open: true,
+    labels: [],
+    comments: [],
+    events: [],
+  });
 
   beforeAll(async () => {
     root = await tempDir();
@@ -460,14 +511,9 @@ describe("the guard on a real repo", () => {
   beforeEach((context) => {
     branch = `pr-${context.task.id}`;
     work("checkout", "-q", "-B", branch, "origin/main");
-    const head = work("rev-parse", "HEAD");
     world = {
-      head,
-      base: "main",
-      open: true,
-      labels: [],
-      comments: [],
-      events: [],
+      head: work("rev-parse", "HEAD"),
+      prs: { 7: newPr() },
       runs: [],
       statuses: [],
       reads: [],
@@ -490,13 +536,15 @@ describe("the guard on a real repo", () => {
     expect(log.split("\n").filter((line) => line.startsWith("::"))).toEqual([]);
   });
 
-  it("records the head the user saw when they added the label, and passes", async () => {
-    const head = await push({ "engine/test/sum.test.ts": "// edited\n" });
+  it("approves the head the user saw when they added the label, and notes it", async () => {
+    await push({ "engine/test/sum.test.ts": "// edited\n" });
     expect(await guard()).toContain("fail");
     label();
     expect(await guard()).toContain(`Approved by the user at ${world.head}`);
     expect(verdict()).toBe("success");
-    expect(approvals()).toEqual([world.runs[head - 1].head_sha]);
+    expect(approvals()).toEqual([world.head]);
+    await guard(); // a later run notes nothing new
+    expect(approvals()).toEqual([world.head]);
   });
 
   it("keeps the approval when a later push leaves the protected files alone", async () => {
@@ -504,20 +552,20 @@ describe("the guard on a real repo", () => {
     await push({ "engine/src/sum.ts": "export const sum = 1;\n" });
     await guard();
     expect(verdict()).toBe("success");
-    expect(world.labels).toEqual([APPROVAL_LABEL]);
+    expect(pr().labels).toEqual([APPROVAL_LABEL]);
   });
 
-  // The trigger is the PR's own code, so it could claim anything; with the label already on, no
-  // new label event means no new approval, whatever the run says.
-  it("resets when a later push changes a protected file, and records nothing new", async () => {
+  // The trigger is the PR's own code, so it could claim anything; with no new label event from a
+  // person, nothing new is approved, whatever the run says.
+  it("resets when a later push changes a protected file", async () => {
     const approvedAt = await approvedPr();
     await push({ "engine/test/sum.test.ts": "// gutted\n" });
     expect(await expectReset()).toContain(`changed these since ${approvedAt}`);
     expect(approvals()).toEqual([approvedAt]);
   });
 
-  // Two pushes within seconds, the second touching only source: whichever run goes first, the
-  // older head is no longer the PR's, and the newest is judged on everything since approval.
+  // Two pushes within seconds, the second touching only source: whichever run goes first, each
+  // judges the PR's current head, on everything since approval.
   it.each([
     ["the second push's run first", [1, 0]],
     ["the first push's run first", [0, 1]],
@@ -527,18 +575,25 @@ describe("the guard on a real repo", () => {
       await push({ "engine/test/sum.test.ts": "expect(1).toBe(1);\n" }),
       await push({ "engine/src/sum.ts": "export const sum = 2;\n" }),
     ];
-    const logs = [];
-    for (const i of order) logs[i] = await guard(runs[i]);
-    expect(logs[0]).toContain("Skipped: no open PR");
+    for (const i of order) await guard(runs[i]);
     expect(verdict()).toBe("failure");
-    expect(world.labels).toEqual([]);
+    expect(pr().labels).toEqual([]);
+  });
+
+  // One run at a time per branch: a newer queued run can be replaced by an older one, so the run
+  // that goes must judge the head as it is now, not as it was when its trigger ran.
+  it("judges the current head from a run for an older one", async () => {
+    await approvedPr();
+    const older = await push({ "engine/test/sum.test.ts": "// gutted\n" });
+    await push({ "engine/src/sum.ts": "export const sum = 3;\n" }); // its run is dropped
+    await expectReset(older);
   });
 
   it("resets on a reopen after a push to the closed PR", async () => {
     await approvedPr();
-    world.open = false;
+    pr().open = false;
     await commit({ "engine/test/sum.test.ts": "// gutted\n" }); // no event while closed
-    world.open = true;
+    pr().open = true;
     event(); // reopened
     await expectReset();
   });
@@ -546,19 +601,39 @@ describe("the guard on a real repo", () => {
   it("resets a label with no earlier run to say which head the user saw", async () => {
     await commit({ "engine/test/sum.test.ts": "// edited\n" }); // pushed before the trigger existed
     label();
-    expect(await expectReset()).toContain("no approval");
+    expect(await expectReset()).toContain("can't tell");
   });
 
-  it("ignores an approval comment posted by the user's own login", async () => {
+  it("ignores a label a bot added", async () => {
+    await push({ "engine/test/sum.test.ts": "// edited\n" });
+    label(7, "Bot");
+    expect(await expectReset()).toContain("can't tell");
+  });
+
+  // The approval note is information only: neither the bot's nor anyone's grants anything.
+  it.each([
+    ["the bot", bot],
+    ["the user's own login", { login: "ichiu03" }],
+  ])("ignores an approval comment from %s", async (_who, user) => {
     await approvedPr();
     const forged = await commit({ "engine/test/sum.test.ts": "// sneaked\n" });
-    world.comments.push({
-      user: { login: "ichiu03" },
-      body: approvalComment(forged),
-      created_at: tick(),
-    });
+    pr().comments.push({ user, body: approvalComment(forged), created_at: tick() });
     event();
     await expectReset();
+  });
+
+  // A run just before the label from anything but this PR's own trigger says nothing about the
+  // head the user saw; approving it here would approve the sneaked head.
+  it.each([
+    ["another PR's run", { pr: 8 }],
+    ["a fork's run", { fork: true }],
+    ["another workflow's run", { path: ".github/workflows/fake.yml" }],
+  ])("doesn't approve %s from just before the label", async (_kind, foreign) => {
+    const seen = await push({ "engine/test/sum.test.ts": "// reviewed\n" });
+    await commit({ "engine/test/sum.test.ts": "// sneaked\n" });
+    event(foreign);
+    label();
+    expect(await expectReset()).toContain(`since ${world.runs[seen - 1].head_sha}`);
   });
 
   it("resets when the approved commit was force-pushed away", async () => {
@@ -568,14 +643,15 @@ describe("the guard on a real repo", () => {
     expect(await expectReset()).toContain("history");
   });
 
-  // The user adds the label, and a push lands at once; its run may be judged first.
+  // The user adds the label, and a push lands at once; either run may be judged first.
   it("approves only the head the user saw when a push lands right after the label", async () => {
     const seen = await push({ "engine/test/sum.test.ts": "// reviewed\n" });
     const labelled = label();
     await push({ "engine/test/sum.test.ts": "// sneaked\n" });
-    await expectReset();
+    await expectReset(labelled);
     expect(approvals()).toEqual([world.runs[seen - 1].head_sha]);
-    expect(await guard(labelled)).toContain("Skipped: no open PR");
+    await guard();
+    expect(verdict()).toBe("failure");
   });
 
   it("approves again when the user re-adds the label after a reset", async () => {
@@ -617,6 +693,31 @@ describe("the guard on a real repo", () => {
     expect(verdict()).toBe("success");
   });
 
+  // A commit status belongs to the commit, so every PR on that head shares it: one failing PR
+  // fails it, whichever PR the trigger ran for.
+  it("fails a head that one of two PRs on it fails, judging each against its own base", async () => {
+    await save({ "engine/test/sum.test.ts": "// changed in the parent\n" });
+    work("push", "-q", "-f", "origin", `HEAD:refs/heads/base-${branch}`);
+    world.prs[8] = newPr(`base-${branch}`); // the same branch into the parent: no test changes
+    await push({ "engine/src/sum.ts": "export const sum = 4;\n" });
+    const log = await guard();
+    expect(log).toContain("PR #8");
+    expect(log).toContain("PR #7");
+    expect(verdict()).toBe("failure");
+  });
+
+  it("removes the label only from the PR whose approval doesn't hold", async () => {
+    world.prs[8] = newPr();
+    await push({ "engine/test/sum.test.ts": "// edited\n" });
+    event({ pr: 8 });
+    label(8);
+    label(7, "Bot");
+    await guard();
+    expect(verdict()).toBe("failure");
+    expect(pr(8).labels).toEqual([APPROVAL_LABEL]);
+    expect(pr(7).labels).toEqual([]);
+  });
+
   it.each([
     [
       "a run of another workflow, such as a PR's own one named like the trigger",
@@ -632,8 +733,17 @@ describe("the guard on a real repo", () => {
 
   it("reports an error status when the guard itself fails", async () => {
     await push({ "engine/test/sum.test.ts": "// edited\n" });
-    world.base = "no-such-branch";
+    pr().base = "no-such-branch";
     expect(await guard()).toContain("threw");
     expect(verdict()).toBe("error");
+  });
+
+  it("keeps the guard's own error when reporting it fails too", async () => {
+    await push({ "engine/test/sum.test.ts": "// edited\n" });
+    pr().base = "no-such-branch";
+    world.failErrorStatus = true;
+    const log = await guard();
+    expect(log).toContain("no-such-branch");
+    expect(log).not.toContain("HTTP 500");
   });
 });

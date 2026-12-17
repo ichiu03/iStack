@@ -3,13 +3,21 @@ name: Test-change guard
 # Layer 5's anti-gaming hook (ci/test-guard.ts): after each run of the trigger workflow, reports a
 # `test-guard` commit status on the PR's head. It fails a PR that modifies, renames or deletes an
 # existing test, or a check that judges the tests, until the user adds the tests-approved label.
-# Approval is tied to the head the PR had when the label went on, which the bot records in a
-# comment; a later change to protected files removes the label. `edited` re-runs it when the PR's
+# Approval is tied to the head the PR had when a person last added the label, worked out afresh
+# each run from the label events and trigger runs; the bot's comment noting it is for people only,
+# never read back. A later change to protected files removes the label. Every open PR on a head is
+# judged, and the head's one status fails if any of them fails. `edited` re-runs it when the PR's
 # base changes. (A PR stacked on a squash-merged parent may be falsely blocked: approve it again.)
 #
 # workflow_run runs this file from the default branch with a write token, so it never checks out,
 # installs or runs PR code: it checks out the default branch (for ci/), fetches the PR's commits as
 # data, reads them only with `git diff`, and reads everything else through the API. Keep it so.
+#
+# Status spoofing: a ruleset matches `test-guard` by name, so anyone who can write statuses can post
+# a passing one; the simplest way is the user's own login (`gh api .../statuses/<sha>`). Pin the
+# ruleset's `test-guard` source to GitHub Actions to block that; a workflow with `statuses: write`
+# can still post one. If this moves to a GitHub App, its key goes in an environment limited to
+# main, never a repo secret.
 on:
   workflow_run:
     workflows: [Test-change guard trigger]
@@ -25,14 +33,15 @@ jobs:
   test-guard:
     # Only runs for PRs from this repo, not forks. workflow_run matches workflows by name, so
     # ci/test-guard.ts also checks the run is of .github/workflows/test-guard-trigger.yml, checks
-    # the rest again through the API, and judges only the PR's current head.
+    # the rest again through the API, and judges each PR at its current head.
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # One at a time per branch, so two runs can't record one approval twice. A newer pending run
-    # replaces an older one; that's safe, since each run judges everything since the approval.
+    # One at a time per branch. GitHub keeps one pending run per group, and a later-arriving run
+    # for an older head can replace a queued one for the newest head. That leaves no head unjudged
+    # only because each run judges every PR at its current head (read live), not the run's commit.
     concurrency:
       group: test-guard-${{ github.event.workflow_run.head_branch }}
       cancel-in-progress: false

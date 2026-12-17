@@ -1,8 +1,10 @@
 // The test-change guard, Layer 5's anti-gaming hook: a PR that modifies, renames or deletes a
 // protected file on the base branch (a test, or a check that judges the tests) fails until the user
 // adds the tests-approved label. Added files pass freely, except a few that could fake a check.
-// Approval is tied to a commit: when the user adds the label, the guard's bot records the head the
-// PR had then, in a comment, and the PR passes only while nothing protected changes after it.
+// Approval is tied to a commit: the head the PR had when a person last added the label, worked out
+// afresh on every run from the label events and the trigger's runs. The PR passes only while
+// nothing protected changes after that commit. The bot notes the approved head in a comment for
+// people to read; the guard never reads it back, since any workflow can post as the bot.
 //
 // `.github/workflows/test-guard.yml` runs this from the default branch (`ci/run-test-guard.ts`)
 // after each run of the PR-side trigger workflow, and reports a `test-guard` commit status on the
@@ -12,9 +14,9 @@
 import {
   BOT,
   type GitHub,
+  openPulls,
   type Run as PrRun,
   type Pull,
-  pullFor,
   type Site,
   skipReason,
 } from "./proof-comment.ts";
@@ -100,7 +102,7 @@ export interface Comment {
   created_at: string;
 }
 
-/** The comment the bot posts to record the head the user approved. */
+/** The note the bot posts on the head the user approved: for people only, never trusted. */
 export function approvalComment(sha: string): string {
   return (
     `<!-- test-guard approved ${sha} -->\n` +
@@ -109,7 +111,8 @@ export function approvalComment(sha: string): string {
   );
 }
 
-/** The latest approval the bot recorded, and when; anyone else's comment doesn't count. */
+/** The latest approval the bot noted, and when; anyone else's comment doesn't count. Used only to
+ * avoid repeating the note: the guard works the approval out afresh with `headToApprove`. */
 export function latestApproval(comments: Comment[]): { sha: string; at: string } | null {
   const approvals = comments.flatMap((comment) => {
     const sha = comment.user?.login === BOT ? APPROVAL.exec(comment.body ?? "")?.[1] : undefined;
@@ -121,6 +124,7 @@ export function latestApproval(comments: Comment[]): { sha: string; at: string }
 export interface LabelEvent {
   event: string;
   label?: { name: string };
+  actor?: { type: string } | null;
   created_at: string;
 }
 
@@ -130,24 +134,19 @@ export interface TriggerRun {
 }
 
 /**
- * The head to record as approved, if the label was added since the last recorded approval: the
- * head the PR had when the label went on, from the latest trigger run started before then. Times
- * are whole seconds, so a push in the same second as the label counts as after it (the safe side:
- * the older head is approved, and the push is judged against it). Null when there's nothing to
- * record, or no earlier run to say which head the user saw.
+ * The approved head: the one the PR had when the label last went on, from the latest trigger run
+ * started before then. Only a person's label approves; a workflow's token can add labels too, so
+ * a label a bot added approves nothing. Times are whole seconds, so a push in the same second as
+ * the label counts as after it (the safe side: the older head is approved, and the push is judged
+ * against it). Null when no person added the label, or no earlier run says which head they saw.
  */
-export function headToApprove(
-  events: LabelEvent[],
-  recorded: { at: string } | null,
-  runs: TriggerRun[],
-): string | null {
+export function headToApprove(events: LabelEvent[], runs: TriggerRun[]): string | null {
   const labelled = events
     .filter((e) => e.event === "labeled" && e.label?.name === APPROVAL_LABEL)
-    .map((e) => e.created_at)
-    .sort()
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
     .at(-1);
-  if (!labelled || (recorded && recorded.at >= labelled)) return null;
-  const before = runs.filter((run) => run.created_at < labelled);
+  if (labelled?.actor?.type !== "User") return null;
+  const before = runs.filter((run) => run.created_at < labelled.created_at);
   return before.sort((a, b) => a.created_at.localeCompare(b.created_at)).at(-1)?.head_sha ?? null;
 }
 
@@ -172,7 +171,7 @@ const list = (paths: string[]) => paths.map((path) => `  ${JSON.stringify(path)}
 function staleBecause(approval: Approval): string | null {
   switch (approval.kind) {
     case "unrecorded":
-      return `The ${APPROVAL_LABEL} label is on, but the guard has no approval recorded for it.`;
+      return `The ${APPROVAL_LABEL} label is on, but the guard can't tell which commit a person approved.`;
     case "rewritten":
       return `The approved commit ${approval.sha} is no longer in this PR's history.`;
     case "changed":
@@ -230,7 +229,7 @@ async function pages<T>(github: GitHub, path: string, key?: string): Promise<T[]
   }
 }
 
-/** The PR's live approval for `head`, recording a new one first if the user just added the label. */
+/** The PR's live approval, worked out afresh from who added the label and when. */
 async function readApproval(
   github: GitHub,
   repo: string,
@@ -242,7 +241,6 @@ async function readApproval(
   const issue = `/repos/${repo}/issues/${pull.number}`;
   const labels = await pages<{ name: string }>(github, `${issue}/labels`);
   if (!labels.some((label) => label.name === APPROVAL_LABEL)) return { kind: "unlabeled" };
-  const comments = await pages<Comment>(github, `${issue}/comments`);
   const events = await pages<LabelEvent>(github, `${issue}/events`);
   const branch = encodeURIComponent(pull.head.ref);
   const runs = (
@@ -256,19 +254,92 @@ async function readApproval(
       !skipReason(run, repo, TRIGGER_WORKFLOW) &&
       run.pull_requests.some((p) => p.number === pull.number),
   );
-  const toApprove = headToApprove(events, latestApproval(comments), runs);
-  if (toApprove)
-    await github.send("POST", `${issue}/comments`, { body: approvalComment(toApprove) });
-  const sha = toApprove ?? latestApproval(comments)?.sha;
+  const sha = headToApprove(events, runs);
   if (!sha) return { kind: "unrecorded" };
+  const comments = await pages<Comment>(github, `${issue}/comments`);
+  if (latestApproval(comments)?.sha !== sha)
+    await github.send("POST", `${issue}/comments`, { body: approvalComment(sha) });
   if (!isAncestor(sha)) return { kind: "rewritten", sha };
   const since = touchedChanges(changes, diff(`${sha}..${pull.head.sha}`));
   return since.length > 0 ? { kind: "changed", sha, since } : { kind: "current", sha };
 }
 
+/** Judges one PR at its head, removing the label if its approval no longer holds. */
+async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Promise<Verdict> {
+  const head = pull.head.sha;
+  // The PR's commits, as data only; `refs/pull/<n>/head` is how GitHub serves any PR's head.
+  git(["fetch", "--no-tags", "origin", `refs/pull/${pull.number}/head`]);
+  const diff = (range: string) => git(["diff", "--name-status", "-z", "-M", range]);
+  const isAncestor = (ancestor: string) => {
+    try {
+      git(["merge-base", "--is-ancestor", ancestor, head]);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // Three dots: what the PR changed since it left its base branch, as GitHub shows it.
+  const changes = protectedChanges(diff(`refs/remotes/origin/${pull.base.ref}...${head}`));
+  const approval: Approval =
+    changes.length > 0
+      ? await readApproval(github, repo, pull, diff, isAncestor, changes)
+      : { kind: "unlabeled" };
+  const verdict = judge(
+    changes.map((change) => change.paths[0]),
+    approval,
+  );
+  if (verdict.removeLabel) await removeLabel(github, `/repos/${repo}/issues/${pull.number}`);
+  return verdict;
+}
+
 /**
- * Judges the PR a trigger run tested and reports a `test-guard` status on its head; returns the
- * log. `runUrl` links the status to this guard run's log.
+ * Judges every open PR on `head` and reports one `test-guard` status on it. A status belongs to
+ * the commit, not the PR, so it fails if any of them fails: a branch opened against both its
+ * parent and main can't pass into main on the parent PR's verdict.
+ */
+async function guardHead(
+  github: GitHub,
+  repo: string,
+  head: string,
+  git: Git,
+  runUrl?: string,
+): Promise<string> {
+  const pulls = (await openPulls(github, repo, head)).filter((pull) => pull.head.sha === head);
+  const status = (state: string, description: string) =>
+    github.send("POST", `/repos/${repo}/statuses/${head}`, {
+      state,
+      context: CONTEXT,
+      description: description.slice(0, 140),
+      ...(runUrl ? { target_url: runUrl } : {}),
+    });
+  await status("pending", "Checking for changes to existing tests and checks.");
+  try {
+    const verdicts = [];
+    for (const pull of pulls)
+      verdicts.push({ pull, ...(await judgePull(github, repo, pull, git)) });
+    const failed = verdicts.find((verdict) => !verdict.pass);
+    const shown = failed ?? verdicts[0];
+    const prefix = verdicts.length > 1 && shown ? `PR #${shown.pull.number}: ` : "";
+    await status(
+      failed ? "failure" : "success",
+      prefix + (shown?.message.split("\n").at(-1) ?? ""),
+    );
+    return verdicts
+      .map((v) => `PR #${v.pull.number} at ${head}: ${v.pass ? "pass" : "fail"}.\n${v.message}`)
+      .join("\n\n");
+  } catch (error) {
+    // Report the guard's own failure, even if posting the error status fails too.
+    await status("error", `The guard failed: ${(error as Error).message}`).catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * Judges the open PRs that contain the trigger run's commit, each at its current head, and reports
+ * a `test-guard` status on each head; returns the log. Judging the current head rather than the
+ * run's means a run that waited behind others still checks what the PR is now, so no head is left
+ * without a verdict when the concurrency group drops a newer run. `runUrl` links each status to
+ * this guard run's log.
  */
 export async function runGuard(
   github: GitHub,
@@ -281,45 +352,9 @@ export async function runGuard(
   const run = await github.get<Run>(`/repos/${repo}/actions/runs/${runId}`);
   const skip = skipReason(run, repo, TRIGGER_WORKFLOW);
   if (skip) return `Skipped: ${skip}.`;
-  const sha = run.head_sha;
-  const pull = await pullFor(github, repo, sha);
-  // A later push's run judges the newer head, and everything since approval with it.
-  if (!pull) return `Skipped: no open PR from ${repo} has ${sha} as its head.`;
-  const status = (state: string, description: string) =>
-    github.send("POST", `/repos/${repo}/statuses/${sha}`, {
-      state,
-      context: CONTEXT,
-      description: description.slice(0, 140),
-      ...(runUrl ? { target_url: runUrl } : {}),
-    });
-  await status("pending", "Checking for changes to existing tests and checks.");
-  try {
-    // The PR's commits, as data only; `refs/pull/<n>/head` is how GitHub serves any PR's head.
-    git(["fetch", "--no-tags", "origin", `refs/pull/${pull.number}/head`]);
-    const diff = (range: string) => git(["diff", "--name-status", "-z", "-M", range]);
-    const isAncestor = (ancestor: string) => {
-      try {
-        git(["merge-base", "--is-ancestor", ancestor, sha]);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    // Three dots: what the PR changed since it left its base branch, as GitHub shows it.
-    const changes = protectedChanges(diff(`refs/remotes/origin/${pull.base.ref}...${sha}`));
-    const approval: Approval =
-      changes.length > 0
-        ? await readApproval(github, repo, pull, diff, isAncestor, changes)
-        : { kind: "unlabeled" };
-    const verdict = judge(
-      changes.map((change) => change.paths[0]),
-      approval,
-    );
-    if (verdict.removeLabel) await removeLabel(github, `/repos/${repo}/issues/${pull.number}`);
-    await status(verdict.pass ? "success" : "failure", verdict.message.split("\n").at(-1) ?? "");
-    return `PR #${pull.number} at ${sha}: ${verdict.pass ? "pass" : "fail"}.\n${verdict.message}`;
-  } catch (error) {
-    await status("error", `The guard failed: ${(error as Error).message}`);
-    throw error;
-  }
+  const heads = [...new Set((await openPulls(github, repo, run.head_sha)).map((p) => p.head.sha))];
+  if (heads.length === 0) return `Skipped: no open PR from ${repo} contains ${run.head_sha}.`;
+  const logs = [];
+  for (const head of heads) logs.push(await guardHead(github, repo, head, git, runUrl));
+  return logs.join("\n\n");
 }

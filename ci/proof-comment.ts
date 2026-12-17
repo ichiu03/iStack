@@ -228,17 +228,15 @@ async function screenshots(github: GitHub, repo: string, runId: number) {
   }
 }
 
-/** The open PR this run tested: from this repo, with the run's commit still its head. */
-export async function pullFor(
-  github: GitHub,
-  repo: string,
-  sha: string,
-): Promise<Pull | undefined> {
+/** The open PRs from this repo that contain `sha`, whatever their head is now. */
+export async function openPulls(github: GitHub, repo: string, sha: string): Promise<Pull[]> {
   const pulls = await github.get<Pull[]>(`/repos/${repo}/commits/${sha}/pulls?per_page=100`);
-  const pull = pulls.find(
-    (one) => one.state === "open" && one.head.sha === sha && one.head.repo?.full_name === repo,
-  );
-  return pull;
+  return pulls.filter((pull) => pull.state === "open" && pull.head.repo?.full_name === repo);
+}
+
+/** The open PR this run tested: from this repo, with the run's commit still its head. */
+async function pullFor(github: GitHub, repo: string, sha: string): Promise<Pull | undefined> {
+  return (await openPulls(github, repo, sha)).find((pull) => pull.head.sha === sha);
 }
 
 /** Every file the PR changes (renames count by both names), read as data through the API. */

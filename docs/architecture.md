@@ -75,9 +75,12 @@ process calls the engine.
   runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
   When it finishes, `.github/workflows/test-guard.yml` runs from the default branch on
   `workflow_run` and runs `ci/run-test-guard.ts` (logic in `ci/test-guard.ts`), which reports a
-  `test-guard` commit status on the PR's head. It trusts nothing from the trigger run beyond its
-  identity (workflow path, commit, repository); it judges only an open same-repo PR whose head is
-  still that commit, and never checks out or runs PR code: it fetches `refs/pull/<n>/head` as data
+  `test-guard` commit status on each PR head. It trusts nothing from the trigger run beyond its
+  identity (workflow path, commit, repository). It judges every open same-repo PR that contains
+  that commit, each at its current head (so a run that waited behind a newer one still judges
+  what the PR is now), and posts one status per head: failure if any PR on that head fails, since
+  a status belongs to the commit and a branch can be open against both its parent and main. It
+  never checks out or runs PR code: it fetches `refs/pull/<n>/head` as data
   and reads it with `git diff --name-status -z -M` from the merge base (NUL-separated, so odd file
   names can't slip past; names print JSON-quoted). A PR that modifies, renames or deletes a
   protected file fails until the user approves it with the `tests-approved` label. Protected:
@@ -86,15 +89,23 @@ process calls the engine.
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS` (workflows,
   `.github/actions/`, `.gitignore`, Biome config, `.claude/settings*.json`, `.node-version`), which
   could fake or switch off a check.
-  Approval is tied to a commit, from GitHub's own records only: when the issue events show the
-  label added since the bot last recorded an approval, the guard records (in a marked comment by
-  `github-actions[bot]`) the head of the latest trigger run started before the label went on, the
-  head the user saw. A run passes only if that commit is in the head's history and nothing the PR
-  protects changed since it; otherwise it removes the label and fails, saying why. The label is
-  the user's: only the user adds it. Agents act with the user's `gh` login, so GitHub can't tell
-  them apart; it's a rule (`AGENTS.md`), not a permission. They can't post as the bot, though.
-  Known gap: anything with `statuses: write`, including a workflow a same-repo PR adds, can post a
-  `test-guard` status of its own; see the workflow and `CLAUDE.md`.
+  Approval is tied to a commit and worked out afresh on every run, from GitHub's own records
+  only: the approved head is that of the PR's latest trigger run started before the label last
+  went on, the head the user saw. Only a person's label counts (a `labeled` event whose actor is a
+  bot approves nothing). A run passes only if that commit is in the head's history and nothing the
+  PR protects changed since it; otherwise it removes the label and fails, saying why. The bot
+  notes the approved head in a comment for people to read; the guard never reads it back, since
+  any workflow can post as `github-actions[bot]`. The label is the user's: only the user adds it.
+  Agents act with the user's `gh` login, so GitHub can't tell them apart; it's a rule
+  (`AGENTS.md`), not a permission.
+  Known gap (status spoofing): a ruleset matches a status by its name, so anything that can write
+  statuses can post a passing `test-guard`. The simplest route is the user's own login:
+  `gh api repos/<owner>/<repo>/statuses/<sha> -f state=success -f context=test-guard`, which an
+  agent could run too. Pinning the ruleset's `test-guard` check to the GitHub Actions app as its
+  source blocks that route; what's left is a workflow with `statuses: write`, which a same-repo PR
+  could add (`ALWAYS` makes that a protected change, but the added workflow runs before review).
+  If the guard later moves to a GitHub App, keep its key in an environment limited to `main`, not
+  in a repo secret that any workflow could read.
 - Attempt ledger: `engine/src/ledger/`, see below.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
   `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,
