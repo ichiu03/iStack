@@ -1,0 +1,34 @@
+name: Test-change guard
+
+# Layer 5's anti-gaming hook (scripts/test-guard.ts): fails a PR that modifies, renames or deletes
+# an existing test until the user adds the tests-approved label. Label events re-run it.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+# A newer event (a push, a label) cancels the older run, so the latest verdict is the one that shows.
+concurrency:
+  group: test-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Actions are pinned to commit SHAs (tag in the comment) so a moved tag can't change CI.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the base and head commits, to diff from their merge base
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: node scripts/test-guard.ts "$BASE" "$HEAD"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          TESTS_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'tests-approved') }}
