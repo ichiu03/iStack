@@ -3,7 +3,7 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { beforeAll, describe, expect, it } from "vitest";
-import { tempDir } from "../test-support/ledger-fixtures.ts";
+import { tempDir } from "../../test-support/ledger-fixtures.ts";
 import {
   APPROVAL_LABEL,
   type Approval,
@@ -13,7 +13,7 @@ import {
   protectedChanges,
   removeLabel,
   touchedChanges,
-} from "./test-guard.ts";
+} from "../test-guard.ts";
 
 /** `git diff --name-status -z` output: each entry's fields end in a NUL. */
 const z = (...entries: string[][]) => entries.map((fields) => `${fields.join("\0")}\0`).join("");
@@ -80,7 +80,8 @@ describe("protectedChanges", () => {
     "playwright.config.ts",
     ".jscpd.json",
     "tsconfig.build.json",
-    "scripts/test-guard.ts",
+    "ci/test-guard.ts",
+    "ci/proof-comment.ts",
     "engine/src/cli-run.ts",
     "engine/src/gh.ts",
     "REVIEW.md",
@@ -253,7 +254,7 @@ describe("the guard on a real repo", () => {
   const EVIL = "e2e/x\n::warning::injected.spec.ts";
   // Long enough that git still sees a renamed copy with one line changed as a rename.
   const LONG = Array.from({ length: 12 }, (_, i) => `expect(${i}).toBe(${i});\n`).join("");
-  const script = resolve(import.meta.dirname, "test-guard.ts");
+  const script = resolve(import.meta.dirname, "..", "test-guard.ts");
   let repo = "";
   let stateFile = "";
   // Isolate git from the user's own config (signing, hooks, quoting).

@@ -20,7 +20,7 @@ Goals are the confirmed ones in `docs/plans/layer-goals.md`, Layers 5 and 6.
   check until the user adds a `tests-approved` label; added tests pass freely. Proof: three real
   PR runs: a weakened test is blocked, the same PR passes after the label, a PR that only adds a
   test passes.
-- [ ] **C. CI attaches the proof** (risk high, review strong). When CI finishes on a PR, a
+- [x] **C. CI attaches the proof** (risk high, review strong). When CI finishes on a PR, a
   separate workflow posts or updates one PR comment with the proof table (each job's result, the
   run link) and links to the e2e screenshots CI captured. It never checks out or runs PR code with
   a write token. Proof: a real PR shows the comment with working links, and it updates in place on

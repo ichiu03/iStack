@@ -1,6 +1,6 @@
 name: Test-change guard
 
-# Layer 5's anti-gaming hook (scripts/test-guard.ts): fails a PR that modifies, renames or deletes
+# Layer 5's anti-gaming hook (ci/test-guard.ts): fails a PR that modifies, renames or deletes
 # an existing test, or a check that judges the tests, until the user adds the tests-approved label.
 # Approval is tied to a commit: adding the label makes the bot record the PR's head in a comment,
 # and every run reads the live label and that comment, never the event's copy. Once protected files
@@ -39,7 +39,7 @@ jobs:
       # anonymous, which works because the repo is public; a private repo would need the token here.
       - run: |
           git fetch --no-tags origin "refs/pull/$PR/head"
-          node scripts/test-guard.ts "refs/remotes/origin/$BASE_REF" "$HEAD"
+          node ci/test-guard.ts "refs/remotes/origin/$BASE_REF" "$HEAD"
         env:
           PR: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}

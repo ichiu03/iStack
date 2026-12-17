@@ -35,11 +35,15 @@ process calls the engine.
 - `app/static/`: the window's HTML and CSS.
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
-- `scripts/`: repo tooling CI runs, outside the app. `test-guard.ts` (the test-change guard).
-- `.github/`: `workflows/` (`ci.yml` the checks, `test-guard.yml` the test-change guard),
-  `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and
-  `pull_request_template.md` (the seven-section PR body from Layer 5; CI, not the agent, supplies
-  the proof table and screenshots).
+- `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
+  artifact; `proof.yml`, the CI proof comment below; `test-guard.yml`, the test-change guard),
+  `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and `pull_request_template.md` (the
+  seven-section PR body from Layer 5; CI, not the agent, supplies the proof table and screenshots,
+  through the CI proof comment).
+- `ci/`: scripts GitHub Actions runs, outside the app and engine. `proof-comment.ts` (the proof
+  comment: render, find the PR, post or update), `github.ts` (the API client and the settings read
+  from the workflow's environment), `post-proof.ts` (the entry point), `test-guard.ts` (the
+  test-change guard); tests in `ci/test/`.
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 - `out/`: `pnpm package` output, the packaged `iStack.app`. Not committed. electron-builder (config
   in `package.json` under `build`) puts `dist/`, `app/static/` and `package.json` in the app's
@@ -63,14 +67,14 @@ process calls the engine.
 
 - Test-change guard (Layer 5's anti-gaming hook): `.github/workflows/test-guard.yml`, on
   `pull_request_target` (every PR event, labels and base edits included), runs the default
-  branch's copy of `scripts/test-guard.ts`, so a PR can't switch the guard off by editing it. It
+  branch's copy of `ci/test-guard.ts`, so a PR can't switch the guard off by editing it. It
   never checks out or runs PR code: it fetches `refs/pull/<n>/head` as data and reads it with
   `git diff --name-status -z -M` from the merge base (NUL-separated, so odd file names can't slip
   past; names print JSON-quoted). A PR that modifies, renames or deletes a protected file fails the
   check, which lists them, until the user approves it with the `tests-approved` label. Protected:
   tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
-  (test, lint and type config, `package.json`, `REVIEW.md`, the fast-test hook, the guard and the
-  engine files it imports), listed as `PROTECTED` in the script. Added files pass, except those in
+  (test, lint and type config, `package.json`, `REVIEW.md`, the fast-test hook, `ci/` with the
+  engine files the guard imports), listed as `PROTECTED` in the script. Added files pass, except those in
   `ALWAYS` (workflows, `.github/actions/`, `.gitignore`, Biome config, `.claude/settings*.json`,
   `.node-version`), which could fake or switch off a check.
   Approval is tied to a commit, not to events: on the `labeled` run, the bot (`github-actions[bot]`)
@@ -83,6 +87,16 @@ process calls the engine.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
   `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,
   `complexity:`, `size:` (derived from those sections by `file-drafts.sh`) and `status:triage`.
+- CI proof comment (Layer 5): when CI finishes on a PR, `.github/workflows/proof.yml` runs
+  `ci/post-proof.ts`, which posts one comment on the PR, starting with the marker
+  `<!-- istack:ci-proof -->`, and on every later run updates that comment instead of adding one.
+  It holds the run link and result, a row per job and per workflow step (result and a link to its
+  log), and the PNGs in the `e2e-results` artifact, listed by name (the first 50) with a link to
+  the artifact (a zip: GitHub serves no link to one file inside it; artifacts over 50 MB aren't
+  downloaded). When the PR changes CI itself (anything under `.github/`, `test-support/`,
+  `vitest.config.ts`, `playwright.config.ts` or `package.json`), a warning at the top says the
+  results come from CI as the PR changed it. This comment is where the PR template's
+  Proof table and Screenshots sections come from: CI fills them in, and agents leave them alone.
 - Conductor ticket sync and routing: `engine/src/conductor/`, `engine/src/server.ts`
   (`POST /conductor/sync`, `POST /conductor/route`, `POST /conductor/requeue`),
   `pnpm conductor sync|route`. See "Conductor" below.
@@ -225,5 +239,18 @@ process calls the engine.
 - The engine finds `.istack/agents.yaml` in the nearest folder above its code that holds a
   `package.json`: the repo, or `app.asar` in the packaged app (electron-builder's `files` list
   carries it).
+- `proof.yml` runs from the default branch on `workflow_run`, with a write token
+  (`actions: read`, `pull-requests: write`, nothing else). It never checks out or runs PR code: it
+  checks out the default branch for `ci/` and reads the PR's run only through the API. Job, step
+  and file names are untrusted, shown only inside sanitised code spans; links are built from IDs,
+  never taken from the API. It comments only on runs of `.github/workflows/ci.yml` (`workflow_run`
+  matches by name, so a PR's own workflow named "CI" would trigger it too), and only on an open PR
+  from this repo (not a fork) whose head is still the run's commit. It updates only a marked
+  comment written by `github-actions[bot]`, but that check isn't authentication: a same-repo PR's
+  own workflow can post as `github-actions[bot]` too, and a PR can change `ci.yml` itself. The
+  real controls are the test-change guard, which also protects `.github/workflows/**`, and a
+  required check on `main`.
+  `workflow_run` fires only for workflow files on the default branch, so a change to `proof.yml`
+  can't run from its own PR.
 - Tests never touch the real `~/.istack/`: they set `ISTACK_SETTINGS`, `ISTACK_ENGINE_PORT`,
   `ISTACK_LEDGER` and `ISTACK_DB`, or pass the paths in. They fake `gh` (`test-support/github-fake.ts`).

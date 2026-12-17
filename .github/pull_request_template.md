@@ -10,7 +10,7 @@ and whether you saw it fail before the change. Mark anything you couldn't prove 
 comment on this PR. Don't write your own table or results here. -->
 
 ## Screenshots or video
-<!-- CI fills this in: it posts links to the screenshots and video it captured in the same PR
+<!-- CI fills this in: it posts links to the screenshots it captured in the same PR
 comment. Don't add your own. -->
 
 ## Test changes

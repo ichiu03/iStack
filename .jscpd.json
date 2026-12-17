@@ -1,5 +1,5 @@
 {
-  "path": ["engine", "app", "e2e", "test-support", "scripts"],
+  "path": ["engine", "app", "ci", "e2e", "test-support"],
   "format": ["typescript"],
   "minTokens": 40,
   "threshold": 0,

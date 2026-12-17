@@ -8,11 +8,11 @@
 import { execFileSync } from "node:child_process";
 import { runCli } from "../engine/src/cli-run.ts";
 import { type Gh, runGh } from "../engine/src/gh.ts";
+// The guard's bot. Agents act with the user's login, so they can't post as it.
+import { BOT } from "./proof-comment.ts";
 
 export const APPROVAL_LABEL = "tests-approved";
 
-/** The guard's bot. Agents act with the user's login, so they can't post as it. */
-const BOT = "github-actions[bot]";
 const APPROVAL = /^<!-- test-guard approved ([0-9a-f]{40}) -->/;
 
 /** Workflows, actions, ignore rules and tool settings could fake or switch off a check, so even
@@ -28,7 +28,8 @@ const ALWAYS = [
 /**
  * Protected: tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what
  * judges them: test, lint and type config, `package.json`, the review rules, the fast-test hook,
- * this guard with the engine code it imports, and everything in ALWAYS.
+ * the CI scripts (this guard and the proof comment) with the engine code they import, and
+ * everything in ALWAYS.
  */
 const PROTECTED = [
   /\.test\.ts$/,
@@ -38,7 +39,7 @@ const PROTECTED = [
   /^(vitest|playwright)\.config\.ts$/,
   /^(\.jscpd\.json|tsconfig[^/]*\.json|package\.json|REVIEW\.md)$/,
   /^\.claude\/hooks\/fast-tests\.sh$/,
-  /^scripts\/test-guard/,
+  /^ci\//,
   /^engine\/src\/(cli-run|gh)\.ts$/,
   ...ALWAYS,
 ];
@@ -201,7 +202,7 @@ async function readApproval(gh: Gh, issue: string, changes: Entry[], head: strin
  * PR; LABELED is the label a `labeled` event added; GH_TOKEN lets `gh` read and write the PR.
  */
 async function main([base, head]: string[]): Promise<string> {
-  if (!base || !head) throw new Error("usage: node scripts/test-guard.ts <base> <head>");
+  if (!base || !head) throw new Error("usage: node ci/test-guard.ts <base> <head>");
   const { GITHUB_REPOSITORY, PR, LABELED } = process.env;
   const gh = runGh();
   const issue = `repos/${GITHUB_REPOSITORY}/issues/${PR}`;
