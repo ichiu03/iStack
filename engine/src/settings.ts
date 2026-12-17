@@ -1,24 +1,11 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Voice, VoiceSetting } from "./api.ts";
+import { readLines } from "./lines.ts";
 
 const VOICE_KEY = "voice=";
-
-/** The file's lines, blank ones included; [] when it doesn't exist. */
-async function readLines(file: string): Promise<string[]> {
-  let text: string;
-  try {
-    text = await readFile(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-  const lines = text.split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  return lines;
-}
 
 export async function readVoice(file: string): Promise<VoiceSetting> {
   const value = (await readLines(file))

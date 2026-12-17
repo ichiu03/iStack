@@ -1,0 +1,26 @@
+# Model prices for the attempt ledger (docs/plans/layer-goals.md, Layer 8).
+# USD per million tokens, standard tier, global routing (no fast mode, no US-only inference).
+# `pnpm ledger record` fails on any model missing here: add it from the source page, never guess.
+# Cache writes are priced by lifetime: 5-minute and 1-hour writes cost differently.
+# Claude Haiku 5.5 is left out: its price depends on prompt length, which the reader doesn't track.
+source: https://platform.claude.com/docs/en/about-claude/pricing
+checked: 2026-12-16
+models:
+  claude-fable-5-2:
+    input: 8
+    output: 40
+    cache_write_5m: 10
+    cache_write_1h: 16
+    cache_read: 0.20
+  claude-opus-5-5:
+    input: 4
+    output: 20
+    cache_write_5m: 5
+    cache_write_1h: 8
+    cache_read: 0.20
+  claude-sonnet-5-5:
+    input: 2
+    output: 10
+    cache_write_5m: 2.50
+    cache_write_1h: 4
+    cache_read: 0.10
