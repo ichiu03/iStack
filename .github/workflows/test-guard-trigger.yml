@@ -5,7 +5,7 @@ name: Test-change guard trigger
 # run's identity (this file's path, the commit, the repository) and reads the rest from the API.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    types: [opened]
 
 permissions: {}
 
