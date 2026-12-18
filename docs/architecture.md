@@ -434,6 +434,15 @@ process calls the engine.
   excerpt (`bodies`, migration 5). The queue shows the excerpt, and its `version` is 8 hex of
   the route's version then 8 of the body's hash, so approving after either changed is refused,
   naming which; approving records the body hash approved.
+- Pre-install (`preinstall` in `claude-adapter.ts`): after the clone and before claude starts,
+  the engine runs `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile` in the
+  clone, on the base tree, outside the sandbox (pnpm's file locks are denied inside it), with the
+  worker's own environment (`runEnv`: the allowlisted variables, the empty npmrc, the repo's
+  pinned pnpm, the store in the run's temp folder) plus `pnpm_config_package_import_method=copy`,
+  so no file is a hardlink into any store. No lockfile, no install. A failed install is logged
+  and the run goes on; the brief's "Packages:" line says what happened. Proof:
+  `docs/proof/worker-preinstall/` (a sandboxed worker's `pnpm lint` and `pnpm test` pass with it,
+  fail with `biome`/`vitest: command not found` without) and `conductor-preinstall.test.ts`.
 - Isolation (`isolation.ts`, the Claude Code adapter's; `isolatedClone` is the one call, so an
   agent that brings its own machine can skip it). The engine never touches the user's checkout
   and needs none, so the packaged app runs workers too. Beside the ticket store (`~/.istack`):
@@ -599,9 +608,9 @@ process calls the engine.
   put data in a URL (and the brief's issue text could ask for that); a sandboxed command can
   publish through the npm registry if it finds a token; a process that detaches and holds no file in the clone or temp
   folder outlives the run (probe 9: a detached `sleep` did); and `pnpm install` fails inside the
-  sandbox (pnpm can't take its file locks there), so a worker can run only what the repo can run
-  without installing (in the real run on #59, `pnpm lint` found no `biome`, and Alfred's shell
-  tests' `mktemp -d` got the macOS per-user temp folder, which the sandbox denies). The secret scan catches mistakes and the obvious, not a determined worker.
+  sandbox (pnpm can't take its file locks there), so the engine installs the packages before the
+  worker starts (Start, the pre-install) and a worker can't change them (in the real run on #59,
+  before the pre-install, `pnpm lint` found no `biome`). The secret scan catches mistakes and the obvious, not a determined worker.
   The sandbox limits a hostile worker but isn't a boundary (Claude Code's docs say so). A
   container would be.
 

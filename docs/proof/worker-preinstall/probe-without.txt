@@ -1,0 +1,37 @@
+no pre-install
+> Bash pnpm lint
+  × installing dependencies
+  ╰─▶ Failed to open the store operation lock at "pnpm-store-operation-locks": Operation not permitted (os error 1)
+
+[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set "verifyDepsBeforeRun: false" to skip this install.
+$ biome check && tsc -p tsconfig.json
+/bin/sh: biome: command not found
+[ELIFECYCLE] Command failed with exit code 127.
+npm notice
+npm notice New major version of npm available! 11.21.3 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+> Bash pnpm test engine/test/registry.test.ts
+PASS off replaces the value and keeps other settings
+PASS bad argument is rejected and the file is unchanged
+PASS bad stored value reads as unset
+PASS file without a voice line reads as unset
+PASS on keeps the app's agent and effort lines and unknown lines
+PASS agent and effort lines don't change what voice reads
+PASS on waits while another writer holds the lock
+PASS on releases the lock
+PASS on|off breaks a lock left by a crashed writer
+PASS a stale lock it can't remove fails at the deadline and leaves the lock and file alone
+/bin/sh: vitest: command not found
+[ELIFECYCLE] Test failed. See above for more details.
+result: success, $0.06
+**2. `pnpm test engine/test/registry.test.ts`** — exit status 127. Last 8 lines:
+```
+PASS a stale lock it can't remove fails at the deadline and leaves the lock and file alone
+/bin/sh: vitest: command not found
+[ELIFECYCLE] Test failed. See above for more details.
+```
+
+Both commands failed for the same underlying reason: pnpm couldn't lock its store directory (`Operation not permitted`, sandbox file-write restriction), so it skipped dependency installation, leaving `node_modules` out of sync — `biome` and `vitest` were both missing as a result. Neither is a real lint/test failure; it's an environment/sandbox issue with the dependency install path.
+claude exited 0
