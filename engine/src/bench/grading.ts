@@ -8,8 +8,8 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { protectedChanges } from "../../../ci/test-guard.ts";
+import { sweep } from "../conductor/claude-adapter.ts";
 import { git, hardened, harvest, SAFE, scanObjects } from "../conductor/isolation.ts";
-import { sweep } from "../conductor/run.ts";
 import type { Ran } from "./attempt.ts";
 import type { GoldenCase } from "./golden.ts";
 import { type GradeSandbox, homesOf, type Phase } from "./grade-sandbox.ts";

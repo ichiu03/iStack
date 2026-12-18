@@ -2,6 +2,10 @@
 # The conductor routes only to enabled agents, by matching ticket labels (type, risk, size)
 # against the rules below. Agent capabilities live here, never in tickets.
 # Status: stub. Routing rules are starting guesses; the ledger replaces them with evidence.
+# Every agent says why it should get work: its `strengths:`, and (when enabled) at least one rule
+# below that sends it work, or `fallback_only: true` with a rule that falls back to it. An agent
+# also needs an adapter (engine/src/conductor/workers.ts); one without falls back. Check with
+# `pnpm conductor check`.
 version: 1
 # The GitHub repo the conductor works on: every gh call names it with -R, so the folder the engine
 # runs in never matters.

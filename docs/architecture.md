@@ -28,10 +28,13 @@ process calls the engine.
   migrations and `TRANSITIONS`), `sync.ts` (GitHub issues into the store), `route.ts` (routing
   and requeueing), `approval.ts` (the approval queue and the user's decisions), `dispatch.ts`
   (claiming an approved ticket for a run), `run.ts` (`Runner`: starts, watches, stops and settles
-  runs), `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
+  runs through their agent's adapter), `worker.ts` (the worker port every adapter implements),
+  `workers.ts` (the adapters this engine has: `WORKERS`, `ADAPTERS`), `claude-adapter.ts` (the
+  Claude Code adapter: clone, launch, log, stop, PR, usage), `check.ts` (the registry check),
+  `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
   checks and push of its branch), `secrets.ts` (the secret scan of what a run pushes),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
-  `brief.ts` (the worker's brief), `cli.ts` (`pnpm conductor sync|route`).
+  `brief.ts` (the worker's brief), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/review/`: Layer 6's done check (`pnpm done-check`). `done-check.ts` (the rules, pure,
   and `plain`, which makes PR text plain), `facts.ts` (reads the PR, ticket, CI, guard and proof
   comment through gh), `markdown.ts` (the ticket's done criteria and the PR body's proof rows),
@@ -100,7 +103,7 @@ process calls the engine.
 - Voice-mode toggle: `app/static/index.html`, `app/src/renderer.ts`, `engine/src/server.ts`
   (`GET`/`PUT /settings`), `engine/src/settings.ts`. Same file and `voice=on|off` line as Alfred's
   `voice-mode.sh`: `~/.istack/settings`, or `ISTACK_SETTINGS`; `engine/test/alfred-interop.test.ts`
-  keeps the two in step.
+  keeps the two in step, and `engine/test/settings-lock-mkdir.test.ts` checks their shared lock.
 - Agent switches and default effort: `app/static/index.html`, `app/src/renderer.ts`,
   `engine/src/server.ts` (`GET /settings/agents`, `PUT /settings/agents/<name>`,
   `GET`/`PUT /settings/effort`), `engine/src/settings.ts`, `engine/src/registry.ts`, and
@@ -246,7 +249,7 @@ process calls the engine.
   and the other live attempts' Claude temp folders (session ids are picked by the harness first).
   Watched like a conductor run: live dollars from the stream, stopped at its time or dollar cap
   (SIGTERM to its tree, SIGKILL after 10 s). When claude ends, before anything is read or graded,
-  the conductor's sweep (`sweep` in `run.ts`) kills its tree and any process with a file open in
+  the conductor's sweep (`sweep` in `claude-adapter.ts`) kills its tree and any process with a file open in
   its clone, outbox or temp folders (lsof), so a daemon it left can't change what is graded.
   Known gap: a daemon that leaves those folders and closes every file in them survives (until
   attempts run in containers). An
@@ -402,8 +405,9 @@ process calls the engine.
   - Then the first rule under `routing:` whose `match` fits (each named label equals one of its
     values; `{}` fits any ticket) gives agent and model. An agent that can't take work sends the
     ticket to the rule's fallback: switched off in settings (`agent.<name>=off`), off in the
-    registry with no setting, or with no adapter (`ADAPTERS`; only `claude-code` in v1). If the
-    fallback can't either, the ticket goes to `needs_user`.
+    registry with no setting, or with no adapter (`ADAPTERS` in `workers.ts`, or the runner's
+    `adapters`; only `claude-code` today). If the fallback can't either, the ticket goes to
+    `needs_user`.
   - Effort: high for a retry or high risk; low only for risk low and complexity low, at any
     routable size (no `complexity:` label is not low); otherwise the user's `effort=` (medium
     when unset), except that a default of low gives medium there: low never applies outside risk
@@ -414,6 +418,19 @@ process calls the engine.
     an agent was passed over, the fallback, the effort and why, and the budget. E.g. "type docs,
     size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet → fallback
     claude-code/default; effort medium (default); budget 45 min, $10".
+  - The approval queue adds `why` to each waiting ticket (`explainRoute`): in plain words, what
+    the rule matched the ticket as, the pick and the rule, the agent's strength (its
+    `strengths:`), the fallback, and why each other agent got nothing. E.g. "A small docs ticket →
+    claude-code/default (claude-opus-5-5), the fallback of rule small-mechanical-to-cheap: that
+    rule prefers codex/cheap (sol), but codex has no adapter yet. docs is one of claude-code's
+    strengths. Not devin: devin is off in the registry." Worked out when the queue is read, never
+    stored; a reassigned ticket says "You picked …". The app shows it above the reason.
+  - The registry check (`pnpm conductor check`, `checkRegistry` in `check.ts`; a test runs it
+    on the repo's registry): every agent lists `strengths:`; every enabled agent has a rule that
+    sends it work, or says `fallback_only: true` and a rule falls back to it; every rule names
+    known agents and models (the loader's own check). An enabled agent with no adapter is a
+    warning (its tickets fall back, as today: codex), and a failure when one of its rules falls
+    back to an agent that can't run either.
   - Stale routes: in the same pass, an `awaiting_approval` ticket whose type, risk, size or
     complexity differs from its route's `labels` (or whose route has none, from before migration
     4) is routed again, which drops the user's reassignment or effort change; it is counted in
@@ -474,6 +491,16 @@ process calls the engine.
     there until then.
 
 ## Runs
+- The worker port (`worker.ts`): every agent runs through a `WorkerAdapter`, whose `run` gives a
+  `WorkerRun`: `start` (its isolation and the agent; resolves once running, with a promise for
+  its end), `stop`, `kill`, `recover` (a run a gone engine left), `settle` (stop what it left
+  before anything is read), `outcome` (its failure and denied actions), `pr`, `discard` and
+  `usage` (for the ledger row). The Runner (`run.ts`) owns budgets, the log, recording and the
+  ticket's next state; the adapter owns everything about its agent, isolation included. Claude
+  Code's (`claude-adapter.ts`) makes the private clone below; an agent with its own VM makes
+  none. The Runner takes its adapters from `RunnerDeps.adapters` (default `WORKERS`), and routing
+  counts an agent with none as unable to take work. `engine/test/conductor-worker-port.test.ts`
+  plugs in a fake second agent this way.
 - Start (`POST /conductor/dispatch`, the Run button): explicit, never on approve. The engine
   `gh issue view`s the issue (facts, body, author), upserts its facts and body, then `claimRun`
   (`dispatch.ts`) in one `onTicket` transaction (`BEGIN IMMEDIATE`, so of several dispatchers
@@ -494,6 +521,22 @@ process calls the engine.
   excerpt (`bodies`, migration 5). The queue shows the excerpt, and its `version` is 8 hex of
   the route's version then 8 of the body's hash, so approving after either changed is refused,
   naming which; approving records the body hash approved.
+- Pre-install (`preinstall` in `claude-adapter.ts`): after the clone and before claude starts,
+  the engine runs `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile` in the
+  clone, on the base tree, outside the sandbox (pnpm's file locks are denied inside it).
+  - Only a lockfile whose every `resolution:` is pnpm's one-line integrity-pinned form from the
+    npm registry (`lockfileRefusal`): a tarball from another host, a git repo, a local folder or
+    an unreadable form is refused, logged, and nothing is installed. No lockfile, no install.
+  - Its own environment (`preinstallEnv`): the worker's (`runEnv`: allowlisted variables, the
+    empty npmrc, the repo's pinned pnpm, caches and the store in the run's temp folder) minus
+    every `CLAUDE_*` variable, with HOME the run's temp folder (no `~/.ssh`, `~/.npmrc`),
+    `GIT_ALLOW_PROTOCOL=https`, `GIT_SSH_COMMAND=false`, `GIT_TERMINAL_PROMPT=0`, and
+    `pnpm_config_package_import_method=copy` (no file is a hardlink into any store).
+  - Owned: it runs in its own process group, killed at 10 minutes, or by `stop()` (a budget
+    stop or the engine shutting down); after a stop claude never starts (the Runner now stops a
+    run that is still starting, recorded `unstarted`).
+  - A failed install is logged and the run goes on; the brief's "Packages:" line says what
+    happened. Proof: `docs/proof/worker-preinstall/` and `conductor-preinstall.test.ts`.
 - Isolation (`isolation.ts`, the Claude Code adapter's; `isolatedClone` is the one call, so an
   agent that brings its own machine can skip it). The engine never touches the user's checkout
   and needs none, so the packaged app runs workers too. Beside the ticket store (`~/.istack`):
@@ -601,7 +644,7 @@ process calls the engine.
   5. The body, with closing keywords for any other issue dropped (the reference stays) and
      "Closes #N" added if it lacks it, is written beside the log (`.pr-body.md`, 0600), then
      `gh pr create -R <repo> --head <branch> --title … --body-file …`. No labels.
-- Supervision (`run.ts`): every 5 s, and on each streamed assistant message, the run's minutes
+- Supervision (`run.ts`, with the adapter reporting dollars): every 5 s, and on each streamed assistant message, the run's minutes
   and dollars (the stream's usage priced by `.istack/prices.yaml`; if the prices can't load the
   log says so once, and the time budget and `--max-budget-usd` still hold) are checked against
   the budget × `hard_multiplier`; past either, the run is stopped (`killed`). A stop finds
@@ -659,13 +702,20 @@ process calls the engine.
   put data in a URL (and the brief's issue text could ask for that); a sandboxed command can
   publish through the npm registry if it finds a token; a process that detaches and holds no file in the clone or temp
   folder outlives the run (probe 9: a detached `sleep` did); and `pnpm install` fails inside the
-  sandbox (pnpm can't take its file locks there), so a worker can run only what the repo can run
-  without installing (in the real run on #59, `pnpm lint` found no `biome`, and Alfred's shell
-  tests' `mktemp -d` got the macOS per-user temp folder, which the sandbox denies). The secret scan catches mistakes and the obvious, not a determined worker.
+  sandbox (pnpm can't take its file locks there), so the engine installs the packages before the
+  worker starts (Start, the pre-install) and a worker can't change them (in the real run on #59,
+  before the pre-install, `pnpm lint` found no `biome`). The secret scan catches mistakes and the obvious, not a determined worker.
   The sandbox limits a hostile worker but isn't a boundary (Claude Code's docs say so). A
   container would be.
 
 ## Invariants and boundaries
+- Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the
+  attempt's branch; opened by the engine's login or the vendor's app, never with a token the
+  worker can read; never for a stopped or failed run; no labels; its body closes only the run's
+  own issue. Before a push the adapter scans every object for secrets and checks the history
+  descends from the base. Whatever the adapter did, the Runner scans the PR's diff and body as
+  GitHub shows them (`gh pr diff`, `gh pr view`) and fails the run on a hit, so the ticket never
+  goes to `in_review`; a PR gh can't show is logged, not failed.
 - The engine owns state; the app never reads or writes the settings file itself.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
@@ -684,8 +734,12 @@ process calls the engine.
   CORS headers, so web pages can't drive it.
 - Settings writes keep the file's other lines (blank ones too) and replace it atomically, with a
   temp file per write. Writes are locked across processes: the engine and `voice-mode.sh` each
-  hold a `<settings>.lock` folder (made with `mkdir`, which is atomic) while they read, change and
-  swap the file in, so neither drops the other's line. A lock older than 5 s is a crashed
+  hold a `<settings>.lock` file, created exclusively (O_EXCL: `open(..., "wx")` in the engine,
+  noclobber in bash), while they read, change and swap the file in, so neither drops the other's
+  line. Never take a lock with the `mkdir` command: uutils coreutils' mkdir (the one on CI's
+  Ubuntu image) reports success when the folder appears between its existence check and its
+  create, so two writers could both hold it (CI run 50229604676 lost a line that way). An older
+  writer's lock folder still counts as held and, once stale, is removed. A lock older than 5 s is a crashed
   writer's and is broken (best-effort: two writers breaking the same stale lock at once could both
   go on); after 10 s of waiting a write fails rather than go ahead unlocked, even on a stale lock
   that can't be removed. Both sides keep these timings in step (`engine/src/settings.ts`, `voice-mode.sh`). Within the engine,

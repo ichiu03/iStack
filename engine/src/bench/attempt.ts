@@ -8,6 +8,7 @@ import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Attempt, Effort } from "../api.ts";
+import { descendants, signal, sweep } from "../conductor/claude-adapter.ts";
 import {
   claudeArgs,
   claudeTemp,
@@ -31,7 +32,6 @@ import {
   readOutboxFile,
   SAFE,
 } from "../conductor/isolation.ts";
-import { descendants, signal, sweep } from "../conductor/run.ts";
 import { type Entry, Totals } from "../ledger/claude-code.ts";
 import { costUsd, type PriceTable } from "../ledger/prices.ts";
 import { askedFor, type PromptInput, promptFor } from "./arms.ts";
