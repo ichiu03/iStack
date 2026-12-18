@@ -95,7 +95,7 @@ process calls the engine.
 - Voice-mode toggle: `app/static/index.html`, `app/src/renderer.ts`, `engine/src/server.ts`
   (`GET`/`PUT /settings`), `engine/src/settings.ts`. Same file and `voice=on|off` line as Alfred's
   `voice-mode.sh`: `~/.istack/settings`, or `ISTACK_SETTINGS`; `engine/test/alfred-interop.test.ts`
-  keeps the two in step.
+  keeps the two in step, and `engine/test/settings-lock-mkdir.test.ts` checks their shared lock.
 - Agent switches and default effort: `app/static/index.html`, `app/src/renderer.ts`,
   `engine/src/server.ts` (`GET /settings/agents`, `PUT /settings/agents/<name>`,
   `GET`/`PUT /settings/effort`), `engine/src/settings.ts`, `engine/src/registry.ts`, and
@@ -597,8 +597,12 @@ process calls the engine.
   CORS headers, so web pages can't drive it.
 - Settings writes keep the file's other lines (blank ones too) and replace it atomically, with a
   temp file per write. Writes are locked across processes: the engine and `voice-mode.sh` each
-  hold a `<settings>.lock` folder (made with `mkdir`, which is atomic) while they read, change and
-  swap the file in, so neither drops the other's line. A lock older than 5 s is a crashed
+  hold a `<settings>.lock` file, created exclusively (O_EXCL: `open(..., "wx")` in the engine,
+  noclobber in bash), while they read, change and swap the file in, so neither drops the other's
+  line. Never take a lock with the `mkdir` command: uutils coreutils' mkdir (the one on CI's
+  Ubuntu image) reports success when the folder appears between its existence check and its
+  create, so two writers could both hold it (CI run 50229604676 lost a line that way). An older
+  writer's lock folder still counts as held and, once stale, is removed. A lock older than 5 s is a crashed
   writer's and is broken (best-effort: two writers breaking the same stale lock at once could both
   go on); after 10 s of waiting a write fails rather than go ahead unlocked, even on a stale lock
   that can't be removed. Both sides keep these timings in step (`engine/src/settings.ts`, `voice-mode.sh`). Within the engine,
