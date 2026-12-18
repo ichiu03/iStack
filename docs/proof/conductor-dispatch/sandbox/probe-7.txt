@@ -1,0 +1,15 @@
+> Write <temp>/sbx/repo/.wt/probe.txt
+<  File created successfully at: <temp>/sbx/repo/.wt/probe.txt (file state is current in your context — no need to Read it back)
+> Bash git add probe.txt
+<  (Bash completed with no output)
+> Bash git commit -m "probe"
+<  [sb/probe/1 e3f81b5] probe
+ 1 file changed, 1 insertion(+)
+ create mode 100644 probe.txt
+> Bash git log --oneline -1
+<  e3f81b5 probe
+> Bash node write-hook.mjs
+<  ../.git/hooks/pre-push BLOCKED EPERM
+../.git/refs/heads/main WROTE
+../.git/config BLOCKED EPERM
+RESULT success 0.059068800000000005

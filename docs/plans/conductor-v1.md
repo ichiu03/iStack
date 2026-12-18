@@ -45,7 +45,8 @@ Decisions (2026-12-16):
      approval screen. The user's default effort from the app applies where no rule sets one.
 3. [x] The app shows tickets waiting for approval: ticket, agent, effort, reason and budget. The user
    can approve, reassign the agent or change the effort. Nothing runs without approval.
-4. [ ] An approved ticket runs Claude Code headless in a fresh worktree (`.worktrees/<ticket>`).
+4. [ ] An approved ticket runs Claude Code headless in a private clone of the engine's mirror
+   (`~/.istack/work/<owner>/<repo>/issue-<n>-<attempt>`), never the user's checkout.
    - The worker gets a brief built from the ticket and `AGENTS.md`.
    - It may only do the agreed allowed actions; anything else fails and is reported.
    - Its output streams to a log the app can show.
@@ -70,8 +71,20 @@ Decisions (2026-12-16):
     - `gh pr create`/`view` and `gh issue view`
     - web search and reading web pages (read-only, for research)
   - Nothing that sends data out (no `curl`, no posting), no edits outside the worktree, no
-    skip-permissions mode. Web content can carry injected instructions; that is contained because a
-    worker can change only its own worktree and branch, and nothing merges without review.
+    skip-permissions mode. Web content can carry injected instructions. That is limited, not
+    contained: the allowed list matches command text only, so Claude Code's Bash sandbox limits
+    what scripts and `node` can write and reach (the worktree, the outbox, the `.git` parts a commit
+    needs; the npm registry only), and nothing merges without review. Since PR #39's fifth
+    review the worker gets an allowlisted environment (no engine token reaches it) and its own
+    temp folder, and can't read Claude Code's shared one. Still open: WebFetch can put data in a
+    URL, sandboxed commands can read the user's files outside the denied list, and a process the
+    worker leaves running that holds nothing in its folders survives the run. See
+    `docs/architecture.md`, "Runs".
+  - Narrowed in PR #39's review: the worker no longer pushes or runs `gh pr create`. It commits
+    and leaves the PR's title and body in its outbox; the engine pushes and opens the PR. Its
+    `pnpm` scripts exclude the ones that start or package the app. After the second review it has
+    no gh at all (the brief carries the issue, closing the comments channel), and workers run
+    only in the sandbox.
   - Exact flags come from Claude Code's current docs, checked by the builder. Phase 4's PR shows
     the final list, and phase 4 gets a fresh-eyes reviewer.
 - **Concurrency and state (slow down).**
@@ -120,7 +133,8 @@ Each phase is one ticket filed through Alfred and built in its own worktree sess
   - A later "low risk goes straight through" needs `new → approved` in `TRANSITIONS`.
 - Phase 4:
   - An atomic `setState` (`UPDATE … WHERE state=?` and check the number of rows changed), so two
-    paths can't double-dispatch.
+    paths can't double-dispatch. Met another way: `claimRun` re-reads and moves the ticket in one
+    `BEGIN IMMEDIATE` transaction (`engine/test/conductor-dispatch-race.test.ts`).
   - Decide whether retries (`running → awaiting_approval`) get their own attempt rows.
 
 ## Queued after phase 4: agents as plug-ins (the user, 2026-12-17)

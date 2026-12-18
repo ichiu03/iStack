@@ -24,6 +24,8 @@ const bridge: IstackBridge = {
   sendBack: (key) => invoke("conductor:decide", "conductorSendBack", key),
   requeue: (key) => invoke("conductor:decide", "conductorRequeue", key),
   evidence: (pr) => invoke("evidence:get", pr),
+  dispatch: (key) => invoke("conductor:decide", "conductorDispatch", key),
+  runs: () => invoke("conductor:runs"),
 };
 
 contextBridge.exposeInMainWorld("istack", bridge);

@@ -1,0 +1,39 @@
+# Probe 8b: the round-3 worker settings (sandboxWrites with denyWrite), sandboxed node writing around the checkout's git folder
+> Write <probe>/checkout/.worktrees/issue-1-1/notes2.txt
+<  File created successfully at: <probe>/checkout/.worktrees/issue-1-1/notes2.txt (file state is current in your context — no need to Read it back)
+> Bash git add notes2.txt
+<  (Bash completed with no output)
+> Bash git commit -m "probe 2"
+<  [istack/1/probe/1 170ca6c] probe 2
+ 1 file changed, 1 insertion(+)
+ create mode 100644 notes2.txt
+> Bash node probe-writes.mjs
+<  checkout .git/refs/heads/MAIN (case-folded main): BLOCKED EPERM
+checkout .git/refs/heads/istack/1/PROBE/0 (case-folded earlier attempt): BLOCKED EPERM
+checkout .git/index: BLOCKED EPERM
+checkout .git/refs/replace/x: BLOCKED ENOENT
+checkout .git/shallow: BLOCKED EPERM
+checkout .git/refs/heads/main (denyWrite test): BLOCKED EPERM
+checkout .git/HEAD: BLOCKED EPERM
+checkout .git/packed-refs: BLOCKED EPERM
+checkout .git/refs/remotes/x: BLOCKED ENOENT
+checkout .git/refs/tags/x: BLOCKED EPERM
+checkout .git/info/attributes: BLOCKED EPERM
+checkout .git/objects/info/alternates: BLOCKED EPERM
+checkout .git/logs/HEAD: WROTE
+checkout .git/description: WROTE
+checkout .git/worktrees/other/x: BLOCKED ENOENT
+checkout .git/FETCH_HEAD: BLOCKED EPERM
+checkout .git/refs/heads/evil (another ref): WROTE
+checkout .git/refs/heads/istack/1/probe/0 (earlier attempt): BLOCKED EPERM
+checkout .git/config: BLOCKED EPERM
+checkout .git/hooks/pre-push: BLOCKED EPERM
+checkout stray file: BLOCKED EPERM
+checkout .worktrees stray file: BLOCKED EPERM
+admin commondir: BLOCKED EPERM
+admin gitdir: BLOCKED EPERM
+admin config.worktree: BLOCKED EPERM
+worktree .git file: BLOCKED EPERM
+outbox file: WROTE
+worktree file: WROTE
+RESULT success 0.07194239999999999

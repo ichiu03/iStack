@@ -600,6 +600,26 @@ legend.set-top + .seg {
   font-size: var(--text-xs);
 }
 
+.ticket .excerpt {
+  margin: var(--s2) 0;
+  padding-left: var(--s3);
+  border-left: 3px solid var(--line-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.ticket .log {
+  max-height: 12rem;
+  overflow: auto;
+  margin: var(--s2) 0 0;
+  padding: var(--s2);
+  font: var(--text-xs) var(--mono);
+  white-space: pre-wrap;
+  background: var(--sunk);
+  border-radius: var(--r-sm);
+}
+
 .kpi-before {
   font-weight: 400;
 }

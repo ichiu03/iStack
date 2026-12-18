@@ -1,0 +1,39 @@
+run ichiu03/iStack#53/1: claude in ~/iStack/.worktrees/issue-53-1 on istack/53/claude-code/1
+started: claude-opus-5-5, session 9e7342e0-86da-4a0f-8d82-e2b599a25b89
+> Glob docs/proof/**/*
+Quick look at READMEs' headings.
+> Grep ^# 
+> Write ~/iStack/.worktrees/issue-53-1/docs/proof/README.md
+> Read ~/iStack/.worktrees/issue-53-1/.github/pull_request_template.md
+> Bash git add docs/proof/README.md
+> Bash git commit -m "docs/proof: add README listing what each folder proves"
+> Write <temp>/real/runs/ichiu03/iStack/issue-53-1.out/pr-title.txt
+> Write <temp>/real/runs/ichiu03/iStack/issue-53-1.out/pr-body.md
+I added `docs/proof/README.md` and committed it to `istack/53/claude-code/1` (a45cab8). The PR title and body files are written, so the engine can push the branch and open the PR (it includes "Closes #53").
+
+| Criterion | Check | Result |
+|---|---|---|
+| README has one bullet per subfolder | Read it: 8 bullets for the 8 subfolders | pass |
+| No other file changes | Commit diff: 1 file added | pass |
+
+- **Test changes:** none.
+- **Files changed:** only `docs/proof/README.md`, which is the one file the ticket allows.
+- **Notes:**
+  - `scaffold/` has no README of its own, just two screenshots. I worked out its bullet ("the first app scaffold connecting to the engine") from the screenshot file names, so check that wording.
+  - I didn't run `pnpm test`, `lint`, `dupes` or `e2e`. The change is one docs file with no code.
+result: success, $0.23 estimated
+I added `docs/proof/README.md` and committed it to `istack/53/claude-code/1` (a45cab8). The PR title and body files are written, so the engine can push the branch and open the PR (it includes "Closes #53").
+
+| Criterion | Check | Result |
+|---|---|---|
+| README has one bullet per subfolder | Read it: 8 bullets for the 8 subfolders | pass |
+| No other file changes | Commit diff: 1 file added | pass |
+
+- **Test changes:** none.
+- **Files changed:** only `docs/proof/README.md`, which is the one file the ticket allows.
+- **Notes:**
+  - `scaffold/` has no README of its own, just two screenshots. I worked out its bullet ("the first app scaffold connecting to the engine") from the screenshot file names, so check that wording.
+  - I didn't run `pnpm test`, `lint`, `dupes` or `e2e`. The change is one docs file with no code.
+opened its PR: docs/proof: add a README saying what each folder proves
+ledger: $0.23, claude-opus-5-5
+ended: pr

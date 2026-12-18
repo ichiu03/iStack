@@ -1,0 +1,469 @@
+// Isolation for a local worker (the Claude Code adapter's): an engine-owned bare mirror of the repo,
+// a private clone per run that shares no file with the mirror or the user's checkout, and one
+// hardened fetch that brings the run's branch back into the mirror, where the engine checks it
+// and pushes it. The engine never touches the user's checkout, and never runs git with the
+// worker's config. See docs/architecture.md, "Runs".
+import { spawn } from "node:child_process";
+import { constants } from "node:fs";
+import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import type { Attempt } from "../api.ts";
+import { claudeTemp, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
+import { findSecret, isSecretFile } from "./secrets.ts";
+
+/** Where the engine keeps its mirrors and its runs' clones, and where a repo's origin is. */
+export interface IsolationPlaces {
+  /** `<mirrorsDir>/<owner>/<name>.git`: one bare mirror per repo. */
+  mirrorsDir: string;
+  /** `<workDir>/<owner>/<name>/issue-<n>-<a>`: one clone per run (the attempt's `worktree`). */
+  workDir: string;
+  /** The repo's URL on GitHub; tests point it at a local repository. */
+  remote?: (repo: string) => string;
+}
+
+const github = (repo: string) => `https://github.com/${repo}.git`;
+
+/**
+ * git with no global or system config (so none of the user's helpers, hooks or rewrites), no
+ * replace refs, no lazy fetching from a promisor remote, and no prompt.
+ */
+export const hardened = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
+  ...env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_NO_REPLACE_OBJECTS: "1",
+  GIT_NO_LAZY_FETCH: "1",
+  GIT_TERMINAL_PROMPT: "0",
+});
+
+/** On every git command the engine runs: no hooks, no fsmonitor, only local and HTTPS remotes. */
+const SAFE = [
+  ...["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"],
+  ...["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"],
+  ...["-c", "protocol.https.allow=always"],
+];
+/** For the mirror's talk with GitHub: gh's login, the one credential the engine uses. */
+const CREDENTIALS = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
+
+/** The most a run may push: commits, and bytes of new objects. */
+export const PUSH_LIMITS = { commits: 100, bytes: 20 * 1024 * 1024 };
+
+/**
+ * Runs git, killing it and everything it started (its process group) past `timeoutMs`, so a
+ * hostile repository (a FIFO where an object should be, say) can't hang the engine. Answers its
+ * stdout; a failure names the subcommand and git's last lines.
+ */
+export async function git(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 120_000) {
+  return (await gitBytes(args, env, timeoutMs)).toString("utf8");
+}
+
+/** As git, with `input` on its stdin, answering stdout's bytes. */
+export function gitBytes(
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  timeoutMs = 120_000,
+  input?: string,
+): Promise<Buffer> {
+  const what = args.find((arg) => /^[a-z][a-z-]*$/.test(arg) && arg !== "-C") ?? "git";
+  return new Promise((resolve, reject) => {
+    const stdin = input === undefined ? "ignore" : "pipe";
+    const child = spawn("git", args, { env, detached: true, stdio: [stdin, "pipe", "pipe"] });
+    child.stdin?.on("error", () => {}); // git exited before reading it all: its exit says why
+    child.stdin?.end(input);
+    const out: Buffer[] = [];
+    let err = "";
+    let size = 0;
+    const kill = () => {
+      try {
+        process.kill(-(child.pid as number), "SIGKILL");
+      } catch {
+        // already gone
+      }
+    };
+    const timer = setTimeout(() => {
+      kill();
+      reject(new Error(`git ${what} took over ${timeoutMs / 1000} s`));
+    }, timeoutMs);
+    child.stdout?.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > 64 * 1024 * 1024) kill();
+      else out.push(chunk);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      err = `${err}${chunk}`.slice(-4000);
+    });
+    child.once("error", reject);
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      const lines = err.split("\n").filter((line) => line.trim() && !line.startsWith("hint:"));
+      const last = lines.slice(-3).join(" / ");
+      if (code === 0) resolve(Buffer.concat(out));
+      else reject(new Error(`git ${what} failed${last ? `: ${last}` : ""}`));
+    });
+  });
+}
+
+/** Runs one piece of work at a time per key: git on one mirror from several runs at once. */
+const queues = new Map<string, Promise<unknown>>();
+export function serial<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const next = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
+  queues.set(key, next);
+  return next;
+}
+
+export const mirrorOf = (places: IsolationPlaces, repo: string) =>
+  join(places.mirrorsDir, `${repo}.git`);
+
+/** The ref a run's branch lands on in the mirror, before it is checked and pushed. */
+export const incomingRef = (attempt: Attempt) =>
+  `refs/istack/incoming/${attempt.number}-${attempt.attempt}`;
+
+/**
+ * The repo's mirror, cloned the first time (bare, no automatic gc, no hooks, every object
+ * checked), then fetched with `--prune`. Answers the default branch, as GitHub says it.
+ */
+async function refreshMirror(mirror: string, url: string, env: NodeJS.ProcessEnv): Promise<string> {
+  const safe = hardened(env);
+  if (!(await lstat(join(mirror, "HEAD")).catch(() => null))) {
+    await mkdir(dirname(mirror), { recursive: true, mode: 0o700 });
+    const config = ["gc.auto=0", "core.hooksPath=/dev/null", "transfer.fsckObjects=true"];
+    const clone = ["clone", "--bare", "--quiet", ...config.flatMap((one) => ["--config", one])];
+    await git([...SAFE, ...CREDENTIALS, ...clone, url, mirror], safe, 600_000);
+  }
+  const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...CREDENTIALS, ...args], safe);
+  // Each time, so a mirror an engine stopped mid-clone still fetches every branch from `url`.
+  await g("remote", "set-url", "origin", url);
+  await g("config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/heads/*");
+  await g("fetch", "--quiet", "--prune", "--no-tags", "origin");
+  const head = await g("ls-remote", "--symref", "origin", "HEAD");
+  const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(head)?.[1];
+  if (!branch) throw new Error(`${url} has no default branch`);
+  await g("symbolic-ref", "HEAD", `refs/heads/${branch}`);
+  return branch;
+}
+
+/** A run's private clone, as the engine made it: what harvest checks before it trusts it. */
+export interface Clone {
+  mirror: string;
+  dir: string;
+  gitDir: string;
+  /** The default branch it was cut from, and the commit it started at. */
+  baseBranch: string;
+  base: string;
+  /** Its git folder's identity and config when made: a replaced folder or changed config fails. */
+  identity: { dev: number; ino: number };
+  config: string;
+  tmp: string;
+}
+
+/**
+ * Sets up a local run's isolation, the one function the Claude Code adapter calls for it: the
+ * mirror refreshed, then a clone of its default branch over git's own transport (`--no-local`,
+ * never the default local clone, which hardlinks objects), on the run's branch, with no remote.
+ * A clone that shares a file with anything (`find -links +1`) is refused. Then the run's temp
+ * folder (runTemp), with a `pnpm` that runs the repo's pinned pnpm through npm.
+ */
+export async function isolatedClone(
+  places: IsolationPlaces,
+  attempt: Attempt,
+  env: NodeJS.ProcessEnv,
+): Promise<Clone> {
+  const mirror = mirrorOf(places, attempt.repo);
+  const url = (places.remote ?? github)(attempt.repo);
+  const dir = attempt.worktree;
+  const safe = hardened(env);
+  await removeRunFiles(places, attempt); // what a crashed engine left at its paths
+  const baseBranch = await serial(mirror, async () => {
+    const branch = await refreshMirror(mirror, url, env);
+    await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
+    const clone = ["clone", "--quiet", "--no-local", "--single-branch", "-b", branch];
+    await git([...SAFE, ...clone, "--config", "core.hooksPath=/dev/null", mirror, dir], safe);
+    return branch;
+  });
+  const g = (...args: string[]) => git(["-C", dir, ...SAFE, ...args], safe);
+  await g("switch", "--quiet", "-c", attempt.branch);
+  await g("remote", "remove", "origin");
+  const base = (await g("rev-parse", "HEAD")).trim();
+  const shared = await linkedFile(dir);
+  if (shared) throw new Error(`its clone shares a file with another (${shared})`);
+  const gitDir = join(dir, ".git");
+  const { dev, ino } = await lstat(gitDir);
+  const config = await readFile(join(gitDir, "config"), "utf8");
+  const tmp = await makeTemp(attempt, dir, await gitIdentity(env));
+  return { mirror, dir, gitDir, baseBranch, base, identity: { dev, ino }, config, tmp };
+}
+
+/** A file in `dir` with more than one link, or null. */
+const linkedFile = (dir: string) => findFirst(dir, ["-type", "f", "-links", "+1"]);
+
+/** The first path under `dir` that `find` matches with `test`, relative to `dir`, or null. */
+async function findFirst(dir: string, test: string[]): Promise<string | null> {
+  const found = await new Promise<string>((resolve, reject) => {
+    const find = spawn("find", [dir, ...test], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    let out = "";
+    find.stdout.on("data", (chunk) => {
+      out += chunk;
+    });
+    find.once("error", reject);
+    find.once("close", () => resolve(out));
+  });
+  const first = found.split("\n").find(Boolean);
+  return first ? relative(dir, first) : null;
+}
+
+/**
+ * The worker's own global git config: the user's name and email (from the engine's git), nothing
+ * else of theirs; the sandbox hides `~/.gitconfig` (runEnv points GIT_CONFIG_GLOBAL here).
+ */
+async function gitIdentity(env: NodeJS.ProcessEnv): Promise<string> {
+  const get = (key: string) =>
+    git(["config", "--global", "--get", key], env).then(
+      (value) => value.trim(),
+      () => "",
+    );
+  const [name, email] = [await get("user.name"), await get("user.email")];
+  const safe = (value: string) => value.replace(/["\\\n]/g, "");
+  return name && email ? `[user]\n\tname = "${safe(name)}"\n\temail = "${safe(email)}"\n` : "";
+}
+
+/** The pnpm the repo pins (`packageManager`), else the current one. */
+async function pinnedPnpm(dir: string): Promise<string> {
+  const text = await readFile(join(dir, "package.json"), "utf8").catch(() => "{}");
+  const pinned = (JSON.parse(text) as { packageManager?: string }).packageManager ?? "";
+  return /^pnpm@[0-9][\w.-]*$/.test(pinned.replace(/\+.*$/, ""))
+    ? pinned.replace(/\+.*$/, "")
+    : "pnpm";
+}
+
+/** The run's temp folder: the folders runEnv names, an empty npm config, and `bin/pnpm`. */
+async function makeTemp(attempt: Attempt, dir: string, identity: string): Promise<string> {
+  const tmp = runTemp(attempt.log);
+  for (const name of ["", ...RUN_TEMP_DIRS, "bin"]) {
+    await mkdir(join(tmp, name), { recursive: true, mode: 0o700 });
+  }
+  await chmod(tmp, 0o700);
+  await mkdir(claudeTemp(attempt.session), { mode: 0o700 }); // fails if anything is there
+  await writeFile(join(tmp, "npmrc"), "", { mode: 0o600 });
+  await writeFile(join(tmp, "gitconfig"), identity, { mode: 0o600 });
+  const pnpm = `#!/bin/sh\nexec npm exec --yes --package=${await pinnedPnpm(dir)} -- pnpm "$@"\n`;
+  await writeFile(join(tmp, "bin", "pnpm"), pnpm, { mode: 0o755 });
+  return tmp;
+}
+
+/** What may be in a clone's git folder that points git elsewhere or changes what it reads. */
+const NEVER_IN_CLONE_GIT = [
+  "commondir",
+  "config.worktree",
+  "objects/info/alternates",
+  "objects/info/http-alternates",
+  "info/grafts",
+  "shallow",
+];
+
+/**
+ * Refuses a clone whose git folder isn't the one the engine made: replaced (a gitfile, another
+ * folder), its config changed, or holding a file that points git at other objects or history.
+ * The sandbox denies the worker all of these; this holds even where it didn't.
+ */
+async function checkCloneGit(clone: Clone): Promise<void> {
+  const now = await lstat(clone.gitDir).catch(() => null);
+  const same =
+    now?.isDirectory() && now.dev === clone.identity.dev && now.ino === clone.identity.ino;
+  if (!same) throw new Error("its clone's .git was replaced");
+  const config = await readOutboxFile(join(clone.gitDir, "config"), 64 * 1024).catch(() => null);
+  if (config !== clone.config) throw new Error("its clone's git config was changed");
+  for (const name of NEVER_IN_CLONE_GIT) {
+    if (await lstat(join(clone.gitDir, name)).catch(() => null)) {
+      throw new Error(`its clone has .git/${name}`);
+    }
+  }
+  // git makes only folders and regular files there; a link or a FIFO could hang or redirect it.
+  const odd = await findFirst(clone.gitDir, [
+    "(",
+    "-type",
+    "l",
+    "-o",
+    "!",
+    "-type",
+    "f",
+    "!",
+    "-type",
+    "d",
+    ")",
+  ]);
+  if (odd) throw new Error(`its clone's .git holds a link or special file (${odd})`);
+}
+
+/** git's own upload-pack, by full path: never one the worker's PATH or config names. */
+let uploadPack: Promise<string> | undefined;
+const gitUploadPack = (env: NodeJS.ProcessEnv) => {
+  uploadPack ??= git(["--exec-path"], env).then((path) => `'${path.trim()}/git-upload-pack'`);
+  return uploadPack;
+};
+
+/**
+ * Snapshots the run's branch into the mirror (`incomingRef`), in one hardened fetch from the
+ * clone's git folder: no global or system config, no hooks, every object checked, upload-pack
+ * strict and with a timeout, the whole fetch killed past `timeoutMs`. Only that one ref
+ * crosses. Answers the commit it got. Everything after this reads the mirror, not the clone.
+ */
+export async function harvest(
+  clone: Clone,
+  attempt: Attempt,
+  env: NodeJS.ProcessEnv,
+  timeoutMs = 120_000,
+): Promise<string> {
+  await checkCloneGit(clone);
+  const safe = hardened(env);
+  const ref = incomingRef(attempt);
+  const fetch = ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
+  const quiet = ["--no-write-fetch-head", "--no-auto-maintenance"];
+  const pack = `--upload-pack=${await gitUploadPack(safe)} --strict --timeout=60`;
+  const refspec = `+refs/heads/${attempt.branch}:${ref}`;
+  const checked = ["-c", "transfer.fsckObjects=true"];
+  const args = ["-C", clone.mirror, ...SAFE, ...checked, ...fetch, ...quiet, pack];
+  await git([...args, clone.gitDir, refspec], safe, timeoutMs);
+  return (await git(["-C", clone.mirror, "rev-parse", "--verify", `${ref}^{commit}`], safe)).trim();
+}
+
+/**
+ * Checks the snapshot before it is pushed: at least one commit, descending from where the clone
+ * started, no merges (a merge could bring in a whole other history), within PUSH_LIMITS, and no
+ * secret in anything it pushes (scanObjects).
+ */
+export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.ProcessEnv) {
+  const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
+  const range = `${clone.base}..${tip}`;
+  const commits = Number((await g("rev-list", "--count", range)).trim());
+  if (commits === 0) throw new Error("it asked for a PR but committed nothing");
+  await g("merge-base", "--is-ancestor", clone.base, tip).catch(() => {
+    throw new Error(`its branch doesn't start from ${clone.baseBranch}`);
+  });
+  if (commits > PUSH_LIMITS.commits) {
+    throw new Error(`it made ${commits} commits, over ${PUSH_LIMITS.commits}`);
+  }
+  const bytes = Number((await g("rev-list", "--disk-usage", "--objects", range)).trim());
+  if (bytes > PUSH_LIMITS.bytes)
+    throw new Error(`its commits add ${bytes} bytes, over ${PUSH_LIMITS.bytes}`);
+  if ((await g("rev-list", "--merges", range)).trim()) throw new Error("its branch has a merge");
+  const secret = await scanObjects(clone.mirror, range, env);
+  if (secret) throw new Error(`its commits hold what looks like a secret: ${secret}`);
+}
+
+/**
+ * The first secret in what `range` would push, or null: every file name any of its commits
+ * touches (isSecretFile), and every object it adds, read whole as bytes (not a diff, so a token
+ * added in one commit and removed in the next still counts; commits with their messages).
+ */
+async function scanObjects(mirror: string, range: string, env: NodeJS.ProcessEnv) {
+  const g = (...args: string[]) => gitBytes(["-C", mirror, ...SAFE, ...args], hardened(env));
+  const names = await g("log", "-z", "--format=", "--name-only", "--no-renames", range);
+  const paths = names.toString("utf8").split("\0");
+  const file = paths.find(isSecretFile);
+  if (file) return `a credentials file, ${file}`;
+  const named = findSecret(paths.join("\n")); // trees aren't scanned: their names are here
+  if (named) return `${named} in a file name`;
+  // One object a line, with the path it was found at (cut at a newline in it), for the reason.
+  const listed = (await g("rev-list", "--objects", range)).toString("utf8").split("\n");
+  const found = listed.filter(Boolean).map((line) => /^(\S+) ?(.*)$/.exec(line) ?? ["", "", ""]);
+  const input = `${found.map(([, sha]) => sha).join("\n")}\n`;
+  const batch = ["-C", mirror, ...SAFE, "cat-file", "--batch"];
+  let n = 0;
+  for (const { type, body } of objects(await gitBytes(batch, hardened(env), 120_000, input))) {
+    const secret = type === "tree" ? null : findSecret(body);
+    if (secret) return `${secret} in ${type === "blob" ? found[n]?.[2] : `a ${type} message`}`;
+    n += 1;
+  }
+  return null;
+}
+
+/** The objects in `cat-file --batch` output, their bytes as latin1 text. Anything else throws. */
+function* objects(out: Buffer): Generator<{ type: string; body: string }> {
+  let at = 0;
+  while (at < out.length) {
+    const end = out.indexOf(10, at);
+    const header = /^[0-9a-f]{40,64} (blob|tree|commit|tag) (\d+)$/.exec(
+      out.toString("latin1", at, end < 0 ? out.length : end),
+    );
+    if (!header) throw new Error("couldn't read its commits");
+    const size = Number(header[2]);
+    yield { type: header[1] ?? "", body: out.toString("latin1", end + 1, end + 1 + size) };
+    at = end + 1 + size + 1;
+  }
+}
+
+/** Pushes the checked commit to the run's branch on GitHub: full refs, never forced, no hooks. */
+export async function pushIncoming(
+  clone: Clone,
+  attempt: Attempt,
+  tip: string,
+  env: NodeJS.ProcessEnv,
+) {
+  const push = ["push", "--quiet", "--no-verify", "origin"];
+  const refspec = `${tip}:refs/heads/${attempt.branch}`;
+  const args = ["-C", clone.mirror, ...SAFE, ...CREDENTIALS, ...push, refspec];
+  await git(args, hardened(env), 300_000);
+}
+
+/**
+ * Removes what a run left: its incoming ref in the mirror, its clone and its temp folder, by
+ * path, and only under the engine's own folders. A failure is answered, not thrown.
+ */
+export async function discard(
+  places: IsolationPlaces,
+  attempt: Attempt,
+  env: NodeJS.ProcessEnv,
+): Promise<string | null> {
+  const mirror = mirrorOf(places, attempt.repo);
+  try {
+    if (await lstat(join(mirror, "HEAD")).catch(() => null)) {
+      const drop = ["-C", mirror, "update-ref", "-d", incomingRef(attempt)];
+      await serial(mirror, () => git(drop, hardened(env)).catch(() => ""));
+    }
+    await removeRunFiles(places, attempt);
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+/** Removes a run's clone and temp folder, by path; a clone outside `workDir` is refused. */
+async function removeRunFiles(places: IsolationPlaces, attempt: Attempt): Promise<void> {
+  const inside = relative(places.workDir, attempt.worktree);
+  if (!inside || inside.startsWith("..") || isAbsolute(inside)) {
+    throw new Error(`its clone ${attempt.worktree} isn't in ${places.workDir}`);
+  }
+  await rm(attempt.worktree, { recursive: true, force: true });
+  await rm(runTemp(attempt.log), { recursive: true, force: true });
+  await rm(claudeTemp(attempt.session), { recursive: true, force: true });
+}
+
+/** The most the engine reads of the PR the worker asks for. */
+export const PR_LIMITS = { title: 1024, body: 64 * 1024 };
+
+/**
+ * A file the worker could have written, read without trusting it: never through a symlink, only
+ * a regular file with no other link to it, at most `limit` bytes. Null when there is none.
+ */
+export async function readOutboxFile(path: string, limit: number): Promise<string | null> {
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const file = await open(path, flags).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    const why = error.code === "ELOOP" ? "is a symlink" : `can't be opened (${error.code})`;
+    throw new Error(`${basename(path)} ${why}`);
+  });
+  if (!file) return null;
+  try {
+    const info = await file.stat();
+    if (!info.isFile()) throw new Error(`${basename(path)} is not a regular file`);
+    if (info.nlink !== 1) throw new Error(`${basename(path)} has other links to it`);
+    if (info.size > limit) throw new Error(`${basename(path)} is over ${limit} bytes`);
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(limit + 1), 0, limit + 1, 0);
+    if (bytesRead > limit) throw new Error(`${basename(path)} is over ${limit} bytes`);
+    return buffer.toString("utf8", 0, bytesRead);
+  } finally {
+    await file.close();
+  }
+}

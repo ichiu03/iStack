@@ -45,6 +45,7 @@
       "dist/**/*",
       "app/static/**/*",
       ".istack/agents.yaml",
+      ".istack/prices.yaml",
       "package.json"
     ],
     "mac": {

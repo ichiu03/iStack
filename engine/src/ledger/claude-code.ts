@@ -1,7 +1,7 @@
 // Reads an attempt's usage from Claude Code transcripts (~/.claude/projects/<folder>/<session>.jsonl,
 // subagents in <session>/subagents/). Other agents get their own reader behind TranscriptReader.
 // Only numbers and ids leave this file: never message text.
-import { readdir, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { Tokens } from "./ledger.ts";
 
@@ -41,7 +41,7 @@ interface Usage {
   inference_geo?: string;
 }
 
-interface Entry {
+export interface Entry {
   type?: string;
   timestamp?: string;
   gitBranch?: string;
@@ -96,6 +96,22 @@ async function withSubagents(transcript: string): Promise<string[]> {
   return [transcript, ...(await jsonlIn(join(session, "subagents")))];
 }
 
+/** The transcript of session `session` in any project folder, or undefined when there is none. */
+export async function findTranscript(projectsDir: string, session: string) {
+  for (const folder of await readdir(projectsDir, { withFileTypes: true }).catch(() => [])) {
+    const file = join(projectsDir, folder.name, `${session}.jsonl`);
+    if (
+      folder.isDirectory() &&
+      (await access(file).then(
+        () => true,
+        () => false,
+      ))
+    )
+      return file;
+  }
+  return undefined;
+}
+
 async function allTranscripts(projectsDir: string): Promise<string[]> {
   const files: string[] = [];
   for (const folder of await readdir(projectsDir, { withFileTypes: true })) {
@@ -137,8 +153,11 @@ function pushNew(list: string[], value: string | undefined): void {
   if (value && !list.includes(value)) list.push(value);
 }
 
-/** Sums the kept entries. Streaming writes one message on several lines: count each id once. */
-class Totals {
+/**
+ * Sums the kept entries. Streaming writes one message on several lines: count each id once. The
+ * conductor also feeds it a run's stream-json events, which have the same `assistant` shape.
+ */
+export class Totals {
   seen = new Set<string>();
   models: string[] = [];
   effort: string[] = [];

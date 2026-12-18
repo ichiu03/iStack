@@ -158,10 +158,12 @@ export interface AgentChoice {
 
 /**
  * A ticket waiting for approval as the queue shows it. `version` stands for its route's agent,
- * model, effort and budget: approving sends it back, so the user approves only what they saw.
+ * model, effort and budget, and its issue's body: approving sends it back, so the user approves
+ * only what they saw. `excerpt` is the start of the issue body, whitespace collapsed.
  */
 export interface WaitingTicket extends RoutedTicket {
   version: string;
+  excerpt: string;
 }
 
 /**
@@ -258,6 +260,64 @@ export interface EvidencePage {
 }
 
 /**
+ * How a run ended: still `running`; `pr` (it asked for a PR, which the engine opened); `failed`
+ * (it ended without one, or with an error); `killed` (past its hard time or dollar budget);
+ * `orphaned` (the engine stopped or restarted mid-run); `unstarted` (claude never ran: no
+ * clone, no `claude`). Only `failed` and `killed` count toward `max_failed_attempts`.
+ */
+export const RUN_OUTCOMES = ["running", "pr", "failed", "killed", "orphaned", "unstarted"] as const;
+export type RunOutcome = (typeof RUN_OUTCOMES)[number];
+
+/** One run of a worker on a ticket: an attempt. Times are ISO strings. */
+export interface Attempt {
+  repo: string;
+  number: number;
+  /** 1 for the ticket's first run, counting up; never reused. */
+  attempt: number;
+  agent: string;
+  model: string;
+  effort: Effort;
+  /** The soft budget the brief states; the run is stopped at these × `hard_multiplier`. */
+  minutes: number;
+  usd_budget: number;
+  branch: string;
+  /** The run's private clone (`~/.istack/work/<repo>/issue-<n>-<a>`); named when it was a worktree. */
+  worktree: string;
+  /** The run's plain-text log file. */
+  log: string;
+  /** The Claude Code session id, so its transcript can be found. */
+  session: string;
+  /**
+   * The engine process that supervises the run: its pid and start time (as `ps -o lstart`
+   * prints it), so a restarted engine takes over only runs whose engine is gone.
+   */
+  owner_pid: number;
+  owner_started: string;
+  pid: number | null;
+  started_at: string;
+  ended_at: string | null;
+  outcome: RunOutcome;
+  /** Why it ended, in words, including any action it was denied. */
+  reason: string | null;
+  pr: number | null;
+  /** Dollars so far (API list-price equivalent): from its stream while it runs, then its transcript. */
+  usd: number;
+}
+
+/** A ticket that is running or in review, with its latest attempt and the end of its log. */
+export interface RunView extends RoutedTicket {
+  attempt: Attempt;
+  log_tail: string[];
+}
+
+/** The conductor repo's tickets that are running or in review. */
+export interface Runs {
+  repo: string;
+  running: RunView[];
+  in_review: RunView[];
+}
+
+/**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
  * - GET health: Health
@@ -286,6 +346,12 @@ export interface EvidencePage {
  *   On others:
  *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`
  *   - POST conductorRequeue {repo, number}: a `needs_user` ticket back to `new`, for routing again
+ *   - POST conductorDispatch {repo, number}: starts a worker on an `approved` ticket, answering
+ *     its Attempt once the run has started. 409 when the agent is at its concurrency, the day's
+ *     spend has reached `daily_cap_usd`, or the ticket no longer fits its route (issue not open,
+ *     agent off, labels changed, no budget), which also sends it back to `awaiting_approval`
+ *     with the reason; 503 when this engine runs no workers, or has the sandbox off
+ * - GET conductorRuns: Runs, the running and in-review tickets with their log tails
  * - POST evidence {pr}: EvidencePage, Layer 6's done check on that PR of the engine's repo, read
  *   from GitHub through gh (no review verdict until the reviewer lands, so never done yet); 400 for
  *   a bad number, 500 with gh's error when it fails. A POST with a JSON body so that no web page
@@ -307,6 +373,8 @@ export const ROUTES = {
   conductorEffort: "/conductor/effort",
   conductorSendBack: "/conductor/send-back",
   conductorUnapprove: "/conductor/unapprove",
+  conductorDispatch: "/conductor/dispatch",
+  conductorRuns: "/conductor/runs",
   evidence: "/evidence",
 } as const;
 

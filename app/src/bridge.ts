@@ -3,11 +3,13 @@
 import type {
   AgentSwitches,
   ApprovalQueue,
+  Attempt,
   Effort,
   EffortSetting,
   EvidencePage,
   ReportWindow,
   RoutedTicket,
+  Runs,
   Settings,
   TicketKey,
   Voice,
@@ -39,6 +41,10 @@ export interface IstackBridge {
   requeue(key: TicketKey): Promise<RoutedTicket>;
   /** Layer 6's done check on PR `pr` of the engine's repo, as the evidence page shows it. */
   evidence(pr: number): Promise<EvidencePage>;
+  /** Starts a worker on an approved ticket. */
+  dispatch(key: TicketKey): Promise<Attempt>;
+  /** The running and in-review tickets, with their log tails. */
+  runs(): Promise<Runs>;
 }
 
 /** IPC channels between preload and main, one per bridge method. */
@@ -54,4 +60,5 @@ export type Channel =
   | "conductor:queue"
   | "conductor:sync"
   | "conductor:decide"
-  | "evidence:get";
+  | "evidence:get"
+  | "conductor:runs";

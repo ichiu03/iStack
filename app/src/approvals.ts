@@ -1,11 +1,14 @@
-// The approval view: the conductor's tickets waiting for the user's approval, approved, or sent
-// back to them. Every change goes through the engine, then the view shows the queue as the engine
-// has it, so a refused change (the ticket moved meanwhile) shows the ticket as it really is.
+// The approval view: the conductor's tickets waiting for the user's approval, approved, running
+// (with the end of the run's log), in review, or sent back to them. Every change goes through the
+// engine, then the view shows the queue as the engine has it, so a refused change (the ticket
+// moved meanwhile) shows the ticket as it really is. While a run goes, the view refreshes itself.
 import type {
   AgentChoice,
   ApprovalQueue,
   Effort,
   RoutedTicket,
+  Runs,
+  RunView,
   TicketKey,
   WaitingTicket,
 } from "../../engine/src/api.ts";
@@ -19,6 +22,11 @@ const hint = byId("approvals-hint");
 const awaiting = byId("awaiting");
 const approved = byId("approved");
 const needsUser = byId("needs-user");
+const running = byId("running");
+const inReview = byId("in-review");
+/** How often the view refreshes while a run goes. */
+const POLL_MS = 2_000;
+let poll: ReturnType<typeof setTimeout> | undefined;
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -57,7 +65,7 @@ async function act(doing: string, work: () => Promise<unknown>): Promise<void> {
       error instanceof PartlyDone ? error.message : `Couldn't ${doing}: ${why(error)}`;
   }
   try {
-    show(await window.istack.queue());
+    await refresh();
     box.dataset.state = "ready";
   } catch (error) {
     hint.textContent = `Couldn't load the approval queue: ${why(error)}`;
@@ -94,6 +102,14 @@ function item(ticket: RoutedTicket, ...content: HTMLElement[]): HTMLLIElement {
 
 const reason = (ticket: RoutedTicket) =>
   element("p", { className: "hint", textContent: ticket.route?.reason ?? "" });
+
+/** The start of the issue's body: what a worker would be told, which anyone can edit. */
+const excerpt = (ticket: WaitingTicket) =>
+  element("blockquote", {
+    className: "excerpt",
+    textContent: ticket.excerpt || "(the issue has no body)",
+    ariaLabel: `Issue #${ticket.number} says`,
+  });
 
 const budget = (ticket: RoutedTicket) => `${ticket.route?.minutes} min, $${ticket.route?.usd}`;
 
@@ -156,17 +172,38 @@ function waitingItem(ticket: WaitingTicket, choices: AgentChoice[]): HTMLLIEleme
     act(`send #${ticket.number} back`, () => window.istack.sendBack(keyOf(ticket))),
   );
   const actions = element("div", { className: "actions" }, approve, sendBack);
-  return item(ticket, route, reason(ticket), actions);
+  return item(ticket, excerpt(ticket), route, reason(ticket), actions);
 }
 
 function approvedItem(ticket: RoutedTicket): HTMLLIElement {
   const { agent, model, effort } = ticket.route ?? {};
   const text = `${agent} (${model}), effort ${effort}, budget ${budget(ticket)}`;
+  // Starts the worker; the engine refuses at the agent's concurrency or the daily cap.
+  const run = button("Run", ticket, () =>
+    act(`run #${ticket.number}`, () => window.istack.dispatch(keyOf(ticket))),
+  );
   const unapprove = button("Un-approve", ticket, () =>
     act(`un-approve #${ticket.number}`, () => window.istack.unapprove(keyOf(ticket))),
   );
   const route = element("div", { className: "route", textContent: text });
-  return item(ticket, route, element("div", { className: "actions" }, unapprove));
+  return item(ticket, route, element("div", { className: "actions" }, run, unapprove));
+}
+
+/** A ticket with its latest run: what it costs so far, how it ended, and the end of its log. */
+function runItem(view: RunView): HTMLLIElement {
+  const { attempt } = view;
+  const facts = [
+    `${attempt.agent} (${attempt.model}), effort ${attempt.effort}, attempt ${attempt.attempt}`,
+    `$${attempt.usd.toFixed(2)} of $${attempt.usd_budget}`,
+    attempt.pr ? `PR #${attempt.pr}` : attempt.branch,
+  ];
+  const route = element("div", { className: "route", textContent: facts.join(", ") });
+  const log = element("pre", { className: "log", textContent: view.log_tail.join("\n") });
+  log.setAttribute("aria-label", `Log for #${view.number}`);
+  const parts = attempt.reason
+    ? [route, element("p", { className: "hint", textContent: attempt.reason }), log]
+    : [route, log];
+  return item(view, ...parts);
 }
 
 /** A ticket sent to the user; Requeue (once its issue is fixed) syncs and routes it again. */
@@ -186,10 +223,24 @@ function needsUserItem(ticket: RoutedTicket): HTMLLIElement {
   return item(ticket, reason(ticket), element("div", { className: "actions" }, requeue));
 }
 
-function show(queue: ApprovalQueue): void {
+function show(queue: ApprovalQueue, runs: Runs): void {
   awaiting.replaceChildren(...queue.awaiting_approval.map((t) => waitingItem(t, queue.choices)));
   approved.replaceChildren(...queue.approved.map(approvedItem));
+  running.replaceChildren(...runs.running.map(runItem));
+  inReview.replaceChildren(...runs.in_review.map(runItem));
   needsUser.replaceChildren(...queue.needs_user.map(needsUserItem));
+}
+
+/** Shows the queue and runs as the engine has them; while a run goes, again in a moment. */
+async function refresh(): Promise<void> {
+  const [queue, runs] = await Promise.all([window.istack.queue(), window.istack.runs()]);
+  show(queue, runs);
+  clearTimeout(poll);
+  if (runs.running.length > 0) {
+    poll = setTimeout(() => {
+      if (!box.disabled) refresh().catch(() => {}); // the next action shows any error
+    }, POLL_MS);
+  }
 }
 
 /** Shows the queue as the engine has it now; called once the engine is connected. */
