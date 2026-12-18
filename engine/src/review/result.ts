@@ -159,6 +159,15 @@ export const REVIEWER_OUTPUT_SCHEMA: Schema = {
   additionalProperties: false,
 };
 
+const TYPE_NAMES: Record<string, string> = {
+  object: "an object",
+  array: "a list",
+  string: "a string",
+  number: "a number",
+  integer: "an integer",
+  boolean: "a boolean",
+};
+
 const typeOf = (value: unknown) =>
   value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
 
@@ -202,7 +211,7 @@ function objectErrors(schema: Schema, value: Record<string, unknown>, at: string
 export function schemaErrors(schema: Schema, value: unknown, at = "result"): string[] {
   const types = [schema.type ?? []].flat();
   if (types.length && !types.some((type) => typeFits(type, value)))
-    return [`${at} isn't ${types.join(" or ")}`];
+    return [`${at} is not ${types.map((type) => TYPE_NAMES[type] ?? type).join(" or ")}`];
   if (Array.isArray(value)) {
     if (schema.maxItems !== undefined && value.length > schema.maxItems)
       return [`${at} has over ${schema.maxItems} items`];

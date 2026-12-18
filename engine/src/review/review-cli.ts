@@ -56,7 +56,6 @@ async function post(gh: Gh, input: ReviewInput, result: ReviewResult) {
 
 export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
   const { values } = parseArgs({
-    args: argv,
     options: {
       pr: { type: "string" },
       adapter: { type: "string", default: "fake" },
@@ -65,6 +64,7 @@ export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
       effort: { type: "string" },
       transcript: { type: "string" },
     },
+    args: argv,
   });
   const pr = Number(values.pr);
   if (!Number.isSafeInteger(pr) || pr < 1) throw new Error(USAGE);

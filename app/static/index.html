@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="tokens.css" />
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="../../dist/app/src/renderer.js"></script>
+    <script type="module" src="../../dist/app/src/evidence.js"></script>
   </head>
   <body>
     <div class="app">
@@ -73,6 +74,16 @@
             <legend>Agents</legend>
           </fieldset>
           <p id="agents-hint" class="hint"></p>
+        </section>
+
+        <section id="evidence-section" class="screen evidence" aria-labelledby="evidence-title">
+          <h2 id="evidence-title" tabindex="-1">Evidence</h2>
+          <p class="lede">Layer 6's done check on one PR, from GitHub's own records.</p>
+          <form id="evidence-form" class="choices">
+            <label>PR <input id="evidence-pr" type="number" min="1" required /></label>
+            <button type="submit">Check</button>
+          </form>
+          <div id="evidence" data-testid="evidence" data-state="idle"></div>
         </section>
 
         <section id="ledger" class="screen ledger" aria-labelledby="ledger-title" data-testid="ledger">

@@ -6,8 +6,8 @@ import { ciRun, fakePrGh, prWorld, writes } from "../../test-support/github-pr-f
 import { originWithPr } from "../../test-support/review-fixtures.ts";
 import type { Gh } from "../src/gh.ts";
 import { readRepo, registryPath } from "../src/registry.ts";
-import { main } from "../src/review/cli.ts";
 import { judgedHead, staleBody } from "../src/review/comment.ts";
+import { main } from "../src/review/review-cli.ts";
 
 const repo = await readRepo(registryPath(join(import.meta.dirname, "../src")));
 
