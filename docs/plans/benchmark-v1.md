@@ -324,6 +324,13 @@ repeats.
 - `research_notes/iStack software factory landscape/08_measurement_benchmarks.md`
 
 ## Log
+- 2026-12-18: PR #81's review fixed: grading runs install and tests in a macOS `sandbox-exec`
+  profile (no reads under the home folders but its own folder, writes only there, network only
+  to registry.npmjs.org for install, via a local proxy) and refuses to run without it; the secret
+  scan runs on an attempt's commits before grading; leftover processes are swept before grading;
+  Ctrl-C stops a run cleanly; launch failures leave an `error` line; `--repo`, `--golden` and
+  `--root` must be inside the home folder. The run cap can overspend by about one message per
+  running attempt.
 - 2026-12-18: Phase 2 harness built (#77): `node engine/src/bench/cli.ts run`. The isolation proofs
   run e2e against a fake `claude` (`engine/test/bench-harness.test.ts`). Not yet: the reviewer
   judge (every verdict is `unknown`), the $200/day check, and driving arm (a) through the

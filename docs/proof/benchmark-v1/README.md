@@ -24,7 +24,13 @@ node engine/src/bench/cli.ts review --results <dir>/results.jsonl --golden <dir>
 - `harness/`: the e2e proofs against a fake `claude` (`engine/test/bench-harness.test.ts`), and
   `mutate.py`, which breaks each guarded piece in turn (the decoy, the history-free clone, the
   push block, the `gh` block, the clean config, the run cap, the leak scan, the attempt caps,
-  hidden tests only after the run), runs the test that should catch it and restores the file.
+  hidden tests only after the run; and after PR #81's review: the live engine's files and the
+  other attempt's temp folder in the sandbox's deny lists, grading's sandbox and the home folders
+  it hides, the fix-reachable refusal and its error line, the leftover-process sweep, stopping a
+  run, the secret scan, the home-folder check on `--repo`/`--golden`/`--root`, and the leak scan
+  ignoring Edit and Write content), runs the test that should catch it and restores the file.
+  Grading's sandbox is macOS only, so its hostile-commit test (a commit whose suite reads a decoy
+  in the home folder and connects to a local listener) runs only there: CI is Linux.
   `mutate.out` is its output: every mutant fails its test. Re-run with
   `python3 docs/proof/benchmark-v1/harness/mutate.py [name …]` from a clean tree.
 - `smoke/`: the one real smoke run (one case, one repeat, both arms, $5 cap), see its README.

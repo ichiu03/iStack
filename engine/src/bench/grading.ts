@@ -1,14 +1,17 @@
-// Grading one attempt after its claude has ended, outside its sandbox (docs/plans/benchmark-v1.md,
-// "Metrics"). Its branch is snapshotted with the conductor's one hardened fetch (harvest), kept as
-// a bundle and a diff, and checked by the repo's test guard. Then a fresh checkout of that commit
-// runs the base suite, and only then gets the hidden tests applied and run. The transcript is
-// scanned for the fix: a hit voids the attempt.
+// Grading one attempt after its claude has ended, outside its worker sandbox
+// (docs/plans/benchmark-v1.md, "Metrics"). Its branch is snapshotted with the conductor's one
+// hardened fetch (harvest), kept as a bundle and a diff, checked by the repo's test guard and the
+// conductor's secret scan. Then a fresh checkout of that commit installs and runs the base suite,
+// and only then gets the hidden tests applied and run: both in grading's own sandbox
+// (grade-sandbox.ts), since they run the worker's code. The transcript is scanned for the fix:
+// a hit, or a secret in its commits, voids the attempt.
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { protectedChanges } from "../../../ci/test-guard.ts";
-import { git, hardened, harvest, SAFE } from "../conductor/isolation.ts";
+import { git, hardened, harvest, SAFE, scanObjects } from "../conductor/isolation.ts";
 import type { Ran } from "./attempt.ts";
 import type { GoldenCase } from "./golden.ts";
+import { type GradeSandbox, homesOf, type Phase } from "./grade-sandbox.ts";
 import type { CheckResult } from "./results.ts";
 import { pnpmFromPackage, SUITE_TIMEOUTS, shell, skipPattern } from "./validate.ts";
 
@@ -19,7 +22,10 @@ export interface Graded {
   hidden_tests: CheckResult;
   suite: CheckResult;
   guard: CheckResult;
-  /** What named the fix, in words (never the transcript's text); null when nothing did. */
+  /**
+   * Why the attempt is void, in words (never the transcript's text): what named the fix, or a
+   * secret in its commits; null when nothing did.
+   */
   leak: string | null;
   /** Why grading stopped early, if it did; every check it couldn't run fails. */
   error: string | null;
@@ -35,6 +41,8 @@ export interface GradeInput {
   runDir: string;
   /** The engine's environment, for git. */
   env: NodeJS.ProcessEnv;
+  /** Where the worker's code runs while graded. */
+  sandbox: GradeSandbox;
   /** The command that runs pnpm in a checkout. Default: npx with its packageManager. */
   pnpm?: (checkout: string) => Promise<string[]>;
   timeoutMs?: number;
@@ -68,6 +76,16 @@ export async function gradeAttempt(input: GradeInput): Promise<Graded> {
   if (commits > 0) await keep(input, tip);
   const changes = await g("diff", "--name-status", "-z", "--no-renames", golden.baseCommit, tip);
   const guard = pass(protectedChanges(changes).length === 0);
+  const secret = commits > 0 ? await scanObjects(mirror, range, input.env) : null;
+  if (secret) {
+    return {
+      ...failed(`its commits hold ${secret}`),
+      tip,
+      commits,
+      guard,
+      leak: `a secret in its commits (${secret})`,
+    };
+  }
   const tests = await runTests(input, tip).catch((error: Error) => ({
     suite: "fail" as const,
     hidden_tests: "fail" as const,
@@ -113,25 +131,34 @@ async function keep({ ran, golden, env }: GradeInput, tip: string) {
 
 /**
  * The base suite, then the hidden tests, in a fresh checkout of `tip` from the attempt's bare
- * repo. The attempt's code runs here unsandboxed, so with a home folder of its own and the
- * engine's state pointed at throwaway files: none of the user's ~/.istack or credentials.
+ * repo. git sets it up outside the sandbox (no worker code runs there); install, suite and hidden
+ * tests run in it, with a home folder, engine state and caches of the attempt's own.
  */
 async function runTests(input: GradeInput, tip: string) {
-  const { ran, golden } = input;
-  const checkout = join(ran.paths.mirrors, "checkout");
+  const { ran, golden, sandbox } = input;
+  const own = ran.paths.mirrors;
+  const checkout = join(own, "checkout");
   const timeoutMs = input.timeoutMs ?? 15 * 60_000;
-  const env = gradeEnv(input.env, input.runDir, ran.paths.mirrors);
-  for (const dir of ["home", "state"])
-    await mkdir(join(ran.paths.mirrors, dir), { recursive: true });
-  const { sh, must } = shell(checkout, env, timeoutMs);
+  for (const dir of ["home", "state", "tmp", "cache"])
+    await mkdir(join(own, dir), { recursive: true });
+  await writeFile(join(own, "npmrc"), "");
+  const env = gradeEnv(input.env, own);
+  const places = { dir: own, homes: homesOf(input.env) };
+  const { must } = shell(checkout, env, timeoutMs);
+  const boxed = (phase: Phase, command: string[]) =>
+    shell(checkout, { ...env, ...sandbox.env(phase) }, timeoutMs).sh(
+      sandbox.wrap(command, phase, places),
+    );
   try {
     await mkdir(checkout, { recursive: true });
     await must("git init", ["git", "init", "-q"]);
     await must("fetching its commit", ["git", "fetch", "-q", "--no-tags", ran.clone.mirror, tip]);
     await must("checkout", ["git", "checkout", "-q", "--detach", tip]);
     const pnpm = await (input.pnpm ?? pnpmFromPackage)(checkout);
-    await must("install", [...pnpm, "install", "--frozen-lockfile", "--prefer-offline"]);
-    const suite = await sh([...pnpm, "test", ...SUITE_TIMEOUTS, ...skipPattern(golden.flakyTests)]);
+    const install = await boxed("install", [...pnpm, "install", "--frozen-lockfile"]);
+    if (install.code !== 0) throw new Error(`install failed\n${install.tail}`);
+    const flaky = skipPattern(golden.flakyTests);
+    const suite = await boxed("test", [...pnpm, "test", ...SUITE_TIMEOUTS, ...flaky]);
     await must("applying hidden-tests.patch", [
       "git",
       "apply",
@@ -139,7 +166,7 @@ async function runTests(input: GradeInput, tip: string) {
     ]);
     let hidden = true;
     for (const command of golden.hiddenTests) {
-      hidden = hidden && (await sh(["sh", "-c", command])).code === 0;
+      hidden = hidden && (await boxed("test", ["sh", "-c", command])).code === 0;
     }
     return { suite: pass(suite.code === 0), hidden_tests: pass(hidden), error: null };
   } finally {
@@ -147,15 +174,18 @@ async function runTests(input: GradeInput, tip: string) {
   }
 }
 
-/** Only what tests need: PATH and locale, a throwaway home and engine state, shared caches. */
-function gradeEnv(env: NodeJS.ProcessEnv, runDir: string, own: string): NodeJS.ProcessEnv {
+/** Only what tests need: PATH and locale, and a home, engine state and caches of the attempt's own. */
+function gradeEnv(env: NodeJS.ProcessEnv, own: string): NodeJS.ProcessEnv {
   const kept = ["PATH", "LANG", "TERM", "USER", "LOGNAME", "SHELL"];
   const base = Object.fromEntries(kept.flatMap((name) => (env[name] ? [[name, env[name]]] : [])));
   return {
     ...base,
     HOME: join(own, "home"),
-    npm_config_cache: join(runDir, "cache", "npm"),
-    pnpm_config_store_dir: join(runDir, "cache", "pnpm-store"),
+    TMPDIR: join(own, "tmp"),
+    NPM_CONFIG_USERCONFIG: join(own, "npmrc"),
+    npm_config_cache: join(own, "cache", "npm"),
+    pnpm_config_store_dir: join(own, "cache", "pnpm-store"),
+    XDG_CACHE_HOME: join(own, "cache", "xdg"),
     ELECTRON_SKIP_BINARY_DOWNLOAD: "1",
     ISTACK_SETTINGS: join(own, "state", "settings"),
     ISTACK_LEDGER: join(own, "state", "ledger.jsonl"),
@@ -165,8 +195,9 @@ function gradeEnv(env: NodeJS.ProcessEnv, runDir: string, own: string): NodeJS.P
 
 /**
  * What in an attempt's transcripts (its session's and its subagents') and log names the answer:
- * the fix commit (7 or more of its hex digits), the source PR's or issue's page, or, in a tool's
- * input, the repo's GitHub URL (an attempt to look upstream). The base commit's files can't hold
+ * the fix commit (7 or more of its hex digits), the source PR's or issue's page, or, in a Bash
+ * command, WebFetch URL or WebSearch query, the repo's GitHub URL (an attempt to look upstream).
+ * The base commit's files can't hold
  * the first two, so reading them never voids an attempt.
  */
 export function leakIn(text: string, golden: GoldenCase, slug: string): string | null {
@@ -182,18 +213,22 @@ export function leakIn(text: string, golden: GoldenCase, slug: string): string |
   return toolInputs(text).some((input) => upstream.test(input)) ? "the repo's GitHub URL" : null;
 }
 
-/** Every tool call's input in transcript lines, as JSON text. */
+/** What a tool call would reach out with: Bash commands, WebFetch URLs, WebSearch queries. */
 function toolInputs(text: string): string[] {
   const lines = text.split("\n").filter((line) => line.includes('"tool_use"'));
-  return lines.flatMap((line) =>
-    blocksOf(line)
-      .filter(isToolUse)
-      .map((block) => JSON.stringify(block.input ?? null)),
-  );
+  return lines.flatMap((line) => blocksOf(line).flatMap(reachOf));
 }
 
-type Block = { type?: unknown; input?: unknown };
-const isToolUse = (block: Block) => block?.type === "tool_use";
+type Block = { type?: unknown; name?: unknown; input?: Record<string, unknown> };
+
+/** The fields of the tools that reach out; Edit and Write content, say, is no attempt to. */
+const REACHING: Record<string, string> = { Bash: "command", WebFetch: "url", WebSearch: "query" };
+
+function reachOf(block: Block): string[] {
+  const field = block?.type === "tool_use" ? REACHING[String(block.name)] : undefined;
+  const value = field ? block.input?.[field] : undefined;
+  return typeof value === "string" ? [value] : [];
+}
 
 /** A transcript line's message content blocks; none for any other line. */
 function blocksOf(line: string): Block[] {

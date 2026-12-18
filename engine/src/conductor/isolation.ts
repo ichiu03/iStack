@@ -357,7 +357,7 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
  * touches (isSecretFile), and every object it adds, read whole as bytes (not a diff, so a token
  * added in one commit and removed in the next still counts; commits with their messages).
  */
-async function scanObjects(mirror: string, range: string, env: NodeJS.ProcessEnv) {
+export async function scanObjects(mirror: string, range: string, env: NodeJS.ProcessEnv) {
   const g = (...args: string[]) => gitBytes(["-C", mirror, ...SAFE, ...args], hardened(env));
   const names = await g("log", "-z", "--format=", "--name-only", "--no-renames", range);
   const paths = names.toString("utf8").split("\0");

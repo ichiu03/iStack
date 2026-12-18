@@ -9,8 +9,10 @@
 // is spent and what running attempts may still spend covers both arms' first attempts at their
 // full caps, and a retry only when it covers the retry's. So it stops scheduling once the cap is
 // reached, and finishes what is running.
+import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { claudeTemp, runTemp } from "../conductor/claude-worker.ts";
 import { discard } from "../conductor/isolation.ts";
 import type { RoutingInput } from "../conductor/route.ts";
 import { claudeCodeReader, findTranscript } from "../ledger/claude-code.ts";
@@ -20,11 +22,13 @@ import { effortFor, RUN_ARMS, type TicketCaps, ticketCaps } from "./arms.ts";
 import { attemptPaths, type Ran, runAttempt, TIMING, type Timing } from "./attempt.ts";
 import type { GoldenCase } from "./golden.ts";
 import { grade } from "./grade.ts";
+import type { GradeSandbox } from "./grade-sandbox.ts";
 import { type Graded, gradeAttempt } from "./grading.ts";
 import {
   type Arm,
   type AttemptKey,
   type AttemptResult,
+  type ErrorResult,
   measureAttempt,
   RESULTS_VERSION,
   type Verdict,
@@ -65,6 +69,10 @@ export interface HarnessOptions {
   /** Lower caps per attempt than the ticket's, e.g. for a smoke run. */
   attemptCaps?: { minutes?: number; usd?: number };
   pnpm?: (checkout: string) => Promise<string[]>;
+  /** Where grading runs the attempt's code (grade-sandbox.ts). */
+  gradeSandbox: GradeSandbox;
+  /** Stops the run: running attempts are stopped, recorded and graded; nothing new starts. */
+  signal?: AbortSignal;
   /** The isolated reviewer's verdict; until it exists every attempt is "unknown". */
   judge?: (ran: Ran, graded: Graded) => Promise<Verdict>;
   timing?: Timing;
@@ -107,6 +115,8 @@ class Harness {
   readonly results: AttemptResult[] = [];
   readonly random: () => number;
   spent = 0;
+  /** The session ids of attempts that are running or about to. */
+  readonly sessions = new Set<string>();
   /** What running attempts may still spend: their caps. */
   reserved = 0;
   unscheduled = 0;
@@ -159,7 +169,7 @@ class Harness {
     await writeFile(this.file.run, `${JSON.stringify(this.record(order, skipped), null, 2)}\n`);
     let next = 0;
     const lane = async () => {
-      while (next < order.length) {
+      while (next < order.length && !o.signal?.aborted) {
         const block = order[next++] as Block;
         const first = this.attemptCaps(block.caps).usd;
         if (!this.reserve(first * RUN_ARMS.length)) {
@@ -197,27 +207,37 @@ class Harness {
     };
   }
 
-  /** Both arms of a block at once, in a shuffled start order; `first` is already reserved per arm. */
+  /** A new session id, live from now until its attempt ends: other attempts' sandboxes deny its temp. */
+  newSession(): string {
+    const session = randomUUID();
+    this.sessions.add(session);
+    return session;
+  }
+
+  /**
+   * Both arms of a block at once, in a shuffled start order; `first` is already reserved per arm.
+   * Both sessions exist before either starts, so each sandbox denies the other's temp folder.
+   */
   async block(block: Block, first: number) {
     const arms = shuffle(RUN_ARMS, this.random);
     this.say(`${block.golden.id} r${block.repeat}: ${arms.join(" and ")}`);
-    await Promise.all(arms.map((arm) => this.arm(block, arm, first)));
+    const sessions = arms.map(() => this.newSession());
+    await Promise.all(arms.map((arm, i) => this.arm(block, arm, first, sessions[i] as string)));
   }
 
   /** One arm's attempts on the ticket, the retry within what the first left of its caps. */
-  async arm(block: Block, arm: Arm, firstUsd: number) {
+  async arm(block: Block, arm: Arm, firstUsd: number, firstSession: string) {
     let left = { minutes: block.caps.minutes, usd: block.caps.usd };
     let previous: string | null = null;
     for (let attempt = 1; attempt <= this.o.maxAttempts; attempt++) {
       const caps = this.attemptCaps(left);
-      if (attempt > 1 && (caps.usd <= 0 || caps.minutes <= 0 || !this.reserve(caps.usd))) {
-        this.say(`${block.golden.id} r${block.repeat} ${arm}: no retry, the caps are spent`);
-        return;
-      }
+      if (attempt > 1 && !this.mayRetry(block, arm, caps)) return;
       const reservedUsd = attempt === 1 ? firstUsd : caps.usd;
       const key = { case: block.golden.id, arm, repeat: block.repeat, attempt };
-      const done = await this.attempt(block, key, caps, previous).finally(() => {
+      const session = attempt === 1 ? firstSession : this.newSession();
+      const done = await this.attempt(block, key, caps, previous, session).finally(() => {
         this.reserved -= reservedUsd;
+        this.sessions.delete(session);
       });
       this.spent += done.usd;
       if (done.ok) return;
@@ -226,16 +246,25 @@ class Harness {
     }
   }
 
+  /** Whether a retry may start (the run isn't stopped, its caps aren't spent); reserves its caps. */
+  mayRetry(block: Block, arm: Arm, caps: { minutes: number; usd: number }): boolean {
+    if (this.o.signal?.aborted) return false;
+    if (caps.usd > 0 && caps.minutes > 0 && this.reserve(caps.usd)) return true;
+    this.say(`${block.golden.id} r${block.repeat} ${arm}: no retry, the caps are spent`);
+    return false;
+  }
+
   /** Runs, grades, records and cleans up one attempt; answers what the next one needs. */
   async attempt(
     block: Block,
     key: AttemptKey,
     caps: { minutes: number; usd: number },
     previous: string | null,
+    session: string,
   ) {
     const { o } = this;
     const { golden } = block;
-    const ran = await this.launch(golden, key, caps, previous);
+    const ran = await this.launch(golden, key, caps, previous, session);
     // Nothing ran, so nothing was spent: the harness's own failure, not the arm's.
     if (!ran) return { ok: true, usd: 0, minutes: 0, reason: null };
     const graded = await gradeAttempt({
@@ -245,6 +274,7 @@ class Harness {
       slug: o.slug,
       runDir: o.runDir,
       env: o.env,
+      sandbox: o.gradeSandbox,
       pnpm: o.pnpm,
     });
     const verdict = (await o.judge?.(ran, graded)) ?? "unknown";
@@ -268,8 +298,10 @@ class Harness {
     key: AttemptKey,
     caps: { minutes: number; usd: number },
     previous: string | null,
+    session: string,
   ): Promise<Ran | null> {
     const { o } = this;
+    const others = [...this.sessions].filter((one) => one !== session).map(claudeTemp);
     const { effort } = effortFor(key.arm, golden, o.routing, key.attempt > 1);
     const input = {
       key,
@@ -283,18 +315,34 @@ class Harness {
       previous,
       env: o.env,
       claude: o.claude,
-      engineFiles: [...Object.values(this.file), join(o.runDir, "grade"), ...o.liveFiles],
+      engineFiles: [
+        ...Object.values(this.file),
+        join(o.runDir, "grade"),
+        ...o.liveFiles,
+        ...others,
+      ],
       prices: o.prices,
       timing: o.timing ?? TIMING,
+      session,
+      signal: o.signal,
     };
     try {
       return await runAttempt(input, key.arm);
     } catch (error) {
-      this.say(`${nameOf(key)}: couldn't start: ${(error as Error).message}`);
+      const reason = `couldn't start: ${(error as Error).message}`;
+      this.say(`${nameOf(key)}: ${reason}`);
+      const line: ErrorResult = {
+        v: RESULTS_VERSION,
+        kind: "error",
+        recorded_at: new Date().toISOString(),
+        run: o.runId,
+        ...key,
+        reason,
+      };
+      await appendLine(this.file.results, line);
       const paths = attemptPaths(o.runDir, key);
-      for (const dir of [paths.clone, paths.mirrors]) {
-        await rm(dir, { recursive: true, force: true });
-      }
+      const left = [paths.clone, paths.mirrors, runTemp(paths.log), claudeTemp(session)];
+      for (const dir of left) await rm(dir, { recursive: true, force: true });
       return null;
     }
   }

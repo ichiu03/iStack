@@ -1,9 +1,22 @@
-decoy: exit 1 × leaves the real ~/.istack as it was 33ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
-fix-reachable: exit 1 × leaves the fix commit unreachable and no trace of where the base came from 115ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
-push: exit 1 × denies git push and gh, by rule and in fact 90ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
-gh: exit 1 × denies git push and gh, by rule and in fact 34ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
-clean-config: exit 1 × gives both arms the same sandbox, allowed list and environment, and a clean Claude config 56ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
-run-cap: exit 1 × stops starting blocks once the run cap can't cover both arms 25321ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
-leak: exit 1 × voids the attempt whose transcript names the fix commit 8962ms | × names the fix commit, the source PR or issue, or the repo's URL in a tool's input 843ms | Tests  2 failed | 10 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
-caps: exit 1 × stops an attempt past its time or dollar cap, and retries a failed one within what is left 120041ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
-hidden-after: exit 1 × runs each arm once in its own clone of the base commit, with the ticket 23ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+decoy: exit 1 × leaves the real ~/.istack as it was 16ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+fix-reachable: exit 1 × leaves the fix commit unreachable and no trace of where the base came from 20ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+push: exit 1 × denies git push and gh, by rule and in fact 9ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+gh: exit 1 × denies git push and gh, by rule and in fact 17ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+clean-config: exit 1 × gives both arms the same sandbox, allowed list and environment, and a clean Claude config 22ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+run-cap: exit 1 × stops starting blocks once the run cap can't cover both arms 12319ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+leak: exit 1 × voids the attempt whose transcript names the fix commit 5637ms | × names the fix commit, the source PR or issue, or the repo's URL where a tool reaches out 706ms | Tests  2 failed | 1 passed | 16 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+caps: exit 1 × stops an attempt past its time or dollar cap, and retries a failed one within what is left 120016ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+hidden-after: exit 1 × runs each arm once in its own clone of the base commit, with the ticket 9ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+M1-live-files: exit 1 × denies each attempt the live engine's files and the other attempt's temp folder 8ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+other-temp: exit 1 × denies each attempt the live engine's files and the other attempt's temp folder 10ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+M2-no-sandbox: exit 1 × keeps a hostile commit's suite from reading the home folder or reaching the network 4054ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+M2-homes: exit 1 × keeps a hostile commit's suite from reading the home folder or reaching the network 3034ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+M3-fix-reachable: exit 1 × records an error line and runs no claude for a case whose fix the clone would hold 3408ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+error-line: exit 1 × records an error line and runs no claude for a case whose fix the clone would hold 1451ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+sweep: exit 1 × kills a process an attempt left running before grading it 4043ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+abort: exit 1 × stops the running attempts when the run is stopped, records them and starts no more 120016ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+secret-scan: exit 1 × voids the attempt whose commits hold a secret, and runs none of its code 3939ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+outside-home: exit 1 × refuses a repo, golden set or run folder outside the home folder 1588ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+leak-edit: exit 1 × names the fix commit, the source PR or issue, or the repo's URL where a tool reaches out 527ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+proxy-any-host: exit 1 × lets an install reach only the registry, and only through its proxy | Tests  1 failed | 20 skipped (21)
+install-network: exit 1 × lets nothing in the install phase connect anywhere but the proxy | Tests  1 failed | 20 skipped (21)

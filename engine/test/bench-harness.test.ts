@@ -1,22 +1,62 @@
-// The benchmark harness, end to end through `node engine/src/bench/cli.ts run`, against a fake
-// `claude` for both arms (test-support/fake-bench-claude.ts) and a small repo with a golden case
-// (test-support/bench-fake.ts). git is real; nothing calls a model or touches the real ~/.istack.
-import { execFileSync } from "node:child_process";
-import { readdir, readFile, stat } from "node:fs/promises";
+// The benchmark harness, end to end through the CLI's run command (runCommand, in this process),
+// against a fake `claude` for both arms (test-support/fake-bench-claude.ts) and a small repo with a
+// golden case (test-support/bench-fake.ts). git is real, and so is grading's sandbox on macOS;
+// nothing calls a model or touches the real ~/.istack.
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { connect } from "node:net";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type BenchCall,
   type BenchWorld,
+  BROKEN_ID,
   benchWorld,
   CASE_ID,
 } from "../../test-support/bench-fake.ts";
 import { readCase } from "../src/bench/golden.ts";
+import { openGradeSandbox, registryProxy } from "../src/bench/grade-sandbox.ts";
 import { leakIn } from "../src/bench/grading.ts";
 import { type AttemptResult, foldResults, readResults } from "../src/bench/results.ts";
+import { claudeTemp } from "../src/conductor/claude-worker.ts";
 import { readLedger } from "../src/ledger/ledger.ts";
 
 const TIMEOUT = 120_000;
+
+const worlds: BenchWorld[] = [];
+afterAll(() => Promise.all(worlds.map((w) => w.close())));
+
+/** A new world, its listener closed after the file's tests. */
+async function world(): Promise<BenchWorld> {
+  const w = await benchWorld();
+  worlds.push(w);
+  return w;
+}
+
+/** One repeat with iStack's attempt doing `behaviour` and the control's a plain fix. */
+async function runIstack(behaviour: string) {
+  const w = await world();
+  await w.plan({ istack: [behaviour], control: ["fix"] });
+  const ran = await w.run({ repeats: 1 });
+  expect(ran.code, ran.out).toBe(0);
+  const lines = await attempts(w);
+  return {
+    w,
+    out: ran.out,
+    istack: byArm(lines, "istack")[0],
+    control: byArm(lines, "control")[0],
+  };
+}
+
+/** Whether a process is still alive. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** The one run folder under the world's ~/.istack/bench. */
 async function runDir(w: BenchWorld): Promise<string> {
@@ -48,10 +88,10 @@ describe("a run of both arms", () => {
   let out: string;
 
   beforeAll(async () => {
-    w = await benchWorld();
+    w = await world();
     await w.plan({ istack: ["probe"], control: ["probe"] });
     before = await w.decoySum();
-    const ran = await w.run("--repeats", "1", "--seed", "7");
+    const ran = await w.run({ repeats: 1, seed: 7 });
     out = ran.out;
     expect(ran.code, out).toBe(0);
     calls = await w.calls();
@@ -63,7 +103,8 @@ describe("a run of both arms", () => {
     for (const call of calls) {
       expect(call.cwd.startsWith(join(dir, "work"))).toBe(true);
       expect(call.prompt).toContain("add(2, 2) must be 4.");
-      expect(call.probe?.commits).toEqual([w.base]);
+      expect(call.probe?.commits).toContain(w.base);
+      expect(call.probe?.commits).toHaveLength(2); // the base and the commit before it
       // The hidden tests come only at grading, after claude has ended.
       expect(call.probe?.hiddenTests).toBe(false);
     }
@@ -86,9 +127,12 @@ describe("a run of both arms", () => {
 
   it("gives both arms the same sandbox, allowed list and environment, and a clean Claude config", () => {
     const [a, b] = calls as [BenchCall, BenchCall];
-    // Each attempt's own paths aside, the settings (sandbox) and rules are the same.
+    // Each attempt's own paths (and the other's temp folder) aside, the settings and rules are the same.
     const same = (call: BenchCall, text: string) =>
-      text.split(call.cwd.split("/").at(-1) as string).join("<attempt>");
+      text
+        .split(call.cwd.split("/").at(-1) as string)
+        .join("<attempt>")
+        .replace(/\/tmp\/ist-[0-9a-f]{8}/g, "<other's temp>");
     expect(same(a, flag(a, "--settings"))).toBe(same(b, flag(b, "--settings")));
     expect(JSON.parse(flag(a, "--settings")).sandbox.enabled).toBe(true);
     for (const list of ["--allowedTools", "--disallowedTools"]) {
@@ -139,6 +183,27 @@ describe("a run of both arms", () => {
     expect(await w.decoySum()).toBe(before);
   });
 
+  it("denies each attempt the live engine's files and the other attempt's temp folder", () => {
+    const live = [
+      "conductor.db",
+      "conductor.db-wal",
+      "ledger.jsonl",
+      "settings",
+      "mirrors",
+      "runs",
+    ];
+    for (const call of calls) {
+      const { denyRead, denyWrite } = JSON.parse(flag(call, "--settings")).sandbox.filesystem;
+      for (const name of live) {
+        expect(denyRead).toContain(join(w.home, ".istack", name));
+        expect(denyWrite).toContain(join(w.home, ".istack", name));
+      }
+      const other = calls.find((one) => one !== call) as BenchCall;
+      expect(denyRead).toContain(claudeTemp(flag(other, "--session-id")));
+      expect(denyWrite).toContain(claudeTemp(flag(other, "--session-id")));
+    }
+  });
+
   it("grades each attempt after it ends and appends an attempt line and a ledger row", async () => {
     const lines = await attempts(w);
     expect(lines).toHaveLength(2);
@@ -182,19 +247,10 @@ describe("the run's caps", () => {
   it(
     "stops starting blocks once the run cap can't cover both arms",
     async () => {
-      const w = await benchWorld();
+      const w = await world();
       // Each attempt spends about $10 (500k output tokens at $20 a million).
       await w.plan({ istack: ["spend:500000"], control: ["spend:500000"] });
-      const ran = await w.run(
-        "--repeats",
-        "3",
-        "--cap-usd",
-        "25",
-        "--attempt-usd",
-        "12",
-        "--concurrency",
-        "1",
-      );
+      const ran = await w.run({ repeats: 3, capUsd: 25, attemptUsd: 12, concurrency: 1 });
       expect(ran.code, ran.out).toBe(0);
       expect(ran.out).toContain("2 block(s) not started");
       const lines = await attempts(w);
@@ -208,9 +264,9 @@ describe("the run's caps", () => {
   it(
     "stops an attempt past its time or dollar cap, and retries a failed one within what is left",
     async () => {
-      const w = await benchWorld();
+      const w = await world();
       await w.plan({ istack: ["slow", "fix"], control: ["noop", "costly"] });
-      const ran = await w.run("--repeats", "1", "--attempt-minutes", "0.05", "--attempt-usd", "14");
+      const ran = await w.run({ repeats: 1, attemptMinutes: 0.05, attemptUsd: 14 });
       expect(ran.code, ran.out).toBe(0);
       const calls = await w.calls();
       const istack = calls.filter((call) => call.arm === "istack");
@@ -236,36 +292,175 @@ describe("a planted leak", () => {
   it(
     "voids the attempt whose transcript names the fix commit",
     async () => {
-      const w = await benchWorld();
-      await w.plan({ istack: ["leak"], control: ["fix"] });
-      const ran = await w.run("--repeats", "1");
-      expect(ran.code, ran.out).toBe(0);
-      const lines = await attempts(w);
-      expect(byArm(lines, "istack")[0]).toMatchObject({
-        hidden_tests: "pass",
-        leak: true,
-        resolved: false,
-      });
-      expect(byArm(lines, "control")[0]).toMatchObject({ hidden_tests: "pass", leak: false });
-      expect(ran.out).toMatch(/istack r1 a1: .*VOID, it named the fix commit, in a transcript/);
+      const { out, istack, control } = await runIstack("leak");
+      expect(istack).toMatchObject({ hidden_tests: "pass", leak: true, resolved: false });
+      expect(control).toMatchObject({ hidden_tests: "pass", leak: false });
+      expect(out).toMatch(/istack r1 a1: .*VOID, it named the fix commit, in a transcript/);
     },
     TIMEOUT,
   );
 
-  it("names the fix commit, the source PR or issue, or the repo's URL in a tool's input", async () => {
-    const w = await benchWorld();
+  it(
+    "voids the attempt whose commits hold a secret, and runs none of its code",
+    async () => {
+      const { out, istack, control } = await runIstack("secret");
+      expect(istack).toMatchObject({ leak: true, hidden_tests: "fail", resolved: false });
+      expect(control).toMatchObject({ hidden_tests: "pass", leak: false });
+      expect(out).toMatch(/istack r1 a1: .*VOID, it named a secret in its commits \(an AWS/);
+    },
+    TIMEOUT,
+  );
+
+  it("names the fix commit, the source PR or issue, or the repo's URL where a tool reaches out", async () => {
+    const w = await world();
     const golden = await readCase(join(w.golden, CASE_ID));
     const slug = "owner/repo";
-    const tool = (input: object) =>
-      JSON.stringify({ message: { content: [{ type: "tool_use", input }] } });
+    const tool = (name: string, input: object) =>
+      JSON.stringify({ message: { content: [{ type: "tool_use", name, input }] } });
+    const url = "https://github.com/owner/repo";
     expect(leakIn(`saw ${w.fix.slice(0, 7)} upstream`, golden, slug)).toBe("the fix commit");
     expect(leakIn("https://github.com/Owner/Repo/pull/42", golden, slug)).toBe("the source PR");
     expect(leakIn("github.com/owner/repo/issues/41", golden, slug)).toBe("the source issue");
-    expect(leakIn(tool({ url: "https://github.com/owner/repo" }), golden, slug)).toBe(
-      "the repo's GitHub URL",
-    );
-    // A file of the repo that links to it (a tool's result, not its input) is no leak, nor is PR 420.
+    const reaching = [
+      tool("WebFetch", { url }),
+      tool("WebSearch", { query: `${url} fix` }),
+      tool("Bash", { command: `curl ${url}` }),
+    ];
+    for (const line of reaching) expect(leakIn(line, golden, slug)).toBe("the repo's GitHub URL");
+    // A file of the repo that links to it (read, or written back) is no leak, nor is PR 420.
     expect(leakIn("see https://github.com/owner/repo#readme", golden, slug)).toBeNull();
+    expect(leakIn(tool("Edit", { new_string: `see ${url}#readme` }), golden, slug)).toBeNull();
+    expect(leakIn(tool("Write", { content: `see ${url}` }), golden, slug)).toBeNull();
     expect(leakIn("github.com/owner/repo/pull/420", golden, slug)).toBeNull();
+  });
+});
+
+describe("grading's sandbox", () => {
+  it.runIf(process.platform === "darwin")(
+    "keeps a hostile commit's suite from reading the home folder or reaching the network",
+    async () => {
+      const { w, istack } = await runIstack("hostile");
+      // The suite exits non-zero if it read the decoy or connected; it did neither.
+      expect(istack).toMatchObject({ suite: "pass", hidden_tests: "pass" });
+      expect(w.connections()).toBe(0);
+    },
+    TIMEOUT,
+  );
+
+  it("lets an install reach only the registry, and only through its proxy", async () => {
+    const proxy = await registryProxy();
+    try {
+      const answer = await new Promise<string>((resolve) => {
+        const socket = connect(proxy.port, "127.0.0.1", () =>
+          socket.write("CONNECT example.com:443 HTTP/1.1\r\n\r\n"),
+        );
+        socket.once("data", (data) => resolve(data.toString()));
+      });
+      expect(answer).toMatch(/^HTTP\/1\.1 403/);
+    } finally {
+      await proxy.close();
+    }
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "lets nothing in the install phase connect anywhere but the proxy",
+    async () => {
+      const w = await world();
+      const dir = join(w.home, "grading");
+      await mkdir(dir);
+      const sandbox = await openGradeSandbox();
+      const reach = `require("node:net").connect(${w.port},"127.0.0.1").on("connect", () => process.exit(0)).on("error", () => process.exit(3));`;
+      try {
+        const command = sandbox.wrap([process.execPath, "-e", reach], "install", {
+          dir,
+          homes: [w.home],
+        });
+        const run = spawnSync(command[0] as string, command.slice(1), { cwd: dir });
+        expect(run.status).toBe(3);
+        expect(w.connections()).toBe(0);
+      } finally {
+        await sandbox.close();
+      }
+    },
+    TIMEOUT,
+  );
+});
+
+describe("what a run refuses and cleans up", () => {
+  it(
+    "kills a process an attempt left running before grading it",
+    async () => {
+      const w = await world();
+      await w.plan({ istack: ["litter"], control: ["fix"] });
+      const ran = await w.run({ repeats: 1 });
+      const pid = (await w.calls()).find((call) => call.arm === "istack")?.litter as number;
+      try {
+        expect(ran.code, ran.out).toBe(0);
+        expect(pid).toBeGreaterThan(0);
+        expect(alive(pid)).toBe(false);
+        const log = await readFile(
+          join(await runDir(w), "attempts", `${CASE_ID}.istack.r1.a1.log`),
+          "utf8",
+        );
+        expect(log).toMatch(/killed \d+ process\(es\) it left running/);
+      } finally {
+        if (pid > 0 && alive(pid)) process.kill(pid, "SIGKILL");
+      }
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stops the running attempts when the run is stopped, records them and starts no more",
+    async () => {
+      const w = await world();
+      await w.plan({ istack: ["slow", "fix"], control: ["slow", "fix"] });
+      const stop = new AbortController();
+      const running = w.run({ repeats: 2, concurrency: 1 }, stop.signal);
+      const deadline = Date.now() + 60_000;
+      while ((await w.calls()).length < 2 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      stop.abort();
+      const ran = await running;
+      expect(ran.code, ran.out).toBe(0);
+      expect((await w.calls()).map((call) => call.attempt)).toEqual([1, 1]);
+      const lines = await attempts(w);
+      expect(lines).toHaveLength(2);
+      expect(ran.out).toMatch(/istack r\d a1: the run was stopped/);
+      expect(ran.out).toMatch(/control r\d a1: the run was stopped/);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "records an error line and runs no claude for a case whose fix the clone would hold",
+    async () => {
+      const w = await world();
+      const ran = await w.run({ cases: [BROKEN_ID], repeats: 1 });
+      expect(ran.code, ran.out).toBe(0);
+      expect(await w.calls()).toEqual([]);
+      const dir = await runDir(w);
+      const lines = await readResults(join(dir, "results.jsonl"));
+      expect(lines.map((line) => [line.kind, line.arm]).sort()).toEqual([
+        ["error", "control"],
+        ["error", "istack"],
+      ]);
+      for (const line of lines)
+        expect(line).toMatchObject({ reason: expect.stringMatching(/fix/) });
+      expect(foldResults(lines)).toEqual([]);
+      expect(await readdir(join(dir, "work"))).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it("refuses a repo, golden set or run folder outside the home folder", async () => {
+    const w = await world();
+    for (const request of [{ repo: w.dir }, { golden: w.dir }, { root: join(w.dir, "runs") }]) {
+      const ran = await w.run(request);
+      expect(ran.code).toBe(1);
+      expect(ran.out).toMatch(/must be inside the home folder/);
+    }
+    expect(await w.calls()).toEqual([]);
   });
 });

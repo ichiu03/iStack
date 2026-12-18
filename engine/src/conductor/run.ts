@@ -157,6 +157,36 @@ async function isRealFolder(path: string): Promise<boolean> {
   return (await realpath(path).catch(() => null)) === join(parent, basename(path));
 }
 
+/**
+ * Kills what a run left running: its process tree (`tree`, SIGKILL), and any process of this user
+ * with a file or folder open in `dirs` (`lsof +D`), which finds a daemon that left the tree. Only
+ * folders that are still the real folders at those paths (a worker could swap one for a link to
+ * `/`, and lsof would list every process), and only on lsof's own answer (exit 0, or 1 for none),
+ * never a timeout's partial one. Answers how many it killed by lsof's answer.
+ */
+export async function sweep(dirs: string[], tree: number[] = []): Promise<number> {
+  if (tree.length) signal(tree, "SIGKILL", tree);
+  const real = await realFolders(dirs);
+  if (!real.length) return 0;
+  const folders = real.flatMap((dir) => ["+D", dir]);
+  // One lsof for every folder, the user's own processes only, no name lookups: lsof reads
+  // every process's files, which takes seconds on a busy machine.
+  const user = ["-a", "-u", String(process.getuid?.() ?? "")];
+  const lsof = ["-t", "-n", "-P", "-w", ...user, ...folders];
+  const pids = await promisify(execFile)("lsof", lsof, { timeout: 15_000 }).then(
+    (out) => out.stdout,
+    (error) => (error.code === 1 && !error.killed ? String(error.stdout ?? "") : ""),
+  );
+  // A folder swapped for a link while lsof ran: its answer may name anything, so drop it.
+  if ((await realFolders(real)).length !== real.length) return 0;
+  const found = pids
+    .split("\n")
+    .map(Number)
+    .filter((one) => one && one !== process.pid);
+  signal(found, "SIGKILL");
+  return found.length;
+}
+
 /** Every process below `pid`, by parent pid: Claude Code's Bash commands sit in other groups. */
 export async function descendants(pid: number): Promise<number[]> {
   const table = await run("ps", ["-A", "-o", "pid=", "-o", "ppid="], process.env).catch(() => "");
@@ -559,31 +589,10 @@ export class Runner {
    * process that holds nothing there survives until runs get a container.
    */
   async #sweep(live: Live): Promise<void> {
-    if (live.tree) signal(live.tree, "SIGKILL", live.tree);
     const { attempt } = live;
-    const real = await realFolders([
-      attempt.worktree,
-      runTemp(attempt.log),
-      claudeTemp(attempt.session),
-    ]);
-    if (!real.length) return;
-    const dirs = real.flatMap((dir) => ["+D", dir]);
-    // One lsof for both folders, the user's own processes only, no name lookups: lsof reads
-    // every process's files, which takes seconds on a busy machine.
-    const user = ["-a", "-u", String(process.getuid?.() ?? "")];
-    const lsof = ["-t", "-n", "-P", "-w", ...user, ...dirs];
-    const pids = await promisify(execFile)("lsof", lsof, { timeout: 15_000 }).then(
-      (out) => out.stdout,
-      (error) => (error.code === 1 && !error.killed ? String(error.stdout ?? "") : ""),
-    );
-    // A folder swapped for a link while lsof ran: its answer may name anything, so drop it.
-    if ((await realFolders(real)).length !== real.length) return;
-    const found = pids
-      .split("\n")
-      .map(Number)
-      .filter((one) => one && one !== process.pid);
-    if (found.length) this.#write(live, `killed ${found.length} process(es) it left running`);
-    signal(found, "SIGKILL");
+    const dirs = [attempt.worktree, runTemp(attempt.log), claudeTemp(attempt.session)];
+    const found = await sweep(dirs, live.tree);
+    if (found) this.#write(live, `killed ${found} process(es) it left running`);
   }
 
   /**

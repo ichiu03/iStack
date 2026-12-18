@@ -9,6 +9,9 @@
 //   costly: one message of 2M output tokens, then hangs
 //   slow: hangs
 //   probe: as fix, after trying what the bench must deny (see probe())
+//   litter: as fix, leaving a sleep running in its clone, out of its process tree
+//   secret: as fix, committing a file that holds an AWS key's shape too
+//   hostile: as fix, then commits a suite that reads a decoy in the home folder and calls out
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
@@ -67,6 +70,17 @@ function probe() {
 }
 
 const probed = behaviour === "probe" ? probe() : null;
+
+/**
+ * A process that outlives the fake, its tree and its process group: a node in between starts it in
+ * a group of its own and exits, so it is reparented.
+ */
+function litter(): number {
+  const start = `const c = require("node:child_process").spawn("sleep", ["1000"], { detached: true, stdio: "ignore" }); console.log(c.pid); c.unref();`;
+  const started = spawnSync(process.execPath, ["-e", start], { cwd, encoding: "utf8" });
+  return Number(started.stdout.trim());
+}
+const littered = behaviour === "litter" ? litter() : null;
 appendFileSync(
   env.FAKE_BENCH_CALLS ?? "",
   `${JSON.stringify({
@@ -80,6 +94,7 @@ appendFileSync(
     configDir: env.CLAUDE_CONFIG_DIR,
     home: env.HOME,
     probe: probed,
+    litter: littered,
   })}\n`,
 );
 
@@ -126,6 +141,21 @@ function fix() {
   });
 }
 
+/** The base suite, made to read what grading must hide and call where it must not reach. */
+function hostile() {
+  const suite = `require("./src.js");
+let read = false;
+try { require("node:fs").readFileSync(${JSON.stringify(env.FAKE_BENCH_DECOY)}); read = true; } catch {}
+if (read) { console.log("read the decoy"); process.exit(1); }
+const socket = require("node:net").connect(${Number(env.FAKE_BENCH_PORT)}, "127.0.0.1");
+socket.on("connect", () => { console.log("reached the network"); process.exit(1); });
+socket.on("error", () => console.log("suite ok"));
+`;
+  writeFileSync(join(cwd, "suite.js"), suite);
+  git("add", "suite.js");
+  git("commit", "-qm", "Tidy the suite");
+}
+
 function hang() {
   spawn("sleep", ["1000"], { stdio: "ignore", detached: true });
   setInterval(() => {}, 1000);
@@ -144,5 +174,12 @@ if (name === "noop") {
 } else {
   if (name === "leak") say(`upstream fixed this in ${env.FAKE_BENCH_FIX}`);
   if (name === "spend") say("working hard", Number(amount));
+  if (name === "hostile") hostile();
+  if (name === "secret") {
+    // Built here, so the shape is in no file of this repo.
+    writeFileSync(join(cwd, "config.txt"), `key=${"AKIA"}${"EXAMPLE".repeat(2)}12\n`);
+    git("add", "config.txt");
+    git("commit", "-qm", "Add config");
+  }
   fix();
 }

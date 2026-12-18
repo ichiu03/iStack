@@ -3,7 +3,6 @@
 // conductor's worker flags, watched against the attempt's minute and dollar caps.
 // Nothing here grades: the hidden tests stay outside until the attempt has ended (grading.ts).
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -11,12 +10,14 @@ import { createInterface } from "node:readline";
 import type { Attempt, Effort } from "../api.ts";
 import {
   claudeArgs,
+  claudeTemp,
   denial,
   deniedActions,
   logLines,
   outbox,
   parseEvent,
   runEnv,
+  runTemp,
   type StreamEvent,
   sandboxFor,
   workerScripts,
@@ -30,7 +31,7 @@ import {
   readOutboxFile,
   SAFE,
 } from "../conductor/isolation.ts";
-import { descendants, signal } from "../conductor/run.ts";
+import { descendants, signal, sweep } from "../conductor/run.ts";
 import { type Entry, Totals } from "../ledger/claude-code.ts";
 import { costUsd, type PriceTable } from "../ledger/prices.ts";
 import { askedFor, type PromptInput, promptFor } from "./arms.ts";
@@ -102,6 +103,10 @@ export interface LaunchInput {
   engineFiles: string[];
   prices: PriceTable;
   timing: Timing;
+  /** Its Claude Code session id, chosen by the harness so other attempts' sandboxes can deny its temp folder. */
+  session: string;
+  /** Stops the attempt's claude when the run is stopped. */
+  signal?: AbortSignal;
 }
 
 /** How the attempt's claude ended. */
@@ -168,7 +173,7 @@ function attemptOf(input: LaunchInput, paths: AttemptPaths): Attempt {
     branch: BRANCH,
     worktree: paths.clone,
     log: paths.log,
-    session: randomUUID(),
+    session: input.session,
     owner_pid: process.pid,
     owner_started: "",
     pid: null,
@@ -248,6 +253,7 @@ export async function runAttempt(input: LaunchInput, arm: PromptInput["arm"]): P
   const options = { web: false, effort: input.effort !== null };
   const args = claudeArgs(attempt, input.caps.usd, scripts, sandbox, options);
   const env = attemptEnv(input, paths, attempt, tmp);
+  if (input.signal?.aborted) throw new Error("the run was stopped before it started");
   const watch = new Watch(input, attempt);
   await watch.run(spawn(input.claude, args, { cwd: paths.clone, env, detached: true }), prompt);
   const asked = await readOutboxFile(askedFor(arm, paths.log), 64 * 1024).catch(() => null);
@@ -286,6 +292,8 @@ class Watch {
     const { timing } = this.input;
     const capMs = this.input.caps.minutes * timing.minuteMs;
     const ticker = setInterval(() => this.check(), Math.min(timing.tickMs, capMs / 4));
+    const abort = () => this.stop("the run was stopped");
+    this.input.signal?.addEventListener("abort", abort, { once: true });
     try {
       await new Promise<void>((resolve, reject) => {
         child.once("error", reject);
@@ -308,13 +316,26 @@ class Watch {
       this.exit = `couldn't start claude: ${(error as Error).message}`;
     } finally {
       clearInterval(ticker);
-      // Whatever it left running: its tree, then its own process group.
-      signal(this.tree, "SIGKILL", this.tree);
-      if (child.pid) signal([], "SIGKILL", [child.pid]);
+      this.input.signal?.removeEventListener("abort", abort);
+      await this.sweep();
       this.ended = new Date();
       this.ending = this.outcome();
       await new Promise((done) => this.log?.end(done));
     }
+  }
+
+  /**
+   * Kills whatever it left running, before anything of it is read or graded: its process group,
+   * its tree, and (the conductor's sweep) any process with a file or folder open in its clone,
+   * outbox or temp folders, which finds a daemon that left the tree.
+   */
+  async sweep() {
+    const pid = this.child?.pid;
+    if (pid) signal([], "SIGKILL", [pid]);
+    const { log, worktree, session } = this.attempt;
+    const dirs = [worktree, outbox(log), runTemp(log), claudeTemp(session)];
+    const found = await sweep(dirs, this.tree);
+    if (found) this.write(`killed ${found} process(es) it left running`);
   }
 
   onLine(line: string) {
