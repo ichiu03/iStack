@@ -1,0 +1,529 @@
+// The Claude Code adapter, the first implementation of the worker port (worker.ts): a private
+// clone (isolatedClone) as its isolation, headless claude in it with the flags, environment and
+// sandbox of claude-worker.ts, its stream-json output read into the run log and its live cost,
+// and, once it ends, its branch snapshotted into the engine's mirror, checked, pushed and the PR
+// it asked for opened by the engine. A stop reaches its whole process tree: Claude Code starts
+// its Bash commands in process groups of their own. See docs/architecture.md, "Runs".
+import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
+import { forRepo } from "../gh.ts";
+import { claudeCodeReader, type Entry, findTranscript, Totals } from "../ledger/claude-code.ts";
+import { costUsd } from "../ledger/prices.ts";
+import { buildBrief } from "./brief.ts";
+import {
+  claudeArgs,
+  claudeTemp,
+  denial,
+  deniedActions,
+  logLines,
+  outbox,
+  parseEvent,
+  prFiles,
+  runEnv,
+  runTemp,
+  type StreamEvent,
+  sandboxFor,
+  toolEnv,
+  workerScripts,
+} from "./claude-worker.ts";
+import {
+  type Clone,
+  checkIncoming,
+  discard,
+  harvest,
+  isolatedClone,
+  mirrorOf,
+  PR_LIMITS,
+  pushIncoming,
+  readOutboxFile,
+  serial,
+} from "./isolation.ts";
+import { findSecret } from "./secrets.ts";
+import type {
+  WorkerAdapter,
+  WorkerContext,
+  WorkerOutcome,
+  WorkerRun,
+  WorkerUsage,
+} from "./worker.ts";
+
+const message = (error: unknown) => (error as Error).message;
+
+/** Runs a command to its end and answers its output. */
+export const command = async (file: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string) =>
+  (await promisify(execFile)(file, args, { env, cwd, timeout: 120_000 })).stdout;
+
+/** Signals each pid, and each as a process group; one that is gone, or not ours, is skipped. */
+function signal(pids: number[], name: NodeJS.Signals, groups: number[] = []): void {
+  for (const target of [...pids, ...groups.map((pid) => -pid)]) {
+    try {
+      process.kill(target, name);
+    } catch {
+      // ESRCH (gone) or EPERM (no longer ours): nothing to stop.
+    }
+  }
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Those of `paths` that are real folders (isRealFolder), in order. */
+async function realFolders(paths: string[]): Promise<string[]> {
+  const real = [];
+  for (const path of paths) if (await isRealFolder(path)) real.push(path);
+  return real;
+}
+
+/** Whether `path` is a folder itself, not a link to one, and resolves to where it says. */
+async function isRealFolder(path: string): Promise<boolean> {
+  const info = await lstat(path).catch(() => null);
+  if (!info?.isDirectory()) return false;
+  const parent = await realpath(dirname(path)).catch(() => "");
+  return (await realpath(path).catch(() => null)) === join(parent, basename(path));
+}
+
+/** Every process below `pid`, by parent pid: Claude Code's Bash commands sit in other groups. */
+async function descendants(pid: number): Promise<number[]> {
+  const table = await command("ps", ["-A", "-o", "pid=", "-o", "ppid="], process.env).catch(
+    () => "",
+  );
+  const children = new Map<number, number[]>();
+  for (const line of table.split("\n")) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number);
+    if (child && parent) children.set(parent, [...(children.get(parent) ?? []), child]);
+  }
+  const found: number[] = [];
+  for (let next = [pid]; next.length; ) {
+    next = next.flatMap((one) => children.get(one) ?? []);
+    found.push(...next);
+  }
+  return found;
+}
+
+/** The repo's `pnpm` script names in the clone. */
+async function scriptsIn(worktree: string): Promise<string[]> {
+  const text = await readFile(`${worktree}/package.json`, "utf8").catch(() => "{}");
+  const scripts = (JSON.parse(text) as { scripts?: Record<string, string> }).scripts ?? {};
+  return Object.keys(scripts).filter((name) => /^[\w:.-]+$/.test(name));
+}
+
+/**
+ * The pre-install's own environment, from the worker's (runEnv: the allowlisted variables, the
+ * empty npm config, the repo's pinned pnpm first on PATH, caches and the store in the run's temp
+ * folder `tmp`): no `CLAUDE_*` variable (claude's login and settings), HOME the run's temp
+ * folder (so no `~/.ssh`, `~/.npmrc` or `~/.gitconfig`), git over https only and never asking
+ * or reaching for ssh, and every package file copied, never hardlinked.
+ */
+export function preinstallEnv(env: NodeJS.ProcessEnv, tmp: string): NodeJS.ProcessEnv {
+  const kept = Object.entries(env).filter(([name]) => !name.startsWith("CLAUDE_"));
+  return {
+    ...Object.fromEntries(kept),
+    HOME: tmp,
+    GIT_ALLOW_PROTOCOL: "https",
+    GIT_SSH_COMMAND: "false",
+    GIT_TERMINAL_PROMPT: "0",
+    pnpm_config_package_import_method: "copy",
+  };
+}
+
+/** A lockfile resolution the pre-install accepts: an integrity-pinned package, from the registry. */
+const REGISTRY_RESOLUTION =
+  /^ {4}resolution: \{integrity: sha512-[A-Za-z0-9+/]+={0,2}(?:, tarball: https:\/\/registry\.npmjs\.org\/[^\s,{}]+)?\}$/;
+
+/**
+ * Why the pre-install won't use this lockfile, or null: any package resolved other than as an
+ * integrity-pinned tarball from the npm registry (a tarball from another host, a git repo, a
+ * local folder), or any resolution not in pnpm's one-line form, which isn't read further.
+ */
+export function lockfileRefusal(text: string): string | null {
+  const lines = text.split("\n");
+  const odd = lines.find((line) => /\bresolution:/.test(line) && !REGISTRY_RESOLUTION.test(line));
+  return odd
+    ? `its lockfile has a package from outside the npm registry: ${odd.trim().slice(0, 200)}`
+    : null;
+}
+
+/** Runs pnpm in `dir` with `env` until it ends; `signal` kills it and everything it started. */
+function pnpm(dir: string, args: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn("pnpm", args, {
+      cwd: dir,
+      env,
+      detached: true,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr?.on("data", (chunk) => {
+      stderr = `${stderr}${chunk}`.slice(-16_384);
+    });
+    // The whole group: the pinned pnpm runs under npm exec, which runs under sh.
+    const kill = () => signal_(child.pid);
+    const timer = setTimeout(kill, 600_000);
+    signal?.addEventListener("abort", kill, { once: true });
+    if (signal?.aborted) kill();
+    child.once("error", reject);
+    child.once("close", (code, sig) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", kill);
+      if (code === 0) resolve();
+      else {
+        const why =
+          stderr.split("\n").find((line) => /ERR_|rror/.test(line)) ?? `exit ${code ?? sig}`;
+        reject(new Error(why.trim()));
+      }
+    });
+  });
+}
+
+/** SIGKILL to a process group, if it is still there. */
+const signal_ = (pid: number | undefined) => {
+  if (pid) signal([], "SIGKILL", [pid]);
+};
+
+/**
+ * The run's packages, installed by the engine before the worker starts, since `pnpm install`
+ * can't run in Claude Code's sandbox (pnpm's file locks are denied there). On the base tree, from
+ * its lockfile only (`--frozen-lockfile`) and only one whose every package comes from the npm
+ * registry pinned by integrity (lockfileRefusal), running no package's or the project's scripts
+ * (`--ignore-scripts`) and no pnpmfile (`--ignore-pnpmfile`), in its own environment
+ * (preinstallEnv) from the worker's `env`, with the store in the run's temp folder `tmp`.
+ * `signal` stops it. Answers what it did, in words; throws why it couldn't.
+ */
+export async function preinstall(
+  { dir, tmp }: { dir: string; tmp: string },
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<string> {
+  const lockfile = join(dir, "pnpm-lock.yaml");
+  if (!(await lstat(lockfile).catch(() => null))?.isFile()) {
+    return "the repo has no pnpm-lock.yaml, so the engine installed no packages.";
+  }
+  const refused = lockfileRefusal(await readFile(lockfile, "utf8"));
+  if (refused) return `the engine installed no packages: ${refused}.`;
+  const args = ["install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
+  await pnpm(dir, args, preinstallEnv(env, tmp), signal);
+  return "the engine installed the packages from pnpm-lock.yaml before you started (no scripts, no pnpmfile).";
+}
+
+/** Whether `pid` is still the worker of this session: its command line names the session id. */
+async function isWorker(pid: number, session: string): Promise<boolean> {
+  const line = await command("ps", ["-o", "command=", "-p", String(pid)], process.env).catch(
+    () => "",
+  );
+  return line.includes(session);
+}
+
+/** One run of headless Claude Code in its private clone. */
+class ClaudeRun implements WorkerRun {
+  readonly #context: WorkerContext;
+  #child?: ChildProcess;
+  /** Stops its pre-install; aborted by stop(), after which claude never starts. */
+  readonly #install = new AbortController();
+  #clone?: Clone;
+  /** The process tree a stop signalled, for the SIGKILL that follows. */
+  #tree?: number[];
+  #totals = new Totals();
+  #denials: string[] = [];
+  #result?: StreamEvent;
+  #exit?: { code: number | null; signal: string | null };
+  #priceError = false;
+
+  constructor(context: WorkerContext) {
+    this.#context = context;
+  }
+
+  get pid(): number | undefined {
+    return this.#child?.pid;
+  }
+
+  /**
+   * Its private clone (isolatedClone), brief and outbox, then claude in the clone, sandboxed
+   * (sandboxFor), with its own temp folder (runEnv).
+   */
+  async start(): Promise<{ ended: Promise<void> }> {
+    const { attempt, deps, hard, title, body } = this.#context;
+    const clone = await isolatedClone(deps.isolation, attempt, toolEnv(deps.env));
+    this.#clone = clone;
+    const scripts = workerScripts(await scriptsIn(clone.dir));
+    const env = runEnv(deps.env, clone.tmp, clone.dir, attempt.session);
+    const packages = await preinstall(clone, env, this.#install.signal).catch(
+      (error) => `the engine couldn't install the packages: ${message(error).split("\n")[0]}.`,
+    );
+    this.#context.log(`pre-install: ${packages}`);
+    const agents = await readFile(`${clone.dir}/AGENTS.md`, "utf8").catch(() => null);
+    const brief = buildBrief({
+      attempt,
+      title,
+      body,
+      agents,
+      hardMultiplier: hard,
+      scripts,
+      packages,
+    });
+    await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief, { mode: 0o600 });
+    await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
+    const sandbox = sandboxFor(clone.dir, clone.tmp, this.#context.engineFiles);
+    const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox);
+    if (this.#install.signal.aborted) throw new Error("stopped before claude started");
+    const id = `${attempt.repo}#${attempt.number}/${attempt.attempt}`;
+    this.#context.log(`run ${id}: claude in ${clone.dir} on ${attempt.branch} from ${clone.base}`);
+    const child = spawn("claude", args, { cwd: clone.dir, env, detached: true });
+    await new Promise<void>((resolve, reject) => {
+      child.once("spawn", resolve);
+      child.once("error", reject);
+    });
+    child.stdin?.on("error", (error) => this.#context.log(`stdin: ${error.message}`));
+    child.stdin?.end(brief);
+    this.#child = child;
+    return { ended: this.#watch(child) };
+  }
+
+  #watch(child: ChildProcess): Promise<void> {
+    createInterface({ input: child.stdout as NodeJS.ReadableStream }).on("line", (line) =>
+      this.#onLine(line),
+    );
+    createInterface({ input: child.stderr as NodeJS.ReadableStream }).on("line", (line) =>
+      this.#context.log(`stderr: ${line}`),
+    );
+    return new Promise((resolve) =>
+      child.once("close", (code, signal) => {
+        this.#exit = { code, signal };
+        resolve();
+      }),
+    );
+  }
+
+  #onLine(line: string): void {
+    const event = parseEvent(line);
+    if (!event) {
+      this.#context.log(line);
+      return;
+    }
+    this.#context.log(...logLines(event));
+    if (event.type === "system" && event.subtype === "permission_denied") {
+      this.#denials.push(denial(event));
+    }
+    if (event.type === "result") this.#result = event;
+    if (event.type === "assistant") this.#count(event);
+  }
+
+  /** Adds an assistant message's usage to the run's live dollars. */
+  #count(event: StreamEvent): void {
+    try {
+      this.#totals.add(event as Entry);
+    } catch (error) {
+      this.#context.log(`can't count this message: ${message(error)}`);
+    }
+    this.#context
+      .prices()
+      .then((prices) => this.#context.spent(costUsd(prices, this.#totals.byModel)))
+      .catch((error) => {
+        // The time budget and --max-budget-usd still hold; say so once.
+        if (this.#priceError) return;
+        this.#priceError = true;
+        this.#context.log(`can't price this run: ${message(error)}`);
+      });
+  }
+
+  /**
+   * After an engine start: a run whose engine is gone is stopped, with its process tree, if its
+   * worker still runs (its command line carries the session id, so a reused pid is never killed).
+   */
+  async recover(): Promise<void> {
+    const { pid, session } = this.#context.attempt;
+    if (!pid || !(await isWorker(pid, session))) return;
+    const tree = [pid, ...(await descendants(pid))];
+    signal(tree, "SIGTERM", tree);
+    const deadline = Date.now() + this.#context.deps.graceMs;
+    while (tree.some(alive) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    signal(tree, "SIGKILL", tree);
+  }
+
+  /**
+   * Before claude runs: kills the pre-install (its whole group) and keeps claude from starting.
+   * Then SIGTERM to claude's group at once, then to every process below it, and SIGKILL to all of
+   * them after the grace period. Resolves once the SIGTERMs are sent.
+   */
+  async stop(): Promise<void> {
+    this.#install.abort(); // a pre-install still going is killed, and claude never starts
+    const pid = this.#child?.pid;
+    if (!pid) return;
+    // The tree first: a child whose parent has gone is the init process's, past finding.
+    const tree = [pid, ...(await descendants(pid))];
+    this.#tree = tree;
+    signal(tree, "SIGTERM", tree);
+    setTimeout(() => signal(tree, "SIGKILL", tree), this.#context.deps.graceMs).unref();
+  }
+
+  kill(): void {
+    if (this.#tree) signal(this.#tree, "SIGKILL", this.#tree);
+  }
+
+  /**
+   * Kills what the run left running before anything of it is read: anything in claude's group,
+   * its tree's SIGKILL now, and any process with a file or folder open in its clone or temp
+   * folder (`lsof +D`), which finds a daemon that left the tree. Only folders that are still the
+   * real folders at those paths (the worker could swap one for a link to `/`, and lsof would list
+   * every process), and only on lsof's own answer (exit 0, or 1 for none), never a timeout's
+   * partial one. Best effort: a process that holds nothing there survives until runs get a
+   * container.
+   */
+  async settle(): Promise<void> {
+    const pid = this.#child?.pid;
+    if (pid) signal([], "SIGTERM", [pid]); // anything it left running in its group
+    this.kill();
+    const { attempt } = this.#context;
+    const real = await realFolders([
+      attempt.worktree,
+      runTemp(attempt.log),
+      claudeTemp(attempt.session),
+    ]);
+    if (!real.length) return;
+    const dirs = real.flatMap((dir) => ["+D", dir]);
+    // One lsof for both folders, the user's own processes only, no name lookups: lsof reads
+    // every process's files, which takes seconds on a busy machine.
+    const user = ["-a", "-u", String(process.getuid?.() ?? "")];
+    const lsof = ["-t", "-n", "-P", "-w", ...user, ...dirs];
+    const pids = await promisify(execFile)("lsof", lsof, { timeout: 15_000 }).then(
+      (out) => out.stdout,
+      (error) => (error.code === 1 && !error.killed ? String(error.stdout ?? "") : ""),
+    );
+    // A folder swapped for a link while lsof ran: its answer may name anything, so drop it.
+    if ((await realFolders(real)).length !== real.length) return;
+    const found = pids
+      .split("\n")
+      .map(Number)
+      .filter((one) => one && one !== process.pid);
+    if (found.length) this.#context.log(`killed ${found.length} process(es) it left running`);
+    signal(found, "SIGKILL");
+  }
+
+  /** An error it reported, else a non-zero exit; and what it was denied. */
+  outcome(): WorkerOutcome {
+    const denied = deniedActions(this.#result, this.#denials);
+    const result = this.#result;
+    if (result?.is_error) {
+      return { failure: `the run ended in an error (${result.subtype})`, denied };
+    }
+    const exit = this.#exit;
+    if (exit && exit.code !== 0) {
+      return { failure: `claude exited with ${exit.code ?? exit.signal}`, denied };
+    }
+    return { denied };
+  }
+
+  async pr(opened: boolean): Promise<number | null> {
+    const found = await this.#findPr();
+    if (found !== null || !opened) return found;
+    return this.#openPr();
+  }
+
+  /**
+   * The PR open on the run's branch, if there is one in this repo (not a fork's, whose branch
+   * could have the same name) opened by gh's own login, the engine.
+   */
+  async #findPr(): Promise<number | null> {
+    const { attempt, deps } = this.#context;
+    const gh = forRepo(deps.gh, attempt.repo);
+    const fields = "number,isCrossRepository,author";
+    const args = ["pr", "list", "--head", attempt.branch, "--state", "all", "--json", fields];
+    const found = JSON.parse(await gh(args)) as {
+      number: number;
+      isCrossRepository: boolean;
+      author?: { login?: string };
+    }[];
+    const login = await this.#context.login();
+    const ours = found.find((pr) => !pr.isCrossRepository && pr.author?.login === login);
+    return login ? (ours?.number ?? null) : null;
+  }
+
+  /**
+   * Opens the PR the run asked for in its outbox (see prFiles). First one snapshot of its branch
+   * into the mirror (harvest); everything after reads the mirror, so nothing the worker still
+   * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
+   * ancestry, size, secrets); pushed from the mirror; and `gh pr create` with its title and body
+   * (prBody). No labels, ever. Null when it asked for none. The body sent is recorded beside the
+   * log, out of the worker's reach.
+   */
+  async #openPr(): Promise<number | null> {
+    const clone = this.#clone;
+    const { attempt, deps, log } = this.#context;
+    if (!clone) throw new Error("it has no clone");
+    const env = toolEnv(deps.env);
+    const files = prFiles(attempt.log);
+    const asked = await serial(mirrorOf(deps.isolation, attempt.repo), async () => {
+      const tip = await harvest(clone, attempt, env, deps.fetchMs);
+      log(`snapshot: ${tip}`);
+      const body = await readOutboxFile(files.body, PR_LIMITS.body);
+      if (body === null) return null;
+      const wrote = (await readOutboxFile(files.title, PR_LIMITS.title)) ?? "";
+      const secret = findSecret(`${wrote}\n${body}`);
+      if (secret)
+        throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
+      await checkIncoming(clone, tip, env);
+      await pushIncoming(clone, attempt, tip, env);
+      return { body, title: (wrote.split("\n")[0]?.trim() || this.#context.title).slice(0, 256) };
+    });
+    if (!asked) return null;
+    const sent = attempt.log.replace(/\.log$/, ".pr-body.md");
+    await writeFile(sent, prBody(asked.body, attempt.repo, attempt.number), { mode: 0o600 });
+    const gh = forRepo(deps.gh, attempt.repo);
+    const { title } = asked;
+    await gh(["pr", "create", "--head", attempt.branch, "--title", title, "--body-file", sent]);
+    log(`opened its PR: ${title}`);
+    return this.#findPr();
+  }
+
+  discard(): Promise<string | null> {
+    const { attempt, deps } = this.#context;
+    return discard(deps.isolation, attempt, toolEnv(deps.env));
+  }
+
+  /** From its transcript, priced; none when there is no transcript or no usage. */
+  async usage(): Promise<WorkerUsage> {
+    const { attempt, deps } = this.#context;
+    const transcript = await findTranscript(deps.claudeProjects, attempt.session);
+    if (!transcript) throw new Error(`no transcript for session ${attempt.session}`);
+    const used = await claudeCodeReader(deps.claudeProjects).read({ transcript });
+    const usd = costUsd(await this.#context.prices(), used.byModel);
+    const { models, effort, tokens, sessions } = used;
+    return { models, effort, tokens, usd, sessions };
+  }
+}
+
+/** GitHub's closing keywords, then the issue they close: `#N`, `owner/repo#N` or its URL. */
+const CLOSER =
+  /\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(:?\s+)((?:[\w.-]+\/[\w.-]+)?#(\d+)|https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+))\b/gi;
+
+/**
+ * The PR body to send: closing keywords for any issue but the run's own (in its repo) dropped,
+ * keeping the reference, so a PR can't close other issues; then "Closes #N" if it lacks it.
+ */
+export function prBody(body: string, repo: string, number: number): string {
+  let closesOwn = false;
+  const kept = body.replace(
+    CLOSER,
+    (whole, _word, _gap, ref: string, short, urlRepo, urlNumber) => {
+      const target = urlRepo ?? (ref.includes("/") ? ref.split("#")[0] : repo);
+      const own =
+        target.toLowerCase() === repo.toLowerCase() && Number(short ?? urlNumber) === number;
+      closesOwn ||= own;
+      return own ? whole : ref;
+    },
+  );
+  return `${kept.trimEnd()}${closesOwn ? "" : `\n\nCloses #${number}`}\n`;
+}
+
+export const claudeCode: WorkerAdapter = {
+  agent: "claude-code",
+  run: (context) => new ClaudeRun(context),
+};

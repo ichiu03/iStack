@@ -12,7 +12,7 @@ import type {
   TicketState,
   WaitingTicket,
 } from "../api.ts";
-import type { RoutingInput } from "./route.ts";
+import { explainRoute, type RoutingInput } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
 
 const waiting = (store: TicketStore, key: TicketKey, work: (ticket: RoutedTicket) => void) =>
@@ -63,6 +63,7 @@ export function approvalQueue(
     ...t,
     version: queueVersion(store, t),
     excerpt: store.body(t.repo, t.number)?.excerpt ?? "",
+    why: explainRoute(t, input),
   }));
   return {
     repo,
