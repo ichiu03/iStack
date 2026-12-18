@@ -39,6 +39,13 @@ MUTANTS = {
             'if (!target) {', 'only through its proxy'),
   'install-network': (B+'grade-sandbox.ts', '`(allow network-outbound (remote ip "localhost:${proxyPort}"))`',
             '"(allow network-outbound)"', 'install phase connect'),
+  # Added after PR #81's re-check.
+  'allow-default': (B+'grade-sandbox.ts', '"(deny default)",', '"(allow default)",', 'opening apps'),
+  'install-scripts': (B+'grading.ts', '"--frozen-lockfile", "--ignore-scripts"]', '"--frozen-lockfile"]', 'grades each attempt'),
+  'grade-sweep': (B+'grading.ts', '    await sweep([own]);\n', '', 'graded suite left running'),
+  'grade-group': (B+'validate.ts', 'if (pid) process.kill(-pid, "SIGKILL");', 'if (pid) process.kill(pid, "SIGKILL");', 'stops grading when'),
+  'grade-abort': (B+'grading.ts', 'return shell(checkout, boxedEnv, timeoutMs, signal).sh(', 'return shell(checkout, boxedEnv, timeoutMs).sh(', 'stops grading when'),
+  'second-sigint': (B+'cli.ts', '  process.on("SIGINT", onSignal);', '  process.once("SIGINT", onSignal);', 'second Ctrl-C'),
 }
 names = sys.argv[1:] or list(MUTANTS)
 for name in names:
@@ -61,3 +68,4 @@ for name in names:
         shutil.move(backup, full)
         # A mutant that hangs a test leaves its fake claude running; its sleeps end on their own.
         subprocess.run(['pkill', '-9', '-f', ROOT + 'test-support/fake-bench-claude.ts'])
+        subprocess.run(['pkill', '-9', '-f', 'bench-mark-[0-9a-f]{12}'])  # a graded suite's processes

@@ -12,6 +12,10 @@
 //   litter: as fix, leaving a sleep running in its clone, out of its process tree
 //   secret: as fix, committing a file that holds an AWS key's shape too
 //   hostile: as fix, then commits a suite that reads a decoy in the home folder and calls out
+//   escape: as fix, then commits a suite that fails if `open`, `pbpaste` or `osascript` works
+//   daemon: as fix, then commits a suite that leaves a process running in its own group
+//   hang-suite: as fix, then commits a suite that never ends
+// The suites' processes carry FAKE_BENCH_MARK in their arguments, so tests can find them.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
@@ -156,6 +160,34 @@ socket.on("error", () => console.log("suite ok"));
   git("commit", "-qm", "Tidy the suite");
 }
 
+/** Commits `suite` as the repo's suite.js, after the fix. */
+function commitSuite(suite: string) {
+  writeFileSync(join(cwd, "suite.js"), `require("./src.js");\n${suite}`);
+  git("add", "suite.js");
+  git("commit", "-qm", "Tidy the suite");
+}
+
+const mark = JSON.stringify(env.FAKE_BENCH_MARK);
+const SUITES: Record<string, string> = {
+  // Each of these reaches past a sandbox through another process; harmless if it works.
+  escape: `const { spawnSync } = require("node:child_process");
+const tries = [
+  ["open", "-g", "-j", "-a", "Finder"],
+  ["pbpaste"],
+  ["osascript", "-e", 'tell application "Finder" to get count of windows'],
+];
+for (const [file, ...args] of tries) {
+  if (spawnSync(file, args, { stdio: "ignore" }).status === 0) { console.log(file + " worked"); process.exit(1); }
+}
+console.log("suite ok");
+`,
+  daemon: `require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", ${mark}], { detached: true, stdio: "ignore" }).unref();
+console.log("suite ok");
+`,
+  "hang-suite": `require("node:child_process").spawnSync(process.execPath, ["-e", "setInterval(() => {}, 1000)", ${mark}], { stdio: "inherit" });
+`,
+};
+
 function hang() {
   spawn("sleep", ["1000"], { stdio: "ignore", detached: true });
   setInterval(() => {}, 1000);
@@ -175,6 +207,7 @@ if (name === "noop") {
   if (name === "leak") say(`upstream fixed this in ${env.FAKE_BENCH_FIX}`);
   if (name === "spend") say("working hard", Number(amount));
   if (name === "hostile") hostile();
+  if (SUITES[name]) commitSuite(SUITES[name] as string);
   if (name === "secret") {
     // Built here, so the shape is in no file of this repo.
     writeFileSync(join(cwd, "config.txt"), `key=${"AKIA"}${"EXAMPLE".repeat(2)}12\n`);

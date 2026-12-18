@@ -9,6 +9,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { protectedChanges } from "../../../ci/test-guard.ts";
 import { git, hardened, harvest, SAFE, scanObjects } from "../conductor/isolation.ts";
+import { sweep } from "../conductor/run.ts";
 import type { Ran } from "./attempt.ts";
 import type { GoldenCase } from "./golden.ts";
 import { type GradeSandbox, homesOf, type Phase } from "./grade-sandbox.ts";
@@ -43,6 +44,8 @@ export interface GradeInput {
   env: NodeJS.ProcessEnv;
   /** Where the worker's code runs while graded. */
   sandbox: GradeSandbox;
+  /** Stops grading when the run is stopped: the running command's group is killed, no more run. */
+  signal?: AbortSignal;
   /** The command that runs pnpm in a checkout. Default: npx with its packageManager. */
   pnpm?: (checkout: string) => Promise<string[]>;
   timeoutMs?: number;
@@ -135,7 +138,7 @@ async function keep({ ran, golden, env }: GradeInput, tip: string) {
  * tests run in it, with a home folder, engine state and caches of the attempt's own.
  */
 async function runTests(input: GradeInput, tip: string) {
-  const { ran, golden, sandbox } = input;
+  const { ran, golden, sandbox, signal } = input;
   const own = ran.paths.mirrors;
   const checkout = join(own, "checkout");
   const timeoutMs = input.timeoutMs ?? 15 * 60_000;
@@ -143,22 +146,26 @@ async function runTests(input: GradeInput, tip: string) {
     await mkdir(join(own, dir), { recursive: true });
   await writeFile(join(own, "npmrc"), "");
   const env = gradeEnv(input.env, own);
-  const places = { dir: own, homes: homesOf(input.env) };
-  const { must } = shell(checkout, env, timeoutMs);
-  const boxed = (phase: Phase, command: string[]) =>
-    shell(checkout, { ...env, ...sandbox.env(phase) }, timeoutMs).sh(
-      sandbox.wrap(command, phase, places),
-    );
+  const places = { dir: own, homes: homesOf(input.env), bins: (env.PATH ?? "").split(":") };
+  const { must } = shell(checkout, env, timeoutMs, signal);
+  const boxed = (phase: Phase, command: string[]) => {
+    if (signal?.aborted) throw new Error("the run was stopped");
+    const boxedEnv = { ...env, ...sandbox.env(phase) };
+    return shell(checkout, boxedEnv, timeoutMs, signal).sh(sandbox.wrap(command, phase, places));
+  };
   try {
     await mkdir(checkout, { recursive: true });
     await must("git init", ["git", "init", "-q"]);
     await must("fetching its commit", ["git", "fetch", "-q", "--no-tags", ran.clone.mirror, tip]);
     await must("checkout", ["git", "checkout", "-q", "--detach", tip]);
     const pnpm = await (input.pnpm ?? pnpmFromPackage)(checkout);
-    const install = await boxed("install", [...pnpm, "install", "--frozen-lockfile"]);
+    // No lifecycle scripts: they could publish what they read through the registry proxy.
+    const installing = [...pnpm, "install", "--frozen-lockfile", "--ignore-scripts"];
+    const install = await boxed("install", installing);
     if (install.code !== 0) throw new Error(`install failed\n${install.tail}`);
     const flaky = skipPattern(golden.flakyTests);
     const suite = await boxed("test", [...pnpm, "test", ...SUITE_TIMEOUTS, ...flaky]);
+    if (signal?.aborted) throw new Error("the run was stopped");
     await must("applying hidden-tests.patch", [
       "git",
       "apply",
@@ -168,8 +175,11 @@ async function runTests(input: GradeInput, tip: string) {
     for (const command of golden.hiddenTests) {
       hidden = hidden && (await boxed("test", ["sh", "-c", command])).code === 0;
     }
+    if (signal?.aborted) throw new Error("the run was stopped");
     return { suite: pass(suite.code === 0), hidden_tests: pass(hidden), error: null };
   } finally {
+    // Whatever the attempt's code left running in its grading folder (a daemon out of the group).
+    await sweep([own]);
     await rm(checkout, { recursive: true, force: true });
   }
 }

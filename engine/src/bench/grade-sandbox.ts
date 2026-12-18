@@ -1,8 +1,10 @@
 // The sandbox grading runs an attempt's code in (docs/architecture.md, "Benchmark runs"). Grading
 // installs and runs code the worker wrote, so it gets what Claude Code's own sandbox would give
-// it: on macOS, `sandbox-exec` with a profile that hides the home folder (but the attempt's own
-// grading folder and the node toolchain), allows writes only in that grading folder, and allows
-// network only to a local proxy that lets through registry.npmjs.org, and only while installing.
+// it: on macOS, `sandbox-exec` with a profile that denies by default, hides the home folder (but
+// the attempt's own grading folder and the node toolchain), allows writes only in that grading
+// folder, allows no other process to act for it (Launch Services, Apple events, the pasteboard),
+// and allows network only to a local proxy that lets through registry.npmjs.org, and only while
+// installing.
 // Tests run with no network at all. Where no sandbox can start, the run refuses to grade.
 // Claude Code's sandbox runtime (`srt`) would do the same, but it isn't a dependency of the engine,
 // which imports only node built-ins.
@@ -18,6 +20,8 @@ export interface GradePlaces {
   dir: string;
   /** The home folders to hide: the environment's and the user's. */
   homes: string[];
+  /** The engine's PATH folders, which graded code may also run programs from (not if hidden). */
+  bins?: string[];
 }
 
 export type Phase = "install" | "test";
@@ -55,28 +59,89 @@ const toolchain = () => real(dirname(dirname(real(process.execPath))));
 const CLAUDE_TEMPS = `(subpath "/private/tmp/claude-${process.getuid?.()}") (regex #"^/private/tmp/ist-")`;
 
 /**
- * The sandbox-exec profile (Apple's SBPL; later rules win over earlier ones). Reads anywhere but
- * the home folders and Claude Code's temp folders, and of the home folders only the grading folder
- * and the toolchain (and the metadata of the folders above them); writes only to the grading
- * folder and the terminal devices; network only to the proxy, when it is given.
+ * pnpm 12 keeps its store's operation locks in a fixed folder (`/tmp/pnpm-store-operation-locks-<uid>`,
+ * whatever TMPDIR says): the one place outside the grading folder installs may write.
+ */
+const PNPM_LOCKS = `(subpath "/private/tmp/pnpm-store-operation-locks-${process.getuid?.()}")`;
+
+/** Where graded code may run programs from: the toolchain, the system's and the package managers'. */
+const EXECUTABLES = [
+  "/bin",
+  "/usr/bin",
+  "/usr/sbin",
+  "/usr/libexec",
+  "/opt/homebrew",
+  "/usr/local",
+  "/Library/Developer/CommandLineTools",
+  "/Applications/Xcode.app/Contents/Developer",
+];
+
+/**
+ * What lets a program reach past the sandbox through another process, denied by name on top of
+ * `deny default`: Launch Services (`open`, which starts apps outside it), Apple events
+ * (`osascript`), the pasteboard and the URL session daemon.
+ */
+const ESCAPES = [
+  "(deny lsopen)",
+  "(deny appleevent-send)",
+  `(deny mach-lookup ${[
+    "com.apple.coreservices.launchservicesd",
+    "com.apple.lsd.mapdb",
+    "com.apple.lsd.modifydb",
+    "com.apple.pasteboard.1",
+    "com.apple.nsurlsessiond",
+    "com.apple.coreservices.appleevents",
+  ]
+    .map((name) => `(global-name "${name}")`)
+    .join(" ")})`,
+];
+
+/**
+ * The sandbox-exec profile (Apple's SBPL; later rules win over earlier ones). From `deny default`
+ * plus Apple's base rules for command-line tools (`bsd.sb`: the system libraries and a few system
+ * services): programs run only from the toolchain, the system's folders and the grading folder;
+ * reads anywhere but the home folders and Claude Code's temp folders, and of the home folders only
+ * the grading folder and the toolchain (and the metadata of the folders above them), never the
+ * toolchain's global npmrc; writes only to the grading folder, pnpm's lock folder and the terminal
+ * devices; network
+ * only to the proxy, when it is given; and none of ESCAPES.
  */
 export function profile(places: GradePlaces, proxyPort: number | null): string {
   const dir = quote(real(places.dir));
+  const tools = quote(toolchain());
   const above = [real(places.dir), toolchain()].flatMap(ancestors);
   const metadata = [...new Set(above)].map((path) => `(literal ${quote(path)})`).join(" ");
   const homes = places.homes.map((home) => `(subpath ${quote(real(home))})`).join(" ");
+  const bins = (places.bins ?? [])
+    .filter((bin) => bin.startsWith("/"))
+    .map((bin) => quote(real(bin)));
+  const runnable = [...EXECUTABLES.map(quote), ...bins, tools, dir].map(
+    (path) => `(subpath ${path})`,
+  );
   const network =
     proxyPort === null ? "" : `(allow network-outbound (remote ip "localhost:${proxyPort}"))`;
   return [
     "(version 1)",
-    "(allow default)",
+    "(deny default)",
+    '(import "bsd.sb")',
+    "(allow process-fork)",
+    `(allow process-exec* ${runnable.join(" ")})`,
+    "(allow signal (target same-sandbox))",
+    "(allow process-info* (target same-sandbox))",
+    "(allow sysctl-read)",
+    "(allow syscall-unix syscall-mig)",
+    "(allow ipc-posix-shm-read* ipc-posix-sem)",
+    "(allow pseudo-tty)",
+    "(allow file-read*)",
     `(deny file-read* ${homes} ${CLAUDE_TEMPS})`,
-    `(allow file-read* (subpath ${dir}) (subpath ${quote(toolchain())}))`,
+    `(allow file-read* (subpath ${dir}) (subpath ${tools}))`,
     `(allow file-read-metadata ${metadata})`,
-    "(deny file-write*)",
-    `(allow file-write* (subpath ${dir}) (literal "/dev/null") (literal "/dev/zero") (regex #"^/dev/(tty|fd/)"))`,
-    "(deny network*)",
+    `(deny file-read* (literal ${quote(`${toolchain()}/etc/npmrc`)}))`,
+    `(allow file-write* (subpath ${dir}) (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (regex #"^/dev/(tty|fd/)"))`,
+    `(allow file-write* ${PNPM_LOCKS})`,
+    `(allow file-ioctl (literal "/dev/dtracehelper") (regex #"^/dev/(tty|fd/)"))`,
     network,
+    ...ESCAPES,
   ].join("\n");
 }
 

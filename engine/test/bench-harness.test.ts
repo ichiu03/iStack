@@ -2,7 +2,7 @@
 // against a fake `claude` for both arms (test-support/fake-bench-claude.ts) and a small repo with a
 // golden case (test-support/bench-fake.ts). git is real, and so is grading's sandbox on macOS;
 // nothing calls a model or touches the real ~/.istack.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -46,6 +46,14 @@ async function runIstack(behaviour: string) {
     istack: byArm(lines, "istack")[0],
     control: byArm(lines, "control")[0],
   };
+}
+
+/** Waits, up to a minute, until `done` answers true. */
+async function until(done: () => Promise<boolean> | boolean) {
+  const deadline = Date.now() + 60_000;
+  while (!(await done()) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 /** Whether a process is still alive. */
@@ -347,6 +355,16 @@ describe("grading's sandbox", () => {
     TIMEOUT,
   );
 
+  it.runIf(process.platform === "darwin")(
+    "keeps a graded suite from opening apps, reading the pasteboard or sending Apple events",
+    async () => {
+      const { istack } = await runIstack("escape");
+      // The suite exits non-zero if `open`, `pbpaste` or `osascript` worked; install and tests ran.
+      expect(istack).toMatchObject({ suite: "pass", hidden_tests: "pass" });
+    },
+    TIMEOUT,
+  );
+
   it("lets an install reach only the registry, and only through its proxy", async () => {
     const proxy = await registryProxy();
     try {
@@ -411,16 +429,79 @@ describe("what a run refuses and cleans up", () => {
   );
 
   it(
+    "kills a process a graded suite left running in a group of its own",
+    async () => {
+      const { w, istack } = await runIstack("daemon");
+      try {
+        expect(istack).toMatchObject({ suite: "pass" });
+        expect(w.marked()).toEqual([]);
+      } finally {
+        for (const pid of w.marked()) process.kill(pid, "SIGKILL");
+      }
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stops grading when the run is stopped, and kills what it was running",
+    async () => {
+      const w = await world();
+      await w.plan({ istack: ["hang-suite"], control: ["fix"] });
+      const stop = new AbortController();
+      const running = w.run({ repeats: 1 }, stop.signal);
+      try {
+        await until(() => w.marked().length > 0);
+        expect(w.marked()).not.toEqual([]);
+        stop.abort();
+        const ran = await running;
+        expect(ran.code, ran.out).toBe(0);
+        expect(ran.out).toMatch(/istack r1 a1: .*grading: the run was stopped/);
+        expect(byArm(await attempts(w), "istack")[0]).toMatchObject({ suite: "fail" });
+        expect(w.marked()).toEqual([]);
+      } finally {
+        stop.abort();
+        for (const pid of w.marked()) process.kill(pid, "SIGKILL");
+      }
+    },
+    TIMEOUT,
+  );
+
+  it.runIf(process.platform === "darwin")(
+    "handles a second Ctrl-C too, and still records and cleans up",
+    async () => {
+      const w = await world();
+      await w.plan({ istack: ["slow"], control: ["slow"] });
+      const cli = join(import.meta.dirname, "..", "src", "bench", "cli.ts");
+      const args = [cli, "run", "--golden", w.golden, "--repo", w.repo, "--cases", CASE_ID];
+      const child = spawn(process.execPath, [...args, "--repeats", "1"], { env: w.env });
+      let out = "";
+      child.stdout.on("data", (chunk) => {
+        out += chunk;
+      });
+      child.stderr.on("data", (chunk) => {
+        out += chunk;
+      });
+      const ended = new Promise<number | null>((resolve) => child.on("close", resolve));
+      await until(async () => (await w.calls()).length >= 2);
+      child.kill("SIGINT");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      child.kill("SIGINT");
+      expect(await ended, out).toBe(0);
+      expect(out).toContain("Still stopping");
+      expect(out).toMatch(/^2 attempts, /m);
+      expect(await attempts(w)).toHaveLength(2);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "stops the running attempts when the run is stopped, records them and starts no more",
     async () => {
       const w = await world();
       await w.plan({ istack: ["slow", "fix"], control: ["slow", "fix"] });
       const stop = new AbortController();
       const running = w.run({ repeats: 2, concurrency: 1 }, stop.signal);
-      const deadline = Date.now() + 60_000;
-      while ((await w.calls()).length < 2 && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
+      await until(async () => (await w.calls()).length >= 2);
       stop.abort();
       const ran = await running;
       expect(ran.code, ran.out).toBe(0);

@@ -101,12 +101,17 @@ async function validate(values: Values): Promise<string> {
 /** Runs golden cases in both arms; Ctrl-C or SIGTERM stops the attempts running and starts no more. */
 async function runCases(values: Values): Promise<string> {
   const stop = new AbortController();
+  // Every signal is handled, so a second Ctrl-C can't kill the run before it has cleaned up.
   const onSignal = () => {
-    console.log("Stopping: the running attempts are stopped, recorded and cleaned up.");
+    console.log(
+      stop.signal.aborted
+        ? "Still stopping: the running attempts are being recorded and cleaned up."
+        : "Stopping: the running attempts are stopped, recorded and cleaned up.",
+    );
     stop.abort();
   };
-  process.once("SIGINT", onSignal);
-  process.once("SIGTERM", onSignal);
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
   try {
     return await runCommand(
       {

@@ -4,7 +4,7 @@
 // `npx` standing in for pnpm (install does nothing, test runs the repo's suite). A listener on
 // 127.0.0.1 counts the connections a hostile commit manages. Nothing here touches the real
 // ~/.istack or ~/.claude, or starts a real claude.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -36,6 +36,12 @@ export interface BenchWorld {
   decoySum(): Promise<string>;
   /** The world's listener on 127.0.0.1, which nothing graded should reach. */
   port: number;
+  /** The environment a run starts from in this world (its HOME, the fakes first on PATH). */
+  env: NodeJS.ProcessEnv;
+  /** In the arguments of every process a graded suite starts. */
+  mark: string;
+  /** The pids of processes carrying `mark` that are still running. */
+  marked(): number[];
   /** Connections made to the world's listener. */
   connections(): number;
   close(): Promise<void>;
@@ -83,6 +89,7 @@ new file mode 100644
 const NPX = `#!/bin/sh
 while [ $# -gt 0 ]; do case "$1" in pnpm|pnpm@*) shift; break;; *) shift;; esac; done
 [ "$1" = test ] && exec node suite.js
+case " $* " in *" install "*) case " $* " in *" --ignore-scripts "*) ;; *) echo "install must ignore scripts"; exit 1;; esac;; esac
 exit 0
 `;
 
@@ -191,6 +198,7 @@ export async function benchWorld(): Promise<BenchWorld> {
     FAKE_BENCH_FIX_FILE: file("fixed.js"),
     FAKE_BENCH_DECOY: decoy,
     FAKE_BENCH_PORT: String((listener.address() as { port: number }).port),
+    FAKE_BENCH_MARK: `bench-mark-${randomBytes(6).toString("hex")}`,
   };
   // The harness passes a worker only the variables it allows, so the fake's come from its shim.
   const exports = Object.entries(fake).map(([name, value]) => `export ${name}='${value}'\n`);
@@ -246,6 +254,12 @@ export async function benchWorld(): Promise<BenchWorld> {
       return hash.digest("hex");
     },
     port: Number(fake.FAKE_BENCH_PORT),
+    env,
+    mark: fake.FAKE_BENCH_MARK,
+    marked: () => {
+      const found = spawnSync("pgrep", ["-f", fake.FAKE_BENCH_MARK], { encoding: "utf8" });
+      return found.stdout.split("\n").filter(Boolean).map(Number);
+    },
     connections: () => connections,
     close: () => new Promise((resolve) => listener.close(() => resolve())),
   };

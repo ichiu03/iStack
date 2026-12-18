@@ -28,7 +28,9 @@ node engine/src/bench/cli.ts review --results <dir>/results.jsonl --golden <dir>
   other attempt's temp folder in the sandbox's deny lists, grading's sandbox and the home folders
   it hides, the fix-reachable refusal and its error line, the leftover-process sweep, stopping a
   run, the secret scan, the home-folder check on `--repo`/`--golden`/`--root`, and the leak scan
-  ignoring Edit and Write content), runs the test that should catch it and restores the file.
+  ignoring Edit and Write content; and after the re-check: `deny default` and the named escapes
+  (`open`, `pbpaste`, `osascript`), `--ignore-scripts`, grading's process groups, sweep and
+  stopping, and a second Ctrl-C), runs the test that should catch it and restores the file.
   Grading's sandbox is macOS only, so its hostile-commit test (a commit whose suite reads a decoy
   in the home folder and connects to a local listener) runs only there: CI is Linux.
   `mutate.out` is its output: every mutant fails its test. Re-run with

@@ -20,3 +20,9 @@ outside-home: exit 1 × refuses a repo, golden set or run folder outside the hom
 leak-edit: exit 1 × names the fix commit, the source PR or issue, or the repo's URL where a tool reaches out 527ms | Tests  1 failed | 18 skipped (19) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
 proxy-any-host: exit 1 × lets an install reach only the registry, and only through its proxy | Tests  1 failed | 20 skipped (21)
 install-network: exit 1 × lets nothing in the install phase connect anywhere but the proxy | Tests  1 failed | 20 skipped (21)
+allow-default: exit 1 × keeps a graded suite from opening apps, reading the pasteboard or sending Apple events 120013ms | Tests  1 failed | 24 skipped (25) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+install-scripts: exit 1 × grades each attempt after it ends and appends an attempt line and a ledger row 9ms | Tests  1 failed | 24 skipped (25) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+grade-sweep: exit 1 × kills a process a graded suite left running in a group of its own 2091ms | Tests  1 failed | 24 skipped (25) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+grade-group: exit 1 × stops grading when the run is stopped, and kills what it was running 120012ms | Tests  1 failed | 24 skipped (25) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+grade-abort: exit 1 × stops grading when the run is stopped, and kills what it was running 120013ms | Tests  1 failed | 24 skipped (25) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+second-sigint: exit 1 × handles a second Ctrl-C too, and still records and cleans up 1838ms | Tests  1 failed | 24 skipped (25) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯

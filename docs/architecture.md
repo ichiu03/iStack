@@ -210,7 +210,9 @@ process calls the engine.
   that folder, so the user's login doesn't carry over (https://code.claude.com/docs/en/authentication,
   "Credential management"). The run refuses to start without it, and without grading's sandbox
   (macOS only, see below). Ctrl-C or SIGTERM stops it: running attempts are stopped (recorded
-  "the run was stopped", graded and cleaned up) and nothing new starts. The CLI's logic is
+  "the run was stopped" and cleaned up), grading in progress is stopped (its command's process
+  group killed, the rest skipped), nothing new starts, and the proxy is closed. Every later signal
+  is handled too, so a second Ctrl-C doesn't kill it mid-cleanup. The CLI's logic is
   `run-command.ts`, so tests run it in-process.
 - A run's folder is `~/.istack/bench/<run-id>/` (`--root` moves it): `run.json` (seed, block order,
   caps, model, Claude Code's version), `results.jsonl` (see below), `ledger.jsonl` (the run's own
@@ -245,7 +247,9 @@ process calls the engine.
   Watched like a conductor run: live dollars from the stream, stopped at its time or dollar cap
   (SIGTERM to its tree, SIGKILL after 10 s). When claude ends, before anything is read or graded,
   the conductor's sweep (`sweep` in `run.ts`) kills its tree and any process with a file open in
-  its clone, outbox or temp folders (lsof), so a daemon it left can't change what is graded. An
+  its clone, outbox or temp folders (lsof), so a daemon it left can't change what is graded.
+  Known gap: a daemon that leaves those folders and closes every file in them survives (until
+  attempts run in containers). An
   attempt that can't start (say, the fix is reachable) gets a `kind: "error"` line in
   `results.jsonl` and no claude; folding ignores it.
 - Grading, after claude has ended and outside the sandbox: its branch snapshotted by `harvest`
@@ -255,12 +259,21 @@ process calls the engine.
   the conductor's secret scan (`scanObjects`) reads every object of base..tip; a hit voids the
   attempt and none of its code runs. Then a fresh checkout of the tip (git outside the sandbox)
   runs `pnpm install --frozen-lockfile` and the suite (flaky tests left out), then `git apply
-  hidden-tests.patch` and the hidden tests. Install, suite and hidden tests run the attempt's code,
-  so in grading's sandbox (`grade-sandbox.ts`): `sandbox-exec -p` with a profile that denies
-  reads under the home folders (HOME and the user's real one) but the attempt's grading folder,
-  the node toolchain and the metadata of folders above them; writes only in the grading folder;
-  network none, but for install only through a local CONNECT proxy that allows
-  `registry.npmjs.org:443`. Each attempt gets its own HOME, TMPDIR, npm cache, pnpm store, empty
+  hidden-tests.patch` and the hidden tests. Install (`--ignore-scripts`, so no lifecycle script
+  can publish what it read through the proxy), suite and hidden tests run the attempt's code, so
+  in grading's sandbox (`grade-sandbox.ts`): `sandbox-exec -p` with a profile from `deny default`
+  plus Apple's `bsd.sb` (system libraries, a few system services). Programs run only from the
+  toolchain, the system's folders, Homebrew's and the grading folder. Reads anywhere but under the
+  home folders (HOME and the user's real one) and Claude Code's temp folders, except the attempt's
+  grading folder, the node toolchain and the metadata of folders above them; never the
+  toolchain's `etc/npmrc` (under nvm the toolchain is in the home folder). Writes only in the
+  grading folder and pnpm 12's fixed lock folder `/tmp/pnpm-store-operation-locks-<uid>`. No
+  Launch Services (`open`), Apple events (`osascript`), pasteboard or nsurlsessiond, each denied
+  by name too: with `allow default` a test could `open` an app outside the sandbox. Network none,
+  but for install only through a local CONNECT proxy that allows `registry.npmjs.org:443`. Each
+  command runs in a process group of its own, killed when it exits or times out; afterwards the
+  conductor's sweep kills anything with a file open in the grading folder. Known gap: no network
+  at all in tests means a suite that serves on 127.0.0.1 (iStack's own engine tests do) fails. Each attempt gets its own HOME, TMPDIR, npm cache, pnpm store, empty
   npmrc and `ISTACK_*` files under `grade/<attempt>/`. Claude Code's own `srt` isn't used: it
   would be a runtime dependency of the engine. Linux has none (CI has no bwrap), so a run refuses
   there; tests on Linux grade without it except the hostile-commit test, which runs on macOS.

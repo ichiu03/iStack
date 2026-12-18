@@ -275,6 +275,7 @@ class Harness {
       runDir: o.runDir,
       env: o.env,
       sandbox: o.gradeSandbox,
+      signal: o.signal,
       pnpm: o.pnpm,
     });
     const verdict = (await o.judge?.(ran, graded)) ?? "unknown";
