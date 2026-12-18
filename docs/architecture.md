@@ -10,7 +10,9 @@ JSON over HTTP on 127.0.0.1 (port `ISTACK_ENGINE_PORT`, default 47474); it owns 
 **app** is an Electron window, the user's one way in. On launch the app's main process probes the
 engine's `/health`: it reuses an engine of its own build, replaces one of another build (left over
 from before a rebuild), or spawns one detached (it outlives the window), logging to
-`engine.log` next to the settings file. The window calls the main process over IPC, and the main
+`engine.log` next to the settings file. After spawning it trusts only the engine it spawned (same
+pid and build on `/health`); if that engine doesn't answer in time, or another one answers, it
+stops the spawned engine's process group, so nothing is left running unowned. The window calls the main process over IPC, and the main
 process calls the engine.
 
 ## Codemap
