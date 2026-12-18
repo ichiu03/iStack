@@ -83,7 +83,19 @@ export interface ReviewResult extends AttemptKey {
   verdict: UserVerdict;
 }
 
-export type ResultLine = AttemptResult | ReviewResult;
+/**
+ * An attempt the harness couldn't run (its clone or claude couldn't start): nothing ran and nothing
+ * was spent, so it is no data point. Folding leaves it out; it is there so a gap shows.
+ */
+export interface ErrorResult extends AttemptKey {
+  v: typeof RESULTS_VERSION;
+  kind: "error";
+  recorded_at: string;
+  run: string;
+  reason: string;
+}
+
+export type ResultLine = AttemptResult | ReviewResult | ErrorResult;
 
 const positive: Check = (v) => count(v) && (v as number) >= 1;
 
@@ -117,6 +129,14 @@ const FIELDS: Record<ResultLine["kind"], Record<string, Check>> = {
     diff: nullable(text),
     review_minutes: nullable(amount),
     user_verdict: nullable(userVerdict),
+  },
+  error: {
+    v: count,
+    kind: text,
+    recorded_at: time,
+    run: text,
+    ...KEY_FIELDS,
+    reason: text,
   },
   review: {
     v: count,
@@ -155,6 +175,7 @@ export function foldResults(lines: ResultLine[]): AttemptResult[] {
       attempts.set(key, { ...line });
       continue;
     }
+    if (line.kind !== "review") continue; // an error line: no attempt ran
     const attempt = attempts.get(key);
     if (!attempt) continue;
     attempt.review_minutes = line.minutes;

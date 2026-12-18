@@ -22,7 +22,7 @@ import {
   type UserVerdict,
 } from "./results.ts";
 import { REVIEW_HTML, REVIEW_JS } from "./review-page.ts";
-import { seededRandom } from "./stats.ts";
+import { seededRandom, shuffle } from "./stats.ts";
 
 /** The plan's blinded subsample: this many cases, each arm's one resolved repeat. */
 export const SAMPLE_CASES = 6;
@@ -42,15 +42,6 @@ interface Item {
   key: AttemptKey;
   ticket: string;
   diff: string;
-}
-
-function shuffle<T>(list: T[], random: () => number): T[] {
-  const out = [...list];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [out[i], out[j]] = [out[j] as T, out[i] as T];
-  }
-  return out;
 }
 
 /**
