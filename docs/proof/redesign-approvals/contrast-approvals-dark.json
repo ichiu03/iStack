@@ -1,0 +1,269 @@
+{
+  "ring": 6.887704493715717,
+  "lowest": [
+    {
+      "what": "span \"Why this route\"",
+      "ratio": 4.934977295110961
+    },
+    {
+      "what": "span \"#21 · Needs a yes\"",
+      "ratio": 5.393660190793885
+    },
+    {
+      "what": "span \"What you're approving\"",
+      "ratio": 5.393660190793885
+    },
+    {
+      "what": "dt \"Agent\"",
+      "ratio": 5.393660190793885
+    },
+    {
+      "what": "dt \"Risk\"",
+      "ratio": 5.393660190793885
+    },
+    {
+      "what": "dt \"Size\"",
+      "ratio": 5.393660190793885
+    },
+    {
+      "what": "dt \"Effort\"",
+      "ratio": 5.393660190793885
+    },
+    {
+      "what": "dt \"Budget\"",
+      "ratio": 5.393660190793885
+    },
+    {
+      "what": "p \"Press A to approve, or S to se\"",
+      "ratio": 5.393660190793885
+    },
+    {
+      "what": "kbd \"J\"",
+      "ratio": 5.741022450141607
+    },
+    {
+      "what": "kbd \"K\"",
+      "ratio": 5.741022450141607
+    },
+    {
+      "what": "kbd \"A\"",
+      "ratio": 5.741022450141607
+    },
+    {
+      "what": "kbd \"S\"",
+      "ratio": 5.741022450141607
+    },
+    {
+      "what": "kbd \"Z\"",
+      "ratio": 5.741022450141607
+    },
+    {
+      "what": "span \"The line\"",
+      "ratio": 6.039843980994995
+    },
+    {
+      "what": "span \"0\"",
+      "ratio": 6.039843980994995
+    },
+    {
+      "what": "span \"0\"",
+      "ratio": 6.039843980994995
+    },
+    {
+      "what": "span \"0\"",
+      "ratio": 6.039843980994995
+    },
+    {
+      "what": "p \"size L: too big: split it\"",
+      "ratio": 6.756254379253554
+    },
+    {
+      "what": "span \"docs\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"low risk\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"size S\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"feature\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"medium risk\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"size M\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"feature\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"medium risk\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"size L\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"J K move\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"A approve\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"S send back\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"Z undo\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"1\"",
+      "ratio": 7.565682839318687
+    },
+    {
+      "what": "span \"budget 45 min, $10\"",
+      "ratio": 7.6122750100105
+    },
+    {
+      "what": "p \"type docs, size S → codex/chea\"",
+      "ratio": 7.6122750100105
+    },
+    {
+      "what": "span \"budget 120 min, $25\"",
+      "ratio": 7.6122750100105
+    },
+    {
+      "what": "p \"any ticket → claude-code/defau\"",
+      "ratio": 7.6122750100105
+    },
+    {
+      "what": "span \"2\"",
+      "ratio": 8.153394577412351
+    },
+    {
+      "what": "kbd \"Z\"",
+      "ratio": 8.357948855129132
+    },
+    {
+      "what": "button \"Approve\"",
+      "ratio": 8.426075804798197
+    },
+    {
+      "what": "button \"Approve\"",
+      "ratio": 8.426075804798197
+    },
+    {
+      "what": "p \"Nothing runs until you approve\"",
+      "ratio": 8.524258439448195
+    },
+    {
+      "what": "button \"Undo Z\"",
+      "ratio": 10.012030560865355
+    },
+    {
+      "what": "button \"Sync\"",
+      "ratio": 12.53758145498682
+    },
+    {
+      "what": "blockquote \"The body of issue 21.\"",
+      "ratio": 12.53758145498682
+    },
+    {
+      "what": "blockquote \"The body of issue 22.\"",
+      "ratio": 12.53758145498682
+    },
+    {
+      "what": "p \"type docs, size S → codex/chea\"",
+      "ratio": 12.53758145498682
+    },
+    {
+      "what": "a \"#21 Fix a typo in the README\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "button \"Send back\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "a \"#22 Show the ledger total in t\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "button \"Send back\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "a \"#23 Rewrite the engine in anot\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "button \"Requeue\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "h3 \"Fix a typo in the README\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "p \"The body of issue 21.\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "dd \"claude-code (claude-opus-5-5)\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "dd \"low\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "dd \"S\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "dd \"low\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "dd \"45 min and $10\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "h2 \"Approvals\"",
+      "ratio": 15.344556085831792
+    },
+    {
+      "what": "h3 \"1Needs a yes2\"",
+      "ratio": 15.344556085831792
+    },
+    {
+      "what": "h3 \"2Approved0\"",
+      "ratio": 15.344556085831792
+    },
+    {
+      "what": "h3 \"3Running0\"",
+      "ratio": 15.344556085831792
+    },
+    {
+      "what": "h3 \"4In review0\"",
+      "ratio": 15.344556085831792
+    },
+    {
+      "what": "h3 \"Off the line: needs you1\"",
+      "ratio": 15.344556085831792
+    }
+  ]
+}

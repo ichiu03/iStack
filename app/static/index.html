@@ -28,20 +28,48 @@
         <section id="approvals-section" class="screen approvals" aria-labelledby="approvals-title">
           <h2 id="approvals-title" tabindex="-1">Approvals</h2>
           <p class="lede">Nothing runs until you approve it.</p>
-          <fieldset id="approvals" data-testid="approvals" data-state="loading" class="card" disabled>
-            <button id="sync" type="button">Sync</button>
-            <h3>Waiting for approval</h3>
-            <ul id="awaiting" data-testid="awaiting" class="tickets" data-empty="None waiting"></ul>
-            <h3>Approved, waiting to run</h3>
-            <ul id="approved" data-testid="approved" class="tickets" data-empty="None approved"></ul>
-            <h3>Running</h3>
-            <ul id="running" data-testid="running" class="tickets" data-empty="None running"></ul>
-            <h3>In review</h3>
-            <ul id="in-review" data-testid="in-review" class="tickets" data-empty="None"></ul>
-            <h3>Needs you</h3>
-            <ul id="needs-user" data-testid="needs-user" class="tickets" data-empty="None"></ul>
+          <fieldset id="approvals" data-testid="approvals" data-state="loading" class="floor" disabled>
+            <div class="line">
+              <div class="line-top">
+                <span class="lab">The line</span>
+                <button id="sync" type="button" class="pill">Sync</button>
+              </div>
+              <div class="station first">
+                <h3><span class="stop" aria-hidden="true">1</span>Needs a yes<span class="count" data-count="awaiting"></span></h3>
+                <ul id="awaiting" data-testid="awaiting" class="tickets" data-empty="All caught up"></ul>
+              </div>
+              <div class="station">
+                <h3><span class="stop" aria-hidden="true">2</span>Approved<span class="count" data-count="approved"></span></h3>
+                <ul id="approved" data-testid="approved" class="tickets" data-empty="None approved"></ul>
+              </div>
+              <div class="station" data-station="running">
+                <h3><span class="stop" aria-hidden="true">3</span>Running<span class="count" data-count="running"></span></h3>
+                <ul id="running" data-testid="running" class="tickets" data-empty="None running"></ul>
+              </div>
+              <div class="station">
+                <h3><span class="stop" aria-hidden="true">4</span>In review<span class="count" data-count="in-review"></span></h3>
+                <ul id="in-review" data-testid="in-review" class="tickets" data-empty="None"></ul>
+              </div>
+              <div class="siding">
+                <h3><span class="curve" aria-hidden="true"></span>Off the line: needs you<span class="count" data-count="needs-user"></span></h3>
+                <ul id="needs-user" data-testid="needs-user" class="tickets" data-empty="Nothing off the line"></ul>
+              </div>
+            </div>
+            <aside class="insp" aria-label="Inspector" data-testid="inspector">
+              <div id="inspector"></div>
+              <p class="keys">
+                <span><kbd>J</kbd> <kbd>K</kbd> move</span>
+                <span><kbd>A</kbd> approve</span>
+                <span><kbd>S</kbd> send back</span>
+                <span><kbd>Z</kbd> undo</span>
+              </p>
+            </aside>
           </fieldset>
           <p id="approvals-hint" class="hint"></p>
+          <div id="toast" class="toast" role="status">
+            <span id="toast-text"></span>
+            <button id="undo" type="button">Undo <kbd>Z</kbd></button>
+          </div>
         </section>
 
         <section id="settings" class="screen" aria-labelledby="settings-title" data-testid="settings">
