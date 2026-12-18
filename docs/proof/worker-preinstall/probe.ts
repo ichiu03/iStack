@@ -38,7 +38,7 @@ const attempt = {
 mkdirSync(join(I, "runs/o/r/issue-1-1.out"), { recursive: true });
 const clone = await isolatedClone(places, attempt, toolEnv(process.env));
 const env = runEnv(process.env, clone.tmp, clone.dir, attempt.session);
-const said = variant === "with" ? await preinstall(clone.dir, env) : "no pre-install";
+const said = variant === "with" ? await preinstall(clone, env) : "no pre-install";
 console.log(`pre-install: ${said}`);
 const sandbox = sandboxFor(clone.dir, clone.tmp, [places.mirrorsDir]);
 const scripts = workerScripts(["test", "test:alfred", "lint", "format", "dupes", "build"]);

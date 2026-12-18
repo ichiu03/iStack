@@ -436,13 +436,20 @@ process calls the engine.
   naming which; approving records the body hash approved.
 - Pre-install (`preinstall` in `claude-adapter.ts`): after the clone and before claude starts,
   the engine runs `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile` in the
-  clone, on the base tree, outside the sandbox (pnpm's file locks are denied inside it), with the
-  worker's own environment (`runEnv`: the allowlisted variables, the empty npmrc, the repo's
-  pinned pnpm, the store in the run's temp folder) plus `pnpm_config_package_import_method=copy`,
-  so no file is a hardlink into any store. No lockfile, no install. A failed install is logged
-  and the run goes on; the brief's "Packages:" line says what happened. Proof:
-  `docs/proof/worker-preinstall/` (a sandboxed worker's `pnpm lint` and `pnpm test` pass with it,
-  fail with `biome`/`vitest: command not found` without) and `conductor-preinstall.test.ts`.
+  clone, on the base tree, outside the sandbox (pnpm's file locks are denied inside it).
+  - Only a lockfile whose every `resolution:` is pnpm's one-line integrity-pinned form from the
+    npm registry (`lockfileRefusal`): a tarball from another host, a git repo, a local folder or
+    an unreadable form is refused, logged, and nothing is installed. No lockfile, no install.
+  - Its own environment (`preinstallEnv`): the worker's (`runEnv`: allowlisted variables, the
+    empty npmrc, the repo's pinned pnpm, caches and the store in the run's temp folder) minus
+    every `CLAUDE_*` variable, with HOME the run's temp folder (no `~/.ssh`, `~/.npmrc`),
+    `GIT_ALLOW_PROTOCOL=https`, `GIT_SSH_COMMAND=false`, `GIT_TERMINAL_PROMPT=0`, and
+    `pnpm_config_package_import_method=copy` (no file is a hardlink into any store).
+  - Owned: it runs in its own process group, killed at 10 minutes, or by `stop()` (a budget
+    stop or the engine shutting down); after a stop claude never starts (the Runner now stops a
+    run that is still starting, recorded `unstarted`).
+  - A failed install is logged and the run goes on; the brief's "Packages:" line says what
+    happened. Proof: `docs/proof/worker-preinstall/` and `conductor-preinstall.test.ts`.
 - Isolation (`isolation.ts`, the Claude Code adapter's; `isolatedClone` is the one call, so an
   agent that brings its own machine can skip it). The engine never touches the user's checkout
   and needs none, so the packaged app runs workers too. Beside the ticket store (`~/.istack`):

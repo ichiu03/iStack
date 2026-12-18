@@ -1,7 +1,7 @@
 the engine installed the packages from pnpm-lock.yaml before you started (no scripts, no pnpmfile).
 > Bash pnpm lint
 $ biome check && tsc -p tsconfig.json
-Checked 132 files in 243ms. No fixes applied.
+Checked 132 files in 369ms. No fixes applied.
 > Bash pnpm test engine/test/registry.test.ts
 PASS on waits while another writer holds the lock
 PASS on releases the lock
@@ -13,19 +13,22 @@ PASS a stale lock it can't remove fails at the deadline and leaves the lock and 
 
  Test Files  1 passed (1)
       Tests  4 passed (4)
-   Start at  00:53:38
-   Duration  806ms (transform 70%, import 20%, tests 7%, worker 2%)
-result: success, $0.12
-2. `pnpm test engine/test/registry.test.ts` — exit status 0. Last 8 lines of output:
+   Start at  01:35:06
+   Duration  449ms (transform 59%, import 27%, tests 9%, worker 5%)
+result: success, $0.05
+Exit status: 0
+
+Last 8 lines of output:
 ```
+
  RUN  v5.1.2 <probe>/istack/work/o/r/issue-1-1
 
 
  Test Files  1 passed (1)
       Tests  4 passed (4)
-   Start at  00:53:38
-   Duration  806ms (transform 70%, import 20%, tests 7%, worker 2%)
+   Start at  01:35:06
+   Duration  449ms (transform 59%, import 27%, tests 9%, worker 5%)
 ```
 
-Both commands ran and passed; neither was denied.
+Both commands succeeded.
 claude exited 0

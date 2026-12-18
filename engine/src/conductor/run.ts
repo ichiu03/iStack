@@ -65,8 +65,6 @@ interface Live {
   title: string;
   /** The run, through its agent's adapter, once there is one. */
   work?: WorkerRun;
-  /** Whether its agent started: only then is there anything to stop. */
-  running?: boolean;
   log?: WriteStream;
   usd: number;
   /** `hard_multiplier` when the run started. */
@@ -249,7 +247,6 @@ export class Runner {
       live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
       const work = this.#work(live, body);
       ({ ended } = await work.start());
-      live.running = true;
       const { pid } = work;
       if (pid) this.#withStore((store) => store.setAttemptPid(keyOf(attempt), pid));
     } catch (error) {
@@ -298,9 +295,12 @@ export class Runner {
     }
   }
 
-  /** Stops a running run through its adapter. Resolves once the stop is sent. */
+  /**
+   * Stops a run through its adapter, also one still starting (an adapter stops its setup, such
+   * as Claude Code's pre-install, and never starts its agent). Resolves once the stop is sent.
+   */
   async stop(live: Live, outcome: "killed" | "orphaned", why: string): Promise<void> {
-    if (live.stopped || !live.running || !live.work) return;
+    if (live.stopped || !live.work) return;
     live.stopped = { outcome, why };
     this.#write(live, `stopping: ${why}`);
     await live.work.stop();

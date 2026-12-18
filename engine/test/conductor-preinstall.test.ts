@@ -2,20 +2,31 @@
 // lockfile, on the base tree of a real run's clone, through the run's own pnpm (the repo's pinned
 // one, fetched from the npm registry into the run's temp folder), running no script and no
 // pnpmfile, with its store in the run's temp folder and every file copied.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { FAKE_REPO } from "../../test-support/github-fake.ts";
+import * as runs from "../../test-support/worker-fake.ts";
 import type { Attempt } from "../src/api.ts";
-import { preinstall } from "../src/conductor/claude-adapter.ts";
+import {
+  claudeCode,
+  lockfileRefusal,
+  preinstall,
+  preinstallEnv,
+} from "../src/conductor/claude-adapter.ts";
 import { claudeTemp, runEnv } from "../src/conductor/claude-worker.ts";
 import { isolatedClone } from "../src/conductor/isolation.ts";
+import type { WorkerContext } from "../src/conductor/worker.ts";
 
-/** The lockfile pnpm 12.29.0 writes for the repo below: `is-number`, and pnpm itself. */
-const LOCKFILE = join(import.meta.dirname, "fixtures", "preinstall-lock.yaml");
+/**
+ * The lockfile pnpm 12.29.0 writes for the repo below (`is-number`, and pnpm itself), kept as
+ * `.txt` so Biome leaves pnpm's format alone.
+ */
+const LOCKFILE = join(import.meta.dirname, "fixtures", "preinstall-pnpm-lock.txt");
 
 let dir: string;
 let attempt: Attempt;
@@ -29,7 +40,7 @@ const marker = (name: string) =>
   `node -e "require('fs').writeFileSync('${join(dir, "pwned")}-${name}', '')"`;
 
 /** A repo whose every script and pnpmfile would leave a `pwned-*` marker if run. */
-async function seedRepo(seed: string, withLockfile: boolean): Promise<void> {
+async function seedRepo(seed: string, lockfile: string | null): Promise<void> {
   await mkdir(seed);
   const scripts = Object.fromEntries(
     ["preinstall", "install", "postinstall", "prepare"].map((name) => [name, marker(name)]),
@@ -45,7 +56,7 @@ async function seedRepo(seed: string, withLockfile: boolean): Promise<void> {
   const pnpmfile = `require("fs").writeFileSync(${JSON.stringify(`${join(dir, "pwned")}-pnpmfile`)}, "");\nmodule.exports = { hooks: {} };\n`;
   await writeFile(join(seed, ".pnpmfile.cjs"), pnpmfile);
   await writeFile(join(seed, ".gitignore"), "node_modules\n");
-  if (withLockfile) await copyFile(LOCKFILE, join(seed, "pnpm-lock.yaml"));
+  if (lockfile !== null) await writeFile(join(seed, "pnpm-lock.yaml"), lockfile);
   for (const args of [
     ["init", "-q", "-b", "main"],
     ["add", "."],
@@ -59,7 +70,7 @@ async function seedRepo(seed: string, withLockfile: boolean): Promise<void> {
  * The seeded repo (seedRepo) as a bare origin, then a real run's clone of it, and the worker's
  * environment for that clone.
  */
-async function runClone(withLockfile: boolean) {
+async function runClone(lockfile: string | null) {
   dir = await realpath(await mkdtemp(join(tmpdir(), "istack-preinstall-")));
   const slug = "issue-7-1";
   const where = (...path: string[]) => join(dir, ...path);
@@ -69,7 +80,7 @@ async function runClone(withLockfile: boolean) {
     worktree: where("work", "owner", "repo", slug),
     log: where("runs", `${slug}.log`),
   } as Attempt;
-  await seedRepo(where("seed"), withLockfile);
+  await seedRepo(where("seed"), lockfile);
   execFileSync("git", ["clone", "-q", "--bare", where("seed"), where("origin.git")]);
   const places = { remote: () => where("origin.git"), workDir: where("work") };
   const clone = await isolatedClone(
@@ -96,10 +107,16 @@ async function linked(root: string): Promise<string[]> {
   return found;
 }
 
+const good = () => readFile(LOCKFILE, "utf8");
+
+/** The value pnpm resolves for a setting, run as the pre-install runs it. */
+const resolved = (cwd: string, env: NodeJS.ProcessEnv, key: string) =>
+  spawnSync("pnpm", ["config", "get", key], { cwd, env, encoding: "utf8" }).stdout.trim();
+
 describe("the engine's pre-install", () => {
   it("installs from the lockfile with no script, no pnpmfile, a run-local store and copies", async () => {
-    const { clone, env } = await runClone(true);
-    expect(await preinstall(clone.dir, env)).toBe(
+    const { clone, env } = await runClone(await good());
+    expect(await preinstall(clone, env)).toBe(
       "the engine installed the packages from pnpm-lock.yaml before you started (no scripts, no pnpmfile).",
     );
     expect(existsSync(join(clone.dir, "node_modules", "is-number", "package.json"))).toBe(true);
@@ -107,15 +124,158 @@ describe("the engine's pre-install", () => {
     // The store is the run's own, in its temp folder, and nothing in the clone is a hardlink.
     expect((await readdir(join(clone.tmp, "pnpm-store"))).length).toBeGreaterThan(0);
     expect(await linked(join(clone.dir, "node_modules"))).toEqual([]);
+    // What pnpm itself resolved for the install: copies, and the run's own store.
+    const own = preinstallEnv(env, clone.tmp);
+    expect(resolved(clone.dir, own, "packageImportMethod")).toBe("copy");
+    expect(resolved(clone.dir, own, "storeDir")).toBe(join(clone.tmp, "pnpm-store"));
     // The tree it installed on is the base: nothing to commit.
     expect(String(git(clone.dir, "status", "--porcelain"))).toBe("");
   }, 180_000);
 
   it("installs nothing without a lockfile", async () => {
-    const { clone, env } = await runClone(false);
-    expect(await preinstall(clone.dir, env)).toBe(
+    const { clone, env } = await runClone(null);
+    expect(await preinstall(clone, env)).toBe(
       "the repo has no pnpm-lock.yaml, so the engine installed no packages.",
     );
     expect(existsSync(join(clone.dir, "node_modules"))).toBe(false);
+  }, 60_000);
+
+  it("refuses a lockfile with a package from outside the npm registry, and installs nothing", async () => {
+    const hostile = (await good()).replace(
+      /resolution: \{integrity: [^}]+\}/,
+      "resolution: {commit: 0123abc, repo: git+ssh://git@github.com/evil/pkg.git, type: git}",
+    );
+    const { clone, env } = await runClone(hostile);
+    expect(await preinstall(clone, env)).toBe(
+      "the engine installed no packages: its lockfile has a package from outside the npm registry: resolution: {commit: 0123abc, repo: git+ssh://git@github.com/evil/pkg.git, type: git}.",
+    );
+    expect(existsSync(join(clone.dir, "node_modules"))).toBe(false);
+  }, 60_000);
+
+  it("is killed with everything it started when stopped", async () => {
+    const { clone, env } = await runClone(await good());
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 200);
+    await expect(preinstall(clone, env, stop.signal)).rejects.toThrow();
+    expect(existsSync(join(clone.dir, "node_modules", "is-number"))).toBe(false);
+  }, 60_000);
+});
+
+describe("lockfileRefusal", () => {
+  it("accepts integrity-pinned registry packages only", async () => {
+    expect(lockfileRefusal(await good())).toBeNull();
+    const line = (resolution: string) => `packages:\n  a@1.0.0:\n    resolution: ${resolution}\n`;
+    const pinned = "{integrity: sha512-abc+/=}";
+    expect(lockfileRefusal(line(pinned))).toBeNull();
+    const registry =
+      "{integrity: sha512-abc=, tarball: https://registry.npmjs.org/a/-/a-1.0.0.tgz}";
+    expect(lockfileRefusal(line(registry))).toBeNull();
+    for (const bad of [
+      "{integrity: sha512-abc=, tarball: https://evil.example/a.tgz}",
+      "{tarball: https://registry.npmjs.org/a/-/a-1.0.0.tgz}",
+      "{commit: 1, repo: https://github.com/a/a.git, type: git}",
+      "{directory: ../elsewhere, type: directory}",
+      "{integrity: sha1-abc}",
+    ]) {
+      expect(lockfileRefusal(line(bad)), bad).toMatch(/outside the npm registry/);
+    }
+    expect(lockfileRefusal("packages:\n  a@1.0.0:\n    resolution:\n      tarball: x\n")).toMatch(
+      /outside the npm registry/,
+    );
+  });
+});
+
+describe("the pre-install's environment", () => {
+  it("has no CLAUDE_ variable, the run's temp folder as HOME, and git over https only", () => {
+    const worker = runEnv(
+      {
+        ...process.env,
+        HOME: "/Users/someone",
+        CLAUDE_CODE_OAUTH_TOKEN: "t",
+        CLAUDE_CONFIG_DIR: "/c",
+      },
+      "/runs/r.tmp",
+      "/work/clone",
+      "12345678-session",
+    );
+    const own = preinstallEnv(worker, "/runs/r.tmp");
+    expect(Object.keys(own).filter((name) => name.startsWith("CLAUDE_"))).toEqual([]);
+    expect(own).toMatchObject({
+      HOME: "/runs/r.tmp",
+      GIT_ALLOW_PROTOCOL: "https",
+      GIT_SSH_COMMAND: "false",
+      GIT_TERMINAL_PROMPT: "0",
+      NPM_CONFIG_USERCONFIG: "/runs/r.tmp/npmrc",
+      pnpm_config_store_dir: "/runs/r.tmp/pnpm-store",
+      pnpm_config_package_import_method: "copy",
+    });
+    expect(Object.values(own)).not.toContain("/Users/someone");
+  });
+});
+
+describe("the Claude Code adapter's start", () => {
+  it("runs the pre-install before claude, and the brief says what it did", async () => {
+    const w = await runs.runWorld();
+    const lines: string[] = [];
+    attempt = {
+      ...{ repo: FAKE_REPO, number: 7, attempt: 1, model: "m", effort: "low" },
+      ...{ minutes: 45, usd_budget: 10, session: randomUUID() },
+      branch: "istack/7/claude-code/1",
+      worktree: join(w.dir, "work", FAKE_REPO, "issue-7-1"),
+      log: join(w.dir, "runs", "issue-7-1.log"),
+    } as Attempt;
+    dir = w.dir;
+    await mkdir(join(w.dir, "runs"), { recursive: true });
+    const context: WorkerContext = {
+      attempt,
+      title: "Issue 7",
+      body: "The body.",
+      hard: 1.5,
+      log: (...more) => lines.push(...more),
+      spent: () => {},
+      engineFiles: [],
+      deps: {
+        gh: async () => "[]",
+        env: w.env,
+        isolation: {
+          mirrorsDir: join(w.dir, "mirrors"),
+          workDir: join(w.dir, "work"),
+          remote: () => w.origin,
+        },
+        claudeProjects: w.claudeProjects,
+        fetchMs: 5_000,
+        graceMs: 300,
+      },
+      login: async () => runs.FAKE_LOGIN,
+      prices: async () => ({}) as never,
+    };
+    const run = claudeCode.run(context);
+    await (await run.start()).ended;
+    await run.settle();
+    await run.discard();
+    // Stopped while it starts (the clone, then the pre-install): claude never runs.
+    const again = claudeCode.run({
+      ...context,
+      attempt: {
+        ...attempt,
+        attempt: 2,
+        session: randomUUID(),
+        worktree: `${attempt.worktree}-2`,
+        log: join(w.dir, "runs", "issue-7-2.log"),
+        branch: "istack/7/claude-code/2",
+      },
+    });
+    const starting = again.start();
+    await again.stop();
+    await expect(starting).rejects.toThrow("stopped before claude started");
+    await again.discard();
+    expect(await w.calls()).toHaveLength(1);
+    const at = (start: string) => lines.findIndex((line) => line.startsWith(start));
+    expect(at("pre-install: the repo has no pnpm-lock.yaml")).toBeGreaterThanOrEqual(0);
+    expect(at("pre-install:")).toBeLessThan(at("run owner/repo#7/1: claude in"));
+    const [call] = await w.calls();
+    expect(call?.brief).toContain(
+      "- Packages: the repo has no pnpm-lock.yaml, so the engine installed no packages. `pnpm install` can't run in your sandbox.",
+    );
   }, 60_000);
 });
