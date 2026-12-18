@@ -59,9 +59,11 @@ process calls the engine.
 - `app/src/`: the Electron app. `main.ts` (main process), `engine-client.ts` (find, start and call
   the engine), `preload.cts` (exposes `window.istack`), `bridge.ts` (that bridge's types),
   `renderer.ts` (the window's script), `approvals.ts` (the approval view, loaded by
-  `renderer.ts`), `nav.ts` (the shell's section links, loaded by `renderer.ts`), `evidence.ts`
-  (the evidence view), `evidence-links.ts` (the links an evidence page may open), `launch-mode.ts`
-  (whether a launch may take focus), `issue-link.ts` (the issue URLs the window may open).
+  `renderer.ts`; its cards, keys and undo), `inspector.ts` (the approval view's inspector for the
+  selected ticket), `dom.ts` (the element builder both use), `nav.ts` (the shell's section links,
+  loaded by `renderer.ts`), `evidence.ts` (the evidence view), `evidence-links.ts` (the links an
+  evidence page may open), `launch-mode.ts` (whether a launch may take focus), `issue-link.ts`
+  (the issue URLs the window may open).
 - `app/static/`: the window's HTML and CSS. `tokens.css` holds the design tokens (colours, type,
   spacing, radii, shadows, motion) from `docs/design/direction-cb.html`, light and dark by
   `prefers-color-scheme`; `style.css` styles everything from them, and every animation or
@@ -192,9 +194,16 @@ process calls the engine.
   - Proof rows: fenced code blocks are skipped; `C1–C3` and `C1-C3` ranges name each criterion.
   - gh: `-R` on every command that takes it; `gh api` has no `-R`, so its endpoints start
     `repos/<owner>/<name>/`. The engine's route has no verdict until the reviewer is wired in.
-- Approval view: `app/static/index.html`, `app/src/approvals.ts`, `engine/src/server.ts`
+- Approval view: `app/static/index.html`, `app/src/approvals.ts`, `app/src/inspector.ts`,
+  `engine/src/server.ts`
   (`GET /conductor/queue`; `POST /conductor/approve`, `/unapprove`, `/reassign`, `/effort`,
   `/send-back`, `/requeue`), `engine/src/conductor/approval.ts`. Sync runs sync then route.
+  Tickets show as cards along the line's stations (Needs a yes, Approved, Running, In review)
+  with Needs you as a siding; each card keeps its own controls, so the inspector holds no
+  buttons (two buttons with one name would break the e2e locators). Keys: J/K move the
+  selection, A and S click the selected card's Approve or Send back, Z undoes the last approve
+  (un-approve), send back (requeue, then sync) or un-approve (approve at the queue's version);
+  none act while focus is in a field, Settings, Evidence or the Ledger.
 - Runs: the approval view's Run button (`POST /conductor/dispatch`), its Running and In review
   lists with each run's log (`GET /conductor/runs`, polled every 2 s while a run goes),
   `engine/src/conductor/dispatch.ts`, `run.ts`, `claude-worker.ts`, `brief.ts`. See "Runs" below.
