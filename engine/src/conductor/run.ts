@@ -10,10 +10,11 @@ import { forRepo, type Gh } from "../gh.ts";
 import { type AttemptRow, appendLine, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
-import { command } from "./claude-adapter.ts";
+import { claudeCode, command } from "./claude-adapter.ts";
 import type { Owner } from "./dispatch.ts";
 import type { IsolationPlaces } from "./isolation.ts";
 import { decideRoute, routingInput } from "./route.ts";
+import { findSecret } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
 import type { WorkerAdapter, WorkerContext, WorkerOutcome, WorkerRun } from "./worker.ts";
 import { WORKERS } from "./workers.ts";
@@ -189,10 +190,16 @@ export class Runner {
     live.log.on("error", (error) => console.error(`Run log ${live.attempt.log}: ${error.message}`));
   }
 
-  /** The run of `live` through its agent's adapter; throws when the agent has none. */
-  #work(live: Live, body: string): WorkerRun {
+  /**
+   * The run of `live` through its agent's adapter; throws when the agent has none, unless
+   * `orphan`: a run an engine left behind whose agent no longer has an adapter is cleaned up as
+   * a local run (Claude Code's: its worker stopped if its command line names the session, its
+   * clone and temp folders removed, both only ever the engine's own).
+   */
+  #work(live: Live, body: string, orphan = false): WorkerRun {
     const { attempt } = live;
-    const adapter = (this.deps.adapters ?? WORKERS).find((one) => one.agent === attempt.agent);
+    const found = (this.deps.adapters ?? WORKERS).find((one) => one.agent === attempt.agent);
+    const adapter = found ?? (orphan ? claudeCode : undefined);
     if (!adapter) throw new Error(`${attempt.agent} has no adapter`);
     const { deps } = this;
     const store = deps.storeFile;
@@ -350,14 +357,43 @@ export class Runner {
     this.live.delete(id(attempt));
   }
 
-  /** The run's PR: one its branch already has, else the one it asked for, if it ended well. */
+  /**
+   * The run's PR: one its branch already has, else the one it asked for, if it ended well. Then
+   * the engine's own check of whatever PR the adapter reports (secretInPr): a PR whose diff or
+   * body holds what looks like a secret fails the run and never goes to review.
+   */
   async #pr(live: Live, exit: Exit, outcome: WorkerOutcome): Promise<number | null> {
     if (exit.unstarted || !live.work) return null;
+    let pr: number | null;
     try {
-      return await live.work.pr(!live.stopped && !outcome.failure);
+      pr = await live.work.pr(!live.stopped && !outcome.failure);
     } catch (error) {
       live.prError = `couldn't open its PR: ${message(error)}`;
       this.#write(live, live.prError);
+      return null;
+    }
+    const secret = pr === null ? null : await this.#secretInPr(live, pr);
+    if (!secret) return pr;
+    live.prError = `its PR #${pr} holds what looks like a secret: ${secret}`;
+    this.#write(live, live.prError);
+    return null;
+  }
+
+  /**
+   * What secret-shaped thing the PR's diff or body holds (findSecret), as GitHub has them, or
+   * null. Every adapter's PR gets this, whoever opened it; Claude Code's adapter also scans every
+   * object before it pushes. A PR gh can't show is logged and not failed.
+   */
+  async #secretInPr(live: Live, pr: number): Promise<string | null> {
+    const gh = forRepo(this.deps.gh, live.attempt.repo);
+    try {
+      const [diff, body] = await Promise.all([
+        gh(["pr", "diff", String(pr)]),
+        gh(["pr", "view", String(pr), "--json", "body", "--jq", ".body"]),
+      ]);
+      return findSecret(`${body}\n${diff}`);
+    } catch (error) {
+      this.#write(live, `couldn't check its PR #${pr} for secrets: ${message(error)}`);
       return null;
     }
   }
@@ -446,14 +482,8 @@ export class Runner {
         started: Date.parse(attempt.started_at),
         stopped: { outcome: "orphaned", why: "the engine stopped or restarted mid-run" },
       };
-      const work = (() => {
-        try {
-          return this.#work(live, "");
-        } catch {
-          return undefined;
-        }
-      })();
-      await work?.recover();
+      const work = this.#work(live, "", true);
+      await work.recover();
       await this.#openLog(live);
       await this.#end(live, {});
     }

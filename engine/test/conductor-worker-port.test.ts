@@ -2,7 +2,7 @@
 // the conductor routes, starts, budgets, stops and records its runs without a change of its own.
 // The adapter here is a fake with its own "VM": no clone, no claude.
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO, issue, world } from "../../test-support/github-fake.ts";
@@ -12,6 +12,7 @@ import { claudeCode } from "../src/conductor/claude-adapter.ts";
 import { Runner } from "../src/conductor/run.ts";
 import { openStore } from "../src/conductor/store.ts";
 import type { WorkerAdapter, WorkerContext, WorkerRun } from "../src/conductor/worker.ts";
+import type { Gh } from "../src/gh.ts";
 import { readLedger } from "../src/ledger/ledger.ts";
 import { startEngine } from "../src/server.ts";
 
@@ -22,6 +23,8 @@ interface Seen {
   started: WorkerContext[];
   stopped: number;
   discarded: number;
+  /** Each `opened` the Runner passed to pr(). */
+  opened: boolean[];
 }
 
 /** An agent with its own VM: it opens PR 4242 itself, at $1.50, as its plan for the run says. */
@@ -53,7 +56,11 @@ function fakeAdapter(plan: () => Plan, seen: Seen): WorkerAdapter {
         async settle() {},
         outcome: () =>
           what === "fail" ? { failure: "the VM crashed", denied: [] } : { denied: [] },
-        pr: async (opened) => (opened && what === "pr" ? 4242 : null),
+        // Any run the Runner says ended well gets PR 4242, whatever its plan.
+        pr: async (opened) => {
+          seen.opened.push(opened);
+          return opened ? 4242 : null;
+        },
         async discard() {
           seen.discarded += 1;
           return null;
@@ -89,12 +96,22 @@ let engine: Awaited<ReturnType<typeof startEngine>>;
 let runner: Runner;
 let plan: Plan;
 let seen: Seen;
+let prDiff: string;
 const timing = { minuteMs: 60_000, tickMs: 20, graceMs: 300, fetchMs: 5_000 };
 const file = (name: string) => join(w.dir, name);
 
 /** The engine and its runner, with the fake agent's adapter beside Claude Code's. */
 async function startWithFake() {
-  const gh = runs.fakeRunGh(() => world(issue(7, runs.DOCS_TICKET)), w.prsFile, []);
+  const github = runs.fakeRunGh(() => world(issue(7, runs.DOCS_TICKET)), w.prsFile, []);
+  // GitHub's view of the fake's PR 4242: its diff (prDiff) and body.
+  const gh: Gh = async (args) => {
+    const [noun, verb, number] = args;
+    if (noun !== "pr" || number !== "4242") return github(args);
+    expect(args.slice(-2)).toEqual(["-R", FAKE_REPO]);
+    if (verb === "diff") return prDiff;
+    if (verb === "view") return "Closes #7\n";
+    return github(args);
+  };
   const shared = {
     registryFile: file("agents.yaml"),
     settingsFile: file("settings"),
@@ -126,7 +143,8 @@ async function startWithFake() {
 beforeEach(async () => {
   w = await runs.runWorld();
   plan = "pr";
-  seen = { started: [], stopped: 0, discarded: 0 };
+  seen = { started: [], stopped: 0, discarded: 0, opened: [] };
+  prDiff = "+a clean change\n";
   timing.minuteMs = 60_000;
   await registryWithFake(file("agents.yaml"));
   await startWithFake();
@@ -150,8 +168,11 @@ async function call(path: string, body?: object) {
   return { status: res.status, body: await res.json() };
 }
 
-/** Syncs, routes and approves #7, then runs it to its end. */
-async function runSeven(): Promise<{ attempt: Attempt; state: string | undefined }> {
+/** Syncs, routes and approves #7, then runs it (to its end, unless `wait` is false). */
+async function runSeven({ wait = true } = {}): Promise<{
+  attempt: Attempt;
+  state: string | undefined;
+}> {
   await call(ROUTES.conductorSync, {});
   await call(ROUTES.conductorRoute, {});
   const queue = (await call(ROUTES.conductorQueue)).body as ApprovalQueue;
@@ -163,7 +184,7 @@ async function runSeven(): Promise<{ attempt: Attempt; state: string | undefined
   ).toBe(200);
   const started = await call(ROUTES.conductorDispatch, { repo: FAKE_REPO, number: 7 });
   expect(started.status, JSON.stringify(started.body)).toBe(200);
-  await runner.idle();
+  if (wait) await runner.idle();
   const store = openStore(file("conductor.db"));
   try {
     return {
@@ -216,6 +237,34 @@ describe("a second agent through the worker port", () => {
     plan = "fail";
     const { attempt } = await runSeven();
     expect(attempt).toMatchObject({ outcome: "failed", reason: "the VM crashed", pr: null });
+    expect(seen.opened).toEqual([false]);
+  });
+
+  it("fails a run whose PR's diff holds a secret, whichever adapter opened it", async () => {
+    prDiff = `+const token = "ghp_${"a".repeat(36)}";\n`;
+    const { attempt, state } = await runSeven();
+    expect(seen.opened).toEqual([true]);
+    expect(attempt).toMatchObject({
+      outcome: "failed",
+      pr: null,
+      reason: "its PR #4242 holds what looks like a secret: a GitHub token",
+    });
+    expect(state).toBe("awaiting_approval");
+  });
+
+  it("cleans up a run an engine left behind even when its agent has no adapter now", async () => {
+    plan = "hang";
+    await runSeven({ wait: false });
+    const [left] = runner.openAttempts();
+    expect(left?.agent).toBe("fake-agent");
+    const attempt = left as Attempt;
+    await mkdir(attempt.worktree, { recursive: true });
+    await writeFile(join(attempt.worktree, "left.txt"), "left behind\n");
+    const without = new Runner({ ...runner.deps, adapters: [claudeCode] });
+    // Its owner is gone: a pid that runs nothing.
+    expect(await without.recover([{ ...attempt, owner_pid: 2 ** 22 - 1 }])).toBe(1);
+    expect(existsSync(attempt.worktree)).toBe(false);
+    expect(without.openAttempts()).toEqual([]);
   });
 
   it("is recorded unstarted when its adapter can't start it", async () => {

@@ -81,6 +81,37 @@ describe("explainRoute", () => {
     );
   });
 
+  it("never says the user picked a route the rules made, whatever changed since", async () => {
+    const docs = labels("docs", "low", "S");
+    // Routed to codex, which was switched off afterwards.
+    const routed = decideRoute(docs, await input({ devin: DEVIN_OFF })).route;
+    const now = await input({ codex: "codex is switched off in settings", devin: DEVIN_OFF });
+    expect(explainRoute({ ...docs, route: { ...routed, routed_at: "" } }, now)).toMatch(
+      /^A small docs ticket → codex\/cheap \(sol\), by rule small-mechanical-to-cheap;/,
+    );
+    // Routed to the fallback while codex was off; codex is back on now.
+    const off = await input({ codex: "codex has no adapter yet", devin: DEVIN_OFF });
+    const fell = decideRoute(docs, off).route;
+    expect(
+      explainRoute(
+        { ...docs, route: { ...fell, routed_at: "" } },
+        await input({ devin: DEVIN_OFF }),
+      ),
+    ).toMatch(
+      /the fallback of rule small-mechanical-to-cheap: that rule prefers codex\/cheap \(sol\), but codex couldn't take work when it was routed\./,
+    );
+  });
+
+  it("says the user picked it when they reassigned it, even to the fallback", async () => {
+    const docs = labels("docs", "low", "S");
+    const off = await input({ codex: "codex has no adapter yet", devin: DEVIN_OFF });
+    const { route } = decideRoute(docs, off);
+    const reason = `${route.reason}; reassigned by the user to claude-code/default`;
+    expect(explainRoute({ ...docs, route: { ...route, reason, routed_at: "" } }, off)).toMatch(
+      /^You picked claude-code\/default \(claude-opus-5-5\); rule small-mechanical-to-cheap would send a small docs ticket to codex\/cheap \(sol\)\./,
+    );
+  });
+
   it("is what the approval queue shows each waiting ticket", async () => {
     const routing = await input({ codex: "codex has no adapter yet", devin: DEVIN_OFF });
     const store = openStore(":memory:");
