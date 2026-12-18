@@ -18,9 +18,7 @@ import {
 } from "../registry.ts";
 import { readAgentChoices, readEffort } from "../settings.ts";
 import { onTicket, type TicketStore } from "./store.ts";
-
-/** Agents the conductor can run. Any other counts as off, so its tickets go to the fallback. */
-export const ADAPTERS: readonly string[] = ["claude-code"];
+import { ADAPTERS } from "./workers.ts";
 
 export interface RoutingInput {
   table: RoutingTable;
@@ -37,30 +35,42 @@ export interface Decision {
   route: Omit<Route, "routed_at">;
 }
 
-/** Why each agent can't take work: switched off (in settings, else in the registry) or no adapter. */
+/**
+ * Why each agent can't take work: switched off (in settings, else in the registry) or not among
+ * `adapters`, the agents this engine has an adapter for.
+ */
 export function unavailableAgents(
   registry: AgentSwitch[],
   choices: Record<string, boolean>,
+  adapters: readonly string[] = ADAPTERS,
 ): Map<string, string> {
   const why = new Map<string, string>();
   for (const { name, enabled } of registry) {
     const choice = choices[name];
     if (choice === false) why.set(name, `${name} is switched off in settings`);
     else if (choice === undefined && !enabled) why.set(name, `${name} is off in the registry`);
-    else if (!ADAPTERS.includes(name)) why.set(name, `${name} has no adapter yet`);
+    else if (!adapters.includes(name)) why.set(name, `${name} has no adapter yet`);
   }
   return why;
 }
 
 /** Reads the routing table, the user's agent switches and default effort. */
-export async function routingInput(registryFile: string, settingsFile: string) {
+export async function routingInput(
+  registryFile: string,
+  settingsFile: string,
+  adapters: readonly string[] = ADAPTERS,
+) {
   const [table, registry, choices, effort] = await Promise.all([
     readRoutingTable(registryFile),
     readRegistry(registryFile),
     readAgentChoices(settingsFile),
     readEffort(settingsFile),
   ]);
-  const input: RoutingInput = { table, unavailable: unavailableAgents(registry, choices), effort };
+  const input: RoutingInput = {
+    table,
+    unavailable: unavailableAgents(registry, choices, adapters),
+    effort,
+  };
   return input;
 }
 
@@ -131,6 +141,96 @@ export function decideRoute(ticket: Labels, input: RoutingInput, retry = false):
     state: "awaiting_approval",
     route: { agent: pick.agent, model, effort, ...budget, reason },
   };
+}
+
+const SIZES: Record<string, string> = { S: "small", M: "medium-sized" };
+
+/** What the rule matched the ticket as, in words: "a small docs ticket", "a high-risk ticket". */
+function kind(rule: Rule, ticket: Labels): string {
+  const { size, risk, type } = rule.match;
+  const words = [
+    size && ticket.size ? (SIZES[ticket.size] ?? `size ${ticket.size}`) : "",
+    risk ? `${ticket.risk}-risk` : "",
+    type ? ticket.type : "",
+  ].filter(Boolean);
+  if (!words.length) return `a ${ticket.type ?? "unlabelled"} ticket no earlier rule covers`;
+  const what = `${words.join(" ")} ticket`;
+  return `${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
+}
+
+/** An agent's model as the user sees it: "codex/cheap (sol)". */
+const named = (table: RoutingTable, agent: string, model: string) =>
+  `${agent}/${model} (${table.models[agent]?.[model] ?? "?"})`;
+
+/** Whether the ticket's type is among the agent's strengths, else what they are. */
+function strengthOf(table: RoutingTable, agent: string, ticket: Labels): string {
+  const strengths = table.strengths?.[agent] ?? [];
+  if (ticket.type && strengths.includes(ticket.type)) {
+    return `${ticket.type} is one of ${agent}'s strengths`;
+  }
+  return strengths.length
+    ? `${agent}'s strengths: ${strengths.join(", ")}`
+    : `${agent} lists no strengths`;
+}
+
+/** Why each agent the explanation hasn't named got nothing. */
+function others(input: RoutingInput, rule: Rule, named: string[]): string[] {
+  return Object.keys(input.table.models)
+    .filter((agent) => !named.includes(agent))
+    .map(
+      (agent) =>
+        `Not ${agent}: ${input.unavailable.get(agent) ?? `rule ${rule.name} matched first and doesn't name it`}.`,
+    );
+}
+
+/** The key under the agent's `models:` of a model id. */
+const modelKey = (table: RoutingTable, agent: string, id: string | null) =>
+  Object.entries(table.models[agent] ?? {}).find(([, one]) => one === id)?.[0];
+
+/** What the user's reassignment adds to a route's reason (reassign, approval.ts). */
+const REASSIGNED = "; reassigned by the user to ";
+
+/** Why the route went to its rule's agent, its fallback, or wherever the user sent it. */
+function pickedBecause(
+  ticket: Labels & Pick<RoutedTicket, "route">,
+  rule: Rule,
+  input: RoutingInput,
+) {
+  const { table } = input;
+  const route = ticket.route as Route;
+  const agent = route.agent as string;
+  const what = kind(rule, ticket);
+  const is = ({ agent: one, model }: { agent: string; model: string }) =>
+    one === agent && table.models[one]?.[model] === route.model;
+  const pick = (choice: { agent: string; model: string }) =>
+    named(table, choice.agent, choice.model);
+  const strength = strengthOf(table, agent, ticket);
+  const { fallback } = rule;
+  if (!route.reason.includes(REASSIGNED) && is(rule)) {
+    return `${what} → ${pick(rule)}, by rule ${rule.name}; ${strength}. ${pick(fallback)} is the fallback, used only if ${rule.agent} can't take work.`;
+  }
+  if (!route.reason.includes(REASSIGNED) && is(fallback)) {
+    const off =
+      input.unavailable.get(rule.agent) ?? `${rule.agent} couldn't take work when it was routed`;
+    return `${what} → ${pick(fallback)}, the fallback of rule ${rule.name}: that rule prefers ${pick(rule)}, but ${off}. ${strength}.`;
+  }
+  const chosen = named(table, agent, modelKey(table, agent, route.model) ?? "?");
+  return `You picked ${chosen}; rule ${rule.name} would send ${what} to ${pick(rule)}. ${strength}.`;
+}
+
+/**
+ * Why a waiting ticket goes to its agent and model and not the others, in plain words: the rule
+ * and what it matched the ticket as, the agent's strengths, the fallback, and why every other
+ * agent got nothing. "You picked" only when the user reassigned it (its reason says so). Empty
+ * for a ticket with no agent or no matching rule.
+ */
+export function explainRoute(ticket: Labels & Pick<RoutedTicket, "route">, input: RoutingInput) {
+  const rule = input.table.rules.find((one) => matches(one, ticket));
+  const agent = ticket.route?.agent;
+  if (!rule || !agent) return "";
+  const why = pickedBecause(ticket, rule, input);
+  const text = [why, ...others(input, rule, [agent, rule.agent, rule.fallback.agent])].join(" ");
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
 /** An approved ticket whose issue isn't open or whose labels changed goes back to waiting. */

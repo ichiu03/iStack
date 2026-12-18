@@ -89,6 +89,10 @@ export interface Rule {
 export interface RoutingTable {
   /** Each agent's models: key to model id. */
   models: Record<string, Record<string, string>>;
+  /** Each agent's `strengths:`, the kinds of work it is good at; [] when it lists none. */
+  strengths: Record<string, string[]>;
+  /** The agents whose entry says `fallback_only: true`: no rule need send them work. */
+  fallbackOnly: string[];
   /** Budget by size; a size with none is too big to route. */
   budgets: Record<string, Budget>;
   /** In order: the first match wins. */
@@ -120,6 +124,40 @@ function parseModels(lines: YamlLine[]): RoutingTable["models"] {
     if (line.indent === 6 && inModels && agent && line.value) agent[line.key] = line.value;
   }
   return models;
+}
+
+/** A one-line flow list, `[a, b]`, as its items; anything else as no items. */
+const flowList = (text: string | undefined) =>
+  (/^\[(.*)\]$/.exec(text ?? "")?.[1] ?? "")
+    .split(",")
+    .map((one) => one.trim())
+    .filter(Boolean);
+
+/** Each agent's own `key: value` lines (indent 4), by agent. */
+function agentFields(lines: YamlLine[]): Map<string, Map<string, string | undefined>> {
+  const agents = new Map<string, Map<string, string | undefined>>();
+  let fields: Map<string, string | undefined> | undefined;
+  for (const line of lines) {
+    if (line.key === null) continue;
+    if (line.indent === 2) {
+      fields = new Map();
+      agents.set(line.key, fields);
+    } else if (line.indent === 4) fields?.set(line.key, line.value);
+  }
+  return agents;
+}
+
+/** Each agent's `strengths:` and whether it says `fallback_only: true`. */
+function parseProfiles(lines: YamlLine[]): Pick<RoutingTable, "strengths" | "fallbackOnly"> {
+  const agents = [...agentFields(lines)];
+  return {
+    strengths: Object.fromEntries(
+      agents.map(([agent, fields]) => [agent, flowList(fields.get("strengths"))]),
+    ),
+    fallbackOnly: agents
+      .filter(([, fields]) => fields.get("fallback_only") === "true")
+      .map(([agent]) => agent),
+  };
 }
 
 function parseBudgets(lines: YamlLine[]): RoutingTable["budgets"] {
@@ -178,10 +216,12 @@ function toRule(item: Record<string, string>, models: RoutingTable["models"]): R
 
 export function parseRoutingTable(text: string): RoutingTable {
   const lines = yamlLines(text);
-  const models = parseModels(section(lines, "agents"));
+  const agents = section(lines, "agents");
+  const models = parseModels(agents);
   const rules = ruleItems(section(lines, "routing")).map((item) => toRule(item, models));
   if (rules.length === 0) throw new Error(`${FILE} has no rules under \`routing:\``);
-  return { models, budgets: parseBudgets(section(lines, "budgets")), rules };
+  const budgets = parseBudgets(section(lines, "budgets"));
+  return { models, ...parseProfiles(agents), budgets, rules };
 }
 
 export async function readRoutingTable(file: string): Promise<RoutingTable> {

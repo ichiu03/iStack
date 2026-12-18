@@ -186,6 +186,10 @@ async function withStore(file: string, work: (store: TicketStore) => Promise<voi
   }
 }
 
+/** The routing input, with the agents this engine's runner has adapters for. */
+const routing = (options: EngineOptions) =>
+  routingInput(options.registryFile, options.settingsFile, options.dispatch?.runner.agents);
+
 async function postSync(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   if (!(await readJson(req, res))) return;
   await withStore(options.ticketsFile, async (store) => {
@@ -195,14 +199,14 @@ async function postSync(req: IncomingMessage, res: ServerResponse, options: Engi
 
 async function postRoute(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   if (!(await readJson(req, res))) return;
-  const input = await routingInput(options.registryFile, options.settingsFile);
+  const input = await routing(options);
   await withStore(options.ticketsFile, async (store) => {
     send(res, 200, routeTickets(store, options.repo, input, new Date()));
   });
 }
 
 async function getQueue(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
-  const input = await routingInput(options.registryFile, options.settingsFile);
+  const input = await routing(options);
   await withStore(options.ticketsFile, async (store) => {
     send(res, 200, approvalQueue(store, options.repo, input));
   });
@@ -249,7 +253,7 @@ const postApprove = decision(async (store, key, { version }, options) => {
   if (typeof version !== "string") {
     throw new Refusal(400, "version must be the route version the queue showed");
   }
-  const input = await routingInput(options.registryFile, options.settingsFile);
+  const input = await routing(options);
   return approve(store, key, version, input, new Date());
 });
 
@@ -257,7 +261,7 @@ const postReassign = decision(async (store, key, { agent, model = "default" }, o
   if (typeof agent !== "string" || typeof model !== "string") {
     throw new Refusal(400, "agent and model must be names from .istack/agents.yaml");
   }
-  const input = await routingInput(options.registryFile, options.settingsFile);
+  const input = await routing(options);
   return reassign(store, key, { agent, model }, input);
 });
 
@@ -290,7 +294,7 @@ const postDispatch = decision(async (store, key, _body, options) => {
   store.upsert(issue.facts, now);
   store.setBody(key.repo, key.number, issue.body);
   const [input, limits, owner, login] = await Promise.all([
-    routingInput(options.registryFile, options.settingsFile),
+    routing(options),
     readRunLimits(options.registryFile),
     runner.owner(),
     runner.login(),

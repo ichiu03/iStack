@@ -28,10 +28,13 @@ process calls the engine.
   migrations and `TRANSITIONS`), `sync.ts` (GitHub issues into the store), `route.ts` (routing
   and requeueing), `approval.ts` (the approval queue and the user's decisions), `dispatch.ts`
   (claiming an approved ticket for a run), `run.ts` (`Runner`: starts, watches, stops and settles
-  runs), `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
+  runs through their agent's adapter), `worker.ts` (the worker port every adapter implements),
+  `workers.ts` (the adapters this engine has: `WORKERS`, `ADAPTERS`), `claude-adapter.ts` (the
+  Claude Code adapter: clone, launch, log, stop, PR, usage), `check.ts` (the registry check),
+  `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
   checks and push of its branch), `secrets.ts` (the secret scan of what a run pushes),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
-  `brief.ts` (the worker's brief), `cli.ts` (`pnpm conductor sync|route`).
+  `brief.ts` (the worker's brief), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/review/`: Layer 6's done check (`pnpm done-check`). `done-check.ts` (the rules, pure,
   and `plain`, which makes PR text plain), `facts.ts` (reads the PR, ticket, CI, guard and proof
   comment through gh), `markdown.ts` (the ticket's done criteria and the PR body's proof rows),
@@ -315,8 +318,9 @@ process calls the engine.
   - Then the first rule under `routing:` whose `match` fits (each named label equals one of its
     values; `{}` fits any ticket) gives agent and model. An agent that can't take work sends the
     ticket to the rule's fallback: switched off in settings (`agent.<name>=off`), off in the
-    registry with no setting, or with no adapter (`ADAPTERS`; only `claude-code` in v1). If the
-    fallback can't either, the ticket goes to `needs_user`.
+    registry with no setting, or with no adapter (`ADAPTERS` in `workers.ts`, or the runner's
+    `adapters`; only `claude-code` today). If the fallback can't either, the ticket goes to
+    `needs_user`.
   - Effort: high for a retry or high risk; low only for risk low and complexity low, at any
     routable size (no `complexity:` label is not low); otherwise the user's `effort=` (medium
     when unset), except that a default of low gives medium there: low never applies outside risk
@@ -327,6 +331,19 @@ process calls the engine.
     an agent was passed over, the fallback, the effort and why, and the budget. E.g. "type docs,
     size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet → fallback
     claude-code/default; effort medium (default); budget 45 min, $10".
+  - The approval queue adds `why` to each waiting ticket (`explainRoute`): in plain words, what
+    the rule matched the ticket as, the pick and the rule, the agent's strength (its
+    `strengths:`), the fallback, and why each other agent got nothing. E.g. "A small docs ticket →
+    claude-code/default (claude-opus-5-5), the fallback of rule small-mechanical-to-cheap: that
+    rule prefers codex/cheap (sol), but codex has no adapter yet. docs is one of claude-code's
+    strengths. Not devin: devin is off in the registry." Worked out when the queue is read, never
+    stored; a reassigned ticket says "You picked …". The app shows it above the reason.
+  - The registry check (`pnpm conductor check`, `checkRegistry` in `check.ts`; a test runs it
+    on the repo's registry): every agent lists `strengths:`; every enabled agent has a rule that
+    sends it work, or says `fallback_only: true` and a rule falls back to it; every rule names
+    known agents and models (the loader's own check). An enabled agent with no adapter is a
+    warning (its tickets fall back, as today: codex), and a failure when one of its rules falls
+    back to an agent that can't run either.
   - Stale routes: in the same pass, an `awaiting_approval` ticket whose type, risk, size or
     complexity differs from its route's `labels` (or whose route has none, from before migration
     4) is routed again, which drops the user's reassignment or effort change; it is counted in
@@ -387,6 +404,16 @@ process calls the engine.
     there until then.
 
 ## Runs
+- The worker port (`worker.ts`): every agent runs through a `WorkerAdapter`, whose `run` gives a
+  `WorkerRun`: `start` (its isolation and the agent; resolves once running, with a promise for
+  its end), `stop`, `kill`, `recover` (a run a gone engine left), `settle` (stop what it left
+  before anything is read), `outcome` (its failure and denied actions), `pr`, `discard` and
+  `usage` (for the ledger row). The Runner (`run.ts`) owns budgets, the log, recording and the
+  ticket's next state; the adapter owns everything about its agent, isolation included. Claude
+  Code's (`claude-adapter.ts`) makes the private clone below; an agent with its own VM makes
+  none. The Runner takes its adapters from `RunnerDeps.adapters` (default `WORKERS`), and routing
+  counts an agent with none as unable to take work. `engine/test/conductor-worker-port.test.ts`
+  plugs in a fake second agent this way.
 - Start (`POST /conductor/dispatch`, the Run button): explicit, never on approve. The engine
   `gh issue view`s the issue (facts, body, author), upserts its facts and body, then `claimRun`
   (`dispatch.ts`) in one `onTicket` transaction (`BEGIN IMMEDIATE`, so of several dispatchers
@@ -514,7 +541,7 @@ process calls the engine.
   5. The body, with closing keywords for any other issue dropped (the reference stays) and
      "Closes #N" added if it lacks it, is written beside the log (`.pr-body.md`, 0600), then
      `gh pr create -R <repo> --head <branch> --title … --body-file …`. No labels.
-- Supervision (`run.ts`): every 5 s, and on each streamed assistant message, the run's minutes
+- Supervision (`run.ts`, with the adapter reporting dollars): every 5 s, and on each streamed assistant message, the run's minutes
   and dollars (the stream's usage priced by `.istack/prices.yaml`; if the prices can't load the
   log says so once, and the time budget and `--max-budget-usd` still hold) are checked against
   the budget × `hard_multiplier`; past either, the run is stopped (`killed`). A stop finds
@@ -579,6 +606,13 @@ process calls the engine.
   container would be.
 
 ## Invariants and boundaries
+- Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the
+  attempt's branch; opened by the engine's login or the vendor's app, never with a token the
+  worker can read; never for a stopped or failed run; no labels; its body closes only the run's
+  own issue. Before a push the adapter scans every object for secrets and checks the history
+  descends from the base. Whatever the adapter did, the Runner scans the PR's diff and body as
+  GitHub shows them (`gh pr diff`, `gh pr view`) and fails the run on a hit, so the ticket never
+  goes to `in_review`; a PR gh can't show is logged, not failed.
 - The engine owns state; the app never reads or writes the settings file itself.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
