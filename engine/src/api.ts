@@ -164,6 +164,8 @@ export interface AgentChoice {
 export interface WaitingTicket extends RoutedTicket {
   version: string;
   excerpt: string;
+  /** Why this agent and model and not the others, in plain words (explainRoute). */
+  why: string;
 }
 
 /**

@@ -18,9 +18,7 @@ import {
 } from "../registry.ts";
 import { readAgentChoices, readEffort } from "../settings.ts";
 import { onTicket, type TicketStore } from "./store.ts";
-
-/** Agents the conductor can run. Any other counts as off, so its tickets go to the fallback. */
-export const ADAPTERS: readonly string[] = ["claude-code"];
+import { ADAPTERS } from "./workers.ts";
 
 export interface RoutingInput {
   table: RoutingTable;
@@ -37,30 +35,42 @@ export interface Decision {
   route: Omit<Route, "routed_at">;
 }
 
-/** Why each agent can't take work: switched off (in settings, else in the registry) or no adapter. */
+/**
+ * Why each agent can't take work: switched off (in settings, else in the registry) or not among
+ * `adapters`, the agents this engine has an adapter for.
+ */
 export function unavailableAgents(
   registry: AgentSwitch[],
   choices: Record<string, boolean>,
+  adapters: readonly string[] = ADAPTERS,
 ): Map<string, string> {
   const why = new Map<string, string>();
   for (const { name, enabled } of registry) {
     const choice = choices[name];
     if (choice === false) why.set(name, `${name} is switched off in settings`);
     else if (choice === undefined && !enabled) why.set(name, `${name} is off in the registry`);
-    else if (!ADAPTERS.includes(name)) why.set(name, `${name} has no adapter yet`);
+    else if (!adapters.includes(name)) why.set(name, `${name} has no adapter yet`);
   }
   return why;
 }
 
 /** Reads the routing table, the user's agent switches and default effort. */
-export async function routingInput(registryFile: string, settingsFile: string) {
+export async function routingInput(
+  registryFile: string,
+  settingsFile: string,
+  adapters: readonly string[] = ADAPTERS,
+) {
   const [table, registry, choices, effort] = await Promise.all([
     readRoutingTable(registryFile),
     readRegistry(registryFile),
     readAgentChoices(settingsFile),
     readEffort(settingsFile),
   ]);
-  const input: RoutingInput = { table, unavailable: unavailableAgents(registry, choices), effort };
+  const input: RoutingInput = {
+    table,
+    unavailable: unavailableAgents(registry, choices, adapters),
+    effort,
+  };
   return input;
 }
 
@@ -131,6 +141,81 @@ export function decideRoute(ticket: Labels, input: RoutingInput, retry = false):
     state: "awaiting_approval",
     route: { agent: pick.agent, model, effort, ...budget, reason },
   };
+}
+
+const SIZES: Record<string, string> = { S: "small", M: "medium-sized" };
+
+/** What the rule matched the ticket as, in words: "a small docs ticket", "a high-risk ticket". */
+function kind(rule: Rule, ticket: Labels): string {
+  const { size, risk, type } = rule.match;
+  const words = [
+    size && ticket.size ? (SIZES[ticket.size] ?? `size ${ticket.size}`) : "",
+    risk ? `${ticket.risk}-risk` : "",
+    type ? ticket.type : "",
+  ].filter(Boolean);
+  if (!words.length) return `a ${ticket.type ?? "unlabelled"} ticket no earlier rule covers`;
+  const what = `${words.join(" ")} ticket`;
+  return `${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
+}
+
+/** An agent's model as the user sees it: "codex/cheap (sol)". */
+const named = (table: RoutingTable, agent: string, model: string) =>
+  `${agent}/${model} (${table.models[agent]?.[model] ?? "?"})`;
+
+/** Whether the ticket's type is among the agent's strengths, else what they are. */
+function strengthOf(table: RoutingTable, agent: string, ticket: Labels): string {
+  const strengths = table.strengths?.[agent] ?? [];
+  if (ticket.type && strengths.includes(ticket.type)) {
+    return `${ticket.type} is one of ${agent}'s strengths`;
+  }
+  return strengths.length
+    ? `${agent}'s strengths: ${strengths.join(", ")}`
+    : `${agent} lists no strengths`;
+}
+
+/** Why each agent the explanation hasn't named got nothing. */
+function others(input: RoutingInput, rule: Rule, named: string[]): string[] {
+  return Object.keys(input.table.models)
+    .filter((agent) => !named.includes(agent))
+    .map(
+      (agent) =>
+        `Not ${agent}: ${input.unavailable.get(agent) ?? `rule ${rule.name} matched first and doesn't name it`}.`,
+    );
+}
+
+/** The key under the agent's `models:` of a model id. */
+const modelKey = (table: RoutingTable, agent: string, id: string | null) =>
+  Object.entries(table.models[agent] ?? {}).find(([, one]) => one === id)?.[0];
+
+/**
+ * Why a waiting ticket goes to its agent and model and not the others, in plain words: the rule
+ * and what it matched the ticket as, the agent's strengths, the fallback, and why every other
+ * agent got nothing. Empty for a ticket with no agent or no matching rule.
+ */
+export function explainRoute(ticket: Labels & Pick<RoutedTicket, "route">, input: RoutingInput) {
+  const { table, unavailable } = input;
+  const rule = table.rules.find((one) => matches(one, ticket));
+  const agent = ticket.route?.agent;
+  if (!rule || !agent) return "";
+  const what = kind(rule, ticket);
+  const model = modelKey(table, agent, ticket.route?.model ?? null) ?? "?";
+  const pick = named(table, agent, model);
+  const preferred = named(table, rule.agent, rule.model);
+  const { fallback } = rule;
+  const off = unavailable.get(rule.agent);
+  const expected = off ? fallback : rule;
+  let why: string;
+  if (expected.agent !== agent || expected.model !== model) {
+    why = `You picked ${pick}; rule ${rule.name} would send ${what} to ${preferred}. ${strengthOf(table, agent, ticket)}.`;
+  } else if (off) {
+    why = `${what} → ${pick}, the fallback of rule ${rule.name}: that rule prefers ${preferred}, but ${off}. ${strengthOf(table, agent, ticket)}.`;
+  } else {
+    const backup = named(table, fallback.agent, fallback.model);
+    why = `${what} → ${pick}, by rule ${rule.name}; ${strengthOf(table, agent, ticket)}. ${backup} is the fallback, used only if ${rule.agent} can't take work.`;
+  }
+  const said = [agent, rule.agent, fallback.agent];
+  const text = [why, ...others(input, rule, said)].join(" ");
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
 /** An approved ticket whose issue isn't open or whose labels changed goes back to waiting. */

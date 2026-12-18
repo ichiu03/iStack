@@ -1,0 +1,96 @@
+// The worker port: what every agent adapter implements, so the conductor runs Claude Code, Codex,
+// Devin or any other agent the same way. The Runner (run.ts) owns budgets, recording and where
+// the ticket goes next; an adapter owns everything about its agent, isolation included: Claude
+// Code's adapter (claude-adapter.ts) makes a private clone, an agent with its own VM makes none.
+// See docs/architecture.md, "Runs".
+import type { Attempt } from "../api.ts";
+import type { Gh } from "../gh.ts";
+import type { Tokens } from "../ledger/ledger.ts";
+import type { PriceTable } from "../ledger/prices.ts";
+import type { IsolationPlaces } from "./isolation.ts";
+
+/** What the engine gives a run's adapter, besides the attempt. */
+export interface WorkerContext {
+  attempt: Attempt;
+  /** The issue's title and body: the ticket the worker is briefed with. */
+  title: string;
+  body: string;
+  /** `hard_multiplier`: the run is stopped at its soft budget times this. */
+  hard: number;
+  /** Appends lines to the run's log. */
+  log(...lines: string[]): void;
+  /** The run's dollars so far (API list-price equivalent), as the adapter learns them. */
+  spent(usd: number): void;
+  /** The engine's own files a worker may neither read nor write. */
+  engineFiles: string[];
+  /** The engine's places, tools and environment (see RunnerDeps). */
+  deps: WorkerDeps;
+  /** The GitHub login gh is signed in as: whose PRs count as the engine's. */
+  login(): Promise<string | null>;
+  prices(): Promise<PriceTable>;
+}
+
+/** The parts of the Runner's dependencies an adapter may use. */
+export interface WorkerDeps {
+  gh: Gh;
+  env: NodeJS.ProcessEnv;
+  isolation: IsolationPlaces;
+  claudeProjects: string;
+  /** The most a snapshot fetch from a run's clone may take, and SIGTERM's grace before SIGKILL. */
+  fetchMs: number;
+  graceMs: number;
+}
+
+/** What a run's usage was, for its ledger row. */
+export interface WorkerUsage {
+  models: string[];
+  effort: string[];
+  tokens: Tokens;
+  usd: number;
+  sessions: string[];
+}
+
+/** How a run that ended on its own went, as far as the agent says. */
+export interface WorkerOutcome {
+  /** Why it didn't finish well (it reported an error, or exited non-zero); absent when it did. */
+  failure?: string;
+  /** Each action it was denied, once, in words. */
+  denied: string[];
+}
+
+/** One run of an agent, from start (or takeover) to its PR and cleanup. */
+export interface WorkerRun {
+  /**
+   * Sets up its isolation and starts the agent; resolves once it runs, with a promise that
+   * resolves when it ends (on its own or stopped). Throws why it couldn't start.
+   */
+  start(): Promise<{ ended: Promise<void> }>;
+  /** Its process id, once started, so a restarted engine can stop it; absent when it has none. */
+  readonly pid?: number;
+  /** Takes over a run an engine that is gone left: stops it, if it still runs. */
+  recover(): Promise<void>;
+  /** Asks it to stop (budget, engine shutdown). Resolves once asked. */
+  stop(): Promise<void>;
+  /** Stops at once whatever a stop left running; for an engine about to exit. */
+  kill(): void;
+  /** After it ended: stops what it left running, before anything of it is read. */
+  settle(): Promise<void>;
+  /** How it went: read once it has ended. */
+  outcome(): WorkerOutcome;
+  /**
+   * The PR it opened: one already open for its branch, else, if it ended well (`opened`), the
+   * one it asked for. Null when there is none; throws why it couldn't open one.
+   */
+  pr(opened: boolean): Promise<number | null>;
+  /** Removes its isolation; answers what couldn't be removed, or null. */
+  discard(): Promise<string | null>;
+  /** Its usage for the ledger; throws when there is none (it never got going). */
+  usage(): Promise<WorkerUsage>;
+}
+
+/** An agent the conductor can run: the one thing to add, beside its registry entry. */
+export interface WorkerAdapter {
+  /** Its name under `agents:` in `.istack/agents.yaml`. */
+  readonly agent: string;
+  run(context: WorkerContext): WorkerRun;
+}
