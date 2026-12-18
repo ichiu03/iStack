@@ -27,6 +27,8 @@ routes them to the best-fit coding agent, and brings back PRs with proof I revie
   its worktree, add `--transcript <session.jsonl>` and `--from`/`--to` (ISO times) to pick the
   PR's part of it. `pnpm ledger mark --pr <n> --outcome <merged|closed|reverted>` records a later
   outcome. `pnpm ledger report --window <7d|30d|all>`.
+- Reviewer: `pnpm review --pr <n> [--adapter fake|claude] [--post]` prints a PR's review; only
+  `--post` comments on the PR (`docs/architecture.md`, "Reviewer").
 - Mac app: `pnpm package` builds `out/mac-arm64/iStack.app` (Apple silicon, ad-hoc signed, no
   Developer ID) with electron-builder. `pnpm e2e:mac` packages it and runs the e2e suite against
   it (`ISTACK_APP` names the `.app` to test). Mac only; CI doesn't build it.
