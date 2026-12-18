@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { Attempt } from "../src/api.ts";
 import { preinstall } from "../src/conductor/claude-adapter.ts";
 import { claudeTemp, runEnv } from "../src/conductor/claude-worker.ts";
@@ -46,39 +46,44 @@ async function seedRepo(seed: string, withLockfile: boolean): Promise<void> {
   await writeFile(join(seed, ".pnpmfile.cjs"), pnpmfile);
   await writeFile(join(seed, ".gitignore"), "node_modules\n");
   if (withLockfile) await copyFile(LOCKFILE, join(seed, "pnpm-lock.yaml"));
-  git(seed, "init", "-q", "-b", "main");
-  git(seed, "add", ".");
-  git(seed, "commit", "-qm", "init");
-  git(dir, "clone", "-q", "--bare", seed, "origin.git");
+  for (const args of [
+    ["init", "-q", "-b", "main"],
+    ["add", "."],
+    ["commit", "-qm", "seed"],
+  ]) {
+    git(seed, ...args);
+  }
 }
 
-/** A real run's clone of the seeded repo, and the worker's environment for it. */
-async function runClone() {
-  const places = {
-    mirrorsDir: join(dir, "mirrors"),
-    workDir: join(dir, "work"),
-    remote: () => join(dir, "origin.git"),
-  };
-  const clone = await isolatedClone(places, attempt, process.env);
+/**
+ * The seeded repo (seedRepo) as a bare origin, then a real run's clone of it, and the worker's
+ * environment for that clone.
+ */
+async function runClone(withLockfile: boolean) {
+  dir = await realpath(await mkdtemp(join(tmpdir(), "istack-preinstall-")));
+  const slug = "issue-7-1";
+  const where = (...path: string[]) => join(dir, ...path);
+  attempt = {
+    ...{ repo: "owner/repo", number: 7, attempt: 1, session: randomUUID() },
+    branch: "istack/7/claude-code/1",
+    worktree: where("work", "owner", "repo", slug),
+    log: where("runs", `${slug}.log`),
+  } as Attempt;
+  await seedRepo(where("seed"), withLockfile);
+  execFileSync("git", ["clone", "-q", "--bare", where("seed"), where("origin.git")]);
+  const places = { remote: () => where("origin.git"), workDir: where("work") };
+  const clone = await isolatedClone(
+    { ...places, mirrorsDir: where("mirrors") },
+    attempt,
+    process.env,
+  );
   return { clone, env: runEnv(process.env, clone.tmp, clone.dir, attempt.session) };
 }
 
-beforeEach(async () => {
-  dir = await realpath(await mkdtemp(join(tmpdir(), "istack-preinstall-")));
-  attempt = {
-    repo: "owner/repo",
-    number: 7,
-    attempt: 1,
-    branch: "istack/7/claude-code/1",
-    worktree: join(dir, "work", "owner", "repo", "issue-7-1"),
-    log: join(dir, "runs", "issue-7-1.log"),
-    session: randomUUID(),
-  } as Attempt;
-});
-
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
-  await rm(claudeTemp(attempt.session), { recursive: true, force: true });
+  for (const path of [dir, claudeTemp(attempt.session)]) {
+    await rm(path, { recursive: true, force: true });
+  }
 });
 
 /** Every regular file under `root` with more than one link. */
@@ -93,8 +98,7 @@ async function linked(root: string): Promise<string[]> {
 
 describe("the engine's pre-install", () => {
   it("installs from the lockfile with no script, no pnpmfile, a run-local store and copies", async () => {
-    await seedRepo(join(dir, "seed"), true);
-    const { clone, env } = await runClone();
+    const { clone, env } = await runClone(true);
     expect(await preinstall(clone.dir, env)).toBe(
       "the engine installed the packages from pnpm-lock.yaml before you started (no scripts, no pnpmfile).",
     );
@@ -108,8 +112,7 @@ describe("the engine's pre-install", () => {
   }, 180_000);
 
   it("installs nothing without a lockfile", async () => {
-    await seedRepo(join(dir, "seed"), false);
-    const { clone, env } = await runClone();
+    const { clone, env } = await runClone(false);
     expect(await preinstall(clone.dir, env)).toBe(
       "the repo has no pnpm-lock.yaml, so the engine installed no packages.",
     );
