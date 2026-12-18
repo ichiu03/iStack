@@ -407,7 +407,9 @@ async function undo(): Promise<void> {
 function forTheView(event: KeyboardEvent): boolean {
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   const target = event.target as HTMLElement;
-  return !target.closest("input, select, textarea, [contenteditable], #settings, #evidence-section, #ledger");
+  return !target.closest(
+    "input, select, textarea, [contenteditable], #settings, #evidence-section, #ledger",
+  );
 }
 
 /** What a key does here, if it is one of the view's shortcuts and nothing is being typed. */
