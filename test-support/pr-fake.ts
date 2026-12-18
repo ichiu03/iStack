@@ -1,0 +1,211 @@
+// A fake GitHub for the done check: one PR, the issues it may close, CI's runs and jobs, the head's
+// statuses, the PR's comments, the head's files and CI's e2e-results artifact, answering the `gh`
+// calls `engine/src/review/facts.ts` makes. Every gh command but `api` must end `-R <repo>`, and
+// every `api` endpoint must start `repos/<repo>/`, so a call that names another repo fails.
+// Run as a command (see prFakeBin), it answers from a world file read on every call.
+import { readFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { Job, Run } from "../ci/proof-comment.ts";
+import type { Gh } from "../engine/src/gh.ts";
+import type { CommitStatus, IssueComment } from "../engine/src/review/facts.ts";
+
+export const PR_REPO = "owner/repo";
+export const HEAD = "a".repeat(40);
+
+export interface PrWorld {
+  repo: string;
+  pr: { number: number; title: string; body: string; headRefOid: string; closes: string[] };
+  issues: { number: number; title: string; body: string }[];
+  runs: Run[];
+  jobs: Record<string, Job[]>;
+  statuses: CommitStatus[];
+  comments: IssueComment[];
+  files: string[];
+  artifact: { id: number; files: string[]; size_in_bytes?: number } | null;
+}
+
+export const TICKET_BODY = `### Type
+feature
+
+### Goal
+The thing works.
+
+### Done criteria
+- [ ] The engine answers. Check: \`engine/test/answer.test.ts\`
+- [ ] The window shows it. Check: an e2e test with a screenshot
+
+### Scope
+In: everything.
+`;
+
+export const PR_BODY = `## What and why
+Closes #7.
+
+## Done criteria and proof
+- C1 The engine answers: \`engine/test/answer.test.ts\` failed before, passes now.
+- C2 The window shows it: \`e2e/answer.spec.ts\`, screenshot \`answer.png\`.
+
+## Test changes
+- Added \`engine/test/answer.test.ts\`.
+`;
+
+const step = (number: number, name: string) => ({
+  number,
+  name,
+  status: "completed",
+  conclusion: "success",
+});
+
+/** A green PR: CI and the guard pass on the head, both criteria have proof, the comment is current. */
+export function greenWorld(repo = PR_REPO): PrWorld {
+  const run: Run = {
+    id: 900,
+    event: "pull_request",
+    path: ".github/workflows/ci.yml",
+    head_sha: HEAD,
+    run_attempt: 1,
+    status: "completed",
+    conclusion: "success",
+    head_repository: { full_name: repo },
+  };
+  const steps = [step(8, "Run pnpm test"), step(10, "Run xvfb-run --auto-servernum pnpm e2e")];
+  return {
+    repo,
+    pr: {
+      number: 5,
+      title: "Make it work",
+      body: PR_BODY,
+      headRefOid: HEAD,
+      closes: [`${repo}#7`],
+    },
+    issues: [{ number: 7, title: "Make the thing work", body: TICKET_BODY }],
+    runs: [run],
+    jobs: { 900: [{ id: 31, name: "check", status: "completed", conclusion: "success", steps }] },
+    statuses: [
+      {
+        context: "test-guard",
+        state: "success",
+        description: "No existing tests or checks changed.",
+        target_url: `https://github.com/${repo}/actions/runs/901`,
+      },
+    ],
+    comments: [
+      {
+        id: 41,
+        user: { login: "github-actions[bot]" },
+        body: `<!-- istack:ci-proof -->\n## Proof from CI\n\n[CI run 900](x) (attempt 1) on \`${HEAD.slice(0, 7)}\`: **success**.`,
+      },
+    ],
+    files: ["engine/test/answer.test.ts", "e2e/answer.spec.ts", "README.md"],
+    artifact: { id: 77, files: ["answer-shows/answer.png", "answer-shows/trace.zip"] },
+  };
+}
+
+function closing(world: PrWorld) {
+  return world.pr.closes.map((ref) => {
+    const [repo = "", number = ""] = ref.split("#");
+    const [login, name] = repo.split("/");
+    return { number: Number(number), repository: { name, owner: { login } } };
+  });
+}
+
+/** The endpoints answered, each with its answer from the world and the endpoint's match. */
+const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][] = [
+  [
+    /^actions\/runs\?head_sha=(\w+)/,
+    (world, match) => ({ workflow_runs: world.runs.filter((run) => run.head_sha === match[1]) }),
+  ],
+  [/^actions\/runs\/(\d+)\/jobs/, (world, match) => ({ jobs: world.jobs[match[1] ?? ""] ?? [] })],
+  [
+    /^actions\/runs\/\d+\/artifacts/,
+    ({ artifact }) => ({
+      artifacts: artifact
+        ? [{ size_in_bytes: 1000, ...artifact, name: "e2e-results", expired: false }]
+        : [],
+    }),
+  ],
+  [/^commits\/\w+\/status$/, (world) => ({ statuses: world.statuses })],
+  [/^issues\/\d+\/comments/, (world) => [world.comments]],
+  [
+    /^git\/trees\/\w+\?recursive=1$/,
+    (world) => ({ tree: world.files.map((path) => ({ path, type: "blob" })), truncated: false }),
+  ],
+];
+
+/** The answer to `gh api repos/<repo>/<endpoint>`. */
+function api(world: PrWorld, endpoint: string): unknown {
+  for (const [pattern, answer] of ENDPOINTS) {
+    const match = pattern.exec(endpoint);
+    if (match) return answer(world, match);
+  }
+  throw new Error(`unexpected gh api endpoint: ${endpoint}`);
+}
+
+async function download(world: PrWorld, args: string[]): Promise<string> {
+  const dir = args[args.indexOf("-D") + 1] ?? "";
+  for (const file of world.artifact?.files ?? []) {
+    await mkdir(dirname(join(dir, file)), { recursive: true });
+    await writeFile(join(dir, file), "");
+  }
+  return "";
+}
+
+function view(world: PrWorld, kind: string, number: number): unknown {
+  if (kind === "pr" && number === world.pr.number) {
+    return { ...world.pr, closingIssuesReferences: closing(world) };
+  }
+  const found = kind === "issue" && world.issues.find((one) => one.number === number);
+  if (found) return found;
+  throw new Error(
+    `GraphQL: Could not resolve to an issue or pull request with the number of ${number}.`,
+  );
+}
+
+/** `gh api <endpoint>`, refused unless the endpoint names the world's repo. */
+function answerApi(world: PrWorld, args: string[]): string {
+  const endpoint = args.at(-1) ?? "";
+  const prefix = `repos/${world.repo}/`;
+  if (!endpoint.startsWith(prefix)) throw new Error(`gh api on another repo: ${endpoint}`);
+  return JSON.stringify(api(world, endpoint.slice(prefix.length)));
+}
+
+/** Any other gh command, refused unless it ends `-R <repo>`. */
+async function answerCommand(world: PrWorld, args: string[]): Promise<string> {
+  if (args.slice(-2).join(" ") !== `-R ${world.repo}`) {
+    throw new Error(`gh call without -R ${world.repo} last: gh ${args.join(" ")}`);
+  }
+  if (args[0] === "run" && args[1] === "download") return download(world, args);
+  if (args[1] !== "view") throw new Error(`unexpected gh call: ${args.join(" ")}`);
+  return JSON.stringify(view(world, args[0] ?? "", Number(args[2])));
+}
+
+/** gh answering from `world()`, read on every call. */
+export function prFakeGh(world: () => PrWorld): Gh {
+  return async (args) =>
+    args[0] === "api" ? answerApi(world(), args) : answerCommand(world(), args);
+}
+
+/** Puts this fake as `gh` in `bin`, answering from the world in `worldFile`. */
+export async function prFakeBin(bin: string, worldFile: string, world: PrWorld): Promise<void> {
+  const command = [process.execPath, import.meta.filename, worldFile].map((a) => JSON.stringify(a));
+  await mkdir(bin, { recursive: true });
+  await writeFile(worldFile, JSON.stringify(world));
+  // Node's compile cache spares each call stripping the TypeScript again, as vitest.config.ts does.
+  const cache = JSON.stringify(join(tmpdir(), "istack-test-compile-cache"));
+  const script = `#!/bin/sh\nNODE_COMPILE_CACHE=${cache} exec ${command.join(" ")} "$@"\n`;
+  await writeFile(join(bin, "gh"), script, { mode: 0o755 });
+}
+
+if (import.meta.main) {
+  const [worldFile = "", ...args] = process.argv.slice(2);
+  const world = () => JSON.parse(readFileSync(worldFile, "utf8")) as PrWorld;
+  prFakeGh(world)(args).then(
+    (out) => process.stdout.write(out),
+    (error: Error) => {
+      process.stderr.write(`${error.message}\n`);
+      process.exitCode = 1;
+    },
+  );
+}

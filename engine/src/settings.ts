@@ -1,7 +1,7 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
 // Keys: `voice=on|off`, `effort=low|medium|high`, `agent.<name>=on|off`. Unknown lines are kept.
 import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_EFFORT, EFFORTS, type Effort, type Voice, type VoiceSetting } from "./api.ts";
@@ -16,8 +16,11 @@ async function readSetting(file: string, key: string): Promise<string | undefine
 }
 
 // Other processes (Alfred's voice-mode.sh) write the file too. Every writer holds the lock, a
-// `<file>.lock` folder (mkdir is atomic in bash and Node alike), while it reads, changes and swaps
-// the file in. voice-mode.sh uses the same lock and the same timings: keep them in step.
+// `<file>.lock` file it creates exclusively (O_EXCL: `wx` here, noclobber in bash), while it reads,
+// changes and swaps the file in. Not a folder made with the `mkdir` command: uutils coreutils'
+// mkdir reports success when the folder appears between its check and its create, so two writers
+// could both hold it. An older writer's lock folder still counts as held, and a stale one is
+// broken the same way. voice-mode.sh uses the same lock and the same timings: keep them in step.
 // Breaking a stale lock is best-effort: two writers breaking the same one at once could both go on.
 export const lockTimings = {
   staleMs: 5_000, // a write takes milliseconds; an older lock is a crashed writer's
@@ -36,10 +39,10 @@ async function isStale(lock: string): Promise<boolean> {
   }
 }
 
-/** True when this call made the lock folder, false when another writer holds it. */
+/** True when this call made the lock file, false when another writer holds it. */
 async function tryLock(lock: string): Promise<boolean> {
   try {
-    await mkdir(lock);
+    await (await open(lock, "wx")).close();
     return true;
   } catch (error) {
     if (errorCode(error) === "EEXIST") return false;
@@ -47,28 +50,33 @@ async function tryLock(lock: string): Promise<boolean> {
   }
 }
 
+/** Removes a lock file, or an older writer's empty lock folder; false when it can't. */
+const removeLock = (lock: string): Promise<boolean> =>
+  unlink(lock)
+    .catch(() => rmdir(lock))
+    .then(
+      () => true,
+      () => false,
+    );
+
 async function takeLock(lock: string): Promise<void> {
   const deadline = Date.now() + lockTimings.waitMs;
   while (!(await tryLock(lock))) {
     if (Date.now() > deadline) throw new Error(`${lock} is held by another writer`);
     // A stale lock that can't be removed (not empty, say) still ends at the deadline.
-    const broken =
-      (await isStale(lock)) &&
-      (await rmdir(lock).then(
-        () => true,
-        () => false,
-      ));
+    const broken = (await isStale(lock)) && (await removeLock(lock));
     if (!broken) await sleep(lockTimings.retryMs);
   }
 }
 
-async function withLock<T>(file: string, work: () => Promise<T>): Promise<T> {
+/** Runs `work` holding the settings lock (exported for tests that play the other writer). */
+export async function withLock<T>(file: string, work: () => Promise<T>): Promise<T> {
   const lock = `${file}.lock`;
   await takeLock(lock);
   try {
     return await work();
   } finally {
-    await rmdir(lock).catch(() => {});
+    await unlink(lock).catch(() => {});
   }
 }
 
