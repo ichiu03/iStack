@@ -26,8 +26,8 @@ async function fakeBin(): Promise<string> {
   const fakes = {
     // uutils' mkdir when the folder appears between its check and its create: success.
     mkdir: `"${which("mkdir")}" "$@" 2>/dev/null || [ -d "\${@: -1}" ]`,
-    // The writer's pause between tries: note that it is waiting, and go on at once.
-    sleep: `touch "${bin}/waited"`,
+    // The writer's pause between tries: note that it is waiting, then pause as usual.
+    sleep: `touch "${bin}/waited"; exec "${which("sleep")}" "$@"`,
     // With PAUSE_IN_LOCK=1, holds the script inside its lock, before it reads the file, until
     // the test creates <bin>/go.
     mktemp: [
@@ -54,63 +54,80 @@ const exists = (path: string) =>
     () => false,
   );
 
+// Each test runs a few bash processes, each several more through the fakes: 0.8-2.0 s apiece at a
+// load average of 178 on 8 cores, past Vitest's 5 s at 350, so they get 20 s like the interop
+// suite's heavy tests.
+const timeout = 20_000;
+
 // Polls for an event the script reports; correctness doesn't hang on how long it takes.
 async function until(done: () => boolean | Promise<boolean>): Promise<void> {
   while (!(await done())) await sleep(5);
 }
 
-it("voice-mode.sh waits while the engine holds the lock, even with a mkdir that never refuses", async () => {
-  const file = await tempSettingsFile();
-  const bin = await fakeBin();
-  await writeEffort(file, "high");
-  let alfred: Promise<unknown> = Promise.resolve();
-  let duringLock = "";
-  await withLock(file, async () => {
+it(
+  "voice-mode.sh waits while the engine holds the lock, even with a mkdir that never refuses",
+  async () => {
+    const file = await tempSettingsFile();
+    const bin = await fakeBin();
+    await writeEffort(file, "high");
+    let alfred: Promise<unknown> = Promise.resolve();
+    let duringLock = "";
+    await withLock(file, async () => {
+      let exited = false;
+      alfred = voiceMode(file, bin, "on").finally(() => {
+        exited = true;
+      });
+      // Until the script either waits for the lock or finishes without it.
+      await until(async () => exited || (await exists(join(bin, "waited"))));
+      duringLock = await readFile(file, "utf8");
+    });
+    await alfred;
+    expect(duringLock).toBe("effort=high\n"); // nothing written while the engine held the lock
+    expect(await readFile(file, "utf8")).toBe("effort=high\nvoice=on\n");
+  },
+  timeout,
+);
+
+it(
+  "a second voice-mode.sh waits while the first holds the lock, even with that mkdir",
+  async () => {
+    const file = await tempSettingsFile();
+    const bin = await fakeBin();
+    const first = voiceMode(file, bin, "on", { PAUSE_IN_LOCK: "1" });
+    await until(() => exists(join(bin, "locked")));
     let exited = false;
-    alfred = voiceMode(file, bin, "on").finally(() => {
+    const second = voiceMode(file, bin, "off").finally(() => {
       exited = true;
     });
-    // Until the script either waits for the lock or finishes without it.
     await until(async () => exited || (await exists(join(bin, "waited"))));
-    duringLock = await readFile(file, "utf8");
-  });
-  await alfred;
-  expect(duringLock).toBe("effort=high\n"); // nothing written while the engine held the lock
-  expect(await readFile(file, "utf8")).toBe("effort=high\nvoice=on\n");
-});
+    const writtenWhileHeld = await exists(file);
+    await writeFile(join(bin, "go"), "");
+    await Promise.all([first, second]);
+    expect(writtenWhileHeld).toBe(false);
+    expect(await readFile(file, "utf8")).toBe("voice=off\n"); // the second went after the first
+  },
+  timeout,
+);
 
-it("a second voice-mode.sh waits while the first holds the lock, even with that mkdir", async () => {
-  const file = await tempSettingsFile();
-  const bin = await fakeBin();
-  const first = voiceMode(file, bin, "on", { PAUSE_IN_LOCK: "1" });
-  await until(() => exists(join(bin, "locked")));
-  let exited = false;
-  const second = voiceMode(file, bin, "off").finally(() => {
-    exited = true;
-  });
-  await until(async () => exited || (await exists(join(bin, "waited"))));
-  const writtenWhileHeld = await exists(file);
-  await writeFile(join(bin, "go"), "");
-  await Promise.all([first, second]);
-  expect(writtenWhileHeld).toBe(false);
-  expect(await readFile(file, "utf8")).toBe("voice=off\n"); // the second went after the first
-});
-
-it("the engine waits while voice-mode.sh holds the lock", async () => {
-  const file = await tempSettingsFile();
-  const bin = await fakeBin();
-  const alfred = voiceMode(file, bin, "on", { PAUSE_IN_LOCK: "1" });
-  await until(() => exists(join(bin, "locked")));
-  let engineDone = false;
-  const engine = writeEffort(file, "high").then(() => {
-    engineDone = true;
-  });
-  // No event marks the engine waiting, so this gives a broken lock time to show itself; the
-  // passing case doesn't depend on it.
-  await sleep(100);
-  const beforeGo = { engineDone, written: await exists(file) };
-  await writeFile(join(bin, "go"), "");
-  await Promise.all([alfred, engine]);
-  expect(beforeGo).toEqual({ engineDone: false, written: false });
-  expect(await readFile(file, "utf8")).toBe("voice=on\neffort=high\n");
-});
+it(
+  "the engine waits while voice-mode.sh holds the lock",
+  async () => {
+    const file = await tempSettingsFile();
+    const bin = await fakeBin();
+    const alfred = voiceMode(file, bin, "on", { PAUSE_IN_LOCK: "1" });
+    await until(() => exists(join(bin, "locked")));
+    let engineDone = false;
+    const engine = writeEffort(file, "high").then(() => {
+      engineDone = true;
+    });
+    // No event marks the engine waiting, so this gives a broken lock time to show itself; the
+    // passing case doesn't depend on it.
+    await sleep(100);
+    const beforeGo = { engineDone, written: await exists(file) };
+    await writeFile(join(bin, "go"), "");
+    await Promise.all([alfred, engine]);
+    expect(beforeGo).toEqual({ engineDone: false, written: false });
+    expect(await readFile(file, "utf8")).toBe("voice=on\neffort=high\n");
+  },
+  timeout,
+);
