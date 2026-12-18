@@ -606,6 +606,13 @@ process calls the engine.
   container would be.
 
 ## Invariants and boundaries
+- Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the
+  attempt's branch; opened by the engine's login or the vendor's app, never with a token the
+  worker can read; never for a stopped or failed run; no labels; its body closes only the run's
+  own issue. Before a push the adapter scans every object for secrets and checks the history
+  descends from the base. Whatever the adapter did, the Runner scans the PR's diff and body as
+  GitHub shows them (`gh pr diff`, `gh pr view`) and fails the run on a hit, so the ticket never
+  goes to `in_review`; a PR gh can't show is logged, not failed.
 - The engine owns state; the app never reads or writes the settings file itself.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation

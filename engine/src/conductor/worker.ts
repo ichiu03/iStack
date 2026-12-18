@@ -80,6 +80,15 @@ export interface WorkerRun {
   /**
    * The PR it opened: one already open for its branch, else, if it ended well (`opened`), the
    * one it asked for. Null when there is none; throws why it couldn't open one.
+   *
+   * What every adapter must hold to (docs/architecture.md, "Invariants"): a PR only in the
+   * run's own repo (never a fork's) and only on the attempt's branch; opened by the engine's
+   * login or the vendor's app, never with a token the worker could read; never when `opened` is
+   * false (a stopped or failed run); no labels, ever; and its body closing only the run's own
+   * issue (prBody). Before anything is pushed, the adapter checks what its agent wrote: every
+   * object scanned for secrets, its history descending from the base, within PUSH_LIMITS. The
+   * Runner then scans the PR's diff and body as GitHub shows them (findSecret) and fails the run
+   * on a hit, whatever the adapter did.
    */
   pr(opened: boolean): Promise<number | null>;
   /** Removes its isolation; answers what couldn't be removed, or null. */

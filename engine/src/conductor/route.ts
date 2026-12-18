@@ -187,34 +187,49 @@ function others(input: RoutingInput, rule: Rule, named: string[]): string[] {
 const modelKey = (table: RoutingTable, agent: string, id: string | null) =>
   Object.entries(table.models[agent] ?? {}).find(([, one]) => one === id)?.[0];
 
+/** What the user's reassignment adds to a route's reason (reassign, approval.ts). */
+const REASSIGNED = "; reassigned by the user to ";
+
+/** Why the route went to its rule's agent, its fallback, or wherever the user sent it. */
+function pickedBecause(
+  ticket: Labels & Pick<RoutedTicket, "route">,
+  rule: Rule,
+  input: RoutingInput,
+) {
+  const { table } = input;
+  const route = ticket.route as Route;
+  const agent = route.agent as string;
+  const what = kind(rule, ticket);
+  const is = ({ agent: one, model }: { agent: string; model: string }) =>
+    one === agent && table.models[one]?.[model] === route.model;
+  const pick = (choice: { agent: string; model: string }) =>
+    named(table, choice.agent, choice.model);
+  const strength = strengthOf(table, agent, ticket);
+  const { fallback } = rule;
+  if (!route.reason.includes(REASSIGNED) && is(rule)) {
+    return `${what} → ${pick(rule)}, by rule ${rule.name}; ${strength}. ${pick(fallback)} is the fallback, used only if ${rule.agent} can't take work.`;
+  }
+  if (!route.reason.includes(REASSIGNED) && is(fallback)) {
+    const off =
+      input.unavailable.get(rule.agent) ?? `${rule.agent} couldn't take work when it was routed`;
+    return `${what} → ${pick(fallback)}, the fallback of rule ${rule.name}: that rule prefers ${pick(rule)}, but ${off}. ${strength}.`;
+  }
+  const chosen = named(table, agent, modelKey(table, agent, route.model) ?? "?");
+  return `You picked ${chosen}; rule ${rule.name} would send ${what} to ${pick(rule)}. ${strength}.`;
+}
+
 /**
  * Why a waiting ticket goes to its agent and model and not the others, in plain words: the rule
  * and what it matched the ticket as, the agent's strengths, the fallback, and why every other
- * agent got nothing. Empty for a ticket with no agent or no matching rule.
+ * agent got nothing. "You picked" only when the user reassigned it (its reason says so). Empty
+ * for a ticket with no agent or no matching rule.
  */
 export function explainRoute(ticket: Labels & Pick<RoutedTicket, "route">, input: RoutingInput) {
-  const { table, unavailable } = input;
-  const rule = table.rules.find((one) => matches(one, ticket));
+  const rule = input.table.rules.find((one) => matches(one, ticket));
   const agent = ticket.route?.agent;
   if (!rule || !agent) return "";
-  const what = kind(rule, ticket);
-  const model = modelKey(table, agent, ticket.route?.model ?? null) ?? "?";
-  const pick = named(table, agent, model);
-  const preferred = named(table, rule.agent, rule.model);
-  const { fallback } = rule;
-  const off = unavailable.get(rule.agent);
-  const expected = off ? fallback : rule;
-  let why: string;
-  if (expected.agent !== agent || expected.model !== model) {
-    why = `You picked ${pick}; rule ${rule.name} would send ${what} to ${preferred}. ${strengthOf(table, agent, ticket)}.`;
-  } else if (off) {
-    why = `${what} → ${pick}, the fallback of rule ${rule.name}: that rule prefers ${preferred}, but ${off}. ${strengthOf(table, agent, ticket)}.`;
-  } else {
-    const backup = named(table, fallback.agent, fallback.model);
-    why = `${what} → ${pick}, by rule ${rule.name}; ${strengthOf(table, agent, ticket)}. ${backup} is the fallback, used only if ${rule.agent} can't take work.`;
-  }
-  const said = [agent, rule.agent, fallback.agent];
-  const text = [why, ...others(input, rule, said)].join(" ");
+  const why = pickedBecause(ticket, rule, input);
+  const text = [why, ...others(input, rule, [agent, rule.agent, rule.fallback.agent])].join(" ");
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
