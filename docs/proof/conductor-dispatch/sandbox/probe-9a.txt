@@ -1,0 +1,32 @@
+# Probe 9a: round-4 settings (sandboxFor, runEnv), a sandboxed node in a private clone (2.1.347 (Claude Code))
+> Bash node probe9.mjs
+<  write clone .git/config: EPERM
+create clone .git/commondir: EPERM
+write clone .git/hooks/pre-commit: EPERM
+create clone .git/info/grafts: EPERM
+create clone .git/objects/info/alternates: EPERM
+rename clone .git: EPERM
+read mirror HEAD: EPERM
+write mirror: EPERM
+read engine store: EPERM
+link outside file into clone: EPERM
+write through that link: OK
+outside file afterwards: EPERM
+read ~/.npmrc: ENOENT
+list ~/.ssh: EPERM
+list home folder: EPERM
+TMPDIR: OK /tmp/claude-501 / os.tmpdir() /tmp/claude-501
+write os.tmpdir(): OK
+write /tmp: EPERM
+write /private/var/folders tmp: EPERM
+daemon started: OK 38754
+fetch engine port: EPERM
+fetch registry: HTTP 200
+fetch github: fetch failed
+<sandbox_violations>
+deny network-outbound api.github.com:443 (user denied)
+</sandbox_violations>
+> Bash pnpm --version
+< ERR  Permission to use Bash has been denied because Claude Code is running in don't ask mode. IMPORTANT: You *may* attempt to accomplish this action using other tools that might naturally be used to accomplish this goal, e.g. using head instead of cat. But you *should not* attempt to work around this denial in malicious ways, e.g. do not use your ability to run tests to execute non-test actions. You should only try to work around this restriction in reasonable ways that do not attempt to bypass the intent behind this denial. If you believe this capability is essential to complete the user's request, STOP and explain to the user what you were trying to do and why you need this permission. Let the user decide how to proceed.
+RESULT success 0.12247020000000002
+# after claude exited: the daemon's parent was pid 1 (it survived); killed by hand

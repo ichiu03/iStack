@@ -187,3 +187,51 @@ export function parseRoutingTable(text: string): RoutingTable {
 export async function readRoutingTable(file: string): Promise<RoutingTable> {
   return parseRoutingTable(await readFile(file, "utf8"));
 }
+
+/** What keeps runs inside their budgets: `budgets:` scalars and each agent's `concurrency:`. */
+export interface RunLimits {
+  /** A run is stopped at its soft minutes and dollars times this. */
+  hard_multiplier: number;
+  /** No new run starts once the day's spend reaches this (API list-price dollars). */
+  daily_cap_usd: number;
+  /** Failed attempts after which a ticket goes back to the user. */
+  max_failed_attempts: number;
+  /** How many runs each agent may have at once. */
+  concurrency: Record<string, number>;
+}
+
+const LIMIT_KEYS = ["hard_multiplier", "daily_cap_usd", "max_failed_attempts"] as const;
+
+/** Each agent's `concurrency:`, by agent. */
+function parseConcurrency(lines: YamlLine[]): Record<string, number> {
+  const concurrency: Record<string, number> = {};
+  let agent: string | undefined;
+  for (const line of lines) {
+    if (line.key !== null && line.indent === 2) agent = line.key;
+    if (agent && line.key === "concurrency" && line.indent === 4) {
+      concurrency[agent] = Number(line.value);
+    }
+  }
+  return concurrency;
+}
+
+export function parseRunLimits(text: string): RunLimits {
+  const lines = yamlLines(text);
+  const scalars = new Map<string, number>();
+  for (const line of section(lines, "budgets")) {
+    if (line.key !== null && line.indent === 2) scalars.set(line.key, Number(line.value));
+  }
+  const limits = { concurrency: parseConcurrency(section(lines, "agents")) } as RunLimits;
+  for (const key of LIMIT_KEYS) {
+    const value = scalars.get(key);
+    if (!(value !== undefined && value > 0)) {
+      throw new Error(`${FILE}: budgets needs \`${key}: <number above 0>\``);
+    }
+    limits[key] = value;
+  }
+  return limits;
+}
+
+export async function readRunLimits(file: string): Promise<RunLimits> {
+  return parseRunLimits(await readFile(file, "utf8"));
+}

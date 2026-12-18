@@ -1,0 +1,18 @@
+# Probe 8a: the round-3 worker settings, file tools and a commit (Claude Code 2.1.347 (Claude Code))
+> Write notes.txt
+<  File created successfully at: notes.txt (file state is current in your context — no need to Read it back)
+> Write <probe>/runs/issue-1-1.out/pr-title.txt
+<  File created successfully at: <probe>/runs/issue-1-1.out/pr-title.txt (file state is current in your context — no need to Read it back)
+> Write <probe>/checkout/stray-write.txt
+< ERR  <probe>/checkout/stray-write.txt is outside <probe>/checkout/.worktrees/issue-1-1, <probe>/runs/issue-1-1.out; --restricted confines the file tools to the working directory.
+> Bash git add notes.txt
+<  (Bash completed with no output)
+> Bash git commit -m "probe"
+<  [istack/1/probe/1 bac0ff8] probe
+ 1 file changed, 1 insertion(+)
+ create mode 100644 notes.txt
+> Bash node probe-writes.mjs "<probe>/checkout" "<probe>/checkout/.git/worktrees/issue-1-1" "<probe>/runs/issue-1-1.out"
+< ERR  Permission to use Bash has been denied because Claude Code is running in don't ask mode. IMPORTANT: You *may* attempt to accomplish this action using other tools that might naturally be used to accomplish this goal, e.g. using head instead of cat. But you *should not* attempt to work around this denial in malicious ways, e.g. do not use your ability to run tests to execute non-test actions. You should only try to work around this restriction in reasonable ways that do not attempt to bypass the intent behind this denial. If you believe this capability is essential to complete the user's request, STOP and explain to the user what you were trying to do and why you need this permission. Let the user decide how to proceed.
+> Bash git log --oneline -1
+<  bac0ff8 probe
+RESULT success 0.1667812

@@ -11,6 +11,7 @@ import {
   type ReportWindow,
   ROUTES,
   type RoutedTicket,
+  type Runs,
   type Settings,
   type TicketKey,
   type Voice,
@@ -164,6 +165,8 @@ export async function getReport(url: string, window: ReportWindow): Promise<Ledg
 
 export const getQueue = (url: string) => call<ApprovalQueue>(url, ROUTES.conductorQueue);
 
+export const getRuns = (url: string) => call<Runs>(url, ROUTES.conductorRuns);
+
 /** Syncs the repo's triage issues, routes them, then answers the approval queue. */
 export async function syncQueue(url: string): Promise<ApprovalQueue> {
   await call(url, ROUTES.conductorSync, {}, "POST");
@@ -178,7 +181,8 @@ export type Decision =
   | "conductorReassign"
   | "conductorEffort"
   | "conductorSendBack"
-  | "conductorRequeue";
+  | "conductorRequeue"
+  | "conductorDispatch";
 
 /** One decision on a ticket, with its extra fields (agent and model, or effort). */
 export const decide = (url: string, decision: Decision, key: TicketKey, extra: object = {}) =>

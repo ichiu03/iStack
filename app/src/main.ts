@@ -22,6 +22,7 @@ import {
   getEffort,
   getQueue,
   getReport,
+  getRuns,
   getSettings,
   putAgent,
   putEffort,
@@ -80,6 +81,7 @@ handle("effort:set", async (effort: Effort) => putEffort(await url(), effort));
 handle("ledger:report", async (window: ReportWindow) => getReport(await url(), window));
 handle("conductor:queue", async () => getQueue(await url()));
 handle("conductor:sync", async () => syncQueue(await url()));
+handle("conductor:runs", async () => getRuns(await url()));
 const DECISIONS: readonly Decision[] = [
   "conductorApprove",
   "conductorUnapprove",
@@ -87,6 +89,7 @@ const DECISIONS: readonly Decision[] = [
   "conductorEffort",
   "conductorSendBack",
   "conductorRequeue",
+  "conductorDispatch",
 ];
 handle("conductor:decide", async (decision: Decision, key: TicketKey, extra?: object) => {
   if (!DECISIONS.includes(decision)) throw new Error(`no decision "${decision}"`);

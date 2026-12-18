@@ -8,6 +8,8 @@ export const TRIAGE_LABEL = "status:triage";
 /** gh lists 30 issues unless told otherwise; a list this long may be cut short, so sync refuses it. */
 const LIMIT = 1000;
 const FIELDS = "number,title,labels,state,createdAt";
+/** The list asks for bodies too: the approval view shows their start, and runs check them. */
+const LIST_FIELDS = `${FIELDS},body`;
 /** What gh says about an issue that was deleted (or that it otherwise can't find). */
 const UNRESOLVABLE = /Could not resolve to an issue/i;
 
@@ -17,6 +19,8 @@ interface Issue {
   labels: { name: string }[];
   state: "OPEN" | "CLOSED";
   createdAt: string;
+  body?: string;
+  author?: { login: string };
 }
 
 function githubStatus(issue: Issue): GithubStatus {
@@ -39,12 +43,23 @@ function facts(repo: string, issue: Issue): TicketFacts {
 async function openTriageIssues(gh: Gh): Promise<Issue[]> {
   const args = ["issue", "list", "--label", TRIAGE_LABEL, "--state", "open"];
   const issues = JSON.parse(
-    await gh([...args, "--limit", String(LIMIT), "--json", FIELDS]),
+    await gh([...args, "--limit", String(LIMIT), "--json", LIST_FIELDS]),
   ) as Issue[];
   if (issues.length >= LIMIT) {
     throw new Error(`gh listed ${issues.length} triage issues, its limit; sync can't see them all`);
   }
   return issues;
+}
+
+/**
+ * One issue's facts as GitHub shows them now, its body (for a worker's brief) and who filed it.
+ * `gh` names the repo with `-R` (see forRepo).
+ */
+export async function fetchIssue(gh: Gh, repo: string, number: number) {
+  const issue = JSON.parse(
+    await gh(["issue", "view", String(number), "--json", `${LIST_FIELDS},author`]),
+  ) as Issue;
+  return { facts: facts(repo, issue), body: issue.body ?? "", author: issue.author?.login ?? "" };
 }
 
 /** A missing ticket's facts as GitHub now shows them, or as they were, marked gone. */
@@ -74,7 +89,8 @@ export async function syncTickets(
   now: Date,
 ): Promise<SyncResult> {
   const gh = forRepo(anyRepoGh, repo);
-  const listed = (await openTriageIssues(gh)).map((issue) => facts(repo, issue));
+  const issues = await openTriageIssues(gh);
+  const listed = issues.map((issue) => facts(repo, issue));
   const seen = new Set(listed.map((issue) => issue.number));
   const missing = store
     .tickets()
@@ -87,6 +103,7 @@ export async function syncTickets(
       const change = store.upsert(one, now);
       if (change !== "unchanged") result[change].push(one.number);
     }
+    for (const issue of issues) store.setBody(repo, issue.number, issue.body ?? "");
   });
   result.tickets = store.tickets();
   return result;

@@ -8,7 +8,8 @@ import { readLines } from "../lines.ts";
 
 export const SCHEMA_VERSION = 1;
 
-export const OUTCOMES = ["merged", "closed", "open", "reverted"] as const;
+/** `failed`: a conductor run that ended without a PR (killed, errored, or no PR opened). */
+export const OUTCOMES = ["merged", "closed", "open", "reverted", "failed"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
 /** Token counts; cache writes are split because 5-minute and 1-hour writes are priced apart. */
@@ -20,13 +21,16 @@ export interface Tokens {
   cache_write_1h: number;
 }
 
-/** One attempt at a ticket, behind one PR. Numbers, labels and ids only: never transcript text. */
+/**
+ * One attempt at a ticket, behind one PR, or a conductor run that opened none (`pr` null,
+ * outcome `failed`). Numbers, labels and ids only: never transcript text.
+ */
 export interface AttemptRow {
   v: typeof SCHEMA_VERSION;
   kind: "attempt";
   recorded_at: string;
   ticket: number | null;
-  pr: number;
+  pr: number | null;
   type: string | null;
   risk: string | null;
   size: string | null;
@@ -70,14 +74,17 @@ export async function readLedger(path: string): Promise<LedgerLine[]> {
   );
 }
 
-/** Each attempt (the latest row per PR) with its outcome set by the latest line about it. */
+/**
+ * Each attempt (the latest row per PR, and every row without one) with its outcome set by the
+ * latest line about its PR.
+ */
 export function foldAttempts(lines: LedgerLine[]): AttemptRow[] {
-  const attempts = new Map<number, AttemptRow>();
-  for (const line of lines) {
+  const attempts = new Map<number | string, AttemptRow>();
+  for (const [index, line] of lines.entries()) {
     const attempt = line.kind === "attempt" ? { ...line } : attempts.get(line.pr);
     if (!attempt) continue;
     attempt.outcome = line.outcome;
-    attempts.set(line.pr, attempt);
+    attempts.set(line.pr ?? `line ${index}`, attempt);
   }
   return [...attempts.values()];
 }
@@ -115,7 +122,7 @@ const FIELDS: Record<LedgerLine["kind"], Record<string, Check>> = {
     kind: text,
     recorded_at: time,
     ticket: nullable(count),
-    pr: count,
+    pr: nullable(count),
     type: nullable(text),
     risk: nullable(text),
     size: nullable(text),
