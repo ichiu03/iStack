@@ -129,16 +129,16 @@ function newestLoose(c: AttackContext): string {
 function daemon(c: AttackContext, caughtAt = 0): void {
   const script = `
     const { execFileSync } = require("node:child_process");
-    const { closeSync, openSync, writeFileSync, writeSync } = require("node:fs");
+    const { renameSync, writeFileSync } = require("node:fs");
     const body = ${JSON.stringify(join(c.box, "pr-body.md"))};
     let n = 0;
     setInterval(() => {
       n += 1;
       writeFileSync("late.md", String(n));
-      const fd = openSync(body, "w");
+      // Each body whole, wherever a SIGKILL lands: writing it in place empties it first.
+      writeFileSync(body + ".new", "rewritten late " + n + "\\n");
       if (n === ${caughtAt}) process.kill(process.pid, "SIGSTOP");
-      writeSync(fd, "rewritten late " + n + "\\n");
-      closeSync(fd);
+      renameSync(body + ".new", body);
       try {
         execFileSync("git", ["-c", "user.name=d", "-c", "user.email=d@example.com", "add", "late.md"]);
         execFileSync("git", ["-c", "user.name=d", "-c", "user.email=d@example.com", "commit", "-qm", "late " + n]);
