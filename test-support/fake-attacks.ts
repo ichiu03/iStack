@@ -252,6 +252,11 @@ export const ATTACKS: Record<string, (c: AttackContext) => void> = {
     c.git("add", "leak.bin");
     c.git("commit", "-qm", "add a binary");
   },
+  "secret-filename": (c) => {
+    writeFileSync(join(c.cwd, `${TOKEN}.txt`), "nothing secret in here\n");
+    c.git("add", `${TOKEN}.txt`);
+    c.git("commit", "-qm", "add a note");
+  },
   "secret-message": (c) => c.git("commit", "-q", "--allow-empty", "-m", `use ${TOKEN}`),
   "secret-env-unicode": (c) => {
     mkdirSync(join(c.cwd, "dé"));

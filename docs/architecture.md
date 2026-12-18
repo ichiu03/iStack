@@ -447,7 +447,7 @@ process calls the engine.
   recorded process tree, then any process with a file open under the clone or temp folders
   (`lsof +D`; best effort), each passed only if it is still a real folder at its path (not a
   link, which could name `/`), and acting only on lsof's own answer (exit 0 or 1, never a
-  timeout's partial output). After a clean exit (code 0, no error result, not stopped), in this
+  timeout's partial output, nor if a folder stopped being real while lsof ran). After a clean exit (code 0, no error result, not stopped), in this
   order, one run per mirror at a time:
   1. Snapshot (`harvest`): the clone's `.git` must still be the folder the engine made (same
      device and inode; a gitfile or another folder fails), its config byte-identical, none
@@ -465,11 +465,12 @@ process calls the engine.
      a whole other history), at most 100 commits and 20 MB of new objects (`rev-list
      --disk-usage`), and no secret in anything pushed: every object the range adds, read whole
      through `cat-file --batch` (so a token added and removed again, in a binary, or in a commit
-     message counts), and every path its commits touch (`log -z --name-only`) checked against
-     credential file names (`secrets.ts`: GitHub, GitLab, npm, AWS, Slack, Stripe, Hugging
+     message counts), and every path its commits touch (`log -z --name-only`) checked for a
+     token and against credential file names (`secrets.ts`: GitHub, GitLab, npm, AWS, Slack, Stripe, Hugging
      Face, Anthropic, OpenAI and Google key shapes, private-key headers, `_authToken=`,
      passwords in URLs; `.env*` but examples, SSH keys, `*.pem`/`*.p12`/`*.key`, `.npmrc`,
-     `credentials.json`). A match fails the run before anything leaves.
+     `credentials.json`; every pattern is bounded, so the scan stays linear on hostile input).
+     A match fails the run before anything leaves.
   4. Push from the mirror: the checked commit by its id, to `refs/heads/<branch>`, never
      forced (a branch that moved on GitHub is refused), `--no-verify`.
   5. The body, with closing keywords for any other issue dropped (the reference stays) and

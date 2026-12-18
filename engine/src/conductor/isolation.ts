@@ -360,8 +360,11 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
 async function scanObjects(mirror: string, range: string, env: NodeJS.ProcessEnv) {
   const g = (...args: string[]) => gitBytes(["-C", mirror, ...SAFE, ...args], hardened(env));
   const names = await g("log", "-z", "--format=", "--name-only", "--no-renames", range);
-  const file = names.toString("utf8").split("\0").find(isSecretFile);
+  const paths = names.toString("utf8").split("\0");
+  const file = paths.find(isSecretFile);
   if (file) return `a credentials file, ${file}`;
+  const named = findSecret(paths.join("\n")); // trees aren't scanned: their names are here
+  if (named) return `${named} in a file name`;
   // One object a line, with the path it was found at (cut at a newline in it), for the reason.
   const listed = (await g("rev-list", "--objects", range)).toString("utf8").split("\n");
   const found = listed.filter(Boolean).map((line) => /^(\S+) ?(.*)$/.exec(line) ?? ["", "", ""]);

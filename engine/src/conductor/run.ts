@@ -142,6 +142,13 @@ const alive = (pid: number) => {
 const run = async (command: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string) =>
   (await promisify(execFile)(command, args, { env, cwd, timeout: 120_000 })).stdout;
 
+/** Those of `paths` that are real folders (isRealFolder), in order. */
+async function realFolders(paths: string[]): Promise<string[]> {
+  const real = [];
+  for (const path of paths) if (await isRealFolder(path)) real.push(path);
+  return real;
+}
+
 /** Whether `path` is a folder itself, not a link to one, and resolves to where it says. */
 async function isRealFolder(path: string): Promise<boolean> {
   const info = await lstat(path).catch(() => null);
@@ -554,11 +561,13 @@ export class Runner {
   async #sweep(live: Live): Promise<void> {
     if (live.tree) signal(live.tree, "SIGKILL", live.tree);
     const { attempt } = live;
-    const dirs = [];
-    for (const dir of [attempt.worktree, runTemp(attempt.log), claudeTemp(attempt.session)]) {
-      if (await isRealFolder(dir)) dirs.push("+D", dir);
-    }
-    if (!dirs.length) return;
+    const real = await realFolders([
+      attempt.worktree,
+      runTemp(attempt.log),
+      claudeTemp(attempt.session),
+    ]);
+    if (!real.length) return;
+    const dirs = real.flatMap((dir) => ["+D", dir]);
     // One lsof for both folders, the user's own processes only, no name lookups: lsof reads
     // every process's files, which takes seconds on a busy machine.
     const user = ["-a", "-u", String(process.getuid?.() ?? "")];
@@ -567,6 +576,8 @@ export class Runner {
       (out) => out.stdout,
       (error) => (error.code === 1 && !error.killed ? String(error.stdout ?? "") : ""),
     );
+    // A folder swapped for a link while lsof ran: its answer may name anything, so drop it.
+    if ((await realFolders(real)).length !== real.length) return;
     const found = pids
       .split("\n")
       .map(Number)

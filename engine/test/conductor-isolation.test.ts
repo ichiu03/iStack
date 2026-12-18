@@ -150,6 +150,30 @@ describe("the secret scan", () => {
     expect(findSecret(`const key = "${token}";`)).toBe(what);
   });
 
+  // About 1 MB each, built to make an unbounded pattern backtrack: long runs with no end, and
+  // each pattern's prefix over and over. The scan runs on the engine's main thread.
+  const MB = 1 << 20;
+  const fill = (unit: string) => unit.repeat(Math.ceil(MB / unit.length));
+  const prefixes = ["ghp_", "github_pat_", "glpat-", "npm_", "_authToken ", "AKIA", "aws_secret"];
+  prefixes.push("aws_secret_access_key = ", "-----BEGIN A ", "xoxb-", "sk_live_", "hf_", "sk-ant-");
+  prefixes.push("sk-proj-", "AIza", "a://", "a://b:", "https://user:");
+  const hostile: [string, string][] = [
+    ["a run of letters", fill("a")],
+    ["a scheme and a run with no @", `a://${fill("b")}`],
+    ["a user and a run with no @", `a://b:${fill("c")}`],
+    ...prefixes.map((prefix): [string, string] => [`"${prefix}" over and over`, fill(prefix)]),
+    ...prefixes.map((prefix): [string, string] => [
+      `"${prefix}" and a long run`,
+      `${prefix}${fill("A")}`,
+    ]),
+  ];
+
+  it.each(hostile)("scans 1 MB of %s in well under a second", (_, text) => {
+    const started = performance.now();
+    findSecret(text);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it("passes ordinary code", () => {
     const code = "const sk = 'sk-short'; // AKIA is how AWS keys start\nhttps://example.com/a@b";
     expect(findSecret(code)).toBeNull();
@@ -196,6 +220,7 @@ describe("the checks before the push", () => {
     ["secret-removed", "a GitHub token in leak.txt"],
     ["secret-binary", "a GitHub token in leak.bin"],
     ["secret-message", "a GitHub token in a commit message"],
+    ["secret-filename", "a GitHub token in a file name"],
     ["secret-env-unicode", "a credentials file, dé/.env"],
   ])(
     "finds a secret in any commit it pushes (%s)",

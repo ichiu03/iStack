@@ -1050,6 +1050,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
       "secret-env-unicode",
       "its commits hold what looks like a secret: a credentials file, dé/.env",
     ],
+    ["secret-filename", "its commits hold what looks like a secret: a GitHub token in a file name"],
     ["orphan-merge", "its branch has a merge"],
     ["secret-title", "its PR's title or body holds what looks like a secret: a GitHub token"],
   ])(
