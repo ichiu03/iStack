@@ -214,20 +214,30 @@ but it can still miss problems that both arms share.
 
 ## Acceptance criteria
 1. [ ] At least 12 golden cases are frozen, and each passes validation: the hidden tests fail at
-   the base commit and pass at the fix commit, and the base suite is green twice.
-2. [ ] A bench run executes arms (a) and (b) on every case × 3 repeats in randomised paired
+   the base commit and pass at the fix commit, and the base suite is green twice. Partial: 7 of
+   12 frozen and validated (PR #70: its body's validation table and broken-case run,
+   `engine/test/bench-validate.test.ts`); the rest wait for conductor phase 5's tickets.
+2. [x] A bench run executes arms (a) and (b) on every case × 3 repeats in randomised paired
    blocks. Every attempt has a ledger row in the run's own ledger and a `results.jsonl` line.
-3. [ ] Isolation holds:
+   Proof (fake `claude`): PR #81, `engine/test/bench-harness.test.ts`,
+   `docs/proof/benchmark-v1/harness/`. The real smoke run is still open (phase 4).
+3. [x] Isolation holds:
    - no future commit is reachable from any checkout
    - nothing is pushed or posted to GitHub
    - the real `~/.istack/` is unchanged
    - the run stops scheduling at its cost cap
    - a planted transcript naming the fix commit voids that attempt
-4. [ ] Scoring:
+   - Proof: PR #81, `engine/test/bench-harness.test.ts`; every guard mutated in turn and caught
+     (`docs/proof/benchmark-v1/harness/mutate.out`).
+4. [x] Scoring:
    - the hidden tests, the guard and the blinded reviewer verdict give each attempt a resolved
      flag
    - the bench review view times the user's minutes on the subsample
    - the report shows each metric with its interval and the decision rule's outcome
+   - Proof: PR #68, `docs/proof/benchmark-v1/README.md` (dry-run reports, the review view's
+     screenshot), `engine/test/bench-{grade,results,stats,report,review}.test.ts`. On synthetic
+     results only: the reviewer judge isn't wired in, so every real verdict is `unknown` until
+     #71's reviewer is.
 5. [ ] The first real iStack-vs-control run is reported in `docs/proof/benchmark-v1/`, with its
    cost within the cap. Its conclusion is written in this plan's Log.
 6. [ ] The shadow judge logs its pick beside the rules' and the user's pick on at least 15 live
@@ -258,13 +268,15 @@ but it can still miss problems that both arms share.
   For a future model, prefer cases merged after its release.
 
 ## Phases
-- [ ] Phase 1: Golden set v0. Criterion 1. Review: standard. Proof: the validation script's table
-  (each case: fails at the base commit, passes at the fix commit, suite green ×2), and a case
+- [ ] Phase 1: Golden set v0 (partial: 7 of 12 cases, PR #70). Criterion 1. Review: standard.
+  Proof: the validation script's table (each case: fails at the base commit, passes at the fix commit, suite green ×2), and a case
   deliberately broken to show validation fails it.
-- [ ] Phase 2: Harness and isolation. Criteria 2 and 3. Review: strong (fresh eyes; security,
-  concurrency). Proof: e2e against a fake `claude` for both arms, the run cap, the decoy
+- [x] Phase 2: Harness and isolation (PR #81; proof in `docs/proof/benchmark-v1/harness/`).
+  Criteria 2 and 3. Review: strong (fresh eyes; security, concurrency). Proof: e2e against a fake `claude` for both arms, the run cap, the decoy
   `~/.istack/` checksum, an unreachable fix commit, a denied `git push`/`gh` and a planted leak.
-- [ ] Phase 3: Scoring and report. Criterion 4. Review: standard. Proof:
+- [x] Phase 3: Scoring and report (PR #68; proof in `docs/proof/benchmark-v1/`; agreement shown
+  on synthetic verdicts only, the real one comes with phase 4). Criterion 4. Review: standard.
+  Proof:
   - unit tests for the grader
   - property tests for the statistics: swapping the arms inverts the ratio; identical arms give
     an interval that contains 1
@@ -273,7 +285,8 @@ but it can still miss problems that both arms share.
   - reviewer-vs-user agreement on the first subsample
 - [ ] Phase 4: First iStack-vs-control run. Criterion 5. Review: the orchestrator checks the report
   and reads the transcripts of any hard regression. Proof: the report and ledger in
-  `docs/proof/benchmark-v1/`.
+  `docs/proof/benchmark-v1/`. First, the smoke run (`docs/proof/benchmark-v1/smoke/README.md`):
+  inconclusive until the user runs `claude setup-token` and it is run.
 - [ ] Phase 5: Shadow routing. Criterion 6. Review: standard. Proof: `shadow.jsonl` agreement
   table (judge, rules, user), the arm (c) report, and the decision with its numbers.
 

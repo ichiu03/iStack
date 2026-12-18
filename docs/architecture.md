@@ -80,6 +80,7 @@ process calls the engine.
   `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
   PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
+  `bench-*.ts` and `fake-bench-claude.ts` are the benchmark's fakes and synthetic results.
 - `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
   artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
   test-change guard),
@@ -90,6 +91,8 @@ process calls the engine.
   comment: render, find the PR, post or update), `github.ts` (the API client and the settings read
   from the workflow's environment), `post-proof.ts` (the entry point), `test-guard.ts` and
   `run-test-guard.ts` (the test-change guard and its entry point); tests in `ci/test/`.
+- `docs/`: `vision.md`, this file, `plans/` (work in progress), `design/` (mockups) and `proof/`
+  (real runs and screenshots, one folder per feature).
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 - `out/`: `pnpm package` output, the packaged `iStack.app`. Not committed. electron-builder (config
   in `package.json` under `build`) puts `dist/`, `app/static/` and `package.json` in the app's
@@ -110,7 +113,6 @@ process calls the engine.
   conductor routing (`engine/src/conductor/route.ts`), which obeys them.
 - Ledger panel: `app/src/renderer.ts`, `engine/src/server.ts` (`GET /ledger/report?window=`),
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
-
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
   runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
   When it finishes, `.github/workflows/test-guard.yml` runs from the default branch on
@@ -168,7 +170,10 @@ process calls the engine.
   Proof table and Screenshots sections come from: CI fills them in, and agents leave them alone.
 - Conductor ticket sync and routing: `engine/src/conductor/`, `engine/src/server.ts`
   (`POST /conductor/sync`, `POST /conductor/route`, `POST /conductor/requeue`),
-  `pnpm conductor sync|route`. See "Conductor" below.
+  `pnpm conductor sync|route|check`. See "Conductor" below.
+- Agents as plug-ins: the worker port (`engine/src/conductor/worker.ts`), the adapters in
+  `workers.ts`, the registry check (`check.ts`, `pnpm conductor check`) and the plain-words route
+  reason (`explainRoute`). See "Conductor", Routing, and "Runs".
 - Done check and evidence page (Layer 6, `docs/plans/reviewer-v1.md` section 4):
   `engine/src/review/`, `engine/src/server.ts` (`POST /evidence {pr}`, a JSON body so no web page can start it), `pnpm done-check --pr <n>
   [--verdict <file>] [--json]`, and the Evidence section of the app (`app/src/evidence.ts`). Plain
@@ -189,9 +194,9 @@ process calls the engine.
     or a screenshot in CI's `e2e-results` (downloaded with `gh run download` only then). Every
     named proof must check out. The word "inconclusive" anywhere in a row keeps its criterion
     inconclusive, never proven (a false inconclusive is the safe mistake).
-  - Known gap until conductor phase 4 (PR #39): the ticket is the one the PR body closes, not
-    checked against the ticket the conductor routed; a worker could name an easier ticket of the
-    same repo (TODO in `ticketProblem`, `engine/src/review/done-check.ts`).
+  - Known gap: the ticket is the one the PR body closes, not checked against the ticket the
+    conductor routed (possible since PR #39, not yet done); a worker could name an easier ticket of
+    the same repo (TODO in `ticketProblem`, `engine/src/review/done-check.ts`).
   - Screenshots: the `e2e-results` zip is capped at 50 MB before download and what gh unzips at
     200 MB and 10,000 files after; gh does the unzipping, so the second cap can't stop a zip bomb
     filling the disk while it runs, only it being read as proof.
@@ -347,11 +352,12 @@ process calls the engine.
   date checked). A model missing from it makes `record` fail.
 - A streamed message appears on several transcript lines with the same `message.id`; it is
   counted once.
-- Gotcha: Claude Code takes `gitBranch` from the folder a session was launched in, so worker
-  sessions launched from a folder that isn't a repo show `HEAD` on every line, even after they `cd`
-  into the worktree. Until the conductor starts workers inside their worktree, attribution uses
-  `--transcript` and a time window (`--from`/`--to`). When the branch search finds nothing,
-  `record` fails and says so; it never writes a zero-token row.
+- Gotcha: Claude Code takes `gitBranch` from the folder a session was launched in, so a session
+  launched outside its worktree shows `HEAD` on every line, even after it `cd`s in. For those,
+  `pnpm ledger record` takes `--transcript` and a time window (`--from`/`--to`). Conductor runs
+  start claude in their clone and write their own row from the session's transcript (see "Runs",
+  End). When the branch search finds nothing, `record` fails and says so; it never writes a
+  zero-token row.
 - Not counted yet: side calls Claude Code logs outside the session's `.jsonl` files (for example
   compaction, in `subagents/model-calls/*.jsonl.record`).
 
@@ -412,8 +418,8 @@ process calls the engine.
     routable size (no `complexity:` label is not low); otherwise the user's `effort=` (medium
     when unset), except that a default of low gives medium there: low never applies outside risk
     low and complexity low. No rule raises effort for high complexity; that is a judgment call
-    (the user raises it at approval). Never above high. Retries come in phase 4
-    (`decideRoute`'s `retry`).
+    (the user raises it at approval). Never above high. A retry (`decideRoute`'s `retry`) is
+    routed by the Runner after a counted failure (see "Runs", End).
   - The reason says it all in one line: the labels the rule matched, the rule and its pick, why
     an agent was passed over, the fallback, the effort and why, and the budget. E.g. "type docs,
     size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet → fallback
@@ -749,6 +755,9 @@ process calls the engine.
 - The engine finds `.istack/agents.yaml` in the nearest folder above its code that holds a
   `package.json`: the repo, or `app.asar` in the packaged app (electron-builder's `files` list
   carries it).
+- Workflows: every action is pinned to a commit SHA, each job gets the least permissions it needs,
+  no secrets, and each CI piece has its own workflow file, so parallel work doesn't collide in
+  `ci.yml`. A workflow change gets a fresh-eyes review before merge.
 - `proof.yml` runs from the default branch on `workflow_run`, with a write token
   (`actions: read`, `pull-requests: write`, nothing else). It never checks out or runs PR code: it
   checks out the default branch for `ci/` and reads the PR's run only through the API. Job, step

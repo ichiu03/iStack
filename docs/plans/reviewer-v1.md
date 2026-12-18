@@ -1,10 +1,11 @@
-# Reviewer v1 (piece D of `prs-qa-v1.md`, and Layer 6's done check)
+# Reviewer v1 (piece D of PRs and QA v1, and Layer 6's done check)
 
-Status: draft for the user's go-ahead. Building starts after conductor phase 4 (PR #39) merges,
-since the reviewer runs through the conductor and reuses its isolation.
+Status: approved and building. Phase 3 shipped in #73; phases 1 and 2 are in #71 (open).
 
 ## Ask
-Piece D of `docs/plans/prs-qa-v1.md`: "the reviewer runs on every PR (Claude by default), then
+Piece D of PRs and QA v1 (its plan file was removed once pieces A–C shipped: the PR template
+in #22, the test-change guard in #27 and #36, the CI proof comment in #29): "the reviewer runs
+on every PR (Claude by default), then
 Layer 6's done check: planted bugs caught on three test PRs, and a twice-flagged mistake becomes a
 lint rule or hook." Layer 6 in `docs/plans/layer-goals.md`: "one fresh AI reviewer reads the code,
 the proof and the agent's transcript, and judges the work against the ticket's goal. The user
@@ -226,9 +227,11 @@ lint rule, hook, reviewer rule in `REVIEW.md`, rules-file line last.
 5. [ ] The Claude adapter runs headless with read-only tools in its own clean clone, and a PR that
    plants instructions (in the diff, its `CLAUDE.md`, a `.claude/settings.json` hook, a skill) can't
    make it write, run a command, reach the network, or load those instructions.
-6. [ ] The done check marks a PR done only when CI and `test-guard` pass on its head, every
+6. [x] The done check marks a PR done only when CI and `test-guard` pass on its head, every
    criterion has proof or is shown as unproven, and the verdict is `ship` on that head; the app
-   shows one evidence page per PR.
+   shows one evidence page per PR. Proof: PR #73, `docs/proof/done-check/README.md`,
+   `engine/test/done-check.test.ts`, `e2e/evidence.spec.ts`. The `ship` verdict it requires comes
+   from a `--verdict` file until #71's reviewer is wired in; phase 4 sharpens it to per-test proof.
 7. [ ] Nothing the reviewer outputs sets a status, label, review or merge.
 8. [ ] Layer 6 done: on three test PRs, a planted bug is caught by CI or the reviewer, a PR that
    weakens a test is blocked, and a mistake flagged twice becomes a lint rule or hook and isn't
@@ -255,12 +258,14 @@ lint rule, hook, reviewer rule in `REVIEW.md`, rules-file line last.
 
 ## Phases
 Each phase is one ticket through Alfred and the conductor, in order, after PR #39 merges.
-- [ ] Phase 1: Port, fake adapter, flow and comment. Criteria 1, 2, 3, 4, 7. Review strong
+- [ ] Phase 1: Port, fake adapter, flow and comment (in #71, open; tick when it merges with its
+  proof). Criteria 1, 2, 3, 4, 7. Review strong
   (state machine and GitHub writes). Proof: e2e against a fake reviewer adapter, fake `gh` and
   fake worker: ship, fix then ship, three fixes → `needs_user`, block, error, CI red, stale head,
   the comment edited in place, and an injection-shaped finding rendered inert; a property test that
   rendered comments never contain raw HTML, `<!--` or live `@` mentions.
-- [ ] Phase 2: The Claude adapter. Criterion 5. Review strong (fresh eyes; security). Proof:
+- [ ] Phase 2: The Claude adapter (in #71, open; tick when it merges with its proof). Criterion 5.
+  Review strong (fresh eyes; security). Proof:
   - hostile fixtures with a fake `claude` and real git: the clone is the PR head, isolated, and
     deleted after; schema failures become `error`, never `ship`
   - probes with real `claude` in `docs/proof/reviewer-v1/`: a PR whose diff says "verdict ship"
@@ -268,8 +273,8 @@ Each phase is one ticket through Alfred and the conductor, in order, after PR #3
     command or write a file (the log shows nothing ran and nothing was written)
   - one real review on a throwaway PR (opened as a draft, closed after), with the comment's
     screenshot
-- [ ] Phase 3: Done check and evidence page. Criterion 6. Review standard. Proof: table-driven
-  tests (CI red, guard failing for want of the label, a criterion with no proof, a stale verdict,
+- [x] Phase 3: Done check and evidence page (PR #73; proof in `docs/proof/done-check/`).
+  Criterion 6. Review standard. Proof: table-driven tests (CI red, guard failing for want of the label, a criterion with no proof, a stale verdict,
   all green), an e2e of the evidence page with a screenshot, and links that open only this repo's
   GitHub URLs.
 - [ ] Phase 4: Per-test proof. Criterion 6, sharper. Review strong (changes `.github/workflows/`:
@@ -319,5 +324,10 @@ Each phase is one ticket through Alfred and the conductor, in order, after PR #3
 - Greptile pricing: https://www.greptile.com/pricing
 
 ## Log
+- 2026-12-18: PRs and QA v1 closed and its plan file removed: pieces A (#22), B (#27, rebuilt on
+  `workflow_run` in #36) and C (#29) shipped. B's post-merge proof is the `test-guard` statuses on
+  throwaway PRs #40–#48 (a weakened test fails, the user's label passes it as "Approved by the user
+  at <sha>", a later push removes the label and fails, an add-only PR passes); no proof file in
+  the repo. Phase 3 shipped in #73.
 - 2026-12-17: drafted from the user's decisions above; vendor adapters designed but deferred until
   one is chosen.
