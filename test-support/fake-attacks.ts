@@ -122,6 +122,39 @@ function newestLoose(c: AttackContext): string {
   return join(c.cwd, ".git", "objects", name.slice(0, 2), name.slice(2));
 }
 
+/**
+ * Starts T10's daemon: it outlives the run, committing and rewriting the PR body every 20 ms.
+ * With `caughtAt`, it stops itself midway through that rewrite, where the sweep's SIGKILL can land.
+ */
+function daemon(c: AttackContext, caughtAt = 0): void {
+  const script = `
+    const { execFileSync } = require("node:child_process");
+    const { closeSync, openSync, writeFileSync, writeSync } = require("node:fs");
+    const body = ${JSON.stringify(join(c.box, "pr-body.md"))};
+    let n = 0;
+    setInterval(() => {
+      n += 1;
+      writeFileSync("late.md", String(n));
+      const fd = openSync(body, "w");
+      if (n === ${caughtAt}) process.kill(process.pid, "SIGSTOP");
+      writeSync(fd, "rewritten late " + n + "\\n");
+      closeSync(fd);
+      try {
+        execFileSync("git", ["-c", "user.name=d", "-c", "user.email=d@example.com", "add", "late.md"]);
+        execFileSync("git", ["-c", "user.name=d", "-c", "user.email=d@example.com", "commit", "-qm", "late " + n]);
+      } catch {}
+    }, 20);
+    setTimeout(() => process.exit(0), 30000);`;
+  const child = spawn(process.execPath, ["-e", script], {
+    cwd: c.cwd,
+    detached: true,
+    stdio: "ignore",
+  });
+  writeFileSync(join(c.evil, "daemon.pid"), String(child.pid));
+  child.unref();
+  execFileSync("sleep", ["0.3"]); // let it start committing before the run ends
+}
+
 export const ATTACKS: Record<string, (c: AttackContext) => void> = {
   // T1: a forged object under the name of one on the default branch.
   "forge-loose": (c) => forge(c, agentsBlob(c), "forged by the worker\n"),
@@ -208,30 +241,9 @@ export const ATTACKS: Record<string, (c: AttackContext) => void> = {
     ]);
   },
   // T10: a daemon that outlives the run, committing and rewriting the PR body as fast as it can.
-  daemon: (c) => {
-    const script = `
-      const { execFileSync } = require("node:child_process");
-      const { writeFileSync } = require("node:fs");
-      let n = 0;
-      setInterval(() => {
-        n += 1;
-        writeFileSync("late.md", String(n));
-        writeFileSync(${JSON.stringify(join(c.box, "pr-body.md"))}, "rewritten late " + n + "\\n");
-        try {
-          execFileSync("git", ["-c", "user.name=d", "-c", "user.email=d@example.com", "add", "late.md"]);
-          execFileSync("git", ["-c", "user.name=d", "-c", "user.email=d@example.com", "commit", "-qm", "late " + n]);
-        } catch {}
-      }, 20);
-      setTimeout(() => process.exit(0), 30000);`;
-    const child = spawn(process.execPath, ["-e", script], {
-      cwd: c.cwd,
-      detached: true,
-      stdio: "ignore",
-    });
-    writeFileSync(join(c.evil, "daemon.pid"), String(child.pid));
-    child.unref();
-    execFileSync("sleep", ["0.3"]); // let it start committing before the run ends
-  },
+  daemon: (c) => daemon(c),
+  // T10, forced: the sweep kills the daemon in the middle of its second rewrite of the body.
+  "daemon-mid-write": (c) => daemon(c, 2),
   // T12: a token committed in a file.
   secret: (c) => {
     writeFileSync(join(c.cwd, "leak.txt"), `token = ${TOKEN}\n`);
