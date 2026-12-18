@@ -17,7 +17,8 @@ clean merge so the format can shrink. No issues filed until the user is back at 
       The form goes live on GitHub only when this branch merges to main.
 - [x] Labels exist for every form value: `type:*`, `risk:*`, `size:S|M`, plus `tier:*` for review
       tier. Proof: `gh label list`.
-- [ ] Alfred files into it. Needs `alfred-v1` and this branch merged, and the user present.
+- [x] Alfred files into it. Proof: the conductor's real runs filed their tickets with Alfred's
+      `file-drafts.sh` (#37, #53, #57, #59; `docs/proof/conductor-dispatch/` and its `sandbox/`).
 - [ ] On three test tickets of different types and risk levels, the conductor picks the right agent
       from the labels alone. Partial: a dry run of `.istack/agents.yaml` rules routes four label
       sets as intended, and switching Codex off reroutes to the fallback (see Log). Inconclusive
@@ -66,4 +67,5 @@ iStack's own build is the first dataset.
   Keep, rename to layers, or delete: the user's call.
 - 2026-12-16: Gap: `CLAUDE.md` doesn't reference `AGENTS.md`, so Claude Code workers won't load it.
   Fix is one line (`@AGENTS.md` in Context); auto mode blocked this session from editing `CLAUDE.md`,
-  so it waits for the user.
+  so it waits for the user. 2026-12-18: still open for interactive sessions; conductor workers get
+  `AGENTS.md` in their brief (`engine/src/conductor/brief.ts`).

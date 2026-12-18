@@ -12,8 +12,9 @@ in `docs/plans/layer-goals.md`. It is one simple, reliable controller that:
 
 Decisions (2026-12-16):
 - Claude Code only in v1; Codex waits until the user has a Codex subscription (none as of 2026-12-17).
-- Workers run Claude Code headless in the background, in the ticket's own worktree under
-  `.worktrees/`, with a fixed list of allowed actions and never a skip-all-permissions mode.
+- Workers run Claude Code headless in the background, with a fixed list of allowed actions and
+  never a skip-all-permissions mode. (First planned in a worktree under `.worktrees/`; PR #39's
+  review moved each run to a private clone of the engine's mirror, see criterion 4.)
 - The user agreed to all three.
 
 ## Out of scope
@@ -28,10 +29,11 @@ Decisions (2026-12-16):
   design directions first).
 
 ## Acceptance criteria
-1. [ ] Open GitHub issues labelled `status:triage` appear in the conductor's ticket store (SQLite,
+1. [x] Open GitHub issues labelled `status:triage` appear in the conductor's ticket store (SQLite,
    built into Node, under `~/.istack/`) with their type, risk and size.
    - Syncing again changes nothing (idempotent).
    - State survives an engine restart.
+   - Proof: PR #16, `docs/proof/conductor-store/README.md`, `engine/test/conductor-store.test.ts`.
 2. [x] Each ticket gets a route from `.istack/agents.yaml`: agent, model, effort, budget and a plain
    reason naming the matched rule and its fallback.
    - The first matching rule wins.
@@ -45,16 +47,23 @@ Decisions (2026-12-16):
      approval screen. The user's default effort from the app applies where no rule sets one.
 3. [x] The app shows tickets waiting for approval: ticket, agent, effort, reason and budget. The user
    can approve, reassign the agent or change the effort. Nothing runs without approval.
-4. [ ] An approved ticket runs Claude Code headless in a private clone of the engine's mirror
+4. [x] An approved ticket runs Claude Code headless in a private clone of the engine's mirror
    (`~/.istack/work/<owner>/<repo>/issue-<n>-<attempt>`), never the user's checkout.
    - The worker gets a brief built from the ticket and `AGENTS.md`.
    - It may only do the agreed allowed actions; anything else fails and is reported.
    - Its output streams to a log the app can show.
    - When the run ends, the conductor records a ledger row with the run's real cost.
-5. [ ] Budgets hold.
+   - Proof: PR #39. Real run on a private clone: `docs/proof/conductor-dispatch/sandbox/README.md`
+     ("The real run on a private clone", `run4.*`: brief, log, transcript, ledger row). Fake
+     `claude` with real git: `engine/test/conductor-dispatch.test.ts`,
+     `conductor-isolation.test.ts`; the log in the app: `e2e/dispatch.spec.ts`.
+5. [x] Budgets hold.
    - A run past its time or dollar budget × `hard_multiplier` is stopped.
    - The $200 daily cap stops new runs.
    - After two failed attempts, a ticket goes back to the user (`status:needs-user`).
+   - Proof: PR #39, `engine/test/conductor-dispatch.test.ts` ("stops a run past its minutes ×
+     hard_multiplier", "… past its dollars × hard_multiplier", "starts no run once the day's spend
+     has reached daily_cap_usd", "sends a ticket to the user after two failed attempts").
 6. [ ] End to end: three real tickets go from filed to merged with no hand-holding beyond the user's
    approvals and the orchestrator's merge.
    - Switching an agent off reroutes its ticket.
@@ -63,7 +72,8 @@ Decisions (2026-12-16):
 
 ## Assumptions and slow-down areas
 - **Security (slow down).** The worker's allowed-actions list is a security setting.
-  - Allowed list (signed off by the user 2026-12-17: workers should take on any task,
+  - Allowed list as first signed off (narrowed since: see below and `docs/architecture.md`,
+    "Runs"; the worktree became a private clone) (signed off by the user 2026-12-17: workers should take on any task,
     research, reading code, implementing, bug fixes and testing):
     - read, edit and write files inside its own worktree
     - run `pnpm`/`node` project scripts
@@ -90,7 +100,8 @@ Decisions (2026-12-16):
 - **Concurrency and state (slow down).**
   - Ticket state and run supervision (child processes, kills, restarts) live in the engine.
   - One run per ticket. The concurrency limit comes from `agents.yaml`.
-  - A crashed engine marks orphaned runs as failed on restart.
+  - A restarted engine settles a crashed one's runs as `orphaned`, which doesn't count as a
+    failure.
 - **External service.** GitHub through `gh` with the user's existing login. The conductor never
   handles tokens itself.
 - **Cost.** Claude Code runs on the user's Claude subscription (2026-12-16), so worker runs use plan
@@ -111,17 +122,19 @@ Each phase is one ticket filed through Alfred and built in its own worktree sess
   rule, the off-agent and no-adapter fallbacks, and effort clamping.
 - [x] Phase 3: Approval in the app. Criterion 3. Review: standard. Proof: e2e approve, reassign and
   change effort, plus a screenshot. Kept plain: the redesign comes later.
-- [ ] Phase 4: Headless dispatch, budgets and the ledger hook. Criteria 4 and 5. Review: strong (a
+- [x] Phase 4: Headless dispatch, budgets and the ledger hook. Criteria 4 and 5. Review: strong (a
   fresh-eyes reviewer; security and process supervision). Proof:
   - e2e against a fake `claude` binary for success, failure, budget kill, the daily cap and two
     failures leading to the user
   - one real headless run on a tiny docs ticket
+  - Done in PR #39 (criteria 4 and 5 above), after its fresh-eyes review rounds; pre-install
+    added in PR #85 (`docs/proof/worker-preinstall/`).
 - [ ] Phase 5: End-to-end proof. Criterion 6. Review: the orchestrator checks the proof and the
   ledger. Proof: three real tickets merged, a reroute and a failure return, with the ledger report
   in `docs/proof/conductor-v1/`.
 
 ## Carried from the phase 1 review (2026-12-17)
-- Phase 2:
+- Phase 2 (all done in phases 2 and 3, except the last item, which waits for an auto-approve):
   - Pass a configured repo slug as `-R owner/repo` on every `gh` call, and make the engine find
     `gh` when launched from Finder (absolute or configured path, or an augmented PATH). The
     packaged app can't sync until this lands. Fix the architecture doc's "runs gh in the project
@@ -135,7 +148,8 @@ Each phase is one ticket filed through Alfred and built in its own worktree sess
   - An atomic `setState` (`UPDATE … WHERE state=?` and check the number of rows changed), so two
     paths can't double-dispatch. Met another way: `claimRun` re-reads and moves the ticket in one
     `BEGIN IMMEDIATE` transaction (`engine/test/conductor-dispatch-race.test.ts`).
-  - Decide whether retries (`running → awaiting_approval`) get their own attempt rows.
+  - Decide whether retries (`running → awaiting_approval`) get their own attempt rows. Done: one
+    `attempts` row per run, keyed by attempt number.
 
 ## Queued after phase 4: agents as plug-ins (the user, 2026-12-17)
 
@@ -143,13 +157,19 @@ Each phase is one ticket filed through Alfred and built in its own worktree sess
 the conductor route each ticket to the best one with a reason. Codex stays registered and in the
 routing rules while it's off; turning it on is one switch. Claude Code is the only adapter today.
 
-1. [ ] A worker port: one interface every agent adapter implements (start a run in a worktree, stream
+Done in PR #80.
+1. [x] A worker port: one interface every agent adapter implements (start a run in its isolation, stream
    its log, report cost and the PR it opened, stop it). `claude-worker.ts` becomes the first adapter;
    a fake second adapter in the tests proves another agent plugs in without touching the conductor.
-2. [ ] Adding an agent or model is refused until it says why it should get work: an entry in
+   Proof: `engine/test/conductor-worker-port.test.ts` (Claude Code's adapter is
+   `claude-adapter.ts`).
+2. [x] Adding an agent or model is refused until it says why it should get work: an entry in
    `.istack/agents.yaml` with its strengths, and at least one routing rule (or an explicit "fallback
    only") naming it, so every route the conductor shows has a reason that names the rule and the
    agent's strengths. A check (`pnpm conductor check` or the registry loader) fails on an enabled
    agent with no rule, a rule naming an unknown agent or model, or an agent with no adapter.
-3. [ ] The approval reason says, in plain words, why this agent and model and not the others
+   Proof: `engine/test/conductor-check.test.ts` (an agent with no adapter is a warning, a failure
+   only when its fallback can't run either).
+3. [x] The approval reason says, in plain words, why this agent and model and not the others
    (for example "small mechanical docs change → Astra (cheap); Claude Code is the fallback").
+   Proof: `engine/test/conductor-explain.test.ts`.
