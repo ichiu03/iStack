@@ -116,6 +116,104 @@ async function scriptsIn(worktree: string): Promise<string[]> {
   return Object.keys(scripts).filter((name) => /^[\w:.-]+$/.test(name));
 }
 
+/**
+ * The pre-install's own environment, from the worker's (runEnv: the allowlisted variables, the
+ * empty npm config, the repo's pinned pnpm first on PATH, caches and the store in the run's temp
+ * folder `tmp`): no `CLAUDE_*` variable (claude's login and settings), HOME the run's temp
+ * folder (so no `~/.ssh`, `~/.npmrc` or `~/.gitconfig`), git over https only and never asking
+ * or reaching for ssh, and every package file copied, never hardlinked.
+ */
+export function preinstallEnv(env: NodeJS.ProcessEnv, tmp: string): NodeJS.ProcessEnv {
+  const kept = Object.entries(env).filter(([name]) => !name.startsWith("CLAUDE_"));
+  return {
+    ...Object.fromEntries(kept),
+    HOME: tmp,
+    GIT_ALLOW_PROTOCOL: "https",
+    GIT_SSH_COMMAND: "false",
+    GIT_TERMINAL_PROMPT: "0",
+    pnpm_config_package_import_method: "copy",
+  };
+}
+
+/** A lockfile resolution the pre-install accepts: an integrity-pinned package, from the registry. */
+const REGISTRY_RESOLUTION =
+  /^ {4}resolution: \{integrity: sha512-[A-Za-z0-9+/]+={0,2}(?:, tarball: https:\/\/registry\.npmjs\.org\/[^\s,{}]+)?\}$/;
+
+/**
+ * Why the pre-install won't use this lockfile, or null: any package resolved other than as an
+ * integrity-pinned tarball from the npm registry (a tarball from another host, a git repo, a
+ * local folder), or any resolution not in pnpm's one-line form, which isn't read further.
+ */
+export function lockfileRefusal(text: string): string | null {
+  const lines = text.split("\n");
+  const odd = lines.find((line) => /\bresolution:/.test(line) && !REGISTRY_RESOLUTION.test(line));
+  return odd
+    ? `its lockfile has a package from outside the npm registry: ${odd.trim().slice(0, 200)}`
+    : null;
+}
+
+/** Runs pnpm in `dir` with `env` until it ends; `signal` kills it and everything it started. */
+function pnpm(dir: string, args: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn("pnpm", args, {
+      cwd: dir,
+      env,
+      detached: true,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr?.on("data", (chunk) => {
+      stderr = `${stderr}${chunk}`.slice(-16_384);
+    });
+    // The whole group: the pinned pnpm runs under npm exec, which runs under sh.
+    const kill = () => signal_(child.pid);
+    const timer = setTimeout(kill, 600_000);
+    signal?.addEventListener("abort", kill, { once: true });
+    if (signal?.aborted) kill();
+    child.once("error", reject);
+    child.once("close", (code, sig) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", kill);
+      if (code === 0) resolve();
+      else {
+        const why =
+          stderr.split("\n").find((line) => /ERR_|rror/.test(line)) ?? `exit ${code ?? sig}`;
+        reject(new Error(why.trim()));
+      }
+    });
+  });
+}
+
+/** SIGKILL to a process group, if it is still there. */
+const signal_ = (pid: number | undefined) => {
+  if (pid) signal([], "SIGKILL", [pid]);
+};
+
+/**
+ * The run's packages, installed by the engine before the worker starts, since `pnpm install`
+ * can't run in Claude Code's sandbox (pnpm's file locks are denied there). On the base tree, from
+ * its lockfile only (`--frozen-lockfile`) and only one whose every package comes from the npm
+ * registry pinned by integrity (lockfileRefusal), running no package's or the project's scripts
+ * (`--ignore-scripts`) and no pnpmfile (`--ignore-pnpmfile`), in its own environment
+ * (preinstallEnv) from the worker's `env`, with the store in the run's temp folder `tmp`.
+ * `signal` stops it. Answers what it did, in words; throws why it couldn't.
+ */
+export async function preinstall(
+  { dir, tmp }: { dir: string; tmp: string },
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<string> {
+  const lockfile = join(dir, "pnpm-lock.yaml");
+  if (!(await lstat(lockfile).catch(() => null))?.isFile()) {
+    return "the repo has no pnpm-lock.yaml, so the engine installed no packages.";
+  }
+  const refused = lockfileRefusal(await readFile(lockfile, "utf8"));
+  if (refused) return `the engine installed no packages: ${refused}.`;
+  const args = ["install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
+  await pnpm(dir, args, preinstallEnv(env, tmp), signal);
+  return "the engine installed the packages from pnpm-lock.yaml before you started (no scripts, no pnpmfile).";
+}
+
 /** Whether `pid` is still the worker of this session: its command line names the session id. */
 async function isWorker(pid: number, session: string): Promise<boolean> {
   const line = await command("ps", ["-o", "command=", "-p", String(pid)], process.env).catch(
@@ -128,6 +226,8 @@ async function isWorker(pid: number, session: string): Promise<boolean> {
 class ClaudeRun implements WorkerRun {
   readonly #context: WorkerContext;
   #child?: ChildProcess;
+  /** Stops its pre-install; aborted by stop(), after which claude never starts. */
+  readonly #install = new AbortController();
   #clone?: Clone;
   /** The process tree a stop signalled, for the SIGKILL that follows. */
   #tree?: number[];
@@ -154,15 +254,28 @@ class ClaudeRun implements WorkerRun {
     const clone = await isolatedClone(deps.isolation, attempt, toolEnv(deps.env));
     this.#clone = clone;
     const scripts = workerScripts(await scriptsIn(clone.dir));
+    const env = runEnv(deps.env, clone.tmp, clone.dir, attempt.session);
+    const packages = await preinstall(clone, env, this.#install.signal).catch(
+      (error) => `the engine couldn't install the packages: ${message(error).split("\n")[0]}.`,
+    );
+    this.#context.log(`pre-install: ${packages}`);
     const agents = await readFile(`${clone.dir}/AGENTS.md`, "utf8").catch(() => null);
-    const brief = buildBrief({ attempt, title, body, agents, hardMultiplier: hard, scripts });
+    const brief = buildBrief({
+      attempt,
+      title,
+      body,
+      agents,
+      hardMultiplier: hard,
+      scripts,
+      packages,
+    });
     await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief, { mode: 0o600 });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
     const sandbox = sandboxFor(clone.dir, clone.tmp, this.#context.engineFiles);
     const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox);
+    if (this.#install.signal.aborted) throw new Error("stopped before claude started");
     const id = `${attempt.repo}#${attempt.number}/${attempt.attempt}`;
     this.#context.log(`run ${id}: claude in ${clone.dir} on ${attempt.branch} from ${clone.base}`);
-    const env = runEnv(deps.env, clone.tmp, clone.dir, attempt.session);
     const child = spawn("claude", args, { cwd: clone.dir, env, detached: true });
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
@@ -236,10 +349,12 @@ class ClaudeRun implements WorkerRun {
   }
 
   /**
-   * SIGTERM to claude's group at once, then to every process below it, and SIGKILL to all of
+   * Before claude runs: kills the pre-install (its whole group) and keeps claude from starting.
+   * Then SIGTERM to claude's group at once, then to every process below it, and SIGKILL to all of
    * them after the grace period. Resolves once the SIGTERMs are sent.
    */
   async stop(): Promise<void> {
+    this.#install.abort(); // a pre-install still going is killed, and claude never starts
     const pid = this.#child?.pid;
     if (!pid) return;
     // The tree first: a child whose parent has gone is the init process's, past finding.
