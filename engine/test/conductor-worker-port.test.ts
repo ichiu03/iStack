@@ -96,7 +96,7 @@ let engine: Awaited<ReturnType<typeof startEngine>>;
 let runner: Runner;
 let plan: Plan;
 let seen: Seen;
-let prDiff: string;
+let prDiff: string | Error;
 const timing = { minuteMs: 60_000, tickMs: 20, graceMs: 300, fetchMs: 5_000 };
 const file = (name: string) => join(w.dir, name);
 
@@ -108,7 +108,10 @@ async function startWithFake() {
     const [noun, verb, number] = args;
     if (noun !== "pr" || number !== "4242") return github(args);
     expect(args.slice(-2)).toEqual(["-R", FAKE_REPO]);
-    if (verb === "diff") return prDiff;
+    if (verb === "diff") {
+      if (prDiff instanceof Error) throw prDiff;
+      return prDiff;
+    }
     if (verb === "view") return "Closes #7\n";
     return github(args);
   };
@@ -250,6 +253,13 @@ describe("a second agent through the worker port", () => {
       reason: "its PR #4242 holds what looks like a secret: a GitHub token",
     });
     expect(state).toBe("awaiting_approval");
+  });
+
+  it("fails a run whose PR gh can't show, so an unscanned PR never reaches review", async () => {
+    prDiff = new Error("HTTP 502: Bad Gateway");
+    const { attempt, state } = await runSeven();
+    expect([attempt.outcome, attempt.pr, state]).toEqual(["failed", null, "awaiting_approval"]);
+    expect(attempt.reason).toBe("couldn't check its PR #4242 for secrets: HTTP 502: Bad Gateway");
   });
 
   it("cleans up a run an engine left behind even when its agent has no adapter now", async () => {
