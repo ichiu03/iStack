@@ -51,6 +51,23 @@ async function listening(server: Server, port: number): Promise<void> {
   await new Promise((done) => server.once("listening", done));
 }
 
+/**
+ * A spawn whose "engine" starts in this process after delayMs, so its pid is this process's.
+ * stop cancels a start that hasn't happened yet and closes one that has.
+ */
+function inProcess(start: () => Promise<unknown>, delayMs: number, pid = process.pid) {
+  let started: Promise<unknown> | undefined;
+  const timer = setTimeout(() => {
+    started = start();
+  }, delayMs);
+  const stop = vi.fn(async () => {
+    clearTimeout(timer);
+    const server = await started;
+    if (server && "close" in (server as object)) (server as Server).close();
+  });
+  return { pid, stop };
+}
+
 const options = (port: number, more: Partial<EnsureOptions> = {}): EnsureOptions => ({
   port,
   build: BUILD,
@@ -76,7 +93,7 @@ describe("ensureEngine", () => {
 
   it("spawns the engine when none is running and waits until it answers", async () => {
     const port = await freePort();
-    const opts = options(port, { spawn: vi.fn(() => setTimeout(() => engineOn(port), 300)) });
+    const opts = options(port, { spawn: vi.fn(() => inProcess(() => engineOn(port), 300)) });
     const engine = await ensureEngine(opts);
     expect(opts.spawn).toHaveBeenCalledOnce();
     expect(engine.source).toBe("started");
@@ -87,7 +104,7 @@ describe("ensureEngine", () => {
     const old = await engineOn(port, "old-build");
     const opts = options(port, {
       stop: vi.fn(() => old.close()),
-      spawn: vi.fn(() => setTimeout(() => engineOn(port), 100)),
+      spawn: vi.fn(() => inProcess(() => engineOn(port), 100)),
     });
     const engine = await ensureEngine(opts);
     expect(opts.stop).toHaveBeenCalledWith(process.pid);
@@ -120,10 +137,43 @@ describe("ensureEngine", () => {
   it("gives up when a spawned engine never answers, quoting the engine's log", async () => {
     const port = await freePort();
     const logFile = await tempSettingsFile();
-    const spawn = vi.fn(() => writeFile(logFile, "starting\nError: listen EACCES 127.0.0.1\n"));
+    const spawn = vi.fn(() =>
+      inProcess(() => writeFile(logFile, "starting\nError: listen EACCES 127.0.0.1\n"), 0),
+    );
     await expect(ensureEngine(options(port, { spawn, logFile, timeoutMs: 500 }))).rejects.toThrow(
       /did not start[\s\S]*EACCES/,
     );
+  });
+});
+
+describe("ensureEngine and the engine it spawned", () => {
+  it("stops a spawned engine that comes up only after the deadline", async () => {
+    const port = await freePort();
+    const spawned = inProcess(() => engineOn(port), 1_500);
+    const opts = options(port, { spawn: vi.fn(() => spawned), timeoutMs: 500 });
+    await expect(ensureEngine(opts)).rejects.toThrow(/did not start/);
+    expect(spawned.stop).toHaveBeenCalledOnce();
+    await new Promise((done) => setTimeout(done, 1_500));
+    await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+  });
+
+  it("refuses an engine on the port that isn't the one it spawned, and stops its own", async () => {
+    const port = await freePort();
+    // Another engine takes the port; the spawned process (a pid that isn't this one) never answers.
+    const spawned = inProcess(() => engineOn(port), 100, process.pid + 1);
+    const opts = options(port, { spawn: vi.fn(() => spawned) });
+    await expect(ensureEngine(opts)).rejects.toThrow(
+      new RegExp(`pid ${process.pid}.*not the engine the app started \\(pid ${process.pid + 1},`),
+    );
+    expect(spawned.stop).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a spawned engine that answers with another build", async () => {
+    const port = await freePort();
+    const spawned = inProcess(() => engineOn(port, "other-build"), 100);
+    const opts = options(port, { spawn: vi.fn(() => spawned) });
+    await expect(ensureEngine(opts)).rejects.toThrow(/build other-build/);
+    expect(spawned.stop).toHaveBeenCalledOnce();
   });
 });
 

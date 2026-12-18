@@ -137,6 +137,8 @@ test("keyboard focus is visible on every control the Tab key reaches", async () 
   const page = await openApp();
   await expect(page.getByRole("checkbox", { name: "Voice mode" })).toBeEnabled();
   await expect(page.getByRole("checkbox", { name: "devin" })).toBeEnabled();
+  // Sync is disabled until the approval queue loads; wait, so the first pass reaches it.
+  await expect(page.getByTestId("approvals")).toHaveAttribute("data-state", "ready");
   const seen: string[] = [];
   for (let step = 0; step < 14; step++) {
     await page.keyboard.press("Tab");

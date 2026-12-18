@@ -6,6 +6,7 @@ import {
   type Effort,
   type EffortSetting,
   ENGINE_NAME,
+  type EvidencePage,
   type Health,
   type LedgerReport,
   type ReportWindow,
@@ -27,12 +28,18 @@ export interface EngineConnection {
 /** The ledger report, or the reader's error (a malformed line) to show in its place. */
 export type LedgerView = { ok: true; report: LedgerReport } | { ok: false; error: string };
 
+/** An engine process the app started: its pid, and how to stop it (and anything it started). */
+export interface SpawnedEngine {
+  pid: number;
+  stop: () => void;
+}
+
 export interface EnsureOptions {
   port: number;
   /** The engine build the app ships with; a running engine of another build is replaced. */
   build: string;
   /** Starts the engine process; called only when no current engine answers on the port. */
-  spawn: () => void;
+  spawn: () => SpawnedEngine;
   /** Stops an outdated engine by pid. */
   stop: (pid: number) => void;
   /** Where a spawned engine writes its output; its tail explains a failed start. */
@@ -121,13 +128,26 @@ export async function ensureEngine(options: EnsureOptions): Promise<EngineConnec
     if (!freed) throw new Error(`The outdated engine (pid ${running.pid}) did not stop`);
   }
 
-  options.spawn();
-  const health = await waitFor(async () => (await check()) ?? undefined, timeoutMs);
-  if (!health) {
-    const reason = await logTail(options.logFile);
-    throw new Error(`The engine did not start on port ${port} within ${timeoutMs} ms${reason}`);
+  // Only the engine just spawned counts: an answer from another pid means something else holds
+  // the port, and a spawned engine left behind on any failure would keep running, owned by nothing.
+  const spawned = options.spawn();
+  try {
+    const health = await waitFor(async () => (await check()) ?? undefined, timeoutMs);
+    if (!health) {
+      const reason = await logTail(options.logFile);
+      throw new Error(`The engine did not start on port ${port} within ${timeoutMs} ms${reason}`);
+    }
+    if (health.pid !== spawned.pid || health.build !== build) {
+      throw new Error(
+        `Port ${port} answers as engine pid ${health.pid}, build ${health.build}: ` +
+          `not the engine the app started (pid ${spawned.pid}, build ${build})`,
+      );
+    }
+    return { url, pid: health.pid, source: running ? "replaced" : "started" };
+  } catch (error) {
+    spawned.stop();
+    throw error;
   }
-  return { url, pid: health.pid, source: running ? "replaced" : "started" };
 }
 
 /** A GET, or a PUT (or `method`) when there is a body; a non-2xx answer throws with the reply. */
@@ -187,3 +207,7 @@ export type Decision =
 /** One decision on a ticket, with its extra fields (agent and model, or effort). */
 export const decide = (url: string, decision: Decision, key: TicketKey, extra: object = {}) =>
   call<RoutedTicket>(url, ROUTES[decision], { ...key, ...extra }, "POST");
+
+/** Layer 6's done check on one PR, as the engine reads it from GitHub. */
+export const getEvidence = (url: string, pr: number) =>
+  call<EvidencePage>(url, ROUTES.evidence, { pr }, "POST");
