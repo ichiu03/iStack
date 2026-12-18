@@ -154,8 +154,9 @@ const listed = (pr: FakePr) =>
 
 /**
  * The fake GitHub (`fakeGh`) plus what runs need: `pr create` (PR 100 + the issue number, kept in
- * `prsFile` by branch), `pr list --head <branch>` from that file (FakePr), `issue edit` (recorded in
- * `calls`, answered empty), issue bodies and authors, and `api user` (FAKE_LOGIN).
+ * `prsFile` by branch), `pr list --head <branch>` from that file (FakePr), `pr diff` and `pr view`
+ * (answered empty: nothing to find), `issue edit` (recorded in `calls`, answered empty), issue
+ * bodies and authors, and `api user` (FAKE_LOGIN).
  */
 export function fakeRunGh(
   github: () => FakeWorld,
@@ -173,6 +174,9 @@ export function fakeRunGh(
       await writeFile(prsFile, JSON.stringify(prs));
       return `https://github.com/${repo}/pull/${number}\n`;
     },
+    // GitHub's view of a run's PR, for the Runner's secret scan: a clean, empty diff and body.
+    "pr diff": async () => "",
+    "pr view": async () => "",
     "pr list": async (args) => {
       const pr = (await readPrs(prsFile))[args[args.indexOf("--head") + 1] ?? ""];
       return JSON.stringify(pr ? [listed(pr)] : []);

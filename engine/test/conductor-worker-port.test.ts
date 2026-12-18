@@ -96,20 +96,22 @@ let engine: Awaited<ReturnType<typeof startEngine>>;
 let runner: Runner;
 let plan: Plan;
 let seen: Seen;
-let prDiff: string;
+let prDiff: string | Error;
+let prBody: string | Error;
 const timing = { minuteMs: 60_000, tickMs: 20, graceMs: 300, fetchMs: 5_000 };
 const file = (name: string) => join(w.dir, name);
 
 /** The engine and its runner, with the fake agent's adapter beside Claude Code's. */
 async function startWithFake() {
   const github = runs.fakeRunGh(() => world(issue(7, runs.DOCS_TICKET)), w.prsFile, []);
-  // GitHub's view of the fake's PR 4242: its diff (prDiff) and body.
+  // GitHub's view of the fake's PR 4242: its diff (prDiff) and body (prBody); an Error fails.
   const gh: Gh = async (args) => {
     const [noun, verb, number] = args;
     if (noun !== "pr" || number !== "4242") return github(args);
     expect(args.slice(-2)).toEqual(["-R", FAKE_REPO]);
-    if (verb === "diff") return prDiff;
-    if (verb === "view") return "Closes #7\n";
+    const shown = { diff: prDiff, view: prBody }[verb ?? ""];
+    if (shown instanceof Error) throw shown;
+    if (shown !== undefined) return shown;
     return github(args);
   };
   const shared = {
@@ -145,6 +147,7 @@ beforeEach(async () => {
   plan = "pr";
   seen = { started: [], stopped: 0, discarded: 0, opened: [] };
   prDiff = "+a clean change\n";
+  prBody = "Closes #7\n";
   timing.minuteMs = 60_000;
   await registryWithFake(file("agents.yaml"));
   await startWithFake();
@@ -251,6 +254,18 @@ describe("a second agent through the worker port", () => {
     });
     expect(state).toBe("awaiting_approval");
   });
+
+  it.each(["diff", "body"])(
+    "fails a run whose PR's %s gh can't show, so an unscanned PR never reaches review",
+    async (part) => {
+      const failure = new Error("HTTP 502: Bad Gateway");
+      if (part === "diff") prDiff = failure;
+      else prBody = failure;
+      const { attempt, state } = await runSeven();
+      expect([attempt.outcome, attempt.pr, state]).toEqual(["failed", null, "awaiting_approval"]);
+      expect(attempt.reason).toBe("couldn't check its PR #4242 for secrets: HTTP 502: Bad Gateway");
+    },
+  );
 
   it("cleans up a run an engine left behind even when its agent has no adapter now", async () => {
     plan = "hang";
