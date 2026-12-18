@@ -34,6 +34,8 @@ import { forRepo, type Gh } from "./gh.ts";
 import { readLedger } from "./ledger/ledger.ts";
 import { buildReport } from "./ledger/report.ts";
 import { readRegistry, readRunLimits } from "./registry.ts";
+import { doneCheck } from "./review/done-check.ts";
+import { readFacts } from "./review/facts.ts";
 import {
   readAgentChoices,
   readEffort,
@@ -340,6 +342,20 @@ async function getRuns(_req: IncomingMessage, res: ServerResponse, options: Engi
   });
 }
 
+/**
+ * The done check on `{pr}`, a PR of the engine's repo; no review verdict until the reviewer lands.
+ * A POST with a JSON body, never a GET: it runs gh with the user's login, and a web page can send
+ * a GET (an <img>) but not a JSON body (readJson) to 127.0.0.1.
+ */
+async function postEvidence(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  const body = await readJson(req, res);
+  if (!body) return;
+  const { pr } = body;
+  if (typeof pr !== "number" || !Number.isSafeInteger(pr) || pr <= 0)
+    return send(res, 400, { error: "pr must be a PR number" });
+  send(res, 200, doneCheck(await readFacts(options.gh, options.repo, pr)));
+}
+
 const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.health}`]: async (_req, res, options) => {
     send(res, 200, { name: ENGINE_NAME, pid: process.pid, build: options.build } satisfies Health);
@@ -373,6 +389,7 @@ const HANDLERS: Record<string, Handler> = {
   ),
   [`POST ${ROUTES.conductorDispatch}`]: postDispatch,
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
+  [`POST ${ROUTES.evidence}`]: postEvidence,
 };
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {

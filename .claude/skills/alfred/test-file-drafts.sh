@@ -2,7 +2,7 @@
 # Tests file-drafts.sh against a fake `gh`, so nothing reaches GitHub. Prints PASS or FAIL lines.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
+t="$(mktemp -d "${TMPDIR:-/tmp}/alfred.XXXXXX")"; trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/bin"
 cat > "$t/bin/gh" <<'EOF'
 #!/usr/bin/env bash

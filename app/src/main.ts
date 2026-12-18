@@ -20,6 +20,7 @@ import {
   ensureEngine,
   getAgents,
   getEffort,
+  getEvidence,
   getQueue,
   getReport,
   getRuns,
@@ -27,8 +28,10 @@ import {
   putAgent,
   putEffort,
   putVoice,
+  type SpawnedEngine,
   syncQueue,
 } from "./engine-client.ts";
+import { pageLinks } from "./evidence-links.ts";
 import { isIssueUrl } from "./issue-link.ts";
 import { launchMode } from "./launch-mode.ts";
 
@@ -38,15 +41,31 @@ const engineDir = join(root, "dist/engine/src");
 const logFile = engineLogPath(process.env);
 
 // Electron's own binary runs the engine as plain Node, so no separate Node install is needed.
-// Detached: the engine keeps running after the window closes. Its output goes to the log, so a
-// failed start can say why.
-function spawnEngine(): void {
+// Detached: the engine keeps running after the window closes, as the leader of its own process
+// group, so stop() reaches anything it started too. Its output goes to the log, so a failed start
+// can say why.
+function spawnEngine(): SpawnedEngine {
   mkdirSync(dirname(logFile), { recursive: true });
   const log = openSync(logFile, "w");
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
   const stdio: StdioOptions = ["ignore", log, log];
-  spawn(process.execPath, [join(engineDir, "main.js")], { detached: true, stdio, env }).unref();
+  const child = spawn(process.execPath, [join(engineDir, "main.js")], {
+    detached: true,
+    stdio,
+    env,
+  });
+  child.unref();
   closeSync(log);
+  if (child.pid === undefined) throw new Error(`Couldn't start the engine (${process.execPath})`);
+  const pid = child.pid;
+  const stop = () => {
+    try {
+      process.kill(-pid, "SIGTERM");
+    } catch {
+      // Already gone, e.g. it exited because the port was taken.
+    }
+  };
+  return { pid, stop };
 }
 
 const connection = (async () =>
@@ -96,6 +115,15 @@ handle("conductor:decide", async (decision: Decision, key: TicketKey, extra?: ob
   return decide(await url(), decision, key, extra);
 });
 
+// The links the last evidence page holds: the engine built them, and the window may open only those.
+let evidenceLinks = new Set<string>();
+handle("evidence:get", async (pr: number) => {
+  if (!Number.isSafeInteger(pr) || pr <= 0) throw new Error("pr must be a PR number");
+  const page = await getEvidence(await url(), pr);
+  evidenceLinks = new Set(pageLinks(page));
+  return page;
+});
+
 const mode = launchMode(process.env, process.platform);
 if (mode.accessory) app.setActivationPolicy("accessory");
 
@@ -114,9 +142,10 @@ app.whenReady().then(() => {
   });
   // The window shows one local page: no navigating away, no new windows.
   window.webContents.on("will-navigate", (event) => event.preventDefault());
-  // The window itself opens nothing; a ticket's link to its GitHub issue goes to the browser.
+  // The window itself opens nothing; a ticket's link to its GitHub issue, or a link the engine
+  // built for the evidence page, goes to the browser.
   window.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (isIssueUrl(target)) {
+    if (isIssueUrl(target) || evidenceLinks.has(target)) {
       shell.openExternal(target).catch((error: Error) => {
         console.error(`Couldn't open ${target} in the browser: ${error.message}`);
       });

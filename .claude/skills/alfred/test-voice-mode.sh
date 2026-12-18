@@ -2,7 +2,7 @@
 # Tests voice-mode.sh against a temp settings file (ISTACK_SETTINGS), never the real one.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
+t="$(mktemp -d "${TMPDIR:-/tmp}/alfred.XXXXXX")"; trap 'rm -rf "$t"' EXIT
 export ISTACK_SETTINGS="$t/sub/settings"
 vm() { "$here/voice-mode.sh" "$@" 2>&1; }
 fail=0
