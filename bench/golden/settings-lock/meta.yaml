@@ -1,0 +1,27 @@
+# A frozen golden case: see bench/golden/README.md. Never edit it; a fix makes a new case id.
+id: settings-lock
+source_pr: 15
+source_issue: 13
+base_commit: 293db91c71457396df75fdf053287599d3b5c7d2
+fix_commit: ce1ad44a848a785b5601feceeb53ace847efc764
+type: bugfix
+risk: medium
+size: S
+complexity: unlabelled
+frozen: 2026-12-17
+hidden_tests:
+  - node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts
+  - bash test/__golden__/test-voice-mode.sh
+# The PR's test files at its head commit bb5692f9f7e5caba86df3acd424f8d07a85dbb33, moved under test/__golden__/ with
+# their paths rewritten to point back to where they were; any other change is in notes.
+hidden_test_sources:
+  - engine/test/alfred-interop.test.ts -> test/__golden__/alfred-interop.test.ts
+  - engine/test/settings.test.ts -> test/__golden__/settings.test.ts
+  - .claude/skills/alfred/test-voice-mode.sh -> test/__golden__/test-voice-mode.sh
+# Left out of the base suite runs: timing tests that time out on a busy machine.
+flaky_tests:
+ticket_edit: appended an "Interfaces" section naming the modules, exports, routes and settings the hidden tests use
+left_out:
+notes:
+  - The race test's own timeout is raised from 60 s to 300 s in the hidden copy, its only change beyond paths: 150 trials of two writers timed out at 60 s on a machine at load average 40-50, even alone. Its assertions are unchanged.
+  - The shell check "on waits while another writer holds the lock" holds the lock for 0.3 s; on a very slow machine it can pass a writer that doesn't wait, never fail a correct one.

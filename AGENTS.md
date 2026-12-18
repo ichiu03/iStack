@@ -19,8 +19,11 @@ Run all four before you push; CI runs the same ones.
 - `pnpm install`, then `pnpm test` (unit, plus Alfred's shell tests), `pnpm lint` (Biome and
   `tsc`), `pnpm dupes` (duplicate code; any clone fails), `pnpm e2e` (builds, then drives the
   Electron app).
-- Tests must never touch the real `~/.istack/`: set `ISTACK_SETTINGS` and `ISTACK_ENGINE_PORT`
-  to a temp file and a free port, using `test-support/helpers.ts` like the existing tests.
+- Tests must never touch the real `~/.istack/`: set `ISTACK_SETTINGS`, `ISTACK_DB` and
+  `ISTACK_LEDGER` to temp files and `ISTACK_ENGINE_PORT` to a free port, using
+  `test-support/helpers.ts` like the existing tests. Tests that run workers also set
+  `CLAUDE_CONFIG_DIR` to a temp folder and put the fake `claude` first on PATH
+  (`test-support/worker-fake.ts`), so they never launch real Claude Code.
 - Launch the app only with `ISTACK_NO_FOCUS=1`, so it never pulls the user off their window.
 
 ## Working a ticket (defaults; the ticket's Working setup overrides)

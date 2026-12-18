@@ -22,10 +22,12 @@ import {
   getEffort,
   getQueue,
   getReport,
+  getRuns,
   getSettings,
   putAgent,
   putEffort,
   putVoice,
+  type SpawnedEngine,
   syncQueue,
 } from "./engine-client.ts";
 import { isIssueUrl } from "./issue-link.ts";
@@ -37,15 +39,31 @@ const engineDir = join(root, "dist/engine/src");
 const logFile = engineLogPath(process.env);
 
 // Electron's own binary runs the engine as plain Node, so no separate Node install is needed.
-// Detached: the engine keeps running after the window closes. Its output goes to the log, so a
-// failed start can say why.
-function spawnEngine(): void {
+// Detached: the engine keeps running after the window closes, as the leader of its own process
+// group, so stop() reaches anything it started too. Its output goes to the log, so a failed start
+// can say why.
+function spawnEngine(): SpawnedEngine {
   mkdirSync(dirname(logFile), { recursive: true });
   const log = openSync(logFile, "w");
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
   const stdio: StdioOptions = ["ignore", log, log];
-  spawn(process.execPath, [join(engineDir, "main.js")], { detached: true, stdio, env }).unref();
+  const child = spawn(process.execPath, [join(engineDir, "main.js")], {
+    detached: true,
+    stdio,
+    env,
+  });
+  child.unref();
   closeSync(log);
+  if (child.pid === undefined) throw new Error(`Couldn't start the engine (${process.execPath})`);
+  const pid = child.pid;
+  const stop = () => {
+    try {
+      process.kill(-pid, "SIGTERM");
+    } catch {
+      // Already gone, e.g. it exited because the port was taken.
+    }
+  };
+  return { pid, stop };
 }
 
 const connection = (async () =>
@@ -80,6 +98,7 @@ handle("effort:set", async (effort: Effort) => putEffort(await url(), effort));
 handle("ledger:report", async (window: ReportWindow) => getReport(await url(), window));
 handle("conductor:queue", async () => getQueue(await url()));
 handle("conductor:sync", async () => syncQueue(await url()));
+handle("conductor:runs", async () => getRuns(await url()));
 const DECISIONS: readonly Decision[] = [
   "conductorApprove",
   "conductorUnapprove",
@@ -87,6 +106,7 @@ const DECISIONS: readonly Decision[] = [
   "conductorEffort",
   "conductorSendBack",
   "conductorRequeue",
+  "conductorDispatch",
 ];
 handle("conductor:decide", async (decision: Decision, key: TicketKey, extra?: object) => {
   if (!DECISIONS.includes(decision)) throw new Error(`no decision "${decision}"`);

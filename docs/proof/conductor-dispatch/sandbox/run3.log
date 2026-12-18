@@ -1,0 +1,40 @@
+run ichiu03/iStack#57/1: claude in ~/iStack/.worktrees/issue-57-1 on istack/57/claude-code/1
+started: claude-opus-5-5, session b7ae9c15-d223-4e76-a179-575216f3beff
+> Glob docs/proof/**/*
+> Read ~/iStack/.worktrees/issue-57-1/.github/pull_request_template.md
+Quick look at the READMEs' first lines for feature names.
+> Grep ^#
+> Grep ^# 
+> Write ~/iStack/.worktrees/issue-57-1/docs/proof/README.md
+> Bash git add docs/proof/README.md
+> Bash git commit -m "Add docs/proof/README.md listing what each proof folder holds"
+> Write <temp>/conductor-fix/real3/runs/ichiu03/iStack/issue-57-1.out/pr-title.txt
+> Write <temp>/conductor-fix/real3/runs/ichiu03/iStack/issue-57-1.out/pr-body.md
+I added `docs/proof/README.md`, with one bullet for each of the 8 subfolders, and committed it on `istack/57/claude-code/1` (commit 50e6c54). The PR title and body are in the outbox, and the engine will push the branch and open the PR.
+
+| Criterion | Check | Result |
+|---|---|---|
+| README exists with one bullet per subfolder | Read it and compared it to the folder list | pass |
+| No other file changes | The commit changes only `docs/proof/README.md` | pass |
+
+- **Test changes:** none.
+- **Files changed:** `docs/proof/README.md` only. Nothing outside the ticket's files was touched.
+- **Notes:**
+  - `scaffold/` has no README of its own, so I based its bullet on its two screenshot file names.
+  - I didn't run `pnpm test`, `lint`, `dupes` or `e2e`, because the change is one docs file. CI will run them on the PR.
+result: success, $0.25 estimated
+I added `docs/proof/README.md`, with one bullet for each of the 8 subfolders, and committed it on `istack/57/claude-code/1` (commit 50e6c54). The PR title and body are in the outbox, and the engine will push the branch and open the PR.
+
+| Criterion | Check | Result |
+|---|---|---|
+| README exists with one bullet per subfolder | Read it and compared it to the folder list | pass |
+| No other file changes | The commit changes only `docs/proof/README.md` | pass |
+
+- **Test changes:** none.
+- **Files changed:** `docs/proof/README.md` only. Nothing outside the ticket's files was touched.
+- **Notes:**
+  - `scaffold/` has no README of its own, so I based its bullet on its two screenshot file names.
+  - I didn't run `pnpm test`, `lint`, `dupes` or `e2e`, because the change is one docs file. CI will run them on the PR.
+opened its PR: Add a short README to docs/proof saying what its folders hold
+ledger: $0.25, claude-opus-5-5
+ended: pr

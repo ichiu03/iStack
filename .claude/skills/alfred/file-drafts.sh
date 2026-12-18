@@ -52,7 +52,7 @@ check_risk_paths() {  # check_risk_paths <draft> <body file> <stated risk>
   done <<< "$files"
 }
 
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/alfred.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 state="$dir/filed.txt"; touch "$state"
 drafts=("$dir"/[0-9]*.md)
 [ -e "${drafts[0]}" ] || { echo "no NN-*.md drafts in $dir" >&2; exit 1; }

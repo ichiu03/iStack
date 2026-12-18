@@ -133,9 +133,20 @@ export function decideRoute(ticket: Labels, input: RoutingInput, retry = false):
   };
 }
 
+/** An approved ticket whose issue isn't open or whose labels changed goes back to waiting. */
+function unapproveChanged(store: TicketStore, ticket: Ticket, now: Date): TicketState {
+  const { repo, number, state, github } = ticket;
+  if (state !== "approved" || (github === "open" && !store.routeIsStale(repo, number))) {
+    return state;
+  }
+  return store.setState(repo, number, "awaiting_approval", now).state;
+}
+
 /**
  * Withdraws or routes one ticket, if it is due, noting what it did in `result`. A waiting ticket
  * whose labels changed since it was routed is routed again, dropping the user's changes to it.
+ * An approved ticket that hasn't started is treated as waiting once its issue isn't open or its
+ * labels changed: the approval was for what the user saw then.
  */
 function settle(
   store: TicketStore,
@@ -144,7 +155,8 @@ function settle(
   now: Date,
   result: RouteResult,
 ) {
-  const { repo, number, state, github } = ticket;
+  const { repo, number, github } = ticket;
+  const state = unapproveChanged(store, ticket, now);
   const waiting = state === "awaiting_approval";
   if (waiting && github !== "open") {
     store.clearRoute(repo, number);
@@ -162,10 +174,10 @@ function settle(
 }
 
 /**
- * Routes the repo's `new` tickets whose issue is open, and its `awaiting_approval` tickets whose
- * labels changed since they were routed; withdraws its `awaiting_approval` tickets whose issue
- * isn't open (closed, unlabelled or gone) back to `new`, dropping their route. One transaction;
- * routing again changes nothing.
+ * Routes the repo's `new` tickets whose issue is open, and its `awaiting_approval` (or not yet
+ * started `approved`) tickets whose labels changed since they were routed; withdraws its
+ * `awaiting_approval` and `approved` tickets whose issue isn't open (closed, unlabelled or gone)
+ * back to `new`, dropping their route. One transaction; routing again changes nothing.
  */
 export function routeTickets(
   store: TicketStore,
@@ -184,7 +196,8 @@ export function routeTickets(
 }
 
 /**
- * Sends a `needs_user` ticket back to `new`, without its route, so it is routed again. Refuses
+ * Sends a `needs_user` ticket back to `new`, without its route, so it is routed again, and with
+ * its failed attempts so far no longer counted. Refuses
  * (`Refusal`) an unknown ticket or one in any other state.
  */
 export function requeue(store: TicketStore, repo: string, number: number, now: Date): RoutedTicket {
@@ -195,6 +208,7 @@ export function requeue(store: TicketStore, repo: string, number: number, now: D
     "only a needs_user ticket goes back to new",
     () => {
       store.clearRoute(repo, number);
+      store.forgetFailures(repo, number);
       store.setState(repo, number, "new", now);
     },
   );

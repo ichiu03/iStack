@@ -4,12 +4,12 @@
 // with no symlinks (a link to `~/.ssh` would be a plain file holding its target's path) and the git
 // folder removed, so the reviewer sees only the PR's files. Every git command has no global or
 // system config and no inherited GIT_* variable, no hooks or fsmonitor, no prompt, no lazy fetch,
-// every fetched object checked, only https and local transports, and a timeout.
-// TODO(after #39 merges): share `hardened`, `git` and the mirror with `conductor/isolation.ts`.
-import { execFile } from "node:child_process";
+// every fetched object checked, only https and local transports, and a timeout that kills the
+// process group.
+// git itself and its base environment are the conductor's (`conductor/isolation.ts`).
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
+import { hardened as isolated, git as runGit } from "../conductor/isolation.ts";
 
 const SAFE = [
   ...["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.symlinks=false"],
@@ -19,15 +19,9 @@ const SAFE = [
   ...["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"],
 ];
 
-/** The engine's environment with no GIT_* of its own (GIT_DIR, GIT_SSH_COMMAND...), then these. */
-export const hardened = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
-  ...Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("GIT_"))),
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_NO_LAZY_FETCH: "1",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_NO_REPLACE_OBJECTS: "1",
-  GIT_TERMINAL_PROMPT: "0",
-});
+/** The conductor's hardened git environment, after dropping the engine's own GIT_* (GIT_DIR...). */
+export const hardened = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  isolated(Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("GIT_"))));
 
 /** The PR's head checked out (no git folder), the diff base...head, and the default branch's rules. */
 export interface PrCopy {
@@ -62,14 +56,8 @@ export async function copyPr(request: CopyRequest): Promise<PrCopy> {
   }
   const env = hardened(request.env);
   const clone = join(dir, "clone");
-  const git = async (args: string[], timeout = 120_000) =>
-    (
-      await promisify(execFile)("git", ["-C", clone, ...SAFE, ...args], {
-        env,
-        timeout,
-        maxBuffer: 64 * 1024 * 1024,
-      })
-    ).stdout;
+  const git = (args: string[], timeout = 120_000) =>
+    runGit(["-C", clone, ...SAFE, ...args], env, timeout);
   await mkdir(clone, { recursive: true, mode: 0o700 });
   await git(["init", "--quiet"]);
   const refs = [

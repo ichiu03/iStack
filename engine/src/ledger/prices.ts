@@ -3,6 +3,7 @@
 // this reads only the table's own fixed shape (through `yamlLines`) and rejects anything else, naming the line.
 import { readFile } from "node:fs/promises";
 import { badYamlLine, type YamlLine, yamlLines } from "../lines.ts";
+import type { AttemptUsage } from "./claude-code.ts";
 import type { Tokens } from "./ledger.ts";
 
 export type Price = Record<keyof Tokens, number>;
@@ -90,4 +91,29 @@ export function costUsd(table: PriceTable, byModel: Record<string, Tokens>): num
     for (const field of PRICE_FIELDS) total += (tokens[field] * price[field]) / 1_000_000;
   }
   return Math.round(total * 1_000_000) / 1_000_000;
+}
+
+/** What an attempt used, priced: the figures both a ledger row and a benchmark result carry. */
+export interface PricedUsage {
+  models: string[];
+  effort: string[];
+  tokens: Tokens;
+  usd: number;
+  started_at: string;
+  ended_at: string;
+  wall_clock_s: number;
+  sessions: string[];
+}
+
+export function priceUsage(table: PriceTable, used: AttemptUsage): PricedUsage {
+  return {
+    models: used.models,
+    effort: used.effort,
+    tokens: used.tokens,
+    usd: costUsd(table, used.byModel),
+    started_at: used.startedAt,
+    ended_at: used.endedAt,
+    wall_clock_s: (Date.parse(used.endedAt) - Date.parse(used.startedAt)) / 1000,
+    sessions: used.sessions,
+  };
 }

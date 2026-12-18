@@ -1,10 +1,19 @@
 // The conductor's ticket store: SQLite through node:sqlite, on the user's machine, never in the
 // repo. Rows are never deleted. Schema and states: docs/architecture.md, "Conductor".
+import { createHash } from "node:crypto";
 import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Route, RoutedTicket, Ticket, TicketKey, TicketState } from "../api.ts";
+import type {
+  Attempt,
+  Route,
+  RoutedTicket,
+  RunOutcome,
+  Ticket,
+  TicketKey,
+  TicketState,
+} from "../api.ts";
 
 /** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
 export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
@@ -21,6 +30,8 @@ export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
 export type TicketFacts = Omit<Ticket, "state" | "created_at" | "updated_at">;
 
 export type Change = "added" | "updated" | "unchanged";
+
+export type AttemptKey = TicketKey & { attempt: number };
 
 export type RouteChange = Pick<Route, "agent" | "model" | "effort" | "reason">;
 
@@ -61,7 +72,103 @@ export const MIGRATIONS = [
   "ALTER TABLE tickets ADD COLUMN complexity TEXT",
   // 4: the labels a route was decided on, so a route pass can tell when they changed.
   "ALTER TABLE routes ADD COLUMN labels TEXT",
+  // 5: phase 4's attempts, one per run, and the issue bodies the user approved. `counted` is 0
+  // for failures from before a requeue; `owner_*` name the engine process supervising the run.
+  `CREATE TABLE attempts (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    agent TEXT NOT NULL,
+    model TEXT NOT NULL,
+    effort TEXT NOT NULL,
+    minutes INTEGER NOT NULL,
+    usd_budget REAL NOT NULL,
+    branch TEXT NOT NULL,
+    worktree TEXT NOT NULL,
+    log TEXT NOT NULL,
+    session TEXT NOT NULL,
+    owner_pid INTEGER NOT NULL,
+    owner_started TEXT NOT NULL,
+    pid INTEGER,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    outcome TEXT NOT NULL,
+    reason TEXT,
+    pr INTEGER,
+    usd REAL NOT NULL DEFAULT 0,
+    counted INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (repo, number, attempt),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT;
+  CREATE TABLE bodies (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    hash TEXT NOT NULL,
+    excerpt TEXT NOT NULL,
+    approved TEXT,
+    PRIMARY KEY (repo, number),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT`,
 ];
+
+/**
+ * The outcomes that count as a failed attempt. Not `orphaned` (the engine stopped, not the run)
+ * nor `unstarted` (claude never ran).
+ */
+export const FAILURES: readonly RunOutcome[] = ["failed", "killed"];
+
+/** How long an issue body's excerpt in the approval view may be. */
+const EXCERPT = 280;
+
+/**
+ * An issue body as the store keeps it: a hash, to tell a change, and its start (at most EXCERPT
+ * characters, whitespace collapsed), to show.
+ */
+export function bodyFacts(body: string): { hash: string; excerpt: string } {
+  const hash = createHash("sha256").update(body).digest("hex");
+  const flat = body.replace(/\s+/g, " ").trim();
+  return { hash, excerpt: flat.length > EXCERPT ? `${flat.slice(0, EXCERPT - 1)}…` : flat };
+}
+
+/** A new attempt as dispatch writes it: running, with no pid, end or cost yet. */
+export type NewAttempt = Omit<Attempt, "pid" | "ended_at" | "outcome" | "reason" | "pr" | "usd">;
+
+const NEW_ATTEMPT = [
+  "repo",
+  "number",
+  "attempt",
+  "agent",
+  "model",
+  "effort",
+  "minutes",
+  "usd_budget",
+  "branch",
+  "worktree",
+  "log",
+  "session",
+  "owner_pid",
+  "owner_started",
+  "started_at",
+] as const;
+const ATTEMPT_END = ["ended_at", "outcome", "reason", "pr", "usd"] as const;
+
+/** Only the named fields: SQLite refuses a parameter its statement doesn't use. */
+function pick<T extends object, K extends keyof T>(from: T, keys: readonly K[]) {
+  return Object.fromEntries(keys.map((name) => [name, from[name]])) as unknown as Record<
+    K,
+    string | number | null
+  >;
+}
+
+/** An attempt's key alone. */
+export const keyOf = ({ repo, number, attempt }: AttemptKey): AttemptKey => ({
+  repo,
+  number,
+  attempt,
+});
+
+/** How an attempt ended. */
+export type AttemptEnd = Pick<Attempt, "outcome" | "reason" | "pr" | "usd"> & { ended_at: string };
 
 const FACTS = ["title", "type", "risk", "size", "complexity", "github", "filed_at"] as const;
 /** The ticket's routing labels as one value, to compare with those its route was decided on. */
@@ -73,6 +180,12 @@ const BUSY_MS = 5000;
 /** The store's file: ISTACK_DB if set, else ~/.istack/conductor.db. */
 export function storePath(env: NodeJS.ProcessEnv = process.env): string {
   return env.ISTACK_DB || join(homedir(), ".istack", "conductor.db");
+}
+
+export interface IssueBody {
+  hash: string;
+  excerpt: string;
+  approved: string | null;
 }
 
 export interface TicketStore {
@@ -94,6 +207,30 @@ export interface TicketStore {
   /** Whether the ticket's type, risk, size or complexity changed since its route was decided. */
   routeIsStale(repo: string, number: number): boolean;
   clearRoute(repo: string, number: number): void;
+  /** The ticket's attempts, first to last. */
+  attempts(repo: string, number: number): Attempt[];
+  /** Every attempt that hasn't ended, in any repo. */
+  openAttempts(): Attempt[];
+  /** Records a run as started (`running`). */
+  startAttempt(attempt: NewAttempt): void;
+  setAttemptPid(key: AttemptKey, pid: number): void;
+  setAttemptUsd(key: AttemptKey, usd: number): void;
+  /** Ends an attempt that is still open; false when it had already ended. */
+  endAttempt(key: AttemptKey, end: AttemptEnd): boolean;
+  /** Runs of `agent` that haven't ended. */
+  runningCount(agent: string): number;
+  /** Dollars of the attempts started at or after `since` (ISO), running ones included. */
+  spentSince(since: string): number;
+  /** The ticket's failed attempts since it was last requeued. */
+  failedAttempts(repo: string, number: number): number;
+  /** Stops counting the ticket's failures so far: the user requeued it. */
+  forgetFailures(repo: string, number: number): void;
+  /** Keeps the issue's body as GitHub has it now (its hash and excerpt). */
+  setBody(repo: string, number: number, body: string): void;
+  /** The issue body's hash and excerpt as last synced, and the hash the user approved. */
+  body(repo: string, number: number): IssueBody | undefined;
+  /** Notes that the user approved the issue body as last synced. */
+  approveBody(repo: string, number: number): void;
   /** Runs `work` in one transaction: all of it lands, or none. */
   transaction<T>(work: () => T): T;
   close(): void;
@@ -204,6 +341,45 @@ export function openStore(file: string): TicketStore {
   // A route from before migration 4 has no labels, so it counts as stale.
   const stale = db.prepare(`SELECT labels IS NOT ${LABELS} AS stale FROM routes ${key}`);
   const dropRoute = db.prepare(`DELETE FROM routes ${key}`);
+  const attemptKey = `${key} AND attempt = :attempt`;
+  const ticketAttempts = db.prepare(`SELECT * FROM attempts ${key} ORDER BY attempt`);
+  const open = db.prepare("SELECT * FROM attempts WHERE ended_at IS NULL ORDER BY repo, number");
+  const addAttempt = db.prepare(
+    `INSERT INTO attempts (repo, number, attempt, agent, model, effort, minutes, usd_budget, branch,
+      worktree, log, session, owner_pid, owner_started, started_at, outcome) VALUES (:repo, :number,
+      :attempt, :agent, :model, :effort, :minutes, :usd_budget, :branch, :worktree, :log, :session,
+      :owner_pid, :owner_started, :started_at, 'running')`,
+  );
+  const pid = db.prepare(`UPDATE attempts SET pid = :pid ${attemptKey}`);
+  const spend = db.prepare(`UPDATE attempts SET usd = :usd ${attemptKey}`);
+  const end = db.prepare(
+    `UPDATE attempts SET ended_at = :ended_at, outcome = :outcome, reason = :reason, pr = :pr,
+      usd = :usd ${attemptKey} AND ended_at IS NULL`,
+  );
+  const running = db.prepare(
+    "SELECT count(*) AS n FROM attempts WHERE ended_at IS NULL AND agent = :agent",
+  );
+  const spent = db.prepare(
+    "SELECT coalesce(sum(usd), 0) AS usd FROM attempts WHERE started_at >= :since",
+  );
+  const failed = db.prepare(
+    `SELECT count(*) AS n FROM attempts ${key} AND counted = 1
+      AND outcome IN (${FAILURES.map((one) => `'${one}'`).join(", ")})`,
+  );
+  const forget = db.prepare(`UPDATE attempts SET counted = 0 ${key}`);
+  const putBody = db.prepare(
+    `INSERT INTO bodies (repo, number, hash, excerpt) VALUES (:repo, :number, :hash, :excerpt)
+      ON CONFLICT (repo, number) DO UPDATE SET hash = excluded.hash, excerpt = excluded.excerpt`,
+  );
+  const oneBody = db.prepare(`SELECT hash, excerpt, approved FROM bodies ${key}`);
+  const approveBody = db.prepare(`UPDATE bodies SET approved = hash ${key}`);
+  /** An attempts row as an Attempt: without its `counted` flag. */
+  const asAttempts = (rows: unknown[]) =>
+    rows.map((row) => {
+      const { counted, ...attempt } = row as Attempt & { counted: number };
+      return attempt;
+    });
+  const count = (row: unknown) => (row as { n: number }).n;
   const ticket = (repo: string, number: number) => one.get({ repo, number }) as Ticket | undefined;
   /** A routes row as a Route: without its key and the labels it was decided on. */
   const asRoute = (row: unknown): Route => {
@@ -253,6 +429,20 @@ export function openStore(file: string): TicketStore {
     routeIsStale: (repo, number) =>
       Boolean((stale.get({ repo, number }) as { stale: number } | undefined)?.stale),
     clearRoute: (repo, number) => dropRoute.run({ repo, number }),
+    attempts: (repo, number) => asAttempts(ticketAttempts.all({ repo, number })),
+    openAttempts: () => asAttempts(open.all()),
+    startAttempt: (attempt) => addAttempt.run(pick(attempt, NEW_ATTEMPT)),
+    setAttemptPid: (at, value) => pid.run({ ...keyOf(at), pid: value }),
+    setAttemptUsd: (at, usd) => spend.run({ ...keyOf(at), usd }),
+    endAttempt: (at, how) =>
+      Number(end.run({ ...keyOf(at), ...pick(how, ATTEMPT_END) }).changes) === 1,
+    runningCount: (agent) => count(running.get({ agent })),
+    spentSince: (since) => (spent.get({ since }) as { usd: number }).usd,
+    failedAttempts: (repo, number) => count(failed.get({ repo, number })),
+    forgetFailures: (repo, number) => forget.run({ repo, number }),
+    setBody: (repo, number, body) => putBody.run({ repo, number, ...bodyFacts(body) }),
+    body: (repo, number) => oneBody.get({ repo, number }) as IssueBody | undefined,
+    approveBody: (repo, number) => approveBody.run({ repo, number }),
     transaction: (work) => transaction(db, work),
     close: () => db.close(),
   };
@@ -260,8 +450,8 @@ export function openStore(file: string): TicketStore {
 
 /** A request the conductor turns down, with the HTTP status that says why. */
 export class Refusal extends Error {
-  readonly status: 400 | 404 | 409;
-  constructor(status: 400 | 404 | 409, message: string) {
+  readonly status: 400 | 404 | 409 | 503;
+  constructor(status: 400 | 404 | 409 | 503, message: string) {
     super(message);
     this.status = status;
   }

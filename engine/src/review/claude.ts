@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { HOME_SECRETS } from "../conductor/claude-worker.ts";
 import { ghPath } from "../gh.ts";
 import { type AdapterAnswer, type Reviewer, ReviewFailure, type ReviewInput } from "./port.ts";
 import { REVIEWER_OUTPUT_SCHEMA } from "./result.ts";
@@ -19,18 +20,6 @@ export const REVIEW_TOOLS = "Read,Glob,Grep";
 export const REVIEW_MODEL = "claude-fable-5-2";
 export const REVIEW_EFFORT = "high";
 
-/**
- * Credentials and history under the home folder, never read. The same list as the worker's
- * `HOME_SECRETS` (PR #39, `conductor/claude-worker.ts`).
- * TODO(after #39 merges): import it from there.
- */
-export const SECRET_PATHS = [
-  ...[".ssh", ".gnupg", ".aws", ".azure", ".config/gcloud", ".kube", ".docker", ".netrc"],
-  ...[".npmrc", ".yarnrc", ".yarnrc.yml", ".pypirc", ".cargo/credentials"],
-  ...[".cargo/credentials.toml", ".git-credentials", ".config/git/credentials", ".config/gh"],
-  ...[".claude", "Library/Keychains", ".zsh_history", ".bash_history"],
-];
-
 /** Tools denied by name too, though `--tools` already leaves them out. */
 const DENIED_TOOLS = ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent"];
 
@@ -39,7 +28,7 @@ const DENIED_TOOLS = ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebS
  * engine's own state (`~/.istack`), and each of `engineFiles` (absolute paths, `//` in a rule).
  */
 export function readDenials(engineFiles: string[]): string[] {
-  const home = [...SECRET_PATHS, ".istack"].flatMap((name) => [
+  const home = [...HOME_SECRETS, ".istack"].flatMap((name) => [
     `Read(~/${name})`,
     `Read(~/${name}/**)`,
   ]);
