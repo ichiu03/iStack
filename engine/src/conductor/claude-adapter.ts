@@ -116,6 +116,26 @@ async function scriptsIn(worktree: string): Promise<string[]> {
   return Object.keys(scripts).filter((name) => /^[\w:.-]+$/.test(name));
 }
 
+/**
+ * The run's packages, installed by the engine before the worker starts, since `pnpm install`
+ * can't run in Claude Code's sandbox (pnpm's file locks are denied there). On the base tree, from
+ * its lockfile only (`--frozen-lockfile`), running no package's or the project's scripts
+ * (`--ignore-scripts`) and no pnpmfile (`--ignore-pnpmfile`), with the worker's own environment
+ * `env` (runEnv: the allowlisted variables, an empty npm config, the repo's pinned pnpm, and the
+ * store in the run's temp folder), and every file copied, never hardlinked
+ * (`package-import-method=copy`). Answers what it did, in words; throws why it couldn't.
+ */
+export async function preinstall(dir: string, env: NodeJS.ProcessEnv): Promise<string> {
+  const lockfile = await lstat(join(dir, "pnpm-lock.yaml")).catch(() => null);
+  if (!lockfile?.isFile())
+    return "the repo has no pnpm-lock.yaml, so the engine installed no packages.";
+  const args = ["install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
+  const options = { cwd: dir, timeout: 600_000, maxBuffer: 16 * 1024 * 1024 };
+  const copy = { ...env, pnpm_config_package_import_method: "copy" };
+  await promisify(execFile)("pnpm", args, { ...options, env: copy });
+  return "the engine installed the packages from pnpm-lock.yaml before you started (no scripts, no pnpmfile).";
+}
+
 /** Whether `pid` is still the worker of this session: its command line names the session id. */
 async function isWorker(pid: number, session: string): Promise<boolean> {
   const line = await command("ps", ["-o", "command=", "-p", String(pid)], process.env).catch(
@@ -154,15 +174,27 @@ class ClaudeRun implements WorkerRun {
     const clone = await isolatedClone(deps.isolation, attempt, toolEnv(deps.env));
     this.#clone = clone;
     const scripts = workerScripts(await scriptsIn(clone.dir));
+    const env = runEnv(deps.env, clone.tmp, clone.dir, attempt.session);
+    const packages = await preinstall(clone.dir, env).catch(
+      (error) => `the engine couldn't install the packages: ${message(error).split("\n")[0]}.`,
+    );
+    this.#context.log(`pre-install: ${packages}`);
     const agents = await readFile(`${clone.dir}/AGENTS.md`, "utf8").catch(() => null);
-    const brief = buildBrief({ attempt, title, body, agents, hardMultiplier: hard, scripts });
+    const brief = buildBrief({
+      attempt,
+      title,
+      body,
+      agents,
+      hardMultiplier: hard,
+      scripts,
+      packages,
+    });
     await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief, { mode: 0o600 });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
     const sandbox = sandboxFor(clone.dir, clone.tmp, this.#context.engineFiles);
     const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox);
     const id = `${attempt.repo}#${attempt.number}/${attempt.attempt}`;
     this.#context.log(`run ${id}: claude in ${clone.dir} on ${attempt.branch} from ${clone.base}`);
-    const env = runEnv(deps.env, clone.tmp, clone.dir, attempt.session);
     const child = spawn("claude", args, { cwd: clone.dir, env, detached: true });
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
