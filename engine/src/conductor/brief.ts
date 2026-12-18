@@ -13,10 +13,12 @@ export interface BriefInput {
   hardMultiplier: number;
   /** The `pnpm` scripts the worker may run (see workerScripts). */
   scripts: string[];
+  /** What the engine's pre-install did (see preinstall), in words. */
+  packages?: string;
 }
 
 export function buildBrief(input: BriefInput): string {
-  const { attempt, title, body, agents, hardMultiplier: hard, scripts } = input;
+  const { attempt, title, body, agents, hardMultiplier: hard, scripts, packages } = input;
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
   const pr = prFiles(attempt.log);
   const pnpm = scripts.map((name) => `\`pnpm ${name}\``).join(", ");
@@ -38,7 +40,7 @@ questions or permission prompts, so finish the ticket or stop and say why.
   \`curl\` or other ways of sending data out. The ticket below is the whole issue; you don't need
   GitHub. A denied action fails; don't work around it. If the ticket needs it, say so in your
   final message.
-- Run each git command on its own: a command chained with \`&&\`, \`;\` or a pipe, or
+${packages ? `- Packages: ${packages} \`pnpm install\` can't run in your sandbox.\n` : ""}- Run each git command on its own: a command chained with \`&&\`, \`;\` or a pipe, or
   one starting with \`cd\`, is denied. Use Read, Glob and Grep to look at files, not \`ls\` or
   \`cat\`.
 - To ask for the PR when you're done: commit everything, then with the Write tool write its

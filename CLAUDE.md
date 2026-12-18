@@ -22,10 +22,11 @@ routes them to the best-fit coding agent, and brings back PRs with proof I revie
 - E2E tests: `pnpm e2e` (builds first; on Linux without a display, `xvfb-run pnpm e2e`)
 - Lint/format: `pnpm lint` (Biome and `tsc`); `pnpm format` fixes formatting
 - Duplicate check: `pnpm dupes`
-- Ledger (`~/.istack/ledger.jsonl`, or `ISTACK_LEDGER`): after each PR, `pnpm ledger record --pr <n>
-  [--review-minutes <n>]`; while workers start outside their worktree, add `--transcript <session.jsonl>`
-  and `--from`/`--to` (ISO times) to pick the PR's part of the session. `pnpm ledger mark --pr <n>
-  --outcome <merged|closed|reverted>` records a later outcome. `pnpm ledger report --window <7d|30d|all>`.
+- Ledger (`~/.istack/ledger.jsonl`, or `ISTACK_LEDGER`): conductor runs write their own row. For
+  other PRs, `pnpm ledger record --pr <n> [--review-minutes <n>]`; for a session launched outside
+  its worktree, add `--transcript <session.jsonl>` and `--from`/`--to` (ISO times) to pick the
+  PR's part of it. `pnpm ledger mark --pr <n> --outcome <merged|closed|reverted>` records a later
+  outcome. `pnpm ledger report --window <7d|30d|all>`.
 - Reviewer: `pnpm review --pr <n> [--adapter fake|claude] [--post]` prints a PR's review; only
   `--post` comments on the PR (`docs/architecture.md`, "Reviewer").
 - Mac app: `pnpm package` builds `out/mac-arm64/iStack.app` (Apple silicon, ad-hoc signed, no
@@ -44,60 +45,61 @@ routes them to the best-fit coding agent, and brings back PRs with proof I revie
 - **Architecture:** `docs/architecture.md` holds the codemap, the feature map and the invariants.
   Read it before working in an unfamiliar area.
 - **Plans:** big work gets a plan file in `docs/plans/`; see its README.
-- **Agents:** project specialists live in `.claude/agents/`. Global ones (reviewer, tester,
-  implementer) fill the gaps.
+- **Agents:** project specialists live in `.claude/agents/` (none yet; its README says how to add
+  one). Global ones (reviewer, tester, implementer) fill the gaps. Coding agents the conductor
+  routes to are different: see "Adding an agent" below.
 
 ## Slow-down areas (in addition to the global list)
 - <areas where agents tend to go wrong in this codebase, or that need my sign-off>
 
 ## Gotchas and decisions
-The orchestrator folds agents' doc notes in here at the end of each phase. Keep it short.
-- 2026-12-16: worker worktrees live in `.worktrees/<ticket-slug>` inside the main checkout
-  (gitignored), never as sibling folders in the home folder. The orchestrator creates the worktree
-  and starts the worker session inside it, so transcripts carry the right `gitBranch` for the
-  ledger. Remove a worktree and its local branch once its PR merges.
-- 2026-12-16: the packaged app spawns its engine with `ELECTRON_RUN_AS_NODE=1` from inside
-  `app.asar` (`app/src/main.ts`). Never turn off Electron's RunAsNode fuse (`electronFuses`
-  in `package.json`), or the packaged engine won't start. The engine imports only `node:`
-  built-ins, so the bundle carries no `node_modules`; adding a runtime dependency to the
-  engine means adding it to electron-builder's `files` list. `.istack/agents.yaml` is in that list
-  too, because the engine reads it at run time; any other repo file the engine reads at run time
-  must be added there as well, or the packaged app won't find it.
-- 2026-12-17: the test-change guard (`test-guard` commit status) fails any PR that
-  modifies, renames or deletes an existing test, or a check that judges the tests, until it has the
-  `tests-approved` label. Approval is tied to the head the PR had when a person last added the
-  label, worked out afresh each run from label events and trigger runs (never from the bot's
-  comment, which any workflow can fake); protected changes after that commit remove the label.
-  One status per head, failing if any open PR on that head fails. The user owns
-  that label: agents never add or remove labels, and list their test changes in the PR's Test
-  changes section instead. Adding a test needs no label; adding a workflow does. The guard runs on
-  `workflow_run` from the default branch with a write token, so it must never check out, install
-  or run PR code. It isn't on `pull_request_target`: GitHub restricts that trigger on public repos
-  by default (our run 50077247395 ended in `startup_failure` saying so; see
-  https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target).
-  A ruleset matches `test-guard` by name, so the user's own `gh` login (or an agent using it) can
-  post a passing one with `gh api .../statuses/<sha>`; pin the ruleset check's source to GitHub
-  Actions to block that. A workflow with `statuses: write` (a same-repo PR can add one) can still
-  post one, so the guard is only as strong as the review of workflow changes. A GitHub App key, if
-  one is added later, goes in an environment limited to `main`, not a repo secret.
-- 2026-12-17: conductor workers (`engine/src/conductor/`, details in `docs/architecture.md`,
-  "Runs"). `--restricted` ignores the user's settings, so `--settings` must set `attribution`
-  or the worker adds a Co-Authored-By trailer. Bash rules split commands on newlines, `&&`, `;`
-  and pipes, so workers get one command per call and write text to files. In `dontAsk` mode a
-  denial's message never names the command; take it from the result's `permission_denials`.
-  Workers run only in Claude Code's Bash sandbox, with no gh and no excluded commands. Each run
-  gets a private clone (`isolation.ts`) of the engine's own bare mirror (`~/.istack/mirrors`),
-  never a worktree of the user's checkout: Claude Code opens a worktree's common `.git` to
-  sandboxed commands, so a worker could forge objects `main` reads. Clone with `--no-local`
-  (a local clone hardlinks objects). The engine, not the worker, pushes and opens PRs: one
-  hardened fetch of the run's branch into the mirror, run from the mirror (never git in the
-  clone, whose config and hooks the worker could write), then checks, a secret scan and the
-  push from the mirror; `upload-pack --strict` follows a gitfile, so `harvest` checks `.git` is
-  still the folder it made. Claude Code adds `Edit` allow rules to the sandbox's writable paths,
-  so the allow rules name folders (never `Edit(*)`). `pnpm install` doesn't work in the sandbox
-  (pnpm's file locks are denied). `pnpm start` or a rebuild that replaces the engine mid-run
-  stops every run (recorded `orphaned` before the old engine exits, not counted). The worker's
-  environment is an allowlist (`workerEnv`); a new variable a worker needs goes in
-  `WORKER_VARIABLES` or `runEnv`. `CLAUDE_CODE_TMPDIR` must be a short path, or Claude Code
-  puts sandboxed commands' TMPDIR back in the shared `/tmp/claude-<uid>`. The secret scan reads
-  every object a push adds, never a diff (the push sends every commit).
+The orchestrator folds agents' doc notes in here at the end of each phase. Keep it short; where
+`docs/architecture.md` has the detail, point there.
+- **pnpm:** not on PATH here and corepack is broken, so run `npx pnpm@12.29.0 <script>` (the
+  version `packageManager` pins).
+- **Orchestrator worktrees** (sessions the main session starts, not conductor workers) live in
+  `.worktrees/<slug>` inside the main checkout (gitignored), never as sibling folders; start the
+  session inside it so transcripts carry the right `gitBranch`. Remove the worktree and its local
+  branch once its PR merges.
+- **Conductor workers** (architecture, "Runs"): each run gets a private `--no-local` clone of the
+  engine's mirror (`~/.istack/mirrors`), never a worktree, and the engine runs git only from the
+  mirror, never in the clone.
+  - The secret scan reads every object a push adds, never a diff.
+  - A variable a worker needs goes in `WORKER_VARIABLES` or `runEnv`; its environment is an
+    allowlist.
+  - `CLAUDE_CODE_TMPDIR` must be short, or Claude Code puts sandboxed commands back in the shared
+    `/tmp/claude-<uid>`.
+  - The engine pre-installs packages before the worker starts; never widen the sandbox for pnpm's
+    file locks.
+  - `--restricted` ignores the user's settings, so `--settings` must set `attribution`. Bash rules
+    split on newlines, `&&`, `;` and pipes: one command per call. A `dontAsk` denial is named only
+    in the result's `permission_denials`.
+- **Adding an agent:** it needs an adapter in `engine/src/conductor/workers.ts` plus a registry
+  entry in `.istack/agents.yaml` with `strengths:` and a rule that sends it work (or
+  `fallback_only: true`). `pnpm conductor check` enforces this.
+- **Shell locks and temp folders:** CI's Ubuntu uses uutils coreutils, whose `mkdir` can report
+  success to two racing callers, so never use `mkdir` as a lock; use an O_EXCL create (noclobber
+  in bash). On macOS bare `mktemp` ignores `TMPDIR`; give it an explicit template
+  (`"${TMPDIR:-/tmp}/x.XXXXXX"`).
+- **Fakes:** a fake that rewrites an outbox file writes a temp file and renames it into place, or a
+  reader can see it half-written (the T10 flake, #88).
+- **`ensureEngine`:** the app's `spawn` must return the real child pid: the app trusts only the
+  engine with that pid and stops it on failure.
+- **e2e ports:** `freePort` (`test-support/helpers.ts`) picks from 20000–32767, clear of the
+  engine's default and the OS's ephemeral range.
+- **Timing tests:** local timing tests are unreliable under heavy load; CI is the judge. Don't
+  pad them with sleeps.
+- **Benchmark** (architecture, "Benchmark runs"): `sandbox-exec` needs metadata reads on the
+  parent folders of what it allows; pnpm 12 takes its locks in
+  `/tmp/pnpm-store-operation-locks-<uid>`; a clean `CLAUDE_CONFIG_DIR` needs
+  `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`).
+- **Packaged app:** the engine is spawned with `ELECTRON_RUN_AS_NODE=1` from inside `app.asar`;
+  never turn off Electron's RunAsNode fuse. The engine imports only `node:` built-ins, so a
+  runtime dependency, or any repo file the engine reads at run time (like `.istack/agents.yaml`
+  and `prices.yaml`), must go in electron-builder's `files` list.
+- **Test-change guard** (details and the status-spoofing gap: architecture, Features): the `test-guard` status fails a PR
+  that modifies, renames or deletes an existing test or a check that judges tests, until the user
+  adds `tests-approved`; approval is tied to the head they labelled. Agents never add or remove
+  labels; they list test changes in the PR's Test changes section. The guard runs on
+  `workflow_run` from `main` with a write token, so it must never check out or run PR code
+  (`pull_request_target` is restricted on public repos: run 50077247395).

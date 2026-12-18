@@ -47,26 +47,68 @@ const TAIL_LINES = 30;
 // should run the suite the same way.
 export const SUITE_TIMEOUTS = ["--testTimeout=60000", "--hookTimeout=60000"];
 
-function run(command: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number) {
+/** SIGKILL to a process group; nothing if it is gone. */
+function killGroup(pid: number | undefined) {
+  try {
+    if (pid) process.kill(-pid, "SIGKILL");
+  } catch {}
+}
+
+/**
+ * Runs a command in a process group of its own, which is killed when the command exits (whatever
+ * it left behind in the group), at the timeout, or when `signal` aborts.
+ */
+export function run(
+  command: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+  signal?: AbortSignal,
+) {
   return new Promise<Run>((done) => {
     const [file = "", ...args] = command;
-    const child = spawn(file, args, { cwd, env, timeout: timeoutMs, killSignal: "SIGKILL" });
+    if (signal?.aborted) return done({ code: null, tail: "the run was stopped" });
+    const child = spawn(file, args, { cwd, env, detached: true });
+    const stop = () => killGroup(child.pid);
+    const timer = setTimeout(stop, timeoutMs);
+    signal?.addEventListener("abort", stop, { once: true });
+    child.on("exit", stop);
     let output = "";
     const keep = (chunk: Buffer) => {
       output = (output + chunk.toString()).slice(-20_000);
     };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
-    child.on("error", (error) => done({ code: null, tail: error.message }));
-    child.on("close", (code, signal) => {
+    const settle = (result: Run) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
+      done(result);
+    };
+    child.on("error", (error) => settle({ code: null, tail: error.message }));
+    child.on("close", (code, killed) => {
       const tail = output.trimEnd().split("\n").slice(-TAIL_LINES).join("\n");
-      done({ code: signal ? null : code, tail: signal ? `killed (${signal})\n${tail}` : tail });
+      settle({ code: killed ? null : code, tail: killed ? `killed (${killed})\n${tail}` : tail });
     });
   });
 }
 
+/** Commands in `cwd`: `sh` answers how one ended, `must` throws, with its output's tail, if it failed. */
+export function shell(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+  signal?: AbortSignal,
+) {
+  const sh = (command: string[]) => run(command, cwd, env, timeoutMs, signal);
+  const must = async (what: string, command: string[]) => {
+    const { code, tail } = await sh(command);
+    if (code !== 0) throw new Error(`${what} failed\n${tail}`);
+  };
+  return { sh, must };
+}
+
 /** `npx pnpm@<version>` from the checkout's packageManager, as corepack would pick it. */
-async function pnpmFromPackage(checkout: string): Promise<string[]> {
+export async function pnpmFromPackage(checkout: string): Promise<string[]> {
   const pkg = JSON.parse(await readFile(join(checkout, "package.json"), "utf8"));
   const version = /^pnpm@([\w.-]+)/.exec(pkg.packageManager ?? "")?.[1];
   return ["npx", "--yes", version ? `pnpm@${version}` : "pnpm"];
@@ -122,11 +164,7 @@ export async function validateCase(
     reason,
     seconds: Math.round((Date.now() - started) / 1000),
   });
-  const sh = (command: string[]) => run(command, checkout, env, timeoutMs);
-  const must = async (what: string, command: string[]) => {
-    const { code, tail } = await sh(command);
-    if (code !== 0) throw new Error(`${what} failed\n${tail}`);
-  };
+  const { sh, must } = shell(checkout, env, timeoutMs);
   const patch = join(golden.dir, "hidden-tests.patch");
   const pnpm = options.pnpm ?? pnpmFromPackage;
 

@@ -172,7 +172,9 @@ function waitingItem(ticket: WaitingTicket, choices: AgentChoice[]): HTMLLIEleme
     act(`send #${ticket.number} back`, () => window.istack.sendBack(keyOf(ticket))),
   );
   const actions = element("div", { className: "actions" }, approve, sendBack);
-  return item(ticket, excerpt(ticket), route, reason(ticket), actions);
+  // Why this agent and not the others, in plain words; then the routing facts.
+  const why = element("p", { className: "why", textContent: ticket.why });
+  return item(ticket, excerpt(ticket), route, why, reason(ticket), actions);
 }
 
 function approvedItem(ticket: RoutedTicket): HTMLLIElement {

@@ -28,10 +28,13 @@ process calls the engine.
   migrations and `TRANSITIONS`), `sync.ts` (GitHub issues into the store), `route.ts` (routing
   and requeueing), `approval.ts` (the approval queue and the user's decisions), `dispatch.ts`
   (claiming an approved ticket for a run), `run.ts` (`Runner`: starts, watches, stops and settles
-  runs), `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
+  runs through their agent's adapter), `worker.ts` (the worker port every adapter implements),
+  `workers.ts` (the adapters this engine has: `WORKERS`, `ADAPTERS`), `claude-adapter.ts` (the
+  Claude Code adapter: clone, launch, log, stop, PR, usage), `check.ts` (the registry check),
+  `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
   checks and push of its branch), `secrets.ts` (the secret scan of what a run pushes),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
-  `brief.ts` (the worker's brief), `cli.ts` (`pnpm conductor sync|route`).
+  `brief.ts` (the worker's brief), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/review/`: Layer 6, the AI reviewer (`pnpm review`, standalone until the conductor
   runs it) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
@@ -47,8 +50,13 @@ process calls the engine.
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
   (`record` and `mark`, with `gh` injected), `report.ts`, `cli.ts`.
 - `engine/src/bench/`: the benchmark (`docs/plans/benchmark-v1.md`), a command-line tool
-  (`node engine/src/bench/cli.ts validate|report|review`; no `package.json` script, which the test
-  guard protects). `golden.ts` (the golden case format, `readCase`/`readCases`), `validate.ts`
+  (`node engine/src/bench/cli.ts validate|run|report|review`; no `package.json` script, which the
+  test guard protects). `harness.ts` (scheduling, caps, results and ledger rows), `arms.ts` (what
+  each arm is told: iStack's routing and brief, or the control's ticket and one line),
+  `attempt.ts` (the history-free clone, a clean Claude config, claude sandboxed and watched),
+  `grading.ts` (snapshot, bundle, guard, secret scan, suite, hidden tests, leak scan),
+  `grade-sandbox.ts` (the sandbox grading runs the attempt's code in), `run-command.ts` (the `run`
+  command, apart from the CLI for tests), `golden.ts` (the golden case format, `readCase`/`readCases`), `validate.ts`
   (golden-case validation in throwaway repos), `results.ts` (the results file's schema, read and
   fold, `measureAttempt` through the ledger's reader and price table), `grade.ts` (resolved or
   not), `stats.ts` (seeded bootstrap, exact sign test), `compare.ts` (per-case pooling, ratios, the
@@ -76,6 +84,7 @@ process calls the engine.
   `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
   PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
+  `bench-*.ts` and `fake-bench-claude.ts` are the benchmark's fakes and synthetic results.
 - `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
   artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
   test-change guard),
@@ -86,6 +95,8 @@ process calls the engine.
   comment: render, find the PR, post or update), `github.ts` (the API client and the settings read
   from the workflow's environment), `post-proof.ts` (the entry point), `test-guard.ts` and
   `run-test-guard.ts` (the test-change guard and its entry point); tests in `ci/test/`.
+- `docs/`: `vision.md`, this file, `plans/` (work in progress), `design/` (mockups) and `proof/`
+  (real runs and screenshots, one folder per feature).
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 - `out/`: `pnpm package` output, the packaged `iStack.app`. Not committed. electron-builder (config
   in `package.json` under `build`) puts `dist/`, `app/static/` and `package.json` in the app's
@@ -106,7 +117,6 @@ process calls the engine.
   conductor routing (`engine/src/conductor/route.ts`), which obeys them.
 - Ledger panel: `app/src/renderer.ts`, `engine/src/server.ts` (`GET /ledger/report?window=`),
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
-
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
   runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
   When it finishes, `.github/workflows/test-guard.yml` runs from the default branch on
@@ -147,6 +157,7 @@ process calls the engine.
   tokens: per case, a throwaway repo under the temp folder holding only the base and fix commits
   (fetched by id from this checkout, which it never changes); the suite green twice and the hidden
   tests failing at the base, the hidden tests passing at the fix.
+- Benchmark runs (both arms on the golden set): `engine/src/bench/`, see "Benchmark runs" below.
 - Benchmark scoring and blinded review timer: `engine/src/bench/`, see "Benchmark results" below.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
   `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,
@@ -163,7 +174,10 @@ process calls the engine.
   Proof table and Screenshots sections come from: CI fills them in, and agents leave them alone.
 - Conductor ticket sync and routing: `engine/src/conductor/`, `engine/src/server.ts`
   (`POST /conductor/sync`, `POST /conductor/route`, `POST /conductor/requeue`),
-  `pnpm conductor sync|route`. See "Conductor" below.
+  `pnpm conductor sync|route|check`. See "Conductor" below.
+- Agents as plug-ins: the worker port (`engine/src/conductor/worker.ts`), the adapters in
+  `workers.ts`, the registry check (`check.ts`, `pnpm conductor check`) and the plain-words route
+  reason (`explainRoute`). See "Conductor", Routing, and "Runs".
 - Done check and evidence page (Layer 6, `docs/plans/reviewer-v1.md` section 4):
   `engine/src/review/`, `engine/src/server.ts` (`POST /evidence {pr}`, a JSON body so no web page can start it), `pnpm done-check --pr <n>
   [--verdict <file>] [--json]`, and the Evidence section of the app (`app/src/evidence.ts`). Plain
@@ -184,9 +198,9 @@ process calls the engine.
     or a screenshot in CI's `e2e-results` (downloaded with `gh run download` only then). Every
     named proof must check out. The word "inconclusive" anywhere in a row keeps its criterion
     inconclusive, never proven (a false inconclusive is the safe mistake).
-  - Known gap until conductor phase 4 (PR #39): the ticket is the one the PR body closes, not
-    checked against the ticket the conductor routed; a worker could name an easier ticket of the
-    same repo (TODO in `ticketProblem`, `engine/src/review/done-check.ts`).
+  - Known gap: the ticket is the one the PR body closes, not checked against the ticket the
+    conductor routed (possible since PR #39, not yet done); a worker could name an easier ticket of
+    the same repo (TODO in `ticketProblem`, `engine/src/review/done-check.ts`).
   - Screenshots: the `e2e-results` zip is capped at 50 MB before download and what gh unzips at
     200 MB and 10,000 files after; gh does the unzipping, so the second cap can't stop a zip bomb
     filling the disk while it runs, only it being read as proof.
@@ -199,6 +213,87 @@ process calls the engine.
 - Runs: the approval view's Run button (`POST /conductor/dispatch`), its Running and In review
   lists with each run's log (`GET /conductor/runs`, polled every 2 s while a run goes),
   `engine/src/conductor/dispatch.ts`, `run.ts`, `claude-worker.ts`, `brief.ts`. See "Runs" below.
+
+## Benchmark runs
+- `node engine/src/bench/cli.ts run [--cases <id,id>] [--repeats 3] [--cap-usd 600]
+  [--concurrency 2] [--attempt-usd <n>] [--attempt-minutes <n>] [--seed <n>]`. Needs
+  `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`): each attempt gets its own empty
+  `CLAUDE_CONFIG_DIR`, and Claude Code keys its stored login (the macOS Keychain entry too) to
+  that folder, so the user's login doesn't carry over (https://code.claude.com/docs/en/authentication,
+  "Credential management"). The run refuses to start without it, and without grading's sandbox
+  (macOS only, see below). Ctrl-C or SIGTERM stops it: running attempts are stopped (recorded
+  "the run was stopped" and cleaned up), grading in progress is stopped (its command's process
+  group killed, the rest skipped), nothing new starts, and the proxy is closed. Every later signal
+  is handled too, so a second Ctrl-C doesn't kill it mid-cleanup. The CLI's logic is
+  `run-command.ts`, so tests run it in-process.
+- A run's folder is `~/.istack/bench/<run-id>/` (`--root` moves it): `run.json` (seed, block order,
+  caps, model, Claude Code's version), `results.jsonl` (see below), `ledger.jsonl` (the run's own
+  ledger, one v1 row per attempt, `ticket` null), and `attempts/<case>.<arm>.r<n>.a<n>.*`: `.log`,
+  `.prompt.md`, `.out/` (its outbox), `.claude/` (its config and transcripts), and once graded
+  `.bundle` (its commits, `^base`) and `.diff`. `work/` holds clones and `grade/` the grading repos
+  while attempts run; both are removed after each attempt. `--root`, `--repo` and `--golden` must
+  be inside the home folder (refused otherwise), which the worker sandbox hides, so an attempt
+  can't read another's clone or config, the source repo's history or the hidden tests.
+- Blocks: each (case, repeat), shuffled from the seed; a block runs both arms at once, start order
+  shuffled too; `--concurrency` blocks at a time. Model pinned (`claude-opus-5-5`) for both arms.
+  Caps per ticket: the size's budget × `hard_multiplier`, across its attempts; `--attempt-*`
+  lower each attempt's. Up to `max_failed_attempts` (2) attempts per arm: a retry only when the
+  run itself failed by what the pipeline sees (no clean end, no commit, or no PR file), never by
+  the hidden tests. iStack's retry is routed again with effort high; the control's prompt gets
+  "The previous attempt failed: <reason>". The run cap is never overspent by what it schedules:
+  a block starts only if the cap, less what's spent and what running attempts may still spend
+  (their caps), covers both arms' first attempts at full cap; a retry only if it covers the
+  retry's. Caps are checked on each message, so the run cap can be overspent by about one
+  message per running attempt (an attempt's last message lands before its claude stops). The
+  $200/day cap isn't checked yet.
+- An attempt: a new repo (`git init`), one fetch of the base commit from the checkout into branch
+  `work` (no reflog of it, no FETCH_HEAD, no remote), refused if the fix commit is there or a file
+  has other links. Then the conductor's temp folder (`makeTemp`, with a neutral git identity) plus
+  a `gh` that always fails, and `claude -p` with the conductor's worker flags (`claudeArgs`:
+  sandbox, `dontAsk`, the allowed list) without WebSearch and WebFetch, and for the control
+  without `--effort`. Its environment is `runEnv` plus its own `CLAUDE_CONFIG_DIR` and
+  `protocol.allow=never`, so its git can reach no repository (push or fetch). Denied to the
+  sandbox: the run's results, ledger, `run.json` and `grade/`, everything in `~/.istack` but
+  `bench/` plus the engine's files there (or where `ISTACK_*` moves them) even before they exist,
+  and the other live attempts' Claude temp folders (session ids are picked by the harness first).
+  Watched like a conductor run: live dollars from the stream, stopped at its time or dollar cap
+  (SIGTERM to its tree, SIGKILL after 10 s). When claude ends, before anything is read or graded,
+  the conductor's sweep (`sweep` in `claude-adapter.ts`) kills its tree and any process with a file open in
+  its clone, outbox or temp folders (lsof), so a daemon it left can't change what is graded.
+  Known gap: a daemon that leaves those folders and closes every file in them survives (until
+  attempts run in containers). An
+  attempt that can't start (say, the fix is reachable) gets a `kind: "error"` line in
+  `results.jsonl` and no claude; folding ignores it.
+- Grading, after claude has ended and outside the sandbox: its branch snapshotted by `harvest`
+  into a bare repo of its own (the clone's `.git` checked first); the bundle and diff kept; the
+  test guard is `ci/test-guard.ts`'s `protectedChanges` on base..tip (so a changed test,
+  `package.json` or config fails it; the plan's "unless the ticket asked" isn't automated). Then
+  the conductor's secret scan (`scanObjects`) reads every object of base..tip; a hit voids the
+  attempt and none of its code runs. Then a fresh checkout of the tip (git outside the sandbox)
+  runs `pnpm install --frozen-lockfile` and the suite (flaky tests left out), then `git apply
+  hidden-tests.patch` and the hidden tests. Install (`--ignore-scripts`, so no lifecycle script
+  can publish what it read through the proxy), suite and hidden tests run the attempt's code, so
+  in grading's sandbox (`grade-sandbox.ts`): `sandbox-exec -p` with a profile from `deny default`
+  plus Apple's `bsd.sb` (system libraries, a few system services). Programs run only from the
+  toolchain, the system's folders, Homebrew's and the grading folder. Reads anywhere but under the
+  home folders (HOME and the user's real one) and Claude Code's temp folders, except the attempt's
+  grading folder, the node toolchain and the metadata of folders above them; never the
+  toolchain's `etc/npmrc` (under nvm the toolchain is in the home folder). Writes only in the
+  grading folder and pnpm 12's fixed lock folder `/tmp/pnpm-store-operation-locks-<uid>`. No
+  Launch Services (`open`), Apple events (`osascript`), pasteboard or nsurlsessiond, each denied
+  by name too: with `allow default` a test could `open` an app outside the sandbox. Network none,
+  but for install only through a local CONNECT proxy that allows `registry.npmjs.org:443`. Each
+  command runs in a process group of its own, killed when it exits or times out; afterwards the
+  conductor's sweep kills anything with a file open in the grading folder. Known gap: no network
+  at all in tests means a suite that serves on 127.0.0.1 (iStack's own engine tests do) fails. Each attempt gets its own HOME, TMPDIR, npm cache, pnpm store, empty
+  npmrc and `ISTACK_*` files under `grade/<attempt>/`. Claude Code's own `srt` isn't used: it
+  would be a runtime dependency of the engine. Linux has none (CI has no bwrap), so a run refuses
+  there; tests on Linux grade without it except the hostile-commit test, which runs on macOS.
+  Leak scan: the attempt's transcripts and log for the fix commit (7+ hex digits), the source PR's
+  or issue's GitHub page, or the repo's GitHub URL in a Bash command, WebFetch URL or WebSearch
+  query (not Edit or Write content, which may copy a link from the repo); a hit sets `leak` (void).
+  The reviewer verdict has no judge yet: every attempt is `unknown`, so none is resolved until
+  phase 3's judge exists.
 
 ## Benchmark results
 - `results.jsonl` beside a bench run's own ledger, never in the repo (the synthetic dry run in
@@ -261,11 +356,12 @@ process calls the engine.
   date checked). A model missing from it makes `record` fail.
 - A streamed message appears on several transcript lines with the same `message.id`; it is
   counted once.
-- Gotcha: Claude Code takes `gitBranch` from the folder a session was launched in, so worker
-  sessions launched from a folder that isn't a repo show `HEAD` on every line, even after they `cd`
-  into the worktree. Until the conductor starts workers inside their worktree, attribution uses
-  `--transcript` and a time window (`--from`/`--to`). When the branch search finds nothing,
-  `record` fails and says so; it never writes a zero-token row.
+- Gotcha: Claude Code takes `gitBranch` from the folder a session was launched in, so a session
+  launched outside its worktree shows `HEAD` on every line, even after it `cd`s in. For those,
+  `pnpm ledger record` takes `--transcript` and a time window (`--from`/`--to`). Conductor runs
+  start claude in their clone and write their own row from the session's transcript (see "Runs",
+  End). When the branch search finds nothing, `record` fails and says so; it never writes a
+  zero-token row.
 - Not counted yet: side calls Claude Code logs outside the session's `.jsonl` files (for example
   compaction, in `subagents/model-calls/*.jsonl.record`).
 
@@ -319,18 +415,32 @@ process calls the engine.
   - Then the first rule under `routing:` whose `match` fits (each named label equals one of its
     values; `{}` fits any ticket) gives agent and model. An agent that can't take work sends the
     ticket to the rule's fallback: switched off in settings (`agent.<name>=off`), off in the
-    registry with no setting, or with no adapter (`ADAPTERS`; only `claude-code` in v1). If the
-    fallback can't either, the ticket goes to `needs_user`.
+    registry with no setting, or with no adapter (`ADAPTERS` in `workers.ts`, or the runner's
+    `adapters`; only `claude-code` today). If the fallback can't either, the ticket goes to
+    `needs_user`.
   - Effort: high for a retry or high risk; low only for risk low and complexity low, at any
     routable size (no `complexity:` label is not low); otherwise the user's `effort=` (medium
     when unset), except that a default of low gives medium there: low never applies outside risk
     low and complexity low. No rule raises effort for high complexity; that is a judgment call
-    (the user raises it at approval). Never above high. Retries come in phase 4
-    (`decideRoute`'s `retry`).
+    (the user raises it at approval). Never above high. A retry (`decideRoute`'s `retry`) is
+    routed by the Runner after a counted failure (see "Runs", End).
   - The reason says it all in one line: the labels the rule matched, the rule and its pick, why
     an agent was passed over, the fallback, the effort and why, and the budget. E.g. "type docs,
     size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet → fallback
     claude-code/default; effort medium (default); budget 45 min, $10".
+  - The approval queue adds `why` to each waiting ticket (`explainRoute`): in plain words, what
+    the rule matched the ticket as, the pick and the rule, the agent's strength (its
+    `strengths:`), the fallback, and why each other agent got nothing. E.g. "A small docs ticket →
+    claude-code/default (claude-opus-5-5), the fallback of rule small-mechanical-to-cheap: that
+    rule prefers codex/cheap (sol), but codex has no adapter yet. docs is one of claude-code's
+    strengths. Not devin: devin is off in the registry." Worked out when the queue is read, never
+    stored; a reassigned ticket says "You picked …". The app shows it above the reason.
+  - The registry check (`pnpm conductor check`, `checkRegistry` in `check.ts`; a test runs it
+    on the repo's registry): every agent lists `strengths:`; every enabled agent has a rule that
+    sends it work, or says `fallback_only: true` and a rule falls back to it; every rule names
+    known agents and models (the loader's own check). An enabled agent with no adapter is a
+    warning (its tickets fall back, as today: codex), and a failure when one of its rules falls
+    back to an agent that can't run either.
   - Stale routes: in the same pass, an `awaiting_approval` ticket whose type, risk, size or
     complexity differs from its route's `labels` (or whose route has none, from before migration
     4) is routed again, which drops the user's reassignment or effort change; it is counted in
@@ -391,6 +501,16 @@ process calls the engine.
     there until then.
 
 ## Runs
+- The worker port (`worker.ts`): every agent runs through a `WorkerAdapter`, whose `run` gives a
+  `WorkerRun`: `start` (its isolation and the agent; resolves once running, with a promise for
+  its end), `stop`, `kill`, `recover` (a run a gone engine left), `settle` (stop what it left
+  before anything is read), `outcome` (its failure and denied actions), `pr`, `discard` and
+  `usage` (for the ledger row). The Runner (`run.ts`) owns budgets, the log, recording and the
+  ticket's next state; the adapter owns everything about its agent, isolation included. Claude
+  Code's (`claude-adapter.ts`) makes the private clone below; an agent with its own VM makes
+  none. The Runner takes its adapters from `RunnerDeps.adapters` (default `WORKERS`), and routing
+  counts an agent with none as unable to take work. `engine/test/conductor-worker-port.test.ts`
+  plugs in a fake second agent this way.
 - Start (`POST /conductor/dispatch`, the Run button): explicit, never on approve. The engine
   `gh issue view`s the issue (facts, body, author), upserts its facts and body, then `claimRun`
   (`dispatch.ts`) in one `onTicket` transaction (`BEGIN IMMEDIATE`, so of several dispatchers
@@ -411,6 +531,22 @@ process calls the engine.
   excerpt (`bodies`, migration 5). The queue shows the excerpt, and its `version` is 8 hex of
   the route's version then 8 of the body's hash, so approving after either changed is refused,
   naming which; approving records the body hash approved.
+- Pre-install (`preinstall` in `claude-adapter.ts`): after the clone and before claude starts,
+  the engine runs `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile` in the
+  clone, on the base tree, outside the sandbox (pnpm's file locks are denied inside it).
+  - Only a lockfile whose every `resolution:` is pnpm's one-line integrity-pinned form from the
+    npm registry (`lockfileRefusal`): a tarball from another host, a git repo, a local folder or
+    an unreadable form is refused, logged, and nothing is installed. No lockfile, no install.
+  - Its own environment (`preinstallEnv`): the worker's (`runEnv`: allowlisted variables, the
+    empty npmrc, the repo's pinned pnpm, caches and the store in the run's temp folder) minus
+    every `CLAUDE_*` variable, with HOME the run's temp folder (no `~/.ssh`, `~/.npmrc`),
+    `GIT_ALLOW_PROTOCOL=https`, `GIT_SSH_COMMAND=false`, `GIT_TERMINAL_PROMPT=0`, and
+    `pnpm_config_package_import_method=copy` (no file is a hardlink into any store).
+  - Owned: it runs in its own process group, killed at 10 minutes, or by `stop()` (a budget
+    stop or the engine shutting down); after a stop claude never starts (the Runner now stops a
+    run that is still starting, recorded `unstarted`).
+  - A failed install is logged and the run goes on; the brief's "Packages:" line says what
+    happened. Proof: `docs/proof/worker-preinstall/` and `conductor-preinstall.test.ts`.
 - Isolation (`isolation.ts`, the Claude Code adapter's; `isolatedClone` is the one call, so an
   agent that brings its own machine can skip it). The engine never touches the user's checkout
   and needs none, so the packaged app runs workers too. Beside the ticket store (`~/.istack`):
@@ -518,7 +654,7 @@ process calls the engine.
   5. The body, with closing keywords for any other issue dropped (the reference stays) and
      "Closes #N" added if it lacks it, is written beside the log (`.pr-body.md`, 0600), then
      `gh pr create -R <repo> --head <branch> --title … --body-file …`. No labels.
-- Supervision (`run.ts`): every 5 s, and on each streamed assistant message, the run's minutes
+- Supervision (`run.ts`, with the adapter reporting dollars): every 5 s, and on each streamed assistant message, the run's minutes
   and dollars (the stream's usage priced by `.istack/prices.yaml`; if the prices can't load the
   log says so once, and the time budget and `--max-budget-usd` still hold) are checked against
   the budget × `hard_multiplier`; past either, the run is stopped (`killed`). A stop finds
@@ -576,9 +712,9 @@ process calls the engine.
   put data in a URL (and the brief's issue text could ask for that); a sandboxed command can
   publish through the npm registry if it finds a token; a process that detaches and holds no file in the clone or temp
   folder outlives the run (probe 9: a detached `sleep` did); and `pnpm install` fails inside the
-  sandbox (pnpm can't take its file locks there), so a worker can run only what the repo can run
-  without installing (in the real run on #59, `pnpm lint` found no `biome`, and Alfred's shell
-  tests' `mktemp -d` got the macOS per-user temp folder, which the sandbox denies). The secret scan catches mistakes and the obvious, not a determined worker.
+  sandbox (pnpm can't take its file locks there), so the engine installs the packages before the
+  worker starts (Start, the pre-install) and a worker can't change them (in the real run on #59,
+  before the pre-install, `pnpm lint` found no `biome`). The secret scan catches mistakes and the obvious, not a determined worker.
   The sandbox limits a hostile worker but isn't a boundary (Claude Code's docs say so). A
   container would be.
 
@@ -632,6 +768,13 @@ process calls the engine.
 - Proof: `docs/proof/reviewer-core/`.
 
 ## Invariants and boundaries
+- Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the
+  attempt's branch; opened by the engine's login or the vendor's app, never with a token the
+  worker can read; never for a stopped or failed run; no labels; its body closes only the run's
+  own issue. Before a push the adapter scans every object for secrets and checks the history
+  descends from the base. Whatever the adapter did, the Runner scans the PR's diff and body as
+  GitHub shows them (`gh pr diff`, `gh pr view`) and fails the run on a hit, so the ticket never
+  goes to `in_review`; a PR gh can't show is logged, not failed.
 - The engine owns state; the app never reads or writes the settings file itself.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
@@ -665,6 +808,9 @@ process calls the engine.
 - The engine finds `.istack/agents.yaml` in the nearest folder above its code that holds a
   `package.json`: the repo, or `app.asar` in the packaged app (electron-builder's `files` list
   carries it).
+- Workflows: every action is pinned to a commit SHA, each job gets the least permissions it needs,
+  no secrets, and each CI piece has its own workflow file, so parallel work doesn't collide in
+  `ci.yml`. A workflow change gets a fresh-eyes review before merge.
 - `proof.yml` runs from the default branch on `workflow_run`, with a write token
   (`actions: read`, `pull-requests: write`, nothing else). It never checks out or runs PR code: it
   checks out the default branch for `ci/` and reads the PR's run only through the API. Job, step
