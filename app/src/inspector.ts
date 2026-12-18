@@ -103,7 +103,16 @@ function waitingBody(ticket: WaitingTicket): HTMLElement[] {
     label("What you're approving"),
     element("p", { textContent: ticket.excerpt || "(the issue has no body)" }),
   );
-  return [ask, ...routed(ticket, "Press A to approve, or S to send it back.")];
+  const [box, ...rest] = routed(ticket, "Press A to approve, or S to send it back.");
+  // The plain words lead the reason box (B's warmth); the routing facts follow, smaller.
+  if (box && ticket.why) {
+    const plain = testid(
+      element("p", { className: "plain", textContent: ticket.why }),
+      "inspector-why",
+    );
+    box.querySelector(".lab")?.after(plain);
+  }
+  return [ask, ...(box ? [box] : []), ...rest];
 }
 
 function runBody(view: RunView, live: boolean): HTMLElement[] {

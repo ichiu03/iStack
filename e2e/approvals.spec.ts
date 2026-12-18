@@ -90,6 +90,7 @@ test("the inspector shows the selected ticket's reason, risk, size and effort", 
   await expect(inspector.getByTestId("inspector-reason")).toHaveText(
     storedTicket(21)?.route?.reason as string,
   );
+  await expect(inspector.getByTestId("inspector-why")).not.toBeEmpty(); // the plain words
   await expect(inspector.getByTestId("inspector-risk")).toHaveText("low");
   await expect(inspector.getByTestId("inspector-size")).toHaveText("S");
   await expect(inspector.getByTestId("inspector-effort")).toHaveText("low");

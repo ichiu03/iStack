@@ -795,6 +795,17 @@ button.pill {
   max-width: 100%;
 }
 
+.ticket .why {
+  margin: var(--s2) 0 0;
+  font-size: var(--text-sm);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.ticket .why:empty {
+  display: none;
+}
+
 .reason-line {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -962,6 +973,16 @@ button.go:hover:enabled {
   font-size: var(--text-sm);
   line-height: 1.55;
   overflow-wrap: anywhere;
+}
+
+.reason .plain {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.reason .plain + p {
+  color: var(--muted);
+  font-size: var(--text-xs);
 }
 
 .reason.stop {
@@ -1136,7 +1157,7 @@ button.go:hover:enabled {
   color: var(--ink);
 }
 
-.zero p {
+.insp .zero p {
   margin: var(--s1) 0 0;
 }
 

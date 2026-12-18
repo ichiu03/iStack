@@ -234,8 +234,8 @@ function waitingItem(ticket: WaitingTicket, choices: AgentChoice[]): HTMLLIEleme
   sendBack.dataset.key = "s";
   const actions = element("div", { className: "actions" }, approve, sendBack);
   // Why this agent and not the others, in plain words; then the routing facts.
-  const why = element("p", { className: "why", textContent: ticket.why });
-  return item(ticket, excerpt(ticket), route, why, reason(ticket), actions);
+  const plain = element("p", { className: "why", textContent: ticket.why });
+  return item(ticket, excerpt(ticket), route, plain, reason(ticket), actions);
 }
 
 async function unapprove(ticket: RoutedTicket): Promise<void> {
