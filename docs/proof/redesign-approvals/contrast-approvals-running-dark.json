@@ -14,6 +14,10 @@
       "ratio": 5.393660190793885
     },
     {
+      "what": "span \"Log\"",
+      "ratio": 5.393660190793885
+    },
+    {
       "what": "dt \"Agent\"",
       "ratio": 5.393660190793885
     },
@@ -35,10 +39,6 @@
     },
     {
       "what": "dt \"Branch\"",
-      "ratio": 5.393660190793885
-    },
-    {
-      "what": "span \"Log\"",
       "ratio": 5.393660190793885
     },
     {
@@ -106,14 +106,6 @@
       "ratio": 6.964918628478342
     },
     {
-      "what": "span \"run ichiu03/iStack#21/1: claud\"",
-      "ratio": 6.964918628478342
-    },
-    {
-      "what": "span \"started: claude-opus-5-5, sess\"",
-      "ratio": 6.964918628478342
-    },
-    {
       "what": "span \"feature\"",
       "ratio": 6.964918628478342
     },
@@ -123,6 +115,10 @@
     },
     {
       "what": "span \"size L\"",
+      "ratio": 6.964918628478342
+    },
+    {
+      "what": "span \"pre-install: the repo has no p\"",
       "ratio": 6.964918628478342
     },
     {
@@ -202,10 +198,6 @@
       "ratio": 12.53758145498682
     },
     {
-      "what": "span \"working on #21\"",
-      "ratio": 12.53758145498682
-    },
-    {
       "what": "button \"Sync\"",
       "ratio": 13.702890598826475
     },
@@ -214,11 +206,31 @@
       "ratio": 13.702890598826475
     },
     {
+      "what": "p \"A feature ticket no earlier ru\"",
+      "ratio": 13.702890598826475
+    },
+    {
       "what": "button \"Send back\"",
       "ratio": 13.702890598826475
     },
     {
       "what": "a \"#21 Fix a typo in the README\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "span \"pre-install: the repo has no p\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "span \"run ichiu03/iStack#21/1: claud\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "span \"started: claude-opus-5-5, sess\"",
+      "ratio": 13.702890598826475
+    },
+    {
+      "what": "span \"working on #21\"",
       "ratio": 13.702890598826475
     },
     {

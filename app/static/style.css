@@ -977,7 +977,6 @@ button.go:hover:enabled {
 
 .reason .plain {
   color: var(--ink);
-  font-weight: 600;
 }
 
 .reason .plain + p {

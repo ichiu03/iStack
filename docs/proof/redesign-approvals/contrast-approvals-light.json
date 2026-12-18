@@ -130,6 +130,10 @@
       "ratio": 5.896341346186123
     },
     {
+      "what": "p \"type docs, size S → codex/chea\"",
+      "ratio": 5.896341346186123
+    },
+    {
       "what": "span \"J K move\"",
       "ratio": 5.896341346186123
     },
@@ -210,11 +214,15 @@
       "ratio": 15.544131288224841
     },
     {
-      "what": "p \"type docs, size S → codex/chea\"",
+      "what": "p \"A small docs ticket → claude-c\"",
       "ratio": 15.544131288224841
     },
     {
       "what": "a \"#21 Fix a typo in the README\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "p \"A small docs ticket → claude-c\"",
       "ratio": 16.65278814400317
     },
     {
@@ -223,6 +231,10 @@
     },
     {
       "what": "a \"#22 Show the ledger total in t\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "p \"A feature ticket no earlier ru\"",
       "ratio": 16.65278814400317
     },
     {
