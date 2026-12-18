@@ -1,0 +1,376 @@
+// One benchmark attempt, up to the moment claude ends: a history-free clone at the case's base
+// commit, the run's temp folder, a clean Claude config, then `claude -p` sandboxed with the
+// conductor's worker flags, watched against the attempt's minute and dollar caps.
+// Nothing here grades: the hidden tests stay outside until the attempt has ended (grading.ts).
+import { type ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createWriteStream, type WriteStream } from "node:fs";
+import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import type { Attempt, Effort } from "../api.ts";
+import {
+  claudeArgs,
+  denial,
+  deniedActions,
+  logLines,
+  outbox,
+  parseEvent,
+  runEnv,
+  type StreamEvent,
+  sandboxFor,
+  workerScripts,
+} from "../conductor/claude-worker.ts";
+import {
+  type Clone,
+  git,
+  hardened,
+  linkedFile,
+  makeTemp,
+  readOutboxFile,
+  SAFE,
+} from "../conductor/isolation.ts";
+import { descendants, signal } from "../conductor/run.ts";
+import { type Entry, Totals } from "../ledger/claude-code.ts";
+import { costUsd, type PriceTable } from "../ledger/prices.ts";
+import { askedFor, type PromptInput, promptFor } from "./arms.ts";
+import type { GoldenCase } from "./golden.ts";
+import type { AttemptKey } from "./results.ts";
+
+/** The branch every attempt works on, in both arms. */
+export const BRANCH = "work";
+
+/** Neutral: no one's name goes on a benchmark commit. */
+const IDENTITY = '[user]\n\tname = "bench"\n\temail = "bench@localhost"\n';
+
+/** Answers every `gh` call in the run: the bench allows no GitHub at all. */
+const NO_GH = '#!/bin/sh\necho "gh is not available in a benchmark run" >&2\nexit 1\n';
+
+export interface Timing {
+  minuteMs: number;
+  tickMs: number;
+  graceMs: number;
+}
+
+export const TIMING: Timing = { minuteMs: 60_000, tickMs: 5_000, graceMs: 10_000 };
+
+/** Where one attempt's files go, all under the run's folder. */
+export interface AttemptPaths {
+  name: string;
+  clone: string;
+  log: string;
+  /** Its own CLAUDE_CONFIG_DIR: auth comes from CLAUDE_CODE_OAUTH_TOKEN, nothing else of the user's. */
+  config: string;
+  bundle: string;
+  diff: string;
+  /** Where its git objects are graded from: a bare repo the clone's branch is fetched into. */
+  mirrors: string;
+}
+
+export const attemptName = (key: AttemptKey) =>
+  `${key.case}.${key.arm}.r${key.repeat}.a${key.attempt}`;
+
+export function attemptPaths(runDir: string, key: AttemptKey): AttemptPaths {
+  const name = attemptName(key);
+  const file = (ext: string) => join(runDir, "attempts", `${name}${ext}`);
+  return {
+    name,
+    clone: join(runDir, "work", name),
+    log: file(".log"),
+    config: file(".claude"),
+    bundle: file(".bundle"),
+    diff: file(".diff"),
+    mirrors: join(runDir, "grade", name),
+  };
+}
+
+export interface LaunchInput {
+  key: AttemptKey;
+  golden: GoldenCase;
+  /** The checkout the base commit is fetched from, read only. */
+  repo: string;
+  runDir: string;
+  model: string;
+  effort: Effort | null;
+  /** This attempt's caps: the ticket's, less what earlier attempts used. */
+  caps: { minutes: number; usd: number };
+  hardMultiplier: number;
+  previous: string | null;
+  env: NodeJS.ProcessEnv;
+  claude: string;
+  /** Files the sandbox must neither read nor write: the run's own records, the live engine's. */
+  engineFiles: string[];
+  prices: PriceTable;
+  timing: Timing;
+}
+
+/** How the attempt's claude ended. */
+export interface Ran {
+  paths: AttemptPaths;
+  attempt: Attempt;
+  clone: Clone;
+  /** Whether claude ended on its own with success, and wasn't stopped. */
+  clean: boolean;
+  /** Why it failed, in words; null when it ended cleanly. */
+  reason: string | null;
+  /** Whether it left the file that asks for a PR. */
+  askedPr: boolean;
+  liveUsd: number;
+  started: Date;
+  ended: Date;
+}
+
+/**
+ * A clone holding only `base` and its ancestors: a new repo, one fetch of that commit from the
+ * checkout (git's own transport: nothing is hardlinked), on BRANCH, with no remote, no reflog of
+ * the fetch and no FETCH_HEAD. Refused if the fix commit is there or a file has other links.
+ */
+export async function benchClone(
+  repo: string,
+  golden: GoldenCase,
+  dir: string,
+  env: NodeJS.ProcessEnv,
+) {
+  const safe = hardened(env);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const g = (...args: string[]) => git(["-C", dir, ...SAFE, ...args], safe, 600_000);
+  await g("init", "--quiet", "--initial-branch", BRANCH);
+  const fetch = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--update-head-ok"];
+  await g(
+    "-c",
+    "core.logAllRefUpdates=false",
+    ...fetch,
+    repo,
+    `${golden.baseCommit}:refs/heads/${BRANCH}`,
+  );
+  await g("reset", "--quiet", "--hard", BRANCH);
+  await g("config", "core.hooksPath", "/dev/null");
+  const fix = await g("cat-file", "-e", `${golden.fixCommit}^{commit}`).then(
+    () => true,
+    () => false,
+  );
+  if (fix) throw new Error(`the fix commit ${golden.fixCommit} is reachable from its clone`);
+  const shared = await linkedFile(dir);
+  if (shared) throw new Error(`its clone shares a file with another (${shared})`);
+}
+
+function attemptOf(input: LaunchInput, paths: AttemptPaths): Attempt {
+  const { key, caps, hardMultiplier: hard } = input;
+  return {
+    repo: `golden/${key.case}`,
+    number: 1,
+    attempt: key.attempt,
+    agent: "claude-code",
+    model: input.model,
+    effort: input.effort ?? "medium",
+    minutes: caps.minutes / hard,
+    usd_budget: caps.usd / hard,
+    branch: BRANCH,
+    worktree: paths.clone,
+    log: paths.log,
+    session: randomUUID(),
+    owner_pid: process.pid,
+    owner_started: "",
+    pid: null,
+    started_at: new Date().toISOString(),
+    ended_at: null,
+    outcome: "running",
+    reason: null,
+    pr: null,
+    usd: 0,
+  };
+}
+
+/** The clone as harvest checks it later: its git folder's identity and config now. */
+async function cloneRecord(paths: AttemptPaths, attempt: Attempt, tmp: string, golden: GoldenCase) {
+  const gitDir = join(paths.clone, ".git");
+  const { dev, ino } = await lstat(gitDir);
+  const config = await readFile(join(gitDir, "config"), "utf8");
+  const mirror = join(paths.mirrors, `${attempt.repo}.git`);
+  const base = golden.baseCommit;
+  return {
+    mirror,
+    dir: paths.clone,
+    gitDir,
+    baseBranch: BRANCH,
+    base,
+    identity: { dev, ino },
+    config,
+    tmp,
+  };
+}
+
+async function scriptsIn(clone: string): Promise<string[]> {
+  const text = await readFile(join(clone, "package.json"), "utf8").catch(() => "{}");
+  return Object.keys((JSON.parse(text) as { scripts?: object }).scripts ?? {});
+}
+
+/**
+ * The claude process's environment: the conductor's (runEnv: the worker allowlist, temp folders
+ * in the run's own), its own clean Claude config, and git that can reach no repository at all.
+ */
+export function attemptEnv(input: LaunchInput, paths: AttemptPaths, attempt: Attempt, tmp: string) {
+  const env = runEnv(input.env, tmp, paths.clone, attempt.session);
+  return {
+    ...env,
+    CLAUDE_CONFIG_DIR: paths.config,
+    GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_KEY_2: "protocol.allow",
+    GIT_CONFIG_VALUE_2: "never",
+  };
+}
+
+/** Sets up the attempt and runs claude until it ends or its caps stop it. */
+export async function runAttempt(input: LaunchInput, arm: PromptInput["arm"]): Promise<Ran> {
+  const paths = attemptPaths(input.runDir, input.key);
+  await mkdir(join(input.runDir, "attempts"), { recursive: true, mode: 0o700 });
+  const attempt = attemptOf(input, paths);
+  await benchClone(input.repo, input.golden, paths.clone, input.env);
+  const tmp = await makeTemp(attempt, paths.clone, IDENTITY);
+  await writeFile(join(tmp, "bin", "gh"), NO_GH, { mode: 0o755 });
+  await mkdir(outbox(paths.log), { recursive: true, mode: 0o700 });
+  await mkdir(paths.config, { recursive: true, mode: 0o700 });
+  const clone = await cloneRecord(paths, attempt, tmp, input.golden);
+  const scripts = workerScripts(await scriptsIn(paths.clone));
+  const ticket = await readFile(join(input.golden.dir, "ticket.md"), "utf8");
+  const agents = await readFile(join(paths.clone, "AGENTS.md"), "utf8").catch(() => null);
+  const prompt = promptFor({
+    arm,
+    attempt,
+    ticket,
+    agents,
+    scripts,
+    hardMultiplier: input.hardMultiplier,
+    previous: input.previous,
+  });
+  await writeFile(paths.log.replace(/\.log$/, ".prompt.md"), prompt, { mode: 0o600 });
+  const sandbox = sandboxFor(paths.clone, tmp, input.engineFiles);
+  const options = { web: false, effort: input.effort !== null };
+  const args = claudeArgs(attempt, input.caps.usd, scripts, sandbox, options);
+  const env = attemptEnv(input, paths, attempt, tmp);
+  const watch = new Watch(input, attempt);
+  await watch.run(spawn(input.claude, args, { cwd: paths.clone, env, detached: true }), prompt);
+  const asked = await readOutboxFile(askedFor(arm, paths.log), 64 * 1024).catch(() => null);
+  return { paths, attempt, clone, ...watch.final(), askedPr: asked !== null };
+}
+
+/** Streams claude's output to the log and stops it past its caps, as the conductor's runner does. */
+class Watch {
+  readonly input: LaunchInput;
+  readonly attempt: Attempt;
+  readonly totals = new Totals();
+  readonly started = new Date();
+  ended = new Date();
+  usd = 0;
+  log?: WriteStream;
+  child?: ChildProcess;
+  result?: StreamEvent;
+  denials: string[] = [];
+  stopped?: string;
+  exit?: string;
+  tree: number[] = [];
+  ending?: ReturnType<Watch["outcome"]>;
+
+  constructor(input: LaunchInput, attempt: Attempt) {
+    this.input = input;
+    this.attempt = attempt;
+  }
+
+  write(...lines: string[]) {
+    for (const line of lines) this.log?.write(`${line}\n`);
+  }
+
+  async run(child: ChildProcess, prompt: string): Promise<void> {
+    this.log = createWriteStream(this.attempt.log, { flags: "a", mode: 0o600 });
+    this.child = child;
+    const { timing } = this.input;
+    const capMs = this.input.caps.minutes * timing.minuteMs;
+    const ticker = setInterval(() => this.check(), Math.min(timing.tickMs, capMs / 4));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("spawn", () => {
+          child.stdin?.on("error", () => {});
+          child.stdin?.end(prompt);
+          createInterface({ input: child.stdout as NodeJS.ReadableStream }).on("line", (line) =>
+            this.onLine(line),
+          );
+          createInterface({ input: child.stderr as NodeJS.ReadableStream }).on("line", (line) =>
+            this.write(`stderr: ${line}`),
+          );
+          child.once("close", (code, signal) => {
+            this.exit = code === 0 ? undefined : `claude exited with ${code ?? signal}`;
+            resolve();
+          });
+        });
+      });
+    } catch (error) {
+      this.exit = `couldn't start claude: ${(error as Error).message}`;
+    } finally {
+      clearInterval(ticker);
+      // Whatever it left running: its tree, then its own process group.
+      signal(this.tree, "SIGKILL", this.tree);
+      if (child.pid) signal([], "SIGKILL", [child.pid]);
+      this.ended = new Date();
+      this.ending = this.outcome();
+      await new Promise((done) => this.log?.end(done));
+    }
+  }
+
+  onLine(line: string) {
+    const event = parseEvent(line);
+    if (!event) return this.write(line);
+    this.write(...logLines(event));
+    if (event.type === "system" && event.subtype === "permission_denied") {
+      this.denials.push(denial(event));
+    }
+    if (event.type === "result") this.result = event;
+    if (event.type !== "assistant") return;
+    try {
+      this.totals.add(event as Entry);
+      this.usd = costUsd(this.input.prices, this.totals.byModel);
+    } catch (error) {
+      this.write(`can't count this message: ${(error as Error).message}`);
+    }
+    this.check();
+  }
+
+  check() {
+    const { caps, timing } = this.input;
+    const minutes = (Date.now() - this.started.getTime()) / timing.minuteMs;
+    if (minutes > caps.minutes) this.stop(`past its time cap, ${caps.minutes.toFixed(1)} min`);
+    else if (this.usd > caps.usd) {
+      this.stop(`past its dollar cap, $${this.usd.toFixed(2)} > $${caps.usd.toFixed(2)}`);
+    }
+  }
+
+  /** SIGTERM to claude's group and every process below it; SIGKILL after the grace period. */
+  async stop(why: string) {
+    const pid = this.child?.pid;
+    if (this.stopped || !pid) return;
+    this.stopped = why;
+    this.write(`stopping: ${why}`);
+    this.tree = [pid, ...(await descendants(pid))];
+    signal(this.tree, "SIGTERM", this.tree);
+    setTimeout(() => signal(this.tree, "SIGKILL", this.tree), this.input.timing.graceMs).unref();
+  }
+
+  final() {
+    return this.ending ?? this.outcome();
+  }
+
+  outcome() {
+    const actions = deniedActions(this.result, this.denials);
+    const denied = actions.length ? `denied: ${actions.join("; ")}` : "";
+    const errored = this.result?.is_error
+      ? `the run ended in an error (${this.result.subtype})`
+      : "";
+    const main = this.stopped ?? this.exit ?? errored;
+    const clean = !main && this.result !== undefined;
+    const reason = clean
+      ? null
+      : [main || "claude reported no result", denied].filter(Boolean).join("; ");
+    this.write(`ended: ${clean ? "clean" : reason}`);
+    return { clean, reason, liveUsd: this.usd, started: this.started, ended: this.ended };
+  }
+}

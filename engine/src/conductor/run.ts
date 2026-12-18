@@ -120,7 +120,7 @@ const id = (attempt: Attempt) => `${attempt.repo}#${attempt.number}/${attempt.at
 const message = (error: unknown) => (error as Error).message;
 
 /** Signals each pid, and each as a process group; one that is gone, or not ours, is skipped. */
-function signal(pids: number[], name: NodeJS.Signals, groups: number[] = []): void {
+export function signal(pids: number[], name: NodeJS.Signals, groups: number[] = []): void {
   for (const target of [...pids, ...groups.map((pid) => -pid)]) {
     try {
       process.kill(target, name);
@@ -158,7 +158,7 @@ async function isRealFolder(path: string): Promise<boolean> {
 }
 
 /** Every process below `pid`, by parent pid: Claude Code's Bash commands sit in other groups. */
-async function descendants(pid: number): Promise<number[]> {
+export async function descendants(pid: number): Promise<number[]> {
   const table = await run("ps", ["-A", "-o", "pid=", "-o", "ppid="], process.env).catch(() => "");
   const children = new Map<number, number[]>();
   for (const line of table.split("\n")) {

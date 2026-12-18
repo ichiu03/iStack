@@ -19,3 +19,12 @@ node test-support/bench-synth-cli.ts <dir>
 node engine/src/bench/cli.ts report --results <dir>/results.jsonl --out report.md
 node engine/src/bench/cli.ts review --results <dir>/results.jsonl --golden <dir>/golden
 ```
+
+## Phase 2: harness and isolation
+- `harness/`: the e2e proofs against a fake `claude` (`engine/test/bench-harness.test.ts`), and
+  `mutate.py`, which breaks each guarded piece in turn (the decoy, the history-free clone, the
+  push block, the `gh` block, the clean config, the run cap, the leak scan, the attempt caps,
+  hidden tests only after the run), runs the test that should catch it and restores the file.
+  `mutate.out` is its output: every mutant fails its test. Re-run with
+  `python3 docs/proof/benchmark-v1/harness/mutate.py [name …]` from a clean tree.
+- `smoke/`: the one real smoke run (one case, one repeat, both arms, $5 cap), see its README.

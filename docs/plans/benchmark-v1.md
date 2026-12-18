@@ -324,6 +324,11 @@ repeats.
 - `research_notes/iStack software factory landscape/08_measurement_benchmarks.md`
 
 ## Log
+- 2026-12-18: Phase 2 harness built (#77): `node engine/src/bench/cli.ts run`. The isolation proofs
+  run e2e against a fake `claude` (`engine/test/bench-harness.test.ts`). Not yet: the reviewer
+  judge (every verdict is `unknown`), the $200/day check, and driving arm (a) through the
+  conductor's ticket store and Runner (it reuses their routing, brief, flags, sandbox and clone
+  checks instead, since the Runner pushes and opens PRs on GitHub).
 - 2026-12-17: Plan drafted. The repo has 17 merged PRs, about 8–10 of them usable as golden
   cases, so the first run waits for conductor phase 5's tickets. The ledger's review minutes are
   null on every row so far, so the primary metric needs the bench review timer (phase 3).

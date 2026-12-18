@@ -47,7 +47,7 @@ const TAIL_LINES = 30;
 // should run the suite the same way.
 export const SUITE_TIMEOUTS = ["--testTimeout=60000", "--hookTimeout=60000"];
 
-function run(command: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number) {
+export function run(command: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number) {
   return new Promise<Run>((done) => {
     const [file = "", ...args] = command;
     const child = spawn(file, args, { cwd, env, timeout: timeoutMs, killSignal: "SIGKILL" });
@@ -65,8 +65,18 @@ function run(command: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs: 
   });
 }
 
+/** Commands in `cwd`: `sh` answers how one ended, `must` throws, with its output's tail, if it failed. */
+export function shell(cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number) {
+  const sh = (command: string[]) => run(command, cwd, env, timeoutMs);
+  const must = async (what: string, command: string[]) => {
+    const { code, tail } = await sh(command);
+    if (code !== 0) throw new Error(`${what} failed\n${tail}`);
+  };
+  return { sh, must };
+}
+
 /** `npx pnpm@<version>` from the checkout's packageManager, as corepack would pick it. */
-async function pnpmFromPackage(checkout: string): Promise<string[]> {
+export async function pnpmFromPackage(checkout: string): Promise<string[]> {
   const pkg = JSON.parse(await readFile(join(checkout, "package.json"), "utf8"));
   const version = /^pnpm@([\w.-]+)/.exec(pkg.packageManager ?? "")?.[1];
   return ["npx", "--yes", version ? `pnpm@${version}` : "pnpm"];
@@ -122,11 +132,7 @@ export async function validateCase(
     reason,
     seconds: Math.round((Date.now() - started) / 1000),
   });
-  const sh = (command: string[]) => run(command, checkout, env, timeoutMs);
-  const must = async (what: string, command: string[]) => {
-    const { code, tail } = await sh(command);
-    if (code !== 0) throw new Error(`${what} failed\n${tail}`);
-  };
+  const { sh, must } = shell(checkout, env, timeoutMs);
   const patch = join(golden.dir, "hidden-tests.patch");
   const pnpm = options.pnpm ?? pnpmFromPackage;
 

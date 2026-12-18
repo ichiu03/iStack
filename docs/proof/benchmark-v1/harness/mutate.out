@@ -1,0 +1,9 @@
+decoy: exit 1 × leaves the real ~/.istack as it was 33ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+fix-reachable: exit 1 × leaves the fix commit unreachable and no trace of where the base came from 115ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+push: exit 1 × denies git push and gh, by rule and in fact 90ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+gh: exit 1 × denies git push and gh, by rule and in fact 34ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+clean-config: exit 1 × gives both arms the same sandbox, allowed list and environment, and a clean Claude config 56ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+run-cap: exit 1 × stops starting blocks once the run cap can't cover both arms 25321ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+leak: exit 1 × voids the attempt whose transcript names the fix commit 8962ms | × names the fix commit, the source PR or issue, or the repo's URL in a tool's input 843ms | Tests  2 failed | 10 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+caps: exit 1 × stops an attempt past its time or dollar cap, and retries a failed one within what is left 120041ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+hidden-after: exit 1 × runs each arm once in its own clone of the base commit, with the ticket 23ms | Tests  1 failed | 11 skipped (12) | ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯

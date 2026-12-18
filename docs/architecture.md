@@ -35,8 +35,11 @@ process calls the engine.
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
   (`record` and `mark`, with `gh` injected), `report.ts`, `cli.ts`.
 - `engine/src/bench/`: the benchmark (`docs/plans/benchmark-v1.md`), a command-line tool
-  (`node engine/src/bench/cli.ts validate|report|review`; no `package.json` script, which the test
-  guard protects). `golden.ts` (the golden case format, `readCase`/`readCases`), `validate.ts`
+  (`node engine/src/bench/cli.ts validate|run|report|review`; no `package.json` script, which the
+  test guard protects). `harness.ts` (scheduling, caps, results and ledger rows), `arms.ts` (what
+  each arm is told: iStack's routing and brief, or the control's ticket and one line),
+  `attempt.ts` (the history-free clone, a clean Claude config, claude sandboxed and watched),
+  `grading.ts` (snapshot, bundle, guard, suite, hidden tests, leak scan), `golden.ts` (the golden case format, `readCase`/`readCases`), `validate.ts`
   (golden-case validation in throwaway repos), `results.ts` (the results file's schema, read and
   fold, `measureAttempt` through the ledger's reader and price table), `grade.ts` (resolved or
   not), `stats.ts` (seeded bootstrap, exact sign test), `compare.ts` (per-case pooling, ratios, the
@@ -134,6 +137,7 @@ process calls the engine.
   tokens: per case, a throwaway repo under the temp folder holding only the base and fix commits
   (fetched by id from this checkout, which it never changes); the suite green twice and the hidden
   tests failing at the base, the hidden tests passing at the fix.
+- Benchmark runs (both arms on the golden set): `engine/src/bench/`, see "Benchmark runs" below.
 - Benchmark scoring and blinded review timer: `engine/src/bench/`, see "Benchmark results" below.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
   `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,
@@ -157,6 +161,52 @@ process calls the engine.
 - Runs: the approval view's Run button (`POST /conductor/dispatch`), its Running and In review
   lists with each run's log (`GET /conductor/runs`, polled every 2 s while a run goes),
   `engine/src/conductor/dispatch.ts`, `run.ts`, `claude-worker.ts`, `brief.ts`. See "Runs" below.
+
+## Benchmark runs
+- `node engine/src/bench/cli.ts run [--cases <id,id>] [--repeats 3] [--cap-usd 600]
+  [--concurrency 2] [--attempt-usd <n>] [--attempt-minutes <n>] [--seed <n>]`. Needs
+  `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`): each attempt gets its own empty
+  `CLAUDE_CONFIG_DIR`, and Claude Code keys its stored login (the macOS Keychain entry too) to
+  that folder, so the user's login doesn't carry over (https://code.claude.com/docs/en/authentication,
+  "Credential management"). The run refuses to start without it.
+- A run's folder is `~/.istack/bench/<run-id>/` (`--root` moves it): `run.json` (seed, block order,
+  caps, model, Claude Code's version), `results.jsonl` (see below), `ledger.jsonl` (the run's own
+  ledger, one v1 row per attempt, `ticket` null), and `attempts/<case>.<arm>.r<n>.a<n>.*`: `.log`,
+  `.prompt.md`, `.out/` (its outbox), `.claude/` (its config and transcripts), and once graded
+  `.bundle` (its commits, `^base`) and `.diff`. `work/` holds clones and `grade/` the grading repos
+  while attempts run; both are removed after each attempt. It sits in the home folder, which the
+  sandbox hides, so an attempt can't read another's clone; keep `--root` there.
+- Blocks: each (case, repeat), shuffled from the seed; a block runs both arms at once, start order
+  shuffled too; `--concurrency` blocks at a time. Model pinned (`claude-opus-5-5`) for both arms.
+  Caps per ticket: the size's budget × `hard_multiplier`, across its attempts; `--attempt-*`
+  lower each attempt's. Up to `max_failed_attempts` (2) attempts per arm: a retry only when the
+  run itself failed by what the pipeline sees (no clean end, no commit, or no PR file), never by
+  the hidden tests. iStack's retry is routed again with effort high; the control's prompt gets
+  "The previous attempt failed: <reason>". The run cap is never overspent by what it schedules:
+  a block starts only if the cap, less what's spent and what running attempts may still spend
+  (their caps), covers both arms' first attempts at full cap; a retry only if it covers the
+  retry's. The $200/day cap isn't checked yet.
+- An attempt: a new repo (`git init`), one fetch of the base commit from the checkout into branch
+  `work` (no reflog of it, no FETCH_HEAD, no remote), refused if the fix commit is there or a file
+  has other links. Then the conductor's temp folder (`makeTemp`, with a neutral git identity) plus
+  a `gh` that always fails, and `claude -p` with the conductor's worker flags (`claudeArgs`:
+  sandbox, `dontAsk`, the allowed list) without WebSearch and WebFetch, and for the control
+  without `--effort`. Its environment is `runEnv` plus its own `CLAUDE_CONFIG_DIR` and
+  `protocol.allow=never`, so its git can reach no repository (push or fetch). Denied to the
+  sandbox: the run's results, ledger, `run.json` and `grade/`, and everything in `~/.istack`
+  but `bench/`. Watched like a conductor run: live dollars from the stream, stopped at its time
+  or dollar cap (SIGTERM to its tree, SIGKILL after 10 s).
+- Grading, after claude has ended and outside the sandbox: its branch snapshotted by `harvest`
+  into a bare repo of its own (the clone's `.git` checked first); the bundle and diff kept; the
+  test guard is `ci/test-guard.ts`'s `protectedChanges` on base..tip (so a changed test,
+  `package.json` or config fails it; the plan's "unless the ticket asked" isn't automated). Then
+  a fresh checkout of the tip runs `pnpm install --frozen-lockfile` and the suite (flaky tests
+  left out), then `git apply hidden-tests.patch` and the hidden tests. This runs the attempt's
+  code unsandboxed, with a throwaway HOME and `ISTACK_*` files and only PATH and locale kept.
+  Leak scan: the attempt's transcripts and log for the fix commit (7+ hex digits), the source PR's
+  or issue's GitHub page, or the repo's GitHub URL in a tool's input; a hit sets `leak` (void).
+  The reviewer verdict has no judge yet: every attempt is `unknown`, so none is resolved until
+  phase 3's judge exists.
 
 ## Benchmark results
 - `results.jsonl` beside a bench run's own ledger, never in the repo (the synthetic dry run in

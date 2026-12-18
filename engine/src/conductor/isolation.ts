@@ -37,7 +37,7 @@ export const hardened = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
 });
 
 /** On every git command the engine runs: no hooks, no fsmonitor, only local and HTTPS remotes. */
-const SAFE = [
+export const SAFE = [
   ...["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"],
   ...["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"],
   ...["-c", "protocol.https.allow=always"],
@@ -194,7 +194,7 @@ export async function isolatedClone(
 }
 
 /** A file in `dir` with more than one link, or null. */
-const linkedFile = (dir: string) => findFirst(dir, ["-type", "f", "-links", "+1"]);
+export const linkedFile = (dir: string) => findFirst(dir, ["-type", "f", "-links", "+1"]);
 
 /** The first path under `dir` that `find` matches with `test`, relative to `dir`, or null. */
 async function findFirst(dir: string, test: string[]): Promise<string | null> {
@@ -238,7 +238,7 @@ async function pinnedPnpm(dir: string): Promise<string> {
 }
 
 /** The run's temp folder: the folders runEnv names, an empty npm config, and `bin/pnpm`. */
-async function makeTemp(attempt: Attempt, dir: string, identity: string): Promise<string> {
+export async function makeTemp(attempt: Attempt, dir: string, identity: string): Promise<string> {
   const tmp = runTemp(attempt.log);
   for (const name of ["", ...RUN_TEMP_DIRS, "bin"]) {
     await mkdir(join(tmp, name), { recursive: true, mode: 0o700 });
