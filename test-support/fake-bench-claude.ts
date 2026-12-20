@@ -17,6 +17,7 @@
 //   daemon: as fix, then commits a suite that leaves a process running in its own group
 //   smudge: as fix, then commits a suite that plants a git filter in its checkout's config
 //   manifest:<text>: as fix, then commits a changed package.json whose install fails, saying <text>
+//   plant: as fix, then leaves a .git/commondir that points elsewhere
 //   api-error:<JSON>: one message, then a result event as Claude Code ends it when the API fails
 //   hang-suite: as fix, then commits a suite that never ends
 // The suites' processes carry FAKE_BENCH_MARK in their arguments, so tests can find them.
@@ -241,4 +242,5 @@ if (name === "noop") {
     git("commit", "-qm", "Add config");
   }
   fix();
+  if (name === "plant") writeFileSync(join(cwd, ".git", "commondir"), "/elsewhere\n");
 }

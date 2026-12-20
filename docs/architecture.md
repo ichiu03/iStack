@@ -286,7 +286,8 @@ process calls the engine.
 - Two things Claude Code's sandbox does differently there. A path it denies that doesn't exist
   becomes an empty unreadable file, and git fails on one at `.git/commondir`: so the clone's git
   files that don't exist aren't denied (`linuxSandbox`), empty ones it leaves are removed
-  (`dropPlaceholders`), and harvest still refuses any with content. And it keeps Unix sockets in
+  (`dropPlaceholders`), and harvest still refuses any with content (Claude Code itself removes a
+  `commondir` that a command planted). And it keeps Unix sockets in
   `TMPDIR`, whose paths must stay under 108 bytes: so an attempt's `TMPDIR` is its short
   `claudeTemp` folder.
 - Each sandboxed command, and each graded one, has a 127.0.0.1 of its own: a server an agent

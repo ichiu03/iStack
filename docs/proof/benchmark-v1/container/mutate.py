@@ -42,7 +42,7 @@ M=[
 ('review 2: agents unsandboxed, by the check','check',[OPEN,('engine/src/conductor/claude-worker.ts','enabled: true,\n      failIfUnavailable: true,','enabled: false,\n      failIfUnavailable: false,')],'',''),
 ('review 2: grading shares the network, by the check','check',[OPEN,(B+'grade-sandbox.ts','"--unshare-all", "--unshare-user"','"--unshare-pid", "--unshare-ipc", "--unshare-user"')],'',''),
 ('review 11: the token in an exported log','box',[(B+'attempt.ts','    this.write(`ended: ','    this.write(`${this.input.env.CLAUDE_CODE_OAUTH_TOKEN} ended: ')],C,'the real Claude Code'),
-('review 12: planted files dropped','box',[(B+'container.ts','found?.isFile() && found.size === 0','found?.isFile()')],C,'the real Claude Code'),
+('review 12: planted files dropped','host',[(B+'container.ts','found?.isFile() && found.size === 0','found?.isFile()')],R,'refuses a clone'),
 ('review 4: the real usage limit counts as a loss','box',[(B+'harness.ts','  if (ran.apiFailure) return `claude was cut off by ${ran.apiFailure}`;\n','')],C,'the real Claude Code'),
 ]
 bad=0

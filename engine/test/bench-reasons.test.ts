@@ -155,6 +155,18 @@ describe("grading", () => {
     TIMEOUT,
   );
 
+  it(
+    "refuses a clone whose .git an attempt pointed elsewhere, and blames the attempt",
+    async () => {
+      const { lines, out } = await runPlan({ istack: ["plant"], control: ["fix"] });
+      expect(out).toContain("couldn't snapshot its branch: its clone has .git/commondir");
+      const istack = foldResults(lines).find((line) => line.arm === "istack");
+      expect(istack).toMatchObject({ suite: "fail", hidden_tests: "fail", guard: "fail" });
+      expect(istack).not.toHaveProperty("harness_error");
+    },
+    TIMEOUT,
+  );
+
   it.runIf(SANDBOXED)(
     "runs no filter a graded suite planted in its checkout's git config",
     async () => {

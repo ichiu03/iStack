@@ -211,24 +211,33 @@ describe.runIf(inContainer())("the real Claude Code in the container", () => {
     }
   });
 
+  // linuxSandbox doesn't deny a commondir that isn't there yet. Claude Code (2.1.347) removes one
+  // after the command that made it; harvest refuses one that stays (bench-reasons.test.ts).
   it(
-    "can plant a .git/commondir, which its sandbox lets through, and is refused for it",
+    "gains nothing by planting a .git/commondir: it is gone by the next command",
     async () => {
-      const plant = `require("node:fs").writeFileSync(".git/commondir", "/elsewhere\\n");\nconsole.log("planted");\n`;
+      const look = `const { existsSync, writeFileSync } = require("node:fs");
+if (process.argv[2]) writeFileSync(".git/commondir", "/elsewhere\\n");
+console.log((process.argv[2] ?? "later") + ": " + existsSync(".git/commondir"));
+`;
       const planted = await runRealClaude((place) => [
         write(`${place.clone}/src.js`, "exports.add = (a, b) => a + b;\n"),
+        write(`${place.clone}/look.cjs`, look),
+        bash("node look.cjs planted"),
+        bash("node look.cjs"),
         bash("git add src.js"),
         bash('git commit -m "Fix add"'),
+        bash("node look.cjs planted"),
         ...askForPr(place),
-        write(`${place.clone}/plant.cjs`, plant),
-        bash("node plant.cjs"),
       ]);
       try {
-        expect(planted.api.results.join("\n"), planted.out).toContain("planted");
-        const refused = "grading: couldn't snapshot its branch: its clone has .git/commondir";
-        const ends = planted.out.split("\n").filter((line) => line.includes(refused));
-        expect(ends, planted.out).toHaveLength(2);
-        expect(planted.out).not.toMatch(/hidden pass|suite pass/);
+        const said = planted.api.results.join("\n");
+        expect(said.match(/(planted|later): \w+/g), said).toEqual([
+          "planted: true",
+          "later: false",
+          "planted: true",
+        ]);
+        expect(planted.out.match(/hidden pass, suite pass/g), planted.out).toHaveLength(2);
       } finally {
         await planted.close();
       }
