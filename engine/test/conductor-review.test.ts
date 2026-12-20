@@ -43,6 +43,21 @@ async function inReview(answers: unknown[] = [], options: WorldOptions = {}) {
   return claude.seen;
 }
 
+/** A review that never ends until it is stopped, and a promise for when it has begun. */
+function hanging() {
+  let began = () => {};
+  const reviewing = new Promise<void>((resolve) => {
+    began = resolve;
+  });
+  const hang = ({ signal }: { signal: AbortSignal }) => {
+    began();
+    return new Promise((_, reject) =>
+      signal.addEventListener("abort", () => reject(new ReviewFailure("stopped", null, 1))),
+    );
+  };
+  return { hang, reviewing };
+}
+
 const comment = () => w.github.comments[0]?.body ?? "";
 const verdictOf = (head: string) =>
   w.inStore((store) => store.review({ ...w.key, head }))?.verdict ?? null;
@@ -253,16 +268,7 @@ describe("a PR whose head moves", FLOW, () => {
   });
 
   it("during its review: the review is stopped and discarded, and the new head gets its own", async () => {
-    let began = () => {};
-    const reviewing = new Promise<void>((resolve) => {
-      began = resolve;
-    });
-    const hang = ({ signal }: { signal: AbortSignal }) => {
-      began();
-      return new Promise((_, reject) =>
-        signal.addEventListener("abort", () => reject(new ReviewFailure("stopped", null, 1))),
-      );
-    };
+    const { hang, reviewing } = hanging();
     const seen = await inReview([hang, answer("ship")]);
     const old = w.github.head;
     await w.reviews.poll();
@@ -395,14 +401,11 @@ describe("an engine's reviews", FLOW, () => {
   });
 
   it("are run again by the next engine when one stops or dies mid-review", async () => {
-    const hang = ({ signal }: { signal: AbortSignal }) =>
-      new Promise((_, reject) =>
-        signal.addEventListener("abort", () => reject(new Error("stopped"))),
-      );
+    const { hang, reviewing } = hanging();
     const seen = await inReview([hang, answer("ship")]);
     const other = await otherEngine();
     await other.poll();
-    await expect.poll(() => seen.length).toBe(1);
+    await reviewing;
     await other.stop();
     expect(w.ticket().state).toBe("in_review"); // a stop is never the review's error
     // And a row an engine that is gone left open, as a crash does.
