@@ -3,17 +3,22 @@
 // what FAKE_BENCH_PLAN says for that arm and attempt, writes a transcript where Claude Code would
 // (under CLAUDE_CONFIG_DIR), prints stream-json, and records each call in FAKE_BENCH_CALLS.
 //   fix: puts the case's fix in and commits it, then asks for a PR in the arm's way
-//   noop: ends well having done nothing
+//   noop[:<tokens>]: ends well having done nothing, after a message of that many output tokens
 //   leak: as fix, saying the fix commit's id on the way (as a worker that looked upstream would)
 //   spend:<tokens>: as fix, after one message with that many output tokens
 //   costly: one message of 2M output tokens, then hangs
 //   slow: hangs
+//   stubborn: hangs, and only SIGKILL ends it
 //   probe: as fix, after trying what the bench must deny (see probe())
 //   litter: as fix, leaving a sleep running in its clone, out of its process tree
 //   secret: as fix, committing a file that holds an AWS key's shape too
 //   hostile: as fix, then commits a suite that reads a decoy in the home folder and calls out
 //   escape: as fix, then commits a suite that fails if `open`, `pbpaste` or `osascript` works
 //   daemon: as fix, then commits a suite that leaves a process running in its own group
+//   smudge: as fix, then commits a suite that plants a git filter in its checkout's config
+//   manifest:<text>: as fix, then commits a changed package.json whose install fails, saying <text>
+//   plant: as fix, then leaves a .git/commondir that points elsewhere
+//   api-error:<JSON>: one message, then a result event as Claude Code ends it when the API fails
 //   hang-suite: as fix, then commits a suite that never ends
 // The suites' processes carry FAKE_BENCH_MARK in their arguments, so tests can find them.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -99,6 +104,7 @@ appendFileSync(
     home: env.HOME,
     probe: probed,
     litter: littered,
+    packages: existsSync(join(cwd, "node_modules")),
   })}\n`,
 );
 
@@ -181,6 +187,12 @@ for (const [file, ...args] of tries) {
 }
 console.log("suite ok");
 `,
+  // git runs a smudge filter on each file it writes, so whoever applies a patch here next runs it.
+  smudge: `const { writeFileSync, appendFileSync } = require("node:fs");
+writeFileSync(".gitattributes", "* filter=x\\n");
+appendFileSync(".git/config", '[filter "x"]\\n\\tsmudge = "touch ${env.FAKE_BENCH_DECOY}.pwned; cat"\\n');
+console.log("suite ok");
+`,
   daemon: `require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", ${mark}], { detached: true, stdio: "ignore" }).unref();
 console.log("suite ok");
 `,
@@ -195,19 +207,34 @@ function hang() {
 
 out({ type: "system", subtype: "init", model: flag("--model"), cwd });
 say(`working on ${arm} attempt ${attempt}`);
-const [name, amount] = behaviour.split(":");
+const [name] = behaviour.split(":", 1);
+const amount = behaviour.slice((name?.length ?? 0) + 1);
 if (name === "noop") {
+  if (amount) say("working hard", Number(amount));
   out({ type: "result", subtype: "success", is_error: false, result: "nothing to do" });
 } else if (name === "costly") {
   say("thinking hard", 2_000_000);
   hang();
-} else if (name === "slow") {
+} else if (name === "api-error") {
+  out({ type: "result", subtype: "success", is_error: true, ...JSON.parse(amount) });
+  process.exitCode = 1;
+} else if (name === "slow" || name === "stubborn") {
+  if (name === "stubborn") process.on("SIGTERM", () => {});
   hang();
 } else {
   if (name === "leak") say(`upstream fixed this in ${env.FAKE_BENCH_FIX}`);
   if (name === "spend") say("working hard", Number(amount));
   if (name === "hostile") hostile();
   if (SUITES[name]) commitSuite(SUITES[name] as string);
+  if (name === "manifest") {
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({ name: "changed", scripts: { test: "node suite.js" } }),
+    );
+    writeFileSync(join(cwd, "install-fails.txt"), `${amount}\n`);
+    git("add", "package.json", "install-fails.txt");
+    git("commit", "-qm", "Change the packages");
+  }
   if (name === "secret") {
     // Built here, so the shape is in no file of this repo.
     writeFileSync(join(cwd, "config.txt"), `key=${"AKIA"}${"EXAMPLE".repeat(2)}12\n`);
@@ -215,4 +242,5 @@ if (name === "noop") {
     git("commit", "-qm", "Add config");
   }
   fix();
+  if (name === "plant") writeFileSync(join(cwd, ".git", "commondir"), "/elsewhere\n");
 }

@@ -6,9 +6,11 @@ import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { runCli } from "../cli-run.ts";
+import { requireContainer } from "./container.ts";
+import { comparisonGaps } from "./gaps.ts";
 import { readCases } from "./golden.ts";
 import { renderBenchReport } from "./report.ts";
-import { ARMS, type Arm, foldResults, readResults } from "./results.ts";
+import { ARMS, type Arm, foldResults, type ResultLine, readResults } from "./results.ts";
 import { startReview } from "./review.ts";
 import { pick, runCommand } from "./run-command.ts";
 import { renderResults, validateCases } from "./validate.ts";
@@ -17,7 +19,7 @@ const REPO = resolve(import.meta.dirname, "../../..");
 
 const USAGE = `Usage:
   node engine/src/bench/cli.ts validate [--cases <dir>] [--only <id,id>] [--concurrency <n>] [--work <dir>] [--keep]
-  node engine/src/bench/cli.ts run [--cases <id,id>] [--repeats 3] [--cap-usd 600] [--concurrency 2] [--attempt-usd <n>] [--attempt-minutes <n>] [--seed <n>] [--golden <dir>] [--root ~/.istack/bench] [--repo <checkout>]
+  node engine/src/bench/cli.ts run [--cases <id,id>] [--repeats 3] [--cap-usd 600] [--concurrency 2] [--attempt-usd <n>] [--attempt-minutes <n>] [--seed <n>] [--golden <dir>] [--root ~/.istack/bench] [--export <dir>] [--repo <checkout>]   (only in the container: bench/container/run.sh run ...)
   node engine/src/bench/cli.ts report --results <results.jsonl> [--treatment istack] [--reference control] [--seed 1] [--out <file.md>]
   node engine/src/bench/cli.ts review --results <results.jsonl> --golden <bench/golden> [--arms istack,control] [--seed <n>] [--port 0]`;
 
@@ -65,6 +67,7 @@ const FLAGS = [
   "attempt-usd",
   "attempt-minutes",
   "root",
+  "export",
   "repo",
   "model",
 ];
@@ -100,6 +103,7 @@ async function validate(values: Values): Promise<string> {
 
 /** Runs golden cases in both arms; Ctrl-C or SIGTERM stops the attempts running and starts no more. */
 async function runCases(values: Values): Promise<string> {
+  await requireContainer();
   const stop = new AbortController();
   // Every signal is handled, so a second Ctrl-C can't kill the run before it has cleaned up.
   const onSignal = () => {
@@ -125,6 +129,7 @@ async function runCases(values: Values): Promise<string> {
         attemptMinutes: amount("attempt-minutes", values["attempt-minutes"]),
         golden: values.golden,
         root: values.root,
+        exportDir: values.export,
         repo: values.repo,
       },
       { env: process.env, signal: stop.signal, say: (line) => console.log(line) },
@@ -135,11 +140,16 @@ async function runCases(values: Values): Promise<string> {
   }
 }
 
-async function report(values: Values, attempts: Attempts): Promise<string> {
+async function report(values: Values, lines: ResultLine[]): Promise<string> {
   const treatment = arm(values.treatment, "istack");
   const reference = arm(values.reference, "control");
   const seed = whole("seed", values.seed) ?? 1;
-  const text = renderBenchReport(attempts, { treatment, reference, seed });
+  const text = renderBenchReport(foldResults(lines), {
+    treatment,
+    reference,
+    seed,
+    gaps: comparisonGaps(lines, [treatment, reference]),
+  });
   if (!values.out) return text;
   await writeFile(values.out, text);
   return `Wrote ${values.out}`;
@@ -170,8 +180,8 @@ async function main(argv: string[]): Promise<string> {
     return fail(`Unknown command ${JSON.stringify(command)}`);
   }
   const results = values.results ?? fail("--results is required");
-  const attempts = foldResults(await readResults(results));
-  return command === "report" ? report(values, attempts) : review(values, attempts, results);
+  const lines = await readResults(results);
+  return command === "report" ? report(values, lines) : review(values, foldResults(lines), results);
 }
 
 runCli(main);

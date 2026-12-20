@@ -72,6 +72,13 @@ export interface AttemptResult extends AttemptKey {
   /** Set by a later `review` line; the harness writes null. */
   review_minutes: number | null;
   user_verdict: UserVerdict | null;
+  /** Grading's output (install, suite, hidden tests), a path relative to the results file. */
+  grading?: string;
+  /**
+   * Set when the harness, not the attempt, failed (its packages or sandbox, a stopped run): the
+   * checks above say nothing about the arm, and the report calls the comparison inconclusive.
+   */
+  harness_error?: string;
 }
 
 /** The user's timed, blinded review of one attempt. The latest one per attempt wins. */
@@ -95,7 +102,25 @@ export interface ErrorResult extends AttemptKey {
   reason: string;
 }
 
-export type ResultLine = AttemptResult | ReviewResult | ErrorResult;
+/**
+ * Why a retry didn't start. `run-cap`: the whole run's cap couldn't cover it, so the arm lost its
+ * second try to the harness's budget. `ticket-caps`: the arm had spent the ticket's own minutes or
+ * dollars, the same limit for both arms. `stopped`: the run was stopped.
+ */
+export const SKIP_CAUSES = ["run-cap", "ticket-caps", "stopped"] as const;
+export type SkipCause = (typeof SKIP_CAUSES)[number];
+
+/** A retry that was due and never ran; its key names the attempt it would have been. */
+export interface SkipResult extends AttemptKey {
+  v: typeof RESULTS_VERSION;
+  kind: "skip";
+  recorded_at: string;
+  run: string;
+  cause: SkipCause;
+  reason: string;
+}
+
+export type ResultLine = AttemptResult | ReviewResult | ErrorResult | SkipResult;
 
 const positive: Check = (v) => count(v) && (v as number) >= 1;
 
@@ -108,6 +133,19 @@ const KEY_FIELDS: Record<keyof AttemptKey, Check> = {
 
 const check = oneOf(CHECK_RESULTS);
 const userVerdict = oneOf(USER_VERDICTS);
+
+/** The fields of a line about an attempt that didn't run. */
+const NOT_RUN: Record<string, Check> = {
+  v: count,
+  kind: text,
+  recorded_at: time,
+  run: text,
+  ...KEY_FIELDS,
+  reason: text,
+};
+
+/** Fields an `attempt` line may leave out: lines written before they existed have none. */
+const OPTIONAL: Record<string, Check> = { grading: text, harness_error: text };
 
 const FIELDS: Record<ResultLine["kind"], Record<string, Check>> = {
   attempt: {
@@ -130,14 +168,8 @@ const FIELDS: Record<ResultLine["kind"], Record<string, Check>> = {
     review_minutes: nullable(amount),
     user_verdict: nullable(userVerdict),
   },
-  error: {
-    v: count,
-    kind: text,
-    recorded_at: time,
-    run: text,
-    ...KEY_FIELDS,
-    reason: text,
-  },
+  error: NOT_RUN,
+  skip: { ...NOT_RUN, cause: oneOf(SKIP_CAUSES) },
   review: {
     v: count,
     kind: text,
@@ -153,7 +185,9 @@ export function keyOf({ case: id, arm, repeat, attempt }: AttemptKey): string {
 }
 
 function parseResult(line: string, number: number): ResultLine {
-  const result = checkedLine<ResultLine>("Results", RESULTS_VERSION, FIELDS, line, number);
+  const result = checkedLine<ResultLine>("Results", RESULTS_VERSION, FIELDS, line, number, {
+    attempt: OPTIONAL,
+  });
   if (result.kind === "attempt" && result.resolved !== grade(result)) {
     throw new Error(
       `Results line ${number}: "resolved" is ${result.resolved} but the checks say ${grade(result)}. Fix or remove it by hand; nothing was changed.`,
@@ -175,7 +209,7 @@ export function foldResults(lines: ResultLine[]): AttemptResult[] {
       attempts.set(key, { ...line });
       continue;
     }
-    if (line.kind !== "review") continue; // an error line: no attempt ran
+    if (line.kind !== "review") continue; // an error or skip line: no attempt ran
     const attempt = attempts.get(key);
     if (!attempt) continue;
     attempt.review_minutes = line.minutes;

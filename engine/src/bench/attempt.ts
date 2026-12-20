@@ -8,7 +8,13 @@ import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Attempt, Effort } from "../api.ts";
-import { descendants, signal, sweep } from "../conductor/claude-adapter.ts";
+import {
+  descendants,
+  lockfileRefusal,
+  preinstall,
+  signal,
+  sweep,
+} from "../conductor/claude-adapter.ts";
 import {
   claudeArgs,
   claudeTemp,
@@ -35,6 +41,7 @@ import {
 import { type Entry, Totals } from "../ledger/claude-code.ts";
 import { costUsd, type PriceTable } from "../ledger/prices.ts";
 import { askedFor, type PromptInput, promptFor } from "./arms.ts";
+import { dropPlaceholders, linuxSandbox } from "./container.ts";
 import type { GoldenCase } from "./golden.ts";
 import type { AttemptKey } from "./results.ts";
 
@@ -46,6 +53,11 @@ const IDENTITY = '[user]\n\tname = "bench"\n\temail = "bench@localhost"\n';
 
 /** Answers every `gh` call in the run: the bench allows no GitHub at all. */
 const NO_GH = '#!/bin/sh\necho "gh is not available in a benchmark run" >&2\nexit 1\n';
+
+const LINUX = process.platform === "linux";
+
+/** Why an attempt ended, when the run was stopped under it. */
+export const STOPPED = "the run was stopped";
 
 export interface Timing {
   minuteMs: number;
@@ -64,6 +76,8 @@ export interface AttemptPaths {
   config: string;
   bundle: string;
   diff: string;
+  /** Grading's output. In `grade/`, which attempts' sandboxes hide: it quotes the hidden tests. */
+  grading: string;
   /** Where its git objects are graded from: a bare repo the clone's branch is fetched into. */
   mirrors: string;
 }
@@ -81,6 +95,7 @@ export function attemptPaths(runDir: string, key: AttemptKey): AttemptPaths {
     config: file(".claude"),
     bundle: file(".bundle"),
     diff: file(".diff"),
+    grading: join(runDir, "grade", `${name}.log`),
     mirrors: join(runDir, "grade", name),
   };
 }
@@ -118,6 +133,8 @@ export interface Ran {
   clean: boolean;
   /** Why it failed, in words; null when it ended cleanly. */
   reason: string | null;
+  /** Why the API cut it off, in words, when that is what ended it; null otherwise. */
+  apiFailure: string | null;
   /** Whether it left the file that asks for a PR. */
   askedPr: boolean;
   liveUsd: number;
@@ -213,17 +230,39 @@ async function scriptsIn(clone: string): Promise<string[]> {
 
 /**
  * The claude process's environment: the conductor's (runEnv: the worker allowlist, temp folders
- * in the run's own), its own clean Claude config, and git that can reach no repository at all.
+ * in the run's own), its own clean Claude config, and git that can reach no repository at all. On
+ * Linux Claude Code's sandbox keeps Unix sockets in TMPDIR, whose paths must stay under 108 bytes,
+ * so TMPDIR is the attempt's short temp folder there.
  */
 export function attemptEnv(input: LaunchInput, paths: AttemptPaths, attempt: Attempt, tmp: string) {
   const env = runEnv(input.env, tmp, paths.clone, attempt.session);
   return {
     ...env,
+    ...(LINUX ? { TMPDIR: claudeTemp(attempt.session) } : {}),
     CLAUDE_CONFIG_DIR: paths.config,
     GIT_CONFIG_COUNT: "3",
     GIT_CONFIG_KEY_2: "protocol.allow",
     GIT_CONFIG_VALUE_2: "never",
   };
+}
+
+/**
+ * The conductor's pre-install in the attempt's clone, the same for both arms; answers what it did,
+ * in words. The clone holds only the base commit, so a failure is the harness's: it throws, also
+ * where the conductor would let the worker go on without packages (a lockfile it refuses).
+ */
+async function packagesFor(
+  dir: string,
+  tmp: string,
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<string> {
+  const lockfile = await readFile(join(dir, "pnpm-lock.yaml"), "utf8").catch(() => "");
+  const refused = lockfileRefusal(lockfile);
+  if (refused) throw new Error(`its packages weren't installed: ${refused}`);
+  return preinstall({ dir, tmp }, env, signal).catch((error: Error) => {
+    throw new Error(`its packages weren't installed: ${error.message.split("\n")[0]}`);
+  });
 }
 
 /** Sets up the attempt and runs claude until it ends or its caps stop it. */
@@ -240,8 +279,11 @@ export async function runAttempt(input: LaunchInput, arm: PromptInput["arm"]): P
   const scripts = workerScripts(await scriptsIn(paths.clone));
   const ticket = await readFile(join(input.golden.dir, "ticket.md"), "utf8");
   const agents = await readFile(join(paths.clone, "AGENTS.md"), "utf8").catch(() => null);
+  const env = attemptEnv(input, paths, attempt, tmp);
+  const packages = await packagesFor(paths.clone, tmp, env, input.signal);
   const prompt = promptFor({
     arm,
+    packages,
     attempt,
     ticket,
     agents,
@@ -250,15 +292,40 @@ export async function runAttempt(input: LaunchInput, arm: PromptInput["arm"]): P
     previous: input.previous,
   });
   await writeFile(paths.log.replace(/\.log$/, ".prompt.md"), prompt, { mode: 0o600 });
-  const sandbox = sandboxFor(paths.clone, tmp, input.engineFiles);
+  const denied = sandboxFor(paths.clone, tmp, input.engineFiles);
+  const sandbox = LINUX ? linuxSandbox(denied, paths.clone) : denied;
   const options = { web: false, effort: input.effort !== null };
   const args = claudeArgs(attempt, input.caps.usd, scripts, sandbox, options);
-  const env = attemptEnv(input, paths, attempt, tmp);
   if (input.signal?.aborted) throw new Error("the run was stopped before it started");
   const watch = new Watch(input, attempt);
   await watch.run(spawn(input.claude, args, { cwd: paths.clone, env, detached: true }), prompt);
+  if (LINUX) await dropPlaceholders(paths.clone);
   const asked = await readOutboxFile(askedFor(arm, paths.log), 64 * 1024).catch(() => null);
   return { paths, attempt, clone, ...watch.final(), askedPr: asked !== null };
+}
+
+/** What ended a run, as its result event has it (Claude Code 2.1.347, seen against a fake API). */
+export type ResultEvent = StreamEvent & {
+  terminal_reason?: string;
+  api_error_status?: number | null;
+  api_error?: string;
+};
+
+const API_FAILURES: [(status: number, error?: string) => boolean, string][] = [
+  [(status) => status === 429, "a usage limit"],
+  [(status) => status === 401 || status === 403, "a refused login"],
+  [(status, error) => status >= 500 || error === "connection_failed", "an API outage"],
+];
+
+/**
+ * Why the API, not the work, ended the run: the plan's usage limit, a refused login, or an outage
+ * after Claude Code's own retries. Only what the result event says outright: a request the API
+ * called invalid (a prompt grown too long, say) stays the attempt's failure.
+ */
+export function apiFailure(result: ResultEvent | undefined): string | null {
+  if (!result?.is_error || result.terminal_reason !== "api_error") return null;
+  const why = API_FAILURES.find(([is]) => is(result.api_error_status ?? 0, result.api_error))?.[1];
+  return why ? `${why}: ${result.result?.split("\n")[0] ?? "no message"}` : null;
 }
 
 /** Streams claude's output to the log and stops it past its caps, as the conductor's runner does. */
@@ -293,7 +360,7 @@ class Watch {
     const { timing } = this.input;
     const capMs = this.input.caps.minutes * timing.minuteMs;
     const ticker = setInterval(() => this.check(), Math.min(timing.tickMs, capMs / 4));
-    const abort = () => this.stop("the run was stopped");
+    const abort = () => this.stop(STOPPED);
     this.input.signal?.addEventListener("abort", abort, { once: true });
     try {
       await new Promise<void>((resolve, reject) => {
@@ -393,6 +460,14 @@ class Watch {
       ? null
       : [main || "claude reported no result", denied].filter(Boolean).join("; ");
     this.write(`ended: ${clean ? "clean" : reason}`);
-    return { clean, reason, liveUsd: this.usd, started: this.started, ended: this.ended };
+    const cutOff = this.stopped ? null : apiFailure(this.result);
+    return {
+      clean,
+      reason,
+      apiFailure: cutOff,
+      liveUsd: this.usd,
+      started: this.started,
+      ended: this.ended,
+    };
   }
 }

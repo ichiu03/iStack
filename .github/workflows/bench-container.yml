@@ -1,0 +1,85 @@
+name: Benchmark container
+
+# Builds the benchmark's container and proves it, on changes to what runs in it: what it can reach,
+# the real Claude Code in its sandbox (against a stand-in for the API: no model, no login), grading's
+# sandbox, and the golden set. No secrets; the job reads the repo and nothing else.
+
+on:
+  pull_request:
+    paths:
+      - bench/**
+      - engine/src/bench/**
+      - engine/src/conductor/claude-*.ts
+      - engine/src/conductor/isolation.ts
+      - package.json
+      - pnpm-lock.yaml
+      - engine/test/bench-*.ts
+      - test-support/**
+      - .github/workflows/bench-container.yml
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    # Apple Silicon Macs run the image as arm64, so both.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      IN_TREE: cp -r iStack tree && cd tree && node_modules/.bin/vitest run
+    # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
+    steps:
+      # All of history: the golden cases' commits are in it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: docker build --progress plain --tag istack-bench --build-arg "BENCH_UID=$(id -u)" bench/container
+      - run: docker image ls istack-bench
+      # Ubuntu's AppArmor takes capabilities from programs bubblewrap starts, which Claude Code's
+      # sandbox needs inside its own namespace. A run must refuse there rather than grade nonsense.
+      - name: Refuses to run while the host's AppArmor breaks agents' sandboxes
+        run: |
+          if CLAUDE_CODE_OAUTH_TOKEN=test bench/container/run.sh run > refused.txt 2>&1; then exit 1; fi
+          cat refused.txt
+          grep -q "Claude Code's sandbox can't run in this container" refused.txt
+      - name: Allow bubblewrap's user namespaces on the runner
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          profile=/etc/apparmor.d/bwrap-userns-restrict
+          if [ -f "$profile" ]; then sudo apparmor_parser -R "$profile"; fi
+      - name: The check a Mac runs first
+        run: bench/container/run.sh check
+      - name: The container, Claude Code's sandbox and grading's, from inside
+        run: |
+          # 43119, on every address, stands in for what OrbStack and Colima forward on a Mac.
+          node -e 'const serve = (...at) => require("node:http").createServer((_, r) => r.end("engine")).listen(...at);
+            serve(43117, "127.0.0.1"); serve(43119, "0.0.0.0")' &
+          until curl -s 127.0.0.1:43117 > /dev/null && curl -s 127.0.0.1:43119 > /dev/null; do sleep 0.2; done
+          bench/container/run.sh exec env BENCH_HOST_PORT=43117 BENCH_HOST_OPEN_PORT=43119 bash -c \
+            "$IN_TREE --reporter verbose engine/test/bench-container.test.ts engine/test/bench-harness.test.ts engine/test/bench-reasons.test.ts"
+      # The command a real run uses, with a `claude` that fails at once: no model, no real token.
+      - name: A run's records reach the host, and its report blames the harness
+        run: |
+          bench/container/run.sh exec env CLAUDE_CODE_OAUTH_TOKEN=test bash -c '
+            mkdir bin && export PATH="$HOME/bin:$PATH"
+            printf "#!/bin/sh\n[ \"\$1\" = --version ] && echo fake && exit 0\nexit 1\n" > bin/claude && chmod +x bin/claude
+            node iStack/engine/src/bench/cli.ts run --export results --cases port-flake --repeats 1 \
+              --cap-usd 11 --attempt-usd 2.5 --attempt-minutes 20 --concurrency 1'
+          ls ~/.istack/bench/*/ ~/.istack/bench/*/grade
+          node engine/src/bench/cli.ts report --results ~/.istack/bench/*/results.jsonl | tee report.md
+          grep -q "Inconclusive" report.md
+      - name: Golden set, validated
+        run: bench/container/run.sh validate
+      - name: Golden set, each real fix through a whole run
+        run: bench/container/run.sh exec bash -c "$IN_TREE --reporter verbose engine/test/bench-container-golden.test.ts && numfmt --to=iec < /sys/fs/cgroup/memory.peak && du -sh /home/bench"

@@ -13,7 +13,9 @@ import {
   BROKEN_ID,
   benchWorld,
   CASE_ID,
+  SANDBOXED,
 } from "../../test-support/bench-fake.ts";
+import { inContainer } from "../src/bench/container.ts";
 import { readCase } from "../src/bench/golden.ts";
 import { openGradeSandbox, registryProxy } from "../src/bench/grade-sandbox.ts";
 import { leakIn } from "../src/bench/grading.ts";
@@ -119,7 +121,7 @@ describe("a run of both arms", () => {
     expect(new Set(calls.map((call) => call.cwd)).size).toBe(2);
   });
 
-  it("gives iStack its brief and routed effort, and the control only the ticket and one line", () => {
+  it("gives iStack its brief and routed effort, and the control only the ticket, one line and its packages", () => {
     const istack = calls.find((call) => call.arm === "istack") as BenchCall;
     const control = calls.find((call) => call.arm === "control") as BenchCall;
     expect(istack.prompt).toMatch(/^# Ticket #1 of golden\/adder/);
@@ -127,8 +129,11 @@ describe("a run of both arms", () => {
     expect(flag(istack, "--effort")).toBe("medium");
     expect(control.args).not.toContain("--effort");
     const box = flag(control, "--add-dir");
+    const packages =
+      "Packages: the repo has no pnpm-lock.yaml, so the engine installed no packages. `pnpm install` can't run in your sandbox.";
+    expect(istack.prompt).toContain(`- ${packages}\n`);
     expect(control.prompt).toBe(
-      `### Goal\nadd(2, 2) must be 4.\n\nCommit your work on the current branch, and write a PR description to ${box}/pr.md.\n`,
+      `### Goal\nadd(2, 2) must be 4.\n\nCommit your work on the current branch, and write a PR description to ${box}/pr.md.\n\n${packages}\n`,
     );
     for (const call of calls) expect(flag(call, "--model")).toBe("claude-opus-5-5");
   });
@@ -344,7 +349,7 @@ describe("a planted leak", () => {
 });
 
 describe("grading's sandbox", () => {
-  it.runIf(process.platform === "darwin")(
+  it.runIf(SANDBOXED)(
     "keeps a hostile commit's suite from reading the home folder or reaching the network",
     async () => {
       const { w, istack } = await runIstack("hostile");
@@ -380,7 +385,7 @@ describe("grading's sandbox", () => {
     }
   });
 
-  it.runIf(process.platform === "darwin")(
+  it.runIf(SANDBOXED)(
     "lets nothing in the install phase connect anywhere but the proxy",
     async () => {
       const w = await world();
@@ -466,11 +471,13 @@ describe("what a run refuses and cleans up", () => {
     TIMEOUT,
   );
 
-  it.runIf(process.platform === "darwin")(
+  // The command line refuses to run outside the container.
+  it.runIf(inContainer())(
     "handles a second Ctrl-C too, and still records and cleans up",
     async () => {
       const w = await world();
-      await w.plan({ istack: ["slow"], control: ["slow"] });
+      // Only SIGKILL, after the grace period, ends this one: the second Ctrl-C lands before that.
+      await w.plan({ istack: ["stubborn"], control: ["slow"] });
       const cli = join(import.meta.dirname, "..", "src", "bench", "cli.ts");
       const args = [cli, "run", "--golden", w.golden, "--repo", w.repo, "--cases", CASE_ID];
       const child = spawn(process.execPath, [...args, "--repeats", "1"], { env: w.env });
@@ -484,7 +491,7 @@ describe("what a run refuses and cleans up", () => {
       const ended = new Promise<number | null>((resolve) => child.on("close", resolve));
       await until(async () => (await w.calls()).length >= 2);
       child.kill("SIGINT");
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await until(() => out.includes("Stopping"));
       child.kill("SIGINT");
       expect(await ended, out).toBe(0);
       expect(out).toContain("Still stopping");
