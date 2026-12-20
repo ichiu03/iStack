@@ -87,7 +87,9 @@ Held equal across arms:
   supervision. A failed attempt retries the way the pipeline does (effort high), and the retry is
   approved automatically too.
 - **(b) Control.** `claude -p` in the same kind of checkout. The prompt is the ticket text plus
-  one neutral line: commit on the current branch and write a PR description to `<outbox>/pr.md`.
+  one neutral line: commit on the current branch and write a PR description to `<outbox>/pr.md`,
+  and the state of its packages, worded as in iStack's brief (a fact about the machine, so both
+  arms get it).
   It gets no iStack brief, no route, no `--effort` (Claude Code's default, recorded) and no
   supervisor beyond `--max-budget-usd` and the same wall-clock kill. It may spawn subagents, as
   any orchestrator session would. A failed attempt gets one fresh retry with "the previous
@@ -337,6 +339,12 @@ repeats.
 - `research_notes/iStack software factory landscape/08_measurement_benchmarks.md`
 
 ## Log
+- 2026-12-19: One unexplained suite failure while proving the container: `conductor-routing`'s suite
+  failed on its untouched base commit in the 4 GB trial of run 50575226451 (arm64), 1 of about 160
+  golden gradings. The log was filtered, so the test isn't known. The lead is its first error,
+  `expected 1 to be +0`: at that commit only `conductor-concurrency.test.ts` checks that a process
+  exited 0. 300 local tries of that race and 30 more gradings didn't repeat it. Grading logs now
+  keep the test's name.
 - 2026-12-19: Runs moved into a Linux container (#92): `bench/container/run.sh run`. The first
   smoke run couldn't mean anything: nothing was preinstalled, graded suites had no 127.0.0.1,
   and one arm alone was refused its retry by the run cap. Now both arms get the conductor's

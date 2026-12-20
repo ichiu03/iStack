@@ -1,10 +1,15 @@
 # Breaks one thing at a time and runs the test that should notice it (PR #93): CAUGHT or MISSED.
-# From a clean main checkout (it restores engine/ and bench/ with git after each) on Linux with Docker,
-# bubblewrap allowed as in .github/workflows/bench-container.yml, and something serving 127.0.0.1:43117:
-#   python3 docs/proof/benchmark-v1/container/mutate.py [check]     `check` only applies the edits
+# From a clean main checkout (it restores engine/, bench/ and test-support/ with git after each) on Linux with Docker,
+# bubblewrap allowed as in .github/workflows/bench-container.yml, with 127.0.0.1:43117 and 0.0.0.0:43119
+# served as it does:
+#   python3 docs/proof/benchmark-v1/container/mutate.py [check | <part of a name>]
+# `check` only applies the edits; part of a name runs only those.
 import re, subprocess, sys
 B='engine/src/bench/'; R='engine/test/bench-reasons.test.ts'; L='engine/test/bench-launcher.test.ts'; C='engine/test/bench-container.test.ts'
+P='test-support/bench-probe.ts'
 RUN='bench/container/run.sh'
+# The check's server on every address: what engines on a Mac make of its loopback.
+OPEN=(RUN,'s.listen(0, "127.0.0.1"','s.listen(0, "0.0.0.0"')
 M=[
 ('7 run allowed outside the container','host',[(B+'cli.ts','  await requireContainer();\n','')],R,'refuses to run outside'),
 ('2 no preinstall','host',[(B+'attempt.ts','const packages = await packagesFor(paths.clone, tmp, env, input.signal);','const packages = "none"; void packagesFor;')],R,'^packages'),
@@ -26,9 +31,23 @@ M=[
 ('4 grading sees the home folder','box',[(B+'grade-sandbox.ts','    ...["--bind", dir, dir],','    ...["--bind", homes[0] as string, homes[0] as string],')],C,'graded code'),
 ('5 golden: no packages','box',[(B+'attempt.ts','const packages = await packagesFor(paths.clone, tmp, env, input.signal);','const packages = "none"; void packagesFor;')],'engine/test/bench-container-golden.test.ts','.'),
 ('5 golden: hidden tests not applied','box',[(B+'grading.ts','await must("applying hidden-tests.patch", ["git", "apply", patch])','await must("applying hidden-tests.patch", ["git", "--version", patch])')],'engine/test/bench-container-golden.test.ts','.'),
+('review 3: control not told of its packages','host',[(B+'arms.ts','\\n\\n${packagesLine(input.packages)}\\n`;','\\n`;')],R,'are installed in both arms'),
+('review 4: API cut-offs count as losses','host',[(B+'harness.ts','  if (ran.apiFailure) return `claude was cut off by ${ran.apiFailure}`;\n','')],R,'claude cut off'),
+('review 4: an invalid request excused too','host',[(B+'attempt.ts','status >= 500','status >= 400')],R,'claude cut off'),
+('review 13: outage blamed on a changed manifest','host',[(B+'grading.ts','manifests && !registryDown(output)','manifests')],R,'blames an install'),
+('review 13: a missing package excused','host',[(B+'grading.ts','HTTP status server error','HTTP status')],R,'blames an install'),
+('review 2: the check leaves its server running','host',[(RUN,'kill "$server" 2>/dev/null; ','')],L,'checks with a server'),
+('review 1: the probe looks at no process','box',[(P,'/^\\d+$/','/^\\\\d+$/')],C,'the real Claude Code'),
+('review 2: the proxy lets out more','box',[('engine/src/conductor/claude-worker.ts','SANDBOX_HOSTS = [','SANDBOX_HOSTS = ["example.com", ')],C,'the real Claude Code'),
+('review 2: agents unsandboxed, by the check','check',[OPEN,('engine/src/conductor/claude-worker.ts','enabled: true,\n      failIfUnavailable: true,','enabled: false,\n      failIfUnavailable: false,')],'',''),
+('review 2: grading shares the network, by the check','check',[OPEN,(B+'grade-sandbox.ts','"--unshare-all", "--unshare-user"','"--unshare-pid", "--unshare-ipc", "--unshare-user"')],'',''),
+('review 11: the token in an exported log','box',[(B+'attempt.ts','    this.write(`ended: ','    this.write(`${this.input.env.CLAUDE_CODE_OAUTH_TOKEN} ended: ')],C,'the real Claude Code'),
+('review 12: planted files dropped','box',[(B+'container.ts','found?.isFile() && found.size === 0','found?.isFile()')],C,'the real Claude Code'),
+('review 4: the real usage limit counts as a loss','box',[(B+'harness.ts','  if (ran.apiFailure) return `claude was cut off by ${ran.apiFailure}`;\n','')],C,'the real Claude Code'),
 ]
 bad=0
-for name,where,subs,test,pat in M:
+only=sys.argv[1] if len(sys.argv)>1 and sys.argv[1]!='check' else ''
+for name,where,subs,test,pat in [m for m in M if only in m[0]]:
     for p,a,b in subs:
         s=open(p).read()
         if s.count(a)!=1: print(f'SETUP {name}: {p} has {s.count(a)} matches'); bad=1
@@ -36,15 +55,16 @@ for name,where,subs,test,pat in M:
     v=['node_modules/.bin/vitest','run','--reporter','verbose',test,'-t',pat]
     if where=='box':
         import shlex
-        v=[RUN,'exec','env','BENCH_HOST_PORT=43117','bash','-c','cp -r iStack tree && cd tree && '+shlex.join(v)]
-    if len(sys.argv)<2:
+        v=[RUN,'exec','env','BENCH_HOST_PORT=43117','BENCH_HOST_OPEN_PORT=43119','bash','-c','cp -r iStack tree && cd tree && '+shlex.join(v)]
+    if where=='check': v=[RUN,'check']
+    if sys.argv[1:]!=['check']:
         r=subprocess.run(v,capture_output=True,text=True)
         out=re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr)
         n=([None]+list(re.finditer(r'Tests  .*',out)))[-1]
-        caught = r.returncode!=0 and n and 'failed' in n.group(0)
+        caught = r.returncode!=0 and n and ('failed' in n.group(0) or where=='check')
         print(('CAUGHT  ' if caught else 'MISSED  ')+name+' | '+(n.group(0).strip() if n else 'no tests ran'))
-        for l in [l for l in out.split('\n') if 'Error: ' in l][:3]: print('          '+l.strip()[:230])
+        for l in [l for l in out.split('\n') if 'Error: ' in l or (where=='check' and ': ' in l)][:8]: print('          '+l.strip()[:230])
         if not caught: bad=1; print(out[-2500:])
         sys.stdout.flush()
-    subprocess.run(['git','checkout','-q','--','engine','bench'],check=True)
+    subprocess.run(['git','checkout','-q','--','engine','bench','test-support'],check=True)
 sys.exit(bad)

@@ -8,9 +8,13 @@ To run it, the user, in their own terminal, from the main checkout on `main`:
 
 ```sh
 brew install orbstack && open -a OrbStack   # once; any Docker engine will do
+bench/container/run.sh check                # once; must end in PASS (no token, no model)
 claude setup-token                          # prints a token; copy it, it isn't saved anywhere
 bench/container/run.sh run --cases port-flake --repeats 1 --cap-usd 11 --attempt-usd 2.5 --attempt-minutes 20 --concurrency 1
 ```
+
+The check shows that agents' commands and graded code can't reach this Mac's own 127.0.0.1, where
+iStack's engine listens. No Linux CI run can show that, so don't run the benchmark if it fails.
 
 `run.sh` asks for the token with a hidden prompt: don't put it on a command line. The run spends at
 most about $10: $2.50 for each of two attempts in each arm. The cap is $11 because an attempt can end

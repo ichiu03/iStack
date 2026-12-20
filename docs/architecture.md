@@ -92,7 +92,9 @@ process calls the engine.
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
   PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
   `bench-*.ts` and `fake-bench-claude.ts` are the benchmark's fakes and synthetic results;
-  `fake-anthropic.ts` stands in for the model's API, so a test can drive the real `claude`.
+  `fake-anthropic.ts` stands in for the model's API, so a test can drive the real `claude`
+  (`real-claude.ts`); `bench-probe.ts` is what runs inside the sandboxes to test them, and
+  `bench-host-check.ts` is `run.sh check`.
 - `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
   artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
   test-change guard),
@@ -243,7 +245,8 @@ process calls the engine.
   `ledger.jsonl` and each ended attempt's files out as it goes, so a stopped container loses at
   most the running attempts.
 - The token goes in by name (`--env CLAUDE_CODE_OAUTH_TOKEN`), from the environment or a hidden
-  prompt, for `run` only.
+  prompt, for `run` only. While the container exists, `docker inspect` shows it to anyone who can
+  use that Docker engine, as it does any variable.
 - Claude Code's sandbox on Linux is bubblewrap plus a second user namespace inside it
   (https://code.claude.com/docs/en/sandboxing). It runs at full strength: not
   `enableWeakerNestedSandbox`, no added capability, not `--privileged`. That takes three changes to
@@ -253,8 +256,24 @@ process calls the engine.
     namespace the process made.
   - `apparmor=unconfined`: Docker's AppArmor profile forbids `mount` there too.
   - `systempaths=unconfined`: with `/proc` partly masked the kernel refuses a sandbox its own
-    `/proc`. The files it unmasks still need root.
-  The cost is more kernel surface open to what runs in the container than Docker's default.
+    `/proc`. Some of what that unmasks is world-readable (`/proc/interrupts`, `/proc/keys`, parts
+    of `/sys/firmware`), so the container can learn more about the kernel; writing needs root.
+  The cost is more kernel surface open to what runs in the container than Docker's default. On a
+  Mac that kernel is the Docker engine's Linux VM's, not macOS's. Code that broke out of it would
+  control the VM, and OrbStack and Colima normally share your home folder into the VM: so treat a
+  kernel escape as access to your files.
+- The host's own loopback, where iStack's engine listens: what keeps agents' commands and graded
+  code off it is their inner sandboxes, not the container. Claude itself, the harness, the
+  preinstall, `validate` and `run.sh exec` run outside those, and may reach a Mac's loopback:
+  OrbStack and Colima are believed to forward names such as `host.docker.internal` to it (not
+  checked on a Mac; plain Docker on Linux doesn't). Nothing limits the container's own traffic.
+- Before the first run on a machine, `bench/container/run.sh check` (no token, no model): it serves a
+  port on this machine's 127.0.0.1 and tries it by every such name and the gateway, from an agent's
+  command in the real Claude Code and from grading's sandbox. It must end in `PASS`; it also says
+  whether the container itself gets through, which is expected on a Mac.
+- Debian's packages (bubblewrap, git, socat and the rest) aren't pinned: the base image and Claude
+  Code are, but a rebuild gets whatever trixie's archive then has. Keep one built image for a
+  whole comparison.
 - Ubuntu hosts (GitHub's runners; maybe Colima's VM, not checked) load an AppArmor profile for
   `/usr/bin/bwrap` that takes the capabilities Claude Code's second namespace needs, in containers
   too. `run` checks for this first and refuses. On a machine or VM used for nothing else:
@@ -311,7 +330,7 @@ process calls the engine.
   `work` (no reflog of it, no FETCH_HEAD, no remote), refused if the fix commit is there or a file
   has other links. Then the conductor's temp folder (`makeTemp`, with a neutral git identity) plus
   a `gh` that always fails, then the conductor's `preinstall` with its lockfile checks, the same in
-  both arms (the prompt says how it went; if it fails, or the lockfile is refused, the attempt gets
+  both arms (both prompts say how it went, and that `pnpm install` can't run in the sandbox; if it fails, or the lockfile is refused, the attempt gets
   an `error` line, not a loss), and `claude -p` with the conductor's worker flags (`claudeArgs`:
   sandbox, `dontAsk`, the allowed list) without WebSearch and WebFetch, and for the control
   without `--effort`. Its environment is `runEnv` plus its own `CLAUDE_CONFIG_DIR` and
@@ -392,6 +411,11 @@ process calls the engine.
   inverts them exactly). Sign test: exact, two-sided, at 0.05; below 6 discordant cases the report
   says nothing can be significant. Decision: the plan's four clauses with X = 20% (`SAVING`), on
   minutes when any case is timed in both arms, else dollars; dollars are shown second.
+- `harness_error` is also set when the API cut claude off (`apiFailure`, `attempt.ts`): a usage
+  limit, a refused login, or an outage, only as the stream's `result` event says it
+  (`terminal_reason` `api_error` with its `api_error_status`). A request the API called invalid
+  stays the arm's failure, and so does an install that failed after the attempt changed a manifest,
+  unless npm's registry didn't answer or answered 5xx.
 - Inconclusive instead of a decision (`gaps.ts`) when the harness failed an attempt in either arm,
   or the run's cap refused a retry to one arm only. A ticket's own caps are the same for both arms,
   so a retry they refuse counts against the arm that spent them.
