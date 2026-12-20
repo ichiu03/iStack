@@ -13,7 +13,9 @@ import {
   BROKEN_ID,
   benchWorld,
   CASE_ID,
+  SANDBOXED,
 } from "../../test-support/bench-fake.ts";
+import { inContainer } from "../src/bench/container.ts";
 import { readCase } from "../src/bench/golden.ts";
 import { openGradeSandbox, registryProxy } from "../src/bench/grade-sandbox.ts";
 import { leakIn } from "../src/bench/grading.ts";
@@ -344,7 +346,7 @@ describe("a planted leak", () => {
 });
 
 describe("grading's sandbox", () => {
-  it.runIf(process.platform === "darwin")(
+  it.runIf(SANDBOXED)(
     "keeps a hostile commit's suite from reading the home folder or reaching the network",
     async () => {
       const { w, istack } = await runIstack("hostile");
@@ -380,7 +382,7 @@ describe("grading's sandbox", () => {
     }
   });
 
-  it.runIf(process.platform === "darwin")(
+  it.runIf(SANDBOXED)(
     "lets nothing in the install phase connect anywhere but the proxy",
     async () => {
       const w = await world();
@@ -466,7 +468,8 @@ describe("what a run refuses and cleans up", () => {
     TIMEOUT,
   );
 
-  it.runIf(process.platform === "darwin")(
+  // The command line refuses to run outside the container.
+  it.runIf(inContainer())(
     "handles a second Ctrl-C too, and still records and cleans up",
     async () => {
       const w = await world();

@@ -17,6 +17,8 @@ import { type BootstrapOptions, type Interval, RESAMPLES, SIGN_TEST_ALPHA } from
 export interface ReportOptions extends BootstrapOptions {
   treatment: Arm;
   reference: Arm;
+  /** Why the results can't compare the arms (comparisonGaps); none or left out when they can. */
+  gaps?: string[];
 }
 
 const money = (usd: number) => (Number.isFinite(usd) ? `$${usd.toFixed(2)}` : "n/a");
@@ -44,6 +46,16 @@ function ratioLine(name: string, ratio: Ratio | null, unit: (n: number) => strin
   const { treatment, reference, interval, cases } = ratio;
   const dropped = interval.dropped ? `; ${interval.dropped} resamples had nothing shipped` : "";
   return `- ${name}: ${unit(treatment)} against ${unit(reference)}, ratio ${two(ratio.ratio)} (${range(interval)}, over ${cases} cases${dropped}).`;
+}
+
+function inconclusiveSection({ treatment, reference }: ReportOptions, gaps: string[]): string[] {
+  return [
+    "## Decision",
+    "",
+    `**Inconclusive.** This run can't compare ${treatment} with ${reference}, so it changes nothing. Fix the cause and run it again; the numbers below are only what was measured.`,
+    "",
+    ...gaps.map((gap) => `- ${gap}`),
+  ];
 }
 
 function decisionSection(c: Comparison): string[] {
@@ -234,16 +246,21 @@ function costSection(totals: [Arm, ArmTotals][]): string[] {
 }
 
 export function renderBenchReport(attempts: AttemptResult[], options: ReportOptions): string {
+  const gaps = options.gaps ?? [];
+  const title = `# Benchmark report: ${options.treatment} against ${options.reference}`;
+  if (attempts.length === 0 && gaps.length > 0) {
+    return [title, "", "No attempt ran.", "", ...inconclusiveSection(options, gaps), ""].join("\n");
+  }
   const c = compare(attempts, options.treatment, options.reference, options);
   const cases = byCase(attempts);
   const totals = totalsByArm(cases);
   const runs = [...new Set(attempts.map((a) => a.run))].sort().join(", ");
   return [
-    `# Benchmark report: ${options.treatment} against ${options.reference}`,
+    title,
     "",
     `Run ${runs}: ${cases.size} cases, ${attempts.length} attempts. Intervals: bootstrap over cases, ${options.resamples ?? RESAMPLES} resamples, seed ${options.seed}.`,
     "",
-    ...decisionSection(c),
+    ...(gaps.length > 0 ? inconclusiveSection(options, gaps) : decisionSection(c)),
     "",
     ...comparisonSection(c),
     "",

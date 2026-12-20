@@ -4,15 +4,18 @@
 // the attempt's own grading folder and the node toolchain), allows writes only in that grading
 // folder, allows no other process to act for it (Launch Services, Apple events, the pasteboard),
 // and allows network only to a local proxy that lets through registry.npmjs.org, and only while
-// installing.
-// Tests run with no network at all. Where no sandbox can start, the run refuses to grade.
+// installing; tests run with no network at all. On Linux (the benchmark's container), bubblewrap
+// with every namespace its own: it sees only the system's folders and its grading folder, its
+// processes end with it, and its network is a loopback of its own, so a suite can serve on
+// 127.0.0.1 and reach nothing else. Where no sandbox can start, the run refuses to grade.
 // Claude Code's sandbox runtime (`srt`) would do the same, but it isn't a dependency of the engine,
 // which imports only node built-ins.
 import { execFile } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket, connect as tcp } from "node:net";
-import { homedir, userInfo } from "node:os";
-import { dirname } from "node:path";
+import { homedir, tmpdir, userInfo } from "node:os";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 /** Where one attempt's grading may read and write: its folder, which holds its checkout and caches. */
@@ -145,11 +148,73 @@ export function profile(places: GradePlaces, proxyPort: number | null): string {
   ].join("\n");
 }
 
+/** Where the Linux sandbox finds the registry proxy's socket, and the port it serves it on inside. */
+const PROXY_SOCKET = "/run/registry.sock";
+const PROXY_PORT = 3128;
+
 /**
- * An HTTP CONNECT proxy on 127.0.0.1 that tunnels to REGISTRY:443 and refuses everything else:
- * the sandbox lets installs reach only it.
+ * Runs the command after it with 127.0.0.1:PROXY_PORT carried to PROXY_SOCKET: an install's only
+ * way out of a sandbox whose network is its own loopback. It listens before the command starts.
  */
-export async function registryProxy(): Promise<{ port: number; close(): Promise<void> }> {
+const BRIDGE = `const net = require("node:net");
+const server = net.createServer((client) => {
+  const proxy = net.connect("${PROXY_SOCKET}");
+  client.on("error", () => proxy.destroy());
+  proxy.on("error", () => client.destroy());
+  client.pipe(proxy).pipe(client);
+});
+server.listen(${PROXY_PORT}, "127.0.0.1", () => {
+  const [file, ...args] = process.argv.slice(1);
+  const child = require("node:child_process").spawn(file, args, { stdio: "inherit" });
+  child.on("error", (error) => { console.error(error.message); process.exit(127); });
+  child.on("exit", (code) => process.exit(code ?? 1));
+});`;
+
+const inside = (path: string, folders: string[]) =>
+  folders.some((folder) => path === folder || path.startsWith(`${folder}/`));
+
+/** The system's top folders as they are here: a link (Debian's /bin) stays a link. */
+function systemFolders(): string[] {
+  return ["/usr", "/etc", "/bin", "/sbin", "/lib", "/lib64"].flatMap((path) => {
+    if (!existsSync(path)) return [];
+    return lstatSync(path).isSymbolicLink()
+      ? ["--symlink", readlinkSync(path), path]
+      : ["--ro-bind", path, path];
+  });
+}
+
+/**
+ * bubblewrap's arguments, up to the command. It starts from an empty root, so what isn't listed
+ * here isn't there: no home folder (so no repo, golden set, other attempt, run record or Claude
+ * config), nothing of /tmp, no process but its own in /proc. Writes only to the grading folder and
+ * its own /tmp. No capabilities, and no user namespaces inside, so it can't get any back.
+ * `proxy` is the registry proxy's socket, for installs; without it there is no way out at all.
+ */
+export function bwrapArgs(places: GradePlaces, proxy: string | null): string[] {
+  const dir = real(places.dir);
+  const homes = places.homes.map(real);
+  const tools = [toolchain(), ...(places.bins ?? []).filter((bin) => bin.startsWith("/")).map(real)]
+    .filter((path) => existsSync(path) && !inside(path, ["/usr", "/bin", "/sbin", ...homes]))
+    .flatMap((path) => ["--ro-bind", path, path]);
+  return [
+    ...["--unshare-all", "--unshare-user", "--disable-userns", "--cap-drop", "ALL"],
+    ...["--die-with-parent", "--new-session"],
+    ...systemFolders(),
+    ...["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"],
+    ...tools,
+    ...["--bind", dir, dir],
+    ...(proxy ? ["--bind", proxy, PROXY_SOCKET] : []),
+    "--",
+  ];
+}
+
+/**
+ * An HTTP CONNECT proxy that tunnels to REGISTRY:443 and refuses everything else: the sandbox lets
+ * installs reach only it. On a free port of 127.0.0.1, or on the Unix socket `path` (port 0 then).
+ */
+export async function registryProxy(
+  path?: string,
+): Promise<{ port: number; close(): Promise<void> }> {
   const open = new Set<Socket>();
   const server = createServer((client) => {
     open.add(client);
@@ -169,9 +234,14 @@ export async function registryProxy(): Promise<{ port: number; close(): Promise<
       client.on("error", () => upstream.destroy());
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    if (path) server.listen(path, resolve);
+    else server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
   return {
-    port: (server.address() as { port: number }).port,
+    port: address && typeof address === "object" ? address.port : 0,
     // Closing waits for open tunnels, so an install's keep-alive ones are cut first.
     close: () =>
       new Promise((resolve) => {
@@ -186,25 +256,63 @@ export const homesOf = (env: NodeJS.ProcessEnv) => [
   ...new Set([env.HOME ?? homedir(), userInfo().homedir]),
 ];
 
+/** Runs a harmless command in the sandbox, so one that can't start stops the run, not a grading. */
+async function checkStarts(file: string, args: string[]) {
+  await promisify(execFile)(file, args, { timeout: 30_000 }).catch((error: Error) => {
+    throw new Error(`grading's sandbox (${file}) won't start: ${error.message}`);
+  });
+}
+
+/** The variables that send npm and pnpm through the proxy on this port of 127.0.0.1. */
+function proxyEnv(port: number): Record<string, string> {
+  const url = `http://127.0.0.1:${port}`;
+  return { HTTPS_PROXY: url, https_proxy: url, npm_config_https_proxy: url, npm_config_proxy: url };
+}
+
 /**
- * The macOS sandbox, checked to start (a profile that denies something must run a command), with
- * its proxy. Throws where there is none: grading never runs unsandboxed.
+ * The platform's sandbox, checked to start, with its proxy: sandbox-exec on macOS, bubblewrap on
+ * Linux. Throws where there is none: grading never runs unsandboxed.
  */
 export async function openGradeSandbox(): Promise<GradeSandbox> {
-  if (process.platform !== "darwin") {
-    throw new Error(
-      `grading needs a sandbox, and there is none for ${process.platform} yet (macOS: sandbox-exec)`,
-    );
+  if (process.platform === "darwin") return openSeatbelt();
+  if (process.platform === "linux") return openBubblewrap();
+  throw new Error(`grading needs a sandbox, and there is none for ${process.platform}`);
+}
+
+async function openBubblewrap(): Promise<GradeSandbox> {
+  const dir = await mkdtemp(join(tmpdir(), "istack-registry-"));
+  const socket = join(dir, "proxy.sock");
+  const proxy = await registryProxy(socket);
+  const close = async () => {
+    await proxy.close();
+    await rm(dir, { recursive: true, force: true });
+  };
+  try {
+    await checkStarts("bwrap", [
+      ...bwrapArgs({ dir, homes: homesOf(process.env) }, socket),
+      "true",
+    ]);
+  } catch (error) {
+    await close();
+    throw error;
   }
+  return {
+    wrap: (command, phase, places) =>
+      phase === "install"
+        ? ["bwrap", ...bwrapArgs(places, socket), process.execPath, "-e", BRIDGE, "--", ...command]
+        : ["bwrap", ...bwrapArgs(places, null), ...command],
+    // Tests have no registry to ask, so npx must take pnpm from the cache the install filled.
+    env: (phase): Record<string, string> =>
+      phase === "install" ? proxyEnv(PROXY_PORT) : { npm_config_offline: "true" },
+    close,
+  };
+}
+
+async function openSeatbelt(): Promise<GradeSandbox> {
   const check = ["-p", "(version 1)(allow default)(deny network*)", "/usr/bin/true"];
-  await promisify(execFile)("/usr/bin/sandbox-exec", check, { timeout: 30_000 }).catch(
-    (error: Error) => {
-      throw new Error(`grading's sandbox (sandbox-exec) won't start: ${error.message}`);
-    },
-  );
+  await checkStarts("/usr/bin/sandbox-exec", check);
   const proxy = await registryProxy();
   const { port } = proxy;
-  const url = `http://127.0.0.1:${port}`;
   return {
     wrap: (command, phase, places) => [
       "/usr/bin/sandbox-exec",
@@ -212,10 +320,7 @@ export async function openGradeSandbox(): Promise<GradeSandbox> {
       profile(places, phase === "install" ? port : null),
       ...command,
     ],
-    env: (phase): Record<string, string> =>
-      phase === "install"
-        ? { HTTPS_PROXY: url, https_proxy: url, npm_config_https_proxy: url, npm_config_proxy: url }
-        : {},
+    env: (phase): Record<string, string> => (phase === "install" ? proxyEnv(port) : {}),
     close: proxy.close,
   };
 }

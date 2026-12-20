@@ -142,20 +142,28 @@ const FIELDS: Record<LedgerLine["kind"], Record<string, Check>> = {
 };
 
 /** The first field that is missing, unexpected or of the wrong type, or null if all are fine. */
-function fieldError(value: unknown, fields: Record<string, Check>): string | null {
+function fieldError(
+  value: unknown,
+  fields: Record<string, Check>,
+  optional: Record<string, Check> = {},
+): string | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "not an object";
   const record = value as Record<string, unknown>;
-  const extra = Object.keys(record).find((key) => !Object.hasOwn(fields, key));
+  const extra = Object.keys(record).find((key) => !Object.hasOwn({ ...fields, ...optional }, key));
   if (extra) return `unexpected field "${extra}"`;
-  const bad = Object.entries(fields).find(
-    ([key, check]) => !(Object.hasOwn(record, key) && check(record[key])),
-  );
+  const bad =
+    Object.entries(fields).find(
+      ([key, check]) => !(Object.hasOwn(record, key) && check(record[key])),
+    ) ??
+    Object.entries(optional).find(
+      ([key, check]) => Object.hasOwn(record, key) && !check(record[key]),
+    );
   return bad ? `field "${bad[0]}" is missing or invalid` : null;
 }
 
 /**
  * One line of a versioned JSON Lines file (`file` names it in errors), checked against the fields
- * of its `kind`. Throws on anything it can't trust, naming the line; never skips one.
+ * of its `kind` (and those in `optional`, which it may leave out). Throws on anything it can't trust, naming the line; never skips one.
  */
 export function checkedLine<T>(
   file: string,
@@ -163,6 +171,7 @@ export function checkedLine<T>(
   kinds: Record<string, Record<string, Check>>,
   line: string,
   number: number,
+  optional: Record<string, Record<string, Check>> = {},
 ): T {
   const bad = (why: string): never => {
     throw new Error(
@@ -178,7 +187,7 @@ export function checkedLine<T>(
   const { v, kind } = (value ?? {}) as { v?: unknown; kind?: unknown };
   if (v !== version) bad(`unknown schema version ${JSON.stringify(v)}`);
   if (!Object.hasOwn(kinds, String(kind))) bad(`unknown kind ${JSON.stringify(kind)}`);
-  const error = fieldError(value, kinds[String(kind)] ?? {});
+  const error = fieldError(value, kinds[String(kind)] ?? {}, optional[String(kind)]);
   if (error) bad(error);
   return value as T;
 }

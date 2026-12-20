@@ -4,17 +4,18 @@
 // conductor's secret scan. Then a fresh checkout of that commit installs and runs the base suite,
 // and only then gets the hidden tests applied and run: both in grading's own sandbox
 // (grade-sandbox.ts), since they run the worker's code. The transcript is scanned for the fix:
-// a hit, or a secret in its commits, voids the attempt.
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+// a hit, or a secret in its commits, voids the attempt. What each command printed is kept, and a
+// failure the attempt didn't cause is told apart from one it did.
+import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { protectedChanges } from "../../../ci/test-guard.ts";
 import { sweep } from "../conductor/claude-adapter.ts";
 import { git, hardened, harvest, SAFE, scanObjects } from "../conductor/isolation.ts";
-import type { Ran } from "./attempt.ts";
+import { type Ran, STOPPED } from "./attempt.ts";
 import type { GoldenCase } from "./golden.ts";
 import { type GradeSandbox, homesOf, type Phase } from "./grade-sandbox.ts";
 import type { CheckResult } from "./results.ts";
-import { pnpmFromPackage, SUITE_TIMEOUTS, shell, skipPattern } from "./validate.ts";
+import { pnpmFromPackage, type Run, SUITE_TIMEOUTS, shell, skipPattern } from "./validate.ts";
 
 export interface Graded {
   /** The branch's final commit, as snapshotted; the base commit when it made none. */
@@ -30,7 +31,16 @@ export interface Graded {
   leak: string | null;
   /** Why grading stopped early, if it did; every check it couldn't run fails. */
   error: string | null;
+  /** Whether that was the harness's failure, not the attempt's: its checks then say nothing. */
+  harness: boolean;
 }
+
+/** Grading stopped because of something the attempt did; any other error is the harness's. */
+class AttemptFault extends Error {}
+
+/** Files that decide what an install does: a failed install is the attempt's if it changed one. */
+const MANIFESTS =
+  /(^|\/)(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|\.?pnpmfile\.[cm]?js)$/;
 
 export interface GradeInput {
   ran: Ran;
@@ -57,7 +67,7 @@ const pass = (ok: boolean): CheckResult => (ok ? "pass" : "fail");
 export async function gradeAttempt(input: GradeInput): Promise<Graded> {
   const { ran, golden } = input;
   const leak = await findLeak(ran, golden, input.slug);
-  const failed = (error: string): Graded => ({
+  const failed = (error: string, harness = false): Graded => ({
     tip: golden.baseCommit,
     commits: 0,
     hidden_tests: "fail",
@@ -65,12 +75,14 @@ export async function gradeAttempt(input: GradeInput): Promise<Graded> {
     guard: "fail",
     leak,
     error,
+    harness,
   });
   let tip: string;
   try {
     tip = await snapshot(input);
   } catch (error) {
-    return failed(`couldn't snapshot its branch: ${(error as Error).message}`);
+    const why = `couldn't snapshot its branch: ${(error as Error).message}`;
+    return failed(why, !(error instanceof AttemptFault));
   }
   const mirror = ran.clone.mirror;
   const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], hardened(input.env));
@@ -89,11 +101,16 @@ export async function gradeAttempt(input: GradeInput): Promise<Graded> {
       leak: `a secret in its commits (${secret})`,
     };
   }
-  const tests = await runTests(input, tip).catch((error: Error) => ({
-    suite: "fail" as const,
-    hidden_tests: "fail" as const,
-    error: error.message,
-  }));
+  const manifests = changes.split("\0").some((path) => MANIFESTS.test(path));
+  const tests = await runTests(input, tip, manifests).catch(async (error: Error) => {
+    await appendFile(ran.paths.grading, `grading stopped: ${error.message}\n`, { mode: 0o600 });
+    return {
+      suite: "fail" as const,
+      hidden_tests: "fail" as const,
+      error: error.message,
+      harness: !(error instanceof AttemptFault),
+    };
+  });
   return { tip, commits, guard, leak, ...tests };
 }
 
@@ -113,7 +130,9 @@ async function snapshot({ ran, repo, golden, env }: GradeInput): Promise<string>
     safe,
     600_000,
   );
-  return harvest(ran.clone, ran.attempt, env);
+  return harvest(ran.clone, ran.attempt, env).catch((error: Error) => {
+    throw new AttemptFault(error.message);
+  });
 }
 
 /** The attempt's commits as a bundle and its final diff, beside its log, for review later. */
@@ -132,13 +151,17 @@ async function keep({ ran, golden, env }: GradeInput, tip: string) {
   await writeFile(ran.paths.diff, diff, { mode: 0o600 });
 }
 
+/** One command run in grading's sandbox, its output kept; throws once the run is stopped. */
+type Boxed = (phase: Phase, command: string[]) => Promise<Run>;
+
 /**
  * The base suite, then the hidden tests, in a fresh checkout of `tip` from the attempt's bare
  * repo. git sets it up outside the sandbox (no worker code runs there); install, suite and hidden
- * tests run in it, with a home folder, engine state and caches of the attempt's own.
+ * tests run in it, with a home folder, engine state and caches of the attempt's own. Each one's
+ * output goes to the attempt's grading log as it ends. `manifests`: whether it changed MANIFESTS.
  */
-async function runTests(input: GradeInput, tip: string) {
-  const { ran, golden, sandbox, signal } = input;
+async function runTests(input: GradeInput, tip: string, manifests: boolean) {
+  const { ran, sandbox, signal } = input;
   const own = ran.paths.mirrors;
   const checkout = join(own, "checkout");
   const timeoutMs = input.timeoutMs ?? 15 * 60_000;
@@ -147,42 +170,71 @@ async function runTests(input: GradeInput, tip: string) {
   await writeFile(join(own, "npmrc"), "");
   const env = gradeEnv(input.env, own);
   const places = { dir: own, homes: homesOf(input.env), bins: (env.PATH ?? "").split(":") };
-  const { must } = shell(checkout, env, timeoutMs, signal);
-  const boxed = (phase: Phase, command: string[]) => {
-    if (signal?.aborted) throw new Error("the run was stopped");
-    const boxedEnv = { ...env, ...sandbox.env(phase) };
-    return shell(checkout, boxedEnv, timeoutMs, signal).sh(sandbox.wrap(command, phase, places));
+  const boxed: Boxed = async (phase, command) => {
+    const { sh } = shell(checkout, { ...env, ...sandbox.env(phase) }, timeoutMs, signal);
+    const ended = await sh(sandbox.wrap(command, phase, places));
+    await appendFile(ran.paths.grading, logged(command, ended), { mode: 0o600 });
+    if (signal?.aborted) throw new Error(STOPPED);
+    return ended;
   };
   try {
     await mkdir(checkout, { recursive: true });
+    const { must } = shell(checkout, env, timeoutMs, signal);
     await must("git init", ["git", "init", "-q"]);
     await must("fetching its commit", ["git", "fetch", "-q", "--no-tags", ran.clone.mirror, tip]);
     await must("checkout", ["git", "checkout", "-q", "--detach", tip]);
     const pnpm = await (input.pnpm ?? pnpmFromPackage)(checkout);
-    // No lifecycle scripts: they could publish what they read through the registry proxy.
-    const installing = [...pnpm, "install", "--frozen-lockfile", "--ignore-scripts"];
-    const install = await boxed("install", installing);
-    if (install.code !== 0) throw new Error(`install failed\n${install.tail}`);
-    const flaky = skipPattern(golden.flakyTests);
-    const suite = await boxed("test", [...pnpm, "test", ...SUITE_TIMEOUTS, ...flaky]);
-    if (signal?.aborted) throw new Error("the run was stopped");
-    await must("applying hidden-tests.patch", [
-      "git",
-      "apply",
-      join(golden.dir, "hidden-tests.patch"),
-    ]);
-    let hidden = true;
-    for (const command of golden.hiddenTests) {
-      hidden = hidden && (await boxed("test", ["sh", "-c", command])).code === 0;
-    }
-    if (signal?.aborted) throw new Error("the run was stopped");
-    return { suite: pass(suite.code === 0), hidden_tests: pass(hidden), error: null };
+    await install(boxed, pnpm, manifests);
+    const suite = await runSuite(boxed, pnpm, input.golden);
+    await applyHidden(checkout, input);
+    const hidden_tests = await runHidden(boxed, input.golden);
+    return { suite, hidden_tests, error: null, harness: false };
   } finally {
     // Whatever the attempt's code left running in its grading folder (a daemon out of the group).
     await sweep([own]);
     await rm(checkout, { recursive: true, force: true });
   }
 }
+
+/** No lifecycle scripts: they could publish what they read through the registry proxy. */
+async function install(boxed: Boxed, pnpm: string[], manifests: boolean) {
+  const command = [...pnpm, "install", "--frozen-lockfile", "--ignore-scripts"];
+  const { code, tail } = await boxed("install", command);
+  if (code === 0) return;
+  const why = `install failed\n${tail}`;
+  throw manifests ? new AttemptFault(why) : new Error(why);
+}
+
+async function runSuite(boxed: Boxed, pnpm: string[], { flakyTests }: GoldenCase) {
+  const command = [...pnpm, "test", ...SUITE_TIMEOUTS, ...skipPattern(flakyTests)];
+  return pass((await boxed("test", command)).code === 0);
+}
+
+/**
+ * Puts the hidden tests in the checkout, from outside the sandbox. The suite has run the attempt's
+ * code there by now, which may have rewritten its `.git/config`, and `git apply` runs a filter
+ * that names. So git is told there is no repository, and reads no config at all. The patch applies
+ * to the base commit, so if it doesn't here the attempt is in its way.
+ */
+async function applyHidden(checkout: string, { golden, env }: GradeInput) {
+  const patch = join(golden.dir, "hidden-tests.patch");
+  const noRepo = { ...hardened(env), GIT_DIR: "/dev/null" };
+  const { must } = shell(checkout, noRepo, 60_000);
+  await must("applying hidden-tests.patch", ["git", "apply", patch]).catch((error: Error) => {
+    throw new AttemptFault(error.message);
+  });
+}
+
+async function runHidden(boxed: Boxed, { hiddenTests }: GoldenCase) {
+  for (const command of hiddenTests) {
+    if ((await boxed("test", ["sh", "-c", command])).code !== 0) return pass(false);
+  }
+  return pass(true);
+}
+
+/** One command of the grading log: what ran, all it printed (its end, if long) and how it ended. */
+const logged = (command: string[], { code, output }: Run) =>
+  `$ ${command.join(" ")}\n${output.trimEnd()}\n[${code === null ? "killed" : `exit ${code}`}]\n\n`;
 
 /** Only what tests need: PATH and locale, and a home, engine state and caches of the attempt's own. */
 function gradeEnv(env: NodeJS.ProcessEnv, own: string): NodeJS.ProcessEnv {

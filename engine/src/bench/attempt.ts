@@ -8,7 +8,13 @@ import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Attempt, Effort } from "../api.ts";
-import { descendants, signal, sweep } from "../conductor/claude-adapter.ts";
+import {
+  descendants,
+  lockfileRefusal,
+  preinstall,
+  signal,
+  sweep,
+} from "../conductor/claude-adapter.ts";
 import {
   claudeArgs,
   claudeTemp,
@@ -35,6 +41,7 @@ import {
 import { type Entry, Totals } from "../ledger/claude-code.ts";
 import { costUsd, type PriceTable } from "../ledger/prices.ts";
 import { askedFor, type PromptInput, promptFor } from "./arms.ts";
+import { linuxSandbox } from "./container.ts";
 import type { GoldenCase } from "./golden.ts";
 import type { AttemptKey } from "./results.ts";
 
@@ -46,6 +53,9 @@ const IDENTITY = '[user]\n\tname = "bench"\n\temail = "bench@localhost"\n';
 
 /** Answers every `gh` call in the run: the bench allows no GitHub at all. */
 const NO_GH = '#!/bin/sh\necho "gh is not available in a benchmark run" >&2\nexit 1\n';
+
+/** Why an attempt ended, when the run was stopped under it. */
+export const STOPPED = "the run was stopped";
 
 export interface Timing {
   minuteMs: number;
@@ -64,6 +74,8 @@ export interface AttemptPaths {
   config: string;
   bundle: string;
   diff: string;
+  /** Grading's output. In `grade/`, which attempts' sandboxes hide: it quotes the hidden tests. */
+  grading: string;
   /** Where its git objects are graded from: a bare repo the clone's branch is fetched into. */
   mirrors: string;
 }
@@ -81,6 +93,7 @@ export function attemptPaths(runDir: string, key: AttemptKey): AttemptPaths {
     config: file(".claude"),
     bundle: file(".bundle"),
     diff: file(".diff"),
+    grading: join(runDir, "grade", `${name}.log`),
     mirrors: join(runDir, "grade", name),
   };
 }
@@ -225,6 +238,25 @@ export function attemptEnv(input: LaunchInput, paths: AttemptPaths, attempt: Att
   };
 }
 
+/**
+ * The conductor's pre-install in the attempt's clone, the same for both arms; answers what it did,
+ * in words. The clone holds only the base commit, so a failure is the harness's: it throws, also
+ * where the conductor would let the worker go on without packages (a lockfile it refuses).
+ */
+async function packagesFor(
+  dir: string,
+  tmp: string,
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<string> {
+  const lockfile = await readFile(join(dir, "pnpm-lock.yaml"), "utf8").catch(() => "");
+  const refused = lockfileRefusal(lockfile);
+  if (refused) throw new Error(`its packages weren't installed: ${refused}`);
+  return preinstall({ dir, tmp }, env, signal).catch((error: Error) => {
+    throw new Error(`its packages weren't installed: ${error.message.split("\n")[0]}`);
+  });
+}
+
 /** Sets up the attempt and runs claude until it ends or its caps stop it. */
 export async function runAttempt(input: LaunchInput, arm: PromptInput["arm"]): Promise<Ran> {
   const paths = attemptPaths(input.runDir, input.key);
@@ -239,8 +271,11 @@ export async function runAttempt(input: LaunchInput, arm: PromptInput["arm"]): P
   const scripts = workerScripts(await scriptsIn(paths.clone));
   const ticket = await readFile(join(input.golden.dir, "ticket.md"), "utf8");
   const agents = await readFile(join(paths.clone, "AGENTS.md"), "utf8").catch(() => null);
+  const env = attemptEnv(input, paths, attempt, tmp);
+  const packages = await packagesFor(paths.clone, tmp, env, input.signal);
   const prompt = promptFor({
     arm,
+    packages,
     attempt,
     ticket,
     agents,
@@ -249,10 +284,10 @@ export async function runAttempt(input: LaunchInput, arm: PromptInput["arm"]): P
     previous: input.previous,
   });
   await writeFile(paths.log.replace(/\.log$/, ".prompt.md"), prompt, { mode: 0o600 });
-  const sandbox = sandboxFor(paths.clone, tmp, input.engineFiles);
+  const denied = sandboxFor(paths.clone, tmp, input.engineFiles);
+  const sandbox = process.platform === "linux" ? linuxSandbox(denied, paths.clone) : denied;
   const options = { web: false, effort: input.effort !== null };
   const args = claudeArgs(attempt, input.caps.usd, scripts, sandbox, options);
-  const env = attemptEnv(input, paths, attempt, tmp);
   if (input.signal?.aborted) throw new Error("the run was stopped before it started");
   const watch = new Watch(input, attempt);
   await watch.run(spawn(input.claude, args, { cwd: paths.clone, env, detached: true }), prompt);
@@ -292,7 +327,7 @@ class Watch {
     const { timing } = this.input;
     const capMs = this.input.caps.minutes * timing.minuteMs;
     const ticker = setInterval(() => this.check(), Math.min(timing.tickMs, capMs / 4));
-    const abort = () => this.stop("the run was stopped");
+    const abort = () => this.stop(STOPPED);
     this.input.signal?.addEventListener("abort", abort, { once: true });
     try {
       await new Promise<void>((resolve, reject) => {

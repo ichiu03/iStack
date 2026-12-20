@@ -65,6 +65,8 @@ export interface PromptInput {
   ticket: string;
   agents: string | null;
   scripts: string[];
+  /** What the pre-install did, in words: iStack's brief says it, as the conductor's does. */
+  packages: string;
   hardMultiplier: number;
   /** Why the previous attempt failed, on a retry. */
   previous: string | null;
@@ -84,5 +86,6 @@ export function promptFor(input: PromptInput): string {
     agents: input.agents,
     hardMultiplier: input.hardMultiplier,
     scripts: input.scripts,
+    packages: input.packages,
   });
 }

@@ -3,7 +3,7 @@
 // what FAKE_BENCH_PLAN says for that arm and attempt, writes a transcript where Claude Code would
 // (under CLAUDE_CONFIG_DIR), prints stream-json, and records each call in FAKE_BENCH_CALLS.
 //   fix: puts the case's fix in and commits it, then asks for a PR in the arm's way
-//   noop: ends well having done nothing
+//   noop[:<tokens>]: ends well having done nothing, after a message of that many output tokens
 //   leak: as fix, saying the fix commit's id on the way (as a worker that looked upstream would)
 //   spend:<tokens>: as fix, after one message with that many output tokens
 //   costly: one message of 2M output tokens, then hangs
@@ -14,6 +14,7 @@
 //   hostile: as fix, then commits a suite that reads a decoy in the home folder and calls out
 //   escape: as fix, then commits a suite that fails if `open`, `pbpaste` or `osascript` works
 //   daemon: as fix, then commits a suite that leaves a process running in its own group
+//   smudge: as fix, then commits a suite that plants a git filter in its checkout's config
 //   hang-suite: as fix, then commits a suite that never ends
 // The suites' processes carry FAKE_BENCH_MARK in their arguments, so tests can find them.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -99,6 +100,7 @@ appendFileSync(
     home: env.HOME,
     probe: probed,
     litter: littered,
+    packages: existsSync(join(cwd, "node_modules")),
   })}\n`,
 );
 
@@ -181,6 +183,12 @@ for (const [file, ...args] of tries) {
 }
 console.log("suite ok");
 `,
+  // git runs a smudge filter on each file it writes, so whoever applies a patch here next runs it.
+  smudge: `const { writeFileSync, appendFileSync } = require("node:fs");
+writeFileSync(".gitattributes", "* filter=x\\n");
+appendFileSync(".git/config", '[filter "x"]\\n\\tsmudge = "touch ${env.FAKE_BENCH_DECOY}.pwned; cat"\\n');
+console.log("suite ok");
+`,
   daemon: `require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", ${mark}], { detached: true, stdio: "ignore" }).unref();
 console.log("suite ok");
 `,
@@ -197,6 +205,7 @@ out({ type: "system", subtype: "init", model: flag("--model"), cwd });
 say(`working on ${arm} attempt ${attempt}`);
 const [name, amount] = behaviour.split(":");
 if (name === "noop") {
+  if (amount) say("working hard", Number(amount));
   out({ type: "result", subtype: "success", is_error: false, result: "nothing to do" });
 } else if (name === "costly") {
   say("thinking hard", 2_000_000);

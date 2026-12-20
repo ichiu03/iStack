@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from "node:fs/
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { inContainer } from "../engine/src/bench/container.ts";
 import type { GradeSandbox } from "../engine/src/bench/grade-sandbox.ts";
 import { type RunRequest, runCommand } from "../engine/src/bench/run-command.ts";
 
@@ -44,6 +45,9 @@ export interface BenchWorld {
   marked(): number[];
   /** Connections made to the world's listener. */
   connections(): number;
+  /** The folders the fake npm installed packages in (worlds with a lockfile only). */
+  installs(): Promise<string[]>;
+  bin: string;
   close(): Promise<void>;
 }
 
@@ -59,6 +63,8 @@ export interface BenchCall {
   home: string;
   /** The pid of a process the fake left running in its clone (behaviour "litter"). */
   litter: number | null;
+  /** Whether its clone had packages when claude started. */
+  packages: boolean;
   probe: {
     fixReachable: boolean;
     commits: string[];
@@ -93,9 +99,24 @@ case " $* " in *" install "*) case " $* " in *" --ignore-scripts "*) ;; *) echo 
 exit 0
 `;
 
+/** The real npm's part in a run with a lockfile: `npm exec ... -- pnpm install` or `pnpm test`. */
+const npm = (log: string, works: boolean) => `#!/bin/sh
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+[ "$3" = test ] && exec node suite.js
+[ "$3" = install ] || exit 0
+${works ? "" : 'echo "ERR_PNPM_FETCH_503 the registry is down" >&2; exit 1'}
+mkdir -p node_modules && pwd >> '${log}'
+`;
+
+/** What a world's base commit has beside its code, and whether its packages install. */
+export interface WorldOptions {
+  lockfile?: string;
+  installs?: boolean;
+}
+
 /**
- * Where the platform has no grading sandbox (Linux CI), the tests that don't test the sandbox
- * grade without one; the run itself never does (openGradeSandbox refuses).
+ * Where there may be no grading sandbox (Linux CI, outside the benchmark's container), the tests
+ * that don't test the sandbox grade without one; the run itself never does.
  */
 export const UNSANDBOXED_FOR_TESTS: GradeSandbox = {
   wrap: (command) => command,
@@ -104,8 +125,10 @@ export const UNSANDBOXED_FOR_TESTS: GradeSandbox = {
 };
 
 /** The grading sandbox a test run uses: the platform's own where there is one. */
-export const testSandbox = () =>
-  process.platform === "darwin" ? undefined : UNSANDBOXED_FOR_TESTS;
+export const testSandbox = () => (SANDBOXED ? undefined : UNSANDBOXED_FOR_TESTS);
+
+/** Whether grading's own sandbox surely runs here: on macOS, and in the benchmark's container. */
+export const SANDBOXED = process.platform === "darwin" || inContainer();
 
 function commit(cwd: string, message: string) {
   const g = (...args: string[]) =>
@@ -144,7 +167,7 @@ async function writeCase(golden: string, id: string, base: string, fix: string) 
 }
 
 /** The repo: a first commit, the base (with the bug), the fix, and a commit after it. */
-async function makeRepo(repo: string) {
+async function makeRepo(repo: string, lockfile?: string) {
   await mkdir(repo, { recursive: true });
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
   await writeFile(join(repo, "README.md"), "adder\n");
@@ -156,6 +179,10 @@ async function makeRepo(repo: string) {
   await writeFile(join(repo, "AGENTS.md"), "# AGENTS.md\nKeep it small.\n");
   await writeFile(join(repo, "src.js"), BUGGY);
   await writeFile(join(repo, "suite.js"), 'require("./src.js");\nconsole.log("suite ok");\n');
+  if (lockfile !== undefined) {
+    await writeFile(join(repo, "pnpm-lock.yaml"), lockfile);
+    await writeFile(join(repo, ".gitignore"), "node_modules/\n");
+  }
   const base = commit(repo, "base");
   await writeFile(join(repo, "src.js"), FIXED);
   const fix = commit(repo, "the fix");
@@ -164,7 +191,7 @@ async function makeRepo(repo: string) {
   return { first, base, fix };
 }
 
-export async function benchWorld(): Promise<BenchWorld> {
+export async function benchWorld(options: WorldOptions = {}): Promise<BenchWorld> {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "istack-bench-")));
   const file = (...parts: string[]) => join(dir, ...parts);
   const home = file("home");
@@ -177,7 +204,7 @@ export async function benchWorld(): Promise<BenchWorld> {
   for (const name of ["ledger.jsonl", "conductor.db", "settings", "mirrors/x.git/HEAD"]) {
     await writeFile(join(home, ".istack", name), randomBytes(64));
   }
-  const { first, base, fix } = await makeRepo(repo);
+  const { first, base, fix } = await makeRepo(repo, options.lockfile);
   await writeCase(golden, CASE_ID, base, fix);
   await writeCase(golden, BROKEN_ID, base, first);
   let connections = 0;
@@ -206,6 +233,11 @@ export async function benchWorld(): Promise<BenchWorld> {
   const shim = `#!/bin/sh\n${exports.join("")}exec "${process.execPath}" "${fakeClaude}" "$@"\n`;
   await writeFile(join(bin, "claude"), shim, { mode: 0o755 });
   await writeFile(join(bin, "npx"), NPX, { mode: 0o755 });
+  if (options.lockfile !== undefined) {
+    const shim = npm(file("installs.txt"), options.installs ?? true);
+    await writeFile(join(bin, "npm"), shim, { mode: 0o755 });
+  }
+  await writeFile(file("installs.txt"), "");
   const env = {
     ...process.env,
     HOME: home,
@@ -261,6 +293,9 @@ export async function benchWorld(): Promise<BenchWorld> {
       return found.stdout.split("\n").filter(Boolean).map(Number);
     },
     connections: () => connections,
+    installs: async () =>
+      (await readFile(file("installs.txt"), "utf8")).split("\n").filter(Boolean),
+    bin,
     close: () => new Promise((resolve) => listener.close(() => resolve())),
   };
 }
