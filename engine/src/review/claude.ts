@@ -226,7 +226,9 @@ export function readClaudeResult(stdout: string, model: string): AdapterAnswer {
   if (result.is_error || result.subtype !== "success") {
     const why = (result.result ?? "").slice(0, 300);
     const message = `claude ended ${result.subtype ?? "unknown"}${why ? `: ${why}` : ""}`;
-    throw new ReviewFailure(message, used, costUsd);
+    // Past this review's own dollars, turns or tries at the schema: the next review may be fine.
+    const ofThisReview = result.subtype?.startsWith("error_max_") ?? false;
+    throw new ReviewFailure(message, used, costUsd, ofThisReview);
   }
   return {
     raw: result.structured_output,
@@ -235,7 +237,11 @@ export function readClaudeResult(stdout: string, model: string): AdapterAnswer {
   };
 }
 
-/** Runs `command` in `cwd` with `stdin`, answering its stdout; the signal kills its process group. */
+/**
+ * Runs `command` in `cwd` with `stdin`, answering its stdout; the signal kills its process group.
+ * `started` gets its pid. One that never starts cost nothing; one killed, or that ends without a
+ * result, can't say what it cost.
+ */
 function run(
   command: string,
   args: string[],
@@ -243,6 +249,7 @@ function run(
   env: NodeJS.ProcessEnv,
   stdin: string,
   signal: AbortSignal,
+  started?: (pid: number) => void,
 ) {
   return new Promise<string>((resolve, reject) => {
     const child = spawn(command, args, {
@@ -261,6 +268,8 @@ function run(
       }
     };
     signal.addEventListener("abort", kill, { once: true });
+    if (child.pid) started?.(child.pid);
+    if (signal.aborted) kill(); // stopped before there was anything to kill
     child.stdout.on("data", (chunk) => {
       out += chunk;
       if (out.length > 16 * 1024 * 1024) kill();
@@ -268,7 +277,9 @@ function run(
     child.stderr.on("data", (chunk) => {
       err = `${err}${chunk}`.slice(-2000);
     });
-    child.once("error", reject);
+    child.once("error", (error) =>
+      reject(child.pid ? error : new ReviewFailure(error.message, null, 0)),
+    );
     child.once("close", (code) => {
       signal.removeEventListener("abort", kill);
       if (signal.aborted) reject(new Error("stopped"));
@@ -276,6 +287,7 @@ function run(
       else
         reject(new Error(`claude exited ${code}: ${err.trim().split("\n").slice(-2).join(" / ")}`));
     });
+    child.stdin.on("error", () => {}); // claude ended before reading it all: its exit says why
     child.stdin.end(stdin);
   });
 }
@@ -295,7 +307,7 @@ export function claudeReviewer(options: ClaudeOptions = {}): Reviewer {
   const model = options.model ?? REVIEW_MODEL;
   return {
     name: "claude",
-    review: async (input) => {
+    review: async (input, started) => {
       if (!input.pr.clone) throw new Error("the Claude reviewer needs a copy of the PR");
       const dir = await mkdtemp(join(tmpdir(), "istack-reviewer-"));
       try {
@@ -316,6 +328,7 @@ export function claudeReviewer(options: ClaudeOptions = {}): Reviewer {
           env,
           brief(input, input.pr.clone),
           input.signal,
+          started,
         );
         return readClaudeResult(stdout, model);
       } finally {

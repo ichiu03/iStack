@@ -32,22 +32,27 @@ import {
 import {
   type Clone,
   checkIncoming,
+  defaultRules,
   discard,
   harvest,
   isolatedClone,
   mirrorOf,
   PR_LIMITS,
+  packageJson,
   pushIncoming,
   readOutboxFile,
   serial,
+  unsafeToInstall,
 } from "./isolation.ts";
 import { findSecret } from "./secrets.ts";
-import type {
-  WorkerAdapter,
-  WorkerContext,
-  WorkerOutcome,
-  WorkerRun,
-  WorkerUsage,
+import {
+  type Fix,
+  Superseded,
+  type WorkerAdapter,
+  type WorkerContext,
+  type WorkerOutcome,
+  type WorkerRun,
+  type WorkerUsage,
 } from "./worker.ts";
 
 const message = (error: unknown) => (error as Error).message;
@@ -142,8 +147,7 @@ export async function descendants(pid: number): Promise<number[]> {
 
 /** The repo's `pnpm` script names in the clone. */
 async function scriptsIn(worktree: string): Promise<string[]> {
-  const text = await readFile(`${worktree}/package.json`, "utf8").catch(() => "{}");
-  const scripts = (JSON.parse(text) as { scripts?: Record<string, string> }).scripts ?? {};
+  const { scripts = {} } = await packageJson(worktree);
   return Object.keys(scripts).filter((name) => /^[\w:.-]+$/.test(name));
 }
 
@@ -282,15 +286,20 @@ class ClaudeRun implements WorkerRun {
    */
   async start(): Promise<{ ended: Promise<void> }> {
     const { attempt, deps, hard, title, body } = this.#context;
-    const clone = await isolatedClone(deps.isolation, attempt, toolEnv(deps.env));
+    const tools = toolEnv(deps.env);
+    const clone = await isolatedClone(deps.isolation, attempt, tools);
     this.#clone = clone;
+    const fix = await this.#fixToMake(clone);
     const scripts = workerScripts(await scriptsIn(clone.dir));
     const env = runEnv(deps.env, clone.tmp, clone.dir, attempt.session);
-    const packages = await preinstall(clone, env, this.#install.signal).catch(
-      (error) => `the engine couldn't install the packages: ${message(error).split("\n")[0]}.`,
-    );
+    const unsafe = fix ? await unsafeToInstall(clone, tools) : null;
+    const packages = unsafe
+      ? `the engine installed no packages: ${unsafe}.`
+      : await preinstall(clone, env, this.#install.signal).catch(
+          (error) => `the engine couldn't install the packages: ${message(error).split("\n")[0]}.`,
+        );
     this.#context.log(`pre-install: ${packages}`);
-    const agents = await readFile(`${clone.dir}/AGENTS.md`, "utf8").catch(() => null);
+    const agents = await defaultRules(clone, tools);
     const brief = buildBrief({
       attempt,
       title,
@@ -299,6 +308,7 @@ class ClaudeRun implements WorkerRun {
       hardMultiplier: hard,
       scripts,
       packages,
+      fix,
     });
     await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief, { mode: 0o600 });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
@@ -316,6 +326,18 @@ class ClaudeRun implements WorkerRun {
     child.stdin?.end(brief);
     this.#child = child;
     return { ended: this.#watch(child) };
+  }
+
+  /** For a fix run: the review it answers, its clone checked to start at the commit reviewed. */
+  async #fixToMake(clone: Clone): Promise<(Fix & { body: string }) | undefined> {
+    const { attempt, deps, fix } = this.#context;
+    if (!fix) return undefined;
+    if (clone.base !== fix.head) {
+      throw new Error(`PR #${fix.pr}'s branch is at ${clone.base}, not the ${fix.head} reviewed`);
+    }
+    const gh = forRepo(deps.gh, attempt.repo);
+    const view = JSON.parse(await gh(["pr", "view", String(fix.pr), "--json", "body"]));
+    return { ...fix, body: (view as { body: string }).body };
   }
 
   #watch(child: ChildProcess): Promise<void> {
@@ -429,6 +451,9 @@ class ClaudeRun implements WorkerRun {
   }
 
   async pr(opened: boolean): Promise<number | null> {
+    const { fix_pr } = this.#context.attempt;
+    // Its PR is already there, so only a push makes it this run's.
+    if (fix_pr) return opened ? this.#pushFix(fix_pr) : null;
     const found = await this.#findPr();
     if (found !== null || !opened) return found;
     return this.#openPr();
@@ -454,14 +479,14 @@ class ClaudeRun implements WorkerRun {
   }
 
   /**
-   * Opens the PR the run asked for in its outbox (see prFiles). First one snapshot of its branch
+   * Pushes what the run asked for in its outbox (see prFiles). First one snapshot of its branch
    * into the mirror (harvest); everything after reads the mirror, so nothing the worker still
    * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
-   * ancestry, size, secrets); pushed from the mirror; and `gh pr create` with its title and body
-   * (prBody). No labels, ever. Null when it asked for none. The body sent is recorded beside the
-   * log, out of the worker's reach.
+   * ancestry, size, secrets); `ready`, for a last check; and the push from the mirror. Answers the
+   * title it wrote and the file holding the PR body to send (prBody), recorded beside the log, out
+   * of the worker's reach; null when it asked for nothing.
    */
-  async #openPr(): Promise<number | null> {
+  async #pushAsked(ready: (clone: Clone) => Promise<void> = async () => {}) {
     const clone = this.#clone;
     const { attempt, deps, log } = this.#context;
     if (!clone) throw new Error("it has no clone");
@@ -472,22 +497,62 @@ class ClaudeRun implements WorkerRun {
       log(`snapshot: ${tip}`);
       const body = await readOutboxFile(files.body, PR_LIMITS.body);
       if (body === null) return null;
-      const wrote = (await readOutboxFile(files.title, PR_LIMITS.title)) ?? "";
-      const secret = findSecret(`${wrote}\n${body}`);
+      const title = (await readOutboxFile(files.title, PR_LIMITS.title)) ?? "";
+      const secret = findSecret(`${title}\n${body}`);
       if (secret)
         throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
       await checkIncoming(clone, tip, env);
+      await ready(clone);
       await pushIncoming(clone, attempt, tip, env);
-      return { body, title: (wrote.split("\n")[0]?.trim() || this.#context.title).slice(0, 256) };
+      return { title, body };
     });
     if (!asked) return null;
     const sent = attempt.log.replace(/\.log$/, ".pr-body.md");
     await writeFile(sent, prBody(asked.body, attempt.repo, attempt.number), { mode: 0o600 });
+    return { title: asked.title, sent };
+  }
+
+  /** Opens the PR the run asked for: `gh pr create` with its title and body. No labels, ever. */
+  async #openPr(): Promise<number | null> {
+    const asked = await this.#pushAsked();
+    if (!asked) return null;
+    const { attempt, deps, log } = this.#context;
+    const title = (asked.title.split("\n")[0]?.trim() || this.#context.title).slice(0, 256);
     const gh = forRepo(deps.gh, attempt.repo);
-    const { title } = asked;
-    await gh(["pr", "create", "--head", attempt.branch, "--title", title, "--body-file", sent]);
+    const body = ["--body-file", asked.sent];
+    await gh(["pr", "create", "--head", attempt.branch, "--title", title, ...body]);
     log(`opened its PR: ${title}`);
     return this.#findPr();
+  }
+
+  /**
+   * Pushes a fix run's commits onto its PR's branch, then updates the PR's body. Throws Superseded,
+   * with nothing pushed, when the PR is no longer open at the commit the run started from: asked
+   * of GitHub just before the push, and again if the push is refused (pushIncoming's lease).
+   */
+  async #pushFix(pr: number): Promise<number | null> {
+    const { attempt, deps, log } = this.#context;
+    const gh = forRepo(deps.gh, attempt.repo);
+    const still = async (clone: Clone) => {
+      const args = ["pr", "view", String(pr), "--json", "state,headRefOid"];
+      const now = JSON.parse(await gh(args)) as { state: string; headRefOid: string };
+      const moved =
+        now.state !== "OPEN"
+          ? `was ${now.state.toLowerCase()}`
+          : now.headRefOid !== clone.base && `got other commits (now ${now.headRefOid})`;
+      if (moved) throw new Superseded(`PR #${pr} ${moved} while it ran, so nothing was pushed`);
+    };
+    const asked = await this.#pushAsked(still).catch(async (error) => {
+      const moved = this.#clone && (await still(this.#clone).catch((one) => one));
+      throw moved instanceof Superseded ? moved : error;
+    });
+    if (!asked) return null;
+    log(`pushed its fixes to PR #${pr}`);
+    // The fixes are up already: a body that can't be updated is no reason to fail the run.
+    await gh(["pr", "edit", String(pr), "--body-file", asked.sent]).catch((error) =>
+      log(`couldn't update PR #${pr}'s body: ${message(error)}`),
+    );
+    return pr;
   }
 
   discard(): Promise<string | null> {

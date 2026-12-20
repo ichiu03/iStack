@@ -1,0 +1,161 @@
+// What a review's verdict does to its ticket, in plain code and one transaction: the only way a
+// reviewer's word reaches the conductor. It moves the ticket in the store; it never touches GitHub.
+// See docs/architecture.md, "Reviewer".
+import type { ReviewsState, ReviewView, RoutedTicket, Ticket, TicketKey } from "../api.ts";
+import { readReviewSettings } from "../registry.ts";
+import { plain } from "../review/plain.ts";
+import type { ReviewResult } from "../review/result.ts";
+import { dayStart } from "./dispatch.ts";
+import type { NewReview, Review } from "./review-rows.ts";
+import { decideRoute, type RoutingInput, toUser } from "./route.ts";
+import { onTicket, Refusal, type TicketStore } from "./store.ts";
+
+const many = (n: number, one: string, more = `${one}s`) =>
+  n ? [`${n} ${n === 1 ? one : more}`] : [];
+
+/** What a `fix` verdict asks for, in counts: "review asked for fixes: 2 blockers, 1 major". */
+export function fixesAsked({ adapter, findings, criteria }: ReviewResult): string {
+  if (adapter === "ci") {
+    return `CI failed: ${many(findings.length, "failing job").join("") || "no job named"}`;
+  }
+  const severe = (severity: string) => findings.filter((one) => one.severity === severity).length;
+  const counts = [
+    ...many(severe("blocker"), "blocker"),
+    ...many(severe("major"), "major"),
+    ...many(
+      criteria.filter((one) => one.status === "unmet").length,
+      "unmet criterion",
+      "unmet criteria",
+    ),
+  ];
+  return `review asked for fixes: ${counts.join(", ") || "minor findings only"}`;
+}
+
+export interface VerdictContext {
+  input: RoutingInput;
+  /** `max_review_rounds`. */
+  most: number;
+  now: Date;
+}
+
+/**
+ * Moves an `in_review` ticket on its review's verdict. `ship` leaves it in review, for the done
+ * check and then the user. `fix` sends it for approval of a run on the same PR, at the retry
+ * effort, until its fix verdicts pass `max_review_rounds`; that one, `block` and `error` go to the
+ * user. A fix round is never a failed attempt: the run it judged made a PR.
+ */
+export function applyVerdict(
+  store: TicketStore,
+  ticket: Ticket,
+  { pr, result }: { pr: number; result: ReviewResult },
+  { input, most, now }: VerdictContext,
+): void {
+  const { repo, number } = ticket;
+  if (result.verdict === "ship") return;
+  if (result.verdict !== "fix") {
+    const what = result.verdict === "block" ? "was blocked" : "didn't complete";
+    toUser(store, ticket, `the review of PR #${pr} ${what}: ${plain(result.summary)}`, now);
+    return;
+  }
+  const asked = fixesAsked(result);
+  const rounds = store.fixRounds(repo, number);
+  if (rounds > most) {
+    const why = `${asked}, after ${most} fix rounds, the most before it comes back to you; see PR #${pr}`;
+    toUser(store, ticket, why, now);
+    return;
+  }
+  const { route, state } = decideRoute(ticket, input, true);
+  const reason = `${asked} (PR #${pr}, fix round ${rounds} of ${most}); ${route.reason}`;
+  store.setRoute(repo, number, { ...route, reason, routed_at: now.toISOString() });
+  store.setState(repo, number, state, now);
+}
+
+export interface ClaimTerms {
+  usd: number;
+  cap: number | null;
+  unpaused?: boolean;
+}
+
+/**
+ * Claims the review of a ticket's PR at a head, in one write transaction, so two engines never
+ * review one ticket at once: the ticket is in review, nothing reviews it now, and this head has no
+ * verdict that stands. Its whole budget, `usd`, counts toward the day's dollars from here on, so
+ * reviews running at once see each other; one that would pass the daily `cap` (null for none) waits,
+ * and one with `unpaused` set isn't claimed while reviews are paused.
+ */
+export function claimReview(
+  store: TicketStore,
+  review: NewReview,
+  { usd, cap, unpaused }: ClaimTerms,
+  now: Date,
+): "claimed" | "busy" | "capped" {
+  const { repo, number } = review;
+  return store.transaction(() => {
+    const had = store.review(review);
+    const judged = had?.verdict && !had.stale && had.counted;
+    const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
+    if (store.ticket(repo, number)?.state !== "in_review" || judged || open) return "busy";
+    if (unpaused && store.reviewPause(repo) !== undefined) return "busy";
+    if (cap !== null && store.spentSince(dayStart(now)) + usd > cap) return "capped";
+    store.startReview(review, usd);
+    return "claimed";
+  });
+}
+
+/** Puts a ticket back in review, from waiting on a fix or from the user; one there stays. */
+export function toReview(store: TicketStore, { repo, number }: TicketKey, now: Date): void {
+  const state = store.ticket(repo, number)?.state;
+  if (state === "approved") store.setState(repo, number, "awaiting_approval", now);
+  if (state !== "in_review") store.setState(repo, number, "in_review", now);
+}
+
+/**
+ * The user's Review again: a ticket sent to them goes back to review, its earlier reviews and fix
+ * rounds no longer counted, so its PR's head is reviewed whatever was said of it before. Refuses
+ * (`Refusal`) a ticket in any other state, or whose PR isn't open (`pr`, as GitHub has it).
+ */
+export function reviewAgain(
+  store: TicketStore,
+  key: TicketKey,
+  pr: { number: number; state: string } | null,
+  now: Date,
+): RoutedTicket {
+  if (!pr) throw new Refusal(409, `ticket ${key.repo}#${key.number} has no PR to review`);
+  if (pr.state !== "OPEN") {
+    throw new Refusal(409, `PR #${pr.number} is ${pr.state.toLowerCase()}, not open to review`);
+  }
+  const only = "only a needs_user ticket can be sent back for another review";
+  return onTicket(store, key, "needs_user", only, ({ route }) => {
+    store.forgetReviews(key.repo, key.number);
+    const { agent = null, model = null, effort = null } = route ?? {};
+    const reason = `you asked for another review of PR #${pr.number}; it came to you because: ${route?.reason ?? "no reason recorded"}`;
+    store.updateRoute(key.repo, key.number, { agent, model, effort, reason });
+    toReview(store, key, now);
+  });
+}
+
+/** Whether the engine reviews on its own, and why not; unreadable settings count as off. */
+export async function reviewsState(
+  store: TicketStore,
+  repo: string,
+  registryFile: string,
+): Promise<ReviewsState> {
+  try {
+    if (!(await readReviewSettings(registryFile)).enabled) return { state: "off", why: null };
+  } catch (error) {
+    return { state: "off", why: (error as Error).message };
+  }
+  const why = store.reviewPause(repo);
+  return why === undefined ? { state: "on", why: null } : { state: "paused", why };
+}
+
+/** Where an `in_review` ticket's review stands, or null while it waits for CI on its PR's head. */
+export function reviewView(store: TicketStore, { repo, number }: TicketKey): ReviewView | null {
+  const view = ({ head, adapter, done, notes }: Review, verdict: ReviewView["verdict"]) => ({
+    ...{ verdict, head, adapter, done, notes },
+  });
+  const open = store.openReviews().find((one) => one.repo === repo && one.number === number);
+  if (open) return view(open, null);
+  const last = store.latestReview(repo, number);
+  return last?.verdict === "ship" && !last.stale ? view(last, "ship") : null;
+}

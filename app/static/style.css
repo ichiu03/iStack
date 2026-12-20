@@ -663,6 +663,32 @@ button.pill {
   border: 1px dashed var(--line);
 }
 
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin-bottom: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--warn-line);
+  border-radius: var(--r-md);
+  background: var(--warn-bg);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
+.notice[hidden] {
+  display: none;
+}
+
+.notice p {
+  margin: 0;
+}
+
+#resume-reviews {
+  flex: none;
+}
+
 .station.first .tickets {
   background: color-mix(in srgb, var(--accent-soft) 75%, transparent);
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);

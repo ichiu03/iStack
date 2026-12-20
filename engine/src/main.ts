@@ -2,19 +2,24 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildId, enginePort, settingsPath } from "./api.ts";
+import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
 import { storePath } from "./conductor/store.ts";
 import { runGh } from "./gh.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
 import { loadPrices } from "./ledger/prices.ts";
 import { readRepo, registryPath } from "./registry.ts";
+import { reviewers } from "./review/reviewers.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
 
 const port = enginePort(process.env);
 const settingsFile = settingsPath(process.env);
-const registryFile = registryPath(import.meta.dirname);
+// ISTACK_REGISTRY, for tests, names another agents.yaml.
+const registryFile = process.env.ISTACK_REGISTRY || registryPath(import.meta.dirname);
 const ticketsFile = storePath(process.env);
 const ledgerFile = ledgerPath(process.env);
+/** The engine's own files, which no reviewer may read. */
+const engineFiles = [settingsFile, ledgerFile, ticketsFile, `${ticketsFile}-wal`];
 
 /**
  * What runs workers. Beside the ticket store (`~/.istack`): `mirrors/` (the engine's own mirror
@@ -22,7 +27,7 @@ const ledgerFile = ledgerPath(process.env);
  * never touches the user's checkout. ISTACK_REMOTE_URL, for tests, names the repo's origin
  * instead of GitHub.
  */
-function dispatch(gh: EngineOptions["gh"]): EngineOptions["dispatch"] {
+function dispatch(gh: EngineOptions["gh"]): NonNullable<EngineOptions["dispatch"]> {
   const home = dirname(ticketsFile);
   const remoteUrl = process.env.ISTACK_REMOTE_URL;
   const isolation = {
@@ -52,9 +57,9 @@ function dispatch(gh: EngineOptions["gh"]): EngineOptions["dispatch"] {
  * Runs a stopped engine left open. A store that can't be opened (newer than this code, say)
  * mustn't stop the engine starting: the conductor's routes report it when used.
  */
-function leftOpen(runs: EngineOptions["dispatch"]) {
+function leftOpen(runs: ReturnType<typeof dispatch>) {
   try {
-    return runs?.runner.openAttempts() ?? [];
+    return runs.runner.openAttempts();
   } catch (error) {
     console.error(`istack engine: no check for runs left open: ${(error as Error).message}`);
     return [];
@@ -67,6 +72,7 @@ try {
   // Runs a stopped engine left open, noted before listening but recovered only once this engine
   // holds the port, so an engine that fails to start never touches another's runs.
   const left = leftOpen(runs);
+  const repo = await readRepo(registryFile);
   const server = await startEngine({
     port,
     settingsFile,
@@ -74,14 +80,21 @@ try {
     registryFile,
     ticketsFile,
     gh,
-    repo: await readRepo(registryFile),
+    repo,
     build: await buildId(import.meta.dirname),
     dispatch: runs,
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
+  // Only once it holds the port, as for runs: reviews what comes into review from here on.
+  const reviews = new Reviews({
+    runner: runs.runner,
+    repo,
+    reviewers: reviewers({ engineFiles }),
+  });
+  reviews.start();
   if (left.length) {
     // The engine is up by now: a failure here is reported, never a reason to exit.
-    await runs?.runner
+    await runs.runner
       .recover(left)
       .then((taken) =>
         console.log(
@@ -96,7 +109,9 @@ try {
       // as orphaned before exiting (SIGKILL comes 10 s after SIGTERM; 20 s at most), so an
       // engine that replaces this one finds no ticket left running. No worker outlives it.
       const closed = new Promise((done) => server.close(done));
-      await runs?.runner.shutdown(20_000).catch(() => false);
+      const ended = Promise.all([runs.runner.shutdown(20_000), reviews.stop()]);
+      const late = new Promise((done) => setTimeout(done, 20_000));
+      await Promise.race([ended, late]).catch(() => false);
       await closed;
       process.exit(0);
     });

@@ -1,0 +1,16 @@
+// Untrusted text (a PR's, a reviewer's) made plain, for the app, a terminal or a brief.
+
+/** The length one line of it is cut to. */
+export const LINE = 300;
+
+/**
+ * Untrusted text as plain text: no control or bidi-override characters (a terminal escape or a
+ * reversed line), cut to `max` characters. Newlines survive only in a block.
+ */
+export function plain(text: string, max = LINE, block = false): string {
+  const banned = block
+    ? /[^\P{Cc}\n]|[\u202a-\u202e\u2066-\u2069]/gu
+    : /\p{Cc}|[\u202a-\u202e\u2066-\u2069]/gu;
+  const clean = text.replace(banned, " ");
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}

@@ -8,9 +8,11 @@ import type {
   AgentChoice,
   ApprovalQueue,
   Effort,
+  ReviewsState,
   RoutedTicket,
   Runs,
   RunView,
+  StoppedTicket,
   TicketKey,
   WaitingTicket,
 } from "../../engine/src/api.ts";
@@ -266,8 +268,20 @@ function approvedItem(ticket: RoutedTicket): HTMLLIElement {
   return item(ticket, route, element("div", { className: "actions" }, run, unapproveButton));
 }
 
+/** Where an in-review ticket's AI review stands, in a line. */
+function reviewLine({ review, review_wait }: RunView, { state }: ReviewsState): string {
+  if (!review && state !== "on") return `Review: automatic reviews are ${state}`;
+  if (!review)
+    return `Review: waits${review_wait ? `: ${review_wait}` : " for CI on the PR's latest commit"}`;
+  const { verdict, adapter, head, done, notes } = review;
+  if (!verdict) return `Review: ${adapter} is reviewing ${head.slice(0, 7)}`;
+  const why = notes.join("; ");
+  if (!done) return `Review: ship on ${head.slice(0, 7)}. Not done yet: ${why || "checking"}`;
+  return `Review: ship on ${head.slice(0, 7)}, ready for you${why && `, but look at: ${why}`}`;
+}
+
 /** A ticket with its latest run: what it costs so far, how it ended, and the end of its log. */
-function runItem(view: RunView): HTMLLIElement {
+function runItem(view: RunView, reviews: ReviewsState): HTMLLIElement {
   const { attempt } = view;
   const facts = [
     `${attempt.agent} (${attempt.model}), effort ${attempt.effort}, attempt ${attempt.attempt}`,
@@ -281,10 +295,10 @@ function runItem(view: RunView): HTMLLIElement {
     ...view.log_tail.map((line) => element("span", { className: "ln", textContent: `${line}\n` })),
   );
   log.setAttribute("aria-label", `Log for #${view.number}`);
-  const parts = attempt.reason
-    ? [route, element("p", { className: "hint", textContent: attempt.reason }), log]
-    : [route, log];
-  return item(view, ...parts);
+  const hints = [attempt.reason, view.state === "in_review" ? reviewLine(view, reviews) : null]
+    .filter((text) => text !== null)
+    .map((text) => element("p", { className: "hint", textContent: text }));
+  return item(view, route, ...hints, log);
 }
 
 /** Requeues a ticket sent to the user, then syncs, which routes it again. */
@@ -299,12 +313,20 @@ async function requeueAndSync(ticket: RoutedTicket): Promise<void> {
 }
 
 /** A ticket sent to the user; Requeue (once its issue is fixed) syncs and routes it again. */
-function needsUserItem(ticket: RoutedTicket): HTMLLIElement {
+function needsUserItem(ticket: StoppedTicket, reviews: ReviewsState): HTMLLIElement {
   if (ticket.github !== "open") return item(ticket, reason(ticket));
   const requeue = button("Requeue", ticket, () =>
     act(`requeue #${ticket.number}`, () => requeueAndSync(ticket)),
   );
-  return item(ticket, reason(ticket), element("div", { className: "actions" }, requeue));
+  const actions = element("div", { className: "actions" }, requeue);
+  // The engine refuses while reviews are off, and once the PR isn't open; requeueing starts the
+  // ticket afresh instead.
+  if (ticket.pr && reviews.state !== "off") {
+    const again = () => window.istack.reviewAgain(keyOf(ticket));
+    const doing = `send #${ticket.number} back to review`;
+    actions.append(button("Review again", ticket, () => act(doing, again)));
+  }
+  return item(ticket, reason(ticket), actions);
 }
 
 const cards = () => [...box.querySelectorAll<HTMLLIElement>("li.ticket")];
@@ -322,11 +344,22 @@ function select(number: number | undefined): void {
   inspect(inspector, number === undefined ? undefined : shown.get(number));
 }
 
+const OFF = "To turn them on, set enabled: true under review: in .istack/agents.yaml.";
+
+/** Says when the engine won't review on its own, and why, above the tickets in review. */
+function showReviews({ state, why: reason }: ReviewsState): void {
+  byId("reviews").hidden = state === "on";
+  byId("resume-reviews").hidden = state !== "paused";
+  byId("reviews-text").textContent =
+    `Automatic reviews are ${state}${reason ? `: ${reason}` : `. ${OFF}`}`;
+}
+
 /** Tickets whose station changed since the last look, which arrive with a glow. */
 let stations = new Map<number, ListName>();
 
 function show(queue: ApprovalQueue, runs: Runs): void {
   queueNow = queue;
+  showReviews(runs.reviews);
   const lists: Record<ListName, Shown[]> = {
     awaiting: queue.awaiting_approval.map((ticket) => ({ list: "awaiting", ticket })),
     approved: queue.approved.map((ticket) => ({ list: "approved", ticket })),
@@ -342,7 +375,7 @@ function show(queue: ApprovalQueue, runs: Runs): void {
     const items = lists[name].map((one) => {
       shown.set(one.ticket.number, one);
       stations.set(one.ticket.number, name);
-      const made = card(one, queue.choices);
+      const made = card(one, queue.choices, runs.reviews);
       const was = before.get(one.ticket.number);
       if (was && was !== name) made.classList.add("arrive");
       return made;
@@ -358,16 +391,16 @@ function show(queue: ApprovalQueue, runs: Runs): void {
     selectedCard()?.focus({ preventScroll: true });
 }
 
-function card(one: Shown, choices: AgentChoice[]): HTMLLIElement {
+function card(one: Shown, choices: AgentChoice[], reviews: ReviewsState): HTMLLIElement {
   switch (one.list) {
     case "awaiting":
       return waitingItem(one.ticket, choices);
     case "approved":
       return approvedItem(one.ticket);
     case "needs-user":
-      return needsUserItem(one.ticket);
+      return needsUserItem(one.ticket, reviews);
     default:
-      return runItem(one.ticket);
+      return runItem(one.ticket, reviews);
   }
 }
 
@@ -444,4 +477,7 @@ undoButton.addEventListener("click", () => void undo());
 /** Shows the queue as the engine has it now; called once the engine is connected. */
 export const loadApprovals = () => act("load the approval queue", async () => {});
 
+byId("resume-reviews").addEventListener("click", () =>
+  act("resume reviews", window.istack.resumeReviews),
+);
 byId("sync").addEventListener("click", () => act("sync", window.istack.sync));

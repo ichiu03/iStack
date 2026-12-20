@@ -275,3 +275,49 @@ export function parseRunLimits(text: string): RunLimits {
 export async function readRunLimits(file: string): Promise<RunLimits> {
   return parseRunLimits(await readFile(file, "utf8"));
 }
+
+/** The `review:` section: which reviewer runs, how much it may spend, and how many fix rounds. */
+export interface ReviewSettings {
+  /** Whether the engine reviews on its own. Off, it starts no review and posts nothing. */
+  enabled: boolean;
+  /** A reviewer's name (engine/src/review/reviewers.ts). */
+  adapter: string;
+  /** How many `fix` verdicts go back to a worker; the next one goes to the user. */
+  max_review_rounds: number;
+  /** How many reviews may run at once. */
+  concurrency: number;
+  /** A review's budget by the ticket's size. */
+  budgets: Record<string, Budget>;
+}
+
+export function parseReviewSettings(text: string): ReviewSettings {
+  const lines = section(yamlLines(text), "review");
+  const fields = new Map(
+    lines.flatMap((line) =>
+      line.key !== null && line.indent === 2 ? [[line.key, line.value]] : [],
+    ),
+  );
+  const count = (key: string) => {
+    const value = Number(fields.get(key));
+    if (Number.isInteger(value) && value > 0) return value;
+    throw new Error(`${FILE}: review needs \`${key}: <whole number above 0>\``);
+  };
+  const enabled = fields.get("enabled");
+  if (enabled !== "true" && enabled !== "false") {
+    throw new Error(`${FILE}: review needs \`enabled: <true or false>\``);
+  }
+  const adapter = fields.get("adapter");
+  const budgets = parseBudgets(lines);
+  if (!adapter) throw new Error(`${FILE}: review needs \`adapter: <reviewer>\``);
+  if (!budgets.M) throw new Error(`${FILE}: review needs a budget for size M`);
+  const [max_review_rounds, concurrency] = [count("max_review_rounds"), count("concurrency")];
+  return { enabled: enabled === "true", adapter, max_review_rounds, concurrency, budgets };
+}
+
+export async function readReviewSettings(file: string): Promise<ReviewSettings> {
+  return parseReviewSettings(await readFile(file, "utf8"));
+}
+
+/** A review's budget for a ticket of this size; one with none, or no budget of its own, gets M's. */
+export const reviewBudget = ({ budgets }: ReviewSettings, size: string | null): Budget =>
+  (size && Object.hasOwn(budgets, size) ? budgets[size] : budgets.M) as Budget;

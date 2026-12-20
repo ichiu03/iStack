@@ -9,7 +9,7 @@ import type { CiJob, CiResult, Criterion, ReviewInput, ReviewTicket } from "./po
 /** The CI workflow, by path: a PR could add another workflow named "CI". */
 export const CI_WORKFLOW = "ci.yml";
 
-interface PrView {
+export interface PrView {
   number: number;
   title: string;
   body: string;
@@ -17,9 +17,11 @@ interface PrView {
   baseRefOid: string;
   headRefOid: string;
   state: string;
+  /** `CONFLICTING` when it can't merge: GitHub then runs no CI on it. */
+  mergeable?: string;
 }
 
-export const PR_FIELDS = "number,title,body,baseRefName,baseRefOid,headRefOid,state";
+export const PR_FIELDS = "number,title,body,baseRefName,baseRefOid,headRefOid,state,mergeable";
 
 export async function viewPr(gh: Gh, repo: string, pr: number): Promise<PrView> {
   return JSON.parse(await forRepo(gh, repo)(["pr", "view", String(pr), "--json", PR_FIELDS]));
@@ -72,27 +74,39 @@ interface IssueView {
   labels: { name: string }[];
 }
 
+/** A ticket's facts with the body to judge it by. */
+export type TicketText = Pick<ReviewTicket, "number" | "title" | "risk" | "size"> & {
+  body: string;
+};
+
+/** The ticket as a review is given it: its body's sections, its done criteria numbered. */
+function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
+  const parts = sections(body, "###");
+  return {
+    ...facts,
+    goal: parts.get("Goal") ?? "",
+    why: parts.get("Why") ?? "",
+    scope: parts.get("Scope") ?? "",
+    criteria: parseCriteria(parts.get("Done criteria") ?? ""),
+  };
+}
+
 /**
- * The ticket the PR closes, read from its issue as it is now; null when it closes none.
- * TODO(when the conductor runs reviews, after #39): judge against the body the user approved
- * (`bodies.approved`), not the issue as it is now, which anyone who can edit it may have changed.
+ * The ticket the PR closes, read from its issue as it is now; null when it closes none. Only for
+ * `pnpm review` on any PR: the conductor gives the ticket it ran, as the user approved it.
  */
 export async function readTicket(gh: Gh, repo: string, body: string): Promise<ReviewTicket | null> {
   const number = closedIssue(body);
   if (number === null) return null;
   const args = ["issue", "view", String(number), "--json", "number,title,body,labels"];
   const issue = JSON.parse(await forRepo(gh, repo)(args)) as IssueView;
-  const parts = sections(issue.body ?? "", "###");
-  return {
+  return reviewTicket({
     number: issue.number,
     title: issue.title,
-    goal: parts.get("Goal") ?? "",
-    why: parts.get("Why") ?? "",
-    scope: parts.get("Scope") ?? "",
+    body: issue.body ?? "",
     risk: labelValue(issue.labels, "risk"),
     size: labelValue(issue.labels, "size"),
-    criteria: parseCriteria(parts.get("Done criteria") ?? ""),
-  };
+  });
 }
 
 interface RunListed {
@@ -124,7 +138,8 @@ export async function readCi(gh: Gh, repo: string, head: string): Promise<CiResu
     conclusion: job.conclusion || null,
     steps: (job.steps ?? []).map(({ number, name, conclusion }) => ({ number, name, conclusion })),
   }));
-  const done = run.status === "completed";
+  // Cancelled (by a newer push, or by hand) says nothing of the code: it hasn't finished.
+  const done = run.status === "completed" && run.conclusion !== "cancelled";
   const state = !done ? "pending" : run.conclusion === "success" ? "green" : "red";
   return { state, runId: run.databaseId, conclusion: run.conclusion || null, jobs };
 }
@@ -148,6 +163,8 @@ export interface GatherRequest {
   url?: string;
   env: NodeJS.ProcessEnv;
   transcript: string | null;
+  /** The ticket to judge by, with the body the user approved; else the issue the PR closes. */
+  ticket?: TicketText;
   /** The review's budget for a ticket of this size (null: no ticket, or no `size:` label). */
   budgetFor: (size: string | null) => ReviewInput["budget"];
   signal: AbortSignal;
@@ -160,7 +177,7 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
   if (pr.state !== "OPEN") throw new Error(`PR #${number} is ${pr.state.toLowerCase()}, not open`);
   const head = pr.headRefOid;
   const [ticket, ci, testGuard] = await Promise.all([
-    readTicket(gh, repo, pr.body),
+    request.ticket ? reviewTicket(request.ticket) : readTicket(gh, repo, pr.body),
     readCi(gh, repo, head),
     readTestGuard(gh, repo, head),
   ]);

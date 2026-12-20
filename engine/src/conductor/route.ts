@@ -7,6 +7,7 @@ import type {
   RoutedTicket,
   RouteResult,
   Ticket,
+  TicketKey,
   TicketState,
 } from "../api.ts";
 import {
@@ -105,10 +106,17 @@ function effortFor(ticket: Labels, retry: boolean, fallback: Effort): [Effort, s
 const budgetFor = (table: RoutingTable, size: string | null) =>
   size && Object.hasOwn(table.budgets, size) ? table.budgets[size] : undefined;
 
-const toUser = (reason: string): Decision => ({
+const userDecision = (reason: string): Decision => ({
   state: "needs_user",
   route: { agent: null, model: null, effort: null, minutes: null, usd: null, reason },
 });
+
+/** Moves a ticket to the user, its route dropped but for why. */
+export function toUser(store: TicketStore, { repo, number }: TicketKey, why: string, now: Date) {
+  const { route } = userDecision(why);
+  store.setRoute(repo, number, { ...route, routed_at: now.toISOString() });
+  store.setState(repo, number, "needs_user", now);
+}
 
 /**
  * Where a ticket goes: the first matching rule's agent, or its fallback when that agent can't
@@ -119,9 +127,9 @@ export function decideRoute(ticket: Labels, input: RoutingInput, retry = false):
   const { table, unavailable } = input;
   const budget = budgetFor(table, ticket.size);
   if (!budget)
-    return toUser(`${ticket.size ? `size ${ticket.size}` : "no size"}: too big: split it`);
+    return userDecision(`${ticket.size ? `size ${ticket.size}` : "no size"}: too big: split it`);
   const rule = table.rules.find((one) => matches(one, ticket));
-  if (!rule) return toUser("no routing rule matches");
+  if (!rule) return userDecision("no routing rule matches");
   const { fallback } = rule;
   let reason = `${facts(rule, ticket)} → ${rule.agent}/${rule.model} (rule ${rule.name})`;
   let pick: { agent: string; model: string } = rule;
@@ -129,7 +137,7 @@ export function decideRoute(ticket: Labels, input: RoutingInput, retry = false):
   if (off) {
     reason += `; ${off} → fallback ${fallback.agent}/${fallback.model}`;
     const fallbackOff = unavailable.get(fallback.agent);
-    if (fallbackOff) return toUser(`${reason}; ${fallbackOff} → no agent available`);
+    if (fallbackOff) return userDecision(`${reason}; ${fallbackOff} → no agent available`);
     pick = fallback;
   } else {
     reason += `; fallback ${fallback.agent}/${fallback.model}`;

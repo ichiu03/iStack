@@ -147,7 +147,9 @@ export interface Clone {
   mirror: string;
   dir: string;
   gitDir: string;
-  /** The default branch it was cut from, and the commit it started at. */
+  /** The repo's default branch. */
+  defaultBranch: string;
+  /** The branch it was cut from (the default one, or for a fix run its PR's), and where it started. */
   baseBranch: string;
   base: string;
   /** Its git folder's identity and config when made: a replaced folder or changed config fails. */
@@ -159,7 +161,8 @@ export interface Clone {
 /**
  * Sets up a local run's isolation, the one function the Claude Code adapter calls for it: the
  * mirror refreshed, then a clone of its default branch over git's own transport (`--no-local`,
- * never the default local clone, which hardlinks objects), on the run's branch, with no remote.
+ * never the default local clone, which hardlinks objects), on the run's branch, with no remote. A
+ * fix run's clone is of its PR's branch, as it is.
  * A clone that shares a file with anything (`find -links +1`) is refused. Then the run's temp
  * folder (runTemp), with a `pnpm` that runs the repo's pinned pnpm through npm.
  */
@@ -173,15 +176,16 @@ export async function isolatedClone(
   const dir = attempt.worktree;
   const safe = hardened(env);
   await removeRunFiles(places, attempt); // what a crashed engine left at its paths
-  const baseBranch = await serial(mirror, async () => {
-    const branch = await refreshMirror(mirror, url, env);
+  const { defaultBranch, baseBranch } = await serial(mirror, async () => {
+    const defaultBranch = await refreshMirror(mirror, url, env);
+    const baseBranch = attempt.fix_pr ? attempt.branch : defaultBranch;
     await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
-    const clone = ["clone", "--quiet", "--no-local", "--single-branch", "-b", branch];
+    const clone = ["clone", "--quiet", "--no-local", "--single-branch", "-b", baseBranch];
     await git([...SAFE, ...clone, "--config", "core.hooksPath=/dev/null", mirror, dir], safe);
-    return branch;
+    return { defaultBranch, baseBranch };
   });
   const g = (...args: string[]) => git(["-C", dir, ...SAFE, ...args], safe);
-  await g("switch", "--quiet", "-c", attempt.branch);
+  if (baseBranch !== attempt.branch) await g("switch", "--quiet", "-c", attempt.branch);
   await g("remote", "remove", "origin");
   const base = (await g("rev-parse", "HEAD")).trim();
   const shared = await linkedFile(dir);
@@ -190,7 +194,39 @@ export async function isolatedClone(
   const { dev, ino } = await lstat(gitDir);
   const config = await readFile(join(gitDir, "config"), "utf8");
   const tmp = await makeTemp(attempt, dir, await gitIdentity(env));
-  return { mirror, dir, gitDir, baseBranch, base, identity: { dev, ino }, config, tmp };
+  const made = { mirror, dir, gitDir, defaultBranch, baseBranch, base };
+  return { ...made, identity: { dev, ino }, config, tmp };
+}
+
+/** The default branch's AGENTS.md: the worker's rules, never a PR's own copy. */
+export const defaultRules = (clone: Clone, env: NodeJS.ProcessEnv): Promise<string | null> => {
+  const file = `refs/heads/${clone.defaultBranch}:AGENTS.md`;
+  return git(["-C", clone.mirror, ...SAFE, "show", file], hardened(env)).catch(() => null);
+};
+
+/** Files pnpm reads its packages, settings and code from, in any folder. */
+const PACKAGE_FILE = /^(package\.(json5?|yaml)|pnpm-[^/]*|\.npmrc|\.pnpmfile\.[^/]*)$/i;
+
+/**
+ * Why the engine mustn't run pnpm, outside any sandbox, in a fix run's clone; null when it may.
+ * An earlier worker wrote the PR's tree: a file pnpm reads, a link it would write through or a
+ * `node_modules` of its own, changed since the default branch, could make the engine run or
+ * overwrite anything.
+ */
+export async function unsafeToInstall(clone: Clone, env: NodeJS.ProcessEnv) {
+  const range = `refs/heads/${clone.defaultBranch}...${clone.base}`;
+  const diff = ["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", range];
+  const fields = (await git(["-C", clone.mirror, ...SAFE, ...diff], hardened(env))).split("\0");
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [, mode] = (fields[i] as string).split(" ");
+    const path = fields[i + 1] as string;
+    const parts = path.split("/");
+    if (mode === "120000") return `its PR adds a link, ${path}`;
+    if (PACKAGE_FILE.test(parts.at(-1) ?? "") || /(^|\/)node_modules(\/|$)/i.test(path)) {
+      return `its PR changes ${path}`;
+    }
+  }
+  return null;
 }
 
 /** A file in `dir` with more than one link, or null. */
@@ -228,10 +264,15 @@ async function gitIdentity(env: NodeJS.ProcessEnv): Promise<string> {
   return name && email ? `[user]\n\tname = "${safe(name)}"\n\temail = "${safe(email)}"\n` : "";
 }
 
+/** The clone's package.json, read without following a link a PR put there; {} when it has none. */
+export async function packageJson(dir: string) {
+  const text = await readOutboxFile(join(dir, "package.json"), 1024 * 1024);
+  return JSON.parse(text ?? "{}") as { packageManager?: string; scripts?: Record<string, string> };
+}
+
 /** The pnpm the repo pins (`packageManager`), else the current one. */
 async function pinnedPnpm(dir: string): Promise<string> {
-  const text = await readFile(join(dir, "package.json"), "utf8").catch(() => "{}");
-  const pinned = (JSON.parse(text) as { packageManager?: string }).packageManager ?? "";
+  const pinned = (await packageJson(dir)).packageManager ?? "";
   return /^pnpm@[0-9][\w.-]*$/.test(pinned.replace(/\+.*$/, ""))
     ? pinned.replace(/\+.*$/, "")
     : "pnpm";
@@ -394,14 +435,20 @@ function* objects(out: Buffer): Generator<{ type: string; body: string }> {
   }
 }
 
-/** Pushes the checked commit to the run's branch on GitHub: full refs, never forced, no hooks. */
+/**
+ * Pushes the checked commit to the run's branch on GitHub: full refs, never forced, no hooks. A fix
+ * run's push is refused unless the branch is still where the run started: `--force-with-lease`
+ * checks that on GitHub's side, so a branch deleted by a merge isn't made again. It can't rewrite
+ * anything, since the commit descends from there (checkIncoming).
+ */
 export async function pushIncoming(
   clone: Clone,
   attempt: Attempt,
   tip: string,
   env: NodeJS.ProcessEnv,
 ) {
-  const push = ["push", "--quiet", "--no-verify", "origin"];
+  const lease = `--force-with-lease=refs/heads/${attempt.branch}:${clone.base}`;
+  const push = ["push", "--quiet", "--no-verify", ...(attempt.fix_pr ? [lease] : []), "origin"];
   const refspec = `${tip}:refs/heads/${attempt.branch}`;
   const args = ["-C", clone.mirror, ...SAFE, ...CREDENTIALS, ...push, refspec];
   await git(args, hardened(env), 300_000);

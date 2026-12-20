@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
 import type { RunLimits } from "../registry.ts";
-import type { RoutingInput } from "./route.ts";
+import { type RoutingInput, toUser } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
 
 /** Where runs go: private clones under `workDir` (isolation.ts), logs under `runsDir`. */
@@ -33,6 +33,16 @@ export interface ClaimInput {
    * it must be the body approved, whatever a sync wrote to the store since.
    */
   bodyHash: string;
+  /** The PR the ticket's next run would fix (pendingFix), as GitHub has it now; null for none. */
+  pr?: FixedPr | null;
+}
+
+/** What a fix run needs to know of its PR: whether it is still open, and at which commit. */
+export interface FixedPr {
+  state: string;
+  headRefOid: string;
+  /** CI, whose failure asked for the fix, passes on that commit now. */
+  ciPassed?: boolean;
 }
 
 /** Why an approved ticket no longer fits its route, or undefined when it still does. */
@@ -83,6 +93,7 @@ function nextAttempt(
   const route = ticket.route as NonNullable<RoutedTicket["route"]>;
   const agent = route.agent as string;
   const attempt = (store.attempts(repo, number).at(-1)?.attempt ?? 0) + 1;
+  const fix = store.pendingFix(repo, number);
   const slug = `issue-${number}-${attempt}`;
   const made: NewAttempt = {
     repo,
@@ -93,8 +104,9 @@ function nextAttempt(
     effort: route.effort as NonNullable<typeof route.effort>,
     minutes: route.minutes as number,
     usd_budget: route.usd as number,
-    // AGENTS.md's branch convention; the ledger joins on it.
-    branch: `istack/${number}/${agent}/${attempt}`,
+    // AGENTS.md's branch convention; the ledger joins on it. A fix run works on its PR's branch.
+    branch: fix?.branch ?? `istack/${number}/${agent}/${attempt}`,
+    fix_pr: fix?.pr ?? null,
     // The run's private clone (the column keeps its first name).
     worktree: join(places.workDir, repo, slug),
     log: join(places.runsDir, repo, `${slug}.log`),
@@ -106,8 +118,50 @@ function nextAttempt(
   return made;
 }
 
-/** A started run, or why the ticket went back to `awaiting_approval` or to the user. */
-export type Claim = { attempt: Attempt } | { back: string; to: "awaiting_approval" | "needs_user" };
+/** A started run, or why the ticket went back: for approval, to the user, or to review. */
+export type Claim =
+  { attempt: Attempt } | { back: string; to: "awaiting_approval" | "needs_user" | "in_review" };
+
+/** Why a fix can't run, where its ticket goes, and the commit whose review no longer counts. */
+interface Moved {
+  back: string;
+  to: "awaiting_approval" | "in_review";
+  withdraw?: string;
+}
+
+/**
+ * Why an approved fix can't run on its PR, and where its ticket goes, or undefined when it can: in
+ * review again when the PR merged, has commits the review never saw, or CI passes after all;
+ * waiting, for the user to
+ * send back and requeue, when it was closed.
+ */
+function fixMoved(
+  store: TicketStore,
+  { repo, number }: TicketKey,
+  pr?: FixedPr | null,
+): Moved | undefined {
+  const fix = store.pendingFix(repo, number);
+  if (!fix) return undefined;
+  const name = `PR #${fix.pr}`;
+  if (pr?.state === "CLOSED") {
+    const back = `${name} is closed, so there is nothing to fix; send the ticket back and requeue it for a new run`;
+    return { back, to: "awaiting_approval" };
+  }
+  if (pr?.state === "OPEN" && pr.headRefOid === fix.head) {
+    const back = `CI passes on ${name} now, so there is nothing to fix`;
+    return pr.ciPassed ? { back, to: "in_review", withdraw: fix.head } : undefined;
+  }
+  const back = pr?.state === "MERGED" ? `${name} is merged` : `${name} changed since its review`;
+  return { back, to: "in_review" };
+}
+
+/** Puts a ticket waiting on a fix (`awaiting_approval` or `approved`) back in review. */
+export function backToReview(store: TicketStore, { repo, number }: TicketKey, now: Date) {
+  if (store.ticket(repo, number)?.state === "approved") {
+    store.setState(repo, number, "awaiting_approval", now);
+  }
+  store.setState(repo, number, "in_review", now);
+}
 
 /**
  * Sends a ticket whose issue someone else filed to the user. The repo is public: anyone can
@@ -116,14 +170,8 @@ export type Claim = { attempt: Attempt } | { back: string; to: "awaiting_approva
 function untrusted(store: TicketStore, ticket: RoutedTicket, run: ClaimInput, now: Date) {
   const who = run.trusted.join(" or ");
   const why = `its issue was filed by ${run.author || "someone unknown"}, not ${who}; a worker only runs issues you filed: file it again yourself to run it`;
-  const none = { agent: null, model: null, effort: null, minutes: null, usd: null };
-  store.setRoute(ticket.repo, ticket.number, {
-    ...none,
-    reason: why,
-    routed_at: now.toISOString(),
-  });
   store.setState(ticket.repo, ticket.number, "awaiting_approval", now);
-  store.setState(ticket.repo, ticket.number, "needs_user", now);
+  toUser(store, ticket, why, now);
   return why;
 }
 
@@ -142,11 +190,22 @@ function sendBack(store: TicketStore, ticket: RoutedTicket, why: string, now: Da
   store.setState(repo, number, "awaiting_approval", now);
 }
 
+/** Puts a ticket whose fix can't run (fixMoved) where it goes instead. */
+function putBack(store: TicketStore, ticket: RoutedTicket, moved: Moved, now: Date): Claim {
+  const { back, to, withdraw } = moved;
+  // It asked for a fix of nothing: not a round, and the commit still needs its review.
+  if (withdraw) store.withdrawReview({ repo: ticket.repo, number: ticket.number, head: withdraw });
+  if (to === "in_review") backToReview(store, ticket, now);
+  else sendBack(store, ticket, back, now);
+  return { back, to };
+}
+
 /**
  * Moves an approved ticket to `running` and records its attempt, in one `BEGIN IMMEDIATE`
  * transaction that re-reads it first. An issue filed by someone the conductor doesn't trust goes
  * to the user; a ticket that no longer fits its route (issue not open or edited since approval,
- * agent off, labels changed, no budget) goes back to `awaiting_approval`; both with the reason.
+ * agent off, labels changed, no budget) goes back to `awaiting_approval`; both with the reason. One
+ * whose run would fix a PR that has moved on (fixMoved) goes back to `in_review`.
  * Refuses (`Refusal`, nothing written) a ticket in another state, an agent at its concurrency,
  * and any run once the day's spend has reached the daily cap.
  */
@@ -156,6 +215,11 @@ export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, no
     const { repo, number, route } = ticket;
     if (!run.trusted.includes(run.author)) {
       claim = { back: untrusted(store, ticket, run, now), to: "needs_user" };
+      return;
+    }
+    const moved = fixMoved(store, key, run.pr);
+    if (moved) {
+      claim = putBack(store, ticket, moved, now);
       return;
     }
     const why = misfit(store, ticket, run);

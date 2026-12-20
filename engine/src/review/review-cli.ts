@@ -9,22 +9,16 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { runCli } from "../cli-run.ts";
 import { type Gh, runGh } from "../gh.ts";
-import { readRepo, registryPath } from "../registry.ts";
-import { claudeReviewer } from "./claude.ts";
+import { readRepo, readReviewSettings, registryPath, reviewBudget } from "../registry.ts";
 import { linkablePaths, markStale, postReview, renderReview } from "./comment.ts";
 import { fakeReviewer } from "./fake.ts";
 import { gatherInput, viewPr } from "./gather.ts";
 import { type Reviewer, type ReviewInput, runReview } from "./port.ts";
 import type { ReviewResult } from "./result.ts";
+import { reviewers } from "./reviewers.ts";
 
 const USAGE =
   "Usage: pnpm review --pr <n> [--adapter fake|claude] [--post] [--model <id>] [--effort <level>] [--transcript <file>]";
-
-/** A review's budget by the ticket's size, the plan's defaults (`review:` in agents.yaml later). */
-const BUDGETS: Record<string, { minutes: number; usd: number }> = {
-  S: { minutes: 20, usd: 5 },
-  M: { minutes: 40, usd: 10 },
-};
 
 /** The engine's state files that ISTACK_* moves out of `~/.istack`, denied to the reviewer. */
 const engineFiles = (env: NodeJS.ProcessEnv) =>
@@ -32,12 +26,11 @@ const engineFiles = (env: NodeJS.ProcessEnv) =>
 
 function adapter(name: string, model?: string, effort?: string): Reviewer {
   if (name === "fake") return fakeReviewer();
-  if (name === "claude")
-    return claudeReviewer({ model, effort, engineFiles: engineFiles(process.env) });
-  throw new Error(`unknown adapter ${name}: fake or claude\n${USAGE}`);
+  const real = reviewers({ model, effort, engineFiles: engineFiles(process.env) });
+  const found = real.find((one) => one.name === name);
+  if (found) return found;
+  throw new Error(`unknown adapter ${name}: fake or ${real.map((one) => one.name)}\n${USAGE}`);
 }
-
-const budgetFor = (size: string | null) => BUDGETS[size ?? ""] ?? { minutes: 40, usd: 10 };
 
 /** Posts the review unless the PR's head moved since it was judged; says what happened. */
 async function post(gh: Gh, input: ReviewInput, result: ReviewResult) {
@@ -69,7 +62,9 @@ export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
   const pr = Number(values.pr);
   if (!Number.isSafeInteger(pr) || pr < 1) throw new Error(USAGE);
   const reviewer = adapter(values.adapter, values.model, values.effort);
-  const repo = await readRepo(registryPath(import.meta.dirname));
+  const registry = registryPath(import.meta.dirname);
+  const [repo, settings] = await Promise.all([readRepo(registry), readReviewSettings(registry)]);
+  const budgetFor = (size: string | null) => reviewBudget(settings, size);
   const transcript = values.transcript ? await readFile(values.transcript, "utf8") : null;
   const dir = await mkdtemp(join(tmpdir(), "istack-review-"));
   try {

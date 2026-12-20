@@ -14,16 +14,18 @@ import type {
   TicketKey,
   TicketState,
 } from "../api.ts";
+import type { ReviewResult } from "../review/result.ts";
+import { REVIEWS_MIGRATION, type ReviewStore, reviewStore } from "./review-rows.ts";
 
 /** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
 export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
   new: ["awaiting_approval", "needs_user"],
-  awaiting_approval: ["approved", "needs_user", "new"],
+  awaiting_approval: ["approved", "needs_user", "new", "in_review"],
   approved: ["running", "awaiting_approval"],
   running: ["in_review", "awaiting_approval", "needs_user"],
   in_review: ["merged", "awaiting_approval", "needs_user"],
   merged: [],
-  needs_user: ["new"],
+  needs_user: ["new", "in_review"],
 };
 
 /** The ticket's GitHub facts: everything sync writes. State and timestamps are the store's. */
@@ -109,6 +111,7 @@ export const MIGRATIONS = [
     PRIMARY KEY (repo, number),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT`,
+  REVIEWS_MIGRATION,
 ];
 
 /**
@@ -149,12 +152,13 @@ const NEW_ATTEMPT = [
   "owner_pid",
   "owner_started",
   "started_at",
+  "fix_pr",
 ] as const;
 const ATTEMPT_END = ["ended_at", "outcome", "reason", "pr", "usd"] as const;
 
-/** Only the named fields: SQLite refuses a parameter its statement doesn't use. */
+/** Only the named fields (a missing one as null): SQLite refuses a parameter its statement doesn't use. */
 function pick<T extends object, K extends keyof T>(from: T, keys: readonly K[]) {
-  return Object.fromEntries(keys.map((name) => [name, from[name]])) as unknown as Record<
+  return Object.fromEntries(keys.map((name) => [name, from[name] ?? null])) as unknown as Record<
     K,
     string | number | null
   >;
@@ -188,7 +192,23 @@ export interface IssueBody {
   approved: string | null;
 }
 
-export interface TicketStore {
+/** The body the user approved: its hash, and its text (null when approved before it was kept). */
+export interface ApprovedBody {
+  hash: string;
+  text: string | null;
+}
+
+/** The fix a review asked for, which the ticket's next run makes on the same PR. */
+export interface PendingFix {
+  pr: number;
+  /** The PR's branch, from the attempt that opened it. */
+  branch: string;
+  /** The commit the review judged. */
+  head: string;
+  review: ReviewResult;
+}
+
+export interface TicketStore extends ReviewStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
@@ -219,18 +239,27 @@ export interface TicketStore {
   endAttempt(key: AttemptKey, end: AttemptEnd): boolean;
   /** Runs of `agent` that haven't ended. */
   runningCount(agent: string): number;
-  /** Dollars of the attempts started at or after `since` (ISO), running ones included. */
+  /**
+   * Dollars of the attempts and reviews started at or after `since` (ISO): a running attempt's so
+   * far, and a running review's whole budget, as for one whose cost was never learned.
+   */
   spentSince(since: string): number;
   /** The ticket's failed attempts since it was last requeued. */
   failedAttempts(repo: string, number: number): number;
-  /** Stops counting the ticket's failures so far: the user requeued it. */
+  /** Stops counting the ticket's failures and reviews so far: the user requeued it. */
   forgetFailures(repo: string, number: number): void;
-  /** Keeps the issue's body as GitHub has it now (its hash and excerpt). */
+  /** Keeps the issue's body as GitHub has it now. */
   setBody(repo: string, number: number, body: string): void;
   /** The issue body's hash and excerpt as last synced, and the hash the user approved. */
   body(repo: string, number: number): IssueBody | undefined;
   /** Notes that the user approved the issue body as last synced. */
   approveBody(repo: string, number: number): void;
+  /** The issue body the user approved, or undefined when none was. */
+  approvedBody(repo: string, number: number): ApprovedBody | undefined;
+  /** The fix the ticket's latest review asked for, or null when it asked for none. */
+  pendingFix(repo: string, number: number): PendingFix | null;
+  /** The ticket whose run opened the repo's PR `pr`. */
+  ticketOfPr(repo: string, pr: number): RoutedTicket | undefined;
   /** Runs `work` in one transaction: all of it lands, or none. */
   transaction<T>(work: () => T): T;
   close(): void;
@@ -346,9 +375,9 @@ export function openStore(file: string): TicketStore {
   const open = db.prepare("SELECT * FROM attempts WHERE ended_at IS NULL ORDER BY repo, number");
   const addAttempt = db.prepare(
     `INSERT INTO attempts (repo, number, attempt, agent, model, effort, minutes, usd_budget, branch,
-      worktree, log, session, owner_pid, owner_started, started_at, outcome) VALUES (:repo, :number,
-      :attempt, :agent, :model, :effort, :minutes, :usd_budget, :branch, :worktree, :log, :session,
-      :owner_pid, :owner_started, :started_at, 'running')`,
+      worktree, log, session, owner_pid, owner_started, started_at, fix_pr, outcome) VALUES (:repo,
+      :number, :attempt, :agent, :model, :effort, :minutes, :usd_budget, :branch, :worktree, :log,
+      :session, :owner_pid, :owner_started, :started_at, :fix_pr, 'running')`,
   );
   const pid = db.prepare(`UPDATE attempts SET pid = :pid ${attemptKey}`);
   const spend = db.prepare(`UPDATE attempts SET usd = :usd ${attemptKey}`);
@@ -360,7 +389,8 @@ export function openStore(file: string): TicketStore {
     "SELECT count(*) AS n FROM attempts WHERE ended_at IS NULL AND agent = :agent",
   );
   const spent = db.prepare(
-    "SELECT coalesce(sum(usd), 0) AS usd FROM attempts WHERE started_at >= :since",
+    `SELECT coalesce(sum(usd), 0) AS usd FROM (SELECT usd, started_at FROM attempts
+      UNION ALL SELECT usd, started_at FROM reviews) WHERE started_at >= :since`,
   );
   const failed = db.prepare(
     `SELECT count(*) AS n FROM attempts ${key} AND counted = 1
@@ -368,11 +398,19 @@ export function openStore(file: string): TicketStore {
   );
   const forget = db.prepare(`UPDATE attempts SET counted = 0 ${key}`);
   const putBody = db.prepare(
-    `INSERT INTO bodies (repo, number, hash, excerpt) VALUES (:repo, :number, :hash, :excerpt)
-      ON CONFLICT (repo, number) DO UPDATE SET hash = excluded.hash, excerpt = excluded.excerpt`,
+    `INSERT INTO bodies (repo, number, hash, excerpt, text) VALUES (:repo, :number, :hash, :excerpt,
+      :body) ON CONFLICT (repo, number) DO UPDATE SET hash = excluded.hash,
+      excerpt = excluded.excerpt, text = excluded.text`,
   );
   const oneBody = db.prepare(`SELECT hash, excerpt, approved FROM bodies ${key}`);
-  const approveBody = db.prepare(`UPDATE bodies SET approved = hash ${key}`);
+  const approveBody = db.prepare(`UPDATE bodies SET approved = hash, approved_text = text ${key}`);
+  const approvedBody = db.prepare(
+    `SELECT approved AS hash, approved_text AS text FROM bodies ${key} AND approved IS NOT NULL`,
+  );
+  const prTicket = db.prepare(
+    "SELECT number FROM attempts WHERE repo = :repo AND pr = :pr ORDER BY attempt DESC LIMIT 1",
+  );
+  const reviews = reviewStore(db);
   /** An attempts row as an Attempt: without its `counted` flag. */
   const asAttempts = (rows: unknown[]) =>
     rows.map((row) => {
@@ -391,7 +429,16 @@ export function openStore(file: string): TicketStore {
     return route;
   };
 
+  const attemptsOf = (repo: string, number: number) =>
+    asAttempts(ticketAttempts.all({ repo, number }));
+  const routedTicket = (repo: string, number: number) => {
+    const found = ticket(repo, number);
+    const row = oneRoute.get({ repo, number });
+    return found && { ...found, route: row ? asRoute(row) : null };
+  };
+
   return {
+    ...reviews,
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {
@@ -420,16 +467,12 @@ export function openStore(file: string): TicketStore {
       }));
     },
     setRoute: (repo, number, route) => putRoute.run({ repo, number, ...route }),
-    routedTicket(repo, number) {
-      const found = ticket(repo, number);
-      const row = oneRoute.get({ repo, number });
-      return found && { ...found, route: row ? asRoute(row) : null };
-    },
+    routedTicket,
     updateRoute: (repo, number, change) => changeRoute.run({ repo, number, ...change }),
     routeIsStale: (repo, number) =>
       Boolean((stale.get({ repo, number }) as { stale: number } | undefined)?.stale),
     clearRoute: (repo, number) => dropRoute.run({ repo, number }),
-    attempts: (repo, number) => asAttempts(ticketAttempts.all({ repo, number })),
+    attempts: attemptsOf,
     openAttempts: () => asAttempts(open.all()),
     startAttempt: (attempt) => addAttempt.run(pick(attempt, NEW_ATTEMPT)),
     setAttemptPid: (at, value) => pid.run({ ...keyOf(at), pid: value }),
@@ -439,10 +482,24 @@ export function openStore(file: string): TicketStore {
     runningCount: (agent) => count(running.get({ agent })),
     spentSince: (since) => (spent.get({ since }) as { usd: number }).usd,
     failedAttempts: (repo, number) => count(failed.get({ repo, number })),
-    forgetFailures: (repo, number) => forget.run({ repo, number }),
-    setBody: (repo, number, body) => putBody.run({ repo, number, ...bodyFacts(body) }),
+    forgetFailures(repo, number) {
+      forget.run({ repo, number });
+      reviews.forgetReviews(repo, number);
+    },
+    setBody: (repo, number, body) => putBody.run({ repo, number, body, ...bodyFacts(body) }),
     body: (repo, number) => oneBody.get({ repo, number }) as IssueBody | undefined,
     approveBody: (repo, number) => approveBody.run({ repo, number }),
+    approvedBody: (repo, number) => approvedBody.get({ repo, number }) as ApprovedBody | undefined,
+    pendingFix(repo, number) {
+      const last = reviews.latestReview(repo, number);
+      if (last?.verdict !== "fix" || !last.result) return null;
+      const branch = attemptsOf(repo, number).find((one) => one.pr === last.pr)?.branch;
+      return branch ? { pr: last.pr, branch, head: last.head, review: last.result } : null;
+    },
+    ticketOfPr(repo, pr) {
+      const found = prTicket.get({ repo, pr }) as { number: number } | undefined;
+      return found && routedTicket(repo, found.number);
+    },
     transaction: (work) => transaction(db, work),
     close: () => db.close(),
   };

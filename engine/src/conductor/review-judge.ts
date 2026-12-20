@@ -1,0 +1,99 @@
+// One claimed review, from its input to its comment: the ticket as the user approved it, the PR as
+// GitHub has it, the reviewer's answer. It decides nothing about the ticket and writes nothing to
+// GitHub or the store: reviews.ts does, with what this answers. See docs/architecture.md, "Reviewer".
+import { readFile } from "node:fs/promises";
+import type { Attempt, RoutedTicket } from "../api.ts";
+import { forRepo } from "../gh.ts";
+import { tail } from "../lines.ts";
+import { type ReviewSettings, reviewBudget } from "../registry.ts";
+import { linkablePaths, renderReview } from "../review/comment.ts";
+import { gatherInput, type TicketText, viewPr } from "../review/gather.ts";
+import { errorResult, type Reviewer, tryReview } from "../review/port.ts";
+import type { ReviewResult } from "../review/result.ts";
+import type { NewReview } from "./review-rows.ts";
+import type { RunnerDeps } from "./run.ts";
+import { type ApprovedBody, bodyFacts } from "./store.ts";
+import { fetchIssue } from "./sync.ts";
+
+/** How many of the run's last log lines the reviewer gets. */
+const TRANSCRIPT_LINES = 400;
+
+export interface Job {
+  ticket: RoutedTicket;
+  /** The run that opened or last fixed the PR. */
+  attempt: Attempt;
+  approved: ApprovedBody | undefined;
+  review: NewReview;
+  settings: ReviewSettings;
+  /** CI's result when it was claimed. */
+  ci: "green" | "red";
+  reviewer: Reviewer;
+  /** A temp folder for the PR's copy. */
+  dir: string;
+  signal: AbortSignal;
+  started: (pid: number) => void;
+}
+
+/** What the reviewer has cost so far: null from when it starts until it says. */
+export interface Bill {
+  ran: boolean;
+  usd: number | null;
+}
+
+/**
+ * What a review came to: its result and comment; `dropped`, since the commit or the CI result
+ * it was claimed on isn't what would be judged; or `broken`, why the reviewer can't review at all for now.
+ */
+export type Judged = { result: ReviewResult; comment: string } | "dropped" | { broken: string };
+
+/**
+ * The ticket with the body the user approved. Approved before the store kept the text, it is the
+ * issue as it is now, if that is still what was approved; else why there is none to judge by.
+ */
+async function approvedTicket(deps: RunnerDeps, job: Job): Promise<TicketText | string> {
+  const { repo, number, title, risk, size } = job.ticket;
+  const ticket = { number, title, risk, size };
+  if (typeof job.approved?.text === "string") return { ...ticket, body: job.approved.text };
+  const { body } = await fetchIssue(forRepo(deps.gh, repo), repo, number);
+  if (bodyFacts(body).hash === job.approved?.hash) return { ...ticket, body };
+  return `issue #${number} isn't the one you approved any more, and its approved text wasn't kept`;
+}
+
+/** Whether the PR moved on from the reviewed head. If gh can't say, the next poll finds out. */
+async function moved(deps: RunnerDeps, { repo, pr, head }: NewReview): Promise<boolean> {
+  const now = await viewPr(deps.gh, repo, pr).catch(() => null);
+  return now !== null && (now.state !== "OPEN" || now.headRefOid !== head);
+}
+
+/** A review that couldn't complete, why, and its comment. */
+export function failedReview(review: NewReview, why: string) {
+  const result = errorResult({ pr: { head: review.head }, ticket: null }, review.adapter, why);
+  return { result, comment: renderReview(result, review.repo, null, new Set()) };
+}
+
+/**
+ * Has the reviewer judge the PR at the claimed head, as the ticket the user approved asks, keeping
+ * `bill`. With CI red no reviewer runs. Throws when the input can't be gathered.
+ */
+export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promise<Judged> {
+  const { review, settings, signal } = job;
+  const approved = await approvedTicket(deps, job);
+  if (typeof approved === "string") return failedReview(review, approved);
+  const transcript = (await tail(job.attempt.log, TRANSCRIPT_LINES)).join("\n") || null;
+  const input = await gatherInput({
+    ...{ gh: deps.gh, repo: review.repo, pr: review.pr, dir: job.dir, env: deps.env, signal },
+    ...{ url: deps.isolation.remote?.(review.repo), ticket: approved, transcript },
+    budgetFor: (size) => reviewBudget(settings, size),
+  });
+  const { ci } = input.proof;
+  const same = input.pr.head === review.head && ci.state === job.ci;
+  if (!same || signal.aborted) return "dropped";
+  if (ci.state === "green") Object.assign(bill, { ran: true, usd: null });
+  const { result, broken } = await tryReview(job.reviewer, input, { started: job.started });
+  if (bill.ran) bill.usd = result.costUsd;
+  if (signal.aborted || (await moved(deps, review))) return "dropped";
+  if (broken) return { broken: result.summary };
+  const diff = await readFile(input.pr.diff, "utf8");
+  const linkable = await linkablePaths(result.findings, diff, input.pr.clone);
+  return { result, comment: renderReview(result, review.repo, ci.runId, linkable) };
+}

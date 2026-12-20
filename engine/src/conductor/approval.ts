@@ -14,6 +14,7 @@ import type {
 } from "../api.ts";
 import { explainRoute, type RoutingInput } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
+import { fixesAsked } from "./verdict.ts";
 
 const waiting = (store: TicketStore, key: TicketKey, work: (ticket: RoutedTicket) => void) =>
   onTicket(
@@ -24,10 +25,13 @@ const waiting = (store: TicketStore, key: TicketKey, work: (ticket: RoutedTicket
     work,
   );
 
-/** Stands for what the user approves: the route's agent, model, effort and budget. */
-export function routeVersion(route: Route | null): string {
+/**
+ * Stands for what the user approves: the route's agent, model, effort and budget, and the commit
+ * whose review the run answers, if it is a fix.
+ */
+export function routeVersion(route: Route | null, fixHead?: string): string {
   const { agent, model, effort, minutes, usd } = route ?? {};
-  const seen = JSON.stringify([agent, model, effort, minutes, usd]);
+  const seen = JSON.stringify([agent, model, effort, minutes, usd, ...(fixHead ? [fixHead] : [])]);
   return createHash("sha256").update(seen).digest("hex").slice(0, 16);
 }
 
@@ -35,12 +39,22 @@ export function routeVersion(route: Route | null): string {
 const bodyPart = (store: TicketStore, { repo, number }: TicketKey) =>
   store.body(repo, number)?.hash.slice(0, 8) ?? "00000000";
 
+const routePart = (store: TicketStore, { repo, number, route }: RoutedTicket) =>
+  routeVersion(route, store.pendingFix(repo, number)?.head).slice(0, 8);
+
+/** For a ticket waiting on a fix: what the run would do, before why its agent was picked. */
+function fixNote(store: TicketStore, { repo, number }: TicketKey): string {
+  const fix = store.pendingFix(repo, number);
+  if (!fix) return "";
+  return `Fixes PR #${fix.pr}, not a new run: ${fixesAsked(fix.review)}. `;
+}
+
 /**
  * What the queue shows a waiting ticket as: 16 hex characters, the first 8 of its route version
  * and the first 8 of its body's hash, so a refusal can say which changed.
  */
 const queueVersion = (store: TicketStore, ticket: RoutedTicket) =>
-  `${routeVersion(ticket.route).slice(0, 8)}${bodyPart(store, ticket)}`;
+  `${routePart(store, ticket)}${bodyPart(store, ticket)}`;
 
 /** Each model of each agent that can take work: on, and with an adapter. */
 export function agentChoices({ table, unavailable }: RoutingInput): AgentChoice[] {
@@ -63,13 +77,16 @@ export function approvalQueue(
     ...t,
     version: queueVersion(store, t),
     excerpt: store.body(t.repo, t.number)?.excerpt ?? "",
-    why: explainRoute(t, input),
+    why: `${fixNote(store, t)}${explainRoute(t, input)}`,
   }));
   return {
     repo,
     awaiting_approval: waitingTickets,
     approved: inState("approved"),
-    needs_user: inState("needs_user"),
+    needs_user: inState("needs_user").map((t) => {
+      const pr = store.attempts(t.repo, t.number).findLast((one) => one.pr !== null)?.pr ?? null;
+      return { ...t, pr };
+    }),
     choices: agentChoices(input),
   };
 }
@@ -82,7 +99,7 @@ function approvalRefusal(
   input: RoutingInput,
 ) {
   const [route, body] = [version.slice(0, 8), version.slice(8)];
-  if (routeVersion(ticket.route).slice(0, 8) !== route) {
+  if (routePart(store, ticket) !== route) {
     return "route changed since you saw it; look again before approving";
   }
   if (bodyPart(store, ticket) !== body) {

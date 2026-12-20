@@ -51,6 +51,17 @@ budgets:
   daily_cap_usd: 200
   max_failed_attempts: 2   # then the ticket goes back to the user
 
+# The AI review of every PR once CI has run on its head (docs/plans/reviewer-v1.md). `adapter` names
+# a reviewer in engine/src/review/reviewers.ts. Each size has the review's budget; a ticket with
+# no size gets M's. Reviews count toward daily_cap_usd.
+review:
+  enabled: false  # true starts them: each review may use up to its budget below of plan usage
+  adapter: claude
+  max_review_rounds: 2   # fix rounds the review may ask for; the next `fix` goes to the user
+  concurrency: 2
+  S: {minutes: 20, usd: 5}
+  M: {minutes: 40, usd: 10}
+
 # First match wins. Every rule names a fallback, used when the agent is off or has no adapter yet
 # (later also at capacity). Match keys: type, risk, size; a list matches any of its values.
 # The matched rule and these facts are the routing reason shown at approval and logged.

@@ -37,8 +37,10 @@ export interface PrFacts {
   head: string;
   /** The issues of this repo the PR closes ("Closes #n"), as GitHub links them. */
   closes: number[];
-  /** The ticket, when the PR closes exactly one. */
+  /** The ticket, when the PR closes exactly one, or the one the conductor ran it for. */
   ticket: { number: number; title: string; body: string } | null;
+  /** The ticket the conductor opened the PR for: the PR must close it and no other. */
+  routed?: number;
   /** CI's latest run on the head, or null when none has started. */
   run: Run | null;
   jobs: Job[];
@@ -131,8 +133,17 @@ async function screenshots(gh: Gh, get: ReturnType<typeof api>, runId: number) {
   }
 }
 
-/** Everything the done check needs about PR `number` of `repo`. */
-export async function readFacts(gh: Gh, repo: string, number: number): Promise<PrFacts> {
+/**
+ * Everything the done check needs about PR `number` of `repo`. `approved` is the ticket the
+ * conductor opened it for, with the body the user approved; without one, the ticket is the issue
+ * the PR closes, as it is now.
+ */
+export async function readFacts(
+  gh: Gh,
+  repo: string,
+  number: number,
+  approved?: NonNullable<PrFacts["ticket"]>,
+): Promise<PrFacts> {
   const cli = forRepo(gh, repo);
   const get = api(gh, repo);
   const pr = JSON.parse(await cli(["pr", "view", String(number), "--json", PR_FIELDS])) as PullView;
@@ -145,9 +156,11 @@ export async function readFacts(gh: Gh, repo: string, number: number): Promise<P
   const named = (kind: "tests" | "screenshots") => refs.some((ref) => ref[kind].length > 0);
   // Independent reads go together: a gh call takes a while, and these are many.
   const [ticket, run, status, comments, files] = await Promise.all([
-    closes.length === 1
-      ? cli(["issue", "view", String(closes[0]), "--json", "number,title,body"]).then(JSON.parse)
-      : null,
+    approved
+      ? approved
+      : closes.length === 1
+        ? cli(["issue", "view", String(closes[0]), "--json", "number,title,body"]).then(JSON.parse)
+        : null,
     ciRun(get, repo, head),
     get<{ statuses: CommitStatus[] }>(`commits/${head}/status`),
     get<IssueComment[][]>(`issues/${number}/comments?per_page=100`, true),
@@ -165,6 +178,7 @@ export async function readFacts(gh: Gh, repo: string, number: number): Promise<P
     head,
     closes,
     ticket,
+    routed: approved?.number,
     run,
     jobs: jobs?.jobs ?? [],
     statuses: status.statuses,

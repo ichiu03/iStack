@@ -10,6 +10,7 @@ import {
   type Health,
   type LedgerReport,
   type ReportWindow,
+  type ReviewsState,
   ROUTES,
   type RoutedTicket,
   type Runs,
@@ -187,6 +188,9 @@ export const getQueue = (url: string) => call<ApprovalQueue>(url, ROUTES.conduct
 
 export const getRuns = (url: string) => call<Runs>(url, ROUTES.conductorRuns);
 
+export const resumeReviews = (url: string) =>
+  call<ReviewsState>(url, ROUTES.conductorResumeReviews, {}, "POST");
+
 /** Syncs the repo's triage issues, routes them, then answers the approval queue. */
 export async function syncQueue(url: string): Promise<ApprovalQueue> {
   await call(url, ROUTES.conductorSync, {}, "POST");
@@ -202,7 +206,8 @@ export type Decision =
   | "conductorEffort"
   | "conductorSendBack"
   | "conductorRequeue"
-  | "conductorDispatch";
+  | "conductorDispatch"
+  | "conductorReviewAgain";
 
 /** One decision on a ticket, with its extra fields (agent and model, or effort). */
 export const decide = (url: string, decision: Decision, key: TicketKey, extra: object = {}) =>

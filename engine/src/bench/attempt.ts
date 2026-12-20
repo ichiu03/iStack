@@ -214,6 +214,7 @@ async function cloneRecord(paths: AttemptPaths, attempt: Attempt, tmp: string, g
     mirror,
     dir: paths.clone,
     gitDir,
+    defaultBranch: BRANCH,
     baseBranch: BRANCH,
     base,
     identity: { dev, ino },
