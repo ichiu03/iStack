@@ -1,5 +1,5 @@
-// Reading a line-based file the engine owns (settings, the ledger).
-import { readFile } from "node:fs/promises";
+// Reading a line-based file the engine owns (settings, the ledger, run logs).
+import { open, readFile } from "node:fs/promises";
 
 /** The file's lines, blank ones included; [] when it doesn't exist. */
 export async function readLines(file: string): Promise<string[]> {
@@ -13,6 +13,20 @@ export async function readLines(file: string): Promise<string[]> {
   const lines = text.split("\n");
   if (lines.at(-1) === "") lines.pop();
   return lines;
+}
+
+/** The last `lines` lines of a log, read from its end only; [] when it doesn't exist. */
+export async function tail(file: string, lines = 40): Promise<string[]> {
+  const handle = await open(file).catch(() => null);
+  if (!handle) return [];
+  try {
+    const { size } = await handle.stat();
+    const length = Math.min(size, 64 * 1024);
+    const { buffer } = await handle.read(Buffer.alloc(length), 0, length, size - length);
+    return buffer.toString("utf8").split("\n").filter(Boolean).slice(-lines);
+  } finally {
+    await handle.close();
+  }
 }
 
 /** A line of a small YAML file: `key: value` with its indent, or `key: null` for any other line. */

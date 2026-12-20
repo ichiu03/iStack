@@ -18,7 +18,10 @@ import {
   proofRows,
   testChanges,
 } from "./markdown.ts";
+import { plain } from "./plain.ts";
 import type { ReviewResult } from "./verdict.ts";
+
+export { plain } from "./plain.ts";
 
 /**
  * The endings of `ci/test-guard.ts`'s two failures that only the user's label can clear: never
@@ -34,21 +37,8 @@ const RUNNERS = [
   { files: /\.spec\.ts$/, command: "pnpm e2e" },
 ];
 
-/** Lengths PR text is cut to. */
-const LINE = 300;
+/** The length a block of PR text is cut to. */
 const BLOCK = 4000;
-
-/**
- * Untrusted text as plain text: no control or bidi-override characters (a terminal escape or a
- * reversed line), cut to `max` characters. Newlines survive only in a block.
- */
-export function plain(text: string, max = LINE, block = false): string {
-  const banned = block
-    ? /[^\P{Cc}\n]|[\u202a-\u202e\u2066-\u2069]/gu
-    : /\p{Cc}|[\u202a-\u202e\u2066-\u2069]/gu;
-  const clean = text.replace(banned, " ");
-  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
-}
 
 const short = (sha: string) => sha.slice(0, 7);
 
@@ -230,16 +220,18 @@ function criterionEvidence(
 }
 
 /**
- * Why the PR's ticket can't give criteria, or null when it can.
- * TODO(conductor phase 4, PR #39): check the ticket against the one the conductor routed this PR
- * from. Until then the ticket is whichever one the PR body says it closes, so a worker could point
- * its PR at an easier ticket of the same repo; the user sees which ticket it is on the page.
+ * Why the PR's ticket can't give criteria, or null when it can. A PR the conductor opened must
+ * close the ticket it was run for and no other; any other PR's ticket is the one its body closes,
+ * which the user sees on the page.
  */
 function ticketProblem(facts: PrFacts, criteria: Criterion[]): string | null {
   if (facts.closes.length === 0)
     return "the PR closes no ticket, so it has no done criteria to check";
   if (facts.closes.length > 1) {
     return `the PR closes ${facts.closes.length} tickets (${facts.closes.map((n) => `#${n}`).join(", ")}); the done check reads one`;
+  }
+  if (facts.routed !== undefined && facts.closes[0] !== facts.routed) {
+    return `the PR closes ticket #${facts.closes[0]}, not #${facts.routed}, the one it was run for`;
   }
   if (criteria.length === 0) return `ticket #${facts.closes[0]} has no done criteria`;
   return null;

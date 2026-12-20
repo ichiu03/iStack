@@ -138,7 +138,11 @@ export const shortSummary = (text: string) =>
 const minutesSince = (start: number, now: number) => Math.round((now - start) / 600) / 100;
 
 /** A review that didn't complete: no findings, every criterion not judged, and why. */
-export function errorResult(input: ReviewInput, adapter: string, why: string): ReviewResult {
+export function errorResult(
+  input: { pr: Pick<ReviewInput["pr"], "head">; ticket: Pick<ReviewTicket, "criteria"> | null },
+  adapter: string,
+  why: string,
+): ReviewResult {
   const criteria = notJudged(input.ticket?.criteria ?? [], "the review didn't complete");
   const base = { findings: [], criteria, reviewedHead: input.pr.head, adapter };
   return {

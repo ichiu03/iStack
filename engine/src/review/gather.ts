@@ -72,27 +72,39 @@ interface IssueView {
   labels: { name: string }[];
 }
 
+/** A ticket's facts with the body to judge it by. */
+export type TicketText = Pick<ReviewTicket, "number" | "title" | "risk" | "size"> & {
+  body: string;
+};
+
+/** The ticket as a review is given it: its body's sections, its done criteria numbered. */
+function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
+  const parts = sections(body, "###");
+  return {
+    ...facts,
+    goal: parts.get("Goal") ?? "",
+    why: parts.get("Why") ?? "",
+    scope: parts.get("Scope") ?? "",
+    criteria: parseCriteria(parts.get("Done criteria") ?? ""),
+  };
+}
+
 /**
- * The ticket the PR closes, read from its issue as it is now; null when it closes none.
- * TODO(when the conductor runs reviews, after #39): judge against the body the user approved
- * (`bodies.approved`), not the issue as it is now, which anyone who can edit it may have changed.
+ * The ticket the PR closes, read from its issue as it is now; null when it closes none. Only for
+ * `pnpm review` on any PR: the conductor gives the ticket it ran, as the user approved it.
  */
 export async function readTicket(gh: Gh, repo: string, body: string): Promise<ReviewTicket | null> {
   const number = closedIssue(body);
   if (number === null) return null;
   const args = ["issue", "view", String(number), "--json", "number,title,body,labels"];
   const issue = JSON.parse(await forRepo(gh, repo)(args)) as IssueView;
-  const parts = sections(issue.body ?? "", "###");
-  return {
+  return reviewTicket({
     number: issue.number,
     title: issue.title,
-    goal: parts.get("Goal") ?? "",
-    why: parts.get("Why") ?? "",
-    scope: parts.get("Scope") ?? "",
+    body: issue.body ?? "",
     risk: labelValue(issue.labels, "risk"),
     size: labelValue(issue.labels, "size"),
-    criteria: parseCriteria(parts.get("Done criteria") ?? ""),
-  };
+  });
 }
 
 interface RunListed {
@@ -148,6 +160,8 @@ export interface GatherRequest {
   url?: string;
   env: NodeJS.ProcessEnv;
   transcript: string | null;
+  /** The ticket to judge by, with the body the user approved; else the issue the PR closes. */
+  ticket?: TicketText;
   /** The review's budget for a ticket of this size (null: no ticket, or no `size:` label). */
   budgetFor: (size: string | null) => ReviewInput["budget"];
   signal: AbortSignal;
@@ -160,7 +174,7 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
   if (pr.state !== "OPEN") throw new Error(`PR #${number} is ${pr.state.toLowerCase()}, not open`);
   const head = pr.headRefOid;
   const [ticket, ci, testGuard] = await Promise.all([
-    readTicket(gh, repo, pr.body),
+    request.ticket ? reviewTicket(request.ticket) : readTicket(gh, repo, pr.body),
     readCi(gh, repo, head),
     readTestGuard(gh, repo, head),
   ]);
