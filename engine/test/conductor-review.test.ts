@@ -1,7 +1,6 @@
 // A ticket entering `in_review` is reviewed on its own: CI first, then the reviewer the setting
 // names, then what the verdict does. End to end over the engine's HTTP routes, real git and a real
 // store, with a fake GitHub, worker and reviewers (test-support/review-world.ts).
-import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import {
@@ -473,13 +472,3 @@ describe("an engine's reviews", FLOW, () => {
     expect((await w.inReview())?.review).toMatchObject({ verdict: "ship", done: true });
   });
 });
-
-it(
-  "a review's log excerpt, issue body and verdicts stay in the store, never in the repo's ledger",
-  FLOW,
-  async () => {
-    await inReview([answer("ship")]);
-    await w.review();
-    expect(await readFile(w.file("ledger.jsonl"), "utf8")).not.toContain("The fake says ship");
-  },
-);

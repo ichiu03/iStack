@@ -196,8 +196,9 @@ function reviewLine({ review }: RunView): string {
   if (!review) return "Review: waits for CI on the PR's latest commit";
   const { verdict, adapter, head, done, notes } = review;
   if (!verdict) return `Review: ${adapter} is reviewing ${head.slice(0, 7)}`;
-  if (done) return `Review: ship on ${head.slice(0, 7)}, and every done check passes`;
-  return `Review: ship on ${head.slice(0, 7)}. Not done yet: ${notes.join("; ") || "checking"}`;
+  const why = notes.join("; ");
+  if (!done) return `Review: ship on ${head.slice(0, 7)}. Not done yet: ${why || "checking"}`;
+  return `Review: ship on ${head.slice(0, 7)}, ready for you${why && `, but look at: ${why}`}`;
 }
 
 /** A ticket with its latest run: what it costs so far, how it ended, and the end of its log. */
