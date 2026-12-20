@@ -64,6 +64,12 @@ export interface AttemptResult extends AttemptKey {
   resolved: boolean;
   /** List-price dollars, from the transcript through the ledger's reader and price table. */
   usd: number;
+  /**
+   * What its review cost the run, in none of the arm's dollars; left out when it had none. The
+   * judge's maximum for the case when the review couldn't say (`review_usd_unknown`).
+   */
+  review_usd?: number;
+  review_usd_unknown?: true;
   tokens: Tokens;
   wall_clock_s: number;
   sessions: string[];
@@ -75,8 +81,9 @@ export interface AttemptResult extends AttemptKey {
   /** Grading's output (install, suite, hidden tests), a path relative to the results file. */
   grading?: string;
   /**
-   * Set when the harness, not the attempt, failed (its packages or sandbox, a stopped run): the
-   * checks above say nothing about the arm, and the report calls the comparison inconclusive.
+   * Set when the harness, not the attempt, failed (its packages or sandbox, a stopped run, a review
+   * that failed or never started): the checks above say nothing about the arm, and the report calls
+   * the comparison inconclusive.
    */
   harness_error?: string;
 }
@@ -145,7 +152,12 @@ const NOT_RUN: Record<string, Check> = {
 };
 
 /** Fields an `attempt` line may leave out: lines written before they existed have none. */
-const OPTIONAL: Record<string, Check> = { grading: text, harness_error: text };
+const OPTIONAL: Record<string, Check> = {
+  grading: text,
+  harness_error: text,
+  review_usd: amount,
+  review_usd_unknown: (v) => v === true,
+};
 
 const FIELDS: Record<ResultLine["kind"], Record<string, Check>> = {
   attempt: {

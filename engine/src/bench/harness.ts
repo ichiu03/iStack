@@ -8,7 +8,8 @@
 // The run cap is never overspent by what's scheduled: a block starts only when the cap less what
 // is spent and what running attempts may still spend covers both arms' first attempts at their
 // full caps, and a retry only when it covers the retry's. So it stops scheduling once the cap is
-// reached, and finishes what is running.
+// reached, and finishes what is running. With a judge, each attempt's review is reserved with it,
+// at the judge's maximum for the case, and spent from the run's cap, never the arm's dollars.
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -76,24 +77,59 @@ export interface HarnessOptions {
   gradeSandbox: GradeSandbox;
   /** Stops the run: running attempts are stopped, recorded and graded; nothing new starts. */
   signal?: AbortSignal;
-  /** The isolated reviewer's verdict; until it exists every attempt is "unknown". */
-  judge?: (ran: Ran, graded: Graded) => Promise<Verdict>;
+  /** The isolated reviewer; without one every attempt's verdict is "unknown" and nothing is reviewed. */
+  judge?: Judge;
   timing?: Timing;
   say?: (line: string) => void;
   /** Where the run's records are copied as they are written; attempts' sandboxes hide it. */
   exportDir?: string;
 }
 
+/**
+ * A review's answer: the reviewer's verdict, or why it gave none, and what it cost; "unknown" when
+ * it can't say (killed or timed out), which counts as the case's maximum.
+ */
+export type Review = ({ verdict: "ship" | "fix" } | { failure: string }) & {
+  usd: number | "unknown";
+};
+
+/** The isolated reviewer, as a run uses it. Its time limit is its own. */
+export interface Judge {
+  /** The most one review of an attempt on this case may spend; asked before the run starts. */
+  maxUsd(golden: GoldenCase): number;
+  /**
+   * Reviews an attempt that passed every other check. `signal` is the run's stop: once it aborts,
+   * end soon, answering a failure.
+   */
+  review(input: {
+    golden: GoldenCase;
+    ran: Ran;
+    graded: Graded;
+    signal: AbortSignal;
+  }): Promise<Review>;
+}
+
+/** What an attempt's review came to: no cost when none ran; `known` false when `usd` is the maximum. */
+type Reviewed = {
+  verdict: Verdict;
+  failure: string | null;
+  cost: { usd: number; known: boolean } | null;
+};
+
+const NOT_REVIEWED: Reviewed = { verdict: "unknown", failure: null, cost: null };
+
 export interface RunSummary {
   runDir: string;
   results: AttemptResult[];
+  /** What the run spent: its attempts' dollars and its reviews'. */
   spentUsd: number;
   /** Blocks never started because the run cap couldn't cover them. */
   unscheduled: number;
   skipped: string[];
 }
 
-type Block = { golden: GoldenCase; repeat: number; caps: TicketCaps };
+/** `reviewUsd`: the most each attempt's review may spend, 0 without a judge. */
+type Block = { golden: GoldenCase; repeat: number; caps: TicketCaps; reviewUsd: number };
 
 const nameOf = (key: AttemptKey) => `${key.case} ${key.arm} r${key.repeat} a${key.attempt}`;
 
@@ -107,11 +143,17 @@ function harnessError(ran: Ran, graded: Graded, usd: number): string | null {
 }
 
 /** The checks and dollars of a graded attempt, for the run's output. */
-function checksLine(graded: Graded, result: AttemptResult): string {
+function checksLine(graded: Graded, usd: number): string {
   const grading = graded.error ? `; grading: ${graded.error.split("\n")[0]}` : "";
   const leak = graded.leak ? `; VOID, it named ${graded.leak}` : "";
   const checks = `hidden ${graded.hidden_tests}, suite ${graded.suite}, guard ${graded.guard}`;
-  return `${checks}, $${result.usd.toFixed(2)}${leak}${grading}`;
+  return `${checks}, $${usd.toFixed(2)}${leak}${grading}`;
+}
+
+/** What a review came to and cost, for the run's output. */
+function reviewLine({ verdict, failure, cost }: Reviewed): string {
+  const usd = cost ? `, ${cost.known ? "" : "at most "}$${cost.usd.toFixed(2)}` : "";
+  return `${failure ?? `review ${verdict}`}${usd}`;
 }
 
 /** Runs the benchmark and answers what it did. */
@@ -163,6 +205,14 @@ class Harness {
     };
   }
 
+  /** The most a review of an attempt on `golden` may spend: the judge's maximum, 0 without one. */
+  reviewMax(golden: GoldenCase): number {
+    const usd = this.o.judge?.maxUsd(golden) ?? 0;
+    // NaN would pass every check of the cap.
+    if (Number.isFinite(usd) && usd >= 0) return usd;
+    throw new Error(`The judge's maximum for ${golden.id} is ${usd}, not a dollar amount`);
+  }
+
   /** Takes `usd` from what the cap has left, if it covers it. */
   reserve(usd: number): boolean {
     if (this.spent + this.reserved + usd > this.o.capUsd) return false;
@@ -172,15 +222,17 @@ class Harness {
 
   async run(): Promise<RunSummary> {
     const { o } = this;
-    await mkdir(o.runDir, { recursive: true, mode: 0o700 });
     const skipped: string[] = [];
     const blocks: Block[] = [];
     for (const golden of o.cases) {
       const caps = ticketCaps(golden, o.routing, o.hardMultiplier);
+      const reviewUsd = this.reviewMax(golden);
       if (!caps) skipped.push(`${golden.id}: its size ${golden.size} has no budget`);
       else
-        for (let repeat = 1; repeat <= o.repeats; repeat++) blocks.push({ golden, repeat, caps });
+        for (let repeat = 1; repeat <= o.repeats; repeat++)
+          blocks.push({ golden, repeat, caps, reviewUsd });
     }
+    await mkdir(o.runDir, { recursive: true, mode: 0o700 });
     const order = shuffle(blocks, this.random);
     await writeFile(this.file.run, `${JSON.stringify(this.record(order, skipped), null, 2)}\n`);
     // Made now: on Linux an attempt's sandbox would put a placeholder of its own where a file it
@@ -192,7 +244,7 @@ class Harness {
       while (next < order.length && !o.signal?.aborted) {
         const block = order[next++] as Block;
         const first = this.attemptCaps(block.caps).usd;
-        if (!this.reserve(first * RUN_ARMS.length)) {
+        if (!this.reserve((first + block.reviewUsd) * RUN_ARMS.length)) {
           this.unscheduled += 1;
           continue;
         }
@@ -235,7 +287,8 @@ class Harness {
   }
 
   /**
-   * Both arms of a block at once, in a shuffled start order; `first` is already reserved per arm.
+   * Both arms of a block at once, in a shuffled start order; `first` and a review are already
+   * reserved per arm.
    * Both sessions exist before either starts, so each sandbox denies the other's temp folder.
    */
   async block(block: Block, first: number) {
@@ -252,30 +305,39 @@ class Harness {
     for (let attempt = 1; attempt <= this.o.maxAttempts; attempt++) {
       const caps = this.attemptCaps(left);
       const key = { case: block.golden.id, arm, repeat: block.repeat, attempt };
-      if (attempt > 1 && !(await this.mayRetry(key, caps))) return;
-      const reservedUsd = attempt === 1 ? firstUsd : caps.usd;
+      if (attempt > 1 && !(await this.mayRetry(key, caps, block.reviewUsd))) return;
+      const reservedUsd = (attempt === 1 ? firstUsd : caps.usd) + block.reviewUsd;
       const session = attempt === 1 ? firstSession : this.newSession();
-      const done = await this.attempt(block, key, caps, previous, session).finally(() => {
-        this.reserved -= reservedUsd;
-        this.sessions.delete(session);
-      });
-      this.spent += done.usd;
+      const done = await this.attempt(block, key, caps, previous, session)
+        .then((ended) => {
+          // Spent before the reservation goes, so no check of the cap in between sees neither.
+          this.spent += ended.usd + ended.reviewUsd;
+          return ended;
+        })
+        .finally(() => {
+          this.reserved -= reservedUsd;
+          this.sessions.delete(session);
+        });
       if (done.ok) return;
       previous = done.reason;
       left = { usd: left.usd - done.usd, minutes: left.minutes - done.minutes };
     }
   }
 
-  /** Why a retry may not start, or null when it may; its caps are then reserved. */
-  refuseRetry(caps: { minutes: number; usd: number }): { cause: SkipCause; reason: string } | null {
+  /** Why a retry may not start, or null when it may; its caps and its review are then reserved. */
+  refuseRetry(
+    caps: { minutes: number; usd: number },
+    reviewUsd: number,
+  ): { cause: SkipCause; reason: string } | null {
     if (this.o.signal?.aborted) return { cause: "stopped", reason: STOPPED };
     if (caps.usd <= 0 || caps.minutes <= 0) {
       const spent = caps.usd <= 0 ? "dollars" : "minutes";
       return { cause: "ticket-caps", reason: `its attempts spent the ticket's ${spent}` };
     }
     const left = this.o.capUsd - this.spent - this.reserved;
-    if (this.reserve(caps.usd)) return null;
-    const reason = `the run's $${this.o.capUsd.toFixed(2)} cap has $${left.toFixed(2)} free, and the retry may spend $${caps.usd.toFixed(2)}`;
+    if (this.reserve(caps.usd + reviewUsd)) return null;
+    const review = this.o.judge ? ` and its review $${reviewUsd.toFixed(2)}` : "";
+    const reason = `the run's $${this.o.capUsd.toFixed(2)} cap has $${left.toFixed(2)} free, and the retry may spend $${caps.usd.toFixed(2)}${review}`;
     return { cause: "run-cap", reason };
   }
 
@@ -288,8 +350,12 @@ class Harness {
   }
 
   /** Whether a retry may start, its caps then reserved; one that may not is recorded with why. */
-  async mayRetry(key: AttemptKey, caps: { minutes: number; usd: number }): Promise<boolean> {
-    const why = this.refuseRetry(caps);
+  async mayRetry(
+    key: AttemptKey,
+    caps: { minutes: number; usd: number },
+    reviewUsd: number,
+  ): Promise<boolean> {
+    const why = this.refuseRetry(caps, reviewUsd);
     if (!why) return true;
     this.say(`${nameOf(key)}: no retry, ${why.reason}`);
     const line: SkipResult = { ...this.lineHead(key), kind: "skip", ...why };
@@ -315,7 +381,7 @@ class Harness {
     const { golden } = block;
     const ran = await this.launch(golden, key, caps, previous, session);
     // Nothing ran, so nothing was spent: the harness's own failure, not the arm's.
-    if (!ran) return { ok: true, usd: 0, minutes: 0, reason: null };
+    if (!ran) return { ok: true, usd: 0, reviewUsd: 0, minutes: 0, reason: null };
     const graded = await gradeAttempt({
       ran,
       golden,
@@ -327,20 +393,52 @@ class Harness {
       signal: o.signal,
       pnpm: o.pnpm,
     });
-    const verdict = (await o.judge?.(ran, graded)) ?? "unknown";
     const usage = await this.usage(ran);
-    const result = this.resultLine(key, ran, graded, verdict, usage);
+    const ok = ran.clean && ran.askedPr && graded.commits > 0;
+    const reason =
+      ran.reason ?? (graded.commits === 0 ? "it committed nothing" : "it asked for no PR");
+    // Said before its review, which can take a while.
+    this.say(`${nameOf(key)}: ${ok ? "asked for a PR" : reason}; ${checksLine(graded, usage.usd)}`);
+    const failure = harnessError(ran, graded, usage.usd);
+    const review = await this.review(block, ran, graded, failure);
+    if (review.failure || review.cost) this.say(`${nameOf(key)}: ${reviewLine(review)}`);
+    const result = this.resultLine(key, ran, graded, usage, failure ?? review.failure, review);
     await appendLine(this.file.ledger, this.ledgerRow(golden, ran, graded, usage));
     await appendLine(this.file.results, result);
     this.results.push(result);
     await this.cleanUp(ran);
     await this.export((exporter) => exporter.attempt(ran.paths));
-    const ok = ran.clean && ran.askedPr && graded.commits > 0;
-    const reason =
-      ran.reason ?? (graded.commits === 0 ? "it committed nothing" : "it asked for no PR");
-    this.say(`${nameOf(key)}: ${ok ? "asked for a PR" : reason}; ${checksLine(graded, result)}`);
     const minutes = (ran.ended.getTime() - ran.started.getTime()) / (o.timing ?? TIMING).minuteMs;
-    return { ok, usd: result.usd, minutes, reason };
+    return { ok, usd: result.usd, reviewUsd: review.cost?.usd ?? 0, minutes, reason };
+  }
+
+  /**
+   * The judge's review of an attempt that would be resolved on a `ship`: hidden tests, suite and
+   * guard passed, no leak, no failure of the harness. Any other attempt, or every one without a
+   * judge, isn't reviewed. A review that fails, or never starts because the run was stopped, is
+   * the harness's failure; one that can't say what it cost counts as the block's maximum.
+   */
+  async review(block: Block, ran: Ran, graded: Graded, failure: string | null): Promise<Reviewed> {
+    const { judge, signal = new AbortController().signal } = this.o;
+    const checks = { ...graded, leak: graded.leak !== null, verdict: "ship" as const };
+    if (!judge || failure || !grade(checks)) return NOT_REVIEWED;
+    if (signal.aborted) return { ...NOT_REVIEWED, failure: `review: ${STOPPED} before it started` };
+    let answer: Partial<Record<"verdict" | "failure" | "usd", unknown>> | null;
+    try {
+      answer = await judge.review({ golden: block.golden, ran, graded, signal });
+    } catch (error) {
+      answer = { failure: `it threw: ${(error as Error)?.message ?? error}`, usd: "unknown" };
+    }
+    const usd = answer?.usd;
+    const known = typeof usd === "number" && Number.isFinite(usd) && usd >= 0;
+    const cost = { usd: known ? usd : block.reviewUsd, known };
+    const why = answer?.failure;
+    if (typeof why === "string") {
+      return { verdict: "unknown", failure: `review: ${why.split("\n")[0]}`, cost };
+    }
+    const verdict = answer?.verdict;
+    if (verdict === "ship" || verdict === "fix") return { verdict, failure: null, cost };
+    return { verdict: "unknown", failure: "review: it gave an unusable answer", cost };
   }
 
   /** The attempt's claude, run to its end; null (and nothing left behind) if it couldn't start. */
@@ -412,8 +510,9 @@ class Harness {
     key: AttemptKey,
     ran: Ran,
     graded: Graded,
-    verdict: Verdict,
     usage: Awaited<ReturnType<Harness["usage"]>>,
+    failure: string | null,
+    { verdict, cost }: Reviewed,
   ): AttemptResult {
     const checks = {
       hidden_tests: graded.hidden_tests,
@@ -422,13 +521,15 @@ class Harness {
       leak: graded.leak !== null,
       verdict,
     };
-    const failure = harnessError(ran, graded, usage.usd);
     return {
       ...this.lineHead(key),
       kind: "attempt",
       ...checks,
       resolved: grade(checks),
       usd: usage.usd,
+      ...(cost
+        ? { review_usd: cost.usd, ...(cost.known ? {} : { review_usd_unknown: true }) }
+        : {}),
       tokens: usage.tokens,
       wall_clock_s: (ran.ended.getTime() - ran.started.getTime()) / 1000,
       sessions: usage.sessions.length ? usage.sessions : [ran.attempt.session],

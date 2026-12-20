@@ -224,7 +224,20 @@ function agreementSection(attempts: AttemptResult[]): string[] {
   ];
 }
 
-function costSection(totals: [Arm, ArmTotals][]): string[] {
+/** What the reviews cost: the cost of measuring, so in no arm's dollars. Nothing when none ran. */
+function reviewLine(attempts: AttemptResult[], arms: number): string[] {
+  const reviewed = attempts.filter((a) => a.review_usd !== undefined);
+  if (reviewed.length === 0) return [];
+  const usd = reviewed.reduce((sum, a) => sum + (a.review_usd ?? 0), 0);
+  const unknown = reviewed.filter((a) => a.review_usd_unknown).length;
+  const counted = unknown ? `, ${unknown} of unknown cost counted at their maximum` : "";
+  return [
+    "",
+    `Reviews: ${money(usd)} over ${reviewed.length} reviews${counted}. They are the cost of measuring, not of shipping, so they are in none of the arms' dollars above; with them the attempts and reviews cost ${money(arms + usd)}.`,
+  ];
+}
+
+function costSection(totals: [Arm, ArmTotals][], attempts: AttemptResult[]): string[] {
   const row = (name: string, s: ArmCase) => [
     name,
     String(s.attempts),
@@ -242,6 +255,7 @@ function costSection(totals: [Arm, ArmTotals][]): string[] {
       ["Arm", "Attempts", "Dollars", "Tokens", "Wall clock"],
       [...totals.map(([arm, t]) => row(arm, t.sum)), row("total", all)],
     ),
+    ...reviewLine(attempts, all.usd),
   ];
 }
 
@@ -270,7 +284,7 @@ export function renderBenchReport(attempts: AttemptResult[], options: ReportOpti
     "",
     ...agreementSection(attempts),
     "",
-    ...costSection(totals),
+    ...costSection(totals, attempts),
     "",
   ].join("\n");
 }
