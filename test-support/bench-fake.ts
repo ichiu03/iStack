@@ -167,7 +167,13 @@ async function writeCase(golden: string, id: string, base: string, fix: string) 
   await writeFile(join(golden, id, "hidden-tests.patch"), HIDDEN_PATCH);
 }
 
-/** The repo: a first commit, the base (with the bug), the fix, and a commit after it. */
+/** A protected file (a test helper) the case's fix PR changed, as port-flake's did. */
+export const FIX_HELPER = "test/helpers.js";
+
+/**
+ * The repo: a first commit, the base (with the bug), another PR on main that changes package.json,
+ * the fix PR merged after it (src.js and FIX_HELPER), and a commit after that.
+ */
 async function makeRepo(repo: string, lockfile?: string) {
   await mkdir(repo, { recursive: true });
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
@@ -184,9 +190,22 @@ async function makeRepo(repo: string, lockfile?: string) {
     await writeFile(join(repo, "pnpm-lock.yaml"), lockfile);
     await writeFile(join(repo, ".gitignore"), "node_modules/\n");
   }
+  await mkdir(join(repo, "test"));
+  await writeFile(join(repo, FIX_HELPER), "exports.two = 2;\n");
   const base = commit(repo, "base");
+  execFileSync("git", ["switch", "-q", "-c", "the-fix"], { cwd: repo });
   await writeFile(join(repo, "src.js"), FIXED);
-  const fix = commit(repo, "the fix");
+  await writeFile(join(repo, FIX_HELPER), "exports.two = 2;\nexports.four = 4;\n");
+  commit(repo, "the fix");
+  execFileSync("git", ["switch", "-q", "main"], { cwd: repo });
+  await writeFile(
+    join(repo, "package.json"),
+    JSON.stringify({ name: "adder", scripts: { test: "node suite.js" } }),
+  );
+  commit(repo, "another PR");
+  execFileSync("git", ["merge", "-q", "--no-ff", "--no-commit", "the-fix"], { cwd: repo });
+  const fix = commit(repo, "Merge the fix");
+  execFileSync("git", ["branch", "-q", "-d", "the-fix"], { cwd: repo });
   await writeFile(join(repo, "later.md"), "after the fix\n");
   commit(repo, "later");
   return { first, base, fix };

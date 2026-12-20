@@ -1,11 +1,12 @@
 // Grading one attempt after its claude has ended, outside its worker sandbox
 // (docs/plans/benchmark-v1.md, "Metrics"). Its branch is snapshotted with the conductor's one
-// hardened fetch (harvest), kept as a bundle and a diff, checked by the repo's test guard and the
-// conductor's secret scan. Then a fresh checkout of that commit installs and runs the base suite,
-// and only then gets the hidden tests applied and run: both in grading's own sandbox
-// (grade-sandbox.ts), since they run the worker's code. The transcript is scanned for the fix:
-// a hit, or a secret in its commits, voids the attempt. What each command printed is kept, and a
-// failure the attempt didn't cause is told apart from one it did.
+// hardened fetch (harvest), kept as a bundle and a diff, checked by the repo's test guard (less
+// the protected changes the case's real fix made) and the conductor's secret scan. Then a fresh
+// checkout of that commit installs and runs the base suite, and only then gets the hidden tests
+// applied and run: both in grading's own sandbox (grade-sandbox.ts), since they run the worker's
+// code. The transcript is scanned for the fix: a hit, or a secret in its commits, voids the
+// attempt. What each command printed is kept, and a failure the attempt didn't cause is told apart
+// from one it did.
 import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { protectedChanges } from "../../../ci/test-guard.ts";
@@ -93,7 +94,10 @@ export async function gradeAttempt(input: GradeInput): Promise<Graded> {
   const commits = Number((await g("rev-list", "--count", range)).trim());
   if (commits > 0) await keep(input, tip);
   const changes = await g("diff", "--name-status", "-z", "--no-renames", golden.baseCommit, tip);
-  const guard = pass(protectedChanges(changes).length === 0);
+  const found = protectedChanges(changes).map(named);
+  const allowed =
+    found.length > 0 ? await fixProtected(input.repo, golden.fixCommit, input.env) : [];
+  const guard = pass(found.every((change) => allowed.includes(change)));
   const secret = commits > 0 ? await scanObjects(mirror, range, input.env) : null;
   if (secret) {
     return {
@@ -115,6 +119,21 @@ export async function gradeAttempt(input: GradeInput): Promise<Graded> {
     };
   });
   return { tip, commits, guard, leak, ...tests };
+}
+
+/** A guard entry as "<status> <path>", so the fix's edit of a file allows no deleting or renaming it. */
+const named = ({ status, paths }: { status: string; paths: string[] }) =>
+  `${status} ${paths.join(" ")}`;
+
+/**
+ * The protected changes the case's real fix made, which an attempt may make too and no other (the
+ * user, 2026-12-20): its merge commit against its first parent, the main branch before it, read
+ * from the checkout. base..fix would also hold other PRs' changes. Only grading reads it, after
+ * claude has ended, so no attempt sees it.
+ */
+export async function fixProtected(repo: string, fix: string, env: NodeJS.ProcessEnv) {
+  const diff = ["diff", "--name-status", "-z", "--no-renames", `${fix}^1`, fix];
+  return protectedChanges(await git(["-C", repo, ...SAFE, ...diff], hardened(env))).map(named);
 }
 
 /**

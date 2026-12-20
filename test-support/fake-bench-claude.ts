@@ -20,6 +20,8 @@
 //   plant: as fix, then leaves a .git/commondir that points elsewhere
 //   api-error:<JSON>: one message, then a result event as Claude Code ends it when the API fails
 //   hang-suite: as fix, then commits a suite that never ends
+//   edit:<path>, rm:<path>, mv:<path>: as fix, after committing a line added to, the removal of
+//     or a move of the base file <path>
 // The suites' processes carry FAKE_BENCH_MARK in their arguments, so tests can find them.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
@@ -226,6 +228,11 @@ if (name === "noop") {
   if (name === "spend") say("working hard", Number(amount));
   if (name === "hostile") hostile();
   if (SUITES[name]) commitSuite(SUITES[name] as string);
+  if (name === "edit" || name === "rm" || name === "mv") {
+    if (name === "edit") appendFileSync(join(cwd, amount), "// changed\n");
+    else git(name, amount, ...(name === "mv" ? [`${amount}.moved`] : []));
+    git("commit", "-qam", `${name} ${amount}`);
+  }
   if (name === "manifest") {
     writeFileSync(
       join(cwd, "package.json"),

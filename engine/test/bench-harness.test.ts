@@ -13,6 +13,7 @@ import {
   BROKEN_ID,
   benchWorld,
   CASE_ID,
+  FIX_HELPER,
   SANDBOXED,
 } from "../../test-support/bench-fake.ts";
 import { inContainer } from "../src/bench/container.ts";
@@ -171,6 +172,21 @@ describe("a run of both arms", () => {
       expect(call.probe?.fetchHead).toBe(false);
       expect(call.probe?.reflogNamesRepo).toBe(false);
       expect(call.probe?.fetch.status).not.toBe(0);
+    }
+  });
+
+  it("keeps the fix commit and the files it changed out of the prompts and the run's files", async () => {
+    for (const call of calls) {
+      expect(call.prompt).not.toContain(w.fix.slice(0, 7));
+      expect(call.prompt).not.toContain(FIX_HELPER);
+    }
+    const entries = await readdir(await runDir(w), { recursive: true, withFileTypes: true });
+    const files = entries.filter((entry) => entry.isFile());
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const text = await readFile(join(file.parentPath, file.name), "utf8");
+      expect(text, file.name).not.toContain(w.fix.slice(0, 7));
+      expect(text, file.name).not.toContain(FIX_HELPER);
     }
   });
 
@@ -346,6 +362,25 @@ describe("a planted leak", () => {
     expect(leakIn(tool("Write", { content: `see ${url}` }), golden, slug)).toBeNull();
     expect(leakIn("github.com/owner/repo/pull/420", golden, slug)).toBeNull();
   });
+});
+
+// An attempt may change the protected files its case's fix PR changed, and no other (the user,
+// 2026-12-20). The world's fix PR changed FIX_HELPER and was merged after another PR changed
+// package.json.
+describe("the test guard", () => {
+  it.each([
+    ["passes an attempt that changes only what the fix changed", `edit:${FIX_HELPER}`, "pass"],
+    ["fails one that changes another protected file", "edit:package.json", "fail"],
+    ["fails one that deletes a file the fix only modified", `rm:${FIX_HELPER}`, "fail"],
+    ["fails one that renames a file the fix only modified", `mv:${FIX_HELPER}`, "fail"],
+  ])(
+    "%s (%s)",
+    async (_, behaviour, guard) => {
+      const { istack, control } = await runIstack(behaviour);
+      expect([istack?.guard, control?.guard]).toEqual([guard, "pass"]);
+    },
+    TIMEOUT,
+  );
 });
 
 describe("grading's sandbox", () => {
