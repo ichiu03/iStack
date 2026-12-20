@@ -89,9 +89,9 @@ test("In review shows each ticket's AI review: ready, ready with flags, not done
   const env = { ...engineEnv(w, port), ISTACK_NO_FOCUS: "1" };
   const electronApp = await electron.launch({ args: [resolve("."), "--disable-gpu"], env });
   cleanUp = async () => {
-    await electronApp.close();
     const health = await engineHealth(port);
-    if (health) process.kill(health.pid, "SIGTERM"); // the engine outlives its window
+    if (health) process.kill(health.pid, "SIGTERM"); // first: the app waits on the engine's pipes
+    await electronApp.close();
   };
   const page = await electronApp.firstWindow();
   const item = (number: number) =>
