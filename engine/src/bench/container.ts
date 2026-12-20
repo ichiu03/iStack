@@ -52,16 +52,28 @@ export function linuxSandbox(sandbox: Sandbox, clone: string): Sandbox {
   return { ...sandbox, denyWrite: [...denyWrite, `${clone}/.git/objects/info`] };
 }
 
+/** Where Claude Code's sandbox can leave an empty file, and the folders that lead there. */
+const PLACEHOLDERS = [
+  { folders: [], names: ["commondir", "config.worktree", "shallow"] },
+  { folders: ["objects", "objects/info"], names: ["alternates", "http-alternates"] },
+];
+
 /**
- * Removes the empty files Claude Code's own sandbox can leave in the clone's git folder for paths
- * it protects (`config.worktree`, seen with 2.1.347): harvest refuses a clone that has one. Only
- * an empty file goes, so one an attempt put something in is still refused.
+ * Removes the empty files Claude Code's own sandbox leaves in the clone's git folder for paths it
+ * protects that don't exist (`config.worktree` and `objects/info/alternates`, seen with 2.1.347):
+ * harvest refuses a clone that has one. Only an empty file goes, which git reads as nothing, so one
+ * an attempt put something in is still refused; and nothing is reached through a link.
  */
 export async function dropPlaceholders(clone: string): Promise<void> {
   const gitDir = join(clone, ".git");
-  if (!(await lstat(gitDir).catch(() => null))?.isDirectory()) return;
-  for (const name of ["commondir", "config.worktree", "shallow"]) {
-    const info = await lstat(join(gitDir, name)).catch(() => null);
-    if (info?.isFile() && info.size === 0) await rm(join(gitDir, name), { force: true });
+  const info = (path: string) => lstat(path).catch(() => null);
+  for (const { folders, names } of PLACEHOLDERS) {
+    const parents = [gitDir, ...folders.map((name) => join(gitDir, name))];
+    const real = await Promise.all(parents.map(async (dir) => (await info(dir))?.isDirectory()));
+    if (!real.every(Boolean)) continue;
+    for (const path of names.map((name) => join(parents.at(-1) as string, name))) {
+      const found = await info(path);
+      if (found?.isFile() && found.size === 0) await rm(path, { force: true });
+    }
   }
 }

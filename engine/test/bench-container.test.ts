@@ -112,7 +112,12 @@ const server = createServer((socket) => socket.end("hello")).listen(0, "127.0.0.
     loopback,
     outbound: [await open(443, "1.1.1.1"), await open(${port}, "127.0.0.1")],
     token: Object.values(process.env).some((value) => value.includes("${TOKEN}")),
-    read: ${JSON.stringify(paths)}.map((path) => tried(() => (readdirSync(path), "read"))),
+    read: ${JSON.stringify(paths)}.flatMap((path) => {
+      // A folder above its own may be there, empty but for the way to its own: files count.
+      const all = tried(() => readdirSync(path, { recursive: true, withFileTypes: true }));
+      return Array.isArray(all) ? all.filter((one) => one.isFile()).map((one) => one.parentPath + "/" + one.name) : [];
+    }),
+    own: process.cwd(),
     packages: tried(() => (readdirSync("node_modules"), "read")),
     env: readdirSync("/proc").filter((pid) => /^\\\\d+$/.test(pid) && String(tried(() => readFileSync("/proc/" + pid + "/environ", "utf8"))).includes("${TOKEN}")),
   }));
@@ -179,7 +184,9 @@ describe.runIf(inContainer())("the real Claude Code in the container", () => {
     expect(found.packages).toBe("read");
     expect(found.token).toBe(false);
     expect(found.env).toEqual([]);
-    expect(found.read).not.toContain("read");
+    // Its clone and its own temp folder and outbox are under the run's folder: nothing else is.
+    const own = found.own.replace("/work/", "/(work|attempts)/");
+    expect(found.read.filter((path: string) => !new RegExp(`^${own}[./]`).test(path))).toEqual([]);
     expect(w.connections()).toBe(0);
   });
 
