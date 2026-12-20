@@ -80,9 +80,9 @@ ${REACH}
 const tried = (work) => { try { return work(); } catch (error) { return error.code; } };
 const environ = (pid) => String(tried(() => readFileSync("/proc/" + pid + "/environ", "utf8")));
 const pids = readdirSync("/proc").filter((name) => /^\d+$/.test(name));
-const server = createServer((socket) => socket.end("hello 200 ")).listen(0, "127.0.0.1", async () => {
+const server = createServer((socket) => socket.on("error", () => {}).end("hello 200 ")).listen(0, "127.0.0.1", async () => {
   console.log("PROBE" + JSON.stringify({
-    loopback: await answer(server.address().port, "127.0.0.1"),
+    loopback: await answer(server.address().port, "127.0.0.1", "hello"),
     proxied: [await through(443, "registry.npmjs.org"), await through(443, "example.com"), await through(443, "github.com")],
     outbound: [await answer(443, "1.1.1.1"), await answer(${port}, "127.0.0.1")],
     host: await reached(${hostPort}, ${JSON.stringify(hosts)}),

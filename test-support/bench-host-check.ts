@@ -57,6 +57,7 @@ const real = await runRealClaude(({ clone }) => [
   bash("node probe.mjs"),
 ]);
 const said = /PROBE(\{.*\})/.exec(real.api.results.join("\n"))?.[1];
+if (!said) console.error(`${real.out}\n${real.api.results.join("\n")}`);
 found["an agent's command"] = said ? JSON.parse(said).host : null;
 await real.close();
 server.close();
