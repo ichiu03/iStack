@@ -19,7 +19,8 @@ import { claudeCodeReader, findTranscript } from "../ledger/claude-code.ts";
 import { type AttemptRow, appendLine, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { effortFor, RUN_ARMS, type TicketCaps, ticketCaps } from "./arms.ts";
-import { attemptPaths, type Ran, runAttempt, TIMING, type Timing } from "./attempt.ts";
+import { attemptPaths, type Ran, runAttempt, STOPPED, TIMING, type Timing } from "./attempt.ts";
+import { Exporter } from "./export.ts";
 import type { GoldenCase } from "./golden.ts";
 import { grade } from "./grade.ts";
 import type { GradeSandbox } from "./grade-sandbox.ts";
@@ -31,6 +32,8 @@ import {
   type ErrorResult,
   measureAttempt,
   RESULTS_VERSION,
+  type SkipCause,
+  type SkipResult,
   type Verdict,
 } from "./results.ts";
 import { seededRandom, shuffle } from "./stats.ts";
@@ -77,6 +80,8 @@ export interface HarnessOptions {
   judge?: (ran: Ran, graded: Graded) => Promise<Verdict>;
   timing?: Timing;
   say?: (line: string) => void;
+  /** Where the run's records are copied as they are written; attempts' sandboxes hide it. */
+  exportDir?: string;
 }
 
 export interface RunSummary {
@@ -91,6 +96,15 @@ export interface RunSummary {
 type Block = { golden: GoldenCase; repeat: number; caps: TicketCaps };
 
 const nameOf = (key: AttemptKey) => `${key.case} ${key.arm} r${key.repeat} a${key.attempt}`;
+
+/** Why an attempt's checks say nothing about its arm, in words, or null when they do. */
+function harnessError(ran: Ran, graded: Graded, usd: number): string | null {
+  if (graded.harness) return `grading: ${graded.error?.split("\n")[0]}`;
+  if (ran.reason?.startsWith(STOPPED)) return STOPPED;
+  if (ran.apiFailure) return `claude was cut off by ${ran.apiFailure}`;
+  // Claude Code failed before any answer was billed: a refused login or no network, say.
+  return !ran.clean && usd === 0 ? `claude never got going: ${ran.reason}` : null;
+}
 
 /** The checks and dollars of a graded attempt, for the run's output. */
 function checksLine(graded: Graded, result: AttemptResult): string {
@@ -120,9 +134,11 @@ class Harness {
   /** What running attempts may still spend: their caps. */
   reserved = 0;
   unscheduled = 0;
+  readonly exporter?: Exporter;
 
   constructor(options: HarnessOptions) {
     this.o = options;
+    if (options.exportDir) this.exporter = new Exporter(options.runDir, options.exportDir);
     this.random = seededRandom(options.seed);
   }
 
@@ -167,6 +183,10 @@ class Harness {
     }
     const order = shuffle(blocks, this.random);
     await writeFile(this.file.run, `${JSON.stringify(this.record(order, skipped), null, 2)}\n`);
+    // Made now: on Linux an attempt's sandbox would put a placeholder of its own where a file it
+    // denies doesn't exist, and take it away again while the harness writes there.
+    for (const file of [this.file.results, this.file.ledger]) await writeFile(file, "");
+    await this.exporter?.records();
     let next = 0;
     const lane = async () => {
       while (next < order.length && !o.signal?.aborted) {
@@ -231,9 +251,9 @@ class Harness {
     let previous: string | null = null;
     for (let attempt = 1; attempt <= this.o.maxAttempts; attempt++) {
       const caps = this.attemptCaps(left);
-      if (attempt > 1 && !this.mayRetry(block, arm, caps)) return;
-      const reservedUsd = attempt === 1 ? firstUsd : caps.usd;
       const key = { case: block.golden.id, arm, repeat: block.repeat, attempt };
+      if (attempt > 1 && !(await this.mayRetry(key, caps))) return;
+      const reservedUsd = attempt === 1 ? firstUsd : caps.usd;
       const session = attempt === 1 ? firstSession : this.newSession();
       const done = await this.attempt(block, key, caps, previous, session).finally(() => {
         this.reserved -= reservedUsd;
@@ -246,12 +266,41 @@ class Harness {
     }
   }
 
-  /** Whether a retry may start (the run isn't stopped, its caps aren't spent); reserves its caps. */
-  mayRetry(block: Block, arm: Arm, caps: { minutes: number; usd: number }): boolean {
-    if (this.o.signal?.aborted) return false;
-    if (caps.usd > 0 && caps.minutes > 0 && this.reserve(caps.usd)) return true;
-    this.say(`${block.golden.id} r${block.repeat} ${arm}: no retry, the caps are spent`);
+  /** Why a retry may not start, or null when it may; its caps are then reserved. */
+  refuseRetry(caps: { minutes: number; usd: number }): { cause: SkipCause; reason: string } | null {
+    if (this.o.signal?.aborted) return { cause: "stopped", reason: STOPPED };
+    if (caps.usd <= 0 || caps.minutes <= 0) {
+      const spent = caps.usd <= 0 ? "dollars" : "minutes";
+      return { cause: "ticket-caps", reason: `its attempts spent the ticket's ${spent}` };
+    }
+    const left = this.o.capUsd - this.spent - this.reserved;
+    if (this.reserve(caps.usd)) return null;
+    const reason = `the run's $${this.o.capUsd.toFixed(2)} cap has $${left.toFixed(2)} free, and the retry may spend $${caps.usd.toFixed(2)}`;
+    return { cause: "run-cap", reason };
+  }
+
+  /** Copies records out; once attempts have run, a failed copy is said, never a reason to stop. */
+  async export(copy: (exporter: Exporter) => Promise<void>) {
+    if (!this.exporter) return;
+    await copy(this.exporter).catch((error: Error) =>
+      this.say(`couldn't copy the run's records out: ${error.message}`),
+    );
+  }
+
+  /** Whether a retry may start, its caps then reserved; one that may not is recorded with why. */
+  async mayRetry(key: AttemptKey, caps: { minutes: number; usd: number }): Promise<boolean> {
+    const why = this.refuseRetry(caps);
+    if (!why) return true;
+    this.say(`${nameOf(key)}: no retry, ${why.reason}`);
+    const line: SkipResult = { ...this.lineHead(key), kind: "skip", ...why };
+    await appendLine(this.file.results, line);
+    await this.export((exporter) => exporter.records());
     return false;
+  }
+
+  lineHead(key: AttemptKey) {
+    const v: typeof RESULTS_VERSION = RESULTS_VERSION;
+    return { v, recorded_at: new Date().toISOString(), run: this.o.runId, ...key };
   }
 
   /** Runs, grades, records and cleans up one attempt; answers what the next one needs. */
@@ -285,6 +334,7 @@ class Harness {
     await appendLine(this.file.results, result);
     this.results.push(result);
     await this.cleanUp(ran);
+    await this.export((exporter) => exporter.attempt(ran.paths));
     const ok = ran.clean && ran.askedPr && graded.commits > 0;
     const reason =
       ran.reason ?? (graded.commits === 0 ? "it committed nothing" : "it asked for no PR");
@@ -319,6 +369,7 @@ class Harness {
       engineFiles: [
         ...Object.values(this.file),
         join(o.runDir, "grade"),
+        ...(o.exportDir ? [o.exportDir] : []),
         ...o.liveFiles,
         ...others,
       ],
@@ -332,15 +383,9 @@ class Harness {
     } catch (error) {
       const reason = `couldn't start: ${(error as Error).message}`;
       this.say(`${nameOf(key)}: ${reason}`);
-      const line: ErrorResult = {
-        v: RESULTS_VERSION,
-        kind: "error",
-        recorded_at: new Date().toISOString(),
-        run: o.runId,
-        ...key,
-        reason,
-      };
+      const line: ErrorResult = { ...this.lineHead(key), kind: "error", reason };
       await appendLine(this.file.results, line);
+      await this.export((exporter) => exporter.records());
       const paths = attemptPaths(o.runDir, key);
       const left = [paths.clone, paths.mirrors, runTemp(paths.log), claudeTemp(session)];
       for (const dir of left) await rm(dir, { recursive: true, force: true });
@@ -377,12 +422,10 @@ class Harness {
       leak: graded.leak !== null,
       verdict,
     };
+    const failure = harnessError(ran, graded, usage.usd);
     return {
-      v: RESULTS_VERSION,
+      ...this.lineHead(key),
       kind: "attempt",
-      recorded_at: new Date().toISOString(),
-      run: this.o.runId,
-      ...key,
       ...checks,
       resolved: grade(checks),
       usd: usage.usd,
@@ -392,6 +435,8 @@ class Harness {
       diff: graded.commits > 0 ? `attempts/${ran.paths.name}.diff` : null,
       review_minutes: null,
       user_verdict: null,
+      grading: `grade/${ran.paths.name}.log`,
+      ...(failure ? { harness_error: failure } : {}),
     };
   }
 

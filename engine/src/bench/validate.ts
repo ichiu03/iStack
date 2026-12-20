@@ -38,9 +38,12 @@ export type ValidateOptions = {
   timeoutMs?: number;
 };
 
-type Run = { code: number | null; tail: string };
+/** How a command ended: its exit code (null if killed), its output's last lines, and all that was kept. */
+export type Run = { code: number | null; tail: string; output: string };
 
 const TAIL_LINES = 30;
+/** The most of a command's output that is kept, from its end. */
+const KEPT = 200_000;
 
 // Vitest's 5 s default judges speed, not behaviour, and older commits predate the suite's fixes for
 // a busy machine; with cases running side by side their slow tests time out. Every arm's grading
@@ -67,7 +70,9 @@ export function run(
 ) {
   return new Promise<Run>((done) => {
     const [file = "", ...args] = command;
-    if (signal?.aborted) return done({ code: null, tail: "the run was stopped" });
+    if (signal?.aborted) {
+      return done({ code: null, tail: "the run was stopped", output: "the run was stopped" });
+    }
     const child = spawn(file, args, { cwd, env, detached: true });
     const stop = () => killGroup(child.pid);
     const timer = setTimeout(stop, timeoutMs);
@@ -75,7 +80,7 @@ export function run(
     child.on("exit", stop);
     let output = "";
     const keep = (chunk: Buffer) => {
-      output = (output + chunk.toString()).slice(-20_000);
+      output = (output + chunk.toString()).slice(-KEPT);
     };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
@@ -84,10 +89,13 @@ export function run(
       signal?.removeEventListener("abort", stop);
       done(result);
     };
-    child.on("error", (error) => settle({ code: null, tail: error.message }));
+    child.on("error", (error) =>
+      settle({ code: null, tail: error.message, output: error.message }),
+    );
     child.on("close", (code, killed) => {
       const tail = output.trimEnd().split("\n").slice(-TAIL_LINES).join("\n");
-      settle({ code: killed ? null : code, tail: killed ? `killed (${killed})\n${tail}` : tail });
+      const why = killed ? `killed (${killed})\n` : "";
+      settle({ code: killed ? null : code, tail: `${why}${tail}`, output: `${why}${output}` });
     });
   });
 }

@@ -28,6 +28,8 @@ export interface RunRequest {
   attemptMinutes?: number;
   golden?: string;
   root?: string;
+  /** Where the run's records are copied too: the container's folder from the host. */
+  exportDir?: string;
   repo?: string;
 }
 
@@ -118,7 +120,9 @@ export async function runCommand(request: RunRequest, deps: RunDeps): Promise<st
   const goldenDir = resolve(request.golden ?? join(REPO, "bench", "golden"));
   const root = resolve(request.root ?? join(home, ".istack", "bench"));
   const repo = resolve(request.repo ?? REPO);
+  const exportDir = request.exportDir && resolve(request.exportDir);
   await insideHome(home, { root, repo, golden: goldenDir });
+  if (exportDir) await insideHome(home, { export: exportDir });
   const cases = pick(await readCases(goldenDir), request.cases);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const runId = `${stamp}-${randomBytes(3).toString("hex")}`;
@@ -143,6 +147,7 @@ export async function runCommand(request: RunRequest, deps: RunDeps): Promise<st
       liveFiles: await liveFiles(home, env),
       attemptCaps: { usd: request.attemptUsd, minutes: request.attemptMinutes },
       gradeSandbox: sandbox,
+      exportDir,
       signal: deps.signal,
       say: deps.say,
     });

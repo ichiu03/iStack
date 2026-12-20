@@ -55,13 +55,18 @@ process calls the engine.
   each arm is told: iStack's routing and brief, or the control's ticket and one line),
   `attempt.ts` (the history-free clone, a clean Claude config, claude sandboxed and watched),
   `grading.ts` (snapshot, bundle, guard, secret scan, suite, hidden tests, leak scan),
-  `grade-sandbox.ts` (the sandbox grading runs the attempt's code in), `run-command.ts` (the `run`
+  `grade-sandbox.ts` (the sandbox grading runs the attempt's code in), `container.ts` (whether this
+  is the benchmark's container, and what Claude Code's Linux sandbox needs told differently),
+  `export.ts` (copies a run's records to the host), `gaps.ts` (what makes a comparison
+  inconclusive), `run-command.ts` (the `run`
   command, apart from the CLI for tests), `golden.ts` (the golden case format, `readCase`/`readCases`), `validate.ts`
   (golden-case validation in throwaway repos), `results.ts` (the results file's schema, read and
   fold, `measureAttempt` through the ledger's reader and price table), `grade.ts` (resolved or
   not), `stats.ts` (seeded bootstrap, exact sign test), `compare.ts` (per-case pooling, ratios, the
   decision rule), `report.ts` (the markdown report), `review.ts` and `review-page.ts` (the blinded
   review timer).
+- `bench/container/`: the benchmark's container (`run.sh`, `Dockerfile`, `seccomp.json`); see
+  "Benchmark container".
 - `bench/golden/<id>/`: the golden set, frozen tickets from this repo's history with their PR's
   tests held back (`hidden-tests.patch`); the format is in `bench/golden/README.md`. No test
   runner, lint or duplicate check reads it.
@@ -86,7 +91,10 @@ process calls the engine.
   `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
   PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
-  `bench-*.ts` and `fake-bench-claude.ts` are the benchmark's fakes and synthetic results.
+  `bench-*.ts` and `fake-bench-claude.ts` are the benchmark's fakes and synthetic results;
+  `fake-anthropic.ts` stands in for the model's API, so a test can drive the real `claude`
+  (`real-claude.ts`); `bench-probe.ts` is what runs inside the sandboxes to test them, and
+  `bench-host-check.ts` is `run.sh check`.
 - `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
   artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
   test-change guard),
@@ -223,14 +231,77 @@ process calls the engine.
   lists with each run's log (`GET /conductor/runs`, polled every 2 s while a run goes),
   `engine/src/conductor/dispatch.ts`, `run.ts`, `claude-worker.ts`, `brief.ts`. See "Runs" below.
 
+## Benchmark container
+- `bench/container/run.sh run [flags]` is the only way to run the benchmark: `cli.ts run` refuses
+  anywhere else. On macOS neither Claude Code's sandbox nor grading's gives a test 127.0.0.1, so a
+  suite that serves there (iStack's own does) fails whatever the fix. `run.sh validate` checks the
+  golden set in it and `run.sh exec <command>` runs anything else. It needs a Docker engine, and
+  must run from the main checkout (a worktree's git folder is outside the mount).
+- What it is: `node:26-trixie-slim` by digest, with Claude Code at a pinned version. Not root (the
+  user's own uid), `--cap-drop ALL`, `no-new-privileges`, Docker's default bridge network, no
+  Docker socket. From the host it mounts the checkout read-only and the results folder
+  (`~/.istack/bench`; `ISTACK_BENCH_RESULTS` moves it) read-write, nothing else. The run itself
+  lives on the container's own disk; `export.ts` copies `run.json`, `results.jsonl`,
+  `ledger.jsonl` and each ended attempt's files out as it goes, so a stopped container loses at
+  most the running attempts.
+- The token goes in by name (`--env CLAUDE_CODE_OAUTH_TOKEN`), from the environment or a hidden
+  prompt, for `run` only. While the container exists, `docker inspect` shows it to anyone who can
+  use that Docker engine, as it does any variable.
+- Claude Code's sandbox on Linux is bubblewrap plus a second user namespace inside it
+  (https://code.claude.com/docs/en/sandboxing). It runs at full strength: not
+  `enableWeakerNestedSandbox`, no added capability, not `--privileged`. That takes three changes to
+  Docker's defaults, for this container only:
+  - `seccomp.json`: Docker's own profile (moby/profiles `8c7b0d2`, Apache-2.0) plus `clone`,
+    `mount`, `pivot_root`, `umount2` and `unshare`. The kernel still allows them only in a user
+    namespace the process made.
+  - `apparmor=unconfined`: Docker's AppArmor profile forbids `mount` there too.
+  - `systempaths=unconfined`: with `/proc` partly masked the kernel refuses a sandbox its own
+    `/proc`. Some of what that unmasks is world-readable (`/proc/interrupts`, `/proc/keys`, parts
+    of `/sys/firmware`), so the container can learn more about the kernel; writing needs root.
+  The cost is more kernel surface open to what runs in the container than Docker's default. On a
+  Mac that kernel is the Docker engine's Linux VM's, not macOS's. Code that broke out of it would
+  control the VM, and OrbStack and Colima normally share your home folder into the VM: so treat a
+  kernel escape as access to your files.
+- The host's own loopback, where iStack's engine listens: what keeps agents' commands and graded
+  code off it is their inner sandboxes, not the container. Claude itself, the harness, the
+  preinstall, `validate` and `run.sh exec` run outside those, and may reach a Mac's loopback:
+  OrbStack and Colima are believed to forward names such as `host.docker.internal` to it (not
+  checked on a Mac; plain Docker on Linux doesn't). Nothing limits the container's own traffic.
+- Before the first run on a machine, `bench/container/run.sh check` (no token, no model): it serves a
+  port on this machine's 127.0.0.1 and tries it by every such name and the gateway, from an agent's
+  command in the real Claude Code and from grading's sandbox. It must end in `PASS`; it also says
+  whether the container itself gets through, which is expected on a Mac.
+- Debian's packages (bubblewrap, git, socat and the rest) aren't pinned: the base image and Claude
+  Code are, but a rebuild gets whatever trixie's archive then has. Keep one built image for a
+  whole comparison.
+- Ubuntu hosts (GitHub's runners; maybe Colima's VM, not checked) load an AppArmor profile for
+  `/usr/bin/bwrap` that takes the capabilities Claude Code's second namespace needs, in containers
+  too. `run` checks for this first and refuses. On a machine or VM used for nothing else:
+  `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` and
+  `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict` if that file exists (until its
+  next boot).
+- Needs: 1 GB of disk for the image and up to about 1 GB a run. Programs used 1.9 GB of memory at
+  most, grading one case at a time without a model; the golden set also passed with the container
+  capped at 3 GB. Each real `claude` adds its own. On an 8 GB Mac use `--concurrency 1`.
+- Two things Claude Code's sandbox does differently there. A path it denies that doesn't exist
+  becomes an empty unreadable file, and git fails on one at `.git/commondir`: so the clone's git
+  files that don't exist aren't denied (`linuxSandbox`), empty ones it leaves are removed
+  (`dropPlaceholders`), and harvest still refuses any with content (Claude Code itself removes a
+  `commondir` that a command planted). And it keeps Unix sockets in
+  `TMPDIR`, whose paths must stay under 108 bytes: so an attempt's `TMPDIR` is its short
+  `claudeTemp` folder.
+- Each sandboxed command, and each graded one, has a 127.0.0.1 of its own: a server an agent
+  starts in one command can't be reached from the next.
+- `.github/workflows/bench-container.yml` builds it and proves the above, with no secrets.
+
 ## Benchmark runs
-- `node engine/src/bench/cli.ts run [--cases <id,id>] [--repeats 3] [--cap-usd 600]
+- In the container (above): `bench/container/run.sh run [--cases <id,id>] [--repeats 3] [--cap-usd 600]
   [--concurrency 2] [--attempt-usd <n>] [--attempt-minutes <n>] [--seed <n>]`. Needs
   `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`): each attempt gets its own empty
   `CLAUDE_CONFIG_DIR`, and Claude Code keys its stored login (the macOS Keychain entry too) to
   that folder, so the user's login doesn't carry over (https://code.claude.com/docs/en/authentication,
-  "Credential management"). The run refuses to start without it, and without grading's sandbox
-  (macOS only, see below). Ctrl-C or SIGTERM stops it: running attempts are stopped (recorded
+  "Credential management"). The run refuses to start without it, outside the container, and where
+  agents' sandboxes or grading's can't work. Ctrl-C or SIGTERM stops it: running attempts are stopped (recorded
   "the run was stopped" and cleaned up), grading in progress is stopped (its command's process
   group killed, the rest skipped), nothing new starts, and the proxy is closed. Every later signal
   is handled too, so a second Ctrl-C doesn't kill it mid-cleanup. The CLI's logic is
@@ -252,13 +323,16 @@ process calls the engine.
   "The previous attempt failed: <reason>". The run cap is never overspent by what it schedules:
   a block starts only if the cap, less what's spent and what running attempts may still spend
   (their caps), covers both arms' first attempts at full cap; a retry only if it covers the
-  retry's. Caps are checked on each message, so the run cap can be overspent by about one
+  retry's. A retry refused that way, by the ticket's own caps or by a stop leaves a `skip` line
+  with its cause. Caps are checked on each message, so the run cap can be overspent by about one
   message per running attempt (an attempt's last message lands before its claude stops). The
   $200/day cap isn't checked yet.
 - An attempt: a new repo (`git init`), one fetch of the base commit from the checkout into branch
   `work` (no reflog of it, no FETCH_HEAD, no remote), refused if the fix commit is there or a file
   has other links. Then the conductor's temp folder (`makeTemp`, with a neutral git identity) plus
-  a `gh` that always fails, and `claude -p` with the conductor's worker flags (`claudeArgs`:
+  a `gh` that always fails, then the conductor's `preinstall` with its lockfile checks, the same in
+  both arms (both prompts say how it went, and that `pnpm install` can't run in the sandbox; if it fails, or the lockfile is refused, the attempt gets
+  an `error` line, not a loss), and `claude -p` with the conductor's worker flags (`claudeArgs`:
   sandbox, `dontAsk`, the allowed list) without WebSearch and WebFetch, and for the control
   without `--effort`. Its environment is `runEnv` plus its own `CLAUDE_CONFIG_DIR` and
   `protocol.allow=never`, so its git can reach no repository (push or fetch). Denied to the
@@ -269,8 +343,8 @@ process calls the engine.
   (SIGTERM to its tree, SIGKILL after 10 s). When claude ends, before anything is read or graded,
   the conductor's sweep (`sweep` in `claude-adapter.ts`) kills its tree and any process with a file open in
   its clone, outbox or temp folders (lsof), so a daemon it left can't change what is graded.
-  Known gap: a daemon that leaves those folders and closes every file in them survives (until
-  attempts run in containers). An
+  Known gap: a daemon that leaves those folders and closes every file in them survives on macOS; on
+  Linux each command's processes end with its sandbox. An
   attempt that can't start (say, the fix is reachable) gets a `kind: "error"` line in
   `results.jsonl` and no claude; folding ignores it.
 - Grading, after claude has ended and outside the sandbox: its branch snapshotted by `harvest`
@@ -282,7 +356,14 @@ process calls the engine.
   runs `pnpm install --frozen-lockfile` and the suite (flaky tests left out), then `git apply
   hidden-tests.patch` and the hidden tests. Install (`--ignore-scripts`, so no lifecycle script
   can publish what it read through the proxy), suite and hidden tests run the attempt's code, so
-  in grading's sandbox (`grade-sandbox.ts`): `sandbox-exec -p` with a profile from `deny default`
+  in grading's sandbox (`grade-sandbox.ts`). What each printed is kept in `grade/<attempt>.log`,
+  which attempts can't read (it quotes the hidden tests). A command the harness couldn't run, or an
+  install that failed though the attempt changed no manifest, sets `harness_error`.
+  On Linux it is bubblewrap: an empty read-only root with only the system's programs, the node
+  toolchain and the attempt's grading folder (the one writable place besides its own /tmp); its
+  own processes, /proc and loopback; no user namespaces, no capabilities, no network. Install
+  reaches the registry proxy over a Unix socket only. Everything it started dies with it.
+  On macOS, where only tests grade, it is `sandbox-exec -p` with a profile from `deny default`
   plus Apple's `bsd.sb` (system libraries, a few system services). Programs run only from the
   toolchain, the system's folders, Homebrew's and the grading folder. Reads anywhere but under the
   home folders (HOME and the user's real one) and Claude Code's temp folders, except the attempt's
@@ -293,11 +374,11 @@ process calls the engine.
   by name too: with `allow default` a test could `open` an app outside the sandbox. Network none,
   but for install only through a local CONNECT proxy that allows `registry.npmjs.org:443`. Each
   command runs in a process group of its own, killed when it exits or times out; afterwards the
-  conductor's sweep kills anything with a file open in the grading folder. Known gap: no network
-  at all in tests means a suite that serves on 127.0.0.1 (iStack's own engine tests do) fails. Each attempt gets its own HOME, TMPDIR, npm cache, pnpm store, empty
+  conductor's sweep kills anything with a file open in the grading folder. On macOS tests
+  get no network at all, so a suite that serves on 127.0.0.1 fails there. Each attempt gets its own HOME, TMPDIR, npm cache, pnpm store, empty
   npmrc and `ISTACK_*` files under `grade/<attempt>/`. Claude Code's own `srt` isn't used: it
-  would be a runtime dependency of the engine. Linux has none (CI has no bwrap), so a run refuses
-  there; tests on Linux grade without it except the hostile-commit test, which runs on macOS.
+  would be a runtime dependency of the engine. CI's own jobs have no bwrap, so tests there grade
+  without it; the hostile ones run on macOS and in the container.
   Leak scan: the attempt's transcripts and log for the fix commit (7+ hex digits), the source PR's
   or issue's GitHub page, or the repo's GitHub URL in a Bash command, WebFetch URL or WebSearch
   query (not Edit or Write content, which may copy a link from the repo); a hit sets `leak` (void).
@@ -314,7 +395,10 @@ process calls the engine.
     `hidden_tests`, `suite` and `guard` (`pass` or `fail`), `leak` (the transcript named the fix:
     void), `verdict` (the reviewer's `ship`, `fix` or `unknown`), `resolved`, `usd`, `tokens`,
     `wall_clock_s`, `sessions`, `diff` (the final diff's path, relative to the results file, or
-    null), `review_minutes` and `user_verdict` (null as written).
+    null), `review_minutes` and `user_verdict` (null as written). Optional, so older files still
+    read: `grading` (the grading log's path) and `harness_error` (why its failure isn't the arm's).
+  - `error`: an attempt that never started, and why. `skip`: a retry that wasn't started, with its
+    `cause` (`run-cap`, `ticket-caps` or `stopped`) and `reason`.
   - `review` (the review page appends): the attempt's `case`, `arm`, `repeat`, `attempt`, plus
     `minutes` and the user's `verdict` (`ship`, `fix` or `reject`). Folding sets the attempt's
     `review_minutes` and `user_verdict` from its latest review.
@@ -328,6 +412,14 @@ process calls the engine.
   inverts them exactly). Sign test: exact, two-sided, at 0.05; below 6 discordant cases the report
   says nothing can be significant. Decision: the plan's four clauses with X = 20% (`SAVING`), on
   minutes when any case is timed in both arms, else dollars; dollars are shown second.
+- `harness_error` is also set when the API cut claude off (`apiFailure`, `attempt.ts`): a usage
+  limit, a refused login, or an outage, only as the stream's `result` event says it
+  (`terminal_reason` `api_error` with its `api_error_status`). A request the API called invalid
+  stays the arm's failure, and so does an install that failed after the attempt changed a manifest,
+  unless npm's registry didn't answer or answered 5xx.
+- Inconclusive instead of a decision (`gaps.ts`) when the harness failed an attempt in either arm,
+  or the run's cap refused a retry to one arm only. A ticket's own caps are the same for both arms,
+  so a retry they refuse counts against the arm that spent them.
 - Review page: `node engine/src/bench/cli.ts review --results <file> --golden <dir>` serves
   127.0.0.1 only (Host checked, JSON-only writes, CSP, text inserted as text). It shows 6 cases × 2
   arms, one resolved attempt each, shuffled from a seed (default: from the run ids, so a restart
