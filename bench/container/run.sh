@@ -45,6 +45,7 @@ fi
 [ -t 0 ] && [ -t 1 ] && pass+=(--tty --interactive)
 
 mkdir -p "$results"
+echo "Building the container (a few minutes the first time)..."
 docker build --quiet --tag "$image" --build-arg "BENCH_UID=$(id -u)" "$here" >/dev/null
 
 # No capabilities, no new privileges, not root, its own network. bubblewrap, under Claude Code's

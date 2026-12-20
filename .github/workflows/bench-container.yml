@@ -22,7 +22,12 @@ permissions:
 
 jobs:
   container:
-    runs-on: ubuntu-latest
+    # Apple Silicon Macs run the image as arm64, so both.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       IN_TREE: cp -r iStack tree && cd tree && node_modules/.bin/vitest run
@@ -51,7 +56,8 @@ jobs:
       - name: Allow bubblewrap's user namespaces on the runner
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          profile=/etc/apparmor.d/bwrap-userns-restrict
+          if [ -f "$profile" ]; then sudo apparmor_parser -R "$profile"; fi
       - name: The container, Claude Code's sandbox and grading's, from inside
         run: |
           node -e 'require("node:http").createServer((_, r) => r.end("engine")).listen(43117, "127.0.0.1")' &

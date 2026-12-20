@@ -259,7 +259,11 @@ process calls the engine.
   `/usr/bin/bwrap` that takes the capabilities Claude Code's second namespace needs, in containers
   too. `run` checks for this first and refuses. On a machine or VM used for nothing else:
   `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` and
-  `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict` (until its next boot).
+  `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict` if that file exists (until its
+  next boot).
+- Needs: 1 GB of disk for the image and up to about 1 GB a run. Programs used 1.9 GB of memory at
+  most, grading one case at a time without a model; the golden set also passed with the container
+  capped at 3 GB. Each real `claude` adds its own. On an 8 GB Mac use `--concurrency 1`.
 - Two things Claude Code's sandbox does differently there. A path it denies that doesn't exist
   becomes an empty unreadable file, and git fails on one at `.git/commondir`: so the clone's git
   files that don't exist aren't denied (`linuxSandbox`), empty ones it leaves are removed
