@@ -2,7 +2,7 @@
 // waiting for a yes), why it went where it did, its risk, size, effort and budget, and for a run
 // what it has spent and its log. The ticket's controls stay on its card; the keys act on the
 // selected one.
-import type { RoutedTicket, RunView, WaitingTicket } from "../../engine/src/api.ts";
+import type { RoutedTicket, RunView, StoppedTicket, WaitingTicket } from "../../engine/src/api.ts";
 import { element } from "./dom.ts";
 
 /** The view's lists, in the order the line shows them. */
@@ -12,7 +12,8 @@ export type ListName = (typeof LISTS)[number];
 /** A ticket as the view shows it, with the list it is in. */
 export type Shown =
   | { list: "awaiting"; ticket: WaitingTicket }
-  | { list: "approved" | "needs-user"; ticket: RoutedTicket }
+  | { list: "approved"; ticket: RoutedTicket }
+  | { list: "needs-user"; ticket: StoppedTicket }
   | { list: "running" | "in-review"; ticket: RunView };
 
 /** Each list's name on the line. */

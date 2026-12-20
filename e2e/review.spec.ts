@@ -1,12 +1,16 @@
 // The In review list says where each ticket's AI review stands. The store is seeded as the engine
 // leaves it; its gh here can't show the PRs, so the engine's own polling changes nothing.
-import { join, resolve } from "node:path";
+import { copyFile, readFile, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { _electron as electron, expect, test } from "@playwright/test";
+import { toUser } from "../engine/src/conductor/route.ts";
 import { openStore, type TicketStore } from "../engine/src/conductor/store.ts";
 import { readRepo } from "../engine/src/registry.ts";
 import type { ReviewResult } from "../engine/src/review/result.ts";
 import { issue, writeWorld } from "../test-support/github-fake.ts";
 import { engineHealth, freePort } from "../test-support/helpers.ts";
+import { SEEDED_AT, seededReview, seedInReview } from "../test-support/review-seed.ts";
+import { switchReviews } from "../test-support/review-world.ts";
 import {
   DOCS_TICKET,
   engineEnv,
@@ -15,61 +19,26 @@ import {
   runWorld,
 } from "../test-support/worker-fake.ts";
 
-const HEAD = "a1b2c3d".padEnd(40, "0");
-const NOW = new Date("2026-12-18T12:00:00Z");
 let cleanUp: (() => Promise<void>) | undefined;
-
-/** Puts a ticket in review, its one run having opened PR `number + 100`. */
-function seed(store: TicketStore, repo: string, dir: string, number: number, title: string) {
-  const at = NOW.toISOString();
-  const labels = { type: "docs", risk: "low", size: "S", complexity: "low" };
-  store.upsert({ repo, number, title, ...labels, github: "open", filed_at: at }, NOW);
-  const run = {
-    agent: "claude-code",
-    model: "claude-opus-5-5",
-    effort: "low" as const,
-    minutes: 30,
-  };
-  store.setRoute(repo, number, { ...run, usd: 2, reason: "type docs", routed_at: at });
-  store.startAttempt({
-    ...{
-      ...run,
-      repo,
-      number,
-      attempt: 1,
-      usd_budget: 2,
-      branch: `istack/${number}/claude-code/1`,
-    },
-    ...{ worktree: join(dir, "gone"), log: join(dir, "none.log"), session: `s-${number}` },
-    ...{ started_at: at, owner_pid: 1, owner_started: "then" },
-  });
-  const end = { ended_at: at, outcome: "pr" as const, reason: null, pr: number + 100, usd: 1 };
-  store.endAttempt({ repo, number, attempt: 1 }, end);
-  for (const state of ["awaiting_approval", "approved", "running", "in_review"] as const) {
-    store.setState(repo, number, state, NOW);
-  }
-}
-
+const HEAD = "a1b2c3d".padEnd(40, "0");
 /** Gives the ticket a posted `ship` on HEAD, and what the done check then said. */
 function ship(store: TicketStore, repo: string, number: number, done: boolean, notes: string[]) {
-  const at = NOW.toISOString();
-  const review = {
-    ...{ repo, number, head: HEAD, attempt: 1, pr: number + 100, adapter: "claude" },
-    ...{ owner_pid: 1, owner_started: "then", started_at: at },
-  };
+  const at = SEEDED_AT.toISOString();
+  const review = seededReview(repo, number, HEAD);
   const result: ReviewResult = {
     ...{ verdict: "ship", findings: [], criteria: [], summary: "Fine.", reviewedHead: HEAD },
     ...{ adapter: "claude", model: "m", costUsd: 1, minutes: 1 },
   };
-  store.startReview(review);
-  store.endReview(review, { result, comment: "posted", ended_at: at });
+  store.startReview(review, 0);
+  store.endReview(review, { result, comment: "posted", usd: 1, ended_at: at });
   store.setReviewComment(review, 1);
   store.setReviewDone(review, done, notes, at);
 }
 
 test.afterEach(() => cleanUp?.());
 
-test("In review shows each ticket's AI review: ready, ready with flags, not done yet with why, or waiting for CI", async () => {
+/** The app over a store `fill` seeds, with automatic reviews on or off in its agents.yaml. */
+async function open(fill: (store: TicketStore, repo: string, dir: string) => void, on: boolean) {
   const w = await runWorld();
   const port = await freePort();
   const repo = await readRepo(REGISTRY);
@@ -77,16 +46,14 @@ test("In review shows each ticket's AI review: ready, ready with flags, not done
   await writeWorld(world, issue(21, DOCS_TICKET));
   await fakeRunGhBin(w.bin, world, w.prsFile, repo);
   const store = openStore(join(w.dir, "conductor.db"));
-  seed(store, repo, w.dir, 21, "Fix a typo in the README");
-  seed(store, repo, w.dir, 22, "Explain the budgets");
-  seed(store, repo, w.dir, 23, "Link the proof folder");
-  ship(store, repo, 21, true, []);
-  ship(store, repo, 22, false, ["CI's proof comment isn't for this commit yet"]);
-  seed(store, repo, w.dir, 24, "Rename a test");
-  ship(store, repo, 24, true, ["needs your test approval"]);
+  fill(store, repo, w.dir);
   store.close();
+  const registry = join(w.dir, "agents.yaml");
+  const text = await readFile(REGISTRY, "utf8");
+  await writeFile(registry, switchReviews(text, on));
+  await copyFile(join(dirname(REGISTRY), "prices.yaml"), join(w.dir, "prices.yaml"));
 
-  const env = { ...engineEnv(w, port), ISTACK_NO_FOCUS: "1" };
+  const env = { ...engineEnv(w, port), ISTACK_NO_FOCUS: "1", ISTACK_REGISTRY: registry };
   const electronApp = await electron.launch({ args: [resolve("."), "--disable-gpu"], env });
   cleanUp = async () => {
     const health = await engineHealth(port);
@@ -94,16 +61,81 @@ test("In review shows each ticket's AI review: ready, ready with flags, not done
     await electronApp.close();
   };
   const page = await electronApp.firstWindow();
-  const item = (number: number) =>
-    page.getByTestId("in-review").locator(`[data-number="${number}"]`);
-  await expect(item(21)).toContainText(/Review: ship on a1b2c3d, ready for you$/, {
+  await expect(page.getByTestId("approvals")).toHaveAttribute("data-state", "ready", {
     timeout: 20_000,
   });
-  await expect(item(22)).toContainText(
+  const item = (list: string, number: number) =>
+    page.getByTestId(list).locator(`[data-number="${number}"]`);
+  const shoot = (name: string) =>
+    page
+      .getByRole("region", { name: "Approvals" })
+      .screenshot({ path: test.info().outputPath(`${name}.png`) });
+  const state = (number: number) => {
+    const now = openStore(join(w.dir, "conductor.db"));
+    const found = now.ticket(repo, number)?.state;
+    now.close();
+    return found;
+  };
+  return { page, item, shoot, state };
+}
+
+test("In review shows each ticket's AI review: ready, ready with flags, not done yet with why, or waiting for CI", async () => {
+  const { item, page, shoot } = await open((store, repo, dir) => {
+    for (const number of [21, 22, 23, 24]) seedInReview(store, repo, dir, number, "A ticket");
+    ship(store, repo, 21, true, []);
+    ship(store, repo, 22, false, ["CI's proof comment isn't for this commit yet"]);
+    ship(store, repo, 24, true, ["needs your test approval"]);
+  }, true);
+  const review = (number: number) => item("in-review", number);
+  await expect(review(21)).toContainText(/Review: ship on a1b2c3d, ready for you$/);
+  await expect(review(22)).toContainText(
     "Review: ship on a1b2c3d. Not done yet: CI's proof comment isn't for this commit yet",
   );
-  await expect(item(23)).toContainText("Review: waits for CI on the PR's latest commit");
-  await expect(item(24)).toContainText("ready for you, but look at: needs your test approval");
-  const view = page.getByRole("region", { name: "Approvals" });
-  await view.screenshot({ path: test.info().outputPath("ai-review.png") });
+  await expect(review(23)).toContainText("Review: waits");
+  await expect(review(24)).toContainText("ready for you, but look at: needs your test approval");
+  await expect(page.getByTestId("reviews")).toBeHidden();
+  await shoot("ai-review");
+});
+
+test("says automatic reviews are off, and how to turn them on", async () => {
+  const { item, page, shoot } = await open((store, repo, dir) => {
+    seedInReview(store, repo, dir, 21, "Fix a typo in the README");
+  }, false);
+  await expect(page.getByTestId("reviews")).toContainText(
+    "Automatic reviews are off. To turn them on, set enabled: true under review: in .istack/agents.yaml.",
+  );
+  await expect(page.getByRole("button", { name: "Resume reviews" })).toBeHidden();
+  await expect(item("in-review", 21)).toContainText("Review: automatic reviews are off");
+  await shoot("reviews-off");
+});
+
+test("a pause says why, Resume reviews ends it, and Review again is there only with a PR", async () => {
+  const { item, page, shoot, state } = await open((store, repo, dir) => {
+    for (const number of [21, 22, 23]) seedInReview(store, repo, dir, number, "A ticket");
+    toUser(store, { repo, number: 22 }, "the review of PR #122 was blocked: wrong page", SEEDED_AT);
+    const facts = { title: "Too big", type: "docs", risk: "low", size: "L", complexity: "low" };
+    const filed_at = SEEDED_AT.toISOString();
+    store.upsert({ repo, number: 25, ...facts, github: "open", filed_at }, SEEDED_AT);
+    toUser(store, { repo, number: 25 }, "size L: too big: split it", SEEDED_AT);
+    store.pauseReviews(repo, "claude ended: Please run /login", filed_at);
+    store.setReviewWait({ repo, number: 23 }, "the PR has conflicts");
+  }, true);
+  const notice = page.getByTestId("reviews");
+  await expect(notice).toContainText(
+    "Automatic reviews are paused: claude ended: Please run /login",
+  );
+  await expect(item("in-review", 21)).toContainText("Review: automatic reviews are paused");
+  await expect(item("needs-user", 25).getByRole("button", { name: /Review again/ })).toHaveCount(0);
+  await expect(
+    item("needs-user", 22).getByRole("button", { name: "Review again #22" }),
+  ).toBeVisible();
+  await shoot("reviews-paused");
+
+  // gh here can't show the PR, so this only proves the button asks the engine and says what it said.
+  await page.getByRole("button", { name: "Review again #22" }).click();
+  await expect(page.locator("#approvals-hint")).toContainText("Couldn't send #22 back to review");
+  expect(state(22)).toBe("needs_user");
+
+  await page.getByRole("button", { name: "Resume reviews" }).click();
+  await expect(notice).toBeHidden();
 });

@@ -8,6 +8,7 @@ import type {
   EffortSetting,
   EvidencePage,
   ReportWindow,
+  ReviewsState,
   RoutedTicket,
   Runs,
   Settings,
@@ -39,6 +40,10 @@ export interface IstackBridge {
   setTicketEffort(key: TicketKey, effort: Effort): Promise<RoutedTicket>;
   sendBack(key: TicketKey): Promise<RoutedTicket>;
   requeue(key: TicketKey): Promise<RoutedTicket>;
+  /** Sends a stopped ticket back for another AI review of its open PR. */
+  reviewAgain(key: TicketKey): Promise<RoutedTicket>;
+  /** Ends a pause of automatic reviews. */
+  resumeReviews(): Promise<ReviewsState>;
   /** Layer 6's done check on PR `pr` of the engine's repo, as the evidence page shows it. */
   evidence(pr: number): Promise<EvidencePage>;
   /** Starts a worker on an approved ticket. */
@@ -60,5 +65,6 @@ export type Channel =
   | "conductor:queue"
   | "conductor:sync"
   | "conductor:decide"
+  | "conductor:resume"
   | "evidence:get"
   | "conductor:runs";
