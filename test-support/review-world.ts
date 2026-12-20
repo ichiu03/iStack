@@ -1,0 +1,458 @@
+// The conductor's review flow in tests, with nothing real: a GitHub whose PRs are branches of a local
+// bare repo (runWorld's origin), with CI results, statuses and comments; a worker that commits and
+// pushes without a model; reviewers that answer what a test says; and an engine with its Runner and
+// Reviews over them. Any gh call it doesn't know throws, so a label, status, review or merge fails.
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { type ApprovalQueue, type EvidencePage, ROUTES, type Runs } from "../engine/src/api.ts";
+import { claudeCode } from "../engine/src/conductor/claude-adapter.ts";
+import { Reviews } from "../engine/src/conductor/reviews.ts";
+import { Runner } from "../engine/src/conductor/run.ts";
+import { openStore, type TicketStore } from "../engine/src/conductor/store.ts";
+import type { WorkerAdapter, WorkerContext, WorkerRun } from "../engine/src/conductor/worker.ts";
+import type { Gh } from "../engine/src/gh.ts";
+import type { AdapterAnswer, Reviewer, ReviewInput } from "../engine/src/review/port.ts";
+import type { ReviewerOutput } from "../engine/src/review/result.ts";
+import { startEngine } from "../engine/src/server.ts";
+import { FAKE_REPO, issue, world } from "./github-fake.ts";
+import {
+  DOCS_TICKET,
+  FAKE_LOGIN,
+  fakeRunGh,
+  REGISTRY,
+  type RunIssue,
+  runWorld,
+} from "./worker-fake.ts";
+
+/** The ticket every test works on, and the PR its run opens. */
+export const TICKET = 7;
+export const PR = 107;
+export const BRANCH = `istack/${TICKET}/claude-code/1`;
+
+export const TICKET_BODY = `### Goal
+The docs say what it does.
+
+### Why
+People ask.
+
+### Done criteria
+- [ ] The page explains it. Check: \`pnpm test\`
+
+### Scope
+In: the page.
+`;
+
+/** A body whose one proof row names a CI step that passes. */
+export const PR_BODY = `## What and why
+Closes #${TICKET}
+
+## Done criteria and proof
+- C1 \`pnpm test\` covers it.
+
+## Test changes
+None
+`;
+
+type Ci = "green" | "red" | "pending";
+
+interface Comment {
+  id: number;
+  body: string;
+  user: { login: string };
+}
+
+const CONCLUSION = { green: "success", red: "failure", pending: null };
+
+/** GitHub, as far as a review looks: PR 107's state, CI per commit, its comments. */
+export class ReviewGithub {
+  readonly origin: string;
+  issue: RunIssue = issue(TICKET, DOCS_TICKET);
+  pr = { title: "Explain it", body: PR_BODY, state: "OPEN" };
+  /** CI's result for a commit; `ci` for one not named. */
+  ci: Ci = "green";
+  readonly ciOf = new Map<string, Ci>();
+  /** What the reviews and the conductor wrote; CI's own proof comment is made per head. */
+  readonly comments: Comment[] = [];
+  readonly calls: string[][] = [];
+  /** Throws for a call it wants to fail. */
+  fail: (args: string[]) => void = () => {};
+  /** Runs after GitHub has answered a fix run's last look at the PR, before its push. */
+  afterView: () => Promise<unknown> = async () => {};
+  readonly #runs: Gh;
+  #head = "";
+
+  constructor(origin: string, prsFile: string) {
+    this.origin = origin;
+    this.#runs = fakeRunGh(() => world(this.issue), prsFile);
+  }
+
+  git(...args: string[]): string {
+    return execFileSync("git", ["-C", this.origin, ...args], { encoding: "utf8" }).trim();
+  }
+
+  /** The PR branch's commit (the last one known once the branch is gone), also as its pull ref. */
+  get head(): string {
+    const ref = `refs/heads/${BRANCH}`;
+    const now = this.git("for-each-ref", "--format=%(objectname)", ref);
+    if (now) this.#head = now;
+    this.git("update-ref", `refs/pull/${PR}/head`, this.#head);
+    return this.#head;
+  }
+
+  /** Merges the PR as the user does on GitHub: into main, its branch deleted. */
+  merge(): void {
+    this.git("update-ref", "refs/heads/main", this.head);
+    this.git("update-ref", "-d", `refs/heads/${BRANCH}`);
+    this.pr.state = "MERGED";
+  }
+
+  readonly gh: Gh = async (args) => {
+    this.calls.push(args);
+    this.fail(args);
+    if (args[0] === "api" && args[1] !== "user") return this.#api(args);
+    const command = args.slice(0, 2).join(" ");
+    const answer = this.#commands[command];
+    if (!answer) return this.#runs(args);
+    if (args.slice(-2).join(" ") !== `-R ${FAKE_REPO}`) {
+      throw new Error(`gh call on no repo: ${args.join(" ")}`);
+    }
+    return answer(args);
+  };
+
+  readonly #commands: Record<string, (args: string[]) => Promise<string> | string> = {
+    "pr view": async (args) => {
+      const view = JSON.stringify(this.#view());
+      if (args.includes("state,headRefOid") && !args.includes("--jq")) await this.afterView();
+      return view;
+    },
+    "pr edit": async (args) => {
+      if (args[2] !== String(PR) || args[3] !== "--body-file" || args.length !== 7) {
+        throw new Error(`unexpected pr edit: ${args.join(" ")}`);
+      }
+      this.pr.body = await readFile(args[4] as string, "utf8");
+      return "";
+    },
+    "run list": (args) => {
+      const run = this.#run(args[args.indexOf("--commit") + 1] as string);
+      return JSON.stringify([{ ...run, databaseId: run.id, createdAt: "2026-12-18T00:00:00Z" }]);
+    },
+    "run view": () =>
+      JSON.stringify({
+        jobs: this.#jobs(this.head).map((job) => ({ ...job, databaseId: job.id })),
+      }),
+  };
+
+  #view() {
+    const [owner, name] = FAKE_REPO.split("/");
+    const repository = { name, owner: { login: owner } };
+    return {
+      ...{ number: PR, headRefOid: this.head, baseRefName: "main", ...this.pr },
+      baseRefOid: this.git("rev-parse", "refs/heads/main"),
+      closingIssuesReferences: [...this.pr.body.matchAll(/Closes #(\d+)/g)].map(([, n]) => ({
+        number: Number(n),
+        repository,
+      })),
+    };
+  }
+
+  #run(sha: string) {
+    const ci = this.ciOf.get(sha) ?? this.ci;
+    return {
+      ...{ id: 900, run_attempt: 1, event: "pull_request", path: ".github/workflows/ci.yml" },
+      ...{ head_sha: sha, head_repository: { full_name: FAKE_REPO } },
+      ...{ status: ci === "pending" ? "in_progress" : "completed", conclusion: CONCLUSION[ci] },
+    };
+  }
+
+  #jobs(sha: string) {
+    const { conclusion } = this.#run(sha);
+    const steps = [{ number: 1, name: "Run pnpm test", status: "completed", conclusion }];
+    return [{ id: 31, name: "check", status: "completed", conclusion, steps }];
+  }
+
+  #proofComment(): Comment {
+    const body = `<!-- istack:ci-proof -->\n[CI run 900](x) on \`${this.head.slice(0, 7)}\``;
+    return { id: 1, body, user: { login: "github-actions[bot]" } };
+  }
+
+  #write(args: string[], path: string): string | null {
+    const body = args.find((arg) => arg.startsWith("body="))?.slice(5) ?? "";
+    const id = /^issues\/comments\/(\d+)$/.exec(path)?.[1];
+    if (args.includes("PATCH") && id) {
+      const found = this.comments.find((one) => one.id === Number(id));
+      if (!found) throw new Error("HTTP 404");
+      found.body = body;
+      return JSON.stringify(found);
+    }
+    if (!args.includes("POST") || path !== `issues/${PR}/comments`) return null;
+    const made = { id: 500 + this.comments.length, body, user: { login: FAKE_LOGIN } };
+    this.comments.push(made);
+    return JSON.stringify(made);
+  }
+
+  #read(path: string): unknown {
+    const sha = /[0-9a-f]{40}/.exec(path)?.[0] ?? "";
+    if (path.startsWith("actions/runs?")) return { workflow_runs: [this.#run(sha)] };
+    if (path.startsWith("actions/runs/900/jobs")) return { jobs: this.#jobs(this.head) };
+    if (path === `commits/${sha}/status`) {
+      const description = "No existing tests or checks changed.";
+      return {
+        statuses: [{ context: "test-guard", state: "success", description, target_url: "" }],
+      };
+    }
+    const comments = path.replace("?per_page=100", "") === `issues/${PR}/comments`;
+    return comments ? [[this.#proofComment(), ...this.comments]] : undefined;
+  }
+
+  #api(args: string[]): string {
+    const root = `repos/${FAKE_REPO}`;
+    const path = args.find((arg) => arg.startsWith(root)) ?? "";
+    if (path === root && args.includes(".default_branch")) return "main\n";
+    const inside = path.slice(root.length + 1);
+    const answer = args.includes("--method")
+      ? this.#write(args, inside)
+      : JSON.stringify(this.#read(inside));
+    if (!path || !answer) throw new Error(`unexpected gh call: ${args.join(" ")}`);
+    return answer;
+  }
+
+  /** Every call that changes GitHub: all but the reads above. */
+  writes(): string[] {
+    const reads = /^(issue (list|view)|pr (view|list|diff)|run (list|view))$/;
+    return this.calls
+      .filter((args) =>
+        args[0] === "api" ? args.includes("--method") : !reads.test(args.slice(0, 2).join(" ")),
+      )
+      .map((args) =>
+        args[0] === "api"
+          ? `${args[2]} ${args[3]?.replace(/\/\d+$/, "/<id>")}`
+          : args.slice(0, 2).join(" "),
+      );
+  }
+}
+
+/** A reviewer's answer: this verdict, with findings of these severities. */
+export const answer = (
+  verdict: ReviewerOutput["verdict"],
+  severities: ("blocker" | "major" | "minor")[] = [],
+  over: Partial<ReviewerOutput> = {},
+): ReviewerOutput => ({
+  verdict,
+  findings: severities.map((severity, i) => ({
+    ...{ file: "page-1.md", line: 1, severity, title: `Problem ${i + 1}` },
+    ...{ body: `What is wrong, ${i + 1}.`, category: "wrong-page" },
+  })),
+  criteria: [
+    { id: "C1", status: verdict === "ship" ? "met" : "not-judged", proof: "CI", why: "seen" },
+  ],
+  summary: `The fake says ${verdict}.`,
+  ...over,
+});
+
+type Script = (input: ReviewInput) => unknown;
+
+/** A reviewer called `name` giving each of `answers` in turn (functions are called), at $1 each. */
+export function scripted(name: string, answers: unknown[]) {
+  const seen: ReviewInput[] = [];
+  const reviewer: Reviewer = {
+    name,
+    review: async (input): Promise<AdapterAnswer> => {
+      seen.push(input);
+      const next = answers[seen.length - 1];
+      const raw = typeof next === "function" ? await (next as Script)(input) : next;
+      return { raw, model: "fake-1", costUsd: 1 };
+    },
+  };
+  return { seen, reviewer };
+}
+
+const TOKENS = { input: 1, output: 1, cache_read: 0, cache_write_5m: 0, cache_write_1h: 0 };
+
+export interface WorldOptions {
+  reviewers?: readonly Reviewer[];
+  /** The registry's text changed, such as which reviewer it names. */
+  registry?: (text: string) => string;
+  /** Fix runs go through the real Claude Code adapter, with the `claude` fixClaude puts on PATH. */
+  realFixes?: boolean;
+}
+
+/** The engine on this world, its ticket not yet synced. */
+export async function reviewWorld(options: WorldOptions = {}) {
+  const w = await runWorld();
+  const file = (name: string) => join(w.dir, name);
+  const github = new ReviewGithub(w.origin, w.prsFile);
+  github.issue.body = TICKET_BODY;
+  await writeFile(
+    file("agents.yaml"),
+    (options.registry ?? ((text) => text))(await readFile(REGISTRY, "utf8")),
+  );
+  const work = file("author");
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+      ...{ cwd: work, encoding: "utf8" },
+    }).trim();
+  execFileSync("git", ["clone", "-q", w.origin, work]);
+
+  /** Commits `files` on top of the PR's branch (or main, before it has one), as someone with a clone. */
+  const push = async (files: Record<string, string>) => {
+    git("fetch", "-q", "--prune", "origin");
+    const there = git("branch", "-r", "--list", `origin/${BRANCH}`) !== "";
+    git("checkout", "-q", "-B", "author", there ? `origin/${BRANCH}` : "origin/main");
+    for (const [name, text] of Object.entries(files)) await writeFile(join(work, name), text);
+    git("add", ".");
+    git("commit", "-qm", "a change");
+    git("push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`);
+    return github.head;
+  };
+
+  /** What each run was started with, and the failures to give, by attempt. */
+  const runs: WorkerContext[] = [];
+  const failing = new Set<number>();
+  const files: Record<string, string> = {};
+  const worker = (context: WorkerContext): WorkerRun => {
+    const { attempt } = context;
+    return {
+      pid: undefined,
+      async start() {
+        runs.push(context);
+        return { ended: Promise.resolve() };
+      },
+      async recover() {},
+      async stop() {},
+      kill() {},
+      async settle() {},
+      outcome: () =>
+        failing.has(attempt.attempt) ? { failure: "it broke", denied: [] } : { denied: [] },
+      async pr(opened) {
+        if (!opened) return null;
+        await push({ [`page-${attempt.attempt}.md`]: "The page.\n", ...files });
+        return PR;
+      },
+      discard: async () => null,
+      usage: async () => ({
+        ...{ models: ["fake-1"], effort: [], tokens: TOKENS },
+        usd: 2,
+        sessions: [],
+      }),
+    };
+  };
+  const adapter: WorkerAdapter = {
+    agent: "claude-code",
+    run: (context) =>
+      options.realFixes && context.attempt.fix_pr ? claudeCode.run(context) : worker(context),
+  };
+  const shared = {
+    ...{ registryFile: file("agents.yaml"), settingsFile: file("settings") },
+    ...{ ledgerFile: file("ledger.jsonl"), gh: github.gh },
+  };
+  const runner = new Runner({
+    ...shared,
+    ...{ adapters: [adapter], storeFile: file("conductor.db"), claudeProjects: w.claudeProjects },
+    ...{ prices: async () => ({}) as never, env: w.env, sandbox: true },
+    isolation: { remote: () => w.origin, mirrorsDir: file("mirrors"), workDir: file("work") },
+    timing: { minuteMs: 60_000, tickMs: 50, graceMs: 300, fetchMs: 10_000 },
+  });
+  const watch = (by = runner) =>
+    new Reviews({
+      ...{ runner: by, repo: FAKE_REPO, reviewers: options.reviewers ?? [] },
+      timing: { pollMs: 20, recheckMs: 0 },
+    });
+  const reviews = watch();
+  const engine = await startEngine({
+    ...shared,
+    ...{ port: 0, ticketsFile: file("conductor.db"), repo: FAKE_REPO, build: "test" },
+    dispatch: { runner, places: { workDir: file("work"), runsDir: file("runs") } },
+  });
+  const ask = async (path: string, init?: RequestInit) => {
+    const res = await fetch(
+      `http://127.0.0.1:${(engine.address() as AddressInfo).port}${path}`,
+      init,
+    );
+    return { status: res.status, body: await res.json() };
+  };
+  const json = { "content-type": "application/json" };
+  const post = (path: string, body: object = {}) =>
+    ask(path, { method: "POST", headers: json, body: JSON.stringify(body) });
+  const get = async <T>(path: string) => (await ask(path)).body as T;
+  const key = { repo: FAKE_REPO, number: TICKET };
+  const inStore = <T>(read: (store: TicketStore) => T): T => {
+    const store = openStore(file("conductor.db"));
+    try {
+      return read(store);
+    } finally {
+      store.close();
+    }
+  };
+  const waiting = async () =>
+    (await get<ApprovalQueue>(ROUTES.conductorQueue)).awaiting_approval.find(
+      (one) => one.number === TICKET,
+    );
+  const approve = async () =>
+    post(ROUTES.conductorApprove, { ...key, version: (await waiting())?.version });
+
+  return {
+    ...{ dir: w.dir, bin: w.bin, file, github, push, runs, failing, files, runner, reviews, watch },
+    ...{ post, key, inStore, waiting, approve },
+    dispatch: () => post(ROUTES.conductorDispatch, key),
+    /** The ticket as stored, with its route and attempts. */
+    ticket: () =>
+      inStore((store) => ({
+        ...store.routedTicket(FAKE_REPO, TICKET),
+        attempts: store.attempts(FAKE_REPO, TICKET),
+      })),
+    /** Syncs and routes the ticket, so it waits for approval. */
+    async sync() {
+      await post(ROUTES.conductorSync);
+      await post(ROUTES.conductorRoute);
+    },
+    /** The user's approval and Run, and the run to its end. */
+    async run() {
+      const approved = await approve();
+      const started = await post(ROUTES.conductorDispatch, key);
+      await runner.idle();
+      return [approved.status, started.status];
+    },
+    /** One poll of the watch, with whatever review it starts to its end. */
+    async review() {
+      await reviews.poll();
+      await reviews.idle();
+    },
+    /** The ticket's entry in the app's In review list. */
+    inReview: async () => (await get<Runs>(ROUTES.conductorRuns)).in_review[0],
+    evidence: async () => (await post(ROUTES.evidence, { pr: PR })).body as EvidencePage,
+    async close() {
+      await reviews.stop();
+      await runner.stopAll();
+      await runner.idle();
+      await new Promise<void>((done) => engine.close(() => done()));
+    },
+  };
+}
+
+export type World = Awaited<ReturnType<typeof reviewWorld>>;
+
+/**
+ * Puts a `claude` on the world's PATH for real fix runs. It waits for the file it answers (write it
+ * to let the run go on), commits fix.md and asks for its push with `body`.
+ */
+export async function fixClaude(w: World, body: string, held = false): Promise<string> {
+  const go = w.file("go");
+  if (!held && !existsSync(go)) await writeFile(go, "");
+  await writeFile(w.file("fixed-body.md"), body);
+  const script = `#!/bin/sh
+cat > /dev/null
+box=
+while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && box=$2; shift; done
+echo started > '${w.file("started")}'
+while [ ! -e '${go}' ]; do sleep 0.05; done
+echo fixed > fix.md
+git add . && git -c user.name=f -c user.email=f@example.com commit -qm 'Fix what the review found'
+cat '${w.file("fixed-body.md")}' > "$box/pr-body.md"
+echo '{"type":"result","subtype":"success","is_error":false,"result":"done","permission_denials":[]}'
+`;
+  await writeFile(join(w.bin, "claude"), script, { mode: 0o755 });
+  return go;
+}

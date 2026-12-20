@@ -1,5 +1,4 @@
 import { once } from "node:events";
-import { open } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {
   type AgentSwitches,
@@ -26,16 +25,18 @@ import {
   unapprove,
 } from "./conductor/approval.ts";
 import { claimRun, type RunPlaces } from "./conductor/dispatch.ts";
+import { evidence } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import type { Runner } from "./conductor/run.ts";
 import { bodyFacts, openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { fetchIssue, syncTickets } from "./conductor/sync.ts";
+import { reviewView } from "./conductor/verdict.ts";
 import { forRepo, type Gh } from "./gh.ts";
 import { readLedger } from "./ledger/ledger.ts";
 import { buildReport } from "./ledger/report.ts";
+import { tail } from "./lines.ts";
 import { readRegistry, readRunLimits } from "./registry.ts";
-import { doneCheck } from "./review/done-check.ts";
-import { readFacts } from "./review/facts.ts";
+import { viewPr } from "./review/gather.ts";
 import {
   readAgentChoices,
   readEffort,
@@ -272,6 +273,13 @@ const postEffort = decision(async (store, key, { effort }) => {
   return changeEffort(store, key, effort as Effort);
 });
 
+/** Where a ticket that couldn't start a run went, in words. */
+const WENT = {
+  needs_user: "went to you",
+  awaiting_approval: "went back for approval",
+  in_review: "went back to review",
+};
+
 /**
  * Starts a worker on an approved ticket: refreshes its issue from GitHub, claims the run (one
  * transaction), then starts it, answering the attempt once claude is running.
@@ -301,30 +309,18 @@ const postDispatch = decision(async (store, key, _body, options) => {
   ]);
   const trusted = [key.repo.split("/")[0] as string, ...(login ? [login] : [])];
   const bodyHash = bodyFacts(issue.body).hash;
-  const run = { input, limits, places, owner, author: issue.author, trusted, bodyHash };
+  // A fix runs on its PR's branch: only while GitHub has the PR open at the commit reviewed.
+  const fix = store.pendingFix(key.repo, key.number);
+  const pr = fix && (await viewPr(options.gh, key.repo, fix.pr));
+  const run = { input, limits, places, owner, author: issue.author, trusted, bodyHash, pr };
   const claim = claimRun(store, key, run, now);
   if ("back" in claim) {
-    const where = claim.to === "needs_user" ? "went to you" : "went back for approval";
-    throw new Refusal(409, `ticket ${key.repo}#${key.number} ${where}: ${claim.back}`);
+    throw new Refusal(409, `ticket ${key.repo}#${key.number} ${WENT[claim.to]}: ${claim.back}`);
   }
   const ticket = store.routedTicket(key.repo, key.number) as RoutedTicket;
   await runner.start(claim.attempt, ticket, issue.body ?? "");
   return store.attempts(key.repo, key.number).at(-1);
 });
-
-/** The last `lines` lines of a log, read from its end only. */
-async function tail(file: string, lines = 40): Promise<string[]> {
-  const handle = await open(file).catch(() => null);
-  if (!handle) return [];
-  try {
-    const { size } = await handle.stat();
-    const length = Math.min(size, 64 * 1024);
-    const { buffer } = await handle.read(Buffer.alloc(length), 0, length, size - length);
-    return buffer.toString("utf8").split("\n").filter(Boolean).slice(-lines);
-  } finally {
-    await handle.close();
-  }
-}
 
 async function getRuns(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   await withStore(options.ticketsFile, async (store) => {
@@ -334,7 +330,9 @@ async function getRuns(_req: IncomingMessage, res: ServerResponse, options: Engi
     const views: RunView[] = [];
     for (const ticket of shown) {
       const attempt = store.attempts(ticket.repo, ticket.number).at(-1);
-      if (attempt) views.push({ ...ticket, attempt, log_tail: await tail(attempt.log) });
+      if (!attempt) continue;
+      const review = ticket.state === "in_review" ? reviewView(store, ticket) : null;
+      views.push({ ...ticket, attempt, log_tail: await tail(attempt.log), review });
     }
     const inState = (state: string) => views.filter((view) => view.state === state);
     const runs: Runs = {
@@ -347,7 +345,7 @@ async function getRuns(_req: IncomingMessage, res: ServerResponse, options: Engi
 }
 
 /**
- * The done check on `{pr}`, a PR of the engine's repo; no review verdict until the reviewer lands.
+ * The done check on `{pr}`, a PR of the engine's repo (evidence).
  * A POST with a JSON body, never a GET: it runs gh with the user's login, and a web page can send
  * a GET (an <img>) but not a JSON body (readJson) to 127.0.0.1.
  */
@@ -357,7 +355,9 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
   const { pr } = body;
   if (typeof pr !== "number" || !Number.isSafeInteger(pr) || pr <= 0)
     return send(res, 400, { error: "pr must be a PR number" });
-  send(res, 200, doneCheck(await readFacts(options.gh, options.repo, pr)));
+  await withStore(options.ticketsFile, async (store) => {
+    send(res, 200, await evidence(store, options.gh, options.repo, pr));
+  });
 }
 
 const HANDLERS: Record<string, Handler> = {

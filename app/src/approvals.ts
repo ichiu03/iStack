@@ -191,6 +191,15 @@ function approvedItem(ticket: RoutedTicket): HTMLLIElement {
   return item(ticket, route, element("div", { className: "actions" }, run, unapprove));
 }
 
+/** Where an in-review ticket's AI review stands, in a line. */
+function reviewLine({ review }: RunView): string {
+  if (!review) return "Review: waits for CI on the PR's latest commit";
+  const { verdict, adapter, head, done, notes } = review;
+  if (!verdict) return `Review: ${adapter} is reviewing ${head.slice(0, 7)}`;
+  if (done) return `Review: ship on ${head.slice(0, 7)}, and every done check passes`;
+  return `Review: ship on ${head.slice(0, 7)}. Not done yet: ${notes.join("; ") || "checking"}`;
+}
+
 /** A ticket with its latest run: what it costs so far, how it ended, and the end of its log. */
 function runItem(view: RunView): HTMLLIElement {
   const { attempt } = view;
@@ -202,10 +211,10 @@ function runItem(view: RunView): HTMLLIElement {
   const route = element("div", { className: "route", textContent: facts.join(", ") });
   const log = element("pre", { className: "log", textContent: view.log_tail.join("\n") });
   log.setAttribute("aria-label", `Log for #${view.number}`);
-  const parts = attempt.reason
-    ? [route, element("p", { className: "hint", textContent: attempt.reason }), log]
-    : [route, log];
-  return item(view, ...parts);
+  const hints = [attempt.reason, view.state === "in_review" ? reviewLine(view) : null]
+    .filter((text) => text !== null)
+    .map((text) => element("p", { className: "hint", textContent: text }));
+  return item(view, route, ...hints, log);
 }
 
 /** A ticket sent to the user; Requeue (once its issue is fixed) syncs and routes it again. */
