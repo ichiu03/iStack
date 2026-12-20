@@ -288,6 +288,11 @@ async function fixedPr(gh: Gh, repo: string, { pr, head, review }: PendingFix): 
 
 /** The user's Review again on a ticket sent to them, while its PR is open. */
 const postReviewAgain = decision(async (store, key, _body, options) => {
+  const { state, why } = await reviewsState(store, key.repo, options.registryFile);
+  if (state === "off") {
+    const fix = why ?? "set enabled: true under review: in .istack/agents.yaml first";
+    throw new Refusal(409, `automatic reviews are off: ${fix}`);
+  }
   const attempts = store.attempts(key.repo, key.number);
   const number = attempts.findLast((one) => one.pr !== null)?.pr;
   const view = number ? await viewPr(options.gh, key.repo, number) : null;

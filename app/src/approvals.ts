@@ -313,14 +313,15 @@ async function requeueAndSync(ticket: RoutedTicket): Promise<void> {
 }
 
 /** A ticket sent to the user; Requeue (once its issue is fixed) syncs and routes it again. */
-function needsUserItem(ticket: StoppedTicket): HTMLLIElement {
+function needsUserItem(ticket: StoppedTicket, reviews: ReviewsState): HTMLLIElement {
   if (ticket.github !== "open") return item(ticket, reason(ticket));
   const requeue = button("Requeue", ticket, () =>
     act(`requeue #${ticket.number}`, () => requeueAndSync(ticket)),
   );
   const actions = element("div", { className: "actions" }, requeue);
-  // The engine refuses once the PR isn't open; requeueing starts the ticket afresh instead.
-  if (ticket.pr) {
+  // The engine refuses while reviews are off, and once the PR isn't open; requeueing starts the
+  // ticket afresh instead.
+  if (ticket.pr && reviews.state !== "off") {
     const again = () => window.istack.reviewAgain(keyOf(ticket));
     const doing = `send #${ticket.number} back to review`;
     actions.append(button("Review again", ticket, () => act(doing, again)));
@@ -397,7 +398,7 @@ function card(one: Shown, choices: AgentChoice[], reviews: ReviewsState): HTMLLI
     case "approved":
       return approvedItem(one.ticket);
     case "needs-user":
-      return needsUserItem(one.ticket);
+      return needsUserItem(one.ticket, reviews);
     default:
       return runItem(one.ticket, reviews);
   }

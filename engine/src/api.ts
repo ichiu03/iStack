@@ -402,7 +402,7 @@ export interface Runs {
  *     with the reason, or to `in_review` when the PR it was to fix merged or got new commits;
  *     503 when this engine runs no workers, or has the sandbox off
  *   - POST conductorReviewAgain {repo, number}: a `needs_user` ticket back to `in_review`, its
- *     earlier reviews no longer counted; 409 unless its PR is open
+ *     earlier reviews no longer counted; 409 unless its PR is open and reviews are on
  * - POST conductorResumeReviews {}: ReviewsState. Ends a pause of automatic reviews
  * - GET conductorRuns: Runs, the running and in-review tickets with their log tails
  * - POST evidence {pr}: EvidencePage, Layer 6's done check on that PR of the engine's repo, read

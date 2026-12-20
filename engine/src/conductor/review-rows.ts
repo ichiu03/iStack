@@ -24,6 +24,7 @@ export const REVIEWS_MIGRATION = `CREATE TABLE reviews (
     usd REAL NOT NULL DEFAULT 0,
     charge REAL NOT NULL DEFAULT 0,
     failures INTEGER NOT NULL DEFAULT 0,
+    stops INTEGER NOT NULL DEFAULT 0,
     pid INTEGER,
     pid_started TEXT,
     comment TEXT,
@@ -80,6 +81,8 @@ export interface Review extends NewReview {
   usd: number;
   /** Its reviews that ran and couldn't be recorded, since the user last asked for another. */
   failures: number;
+  /** Its reviews that were running as their engine was quit or restarted, since then too. */
+  stops: number;
   /** The reviewer's own process, if it has one, and when that started (processStart). */
   pid: number | null;
   pid_started: string | null;
@@ -92,6 +95,8 @@ export interface Review extends NewReview {
   checked_at: string | null;
   /** The PR's head has moved past the commit it judged. */
   stale: boolean;
+  /** Its PR comment has been marked stale too; while reviews are off, that waits. */
+  marked: boolean;
   /** False once the user requeued the ticket or asked for another review, or CI passed after all. */
   counted: boolean;
   ended_at: string | null;
@@ -128,8 +133,11 @@ export interface ReviewStore {
   discardReview(review: NewReview, how: Discard): boolean;
   setReviewComment(key: ReviewKey, id: number): void;
   setReviewDone(key: ReviewKey, done: boolean, notes: string[], at: string): void;
-  /** Marks the ticket's reviews of any other commit stale: its PR's head is now `head`. */
-  staleReviews(key: ReviewKey): void;
+  /**
+   * Marks the ticket's reviews of any other commit stale: its PR's head is now `head`. `marked` is
+   * whether the PR's comment says so.
+   */
+  staleReviews(key: ReviewKey, marked: boolean): void;
   /** The ticket's `fix` verdicts since it was last requeued or sent back for another review. */
   fixRounds(repo: string, number: number): number;
   /** Stops counting this head's review: its verdict no longer stands, nor is it a fix round. */
@@ -151,13 +159,16 @@ export interface Discard {
   usd: number | null;
   /** The reviewer ran, and the engine couldn't keep or act on what came of it. */
   failed: boolean;
+  /** The reviewer ran until its engine was stopped. */
+  stopped: boolean;
   ended_at: string;
 }
 
-type Row = Omit<Review, "result" | "done" | "notes" | "stale" | "counted"> & {
+type Row = Omit<Review, "result" | "done" | "notes" | "stale" | "marked" | "counted"> & {
   result: string | null;
   done: number | null;
   notes: string;
+  /** 2 for one whose PR comment isn't marked yet. */
   stale: number;
   counted: number;
   charge: number;
@@ -171,7 +182,8 @@ function asReview(row: unknown): Review | undefined {
     result: kept.result === null ? null : (JSON.parse(kept.result) as ReviewResult),
     done: kept.done === null ? null : kept.done === 1,
     notes: JSON.parse(kept.notes) as string[],
-    stale: kept.stale === 1,
+    stale: kept.stale !== 0,
+    marked: kept.stale === 1,
     counted: counted === 1,
   };
 }
@@ -204,13 +216,16 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       adapter = :adapter, ${cost}, ended_at = :ended_at ${mine}`,
   );
   const discard = db.prepare(
-    `UPDATE reviews SET ${cost}, failures = failures + :failed, ended_at = :ended_at ${mine}`,
+    `UPDATE reviews SET ${cost}, failures = failures + :failed,
+      stops = stops + :stopped, ended_at = :ended_at ${mine}`,
   );
   const ran = db.prepare(
     `UPDATE reviews SET pid = :pid, pid_started = :started ${at} AND ended_at IS NULL`,
   );
   const withdraw = db.prepare(`UPDATE reviews SET counted = 0 ${at}`);
-  const forget = db.prepare(`UPDATE reviews SET counted = 0, failures = 0 WHERE ${ticket}`);
+  const forget = db.prepare(
+    `UPDATE reviews SET counted = 0, failures = 0, stops = 0 WHERE ${ticket}`,
+  );
   const pause = db.prepare("SELECT why FROM review_pauses WHERE repo = :repo");
   const putPause = db.prepare("INSERT OR REPLACE INTO review_pauses VALUES (:repo, :why, :at)");
   const dropPause = db.prepare("DELETE FROM review_pauses WHERE repo = :repo");
@@ -222,7 +237,9 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const checked = db.prepare(
     `UPDATE reviews SET done = :done, notes = :notes, checked_at = :checked_at ${at}`,
   );
-  const stale = db.prepare(`UPDATE reviews SET stale = 1 WHERE ${ticket} AND head <> :head`);
+  const stale = db.prepare(
+    `UPDATE reviews SET stale = :stale WHERE ${ticket} AND head <> :head AND stale <> 1`,
+  );
   const fixes = db.prepare(
     `SELECT count(*) AS n FROM reviews WHERE ${ticket} AND verdict = 'fix' AND counted = 1`,
   );
@@ -244,13 +261,14 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       const row = { ...owned(review), ...said, usd, ended_at };
       return Number(end.run(row).changes) === 1;
     },
-    discardReview: (review, { usd, failed, ended_at }) =>
-      Number(discard.run({ ...owned(review), usd, failed: Number(failed), ended_at }).changes) ===
-      1,
+    discardReview(review, { usd, failed, stopped, ended_at }) {
+      const how = { usd, failed: Number(failed), stopped: Number(stopped), ended_at };
+      return Number(discard.run({ ...owned(review), ...how }).changes) === 1;
+    },
     setReviewComment: (of, id) => posted.run({ ...key(of), id }),
     setReviewDone: (of, done, notes, checked_at) =>
       checked.run({ ...key(of), done: Number(done), notes: JSON.stringify(notes), checked_at }),
-    staleReviews: (of) => stale.run(key(of)),
+    staleReviews: (of, marked) => stale.run({ ...key(of), stale: marked ? 1 : 2 }),
     fixRounds: (repo, number) => (fixes.get({ repo, number }) as { n: number }).n,
     withdrawReview: (of) => withdraw.run(key(of)),
     forgetReviews: (repo, number) => forget.run({ repo, number }),

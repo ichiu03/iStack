@@ -97,15 +97,18 @@ test("In review shows each ticket's AI review: ready, ready with flags, not done
   await shoot("ai-review");
 });
 
-test("says automatic reviews are off, and how to turn them on", async () => {
+test("says automatic reviews are off and how to turn them on, and offers no Review again", async () => {
   const { item, page, shoot } = await open((store, repo, dir) => {
-    seedInReview(store, repo, dir, 21, "Fix a typo in the README");
+    for (const number of [21, 22]) seedInReview(store, repo, dir, number, "Fix a typo");
+    toUser(store, { repo, number: 22 }, "the review of PR #122 was blocked: wrong page", SEEDED_AT);
   }, false);
   await expect(page.getByTestId("reviews")).toContainText(
     "Automatic reviews are off. To turn them on, set enabled: true under review: in .istack/agents.yaml.",
   );
   await expect(page.getByRole("button", { name: "Resume reviews" })).toBeHidden();
   await expect(item("in-review", 21)).toContainText("Review: automatic reviews are off");
+  await expect(item("needs-user", 22).getByRole("button", { name: /Requeue/ })).toBeVisible();
+  await expect(item("needs-user", 22).getByRole("button", { name: /Review again/ })).toHaveCount(0);
   await shoot("reviews-off");
 });
 

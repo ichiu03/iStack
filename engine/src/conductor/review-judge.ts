@@ -25,6 +25,8 @@ export interface Job {
   approved: ApprovedBody | undefined;
   review: NewReview;
   settings: ReviewSettings;
+  /** CI's result when it was claimed. */
+  ci: "green" | "red";
   reviewer: Reviewer;
   /** A temp folder for the PR's copy. */
   dir: string;
@@ -39,8 +41,8 @@ export interface Bill {
 }
 
 /**
- * What a review came to: its result and comment; `dropped`, since the commit it was claimed for
- * isn't what would be judged; or `broken`, why the reviewer can't review at all for now.
+ * What a review came to: its result and comment; `dropped`, since the commit or the CI result
+ * it was claimed on isn't what would be judged; or `broken`, why the reviewer can't review at all for now.
  */
 export type Judged = { result: ReviewResult; comment: string } | "dropped" | { broken: string };
 
@@ -84,8 +86,8 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
     budgetFor: (size) => reviewBudget(settings, size),
   });
   const { ci } = input.proof;
-  const finished = ci.state === "green" || ci.state === "red";
-  if (input.pr.head !== review.head || !finished || signal.aborted) return "dropped";
+  const same = input.pr.head === review.head && ci.state === job.ci;
+  if (!same || signal.aborted) return "dropped";
   if (ci.state === "green") Object.assign(bill, { ran: true, usd: null });
   const { result, broken } = await tryReview(job.reviewer, input, { started: job.started });
   if (bill.ran) bill.usd = result.costUsd;

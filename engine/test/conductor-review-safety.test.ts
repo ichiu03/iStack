@@ -3,6 +3,7 @@
 // time, and no review of a commit that isn't scanned, finished in CI, or the one claimed.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { readFileSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,6 +18,7 @@ import {
   reviewWorld,
   switchReviews,
   TICKET,
+  TICKET_BODY,
   type World,
 } from "../../test-support/review-world.ts";
 import { processStart, Runner } from "../src/conductor/run.ts";
@@ -50,6 +52,29 @@ async function editRegistry(from: string, to: string) {
   expect(text).toContain(from);
   await writeFile(file, text.replace(from, to));
 }
+
+/** Has the engine find automatic reviews on or off, from agents.yaml, from now on. */
+function switchTo(on: boolean) {
+  const file = w.file("agents.yaml");
+  writeFileSync(file, switchReviews(readFileSync(file, "utf8"), on));
+}
+
+/** No reviewer ran, nothing beyond the run's $2 was charged, and the ticket waits where it was. */
+const expectNotRun = (seen: unknown[]) =>
+  expect([seen.length, w.spent(), w.ticket().state]).toEqual([0, 2, "in_review"]);
+
+/** A second ticket in review, with a PR of its own at the same commit. */
+const SECOND = { repo: FAKE_REPO, number: 8 };
+function secondInReview() {
+  w.github.git("update-ref", "refs/pull/108/head", w.github.head);
+  w.inStore((store) => {
+    seedInReview(store, FAKE_REPO, w.dir, SECOND.number, "Another");
+    store.setBody(FAKE_REPO, SECOND.number, TICKET_BODY);
+    store.approveBody(FAKE_REPO, SECOND.number);
+  });
+}
+const secondState = () => w.inStore((store) => store.ticket(FAKE_REPO, SECOND.number)?.state);
+const reviewsNow = async () => (await w.shown()).reviews;
 
 const waitShown = async () => (await w.inReview())?.review_wait ?? "";
 
@@ -100,7 +125,7 @@ describe("a review that can't be acted on", FLOW, () => {
       if (TMPDIR === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = TMPDIR;
     }
-    expect([seen.length, w.spent(), w.ticket().state]).toEqual([0, 2, "in_review"]);
+    expectNotRun(seen);
     expect(await waitShown()).toContain("ENOENT");
     await reviewTimes(1);
     expect((await w.inReview())?.review?.verdict).toBe("ship");
@@ -202,7 +227,179 @@ describe("a reviewer that can't review at all", FLOW, () => {
   });
 });
 
+/** A review that goes on past its minutes; the engine stops it. */
+const tooLong: [string, unknown, string] = [
+  "runs past its minutes",
+  (input: ReviewInput) => hanging().hang(input),
+  "took over 0.01 min",
+];
+const offSchema: [string, unknown, string] = ["answers off the schema", {}, "schema"];
+
+describe.each([tooLong, offSchema])("a reviewer that %s", FLOW, (_name, ending, why) => {
+  const shortly = {
+    registry: (text: string) => text.replace("S: {minutes: 20", "S: {minutes: 0.01"),
+  };
+
+  it("pauses reviews when a second ticket in a row ends so, leaving that one in review", async () => {
+    const seen = await inReview([ending, ending, answer("ship")], shortly);
+    await reviewTimes(1);
+    expect([w.ticket().state, (await reviewsNow()).state]).toEqual(["needs_user", "on"]);
+    secondInReview();
+    await reviewTimes(3);
+    expect([seen.length, secondState()]).toEqual([2, "in_review"]);
+    expect(await reviewsNow()).toMatchObject({
+      state: "paused",
+      why: expect.stringContaining(why),
+    });
+    await w.resume();
+    await reviewTimes(1);
+    expect(seen).toHaveLength(3);
+    expect(secondState()).toBe("in_review"); // shipped
+  });
+
+  it("keeps the pause it was the one try of, and its ticket in review", async () => {
+    const seen = await inReview([ending, answer("ship")], shortly);
+    w.inStore((store) => store.pauseReviews(FAKE_REPO, "signed out", "2026-12-01"));
+    await reviewTimes(3, w.watch());
+    expect([seen.length, w.ticket().state]).toEqual([1, "in_review"]);
+    expect(await reviewsNow()).toMatchObject({
+      state: "paused",
+      why: expect.stringContaining(why),
+    });
+    await reviewTimes(1, w.watch());
+    expect((await reviewsNow()).state).toBe("on");
+    expect((await w.inReview())?.review?.verdict).toBe("ship");
+  });
+});
+
+describe("reviews that don't finish", FLOW, () => {
+  it("don't pause the rest for one ticket twice, nor with a verdict between", async () => {
+    await inReview([{}, {}, answer("ship"), {}]);
+    await reviewTimes(1);
+    await w.reviewAgain();
+    await reviewTimes(1);
+    expect([w.ticket().state, (await reviewsNow()).state]).toEqual(["needs_user", "on"]);
+    await w.reviewAgain();
+    await reviewTimes(1);
+    secondInReview();
+    await reviewTimes(1);
+    expect([secondState(), (await reviewsNow()).state]).toEqual(["needs_user", "on"]);
+  });
+
+  it("go to the user once 3 of one commit were stopped by engine restarts", async () => {
+    const hangs = [hanging(), hanging(), hanging(), hanging()];
+    const seen = await inReview([...hangs.map(({ hang }) => hang), answer("ship")]);
+    const restart = async (review: number) => {
+      const watch = w.watch();
+      await watch.poll();
+      await hangs[review]?.reviewing;
+      await watch.stop();
+      expect([seen.length, w.ticket().state]).toEqual([review + 1, "in_review"]);
+    };
+    for (const review of [0, 1, 2]) await restart(review);
+    await reviewTimes(1);
+    expect([seen.length, w.ticket().state]).toEqual([3, "needs_user"]);
+    expect(w.ticket().route?.reason).toContain("3 reviews of this commit were stopped");
+    await w.reviewAgain(); // the count starts afresh
+    await restart(3);
+    await reviewTimes(1);
+    expect((await w.inReview())?.review?.verdict).toBe("ship");
+  });
+
+  it("wait 5 minutes after their input couldn't be read, then try again", async () => {
+    let now = Date.now();
+    const seen = await inReview([answer("ship")], { now: () => new Date(now) });
+    let gathers = 0;
+    w.github.fail = (args) => {
+      if (args[1] !== "view" || !w.inStore((store) => store.openReviews().length)) return;
+      gathers++;
+      throw new Error("HTTP 502: Bad Gateway");
+    };
+    await reviewTimes(2);
+    now += 4.9 * 60_000;
+    await reviewTimes(1);
+    expect([gathers, seen.length]).toEqual([1, 0]);
+    expect(await waitShown()).toContain("502");
+    w.github.fail = () => {};
+    now += 0.2 * 60_000;
+    await reviewTimes(1);
+    expect((await w.inReview())?.review?.verdict).toBe("ship");
+  });
+});
+
+describe("a pause or a switch-off", FLOW, () => {
+  it.each<[string, () => void]>([
+    ["pause", () => w.inStore((store) => store.pauseReviews(FAKE_REPO, "why", "2026-12-01"))],
+    ["switch-off", () => switchTo(false)],
+  ])("holds a review that was about to start: a %s", async (_name, hold) => {
+    const seen = await inReview([answer("ship")]);
+    w.github.fail = (args) => {
+      if (args[1] === "diff") hold(); // the look for secrets, the last thing before the claim
+    };
+    await reviewTimes(1);
+    expectNotRun(seen);
+  });
+
+  it("stops the review that is running when reviews are switched off, its cost unknown", async () => {
+    const { hang, reviewing } = hanging();
+    const seen = await inReview([hang, answer("ship")]);
+    await w.reviews.poll();
+    await reviewing;
+    switchTo(false);
+    await reviewTimes(2);
+    expect([seen.length, w.spent(), w.ticket().state]).toEqual([1, 7, "in_review"]);
+    expect(w.github.comments).toEqual([]);
+    const review = { ...w.key, head: w.github.head };
+    expect(w.inStore((store) => store.review(review))).toMatchObject({ failures: 0, stops: 0 });
+    switchTo(true);
+    await reviewTimes(1);
+    expect((await w.inReview())?.review?.verdict).toBe("ship");
+  });
+
+  it("leaves a later pause no second try once a review has run", async () => {
+    const seen = await inReview([expired, answer("ship")]);
+    w.inStore((store) => store.pauseReviews(FAKE_REPO, "signed out", "2026-12-01"));
+    w.github.ci = "pending";
+    const watch = w.watch();
+    await reviewTimes(1, watch);
+    await w.resume();
+    w.github.ci = "green";
+    await reviewTimes(3, watch);
+    expect([seen.length, (await reviewsNow()).state]).toEqual([1, "paused"]);
+  });
+});
+
 describe("automatic reviews switched off", FLOW, () => {
+  it("post no comment that failed before, until they are on again", async () => {
+    await inReview([answer("ship")]);
+    w.github.fail = (args) => {
+      if (args.includes("POST")) throw new Error("HTTP 502: Bad Gateway");
+    };
+    await reviewTimes(1);
+    w.github.fail = () => {};
+    switchTo(false);
+    await reviewTimes(2);
+    expect(w.github.comments).toEqual([]);
+    switchTo(true);
+    await reviewTimes(1);
+    expect(w.github.comments).toHaveLength(1);
+  });
+
+  it("mark no comment stale until they are on again, though the app says so at once", async () => {
+    await inReview([answer("ship")]);
+    await reviewTimes(1);
+    const posted = w.github.comments[0]?.body;
+    switchTo(false);
+    await w.push({ "more.md": "more\n" });
+    w.github.ci = "pending";
+    await reviewTimes(2);
+    expect(w.github.comments[0]?.body).toBe(posted);
+    expect((await w.inReview())?.review).toBeNull();
+    switchTo(true);
+    await reviewTimes(1);
+    expect(w.github.comments[0]?.body).toContain("the PR's head is now");
+  });
+
   it("starts nothing, whatever CI says, until they are on; a merge is still noticed", async () => {
     const seen = await inReview([answer("ship")], {
       registry: (text) => switchReviews(text, false),
@@ -210,7 +407,7 @@ describe("automatic reviews switched off", FLOW, () => {
     await reviewTimes(1);
     w.github.ci = "red";
     await reviewTimes(1);
-    expect([seen.length, w.spent(), w.ticket().state]).toEqual([0, 2, "in_review"]);
+    expectNotRun(seen);
     expect(w.github.writes().filter((call) => call.includes("comments"))).toEqual([]);
     expect((await w.shown()).reviews.state).toBe("off");
     w.github.merge();
@@ -248,6 +445,17 @@ describe("Review again", FLOW, () => {
     await reviewTimes(1);
     expect(w.ticket().state).toBe("awaiting_approval");
     expect(w.ticket().route?.reason).toContain("fix round 1 of 2");
+  });
+
+  it("is refused while automatic reviews are off, saying so", async () => {
+    await inReview([answer("block")]);
+    await reviewTimes(1);
+    switchTo(false);
+    expect(await w.reviewAgain()).toMatchObject({
+      status: 409,
+      body: { error: expect.stringContaining("automatic reviews are off") },
+    });
+    expect(w.ticket().state).toBe("needs_user");
   });
 
   it("is refused for a ticket elsewhere, and once the PR isn't open", async () => {
@@ -473,8 +681,28 @@ describe("the commit a review judges", FLOW, () => {
       w.github.ci = "pending";
     });
     await reviewTimes(1);
-    expect([seen.length, w.spent(), w.ticket().state]).toEqual([0, 2, "in_review"]);
+    expectNotRun(seen);
   });
+
+  it.each(["red", "green"] as const)(
+    "is dropped, at no charge, when CI was %s at its claim and isn't by its gathering",
+    async (claimed) => {
+      const seen = await inReview([answer("ship")]);
+      w.github.ci = claimed;
+      const [other, then] =
+        claimed === "red"
+          ? (["green", "in_review"] as const)
+          : (["red", "awaiting_approval"] as const);
+      whileGathering(() => {
+        w.github.ci = other;
+      });
+      await reviewTimes(1);
+      expectNotRun(seen);
+      expect((await reviewsNow()).state).toBe("on");
+      await reviewTimes(1);
+      expect([seen.length, w.ticket().state]).toEqual([claimed === "red" ? 1 : 0, then]);
+    },
+  );
 
   it("is dropped when the PR moves between its claim and its gathering", async () => {
     const seen = await inReview([answer("ship"), answer("ship")]);

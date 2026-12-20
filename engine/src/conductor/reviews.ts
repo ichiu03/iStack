@@ -28,7 +28,13 @@ import { routingInput, toUser } from "./route.ts";
 import { ownerRuns, processStart, type Runner } from "./run.ts";
 import { secretInPr } from "./secrets.ts";
 import { openStore, type TicketStore } from "./store.ts";
-import { applyVerdict, claimReview, toReview, type VerdictContext } from "./verdict.ts";
+import {
+  applyVerdict,
+  type ClaimTerms,
+  claimReview,
+  toReview,
+  type VerdictContext,
+} from "./verdict.ts";
 
 export interface ReviewsDeps {
   /** Its store, registry, settings, gh and environment are the watch's too, and its owner. */
@@ -44,8 +50,10 @@ export interface ReviewsDeps {
 const TIMING = { pollMs: 30_000, recheckMs: 5 * 60_000 };
 /** How often one commit's review may run and come to nothing the engine can keep. */
 const MOST_FAILURES = 2;
+/** How often one commit's review may be cut short by its engine stopping. */
+const MOST_STOPS = 3;
 /** A review that runs no reviewer, for CI red: it costs nothing, so no cap holds it. */
-const FREE = { usd: 0, cap: null };
+const FREE: ClaimTerms = { usd: 0, cap: null };
 
 /** A ticket the watch looks at: in review, waiting on a fix of its PR, or sent to the user. */
 interface Watched {
@@ -54,11 +62,15 @@ interface Watched {
   pr: number;
 }
 
+type Finished = Exclude<Judged, string | { broken: string }>;
+
 /** A review about to start: what it needs besides the store. */
 interface Claimed extends Watched {
   review: NewReview;
   settings: ReviewSettings;
   context: VerdictContext;
+  /** CI's result on the commit: no reviewer runs on red. */
+  ci: "green" | "red";
   reviewer: Reviewer;
   /** The one try a paused reviewer gets from each engine start: if it can review, resume. */
   trial: boolean;
@@ -146,7 +158,9 @@ export class Reviews {
   readonly #looked = new Map<string, number>();
   /** The last thing said of each ticket, so a poll that keeps failing says so once. */
   readonly #said = new Map<string, string>();
-  /** Whether reviews were paused when this engine started, and it hasn't tried one since. */
+  /** The ticket whose review ended in `error`, if the last reviewer to end did. */
+  #unfinished?: string;
+  /** Whether reviews were paused when this engine started, and no reviewer has run since. */
   #trial?: boolean;
   #loop: Promise<void> = Promise.resolve();
 
@@ -189,9 +203,18 @@ export class Reviews {
   /** Stops polling and every review it runs; each is discarded, for the next engine to run again. */
   async stop(): Promise<void> {
     this.#stop.abort();
-    for (const { abort } of this.#running.values()) abort.abort();
+    this.#abortAll();
     await this.#loop;
     await this.idle();
+  }
+
+  #abortAll(): void {
+    for (const { abort } of this.#running.values()) abort.abort();
+  }
+
+  /** Whether automatic reviews are switched on: while they aren't, nothing is written to GitHub. */
+  async #enabled(): Promise<boolean> {
+    return (await readReviewSettings(this.#deps.runner.deps.registryFile)).enabled;
   }
 
   /** Resolves once every review this watch started has ended and been recorded. */
@@ -210,6 +233,8 @@ export class Reviews {
       const { repo } = this.#deps;
       this.#trial ??= this.#withStore((store) => store.reviewPause(repo) !== undefined);
       await this.#dropAbandoned();
+      // Settings that can't be read, as while they are being edited, stop no review that is running.
+      if (!(await this.#enabled().catch(() => true))) this.#abortAll();
       for (const watched of this.#withStore((store) => this.#watched(store))) {
         if (this.#stop.signal.aborted) return;
         await this.#look(watched).then(
@@ -291,9 +316,9 @@ export class Reviews {
     }
   }
 
-  #discard(review: NewReview, how: Pick<Discard, "usd" | "failed">): void {
-    const ended_at = this.#now().toISOString();
-    this.#withStore((store) => store.discardReview(review, { ...how, ended_at }));
+  #discard(review: NewReview, how: Pick<Discard, "usd"> & Partial<Discard>): void {
+    const end = { failed: false, stopped: false, ended_at: this.#now().toISOString(), ...how };
+    this.#withStore((store) => store.discardReview(review, end));
   }
 
   /** One ticket: what its PR is now, then whatever that makes due. */
@@ -312,13 +337,17 @@ export class Reviews {
     await this.#begin({ ticket, attempt, pr: number }, pr);
   }
 
-  /** The ticket's last review, marked stale here and on the PR if it judged another commit. */
+  /**
+   * The ticket's last review, marked stale here if it judged another commit, and on the PR once
+   * reviews are on.
+   */
   async #lastReview(ticket: RoutedTicket, pr: number, head: string): Promise<Review | undefined> {
     const { repo, number } = ticket;
     const last = this.#withStore((store) => store.latestReview(repo, number));
-    if (!last || last.head === head || last.stale) return last;
-    await markStale(this.#gh, repo, pr, head);
-    this.#withStore((store) => store.staleReviews({ repo, number, head }));
+    if (!last || last.head === head || last.marked) return last;
+    const on = await this.#enabled();
+    if (on) await markStale(this.#gh, repo, pr, head);
+    this.#withStore((store) => store.staleReviews({ repo, number, head }, on));
     return { ...last, stale: true };
   }
 
@@ -409,6 +438,7 @@ export class Reviews {
     if (!settings.enabled) return;
     const green = await this.#ciPassed(repo, pr);
     if (green === null) return;
+    const ci = green ? "green" : "red";
     const asked = green ? this.#toAsk(settings.adapter) : { reviewer: NONE, trial: false };
     if (!asked || this.#running.size >= settings.concurrency) return;
     const [limits, owner, context] = await Promise.all([
@@ -422,22 +452,26 @@ export class Reviews {
       started_at: this.#now().toISOString(),
     };
     this.#checkLater(review);
-    if ((await this.#secret(watched)) || this.#gaveUp(review, context)) return;
+    if (await this.#secret(watched)) return;
+    if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
+    if (this.#gaveUp(review, context)) return;
     const { usd } = reviewBudget(settings, size);
-    const cost = green ? { usd, cap: limits.daily_cap_usd } : FREE;
-    this.#claim({ ...watched, ...asked, review, settings, context }, cost);
+    const terms = { usd, cap: limits.daily_cap_usd, unpaused: !asked.trial };
+    this.#claim({ ...watched, ...asked, ci, review, settings, context }, green ? terms : FREE);
   }
 
-  /** Claims a review and starts it, unless it is taken, the engine is stopping, or over the cap. */
-  #claim(claimed: Claimed, { usd, cap }: { usd: number; cap: number | null }): void {
-    const { review, trial } = claimed;
+  /** Claims a review and starts it, unless it is taken or held up, or the engine is stopping. */
+  #claim(claimed: Claimed, terms: ClaimTerms): void {
+    const { review } = claimed;
     if (this.#stop.signal.aborted) return;
-    const claim = this.#withStore((s) => claimReview(s, review, { usd, cap }, this.#now()));
+    const claim = this.#withStore((s) => claimReview(s, review, terms, this.#now()));
     if (claim === "capped") {
-      throw new Error(`its $${usd} budget would pass today's limit: the daily cap is $${cap}`);
+      throw new Error(
+        `its $${terms.usd} budget would pass today's limit: the daily cap is $${terms.cap}`,
+      );
     }
     if (claim !== "claimed") return;
-    if (trial) this.#trial = false;
+    if (claimed.ci === "green") this.#trial = false;
     const abort = new AbortController();
     const end = this.#run(claimed, abort.signal)
       .catch((error) => this.#say(id(review), message(error))) // the next poll discards it
@@ -493,12 +527,17 @@ export class Reviews {
     return true;
   }
 
-  /** Ends a head's review as `error`, with no more runs, once too many came to nothing. */
+  /** Ends a head's review as `error`, with no more runs, after too many that came to nothing. */
   #gaveUp(review: NewReview, context: VerdictContext): boolean {
     const had = this.#withStore((store) => store.review(review));
-    if (!had || had.verdict || had.failures < MOST_FAILURES) return false;
+    if (!had || had.verdict) return false;
+    const { failures, stops } = had;
+    if (failures < MOST_FAILURES && stops < MOST_STOPS) return false;
     const said = this.#said.get(id(review)) ?? "see the engine's log";
-    const why = `it failed ${had.failures} times after the reviewer ran: ${said}`;
+    const why =
+      failures < MOST_FAILURES
+        ? `${stops} reviews of this commit were stopped by iStack quitting or restarting`
+        : `it failed ${failures} times after the reviewer ran: ${said}`;
     this.#withStore((store) => {
       if (claimReview(store, review, FREE, this.#now()) !== "claimed") return;
       const end = failedReview(review, why);
@@ -511,7 +550,7 @@ export class Reviews {
   #record(
     store: TicketStore,
     review: NewReview,
-    { result, comment }: Exclude<Judged, string | { broken: string }>,
+    { result, comment }: Finished,
     usd: number | null,
     context: VerdictContext,
   ): boolean {
@@ -537,7 +576,8 @@ export class Reviews {
     try {
       dir = await mkdtemp(join(tmpdir(), "istack-review-"));
       const judged = await this.#judge(claimed, dir, signal, bill);
-      if (judged === "dropped") this.#discard(review, { usd: bill.usd, failed: false });
+      const stopped = bill.ran && this.#stop.signal.aborted;
+      if (judged === "dropped") this.#discard(review, { usd: bill.usd, stopped });
       else if ("broken" in judged) this.#broke(review, judged.broken, bill);
       else await this.#finish(claimed, judged, bill);
     } catch (error) {
@@ -568,26 +608,44 @@ export class Reviews {
     );
   }
 
-  /** The reviewer can't review at all: no more reviews until the user, or an engine start, tries. */
+  /** The reviewer can't review for now: no more reviews until the user, or an engine start, tries. */
   #broke(review: NewReview, why: string, { usd }: Bill): void {
     const ended_at = this.#now().toISOString();
     this.#withStore((store) =>
       store.transaction(() => {
-        const ours = store.discardReview(review, { usd, failed: false, ended_at });
+        const end = { usd, failed: false, stopped: false, ended_at };
+        const ours = store.discardReview(review, end);
         if (ours) this.#pause(store, plain(why));
       }),
     );
   }
 
-  async #finish(
-    { review, context, trial }: Claimed,
-    judged: Exclude<Judged, string | { broken: string }>,
-    { ran, usd }: Bill,
-  ): Promise<void> {
+  /**
+   * Why a review that ended in `error` is the reviewer's doing and not its ticket's: the last one,
+   * of another ticket, ended so too, or it was the one try of a pause that still stands.
+   */
+  #systemic({ review, trial }: Claimed, { result }: Finished, { ran }: Bill): string | null {
+    if (!ran) return null;
+    const last = this.#unfinished;
+    this.#unfinished = result.verdict === "error" ? id(review) : undefined;
+    if (result.verdict !== "error") return null;
+    if (trial && this.#withStore((store) => store.reviewPause(review.repo)) !== undefined) {
+      return result.summary;
+    }
+    if (last === undefined || last === id(review)) return null;
+    this.#unfinished = undefined;
+    return `two reviews in a row didn't finish, ${last} and ${id(review)}: ${result.summary}`;
+  }
+
+  async #finish(claimed: Claimed, judged: Finished, bill: Bill): Promise<void> {
+    const { review, context, trial } = claimed;
+    const systemic = this.#systemic(claimed, judged, bill);
+    if (systemic) return this.#broke(review, systemic, bill);
     const kept = this.#withStore((store) =>
       store.transaction(() => {
-        if (trial && ran) store.resumeReviews(review.repo);
-        return this.#record(store, review, judged, usd, context);
+        const works = trial && bill.ran && judged.result.verdict !== "error";
+        if (works) store.resumeReviews(review.repo);
+        return this.#record(store, review, judged, bill.usd, context);
       }),
     );
     if (!kept) return;
@@ -598,6 +656,7 @@ export class Reviews {
   async #post(review: Pick<Review, "repo" | "number" | "head" | "pr" | "comment">): Promise<void> {
     if (!review.comment) return;
     try {
+      if (!(await this.#enabled())) return; // the poll after they are on again posts it
       const { id: comment } = await postReview(this.#gh, review.repo, review.pr, review.comment);
       this.#withStore((store) => store.setReviewComment(review, comment));
     } catch (error) {

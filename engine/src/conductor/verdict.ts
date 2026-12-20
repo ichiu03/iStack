@@ -70,16 +70,23 @@ export function applyVerdict(
   store.setState(repo, number, state, now);
 }
 
+export interface ClaimTerms {
+  usd: number;
+  cap: number | null;
+  unpaused?: boolean;
+}
+
 /**
  * Claims the review of a ticket's PR at a head, in one write transaction, so two engines never
  * review one ticket at once: the ticket is in review, nothing reviews it now, and this head has no
  * verdict that stands. Its whole budget, `usd`, counts toward the day's dollars from here on, so
- * reviews running at once see each other; one that would pass the daily `cap` (null for none) waits.
+ * reviews running at once see each other; one that would pass the daily `cap` (null for none) waits,
+ * and one with `unpaused` set isn't claimed while reviews are paused.
  */
 export function claimReview(
   store: TicketStore,
   review: NewReview,
-  { usd, cap }: { usd: number; cap: number | null },
+  { usd, cap, unpaused }: ClaimTerms,
   now: Date,
 ): "claimed" | "busy" | "capped" {
   const { repo, number } = review;
@@ -88,6 +95,7 @@ export function claimReview(
     const judged = had?.verdict && !had.stale && had.counted;
     const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
     if (store.ticket(repo, number)?.state !== "in_review" || judged || open) return "busy";
+    if (unpaused && store.reviewPause(repo) !== undefined) return "busy";
     if (cap !== null && store.spentSince(dayStart(now)) + usd > cap) return "capped";
     store.startReview(review, usd);
     return "claimed";

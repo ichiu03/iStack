@@ -297,6 +297,8 @@ export interface WorldOptions {
   registry?: (text: string) => string;
   /** Fix runs go through the real Claude Code adapter, with the `claude` fixClaude puts on PATH. */
   realFixes?: boolean;
+  /** The watch's clock, with the waits the engine really has; without it, none between checks. */
+  now?: () => Date;
 }
 
 /** agents.yaml's text with automatic reviews on or off, whatever the repo has now. */
@@ -374,6 +376,7 @@ export async function reviewWorld(options: WorldOptions = {}) {
   };
   const runner = new Runner({
     ...shared,
+    now: options.now,
     ...{ adapters: [adapter], storeFile: file("conductor.db"), claudeProjects: w.claudeProjects },
     ...{ prices: async () => ({}) as never, env: w.env, sandbox: true },
     isolation: { remote: () => w.origin, mirrorsDir: file("mirrors"), workDir: file("work") },
@@ -382,7 +385,7 @@ export async function reviewWorld(options: WorldOptions = {}) {
   const watch = (by = runner) =>
     new Reviews({
       ...{ runner: by, repo: FAKE_REPO, reviewers: options.reviewers ?? [] },
-      timing: { pollMs: 20, recheckMs: 0 },
+      timing: options.now ? undefined : { pollMs: 20, recheckMs: 0 },
     });
   const reviews = watch();
   const engine = await startEngine({
