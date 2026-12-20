@@ -1,0 +1,301 @@
+{
+  "ring": 4.724429318329712,
+  "lowest": [
+    {
+      "what": "span \"The line\"",
+      "ratio": 4.847374087682744
+    },
+    {
+      "what": "span \"0\"",
+      "ratio": 4.847374087682744
+    },
+    {
+      "what": "span \"1\"",
+      "ratio": 4.847374087682744
+    },
+    {
+      "what": "span \"0\"",
+      "ratio": 4.847374087682744
+    },
+    {
+      "what": "span \"1\"",
+      "ratio": 4.933770442094133
+    },
+    {
+      "what": "span \"In review\"",
+      "ratio": 5.058964398167712
+    },
+    {
+      "what": "span \"Why this route\"",
+      "ratio": 5.058964398167712
+    },
+    {
+      "what": "kbd \"J\"",
+      "ratio": 5.148678997541948
+    },
+    {
+      "what": "kbd \"K\"",
+      "ratio": 5.148678997541948
+    },
+    {
+      "what": "kbd \"A\"",
+      "ratio": 5.148678997541948
+    },
+    {
+      "what": "kbd \"S\"",
+      "ratio": 5.148678997541948
+    },
+    {
+      "what": "kbd \"Z\"",
+      "ratio": 5.148678997541948
+    },
+    {
+      "what": "span \"1\"",
+      "ratio": 5.330510908633869
+    },
+    {
+      "what": "span \"#21 · Running\"",
+      "ratio": 5.419785820682063
+    },
+    {
+      "what": "span \"Log\"",
+      "ratio": 5.419785820682063
+    },
+    {
+      "what": "dt \"Agent\"",
+      "ratio": 5.419785820682063
+    },
+    {
+      "what": "dt \"Risk\"",
+      "ratio": 5.419785820682063
+    },
+    {
+      "what": "dt \"Size\"",
+      "ratio": 5.419785820682063
+    },
+    {
+      "what": "dt \"Effort\"",
+      "ratio": 5.419785820682063
+    },
+    {
+      "what": "dt \"Spent\"",
+      "ratio": 5.419785820682063
+    },
+    {
+      "what": "dt \"Branch\"",
+      "ratio": 5.419785820682063
+    },
+    {
+      "what": "button \"Approve\"",
+      "ratio": 5.516384459063882
+    },
+    {
+      "what": "p \"Nothing runs until you approve\"",
+      "ratio": 5.649727889760784
+    },
+    {
+      "what": "span \"Running\"",
+      "ratio": 5.870040886629167
+    },
+    {
+      "what": "span \"feature\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"medium risk\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"size M\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"docs\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"low risk\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"size S\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"feature\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"medium risk\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"size L\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"pre-install: the repo has no p\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"run ichiu03/iStack#21/1: claud\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"started: claude-opus-5-5, sess\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"J K move\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"A approve\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"S send back\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "span \"Z undo\"",
+      "ratio": 5.896341346186123
+    },
+    {
+      "what": "p \"size L: too big: split it\"",
+      "ratio": 5.959974806362776
+    },
+    {
+      "what": "span \"budget 120 min, $25\"",
+      "ratio": 6.31688715452026
+    },
+    {
+      "what": "p \"any ticket → claude-code/defau\"",
+      "ratio": 6.31688715452026
+    },
+    {
+      "what": "div \"claude-code (claude-opus-5-5),\"",
+      "ratio": 6.31688715452026
+    },
+    {
+      "what": "kbd \"Z\"",
+      "ratio": 7.459476174091885
+    },
+    {
+      "what": "button \"Undo Z\"",
+      "ratio": 10.038364295839314
+    },
+    {
+      "what": "h2 \"Approvals\"",
+      "ratio": 14.89400068705164
+    },
+    {
+      "what": "h3 \"1Needs a yes1\"",
+      "ratio": 14.89400068705164
+    },
+    {
+      "what": "h3 \"2Approved0\"",
+      "ratio": 14.89400068705164
+    },
+    {
+      "what": "h3 \"3Running1\"",
+      "ratio": 14.89400068705164
+    },
+    {
+      "what": "h3 \"4In review0\"",
+      "ratio": 14.89400068705164
+    },
+    {
+      "what": "h3 \"Off the line: needs you1\"",
+      "ratio": 14.89400068705164
+    },
+    {
+      "what": "blockquote \"The body of issue 22.\"",
+      "ratio": 15.544131288224841
+    },
+    {
+      "what": "span \"working on #21\"",
+      "ratio": 15.544131288224841
+    },
+    {
+      "what": "p \"type docs, size S → codex/chea\"",
+      "ratio": 15.544131288224841
+    },
+    {
+      "what": "button \"Sync\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "a \"#22 Show the ledger total in t\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "p \"A feature ticket no earlier ru\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "button \"Send back\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "a \"#21 Fix a typo in the README\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "span \"pre-install: the repo has no p\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "span \"run ichiu03/iStack#21/1: claud\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "span \"started: claude-opus-5-5, sess\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "span \"working on #21\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "a \"#23 Rewrite the engine in anot\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "button \"Requeue\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "h3 \"Fix a typo in the README\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "dd \"claude-code (claude-opus-5-5),\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "dd \"low\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "dd \"S\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "dd \"low\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "dd \"$0.00 of $10\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "dd \"istack/21/claude-code/1\"",
+      "ratio": 16.65278814400317
+    },
+    {
+      "what": "span \"Approved #21.\"",
+      "ratio": 16.65278814400317
+    }
+  ]
+}
