@@ -60,8 +60,8 @@ for name,where,subs,test,pat in [m for m in M if only in m[0]]:
     if sys.argv[1:]!=['check']:
         r=subprocess.run(v,capture_output=True,text=True,timeout=900)
         out=re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr)
-        n=([None]+list(re.finditer(r'Tests  .*',out)))[-1]
-        caught = r.returncode!=0 and n and ('failed' in n.group(0) or where=='check')
+        n=([None]+list(re.finditer(r'FAIL: .*' if where=='check' else r'Tests  .*',out)))[-1]
+        caught = r.returncode!=0 and n and ('failed' in n.group(0) or where=='check' or 'Failed Suites' in out)
         print(('CAUGHT  ' if caught else 'MISSED  ')+name+' | '+(n.group(0).strip() if n else 'no tests ran'))
         for l in [l for l in out.split('\n') if 'Error: ' in l or (where=='check' and ': ' in l)][:8]: print('          '+l.strip()[:230])
         if not caught: bad=1; print(out[-2500:])
