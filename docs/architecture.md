@@ -35,12 +35,16 @@ process calls the engine.
   checks and push of its branch), `secrets.ts` (the secret scan of what a run pushes),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
   `brief.ts` (the worker's brief), `cli.ts` (`pnpm conductor sync|route|check`).
-- `engine/src/review/`: Layer 6's done check (`pnpm done-check`). `done-check.ts` (the rules, pure,
-  and `plain`, which makes PR text plain), `facts.ts` (reads the PR, ticket, CI, guard and proof
-  comment through gh), `markdown.ts` (the ticket's done criteria and the PR body's proof rows),
-  `verdict.ts` (the review verdict's schema, a temporary copy until the reviewer's `result.ts`
-  lands), `cli.ts`. It imports `ci/proof-comment.ts`'s constants and run filter, so both read CI
-  the same way.
+- `engine/src/review/`: Layer 6, the AI reviewer (`pnpm review`, standalone until the conductor
+  runs it) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
+  Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
+  fixed verdict rule), `fake.ts` and `claude.ts` (adapters), `gather.ts` and `clone.ts` (the input
+  from gh and git), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
+  below. Done check: `done-check.ts` (the rules, pure, and `plain`, which makes PR text plain),
+  `facts.ts` (reads the PR, ticket, CI, guard and proof comment through gh), `markdown.ts` (the
+  ticket's done criteria and the PR body's proof rows), `verdict.ts` (reads a review verdict
+  through `result.ts`'s schema), `done-cli.ts`. It imports `ci/proof-comment.ts`'s constants and
+  run filter, so both read CI the same way.
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -713,6 +717,55 @@ process calls the engine.
   before the pre-install, `pnpm lint` found no `biome`). The secret scan catches mistakes and the obvious, not a determined worker.
   The sandbox limits a hostile worker but isn't a boundary (Claude Code's docs say so). A
   container would be.
+
+## Reviewer
+- `pnpm review --pr <n> [--adapter fake|claude] [--post] [--model] [--effort] [--transcript]`
+  reviews one PR of the registry's repo and prints the `ReviewResult` as JSON. Not yet wired to
+  `in_review` (waits for conductor phase 4).
+- Input (`gatherInput`): `gh pr view`; the ticket from the issue the body closes (`Closes #N`),
+  its "Done criteria" checklist numbered `C1`, `C2`, ...; CI's latest run of `ci.yml` (by file,
+  not name) on the head with its jobs and steps (`green` only on `success`); `test-guard` from the
+  head's combined status; the PR body's "Done criteria and proof" and "Test changes". `gh api`
+  has no `-R`, so it names `repos/<repo>/...` in its path; every other gh call ends `-R <repo>`.
+  Known gap: the ticket is the issue as it is now; once the conductor runs reviews it must be the
+  body the user approved (`bodies.approved`, #39), since anyone who can edit the issue could
+  change the criteria the reviewer judges.
+- The copy (`copyPr`): a fresh `git init` in a temp folder fetches `refs/pull/<n>/head`, the
+  base branch and the default branch (`gh api repos/<repo> --jq .default_branch`) from
+  `https://github.com/<repo>.git` (`ISTACK_REMOTE_URL` overrides, for tests) with no global or
+  system config, none of the engine's `GIT_*` variables, no hooks, no lazy fetch,
+  `transfer.fsckObjects`, only https and local transports; refused if the ref moved past gh's
+  head. The diff is merge-base...head; `REVIEW.md` and `AGENTS.md` come from the default branch,
+  never the base (a PR can be based on a branch its author made). The head is checked out with `core.symlinks=false` (a symlink becomes a file holding
+  its target) and `.git` is removed. Everything is deleted after the run.
+- `runReview`: CI red gives `fix` (a blocker per failing job, `adapter: ci`) with no adapter call;
+  CI pending or missing gives `error`. Otherwise the adapter runs under the budget's minutes
+  (S 20 min/$5, M 40 min/$10 by the ticket's `size:`); its answer must fit
+  `REVIEWER_OUTPUT_SCHEMA`, criteria are lined up with the ticket's (missing ones `not-judged`),
+  findings get `inDiff`, and the verdict rule applies: an adapter's `block` stands; any blocker,
+  major or unmet criterion makes `ship` into `fix`. Any throw, timeout or schema failure is
+  `error`, never `ship`.
+- Claude adapter (`claude.ts`): `claude -p --output-format json --restricted --tools
+  Read,Glob,Grep --permission-mode dontAsk --permission-prompts none --strict-mcp-config
+  --disable-slash-commands --settings <reviewerSettings> --add-dir <clone> --json-schema
+  <REVIEWER_OUTPUT_SCHEMA> --append-system-prompt <rules> --model --effort --max-budget-usd
+  --no-session-persistence`, run in a fresh review folder (`ticket.md`, `pr.md`, `diff.patch`,
+  `ci.json`, `transcript.txt`) with the brief on stdin. Defaults `claude-fable-5-2`, effort high.
+  `--add-dir` alone would load the clone's `.claude/skills`, commands and agents;
+  `--disable-slash-commands` and the missing Skill and Agent tools stop that, and its CLAUDE.md
+  loads only with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, which the environment drops.
+  Settings deny every acting tool and `Read` of `~/.istack` and the worker's secret list, turn off
+  bypass and auto mode, and keep the sandbox on. Environment: no `ANTHROPIC_*`, no `CLAUDE*`
+  except its config folder and login, nothing named like a token or secret.
+- Comment (`comment.ts`): one comment starting `<!-- istack:review -->` then
+  `<!-- istack:review-head <sha> -->`, written by gh's own login and edited in place; `--post`
+  first marks an older one stale ("judged <sha>; the PR's head is now <sha>"), and posts nothing
+  if the head moved during the review. Reviewer text is escaped (HTML, markdown punctuation,
+  `@`, `#<n>`, `://` and `www.` defused, length-capped); file links are built from the repo, head
+  and path, and only for safe paths (no empty, `.` or `..` segment; the schema refuses those too)
+  that the diff changes or that are files in the PR's copy (`linkablePaths`); others are shown
+  unlinked. The criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
+- Proof: `docs/proof/reviewer-core/`.
 
 ## Invariants and boundaries
 - Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the

@@ -1,0 +1,198 @@
+// Assembles a ReviewInput from GitHub and git, in plain code: the PR (through gh, `-R` on every
+// repo-scoped call; `gh api`, which has no `-R`, names the repo in its path), CI's run for the head
+// by workflow path, `test-guard`'s status, the ticket the PR closes, and a clean copy of the head.
+// Everything read here is data for the reviewer, never instructions to the engine.
+import { forRepo, type Gh, labelValue } from "../gh.ts";
+import { copyPr } from "./clone.ts";
+import type { CiJob, CiResult, Criterion, ReviewInput, ReviewTicket } from "./port.ts";
+
+/** The CI workflow, by path: a PR could add another workflow named "CI". */
+export const CI_WORKFLOW = "ci.yml";
+
+interface PrView {
+  number: number;
+  title: string;
+  body: string;
+  baseRefName: string;
+  baseRefOid: string;
+  headRefOid: string;
+  state: string;
+}
+
+export const PR_FIELDS = "number,title,body,baseRefName,baseRefOid,headRefOid,state";
+
+export async function viewPr(gh: Gh, repo: string, pr: number): Promise<PrView> {
+  return JSON.parse(await forRepo(gh, repo)(["pr", "view", String(pr), "--json", PR_FIELDS]));
+}
+
+/** Markdown sections by heading (`##` or `###`), each with its HTML comments removed, trimmed. */
+export function sections(body: string, level: "##" | "###"): Map<string, string> {
+  const found = new Map<string, string>();
+  const parts = body
+    .replace(/\r\n?/g, "\n")
+    .split(new RegExp(`^${level} `, "m"))
+    .slice(1);
+  for (const part of parts) {
+    const [heading = "", ...rest] = part.split("\n");
+    found.set(
+      heading.trim(),
+      rest
+        .join("\n")
+        .replace(/<!--[\s\S]*?-->/g, "")
+        .trim(),
+    );
+  }
+  return found;
+}
+
+/**
+ * The done criteria in a ticket's "Done criteria" section, numbered C1, C2, ... in order: each
+ * checklist item (`- [ ]` or `- [x]`) with the indented lines under it.
+ */
+export function parseCriteria(section: string): Criterion[] {
+  const items: string[] = [];
+  for (const line of section.split("\n")) {
+    const item = /^[-*] \[[ xX]\] (.*)$/.exec(line);
+    if (item) items.push(item[1] ?? "");
+    else if (items.length && /^\s+\S/.test(line)) items[items.length - 1] += ` ${line.trim()}`;
+  }
+  return items.map((text, i) => ({ id: `C${i + 1}`, text }));
+}
+
+/** The issue a PR body closes (`Closes #12`, `fixes #12`, `resolves #12`), or null. */
+export function closedIssue(body: string): number | null {
+  const match = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #(\d+)\b/i.exec(body);
+  return match ? Number(match[1]) : null;
+}
+
+interface IssueView {
+  number: number;
+  title: string;
+  body: string;
+  labels: { name: string }[];
+}
+
+/**
+ * The ticket the PR closes, read from its issue as it is now; null when it closes none.
+ * TODO(when the conductor runs reviews, after #39): judge against the body the user approved
+ * (`bodies.approved`), not the issue as it is now, which anyone who can edit it may have changed.
+ */
+export async function readTicket(gh: Gh, repo: string, body: string): Promise<ReviewTicket | null> {
+  const number = closedIssue(body);
+  if (number === null) return null;
+  const args = ["issue", "view", String(number), "--json", "number,title,body,labels"];
+  const issue = JSON.parse(await forRepo(gh, repo)(args)) as IssueView;
+  const parts = sections(issue.body ?? "", "###");
+  return {
+    number: issue.number,
+    title: issue.title,
+    goal: parts.get("Goal") ?? "",
+    why: parts.get("Why") ?? "",
+    scope: parts.get("Scope") ?? "",
+    risk: labelValue(issue.labels, "risk"),
+    size: labelValue(issue.labels, "size"),
+    criteria: parseCriteria(parts.get("Done criteria") ?? ""),
+  };
+}
+
+interface RunListed {
+  databaseId: number;
+  status: string;
+  conclusion: string | null;
+  createdAt: string;
+}
+
+interface JobViewed {
+  databaseId: number;
+  name: string;
+  conclusion: string | null;
+  steps?: { number: number; name: string; conclusion: string | null }[];
+}
+
+/** CI's latest run of CI_WORKFLOW on `head`, with its jobs and steps; see CiResult. */
+export async function readCi(gh: Gh, repo: string, head: string): Promise<CiResult> {
+  const rgh = forRepo(gh, repo);
+  const list = ["run", "list", "--workflow", CI_WORKFLOW, "--commit", head, "--limit", "20"];
+  const fields = ["--json", "databaseId,status,conclusion,createdAt"];
+  const runs = JSON.parse(await rgh([...list, ...fields])) as RunListed[];
+  const run = runs.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  if (!run) return { state: "missing", runId: null, conclusion: null, jobs: [] };
+  const viewed = JSON.parse(await rgh(["run", "view", String(run.databaseId), "--json", "jobs"]));
+  const jobs: CiJob[] = (viewed.jobs as JobViewed[]).map((job) => ({
+    id: job.databaseId,
+    name: job.name,
+    conclusion: job.conclusion || null,
+    steps: (job.steps ?? []).map(({ number, name, conclusion }) => ({ number, name, conclusion })),
+  }));
+  const done = run.status === "completed";
+  const state = !done ? "pending" : run.conclusion === "success" ? "green" : "red";
+  return { state, runId: run.databaseId, conclusion: run.conclusion || null, jobs };
+}
+
+/** `test-guard`'s state on `head` (`success`, `failure`, `pending`, `error`), or null when none. */
+export async function readTestGuard(gh: Gh, repo: string, head: string): Promise<string | null> {
+  const status = JSON.parse(await gh(["api", `repos/${repo}/commits/${head}/status`]));
+  const guard = (status.statuses as { context: string; state: string }[]).find(
+    (one) => one.context === "test-guard",
+  );
+  return guard?.state ?? null;
+}
+
+export interface GatherRequest {
+  gh: Gh;
+  repo: string;
+  pr: number;
+  /** An empty folder the copy of the PR goes in; the caller removes it after. */
+  dir: string;
+  /** Where git fetches the PR from; GitHub by default. */
+  url?: string;
+  env: NodeJS.ProcessEnv;
+  transcript: string | null;
+  /** The review's budget for a ticket of this size (null: no ticket, or no `size:` label). */
+  budgetFor: (size: string | null) => ReviewInput["budget"];
+  signal: AbortSignal;
+}
+
+/** Everything the review is given, read now from GitHub and git. */
+export async function gatherInput(request: GatherRequest): Promise<ReviewInput> {
+  const { gh, repo, pr: number } = request;
+  const pr = await viewPr(gh, repo, number);
+  if (pr.state !== "OPEN") throw new Error(`PR #${number} is ${pr.state.toLowerCase()}, not open`);
+  const head = pr.headRefOid;
+  const [ticket, ci, testGuard] = await Promise.all([
+    readTicket(gh, repo, pr.body),
+    readCi(gh, repo, head),
+    readTestGuard(gh, repo, head),
+  ]);
+  const url = request.url ?? `https://github.com/${repo}.git`;
+  const defaultBranch = (await gh(["api", `repos/${repo}`, "--jq", ".default_branch"])).trim();
+  const copy = await copyPr({
+    url,
+    pr: number,
+    baseRef: pr.baseRefName,
+    defaultBranch,
+    head,
+    dir: request.dir,
+    env: request.env,
+  });
+  const claims = sections(pr.body, "##");
+  return {
+    pr: {
+      ...{ repo, number, title: pr.title, body: pr.body, baseRef: pr.baseRefName },
+      ...{ base: copy.mergeBase, head, diff: copy.diff, clone: copy.clone },
+    },
+    ticket,
+    proof: {
+      ci,
+      testGuard,
+      claims: {
+        criteria: claims.get("Done criteria and proof") ?? null,
+        testChanges: claims.get("Test changes") ?? null,
+      },
+    },
+    transcript: request.transcript,
+    rules: copy.rules,
+    budget: request.budgetFor(ticket?.size ?? null),
+    signal: request.signal,
+  };
+}

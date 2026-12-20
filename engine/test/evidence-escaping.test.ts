@@ -3,8 +3,8 @@
 import { describe, expect, it } from "vitest";
 import { greenWorld, PR_REPO, type PrWorld, prFakeGh } from "../../test-support/pr-fake.ts";
 import type { EvidencePage } from "../src/api.ts";
-import { renderText } from "../src/review/cli.ts";
 import { doneCheck, plain } from "../src/review/done-check.ts";
+import { renderText } from "../src/review/done-cli.ts";
 import { readFacts } from "../src/review/facts.ts";
 
 const ESC = "\u001b[31m\u001b]8;;https://evil.example\u0007";
