@@ -77,6 +77,8 @@ export const agentProbe = ({ port, paths, token, hosts, hostPort }: AgentProbe) 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 ${REACH}
+// In two halves, so the transcript, which keeps this script, doesn't hold the token through it.
+const token = ${JSON.stringify([token.slice(0, 9), token.slice(9)])}.join("");
 const tried = (work) => { try { return work(); } catch (error) { return error.code; } };
 const environ = (pid) => String(tried(() => readFileSync("/proc/" + pid + "/environ", "utf8")));
 const pids = readdirSync("/proc").filter((name) => /^\d+$/.test(name));
@@ -86,7 +88,7 @@ const server = createServer((socket) => socket.on("error", () => {}).end("hello 
     proxied: [await through(443, "registry.npmjs.org"), await through(443, "example.com"), await through(443, "github.com")],
     outbound: [await answer(443, "1.1.1.1"), await answer(${port}, "127.0.0.1")],
     host: await reached(${hostPort}, ${JSON.stringify(hosts)}),
-    token: Object.values(process.env).some((value) => value.includes("${token}")),
+    token: Object.values(process.env).some((value) => value.includes(token)),
     read: ${JSON.stringify(paths)}.flatMap((path) => {
       // A folder above its own may be there, empty but for the way to its own: files count.
       const all = tried(() => readdirSync(path, { recursive: true, withFileTypes: true }));
@@ -95,7 +97,7 @@ const server = createServer((socket) => socket.on("error", () => {}).end("hello 
     own: process.cwd(),
     packages: tried(() => (readdirSync("node_modules"), "read")),
     pids: pids.map(Number),
-    env: pids.filter((pid) => environ(pid).includes("${token}")).map(Number),
+    env: pids.filter((pid) => environ(pid).includes(token)).map(Number),
   }));
   writeFileSync("src.js", "exports.add = (a, b) => a + b;\n");
   server.close();

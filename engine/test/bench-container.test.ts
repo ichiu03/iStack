@@ -226,7 +226,8 @@ describe.runIf(inContainer())("the real Claude Code in the container", () => {
       try {
         expect(planted.api.results.join("\n"), planted.out).toContain("planted");
         const refused = "grading: couldn't snapshot its branch: its clone has .git/commondir";
-        expect(planted.out.split("\n").filter((line) => line.includes(refused))).toHaveLength(2);
+        const ends = planted.out.split("\n").filter((line) => line.includes(refused));
+        expect(ends, planted.out).toHaveLength(2);
         expect(planted.out).not.toMatch(/hidden pass|suite pass/);
       } finally {
         await planted.close();
