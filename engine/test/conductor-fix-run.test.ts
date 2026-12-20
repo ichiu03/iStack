@@ -125,20 +125,33 @@ describe("a fix run whose PR moves on without it", FLOW, () => {
     expect((await w.inReview())?.review?.verdict).toBe("ship");
   });
 
+  /** Runs `then` once, right after the run's last look at the PR and before its push. */
+  const betweenCheckAndPush = (then: () => Promise<void>) => {
+    w.github.afterView = async () => {
+      w.github.afterView = async () => {};
+      await then();
+    };
+  };
+
   it("never overwrites commits that land between its check and its push", async () => {
     await toFix([]);
     const finish = await held();
     let raced = "";
-    let armed = true;
-    // The PR view right before the push answers first; the user's push lands right after it.
-    w.github.afterView = async () => {
-      if (!armed) return;
-      armed = false;
+    betweenCheckAndPush(async () => {
       raced = await w.push({ "race.md": "in between\n" });
-    };
+    });
     await finish();
     expect(raced).toMatch(/^[0-9a-f]{40}$/);
     expect(w.github.head).toBe(raced);
     expectSuperseded(/got other commits/);
+  });
+
+  it("never recreates the branch of a PR merged between its check and its push", async () => {
+    await toFix([]);
+    const finish = await held();
+    betweenCheckAndPush(async () => w.github.merge());
+    await finish();
+    expect(w.github.git("for-each-ref", `refs/heads/${BRANCH}`)).toBe("");
+    expectSuperseded(/was merged/);
   });
 });
