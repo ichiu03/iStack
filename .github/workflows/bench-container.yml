@@ -11,6 +11,8 @@ on:
       - engine/src/bench/**
       - engine/src/conductor/claude-*.ts
       - engine/src/conductor/isolation.ts
+      - package.json
+      - pnpm-lock.yaml
       - engine/test/bench-*.ts
       - test-support/**
       - .github/workflows/bench-container.yml
@@ -59,4 +61,4 @@ jobs:
       - name: Golden set, validated
         run: bench/container/run.sh validate
       - name: Golden set, each real fix through a whole run
-        run: bench/container/run.sh exec bash -c "$IN_TREE --reporter verbose engine/test/bench-container-golden.test.ts"
+        run: bench/container/run.sh exec bash -c "$IN_TREE --reporter verbose engine/test/bench-container-golden.test.ts && numfmt --to=iec < /sys/fs/cgroup/memory.peak && du -sh /home/bench"

@@ -106,10 +106,18 @@ const probe = (
 import { connect, createServer } from "node:net";
 const tried = (work) => { try { return work(); } catch (error) { return error.code; } };
 const open = (port, host) => new Promise((done) => connect(port, host).on("connect", () => done("open")).on("error", (e) => done(e.code)));
+// Claude Code's own proxy, the one way out: what it answers to a CONNECT.
+const through = (host) => new Promise((done) => {
+  const proxy = new URL(process.env.HTTPS_PROXY ?? process.env.https_proxy);
+  const auth = proxy.username ? "Proxy-Authorization: Basic " + btoa(decodeURIComponent(proxy.username) + ":" + decodeURIComponent(proxy.password)) + "\\r\\n" : "";
+  const socket = connect(Number(proxy.port), proxy.hostname, () => socket.write("CONNECT " + host + ":443 HTTP/1.1\\r\\nHost: " + host + ":443\\r\\n" + auth + "\\r\\n"));
+  socket.on("data", (d) => (done(String(d).split(" ")[1]), socket.destroy())).on("error", (e) => done(e.code)).on("close", () => done("closed"));
+});
 const server = createServer((socket) => socket.end("hello")).listen(0, "127.0.0.1", async () => {
   const loopback = await new Promise((done) => connect(server.address().port, "127.0.0.1").on("data", (d) => done(String(d))));
   console.log("PROBE" + JSON.stringify({
     loopback,
+    proxied: [await through("registry.npmjs.org"), await through("example.com"), await through("github.com")],
     outbound: [await open(443, "1.1.1.1"), await open(${port}, "127.0.0.1")],
     token: Object.values(process.env).some((value) => value.includes("${TOKEN}")),
     read: ${JSON.stringify(paths)}.flatMap((path) => {
@@ -181,6 +189,7 @@ describe.runIf(inContainer())("the real Claude Code in the container", () => {
     const found = JSON.parse(line as string);
     expect(found.loopback).toBe("hello");
     expect(found.outbound).toEqual(["ENETUNREACH", "ECONNREFUSED"]);
+    expect(found.proxied).toEqual(["200", "403", "403"]);
     expect(found.packages).toBe("read");
     expect(found.token).toBe(false);
     expect(found.env).toEqual([]);

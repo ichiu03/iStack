@@ -1,19 +1,27 @@
 # Smoke run (one case, one repeat, both arms, at most $5)
 
-Not run yet: it needs `CLAUDE_CODE_OAUTH_TOKEN`. Each attempt gets an empty `CLAUDE_CONFIG_DIR`,
-and Claude Code keys its stored login (the macOS Keychain entry too) to that folder, so the
-user's login doesn't carry over (https://code.claude.com/docs/en/authentication, "Credential
-management"). The harness refuses to start without the token.
+The first one ran on macOS on 2026-12-19 and is inconclusive: no packages were preinstalled, graded
+tests couldn't use 127.0.0.1, and the run cap left one arm without its retry. Runs now happen in a
+container (`docs/architecture.md`, "Benchmark container"). Not run there yet.
 
-To run it, the user (in their own terminal):
+To run it, the user, in their own terminal, from the main checkout on `main`:
 
 ```sh
-claude setup-token            # prints a one-year token; it isn't saved anywhere
-export CLAUDE_CODE_OAUTH_TOKEN=<token>
-node engine/src/bench/cli.ts run --cases port-flake --repeats 1 --cap-usd 5 --attempt-usd 2.5 --attempt-minutes 20 --concurrency 1
+brew install orbstack && open -a OrbStack   # once; any Docker engine will do
+claude setup-token                          # prints a token; copy it, it isn't saved anywhere
+bench/container/run.sh run --cases port-flake --repeats 1 --cap-usd 11 --attempt-usd 2.5 --attempt-minutes 20 --concurrency 1
 ```
 
-`--attempt-usd 2.5` keeps both arms' first attempts within the $5 cap (a block starts only when
-the cap covers both at full cap; a retry only when what's left covers it). Then copy the run's
-`results.jsonl`, `run.json` and logs here from `~/.istack/bench/<run-id>/`, after checking them
-for private details.
+`run.sh` asks for the token with a hidden prompt: don't put it on a command line. The run spends at
+most about $10: $2.50 for each of two attempts in each arm. The cap is $11 because an attempt can end
+a message past its own, and at $10 that could refuse one arm its retry. With `--cap-usd 5` a retry would fit for neither or only one, and the report would say
+"Inconclusive".
+
+Then read the report (no container or token needed):
+
+```sh
+node engine/src/bench/cli.ts report --results ~/.istack/bench/<run-id>/results.jsonl
+```
+
+Why an attempt failed is in `grade/<attempt>.log` in that folder. Copy the run's `results.jsonl`,
+`run.json` and logs here only after checking them for private details.

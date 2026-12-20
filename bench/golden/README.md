@@ -36,8 +36,10 @@ A case is immutable once frozen. A fix makes a new case id.
 Before every benchmark run, with no model tokens:
 
 ```bash
-node engine/src/bench/cli.ts validate [--only <id,id>] [--concurrency <n>] [--keep]
+bench/container/run.sh validate [--only <id,id>] [--concurrency <n>] [--keep]
 ```
+
+That is in the container runs happen in; `node engine/src/bench/cli.ts validate` does it without.
 
 Each case gets a throwaway repo in a temp folder (never this checkout or `~/.istack/`) holding
 only its base and fix commits. At the base commit the suite must pass twice and the hidden tests

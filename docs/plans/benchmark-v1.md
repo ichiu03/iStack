@@ -286,7 +286,7 @@ but it can still miss problems that both arms share.
 - [ ] Phase 4: First iStack-vs-control run. Criterion 5. Review: the orchestrator checks the report
   and reads the transcripts of any hard regression. Proof: the report and ledger in
   `docs/proof/benchmark-v1/`. First, the smoke run (`docs/proof/benchmark-v1/smoke/README.md`):
-  inconclusive until the user runs `claude setup-token` and it is run.
+  the first one, on macOS, was inconclusive (see the log); run it again in the container.
 - [ ] Phase 5: Shadow routing. Criterion 6. Review: standard. Proof: `shadow.jsonl` agreement
   table (judge, rules, user), the arm (c) report, and the decision with its numbers.
 
@@ -337,6 +337,13 @@ repeats.
 - `research_notes/iStack software factory landscape/08_measurement_benchmarks.md`
 
 ## Log
+- 2026-12-19: Runs moved into a Linux container (#92): `bench/container/run.sh run`. The first
+  smoke run couldn't mean anything: nothing was preinstalled, graded suites had no 127.0.0.1,
+  and one arm alone was refused its retry by the run cap. Now both arms get the conductor's
+  preinstall, loopback works for agents and graded tests, grading keeps its output, skipped
+  retries are recorded, and the report says "Inconclusive" instead of deciding from such a run.
+  `cli.ts run` refuses outside the container. Grading also no longer runs a git filter that graded
+  code planted in its checkout, which ran outside the sandbox.
 - 2026-12-18: PR #81's review fixed: grading runs install and tests in a macOS `sandbox-exec`
   profile (no reads under the home folders but its own folder, writes only there, network only
   to registry.npmjs.org for install, via a local proxy) and refuses to run without it; the secret
