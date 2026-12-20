@@ -287,6 +287,7 @@ function run(
       else
         reject(new Error(`claude exited ${code}: ${err.trim().split("\n").slice(-2).join(" / ")}`));
     });
+    child.stdin.on("error", () => {}); // claude ended before reading it all: its exit says why
     child.stdin.end(stdin);
   });
 }

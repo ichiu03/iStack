@@ -16,10 +16,10 @@ beforeEach(async () => {
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
-/** A reviewer whose claude runs this shell script. */
-async function claude(script: string) {
+/** A reviewer whose claude runs this shell script, once it has read its brief. */
+async function claude(script: string, read = "cat > /dev/null") {
   const command = join(dir, "claude");
-  await writeFile(command, `#!/bin/sh\ncat > /dev/null\n${script}\n`, { mode: 0o755 });
+  await writeFile(command, `#!/bin/sh\n${read}\n${script}\n`, { mode: 0o755 });
   return claudeReviewer({ command });
 }
 
@@ -50,6 +50,14 @@ describe("a claude that fails", () => {
   ])("%s", async (_name, script, { broken, costUsd }) => {
     const tried = await tryReview(await claude(script), await input());
     expect(tried).toMatchObject({ broken, result: { verdict: "error", costUsd } });
+  });
+
+  it("ends before it has read its brief: a failure like any other", async () => {
+    const { pr, ...rest } = await input();
+    const long = { ...rest, pr: { ...pr, baseRef: "b".repeat(1_000_000) } }; // more than a pipe holds
+    const tried = await tryReview(await claude("echo 'signed out' >&2; exit 1", ""), long);
+    expect(tried).toMatchObject({ broken: true, result: { verdict: "error" } });
+    expect(tried.result.summary).toContain("signed out");
   });
 
   it("isn't there: it cost nothing", async () => {
