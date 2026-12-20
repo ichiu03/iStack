@@ -58,6 +58,17 @@ jobs:
           until curl -s 127.0.0.1:43117 > /dev/null; do sleep 0.2; done
           bench/container/run.sh exec env BENCH_HOST_PORT=43117 bash -c \
             "$IN_TREE --reporter verbose engine/test/bench-container.test.ts engine/test/bench-harness.test.ts engine/test/bench-reasons.test.ts"
+      # The command a real run uses, with a `claude` that fails at once: no model, no real token.
+      - name: A run's records reach the host, and its report blames the harness
+        run: |
+          bench/container/run.sh exec env CLAUDE_CODE_OAUTH_TOKEN=test bash -c '
+            mkdir bin && export PATH="$HOME/bin:$PATH"
+            printf "#!/bin/sh\n[ \"\$1\" = --version ] && echo fake && exit 0\nexit 1\n" > bin/claude && chmod +x bin/claude
+            node iStack/engine/src/bench/cli.ts run --export results --cases port-flake --repeats 1 \
+              --cap-usd 11 --attempt-usd 2.5 --attempt-minutes 20 --concurrency 1'
+          ls ~/.istack/bench/*/ ~/.istack/bench/*/grade
+          node engine/src/bench/cli.ts report --results ~/.istack/bench/*/results.jsonl | tee report.md
+          grep -q "Inconclusive" report.md
       - name: Golden set, validated
         run: bench/container/run.sh validate
       - name: Golden set, each real fix through a whole run
