@@ -13,10 +13,17 @@ import { type RunLimits, readRunLimits } from "../registry.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
 import type { Owner } from "./dispatch.ts";
 import type { IsolationPlaces } from "./isolation.ts";
-import { decideRoute, routingInput } from "./route.ts";
+import { decideRoute, routingInput, toUser } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
-import type { WorkerAdapter, WorkerContext, WorkerOutcome, WorkerRun } from "./worker.ts";
+import {
+  type Fix,
+  Superseded,
+  type WorkerAdapter,
+  type WorkerContext,
+  type WorkerOutcome,
+  type WorkerRun,
+} from "./worker.ts";
 import { WORKERS } from "./workers.ts";
 
 export { prBody } from "./claude-adapter.ts";
@@ -73,6 +80,10 @@ interface Live {
   stopped?: { outcome: Extract<RunOutcome, "killed" | "orphaned">; why: string };
   /** Why the engine couldn't open the PR the run asked for. */
   prError?: string;
+  /** The review it answers, for a fix run. */
+  fix?: Fix;
+  /** Why a fix run's PR moved on without it (Superseded). */
+  superseded?: string;
   started: number;
 }
 
@@ -95,11 +106,14 @@ export async function processStart(pid: number): Promise<string | null> {
 }
 
 /**
- * Whether the engine that owns an attempt still runs: its pid runs a process that started when
+ * Whether the engine that owns an attempt (or a review) still runs: its pid runs a process that started when
  * the owner did. An owner whose start time was never known ("") counts as running while its pid
  * runs, so an unknown start never makes a live engine's runs look orphaned.
  */
-async function ownerRuns({ owner_pid, owner_started }: Attempt): Promise<boolean> {
+export async function ownerRuns({
+  owner_pid,
+  owner_started,
+}: Pick<Attempt, "owner_pid" | "owner_started">): Promise<boolean> {
   const started = await processStart(owner_pid);
   return started !== null && (owner_started === "" || started === owner_started);
 }
@@ -207,6 +221,7 @@ export class Runner {
       title: live.title,
       body,
       hard: live.hard,
+      fix: live.fix,
       log: (...lines) => this.#write(live, ...lines),
       spent: (usd) => {
         live.usd = usd;
@@ -240,6 +255,9 @@ export class Runner {
    */
   async start(attempt: Attempt, ticket: RoutedTicket, body: string): Promise<void> {
     const live = this.#newLive(attempt, ticket.title);
+    if (attempt.fix_pr) {
+      live.fix = this.#withStore((s) => s.pendingFix(attempt.repo, attempt.number)) ?? undefined;
+    }
     this.live.set(id(attempt), live);
     let ended: Promise<void>;
     try {
@@ -369,15 +387,28 @@ export class Runner {
     try {
       pr = await live.work.pr(!live.stopped && !outcome.failure);
     } catch (error) {
-      live.prError = `couldn't open its PR: ${message(error)}`;
-      this.#write(live, live.prError);
-      return null;
+      return this.#noPr(live, error);
     }
     const problem = pr === null ? null : await this.#secretInPr(live, pr);
     if (!problem) return pr;
     live.prError = problem;
     this.#write(live, live.prError);
     return null;
+  }
+
+  /**
+   * Notes why the adapter couldn't open the run's PR or push its fix. Answers null, or the PR of a
+   * fix run that moved on without it (Superseded), which goes back to review.
+   */
+  #noPr(live: Live, error: unknown): number | null {
+    const { fix_pr } = live.attempt;
+    const moved = error instanceof Superseded;
+    const what = fix_pr ? `push to PR #${fix_pr}` : "open its PR";
+    const why = moved ? error.message : `couldn't ${what}: ${message(error)}`;
+    if (moved) live.superseded = why;
+    else live.prError = why;
+    this.#write(live, why);
+    return moved ? (fix_pr ?? null) : null;
   }
 
   /**
@@ -513,8 +544,13 @@ function judge(live: Live, exit: Exit, outcome: WorkerOutcome, pr: number | null
   if (exit.unstarted) return { outcome: "unstarted", reason: why(exit.unstarted) };
   if (live.stopped) return { outcome: live.stopped.outcome, reason: why(live.stopped.why) };
   if (outcome.failure) return { outcome: "failed", reason: why(outcome.failure) };
+  if (live.superseded) return { outcome: "superseded", reason: why(live.superseded) };
   if (pr === null) {
-    return { outcome: "failed", reason: why(live.prError ?? "it ended without asking for a PR") };
+    const asked = live.attempt.fix_pr ? "its fixes to be pushed" : "a PR";
+    return {
+      outcome: "failed",
+      reason: why(live.prError ?? `it ended without asking for ${asked}`),
+    };
   }
   return { outcome: "pr", reason: why("") };
 }
@@ -540,13 +576,12 @@ function nextState(
     return false;
   }
   const failures = store.failedAttempts(repo, number);
-  const what = `attempt ${attempt.attempt} ${end.outcome}: ${end.reason ?? "no reason given"}`;
+  const fixing = attempt.fix_pr ? ` (fixing PR #${attempt.fix_pr})` : "";
+  const what = `attempt ${attempt.attempt}${fixing} ${end.outcome}: ${end.reason ?? "no reason given"}`;
   const routed_at = now.toISOString();
   if (failures >= limits.max_failed_attempts) {
     const reason = `${failures} failed attempts, the most before it comes back to you; ${what}`;
-    const none = { agent: null, model: null, effort: null, minutes: null, usd: null };
-    store.setRoute(repo, number, { ...none, reason, routed_at });
-    store.setState(repo, number, "needs_user", now);
+    toUser(store, ticket, reason, now);
     return true;
   }
   // High effort after a failure that counts; an orphaned or unstarted run wasn't the worker's.

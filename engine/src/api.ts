@@ -265,9 +265,18 @@ export interface EvidencePage {
  * How a run ended: still `running`; `pr` (it asked for a PR, which the engine opened); `failed`
  * (it ended without one, or with an error); `killed` (past its hard time or dollar budget);
  * `orphaned` (the engine stopped or restarted mid-run); `unstarted` (claude never ran: no
- * clone, no `claude`). Only `failed` and `killed` count toward `max_failed_attempts`.
+ * clone, no `claude`); `superseded` (a fix run whose PR was merged, closed or pushed to while it
+ * ran, so nothing of it was pushed). Only `failed` and `killed` count toward `max_failed_attempts`.
  */
-export const RUN_OUTCOMES = ["running", "pr", "failed", "killed", "orphaned", "unstarted"] as const;
+export const RUN_OUTCOMES = [
+  "running",
+  "pr",
+  "failed",
+  "killed",
+  "orphaned",
+  "unstarted",
+  "superseded",
+] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 
 /** One run of a worker on a ticket: an attempt. Times are ISO strings. */
@@ -304,12 +313,31 @@ export interface Attempt {
   pr: number | null;
   /** Dollars so far (API list-price equivalent): from its stream while it runs, then its transcript. */
   usd: number;
+  /**
+   * The PR this run fixes after a review asked for it (its branch is that PR's, and it starts from
+   * its head); null or absent for a run that opens its own.
+   */
+  fix_pr?: number | null;
+}
+
+/** Where the review of a ticket's PR at its current head stands. */
+export interface ReviewView {
+  /** Null while the review runs. Any other verdict moves the ticket out of review. */
+  verdict: "ship" | null;
+  head: string;
+  adapter: string;
+  /** Layer 6's done check after `ship`: ready for the user; null before it has run. */
+  done: boolean | null;
+  /** The done check's reasons, then its flags. */
+  notes: string[];
 }
 
 /** A ticket that is running or in review, with its latest attempt and the end of its log. */
 export interface RunView extends RoutedTicket {
   attempt: Attempt;
   log_tail: string[];
+  /** For a ticket in review: its review, or null while CI hasn't finished on the PR's head. */
+  review: ReviewView | null;
 }
 
 /** The conductor repo's tickets that are running or in review. */
@@ -352,12 +380,14 @@ export interface Runs {
  *     its Attempt once the run has started. 409 when the agent is at its concurrency, the day's
  *     spend has reached `daily_cap_usd`, or the ticket no longer fits its route (issue not open,
  *     agent off, labels changed, no budget), which also sends it back to `awaiting_approval`
- *     with the reason; 503 when this engine runs no workers, or has the sandbox off
+ *     with the reason, or to `in_review` when the PR it was to fix merged or got new commits;
+ *     503 when this engine runs no workers, or has the sandbox off
  * - GET conductorRuns: Runs, the running and in-review tickets with their log tails
  * - POST evidence {pr}: EvidencePage, Layer 6's done check on that PR of the engine's repo, read
- *   from GitHub through gh (no review verdict until the reviewer lands, so never done yet); 400 for
- *   a bad number, 500 with gh's error when it fails. A POST with a JSON body so that no web page
- *   can make the engine run gh with the user's login (a GET could come from an <img>).
+ *   from GitHub through gh, with the conductor's stored verdict and the ticket body the user
+ *   approved when one of its runs opened the PR; 400 for a bad number, 500 with gh's error when
+ *   it fails. A POST with a JSON body so that no web page can make the engine run gh with the
+ *   user's login (a GET could come from an <img>).
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {

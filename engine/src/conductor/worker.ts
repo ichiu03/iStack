@@ -7,7 +7,22 @@ import type { Attempt } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import type { Tokens } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
+import type { ReviewResult } from "../review/result.ts";
 import type { IsolationPlaces } from "./isolation.ts";
+
+/** The review a fix run answers (attempt.fix_pr): its PR, and what the reviewer found at `head`. */
+export interface Fix {
+  pr: number;
+  /** The PR's head the review judged, and the commit the run must start from. */
+  head: string;
+  review: ReviewResult;
+}
+
+/**
+ * Thrown by `pr()` for a fix run whose PR was merged, closed or pushed to while it ran: nothing
+ * was pushed, the ticket goes back to review, and it isn't the worker's failure.
+ */
+export class Superseded extends Error {}
 
 /** What the engine gives a run's adapter, besides the attempt. */
 export interface WorkerContext {
@@ -17,6 +32,11 @@ export interface WorkerContext {
   body: string;
   /** `hard_multiplier`: the run is stopped at its soft budget times this. */
   hard: number;
+  /**
+   * Set for a fix run. `attempt.branch` is then the PR's own branch: start from its head, and push
+   * only a fast-forward of it. Open no second PR.
+   */
+  fix?: Fix;
   /** Appends lines to the run's log. */
   log(...lines: string[]): void;
   /** The run's dollars so far (API list-price equivalent), as the adapter learns them. */
@@ -89,6 +109,10 @@ export interface WorkerRun {
    * object scanned for secrets, its history descending from the base, within PUSH_LIMITS. The
    * Runner then scans the PR's diff and body as GitHub shows them (findSecret) and fails the run
    * on a hit, whatever the adapter did.
+   *
+   * For a fix run (`attempt.fix_pr`), the PR is that one, and only if the run pushed to it: null
+   * when `opened` is false or it pushed nothing; `Superseded` when the PR is no longer open at the
+   * commit the run started from.
    */
   pr(opened: boolean): Promise<number | null>;
   /** Removes its isolation; answers what couldn't be removed, or null. */
