@@ -58,7 +58,7 @@ for name,where,subs,test,pat in [m for m in M if only in m[0]]:
         v=[RUN,'exec','env','BENCH_HOST_PORT=43117','BENCH_HOST_OPEN_PORT=43119','bash','-c','cp -r iStack tree && cd tree && '+shlex.join(v)]
     if where=='check': v=[RUN,'check']
     if sys.argv[1:]!=['check']:
-        r=subprocess.run(v,capture_output=True,text=True)
+        r=subprocess.run(v,capture_output=True,text=True,timeout=900)
         out=re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr)
         n=([None]+list(re.finditer(r'Tests  .*',out)))[-1]
         caught = r.returncode!=0 and n and ('failed' in n.group(0) or where=='check')

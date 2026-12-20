@@ -56,7 +56,7 @@ if [ "$command" = check ]; then
   command -v node >/dev/null || fail "The check needs node on this machine."
   port_file="$(mktemp)"
   node -e 'const s = require("node:http").createServer((_, r) => r.end("check"));
-    s.listen(0, "127.0.0.1", () => console.log(s.address().port));' >"$port_file" &
+    s.listen(0, "127.0.0.1", () => console.log(s.address().port));' >"$port_file" 2>/dev/null &
   server=$!
   trap 'kill "$server" 2>/dev/null; rm -f "$port_file"' EXIT
   for _ in $(seq 100); do [ -s "$port_file" ] && break; sleep 0.1; done
