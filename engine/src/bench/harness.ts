@@ -150,10 +150,11 @@ function checksLine(graded: Graded, usd: number): string {
   return `${checks}, $${usd.toFixed(2)}${leak}${grading}`;
 }
 
-/** What a review came to and cost, for the run's output. */
-function reviewLine({ verdict, failure, cost }: Reviewed): string {
+/** What a review came to and cost, for the run's output; `maxUsd`, what it was reserved at. */
+function reviewLine({ verdict, failure, cost }: Reviewed, maxUsd: number): string {
   const usd = cost ? `, ${cost.known ? "" : "at most "}$${cost.usd.toFixed(2)}` : "";
-  return `${failure ?? `review ${verdict}`}${usd}`;
+  const over = cost && cost.usd > maxUsd ? `, over its $${maxUsd.toFixed(2)} maximum` : "";
+  return `${failure ?? `review ${verdict}`}${usd}${over}`;
 }
 
 /** Runs the benchmark and answers what it did. */
@@ -226,11 +227,13 @@ class Harness {
     const blocks: Block[] = [];
     for (const golden of o.cases) {
       const caps = ticketCaps(golden, o.routing, o.hardMultiplier);
+      if (!caps) {
+        skipped.push(`${golden.id}: its size ${golden.size} has no budget`);
+        continue;
+      }
       const reviewUsd = this.reviewMax(golden);
-      if (!caps) skipped.push(`${golden.id}: its size ${golden.size} has no budget`);
-      else
-        for (let repeat = 1; repeat <= o.repeats; repeat++)
-          blocks.push({ golden, repeat, caps, reviewUsd });
+      for (let repeat = 1; repeat <= o.repeats; repeat++)
+        blocks.push({ golden, repeat, caps, reviewUsd });
     }
     await mkdir(o.runDir, { recursive: true, mode: 0o700 });
     const order = shuffle(blocks, this.random);
@@ -401,7 +404,8 @@ class Harness {
     this.say(`${nameOf(key)}: ${ok ? "asked for a PR" : reason}; ${checksLine(graded, usage.usd)}`);
     const failure = harnessError(ran, graded, usage.usd);
     const review = await this.review(block, ran, graded, failure);
-    if (review.failure || review.cost) this.say(`${nameOf(key)}: ${reviewLine(review)}`);
+    if (review.failure || review.cost)
+      this.say(`${nameOf(key)}: ${reviewLine(review, block.reviewUsd)}`);
     const result = this.resultLine(key, ran, graded, usage, failure ?? review.failure, review);
     await appendLine(this.file.ledger, this.ledgerRow(golden, ran, graded, usage));
     await appendLine(this.file.results, result);

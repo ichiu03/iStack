@@ -398,7 +398,10 @@ process calls the engine.
   retry reserves a review per attempt at it, beside the attempts' caps, so a block starts only if
   the cap covers its attempts and their reviews. Review dollars are spent from the run's cap,
   never an arm's `usd` (ticket caps included); a review of unknown cost counts as its maximum. A
-  stop aborts the signal a running review was given, waits for it, and starts no new one.
+  stop aborts the signal a running review was given, waits for it, and starts no new one. A
+  review runs inside its attempt: its attempt's cap stays reserved and its session stays live
+  (other attempts' sandboxes deny its temp folder) until the review ends; one that spends more
+  than its maximum is spent as it is, and the run's output says so.
 
 ## Benchmark results
 - `results.jsonl` beside a bench run's own ledger, never in the repo (the synthetic dry run in

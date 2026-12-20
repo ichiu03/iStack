@@ -208,7 +208,7 @@ describe("reviews that fail, and what reviews cost", () => {
       usd: "unknown",
     }),
     "adder.istack.r2.a1": () => ({ verdict: "maybe", usd: 0.25 }) as unknown as Review,
-    "adder.control.r2.a1": () => ({ verdict: "ship", usd: 0.75 }),
+    "adder.control.r2.a1": () => ({ verdict: "ship", usd: 1.75 }),
   };
   const judged = judge((name) => (answers[name] as () => Review)(), 1.5);
   let ran: Awaited<ReturnType<Awaited<ReturnType<typeof world>>["run"]>>;
@@ -251,8 +251,9 @@ describe("reviews that fail, and what reviews cost", () => {
         review_usd: 0.25,
         review_usd_unknown: undefined,
       });
+      expect(out).toContain("adder control r2 a1: review ship, $1.75, over its $1.50 maximum");
       expect(cost("adder.control.r2.a1")).toEqual({
-        review_usd: 0.75,
+        review_usd: 1.75,
         review_usd_unknown: undefined,
       });
       expect(out).toContain(
@@ -262,11 +263,11 @@ describe("reviews that fail, and what reviews cost", () => {
       const arms = attempts.reduce((sum, a) => sum + a.usd, 0);
       for (const a of attempts) expect(a.usd).toBeLessThan(0.1);
       const spent = Number(/^4 attempts, \$(\d+\.\d\d)/m.exec(summary)?.[1]);
-      expect(spent).toBeCloseTo(arms + 4, 2);
+      expect(spent).toBeCloseTo(arms + 5, 2);
       const text = report(lines);
       expect(text).toContain(`| total | 4 | $${arms.toFixed(2)} |`);
       expect(text).toContain(
-        `Reviews: $4.00 over 4 reviews, 2 of unknown cost counted at their maximum. They are the cost of measuring, not of shipping, so they are in none of the arms' dollars above; with them the attempts and reviews cost $${(arms + 4).toFixed(2)}.`,
+        `Reviews: $5.00 over 4 reviews, 2 of unknown cost counted at their maximum. They are the cost of measuring, not of shipping, so they are in none of the arms' dollars above; with them the attempts and reviews cost $${(arms + 5).toFixed(2)}.`,
       );
     },
     TIMEOUT,
@@ -351,11 +352,14 @@ describe("stopping a run", () => {
           }),
       );
       const stop = new AbortController();
+      let atStop: unknown[] = [];
       const { attempts, lines, out } = await run(judged, {}, stop.signal, (line) => {
         if (!line.startsWith("adder istack r1 a2: asked for a PR")) return;
-        expect([judged.calls, ended]).toEqual([["adder.control.r1.a1"], false]);
+        atStop = [[...judged.calls], ended];
         stop.abort();
       });
+      // When the run was stopped, the control's review was running and hadn't ended.
+      expect(atStop, out).toEqual([["adder.control.r1.a1"], false]);
       expect(ended).toBe(true);
       expect(judged.calls).toEqual(["adder.control.r1.a1"]);
       expect(named(attempts, "adder.control.r1.a1"), out).toMatchObject({
