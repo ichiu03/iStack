@@ -35,8 +35,9 @@ process calls the engine.
   checks and push of its branch), `secrets.ts` (the secret scan of what a run pushes),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
   `brief.ts` (the worker's brief), `reviews.ts` (`Reviews`: the watch that has each in-review PR
-  reviewed), `verdict.ts` (what a verdict does to its ticket), `review-rows.ts` (the `reviews`
-  table), `cli.ts` (`pnpm conductor sync|route|check`).
+  reviewed), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
+  review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
+  `reviews`, `review_pauses` and `review_waits` tables), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
@@ -216,7 +217,7 @@ process calls the engine.
 - Approval view: `app/static/index.html`, `app/src/approvals.ts`, `app/src/inspector.ts`,
   `engine/src/server.ts`
   (`GET /conductor/queue`; `POST /conductor/approve`, `/unapprove`, `/reassign`, `/effort`,
-  `/send-back`, `/requeue`), `engine/src/conductor/approval.ts`. Sync runs sync then route.
+  `/send-back`, `/requeue`, `/review-again`), `engine/src/conductor/approval.ts`. Sync runs sync then route.
   Tickets show as cards along the line's stations (Needs a yes, Approved, Running, In review)
   with Needs you as a siding; each card keeps its own controls, so the inspector holds no
   buttons (two buttons with one name would break the e2e locators). Keys: J/K move the
@@ -413,8 +414,12 @@ process calls the engine.
   its issue is used only if it still has the approved hash.
 - `reviews` (migration 6), one per ticket and PR head, keyed by `(repo, number, head)`: the attempt,
   `pr`, `adapter`, the owner engine, `verdict` and `result` (the `ReviewResult`; null while it
-  runs), `usd`, the rendered `comment` and its `comment_id` (null until posted), `stale`, `counted`
-  (0 once requeued), and the done check after `ship` (`done`, `notes`, `checked_at`).
+  runs), `usd`, the part of it that is a `charge` for a review still open, `failures` (paid runs
+  that came to nothing), the reviewer's `pid` and `pid_started`, the rendered `comment` and its
+  `comment_id` (null until posted), `stale`, `counted` (0 once requeued or sent back for another
+  review), and the done check after `ship` (`done`, `notes`, `checked_at`).
+- `review_pauses` (migration 6), one per repo while its automatic reviews are paused: why and when.
+  `review_waits` (migration 6), one per ticket in review: why its review hasn't started.
 - GitHub: the conductor works on the `repo: owner/name` in `.istack/agents.yaml` (read by the
   engine at start and by `pnpm conductor` and `pnpm ledger record` per run), and every gh call,
   the ledger's included, names it with `-R`, so the folder gh runs in never matters. gh is
@@ -505,8 +510,9 @@ process calls the engine.
   | `approved` | `awaiting_approval` | the user un-approves it (3), or rerouted before it starts, e.g. its agent was switched off (4) |
   | `running` | `in_review` | the run's branch has a PR, however it ended (4) |
   | `in_review` | `awaiting_approval` | a `fix` verdict: a run on the same PR, at high effort |
-  | `in_review` | `needs_user` | the `fix` past `max_review_rounds`, `block` or `error` |
-  | `awaiting_approval` | `in_review` | the PR it would fix merged or got commits its review never saw |
+  | `in_review` | `needs_user` | the `fix` past `max_review_rounds`, `block` or `error`; its PR was closed unmerged, or holds a secret |
+  | `awaiting_approval` | `in_review` | the PR it would fix merged or got commits its review never saw, or CI, whose failure asked for the fix, now passes |
+  | `needs_user` | `in_review` | the user's Review again, while its PR is open; or its PR merged (then `merged`, in one transaction) |
   | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, at high effort after a failed or killed run (4) |
   | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
   | `in_review` | `merged` | the review watch saw its PR merged |
@@ -519,8 +525,6 @@ process calls the engine.
   - `github` is separate from `state`, and sync never changes `state`. Routing acts on it: a `new`
     ticket that isn't `open` is not routed, and an `awaiting_approval` or `approved` one is
     withdrawn to `new`. A run checks it again as it starts. `running` and `in_review` ignore it.
-  - Not yet (phase 5): a PR closed unmerged (its ticket stays `in_review`), and a PR merged while
-    its ticket is `needs_user` (nothing watches those).
 
 ## Runs
 - The worker port (`worker.ts`): every agent runs through a `WorkerAdapter`, whose `run` gives a
@@ -544,7 +548,8 @@ process calls the engine.
   route has no agent, the agent can't take work, its labels changed since routing, or its size
   has no budget, it goes back to `awaiting_approval` with "not started: <why>" on its reason
   (409). Concurrency (`concurrency` per agent in `agents.yaml`, counting `running` attempts) and
-  `daily_cap_usd` (attempts' and reviews' `usd` since local midnight, live runs included) answer
+  `daily_cap_usd` (attempts' and reviews' `usd` since local midnight, live runs included, a review
+  that is running at its whole budget) answer
   409 and leave it `approved`. Otherwise it writes the attempt, owned by this engine (its pid
   and `ps -o lstart` start time, in UTC), and moves the ticket to `running`. 503 when the engine
   runs no workers (an engine started without them, as some tests do), or runs with the sandbox
@@ -604,7 +609,8 @@ process calls the engine.
   data. The push is a fast-forward with `--force-with-lease` on the reviewed commit, so it neither
   overwrites a push made meanwhile nor recreates a branch deleted by a merge; then
   `gh pr edit --body-file` updates the body. If the PR merged, closed or moved, nothing is pushed,
-  the outcome is `superseded` (not a failure) and the ticket goes back to review.
+  the outcome is `superseded` (not a failure) and the ticket goes back to review. A fix that CI
+  asked for isn't started once CI passes on that commit: the ticket goes back to review.
   - The PR's tree was written by an earlier worker, so what the engine does outside the sandbox
     can't trust it: no pre-install when the PR changes a file pnpm reads, adds a link or holds a
     `node_modules` (`unsafeToInstall`), and `AGENTS.md` comes from the default branch.
@@ -756,27 +762,50 @@ process calls the engine.
   reviews one PR of the registry's repo and prints the `ReviewResult` as JSON, by hand.
 - In the conductor (`Reviews`, `conductor/reviews.ts`): the engine polls gh at start and every 30 s
   for each `in_review` ticket's PR, and runs the adapter `review.adapter` names (`review:` in
-  `.istack/agents.yaml`, read for each review; also `max_review_rounds`, `concurrency` and the
-  budgets by size). It waits while CI is pending or missing.
+  `.istack/agents.yaml`, read at each poll; also `enabled`, `max_review_rounds`, `concurrency` and
+  the budgets by size). It waits while CI is pending, cancelled or missing.
+  - Off (`enabled: false`, as the repo ships it): no review starts, CI red included, and nothing is
+    posted. A merged or closed PR is still noticed. In review says so (`Runs.reviews`).
+    The packaged app reads the `agents.yaml` in its own bundle, so set it before `pnpm package`.
   - Once per head: `claimReview` writes the `reviews` row in one transaction, and only for a ticket
     in review, with no review running and no standing verdict on that head. So two engines never
-    review one ticket at once; a row whose owner engine is gone is discarded and run again.
-  - A new head aborts a running review (its cost is kept, its verdict never used), marks a finished
-    one stale in the store and in the comment, and is reviewed once CI has run on it. The head is
-    read again after the reviewer answers, before anything is recorded.
+    review one ticket at once. A row whose owner engine is gone is discarded and run again, after
+    killing the reviewer it left (`pid`, only if that process still has the start time stored).
+  - Before the claim: the limits, the routing rules a verdict needs, and a secret scan of the PR's
+    diff and body, whoever pushed the head. A secret sends the ticket to `needs_user`. Anything
+    that can't be read only waits.
+  - A new head aborts a running review (its verdict is never used), marks a finished one stale in
+    the store and in the comment, and is reviewed once CI has run on it. The head and CI are read
+    again as the input is gathered, and the head after the reviewer answers.
   - Verdict (`applyVerdict`), recorded and acted on in one transaction, then the comment is posted
     (retried each poll until it is): `ship` stays `in_review` and runs the done check, again every
     5 minutes until it passes; `fix` goes to `awaiting_approval`; `block` and `error` to
-    `needs_user`. CI red is a `fix` and counts as a round, though no reviewer ran. Fix rounds don't
-    count toward `max_failed_attempts`; a fix run that fails does.
+    `needs_user`. CI red is a `fix` and counts as a round, though no reviewer ran; if CI is re-run
+    to green on that commit before the fix starts, the round is withdrawn and the head reviewed.
+    Fix rounds don't count toward `max_failed_attempts`; a fix run that fails does.
   - The reason on a `fix` holds counts only, never the reviewer's words; `block` and `error` carry
     the summary through `plain`.
   - Criterion 7: one issue comment is everything a review writes to GitHub. A review that ends in
     `needs_user` therefore adds no `status:needs-user` label, unlike a run that failed.
-  - A review's cost counts toward the daily cap (a capped review waits) but has no ledger row. The
-    cap is checked as a review starts, so one can end past it by its own budget.
-  - Input that can't be gathered is tried again at the next poll; the third failure on a head is an
-    `error`. gh failing on the PR itself only waits.
+  - Money: a claim charges the review's whole budget to the day, so reviews running at once see
+    each other, and one that would pass the daily cap waits. The real cost replaces the charge
+    when the review ends, however it ends; a reviewer that was killed or never said what it cost
+    keeps the charge. A reviewer may overrun its own budget a little, and then the cap. Reviews
+    have no ledger row.
+  - A paid review whose result can't be recorded, or whose engine died, is a failure of that head.
+    After 2 the reviewer isn't run on it again: the review ends as `error`. A failure before the
+    reviewer ran costs nothing and only waits, for 5 minutes.
+  - Pause: a reviewer that couldn't review at all (signed out, plan limit, unknown model, no
+    `claude`) would fail every ticket, so it pauses the repo's reviews and leaves the ticket
+    `in_review`, with no comment. `tryReview` calls a failure `broken` unless the review was
+    stopped, ran out of time or budget, or answered off the schema (`ReviewFailure.ofThisReview`).
+    An `adapter` no one has pauses too. CI red still goes back as a `fix`. The app shows why, and
+    Resume reviews (`POST /conductor/resume-reviews`) ends it. Each engine start also gets one
+    try: one review runs, and if the reviewer works the pause ends.
+  - Review again (`POST /conductor/review-again`, the user's only): `needs_user` to `in_review`
+    while the PR is open, with its earlier reviews, fix rounds and failures no longer counted.
+  - Why a review hasn't started (the cap, gh failing, a PR with conflicts, which CI won't run on)
+    is kept in `review_waits` and shown on the ticket's card.
 - Input (`gatherInput`): `gh pr view`; the ticket from the issue the body closes (`Closes #N`),
   its "Done criteria" checklist numbered `C1`, `C2`, ...; CI's latest run of `ci.yml` (by file,
   not name) on the head with its jobs and steps (`green` only on `success`); `test-guard` from the
@@ -798,7 +827,8 @@ process calls the engine.
   `REVIEWER_OUTPUT_SCHEMA`, criteria are lined up with the ticket's (missing ones `not-judged`),
   findings get `inDiff`, and the verdict rule applies: an adapter's `block` stands; any blocker,
   major or unmet criterion makes `ship` into `fix`. Any throw, timeout or schema failure is
-  `error`, never `ship`.
+  `error`, never `ship`. `costUsd` is null when a reviewer ran and didn't say, 0 only when it
+  never started.
 - Claude adapter (`claude.ts`): `claude -p --output-format json --restricted --tools
   Read,Glob,Grep --permission-mode dontAsk --permission-prompts none --strict-mcp-config
   --disable-slash-commands --settings <reviewerSettings> --add-dir <clone> --json-schema
@@ -828,8 +858,9 @@ process calls the engine.
   own issue. Before a push the adapter scans every object for secrets and checks the history
   descends from the base. Whatever the adapter did, the Runner scans the PR's diff and body as
   GitHub shows them (`gh pr diff`, `gh pr view`) and fails the run on a hit, so the ticket never
-  goes to `in_review`; a PR gh can't show fails the run too (fail closed: an unscanned PR is
-  never reviewed).
+  goes to `in_review`. A PR gh can't show in 3 tries fails the run too.
+- No reviewer gets a PR that wasn't scanned: the review watch scans it again (`secretInPr`) before
+  every review, since a fix run's PR is already open and the user can push to it.
 - The engine owns state; the app never reads or writes the settings file itself.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
@@ -880,7 +911,8 @@ process calls the engine.
   `workflow_run` fires only for workflow files on the default branch, so a change to `proof.yml`
   can't run from its own PR.
 - Tests never touch the real `~/.istack/`: they set `ISTACK_SETTINGS`, `ISTACK_ENGINE_PORT`,
-  `ISTACK_LEDGER` and `ISTACK_DB`, or pass the paths in. They fake `gh` (`test-support/github-fake.ts`).
+  `ISTACK_LEDGER` and `ISTACK_DB`, or pass the paths in (`ISTACK_REGISTRY` names another
+  `agents.yaml`). They fake `gh` (`test-support/github-fake.ts`).
   They never start a real `claude`: run tests put `test-support/fake-claude.ts` first on PATH,
   with `CLAUDE_CONFIG_DIR` in a temp folder and `ISTACK_REMOTE_URL` naming a temp bare repo as
   the repo's origin.

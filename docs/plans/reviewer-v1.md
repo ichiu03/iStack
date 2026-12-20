@@ -139,9 +139,14 @@ in_review --(merged by the user or orchestrator)--> merged
   reworked tickets to the user after one fix and one flake. Fix rounds get their own cap,
   `max_review_rounds: 2` in `agents.yaml`; the third `fix` verdict sends the ticket to
   `needs_user`. A fix run that fails or is killed counts toward `max_failed_attempts` as today.
-- **Block and error:** `needs_user` with the verdict's reason. The engine already labels the issue
-  `status:needs-user` there (PR #39, plain code); the reviewer adds and removes no labels, on the
-  issue or the PR.
+- **Block and error:** `needs_user` with the verdict's reason, and no label on the issue or the PR.
+  Assumption made when wiring it: this section first let the engine add `status:needs-user` here,
+  as it does when a run fails, but criterion 7 says nothing from a review sets a label. Criterion 7
+  wins.
+- **Off until the user turns it on:** `review.enabled` in `agents.yaml`, `false` as shipped.
+- **A reviewer that can't review at all** (signed out, plan limit, unknown model) is no verdict on
+  the ticket: automatic reviews pause, tickets stay `in_review`, and the user resumes.
+- **Back from `needs_user`:** the user's Review again, while the PR is open.
 
 ### 4. Layer 6's done check
 Plain code in the engine (no model), run after a `ship` verdict and shown on the evidence page.
