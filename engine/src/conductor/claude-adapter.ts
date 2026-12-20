@@ -57,7 +57,7 @@ export const command = async (file: string, args: string[], env: NodeJS.ProcessE
   (await promisify(execFile)(file, args, { env, cwd, timeout: 120_000 })).stdout;
 
 /** Signals each pid, and each as a process group; one that is gone, or not ours, is skipped. */
-function signal(pids: number[], name: NodeJS.Signals, groups: number[] = []): void {
+export function signal(pids: number[], name: NodeJS.Signals, groups: number[] = []): void {
   for (const target of [...pids, ...groups.map((pid) => -pid)]) {
     try {
       process.kill(target, name);
@@ -91,8 +91,39 @@ async function isRealFolder(path: string): Promise<boolean> {
   return (await realpath(path).catch(() => null)) === join(parent, basename(path));
 }
 
+/**
+ * Kills what a run left running: its process tree (`tree`, SIGKILL), and any process of this user
+ * with a file or folder open in `dirs` (`lsof +D`), which finds a daemon that left the tree. Only
+ * folders that are still the real folders at those paths (a worker could swap one for a link to
+ * `/`, and lsof would list every process), and only on lsof's own answer (exit 0, or 1 for none),
+ * never a timeout's partial one. Answers how many it killed by lsof's answer. Best effort: a
+ * process that holds nothing there survives until runs get a container.
+ */
+export async function sweep(dirs: string[], tree: number[] = []): Promise<number> {
+  if (tree.length) signal(tree, "SIGKILL", tree);
+  const real = await realFolders(dirs);
+  if (!real.length) return 0;
+  const folders = real.flatMap((dir) => ["+D", dir]);
+  // One lsof for every folder, the user's own processes only, no name lookups: lsof reads
+  // every process's files, which takes seconds on a busy machine.
+  const user = ["-a", "-u", String(process.getuid?.() ?? "")];
+  const lsof = ["-t", "-n", "-P", "-w", ...user, ...folders];
+  const pids = await promisify(execFile)("lsof", lsof, { timeout: 15_000 }).then(
+    (out) => out.stdout,
+    (error) => (error.code === 1 && !error.killed ? String(error.stdout ?? "") : ""),
+  );
+  // A folder swapped for a link while lsof ran: its answer may name anything, so drop it.
+  if ((await realFolders(real)).length !== real.length) return 0;
+  const found = pids
+    .split("\n")
+    .map(Number)
+    .filter((one) => one && one !== process.pid);
+  signal(found, "SIGKILL");
+  return found.length;
+}
+
 /** Every process below `pid`, by parent pid: Claude Code's Bash commands sit in other groups. */
-async function descendants(pid: number): Promise<number[]> {
+export async function descendants(pid: number): Promise<number[]> {
   const table = await command("ps", ["-A", "-o", "pid=", "-o", "ppid="], process.env).catch(
     () => "",
   );
@@ -370,41 +401,17 @@ class ClaudeRun implements WorkerRun {
 
   /**
    * Kills what the run left running before anything of it is read: anything in claude's group,
-   * its tree's SIGKILL now, and any process with a file or folder open in its clone or temp
-   * folder (`lsof +D`), which finds a daemon that left the tree. Only folders that are still the
-   * real folders at those paths (the worker could swap one for a link to `/`, and lsof would list
-   * every process), and only on lsof's own answer (exit 0, or 1 for none), never a timeout's
-   * partial one. Best effort: a process that holds nothing there survives until runs get a
-   * container.
+   * its tree's SIGKILL now, and (sweep) any process with a file or folder open in its clone or
+   * temp folder.
    */
   async settle(): Promise<void> {
     const pid = this.#child?.pid;
     if (pid) signal([], "SIGTERM", [pid]); // anything it left running in its group
     this.kill();
     const { attempt } = this.#context;
-    const real = await realFolders([
-      attempt.worktree,
-      runTemp(attempt.log),
-      claudeTemp(attempt.session),
-    ]);
-    if (!real.length) return;
-    const dirs = real.flatMap((dir) => ["+D", dir]);
-    // One lsof for both folders, the user's own processes only, no name lookups: lsof reads
-    // every process's files, which takes seconds on a busy machine.
-    const user = ["-a", "-u", String(process.getuid?.() ?? "")];
-    const lsof = ["-t", "-n", "-P", "-w", ...user, ...dirs];
-    const pids = await promisify(execFile)("lsof", lsof, { timeout: 15_000 }).then(
-      (out) => out.stdout,
-      (error) => (error.code === 1 && !error.killed ? String(error.stdout ?? "") : ""),
-    );
-    // A folder swapped for a link while lsof ran: its answer may name anything, so drop it.
-    if ((await realFolders(real)).length !== real.length) return;
-    const found = pids
-      .split("\n")
-      .map(Number)
-      .filter((one) => one && one !== process.pid);
-    if (found.length) this.#context.log(`killed ${found.length} process(es) it left running`);
-    signal(found, "SIGKILL");
+    const dirs = [attempt.worktree, runTemp(attempt.log), claudeTemp(attempt.session)];
+    const found = await sweep(dirs);
+    if (found) this.#context.log(`killed ${found} process(es) it left running`);
   }
 
   /** An error it reported, else a non-zero exit; and what it was denied. */

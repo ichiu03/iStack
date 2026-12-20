@@ -1,7 +1,8 @@
 # AGENTS.md
 
 Rules for any agent working on iStack (Claude Code, Codex, others). A worker gets its ticket plus
-this file, nothing else. Keep it short: a rule earns a line only after a repeated mistake, and each
+this file, nothing else. In a conductor run, the brief's "This run" section overrides this file:
+the engine has already installed the packages, and it pushes and opens the PR from your outbox. Keep it short: a rule earns a line only after a repeated mistake, and each
 rule says when it applies and why.
 
 ## Map
@@ -16,7 +17,7 @@ rule says when it applies and why.
 
 ## Commands
 Run all four before you push; CI runs the same ones.
-- `pnpm install`, then `pnpm test` (unit, plus Alfred's shell tests), `pnpm lint` (Biome and
+- `pnpm install` (not in a conductor run), then `pnpm test` (unit, plus Alfred's shell tests), `pnpm lint` (Biome and
   `tsc`), `pnpm dupes` (duplicate code; any clone fails), `pnpm e2e` (builds, then drives the
   Electron app).
 - Tests must never touch the real `~/.istack/`: set `ISTACK_SETTINGS`, `ISTACK_DB` and

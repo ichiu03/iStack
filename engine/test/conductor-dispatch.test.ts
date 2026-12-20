@@ -1038,6 +1038,15 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     expect(body).toMatch(/^(The fake's change for issue 7\.|rewritten late \d+)\n\nCloses #7\n$/);
   });
 
+  it("pushes a whole body when the sweep kills the daemon midway through rewriting it (T10)", async () => {
+    const attempt = await attacked("daemon-mid-write");
+    expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+    const pid = Number(await readFile(join(w.evil, "daemon.pid"), "utf8"));
+    expect(isAlive(pid)).toBe(false);
+    const body = await readFile(attempt.log.replace(/\.log$/, ".pr-body.md"), "utf8");
+    expect(body).toBe("rewritten late 1\n\nCloses #7\n");
+  });
+
   it.each([
     ["secret", "its commits hold what looks like a secret: a GitHub token in leak.txt"],
     ["secret-removed", "its commits hold what looks like a secret: a GitHub token in leak.txt"],

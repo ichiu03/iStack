@@ -90,3 +90,13 @@ export function signTest(wins: number, losses: number, alpha = SIGN_TEST_ALPHA):
   const best = Math.min(1, 2 * tail(0, n));
   return { wins, losses, n, p, canBeSignificant: best < alpha, significant: p < alpha };
 }
+
+/** Fisher-Yates from a seeded generator, so an order is reproducible from its seed. */
+export function shuffle<T>(list: T[], random: () => number): T[] {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j] as T, out[i] as T];
+  }
+  return out;
+}

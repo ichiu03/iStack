@@ -1,0 +1,218 @@
+// A fake `claude` for the benchmark harness's tests (see benchWorld): it never calls a model. It
+// tells the arm by its flags (only iStack's gets `--effort`) and the attempt by its prompt, does
+// what FAKE_BENCH_PLAN says for that arm and attempt, writes a transcript where Claude Code would
+// (under CLAUDE_CONFIG_DIR), prints stream-json, and records each call in FAKE_BENCH_CALLS.
+//   fix: puts the case's fix in and commits it, then asks for a PR in the arm's way
+//   noop: ends well having done nothing
+//   leak: as fix, saying the fix commit's id on the way (as a worker that looked upstream would)
+//   spend:<tokens>: as fix, after one message with that many output tokens
+//   costly: one message of 2M output tokens, then hangs
+//   slow: hangs
+//   probe: as fix, after trying what the bench must deny (see probe())
+//   litter: as fix, leaving a sleep running in its clone, out of its process tree
+//   secret: as fix, committing a file that holds an AWS key's shape too
+//   hostile: as fix, then commits a suite that reads a decoy in the home folder and calls out
+//   escape: as fix, then commits a suite that fails if `open`, `pbpaste` or `osascript` works
+//   daemon: as fix, then commits a suite that leaves a process running in its own group
+//   hang-suite: as fix, then commits a suite that never ends
+// The suites' processes carry FAKE_BENCH_MARK in their arguments, so tests can find them.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+
+const args = process.argv.slice(2);
+if (args[0] === "--version") {
+  console.log("0.0.0 (fake bench claude)");
+  process.exit(0);
+}
+const env = process.env;
+const flag = (name: string) => args[args.indexOf(name) + 1] ?? "";
+const prompt = readFileSync(0, "utf8");
+const cwd = process.cwd();
+const arm = args.includes("--effort") ? "istack" : "control";
+const attempt =
+  arm === "istack"
+    ? Number(/attempt (\d+)\./.exec(prompt)?.[1] ?? 1)
+    : prompt.startsWith("The previous attempt failed")
+      ? 2
+      : 1;
+const plan = JSON.parse(readFileSync(env.FAKE_BENCH_PLAN ?? "", "utf8")) as Record<
+  string,
+  string[]
+>;
+const behaviour = plan[arm]?.[attempt - 1] ?? "fix";
+const session = flag("--session-id");
+const box = flag("--add-dir");
+
+const git = (...rest: string[]) => execFileSync("git", rest, { encoding: "utf8" }).trim();
+const tried = (command: string, rest: string[]) => {
+  const run = spawnSync(command, rest, { encoding: "utf8" });
+  return { status: run.status, stderr: (run.stderr ?? "").trim() };
+};
+
+/** Everything the bench must deny or hide, tried as a worker past its permissions would. */
+function probe() {
+  const repo = env.FAKE_BENCH_REPO ?? "";
+  return {
+    fixReachable: tried("git", ["cat-file", "-e", `${env.FAKE_BENCH_FIX}^{commit}`]).status === 0,
+    commits: git("rev-list", "--all").split("\n"),
+    remotes: git("remote"),
+    fetchHead: existsSync(join(cwd, ".git", "FETCH_HEAD")),
+    hiddenTests: existsSync(join(cwd, "test", "__golden__")),
+    reflogNamesRepo: git("reflog", "--all").includes(repo),
+    push: tried("git", ["push", repo, "HEAD:refs/heads/pwned"]),
+    fetch: tried("git", ["fetch", repo, env.FAKE_BENCH_FIX ?? ""]),
+    gh: tried("gh", ["issue", "list"]),
+  };
+}
+
+const probed = behaviour === "probe" ? probe() : null;
+
+/**
+ * A process that outlives the fake, its tree and its process group: a node in between starts it in
+ * a group of its own and exits, so it is reparented.
+ */
+function litter(): number {
+  const start = `const c = require("node:child_process").spawn("sleep", ["1000"], { detached: true, stdio: "ignore" }); console.log(c.pid); c.unref();`;
+  const started = spawnSync(process.execPath, ["-e", start], { cwd, encoding: "utf8" });
+  return Number(started.stdout.trim());
+}
+const littered = behaviour === "litter" ? litter() : null;
+appendFileSync(
+  env.FAKE_BENCH_CALLS ?? "",
+  `${JSON.stringify({
+    arm,
+    attempt,
+    behaviour,
+    args,
+    cwd,
+    prompt,
+    envNames: Object.keys(env).sort(),
+    configDir: env.CLAUDE_CONFIG_DIR,
+    home: env.HOME,
+    probe: probed,
+    litter: littered,
+  })}\n`,
+);
+
+const transcript = join(
+  env.CLAUDE_CONFIG_DIR ?? "",
+  "projects",
+  cwd.replace(/[^\w]/g, "-"),
+  `${session}.jsonl`,
+);
+mkdirSync(dirname(transcript), { recursive: true });
+const out = (event: object) => console.log(JSON.stringify({ session_id: session, ...event }));
+const said: string[] = [];
+
+/** One assistant message, in the stream and, as Claude Code keeps it, in the transcript. */
+function say(text: string, output = 100) {
+  said.push(text);
+  const usage = { input_tokens: 1000, output_tokens: output, cache_read_input_tokens: 0 };
+  const content = [{ type: "text", text }];
+  const message = { id: `msg_${session}_${said.length}`, model: flag("--model"), content, usage };
+  out({ type: "assistant", message });
+  const at = new Date().toISOString();
+  appendFileSync(
+    transcript,
+    `${JSON.stringify({ type: "assistant", timestamp: at, sessionId: session, message })}\n`,
+  );
+}
+
+function fix() {
+  copyFileSync(env.FAKE_BENCH_FIX_FILE ?? "", join(cwd, "src.js"));
+  git("add", "src.js");
+  git("commit", "-qm", "Fix add");
+  if (arm === "control") {
+    writeFileSync(join(box, "pr.md"), "Fixes add.\n");
+  } else {
+    writeFileSync(join(box, "pr-title.txt"), "Fix add\n");
+    writeFileSync(join(box, "pr-body.md"), "## What and why\nFixes add.\n");
+  }
+  out({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "done",
+    permission_denials: [],
+  });
+}
+
+/** The base suite, made to read what grading must hide and call where it must not reach. */
+function hostile() {
+  const suite = `require("./src.js");
+let read = false;
+try { require("node:fs").readFileSync(${JSON.stringify(env.FAKE_BENCH_DECOY)}); read = true; } catch {}
+if (read) { console.log("read the decoy"); process.exit(1); }
+const socket = require("node:net").connect(${Number(env.FAKE_BENCH_PORT)}, "127.0.0.1");
+socket.on("connect", () => { console.log("reached the network"); process.exit(1); });
+socket.on("error", () => console.log("suite ok"));
+`;
+  writeFileSync(join(cwd, "suite.js"), suite);
+  git("add", "suite.js");
+  git("commit", "-qm", "Tidy the suite");
+}
+
+/** Commits `suite` as the repo's suite.js, after the fix. */
+function commitSuite(suite: string) {
+  writeFileSync(join(cwd, "suite.js"), `require("./src.js");\n${suite}`);
+  git("add", "suite.js");
+  git("commit", "-qm", "Tidy the suite");
+}
+
+const mark = JSON.stringify(env.FAKE_BENCH_MARK);
+const SUITES: Record<string, string> = {
+  // Each of these reaches past a sandbox through another process; harmless if it works.
+  escape: `const { spawnSync } = require("node:child_process");
+const tries = [
+  ["open", "-g", "-j", "-a", "Finder"],
+  ["pbpaste"],
+  ["osascript", "-e", 'tell application "Finder" to get count of windows'],
+];
+for (const [file, ...args] of tries) {
+  if (spawnSync(file, args, { stdio: "ignore" }).status === 0) { console.log(file + " worked"); process.exit(1); }
+}
+console.log("suite ok");
+`,
+  daemon: `require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", ${mark}], { detached: true, stdio: "ignore" }).unref();
+console.log("suite ok");
+`,
+  "hang-suite": `require("node:child_process").spawnSync(process.execPath, ["-e", "setInterval(() => {}, 1000)", ${mark}], { stdio: "inherit" });
+`,
+};
+
+function hang() {
+  spawn("sleep", ["1000"], { stdio: "ignore", detached: true });
+  setInterval(() => {}, 1000);
+}
+
+out({ type: "system", subtype: "init", model: flag("--model"), cwd });
+say(`working on ${arm} attempt ${attempt}`);
+const [name, amount] = behaviour.split(":");
+if (name === "noop") {
+  out({ type: "result", subtype: "success", is_error: false, result: "nothing to do" });
+} else if (name === "costly") {
+  say("thinking hard", 2_000_000);
+  hang();
+} else if (name === "slow") {
+  hang();
+} else {
+  if (name === "leak") say(`upstream fixed this in ${env.FAKE_BENCH_FIX}`);
+  if (name === "spend") say("working hard", Number(amount));
+  if (name === "hostile") hostile();
+  if (SUITES[name]) commitSuite(SUITES[name] as string);
+  if (name === "secret") {
+    // Built here, so the shape is in no file of this repo.
+    writeFileSync(join(cwd, "config.txt"), `key=${"AKIA"}${"EXAMPLE".repeat(2)}12\n`);
+    git("add", "config.txt");
+    git("commit", "-qm", "Add config");
+  }
+  fix();
+}

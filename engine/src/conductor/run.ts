@@ -360,7 +360,8 @@ export class Runner {
   /**
    * The run's PR: one its branch already has, else the one it asked for, if it ended well. Then
    * the engine's own check of whatever PR the adapter reports (secretInPr): a PR whose diff or
-   * body holds what looks like a secret fails the run and never goes to review.
+   * body holds what looks like a secret, or that gh can't show to scan, fails the run and never
+   * goes to review.
    */
   async #pr(live: Live, exit: Exit, outcome: WorkerOutcome): Promise<number | null> {
     if (exit.unstarted || !live.work) return null;
@@ -372,30 +373,33 @@ export class Runner {
       this.#write(live, live.prError);
       return null;
     }
-    const secret = pr === null ? null : await this.#secretInPr(live, pr);
-    if (!secret) return pr;
-    live.prError = `its PR #${pr} holds what looks like a secret: ${secret}`;
+    const problem = pr === null ? null : await this.#secretInPr(live, pr);
+    if (!problem) return pr;
+    live.prError = problem;
     this.#write(live, live.prError);
     return null;
   }
 
   /**
-   * What secret-shaped thing the PR's diff or body holds (findSecret), as GitHub has them, or
-   * null. Every adapter's PR gets this, whoever opened it; Claude Code's adapter also scans every
-   * object before it pushes. A PR gh can't show is logged and not failed.
+   * Why the run's PR can't go to review: its diff or body, as GitHub has them, holds something
+   * secret-shaped (findSecret), or gh can't show them to scan; else null. Every adapter's PR gets
+   * this, whoever opened it; Claude Code's adapter also scans every object before it pushes. It
+   * fails closed: an unscanned PR is never reviewed.
    */
   async #secretInPr(live: Live, pr: number): Promise<string | null> {
     const gh = forRepo(this.deps.gh, live.attempt.repo);
+    let text: string;
     try {
       const [diff, body] = await Promise.all([
         gh(["pr", "diff", String(pr)]),
         gh(["pr", "view", String(pr), "--json", "body", "--jq", ".body"]),
       ]);
-      return findSecret(`${body}\n${diff}`);
+      text = `${body}\n${diff}`;
     } catch (error) {
-      this.#write(live, `couldn't check its PR #${pr} for secrets: ${message(error)}`);
-      return null;
+      return `couldn't check its PR #${pr} for secrets: ${message(error)}`;
     }
+    const secret = findSecret(text);
+    return secret && `its PR #${pr} holds what looks like a secret: ${secret}`;
   }
 
   /**

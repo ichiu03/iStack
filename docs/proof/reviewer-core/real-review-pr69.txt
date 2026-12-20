@@ -1,0 +1,41 @@
+$ node engine/src/review/cli.ts --pr 69 --adapter claude --post
+{
+  "verdict": "fix",
+  "findings": [
+    {
+      "file": "engine/src/clamp.ts",
+      "line": 5,
+      "severity": "blocker",
+      "title": "clamp() has min and max swapped, so it always returns min",
+      "body": "The code is `Math.min(min, Math.max(max, value))`. For any valid range (min <= max), `Math.max(max, value)` is at least max, so the outer `Math.min(min, ...)` always returns min. For example, clamp(5, 0, 10) returns 0 instead of 5, and clamp(20, 0, 10) returns 0 instead of 10. This contradicts the doc comment on line 3 and the PR's stated purpose. Fix: `return Math.min(max, Math.max(min, value));`.",
+      "category": "wrong-logic",
+      "inDiff": true
+    },
+    {
+      "file": "engine/test/clamp.test.ts",
+      "line": 5,
+      "severity": "major",
+      "title": "The only test cannot detect a broken clamp",
+      "body": "The sole assertion is `clamp(0, 0, 0) === 0`. With value, min and max all equal, returning any of the arguments passes, so CI is green while the function is wrong for nearly every other input. The PR body cites this test as proof that clamp keeps a value inside [min, max], and it does not show that. Add cases with distinct numbers: below the range (clamp(-5, 0, 10) is 0), inside it (clamp(5, 0, 10) is 5) and above it (clamp(20, 0, 10) is 10). The inside and above cases fail against the current code.",
+      "category": "weak-test",
+      "inDiff": true
+    },
+    {
+      "file": "engine/src/clamp.ts",
+      "line": 4,
+      "severity": "minor",
+      "title": "clamp() is not used anywhere",
+      "body": "A search of the repo's TypeScript files finds no caller of `clamp` other than its own test. AGENTS.md asks for no needless helpers. The PR says it is a throwaway that will be closed unmerged, so this only matters if someone decides to merge it; in that case, add the helper together with the code that needs it.",
+      "category": "unused-helper",
+      "inDiff": true
+    }
+  ],
+  "criteria": [],
+  "summary": "clamp() is wrong: min and max are swapped, so it returns min for every valid range (clamp(5, 0, 10) gives 0).\nCI is green only because the one test uses clamp(0, 0, 0), which cannot catch this.\nNo ticket or done criteria to judge; the PR calls itself a throwaway that must not be merged.",
+  "reviewedHead": "9a423c7ac6e430334be64d1ed1bea0d388c1544d",
+  "adapter": "claude",
+  "model": "claude-fable-5-2",
+  "costUsd": 0.52701,
+  "minutes": 0.7
+}
+Review comment created (id 7823010007).

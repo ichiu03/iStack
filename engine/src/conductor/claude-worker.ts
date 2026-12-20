@@ -8,7 +8,17 @@ import type { Attempt } from "../api.ts";
 import { ghPath } from "../gh.ts";
 
 /** The built-in tools the worker has at all; every other tool is absent, not just denied. */
-const TOOLS = "Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch,Agent";
+const TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Agent"];
+const WEB = ["WebSearch", "WebFetch"];
+
+/**
+ * What a benchmark run changes (engine/src/bench/): no web tools at all (`web` false), and no
+ * `--effort`, so Claude Code's default applies (`effort` false). The conductor uses neither.
+ */
+export interface WorkerOptions {
+  web?: boolean;
+  effort?: boolean;
+}
 
 /**
  * What sandboxed Bash may write and read besides its clone and outbox (see sandboxFor). A denial
@@ -180,12 +190,11 @@ export const workerScripts = (scripts: string[]) =>
  * is allowed only as written: `git -C`, `sh -c` and absolute paths match nothing here, so they
  * are denied. No gh at all: the brief carries the issue, and the engine opens the PR.
  */
-export function allowedTools(scripts: string[], outboxDir: string): string[] {
+export function allowedTools(scripts: string[], outboxDir: string, web = true): string[] {
   const writes = ["/**", `/${outboxDir}/**`];
   return [
     ...writes.flatMap((path) => [`Edit(${path})`, `Write(${path})`]),
-    "WebSearch",
-    "WebFetch",
+    ...(web ? WEB : []),
     "Agent",
     "Bash(pnpm install *)",
     ...workerScripts(scripts).flatMap((name) => [
@@ -236,7 +245,9 @@ export function claudeArgs(
   hardUsd: number,
   scripts: string[],
   sandbox: Sandbox,
+  { web = true, effort = true }: WorkerOptions = {},
 ): string[] {
+  const tools = TOOLS.filter((tool) => web || !WEB.includes(tool));
   return [
     "-p",
     "--output-format",
@@ -244,7 +255,7 @@ export function claudeArgs(
     "--verbose",
     "--restricted",
     "--tools",
-    TOOLS,
+    tools.join(","),
     "--permission-mode",
     "dontAsk",
     "--permission-prompts",
@@ -256,14 +267,13 @@ export function claudeArgs(
     outbox(run.log),
     "--model",
     run.model,
-    "--effort",
-    run.effort,
+    ...(effort ? ["--effort", run.effort] : []),
     "--session-id",
     run.session,
     "--max-budget-usd",
     hardUsd.toFixed(2),
     "--allowedTools",
-    ...allowedTools(scripts, outbox(run.log)),
+    ...allowedTools(scripts, outbox(run.log), web),
     "--disallowedTools",
     ...DENIED,
   ];
