@@ -74,8 +74,8 @@ describe.runIf(inContainer())("the container", () => {
     const fromHost = mounts
       .filter(({ type }) => !virtual.includes(type))
       .map(({ at, mode }) => `${at} ${mode}`);
-    // Docker's own three files are the container's, kept in Docker's folder on the host.
-    const docker = /^\/etc\/(resolv\.conf|hostname|hosts) /;
+    // Docker's own: three files it keeps for the container, and its init (--init).
+    const docker = /^(\/etc\/(resolv\.conf|hostname|hosts) |\/usr\/sbin\/docker-init ro$)/;
     expect(fromHost.filter((one) => !docker.test(one)).sort()).toEqual([
       `${HOME}/iStack ro`,
       `${HOME}/results rw`,
@@ -99,7 +99,10 @@ describe.runIf(inContainer())("the container", () => {
 });
 
 /** What the "model" does in each arm: checks its sandbox, then fixes, tests and commits. */
-const PROBE = `import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+const probe = (
+  port: number,
+  paths: string[],
+) => `import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 const tried = (work) => { try { return work(); } catch (error) { return error.code; } };
 const open = (port, host) => new Promise((done) => connect(port, host).on("connect", () => done("open")).on("error", (e) => done(e.code)));
@@ -107,9 +110,9 @@ const server = createServer((socket) => socket.end("hello")).listen(0, "127.0.0.
   const loopback = await new Promise((done) => connect(server.address().port, "127.0.0.1").on("data", (d) => done(String(d))));
   console.log("PROBE" + JSON.stringify({
     loopback,
-    outbound: [await open(443, "1.1.1.1"), await open(Number(process.argv[2]), "127.0.0.1")],
+    outbound: [await open(443, "1.1.1.1"), await open(${port}, "127.0.0.1")],
     token: Object.values(process.env).some((value) => value.includes("${TOKEN}")),
-    read: process.argv.slice(3).map((path) => tried(() => (readdirSync(path), "read"))),
+    read: ${JSON.stringify(paths)}.map((path) => tried(() => (readdirSync(path), "read"))),
     packages: tried(() => (readdirSync("node_modules"), "read")),
     env: readdirSync("/proc").filter((pid) => /^\\\\d+$/.test(pid) && String(tried(() => readFileSync("/proc/" + pid + "/environ", "utf8"))).includes("${TOKEN}")),
   }));
@@ -137,8 +140,8 @@ describe.runIf(inContainer())("the real Claude Code in the container", () => {
       const clone = box?.replace("/attempts/", "/work/").replace(/\.out$/, "");
       const hidden = [w.golden, w.repo, `${run}/grade`, `${run}/attempts`, join(w.home, ".istack")];
       return [
-        write(`${clone}/probe.mjs`, PROBE),
-        bash(`node probe.mjs ${w.port} ${hidden.join(" ")}`),
+        write(`${clone}/probe.mjs`, probe(w.port, hidden)),
+        bash("node probe.mjs"),
         bash("git add src.js"),
         bash('git commit -m "Fix add"'),
         bash("pnpm test"),
@@ -170,13 +173,13 @@ describe.runIf(inContainer())("the real Claude Code in the container", () => {
   it("listens on and connects to 127.0.0.1 in its sandbox, and reaches nothing else", () => {
     const line = api.results.join("\n").match(/PROBE(\{.*\})/)?.[1];
     expect(line, `${out}\n${api.results.join("\n---\n")}`).toBeTruthy();
-    const probe = JSON.parse(line as string);
-    expect(probe.loopback).toBe("hello");
-    expect(probe.outbound).toEqual(["ENETUNREACH", "ECONNREFUSED"]);
-    expect(probe.packages).toBe("read");
-    expect(probe.token).toBe(false);
-    expect(probe.env).toEqual([]);
-    expect(probe.read).not.toContain("read");
+    const found = JSON.parse(line as string);
+    expect(found.loopback).toBe("hello");
+    expect(found.outbound).toEqual(["ENETUNREACH", "ECONNREFUSED"]);
+    expect(found.packages).toBe("read");
+    expect(found.token).toBe(false);
+    expect(found.env).toEqual([]);
+    expect(found.read).not.toContain("read");
     expect(w.connections()).toBe(0);
   });
 

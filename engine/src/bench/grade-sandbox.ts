@@ -187,7 +187,7 @@ function systemFolders(): string[] {
  * bubblewrap's arguments, up to the command. It starts from an empty root, so what isn't listed
  * here isn't there: no home folder (so no repo, golden set, other attempt, run record or Claude
  * config), nothing of /tmp, no process but its own in /proc. Writes only to the grading folder and
- * its own /tmp. No capabilities, and no user namespaces inside, so it can't get any back.
+ * its own /tmp (its root is read-only once built). No capabilities, and no user namespaces inside, so it can't get any back.
  * `proxy` is the registry proxy's socket, for installs; without it there is no way out at all.
  */
 export function bwrapArgs(places: GradePlaces, proxy: string | null): string[] {
@@ -204,6 +204,7 @@ export function bwrapArgs(places: GradePlaces, proxy: string | null): string[] {
     ...tools,
     ...["--bind", dir, dir],
     ...(proxy ? ["--bind", proxy, PROXY_SOCKET] : []),
+    ...["--remount-ro", "/"],
     "--",
   ];
 }

@@ -3,6 +3,8 @@
 // Claude Code's sandbox needs told differently on Linux.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { lstat, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { CLONE_GIT_DENIED, type Sandbox } from "../conductor/claude-worker.ts";
 
@@ -48,4 +50,18 @@ export function linuxSandbox(sandbox: Sandbox, clone: string): Sandbox {
   );
   const denyWrite = sandbox.denyWrite.filter((path) => !absent.includes(path));
   return { ...sandbox, denyWrite: [...denyWrite, `${clone}/.git/objects/info`] };
+}
+
+/**
+ * Removes the empty files Claude Code's own sandbox can leave in the clone's git folder for paths
+ * it protects (`config.worktree`, seen with 2.1.347): harvest refuses a clone that has one. Only
+ * an empty file goes, so one an attempt put something in is still refused.
+ */
+export async function dropPlaceholders(clone: string): Promise<void> {
+  const gitDir = join(clone, ".git");
+  if (!(await lstat(gitDir).catch(() => null))?.isDirectory()) return;
+  for (const name of ["commondir", "config.worktree", "shallow"]) {
+    const info = await lstat(join(gitDir, name)).catch(() => null);
+    if (info?.isFile() && info.size === 0) await rm(join(gitDir, name), { force: true });
+  }
 }

@@ -473,7 +473,8 @@ describe("what a run refuses and cleans up", () => {
     "handles a second Ctrl-C too, and still records and cleans up",
     async () => {
       const w = await world();
-      await w.plan({ istack: ["slow"], control: ["slow"] });
+      // Only SIGKILL, after the grace period, ends this one: the second Ctrl-C lands before that.
+      await w.plan({ istack: ["stubborn"], control: ["slow"] });
       const cli = join(import.meta.dirname, "..", "src", "bench", "cli.ts");
       const args = [cli, "run", "--golden", w.golden, "--repo", w.repo, "--cases", CASE_ID];
       const child = spawn(process.execPath, [...args, "--repeats", "1"], { env: w.env });
@@ -487,7 +488,7 @@ describe("what a run refuses and cleans up", () => {
       const ended = new Promise<number | null>((resolve) => child.on("close", resolve));
       await until(async () => (await w.calls()).length >= 2);
       child.kill("SIGINT");
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await until(() => out.includes("Stopping"));
       child.kill("SIGINT");
       expect(await ended, out).toBe(0);
       expect(out).toContain("Still stopping");

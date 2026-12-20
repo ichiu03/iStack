@@ -41,7 +41,7 @@ import {
 import { type Entry, Totals } from "../ledger/claude-code.ts";
 import { costUsd, type PriceTable } from "../ledger/prices.ts";
 import { askedFor, type PromptInput, promptFor } from "./arms.ts";
-import { linuxSandbox } from "./container.ts";
+import { dropPlaceholders, linuxSandbox } from "./container.ts";
 import type { GoldenCase } from "./golden.ts";
 import type { AttemptKey } from "./results.ts";
 
@@ -53,6 +53,8 @@ const IDENTITY = '[user]\n\tname = "bench"\n\temail = "bench@localhost"\n';
 
 /** Answers every `gh` call in the run: the bench allows no GitHub at all. */
 const NO_GH = '#!/bin/sh\necho "gh is not available in a benchmark run" >&2\nexit 1\n';
+
+const LINUX = process.platform === "linux";
 
 /** Why an attempt ended, when the run was stopped under it. */
 export const STOPPED = "the run was stopped";
@@ -225,12 +227,15 @@ async function scriptsIn(clone: string): Promise<string[]> {
 
 /**
  * The claude process's environment: the conductor's (runEnv: the worker allowlist, temp folders
- * in the run's own), its own clean Claude config, and git that can reach no repository at all.
+ * in the run's own), its own clean Claude config, and git that can reach no repository at all. On
+ * Linux Claude Code's sandbox keeps Unix sockets in TMPDIR, whose paths must stay under 108 bytes,
+ * so TMPDIR is the attempt's short temp folder there.
  */
 export function attemptEnv(input: LaunchInput, paths: AttemptPaths, attempt: Attempt, tmp: string) {
   const env = runEnv(input.env, tmp, paths.clone, attempt.session);
   return {
     ...env,
+    ...(LINUX ? { TMPDIR: claudeTemp(attempt.session) } : {}),
     CLAUDE_CONFIG_DIR: paths.config,
     GIT_CONFIG_COUNT: "3",
     GIT_CONFIG_KEY_2: "protocol.allow",
@@ -285,12 +290,13 @@ export async function runAttempt(input: LaunchInput, arm: PromptInput["arm"]): P
   });
   await writeFile(paths.log.replace(/\.log$/, ".prompt.md"), prompt, { mode: 0o600 });
   const denied = sandboxFor(paths.clone, tmp, input.engineFiles);
-  const sandbox = process.platform === "linux" ? linuxSandbox(denied, paths.clone) : denied;
+  const sandbox = LINUX ? linuxSandbox(denied, paths.clone) : denied;
   const options = { web: false, effort: input.effort !== null };
   const args = claudeArgs(attempt, input.caps.usd, scripts, sandbox, options);
   if (input.signal?.aborted) throw new Error("the run was stopped before it started");
   const watch = new Watch(input, attempt);
   await watch.run(spawn(input.claude, args, { cwd: paths.clone, env, detached: true }), prompt);
+  if (LINUX) await dropPlaceholders(paths.clone);
   const asked = await readOutboxFile(askedFor(arm, paths.log), 64 * 1024).catch(() => null);
   return { paths, attempt, clone, ...watch.final(), askedPr: asked !== null };
 }

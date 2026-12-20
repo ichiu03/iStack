@@ -8,6 +8,7 @@
 //   spend:<tokens>: as fix, after one message with that many output tokens
 //   costly: one message of 2M output tokens, then hangs
 //   slow: hangs
+//   stubborn: hangs, and only SIGKILL ends it
 //   probe: as fix, after trying what the bench must deny (see probe())
 //   litter: as fix, leaving a sleep running in its clone, out of its process tree
 //   secret: as fix, committing a file that holds an AWS key's shape too
@@ -210,7 +211,8 @@ if (name === "noop") {
 } else if (name === "costly") {
   say("thinking hard", 2_000_000);
   hang();
-} else if (name === "slow") {
+} else if (name === "slow" || name === "stubborn") {
+  if (name === "stubborn") process.on("SIGTERM", () => {});
   hang();
 } else {
   if (name === "leak") say(`upstream fixed this in ${env.FAKE_BENCH_FIX}`);
