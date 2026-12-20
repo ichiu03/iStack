@@ -9,6 +9,16 @@ export interface ToolCall {
   input: Record<string, unknown>;
 }
 
+/** The API failing a request instead: the status, the error and the headers it answers with. */
+export interface Failure {
+  status: number;
+  error: { type: string; message: string };
+  headers?: Record<string, string>;
+}
+
+/** What the API answers next: a tool call, or a failure it repeats as long as it is asked. */
+export type Answer = ToolCall | Failure;
+
 export interface FakeAnthropic {
   url: string;
   /** What each scripted call answered, in order, as the model would have read it. */
@@ -74,10 +84,8 @@ const promptOf = (body: Body) =>
     .map(({ content }) => textOf(content))
     .join("\n");
 
-/** Starts it with the tool calls the "model" makes for a prompt, in order. */
-export async function fakeAnthropic(
-  script: (prompt: string) => ToolCall[],
-): Promise<FakeAnthropic> {
+/** Starts it with what the "model" answers a prompt with, in order: tool calls, or a failure. */
+export async function fakeAnthropic(script: (prompt: string) => Answer[]): Promise<FakeAnthropic> {
   const results: string[] = [];
   let requests = 0;
   const server: Server = createServer(async (request, response) => {
@@ -90,7 +98,13 @@ export async function fakeAnthropic(
     const done = toolResults(body);
     results.splice(0, results.length, ...done);
     requests += 1;
-    send(response, body, script(promptOf(body))[done.length], `${done.length}_${requests}`);
+    const next = script(promptOf(body))[done.length];
+    if (next && "status" in next) {
+      response.writeHead(next.status, { "content-type": "application/json", ...next.headers });
+      response.end(JSON.stringify({ type: "error", error: next.error }));
+      return;
+    }
+    send(response, body, next, `${done.length}_${requests}`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {

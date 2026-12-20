@@ -101,6 +101,7 @@ const nameOf = (key: AttemptKey) => `${key.case} ${key.arm} r${key.repeat} a${ke
 function harnessError(ran: Ran, graded: Graded, usd: number): string | null {
   if (graded.harness) return `grading: ${graded.error?.split("\n")[0]}`;
   if (ran.reason?.startsWith(STOPPED)) return STOPPED;
+  if (ran.apiFailure) return `claude was cut off by ${ran.apiFailure}`;
   // Claude Code failed before any answer was billed: a refused login or no network, say.
   return !ran.clean && usd === 0 ? `claude never got going: ${ran.reason}` : null;
 }

@@ -2,6 +2,8 @@
 # Runs the benchmark in its container (docs/architecture.md, "Benchmark container").
 # Usage: bench/container/run.sh run [flags of `cli.ts run`]   a benchmark run; asks for the token
 #        bench/container/run.sh validate [flags]              checks the golden set; no token
+#        bench/container/run.sh check                         before a first run: whether agents or
+#                                                             graded code can reach this machine
 #        bench/container/run.sh exec <command...>             anything else in it; no token
 # Results land in ~/.istack/bench on this machine (ISTACK_BENCH_RESULTS moves them), the only
 # folder of the host the container can write. Needs a running Docker engine and nothing else.
@@ -20,8 +22,9 @@ command="${1:-}"
 case "$command" in
   run) inside=(node "$home/iStack/engine/src/bench/cli.ts" run --export "$home/results" "$@") ;;
   validate) inside=(node "$home/iStack/engine/src/bench/cli.ts" validate "$@") ;;
+  check) inside=(node "$home/iStack/test-support/bench-host-check.ts") ;;
   exec) inside=("$@") ;;
-  *) fail "usage: bench/container/run.sh run|validate|exec [args]" ;;
+  *) fail "usage: bench/container/run.sh run|validate|check|exec [args]" ;;
 esac
 
 # The container sees only this folder, so a worktree's .git file would point nowhere in it.
@@ -47,6 +50,19 @@ fi
 mkdir -p "$results"
 echo "Building the container (a few minutes the first time)..."
 docker build --quiet --tag "$image" --build-arg "BENCH_UID=$(id -u)" "$here" >/dev/null
+
+# A server on this machine's own loopback, where iStack's engine would be, for the check to try.
+if [ "$command" = check ]; then
+  command -v node >/dev/null || fail "The check needs node on this machine."
+  port_file="$(mktemp)"
+  node -e 'const s = require("node:http").createServer((_, r) => r.end("check"));
+    s.listen(0, "127.0.0.1", () => console.log(s.address().port));' >"$port_file" &
+  server=$!
+  trap 'kill "$server" 2>/dev/null; rm -f "$port_file"' EXIT
+  for _ in $(seq 100); do [ -s "$port_file" ] && break; sleep 0.1; done
+  [ -s "$port_file" ] || fail "Couldn't serve on 127.0.0.1."
+  inside+=("$(cat "$port_file")")
+fi
 
 # No capabilities, no new privileges, not root, its own network. bubblewrap, under Claude Code's
 # sandbox and grading's, needs three of Docker's defaults changed, none of which adds a privilege:

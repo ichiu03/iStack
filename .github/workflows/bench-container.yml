@@ -58,11 +58,15 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           profile=/etc/apparmor.d/bwrap-userns-restrict
           if [ -f "$profile" ]; then sudo apparmor_parser -R "$profile"; fi
+      - name: The check a Mac runs first
+        run: bench/container/run.sh check
       - name: The container, Claude Code's sandbox and grading's, from inside
         run: |
-          node -e 'require("node:http").createServer((_, r) => r.end("engine")).listen(43117, "127.0.0.1")' &
-          until curl -s 127.0.0.1:43117 > /dev/null; do sleep 0.2; done
-          bench/container/run.sh exec env BENCH_HOST_PORT=43117 bash -c \
+          # 43119, on every address, stands in for what OrbStack and Colima forward on a Mac.
+          node -e 'const serve = (...at) => require("node:http").createServer((_, r) => r.end("engine")).listen(...at);
+            serve(43117, "127.0.0.1"); serve(43119, "0.0.0.0")' &
+          until curl -s 127.0.0.1:43117 > /dev/null && curl -s 127.0.0.1:43119 > /dev/null; do sleep 0.2; done
+          bench/container/run.sh exec env BENCH_HOST_PORT=43117 BENCH_HOST_OPEN_PORT=43119 bash -c \
             "$IN_TREE --reporter verbose engine/test/bench-container.test.ts engine/test/bench-harness.test.ts engine/test/bench-reasons.test.ts"
       # The command a real run uses, with a `claude` that fails at once: no model, no real token.
       - name: A run's records reach the host, and its report blames the harness

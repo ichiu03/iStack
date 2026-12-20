@@ -2,14 +2,27 @@
 // container, and that the token never goes on a command line. What the container then is, is
 // checked in it (bench-container.test.ts).
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const CONTAINER = join(import.meta.dirname, "..", "..", "bench", "container");
-const DOCKER =
-  '#!/bin/sh\n[ "$1" = run ] && echo "token:$CLAUDE_CODE_OAUTH_TOKEN" > "$FAKE_LOG.env"\nfor a in "$@"; do printf "%s\\n" "$a"; done > "$FAKE_LOG.$1"\n';
+/** Records its arguments and token; run with a port last, as the check is, it asks that port too. */
+const DOCKER = `#!/bin/sh
+for last; do :; done
+[ "$1" = run ] && echo "token:$CLAUDE_CODE_OAUTH_TOKEN" > "$FAKE_LOG.env"
+case "$last" in *[!0-9]*) ;; *) curl -s "http://127.0.0.1:$last" > "$FAKE_LOG.served" ;; esac
+for a in "$@"; do printf "%s\\n" "$a"; done > "$FAKE_LOG.$1"
+`;
 
 /** Runs the launcher from a checkout of its own; `git: "file"` makes that a worktree. */
 function launch(
@@ -24,6 +37,7 @@ function launch(
   else writeFileSync(join(repo, ".git"), "gitdir: /elsewhere\n");
   mkdirSync(join(dir, "bin"));
   writeFileSync(join(dir, "bin", "docker"), DOCKER, { mode: 0o755 });
+  symlinkSync(process.execPath, join(dir, "bin", "node"));
   const log = join(dir, "docker");
   const home = { HOME: dir, FAKE_LOG: log, PATH: `${join(dir, "bin")}:/usr/bin:/bin` };
   const ran = spawnSync(join(repo, "bench", "container", "run.sh"), args, {
@@ -79,6 +93,18 @@ describe("the container's launcher", () => {
     expect(run.status).toBe(1);
     expect(run.out).toMatch(/CLAUDE_CODE_OAUTH_TOKEN isn't set/);
     expect(run.lines("run")).toEqual([]);
+  });
+
+  it("checks with a server on this machine's loopback, no token, and stops the server", async () => {
+    const { status, out, lines } = launch(["check"], {
+      CLAUDE_CODE_OAUTH_TOKEN: TOKEN,
+    });
+    expect(status, out).toBe(0);
+    expect(lines("run")).not.toContain("--env");
+    const [script, port] = lines("run").slice(-3);
+    expect(script).toBe("/home/bench/iStack/test-support/bench-host-check.ts");
+    expect(lines("served")[0]).toBe("check");
+    await expect(fetch(`http://127.0.0.1:${port}`)).rejects.toThrow();
   });
 
   it("refuses a worktree, whose git folder the container couldn't see", () => {

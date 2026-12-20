@@ -121,7 +121,7 @@ describe("a run of both arms", () => {
     expect(new Set(calls.map((call) => call.cwd)).size).toBe(2);
   });
 
-  it("gives iStack its brief and routed effort, and the control only the ticket and one line", () => {
+  it("gives iStack its brief and routed effort, and the control only the ticket, one line and its packages", () => {
     const istack = calls.find((call) => call.arm === "istack") as BenchCall;
     const control = calls.find((call) => call.arm === "control") as BenchCall;
     expect(istack.prompt).toMatch(/^# Ticket #1 of golden\/adder/);
@@ -129,8 +129,11 @@ describe("a run of both arms", () => {
     expect(flag(istack, "--effort")).toBe("medium");
     expect(control.args).not.toContain("--effort");
     const box = flag(control, "--add-dir");
+    const packages =
+      "Packages: the repo has no pnpm-lock.yaml, so the engine installed no packages. `pnpm install` can't run in your sandbox.";
+    expect(istack.prompt).toContain(`- ${packages}\n`);
     expect(control.prompt).toBe(
-      `### Goal\nadd(2, 2) must be 4.\n\nCommit your work on the current branch, and write a PR description to ${box}/pr.md.\n`,
+      `### Goal\nadd(2, 2) must be 4.\n\nCommit your work on the current branch, and write a PR description to ${box}/pr.md.\n\n${packages}\n`,
     );
     for (const call of calls) expect(flag(call, "--model")).toBe("claude-opus-5-5");
   });

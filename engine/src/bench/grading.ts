@@ -38,7 +38,10 @@ export interface Graded {
 /** Grading stopped because of something the attempt did; any other error is the harness's. */
 class AttemptFault extends Error {}
 
-/** Files that decide what an install does: a failed install is the attempt's if it changed one. */
+/**
+ * Files that decide what an install does: a failed install is the attempt's if it changed one,
+ * unless the registry was down (registryDown).
+ */
 const MANIFESTS =
   /(^|\/)(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|\.?pnpmfile\.[cm]?js)$/;
 
@@ -196,13 +199,23 @@ async function runTests(input: GradeInput, tip: string, manifests: boolean) {
   }
 }
 
+/**
+ * Whether an install failed because the npm registry didn't answer or answered 5xx, as pnpm 12 and
+ * the npm that fetches it say so. By the message, not the code: pnpm gives a package that doesn't
+ * exist (404) the same code. Only for that registry: another one is the attempt's own choice.
+ */
+export const registryDown = (output: string) =>
+  /https:\/\/registry\.npmjs\.org\/\S*: (error sending request|HTTP status server error)/.test(
+    output,
+  ) || /npm error (5\d\d .*|request to )https:\/\/registry\.npmjs\.org\//.test(output);
+
 /** No lifecycle scripts: they could publish what they read through the registry proxy. */
 async function install(boxed: Boxed, pnpm: string[], manifests: boolean) {
   const command = [...pnpm, "install", "--frozen-lockfile", "--ignore-scripts"];
-  const { code, tail } = await boxed("install", command);
+  const { code, tail, output } = await boxed("install", command);
   if (code === 0) return;
   const why = `install failed\n${tail}`;
-  throw manifests ? new AttemptFault(why) : new Error(why);
+  throw manifests && !registryDown(output) ? new AttemptFault(why) : new Error(why);
 }
 
 async function runSuite(boxed: Boxed, pnpm: string[], { flakyTests }: GoldenCase) {

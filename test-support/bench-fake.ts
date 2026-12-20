@@ -95,7 +95,8 @@ new file mode 100644
 const NPX = `#!/bin/sh
 while [ $# -gt 0 ]; do case "$1" in pnpm|pnpm@*) shift; break;; *) shift;; esac; done
 [ "$1" = test ] && exec node suite.js
-case " $* " in *" install "*) case " $* " in *" --ignore-scripts "*) ;; *) echo "install must ignore scripts"; exit 1;; esac;; esac
+case " $* " in *" install "*) case " $* " in *" --ignore-scripts "*) ;; *) echo "install must ignore scripts"; exit 1;; esac
+  [ -f install-fails.txt ] && { cat install-fails.txt >&2; exit 1; };; esac
 exit 0
 `;
 

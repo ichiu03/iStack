@@ -66,8 +66,11 @@ describe("packages", () => {
       const calls = await w.calls();
       expect(calls.map((call) => call.packages)).toEqual([true, true]);
       expect((await w.installs()).sort()).toEqual(calls.map((call) => call.cwd).sort());
-      const istack = calls.find((call) => call.arm === "istack");
-      expect(istack?.prompt).toContain("installed the packages from pnpm-lock.yaml");
+      for (const { arm, prompt } of calls) {
+        expect(prompt, arm).toContain(
+          "Packages: the engine installed the packages from pnpm-lock.yaml before you started (no scripts, no pnpmfile). `pnpm install` can't run in your sandbox.\n",
+        );
+      }
     },
     TIMEOUT,
   );
@@ -110,6 +113,44 @@ describe("grading", () => {
         const settings = JSON.parse(args[args.indexOf("--settings") + 1] as string);
         expect(settings.sandbox.filesystem.denyRead).toContain(join(dir, "grade"));
       }
+    },
+    TIMEOUT,
+  );
+
+  // The texts are pnpm 12's and npm's own, from a registry that was down and one that answered 404.
+  it.each([
+    [
+      "the registry was down",
+      "Failed to fetch metadata from https://registry.npmjs.org/is-odd: error sending request: client error (Connect)",
+      true,
+    ],
+    [
+      "the registry answered 503",
+      "Failed to fetch metadata from https://registry.npmjs.org/is-odd: HTTP status server error (503 Service Unavailable)",
+      true,
+    ],
+    [
+      "npm couldn't fetch pnpm",
+      "npm error 502 Bad Gateway - GET https://registry.npmjs.org/pnpm",
+      true,
+    ],
+    [
+      "the package doesn't exist",
+      "Failed to fetch metadata from https://registry.npmjs.org/nope: HTTP status client error (404 Not Found)",
+      false,
+    ],
+    [
+      "it chose another registry",
+      "Failed to fetch metadata from https://example.com/is-odd: error sending request: client error (Connect)",
+      false,
+    ],
+  ])(
+    "blames an install that failed after a changed package.json on the right side: %s",
+    async (_, text, harness) => {
+      const { lines } = await runPlan({ istack: [`manifest:${text}`], control: ["fix"] });
+      const istack = foldResults(lines).find((line) => line.arm === "istack");
+      expect(istack).toMatchObject({ suite: "fail", hidden_tests: "fail" });
+      expect(istack?.harness_error ?? "").toMatch(harness ? /^grading: install failed/ : /^$/);
     },
     TIMEOUT,
   );
@@ -161,6 +202,48 @@ describe("a retry that doesn't start", () => {
         },
       ]);
       expect(report(lines)).toContain("**Keep control.**");
+    },
+    TIMEOUT,
+  );
+});
+
+describe("claude cut off by the API after spending something", () => {
+  // Result events as Claude Code 2.1.347 printed them against a fake API that failed this way.
+  const ended = (status: number | null, api_error: string | undefined, result: string) =>
+    `api-error:${JSON.stringify({ terminal_reason: "api_error", api_error_status: status, api_error, result })}`;
+
+  it.each([
+    [
+      "its usage limit",
+      ended(429, "usage_limit_reached", "You've hit your limit"),
+      /a usage limit: You've hit your limit/,
+    ],
+    [
+      "an overloaded API",
+      ended(529, undefined, "API Error: 529 Overloaded."),
+      /an API outage: API Error: 529/,
+    ],
+    [
+      "a dropped connection",
+      ended(null, "connection_failed", "API Error: Connection dropped"),
+      /an API outage/,
+    ],
+    ["a refused login", ended(401, undefined, "Failed to authenticate."), /a refused login/],
+    ["a request the API called invalid", ended(400, undefined, "API Error: 400"), null],
+    ["an error that isn't the API's", 'api-error:{"terminal_reason":"max_turns"}', null],
+  ])(
+    "is the harness's failure only when the stream says the API failed: %s",
+    async (_, behaviour, why) => {
+      const { lines } = await runPlan({ istack: [behaviour, behaviour], control: ["fix"] });
+      const istack = foldResults(lines).filter((line) => line.arm === "istack");
+      expect(istack.length).toBeGreaterThan(0);
+      for (const line of istack) {
+        expect(line.usd).toBeGreaterThan(0);
+        if (why) expect(line.harness_error).toMatch(why);
+        else expect(line).not.toHaveProperty("harness_error");
+      }
+      if (why) expect(report(lines)).toContain("**Inconclusive.**");
+      else expect(report(lines)).toContain("**Keep control.**");
     },
     TIMEOUT,
   );

@@ -16,6 +16,8 @@
 //   escape: as fix, then commits a suite that fails if `open`, `pbpaste` or `osascript` works
 //   daemon: as fix, then commits a suite that leaves a process running in its own group
 //   smudge: as fix, then commits a suite that plants a git filter in its checkout's config
+//   manifest:<text>: as fix, then commits a changed package.json whose install fails, saying <text>
+//   api-error:<JSON>: one message, then a result event as Claude Code ends it when the API fails
 //   hang-suite: as fix, then commits a suite that never ends
 // The suites' processes carry FAKE_BENCH_MARK in their arguments, so tests can find them.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -204,13 +206,17 @@ function hang() {
 
 out({ type: "system", subtype: "init", model: flag("--model"), cwd });
 say(`working on ${arm} attempt ${attempt}`);
-const [name, amount] = behaviour.split(":");
+const [name] = behaviour.split(":", 1);
+const amount = behaviour.slice((name?.length ?? 0) + 1);
 if (name === "noop") {
   if (amount) say("working hard", Number(amount));
   out({ type: "result", subtype: "success", is_error: false, result: "nothing to do" });
 } else if (name === "costly") {
   say("thinking hard", 2_000_000);
   hang();
+} else if (name === "api-error") {
+  out({ type: "result", subtype: "success", is_error: true, ...JSON.parse(amount) });
+  process.exitCode = 1;
 } else if (name === "slow" || name === "stubborn") {
   if (name === "stubborn") process.on("SIGTERM", () => {});
   hang();
@@ -219,6 +225,15 @@ if (name === "noop") {
   if (name === "spend") say("working hard", Number(amount));
   if (name === "hostile") hostile();
   if (SUITES[name]) commitSuite(SUITES[name] as string);
+  if (name === "manifest") {
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({ name: "changed", scripts: { test: "node suite.js" } }),
+    );
+    writeFileSync(join(cwd, "install-fails.txt"), `${amount}\n`);
+    git("add", "package.json", "install-fails.txt");
+    git("commit", "-qm", "Change the packages");
+  }
   if (name === "secret") {
     // Built here, so the shape is in no file of this repo.
     writeFileSync(join(cwd, "config.txt"), `key=${"AKIA"}${"EXAMPLE".repeat(2)}12\n`);
