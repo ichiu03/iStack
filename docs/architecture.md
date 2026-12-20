@@ -721,7 +721,8 @@ process calls the engine.
   own issue. Before a push the adapter scans every object for secrets and checks the history
   descends from the base. Whatever the adapter did, the Runner scans the PR's diff and body as
   GitHub shows them (`gh pr diff`, `gh pr view`) and fails the run on a hit, so the ticket never
-  goes to `in_review`; a PR gh can't show is logged, not failed.
+  goes to `in_review`; a PR gh can't show fails the run too (fail closed: an unscanned PR is
+  never reviewed).
 - The engine owns state; the app never reads or writes the settings file itself.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
