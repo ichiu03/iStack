@@ -94,14 +94,21 @@ export interface AdapterAnswer {
   costUsd: number | null;
 }
 
-/** An adapter's failure that still cost something: the error result keeps its model and cost. */
+/**
+ * An adapter's failure that knows what it cost (null when it doesn't): the error result keeps its
+ * model and cost. `ofThisReview` is one that says nothing of the next review, such as running past
+ * this one's budget. Any other failure, and any other error an adapter throws, means it can't
+ * review at all for now: a login that expired, a plan's limit, no such model.
+ */
 export class ReviewFailure extends Error {
   model: string | null;
   costUsd: number | null;
-  constructor(message: string, model: string | null, costUsd: number | null) {
+  ofThisReview: boolean;
+  constructor(message: string, model: string | null, costUsd: number | null, ofThisReview = false) {
     super(message);
     this.model = model;
     this.costUsd = costUsd;
+    this.ofThisReview = ofThisReview;
   }
 }
 
@@ -109,7 +116,11 @@ export class ReviewFailure extends Error {
 export interface Reviewer {
   /** Short and lowercase (`claude`, `fake`): the result's `adapter`. */
   name: string;
-  review(input: ReviewInput): Promise<AdapterAnswer>;
+  /**
+   * Judges the PR, or throws (see ReviewFailure). One that runs a process of its own names its pid
+   * through `started` as soon as it has it, so an engine that dies leaves none running.
+   */
+  review(input: ReviewInput, started?: (pid: number) => void): Promise<AdapterAnswer>;
 }
 
 /**
@@ -245,34 +256,45 @@ export async function runReview(
   input: ReviewInput,
   now: () => number = Date.now,
 ): Promise<ReviewResult> {
+  return (await tryReview(reviewer, input, { now })).result;
+}
+
+/** A review's result, and whether the reviewer failed in a way the next review would too. */
+export interface Tried {
+  result: ReviewResult;
+  broken: boolean;
+}
+
+/** As runReview, also answering whether the reviewer can review at all (see ReviewFailure). */
+export async function tryReview(
+  reviewer: Reviewer,
+  input: ReviewInput,
+  { now = Date.now, started }: { now?: () => number; started?: (pid: number) => void } = {},
+): Promise<Tried> {
+  const sound = (result: ReviewResult): Tried => ({ result, broken: false });
   const { ci } = input.proof;
-  if (ci.state === "red") return ciRedResult(input);
+  if (ci.state === "red") return sound(ciRedResult(input));
   if (ci.state !== "green") {
-    return errorResult(
-      input,
-      reviewer.name,
-      `CI hasn't finished on ${input.pr.head} (${ci.state}): no review without its results.`,
-    );
+    const why = `CI hasn't finished on ${input.pr.head} (${ci.state}): no review without its results.`;
+    return sound(errorResult(input, reviewer.name, why));
   }
   const start = now();
   const timeout = AbortSignal.timeout(input.budget.minutes * 60_000);
   const signal = AbortSignal.any([input.signal, timeout]);
   try {
-    const answer = await reviewer.review({ ...input, signal });
+    const answer = await reviewer.review({ ...input, signal }, started);
     const diff = await readFile(input.pr.diff, "utf8");
     const judged = judge(input, reviewer.name, answer, diff, minutesSince(start, now()));
-    if (typeof judged !== "string") return judged;
-    return {
-      ...errorResult(input, reviewer.name, judged),
-      model: answer.model,
-      costUsd: answer.costUsd,
-    };
+    if (typeof judged !== "string") return sound(judged);
+    const { model, costUsd } = answer;
+    return sound({ ...errorResult(input, reviewer.name, judged), model, costUsd });
   } catch (error) {
     const why = timeout.aborted
       ? `the review took over ${input.budget.minutes} min`
       : (error as Error).message;
     const failed = errorResult(input, reviewer.name, `the review failed: ${why}`);
-    if (!(error instanceof ReviewFailure)) return failed;
-    return { ...failed, model: error.model, costUsd: error.costUsd };
+    if (!(error instanceof ReviewFailure)) return { result: failed, broken: !signal.aborted };
+    const { model, costUsd, ofThisReview } = error;
+    return { result: { ...failed, model, costUsd }, broken: !signal.aborted && !ofThisReview };
   }
 }

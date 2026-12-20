@@ -56,7 +56,7 @@ Closes #${TICKET}
 None
 `;
 
-type Ci = "green" | "red" | "pending";
+type Ci = "green" | "red" | "pending" | "cancelled";
 
 interface Comment {
   id: number;
@@ -64,13 +64,13 @@ interface Comment {
   user: { login: string };
 }
 
-const CONCLUSION = { green: "success", red: "failure", pending: null };
+const CONCLUSION = { green: "success", red: "failure", pending: null, cancelled: "cancelled" };
 
 /** GitHub, as far as a review looks: PR 107's state, CI per commit, its comments. */
 export class ReviewGithub {
   readonly origin: string;
   issue: RunIssue = issue(TICKET, DOCS_TICKET);
-  pr = { title: "Explain it", body: PR_BODY, state: "OPEN" };
+  pr = { title: "Explain it", body: PR_BODY, state: "OPEN", mergeable: "MERGEABLE" };
   /** CI's result for a commit; `ci` for one not named. */
   ci: Ci = "green";
   readonly ciOf = new Map<string, Ci>();
@@ -124,8 +124,9 @@ export class ReviewGithub {
 
   readonly #commands: Record<string, (args: string[]) => Promise<string> | string> = {
     "pr view": async (args) => {
+      if (args.includes("--jq")) return this.pr.body;
       const view = JSON.stringify(this.#view());
-      if (args.includes("state,headRefOid") && !args.includes("--jq")) await this.afterView();
+      if (args.includes("state,headRefOid")) await this.afterView();
       return view;
     },
     "pr edit": async (args) => {
@@ -252,17 +253,36 @@ export const answer = (
   ...over,
 });
 
-type Script = (input: ReviewInput) => unknown;
+type Started = (pid: number) => void;
+type Script = (input: ReviewInput, started?: Started) => unknown;
+
+/**
+ * A review that goes on until it is stopped, and a promise for when it has begun. It ends as the
+ * Claude adapter's does when its process is killed: a plain error that says nothing of its cost.
+ */
+export function hanging() {
+  let began = () => {};
+  const reviewing = new Promise<void>((resolve) => {
+    began = resolve;
+  });
+  const hang = ({ signal }: ReviewInput) => {
+    began();
+    return new Promise((_, reject) =>
+      signal.addEventListener("abort", () => reject(new Error("stopped"))),
+    );
+  };
+  return { hang, reviewing };
+}
 
 /** A reviewer called `name` giving each of `answers` in turn (functions are called), at $1 each. */
 export function scripted(name: string, answers: unknown[]) {
   const seen: ReviewInput[] = [];
   const reviewer: Reviewer = {
     name,
-    review: async (input): Promise<AdapterAnswer> => {
+    review: async (input: ReviewInput, started?: Started): Promise<AdapterAnswer> => {
       seen.push(input);
       const next = answers[seen.length - 1];
-      const raw = typeof next === "function" ? await (next as Script)(input) : next;
+      const raw = typeof next === "function" ? await (next as Script)(input, started) : next;
       return { raw, model: "fake-1", costUsd: 1 };
     },
   };
@@ -279,6 +299,10 @@ export interface WorldOptions {
   realFixes?: boolean;
 }
 
+/** agents.yaml's text with automatic reviews on or off, whatever the repo has now. */
+export const switchReviews = (text: string, on: boolean) =>
+  text.replace(/^(review:\n {2}enabled: )\w+/m, `$1${on}`);
+
 /** The engine on this world, its ticket not yet synced. */
 export async function reviewWorld(options: WorldOptions = {}) {
   const w = await runWorld();
@@ -287,7 +311,7 @@ export async function reviewWorld(options: WorldOptions = {}) {
   github.issue.body = TICKET_BODY;
   await writeFile(
     file("agents.yaml"),
-    (options.registry ?? ((text) => text))(await readFile(REGISTRY, "utf8")),
+    (options.registry ?? ((text) => text))(switchReviews(await readFile(REGISTRY, "utf8"), true)),
   );
   const work = file("author");
   const git = (...args: string[]) =>
@@ -353,7 +377,7 @@ export async function reviewWorld(options: WorldOptions = {}) {
     ...{ adapters: [adapter], storeFile: file("conductor.db"), claudeProjects: w.claudeProjects },
     ...{ prices: async () => ({}) as never, env: w.env, sandbox: true },
     isolation: { remote: () => w.origin, mirrorsDir: file("mirrors"), workDir: file("work") },
-    timing: { minuteMs: 60_000, tickMs: 50, graceMs: 300, fetchMs: 10_000 },
+    timing: { minuteMs: 60_000, tickMs: 50, graceMs: 300, fetchMs: 10_000, scanRetryMs: 10 },
   });
   const watch = (by = runner) =>
     new Reviews({
@@ -397,6 +421,13 @@ export async function reviewWorld(options: WorldOptions = {}) {
     ...{ dir: w.dir, bin: w.bin, file, github, push, runs, failing, files, runner, reviews, watch },
     ...{ post, key, inStore, waiting, approve },
     dispatch: () => post(ROUTES.conductorDispatch, key),
+    /** The user's Review again, and their Resume reviews. */
+    reviewAgain: () => post("/conductor/review-again", key),
+    resume: () => post("/conductor/resume-reviews"),
+    /** Everything In review shows, and whether automatic reviews are on. */
+    shown: () => get<Runs>(ROUTES.conductorRuns),
+    /** Dollars counted toward the daily cap so far. */
+    spent: () => inStore((store) => store.spentSince("2000-01-01")),
     /** The ticket as stored, with its route and attempts. */
     ticket: () =>
       inStore((store) => ({
@@ -433,6 +464,17 @@ export async function reviewWorld(options: WorldOptions = {}) {
 }
 
 export type World = Awaited<ReturnType<typeof reviewWorld>>;
+
+/** A world whose ticket is in review with its PR open, and a reviewer `claude` giving `answers`. */
+export async function openedWorld(answers: unknown[], options: WorldOptions = {}) {
+  const claude = scripted("claude", answers);
+  const w = await reviewWorld({ reviewers: [claude.reviewer], ...options });
+  await w.sync();
+  const statuses = await w.run();
+  const { state } = w.ticket();
+  if (state !== "in_review") throw new Error(`not in review: ${state}, ${statuses}`);
+  return { w, seen: claude.seen };
+}
 
 /**
  * Puts a `claude` on the world's PATH for real fix runs. It waits for the file it answers (write it

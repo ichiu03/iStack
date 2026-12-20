@@ -14,7 +14,8 @@ import { type EngineOptions, startEngine } from "./server.ts";
 
 const port = enginePort(process.env);
 const settingsFile = settingsPath(process.env);
-const registryFile = registryPath(import.meta.dirname);
+// ISTACK_REGISTRY, for tests, names another agents.yaml.
+const registryFile = process.env.ISTACK_REGISTRY || registryPath(import.meta.dirname);
 const ticketsFile = storePath(process.env);
 const ledgerFile = ledgerPath(process.env);
 /** The engine's own files, which no reviewer may read. */

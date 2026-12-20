@@ -9,7 +9,7 @@ import type { CiJob, CiResult, Criterion, ReviewInput, ReviewTicket } from "./po
 /** The CI workflow, by path: a PR could add another workflow named "CI". */
 export const CI_WORKFLOW = "ci.yml";
 
-interface PrView {
+export interface PrView {
   number: number;
   title: string;
   body: string;
@@ -17,9 +17,11 @@ interface PrView {
   baseRefOid: string;
   headRefOid: string;
   state: string;
+  /** `CONFLICTING` when it can't merge: GitHub then runs no CI on it. */
+  mergeable?: string;
 }
 
-export const PR_FIELDS = "number,title,body,baseRefName,baseRefOid,headRefOid,state";
+export const PR_FIELDS = "number,title,body,baseRefName,baseRefOid,headRefOid,state,mergeable";
 
 export async function viewPr(gh: Gh, repo: string, pr: number): Promise<PrView> {
   return JSON.parse(await forRepo(gh, repo)(["pr", "view", String(pr), "--json", PR_FIELDS]));
@@ -136,7 +138,8 @@ export async function readCi(gh: Gh, repo: string, head: string): Promise<CiResu
     conclusion: job.conclusion || null,
     steps: (job.steps ?? []).map(({ number, name, conclusion }) => ({ number, name, conclusion })),
   }));
-  const done = run.status === "completed";
+  // Cancelled (by a newer push, or by hand) says nothing of the code: it hasn't finished.
+  const done = run.status === "completed" && run.conclusion !== "cancelled";
   const state = !done ? "pending" : run.conclusion === "success" ? "green" : "red";
   return { state, runId: run.databaseId, conclusion: run.conclusion || null, jobs };
 }

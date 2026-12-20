@@ -6,8 +6,9 @@ import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import {
   answer,
   BRANCH,
+  hanging,
+  openedWorld,
   PR,
-  reviewWorld,
   scripted,
   TICKET,
   TICKET_BODY,
@@ -33,29 +34,10 @@ afterEach(async () => {
   expect(w.github.writes().filter((call) => !COMMENTS.includes(call))).toEqual([]);
 });
 
-/** The ticket's PR open, in review, with a reviewer called `claude` giving these answers. */
 async function inReview(answers: unknown[] = [], options: WorldOptions = {}) {
-  const claude = scripted("claude", answers);
-  w = await reviewWorld({ reviewers: [claude.reviewer], ...options });
-  await w.sync();
-  expect(await w.run()).toEqual([200, 200]);
-  expect(w.ticket()).toMatchObject({ state: "in_review", attempts: [{ outcome: "pr", pr: PR }] });
-  return claude.seen;
-}
-
-/** A review that never ends until it is stopped, and a promise for when it has begun. */
-function hanging() {
-  let began = () => {};
-  const reviewing = new Promise<void>((resolve) => {
-    began = resolve;
-  });
-  const hang = ({ signal }: { signal: AbortSignal }) => {
-    began();
-    return new Promise((_, reject) =>
-      signal.addEventListener("abort", () => reject(new ReviewFailure("stopped", null, 1))),
-    );
-  };
-  return { hang, reviewing };
+  const opened = await openedWorld(answers, options);
+  w = opened.w;
+  return opened.seen;
 }
 
 const comment = () => w.github.comments[0]?.body ?? "";
@@ -137,13 +119,6 @@ describe("the reviewer port", FLOW, () => {
     expect([claude.seen.length, second.seen.length]).toEqual([0, 1]);
     expect((await w.inReview())?.review).toMatchObject({ verdict: "ship", adapter: "second" });
   });
-
-  it("sends the ticket to the user when the setting names a reviewer there isn't", async () => {
-    await inReview([], naming("nobody"));
-    await w.review();
-    expect(w.ticket()).toMatchObject({ state: "needs_user" });
-    expect(w.ticket().route?.reason).toContain("no reviewer is named nobody");
-  });
 });
 
 describe("what a verdict does", FLOW, () => {
@@ -210,11 +185,11 @@ describe("what a verdict does", FLOW, () => {
       /was blocked: Wrong \[2J ticket\.$/,
     ],
     [
-      "an adapter that throws",
+      "a review past its own budget",
       () => {
-        throw new ReviewFailure("out of credits", "fake-1", 3);
+        throw new ReviewFailure("claude ended error_max_budget_usd", "fake-1", 5, true);
       },
-      /didn't complete: the review failed: out of credits$/,
+      /didn't complete: the review failed: claude ended error_max_budget_usd$/,
     ],
     [
       "an answer off the schema",
@@ -282,8 +257,8 @@ describe("a PR whose head moves", FLOW, () => {
     await w.review();
     expect(seen.map((input) => input.pr.head)).toEqual([old, head]);
     expect(verdictOf(head)).toBe("ship");
-    // What the discarded one cost still counts toward the day's cap: $2 run, $1 + $1 reviews.
-    expect(w.inStore((store) => store.spentSince("2000-01-01"))).toBe(4);
+    // The stopped one can't say what it cost, so its whole $5 budget counts: $2 run, $5 + $1.
+    expect(w.spent()).toBe(8);
   });
 
   it("just as its review ends: the verdict for the old head is never acted on", async () => {
@@ -411,7 +386,7 @@ describe("an engine's reviews", FLOW, () => {
     // And a row an engine that is gone left open, as a crash does.
     const row = { ...w.key, head: "c".repeat(40), attempt: 1, pr: PR, adapter: "claude" };
     const gone = { owner_pid: 2 ** 30, owner_started: "long ago", started_at: "2026-12-01" };
-    w.inStore((store) => store.startReview({ ...row, ...gone }));
+    w.inStore((store) => store.startReview({ ...row, ...gone }, 0));
     await w.review();
     expect(seen).toHaveLength(2);
     expect((await w.inReview())?.review).toMatchObject({ verdict: "ship", done: true });
@@ -442,22 +417,20 @@ describe("an engine's reviews", FLOW, () => {
     expect(seen).toHaveLength(1);
   });
 
-  it("leave the ticket alone while gh fails, and give up on a PR they can't gather three times", async () => {
+  it("leave the ticket alone while gh fails, saying why, and go on once it answers", async () => {
     const seen = await inReview([answer("ship")]);
-    w.github.fail = (args) => {
-      if (args[0] === "pr" && args[1] === "view") throw new Error("gh is offline");
-    };
-    for (let i = 0; i < 4; i++) await w.review();
-    expect(w.ticket().state).toBe("in_review");
-    w.github.fail = (args) => {
-      if (args.includes(".default_branch")) throw new Error("no such repo");
-    };
-    for (let i = 0; i < 2; i++) await w.review();
-    expect(w.ticket().state).toBe("in_review");
+    for (const part of ["view", ".default_branch"]) {
+      w.github.fail = (args) => {
+        if (args.includes(part)) throw new Error(`gh is offline (${part})`);
+      };
+      for (let i = 0; i < 4; i++) await w.review();
+      expect(w.ticket().state).toBe("in_review");
+      expect((await w.shown()).in_review[0]?.review_wait).toContain(`gh is offline (${part})`);
+    }
+    expect([seen.length, w.spent()]).toEqual([0, 2]); // the run's $2 only
+    w.github.fail = () => {};
     await w.review();
-    expect(w.ticket().state).toBe("needs_user");
-    expect(w.ticket().route?.reason).toContain("couldn't gather the PR 3 times: no such repo");
-    expect(seen).toHaveLength(0);
+    expect((await w.inReview())?.review?.verdict).toBe("ship");
   });
 
   it("do the done check again until it passes: the proof comment or the guard may come late", async () => {

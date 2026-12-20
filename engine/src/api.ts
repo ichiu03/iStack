@@ -168,6 +168,12 @@ export interface WaitingTicket extends RoutedTicket {
   why: string;
 }
 
+/** A ticket sent to the user. */
+export interface StoppedTicket extends RoutedTicket {
+  /** The PR its runs opened, if any: while it is open, the user may ask for another review. */
+  pr: number | null;
+}
+
 /**
  * What the approval view shows for the conductor's repo: tickets waiting for the user's approval,
  * those approved and waiting for a run, those sent to the user, and the agents a ticket may be
@@ -177,7 +183,7 @@ export interface ApprovalQueue {
   repo: string;
   awaiting_approval: WaitingTicket[];
   approved: RoutedTicket[];
-  needs_user: RoutedTicket[];
+  needs_user: StoppedTicket[];
   choices: AgentChoice[];
 }
 
@@ -338,6 +344,18 @@ export interface RunView extends RoutedTicket {
   log_tail: string[];
   /** For a ticket in review: its review, or null while CI hasn't finished on the PR's head. */
   review: ReviewView | null;
+  /** For one in review: why its review hasn't started, when that isn't CI still running. */
+  review_wait: string | null;
+}
+
+/**
+ * Whether the engine reviews on its own: `off` by `review.enabled` in `.istack/agents.yaml` (or
+ * because those settings can't be read, then with why), or `paused`, since the reviewer itself
+ * failed (`why`), until the user resumes or an engine start's one try works.
+ */
+export interface ReviewsState {
+  state: "on" | "off" | "paused";
+  why: string | null;
 }
 
 /** The conductor repo's tickets that are running or in review. */
@@ -345,6 +363,7 @@ export interface Runs {
   repo: string;
   running: RunView[];
   in_review: RunView[];
+  reviews: ReviewsState;
 }
 
 /**
@@ -382,6 +401,9 @@ export interface Runs {
  *     agent off, labels changed, no budget), which also sends it back to `awaiting_approval`
  *     with the reason, or to `in_review` when the PR it was to fix merged or got new commits;
  *     503 when this engine runs no workers, or has the sandbox off
+ *   - POST conductorReviewAgain {repo, number}: a `needs_user` ticket back to `in_review`, its
+ *     earlier reviews no longer counted; 409 unless its PR is open
+ * - POST conductorResumeReviews {}: ReviewsState. Ends a pause of automatic reviews
  * - GET conductorRuns: Runs, the running and in-review tickets with their log tails
  * - POST evidence {pr}: EvidencePage, Layer 6's done check on that PR of the engine's repo, read
  *   from GitHub through gh, with the conductor's stored verdict and the ticket body the user
@@ -399,6 +421,8 @@ export const ROUTES = {
   conductorSync: "/conductor/sync",
   conductorRoute: "/conductor/route",
   conductorRequeue: "/conductor/requeue",
+  conductorReviewAgain: "/conductor/review-again",
+  conductorResumeReviews: "/conductor/resume-reviews",
   conductorQueue: "/conductor/queue",
   conductorApprove: "/conductor/approve",
   conductorReassign: "/conductor/reassign",

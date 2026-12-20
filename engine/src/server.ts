@@ -24,19 +24,25 @@ import {
   sendBack,
   unapprove,
 } from "./conductor/approval.ts";
-import { claimRun, type RunPlaces } from "./conductor/dispatch.ts";
+import { claimRun, type FixedPr, type RunPlaces } from "./conductor/dispatch.ts";
 import { evidence } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import type { Runner } from "./conductor/run.ts";
-import { bodyFacts, openStore, Refusal, type TicketStore } from "./conductor/store.ts";
+import {
+  bodyFacts,
+  openStore,
+  type PendingFix,
+  Refusal,
+  type TicketStore,
+} from "./conductor/store.ts";
 import { fetchIssue, syncTickets } from "./conductor/sync.ts";
-import { reviewView } from "./conductor/verdict.ts";
+import { reviewAgain, reviewsState, reviewView } from "./conductor/verdict.ts";
 import { forRepo, type Gh } from "./gh.ts";
 import { readLedger } from "./ledger/ledger.ts";
 import { buildReport } from "./ledger/report.ts";
 import { tail } from "./lines.ts";
 import { readRegistry, readRunLimits } from "./registry.ts";
-import { viewPr } from "./review/gather.ts";
+import { readCi, viewPr } from "./review/gather.ts";
 import {
   readAgentChoices,
   readEffort,
@@ -273,6 +279,34 @@ const postEffort = decision(async (store, key, { effort }) => {
   return changeEffort(store, key, effort as Effort);
 });
 
+/** The PR a fix would run on, as GitHub has it now. */
+async function fixedPr(gh: Gh, repo: string, { pr, head, review }: PendingFix): Promise<FixedPr> {
+  const view = await viewPr(gh, repo, pr);
+  const ciPassed = review.adapter === "ci" && (await readCi(gh, repo, head)).state === "green";
+  return { ...view, ciPassed };
+}
+
+/** The user's Review again on a ticket sent to them, while its PR is open. */
+const postReviewAgain = decision(async (store, key, _body, options) => {
+  const attempts = store.attempts(key.repo, key.number);
+  const number = attempts.findLast((one) => one.pr !== null)?.pr;
+  const view = number ? await viewPr(options.gh, key.repo, number) : null;
+  return reviewAgain(store, key, view, new Date());
+});
+
+/** The user's Resume reviews: the next poll tries the reviewer again. */
+async function postResumeReviews(
+  req: IncomingMessage,
+  res: ServerResponse,
+  options: EngineOptions,
+) {
+  if (!(await readJson(req, res))) return;
+  await withStore(options.ticketsFile, async (store) => {
+    store.resumeReviews(options.repo);
+    send(res, 200, await reviewsState(store, options.repo, options.registryFile));
+  });
+}
+
 /** Where a ticket that couldn't start a run went, in words. */
 const WENT = {
   needs_user: "went to you",
@@ -311,7 +345,7 @@ const postDispatch = decision(async (store, key, _body, options) => {
   const bodyHash = bodyFacts(issue.body).hash;
   // A fix runs on its PR's branch: only while GitHub has the PR open at the commit reviewed.
   const fix = store.pendingFix(key.repo, key.number);
-  const pr = fix && (await viewPr(options.gh, key.repo, fix.pr));
+  const pr = fix && (await fixedPr(options.gh, key.repo, fix));
   const run = { input, limits, places, owner, author: issue.author, trusted, bodyHash, pr };
   const claim = claimRun(store, key, run, now);
   if ("back" in claim) {
@@ -322,23 +356,30 @@ const postDispatch = decision(async (store, key, _body, options) => {
   return store.attempts(key.repo, key.number).at(-1);
 });
 
+/** A running or in-review ticket as the app shows it; none for one with no attempt. */
+async function runView(store: TicketStore, ticket: RoutedTicket): Promise<RunView[]> {
+  const { repo, number, state } = ticket;
+  const attempt = store.attempts(repo, number).at(-1);
+  if (!attempt) return [];
+  const log_tail = await tail(attempt.log);
+  if (state !== "in_review")
+    return [{ ...ticket, attempt, log_tail, review: null, review_wait: null }];
+  const review = reviewView(store, ticket);
+  return [{ ...ticket, attempt, log_tail, review, review_wait: store.reviewWait(repo, number) }];
+}
+
 async function getRuns(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   await withStore(options.ticketsFile, async (store) => {
     const shown = store
       .routedTickets()
       .filter((t) => t.repo === options.repo && (t.state === "running" || t.state === "in_review"));
-    const views: RunView[] = [];
-    for (const ticket of shown) {
-      const attempt = store.attempts(ticket.repo, ticket.number).at(-1);
-      if (!attempt) continue;
-      const review = ticket.state === "in_review" ? reviewView(store, ticket) : null;
-      views.push({ ...ticket, attempt, log_tail: await tail(attempt.log), review });
-    }
+    const views = (await Promise.all(shown.map((ticket) => runView(store, ticket)))).flat();
     const inState = (state: string) => views.filter((view) => view.state === state);
     const runs: Runs = {
       repo: options.repo,
       running: inState("running"),
       in_review: inState("in_review"),
+      reviews: await reviewsState(store, options.repo, options.registryFile),
     };
     send(res, 200, runs);
   });
@@ -392,6 +433,8 @@ const HANDLERS: Record<string, Handler> = {
     sendBack(store, key, new Date()),
   ),
   [`POST ${ROUTES.conductorDispatch}`]: postDispatch,
+  [`POST ${ROUTES.conductorReviewAgain}`]: postReviewAgain,
+  [`POST ${ROUTES.conductorResumeReviews}`]: postResumeReviews,
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
   [`POST ${ROUTES.evidence}`]: postEvidence,
 };

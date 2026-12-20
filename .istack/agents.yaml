@@ -55,6 +55,7 @@ budgets:
 # a reviewer in engine/src/review/reviewers.ts. Each size has the review's budget; a ticket with
 # no size gets M's. Reviews count toward daily_cap_usd.
 review:
+  enabled: false  # true starts them: each review may use up to its budget below of plan usage
   adapter: claude
   max_review_rounds: 2   # fix rounds the review may ask for; the next `fix` goes to the user
   concurrency: 2

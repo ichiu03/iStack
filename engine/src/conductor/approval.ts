@@ -83,7 +83,10 @@ export function approvalQueue(
     repo,
     awaiting_approval: waitingTickets,
     approved: inState("approved"),
-    needs_user: inState("needs_user"),
+    needs_user: inState("needs_user").map((t) => {
+      const pr = store.attempts(t.repo, t.number).findLast((one) => one.pr !== null)?.pr ?? null;
+      return { ...t, pr };
+    }),
     choices: agentChoices(input),
   };
 }

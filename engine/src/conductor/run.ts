@@ -5,6 +5,7 @@
 import { createWriteStream, type WriteStream } from "node:fs";
 import { chmod, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Attempt, RoutedTicket, RunOutcome } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { type AttemptRow, appendLine, SCHEMA_VERSION } from "../ledger/ledger.ts";
@@ -14,7 +15,7 @@ import { claudeCode, command } from "./claude-adapter.ts";
 import type { Owner } from "./dispatch.ts";
 import type { IsolationPlaces } from "./isolation.ts";
 import { decideRoute, routingInput, toUser } from "./route.ts";
-import { findSecret } from "./secrets.ts";
+import { secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
 import {
   type Fix,
@@ -58,12 +59,23 @@ export interface RunnerDeps {
   adapters?: readonly WorkerAdapter[];
   /**
    * Shorter in tests: a budget minute, the budget check, SIGTERM's grace before SIGKILL, and the
-   * most the snapshot fetch from a run's clone may take.
+   * most the snapshot fetch from a run's clone may take, and the wait before asking gh again for
+   * a PR to scan.
    */
-  timing?: { minuteMs: number; tickMs: number; graceMs: number; fetchMs?: number };
+  timing?: {
+    minuteMs: number;
+    tickMs: number;
+    graceMs: number;
+    fetchMs?: number;
+    scanRetryMs?: number;
+  };
 }
 
-const TIMING = { minuteMs: 60_000, tickMs: 5_000, graceMs: 10_000, fetchMs: 120_000 };
+const TIMING = {
+  ...{ minuteMs: 60_000, tickMs: 5_000, graceMs: 10_000, fetchMs: 120_000, scanRetryMs: 1_000 },
+};
+/** How often gh is asked for a run's PR to scan before the run fails for want of it. */
+const SCAN_TRIES = 3;
 
 /** What the supervisor learns about a run while it goes. */
 interface Live {
@@ -106,8 +118,8 @@ export async function processStart(pid: number): Promise<string | null> {
 }
 
 /**
- * Whether the engine that owns an attempt (or a review) still runs: its pid runs a process that started when
- * the owner did. An owner whose start time was never known ("") counts as running while its pid
+ * Whether the engine that owns an attempt (or a review) still runs: its pid runs a process that
+ * started when the owner did. An owner whose start time was never known ("") counts as running while its pid
  * runs, so an unknown start never makes a live engine's runs look orphaned.
  */
 export async function ownerRuns({
@@ -415,21 +427,24 @@ export class Runner {
    * Why the run's PR can't go to review: its diff or body, as GitHub has them, holds something
    * secret-shaped (findSecret), or gh can't show them to scan; else null. Every adapter's PR gets
    * this, whoever opened it; Claude Code's adapter also scans every object before it pushes. It
-   * fails closed: an unscanned PR is never reviewed.
+   * fails closed, after a few tries: an unscanned PR is never reviewed, and the review watch looks
+   * every head over again itself (reviews.ts).
    */
   async #secretInPr(live: Live, pr: number): Promise<string | null> {
     const gh = forRepo(this.deps.gh, live.attempt.repo);
-    let text: string;
-    try {
-      const [diff, body] = await Promise.all([
-        gh(["pr", "diff", String(pr)]),
-        gh(["pr", "view", String(pr), "--json", "body", "--jq", ".body"]),
-      ]);
-      text = `${body}\n${diff}`;
-    } catch (error) {
-      return `couldn't check its PR #${pr} for secrets: ${message(error)}`;
+    const { scanRetryMs = TIMING.scanRetryMs } = this.#timing;
+    let secret: string | null;
+    for (let tries = 1; ; tries++) {
+      try {
+        secret = await secretInPr(gh, pr);
+        break;
+      } catch (error) {
+        if (tries >= SCAN_TRIES) {
+          return `couldn't check its PR #${pr} for secrets: ${message(error)}`;
+        }
+        await sleep(scanRetryMs * tries);
+      }
     }
-    const secret = findSecret(text);
     return secret && `its PR #${pr} holds what looks like a secret: ${secret}`;
   }
 

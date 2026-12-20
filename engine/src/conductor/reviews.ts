@@ -1,33 +1,34 @@
 // The review watch: while a ticket is `in_review`, polls gh for its PR's head and CI's run on it, has
-// the reviewer `review.adapter` names judge each head once, acts on the verdict (verdict.ts), and
-// posts the one review comment. Everything that reaches GitHub is this file's plain code; the
-// reviewer only answers. See docs/architecture.md, "Reviewer".
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+// the reviewer `review.adapter` names judge each head once (review-judge.ts), acts on the verdict
+// (verdict.ts), and posts the one review comment. Also notices a PR merged or closed while its
+// ticket waits on it. Everything that reaches GitHub is this file's plain code; the reviewer only
+// answers. See docs/architecture.md, "Reviewer".
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Attempt, EvidencePage, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import { tail } from "../lines.ts";
 import {
   type ReviewSettings,
   readReviewSettings,
   readRunLimits,
   reviewBudget,
 } from "../registry.ts";
-import { linkablePaths, markStale, postReview, renderReview } from "../review/comment.ts";
+import { markStale, postReview } from "../review/comment.ts";
 import { doneCheck } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
-import { gatherInput, readCi, type TicketText, viewPr } from "../review/gather.ts";
-import { errorResult, type Reviewer, type ReviewInput, runReview } from "../review/port.ts";
-import type { ReviewResult } from "../review/result.ts";
-import { backToReview, type FixedPr } from "./dispatch.ts";
-import type { NewReview, Review } from "./review-rows.ts";
-import { routingInput } from "./route.ts";
-import { ownerRuns, type Runner } from "./run.ts";
-import { bodyFacts, openStore, type TicketStore } from "./store.ts";
-import { fetchIssue } from "./sync.ts";
-import { applyVerdict, claimReview } from "./verdict.ts";
+import { type PrView, readCi, viewPr } from "../review/gather.ts";
+import { plain } from "../review/plain.ts";
+import type { Reviewer } from "../review/port.ts";
+import { descendants, signal as signalAll } from "./claude-adapter.ts";
+import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
+import type { Discard, NewReview, Review } from "./review-rows.ts";
+import { routingInput, toUser } from "./route.ts";
+import { ownerRuns, processStart, type Runner } from "./run.ts";
+import { secretInPr } from "./secrets.ts";
+import { openStore, type TicketStore } from "./store.ts";
+import { applyVerdict, claimReview, toReview, type VerdictContext } from "./verdict.ts";
 
 export interface ReviewsDeps {
   /** Its store, registry, settings, gh and environment are the watch's too, and its owner. */
@@ -41,31 +42,55 @@ export interface ReviewsDeps {
 }
 
 const TIMING = { pollMs: 30_000, recheckMs: 5 * 60_000 };
-/** How often a review's input may fail to gather at one head before that is its `error`. */
-const GATHER_TRIES = 3;
-/** How many of the run's last log lines the reviewer gets. */
-const TRANSCRIPT_LINES = 400;
+/** How often one commit's review may run and come to nothing the engine can keep. */
+const MOST_FAILURES = 2;
+/** A review that runs no reviewer, for CI red: it costs nothing, so no cap holds it. */
+const FREE = { usd: 0, cap: null };
 
-/** A ticket the watch looks at: in review, or waiting on a fix of its PR. */
+/** A ticket the watch looks at: in review, waiting on a fix of its PR, or sent to the user. */
 interface Watched {
   ticket: RoutedTicket;
   attempt: Attempt;
   pr: number;
 }
 
-/** What a review came to: its result and comment, or nothing to keep but what it cost. */
-type Judged = { result: ReviewResult; comment: string } | { discarded: number };
+/** A review about to start: what it needs besides the store. */
+interface Claimed extends Watched {
+  review: NewReview;
+  settings: ReviewSettings;
+  context: VerdictContext;
+  reviewer: Reviewer;
+  /** The one try a paused reviewer gets from each engine start: if it can review, resume. */
+  trial: boolean;
+}
 
 const id = ({ repo, number }: TicketKey) => `${repo}#${number}`;
+/** Names a review: its ticket and commit. */
+const headId = (review: NewReview) => `${id(review)}@${review.head}`;
 const message = (error: unknown) => (error as Error).message;
 
-/** The PR the watch follows for a ticket: the one in review, or the one it waits to fix. */
+/** The PR the watch follows for a ticket: its last run's, or the one it waits to fix. */
 function prToWatch(store: TicketStore, { repo, number, state }: RoutedTicket): number | null {
   if (state === "awaiting_approval" || state === "approved") {
     return store.pendingFix(repo, number)?.pr ?? null;
   }
-  if (state !== "in_review") return null;
+  if (state !== "in_review" && state !== "needs_user") return null;
   return store.attempts(repo, number).findLast((one) => one.pr !== null)?.pr ?? null;
+}
+
+/** Moves a ticket whose PR the user merged or closed, unless it stopped waiting on that PR. */
+function settlePr(
+  store: TicketStore,
+  { repo, number }: TicketKey,
+  { pr, merged }: { pr: number; merged: boolean },
+  now: Date,
+): void {
+  const ticket = store.routedTicket(repo, number);
+  if (!ticket || prToWatch(store, ticket) !== pr) return;
+  if (!merged && ticket.state === "needs_user") return; // the user has it already
+  toReview(store, ticket, now);
+  if (merged) store.setState(repo, number, "merged", now);
+  else toUser(store, ticket, `PR #${pr} was closed without merging`, now);
 }
 
 /**
@@ -89,6 +114,24 @@ export async function evidence(
   return doneCheck(facts, review?.pr === pr ? review.result : null);
 }
 
+/** Stands in where none is asked: CI red is a `fix` before any reviewer is. */
+const NONE: Reviewer = {
+  name: "none",
+  review: async () => {
+    throw new Error("no reviewer to ask");
+  },
+};
+
+/**
+ * Stops the reviewer an engine that is gone left running, with all it started: only a process that
+ * started when the row says, so one that reused its pid is never touched.
+ */
+async function stopLeft({ pid, pid_started }: Review): Promise<void> {
+  if (!pid || !pid_started || (await processStart(pid)) !== pid_started) return;
+  const tree = [pid, ...(await descendants(pid))];
+  signalAll(tree, "SIGKILL", tree);
+}
+
 export class Reviews {
   readonly #deps: ReviewsDeps;
   readonly #stop = new AbortController();
@@ -97,10 +140,14 @@ export class Reviews {
     string,
     { head: string; abort: AbortController; end: Promise<void> }
   >();
-  /** Failed gathers, by ticket and head. */
-  readonly #gathers = new Map<string, number>();
+  /** Heads whose review failed before the reviewer ran: when to try again, and why it failed. */
+  readonly #later = new Map<string, { after: number; why: string }>();
+  /** When each ticket sent to the user was last looked at. */
+  readonly #looked = new Map<string, number>();
   /** The last thing said of each ticket, so a poll that keeps failing says so once. */
   readonly #said = new Map<string, string>();
+  /** Whether reviews were paused when this engine started, and it hasn't tried one since. */
+  #trial?: boolean;
   #loop: Promise<void> = Promise.resolve();
 
   constructor(deps: ReviewsDeps) {
@@ -160,12 +207,14 @@ export class Reviews {
    */
   async poll(): Promise<void> {
     try {
+      const { repo } = this.#deps;
+      this.#trial ??= this.#withStore((store) => store.reviewPause(repo) !== undefined);
       await this.#dropAbandoned();
       for (const watched of this.#withStore((store) => this.#watched(store))) {
         if (this.#stop.signal.aborted) return;
         await this.#look(watched).then(
-          () => this.#said.delete(id(watched.ticket)),
-          (error) => this.#say(id(watched.ticket), message(error)),
+          () => this.#waits(watched.ticket, null),
+          (error) => this.#waits(watched.ticket, message(error)),
         );
       }
       for (const review of this.#withStore((store) => this.#unposted(store))) {
@@ -182,9 +231,30 @@ export class Reviews {
     console.error(`istack engine: review of ${about}: ${what}`);
   }
 
+  /** Keeps why a ticket's review hasn't started, for the app and the engine's log; null clears it. */
+  #waits(ticket: TicketKey, why: string | null): void {
+    const { repo, number } = ticket;
+    if (why === null) this.#said.delete(id(ticket));
+    else this.#say(id(ticket), why);
+    this.#withStore((store) => {
+      const now = why === null ? null : plain(why);
+      if (store.reviewWait(repo, number) !== now) store.setReviewWait({ repo, number }, now);
+    });
+  }
+
+  /** Whether to look at a ticket now; one sent to the user only for a merge, so less often. */
+  #due(ticket: RoutedTicket): boolean {
+    if (ticket.state !== "needs_user") return true;
+    const now = this.#now().getTime();
+    if (now - (this.#looked.get(id(ticket)) ?? 0) < this.#timing.recheckMs) return false;
+    this.#looked.set(id(ticket), now);
+    return true;
+  }
+
   #watched(store: TicketStore): Watched[] {
     const ours = store.routedTickets().filter((ticket) => ticket.repo === this.#deps.repo);
     return ours.flatMap((ticket) => {
+      if (!this.#due(ticket)) return [];
       const pr = prToWatch(store, ticket);
       const attempt = store.attempts(ticket.repo, ticket.number).findLast((one) => one.pr === pr);
       return pr && attempt ? [{ ticket, attempt, pr }] : [];
@@ -209,12 +279,21 @@ export class Reviews {
     return ours || !(await ownerRuns(review));
   }
 
-  /** Discards the reviews an engine that is gone left open, so their heads are reviewed again. */
+  /**
+   * Discards the reviews an engine that is gone left open, so their heads are reviewed again: after
+   * stopping the reviewer's own process, and counting its whole budget, since nobody knows its cost.
+   */
   async #dropAbandoned(): Promise<void> {
     for (const review of this.#withStore((store) => store.openReviews())) {
       if (this.#running.has(id(review)) || !(await this.#leftToUs(review))) continue;
-      this.#withStore((store) => store.discardReview(review, 0, this.#now().toISOString()));
+      await stopLeft(review);
+      this.#discard(review, { usd: null, failed: true });
     }
+  }
+
+  #discard(review: NewReview, how: Pick<Discard, "usd" | "failed">): void {
+    const ended_at = this.#now().toISOString();
+    this.#withStore((store) => store.discardReview(review, { ...how, ended_at }));
   }
 
   /** One ticket: what its PR is now, then whatever that makes due. */
@@ -224,13 +303,13 @@ export class Reviews {
     const head = pr.headRefOid;
     const running = this.#running.get(id(ticket));
     if (running && (pr.state !== "OPEN" || running.head !== head)) running.abort.abort();
-    if (pr.state === "MERGED") return this.#merged(ticket);
-    if (pr.state !== "OPEN") return; // closed unmerged: the user's to decide (conductor phase 5)
+    if (pr.state !== "OPEN") return this.#settled(ticket, number, pr.state === "MERGED");
+    if (ticket.state === "needs_user") return; // until the user asks for another review
     const last = await this.#lastReview(ticket, number, head);
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);
     if (running) return;
     if (last?.head === head && !last.stale) return this.#judgedAlready(ticket, last);
-    await this.#begin({ ticket, attempt, pr: number }, head);
+    await this.#begin({ ticket, attempt, pr: number }, pr);
   }
 
   /** The ticket's last review, marked stale here and on the PR if it judged another commit. */
@@ -243,31 +322,32 @@ export class Reviews {
     return { ...last, stale: true };
   }
 
-  /** The user merged the PR, whatever the ticket was waiting for. */
-  #merged(ticket: RoutedTicket): void {
+  /** The user merged or closed the PR, whatever the ticket was waiting for. */
+  #settled(key: TicketKey, pr: number, merged: boolean): void {
     this.#withStore((store) =>
-      store.transaction(() => {
-        const now = this.#now();
-        if (store.pendingFix(ticket.repo, ticket.number)) this.#toReview(store, ticket, now);
-        if (store.ticket(ticket.repo, ticket.number)?.state === "in_review") {
-          store.setState(ticket.repo, ticket.number, "merged", now);
-        }
-      }),
+      store.transaction(() => settlePr(store, key, { pr, merged }, this.#now())),
     );
   }
 
-  /** Puts a ticket still waiting on a fix back in review. */
-  #toReview(store: TicketStore, { repo, number }: TicketKey, now: Date): void {
-    const state = store.ticket(repo, number)?.state;
-    if (state === "awaiting_approval" || state === "approved") {
-      backToReview(store, { repo, number }, now);
-    }
-  }
-
-  /** A ticket waiting on a fix goes back to review once its PR has commits the review never saw. */
-  #fixWaiting(ticket: RoutedTicket, last: Review | undefined, { headRefOid }: FixedPr): void {
-    if (last?.head === headRefOid) return;
-    this.#withStore((store) => store.transaction(() => this.#toReview(store, ticket, this.#now())));
+  /**
+   * A ticket waiting on a fix goes back to review once its PR has commits the review never saw, or
+   * once CI, whose failure asked for the fix, passes on the same commit; then it wasn't a round.
+   */
+  async #fixWaiting(ticket: RoutedTicket, last: Review | undefined, pr: PrView): Promise<void> {
+    const { repo, number } = ticket;
+    const head = pr.headRefOid;
+    const same = last?.head === head;
+    if (same && last.result?.adapter !== "ci") return;
+    if (same && (await readCi(this.#gh, repo, head)).state !== "green") return;
+    this.#withStore((store) =>
+      store.transaction(() => {
+        if (!store.pendingFix(repo, number)) return;
+        const state = store.ticket(repo, number)?.state;
+        if (state !== "awaiting_approval" && state !== "approved") return;
+        if (same) store.withdrawReview({ repo, number, head });
+        toReview(store, ticket, this.#now());
+      }),
+    );
   }
 
   /** This head has its verdict: `ship` gets its done check, any other still has to move the ticket. */
@@ -283,7 +363,7 @@ export class Reviews {
     );
   }
 
-  async #verdictContext() {
+  async #verdictContext(): Promise<VerdictContext> {
     const { registryFile, settingsFile } = this.#deps.runner.deps;
     const [input, settings] = await Promise.all([
       routingInput(registryFile, settingsFile, this.#deps.runner.agents),
@@ -309,66 +389,210 @@ export class Reviews {
     }
   }
 
-  /** Starts the review of `head` once CI has finished on it, unless it is busy, full or over the cap. */
-  async #begin(watched: Watched, head: string): Promise<void> {
-    const { repo, number } = watched.ticket;
-    const { registryFile } = this.#deps.runner.deps;
-    const ci = await readCi(this.#gh, repo, head);
-    if (ci.state !== "green" && ci.state !== "red") return;
-    const [settings, limits, owner] = await Promise.all([
-      readReviewSettings(registryFile),
-      readRunLimits(registryFile),
-      this.#deps.runner.owner(),
-    ]);
-    if (this.#running.size >= settings.concurrency || this.#stop.signal.aborted) return;
-    const now = this.#now();
-    const review: NewReview = {
-      ...{ repo, number, head, attempt: watched.attempt.attempt, pr: watched.pr },
-      ...{ adapter: settings.adapter, owner_pid: owner.pid, owner_started: owner.started },
-      started_at: now.toISOString(),
-    };
-    const cap = ci.state === "green" ? limits.daily_cap_usd : null; // CI red costs nothing
-    const claim = this.#withStore((store) => claimReview(store, review, cap, now));
-    if (claim === "capped") throw new Error(`waits: the day's spend has reached $${cap}`);
-    if (claim !== "claimed") return;
-    const abort = new AbortController();
-    const end = this.#run(watched, review, settings, abort.signal).finally(() =>
-      this.#running.delete(id(review)),
-    );
-    this.#running.set(id(review), { head, abort, end });
+  /** Whether CI passed on the PR's head: null while it hasn't finished; throws if it never will. */
+  async #ciPassed(repo: string, pr: PrView): Promise<boolean | null> {
+    const { state } = await readCi(this.#gh, repo, pr.headRefOid);
+    if (state === "green" || state === "red") return state === "green";
+    if (pr.mergeable !== "CONFLICTING") return null;
+    throw new Error("the PR has conflicts, so CI won't run on it until its branch is updated");
   }
 
-  /** One claimed review to its end: judged, recorded with what it does to the ticket, and posted. */
-  async #run(watched: Watched, review: NewReview, settings: ReviewSettings, signal: AbortSignal) {
-    const dir = await mkdtemp(join(tmpdir(), "istack-review-"));
-    try {
-      const judged = await this.#judge(watched, review, settings, signal, dir);
-      const ended_at = this.#now().toISOString();
-      if ("discarded" in judged) {
-        this.#withStore((store) => store.discardReview(review, judged.discarded, ended_at));
-        return;
-      }
-      const context = await this.#verdictContext();
-      const kept = this.#withStore((store) =>
-        store.transaction(() => {
-          if (!store.endReview(review, { ...judged, ended_at })) return false;
-          const ticket = store.ticket(review.repo, review.number);
-          if (ticket?.state === "in_review") {
-            applyVerdict(store, ticket, { pr: review.pr, result: judged.result }, context);
-          }
-          return true;
-        }),
-      );
-      if (!kept) return;
-      await this.#post({ ...review, comment: judged.comment });
-      if (judged.result.verdict === "ship") await this.#checkDone(review);
-    } catch (error) {
-      this.#say(id(review), message(error));
-      const at = this.#now().toISOString();
-      this.#withStore((store) => store.discardReview(review, 0, at)); // only if still open
-    } finally {
-      await rm(dir, { recursive: true, force: true });
+  /**
+   * Starts the review of the PR's head once CI has finished on it. It waits, throwing why where the
+   * user should know, while reviews are off or paused, the limits are reached, or something it
+   * will need can't be read: nothing is spent on a review the engine couldn't act on.
+   */
+  async #begin(watched: Watched, pr: PrView): Promise<void> {
+    const { repo, number, size } = watched.ticket;
+    const { registryFile } = this.#deps.runner.deps;
+    const settings = await readReviewSettings(registryFile);
+    if (!settings.enabled) return;
+    const green = await this.#ciPassed(repo, pr);
+    if (green === null) return;
+    const asked = green ? this.#toAsk(settings.adapter) : { reviewer: NONE, trial: false };
+    if (!asked || this.#running.size >= settings.concurrency) return;
+    const [limits, owner, context] = await Promise.all([
+      readRunLimits(registryFile),
+      this.#deps.runner.owner(),
+      this.#verdictContext(),
+    ]);
+    const review: NewReview = {
+      ...{ repo, number, head: pr.headRefOid, attempt: watched.attempt.attempt, pr: watched.pr },
+      ...{ adapter: settings.adapter, owner_pid: owner.pid, owner_started: owner.started },
+      started_at: this.#now().toISOString(),
+    };
+    this.#checkLater(review);
+    if ((await this.#secret(watched)) || this.#gaveUp(review, context)) return;
+    const { usd } = reviewBudget(settings, size);
+    const cost = green ? { usd, cap: limits.daily_cap_usd } : FREE;
+    this.#claim({ ...watched, ...asked, review, settings, context }, cost);
+  }
+
+  /** Claims a review and starts it, unless it is taken, the engine is stopping, or over the cap. */
+  #claim(claimed: Claimed, { usd, cap }: { usd: number; cap: number | null }): void {
+    const { review, trial } = claimed;
+    if (this.#stop.signal.aborted) return;
+    const claim = this.#withStore((s) => claimReview(s, review, { usd, cap }, this.#now()));
+    if (claim === "capped") {
+      throw new Error(`its $${usd} budget would pass today's limit: the daily cap is $${cap}`);
     }
+    if (claim !== "claimed") return;
+    if (trial) this.#trial = false;
+    const abort = new AbortController();
+    const end = this.#run(claimed, abort.signal)
+      .catch((error) => this.#say(id(review), message(error))) // the next poll discards it
+      .finally(() => this.#running.delete(id(review)));
+    this.#running.set(id(review), { head: review.head, abort, end });
+  }
+
+  /** Throws why a head's last try failed before the reviewer ran, until it is time for another. */
+  #checkLater(review: NewReview): void {
+    const failed = this.#later.get(headId(review));
+    if (failed && failed.after > this.#now().getTime()) throw new Error(failed.why);
+  }
+
+  /** The reviewer to ask, or null while reviews are paused and this engine's one try is spent. */
+  #toAsk(name: string): { reviewer: Reviewer; trial: boolean } | null {
+    const reviewer = this.#reviewer(name);
+    const { repo } = this.#deps;
+    const trial = this.#withStore((store) => store.reviewPause(repo)) !== undefined;
+    return !reviewer || (trial && !this.#trial) ? null : { reviewer, trial };
+  }
+
+  /**
+   * The reviewer the setting names. One there isn't pauses reviews, since every review would fail.
+   */
+  #reviewer(name: string): Reviewer | undefined {
+    const found = this.#deps.reviewers.find((one) => one.name === name);
+    const why = `no reviewer is named ${name} (review.adapter in .istack/agents.yaml)`;
+    if (!found) this.#withStore((store) => this.#pause(store, why));
+    return found;
+  }
+
+  #pause(store: TicketStore, why: string): void {
+    const { repo } = this.#deps;
+    if (store.reviewPause(repo) === why) return;
+    store.pauseReviews(repo, why, this.#now().toISOString());
+    console.error(`istack engine: automatic reviews paused: ${why}`);
+  }
+
+  /**
+   * Looks the PR over for secrets before its head is reviewed, whoever pushed it: one found sends
+   * the ticket to the user, and a PR gh can't show isn't reviewed (this throws).
+   */
+  async #secret({ ticket, pr }: Watched): Promise<boolean> {
+    const { repo, number } = ticket;
+    const secret = await secretInPr(forRepo(this.#gh, repo), pr);
+    if (!secret) return false;
+    this.#withStore((store) =>
+      store.transaction(() => {
+        if (store.ticket(repo, number)?.state !== "in_review") return;
+        toUser(store, ticket, `PR #${pr} holds what looks like a secret: ${secret}`, this.#now());
+      }),
+    );
+    return true;
+  }
+
+  /** Ends a head's review as `error`, with no more runs, once too many came to nothing. */
+  #gaveUp(review: NewReview, context: VerdictContext): boolean {
+    const had = this.#withStore((store) => store.review(review));
+    if (!had || had.verdict || had.failures < MOST_FAILURES) return false;
+    const said = this.#said.get(id(review)) ?? "see the engine's log";
+    const why = `it failed ${had.failures} times after the reviewer ran: ${said}`;
+    this.#withStore((store) => {
+      if (claimReview(store, review, FREE, this.#now()) !== "claimed") return;
+      const end = failedReview(review, why);
+      store.transaction(() => this.#record(store, review, end, 0, context));
+    });
+    return true;
+  }
+
+  /** Keeps a review's verdict and moves its ticket on it; false when the review isn't ours now. */
+  #record(
+    store: TicketStore,
+    review: NewReview,
+    { result, comment }: Exclude<Judged, string | { broken: string }>,
+    usd: number | null,
+    context: VerdictContext,
+  ): boolean {
+    const now = this.#now();
+    const end = { result, comment, usd, ended_at: now.toISOString() };
+    if (!store.endReview(review, end)) return false;
+    const ticket = store.ticket(review.repo, review.number);
+    if (ticket?.state === "in_review") {
+      applyVerdict(store, ticket, { pr: review.pr, result }, { ...context, now });
+    }
+    return true;
+  }
+
+  /**
+   * One claimed review to its end. Whatever happens, its row ends and keeps what it cost: its
+   * verdict with what that does to the ticket, then posted; dropped; a pause of every review; or a
+   * failure, tried again later.
+   */
+  async #run(claimed: Claimed, signal: AbortSignal): Promise<void> {
+    const { review } = claimed;
+    const bill: Bill = { ran: false, usd: 0 };
+    let dir: string | undefined;
+    try {
+      dir = await mkdtemp(join(tmpdir(), "istack-review-"));
+      const judged = await this.#judge(claimed, dir, signal, bill);
+      if (judged === "dropped") this.#discard(review, { usd: bill.usd, failed: false });
+      else if ("broken" in judged) this.#broke(review, judged.broken, bill);
+      else await this.#finish(claimed, judged, bill);
+    } catch (error) {
+      const why = message(error);
+      const after = this.#now().getTime() + this.#timing.recheckMs;
+      if (!bill.ran) this.#later.set(headId(review), { after, why });
+      this.#discard(review, { usd: bill.usd, failed: bill.ran }); // only if it is still open
+      this.#waits(review, why);
+    } finally {
+      if (dir) await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  #judge(claimed: Claimed, dir: string, signal: AbortSignal, bill: Bill): Promise<Judged> {
+    const { review } = claimed;
+    const approved = this.#withStore((store) => store.approvedBody(review.repo, review.number));
+    const save = (pid: number, started: string) =>
+      this.#withStore((store) => store.setReviewPid(review, pid, started));
+    const started = (pid: number) => {
+      processStart(pid)
+        .then((at) => at && save(pid, at))
+        .catch((error) => this.#say(id(review), message(error)));
+    };
+    return judgeReview(
+      this.#deps.runner.deps,
+      { ...claimed, approved, dir, signal, started },
+      bill,
+    );
+  }
+
+  /** The reviewer can't review at all: no more reviews until the user, or an engine start, tries. */
+  #broke(review: NewReview, why: string, { usd }: Bill): void {
+    const ended_at = this.#now().toISOString();
+    this.#withStore((store) =>
+      store.transaction(() => {
+        const ours = store.discardReview(review, { usd, failed: false, ended_at });
+        if (ours) this.#pause(store, plain(why));
+      }),
+    );
+  }
+
+  async #finish(
+    { review, context, trial }: Claimed,
+    judged: Exclude<Judged, string | { broken: string }>,
+    { ran, usd }: Bill,
+  ): Promise<void> {
+    const kept = this.#withStore((store) =>
+      store.transaction(() => {
+        if (trial && ran) store.resumeReviews(review.repo);
+        return this.#record(store, review, judged, usd, context);
+      }),
+    );
+    if (!kept) return;
+    await this.#post({ ...review, comment: judged.comment });
+    if (judged.result.verdict === "ship") await this.#checkDone(review);
   }
 
   async #post(review: Pick<Review, "repo" | "number" | "head" | "pr" | "comment">): Promise<void> {
@@ -379,89 +603,5 @@ export class Reviews {
     } catch (error) {
       this.#say(id(review), `couldn't post its comment: ${message(error)}`); // the next poll tries
     }
-  }
-
-  /**
-   * Has the reviewer judge the PR at the claimed head, as the ticket the user approved asks. A head
-   * that moved, CI running again, or a stop discards the review.
-   */
-  async #judge(
-    watched: Watched,
-    review: NewReview,
-    settings: ReviewSettings,
-    signal: AbortSignal,
-    dir: string,
-  ): Promise<Judged> {
-    const input = await this.#gather(watched, review, settings, signal, dir);
-    if (typeof input === "string") {
-      const facts = { pr: { head: review.head }, ticket: null };
-      const result = errorResult(facts, review.adapter, input);
-      return { result, comment: renderReview(result, review.repo, null, new Set()) };
-    }
-    const { ci } = input.proof;
-    const finished = ci.state === "green" || ci.state === "red";
-    if (input.pr.head !== review.head || !finished || signal.aborted) return { discarded: 0 };
-    const result = await runReview(this.#reviewer(review.adapter), input);
-    if (signal.aborted || (await this.#moved(review))) return { discarded: result.costUsd ?? 0 };
-    const diff = await readFile(input.pr.diff, "utf8");
-    const linkable = await linkablePaths(result.findings, diff, input.pr.clone);
-    return { result, comment: renderReview(result, review.repo, ci.runId, linkable) };
-  }
-
-  /** The reviewer the setting names; one that isn't there fails its review, which says so. */
-  #reviewer(name: string): Reviewer {
-    const review = async () => {
-      throw new Error(`no reviewer is named ${name} (review.adapter in .istack/agents.yaml)`);
-    };
-    return this.#deps.reviewers.find((one) => one.name === name) ?? { name, review };
-  }
-
-  /** Whether the PR moved on from the reviewed head. If gh can't say, the next poll finds out. */
-  async #moved({ repo, pr, head }: NewReview): Promise<boolean> {
-    const now = await viewPr(this.#gh, repo, pr).catch(() => null);
-    return now !== null && (now.state !== "OPEN" || now.headRefOid !== head);
-  }
-
-  /** The review's input, or why there can't be one; throws what is worth another try. */
-  async #gather(
-    { ticket, attempt }: Watched,
-    review: NewReview,
-    settings: ReviewSettings,
-    signal: AbortSignal,
-    dir: string,
-  ): Promise<ReviewInput | string> {
-    const { deps } = this.#deps.runner;
-    const at = `${id(review)}@${review.head}`;
-    try {
-      const approved = await this.#approved(ticket);
-      if (typeof approved === "string") return approved;
-      const transcript = (await tail(attempt.log, TRANSCRIPT_LINES)).join("\n") || null;
-      const input = await gatherInput({
-        ...{ gh: this.#gh, repo: review.repo, pr: review.pr, dir, env: deps.env, signal },
-        ...{ url: deps.isolation.remote?.(review.repo), ticket: approved, transcript },
-        budgetFor: (size) => reviewBudget(settings, size),
-      });
-      this.#gathers.delete(at);
-      return input;
-    } catch (error) {
-      const tries = (this.#gathers.get(at) ?? 0) + 1;
-      this.#gathers.set(at, tries);
-      if (tries < GATHER_TRIES) throw error;
-      this.#gathers.delete(at);
-      return `the engine couldn't gather the PR ${tries} times: ${message(error)}`;
-    }
-  }
-
-  /**
-   * The ticket with the body the user approved. Approved before the store kept the text, it is the
-   * issue as it is now, if that is still what was approved; else why there is none to judge by.
-   */
-  async #approved({ repo, number, title, risk, size }: RoutedTicket): Promise<TicketText | string> {
-    const approved = this.#withStore((store) => store.approvedBody(repo, number));
-    const ticket = { number, title, risk, size };
-    if (typeof approved?.text === "string") return { ...ticket, body: approved.text };
-    const { body } = await fetchIssue(forRepo(this.#gh, repo), repo, number);
-    if (bodyFacts(body).hash === approved?.hash) return { ...ticket, body };
-    return `issue #${number} isn't the one you approved any more, and its approved text wasn't kept`;
   }
 }

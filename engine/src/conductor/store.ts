@@ -25,7 +25,7 @@ export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
   running: ["in_review", "awaiting_approval", "needs_user"],
   in_review: ["merged", "awaiting_approval", "needs_user"],
   merged: [],
-  needs_user: ["new"],
+  needs_user: ["new", "in_review"],
 };
 
 /** The ticket's GitHub facts: everything sync writes. State and timestamps are the store's. */
@@ -239,7 +239,10 @@ export interface TicketStore extends ReviewStore {
   endAttempt(key: AttemptKey, end: AttemptEnd): boolean;
   /** Runs of `agent` that haven't ended. */
   runningCount(agent: string): number;
-  /** Dollars of the attempts and reviews started at or after `since` (ISO), running ones included. */
+  /**
+   * Dollars of the attempts and reviews started at or after `since` (ISO): a running attempt's so
+   * far, and a running review's whole budget, as for one whose cost was never learned.
+   */
   spentSince(since: string): number;
   /** The ticket's failed attempts since it was last requeued. */
   failedAttempts(repo: string, number: number): number;
@@ -394,7 +397,6 @@ export function openStore(file: string): TicketStore {
       AND outcome IN (${FAILURES.map((one) => `'${one}'`).join(", ")})`,
   );
   const forget = db.prepare(`UPDATE attempts SET counted = 0 ${key}`);
-  const forgetReviews = db.prepare(`UPDATE reviews SET counted = 0 ${key}`);
   const putBody = db.prepare(
     `INSERT INTO bodies (repo, number, hash, excerpt, text) VALUES (:repo, :number, :hash, :excerpt,
       :body) ON CONFLICT (repo, number) DO UPDATE SET hash = excluded.hash,
@@ -482,7 +484,7 @@ export function openStore(file: string): TicketStore {
     failedAttempts: (repo, number) => count(failed.get({ repo, number })),
     forgetFailures(repo, number) {
       forget.run({ repo, number });
-      forgetReviews.run({ repo, number });
+      reviews.forgetReviews(repo, number);
     },
     setBody: (repo, number, body) => putBody.run({ repo, number, body, ...bodyFacts(body) }),
     body: (repo, number) => oneBody.get({ repo, number }) as IssueBody | undefined,

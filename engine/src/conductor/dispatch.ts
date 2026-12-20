@@ -41,6 +41,8 @@ export interface ClaimInput {
 export interface FixedPr {
   state: string;
   headRefOid: string;
+  /** CI, whose failure asked for the fix, passes on that commit now. */
+  ciPassed?: boolean;
 }
 
 /** Why an approved ticket no longer fits its route, or undefined when it still does. */
@@ -120,22 +122,37 @@ function nextAttempt(
 export type Claim =
   { attempt: Attempt } | { back: string; to: "awaiting_approval" | "needs_user" | "in_review" };
 
+/** Why a fix can't run, where its ticket goes, and the commit whose review no longer counts. */
+interface Moved {
+  back: string;
+  to: "awaiting_approval" | "in_review";
+  withdraw?: string;
+}
+
 /**
  * Why an approved fix can't run on its PR, and where its ticket goes, or undefined when it can: in
- * review again when the PR merged or has commits the review never saw; waiting, for the user to
+ * review again when the PR merged, has commits the review never saw, or CI passes after all;
+ * waiting, for the user to
  * send back and requeue, when it was closed.
  */
-function fixMoved(store: TicketStore, { repo, number }: TicketKey, pr?: FixedPr | null) {
+function fixMoved(
+  store: TicketStore,
+  { repo, number }: TicketKey,
+  pr?: FixedPr | null,
+): Moved | undefined {
   const fix = store.pendingFix(repo, number);
   if (!fix) return undefined;
   const name = `PR #${fix.pr}`;
   if (pr?.state === "CLOSED") {
     const back = `${name} is closed, so there is nothing to fix; send the ticket back and requeue it for a new run`;
-    return { back, to: "awaiting_approval" as const };
+    return { back, to: "awaiting_approval" };
   }
-  if (pr?.state === "OPEN" && pr.headRefOid === fix.head) return undefined;
+  if (pr?.state === "OPEN" && pr.headRefOid === fix.head) {
+    const back = `CI passes on ${name} now, so there is nothing to fix`;
+    return pr.ciPassed ? { back, to: "in_review", withdraw: fix.head } : undefined;
+  }
   const back = pr?.state === "MERGED" ? `${name} is merged` : `${name} changed since its review`;
-  return { back, to: "in_review" as const };
+  return { back, to: "in_review" };
 }
 
 /** Puts a ticket waiting on a fix (`awaiting_approval` or `approved`) back in review. */
@@ -173,6 +190,16 @@ function sendBack(store: TicketStore, ticket: RoutedTicket, why: string, now: Da
   store.setState(repo, number, "awaiting_approval", now);
 }
 
+/** Puts a ticket whose fix can't run (fixMoved) where it goes instead. */
+function putBack(store: TicketStore, ticket: RoutedTicket, moved: Moved, now: Date): Claim {
+  const { back, to, withdraw } = moved;
+  // It asked for a fix of nothing: not a round, and the commit still needs its review.
+  if (withdraw) store.withdrawReview({ repo: ticket.repo, number: ticket.number, head: withdraw });
+  if (to === "in_review") backToReview(store, ticket, now);
+  else sendBack(store, ticket, back, now);
+  return { back, to };
+}
+
 /**
  * Moves an approved ticket to `running` and records its attempt, in one `BEGIN IMMEDIATE`
  * transaction that re-reads it first. An issue filed by someone the conductor doesn't trust goes
@@ -192,9 +219,7 @@ export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, no
     }
     const moved = fixMoved(store, key, run.pr);
     if (moved) {
-      if (moved.to === "in_review") backToReview(store, key, now);
-      else sendBack(store, ticket, moved.back, now);
-      claim = moved;
+      claim = putBack(store, ticket, moved, now);
       return;
     }
     const why = misfit(store, ticket, run);

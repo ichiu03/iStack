@@ -278,6 +278,8 @@ export async function readRunLimits(file: string): Promise<RunLimits> {
 
 /** The `review:` section: which reviewer runs, how much it may spend, and how many fix rounds. */
 export interface ReviewSettings {
+  /** Whether the engine reviews on its own. Off, it starts no review and posts nothing. */
+  enabled: boolean;
   /** A reviewer's name (engine/src/review/reviewers.ts). */
   adapter: string;
   /** How many `fix` verdicts go back to a worker; the next one goes to the user. */
@@ -300,12 +302,16 @@ export function parseReviewSettings(text: string): ReviewSettings {
     if (Number.isInteger(value) && value > 0) return value;
     throw new Error(`${FILE}: review needs \`${key}: <whole number above 0>\``);
   };
+  const enabled = fields.get("enabled");
+  if (enabled !== "true" && enabled !== "false") {
+    throw new Error(`${FILE}: review needs \`enabled: <true or false>\``);
+  }
   const adapter = fields.get("adapter");
   const budgets = parseBudgets(lines);
   if (!adapter) throw new Error(`${FILE}: review needs \`adapter: <reviewer>\``);
   if (!budgets.M) throw new Error(`${FILE}: review needs a budget for size M`);
   const [max_review_rounds, concurrency] = [count("max_review_rounds"), count("concurrency")];
-  return { adapter, max_review_rounds, concurrency, budgets };
+  return { enabled: enabled === "true", adapter, max_review_rounds, concurrency, budgets };
 }
 
 export async function readReviewSettings(file: string): Promise<ReviewSettings> {
