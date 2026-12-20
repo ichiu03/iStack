@@ -415,8 +415,8 @@ process calls the engine.
 - `reviews` (migration 6), one per ticket and PR head, keyed by `(repo, number, head)`: the attempt,
   `pr`, `adapter`, the owner engine, `verdict` and `result` (the `ReviewResult`; null while it
   runs), `usd`, the part of it that is a `charge` for a review still open, `failures` (paid runs
-  that came to nothing), the reviewer's `pid` and `pid_started`, the rendered `comment` and its
-  `comment_id` (null until posted), `stale`, `counted` (0 once requeued or sent back for another
+  that came to nothing), `stops` (runs cut short by their engine quitting), the reviewer's `pid` and `pid_started`, the rendered `comment` and its
+  `comment_id` (null until posted), `stale` (2 until its comment says so too), `counted` (0 once requeued or sent back for another
   review), and the done check after `ship` (`done`, `notes`, `checked_at`).
 - `review_pauses` (migration 6), one per repo while its automatic reviews are paused: why and when.
   `review_waits` (migration 6), one per ticket in review: why its review hasn't started.
@@ -765,7 +765,11 @@ process calls the engine.
   `.istack/agents.yaml`, read at each poll; also `enabled`, `max_review_rounds`, `concurrency` and
   the budgets by size). It waits while CI is pending, cancelled or missing.
   - Off (`enabled: false`, as the repo ships it): no review starts, CI red included, and nothing is
-    posted. A merged or closed PR is still noticed. In review says so (`Runs.reviews`).
+    written to GitHub; a comment still to post or to mark stale waits until reviews are on. The
+    next poll (30 s) stops a review that is running: its full charge stays, its ticket stays
+    `in_review`, and it is no failure. A merged or closed PR is still noticed. In review says so
+    (`Runs.reviews`). Both the switch and a pause are checked again right before each claim, the
+    pause inside its transaction.
     The packaged app reads the `agents.yaml` in its own bundle, so set it before `pnpm package`.
   - Once per head: `claimReview` writes the `reviews` row in one transaction, and only for a ticket
     in review, with no review running and no standing verdict on that head. So two engines never
@@ -776,7 +780,8 @@ process calls the engine.
     that can't be read only waits.
   - A new head aborts a running review (its verdict is never used), marks a finished one stale in
     the store and in the comment, and is reviewed once CI has run on it. The head and CI are read
-    again as the input is gathered, and the head after the reviewer answers.
+    again as the input is gathered (either one changed drops the review, free of charge), and the
+    head after the reviewer answers.
   - Verdict (`applyVerdict`), recorded and acted on in one transaction, then the comment is posted
     (retried each poll until it is): `ship` stays `in_review` and runs the done check, again every
     5 minutes until it passes; `fix` goes to `awaiting_approval`; `block` and `error` to
@@ -793,17 +798,22 @@ process calls the engine.
     keeps the charge. A reviewer may overrun its own budget a little, and then the cap. Reviews
     have no ledger row.
   - A paid review whose result can't be recorded, or whose engine died, is a failure of that head.
-    After 2 the reviewer isn't run on it again: the review ends as `error`. A failure before the
-    reviewer ran costs nothing and only waits, for 5 minutes.
+    After 2 the reviewer isn't run on it again: the review ends as `error`. So it does after 3
+    reviews of that head stopped by iStack quitting or restarting, each at its full charge. A
+    failure before the reviewer ran costs nothing and only waits, for 5 minutes.
   - Pause: a reviewer that couldn't review at all (signed out, plan limit, unknown model, no
     `claude`) would fail every ticket, so it pauses the repo's reviews and leaves the ticket
     `in_review`, with no comment. `tryReview` calls a failure `broken` unless the review was
     stopped, ran out of time or budget, or answered off the schema (`ReviewFailure.ofThisReview`).
+    Such an ending is the ticket's `error`, unless the reviewer's last review, of another ticket,
+    ended in `error` too: then it pauses, and this ticket stays `in_review`.
     An `adapter` no one has pauses too. CI red still goes back as a `fix`. The app shows why, and
     Resume reviews (`POST /conductor/resume-reviews`) ends it. Each engine start also gets one
-    try: one review runs, and if the reviewer works the pause ends.
+    try: one review runs, and only a real verdict (`ship`, `fix`, `block`) ends the pause; any other
+    ending keeps it, and leaves the ticket `in_review`.
   - Review again (`POST /conductor/review-again`, the user's only): `needs_user` to `in_review`
-    while the PR is open, with its earlier reviews, fix rounds and failures no longer counted.
+    while the PR is open and reviews are on, with its earlier reviews, fix rounds, failures and
+    stops no longer counted.
   - Why a review hasn't started (the cap, gh failing, a PR with conflicts, which CI won't run on)
     is kept in `review_waits` and shown on the ticket's card.
 - Input (`gatherInput`): `gh pr view`; the ticket from the issue the body closes (`Closes #N`),
