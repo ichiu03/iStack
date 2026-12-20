@@ -1,6 +1,7 @@
 # Reviewer v1 (piece D of PRs and QA v1, and Layer 6's done check)
 
-Status: approved and building. Phase 3 shipped in #73; phases 1 and 2 are in #71 (open).
+Status: approved and building. Phase 3 shipped in #73 and the standalone reviewer in #71; the
+conductor wiring (rest of phase 1) is proven and waits for the user's review.
 
 ## Ask
 Piece D of PRs and QA v1 (its plan file was removed once pieces A–C shipped: the PR template
@@ -215,15 +216,18 @@ lint rule, hook, reviewer rule in `REVIEW.md`, rules-file line last.
 - Fix rounds without the user's one-tap approval (v1 approves every run).
 
 ## Acceptance criteria
-1. [ ] A reviewer port with a fake adapter: the conductor runs whichever adapter the setting names,
-   and a second (fake) adapter plugs in without touching the conductor.
-2. [ ] A ticket entering `in_review` is reviewed once CI has run on its head; a new head makes the
+1. [x] A reviewer port with a fake adapter: the conductor runs whichever adapter the setting names,
+   and a second (fake) adapter plugs in without touching the conductor. Proof:
+   `engine/test/conductor-review.test.ts` ("the reviewer port").
+2. [x] A ticket entering `in_review` is reviewed once CI has run on its head; a new head makes the
    review stale and reviews again; CI red gives `fix` without spending a review.
+   Proof: `conductor-review.test.ts` ("a ticket entering review", "a PR whose head moves").
 3. [ ] The verdict appears as one marked PR comment, edited in place, with findings at `file:line`
    and a per-criterion table; reviewer text can't inject markup, mentions or links.
-4. [ ] `fix` sends the findings to a worker retry on the same PR after the user's approval, counted
+4. [x] `fix` sends the findings to a worker retry on the same PR after the user's approval, counted
    as a review round, not a failed attempt; the third `fix` and any `block` or `error` go to
-   `needs_user`.
+   `needs_user`. Proof: `conductor-review.test.ts` ("what a verdict does") and
+   `conductor-fix-run.test.ts`, with a fake worker and a fake `claude`; not yet a real run.
 5. [ ] The Claude adapter runs headless with read-only tools in its own clean clone, and a PR that
    plants instructions (in the diff, its `CLAUDE.md`, a `.claude/settings.json` hook, a skill) can't
    make it write, run a command, reach the network, or load those instructions.
@@ -232,7 +236,8 @@ lint rule, hook, reviewer rule in `REVIEW.md`, rules-file line last.
    shows one evidence page per PR. Proof: PR #73, `docs/proof/done-check/README.md`,
    `engine/test/done-check.test.ts`, `e2e/evidence.spec.ts`. The `ship` verdict it requires comes
    from a `--verdict` file until #71's reviewer is wired in; phase 4 sharpens it to per-test proof.
-7. [ ] Nothing the reviewer outputs sets a status, label, review or merge.
+7. [x] Nothing the reviewer outputs sets a status, label, review or merge. Proof: every test in
+   `conductor-review.test.ts` ends by checking that the one comment is all that was written.
 8. [ ] Layer 6 done: on three test PRs, a planted bug is caught by CI or the reviewer, a PR that
    weakens a test is blocked, and a mistake flagged twice becomes a lint rule or hook and isn't
    flagged a third time.
@@ -258,8 +263,8 @@ lint rule, hook, reviewer rule in `REVIEW.md`, rules-file line last.
 
 ## Phases
 Each phase is one ticket through Alfred and the conductor, in order, after PR #39 merges.
-- [ ] Phase 1: Port, fake adapter, flow and comment (in #71, open; tick when it merges with its
-  proof). Criteria 1, 2, 3, 4, 7. Review strong
+- [ ] Phase 1: Port, fake adapter, flow and comment (port and comment in #71; the flow waits for the
+  user's review; tick when it merges). Criteria 1, 2, 3, 4, 7. Review strong
   (state machine and GitHub writes). Proof: e2e against a fake reviewer adapter, fake `gh` and
   fake worker: ship, fix then ship, three fixes → `needs_user`, block, error, CI red, stale head,
   the comment edited in place, and an injection-shaped finding rendered inert; a property test that
