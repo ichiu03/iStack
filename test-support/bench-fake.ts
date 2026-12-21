@@ -141,9 +141,12 @@ export const testSandbox = () => (SANDBOXED ? undefined : UNSANDBOXED_FOR_TESTS)
 /** Whether grading's own sandbox surely runs here: on macOS, and in the benchmark's container. */
 export const SANDBOXED = process.platform === "darwin" || inContainer();
 
+/** The test repo's author: no machine's own git identity is needed. */
+const IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+
 function commit(cwd: string, message: string) {
   const g = (...args: string[]) =>
-    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+    execFileSync("git", [...IDENTITY, ...args], {
       cwd,
       encoding: "utf8",
     }).trim();
@@ -215,7 +218,9 @@ async function makeRepo(repo: string, lockfile?: string) {
     JSON.stringify({ name: "adder", scripts: { test: "node suite.js" } }),
   );
   commit(repo, "another PR");
-  execFileSync("git", ["merge", "-q", "--no-ff", "--no-commit", "the-fix"], { cwd: repo });
+  // git wants an identity for a merge even with --no-commit; the container has none of its own.
+  const merge = ["merge", "-q", "--no-ff", "--no-commit", "the-fix"];
+  execFileSync("git", [...IDENTITY, ...merge], { cwd: repo });
   const fix = commit(repo, "Merge the fix");
   execFileSync("git", ["branch", "-q", "-d", "the-fix"], { cwd: repo });
   await writeFile(join(repo, "later.md"), "after the fix\n");
