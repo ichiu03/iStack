@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { isAlive } from "../../test-support/alive.ts";
 import {
   type BenchCall,
   type BenchWorld,
@@ -439,7 +440,7 @@ describe("a review that doesn't end", () => {
       expect(line).toMatchObject({ verdict: "unknown", review_usd: 2.5, review_usd_unknown: true });
       expect(line.harness_error).toMatch(/^review: the review failed: stopped/);
       const pids = (await w.reviews()).map((review) => review.pid);
-      expect(pids.filter((pid) => alive(pid))).toEqual([]);
+      expect(pids.filter(isAlive)).toEqual([]);
     },
     TIMEOUT,
   );
@@ -460,15 +461,6 @@ describe("a review that doesn't end", () => {
     TIMEOUT,
   );
 });
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 describe("openJudge", () => {
   const settings = parseReviewSettings(
