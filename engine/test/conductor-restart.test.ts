@@ -4,6 +4,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { isAlive } from "../../test-support/alive.ts";
 import { issue, writeWorld } from "../../test-support/github-fake.ts";
 import { engineHealth, freePort } from "../../test-support/helpers.ts";
 import {
@@ -43,15 +44,6 @@ afterEach(async () => {
     if (isAlive(pid)) process.kill(pid, "SIGKILL");
   }
 });
-
-const isAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 /** What each engine printed, by pid. */
 const printed = new Map<number, string>();
