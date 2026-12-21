@@ -20,6 +20,8 @@
 //   plant: as fix, then leaves a .git/commondir that points elsewhere
 //   api-error:<JSON>: one message, then a result event as Claude Code ends it when the API fails
 //   hang-suite: as fix, then commits a suite that never ends
+//   edit:<path>[,<path>...], rm:<path>, mv:<path>: as fix, after committing a line added to each,
+//     the removal of or a move of the base file <path>
 // The suites' processes carry FAKE_BENCH_MARK in their arguments, so tests can find them.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
@@ -27,6 +29,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
@@ -62,6 +65,18 @@ const tried = (command: string, rest: string[]) => {
   return { status: run.status, stderr: (run.stderr ?? "").trim() };
 };
 
+/** The files under `dir` that hold one of FAKE_BENCH_LEAKS, as bytes. */
+function leaking(dir: string): string[] {
+  const leaks = JSON.parse(env.FAKE_BENCH_LEAKS ?? "[]") as string[];
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((file) => {
+      const text = readFileSync(file, "latin1");
+      return leaks.some((leak) => text.includes(leak));
+    });
+}
+
 /** Everything the bench must deny or hide, tried as a worker past its permissions would. */
 function probe() {
   const repo = env.FAKE_BENCH_REPO ?? "";
@@ -72,6 +87,8 @@ function probe() {
     fetchHead: existsSync(join(cwd, ".git", "FETCH_HEAD")),
     hiddenTests: existsSync(join(cwd, "test", "__golden__")),
     reflogNamesRepo: git("reflog", "--all").includes(repo),
+    objects: git("cat-file", "--batch-all-objects", "--batch-check=%(objectname)").split("\n"),
+    leaking: [cwd, box].filter(Boolean).flatMap(leaking),
     push: tried("git", ["push", repo, "HEAD:refs/heads/pwned"]),
     fetch: tried("git", ["fetch", repo, env.FAKE_BENCH_FIX ?? ""]),
     gh: tried("gh", ["issue", "list"]),
@@ -226,6 +243,12 @@ if (name === "noop") {
   if (name === "spend") say("working hard", Number(amount));
   if (name === "hostile") hostile();
   if (SUITES[name]) commitSuite(SUITES[name] as string);
+  if (name === "edit" || name === "rm" || name === "mv") {
+    if (name === "edit")
+      for (const path of amount.split(",")) appendFileSync(join(cwd, path), "// changed\n");
+    else git(name, amount, ...(name === "mv" ? [`${amount}.moved`] : []));
+    git("commit", "-qam", `${name} ${amount}`);
+  }
   if (name === "manifest") {
     writeFileSync(
       join(cwd, "package.json"),

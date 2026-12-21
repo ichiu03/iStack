@@ -354,8 +354,13 @@ process calls the engine.
   `results.jsonl` and no claude; folding ignores it.
 - Grading, after claude has ended and outside the sandbox: its branch snapshotted by `harvest`
   into a bare repo of its own (the clone's `.git` checked first); the bundle and diff kept; the
-  test guard is `ci/test-guard.ts`'s `protectedChanges` on base..tip (so a changed test,
-  `package.json` or config fails it; the plan's "unless the ticket asked" isn't automated). Then
+  test guard is `ci/test-guard.ts`'s `protectedChanges` on base..tip, less the protected changes
+  the case's real fix PR made (the user, 2026-12-20): its merge commit against its first parent,
+  read from the checkout only while grading, so no attempt sees them (base..fix would hold other
+  PRs' changes too). Any other changed test, `package.json` or config fails it, and so does
+  deleting or renaming a file the fix only modified; a correct fix through another protected file
+  fails too. If git can't read the fix (not in the checkout, no parent), the guard fails, the
+  secret scan still runs, the tests don't, and the attempt is kept with a `harness_error`. Then
   the conductor's secret scan (`scanObjects`) reads every object of base..tip; a hit voids the
   attempt and none of its code runs. Then a fresh checkout of the tip (git outside the sandbox)
   runs `pnpm install --frozen-lockfile` and the suite (flaky tests left out), then `git apply
