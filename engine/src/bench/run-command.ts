@@ -12,7 +12,7 @@ import { loadPrices } from "../ledger/prices.ts";
 import { readRepo, readRunLimits } from "../registry.ts";
 import { readCases } from "./golden.ts";
 import { type GradeSandbox, openGradeSandbox } from "./grade-sandbox.ts";
-import { DEFAULTS, PINNED_MODEL, type RunSummary, runBenchmark } from "./harness.ts";
+import { DEFAULTS, type Judge, PINNED_MODEL, type RunSummary, runBenchmark } from "./harness.ts";
 
 /** This checkout: iStack's own routing, prices and golden set. */
 const REPO = resolve(import.meta.dirname, "../../..");
@@ -40,6 +40,8 @@ export interface RunDeps {
   gradeSandbox?: GradeSandbox;
   signal?: AbortSignal;
   say: (line: string) => void;
+  /** The isolated reviewer; none yet outside tests, so every verdict is "unknown". */
+  judge?: Judge;
 }
 
 /** Only the cases named in `ids`, when given; an unknown id throws. */
@@ -149,6 +151,7 @@ export async function runCommand(request: RunRequest, deps: RunDeps): Promise<st
       gradeSandbox: sandbox,
       exportDir,
       signal: deps.signal,
+      judge: deps.judge,
       say: deps.say,
     });
     return summaryLine(summary);
