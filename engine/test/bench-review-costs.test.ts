@@ -274,6 +274,53 @@ describe("reviews that fail, and what reviews cost", () => {
   );
 });
 
+describe("dollars that aren't a dollar amount", () => {
+  it(
+    "a review reporting them counts at the block's maximum and as unknown, on its line and in the run's spend",
+    async () => {
+      const { run } = await world({ istack: ["fix"], control: ["fix"] });
+      const usd: Record<string, number> = {
+        "adder.istack.r1.a1": Number.NaN,
+        "adder.control.r1.a1": -3,
+        "adder.istack.r2.a1": Number.POSITIVE_INFINITY,
+        "adder.control.r2.a1": 0.25,
+      };
+      const judged = judge((name) => ({ verdict: "ship", usd: usd[name] as number }), 2);
+      const { attempts, summary, out } = await run(judged, { repeats: 2, concurrency: 1 });
+      expect(judged.calls.sort()).toEqual(Object.keys(usd).sort());
+      for (const name of Object.keys(usd).slice(0, 3)) {
+        expect(named(attempts, name), out).toMatchObject({
+          review_usd: 2,
+          review_usd_unknown: true,
+        });
+        expect(out).toContain(`${name.replaceAll(".", " ")}: review ship, at most $2.00`);
+      }
+      const known = named(attempts, "adder.control.r2.a1");
+      expect(known).toMatchObject({ review_usd: 0.25 });
+      expect(known).not.toHaveProperty("review_usd_unknown");
+      const arms = attempts.reduce((sum, a) => sum + a.usd, 0);
+      expect(Number(/^4 attempts, \$(\d+\.\d\d)/m.exec(summary)?.[1])).toBeCloseTo(arms + 6.25, 2);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "a judge stating them as its maximum stops the run before any claude starts",
+    async () => {
+      for (const maxUsd of [Number.NaN, -1]) {
+        const { w, run } = await world({ istack: ["fix"], control: ["fix"] });
+        const refused = await run(judge(() => ({ verdict: "ship", usd: 0 }), maxUsd)).then(
+          () => null,
+          (error: Error) => error.message,
+        );
+        expect(await w.calls(), String(maxUsd)).toEqual([]);
+        expect(refused).toBe(`The judge's maximum for adder is ${maxUsd}, not a dollar amount`);
+      }
+    },
+    TIMEOUT,
+  );
+});
+
 describe("the run's cap, with a judge", () => {
   it(
     "starts no block whose attempts it covers but not their reviews",
@@ -327,6 +374,44 @@ describe("the run's cap, with a judge", () => {
         },
       ]);
       expect(judged.calls, out).toEqual(["adder.control.r1.a1"]);
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a ticket's caps, with a judge", () => {
+  it(
+    "never lose an arm its retry to a review, however much the review cost",
+    async () => {
+      const { w, run } = await world({ istack: ["fix"], control: ["fix", "fix"] });
+      // The control's first claude commits the fix but its PR description is taken away, so the
+      // attempt passes every check, is reviewed and still needs a retry. Its $40 review is more
+      // than the ticket's caps have left; the run's $1000 cap covers everything.
+      const fake = join(w.bin, "claude-fixes");
+      await writeFile(fake, await readFile(join(w.bin, "claude")), { mode: 0o755 });
+      const once = join(w.dir, "pr-taken");
+      const claude = `#!/bin/sh
+'${fake}' "$@" || exit
+case " $* " in *" --effort "*|*" --version "*) exit 0;; esac
+set -C
+{ : > '${once}'; } 2>/dev/null || exit 0
+while [ $# -gt 1 ]; do [ "$1" = --add-dir ] && rm "$2/pr.md"; shift; done
+`;
+      await writeFile(join(w.bin, "claude"), claude, { mode: 0o755 });
+      const judged = judge(() => ({ verdict: "ship", usd: 40 }), 40);
+      const { attempts, lines, out } = await run(judged, { capUsd: 1000 });
+      expect(
+        lines.filter((line) => line.kind === "skip"),
+        out,
+      ).toEqual([]);
+      expect(out).toMatch(/^adder control r1 a1: it asked for no PR; hidden pass, suite pass/m);
+      expect(named(attempts, "adder.control.r1.a1")).toMatchObject({ review_usd: 40 });
+      expect(named(attempts, "adder.control.r1.a2")).toMatchObject({ verdict: "ship" });
+      expect(judged.calls.sort()).toEqual([
+        "adder.control.r1.a1",
+        "adder.control.r1.a2",
+        "adder.istack.r1.a1",
+      ]);
     },
     TIMEOUT,
   );
