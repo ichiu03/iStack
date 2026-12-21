@@ -129,24 +129,29 @@ export async function sweep(dirs: string[], tree: number[] = []): Promise<number
   return found.length;
 }
 
-/** lsof's own answer: its output on exit 0, or 1 (none, or a pid gone), never a timeout's. */
+/**
+ * lsof's own answer: its output on exit 0, or 1 (none, or a pid gone), never a timeout's, nor one
+ * cut off past maxBuffer (a process with thousands of files open names each).
+ */
 const lsof = (args: string[]) =>
-  promisify(execFile)("lsof", args, { timeout: 15_000 }).then(
+  promisify(execFile)("lsof", args, { timeout: 15_000, maxBuffer: 256 * 1024 * 1024 }).then(
     (out) => out.stdout,
     (error) => (error.code === 1 && !error.killed ? String(error.stdout ?? "") : ""),
   );
 
 /**
  * Those of `pids` with a file or folder open at or below one of `roots` (real paths), by the path
- * lsof names for each (a deleted file keeps its path, with ` (deleted)` after it). lsof escapes
- * odd characters in a name: a folder whose own path has any matches nothing, so a process there
- * is spared, never killed.
+ * lsof names for each (a deleted file keeps its path, with ` (deleted)` after it). Outside a UTF-8
+ * locale lsof writes each byte of a non-ASCII character as `\xNN`, so each folder also matches in
+ * that form (lsofName). Control characters it escapes otherwise: a folder with one in its path
+ * matches nothing, so a process there is spared, never killed.
  */
 async function holding(pids: number[], roots: string[]): Promise<number[]> {
   if (!pids.length) return [];
   const answer = await lsof(["-n", "-P", "-w", "-F", "pn", "-p", pids.join(",")]);
+  const forms = [...new Set([...roots, ...roots.map(lsofName)])];
   const within = (name: string) =>
-    roots.some((root) => name === root || name.startsWith(`${root}/`));
+    forms.some((root) => name === root || name.startsWith(`${root}/`));
   const inside = new Set<number>();
   let pid = 0;
   for (const line of answer.split("\n")) {
@@ -155,6 +160,14 @@ async function holding(pids: number[], roots: string[]): Promise<number[]> {
   }
   return pids.filter((one) => inside.has(one));
 }
+
+/** `path` as lsof names it outside a UTF-8 locale: each byte past ASCII as `\xNN`. */
+const lsofName = (path: string) =>
+  [...Buffer.from(path)]
+    .map((byte) =>
+      byte < 0x80 ? String.fromCharCode(byte) : `\\x${byte.toString(16).padStart(2, "0")}`,
+    )
+    .join("");
 
 /** Every process below `pid`, by parent pid: Claude Code's Bash commands sit in other groups. */
 export async function descendants(pid: number): Promise<number[]> {
