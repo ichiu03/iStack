@@ -7,6 +7,7 @@ import { cp, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
 import { connect } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { isAlive as alive } from "../../test-support/alive.ts";
 import {
   type BenchCall,
   type BenchWorld,
@@ -58,16 +59,6 @@ async function until(done: () => Promise<boolean> | boolean) {
   const deadline = Date.now() + 60_000;
   while (!(await done()) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-}
-
-/** Whether a process is still alive. */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
   }
 }
 

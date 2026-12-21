@@ -9,6 +9,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { isAlive } from "../../test-support/alive.ts";
 import { CONFIG_ATTACKS } from "../../test-support/fake-attacks.ts";
 import type { Behaviour } from "../../test-support/fake-claude.ts";
 import { FAKE_REPO, type FakeWorld, issue, world } from "../../test-support/github-fake.ts";
@@ -161,15 +162,6 @@ async function runToEnd(number: number): Promise<Attempt> {
   await runner.idle();
   return stored(number).attempts.at(-1) as Attempt;
 }
-
-const isAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 const BRANCH = "istack/7/claude-code/1";
 /** A run's private clone, and the engine's mirror of the repo. */
