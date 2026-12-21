@@ -95,9 +95,13 @@ export async function gradeAttempt(input: GradeInput): Promise<Graded> {
   if (commits > 0) await keep(input, tip);
   const changes = await g("diff", "--name-status", "-z", "--no-renames", golden.baseCommit, tip);
   const found = protectedChanges(changes).map(named);
+  // The harness's failure if git can't read the fix (not in the checkout, no parent): the attempt
+  // is kept, its guard fails and its checks say nothing, and the secret scan still runs.
   const allowed =
-    found.length > 0 ? await fixProtected(input.repo, golden.fixCommit, input.env) : [];
-  const guard = pass(found.every((change) => allowed.includes(change)));
+    found.length > 0
+      ? await fixProtected(input.repo, golden.fixCommit, input.env).catch((error: Error) => error)
+      : [];
+  const guard = pass(Array.isArray(allowed) && found.every((change) => allowed.includes(change)));
   const secret = commits > 0 ? await scanObjects(mirror, range, input.env) : null;
   if (secret) {
     return {
@@ -107,6 +111,11 @@ export async function gradeAttempt(input: GradeInput): Promise<Graded> {
       guard,
       leak: `a secret in its commits (${secret})`,
     };
+  }
+  if (allowed instanceof Error) {
+    const why = `couldn't read what the fix changed: ${allowed.message}`;
+    await appendFile(ran.paths.grading, `grading stopped: ${why}\n`, { mode: 0o600 });
+    return { ...failed(why, true), tip, commits };
   }
   const manifests = changes.split("\0").some((path) => MANIFESTS.test(path));
   const tests = await runTests(input, tip, manifests).catch(async (error: Error) => {

@@ -359,7 +359,8 @@ process calls the engine.
   read from the checkout only while grading, so no attempt sees them (base..fix would hold other
   PRs' changes too). Any other changed test, `package.json` or config fails it, and so does
   deleting or renaming a file the fix only modified; a correct fix through another protected file
-  fails too. Then
+  fails too. If git can't read the fix (not in the checkout, no parent), the guard fails, the
+  secret scan still runs, the tests don't, and the attempt is kept with a `harness_error`. Then
   the conductor's secret scan (`scanObjects`) reads every object of base..tip; a hit voids the
   attempt and none of its code runs. Then a fresh checkout of the tip (git outside the sandbox)
   runs `pnpm install --frozen-lockfile` and the suite (flaky tests left out), then `git apply

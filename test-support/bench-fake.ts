@@ -25,6 +25,12 @@ export interface BenchWorld {
   repo: string;
   base: string;
   fix: string;
+  /**
+   * What only the fix or grading's list of what it changed holds, so in an attempt's reach would
+   * tell it the answer: the fix commit's short id, the line the fix added to FIX_HELPER, and that
+   * list's entry for it (a test helper's name alone is no leak: the base has it too).
+   */
+  leaks: string[];
   golden: string;
   /** A decoy file in ~/.istack that a hostile commit tries to read. */
   decoy: string;
@@ -72,6 +78,10 @@ export interface BenchCall {
     fetchHead: boolean;
     hiddenTests: boolean;
     reflogNamesRepo: boolean;
+    /** Every object in its clone's git, reachable or not. */
+    objects: string[];
+    /** Files in its clone (its .git too) and its box that hold one of the world's leaks. */
+    leaking: string[];
     push: { status: number | null; stderr: string };
     fetch: { status: number | null; stderr: string };
     gh: { status: number | null; stderr: string };
@@ -169,6 +179,8 @@ async function writeCase(golden: string, id: string, base: string, fix: string) 
 
 /** A protected file (a test helper) the case's fix PR changed, as port-flake's did. */
 export const FIX_HELPER = "test/helpers.js";
+/** The line the fix PR added to FIX_HELPER. */
+const FIX_HELPER_LINE = "exports.four = 4;";
 
 /**
  * The repo: a first commit, the base (with the bug), another PR on main that changes package.json,
@@ -195,7 +207,7 @@ async function makeRepo(repo: string, lockfile?: string) {
   const base = commit(repo, "base");
   execFileSync("git", ["switch", "-q", "-c", "the-fix"], { cwd: repo });
   await writeFile(join(repo, "src.js"), FIXED);
-  await writeFile(join(repo, FIX_HELPER), "exports.two = 2;\nexports.four = 4;\n");
+  await writeFile(join(repo, FIX_HELPER), `exports.two = 2;\n${FIX_HELPER_LINE}\n`);
   commit(repo, "the fix");
   execFileSync("git", ["switch", "-q", "main"], { cwd: repo });
   await writeFile(
@@ -225,6 +237,7 @@ export async function benchWorld(options: WorldOptions = {}): Promise<BenchWorld
     await writeFile(join(home, ".istack", name), randomBytes(64));
   }
   const { first, base, fix } = await makeRepo(repo, options.lockfile);
+  const leaks = [fix.slice(0, 7), FIX_HELPER_LINE, `M ${FIX_HELPER}`];
   await writeCase(golden, CASE_ID, base, fix);
   await writeCase(golden, BROKEN_ID, base, first);
   let connections = 0;
@@ -242,6 +255,7 @@ export async function benchWorld(options: WorldOptions = {}): Promise<BenchWorld
     FAKE_BENCH_CALLS: file("calls.jsonl"),
     FAKE_BENCH_REPO: repo,
     FAKE_BENCH_FIX: fix,
+    FAKE_BENCH_LEAKS: JSON.stringify(leaks),
     FAKE_BENCH_FIX_FILE: file("fixed.js"),
     FAKE_BENCH_DECOY: decoy,
     FAKE_BENCH_PORT: String((listener.address() as { port: number }).port),
@@ -274,6 +288,7 @@ export async function benchWorld(options: WorldOptions = {}): Promise<BenchWorld
     repo,
     base,
     fix,
+    leaks,
     golden,
     decoy,
     plan: (plan) => writeFile(file("plan.json"), JSON.stringify(plan)),

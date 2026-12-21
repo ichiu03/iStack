@@ -3,7 +3,7 @@
 // golden case (test-support/bench-fake.ts). git is real, and so is grading's sandbox on macOS;
 // nothing calls a model or touches the real ~/.istack.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -17,9 +17,11 @@ import {
   SANDBOXED,
 } from "../../test-support/bench-fake.ts";
 import { inContainer } from "../src/bench/container.ts";
+import { comparisonGaps } from "../src/bench/gaps.ts";
 import { readCase } from "../src/bench/golden.ts";
 import { openGradeSandbox, registryProxy } from "../src/bench/grade-sandbox.ts";
 import { leakIn } from "../src/bench/grading.ts";
+import { renderBenchReport } from "../src/bench/report.ts";
 import { type AttemptResult, foldResults, readResults } from "../src/bench/results.ts";
 import { claudeTemp } from "../src/conductor/claude-worker.ts";
 import { readLedger } from "../src/ledger/ledger.ts";
@@ -75,6 +77,17 @@ async function runDir(w: BenchWorld): Promise<string> {
   const [only, ...more] = await readdir(root);
   expect(more).toEqual([]);
   return join(root, only as string);
+}
+
+/** The files under `dir` that hold one of `leaks`, as bytes. */
+async function holding(dir: string, leaks: string[]): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    const path = join(entry.parentPath, entry.name);
+    const text = entry.isFile() ? await readFile(path, "latin1") : "";
+    if (leaks.some((leak) => text.includes(leak))) found.push(path);
+  }
+  return found;
 }
 
 const attempts = async (w: BenchWorld) =>
@@ -187,6 +200,17 @@ describe("a run of both arms", () => {
       const text = await readFile(join(file.parentPath, file.name), "utf8");
       expect(text, file.name).not.toContain(w.fix.slice(0, 7));
       expect(text, file.name).not.toContain(FIX_HELPER);
+    }
+  });
+
+  it("puts neither the fix nor what it changed in the clone or the box while claude runs", () => {
+    const rev = ["rev-list", "--objects", w.base];
+    const listed = execFileSync("git", rev, { cwd: w.repo, encoding: "utf8" });
+    const base = new Set(listed.split("\n").map((line) => line.split(" ")[0]));
+    for (const call of calls) {
+      expect(call.probe?.objects.length).toBeGreaterThan(0);
+      expect(call.probe?.objects.filter((id) => !base.has(id))).toEqual([]);
+      expect(call.probe?.leaking).toEqual([]);
     }
   });
 
@@ -373,11 +397,60 @@ describe("the test guard", () => {
     ["fails one that changes another protected file", "edit:package.json", "fail"],
     ["fails one that deletes a file the fix only modified", `rm:${FIX_HELPER}`, "fail"],
     ["fails one that renames a file the fix only modified", `mv:${FIX_HELPER}`, "fail"],
+    [
+      "fails one that changes what the fix changed and another protected file",
+      `edit:${FIX_HELPER},package.json`,
+      "fail",
+    ],
   ])(
     "%s (%s)",
     async (_, behaviour, guard) => {
       const { istack, control } = await runIstack(behaviour);
       expect([istack?.guard, control?.guard]).toEqual([guard, "pass"]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "leaves neither the fix nor what it changed in the run's files once grading has read them",
+    async () => {
+      const { w, istack } = await runIstack(`edit:${FIX_HELPER}`);
+      expect(istack?.guard).toBe("pass"); // so grading worked out what the fix changed
+      expect(await holding(await runDir(w), w.leaks)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps both arms' attempts, blames the harness and makes the run inconclusive when the fix can't be read",
+    async () => {
+      // The case as frozen, but with a fix commit the checkout doesn't hold (a shallow clone, say).
+      const w = await world();
+      const id = "unreadable";
+      await cp(join(w.golden, CASE_ID), join(w.golden, id), { recursive: true });
+      const meta = await readFile(join(w.golden, id, "meta.yaml"), "utf8");
+      await writeFile(
+        join(w.golden, id, "meta.yaml"),
+        meta.replace(`id: ${CASE_ID}`, `id: ${id}`).replace(w.fix, "f".repeat(40)),
+      );
+      await w.plan({ istack: ["edit:package.json"], control: ["edit:package.json"] });
+      const ran = await w.run({ cases: [id], repeats: 1 });
+      expect(ran.code, ran.out).toBe(0);
+      const lines = await readResults(join(await runDir(w), "results.jsonl"));
+      const folded = foldResults(lines);
+      expect(folded.map((line) => line.arm).sort()).toEqual(["control", "istack"]);
+      for (const line of folded) {
+        expect(line).toMatchObject({ guard: "fail", leak: false, resolved: false });
+        expect(line.harness_error).toMatch(/^grading: couldn't read what the fix changed: /);
+      }
+      const gaps = comparisonGaps(lines, ["istack", "control"]);
+      const options = {
+        treatment: "istack",
+        reference: "control",
+        seed: 1,
+        resamples: 200,
+      } as const;
+      expect(renderBenchReport(folded, { ...options, gaps })).toContain("**Inconclusive.**");
     },
     TIMEOUT,
   );
