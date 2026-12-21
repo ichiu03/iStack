@@ -80,7 +80,7 @@ export type TicketText = Pick<ReviewTicket, "number" | "title" | "risk" | "size"
 };
 
 /** The ticket as a review is given it: its body's sections, its done criteria numbered. */
-function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
+export function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
   const parts = sections(body, "###");
   return {
     ...facts,

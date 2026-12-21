@@ -128,7 +128,8 @@ voids that attempt.
   without regressions?
 - its answer is ship, fix or unknown
 - it is graded per arm, never side by side, so position bias doesn't apply
-- it sees the ticket and the diff only: no PR body, no branch name, no arm label
+- it sees the ticket, the diff and the code at the attempt's final commit (the user, 2026-12-20):
+  no PR body, no branch name, no arm label
 - it is run identically for every arm
 - it is calibrated against the user's own verdicts on the timed subsample (agreement rate
   reported)
@@ -341,6 +342,10 @@ repeats.
 - `research_notes/iStack software factory landscape/08_measurement_benchmarks.md`
 
 ## Log
+- 2026-12-21: The reviewer is wired in (#96): a run's attempts that pass every other check get the
+  verdict of the reviewer that judges real PRs, given the ticket, the diff and the code, blind to
+  the arm (`engine/src/bench/judge.ts`; architecture, "Benchmark runs"). The smoke run's cap now
+  covers its reviews ($21).
 - 2026-12-19: One unexplained suite failure while proving the container: `conductor-routing`'s suite
   failed on its untouched base commit in the 4 GB trial of run 50575226451 (arm64), 1 of about 160
   golden gradings. The log was filtered, so the test isn't known. The lead is its first error,

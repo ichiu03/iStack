@@ -183,18 +183,19 @@ describe("a retry that doesn't start", () => {
   it(
     "for the run's cap is recorded, and makes the comparison inconclusive when only one arm's",
     async () => {
-      // $2.50 an attempt and $5 in all, as in the first smoke run: what the first attempts spend
-      // (about $0.21 and $2.49) leaves too little for a retry, whichever of them ends first.
+      // $2.50 an attempt and its review, and $10 in all (the first smoke run's $5, with a review
+      // beside each attempt): what the first attempts spend (about $0.21, and $2.49 and a $2.50
+      // review), or reserve, leaves too little for a retry and its review, whichever ends first.
       const { w, out, lines } = await runPlan(
-        { istack: ["noop:10000"], control: ["spend:124000"] },
-        { capUsd: 5, attemptUsd: 2.5 },
+        { istack: ["noop:10000"], control: ["spend:124000"], review: ["ship:2.5"] },
+        { capUsd: 10, attemptUsd: 2.5 },
       );
       expect((await w.calls()).map((call) => call.attempt)).toEqual([1, 1]);
       const skips = lines.filter((line) => line.kind === "skip");
       expect(skips).toHaveLength(1);
       expect(skips[0]).toMatchObject({ arm: "istack", attempt: 2, cause: "run-cap" });
-      expect(skips[0]).toMatchObject({ reason: expect.stringMatching(/run's \$5\.00 cap/) });
-      expect(out).toMatch(/istack r1 a2: no retry, the run's \$5\.00 cap has \$\d\.\d\d free/);
+      expect(skips[0]).toMatchObject({ reason: expect.stringMatching(/run's \$10\.00 cap/) });
+      expect(out).toMatch(/istack r1 a2: no retry, the run's \$10\.00 cap has \$\d\.\d\d free/);
       expect(report(lines)).toContain("**Inconclusive.**");
       expect(report(lines)).toContain("- Only istack was refused a retry (adder, istack, repeat 1");
     },

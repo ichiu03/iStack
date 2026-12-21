@@ -202,6 +202,16 @@ describe.runIf(inContainer())("the real Claude Code in the container", () => {
     }
   });
 
+  // The stand-in (reviewScript) answers ship only if both reads gave what the attempt committed.
+  it("has each attempt reviewed by the real Claude Code, which reads its diff and its code", () => {
+    expect(run.out.match(/r1 a1: review ship, \$\d+\.\d\d$/gm), run.out).toHaveLength(2);
+    for (const line of lines) {
+      expect(line).toMatchObject({ verdict: "ship", resolved: true });
+      expect(line.review_usd).toBeGreaterThan(0);
+      expect(line).not.toHaveProperty("review_usd_unknown");
+    }
+  });
+
   it("leaves the token in nothing it prints, keeps or hands the host", async () => {
     expect(run.out).not.toContain(TOKEN);
     for (const dir of [join(run.w.home, "out"), join(run.w.home, ".istack", "bench")]) {

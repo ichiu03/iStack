@@ -95,6 +95,11 @@ export type Review = ({ verdict: "ship" | "fix" } | { failure: string }) & {
 
 /** The isolated reviewer, as a run uses it. Its time limit is its own. */
 export interface Judge {
+  /**
+   * Where its reviews keep their files (the attempt's diff and code), there before the run starts:
+   * every attempt's sandbox denies them, so none reads another's review.
+   */
+  places?: string[];
   /** The most one review of an attempt on this case may spend; asked before the run starts. */
   maxUsd(golden: GoldenCase): number;
   /**
@@ -473,6 +478,7 @@ class Harness {
         join(o.runDir, "grade"),
         ...(o.exportDir ? [o.exportDir] : []),
         ...o.liveFiles,
+        ...(o.judge?.places ?? []),
         ...others,
       ],
       prices: o.prices,

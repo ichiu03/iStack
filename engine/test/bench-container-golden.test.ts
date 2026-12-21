@@ -16,10 +16,17 @@ import { runCommand } from "../src/bench/run-command.ts";
 
 const REPO = join(import.meta.dirname, "..", "..");
 
-/** Commits the fix (iStack's arm, the one given --effort) or nothing, then asks for a PR. */
+/**
+ * Commits the fix (iStack's arm, the one given --effort) or nothing, then asks for a PR. As the
+ * reviewer (the one given --json-schema), answers ship.
+ */
 const ORACLE = (fixes: string) => `#!/bin/sh
 [ "$1" = --version ] && { echo "0.0.0 (oracle)"; exit 0; }
 cat > /dev/null
+case " $* " in *" --json-schema "*)
+  echo '{"type":"result","subtype":"success","is_error":false,"result":"","total_cost_usd":0,"structured_output":{"verdict":"ship","findings":[],"criteria":[],"summary":"The oracle reads nothing."}}'
+  exit 0;;
+esac
 arm=control; box=
 while [ $# -gt 0 ]; do
   case "$1" in --effort) arm=istack;; --add-dir) box="$2";; esac
@@ -142,6 +149,9 @@ describe.runIf(inContainer())("the golden set in the container", () => {
           .sort(),
       );
       expect(attempts.filter((line) => line.harness_error)).toEqual([]);
+      const passed = (line: AttemptResult) =>
+        line.hidden_tests === "pass" && line.suite === "pass" && line.guard === "pass";
+      expect(attempts.filter((line) => line.verdict === "ship")).toEqual(attempts.filter(passed));
     },
     40 * 60_000,
   );

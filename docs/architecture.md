@@ -59,6 +59,7 @@ process calls the engine.
   each arm is told: iStack's routing and brief, or the control's ticket and one line),
   `attempt.ts` (the history-free clone, a clean Claude config, claude sandboxed and watched),
   `grading.ts` (snapshot, bundle, guard, secret scan, suite, hidden tests, leak scan),
+  `judge.ts` (the reviewer that judges real PRs, given one graded attempt blind),
   `grade-sandbox.ts` (the sandbox grading runs the attempt's code in), `container.ts` (whether this
   is the benchmark's container, and what Claude Code's Linux sandbox needs told differently),
   `export.ts` (copies a run's records to the host), `gaps.ts` (what makes a comparison
@@ -95,7 +96,8 @@ process calls the engine.
   `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
   PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
-  `bench-*.ts` and `fake-bench-claude.ts` are the benchmark's fakes and synthetic results;
+  `bench-*.ts`, `fake-bench-claude.ts` and `fake-bench-reviewer.ts` are the benchmark's fakes and
+  synthetic results;
   `fake-anthropic.ts` stands in for the model's API, so a test can drive the real `claude`
   (`real-claude.ts`); `bench-probe.ts` is what runs inside the sandboxes to test them, and
   `bench-host-check.ts` is `run.sh check`.
@@ -395,10 +397,9 @@ process calls the engine.
   Leak scan: the attempt's transcripts and log for the fix commit (7+ hex digits), the source PR's
   or issue's GitHub page, or the repo's GitHub URL in a Bash command, WebFetch URL or WebSearch
   query (not Edit or Write content, which may copy a link from the repo); a hit sets `leak` (void).
-- Reviews (the harness's `judge`, `Judge` in `harness.ts`): nothing sets one yet, so every
-  verdict is `unknown` and nothing below happens. With one, only an attempt that passed the hidden
-  tests, the suite and the guard, with no leak and no `harness_error`, is reviewed, once it is
-  graded; any other is `unknown` and costs nothing. The judge gets the case, the attempt (`Ran`),
+- Reviews (the harness's `judge`, `Judge` in `harness.ts`; `judge.ts`): only an attempt that
+  passed the hidden tests, the suite and the guard, with no leak and no `harness_error`, is
+  reviewed, once it is graded; any other is `unknown` and costs nothing. The judge gets the case, the attempt (`Ran`),
   its grading and the run's stop signal, and answers `ship` or `fix`, or a failure, with its
   dollars or `unknown`; its time limit is its own. A failure, a throw, an unusable answer or a
   review not started because the run was stopped is `unknown` with `review: <why>` as the
@@ -410,6 +411,31 @@ process calls the engine.
   review runs inside its attempt: its attempt's cap stays reserved and its session stays live
   (other attempts' sandboxes deny its temp folder) until the review ends; one that spends more
   than its maximum is spent as it is, and the run's output says so.
+  - The reviewer: the one that judges real PRs (the adapter `review.adapter` names, with its own
+    model, effort, flags and settings: `claude.ts`), whatever `review.enabled` says. Its maximum
+    and `--max-budget-usd`: the lower of its case's size's budget under `review:` and
+    `--attempt-usd`; its minutes are that size's. `ship` resolves the attempt; `block` is recorded
+    as `fix`; an `error` is the harness's failure, with what it cost (unknown when killed). A
+    review that hasn't ended 30 s after the run's stop or its minutes (something it started holds
+    its output open) is given up as `the reviewer didn't end`, at its maximum.
+  - What it is given (the user, 2026-12-20: the ticket, the diff and the code), the same for both
+    arms: the case's whole `ticket.md` (Interfaces included, which the hidden tests rely on), its
+    done criteria numbered `C1`... in the brief, the diff base..tip, a copy of the code at the
+    attempt's final commit (no git folder, symlinks as plain files), `AGENTS.md` and `REVIEW.md`
+    from the base commit in its system prompt (no case has a `REVIEW.md`, so `(none)`), and
+    `checks.json`: the suite and the test guard passed. The brief says there is no PR, CI or
+    transcript because of the benchmark, so their absence doesn't count against it, and that a
+    protected change the guard allowed needs no approval. Never: the arm (paths, branch, author),
+    PR text, transcript, hidden tests or their result, the fix commit, the source PR or issue, or
+    the attempt's commit id. The code and diff come from a fresh repo: the base from the checkout,
+    the attempt's commits from its bundle, kept before any of its code ran (graded code may have
+    changed grading's checkout and bare repo).
+  - Where: a folder of the run's own in the system's temp folder, made before any attempt starts
+    and removed when the run ends (`Judge.places`): every attempt's sandbox denies it, so no
+    attempt reads another's review. Not the run's folder: the reviewer is denied `~/.istack`. Each
+    review has its own folder in it, with the copy, the review folder (`tempDir`, `folder` in
+    `ClaudeOptions`) and an empty `CLAUDE_CONFIG_DIR` (as each attempt's), removed after it. The
+    reviewer is also denied Read of the run's folder, the golden set and the checkout.
 
 ## Benchmark results
 - `results.jsonl` beside a bench run's own ledger, never in the repo (the synthetic dry run in
@@ -960,7 +986,9 @@ process calls the engine.
   --disable-slash-commands --settings <reviewerSettings> --add-dir <clone> --json-schema
   <REVIEWER_OUTPUT_SCHEMA> --append-system-prompt <rules> --model --effort --max-budget-usd
   --no-session-persistence`, run in a fresh review folder (`ticket.md`, `pr.md`, `diff.patch`,
-  `ci.json`, `transcript.txt`) with the brief on stdin. Defaults `claude-fable-5-2`, effort high.
+  `ci.json`, `transcript.txt`) with the brief on stdin; a benchmark review has a folder and brief
+  of its own, in a place of its own (`folder`, `tempDir`; "Benchmark runs"). Defaults
+  `claude-fable-5-2`, effort high.
   `--add-dir` alone would load the clone's `.claude/skills`, commands and agents;
   `--disable-slash-commands` and the missing Skill and Agent tools stop that, and its CLAUDE.md
   loads only with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, which the environment drops.

@@ -9,10 +9,11 @@ import { join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { routingInput } from "../conductor/route.ts";
 import { loadPrices } from "../ledger/prices.ts";
-import { readRepo, readRunLimits } from "../registry.ts";
+import { readRepo, readReviewSettings, readRunLimits } from "../registry.ts";
 import { readCases } from "./golden.ts";
 import { type GradeSandbox, openGradeSandbox } from "./grade-sandbox.ts";
 import { DEFAULTS, type Judge, PINNED_MODEL, type RunSummary, runBenchmark } from "./harness.ts";
+import { type JudgeOptions, type OpenJudge, openJudge } from "./judge.ts";
 
 /** This checkout: iStack's own routing, prices and golden set. */
 const REPO = resolve(import.meta.dirname, "../../..");
@@ -40,7 +41,7 @@ export interface RunDeps {
   gradeSandbox?: GradeSandbox;
   signal?: AbortSignal;
   say: (line: string) => void;
-  /** The isolated reviewer; none yet outside tests, so every verdict is "unknown". */
+  /** Tests' own reviewer; by default the one that judges real PRs (judge.ts). */
   judge?: Judge;
 }
 
@@ -114,6 +115,22 @@ function summaryLine(summary: RunSummary): string {
   return `${summary.results.length} attempts, $${summary.spentUsd.toFixed(2)}${stopped}. Results: ${results}${skipped}`;
 }
 
+/** The run's judge: a test's own, or the reviewer that judges real PRs, with a folder of its own. */
+async function runJudge(
+  deps: RunDeps,
+  registry: string,
+  options: Omit<JudgeOptions, "settings">,
+): Promise<OpenJudge> {
+  const given = deps.judge;
+  if (!given) return openJudge({ settings: await readReviewSettings(registry), ...options });
+  return {
+    places: given.places ?? [],
+    maxUsd: (golden) => given.maxUsd(golden),
+    review: (input) => given.review(input),
+    close: async () => {},
+  };
+}
+
 /** Runs golden cases in both arms; answers the summary line. */
 export async function runCommand(request: RunRequest, deps: RunDeps): Promise<string> {
   const { env } = deps;
@@ -131,7 +148,16 @@ export async function runCommand(request: RunRequest, deps: RunDeps): Promise<st
   const runDir = join(root, runId);
   const limits = await readRunLimits(registry);
   const sandbox = deps.gradeSandbox ?? (await openGradeSandbox());
+  // What the reviewer may never read: the run's records, the golden set and the checkout.
+  const denied = [runDir, goldenDir, repo, ...(exportDir ? [exportDir] : [])];
+  let judge: OpenJudge | null = null;
   try {
+    judge = await runJudge(deps, registry, {
+      attemptUsd: request.attemptUsd,
+      repo,
+      env,
+      engineFiles: denied,
+    });
     const summary = await runBenchmark({
       repo,
       slug: await readRepo(registry),
@@ -151,11 +177,12 @@ export async function runCommand(request: RunRequest, deps: RunDeps): Promise<st
       gradeSandbox: sandbox,
       exportDir,
       signal: deps.signal,
-      judge: deps.judge,
+      judge,
       say: deps.say,
     });
     return summaryLine(summary);
   } finally {
+    await judge?.close();
     if (!deps.gradeSandbox) await sandbox.close();
   }
 }

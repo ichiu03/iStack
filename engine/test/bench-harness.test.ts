@@ -269,8 +269,8 @@ describe("a run of both arms", () => {
         suite: "pass",
         guard: "pass",
         leak: false,
-        verdict: "unknown",
-        resolved: false,
+        verdict: "ship",
+        resolved: true,
       });
       expect(line.usd).toBeGreaterThan(0);
       const diff = await readFile(join(await runDir(w), line.diff as string), "utf8");
@@ -301,15 +301,17 @@ describe("the run's caps", () => {
     "stops starting blocks once the run cap can't cover both arms",
     async () => {
       const w = await world();
-      // Each attempt spends about $10 (500k output tokens at $20 a million).
+      // Each attempt spends about $10 (500k output tokens at $20 a million) and its review $0.25;
+      // a block reserves $12 and a $5 review (an S case's) per arm: $34.
       await w.plan({ istack: ["spend:500000"], control: ["spend:500000"] });
-      const ran = await w.run({ repeats: 3, capUsd: 25, attemptUsd: 12, concurrency: 1 });
+      const ran = await w.run({ repeats: 3, capUsd: 40, attemptUsd: 12, concurrency: 1 });
       expect(ran.code, ran.out).toBe(0);
       expect(ran.out).toContain("2 block(s) not started");
       const lines = await attempts(w);
       expect(lines.map((line) => line.arm).sort()).toEqual(["control", "istack"]);
       expect(new Set(lines.map((line) => line.repeat)).size).toBe(1);
-      expect(lines.reduce((sum, line) => sum + line.usd, 0)).toBeLessThan(25);
+      const spent = (sum: number, line: AttemptResult) => sum + line.usd + (line.review_usd ?? 0);
+      expect(lines.reduce(spent, 0)).toBeLessThan(40);
     },
     TIMEOUT,
   );
