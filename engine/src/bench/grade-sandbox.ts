@@ -170,6 +170,36 @@ server.listen(${PROXY_PORT}, "127.0.0.1", () => {
   child.on("exit", (code) => process.exit(code ?? 1));
 });`;
 
+/**
+ * Runs bwrap (the command after it) and exits as it did, once nothing of its sandbox is left.
+ * bubblewrap's init (pid 1 of the sandbox) reports the command's exit at once, and bwrap returns on
+ * that report: what the command left running dies only after, when --die-with-parent kills the
+ * init and the kernel kills the rest of its pid namespace. So bwrap names the init on
+ * `--info-fd 3`, and this waits until the init is a zombie or gone (the same start time tells a
+ * reused pid apart), which the kernel allows only once everything else in the namespace is gone.
+ * It runs outside the sandbox, where graded code can neither see nor stop it.
+ */
+const SETTLE = `const { spawn } = require("node:child_process");
+const { readFileSync } = require("node:fs");
+const stat = (pid) => { try { return readFileSync("/proc/" + pid + "/stat", "utf8").split(") ").pop().split(" "); } catch { return null; } };
+const [file, ...args] = process.argv.slice(1);
+const child = spawn(file, args, { stdio: ["inherit", "inherit", "inherit", "pipe"] });
+let info = "", init = null;
+child.stdio[3].on("data", (chunk) => {
+  info += chunk;
+  const pid = /"child-pid": *(\\d+)/.exec(info)?.[1];
+  if (pid && !init) init = { pid, born: stat(pid)?.[19] };
+});
+child.on("error", (error) => { console.error(error.message); process.exit(127); });
+child.on("close", (code) => {
+  const settle = () => {
+    const now = init && stat(init.pid);
+    if (now && now[19] === init.born && !"ZX".includes(now[0])) return setTimeout(settle, 5);
+    process.exit(code ?? 1);
+  };
+  settle();
+});`;
+
 const inside = (path: string, folders: string[]) =>
   folders.some((folder) => path === folder || path.startsWith(`${folder}/`));
 
@@ -298,11 +328,12 @@ async function openBubblewrap(): Promise<GradeSandbox> {
     await close();
     throw error;
   }
+  const bwrap = [process.execPath, "-e", SETTLE, "bwrap", "--info-fd", "3"];
   return {
     wrap: (command, phase, places) =>
       phase === "install"
-        ? ["bwrap", ...bwrapArgs(places, socket), process.execPath, "-e", BRIDGE, "--", ...command]
-        : ["bwrap", ...bwrapArgs(places, null), ...command],
+        ? [...bwrap, ...bwrapArgs(places, socket), process.execPath, "-e", BRIDGE, "--", ...command]
+        : [...bwrap, ...bwrapArgs(places, null), ...command],
     // Tests have no registry to ask, so npx must take pnpm from the cache the install filled.
     env: (phase): Record<string, string> =>
       phase === "install" ? proxyEnv(PROXY_PORT) : { npm_config_offline: "true" },

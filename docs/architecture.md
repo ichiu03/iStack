@@ -367,7 +367,10 @@ process calls the engine.
   On Linux it is bubblewrap: an empty read-only root with only the system's programs, the node
   toolchain and the attempt's grading folder (the one writable place besides its own /tmp); its
   own processes, /proc and loopback; no user namespaces, no capabilities, no network. Install
-  reaches the registry proxy over a Unix socket only. Everything it started dies with it.
+  reaches the registry proxy over a Unix socket only. Everything it started dies with it, and the
+  command returns only once it has: bwrap itself returns as soon as its init reports the command's
+  exit, before the kernel has killed the rest of its pid namespace, so a waiter outside the sandbox
+  (`SETTLE`) holds on until that init, named on `--info-fd`, is a zombie.
   On macOS, where only tests grade, it is `sandbox-exec -p` with a profile from `deny default`
   plus Apple's `bsd.sb` (system libraries, a few system services). Programs run only from the
   toolchain, the system's folders, Homebrew's and the grading folder. Reads anywhere but under the
