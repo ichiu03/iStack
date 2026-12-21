@@ -46,6 +46,7 @@ routes them to the best-fit coding agent, and brings back PRs with proof I revie
 - **Architecture:** `docs/architecture.md` holds the codemap, the feature map and the invariants.
   Read it before working in an unfamiliar area.
 - **Plans:** big work gets a plan file in `docs/plans/`; see its README.
+- **Mistakes:** `docs/mistakes.md` logs them, so a repeat shows and earns a check (a hook, lint rule or test).
 - **Agents:** project specialists live in `.claude/agents/` (none yet; its README says how to add
   one). Global ones (reviewer, tester, implementer) fill the gaps. Coding agents the conductor
   routes to are different: see "Adding an agent" below.
