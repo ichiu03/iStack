@@ -101,30 +101,59 @@ async function isRealFolder(path: string): Promise<boolean> {
  * with a file or folder open in `dirs` (`lsof +D`), which finds a daemon that left the tree. Only
  * folders that are still the real folders at those paths (a worker could swap one for a link to
  * `/`, and lsof would list every process), and only on lsof's own answer (exit 0, or 1 for none),
- * never a timeout's partial one. Answers how many it killed by lsof's answer. Best effort: a
- * process that holds nothing there survives until runs get a container.
+ * never a timeout's partial one. And only a process that lsof, asked again by pid, names a path
+ * in or below a folder for (holding): `+D` matches by device and inode, so it also lists a process
+ * whose own file took the inode of one deleted there, or that holds a hard link to one. Answers
+ * how many it killed. Best effort: a process that holds nothing there survives until runs get a
+ * container.
  */
 export async function sweep(dirs: string[], tree: number[] = []): Promise<number> {
   if (tree.length) signal(tree, "SIGKILL", tree);
   const real = await realFolders(dirs);
   if (!real.length) return 0;
+  // Their real paths, as lsof names files (macOS's `/private/var`), before any swap below.
+  const roots = await Promise.all(real.map((dir) => realpath(dir).catch(() => dir)));
   const folders = real.flatMap((dir) => ["+D", dir]);
   // One lsof for every folder, the user's own processes only, no name lookups: lsof reads
   // every process's files, which takes seconds on a busy machine.
   const user = ["-a", "-u", String(process.getuid?.() ?? "")];
-  const lsof = ["-t", "-n", "-P", "-w", ...user, ...folders];
-  const pids = await promisify(execFile)("lsof", lsof, { timeout: 15_000 }).then(
-    (out) => out.stdout,
-    (error) => (error.code === 1 && !error.killed ? String(error.stdout ?? "") : ""),
-  );
+  const pids = await lsof(["-t", "-n", "-P", "-w", ...user, ...folders]);
   // A folder swapped for a link while lsof ran: its answer may name anything, so drop it.
   if ((await realFolders(real)).length !== real.length) return 0;
-  const found = pids
+  const listed = pids
     .split("\n")
     .map(Number)
     .filter((one) => one && one !== process.pid);
+  const found = await holding(listed, roots);
   signal(found, "SIGKILL");
   return found.length;
+}
+
+/** lsof's own answer: its output on exit 0, or 1 (none, or a pid gone), never a timeout's. */
+const lsof = (args: string[]) =>
+  promisify(execFile)("lsof", args, { timeout: 15_000 }).then(
+    (out) => out.stdout,
+    (error) => (error.code === 1 && !error.killed ? String(error.stdout ?? "") : ""),
+  );
+
+/**
+ * Those of `pids` with a file or folder open at or below one of `roots` (real paths), by the path
+ * lsof names for each (a deleted file keeps its path, with ` (deleted)` after it). lsof escapes
+ * odd characters in a name: a folder whose own path has any matches nothing, so a process there
+ * is spared, never killed.
+ */
+async function holding(pids: number[], roots: string[]): Promise<number[]> {
+  if (!pids.length) return [];
+  const answer = await lsof(["-n", "-P", "-w", "-F", "pn", "-p", pids.join(",")]);
+  const within = (name: string) =>
+    roots.some((root) => name === root || name.startsWith(`${root}/`));
+  const inside = new Set<number>();
+  let pid = 0;
+  for (const line of answer.split("\n")) {
+    if (line.startsWith("p")) pid = Number(line.slice(1));
+    else if (line.startsWith("n") && within(line.slice(1))) inside.add(pid);
+  }
+  return pids.filter((one) => inside.has(one));
 }
 
 /** Every process below `pid`, by parent pid: Claude Code's Bash commands sit in other groups. */
