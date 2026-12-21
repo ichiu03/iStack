@@ -390,8 +390,21 @@ process calls the engine.
   Leak scan: the attempt's transcripts and log for the fix commit (7+ hex digits), the source PR's
   or issue's GitHub page, or the repo's GitHub URL in a Bash command, WebFetch URL or WebSearch
   query (not Edit or Write content, which may copy a link from the repo); a hit sets `leak` (void).
-  The reviewer verdict has no judge yet: every attempt is `unknown`, so none is resolved until
-  phase 3's judge exists.
+- Reviews (the harness's `judge`, `Judge` in `harness.ts`): nothing sets one yet, so every
+  verdict is `unknown` and nothing below happens. With one, only an attempt that passed the hidden
+  tests, the suite and the guard, with no leak and no `harness_error`, is reviewed, once it is
+  graded; any other is `unknown` and costs nothing. The judge gets the case, the attempt (`Ran`),
+  its grading and the run's stop signal, and answers `ship` or `fix`, or a failure, with its
+  dollars or `unknown`; its time limit is its own. A failure, a throw, an unusable answer or a
+  review not started because the run was stopped is `unknown` with `review: <why>` as the
+  `harness_error`. Its maximum per case (`maxUsd`) is asked before the run starts: each block and
+  retry reserves a review per attempt at it, beside the attempts' caps, so a block starts only if
+  the cap covers its attempts and their reviews. Review dollars are spent from the run's cap,
+  never an arm's `usd` (ticket caps included); a review of unknown cost counts as its maximum. A
+  stop aborts the signal a running review was given, waits for it, and starts no new one. A
+  review runs inside its attempt: its attempt's cap stays reserved and its session stays live
+  (other attempts' sandboxes deny its temp folder) until the review ends; one that spends more
+  than its maximum is spent as it is, and the run's output says so.
 
 ## Benchmark results
 - `results.jsonl` beside a bench run's own ledger, never in the repo (the synthetic dry run in
@@ -404,7 +417,10 @@ process calls the engine.
     void), `verdict` (the reviewer's `ship`, `fix` or `unknown`), `resolved`, `usd`, `tokens`,
     `wall_clock_s`, `sessions`, `diff` (the final diff's path, relative to the results file, or
     null), `review_minutes` and `user_verdict` (null as written). Optional, so older files still
-    read: `grading` (the grading log's path) and `harness_error` (why its failure isn't the arm's).
+    read: `grading` (the grading log's path), `harness_error` (why its failure isn't the arm's),
+    and `review_usd` (what its review cost the run, in none of the arm's dollars; set only when it
+    was reviewed) with `review_usd_unknown: true` when that is the judge's maximum, its cost
+    unknown. The report gives reviews a line of their own under the cost totals.
   - `error`: an attempt that never started, and why. `skip`: a retry that wasn't started, with its
     `cause` (`run-cap`, `ticket-caps` or `stopped`) and `reason`.
   - `review` (the review page appends): the attempt's `case`, `arm`, `repeat`, `attempt`, plus
