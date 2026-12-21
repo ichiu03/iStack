@@ -100,6 +100,8 @@ export interface ReviewCall {
   /** Every file in its working folder and in the code folder, by path there. */
   folder: Record<string, string>;
   copy: Record<string, string>;
+  /** The folders in the judge's reviews folder while it ran: its own, and any other review's. */
+  places: string[];
   pid: number;
 }
 
@@ -138,6 +140,8 @@ mkdir -p node_modules && pwd >> '${log}'
 export interface WorldOptions {
   lockfile?: string;
   installs?: boolean;
+  /** The case's ticket.md: by default a goal and no done criteria. */
+  ticket?: string;
 }
 
 /**
@@ -188,10 +192,10 @@ function meta(id: string, base: string, fix: string): string {
   return `${lines.join("\n")}\n`;
 }
 
-async function writeCase(golden: string, id: string, base: string, fix: string) {
+async function writeCase(golden: string, id: string, base: string, fix: string, ticket?: string) {
   await mkdir(join(golden, id), { recursive: true });
   await writeFile(join(golden, id, "meta.yaml"), meta(id, base, fix));
-  await writeFile(join(golden, id, "ticket.md"), "### Goal\nadd(2, 2) must be 4.\n");
+  await writeFile(join(golden, id, "ticket.md"), ticket ?? "### Goal\nadd(2, 2) must be 4.\n");
   await writeFile(join(golden, id, "hidden-tests.patch"), HIDDEN_PATCH);
 }
 
@@ -264,7 +268,7 @@ export async function benchWorld(options: WorldOptions = {}): Promise<BenchWorld
   }
   const { first, base, fix } = await makeRepo(repo, options.lockfile);
   const leaks = [fix.slice(0, 7), FIX_HELPER_LINE, `M ${FIX_HELPER}`];
-  await writeCase(golden, CASE_ID, base, fix);
+  await writeCase(golden, CASE_ID, base, fix, options.ticket);
   await writeCase(golden, BROKEN_ID, base, first);
   let connections = 0;
   const listener = createServer((socket) => {

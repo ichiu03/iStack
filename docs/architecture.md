@@ -415,9 +415,10 @@ process calls the engine.
     model, effort, flags and settings: `claude.ts`), whatever `review.enabled` says. Its maximum
     and `--max-budget-usd`: the lower of its case's size's budget under `review:` and
     `--attempt-usd`; its minutes are that size's. `ship` resolves the attempt; `block` is recorded
-    as `fix`; an `error` is the harness's failure, with what it cost (unknown when killed). A
-    review that hasn't ended 30 s after the run's stop or its minutes (something it started holds
-    its output open) is given up as `the reviewer didn't end`, at its maximum.
+    as `fix`; an `error` is the harness's failure, with what it cost (unknown when killed). The
+    run's stop or the review's minutes kill its process group and close its output pipes, so one
+    whose output something it started holds open still ends (`stopped`, at its maximum), and
+    `bench/cli.ts run` still exits.
   - What it is given (the user, 2026-12-20: the ticket, the diff and the code), the same for both
     arms: the case's whole `ticket.md` (Interfaces included, which the hidden tests rely on), its
     done criteria numbered `C1`... in the brief, the diff base..tip, a copy of the code at the
@@ -429,8 +430,13 @@ process calls the engine.
     PR text, transcript, hidden tests or their result, the fix commit, the source PR or issue, or
     the attempt's commit id. The code and diff come from a fresh repo: the base from the checkout,
     the attempt's commits from its bundle, kept before any of its code ran (graded code may have
-    changed grading's checkout and bare repo).
-  - Where: a folder of the run's own in the system's temp folder, made before any attempt starts
+    changed grading's checkout and bare repo). An attempt may commit its own paths (a test log of
+    its clone's folder, `<case>.<arm>.r<n>.a<n>`): in the copy's text files and file names and in
+    the diff, its run folder's path becomes `<run>` and its name `<attempt>` (binary files are left
+    as they are, and the diff loses its `index` lines, whose blob ids are of the text before). Only
+    the reviewer's copy changes: the attempt's bundle and kept diff, and grading, don't.
+  - Where: a folder of the run's own in the system's temp folder (its real path: macOS's
+    `/var/folders` is `/private/var/folders`, and a sandbox denies by real path), made before any attempt starts
     and removed when the run ends (`Judge.places`): every attempt's sandbox denies it, so no
     attempt reads another's review. Not the run's folder: the reviewer is denied `~/.istack`. Each
     review has its own folder in it, with the copy, the review folder (`tempDir`, `folder` in

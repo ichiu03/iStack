@@ -4,11 +4,23 @@
 // blind. It sees the case's whole ticket, the attempt's diff, a copy of its code at its final
 // commit, the base commit's rules and that the suite and the test guard passed: no arm, PR text,
 // transcript, hidden tests, fix or commit id, so identical attempts from either arm give it
-// identical input. Its files are in a folder made before the run starts, which every attempt's
-// sandbox denies, and outside `~/.istack`, which the reviewer itself is denied.
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+// identical input: the attempt's name and its run folder's path, which it may have written into a
+// file it committed, are replaced in what the reviewer gets. Its files are in a folder made before
+// the run starts, which every attempt's sandbox denies, and outside `~/.istack`, which the reviewer
+// itself is denied.
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { git, SAFE } from "../conductor/isolation.ts";
 import { type ReviewSettings, reviewBudget } from "../registry.ts";
 import type { ClaudeOptions } from "../review/claude.ts";
@@ -33,9 +45,6 @@ export interface JudgeOptions {
   /** What the reviewer may never read: the run's records, the golden set, the checkout. */
   engineFiles: string[];
 }
-
-/** How long a review is waited for once the run is stopped or its minutes are up. */
-const GRACE_MS = 30_000;
 
 /** The judge, and the folder its reviews use, removed by `close`. */
 export interface OpenJudge extends Judge {
@@ -86,6 +95,55 @@ const benchFolder =
     return benchBrief(dir, input.pr.clone as string, criteria);
   };
 
+/** What stands for the attempt's name and for its run folder in what the reviewer gets. */
+export const ATTEMPT = "<attempt>";
+export const RUN = "<run>";
+
+/** Text with each of `names` (longest first) replaced by what stands for it. */
+export function blindText(text: string, names: [string, string][]): string {
+  return names.reduce((done, [name, stand]) => done.replaceAll(name, stand), text);
+}
+
+/** Whether `bytes` look binary, as git decides: a NUL in the first 8000. */
+const binary = (bytes: Buffer) => bytes.subarray(0, 8000).includes(0);
+
+/**
+ * `names` replaced in every text file under `dir` and in every file or folder's name there; a
+ * binary file is left as it is.
+ */
+export async function blindFiles(dir: string, names: [string, string][]): Promise<void> {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  for (const entry of entries.filter((one) => one.isFile())) {
+    const file = join(entry.parentPath, entry.name);
+    const bytes = await readFile(file);
+    if (binary(bytes)) continue;
+    const text = bytes.toString("utf8");
+    const blind = blindText(text, names);
+    if (blind !== text) await writeFile(file, blind);
+  }
+  // Deepest first, so a folder is renamed after what is in it.
+  const paths = entries.map((entry) => join(entry.parentPath, entry.name));
+  for (const path of paths.sort((a, b) => b.split("/").length - a.split("/").length)) {
+    const name = basename(path);
+    const blind = blindText(name, names);
+    if (blind !== name) await rename(path, join(dirname(path), blind));
+  }
+}
+
+/**
+ * What gives the attempt away in a file it committed (a log of its clone's path, say), with what
+ * stands for each: its run folder's path, as given and as resolved, and then its name, which
+ * holds its arm (`<case>.<arm>.r<n>.a<n>`, attemptPaths in attempt.ts).
+ */
+async function attemptNames(ran: Ran): Promise<[string, string][]> {
+  const runDir = dirname(dirname(ran.paths.clone)); // <run>/work/<name>
+  const dirs = [...new Set([runDir, await realpath(runDir).catch(() => runDir)])];
+  return [
+    ...dirs.sort((a, b) => b.length - a.length).map((dir): [string, string] => [dir, RUN]),
+    [ran.paths.name, ATTEMPT],
+  ];
+}
+
 /** What a review gets of the attempt: its code (no git folder), its diff and the base's rules. */
 interface Copy {
   code: string;
@@ -98,7 +156,8 @@ interface Copy {
  * then its commits from the bundle kept before any of its code ran (grading's checkout and bare
  * repo may have been changed by its suite since). The diff base..tip and the base's `AGENTS.md`
  * and `REVIEW.md` are read there; the tip is checked out with no symlinks and the git folder
- * removed, so the copy holds only its files.
+ * removed, so the copy holds only its files. The diff and the copy are made blind (attemptNames);
+ * the attempt's own bundle and diff, which grading used, are left as they are.
  */
 async function copyAttempt(
   place: string,
@@ -119,37 +178,20 @@ async function copyAttempt(
     if (tip !== graded.tip)
       throw new Error(`its bundle holds ${tip}, not the graded ${graded.tip}`);
   }
+  const names = await attemptNames(ran);
   const diff = join(place, "diff.patch");
   const options = ["--no-color", "--no-ext-diff", "--no-textconv"];
-  await writeFile(diff, await g("diff", ...options, golden.baseCommit, graded.tip), {
-    mode: 0o600,
-  });
+  const patch = await g("diff", ...options, golden.baseCommit, graded.tip);
+  // Less its `index` lines: their blob ids are of the text before it was made blind. A line of a
+  // file's content starts with a space, + or -, so only a header can match.
+  const headless = patch.replace(/^index [0-9a-f]+\.\.[0-9a-f]+(?: [0-7]+)?\n/gm, "");
+  await writeFile(diff, blindText(headless, names), { mode: 0o600 });
   const rule = (name: string) => g("show", `${golden.baseCommit}:${name}`).catch(() => null);
   const rules = { review: await rule("REVIEW.md"), agents: await rule("AGENTS.md") };
   await g("checkout", "--quiet", "--detach", graded.tip);
   await rm(join(code, ".git"), { recursive: true, force: true });
+  await blindFiles(code, names);
   return { code, diff, rules };
-}
-
-/**
- * `review`, or null when the run is stopped or the review's minutes are up and it still hasn't
- * ended GRACE_MS later: a reviewer whose output something it started holds open never ends.
- */
-async function settle<T>(review: Promise<T>, signal: AbortSignal, minutes: number) {
-  const over = AbortSignal.any([signal, AbortSignal.timeout(minutes * 60_000)]);
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<null>((resolve) => {
-    const wait = () => {
-      timer = setTimeout(() => resolve(null), GRACE_MS);
-    };
-    if (over.aborted) wait();
-    else over.addEventListener("abort", wait, { once: true });
-  });
-  try {
-    return await Promise.race([review, late]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /** A review's result as the harness takes it: `block` is `fix`, an `error` its failure. */
@@ -175,7 +217,9 @@ export async function openJudge(options: JudgeOptions): Promise<OpenJudge> {
     const { minutes, usd } = reviewBudget(settings, golden.size);
     return { minutes, usd: Math.min(usd, attemptUsd ?? Number.POSITIVE_INFINITY) };
   };
-  const places = await mkdtemp(join(tmpdir(), "istack-bench-reviews-"));
+  // Its real path: where the system's temp folder is reached through a symlink (macOS's /var is
+  // /private/var), an attempt's sandbox must deny, and the reviewer be told, the folder it works in.
+  const places = await realpath(await mkdtemp(join(tmpdir(), "istack-bench-reviews-")));
   const review: Judge["review"] = async ({ golden, ran, graded, signal }) => {
     const place = await mkdtemp(join(places, "r-"));
     try {
@@ -208,8 +252,7 @@ export async function openJudge(options: JudgeOptions): Promise<OpenJudge> {
         tempDir: place,
         folder: benchFolder(ticket, judged.criteria),
       });
-      const result = await settle(runReview(one, input), signal, input.budget.minutes);
-      return result ? answer(result) : { failure: "the reviewer didn't end", usd: "unknown" };
+      return answer(await runReview(one, input));
     } catch (error) {
       return { failure: `couldn't set it up: ${(error as Error).message}`, usd: 0 };
     } finally {

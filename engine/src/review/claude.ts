@@ -238,9 +238,10 @@ export function readClaudeResult(stdout: string, model: string): AdapterAnswer {
 }
 
 /**
- * Runs `command` in `cwd` with `stdin`, answering its stdout; the signal kills its process group.
- * `started` gets its pid. One that never starts cost nothing; one killed, or that ends without a
- * result, can't say what it cost.
+ * Runs `command` in `cwd` with `stdin`, answering its stdout; the signal kills its process group
+ * and closes its output, which something it started out of its group may hold open (it would keep
+ * the review from ending, and a command-line run from exiting). `started` gets its pid. One that
+ * never starts cost nothing; one killed, or that ends without a result, can't say what it cost.
  */
 function run(
   command: string,
@@ -266,6 +267,8 @@ function run(
       } catch {
         // already gone
       }
+      child.stdout.destroy();
+      child.stderr.destroy();
     };
     signal.addEventListener("abort", kill, { once: true });
     if (child.pid) started?.(child.pid);

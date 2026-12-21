@@ -1,4 +1,4 @@
-# Smoke run (one case, one repeat, both arms, at most $21)
+# Smoke run (one case, one repeat, both arms, about $21 at most)
 
 The first one ran on macOS on 2026-12-19 and is inconclusive: no packages were preinstalled, graded
 tests couldn't use 127.0.0.1, and the run cap left one arm without its retry. Runs now happen in a
@@ -28,6 +28,10 @@ the first retry's reservation ($5): 21 − 10 − 5 = $6, so each first attempt 
 $0.50. With the old $11 cap the block would start, but a retry could find only $1 free and be
 refused, and the report would say "Inconclusive". Reviews are counted in the run's cap and
 reported on their own, never in an arm's dollars.
+
+The cap only decides what may start, so the run can end a little past $21: caps are checked on
+each message, so an attempt can end about one message past its own, and a review is stopped by
+Claude Code's `--max-budget-usd`, which can also end a message past it. Expect at most about $21.
 
 What it will probably spend: about $6 to $9, an estimate (no real attempt's cost is recorded
 yet). Assume each first attempt uses most of its $2.50, as an Opus session on an S ticket may; a

@@ -1,7 +1,8 @@
 // A fake `claude` reviewing a benchmark attempt (engine/src/bench/judge.ts): bench-fake.ts's
 // `claude` runs it for any call with `--json-schema`, which only the reviewer passes. It never
 // calls a model. It records everything it was handed (arguments, stdin, environment, working
-// folder, and every file in it and in its `--add-dir` folder) in FAKE_BENCH_REVIEWS, then does
+// folder, and every file in it and in its `--add-dir` folder, and the reviews' folders beside its
+// own) in FAKE_BENCH_REVIEWS, then does
 // what the plan's `review` says for every review:
 //   ship, fix, block: answers that verdict, having spent $0.25 (`ship:<usd>`: that many dollars)
 //   fail: Claude Code's error result
@@ -10,7 +11,7 @@
 //   orphan: leaves a process that holds its output open, out of its group, then never ends
 import { spawn } from "node:child_process";
 import { appendFileSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 const args = process.argv.slice(2);
 const env = process.env;
@@ -41,6 +42,7 @@ appendFileSync(
     code,
     folder: files(cwd),
     copy: files(code),
+    places: readdirSync(dirname(dirname(cwd))),
     pid: process.pid,
   })}\n`,
 );

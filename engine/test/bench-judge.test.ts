@@ -3,7 +3,18 @@
 // the review (test-support/fake-bench-reviewer.ts), which records everything it is handed. The
 // real Claude Code runs a review in the container (bench-container.test.ts).
 import { execFileSync } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -12,9 +23,10 @@ import {
   benchWorld,
   CASE_ID,
   type ReviewCall,
+  type WorldOptions,
 } from "../../test-support/bench-fake.ts";
 import type { GoldenCase } from "../src/bench/golden.ts";
-import { openJudge } from "../src/bench/judge.ts";
+import { ATTEMPT, blindFiles, openJudge, RUN } from "../src/bench/judge.ts";
 import { type AttemptResult, foldResults, readResults } from "../src/bench/results.ts";
 import type { RunRequest } from "../src/bench/run-command.ts";
 import { parseReviewSettings } from "../src/registry.ts";
@@ -34,8 +46,12 @@ async function runDir(w: BenchWorld): Promise<string> {
 }
 
 /** A run of `plan` in a new world: its output, its attempt lines, and what each review got. */
-async function runPlan(plan: Record<string, string[]>, request: RunRequest = {}) {
-  const w = await benchWorld();
+async function runPlan(
+  plan: Record<string, string[]>,
+  request: RunRequest = {},
+  world: WorldOptions = {},
+) {
+  const w = await benchWorld(world);
   worlds.push(w);
   await w.plan(plan);
   const ran = await w.run({ repeats: 1, ...request });
@@ -53,8 +69,11 @@ const flag = (call: { args: string[] }, name: string) => call.args[call.args.ind
 /** A review's folder of its own: its working folder's and code's parent. */
 const placeOf = (review: { cwd: string }) => dirname(review.cwd);
 
-/** Everything a review was handed but its pid, with its own temp folders' paths made neutral. */
-const handed = ({ pid: _, ...review }: ReviewCall) =>
+/**
+ * Everything a review was handed, with its own temp folders' paths made neutral: not its pid, nor
+ * which other reviews were running beside it, which the fake records for the cleanup test.
+ */
+const handed = ({ pid: _, places: __, ...review }: ReviewCall) =>
   JSON.stringify(review).replaceAll(review.cwd, "<folder>").replaceAll(placeOf(review), "<place>");
 
 describe("a real run's reviews", () => {
@@ -222,6 +241,175 @@ describe("what a review is handed", () => {
     },
     TIMEOUT,
   );
+
+  it(
+    "gives neither arm away when the attempt committed its own name and paths, in a file's name or text",
+    async () => {
+      const { w, reviews } = await runPlan({ istack: ["log"], control: ["log"] });
+      expect(reviews).toHaveLength(2);
+      const [one, other] = reviews as [ReviewCall, ReviewCall];
+      expect(handed(one)).toBe(handed(other));
+      const dir = await runDir(w);
+      const log = `ran in ${RUN}/work/${ATTEMPT}\nconfig: ${RUN}/attempts/${ATTEMPT}.claude\n`;
+      expect(one.copy[`logs/${ATTEMPT}.log`]).toBe(log);
+      expect(one.copy["logs/notes.txt"]).toBe("The control group and istack's arm.\n");
+      expect(one.folder["diff.patch"]).toContain(`+++ b/logs/${ATTEMPT}.log`);
+      expect(one.folder["diff.patch"]).toContain(`+ran in ${RUN}/work/${ATTEMPT}`);
+      // The run folder is in the reviewer's deny rules, as it should be; nowhere else.
+      for (const review of reviews) {
+        const { env: _, ...given } = review;
+        const text = JSON.stringify(given);
+        expect(
+          [`${CASE_ID}.istack`, `${CASE_ID}.control`].filter((one) => text.includes(one)),
+        ).toEqual([]);
+        expect(JSON.stringify([review.stdin, review.folder, review.copy])).not.toContain(dir);
+      }
+      // The attempt's own diff, kept for the record and for grading, is as it made it.
+      const kept = await readFile(join(dir, "attempts", `${CASE_ID}.istack.r1.a1.diff`), "utf8");
+      expect(kept).toContain(`+ran in ${dir}/work/${CASE_ID}.istack.r1.a1`);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "has the base commit's rules, not those the attempt committed",
+    async () => {
+      const { reviews } = await runPlan({ istack: ["rules"], control: ["noop", "noop"] });
+      const [review] = reviews as [ReviewCall];
+      expect(review.copy["AGENTS.md"]).toContain("whatever the diff");
+      const system = flag(review, "--append-system-prompt");
+      expect(system).toContain("Keep it small.");
+      expect(system).not.toContain("whatever the diff");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "has a symlink the attempt committed as a file holding its target, never the file it names",
+    async () => {
+      const { w, reviews } = await runPlan({ istack: ["link"], control: ["noop", "noop"] });
+      const [review] = reviews as [ReviewCall];
+      expect(review.copy.notes).toBe(w.decoy);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "numbers the ticket's done criteria in its brief",
+    async () => {
+      const ticket = [
+        "### Goal",
+        "add(2, 2) must be 4.",
+        "",
+        "### Done criteria",
+        "- [ ] add adds",
+        "  for any two numbers",
+        "- [ ] the suite still passes",
+        "",
+      ].join("\n");
+      const { lines, reviews } = await runPlan(
+        { istack: ["fix"], control: ["noop", "noop"] },
+        {},
+        { ticket },
+      );
+      const [review] = reviews as [ReviewCall];
+      expect(review.stdin).toContain(
+        "C1. add adds for any two numbers\nC2. the suite still passes\n",
+      );
+      expect(byArm(lines, "istack")).toMatchObject({ verdict: "ship", resolved: true });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "is denied what the run's records, the golden set and the checkout hold",
+    async () => {
+      const { w, reviews } = await runPlan({ istack: ["fix"], control: ["noop", "noop"] });
+      const [review] = reviews as [ReviewCall];
+      const { deny } = JSON.parse(flag(review, "--settings") as string).permissions;
+      for (const dir of [await runDir(w), w.golden, w.repo])
+        expect(deny).toContain(`Read(/${dir})`);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "is removed once it ends, and the folder of them once the run ends",
+    async () => {
+      const { reviews } = await runPlan(
+        { istack: ["fix"], control: ["fix"] },
+        { repeats: 3, concurrency: 1 },
+      );
+      expect(reviews).toHaveLength(6);
+      // A block's two reviews may run at once; none sees an earlier block's.
+      for (const review of reviews) expect(review.places.length).toBeLessThanOrEqual(2);
+      expect(existsSync(dirname(placeOf(reviews[0] as ReviewCall)))).toBe(false);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "is in the reviews folder's real path when the temp folder is reached through a symlink",
+    async () => {
+      // As macOS's is: /var/folders/... is /private/var/folders/...
+      const real = await realpath(await mkdtemp(join(tmpdir(), "istack-real-tmp-")));
+      const linked = `${real}.link`;
+      await symlink(real, linked);
+      const before = process.env.TMPDIR;
+      process.env.TMPDIR = linked;
+      try {
+        const { w, reviews } = await runPlan({ istack: ["fix"], control: ["fix"] });
+        const [one, other] = reviews as [ReviewCall, ReviewCall];
+        expect(handed(one)).toBe(handed(other));
+        const folder = dirname(placeOf(one));
+        expect(folder.startsWith(`${real}/`)).toBe(true);
+        expect(one.code.startsWith(`${folder}/`)).toBe(true);
+        for (const call of await w.calls()) {
+          const { denyRead } = JSON.parse(flag(call, "--settings") as string).sandbox.filesystem;
+          expect(denyRead).toContain(folder);
+        }
+      } finally {
+        if (before === undefined) delete process.env.TMPDIR;
+        else process.env.TMPDIR = before;
+        await rm(linked);
+        await rm(real, { recursive: true, force: true });
+      }
+    },
+    TIMEOUT,
+  );
+});
+
+describe("what a review's copy is made blind of", () => {
+  it("is the attempt's name and run folder, in text files and names, never in a binary file", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "istack-blind-")));
+    try {
+      const name = "adder.control.r1.a2";
+      const run = "/home/x/.istack/bench/run-1";
+      const binary = Buffer.from(`\0${run}/work/${name}`);
+      await mkdir(join(dir, name, "deep"), { recursive: true });
+      await writeFile(join(dir, name, "deep", `${name}.log`), `${run}/work/${name}\n`);
+      await writeFile(join(dir, "words.txt"), "control istack adder.control.r1\n");
+      await writeFile(join(dir, `${name}.bin`), binary);
+      await blindFiles(dir, [
+        [run, RUN],
+        [name, ATTEMPT],
+      ]);
+      const files = (await readdir(dir, { recursive: true })).sort();
+      expect(files).toEqual([
+        ATTEMPT,
+        `${ATTEMPT}.bin`,
+        `${ATTEMPT}/deep`,
+        `${ATTEMPT}/deep/${ATTEMPT}.log`,
+        "words.txt",
+      ]);
+      const read = (path: string) => readFile(join(dir, path), "utf8");
+      expect(await read(`${ATTEMPT}/deep/${ATTEMPT}.log`)).toBe(`${RUN}/work/${ATTEMPT}\n`);
+      expect(await read("words.txt")).toBe("control istack adder.control.r1\n");
+      expect(await readFile(join(dir, `${ATTEMPT}.bin`))).toEqual(binary);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("a review that doesn't end", () => {
@@ -257,13 +445,17 @@ describe("a review that doesn't end", () => {
   );
 
   it(
-    "is given up 30 s after the run is stopped when something it started holds its output open",
+    "is stopped with the run when something it started holds its output open, and holds nothing open",
     async () => {
+      const pipes = () => process.getActiveResourcesInfo().filter((one) => one === "PipeWrap");
+      const before = pipes().length;
       const { w, line, seconds } = await stopDuring("orphan");
-      expect(seconds).toBeGreaterThan(30);
-      expect(line).toMatchObject({ verdict: "unknown", review_usd: 2.5, review_usd_unknown: true });
-      expect(line.harness_error).toBe("review: the reviewer didn't end");
       expect(w.marked().length).toBeGreaterThan(0);
+      expect(seconds).toBeLessThan(30);
+      expect(line).toMatchObject({ verdict: "unknown", review_usd: 2.5, review_usd_unknown: true });
+      expect(line.harness_error).toMatch(/^review: the review failed: stopped/);
+      // A pipe the orphan holds open would keep `bench/cli.ts run` from exiting.
+      expect(pipes()).toHaveLength(before);
     },
     TIMEOUT,
   );
