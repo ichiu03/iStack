@@ -247,7 +247,7 @@ export interface GroupRun {
   env: NodeJS.ProcessEnv;
   stdin: string;
   signal: AbortSignal;
-  /** Gets its pid. */
+  /** Gets its pid; when it throws, the group is killed and the run fails with that. */
   started?: (pid: number) => void;
 }
 
@@ -280,8 +280,6 @@ export function runGroup({ command, args, cwd, env, stdin, signal, started }: Gr
       child.stderr.destroy();
     };
     signal.addEventListener("abort", kill, { once: true });
-    if (child.pid) started?.(child.pid);
-    if (signal.aborted) kill(); // stopped before there was anything to kill
     child.stdout.on("data", (chunk) => {
       out += chunk;
       if (out.length > 16 * 1024 * 1024) kill();
@@ -305,6 +303,13 @@ export function runGroup({ command, args, cwd, env, stdin, signal, started }: Gr
         );
     });
     child.stdin.on("error", () => {}); // claude ended before reading it all: its exit says why
+    try {
+      if (child.pid) started?.(child.pid);
+    } catch (error) {
+      kill(); // nobody would know of it, so nobody could stop it
+      reject(error);
+    }
+    if (signal.aborted) kill(); // stopped before there was anything to kill
     child.stdin.end(stdin);
   });
 }

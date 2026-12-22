@@ -1,8 +1,10 @@
 // Everything that stops Alfred leaves no process running: cancel, his limits, the engine's stop, and
 // the next engine after one that was killed.
 import { type ChildProcess, spawn } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type AlfredWorld,
@@ -16,8 +18,11 @@ import { isAlive } from "../../test-support/alive.ts";
 import { engineHealth, freePort } from "../../test-support/helpers.ts";
 import { storeAt } from "../../test-support/starts-world.ts";
 import { engineEnv, REGISTRY, type RunWorld } from "../../test-support/worker-fake.ts";
+import { clearFolder, newFolder } from "../src/alfred/leftovers.ts";
 import { type AlfredState, ROUTES } from "../src/api.ts";
+import { runGh } from "../src/gh.ts";
 import { readRepo } from "../src/registry.ts";
+import { runGroup } from "../src/review/claude.ts";
 
 const MAIN = join(import.meta.dirname, "../src/main.ts");
 const SLOW = { timeout: 20_000 };
@@ -29,6 +34,9 @@ async function running(w: RunWorld, least: number): Promise<number[]> {
   expect(pids.map(isAlive)).toEqual(pids.map(() => true));
   return pids;
 }
+/** A command that never ends, nor does its child; both noted in `pids.txt`. */
+const hanging = (w: RunWorld) =>
+  `#!/bin/sh\nsleep 1000 &\necho "$$ $!" >> '${join(w.dir, "pids.txt")}'\nwait\n`;
 const allGone = (pids: number[]) => expect.poll(() => pids.filter(isAlive), SLOW).toEqual([]);
 
 describe("in one engine", () => {
@@ -68,8 +76,7 @@ describe("in one engine", () => {
 
   it("cancel stops git, and what git started, while the repo is copied", async () => {
     a = await alfredWorld([{ answer: drafts("One") }]);
-    const hang = `#!/bin/sh\nsleep 1000 &\necho "$$ $!" >> '${a.file("pids.txt")}'\nwait\n`;
-    await writeFile(join(a.w.bin, "git"), hang, { mode: 0o755 });
+    await writeFile(join(a.w.bin, "git"), hanging(a.w), { mode: 0o755 });
     const { request } = await begin();
     const pids = await running(a.w, 2);
     await cancel(request);
@@ -110,6 +117,52 @@ describe("in one engine", () => {
     );
     expect(budgets).toEqual(["3.00", "1.75"]);
     await allGone((await a.w.pids()).slice(1));
+  });
+
+  it("10 minutes are for the whole request: each answer gets what is left of them", async () => {
+    a = await alfredWorld([{ answer: question("Which?") }]);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    await a.say("a thing");
+    const used = () => a.store((store) => store.alfredRequest(REPO)?.ms ?? 0);
+    const first = used();
+    expect(first).toBeGreaterThan(0);
+    await a.more("the first");
+    expect(timeout.mock.calls).toEqual([[600_000], [600_000 - first]]);
+    expect(used()).toBeGreaterThan(first);
+  });
+
+  it("a request that has used its minutes takes no more words", async () => {
+    a = await alfredWorld([{ answer: question("Which?") }]);
+    const { request } = await a.say("a thing");
+    a.store((store) => {
+      const now = store.alfredRequest(REPO);
+      if (now) store.putAlfredRequest({ ...now, ms: 600_000 }, "");
+    });
+    const more = await a.call(ROUTES.alfredSend, { text: "the first", request });
+    expect(more.status).toBe(409);
+    expect(more.body.error).toContain("used up what one request may take ($3.00 or 10 minutes)");
+    expect(await a.claudeCalls()).toHaveLength(1);
+  });
+
+  it("the day's limit reached while he is being set up ends the request before he runs", async () => {
+    a = await alfredWorld([{ answer: drafts("One") }], { hang: "api" });
+    await begin();
+    await running(a.w, 1);
+    a.store((store) => store.startAlfredRun("other", 198, new Date().toISOString()));
+    await writeFile(a.file("go"), "");
+    await a.alfred.idle();
+    const now = await a.state();
+    expect(now).toMatchObject({ phase: "failed", usd: 0 });
+    expect(now.error).toContain("$198.00 of today's $200.00 limit is spent");
+    expect(await a.claudeCalls()).toEqual([]);
+  });
+
+  it("his whole budget counts while he runs, but isn't shown as spent", async () => {
+    a = await alfredWorld([{ hang: true }]);
+    await begin();
+    await running(a.w, 2);
+    expect(await a.state()).toMatchObject({ phase: "thinking", usd: 0 });
+    expect(a.store((store) => store.spentSince("2000"))).toBe(3);
   });
 
   it("a request that has used its dollars takes no more words, but can still be filed", async () => {
@@ -163,6 +216,103 @@ describe("in one engine", () => {
     await a.newAlfred().start();
     expect(await a.state()).toMatchObject({ phase: "thinking" });
   });
+
+  /** The request as an engine left it that was killed while filing. */
+  const killedFiling = () =>
+    a.store((store) => {
+      const now = store.alfredRequest(REPO);
+      const dead = { owner_pid: 2 ** 30, owner_started: "long ago", work: "its work" };
+      if (now) store.putAlfredRequest({ ...now, ...dead, phase: "filing" }, "");
+    });
+
+  it("another engine that dies while filing holds nothing up, without a restart here", async () => {
+    a = await alfredWorld([{ answer: drafts("One") }]);
+    const { request, version } = await a.say("a thing");
+    killedFiling();
+    expect(await a.state()).toMatchObject({
+      phase: "drafted",
+      error: "The iStack engine stopped while filing. Press File it again: nothing is filed twice.",
+    });
+    killedFiling();
+    await a.alfred.file({ request, version });
+    await a.alfred.idle();
+    expect(await a.state()).toMatchObject({ phase: "filed", filed: [41] });
+    killedFiling();
+    expect(await a.alfred.cancel({ request })).toMatchObject({ phase: "cancelled" });
+  });
+
+  it("an end that couldn't be written down is written once it can be", async () => {
+    a = await alfredWorld([{ answer: drafts("One") }]);
+    const run = (sql: string) => {
+      const db = new DatabaseSync(a.file("conductor.db"));
+      db.exec(sql);
+      db.close();
+    };
+    await begin();
+    run(`CREATE TRIGGER full BEFORE UPDATE ON alfred_requests WHEN NEW.phase = 'drafted'
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    await a.alfred.idle();
+    expect(await a.state()).toMatchObject({ phase: "thinking" });
+    run("DROP TRIGGER full");
+    expect(await a.state()).toMatchObject({ phase: "drafted", drafts: [{ title: "One" }] });
+  });
+});
+
+describe("a process nobody could note", () => {
+  let seen: number[] = [];
+  const unnoted = (pid: number) => {
+    seen.push(pid);
+    throw new Error("disk full");
+  };
+  afterEach(() => {
+    for (const pid of seen) if (isAlive(pid)) process.kill(pid, "SIGKILL");
+    seen = [];
+  });
+
+  it("is killed: claude, and the script", async () => {
+    const { w } = await fakes([]);
+    const ask = runGroup({
+      ...{ command: "sleep", args: ["1000"], cwd: w.dir, env: process.env, stdin: "" },
+      ...{ signal: new AbortController().signal, started: unnoted },
+    });
+    await expect(ask).rejects.toThrow("disk full");
+    expect(seen).toHaveLength(1);
+    await allGone(seen);
+  });
+
+  it("is killed: gh", async () => {
+    const { w } = await fakes([], { hang: "api" });
+    vi.stubEnv("PATH", `${w.bin}:${process.env.PATH}`);
+    const gh = runGh();
+    vi.unstubAllEnvs();
+    await expect(gh(["api", "x"], undefined, unnoted)).rejects.toThrow("disk full");
+    expect(seen).toHaveLength(1);
+    await allGone(seen);
+  });
+});
+
+it("a temp folder left behind goes, with what still runs on it", async () => {
+  const dir = await newFolder();
+  await mkdir(join(dir, "clone"), { recursive: true });
+  const left = spawn("sh", ["-c", "sleep 1000; :", join(dir, "clone")], { detached: true });
+  try {
+    await clearFolder(dir);
+    await allGone([left.pid as number]);
+    expect(existsSync(dir)).toBe(false);
+  } finally {
+    if (isAlive(left.pid as number)) process.kill(-(left.pid as number), "SIGKILL");
+  }
+});
+
+it("only a temp folder of his is ever removed", async () => {
+  // Folders this test made, so a broken guard loses nothing else.
+  const { w } = await fakes([]);
+  const nested = join(w.dir, "istack-alfred-00000000-0000-0000-0000-000000000000");
+  await mkdir(nested);
+  for (const other of [w.dir, nested]) {
+    await expect(clearFolder(other)).rejects.toThrow("not a temp folder");
+    expect(existsSync(other)).toBe(true);
+  }
 });
 
 describe("in engines of their own (main.ts)", () => {
@@ -209,22 +359,41 @@ describe("in engines of their own (main.ts)", () => {
     });
   }, 60_000);
 
-  it("a killed engine's Alfred is stopped by the next one, and his request shown as failed", async () => {
-    fake = await fakes([{ hang: true }]);
-    const port = await freePort();
-    const engine = await engineOn(port);
-    await send(port);
-    const pids = await running(fake.w, 2);
+  const kept = async () => {
     const repo = await readRepo(REGISTRY);
     expect(repo).not.toBe(REPO);
-    const noted = () =>
-      storeAt(fake.file("conductor.db"), (store) => store.alfredRequest(repo)?.pid_started);
-    await expect.poll(noted, SLOW).toBeTruthy();
-    await stopped(engine, "SIGKILL");
-    expect(pids.map(isAlive)).toEqual([true, true]);
-    await engineOn(port);
-    await allGone(pids);
-    await expect.poll(async () => (await state(port)).phase, SLOW).toBe("failed");
-    expect((await state(port)).error).toContain("engine stopped while Alfred was working");
-  }, 60_000);
+    return storeAt(fake.file("conductor.db"), (store) => store.alfredRequest(repo));
+  };
+
+  it.each<[string, number, number]>([
+    ["gh asks about the repo", 1, 0],
+    ["git copies it", 2, 0],
+    ["he thinks", 2, 3],
+  ])(
+    "an engine killed while %s: the next one stops it, clears up and says so",
+    async (stage, least, usd) => {
+      fake = await fakes([{ hang: true }], stage.startsWith("gh") ? { hang: "api" } : {});
+      if (stage.startsWith("git")) {
+        await writeFile(join(fake.w.bin, "git"), hanging(fake.w), { mode: 0o755 });
+      }
+      const port = await freePort();
+      const engine = await engineOn(port);
+      await send(port);
+      const pids = await running(fake.w, least);
+      await expect.poll(async () => (await kept())?.pid_started, SLOW).toBeTruthy();
+      const dir = (await kept())?.dir as string;
+      expect(existsSync(dir)).toBe(true);
+      await stopped(engine, "SIGKILL");
+      expect(pids.map(isAlive)).toEqual(pids.map(() => true));
+      await engineOn(port);
+      await allGone(pids);
+      await expect.poll(async () => (await state(port)).phase, SLOW).toBe("failed");
+      const now = await state(port);
+      expect(now.error).toContain("engine stopped while Alfred was working");
+      // What he cost can't be known, so his whole budget counts.
+      expect(now.usd).toBe(usd);
+      expect(existsSync(dir)).toBe(false);
+    },
+    60_000,
+  );
 });

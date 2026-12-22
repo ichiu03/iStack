@@ -104,6 +104,101 @@ it("a change that was written before something failed isn't written again", asyn
   expect(ticket()?.state).toBe("awaiting_approval");
 });
 
+it("once the change is written, a later note on GitHub is kept and the ticket still comes back", async () => {
+  await revise();
+  // GitHub takes the edit, and then can't be read back.
+  const { request, version } = await a.state();
+  const gone = a.newAlfred({
+    gh: async (args) => {
+      if ((await a.count("issue edit")) > 0) throw new Error("offline");
+      return a.gh(args);
+    },
+  });
+  await gone.file({ request, version });
+  await gone.idle();
+  await editIssue(`${changed}\n\nMy note.`);
+  expect((await a.fileIt()).now).toMatchObject({ phase: "filed", filed: [7], error: null });
+  expect((await onGithub())?.body).toContain("My note.");
+  expect(await a.count("issue edit")).toBe(1);
+  expect(ticket()?.state).toBe("awaiting_approval");
+});
+
+/** The issue with its risk label raised by hand, its text still saying low. */
+const raised = (over = {}) => {
+  const labels = issue(7).labels.map((label) => label.replace("risk:low", "risk:high"));
+  return a.setGithub({ issues: [issue(7, { labels, ...over })] });
+};
+
+it("a label the user set on GitHub outlives a change to the rest, and he is told of it", async () => {
+  await raised();
+  await revise();
+  expect((await a.claudeCalls())[0]?.stdin).toContain("something else than its text for Risk.");
+  expect((await a.fileIt()).now).toMatchObject({ phase: "filed", error: null });
+  expect((await onGithub())?.labels.sort()).toEqual([
+    ...["complexity:low", "risk:high", "size:M", "status:triage", "type:docs"],
+  ]);
+  expect(ticket()?.risk).toBe("high");
+});
+
+it("a label changed on GitHub since he read it is an edit: nothing is written", async () => {
+  await revise();
+  await raised();
+  const { now } = await a.fileIt();
+  expect(now).toMatchObject({ phase: "drafted", filed: [] });
+  expect(now.error).toContain("Nothing was changed: #7 was edited on GitHub since Alfred read it");
+  expect(await a.count("issue edit")).toBe(0);
+  // Nor when an earlier try had written the text and not the labels.
+  await raised({ title: "Say how to stop", body: changed });
+  expect((await a.fileIt()).now.error).toContain("Its labels weren't changed");
+  expect((await onGithub())?.labels).toContain("risk:high");
+});
+
+it("a try that wrote the text but not the labels is finished by the next", async () => {
+  await revise();
+  await a.setGithub({ issues: [issue(7, { title: "Say how to stop", body: changed })] });
+  expect((await a.fileIt()).now).toMatchObject({ phase: "filed" });
+  expect((await onGithub())?.labels).toContain("size:M");
+});
+
+it("never writes over a title changed on GitHub since he read it", async () => {
+  await revise();
+  await a.setGithub({ issues: [issue(7, { title: "My title" })] });
+  expect((await a.fileIt()).now.error).toContain("edited on GitHub since Alfred read it");
+  expect((await onGithub())?.title).toBe("My title");
+});
+
+it("waits for the request he is on: its drafts stay", async () => {
+  const before = await a.say("something else");
+  const refused = await a.call(ROUTES.alfredRevise, { ...key, text: "change it" });
+  expect(refused).toMatchObject({
+    status: 409,
+    body: { error: expect.stringContaining("another") },
+  });
+  expect(await a.state()).toEqual(before);
+});
+
+it("puts a missing triage label back, as the ticket is to be routed", async () => {
+  await revise();
+  const labels = issue(7).labels.filter((label) => label !== "status:triage");
+  await a.setGithub({ issues: [issue(7, { labels })] });
+  expect((await a.fileIt()).now).toMatchObject({ phase: "filed" });
+  expect((await onGithub())?.labels).toContain("status:triage");
+  expect(ticket()?.state).toBe("awaiting_approval");
+});
+
+it.each([
+  ["closed", { state: "CLOSED" as const }, "Issue #7 is closed on GitHub."],
+  [
+    "too long to rewrite",
+    { body: ticketBody({ Why: "x".repeat(30_001) }) },
+    "Issue #7 is too long for Alfred to rewrite. Change it on GitHub.",
+  ],
+])("an issue that is %s is said to be, and he isn't run", async (_what, over, error) => {
+  await a.setGithub({ issues: [issue(7, over)] });
+  expect(await revise()).toMatchObject({ phase: "failed", error });
+  expect(await a.claudeCalls()).toEqual([]);
+});
+
 it("changes nothing once the ticket has moved on", async () => {
   await revise();
   await a.call(ROUTES.conductorRequeue, key);

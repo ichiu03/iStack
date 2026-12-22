@@ -1,8 +1,10 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type Alfred, IDLE } from "./alfred/alfred.ts";
+import { wordsOf } from "./alfred/words.ts";
 import {
   type AgentSwitches,
+  type AlfredState,
   EFFORTS,
   type Effort,
   type EffortSetting,
@@ -382,12 +384,26 @@ function alfredOf({ alfred }: EngineOptions): Alfred {
   return alfred;
 }
 
-/** A POST about Alfred's request: answers where it stands at once, or the `Refusal`. */
-function alfredWrite(write: "send" | "file" | "cancel"): Handler {
+/** Answers where Alfred's request stands, or in plain words why not: never with a path. */
+async function alfredAnswer(res: ServerResponse, work: () => Promise<AlfredState>) {
+  try {
+    send(res, 200, await work());
+  } catch (error) {
+    send(res, error instanceof Refusal ? error.status : 500, { error: wordsOf(error) });
+  }
+}
+
+type AlfredWrite = (
+  alfred: Alfred,
+  body: Record<string, unknown>,
+  options: EngineOptions,
+) => Promise<AlfredState>;
+
+/** A POST about Alfred's request: answers where it stands at once. */
+function alfredWrite(write: AlfredWrite): Handler {
   return async (req, res, options) => {
     const body = await readJson(req, res);
-    if (!body) return;
-    await orRefuse(res, async () => send(res, 200, await alfredOf(options)[write](body)));
+    if (body) await alfredAnswer(res, async () => write(alfredOf(options), body, options));
   };
 }
 
@@ -430,13 +446,15 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
   [`POST ${ROUTES.evidence}`]: postEvidence,
   [`GET ${ROUTES.alfred}`]: async (_req, res, { alfred }) =>
-    send(res, 200, alfred?.state() ?? IDLE),
-  [`POST ${ROUTES.alfredSend}`]: alfredWrite("send"),
-  [`POST ${ROUTES.alfredRevise}`]: decision(async (_store, key, body, options) =>
-    alfredOf(options).revise(key, body),
-  ),
-  [`POST ${ROUTES.alfredFile}`]: alfredWrite("file"),
-  [`POST ${ROUTES.alfredCancel}`]: alfredWrite("cancel"),
+    alfredAnswer(res, async () => alfred?.look() ?? IDLE),
+  [`POST ${ROUTES.alfredSend}`]: alfredWrite((alfred, body) => alfred.send(body)),
+  [`POST ${ROUTES.alfredRevise}`]: alfredWrite((alfred, body, { repo }) => {
+    const key = ticketKey(body, repo);
+    if (typeof key === "string") throw new Refusal(400, key);
+    return alfred.revise(key, body);
+  }),
+  [`POST ${ROUTES.alfredFile}`]: alfredWrite((alfred, body) => alfred.file(body)),
+  [`POST ${ROUTES.alfredCancel}`]: alfredWrite((alfred, body) => alfred.cancel(body)),
 };
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {

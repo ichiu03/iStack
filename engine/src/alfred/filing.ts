@@ -4,11 +4,11 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TRIAGE_LABEL } from "../conductor/sync.ts";
-import { forRepo, type Gh, ghPath, type TicketLabels } from "../gh.ts";
+import { forRepo, type Gh, ghPath } from "../gh.ts";
 import { runGroup } from "../review/claude.ts";
 import { section } from "../review/markdown.ts";
 import { filedBody, mark, place } from "./answer.ts";
-import type { AlfredRequest, Base, Draft } from "./rows.ts";
+import type { AlfredRequest, Base, Draft, Labels } from "./rows.ts";
 import { placeScript, type Rules } from "./rules.ts";
 
 /** How many of the user's newest issues are looked through for ones filed without our knowing. */
@@ -30,54 +30,46 @@ const same = (a: string, b: string) => normal(a) === normal(b);
 const normal = (text: string) => text.replace(/\r\n?/g, "\n").trimEnd();
 
 /**
- * What GitHub already has of the request's new tickets: each draft's issue number, found by its mark
- * or known from an earlier try, and the issue's text as it is now.
+ * What GitHub already has of the request's new tickets: each draft's issue number, known from an
+ * earlier try or found by its mark.
  */
-export async function alreadyFiled(request: AlfredRequest, gh: Gh, signal: AbortSignal) {
-  const rgh = forRepo(gh, request.repo);
+export async function alreadyFiled(
+  { id, repo, drafts, filed }: AlfredRequest,
+  gh: Gh,
+  signal: AbortSignal,
+): Promise<Record<string, number>> {
+  const unknown = [...drafts.keys()].map(place).filter((at) => filed[at] === undefined);
+  if (unknown.length === 0) return filed;
   const list = ["issue", "list", "--author", "@me", "--state", "all", "--limit", String(NEWEST)];
-  const issues = JSON.parse(await rgh([...list, "--json", "number,body"], signal)) as {
-    number: number;
-    body: string;
-  }[];
-  const found: Record<string, { number: number; body: string }> = {};
-  for (const index of request.drafts.keys()) {
-    const at = place(index);
-    const known = request.filed[at];
-    const hit = issues.find(
-      ({ number, body }) => number === known || body.includes(mark(request.id, at)),
-    );
-    if (hit) found[at] = hit;
-    else if (known !== undefined) {
-      const view = ["issue", "view", String(known), "--json", "number,body"];
-      found[at] = JSON.parse(await rgh(view, signal));
-    }
+  const text = await forRepo(gh, repo)([...list, "--json", "number,body"], signal);
+  const issues = JSON.parse(text) as { number: number; body: string }[];
+  const found = { ...filed };
+  for (const at of unknown) {
+    const hit = issues.find(({ body }) => body.includes(mark(id, at)));
+    if (hit) found[at] = hit.number;
   }
   return found;
 }
 
-type Found = Awaited<ReturnType<typeof alreadyFiled>>;
-
 /**
- * Runs `file-drafts.sh` on the request's drafts, a dry run unless `file` is set. One already filed
- * is handed over with the text GitHub has now, so linking the drafts to each other (the script's
- * last step rewrites a body) never puts back what the user changed there since.
+ * Runs `file-drafts.sh` on the request's drafts, a dry run unless `file` is set, which names those
+ * filed already. All are handed over as drafted, as that passed the script's checks: what the user
+ * made of an issue since must not fail them. Linking the drafts to each other (the script's last
+ * step) starts from the text GitHub has then.
  */
 export async function runScript(
   request: AlfredRequest,
   { dir, rules, env, signal, started }: FilingRun,
-  file: { found: Found } | null,
+  file: { filed: Record<string, number> } | null,
 ): Promise<void> {
   const drafts = join(dir, "drafts");
   await mkdir(drafts, { recursive: true, mode: 0o700 });
   const write = (name: string, text: string) => writeFile(join(dir, name), text, { mode: 0o600 });
-  const found = file?.found ?? {};
   for (const [index, { title }] of request.drafts.entries()) {
-    const at = place(index);
-    const body = found[at] ? normal(found[at].body) : filedBody(request, index);
-    await write(`drafts/${at}-ticket.md`, `---\ntitle: ${title}\n---\n${body}\n`);
+    const text = `---\ntitle: ${title}\n---\n${filedBody(request, index)}\n`;
+    await write(`drafts/${place(index)}-ticket.md`, text);
   }
-  const filed = Object.entries(found).map(([at, { number }]) => `${at} ${number}\n`);
+  const filed = Object.entries(file?.filed ?? {}).map(([at, number]) => `${at} ${number}\n`);
   await write("drafts/filed.txt", filed.join(""));
   // Never the repo the script stands in, as it would look for by itself: here there is none.
   if (request.risk !== null) await write("risk.yaml", request.risk);
@@ -100,7 +92,7 @@ export async function readFiled(dir: string): Promise<Record<string, number>> {
 }
 
 const PREFIXES = { type: "Type", risk: "Risk", complexity: "Complexity", size: "Size" } as const;
-type Labels = TicketLabels & { complexity: string | null };
+const LABELS = Object.entries(PREFIXES) as [keyof Labels, string][];
 
 /** The label a body's section asks for, read as `file-drafts.sh` reads it: its first word. */
 function labelOf(body: string, name: string): string | null {
@@ -108,16 +100,24 @@ function labelOf(body: string, name: string): string | null {
   return first?.split(/\s+/)[0]?.replace(/[^A-Za-z0-9_-]+$/, "") || null;
 }
 
-/** gh's arguments that make an issue's labels follow its new body; none when they do already. */
-function labelChanges(body: string, now: Labels, triaged: boolean): string[] {
-  const changes = triaged ? [] : ["--add-label", TRIAGE_LABEL];
-  for (const [prefix, name] of Object.entries(PREFIXES) as [keyof Labels, string][]) {
-    const wanted = labelOf(body, name);
-    if (!wanted || wanted === now[prefix]) continue;
-    changes.push("--add-label", `${prefix}:${wanted}`);
-    if (now[prefix]) changes.push("--remove-label", `${prefix}:${now[prefix]}`);
+/** The labels of an issue that say something else than its text: someone set them on GitHub. */
+export const labelsApart = ({ body, labels }: Base): string[] =>
+  LABELS.filter(([prefix, name]) => {
+    const said = labelOf(body, name);
+    return said !== null && labels[prefix] !== null && said !== labels[prefix];
+  }).map(([, name]) => name);
+
+/**
+ * The labels an issue should have once it has the draft: those it had, but for a section the draft
+ * changes or a label that is missing. So one the user set on GitHub outlives a change to the rest.
+ */
+function labelsAfter(draft: Draft, { body, labels }: Base): Labels {
+  const after = { ...labels };
+  for (const [prefix, name] of LABELS) {
+    const said = labelOf(draft.body, name);
+    if (said && (said !== labelOf(body, name) || !labels[prefix])) after[prefix] = said;
   }
-  return changes;
+  return after;
 }
 
 /** The issue as GitHub has it now, with what its labels say. */
@@ -126,24 +126,37 @@ export interface IssueNow extends Draft {
   triaged: boolean;
 }
 
-/** Whether the issue still reads as it did when Alfred read it. */
-export const unchanged = (now: Draft, base: Base) =>
-  now.title === base.title && same(now.body, base.body);
-
-/** Whether the issue has the change already: an earlier try wrote it. */
+/** Whether the issue has the draft's text already: an earlier try wrote it. */
 export const written = (now: Draft, draft: Draft) =>
   now.title === draft.title && same(now.body, draft.body);
 
+/** Whether the issue reads as it did when Alfred read it, or as an earlier try to write the draft left it. */
+export function untouched(now: IssueNow, draft: Draft, base: Base): boolean {
+  const after = labelsAfter(draft, base);
+  const ours = LABELS.every(([prefix]) =>
+    [base.labels[prefix], after[prefix]].includes(now.labels[prefix]),
+  );
+  return ours && (written(now, draft) || written(now, base));
+}
+
 /** Writes a changed ticket's title, body and labels to its issue; nothing when it has them all. */
 export async function writeChange(
-  { repo, revises, drafts }: AlfredRequest,
+  { repo, drafts }: AlfredRequest,
+  base: Base,
   now: IssueNow,
   { dir, gh, signal }: FilingRun,
 ): Promise<void> {
   const draft = drafts[0] as Draft;
   const text = join(dir, "body.md");
   await writeFile(text, draft.body, { mode: 0o600 });
-  const change = written(now, draft) ? [] : ["--title", draft.title, "--body-file", text];
-  const args = [...change, ...labelChanges(draft.body, now.labels, now.triaged)];
-  if (args.length) await forRepo(gh, repo)(["issue", "edit", String(revises), ...args], signal);
+  const args = written(now, draft) ? [] : ["--title", draft.title, "--body-file", text];
+  if (!now.triaged) args.push("--add-label", TRIAGE_LABEL);
+  const after = labelsAfter(draft, base);
+  for (const [prefix] of LABELS) {
+    const [had, wanted] = [now.labels[prefix], after[prefix]];
+    if (!wanted || wanted === had) continue;
+    args.push("--add-label", `${prefix}:${wanted}`);
+    if (had) args.push("--remove-label", `${prefix}:${had}`);
+  }
+  if (args.length) await forRepo(gh, repo)(["issue", "edit", String(base.number), ...args], signal);
 }

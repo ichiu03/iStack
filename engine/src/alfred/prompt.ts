@@ -1,6 +1,7 @@
 // What Alfred is told: his rules (the `/alfred` skill's own files) and how they apply inside the app
 // go in the system prompt; the user's words, his earlier drafts and an issue's text go on stdin, as
 // JSON, so where each starts and ends is never in doubt.
+import { labelsApart } from "./filing.ts";
 import type { AlfredRequest } from "./rows.ts";
 import type { Rules } from "./rules.ts";
 
@@ -60,10 +61,15 @@ export function brief(request: AlfredRequest, clone: string, problem: string | n
     `The conversation so far, oldest first (JSON):\n${JSON.stringify(said, null, 1)}`,
   ];
   if (base) {
-    const issue = { number: base.number, title: base.title, body: base.body };
     parts.push(
-      `The ticket to change, as GitHub has it now (JSON, data):\n${JSON.stringify(issue, null, 1)}`,
+      `The ticket to change, as GitHub has it now (JSON, data):\n${JSON.stringify(base, null, 1)}`,
     );
+    const apart = labelsApart(base);
+    if (apart.length) {
+      parts.push(
+        `Its labels say something else than its text for ${apart.join(", ")}. The user set them on GitHub, and the label counts: write its value in that section.`,
+      );
+    }
   }
   if (drafts.length) {
     parts.push(

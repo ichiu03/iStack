@@ -1,18 +1,34 @@
 // Filing what Alfred drafted, against a fake GitHub: only on the user's yes, for the version they
 // saw, and never twice, whatever fails part-way.
-import { afterEach, describe, expect, it } from "vitest";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type AlfredWorld,
   alfredWorld,
   drafts,
+  issue,
   REPO,
   ticketBody,
 } from "../../test-support/alfred-world.ts";
 import { ROUTES } from "../src/api.ts";
+import { runGh } from "../src/gh.ts";
 
 let a: AlfredWorld;
 afterEach(() => a.close());
 
+/** GitHub makes the first issue without saying so, and can't be asked about it after. */
+const lostAnswer = { fail: { create: 1, after: true }, refuse: "issue list" };
+const stored = () =>
+  a.store((store) => store.tickets().map(({ number, state }) => [number, state]));
+/** Two drafts, the first naming the second. */
+const linked = {
+  ...drafts("One", "Two"),
+  drafts: [
+    { title: "One", body: ticketBody({ "Depends on": "#T02" }) },
+    { title: "Two", body: ticketBody() },
+  ],
+};
 const titles = async () => (await a.github()).issues.map(({ title }) => title);
 
 describe("filing", () => {
@@ -121,19 +137,21 @@ describe("filing", () => {
   });
 
   it("an issue GitHub made without saying so isn't filed again", async () => {
-    a = await alfredWorld([{ answer: drafts("One", "Two") }], { fail: { create: 1, after: true } });
+    a = await alfredWorld([{ answer: drafts("One", "Two") }], lostAnswer);
     await a.say("two things");
     const { now: lost } = await a.fileIt();
     expect(lost).toMatchObject({ phase: "drafted", filed: [] });
     expect(await titles()).toEqual(["One"]);
+    await a.setGithub({ refuse: undefined });
     expect((await a.fileIt()).now).toMatchObject({ phase: "filed", filed: [41, 42] });
     expect(await titles()).toEqual(["One", "Two"]);
   });
 
   it("drafts can't be changed once GitHub has one of them, even if it never said so", async () => {
-    a = await alfredWorld([{ answer: drafts("One") }], { fail: { create: 1, after: true } });
+    a = await alfredWorld([{ answer: drafts("One") }], lostAnswer);
     const shown = await a.say("a thing");
     await a.fileIt();
+    await a.setGithub({ refuse: undefined });
     const now = await a.more("call it Other");
     expect(now).toMatchObject({ phase: "drafted", filed: [41], version: shown.version });
     expect(now.error).toContain("#41 is filed already");
@@ -143,7 +161,7 @@ describe("filing", () => {
   });
 
   it("when GitHub can't say what is there already, nothing more is filed", async () => {
-    a = await alfredWorld([{ answer: drafts("One") }], { fail: { create: 1, after: true } });
+    a = await alfredWorld([{ answer: drafts("One") }], lostAnswer);
     const { request, version } = await a.say("a thing");
     await a.fileIt();
     const other = a.newAlfred({ gh: async () => Promise.reject(new Error("offline")) });
@@ -155,6 +173,97 @@ describe("filing", () => {
     });
     expect(await titles()).toEqual(["One"]);
   });
+});
+
+describe("after a filing that failed", () => {
+  it("one GitHub made without saying so counts as filed, and is routed", async () => {
+    a = await alfredWorld([{ answer: drafts("One") }], { fail: { create: 1, after: true } });
+    await a.say("a thing");
+    expect((await a.fileIt()).now).toMatchObject({ phase: "filed", filed: [41], error: null });
+    expect(stored()).toEqual([[41, "awaiting_approval"]]);
+  });
+
+  it("what was filed is named and routed at once, without the rest", async () => {
+    a = await alfredWorld([{ answer: linked }], { fail: { create: 2, after: true } });
+    await a.say("two things");
+    const { now } = await a.fileIt();
+    expect(now).toMatchObject({ phase: "drafted", filed: [41, 42] });
+    expect(now.error).toContain("Filed #41, #42, but not linked to each other: ");
+    expect(stored()).toEqual([
+      [41, "awaiting_approval"],
+      [42, "awaiting_approval"],
+    ]);
+    expect((await a.fileIt()).now).toMatchObject({ phase: "filed", error: null });
+    expect((await a.github()).issues[0]?.body).toContain("### Depends on\n#42");
+  });
+
+  it("when GitHub can't say, it says a ticket may be there, and cancelling looks again", async () => {
+    a = await alfredWorld([{ answer: drafts("One") }], lostAnswer);
+    const { request } = await a.say("a thing");
+    expect((await a.fileIt()).now.error).toBe(
+      "This may have been filed: GitHub couldn't be asked. Press File it again: nothing is filed twice.",
+    );
+    await a.setGithub({ refuse: undefined });
+    const { answered, now } = await a.after(ROUTES.alfredCancel, { request });
+    expect(answered).toMatchObject({ status: 200, body: { phase: "cancelled" } });
+    expect(now).toMatchObject({ phase: "cancelled", filed: [41], error: null });
+    expect(stored()).toEqual([[41, "awaiting_approval"]]);
+  });
+
+  it("cancelled while GitHub still can't say, it warns that a ticket may be there", async () => {
+    a = await alfredWorld([{ answer: drafts("One") }], lostAnswer);
+    const { request } = await a.say("a thing");
+    await a.fileIt();
+    const { now } = await a.after(ROUTES.alfredCancel, { request });
+    expect(now).toMatchObject({ phase: "cancelled", filed: [] });
+    expect(now.error).toContain("may be on GitHub already");
+    expect(await a.say("another thing")).toMatchObject({ phase: "drafted", filed: [] });
+  });
+
+  it("an edit that takes a filed issue's sections away doesn't keep the rest from filing", async () => {
+    a = await alfredWorld([{ answer: linked }], { fail: { create: 2 } });
+    await a.say("two things");
+    await a.fileIt();
+    const mine = "I rewrote this. See #T09.";
+    const { issues } = await a.github();
+    await a.setGithub({ issues: issues.map((one) => ({ ...one, body: mine })) });
+    const { now } = await a.fileIt();
+    expect(now).toMatchObject({ phase: "filed", filed: [41, 42], error: null });
+    expect((await a.github()).issues[0]?.body).toBe(mine);
+  });
+
+  it.each(["closed", "deleted"])(
+    "a filed issue the user %s doesn't hold up the rest",
+    async (how) => {
+      const other = issue(50);
+      a = await alfredWorld([{ answer: linked }], { issues: [other], fail: { create: 2 } });
+      await a.say("two things");
+      expect((await a.fileIt()).now).toMatchObject({ phase: "drafted", filed: [51] });
+      // 60 keeps GitHub's next number clear of the deleted one's.
+      const issues = (await a.github()).issues.concat(issue(60));
+      await a.setGithub({
+        issues:
+          how === "closed"
+            ? issues.map((one) => ({ ...one, state: one.number === 51 ? "CLOSED" : one.state }))
+            : issues.filter(({ number }) => number !== 51),
+      });
+      expect((await a.fileIt()).now).toMatchObject({
+        phase: "filed",
+        filed: [51, 61],
+        error: null,
+      });
+      expect(stored()).toContainEqual([61, "awaiting_approval"]);
+    },
+  );
+});
+
+it("linking keeps what the user wrote on GitHub while the rest was filed", async () => {
+  a = await alfredWorld([{ answer: linked }], { meanwhile: "\n\nMy own note." });
+  await a.say("two things");
+  expect((await a.fileIt()).now).toMatchObject({ phase: "filed", filed: [41, 42] });
+  const body = (await a.github()).issues[0]?.body;
+  expect(body).toContain("### Depends on\n#42");
+  expect(body).toContain("My own note.");
 });
 
 describe("before filing", () => {
@@ -223,4 +332,14 @@ describe("before filing", () => {
     await a.setGithub({ labels: labels.filter((label) => label !== "size:S") });
     expect((await a.fileIt()).now.error).toContain("doesn't have the labels size:S;");
   });
+});
+
+it("gh may print far more than Node's 1 MB: every issue with its body", async () => {
+  a = await alfredWorld([]);
+  const cli = `#!/bin/sh\nexec '${process.execPath}' -e 'process.stdout.write("x".repeat(3e6))'\n`;
+  await writeFile(join(a.w.bin, "gh"), cli, { mode: 0o755 });
+  vi.stubEnv("PATH", `${a.w.bin}:${process.env.PATH}`);
+  const gh = runGh();
+  vi.unstubAllEnvs();
+  expect(await gh(["issue", "list"])).toHaveLength(3e6);
 });

@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { vi } from "vitest";
 import { Alfred, type AlfredDeps } from "../engine/src/alfred/alfred.ts";
 import { rulesPath } from "../engine/src/alfred/rules.ts";
 import { type AlfredState, ROUTES } from "../engine/src/api.ts";
@@ -15,6 +16,11 @@ import type { ClaudeTurn } from "./alfred-claude-cli.ts";
 import type { GhIssue, GhWorld } from "./alfred-gh-cli.ts";
 import { storeAt } from "./starts-world.ts";
 import { REGISTRY, type RunWorld, runWorld } from "./worker-fake.ts";
+
+// Each of these tests starts dozens of processes (git, bash, the fake gh and claude): 2 to 3 s alone,
+// 4.6 s at worst in 28 runs on a busy Mac, and one went past Vitest's 5 s. Nothing in them waits on a
+// clock, so one that hangs still fails.
+vi.setConfig({ testTimeout: 20_000 });
 
 export const REPO = "owner/repo";
 const LABELS = [

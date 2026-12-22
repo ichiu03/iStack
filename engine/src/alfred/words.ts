@@ -1,5 +1,6 @@
 // What goes wrong with Alfred, in words for the user: fixed sentences, never a tool's own output,
 // which can hold a path or a secret. The engine's log gets that.
+import { Refusal } from "../conductor/store.ts";
 import { plain } from "../review/plain.ts";
 import { ReviewFailure } from "../review/port.ts";
 
@@ -11,6 +12,13 @@ const message = (error: unknown) => (error as Error)?.message ?? String(error);
 /** Notes an error in the engine's log. */
 export const log = (error: unknown) =>
   console.error(`istack engine: Alfred: ${plain(message(error))}`);
+
+/** An error as the user is told of it; one with no words of its own is only logged. */
+export function wordsOf(error: unknown): string {
+  if (error instanceof Shown || error instanceof Refusal) return error.message;
+  log(error);
+  return "Something went wrong in the iStack engine; its log says more. Try again.";
+}
 
 /** Resolves as `work` does; its failure is logged and becomes `words`. */
 export async function orSay<T>(words: string, work: Promise<T>): Promise<T> {

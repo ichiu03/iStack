@@ -3,6 +3,7 @@
 // nowhere else: they are no ticket's, and never in the ledger. See docs/architecture.md, "Alfred".
 import type { DatabaseSync } from "node:sqlite";
 import type { AlfredMessage, AlfredPhase, AlfredQuestion } from "../api.ts";
+import type { TicketLabels } from "../gh.ts";
 
 /**
  * Made when missing, each time a store is opened, and not one of its numbered migrations: they only
@@ -31,9 +32,13 @@ export interface Draft {
   body: string;
 }
 
+/** What an issue's `type:`, `risk:`, `size:` and `complexity:` labels say, each null when missing. */
+export type Labels = TicketLabels & { complexity: string | null };
+
 /** The issue a request revises, as it was when Alfred last read it. */
 export interface Base extends Draft {
   number: number;
+  labels: Labels;
 }
 
 /** What a request holds besides its phase, as JSON in its row. */
@@ -61,6 +66,8 @@ export interface RequestData {
   /** Its process, and when that started (processStart), for the next engine to stop. */
   pid: number | null;
   pid_started: string | null;
+  /** The private temp folder of its work, until it is removed: the next engine removes one left. */
+  dir: string | null;
 }
 
 export interface AlfredRequest extends RequestData {

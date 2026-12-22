@@ -55,7 +55,8 @@ process calls the engine.
 - `engine/src/alfred/`: Alfred, the intake agent, for the app. `alfred.ts` (`Alfred`: his requests,
   limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
-  `/alfred` skill's files), `words.ts` (failures in plain words). See "Alfred" below.
+  `/alfred` skill's files), `leftovers.ts` (what a killed engine left), `words.ts` (failures in plain
+  words). See "Alfred" below.
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`) and its overall numbers (`results`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -1085,7 +1086,7 @@ process calls the engine.
   `cancelled` or `failed`. Each write is one store transaction that gives the request a new piece of
   work (`work`, an id) and answers at once; the work changes the request only while it still has that
   id. So of two presses, or two engines, one gets it, and a late answer to a cancelled request is
-  dropped.
+  dropped. While he changes drafts they stay in the answer, with a null `version`.
 - Tables `alfred_requests` (the conversation, drafts and what is filed, as JSON) and `alfred_runs`
   (each run of claude and its dollars) are made when missing as the store opens, and are not numbered
   migrations: they only add, and an engine without Alfred still opens the store.
@@ -1104,21 +1105,28 @@ process calls the engine.
 - Filing (`filing.ts`) runs only from `POST /alfred/file`, for the version (a hash of the drafts) the
   user saw. New tickets go through `file-drafts.sh`, copied to a private temp folder: `GH_REPO` names
   the repo and `filed.txt` what is filed already. Each body ends with an HTML comment naming the
-  request and the draft. From the second try on, the user's own newest 200 issues are searched for
-  those marks first, so one that GitHub made without its number coming back isn't made again (nor its
-  drafts changed: that would make a second one); and a
-  filed draft is handed to the script with GitHub's current text, so linking `#T<NN>` references
-  keeps what the user edited.
+  request and the draft. After a failure, before each further try and when a request that was filed is
+  cancelled, the user's own newest 200 issues are searched for those marks, so one that GitHub made
+  without its number coming back is shown and isn't made again (nor its drafts changed: that would
+  make a second one). What was filed is routed even when the rest failed.
+- The script gets every draft as drafted, never GitHub's text, so what the user made of a filed issue
+  can't fail its checks. To link `#T<NN>` references it reads the issue's text just before writing it.
 - A change to a `needs_user` ticket is written by `gh issue edit` (title, body, labels) only while the
-  issue's title and body are what he read; GitHub has no conditional edit, so an edit in the second
+  issue's title, body and `type:`, `risk:`, `size:` and `complexity:` labels are what he read. A label
+  changes only when the draft changes its section, or it is missing, so one the user set by hand
+  stays; he is told when a label and the text differ. GitHub has no conditional edit, so an edit in the second
   between that check and the write is kept only in the issue's history on GitHub. Then the ticket is
   requeued.
-- What is filed is read back by number, so it doesn't wait for a list to show it, and routed.
+- What is filed is read back by number, so it doesn't wait for a list to show it, and routed; one
+  that is closed or deleted by then is skipped.
 - Stops: cancel, the limits and the engine's stop abort one signal, which kills the process group of
-  claude, the script or git, and `gh`. The request keeps its process's pid and start time, so the
-  next engine stops what a killed one left (`stopLeft`) and settles the request: `failed`, or
-  `drafted` when it has drafts.
-- Errors shown are fixed sentences (`words.ts`); a tool's own output goes only to the engine's log.
+  claude, the script or git, and `gh`.
+- After an engine is killed: the request keeps its last process's pid and start time (`stopLeft`) and
+  its temp folder's path, noted before the folder is made. An engine that finds the owner gone, at its
+  start and at each call about Alfred, stops that process and any with the folder's name in its
+  arguments (claude, git, the script), removes the folder (`leftovers.ts`) and settles the request:
+  `failed`, or `drafted` when it has drafts.
+- Errors shown are fixed sentences (`words.ts`), a 500's included; a tool's own output goes only to the engine's log.
 - The packaged app: his rules are inside `app.asar`, where only the engine's `node:fs` can read. The
   rules go in the system prompt as text, and the script is written out before bash runs it. A new
   rules file goes in `RULE_FILES` and in electron-builder's `files`.

@@ -63,6 +63,16 @@ it("a vague request gets one question, and its answer leads to drafts", async ()
   expect((await a.claudeCalls())[1]?.stdin).toContain("Which page?");
 });
 
+it("while he changes the drafts they stay in sight, but can't be filed", async () => {
+  a = await alfredWorld([{ answer: drafts("One") }, { answer: question("Which?") }]);
+  const { request, drafts: shown, version } = await a.say("a thing");
+  const { body } = await a.call(ROUTES.alfredSend, { text: "change it", request });
+  expect(body).toMatchObject({ phase: "thinking", drafts: shown, version: null });
+  expect((await a.call(ROUTES.alfredFile, { request, version })).status).toBe(409);
+  await a.alfred.idle();
+  expect(await a.state()).toMatchObject({ phase: "asking", drafts: shown, version: null });
+});
+
 describe("how he is run", () => {
   const flag = ({ args }: ClaudeCall, name: string) => args[args.indexOf(name) + 1] ?? "";
 
@@ -180,7 +190,10 @@ describe("what he answers", () => {
 
   it("a private repo is said to be private", async () => {
     a = await alfredWorld([{ answer: drafts("One") }], { private: true });
-    expect(await a.say("a thing")).toMatchObject({ public_repo: false });
+    // Until GitHub has said so it counts as public, the safer thing to tell the user.
+    const { answered, now } = await a.after(ROUTES.alfredSend, { text: "a thing" });
+    expect(answered.body).toMatchObject({ phase: "thinking", public_repo: true });
+    expect(now).toMatchObject({ public_repo: false });
   });
 });
 
@@ -210,7 +223,19 @@ describe("his cost", () => {
   });
 });
 
+const WRITES = [ROUTES.alfredSend, ROUTES.alfredRevise, ROUTES.alfredFile, ROUTES.alfredCancel];
+
 describe("his routes", () => {
+  it("say a failure of the engine's own in plain words, with no path", async () => {
+    a = await alfredWorld([], { deps: { registryFile: "/none/private/agents.yaml" } });
+    const words = "Something went wrong in the iStack engine; its log says more. Try again.";
+    const refused = await a.call(ROUTES.alfredSend, { text: "a thing" });
+    expect(refused).toEqual({ status: 500, body: { error: words } });
+    await a.close();
+    a = await alfredWorld([], { deps: { storeFile: "/none/private/conductor.db" } });
+    expect(await a.call(ROUTES.alfred)).toEqual({ status: 500, body: { error: words } });
+  });
+
   it("refuse what isn't about the current request, question or phase", async () => {
     a = await alfredWorld([{ answer: question("Which?") }, { answer: drafts("One") }]);
     const status = async (path: string, body: object) => (await a.call(path, body)).status;
@@ -233,7 +258,7 @@ describe("his routes", () => {
 
   it("go through the engine's host and JSON checks", async () => {
     a = await alfredWorld([]);
-    for (const path of [ROUTES.alfredSend, ROUTES.alfredRevise, ROUTES.alfredFile]) {
+    for (const path of WRITES) {
       const form = { "content-type": "text/plain" };
       expect((await a.call(path, { text: "x", repo: REPO, number: 7 }, form)).status).toBe(415);
     }
@@ -253,8 +278,10 @@ describe("his routes", () => {
     const { port } = server.address() as { port: number };
     const write = { method: "POST", headers: { "content-type": "application/json" } };
     const at = `http://127.0.0.1:${port}`;
-    const refused = await fetch(at + ROUTES.alfredSend, { ...write, body: '{"text":"x"}' });
-    expect(refused.status).toBe(503);
+    const body = JSON.stringify({ text: "x", repo: REPO, number: 7, request: "x", version: "x" });
+    for (const path of WRITES) {
+      expect((await fetch(at + path, { ...write, body })).status).toBe(503);
+    }
     expect(await (await fetch(at + ROUTES.alfred)).json()).toMatchObject({ phase: "idle" });
     server.close();
   });

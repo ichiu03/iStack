@@ -19,6 +19,10 @@ export interface GhWorld {
   fail?: { create: number; after?: boolean };
   /** A command ("api", "issue create") that never ends. */
   hang?: string;
+  /** A command GitHub can't be reached for. */
+  refuse?: string;
+  /** What the user adds to the first issue on GitHub just as each next one is made. */
+  meanwhile?: string;
 }
 
 const [dir = "", ...args] = process.argv.slice(2);
@@ -55,6 +59,7 @@ function create(): string {
   }
   const number = Math.max(40, ...github.issues.map((one) => one.number)) + 1;
   const [title = ""] = values("--title");
+  if (github.issues[0]) github.issues[0].body += github.meanwhile ?? "";
   github.issues.push({ number, title, body: body(), labels: values("--label"), state: "OPEN" });
   save();
   if (failing) stop("error connecting to api.github.com");
@@ -76,7 +81,8 @@ const COMMANDS: Record<string, () => string> = {
   "label list": () => `${github.labels.join("\n")}\n`,
   "issue create": create,
   "issue edit": edit,
-  "issue view": () => JSON.stringify(shown(viewed())),
+  "issue view": () =>
+    values("-q")[0] === ".body" ? `${viewed().body}\n` : JSON.stringify(shown(viewed())),
   "issue list": () => JSON.stringify([...github.issues].reverse().map(shown)),
 };
 
@@ -89,6 +95,7 @@ if (github.hang && command.startsWith(github.hang)) {
 } else finish();
 
 function finish(after = () => {}) {
+  if (github.refuse === command) stop("error connecting to api.github.com");
   const answer = COMMANDS[command] ?? (() => stop(`unexpected gh call: ${args.join(" ")}`));
   process.stdout.write(answer());
   after();
