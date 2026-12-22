@@ -1,14 +1,17 @@
 // Agents' name tags: the list the user edits, over HTTP; the name each run and review is given as it
 // starts, on the real store; and that it stays in the window: never in what a worker, a reviewer,
 // GitHub or the ledger gets.
-import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
-import { afterEach, describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FAKE_REPO, issue } from "../../test-support/github-fake.ts";
 import {
   answer,
+  fixClaude,
   hanging,
   openedWorld,
+  PR_BODY,
   reviewWorld,
   scripted,
   TICKET,
@@ -23,10 +26,17 @@ import {
   STARTING_NAMES,
   UNDO_MS,
 } from "../src/api.ts";
+import { claimReview } from "../src/conductor/verdict.ts";
 import { cleanNames, pickName } from "../src/names.ts";
 
 let close = async () => {};
-afterEach(() => close());
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await close();
+});
+
+/** The first name that will do is picked, so one that shouldn't is picked every time. */
+const alwaysFirst = () => vi.spyOn(Math, "random").mockReturnValue(0);
 
 async function withTickets(...numbers: number[]): Promise<StartsWorld> {
   const w = await startsWorld(...numbers.map((number) => issue(number, DOCS_TICKET)));
@@ -183,6 +193,7 @@ describe("a run's name", () => {
   it("is a new one for a retry, and none is shown for the run that failed", async () => {
     const w = await withTickets(7);
     await names(w, "Ann", "Ben");
+    alwaysFirst();
     const first = await start(w, 7);
     await w.end(7, "it broke");
     expect((await w.shown(7)).builder).toBeUndefined(); // it built nothing
@@ -191,7 +202,40 @@ describe("a run's name", () => {
       await w.sync();
     }
     const second = await start(w, 7);
-    expect([first?.name, second?.name].sort()).toEqual(["Ann", "Ben"]);
+    expect([first?.name, second?.name]).toEqual(["Ann", "Ben"]);
+  });
+
+  it("isn't a reviewer's at work, nor a reviewer's that of a run at work", async () => {
+    const w = await withTickets(7, 8, 9);
+    await names(w, "Zed");
+    const now = new Date();
+    const review = (number: number) => {
+      const of = { repo: FAKE_REPO, number, head: "a".repeat(40), attempt: 1, pr: 100 + number };
+      const by = { adapter: "claude", owner_pid: process.pid, owner_started: "now" };
+      return w.inStore((store) => {
+        store.setState(FAKE_REPO, number, "in_review", now);
+        const terms = { usd: 1, cap: null, names: ["Zed"] };
+        const row = { ...of, ...by, started_at: now.toISOString() };
+        expect(claimReview(store, row, terms, now)).toBe("claimed");
+        return store.agentName(of);
+      });
+    };
+    expect(review(7)).toBe("Zed");
+    expect(await start(w, 8)).toEqual({ name: "Zed 2", working: true });
+    expect(review(9)).toBe("Zed 3");
+  });
+
+  it("is given in the step that starts the run: when it can't be, no run is recorded", async () => {
+    const w = await withTickets(7);
+    await w.approve(7, {});
+    const db = new DatabaseSync(w.file("conductor.db"));
+    db.exec(`CREATE TRIGGER no_names BEFORE INSERT ON agent_names
+      BEGIN SELECT RAISE(ABORT, 'no names today'); END`);
+    db.close();
+    expect((await w.run(7)).status).toBeGreaterThanOrEqual(400);
+    expect(w.attempts(7)).toEqual([]);
+    expect(w.state(7)).toBe("approved");
+    expect(w.runs).toEqual([]);
   });
 
   it("is none for a run from before agents had names", async () => {
@@ -215,6 +259,7 @@ describe("a review's name", { timeout: 60_000 }, () => {
   };
 
   it("isn't its builder's, and shows while it reviews; one stopped leaves none", async () => {
+    alwaysFirst();
     const { hang, reviewing } = hanging();
     const { w, shown } = await opened(hang);
     expect((await shown()).reviewer).toBeUndefined();
@@ -256,8 +301,17 @@ describe("a review's name", { timeout: 60_000 }, () => {
   it("stays in the window: no worker, reviewer, branch, commit, GitHub or ledger gets one", async () => {
     const { hang, reviewing } = hanging();
     const { seen, reviewer } = scripted("claude", [answer("fix", ["major"]), hang]);
-    const w = await reviewWorld({ reviewers: [reviewer] });
+    // The fix goes through the real Claude Code adapter, so its branch, commit and PR are real too.
+    const w = await reviewWorld({ reviewers: [reviewer], realFixes: true });
     close = w.close;
+    await fixClaude(w, PR_BODY);
+    const claude = await readFile(join(w.bin, "claude"), "utf8");
+    const keeping = claude.replace(
+      "cat > /dev/null",
+      `{ env; echo "$@"; cat; } > '${w.file("told")}'`,
+    );
+    expect(keeping).not.toBe(claude);
+    await writeFile(join(w.bin, "claude"), keeping);
     await writeFile(w.file("settings"), "names=Zebedee\n");
     const tags = async () => {
       const shown = (await w.board()).tickets[0];
@@ -271,15 +325,14 @@ describe("a review's name", { timeout: 60_000 }, () => {
     await w.reviews.poll();
     await reviewing;
     expect(await tags()).toEqual(["Zebedee", "Zebedee"]);
-    const git = execFileSync("git", ["log", "--all", "--format=%D %an %B"], {
-      cwd: w.file("author"),
-    });
+    const pushed = w.github.git("log", "--all", "--format=%D %an %ae %cn %B", "-p");
+    expect(pushed).toContain("Fix what the review found");
     const reached = {
-      ...{ worker: w.runs, reviewer: seen, git: git.toString() },
+      ...{ worker: w.runs, claude: await readFile(w.file("told"), "utf8"), pushed, reviewer: seen },
       ...{ github: [w.github.calls, w.github.pr, w.github.comments] },
       ledger: await readFile(w.file("ledger.jsonl"), "utf8"),
     };
-    expect([w.runs.length, seen.length]).toEqual([2, 2]);
+    expect([w.runs.length, seen.length]).toEqual([1, 2]); // and the fix, by the real adapter
     for (const [who, got] of Object.entries(reached)) {
       expect(JSON.stringify(got), who).toMatch(/#7|issue-7|istack\/7|"ticket/);
       expect(JSON.stringify(got), who).not.toContain("Zebedee");
