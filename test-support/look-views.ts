@@ -15,6 +15,9 @@ const done = (id: string, text: string, proof: DoneRow["proof"] = null): DoneRow
 const LONG =
   "Let the weekly summary email leave out projects nobody has touched since the previous summary went out";
 
+/** Text with paragraphs and a list, as issues and Alfred write it. */
+const LINES = "People wait seconds for each letter.\n\n- One asked for it.\n- Two left over it.";
+
 const waiting: TicketView = {
   ...{ id: "octo/demo#12", number: "#12", title: "Let people undo a deleted list" },
   ...{ category: "needs_yes", where: "Needs your yes" },
@@ -176,6 +179,17 @@ const many = (from: number) =>
     card(from + i, i % 3 ? `Ticket ${from + i}` : LONG, "Opus 5.5, medium effort"),
   );
 
+const LONG_DRAFTS: Partial<View["alfred"]> = {
+  ...{ phase: "drafted", messages: [{ id: "m1", from: "user", text: LINES }], canFile: true },
+  ...{ fileLabel: "File all 4", publicNote: "This repo is public: anyone can read these." },
+  drafts: [1, 2, 3, 4].map((n) => ({
+    ...{ id: `d${n}`, title: LONG, goal: `${LONG}.`, reasoning: LINES },
+    done: Array.from({ length: 6 }, (_, i) => ({
+      ...{ id: `C${i}`, text: `${LONG}, part ${i + 1}`, check: "an e2e test" },
+    })),
+  })),
+};
+
 /** Every view by name, in `look`. */
 export function lookViews(look: Look): Record<string, View> {
   const plain = view(look);
@@ -230,6 +244,10 @@ export function lookViews(look: Look): Record<string, View> {
       messages: [asked, { id: "m2", from: "alfred", text: "Which search is slow?" }],
       choices: ["Search inside a list", "Search across lists"],
     }),
+    askingLines: alfred({
+      phase: "asking",
+      messages: [asked, { id: "m2", from: "alfred", text: LINES }],
+    }),
     drafted: alfred({
       ...{ phase: "drafted", messages: [asked], canFile: true, fileLabel: "File it" },
       publicNote: "This repo is public: anyone can read this ticket.",
@@ -241,6 +259,11 @@ export function lookViews(look: Look): Record<string, View> {
           done: [{ id: "C1", text: "5,000 items answer in under 100 ms", check: "benchmark" }],
         },
       ],
+    }),
+    draftedLong: alfred(LONG_DRAFTS),
+    refused: alfred({
+      ...{ ...LONG_DRAFTS, status: "Filed so far: #14" },
+      error: `GitHub refused "${LONG}"`,
     }),
     failed: alfred({
       phase: "failed",

@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { attemptRow } from "../test-support/ledger-fixtures.ts";
 import { greenWorld, HEAD } from "../test-support/pr-fake.ts";
 import { seedReady } from "../test-support/window-seed.ts";
+import { startWork } from "./start-work.ts";
 import { BODY, expect, IDS, LOOKS, REPO, type Shown, TICKETS, test } from "./window.ts";
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -152,6 +153,22 @@ for (const look of LOOKS) {
       await s.action("openPr").click();
       await expect.poll(s.opened).toEqual([`https://github.com/${REPO}/pull/132`]);
       await s.shoot("ready");
+    });
+
+    test("Start work starts a ticket approved before", async ({ open }) => {
+      const s = await open({ look, issues: TICKETS });
+      await startWork(s, 21);
+      expect(s.stored(21)?.state).toBe("running");
+      expect(await s.w.calls()).toHaveLength(1);
+      await expect(s.action("run")).toHaveCount(0);
+    });
+
+    test("a ticket's reasoning keeps its paragraphs and list", async ({ open }) => {
+      const why = "New people can't tell.\n\n- One asked.\n- Two left.";
+      const body = BODY.replace("New people can't tell what it is for.", why);
+      const s = await open({ look, issues: [{ ...TICKETS[0], body } as (typeof TICKETS)[number]] });
+      await s.select(21);
+      expect(await s.by(IDS.reasoning).innerText()).toBe(why); // as drawn, not as in the markup
     });
   });
 }

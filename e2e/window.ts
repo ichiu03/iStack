@@ -6,7 +6,6 @@ import { dirname, join, resolve } from "node:path";
 import {
   test as base,
   type ElectronApplication,
-  _electron as electron,
   expect,
   type Locator,
   type Page,
@@ -22,16 +21,12 @@ import { greenWorld, type PrWorld } from "../test-support/pr-fake.ts";
 import { switchReviews } from "../test-support/review-world.ts";
 import { windowGhBin } from "../test-support/window-gh-cli.ts";
 import * as fakes from "../test-support/worker-fake.ts";
+import { launchApp } from "./build.ts";
 
 export { expect, IDS, LOOKS };
 
 /** The repo the engine works on, so the fake GitHub holds that one. */
 export const REPO = await readRepo(fakes.REGISTRY);
-/** ISTACK_APP runs the same tests against a packaged iStack.app (`pnpm e2e:mac`). */
-const packaged = process.env.ISTACK_APP;
-const target = packaged
-  ? { executablePath: join(packaged, "Contents/MacOS/iStack"), args: [] }
-  : { args: [resolve(import.meta.dirname, "..")] };
 
 export const GOAL = "The README opens with what the app does.";
 export const BODY = `### Goal
@@ -112,9 +107,7 @@ export class Shown {
 
   /** Opens the app; `look` is the one it should come up in. */
   async launch(look = this.look): Promise<void> {
-    // No GPU: on headless CI Chromium's GPU process crashes at start-up and can swallow a click.
-    const args = [...target.args, "--disable-gpu"];
-    this.app = await electron.launch({ ...target, args, env: this.env });
+    this.app = await launchApp(this.env);
     this.page = await this.app.firstWindow();
     // Links are recorded, never opened in a real browser.
     await this.app.evaluate(({ shell, BrowserWindow }) => {

@@ -2,15 +2,15 @@
 // question, Cancel, and a ticket sent back. A fake Alfred (test-support/alfred-bridge-fake.ts)
 // answers in front of a real engine on a fake GitHub, in a temp world: never ~/.istack, claude or
 // gh. Everything is found by the test ids each look must carry (IDS), never by a look's own words.
-import { resolve } from "node:path";
-import { _electron, type ElectronApplication, expect, type Page, test } from "@playwright/test";
+import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { IDS } from "../app/src/window/view.ts";
 import { LOOKS } from "../engine/src/api.ts";
 import { alfredWorld, draft } from "../test-support/alfred-bridge-fake.ts";
 import { issue } from "../test-support/github-fake.ts";
 import { DOCS_TICKET } from "../test-support/worker-fake.ts";
+import { engineEntry, launchApp } from "./build.ts";
+import { FITS, legible, misfits, moving } from "./checks.ts";
 
-const appRoot = resolve(import.meta.dirname, "..");
 let world: Awaited<ReturnType<typeof alfredWorld>>; // unset only when it failed to start
 let app: ElectronApplication | undefined;
 
@@ -24,9 +24,8 @@ test.afterEach(async () => {
 async function open(look: string): Promise<Page> {
   const body = "### Goal\n\nThe README has no typos.\n\n### Why\n\nIt reads badly.\n";
   const waiting = { ...issue(21, DOCS_TICKET, { title: "Fix a typo in the README" }), body };
-  world = await alfredWorld([waiting], `look=${look}\n`);
-  const env = { ...world.env, ISTACK_NO_FOCUS: "1" };
-  app = await _electron.launch({ args: [appRoot, "--disable-gpu"], env });
+  world = await alfredWorld([waiting], `look=${look}\n`, engineEntry);
+  app = await launchApp({ ...world.env, ISTACK_NO_FOCUS: "1" });
   const page = await app.firstWindow();
   await expect(page.getByTestId(IDS.window)).toBeVisible({ timeout: 20_000 });
   await expect(needsYes(page, 21)).toBeVisible({ timeout: 20_000 });
@@ -98,6 +97,56 @@ for (const look of LOOKS) {
       { text: "Search across lists", question: expect.any(String) },
       { text: "Under 100 ms", question: expect.any(String) },
     ]);
+  });
+
+  test(`${look}: his panel fits the smallest window and reads, whatever he is at`, async () => {
+    const page = await open(look);
+    await app?.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]?.setContentSize(1100, 720),
+    );
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    world.alfred.state = { ...world.alfred.state, public_repo: true };
+    const fitsAndReads = async (where: string) => {
+      expect(await misfits(page), where).toEqual(FITS);
+      await legible(page, where);
+    };
+    const lines = "It could be either.\n\n- Inside a list\n- Across lists";
+
+    await say(page, "Search is slow"); // with no reply planned, he keeps thinking
+    await expect(messages(page)).toHaveCount(1);
+    await expect(page.getByTestId(IDS.cancel)).toBeEnabled();
+    expect(await moving(page)).toEqual([]);
+    await fitsAndReads("thinking");
+
+    world.alfred.replies = [{ ask: lines, choices: ["Search inside a list", "Search all lists"] }];
+    await world.alfred.step();
+    await expect(page.getByTestId(IDS.answer)).toHaveCount(2);
+    expect(await messages(page).filter({ hasText: "either" }).innerText()).toContain(lines);
+    await fitsAndReads("asking");
+
+    const long = Array.from({ length: 6 }, (_, i) => ({
+      ...{ id: `C${i}`, text: `Searching a list of ${i + 5},000 items answers as people type` },
+      check: "a benchmark on the slowest Mac we support",
+    }));
+    const drafted = [1, 2, 3, 4].map((n) =>
+      draft(`Make search number ${n} fast, on lists of any length and on the slowest Mac`, {
+        ...{ reasoning: `${lines}\n\n${"People wait seconds for each letter. ".repeat(6)}` },
+        done: long,
+      }),
+    );
+    world.alfred.replies = [{ drafts: drafted }];
+    await page.getByTestId(IDS.answer).first().click();
+    await expect(drafts(page)).toHaveCount(4);
+    expect(await drafts(page).first().innerText()).toContain(lines);
+    for (const id of [IDS.publicNote, IDS.file, IDS.cancel])
+      await expect(page.getByTestId(id)).toBeInViewport({ ratio: 0.99 });
+    await fitsAndReads("drafted");
+    await page.screenshot({ path: test.info().outputPath("long-drafts.png") });
+
+    world.alfred.replies = [{ fail: "Alfred stopped at his time limit of 10 minutes." }];
+    await say(page, "Make them shorter");
+    await expect(page.getByTestId(IDS.alfredError)).toBeInViewport({ ratio: 0.99 });
+    await fitsAndReads("failed");
   });
 
   test(`${look}: Cancel drops the drafts, and nothing is filed`, async () => {

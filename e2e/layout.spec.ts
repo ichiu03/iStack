@@ -1,12 +1,12 @@
 // One page, readable, at the smallest size (docs/plans/app-looks-v1.md: C1, and C6's contrast), in
 // every look.
-import type { Page } from "@playwright/test";
 import { issue } from "../test-support/github-fake.ts";
 import { HEAD } from "../test-support/pr-fake.ts";
 import { seedInReview } from "../test-support/review-seed.ts";
 import { seedReady, seedShipped } from "../test-support/window-seed.ts";
 import { DOCS_TICKET } from "../test-support/worker-fake.ts";
-import { contrasts } from "./contrast.ts";
+import { FITS, legible, misfits } from "./checks.ts";
+import { startWork } from "./start-work.ts";
 import { BODY, expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
 
 const LONG =
@@ -25,38 +25,6 @@ function crowd(count: number): Pick<Setup, "issues" | "seed"> {
     },
   };
 }
-
-/**
- * What doesn't fit: the page or the look's root scrolling, or an element with text or a control
- * reaching outside the window without an area of its own that scrolls to it.
- */
-const misfits = (page: Page) =>
-  page.evaluate(() => {
-    const scrolls = (element: Element | null): boolean => {
-      if (!element) return false;
-      const { overflowX, overflowY } = getComputedStyle(element);
-      return /auto|scroll/.test(overflowX + overflowY) || scrolls(element.parentElement);
-    };
-    const roots = [document.documentElement, document.body, document.querySelector("#app > *")];
-    // A picture may be cut off at the edge; what may not is the page moving to show the rest.
-    const wide = roots.filter((root) => {
-      root?.scrollTo({ left: 9_999, top: 9_999, behavior: "instant" });
-      const moved = !!root && root.scrollLeft + root.scrollTop > 0;
-      root?.scrollTo({ left: 0, top: 0, behavior: "instant" });
-      return moved;
-    });
-    const outside = [...document.querySelectorAll("#app *")].filter((element) => {
-      const text = [...element.childNodes].some((n) => n.nodeType === 3 && n.textContent?.trim());
-      const { left, top, right, bottom, width } = element.getBoundingClientRect();
-      const out = left < -1 || top < -1 || right > innerWidth + 1 || bottom > innerHeight + 1;
-      return width > 1 && out && (text || element.matches("button, input")) && !scrolls(element);
-    });
-    const name = (element: Element | null) =>
-      `${element?.tagName} ${element?.getAttribute("data-testid")} ${element?.textContent?.slice(0, 40)}`;
-    return { page: [innerWidth, innerHeight], wide: wide.map(name), outside: outside.map(name) };
-  });
-
-const FITS = { page: [1100, 720], wide: [], outside: [] };
 
 /** Checks the page and its panels, each open in turn. */
 async function expectFits(s: Shown) {
@@ -107,30 +75,36 @@ for (const look of LOOKS) {
         ledger: [],
       });
       await s.page.emulateMedia({ reducedMotion: "reduce" });
-      const legible = async (where: string) => {
-        const all = await contrasts(s.page);
-        expect(all.length, `${where}: text checked`).toBeGreaterThan(5);
-        const poor = all.filter((one) => one.ratio < 4.5);
-        expect(poor, where).toEqual([]);
-      };
       for (const n of [21, 23, 200, 300, 400]) {
         await s.select(n);
         // Its proof can't be read here: wait until the window says so, or it moves meanwhile.
         if (n === 300) await expect(s.by(IDS.notice)).toContainText("the proof of #300");
-        await legible(`#${n}`);
+        await legible(s.page, `#${n}`);
       }
       await s.select(21);
       await s.by(IDS.why).click();
-      await legible("why");
+      await legible(s.page, "why");
       for (const id of [IDS.openSettings, IDS.openResults]) {
         await s.by(id).click();
         await expect(s.by(IDS.panel)).toBeVisible();
-        await legible(id);
+        await legible(s.page, id);
         await s.page.keyboard.press("Escape");
       }
       await s.action("approve").click();
       await expect(s.action("undo")).toBeEnabled();
-      await legible("approved");
+      await legible(s.page, "approved");
+      await s.by(IDS.input).fill("Make the search faster");
+      await legible(s.page, "typed");
+    });
+
+    test("the open log fits and reads", async ({ open }) => {
+      const s = await open({ look, issues: TICKETS });
+      await s.page.emulateMedia({ reducedMotion: "reduce" });
+      await startWork(s, 21);
+      await s.by(IDS.openLog).click();
+      await expect(s.panel("log").locator(s.by(IDS.logText))).toContainText("working on #21");
+      expect(await misfits(s.page)).toEqual(FITS);
+      await legible(s.page, "log");
     });
   });
 }
