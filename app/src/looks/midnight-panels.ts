@@ -145,7 +145,7 @@ const draft = ({ id, title, goal, reasoning, done }: DraftView): VNode =>
     { key: id, class: "draft", "data-testid": IDS.draft },
     h("h3", { class: "draft-title" }, title),
     part("Goal", h("p", { class: "goal" }, goal)),
-    part("Reasoning", h("p", null, reasoning)),
+    part("Reasoning", h("p", { class: "prose" }, reasoning)),
     part(
       "Definition of done",
       h(

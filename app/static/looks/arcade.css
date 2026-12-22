@@ -660,7 +660,7 @@
   margin-bottom: 3px;
   font: 600 20px / 24px var(--pixel);
 }
-[data-look="arcade"] .arc-sections p {
+[data-look="arcade"] :is(.arc-sections, .arc-draft) p {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
