@@ -40,6 +40,16 @@ export interface LookSetting {
   look: Look;
 }
 
+/** Whether the engine merges by itself a PR that passed everything. Off when nothing valid is saved. */
+export interface AutoMergeSetting {
+  auto_merge: Voice;
+  /**
+   * Why nothing is merged by itself even while it is on, in plain words: automatic reviews are off
+   * or paused, and only what a review passed is ever merged. Null while they are on.
+   */
+  held: string | null;
+}
+
 /** One agent from `.istack/agents.yaml`: on if the user said so, else the registry's `enabled`. */
 export interface AgentSwitch {
   name: string;
@@ -542,6 +552,99 @@ export interface Board {
 export const SHIPPED_SHOWN = 50;
 
 /*
+ * The catch-up report: what happened since the user last read one, and where the project stands. Made
+ * only when asked for or as a session ends, never after a PR, from the engine's own records and
+ * GitHub: no model is asked. Text in it is plain and length capped, with models named in words and
+ * no local paths; show it only as text. The engine builds every link.
+ */
+
+/** Why a report was made: the user asked, or the app is quitting. */
+export const CATCH_UP_REASONS = ["requested", "session_end"] as const;
+export type CatchUpReason = (typeof CATCH_UP_REASONS)[number];
+
+/** The ticket an entry is about, and the PR its runs opened, if any. */
+export interface CatchUpTicket {
+  number: number;
+  title: string;
+  link: string;
+  pr: number | null;
+  pr_link: string | null;
+}
+
+/** What a merge went by, as it was when the engine merged. */
+export interface MergeProof {
+  done: Pick<CriterionEvidence, "id" | "text" | "status" | "why" | "proof">[];
+  review: { verdict: "ship"; summary: string; findings: { severity: string; title: string }[] };
+  /** What the done check would have flagged to the user, such as a criterion without proof. */
+  notes: string[];
+}
+
+/** A PR the engine merged by itself. */
+export interface CatchUpMerged extends CatchUpTicket, MergeProof {
+  at: string;
+  /** The ticket's `risk:` label. */
+  risk: string | null;
+}
+
+/** A ticket shipped some other way: the user merged its PR. */
+export interface CatchUpShipped extends CatchUpTicket {
+  at: string;
+}
+
+/** A ticket sent to the user since, and still with them; or a run that failed since. */
+export interface CatchUpStopped extends CatchUpTicket {
+  at: string;
+  why: string;
+}
+
+/**
+ * What waits for the user now: their `yes` to start, a look at why it `stopped`, a finished PR to
+ * `check`, or the `tests-approved` `label`, which only they may add.
+ */
+export interface CatchUpWaiting extends CatchUpTicket {
+  for: "yes" | "stopped" | "check" | "label";
+  why: string;
+  /** For `check` and `label`: why the engine hasn't merged it; else null. */
+  not_merged: string | null;
+}
+
+export interface CatchUpWorking extends CatchUpTicket {
+  /** The model it is with, in plain words. */
+  model: string | null;
+  /** Where it is, in plain words. */
+  doing: string;
+}
+
+export interface CatchUp {
+  id: string;
+  reason: CatchUpReason;
+  /** The period it covers: from the last report the user has seen (null: everything) to `made_at`. */
+  since: string | null;
+  made_at: string;
+  seen: boolean;
+  /** Nothing happened in that period; `summary` says so. What waits now is listed all the same. */
+  empty: boolean;
+  /** One line. */
+  summary: string;
+  merged: CatchUpMerged[];
+  shipped: CatchUpShipped[];
+  stopped: CatchUpStopped[];
+  failed: CatchUpStopped[];
+  waiting: CatchUpWaiting[];
+  working: CatchUpWorking[];
+  /** Dollars (API list-price equivalent) of runs and reviews: in the period, and today. */
+  spent: { usd: number; today_usd: number; daily_limit_usd: number | null };
+  auto_merge: AutoMergeSetting;
+  /** Set when GitHub couldn't be read, or not in time: some of this is as the engine last saw it. */
+  stale: string | null;
+}
+
+export interface CatchUpAnswer {
+  /** The last report made; null when none ever was. */
+  report: CatchUp | null;
+}
+
+/*
  * Alfred, the intake agent, in the window's bar. The engine doesn't serve his routes yet (404).
  * One request at a time: from what the user says, through his questions, to drafts the user files
  * or cancels. A request can take minutes, so every write answers at once with where it stands
@@ -644,6 +747,13 @@ export interface AlfredCancel {
  *   for a name not in the registry
  * - GET effort: EffortSetting. PUT effort {effort}: EffortSetting
  * - GET look: LookSetting. PUT look {look}: LookSetting
+ * - GET autoMerge: AutoMergeSetting. PUT autoMerge {auto_merge: "on" | "off"}: AutoMergeSetting. Once
+ *   turning it off has answered, no merge starts; one already with GitHub still ends
+ * - GET catchUp: CatchUpAnswer, the last report made, also after a restart. POST catchUp {reason?}:
+ *   CatchUpAnswer. Makes one, `requested` unless `session_end`, which waits less long for GitHub.
+ *   An empty `session_end` report never replaces one the user hasn't seen: that one is answered.
+ *   Until a report is seen, the next one covers its period too
+ * - POST catchUpSeen {id}: CatchUpAnswer. The user has seen that report; 404 for an unknown one
  * - GET `${ledgerReport}?window=7d|30d|all`: LedgerReport; 500 with the reader's error, naming
  *   the line, when the ledger can't be read
  * - GET `${ledgerResults}?window=7d|30d|all`: Results, the same ledger's; errors as ledgerReport's
@@ -703,6 +813,9 @@ export const ROUTES = {
   agents: "/settings/agents",
   effort: "/settings/effort",
   look: "/settings/look",
+  autoMerge: "/settings/auto-merge",
+  catchUp: "/catch-up",
+  catchUpSeen: "/catch-up/seen",
   ledgerReport: "/ledger/report",
   ledgerResults: "/ledger/results",
   conductorSync: "/conductor/sync",
