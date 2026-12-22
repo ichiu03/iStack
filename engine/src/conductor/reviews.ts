@@ -150,7 +150,7 @@ export class Reviews {
   /** The reviews this engine is running, by ticket. */
   readonly #running = new Map<
     string,
-    { head: string; abort: AbortController; end: Promise<void> }
+    { head: string; base: NewReview["base"]; abort: AbortController; end: Promise<void> }
   >();
   /** Heads whose review failed before the reviewer ran: when to try again, and why it failed. */
   readonly #later = new Map<string, { after: number; why: string }>();
@@ -321,15 +321,27 @@ export class Reviews {
     const pr = await viewPr(this.#gh, repo, number);
     const head = pr.headRefOid;
     const running = this.#running.get(id(ticket));
-    if (running && (pr.state !== "OPEN" || running.head !== head)) running.abort.abort();
+    const same = running?.head === head && running.base === pr.baseRefName;
+    if (running && (pr.state !== "OPEN" || !same)) running.abort.abort();
     if (pr.state !== "OPEN") return this.#settled(ticket, number, pr.state === "MERGED");
     if (ticket.state === "needs_user") return; // until the user asks for another review
     const last = await this.#lastReview(ticket, number, head);
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);
     if (running) return;
     await this.#noteCi(ticket, number, head);
-    if (last?.head === head && !last.stale) return this.#judgedAlready(ticket, last);
+    const stands = last?.head === head && !last.stale && !this.#otherBase(last, pr);
+    if (stands) return this.#judgedAlready(ticket, last);
     await this.#begin({ ticket, attempt, pr: number }, pr);
+  }
+
+  /**
+   * Whether a review judged the PR against another branch than it goes into now, so not the changes
+   * it would bring: it then no longer counts. One from before the store kept the branch stands.
+   */
+  #otherBase(review: Review, pr: PrView): boolean {
+    if (review.base === null || review.base === pr.baseRefName) return false;
+    this.#withStore((store) => store.withdrawReview(review));
+    return true;
   }
 
   /**
@@ -475,6 +487,7 @@ export class Reviews {
     ]);
     const review: NewReview = {
       ...{ repo, number, head: pr.headRefOid, attempt: watched.attempt.attempt, pr: watched.pr },
+      base: pr.baseRefName,
       ...{ adapter: settings.adapter, owner_pid: owner.pid, owner_started: owner.started },
       started_at: this.#now().toISOString(),
     };
@@ -503,7 +516,7 @@ export class Reviews {
     const end = this.#run(claimed, abort.signal)
       .catch((error) => this.#say(id(review), message(error))) // the next poll discards it
       .finally(() => this.#running.delete(id(review)));
-    this.#running.set(id(review), { head: review.head, abort, end });
+    this.#running.set(id(review), { head: review.head, base: review.base, abort, end });
   }
 
   /** Throws why a head's last try failed before the reviewer ran, until it is time for another. */

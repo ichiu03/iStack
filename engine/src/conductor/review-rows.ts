@@ -70,6 +70,9 @@ export const CI_TABLE = `CREATE TABLE ci_results (
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT`;
 
+/** In migration 8: the branch the review judged the PR against; null for one from before it. */
+export const REVIEW_BASE = "ALTER TABLE reviews ADD COLUMN base TEXT";
+
 export type ReviewKey = TicketKey & { head: string };
 
 /** A review as it is claimed: the PR's head, the run that opened or fixed it, and its owner engine. */
@@ -77,6 +80,8 @@ export interface NewReview extends ReviewKey {
   /** The ticket's latest attempt. */
   attempt: number;
   pr: number;
+  /** The branch the PR goes into: another one makes another diff, which this review didn't judge. */
+  base?: string | null;
   adapter: string;
   owner_pid: number;
   owner_started: string;
@@ -84,6 +89,8 @@ export interface NewReview extends ReviewKey {
 }
 
 export interface Review extends NewReview {
+  /** Null for a review from before the store kept it. */
+  base: string | null;
   /** Null while it runs, and for one discarded (the head moved, or the engine stopped). */
   verdict: Verdict | null;
   result: ReviewResult | null;
@@ -159,6 +166,8 @@ export interface ReviewStore {
   forgetReviews(repo: string, number: number): void;
   /** Why the repo's automatic reviews are paused, or undefined when they aren't. */
   reviewPause(repo: string): string | undefined;
+  /** When they were paused (ISO), or undefined when they aren't. */
+  reviewsPausedAt(repo: string): string | undefined;
   pauseReviews(repo: string, why: string, at: string): void;
   resumeReviews(repo: string): void;
   /** Why the ticket's review hasn't started, beyond CI not having finished; null for nothing. */
@@ -217,10 +226,11 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const one = db.prepare(`SELECT * FROM reviews ${at}`);
   const open = db.prepare("SELECT * FROM reviews WHERE ended_at IS NULL ORDER BY repo, number");
   const start = db.prepare(
-    `INSERT INTO reviews (repo, number, head, attempt, pr, adapter, owner_pid, owner_started,
-      started_at, usd, charge) VALUES (:repo, :number, :head, :attempt, :pr, :adapter, :owner_pid,
+    `INSERT INTO reviews (repo, number, head, attempt, pr, base, adapter, owner_pid, owner_started,
+      started_at, usd, charge) VALUES (:repo, :number, :head, :attempt, :pr, :base, :adapter, :owner_pid,
       :owner_started, :started_at, :charge, :charge) ON CONFLICT (repo, number, head) DO UPDATE SET
-      attempt = excluded.attempt, pr = excluded.pr, adapter = excluded.adapter, verdict = NULL,
+      attempt = excluded.attempt, pr = excluded.pr, base = excluded.base,
+      adapter = excluded.adapter, verdict = NULL,
       result = NULL, comment = NULL, comment_id = NULL, done = NULL, notes = '[]',
       checked_at = NULL, stale = 0, counted = 1, owner_pid = excluded.owner_pid,
       owner_started = excluded.owner_started, started_at = excluded.started_at, ended_at = NULL,
@@ -242,7 +252,7 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const forget = db.prepare(
     `UPDATE reviews SET counted = 0, failures = 0, stops = 0 WHERE ${ticket}`,
   );
-  const pause = db.prepare("SELECT why FROM review_pauses WHERE repo = :repo");
+  const pause = db.prepare("SELECT why, paused_at FROM review_pauses WHERE repo = :repo");
   const putPause = db.prepare("INSERT OR REPLACE INTO review_pauses VALUES (:repo, :why, :at)");
   const dropPause = db.prepare("DELETE FROM review_pauses WHERE repo = :repo");
   const wait = db.prepare(`SELECT why FROM review_waits WHERE ${ticket}`);
@@ -274,7 +284,7 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     latestReview: (repo, number) => asReview(latest.get({ repo, number })),
     review: (of) => asReview(one.get(key(of))),
     openReviews: () => open.all().flatMap((row) => asReview(row) ?? []),
-    startReview: (review, charge) => start.run({ ...review, charge }),
+    startReview: (review, charge) => start.run({ ...review, base: review.base ?? null, charge }),
     setReviewPid: (of, pid, started) => ran.run({ ...key(of), pid, started }),
     endReview(review, { result, comment, usd, ended_at }) {
       const { verdict, adapter } = result;
@@ -294,6 +304,8 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     withdrawReview: (of) => withdraw.run(key(of)),
     forgetReviews: (repo, number) => forget.run({ repo, number }),
     reviewPause: (repo) => why(pause.get({ repo })),
+    reviewsPausedAt: (repo) =>
+      (pause.get({ repo }) as { paused_at: string } | undefined)?.paused_at,
     pauseReviews: (repo, reason, when) => putPause.run({ repo, why: reason, at: when }),
     resumeReviews: (repo) => dropPause.run({ repo }),
     reviewWait: (repo, number) => why(wait.get({ repo, number })) ?? null,

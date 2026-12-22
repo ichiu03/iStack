@@ -17,7 +17,13 @@ import type {
 import type { ReviewResult } from "../review/result.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
 import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
-import { CI_TABLE, REVIEWS_MIGRATION, type ReviewStore, reviewStore } from "./review-rows.ts";
+import {
+  CI_TABLE,
+  REVIEW_BASE,
+  REVIEWS_MIGRATION,
+  type ReviewStore,
+  reviewStore,
+} from "./review-rows.ts";
 import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
 
 /** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
@@ -120,6 +126,7 @@ export const MIGRATIONS = [
   ${CI_TABLE}`,
   // 8: what the engine merges by itself, and the catch-up report.
   `${MERGES_TABLE};
+  ${REVIEW_BASE};
   ${CATCH_UP_TABLES}`,
 ];
 

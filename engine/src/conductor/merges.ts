@@ -3,16 +3,25 @@
 // checks pass, all read again right before (`readiness`). It asks GitHub once: the merge is written
 // down (`merges`, merge-rows.ts) before gh is, and after that only what GitHub then shows of the PR
 // settles it, whichever engine looks. See docs/architecture.md, "Merging by itself".
-import type { AutoMergeSetting, EvidencePage, MergeProof, TicketKey } from "../api.ts";
+import { APPROVAL_LABEL, type LabelEvent, protectedChanges } from "../../../ci/test-guard.ts";
+import type {
+  AutoMergeSetting,
+  EvidencePage,
+  GithubStatus,
+  MergeProof,
+  TicketKey,
+} from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import type { MergeRow } from "./merge-rows.ts";
+import type { Review } from "./review-rows.ts";
 import { evidence, settlePr } from "./reviews.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
+import { fetchIssue, TRIAGE_LABEL } from "./sync.ts";
 import { reviewsState } from "./verdict.ts";
 import { watch } from "./watch.ts";
 
@@ -34,6 +43,10 @@ const MOST_AGAIN_MS = 60 * 60_000;
 /** How long an unanswered merge is only looked at: past gh's own time limit (gh.ts), and then some. */
 export const SETTLE_MS = 2 * 60_000;
 const SETTLE_LOOK_MS = 15_000;
+/** How far GitHub's clock, in whole seconds, may be from this Mac's. */
+const SKEW_MS = 5_000;
+/** How many of a PR's files GitHub lists at most. */
+const MOST_FILES = 3000;
 
 /** A reviewed PR of a ticket in review. */
 interface Candidate extends TicketKey {
@@ -52,20 +65,23 @@ interface MergeView {
   headRefOid: string;
   mergeable: string;
   mergeStateStatus: string;
+  labels: { name: string }[];
+  /** When it was merged (ISO); null while it isn't. */
+  mergedAt: string | null;
 }
 
 const VIEW_FIELDS =
-  "state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,mergeable,mergeStateStatus";
+  "state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,mergeable,mergeStateStatus,labels,mergedAt";
 
 const viewMerge = async (gh: Gh, repo: string, pr: number): Promise<MergeView> =>
   JSON.parse(await forRepo(gh, repo)(["pr", "view", String(pr), "--json", VIEW_FIELDS]));
 
-/** The commit of the ticket's PR that a finished review shipped, while no other review runs. */
-function shippedHead(store: TicketStore, { repo, number }: TicketKey, pr: number): string | null {
+/** The finished review that shipped the ticket's PR, while no other review of it runs. */
+function shipReview(store: TicketStore, { repo, number }: TicketKey, pr: number): Review | null {
   const last = store.latestReview(repo, number);
   const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
   const ships = last?.verdict === "ship" && last.pr === pr && !last.stale && !open;
-  return ships ? last.head : null;
+  return ships ? last : null;
 }
 
 /** GitHub's word on whether it would merge, for each answer but yes (`CLEAN`, `HAS_HOOKS`). */
@@ -85,8 +101,89 @@ function blocked({ mergeable, mergeStateStatus }: MergeView): string | null {
   return BLOCKED[mergeStateStatus] ?? WORKING_IT_OUT;
 }
 
+interface ChangedFile {
+  filename: string;
+  previous_filename?: string;
+  status: string;
+}
+
+/** Every page of a list GitHub gives of a PR. */
+const listed = async <T>(gh: Gh, path: string): Promise<T[]> =>
+  (JSON.parse(await gh(["api", "--paginate", "--slurp", `${path}?per_page=100`])) as T[][]).flat();
+
+/** git's letter for how GitHub says a file changed; any other is a change like any (`M`). */
+const LETTER: Record<string, string> = {
+  added: "A",
+  removed: "D",
+  renamed: "R100",
+  copied: "C100",
+};
+
+/** A PR's files as `git diff --name-status -z` lists them, which is what the guard's rule reads. */
+const nameStatus = (files: ChangedFile[]) =>
+  files
+    .map(({ filename, previous_filename, status }) => {
+      const letter = LETTER[status] ?? "M";
+      const paths = /^[RC]/.test(letter) ? [previous_filename ?? filename, filename] : [filename];
+      return `${[letter, ...paths].join("\0")}\0`;
+    })
+    .join("");
+
+/** Whether a person put `tests-approved` on last: a workflow of the PR's own could add it too. */
+async function byPerson(gh: Gh, repo: string, pr: number): Promise<boolean> {
+  const events = await listed<LabelEvent>(gh, `repos/${repo}/issues/${pr}/events`);
+  const last = events
+    .filter((one) => one.event === "labeled" && one.label?.name === APPROVAL_LABEL)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .at(-1);
+  return last?.actor?.type === "User";
+}
+
+/**
+ * Whether a PR with these files needs the label, by the guard's own rule, and whether a person put it
+ * on last. Whether it is still on is for the last look at the PR.
+ */
+async function guarded(gh: Gh, repo: string, pr: number, files: ChangedFile[]) {
+  if (protectedChanges(nameStatus(files)).length === 0) return { needs: false, person: false };
+  return { needs: true, person: await byPerson(gh, repo, pr) };
+}
+
+/** Why a ticket that is no longer the user's open work isn't merged, by what GitHub says of it. */
+const WITHDRAWN: Record<Exclude<GithubStatus, "open">, string> = {
+  closed: "its ticket was closed on GitHub",
+  gone: "its ticket is gone from GitHub",
+  unlabelled: `its ticket no longer has the ${TRIAGE_LABEL} label on GitHub`,
+};
+
+export const withdrawn = (github: GithubStatus) => (github === "open" ? null : WITHDRAWN[github]);
+
+/** Why a ticket of this risk is the user's to merge (docs/vision.md), or null. */
+function risky(risk: string | null): string | null {
+  if (risk === "low" || risk === "medium") return null;
+  if (risk === "high") return "it is high risk, so it waits for you";
+  return "its ticket has no risk label iStack knows, so it waits for you";
+}
+
+/** Why no review stands for merging into `base`, or null. */
+function unreviewed(review: Review | null, head: string, base: string): string | null {
+  if (review?.head !== head) return "no finished review has passed its latest commit";
+  if (review.base === null)
+    return "its review is from before iStack kept which branch a review was for, so it waits for you";
+  return review.base === base ? null : `no finished review has passed it as a change to ${base}`;
+}
+
+const FOR_LABEL = "so it waits for your tests-approved label";
+/** Why a PR waits for the label: the guard says so, or its status says otherwise and is wrong. */
+export const LABEL_WHY = `it changes existing tests, ${FOR_LABEL}`;
+const GUARDED_WHY = `it changes tests, checks or workflows that only you may approve, ${FOR_LABEL}`;
+
+/** Whether a reason a PR wasn't merged is that it waits for the label. */
+export const waitsForLabel = (why: string) => why.endsWith(FOR_LABEL);
+
 export interface Readiness {
   page: EvidencePage;
+  /** The default branch, which it has to go into. */
+  base: string;
   /** The PR's state on GitHub: OPEN, MERGED or CLOSED. */
   state: string;
   /** It waits for the user's `tests-approved` label. */
@@ -95,12 +192,15 @@ export interface Readiness {
   why: string | null;
 }
 
-/** The first of these that holds, or null. */
-const first = (reasons: [boolean, string][]) => reasons.find(([holds]) => holds)?.[1] ?? null;
+/** The first of these that holds, or null: a reason or null, or one with whether it holds. */
+const first = (reasons: ([boolean, string] | string | null)[]) =>
+  reasons.map((one) => (Array.isArray(one) ? one[0] && one[1] : one)).find(Boolean) || null;
 
 /**
  * Whether a ticket's PR may be merged by itself, all of it read from GitHub now: the done check, then
- * the PR, so what GitHub says of it is the newest. The setting is the caller's to read.
+ * the PR, so what GitHub says of it is the newest. The setting is the caller's to read. The guard's
+ * status isn't taken at its word, since a workflow the PR brings can post one: by its own rule, a PR
+ * with protected changes needs the label on now, put there by a person.
  */
 export async function readiness(
   store: TicketStore,
@@ -110,12 +210,21 @@ export async function readiness(
 ): Promise<Readiness> {
   const { repo, number } = ticket;
   // From the store before anything is awaited: a caller that stops waiting may close it.
-  const shipped = shippedHead(store, ticket, pr);
+  const shipped = shipReview(store, ticket, pr);
+  const stored = store.ticket(repo, number)?.github ?? "gone";
   const branch = store.attempts(repo, number).find((one) => one.pr === pr)?.branch;
   const page = await evidence(store, gh, repo, pr);
-  const base = (await gh(["api", `repos/${repo}`, "--jq", ".default_branch"])).trim();
+  const [named, files, { facts }] = await Promise.all([
+    gh(["api", `repos/${repo}`, "--jq", ".default_branch"]),
+    listed<ChangedFile>(gh, `repos/${repo}/pulls/${pr}/files`),
+    fetchIssue(forRepo(gh, repo), repo, number),
+  ]);
+  const base = named.trim();
+  const { needs, person } = await guarded(gh, repo, pr, files);
   const view = await viewMerge(gh, repo, pr);
-  const label = page.guard.state === "needs-label";
+  const approved = person && view.labels.some(({ name }) => name === APPROVAL_LABEL);
+  const asks = page.guard.state === "needs-label";
+  const label = asks || (needs && !approved);
   const why = first([
     [view.state !== "OPEN", `it is ${view.state.toLowerCase()} on GitHub`],
     [view.isDraft, "it is a draft"],
@@ -125,11 +234,16 @@ export async function readiness(
     ],
     [view.baseRefName !== base, `it goes into ${plain(view.baseRefName, 80)}, not ${base}`],
     [view.headRefOid !== page.pr.head, "new commits arrived while it was checked"],
-    [shipped !== view.headRefOid, "no finished review has passed its latest commit"],
-    [label, "it changes existing tests, so it waits for your tests-approved label"],
+    withdrawn(stored) ?? withdrawn(facts.github),
+    unreviewed(shipped, view.headRefOid, base),
+    [files.length >= MOST_FILES, "it changes more files than GitHub lists, so it waits for you"],
+    [label, asks ? LABEL_WHY : GUARDED_WHY],
     [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
   ]);
-  return { page, state: view.state, label, why: why ?? blocked(view) };
+  return {
+    ...{ page, base, state: view.state, label },
+    why: why ?? blocked(view) ?? risky(facts.risk),
+  };
 }
 
 /** What the merge went by, for the catch-up report. */
@@ -167,21 +281,35 @@ export async function autoMergeSetting(
   return { auto_merge: await readAutoMerge(settingsFile), held };
 }
 
+/** Whether a merge at `mergedAt` is the one GitHub was asked for at `asked`, not the user's own later. */
+const mergedByAsking = (asked: number, mergedAt: string | null): boolean => {
+  const at = Date.parse(mergedAt ?? "");
+  return at >= asked - SKEW_MS && at <= asked + SETTLE_MS;
+};
+
 const id = ({ repo, pr }: { repo: string; pr: number }) => `${repo} PR #${pr}`;
 const later = (now: Date, ms: number) => new Date(now.getTime() + ms).toISOString();
 
+/** What a merge that is ready goes by, and the branch it goes into. */
+interface Ready {
+  base: string;
+  proof: MergeProof;
+}
+
 /**
  * Claims a PR's merge in one write transaction, so two engines never both ask GitHub: its ticket is
- * still in review with that PR, whose head a finished review shipped, reviews aren't paused, and no
- * merge of it was ever asked for that GitHub hasn't answered.
+ * open and still in review with that PR, whose head a finished review shipped as a change to `base`,
+ * reviews aren't paused, and no merge of it was ever asked for that GitHub hasn't answered.
  */
-function claim(store: TicketStore, { head, ...of }: Candidate, proof: MergeProof, now: Date) {
+function claim(store: TicketStore, { head, ...of }: Candidate, { base, proof }: Ready, now: Date) {
   const { repo, number, pr } = of;
-  const holds = () =>
-    store.ticket(repo, number)?.state === "in_review" &&
-    prOf(store, of) === pr &&
-    shippedHead(store, of, pr) === head &&
-    store.reviewPause(repo) === undefined;
+  const holds = () => {
+    const ticket = store.ticket(repo, number);
+    const inReview = ticket?.state === "in_review" && ticket.github === "open";
+    if (!inReview || prOf(store, of) !== pr) return false;
+    const judged = unreviewed(shipReview(store, of, pr), head, base) === null;
+    return judged && store.reviewPause(repo) === undefined;
+  };
   return store.transaction((): MergeRow | null => {
     const had = store.merge(repo, pr);
     if ((had && had.state !== "waiting") || !holds()) return null;
@@ -273,11 +401,12 @@ export class Merges {
   /** The reviewed PRs to look at now: never looked at, reviewed again since, or due another look. */
   #candidates(store: TicketStore): Candidate[] {
     const { repo } = this.#deps;
-    const inReview = store.tickets().filter((t) => t.repo === repo && t.state === "in_review");
+    const open = store.tickets().filter((t) => t.repo === repo && t.github === "open");
+    const inReview = open.filter((t) => t.state === "in_review");
     return inReview.flatMap(({ number }) => {
       const pr = prOf(store, { repo, number });
-      const head = pr === null ? null : shippedHead(store, { repo, number }, pr);
-      if (pr === null || head === null) return [];
+      const head = pr === null ? undefined : shipReview(store, { repo, number }, pr)?.head;
+      if (pr === null || head === undefined) return [];
       const row = store.merge(repo, pr);
       const due = !row || (row.state === "waiting" && (row.head !== head || this.#due(row)));
       return due ? [{ repo, number, pr, head }] : [];
@@ -288,8 +417,9 @@ export class Merges {
   async #look(candidate: Candidate): Promise<void> {
     const store = openStore(this.#with.storeFile);
     try {
-      const { page, why } = await readiness(store, this.#with.gh, candidate, candidate.pr);
-      if (why === null) return await this.#merge(candidate, proofOf(store, candidate, page));
+      const { page, base, why } = await readiness(store, this.#with.gh, candidate, candidate.pr);
+      const proof = proofOf(store, candidate, page);
+      if (why === null) return await this.#merge(candidate, { base, proof });
       this.#waits(candidate, why, why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS);
     } catch (error) {
       this.#say(id(candidate), (error as Error).message);
@@ -320,12 +450,12 @@ export class Merges {
    * the merge claimed and gh started under the settings lock, so once a write of `off` has ended,
    * nothing more starts.
    */
-  async #merge(candidate: Candidate, proof: MergeProof): Promise<void> {
+  async #merge(candidate: Candidate, ready: Ready): Promise<void> {
     const { repo, pr, head } = candidate;
     const asked = await withLock(this.#with.settingsFile, async () => {
       if (!(await this.#on()) || this.#stop.signal.aborted) return null;
       const now = this.#deps.runner.now();
-      const row = this.#inStore((store) => claim(store, candidate, proof, now));
+      const row = this.#inStore((store) => claim(store, candidate, ready, now));
       if (!row) return null;
       const args = ["pr", "merge", String(pr), "--merge", "--match-head-commit", head];
       // Not awaited here: other settings mustn't wait for GitHub.
@@ -359,14 +489,15 @@ export class Merges {
       this.#say(id(row), (error as Error).message);
       return this.#unsettled({ ...row, why });
     }
-    if (view.state === "MERGED" && view.headRefOid === head) return this.#merged(row);
-    // Closed, or merged by someone at another commit: the review watch moves its ticket.
-    if (view.state !== "OPEN") return this.#inStore((store) => store.dropMerge(repo, pr));
     const asked = Date.parse(row.claimed_at ?? row.next_at);
+    if (view.state === "MERGED" && view.headRefOid === head && mergedByAsking(asked, view.mergedAt))
+      return this.#merged(row);
+    // Closed, or merged by someone at another commit or time: the review watch moves its ticket.
+    if (view.state !== "OPEN") return this.#inStore((store) => store.dropMerge(repo, pr));
     const passed = this.#deps.runner.now().getTime() - asked;
     if (!problem?.sure && passed < SETTLE_MS) return this.#unsettled({ ...row, why });
     this.#update(row, {
-      ...{ state: "waiting", tries: row.tries + 1, claimed_at: null, proof: null },
+      ...{ state: "waiting", tries: row.tries + 1, proof: null },
       why: why ?? "GitHub took the request but hasn't merged it",
       next_at: this.#later(Math.min(AGAIN_MS * 2 ** row.tries, MOST_AGAIN_MS)),
     });

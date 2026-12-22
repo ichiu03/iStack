@@ -36,7 +36,9 @@ export async function runView(store: TicketStore, ticket: RoutedTicket): Promise
   return { ...ticket, attempt, log_tail, review, review_wait: store.reviewWait(repo, number) };
 }
 
-const escaped = (words: string[]) => words.map((word) => word.replace(/[^\w-]/g, "\\$&")).join("|");
+/** A pattern for any of `words`; for none, one that never matches. */
+const escaped = (words: string[]) =>
+  words.map((word) => word.replace(/[^\w-]/g, "\\$&")).join("|") || "(?!)";
 
 /** Where a route's reason names a choice as `agent/key`: its agent may have left the registry since. */
 const CHOSEN = /(?:→ |; fallback |reassigned by the user to )([\w.-]+)\//g;
@@ -48,11 +50,11 @@ const noLonger = (agent: string) => {
 
 /**
  * The conductor's own words on a route with every agent and model named plainly: no
- * `claude-code/default`, also for those that have left the registry.
+ * `claude-code/default`, also for those that have left the registry, as far as `route` names them.
  */
 export function plainNames(
   text: string,
-  route: Route,
+  route: Pick<Route, "agent" | "model" | "reason">,
   { table, unavailable }: RoutingInput,
 ): string {
   const past = [...route.reason.matchAll(CHOSEN)].flatMap(([, agent]) => agent ?? []);

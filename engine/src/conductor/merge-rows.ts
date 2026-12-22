@@ -36,7 +36,10 @@ export interface MergeRow extends TicketKey {
   tries: number;
   /** When to look at it again (ISO). */
   next_at: string;
-  /** When GitHub was asked. */
+  /**
+   * When GitHub was asked. On one that is `waiting`, set only while `why` is what came of that: why
+   * GitHub didn't merge it, not why it wasn't asked.
+   */
   claimed_at: string | null;
   proof: MergeProof | null;
 }

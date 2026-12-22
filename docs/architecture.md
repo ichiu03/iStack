@@ -1083,13 +1083,24 @@ process calls the engine.
   `Merges` (`conductor/merges.ts`) looks at the store every 5 s for tickets in review whose PR a
   finished review shipped. It asks GitHub only about one it never looked at, one reviewed again
   since, or one due another look.
-- `readiness` reads everything from GitHub then: the done check (`evidence`), the default branch, and
-  last the PR. It merges only if all of this holds: the PR is open, not a draft, from the branch the
-  ticket's run opened it on, into the default branch, its head is the one the review shipped and the
-  done check read, the guard passed (not merely for want of `tests-approved`), the done check
-  passed, and GitHub says `MERGEABLE` with `CLEAN` or `HAS_HOOKS`. `UNSTABLE` (a check that isn't
-  required fails or still runs) waits too. The done check's flags, such as a criterion without
-  proof, don't hold a merge up; the report shows them. Nor does the ticket's risk.
+- `readiness` reads everything from GitHub then: the done check (`evidence`), the default branch, the
+  PR's files, its issue, and last the PR. It merges only if all of this holds: the PR is open, not a
+  draft, from the branch the ticket's run opened it on, into the default branch, its head is the one
+  the review shipped and the done check read, the guard passed (not merely for want of
+  `tests-approved`), the done check passed, and GitHub says `MERGEABLE` with `CLEAN` or `HAS_HOOKS`.
+  `UNSTABLE` (a check that isn't required fails or still runs) waits too. The done check's flags,
+  such as a criterion without proof, don't hold a merge up; the report shows them.
+- A review counts only for the branch it judged the PR against (`reviews.base`, migration 8): moved to
+  another base with the same head, a PR brings other changes. The review watch then withdraws the
+  review, stops one still running, and reviews that head again. A review from before the column
+  isn't paid for again, and its PR is the user's to merge.
+- The guard's status isn't taken at its word, since a workflow the PR brings could post one. By the
+  guard's own rule (`protectedChanges` in `ci/test-guard.ts`) on the files GitHub lists, a PR with
+  protected changes merges only while `tests-approved` is on it and a person put it there last. Which
+  commit they approved is still only the guard's to say. A PR of 3000 files or more, GitHub's limit
+  for that list, waits.
+- A ticket with `risk:high`, or no `risk:` label it knows, waits for the user (`docs/vision.md`), and so
+  does one whose issue was closed or lost `status:triage`, by the store or by GitHub now.
 - So nothing is merged while automatic reviews are off or paused. The setting's answer says so
   (`held`).
 - The command is `gh pr merge <n> --merge --match-head-commit <head> -R <repo>`: never `--admin` or
@@ -1098,8 +1109,9 @@ process calls the engine.
   file's lock, so once a write of `off` has ended no merge starts.
 - Once: a merge is written in `merges` (migration 8, one row per PR) as `merging` in the claim's
   transaction, before gh is asked. From then on only what GitHub shows of the PR ends it, whichever
-  engine looks and whatever gh said: merged at that commit is `merged` for good and moves the
-  ticket; still open is `waiting` only when GitHub surely refused, or 2 minutes after it was asked
+  engine looks and whatever gh said: merged at that commit, within 2 minutes of being asked
+  (`mergedAt`), is `merged` for good and moves the ticket; merged later is the user's own, so the row
+  goes and the review watch moves the ticket; still open is `waiting` only when GitHub surely refused, or 2 minutes after it was asked
   (gh is killed after 1). So a crash or a timeout after GitHub took it never asks twice.
 - A PR it didn't merge keeps why, in plain words (`ghProblem` turns gh's errors into them, which hold
   the command and may hold paths). It is looked at again after 1 minute when GitHub couldn't be read
@@ -1110,15 +1122,20 @@ process calls the engine.
 - `POST /catch-up {reason?}` makes one (`CatchUp` in `api.ts`): `requested`, or `session_end` when the
   app quits. Nothing else does, so no PR ever costs one, and no model is asked. `GET /catch-up`
   answers the last one, and `POST /catch-up/seen {id}` notes that the user has seen it.
-- It covers the time since the last report the user has *seen*: an unread one's news is told again. An
-  empty `session_end` report never replaces an unread one.
+- It covers the time since the last report the user has *seen*: an unread one's news is told again. A
+  `session_end` report doesn't replace an unread one when nothing has happened since that was made:
+  no ticket moved, no run ended, reviews didn't pause and nothing was spent.
 - What happened comes from `moves` (migration 8: every change of a ticket's state, written by
   `setState`; a ticket from before has one, to the state it was in) and the attempts that ended. A
   merge is iStack's when `merges` has what it went by, kept from the moment it merged. The dollars are
   what the repo's runs and reviews came to in all, less what they had when the last seen one was made.
 - Where things stand is the board's, with `readiness` run now on each reviewed PR (one at a time, 30 s
-  in all, 5 s at a session's end). What wasn't read in time is as last seen, and `stale` says so.
-- All its text goes through `scrub`: no path of this Mac, nothing shaped like a secret, no raw gh error.
+  in all, 5 s at a session's end). What wasn't read in time is told as of iStack's last look, from the
+  review's notes and the `merges` row, and `stale` says so. It is made without `agents.yaml` too.
+- While reviews are paused, a PR that needs one waits for the user (`for: "resume"`).
+- All its text goes through `scrub`: nothing shaped like a secret, nor this Mac's home folder. What iStack
+  or a run said also goes through `told`: no local path, raw gh error, or agent or model id. Text from
+  GitHub, such as a title, keeps its paths: it is public. The routes' errors are plain too (`plainly`).
 
 ## Invariants and boundaries
 - Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the

@@ -599,11 +599,14 @@ export interface CatchUpStopped extends CatchUpTicket {
 
 /**
  * What waits for the user now: their `yes` to start, a look at why it `stopped`, a finished PR to
- * `check`, or the `tests-approved` `label`, which only they may add.
+ * `check`, the `tests-approved` `label`, which only they may add, or a press of Resume reviews
+ * (`resume`): automatic reviews are paused, so its PR isn't reviewed.
  */
 export interface CatchUpWaiting extends CatchUpTicket {
-  for: "yes" | "stopped" | "check" | "label";
+  for: "yes" | "stopped" | "check" | "label" | "resume";
   why: string;
+  /** For `check` and `label`: what the done check found wanting or flagged; else empty. */
+  notes: string[];
   /** For `check` and `label`: why the engine hasn't merged it; else null. */
   not_merged: string | null;
 }
@@ -635,7 +638,10 @@ export interface CatchUp {
   /** Dollars (API list-price equivalent) of runs and reviews: in the period, and today. */
   spent: { usd: number; today_usd: number; daily_limit_usd: number | null };
   auto_merge: AutoMergeSetting;
-  /** Set when GitHub couldn't be read, or not in time: some of this is as the engine last saw it. */
+  /**
+   * What couldn't be read, in plain words: GitHub, or not in time, so some of this is as the engine
+   * last saw it; or the project's settings, so its daily limit is missing. Else null.
+   */
   stale: string | null;
 }
 
@@ -751,7 +757,7 @@ export interface AlfredCancel {
  *   turning it off has answered, no merge starts; one already with GitHub still ends
  * - GET catchUp: CatchUpAnswer, the last report made, also after a restart. POST catchUp {reason?}:
  *   CatchUpAnswer. Makes one, `requested` unless `session_end`, which waits less long for GitHub.
- *   An empty `session_end` report never replaces one the user hasn't seen: that one is answered.
+ *   As a session ends, one the user hasn't seen stays, and is answered, if nothing happened since.
  *   Until a report is seen, the next one covers its period too
  * - POST catchUpSeen {id}: CatchUpAnswer. The user has seen that report; 404 for an unknown one
  * - GET `${ledgerReport}?window=7d|30d|all`: LedgerReport; 500 with the reader's error, naming

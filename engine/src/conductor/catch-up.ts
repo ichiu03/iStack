@@ -24,12 +24,22 @@ import {
 } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import { readRunLimits } from "../registry.ts";
-import { plain } from "../review/plain.ts";
+import { BLOCK, plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
 import { plainNames, readBoard } from "./board.ts";
+import type { Made } from "./catch-up-rows.ts";
 import { dayStart } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
-import { autoMergeSetting, type Readiness, readiness } from "./merges.ts";
+import type { MergeRow } from "./merge-rows.ts";
+import {
+  autoMergeSetting,
+  LABEL_WHY,
+  type Readiness,
+  readiness,
+  SETTLE_MS,
+  waitsForLabel,
+  withdrawn,
+} from "./merges.ts";
 import type { RoutingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import type { TicketStore } from "./store.ts";
@@ -47,18 +57,36 @@ export interface CatchUpDeps {
 
 /** How long a report waits for GitHub: less as the app quits. */
 const GITHUB_MS: Record<CatchUpReason, number> = { requested: 30_000, session_end: 5_000 };
+const NO_SETTINGS =
+  "The project's settings (agents.yaml) couldn't be read, so its daily limit isn't shown.";
 const NOT_READ = "GitHub couldn't be read in time, so some of this is as iStack last saw it.";
 
-/** An absolute path on this Mac, or one from the home folder; never part of a link. */
-const LOCAL_PATH =
-  /(?<![\w:/.~])(?:~|\/(?:Users|home|private|var|tmp|opt|usr|etc|Library|Applications|Volumes))\/[^\s"'`;,)]+/g;
+/** A web link, which is kept, or an absolute path on this Mac or from the home folder. */
+const LINK_OR_PATH =
+  /(https?:\/\/[^\s"'`]+)|(?<![\w.~-])(?:file:\/\/)?(?:~|\/+(?:Users|home|private|var|tmp|opt|usr|etc|Library|Applications|Volumes))\/[^\s"'`;,)]+/g;
 
-/** Text for the user: no path of this Mac, nothing that looks like a secret, and gh's errors in words. */
-function scrub(text: string): string {
+/** The agent and model a text may name besides the registry's, which they may have left. */
+type Named = Parameters<typeof plainNames>[1];
+
+/**
+ * What iStack or a run said, such as why a run failed, for the user: agents and models named plainly,
+ * no path of this Mac, and gh's errors in words. Not for text from GitHub, such as a title: it is
+ * public, and may name such things.
+ */
+function told(text: string, input: RoutingInput, of?: Named): string {
   if (text.startsWith("Command failed")) return ghProblem(new Error(text)).why;
+  // Left whole, for `scrub` to hide: cut short, a secret may no longer look like one.
+  if (findSecret(text)) return text;
+  const home = text.replaceAll(homedir(), "~");
+  const named = plainNames(home, of ?? { agent: null, model: null, reason: "" }, input);
+  return plain(named, BLOCK).replace(LINK_OR_PATH, (_, link) => link ?? "a local file");
+}
+
+/** Any text for the user: nothing that looks like a secret, nor this Mac's home folder. */
+function scrub(text: string): string {
   const secret = findSecret(text);
   if (secret) return `(hidden: it holds what looks like ${secret})`;
-  return text.replaceAll(homedir(), "~").replace(LOCAL_PATH, "a local file");
+  return text.replaceAll(homedir(), "~");
 }
 
 /** `scrub` on all of a report's text but its links. */
@@ -95,10 +123,15 @@ function about(
   };
 }
 
-/** What the engine merged a PR by, if it did: also one the review watch saw merged first. */
-function proofOf(store: TicketStore, repo: string, pr: number | null) {
+/**
+ * What the engine merged a PR by, if it did. The review watch may have seen it merged `at` a time
+ * before the engine settled the merge it asked for: soon enough after, it is that one.
+ */
+function proofOf(store: TicketStore, repo: string, pr: number | null, at: string) {
   const row = pr === null ? undefined : store.merge(repo, pr);
-  return row?.state === "waiting" ? null : (row?.proof ?? null);
+  if (!row || row.state === "waiting") return null;
+  const soon = Date.parse(at) - Date.parse(row.claimed_at ?? "") <= SETTLE_MS;
+  return row.state === "merged" || soon ? row.proof : null;
 }
 
 /** The tickets merged in the period: by the engine, with what it went by, and by the user. */
@@ -110,7 +143,7 @@ function shipped({ store, board, tickets, since, until }: Reading) {
     const ticket = tickets.find((one) => one.number === number);
     if (!ticket) continue;
     const entry = { ...about(store, ticket), at };
-    const proof = proofOf(store, board.repo, entry.pr);
+    const proof = proofOf(store, board.repo, entry.pr, at);
     if (proof) merged.push({ ...entry, risk: ticket.risk, ...proof });
     else byUser.push(entry);
   }
@@ -118,16 +151,21 @@ function shipped({ store, board, tickets, since, until }: Reading) {
 }
 
 /** The tickets sent to the user in the period that are still with them. */
-function stopped({ store, board, since, until }: Reading): CatchUpStopped[] {
+function stopped({ store, input, board, since, until }: Reading): CatchUpStopped[] {
   const moves = store.moves(board.repo, since, until).filter((one) => one.state === "needs_user");
   return board.tickets.flatMap((ticket) => {
     const at = moves.findLast((one) => one.number === ticket.number)?.at;
     if (ticket.state !== "needs_user" || !at) return [];
-    return [{ ...about(store, ticket), at, why: whyStopped(ticket) }];
+    return [{ ...about(store, ticket), at, why: whyStopped(store, ticket, input) }];
   });
 }
 
-const whyStopped = ({ reason }: BoardTicket) => reason ?? "it was sent to you, with no reason kept";
+/** Why a ticket was sent to the user, which dropped its route: its last run still names its agent. */
+function whyStopped(store: TicketStore, ticket: BoardTicket, input: RoutingInput): string {
+  const { agent = null, model = null } = store.attempts(ticket.repo, ticket.number).at(-1) ?? {};
+  const why = ticket.reason ?? "it was sent to you, with no reason kept";
+  return told(why, input, { agent, model, reason: ticket.route?.reason ?? "" });
+}
 
 const FAILED: readonly RunOutcome[] = ["failed", "killed", "orphaned", "unstarted"];
 
@@ -142,9 +180,11 @@ function ended({ store, tickets, since, until }: Reading) {
   return runs.sort((a, b) => a.at.localeCompare(b.at));
 }
 
-function whyFailed({ reason }: Attempt, { route }: RoutedTicket, input: RoutingInput): string {
+/** Why a run failed; its ticket's route, which may be gone or another by now, only adds names. */
+function whyFailed(run: Attempt, { route }: RoutedTicket, input: RoutingInput): string {
+  const { agent, model, reason } = run;
   const why = reason ?? "it ended without saying why";
-  return plain(route ? plainNames(why, route, input) : why);
+  return told(why, input, { agent, model, reason: route?.reason ?? "" });
 }
 
 /** Whether a ticket's PR is finished and the user's to look at: by what GitHub shows, if it was read. */
@@ -156,61 +196,136 @@ function finished(ticket: BoardTicket, live: Readiness | undefined): boolean {
   return live && !ticket.run?.ci ? live.page.done : ready;
 }
 
-/** Why the engine hasn't merged a PR that is ready for the user. */
-function notMerged(reading: Reading, { number, pr }: BoardTicket): string {
-  const { store, board, auto, live } = reading;
-  const now = live.get(number);
-  if (now?.label) return `Not merged: ${now.why}.`;
-  if (auto.auto_merge === "off")
-    return "Merging by itself is off, so it waits for you to merge it.";
-  if (auto.held) return auto.held;
-  if (now)
-    return now.why ? `Not merged: ${now.why}.` : "It passed everything: iStack merges it next.";
-  const kept = pr === null ? undefined : store.merge(board.repo, pr)?.why;
-  return kept ? `Not merged: ${kept}.` : "iStack hasn't checked it on GitHub yet.";
+/** When iStack looks at a PR again, on this Mac's clock. */
+const clockTime = (at: string) =>
+  new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+
+/** What came of asking GitHub to merge a PR at its reviewed head, if it was and it hasn't merged it. */
+function asked(row: MergeRow | undefined): string | null {
+  if (row?.state === "merging") {
+    return "iStack asked GitHub to merge it and is waiting for the answer.";
+  }
+  if (row?.state !== "waiting" || !row.claimed_at) return null;
+  return `iStack asked GitHub to merge it, but it didn't: ${row.why}. iStack tries again at ${clockTime(row.next_at)}.`;
+}
+
+/** Why the engine hasn't merged a PR while it may: what GitHub shows, else what it last kept. */
+function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined): string {
+  const now = reading.live.get(ticket.number);
+  // What came of asking GitHub is told as that, not as why it wasn't asked.
+  const kept = row?.claimed_at ? null : row?.why;
+  const why = now ? now.why : (withdrawn(ticket.github) ?? kept);
+  if (why) return `Not merged: ${why}.`;
+  const next = now
+    ? "It passed everything: iStack merges it next."
+    : "iStack hasn't checked it on GitHub yet.";
+  return asked(row) ?? next;
+}
+
+/** Why a PR that is ready for the user isn't merged. */
+function notMerged(reading: Reading, ticket: BoardTicket, label: boolean): string {
+  const { auto } = reading;
+  const row = mergeRow(reading, ticket);
+  if (row?.state !== "merging") {
+    const why = reading.live.get(ticket.number)?.why ?? row?.why ?? LABEL_WHY;
+    if (label) return `Not merged: ${why}.`;
+    if (auto.auto_merge === "off")
+      return "Merging by itself is off, so it waits for you to merge it.";
+    if (auto.held) return auto.held;
+  }
+  return asked(row?.state === "merging" ? row : undefined) ?? stuck(reading, ticket, row);
+}
+
+/** What the engine last kept of merging a PR, if it is about the commit GitHub shows, or reviewed. */
+function mergeRow({ store, board, live }: Reading, { number, pr }: BoardTicket) {
+  const row = pr === null ? undefined : store.merge(board.repo, pr);
+  const head = live.get(number)?.page.pr.head ?? store.latestReview(board.repo, number)?.head;
+  return row?.head === head ? row : undefined;
+}
+
+/** CI on a finished PR's head: as GitHub shows it, or as it last was. */
+function ciWord({ run }: BoardTicket, live: Readiness | undefined): string {
+  if (!live) return `CI ${run?.ci?.passed ? "passed" : "failed"} when iStack last looked`;
+  const { state } = live.page.ci;
+  if (state === "success") return "CI passed";
+  return state === "failure" ? "CI failed" : "CI hasn't finished";
 }
 
 /** Why a finished PR is the user's to look at. */
-function whyCheck({ run }: BoardTicket): string {
-  if (run?.review?.done || !run?.ci) return "Its checks and its review passed.";
-  return run.ci.passed
-    ? "CI passed. Nobody reviewed it: automatic reviews are off."
-    : "CI failed. Nobody reviewed it: automatic reviews are off.";
+function whyCheck({ store }: Reading, ticket: BoardTicket, live: Readiness | undefined): string {
+  const { repo, number, run } = ticket;
+  // While reviews are on, CI's result isn't kept, and only the done check finishes a PR.
+  if (live ? live.page.done : run?.review?.done || !run?.ci) {
+    return `Its checks and its review passed${live ? "" : " when iStack last looked"}.`;
+  }
+  const review = store.latestReview(repo, number);
+  const head = live?.page.pr.head ?? run?.ci?.head;
+  const ci = ciWord(ticket, live);
+  return review?.head === head && !review?.stale
+    ? `${ci}. Its review passed, but the done check didn't.`
+    : `${ci}. Nobody reviewed it: automatic reviews are off.`;
 }
+
+/** The done check's flag on a PR that waits for the label, as a review's notes keep it. */
+const LABEL_NOTE = /^needs your test approval:/;
 
 /** A ticket whose PR is finished: for the user to check, or to label. */
 function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
-  const label = reading.live.get(ticket.number)?.label === true;
+  const now = reading.live.get(ticket.number);
+  const notes = now ? [...now.page.reasons, ...now.page.flags] : (ticket.run?.review?.notes ?? []);
+  // Unread, by the engine's last look: at merging it, else at whether it is done.
+  const last = mergeRow(reading, ticket);
+  const waited = last?.why ? waitsForLabel(last.why) : notes.some((note) => LABEL_NOTE.test(note));
+  const label = now ? now.label : waited;
   return {
     ...about(reading.store, ticket),
     for: label ? "label" : "check",
     why: label
-      ? "It changes existing tests. Only you can add the tests-approved label."
-      : whyCheck(ticket),
-    not_merged: notMerged(reading, ticket),
+      ? `It ${now ? "changes" : "changed"} existing tests or checks${now ? "" : " when iStack last looked"}. Only you can add the tests-approved label.`
+      : whyCheck(reading, ticket, now),
+    notes,
+    not_merged: notMerged(reading, ticket, label),
   };
 }
 
+/** Whether a PR in review can't go on until the user resumes automatic reviews. */
+function held({ board, live }: Reading, { number, state, run }: BoardTicket): boolean {
+  const open = (live.get(number)?.state ?? "OPEN") === "OPEN";
+  return board.reviews.state === "paused" && state === "in_review" && open && !run?.review;
+}
+
+/** Why automatic reviews are paused. */
+const pausedWhy = ({ board, input }: Reading) =>
+  told(board.reviews.why ?? "no reason was kept", input);
+
 function waiting(reading: Reading): CatchUpWaiting[] {
-  const { store, board, live } = reading;
+  const { store, input, board, live } = reading;
   return board.tickets.flatMap((ticket): CatchUpWaiting[] => {
     if (finished(ticket, live.get(ticket.number))) return [toCheck(reading, ticket)];
+    const entry = { ...about(store, ticket), notes: [], not_merged: null };
+    if (held(reading, ticket)) {
+      const why = `Its review waits: automatic reviews are paused (${pausedWhy(reading)}). Resume them.`;
+      return [{ ...entry, for: "resume", why }];
+    }
     if (ticket.category !== "needs_yes") return [];
-    const entry = { ...about(store, ticket), not_merged: null };
-    return ticket.state === "needs_user"
-      ? [{ ...entry, for: "stopped", why: whyStopped(ticket) }]
-      : [{ ...entry, for: "yes", why: ticket.waiting?.why ?? "It waits for your yes." }];
+    if (ticket.state === "needs_user") {
+      return [{ ...entry, for: "stopped", why: whyStopped(store, ticket, input) }];
+    }
+    const why = told(ticket.waiting?.why ?? "It waits for your yes.", input);
+    return [{ ...entry, for: "yes", why }];
   });
 }
 
 /** Where an approved ticket is. */
-function starting({ start }: BoardTicket): string {
+function starting({ start }: BoardTicket, input: RoutingInput): string {
   if (!start) return "Approved. It starts when you press Run.";
-  return start.why ? `Approved. Waiting: ${scrub(start.why)}.` : "Approved. It is about to start.";
+  return start.why
+    ? `Approved. Waiting: ${told(start.why, input)}.`
+    : "Approved. It is about to start.";
 }
 
 /** Where a PR in review that isn't finished is. */
-function reviewing({ run }: BoardTicket, live: Readiness | undefined): string {
+function reviewing({ run }: BoardTicket, live: Readiness | undefined, input: RoutingInput): string {
   if (live && live.state !== "OPEN") {
     return `Its PR is ${live.state.toLowerCase()} on GitHub; iStack is about to note it.`;
   }
@@ -221,22 +336,23 @@ function reviewing({ run }: BoardTicket, live: Readiness | undefined): string {
   }
   if (review) return "Its PR is being reviewed.";
   return review_wait
-    ? `Its PR's review waits: ${scrub(review_wait)}.`
+    ? `Its PR's review waits: ${told(review_wait, input)}.`
     : "Its PR waits for CI and a review.";
 }
 
-function doing(ticket: BoardTicket, live: Readiness | undefined): string {
+function doing(ticket: BoardTicket, live: Readiness | undefined, input: RoutingInput): string {
   if (ticket.state === "running") return "A run is going.";
-  return ticket.state === "approved" ? starting(ticket) : reviewing(ticket, live);
+  return ticket.state === "approved" ? starting(ticket, input) : reviewing(ticket, live, input);
 }
 
-function working({ store, board, live }: Reading): CatchUpWorking[] {
+function working(reading: Reading): CatchUpWorking[] {
+  const { store, input, board, live } = reading;
   return board.tickets.flatMap((ticket) => {
     const now = live.get(ticket.number);
     const going = ticket.category === "working" || ticket.category === "ready";
-    if (!going || finished(ticket, now)) return [];
+    if (!going || finished(ticket, now) || held(reading, ticket)) return [];
     const model = ticket.run?.model ?? ticket.model;
-    return [{ ...about(store, ticket), model, doing: doing(ticket, now) }];
+    return [{ ...about(store, ticket), model, doing: doing(ticket, now, input) }];
   });
 }
 
@@ -278,8 +394,17 @@ async function look(store: TicketStore, { repo, gh }: CatchUpDeps, ms: number) {
 
 type Parts = Pick<CatchUp, "merged" | "shipped" | "stopped" | "failed" | "waiting" | "working">;
 
+/** What happened in a report's period besides what its lists show. */
+interface Period {
+  empty: boolean;
+  /** No report the user has seen comes before it. */
+  first: boolean;
+  /** Automatic reviews paused in it, and still are. */
+  paused: boolean;
+}
+
 /** The report's one line. */
-function summed(parts: Parts, usd: number, { empty, first }: { empty: boolean; first: boolean }) {
+function summed(parts: Parts, usd: number, { empty, first, paused }: Period) {
   const { merged, shipped: byUser, waiting: yours, working: going } = parts;
   const now = [
     ...count(yours.length, "waits for you", "wait for you"),
@@ -294,10 +419,28 @@ function summed(parts: Parts, usd: number, { empty, first }: { empty: boolean; f
     ...count(byUser.length, "merged by you", "merged by you"),
     ...count(parts.stopped.length, "stopped", "stopped"),
     ...count(parts.failed.length, "run failed", "runs failed"),
+    ...(paused ? ["automatic reviews paused"] : []),
   ];
   const news = happened.length ? happened : ["Nothing shipped, stopped or failed"];
   return `${[...news, ...now, `$${usd.toFixed(2)} spent`].join("; ")}.`;
 }
+
+/** The least dollars that show as spent. */
+const CENT = 0.005;
+
+/** Whether anything happened after the report `last`: a move, a run's end, a pause, money spent. */
+function quiet(now: Reading, last: Made | undefined): boolean {
+  const { store, board, until } = now;
+  if (pausedSince(now, last?.made_at ?? null)) return false;
+  const since = last?.made_at ?? null;
+  const spent = store.spentInAll(board.repo) - (last?.spent ?? 0);
+  const news = ended({ ...now, since }).length + store.moves(board.repo, since, until).length;
+  return spent < CENT && !news;
+}
+
+/** Whether automatic reviews are paused, and only since then. */
+const pausedSince = ({ store, board }: Reading, since: string | null) =>
+  board.reviews.state === "paused" && (store.reviewsPausedAt(board.repo) ?? "") > (since ?? "");
 
 /** Makes a report and keeps it; answers the one that then stands (api.ts, `POST catchUp`). */
 export async function makeCatchUp(
@@ -312,7 +455,7 @@ export async function makeCatchUp(
   const now = deps.now();
   const board = await readBoard(store, repo, input, registryFile, now);
   const auto = await autoMergeSetting(store, repo, deps);
-  const { daily_cap_usd } = await readRunLimits(registryFile);
+  const limits = await readRunLimits(registryFile).catch(() => null);
   const last = store.caughtUp(repo);
   const since = last?.made_at ?? null;
   const until = now.toISOString();
@@ -333,17 +476,26 @@ export async function makeCatchUp(
   };
   const inAll = store.spentInAll(repo);
   const usd = Math.max(0, inAll - (last?.spent ?? 0));
-  const empty = usd < 0.005 && !runs.length && !store.moves(repo, since, until).length;
+  const empty = quiet(reading, last);
+  const paused = pausedSince(reading, since);
   const made: CatchUp = scrubbed({
     ...{ id: randomUUID(), reason, since, made_at: until, seen: false, empty },
-    summary: summed(parts, usd, { empty, first: since === null }),
+    summary: summed(parts, usd, { empty, first: since === null, paused }),
     ...parts,
-    spent: { usd, today_usd: store.spentSince(dayStart(now)), daily_limit_usd: daily_cap_usd },
-    ...{ auto_merge: auto, stale },
+    spent: {
+      usd,
+      today_usd: store.spentSince(dayStart(now)),
+      daily_limit_usd: limits?.daily_cap_usd ?? null,
+    },
+    ...{
+      auto_merge: auto,
+      stale: [stale, limits ? null : NO_SETTINGS].filter(Boolean).join(" ") || null,
+    },
   });
   return store.transaction(() => {
     const unread = store.lastCatchUp(repo);
-    if (reason === "session_end" && empty && unread && !unread.seen) return unread;
+    const same = () => quiet(reading, store.lastMade(repo));
+    if (reason === "session_end" && unread && !unread.seen && same()) return unread;
     store.keepCatchUp(repo, made, inAll);
     return made;
   });

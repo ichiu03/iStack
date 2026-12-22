@@ -11,9 +11,10 @@ import {
   mergeWorld,
   NEEDS_LABEL,
 } from "../../test-support/merge-world.ts";
-import { answer, hanging, PR, switchReviews } from "../../test-support/review-world.ts";
-import { ROUTES } from "../src/api.ts";
+import { answer, hanging, PR, switchReviews, TICKET } from "../../test-support/review-world.ts";
+import { ROUTES, type Ticket } from "../src/api.ts";
 import { SETTLE_MS } from "../src/conductor/merges.ts";
+import type { ReviewInput } from "../src/review/port.ts";
 import { withLock } from "../src/settings.ts";
 
 const FLOW = { timeout: 60_000 };
@@ -206,6 +207,197 @@ describe("what it merges", FLOW, () => {
   });
 });
 
+/** Replaces the review of the PR's head with one like it, judged against `base`. */
+const judgedAgainst = (base: string | null) =>
+  m.w.inStore((store) => {
+    const had = store.latestReview(FAKE_REPO, TICKET);
+    if (!had?.result) throw new Error("not reviewed");
+    const { repo, number, head, attempt, pr, adapter, owner_pid, owner_started, started_at } = had;
+    const review = { repo, number, head, attempt, pr, adapter, owner_pid, owner_started };
+    store.startReview({ ...review, started_at, base }, 0);
+    const end = { result: had.result, comment: "", usd: 0, ended_at: started_at };
+    store.endReview({ ...review, started_at }, end);
+  });
+
+/** Changes something, waits out the last look, and answers why the PR then isn't merged. */
+async function whyNot(change: () => unknown) {
+  await change();
+  m.pass(5 * MINUTE);
+  await m.merges.poll();
+  leftAlone();
+  return m.row()?.why;
+}
+
+describe("what the review judged", FLOW, () => {
+  const goesInto = (baseRefName: string) => {
+    Object.assign(m.w.github.pr, { baseRefName });
+    m.github.view.baseRefName = baseRefName;
+  };
+
+  it("is only the change to the branch it went into: moved to main, it is reviewed again", async () => {
+    const diffs: string[] = [];
+    const ship = async ({ pr }: ReviewInput) => {
+      diffs.push(await readFile(pr.diff, "utf8"));
+      return answer("ship");
+    };
+    m = await mergeWorld([ship, ship]);
+    const parent = await m.w.push({ "unreviewed.md": "x\n" });
+    m.w.github.git("update-ref", "refs/heads/parent", parent);
+    await m.w.push({ "small.md": "x\n" });
+    goesInto("parent");
+    await m.w.review();
+    expect(diffs[0]).toContain("small.md");
+    expect(diffs[0]).not.toContain("unreviewed.md");
+
+    await m.set("on");
+    const why = "no finished review has passed it as a change to main";
+    expect(await whyNot(() => goesInto("main"))).toBe(why);
+    await m.w.review();
+    expect(diffs[1]).toContain("unreviewed.md");
+    m.pass(5 * MINUTE);
+    await m.merges.poll();
+    expect(m.state()).toBe("merged");
+  });
+
+  it("stops a review of a PR that is moved to another branch, and starts again", async () => {
+    const { hang, reviewing } = hanging();
+    m = await mergeWorld([hang, answer("ship")]);
+    m.w.github.git("update-ref", "refs/heads/parent", "refs/heads/main");
+    goesInto("parent");
+    const first = m.w.reviews.poll();
+    await reviewing;
+    await first;
+    goesInto("main");
+    await m.w.review(); // stops it
+    await m.w.review();
+    expect(m.seen.map(({ pr }) => pr.baseRef)).toEqual(["parent", "main"]);
+    expect(m.w.inStore((store) => store.latestReview(FAKE_REPO, TICKET)?.base)).toBe("main");
+  });
+
+  it("is looked at again as it asks for the merge", async () => {
+    await ready();
+    m.github.before = async (args) => {
+      if (lastRead(args)) judgedAgainst("parent");
+    };
+    await m.merges.poll();
+    leftAlone();
+  });
+
+  it("is unknown for a review from before it was kept: not merged, nor paid for again", async () => {
+    await ready();
+    expect(await whyNot(() => judgedAgainst(null))).toMatch(
+      /^its review is from before iStack kept/,
+    );
+    await m.w.review();
+    expect(m.seen).toHaveLength(1);
+  });
+});
+
+describe("what only the user may merge", FLOW, () => {
+  it("is a PR that changes what the guard protects without their label, whatever its status", async () => {
+    await ready();
+    const { github } = m;
+    const files = (...list: [string, string, string?][]) => {
+      github.files = list.map(([status, filename, previous_filename]) => ({
+        ...{ status, filename, previous_filename },
+      }));
+    };
+    const label = (type: string) => {
+      const at = `2026-12-2${github.events.length}T00:00:00Z`;
+      const name = "tests-approved";
+      github.events.push({ event: "labeled", label: { name }, actor: { type }, created_at: at });
+      github.view.labels = [{ name }];
+    };
+    const wants = /only you may approve, so it waits for your tests-approved label$/;
+    const cases: [string, string, string?][] = [
+      ["added", ".github/workflows/spoof.yml"],
+      ["modified", "ci/test-guard.ts"],
+      ["modified", "engine/test/a.test.ts"],
+      ["changed", "engine/test/a.test.ts"],
+      ["removed", "engine/test/a.test.ts"],
+      ["renamed", "engine/src/a.ts", "engine/test/a.test.ts"],
+    ];
+    for (const one of cases) {
+      expect(await whyNot(() => files(["modified", "docs/a.md"], one))).toMatch(wants);
+    }
+    expect(await whyNot(() => label("Bot"))).toMatch(wants); // a workflow's token can add it
+    expect((await m.catchUp()).waiting).toMatchObject([
+      { for: "label", not_merged: expect.stringMatching(/tests-approved label\.$/) },
+    ]);
+    label("User");
+    expect(await whyNot(() => Object.assign(github.view, { labels: [] }))).toMatch(wants);
+
+    label("User");
+    m.pass(5 * MINUTE);
+    await m.merges.poll();
+    expect(m.state()).toBe("merged");
+  });
+
+  it("isn't one that only adds tests; one with more files than GitHub lists is", async () => {
+    await ready();
+    const many = Array.from({ length: 3000 }, (_, i) => ({ status: "added", filename: `${i}.md` }));
+    const why = await whyNot(() => Object.assign(m.github, { files: many }));
+    expect(why).toMatch(/^it changes more files than GitHub lists/);
+    m.github.files = [{ status: "added", filename: "engine/test/new.test.ts" }];
+    m.pass(5 * MINUTE);
+    await m.merges.poll();
+    expect(m.state()).toBe("merged");
+  });
+
+  it("is a high-risk ticket's, or one of no known risk, and the report says so", async () => {
+    await ready();
+    const { issue } = m.w.github;
+    const others = issue.labels.filter((label) => !label.startsWith("risk:"));
+    const risk = (...labels: string[]) => {
+      issue.labels = [...others, ...labels];
+    };
+    const high = "it is high risk, so it waits for you";
+    expect(await whyNot(() => risk("risk:high"))).toBe(high);
+    expect((await m.catchUp()).waiting).toMatchObject([
+      { for: "check", not_merged: `Not merged: ${high}.` },
+    ]);
+    expect(await whyNot(() => risk())).toMatch(/^its ticket has no risk label/);
+    risk("risk:medium");
+    m.pass(5 * MINUTE);
+    await m.merges.poll();
+    expect(m.state()).toBe("merged");
+  });
+
+  it("is a ticket's that was closed on GitHub, or lost its label, synced or not", async () => {
+    await ready();
+    const { issue } = m.w.github;
+    const { labels } = issue;
+    const closed = "its ticket was closed on GitHub";
+    expect(await whyNot(() => Object.assign(issue, { state: "CLOSED" }))).toBe(closed);
+    const bare = () => Object.assign(issue, { state: "OPEN", labels: ["risk:low"] });
+    expect(await whyNot(bare)).toMatch(/no longer has the status:triage label/);
+
+    Object.assign(issue, { state: "CLOSED", labels });
+    await m.w.post(ROUTES.conductorSync);
+    const calls = m.github.calls.length;
+    await whyNot(() => {});
+    expect(m.github.calls).toHaveLength(calls); // the store says so: nothing is asked
+    issue.state = "OPEN";
+    expect((await m.catchUp()).waiting).toMatchObject([{ not_merged: `Not merged: ${closed}.` }]);
+    await m.w.post(ROUTES.conductorSync);
+
+    // Synced as closed while it was being looked at.
+    m.github.before = async (args) => {
+      if (!lastRead(args)) return;
+      m.w.inStore((store) => {
+        const { state, created_at, updated_at, ...facts } = store.ticket(
+          FAKE_REPO,
+          TICKET,
+        ) as Ticket;
+        store.upsert({ ...facts, github: "closed" }, m.now());
+      });
+    };
+    m.pass(5 * MINUTE);
+    await m.merges.poll();
+    leftAlone();
+  });
+});
+
 describe("turning it off", FLOW, () => {
   it("stops a merge that was about to start", async () => {
     await ready();
@@ -368,6 +560,29 @@ describe("once, whatever happens", FLOW, () => {
     await m.merges.poll();
     expect(m.asked()).toHaveLength(3);
     expect(m.state()).toBe("in_review");
+  });
+
+  it("credits the user with their own merge, made long after one GitHub never took", async () => {
+    await ready();
+    m.github.merge = async () => {
+      m.offline();
+      throw Object.assign(new Error("Command failed: gh pr merge"), { killed: true });
+    };
+    await m.merges.poll();
+    m.pass(60 * MINUTE);
+    await m.merges.poll();
+    expect(m.row()?.state).toBe("merging");
+
+    m.w.github.merge(); // from their phone
+    m.online();
+    await m.w.review(); // the review watch sees it first
+    const early = await m.catchUp();
+    expect(early).toMatchObject({ merged: [], shipped: [{ number: TICKET }] });
+    m.pass(MINUTE);
+    await m.merges.poll();
+    expect(m.row()).toBeUndefined();
+    expect(m.state()).toBe("merged");
+    expect(await m.catchUp()).toMatchObject({ merged: [], shipped: [{ number: TICKET }] });
   });
 
   it("leaves one the user merged at a later commit to the review watch, as the user's", async () => {

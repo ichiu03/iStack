@@ -27,6 +27,12 @@ export interface Move extends TicketKey {
   at: string;
 }
 
+/** When a report was made, and what the repo's runs and reviews had come to by then. */
+export interface Made {
+  made_at: string;
+  spent: number;
+}
+
 export interface CatchUpStore {
   noteMove(move: Move): void;
   /** The repo's moves after `since` (null: from the first) up to `until`, in order. */
@@ -36,7 +42,9 @@ export interface CatchUpStore {
   /** The last report made. */
   lastCatchUp(repo: string): CatchUp | undefined;
   /** When the last report the user has seen was made, and what had been spent by then. */
-  caughtUp(repo: string): { made_at: string; spent: number } | undefined;
+  caughtUp(repo: string): Made | undefined;
+  /** The same of the last report made, seen or not. */
+  lastMade(repo: string): Made | undefined;
   keepCatchUp(repo: string, report: CatchUp, spent: number): void;
   /** Notes that the user has seen a report; false when there is none of that id. */
   seeCatchUp(repo: string, id: string, at: string): boolean;
@@ -54,6 +62,9 @@ export function catchUpStore(db: DatabaseSync): CatchUpStore {
   );
   const last = db.prepare(
     "SELECT report, seen_at FROM catch_ups WHERE repo = :repo ORDER BY rowid DESC LIMIT 1",
+  );
+  const made = db.prepare(
+    "SELECT made_at, spent FROM catch_ups WHERE repo = :repo ORDER BY rowid DESC LIMIT 1",
   );
   const seen = db.prepare(
     `SELECT made_at, spent FROM catch_ups WHERE repo = :repo AND seen_at IS NOT NULL
@@ -75,7 +86,8 @@ export function catchUpStore(db: DatabaseSync): CatchUpStore {
       const row = last.get({ repo }) as { report: string; seen_at: string | null } | undefined;
       return row && { ...(JSON.parse(row.report) as CatchUp), seen: row.seen_at !== null };
     },
-    caughtUp: (repo) => seen.get({ repo }) as { made_at: string; spent: number } | undefined,
+    caughtUp: (repo) => seen.get({ repo }) as Made | undefined,
+    lastMade: (repo) => made.get({ repo }) as Made | undefined,
     keepCatchUp: (repo, report, usd) =>
       keep.run({
         ...{ id: report.id, repo, made_at: report.made_at, spent: usd },

@@ -30,13 +30,19 @@ export async function mergeWorld(
 ) {
   const clock = { ahead: 0 };
   const now = () => new Date(Date.now() + clock.ahead);
-  const { w } = await openedWorld(answers, { now, ...options });
+  const { w, seen } = await openedWorld(answers, { now, ...options });
   const github = {
     /** What GitHub says of merging the PR, on top of what review-world's says. */
     view: {
       ...{ isDraft: false, isCrossRepository: false, headRefName: BRANCH, baseRefName: "main" },
       mergeStateStatus: "CLEAN",
+      labels: [] as { name: string }[],
     },
+    /** The PR's changed files as GitHub lists them; null for what its branch really changes. */
+    files: null as { filename: string; previous_filename?: string; status: string }[] | null,
+    /** Who put labels on it, and when. */
+    events: [] as { event: string; label: { name: string }; actor: object; created_at: string }[],
+    mergedAt: null as string | null,
     guard: { state: "success", description: "No existing tests or checks changed." },
     calls: [] as string[][],
     /** Runs before each call: throws to fail it, or changes what it will find. */
@@ -48,6 +54,37 @@ export async function mergeWorld(
       w.github.merge();
     },
   };
+  // Also when a test merges it, as the user does: GitHub keeps when, in whole seconds.
+  const merge = w.github.merge.bind(w.github);
+  w.github.merge = () => {
+    merge();
+    github.mergedAt = `${now().toISOString().slice(0, 19)}Z`;
+  };
+  const STATUS: Record<string, string> = { A: "added", M: "modified", D: "removed" };
+  const changed = () => {
+    const lines = w.github.git("diff", "--name-status", "--no-renames", `main...${w.github.head}`);
+    return lines.split("\n").flatMap((line) => {
+      const [letter = "", filename] = line.split("\t");
+      return filename ? [{ filename, status: STATUS[letter] ?? "changed" }] : [];
+    });
+  };
+  const lists: Record<string, () => unknown[]> = {
+    [`pulls/${PR}/files`]: () => github.files ?? changed(),
+    [`issues/${PR}/events`]: () => github.events,
+  };
+  /** What GitHub answers a read. */
+  const read = async (args: string[]) => {
+    const path = args.at(-1)?.replace(`repos/${FAKE_REPO}/`, "").replace("?per_page=100", "") ?? "";
+    if (args[0] === "api" && lists[path]) return JSON.stringify([lists[path]()]);
+    const said = await w.github.gh(args);
+    if (args.some((arg) => arg.includes("mergeStateStatus"))) {
+      return JSON.stringify({ ...JSON.parse(said), mergedAt: github.mergedAt, ...github.view });
+    }
+    if (!args.at(-1)?.endsWith("/status")) return said;
+    return JSON.stringify({
+      statuses: [{ context: "test-guard", target_url: "", ...github.guard }],
+    });
+  };
   const gh: Gh = async (args) => {
     github.calls.push(args);
     await github.before(args);
@@ -55,14 +92,7 @@ export async function mergeWorld(
       await github.merge(args[args.indexOf("--match-head-commit") + 1] ?? "");
       return "";
     }
-    const said = await w.github.gh(args);
-    if (args.some((arg) => arg.includes("mergeStateStatus"))) {
-      return JSON.stringify({ ...JSON.parse(said), ...github.view });
-    }
-    if (!args.at(-1)?.endsWith("/status")) return said;
-    return JSON.stringify({
-      statuses: [{ context: "test-guard", target_url: "", ...github.guard }],
-    });
+    return read(args);
   };
   const newMerges = (deps: Partial<{ gh: Gh; pollMs: number }> = {}) => {
     const runner = new Runner({ ...w.runner.deps, gh: deps.gh ?? gh });
@@ -94,9 +124,22 @@ export async function mergeWorld(
     ((await ask(method, path, body)).body as CatchUpAnswer).report;
 
   return {
-    ...{ w, github, merges, newMerges, ask, set, now },
+    ...{ w, seen, gh, github, merges, newMerges, ask, set, now },
     port: () => (server.address() as AddressInfo).port,
     setting: async () => (await ask("GET", ROUTES.autoMerge)).body as AutoMergeSetting,
+    /** GitHub can't be reached, until it can again. */
+    offline() {
+      github.before = async () => {
+        throw new Error("dial tcp: no route to host");
+      };
+    },
+    online() {
+      github.before = async () => undefined;
+    },
+    /** test-guard asks for the user's label from now on. */
+    wantLabel() {
+      github.guard = NEEDS_LABEL;
+    },
     pass(ms: number) {
       clock.ahead += ms;
     },

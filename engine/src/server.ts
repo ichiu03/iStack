@@ -32,7 +32,7 @@ import { makeCatchUp } from "./conductor/catch-up.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
 import { evidence } from "./conductor/reviews.ts";
-import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
+import { type RoutingInput, requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
@@ -375,6 +375,27 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
 
 // Merging by itself, and the catch-up report.
 
+/**
+ * `handler`, answering a failure in plain words: the error itself may name this Mac's files, so only
+ * the engine's log has it.
+ */
+const plainly =
+  (what: string, handler: Handler): Handler =>
+  async (req, res, options, url) => {
+    try {
+      await handler(req, res, options, url);
+    } catch (error) {
+      console.error(`istack engine: ${what}:`, error);
+      send(res, 500, { error: `iStack couldn't ${what}. The engine's log says why.` });
+    }
+  };
+
+/** What a report names agents and models by: none of the registry's when it can't be read. */
+const NO_ROUTING: RoutingInput = {
+  table: { models: {}, strengths: {}, fallbackOnly: [], budgets: {}, rules: [] },
+  ...{ unavailable: new Map(), effort: "medium" },
+};
+
 const getAutoMerge: Handler = (_req, res, options) =>
   withStore(options.ticketsFile, async (store) => {
     send(res, 200, await autoMergeSetting(store, options.repo, options));
@@ -392,7 +413,11 @@ const postCatchUp: Handler = async (req, res, options) => {
   if (!CATCH_UP_REASONS.includes(reason as CatchUpReason)) {
     return send(res, 400, { error: `reason must be ${CATCH_UP_REASONS.join(" or ")}` });
   }
-  const deps = { ...options, input: await routing(options), now: () => clock(options) };
+  const deps = {
+    ...options,
+    input: await routing(options).catch(() => NO_ROUTING),
+    now: () => clock(options),
+  };
   await withStore(options.ticketsFile, async (store) => {
     const report = await makeCatchUp(store, reason as CatchUpReason, deps);
     send(res, 200, { report } satisfies CatchUpAnswer);
@@ -426,11 +451,14 @@ const HANDLERS: Record<string, Handler> = {
   [`PUT ${ROUTES.effort}`]: putOneOf("effort", EFFORTS, writeEffort, getEffort, "; never higher"),
   [`GET ${ROUTES.look}`]: getLook,
   [`PUT ${ROUTES.look}`]: putOneOf("look", LOOKS, writeLook, getLook),
-  [`GET ${ROUTES.autoMerge}`]: getAutoMerge,
-  [`PUT ${ROUTES.autoMerge}`]: putOneOf("auto_merge", ["on", "off"], writeAutoMerge, getAutoMerge),
-  [`GET ${ROUTES.catchUp}`]: getCatchUp,
-  [`POST ${ROUTES.catchUp}`]: postCatchUp,
-  [`POST ${ROUTES.catchUpSeen}`]: postCatchUpSeen,
+  [`GET ${ROUTES.autoMerge}`]: plainly("read that setting", getAutoMerge),
+  [`PUT ${ROUTES.autoMerge}`]: plainly(
+    "save that setting",
+    putOneOf("auto_merge", ["on", "off"], writeAutoMerge, getAutoMerge),
+  ),
+  [`GET ${ROUTES.catchUp}`]: plainly("read its last report", getCatchUp),
+  [`POST ${ROUTES.catchUp}`]: plainly("make a report", postCatchUp),
+  [`POST ${ROUTES.catchUpSeen}`]: plainly("mark that report as seen", postCatchUpSeen),
   [`GET ${ROUTES.ledgerReport}`]: ledgerView(buildReport),
   [`GET ${ROUTES.ledgerResults}`]: ledgerView(results),
   [`POST ${ROUTES.conductorSync}`]: postSync,
