@@ -39,7 +39,10 @@ export interface AlfredBridge {
   alfredRevise(revise: AlfredRevise): Promise<AlfredState>;
   alfredFile(file: AlfredFile): Promise<AlfredState>;
   alfredCancel(cancel: AlfredCancel): Promise<AlfredState>;
-  /** Starts the Mac's dictation in the focused field; false when it can't from here. */
+  /**
+   * Asks the Mac to dictate into the focused field; false when it can't from here. True is no
+   * promise that it started: the Mac doesn't say.
+   */
   dictate(): Promise<boolean>;
 }
 
@@ -92,6 +95,8 @@ export function alfredPart(host: AlfredHost): AlfredPart {
   let writes = 0;
   let reading: Promise<void> | null = null;
   let dictating = false;
+  /** Runs out when no words have come since the user pressed the microphone. */
+  let unheard: ReturnType<typeof setTimeout> | undefined;
   /** The request whose tickets the core was last told of, and how many. */
   let told = { request: null as string | null, filed: 0, ended: false };
 
@@ -325,20 +330,26 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     if (dictating) return;
     dictating = true;
     focusBar();
-    let started = false;
-    try {
-      started = await bridge.dictate();
-    } catch {
-      // Said by the hint.
-    }
+    clearTimeout(unheard);
+    now.hint = null;
+    const before = now.text;
+    const asked = await bridge.dictate().catch(() => false);
     dictating = false;
-    now.hint = started ? null : DICTATE_HINT;
+    // Words that come before the Mac's answer show it started.
+    if (!asked) showHint();
+    else if (now.text === before) unheard = setTimeout(showHint, UNHEARD_MS);
+    host.changed();
+  }
+
+  function showHint(): void {
+    now.hint = DICTATE_HINT;
     host.changed();
   }
 
   function type(text: string): void {
     now.text = text;
     now.hint = null;
+    clearTimeout(unheard);
     host.changed();
   }
 
@@ -401,6 +412,9 @@ export function alfredPart(host: AlfredHost): AlfredPart {
 
 /** How long File it waits when other drafts took the place of the ones on screen. */
 const UNREAD_MS = 1000;
+
+/** How long after the microphone is pressed, with no words yet, the shortcut shows instead. */
+const UNHEARD_MS = 3500;
 
 /** The engine keeps a request only while it runs. */
 const DROPPED = "Alfred lost this request when the engine restarted. Please ask again.";

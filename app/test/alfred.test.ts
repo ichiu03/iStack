@@ -946,6 +946,28 @@ test("C14: a button that can't start dictation says what to press, until the use
   expect(shown.bar.dictate.hint).not.toBeNull();
 });
 
+test("C14: when no words come after the microphone is pressed, the shortcut shows", async () => {
+  vi.useFakeTimers();
+  try {
+    const dictate = async (ms: number) => {
+      part.handle({ do: "dictate" });
+      await vi.advanceTimersByTimeAsync(ms);
+    };
+    await dictate(3_000);
+    expect(shown.bar.dictate.hint).toBeNull();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(shown.bar.dictate.hint).toMatch(/^If dictation didn't start, press the microphone key/);
+
+    await dictate(1_000); // pressed again: it has its time again
+    expect(shown.bar.dictate.hint).toBeNull();
+    part.handle({ do: "type", text: "Make" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(shown.bar.dictate.hint).toBeNull(); // the words came
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("the public note follows the repo", async () => {
   await drafted(draft("One"));
   expect(shown.alfred.publicNote).toBeNull();

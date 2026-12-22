@@ -47,9 +47,9 @@ export interface Sent {
   before: AlfredState | null;
 }
 
-/** What to press when a button can't start the Mac's dictation. */
+/** What to press when the button may not have started the Mac's dictation. */
 export const DICTATE_HINT =
-  "Press the microphone key, or Control twice, to dictate. " +
+  "If dictation didn't start, press the microphone key, or Control twice. " +
   "Choose the shortcut in System Settings, Keyboard, Dictation.";
 
 const BUSY: readonly AlfredPhase[] = ["thinking", "filing"];

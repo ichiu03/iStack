@@ -115,7 +115,8 @@ handle("alfred:get", async () => engine.getAlfred(await url()));
 handle("alfred:write", async (write: engine.AlfredWrite, body: object) =>
   engine.writeAlfred(await url(), write, body),
 );
-// macOS only: what its own Edit menu's Start Dictation sends to the focused field.
+// macOS only: what its own Edit menu's Start Dictation sends to the focused field. macOS doesn't say
+// whether dictation started, so true means only that it was asked to.
 ipcMain.handle("alfred:dictate" satisfies Channel, ({ sender }) => {
   if (process.platform !== "darwin") return false;
   sender.focus();
