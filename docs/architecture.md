@@ -18,7 +18,7 @@ process calls the engine.
 ## Codemap
 - `engine/src/`: the engine. `api.ts` is the contract and shared configuration (types, `ROUTES`,
   port, settings and log paths, `buildId`); `server.ts` the routes; `settings.ts` the user's
-  settings file; `registry.ts` reads the agent registry (`.istack/agents.yaml`: agents, the
+  settings file; `names.ts` cleans the user's list of agents' names and picks from it; `registry.ts` reads the agent registry (`.istack/agents.yaml`: agents, the
   `repo:` the conductor works on, budgets and routing rules); `lines.ts` reads
   line-based files, including the small YAML files (`yamlLines`, shared with `prices.ts`);
   `main.ts` the entry point.
@@ -165,6 +165,9 @@ process calls the engine.
     report formats, so they can't differ. A merge moves the ticket but doesn't mark the ledger
     (`pnpm ledger mark` does), so the two counts can differ until it is marked.
   - The look: `GET`/`PUT /settings/look`.
+  - Agents' name tags (below, Name tags): `GET`/`PUT /settings/names`, the list, and `builder` and
+    `reviewer` on a board's ticket. The window's part is `app/src/window/core-tags.ts`; the looks
+    draw its fields, and share `looks/name-form.ts`.
 - Alfred's requests (`/alfred…`): `engine/src/alfred/`, `engine/src/server.ts`,
   `.claude/skills/alfred/`.
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
@@ -531,9 +534,27 @@ process calls the engine.
   medium. The engine refuses to write anything else (400).
 - `look=arcade|kitchen|midnight`: how the one-page window looks. Missing or other values read as
   midnight; the engine refuses to write anything else (400).
+- `names=Bob,Ricky,…`: the names agents are given (Name tags), parted by commas. Missing or empty
+  reads as the starting names. A hand-edited line is read leniently: what isn't a name is dropped.
 - `agent.<name>=on|off`: the user's switch for a registry agent (`<name>` is its key in
   `.istack/agents.yaml`, e.g. `agent.codex=off`). Missing means the registry's `enabled`. The app
   never writes the registry: it is the project's shared default.
+
+## Name tags
+- Each coding run and each AI review is given a name from the user's list as it starts, in the
+  transaction that claims it: a random one no agent working now has and, while there is one, that no
+  earlier agent on the ticket had, so a retry is someone new. With all in use, the lowest number is
+  added ("Bob 2").
+- Names live in their own table (`conductor/name-rows.ts`), made when missing, not by a numbered
+  migration. They are kept off the attempt and review rows on purpose: those feed the ledger, the
+  worker's brief, branches and PR comments, where a name must never show. Only `board.ts` reads
+  them.
+- The board says who builds or built it (the open run, else the last that opened a PR) and who
+  reviews or reviewed it (the open review, else the latest that finished on the PR's present code).
+  Work from before names has none, and neither has a check that ran no agent (a red CI).
+- The engine cleans the list (`cleanNames`): trimmed, invisible characters, blanks and repeats
+  (whatever their case) dropped; over 20 characters or 50 names is refused, saying why. An empty
+  list puts the starting names (`STARTING_NAMES` in `api.ts`) back.
 
 ## Attempt ledger
 - A JSON Lines file on the user's machine: `~/.istack/ledger.jsonl`, or `ISTACK_LEDGER`. Never in
