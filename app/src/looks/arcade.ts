@@ -1,9 +1,407 @@
-// The arcade look: markup only. Its CSS is app/static/looks/arcade.css.
-import { h } from "../window/h.ts";
-import { IDS, type LookModule } from "../window/view.ts";
+// Arcade: a pixel-game street where every ticket is a robot. It waits at the gate for a yes, works in
+// the factory, stands in the castle to be checked, and ends as a coin in the vault. The board below
+// holds the one the user picked. Its panels are in arcade-panels.ts.
+import type { Category, Effort } from "../../../engine/src/api.ts";
+import { h, type VNode } from "../window/h.ts";
+import {
+  type Act,
+  type ActionButton,
+  type Card,
+  type DoneRow,
+  type Group,
+  IDS,
+  type LookModule,
+  type TicketView,
+  type View,
+  type WhyView,
+} from "../window/view.ts";
+import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
+import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 
-/** Placeholder until the look is built. */
 export const arcade: LookModule = {
   id: "arcade",
-  render: (view) => h("main", { "data-testid": IDS.window, "data-look": view.look }, "arcade"),
+  render(view: View, act: Act): VNode {
+    return h(
+      "div",
+      { class: "arc", "data-look": "arcade", "data-testid": IDS.window },
+      h("div", { class: "arc-sky", "aria-hidden": "true" }),
+      h("div", { class: "arc-wall", "aria-hidden": "true" }),
+      h("h1", { class: "arc-hidden" }, "iStack"),
+      street(view, act),
+      alerts(view, act),
+      h(
+        "main",
+        { class: "arc-stage" },
+        h("div", { class: "arc-post arc-post-left", "aria-hidden": "true" }),
+        view.ticket ? board(view.ticket, view.panel, act) : nothing(),
+        h("div", { class: "arc-post arc-post-right", "aria-hidden": "true" }),
+        view.panel && ON_BOARD.has(view.panel) ? panel(view, act) : null,
+      ),
+      view.panel && !ON_BOARD.has(view.panel) ? panel(view, act) : null,
+      bar(view, act),
+    );
+  },
 };
+
+/** Panels that take the board's place; the others stand on the bar. */
+const ON_BOARD = new Set<View["panel"]>(["results", "log"]);
+
+function alerts({ status, notice }: View, act: Act): VNode | null {
+  if (!status && !notice) return null;
+  return h(
+    "div",
+    { class: "arc-alerts" },
+    status &&
+      h(
+        "p",
+        {
+          class: "arc-alert",
+          role: "status",
+          "data-testid": IDS.status,
+          "data-state": status.state,
+        },
+        status.text,
+      ),
+    notice &&
+      h(
+        "div",
+        {
+          class: `arc-alert arc-alert-${notice.tone}`,
+          role: notice.tone === "error" ? "alert" : "status",
+          "data-testid": IDS.notice,
+        },
+        h("span", null, notice.text),
+        notice.action &&
+          h(
+            "button",
+            {
+              ...press(act, { do: "notice" }),
+              class: "arc-button arc-small",
+              "data-testid": IDS.noticeAction,
+            },
+            notice.action,
+          ),
+      ),
+  );
+}
+
+const NOBODY: Record<Category, string> = {
+  needs_yes: "All caught up",
+  working: "Nobody at work",
+  ready: "Nothing to check",
+  shipped: "Nothing shipped yet",
+};
+
+function street(view: View, act: Act): VNode {
+  const lit = view.panel === "results" ? "shipped" : view.ticket?.category;
+  return h(
+    "div",
+    { class: "arc-street" },
+    view.groups.map((group) => [
+      group.category === "working" && h("div", { class: "arc-crate", "aria-hidden": "true" }),
+      building(group, group.category === lit, view, act),
+    ]),
+  );
+}
+
+function building(group: Group, lit: boolean, view: View, act: Act): VNode {
+  const shipped = group.category === "shipped";
+  return h(
+    "section",
+    {
+      key: group.category,
+      class: `arc-building arc-${group.category}`,
+      "aria-label": group.label,
+      "data-testid": IDS.group,
+      "data-category": group.category,
+    },
+    h(
+      "h2",
+      { class: lit ? "arc-sign arc-lit" : "arc-sign" },
+      group.label,
+      h("span", { class: "arc-count", "data-testid": IDS.groupCount }, group.count),
+    ),
+    shipped ? shelves(group, act) : crowd(group, act),
+    shipped && resultsButton(view.panel === "results", act),
+  );
+}
+
+function crowd({ category, cards }: Group, act: Act): VNode {
+  if (!cards.length) return h("p", { class: "arc-nobody" }, NOBODY[category]);
+  return h(
+    "ul",
+    { class: "arc-crowd" },
+    cards.map((card) =>
+      h(
+        "li",
+        { key: card.id, class: "arc-spot" },
+        h(
+          "button",
+          cardProps(card, act, "arc-card"),
+          card.selected && mark("arrow"),
+          card.tag ? bubble(card, card.tag) : sign(category, card),
+          robot(card.number),
+          h("span", { class: "arc-plate" }, words(card)),
+        ),
+      ),
+    ),
+  );
+}
+
+/** What stands over a robot with no words of its own to say. */
+function sign(category: Category, card: Card): VNode | null {
+  const name: Mark | null =
+    card.tone === "problem"
+      ? "stopped"
+      : card.tone === "live"
+        ? "live"
+        : category === "needs_yes"
+          ? "bang"
+          : null;
+  return name && !card.selected ? mark(name) : null;
+}
+
+const bubble = (card: Card, tag: string): VNode =>
+  h("span", { class: `arc-bubble arc-tone-${card.tone}` }, tag);
+
+const cardProps = (card: Card, act: Act, className: string) => ({
+  ...press(act, { do: "select", ticket: card.id }),
+  class: className,
+  title: `${card.number} ${card.title}\n${card.line}`,
+  "data-testid": IDS.card,
+  "data-ticket": card.id,
+  "aria-current": card.selected ? "true" : null,
+});
+
+const words = (card: Card): VNode[] => [
+  h(
+    "span",
+    { class: "arc-card-title" },
+    h("b", { class: "arc-number" }, card.number),
+    ` ${card.title}`,
+  ),
+  h("span", { class: "arc-card-line" }, card.line),
+];
+
+const SHELVES = 3;
+
+function shelves({ category, cards, count }: Group, act: Act): VNode {
+  const spare = Math.max(0, SHELVES - cards.length);
+  return h(
+    "ul",
+    { class: "arc-shelves" },
+    cards.map((card) =>
+      h(
+        "li",
+        { key: card.id, class: "arc-shelf" },
+        h(
+          "button",
+          cardProps(card, act, "arc-prize"),
+          h("span", { class: "arc-coin", "aria-hidden": "true" }),
+          h("span", { class: "arc-prize-words" }, words(card), card.tag && bubble(card, card.tag)),
+        ),
+      ),
+    ),
+    Array.from({ length: spare }, (_, i) =>
+      h(
+        "li",
+        {
+          key: `spare-${i}`,
+          class: count > cards.length ? "arc-shelf arc-coins" : "arc-shelf",
+          "aria-hidden": count ? "true" : null,
+        },
+        !count && i === 0 && h("span", { class: "arc-bare" }, NOBODY[category]),
+      ),
+    ),
+  );
+}
+
+const resultsButton = (open: boolean, act: Act): VNode =>
+  h(
+    "button",
+    {
+      ...press(act, { do: "panel", panel: "results" }),
+      class: "arc-results-button",
+      "data-testid": IDS.openResults,
+      "aria-expanded": String(open),
+    },
+    open ? "Close results" : "See results",
+  );
+
+/** The board before there is any ticket. */
+const nothing = (): VNode =>
+  h(
+    "div",
+    { class: "arc-board arc-nothing" },
+    alfredFace("arc-portrait"),
+    h(
+      "div",
+      null,
+      h("p", { class: "arc-title" }, "No tickets yet"),
+      h("p", null, "Tell Alfred what you want in the bar below. He writes the ticket with you,"),
+      h("p", null, "and no work starts until you say yes."),
+    ),
+  );
+
+function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
+  return h(
+    "article",
+    {
+      key: ticket.id,
+      class: "arc-board",
+      "aria-label": ticket.title,
+      "data-testid": IDS.ticket,
+      "data-ticket": ticket.id,
+      "data-category": ticket.category,
+      inert: ON_BOARD.has(open), // it is behind that panel
+    },
+    h("header", { class: "arc-head" }, heading(ticket, act), controls(ticket, act)),
+    h(
+      "div",
+      { class: "arc-body", tabindex: "0", role: "group", "aria-label": "Ticket text" },
+      ticket.because &&
+        h("p", { class: "arc-because", "data-testid": IDS.because }, mark("bang"), ticket.because),
+      ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
+      sections(ticket),
+      ticket.model || ticket.why ? footer(ticket, act) : null,
+    ),
+  );
+}
+
+/** Long titles are set smaller, so they stay whole. The longest are long ones too. */
+function titleSize({ length }: string): string {
+  if (length > 110) return "arc-title arc-title-long arc-title-longest";
+  return length > 45 ? "arc-title arc-title-long" : "arc-title";
+}
+
+function heading(ticket: TicketView, act: Act): VNode {
+  return h(
+    "div",
+    { class: "arc-heading" },
+    h(
+      "div",
+      { class: "arc-eyebrow" },
+      h("span", { class: "arc-where", "data-testid": IDS.where }, ticket.where),
+      h("span", null, `Ticket ${ticket.number}`),
+      h(
+        "button",
+        {
+          ...press(act, { do: "openIssue" }),
+          class: "arc-link",
+          "data-testid": IDS.openIssue,
+        },
+        "Open on GitHub",
+        icon("away"),
+      ),
+    ),
+    h("h2", { class: titleSize(ticket.title), "data-testid": IDS.ticketTitle }, ticket.title),
+  );
+}
+
+function controls(ticket: TicketView, act: Act): VNode {
+  return h(
+    "div",
+    { class: "arc-controls" },
+    ticket.latest !== null &&
+      h(
+        "div",
+        { class: "arc-now" },
+        h("p", { "data-testid": IDS.latest, title: ticket.latest }, `Now: ${ticket.latest}`),
+        h(
+          "button",
+          {
+            ...press(act, { do: "openLog" }),
+            class: "arc-button arc-small",
+            "data-testid": IDS.openLog,
+          },
+          "Full log",
+        ),
+      ),
+    ticket.note &&
+      h("p", { class: "arc-note", role: "status", "data-testid": IDS.note }, ticket.note),
+    ticket.actions.length > 0 &&
+      h(
+        "div",
+        { class: "arc-actions" },
+        // The main one stands last, on the right.
+        [...ticket.actions].reverse().map((button) => action(button, ticket.busy, act)),
+      ),
+  );
+}
+
+const action = (button: ActionButton, busy: boolean, act: Act): VNode =>
+  h(
+    "button",
+    {
+      ...press(act, { do: "ticket", action: button.action }),
+      key: button.action,
+      class: button.main && button.action !== "undo" ? "arc-button arc-main" : "arc-button",
+      disabled: busy,
+      "data-testid": IDS.action,
+      "data-action": button.action,
+      "aria-keyshortcuts": button.key,
+    },
+    button.label,
+    button.key && h("kbd", { class: "arc-key", "aria-hidden": "true" }, button.key),
+  );
+
+function sections({ goal, reasoning, done }: TicketView): VNode | null {
+  if (!goal && !reasoning && !done.length) return null;
+  return h(
+    "div",
+    { class: "arc-sections" },
+    goal && section("Goal", "arc-goal", h("p", { "data-testid": IDS.goal }, goal)),
+    reasoning &&
+      section("Reasoning", "arc-reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
+    done.length > 0 && section("Definition of done", "arc-done", h("ul", null, done.map(doneRow))),
+  );
+}
+
+function doneRow({ id, text, check, proof }: DoneRow): VNode {
+  const state = proof?.state ?? "none";
+  const checked = howChecked(check);
+  return h(
+    "li",
+    { key: id, class: "arc-item", "data-testid": IDS.done, "data-proof": state },
+    box(state),
+    h(
+      "div",
+      null,
+      h("p", null, text, !proof && checked),
+      proof && h("p", { class: `arc-proof arc-proof-${state}` }, proof.text, checked),
+    ),
+  );
+}
+
+function footer({ model, why, busy }: TicketView, act: Act): VNode {
+  return h(
+    "footer",
+    { class: "arc-foot" },
+    model && h("strong", { class: "arc-model", "data-testid": IDS.model }, model),
+    why &&
+      h(
+        "button",
+        {
+          ...press(act, { do: "toggleWhy" }),
+          class: "arc-button arc-why",
+          "data-testid": IDS.why,
+          "aria-expanded": String(why.open),
+        },
+        "Why this model",
+        icon("chevron"),
+      ),
+    why?.open && whyMore(why, busy, act),
+  );
+}
+
+const whyMore = ({ text, choices, efforts }: WhyView, busy: boolean, act: Act): VNode[] => [
+  h("p", { key: "text", class: "arc-why-text", "data-testid": IDS.whyText }, text),
+  h(
+    "div",
+    { key: "change", class: "arc-change" },
+    options("Model", IDS.choice, choices, busy, (choice) => act({ do: "assign", choice })),
+    options("Effort", IDS.effort, efforts, busy, (id) =>
+      act({ do: "ticketEffort", effort: id as Effort }),
+    ),
+  ),
+];
