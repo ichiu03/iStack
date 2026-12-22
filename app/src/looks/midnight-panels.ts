@@ -135,7 +135,7 @@ const settings = (view: SettingsView, act: Act): VNode =>
         ),
       ),
       view.error !== null &&
-        h("p", { "data-testid": IDS.settingsError, class: "error", role: "alert" }, view.error),
+        h("p", { "data-testid": IDS.settingsError, class: "wrong", role: "alert" }, view.error),
     ),
   );
 
@@ -230,7 +230,7 @@ const alfred = (view: AlfredView, act: Act): VNode => {
         view.error !== null &&
           h(
             "p",
-            { key: "error", "data-testid": IDS.alfredError, class: "error", role: "alert" },
+            { key: "error", "data-testid": IDS.alfredError, class: "wrong", role: "alert" },
             view.error,
           ),
         view.choices.length > 0 &&

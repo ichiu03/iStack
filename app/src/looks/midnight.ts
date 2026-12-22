@@ -34,7 +34,7 @@ const card = (one: Card, lit: boolean, act: Act): VNode =>
       () => act({ do: "select", ticket: one.id }),
       {
         ...{ "data-ticket": one.id, "aria-current": one.selected ? "true" : null },
-        title: one.title,
+        title: `${one.title}\n${one.line}`,
       },
       h("span", { class: "name" }, one.title),
       h(
@@ -137,7 +137,7 @@ const bar = ({ bar: view, alfred, panel }: View, act: Act): VNode => {
         IDS.openAlfred,
         `soft alfred ${alfred.phase}`,
         toggle("alfred"),
-        { key: "alfred", "aria-expanded": String(panel === "alfred") },
+        { key: "alfred", "aria-expanded": String(panel === "alfred"), title: alfred.status },
         h("span", { class: "dot", "aria-hidden": "true" }),
         "Alfred",
       ),

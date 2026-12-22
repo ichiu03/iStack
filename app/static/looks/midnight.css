@@ -20,8 +20,8 @@
 [data-look="midnight"] .midnight {
   /* Where the dial's rim is furthest left; 53.75vh is its place in the design. */
   --rim: min(53.75vh, 37vw);
-  --row: clamp(42px, 5.6vh, 52px);
-  --head: clamp(38px, 5.25vh, 46px);
+  --row: clamp(42px, 6.1vh, 56px);
+  --head: clamp(37px, 5.25vh, 46px);
   --bar: 104px;
   --text: clamp(16px, 2.1vh, 19px);
   --small: clamp(14px, 1.9vh, 16px);
@@ -242,8 +242,8 @@
 [data-look="midnight"] .line {
   display: flex;
   gap: 8px;
-  font-size: 13px;
-  line-height: 17px;
+  font-size: clamp(13px, 1.6vh, 15px);
+  line-height: 1.3;
   font-weight: 400;
   color: #92a3b4;
   white-space: nowrap;
@@ -414,7 +414,15 @@
   margin-top: 0.2em;
   color: var(--bad);
 }
+[data-look="midnight"] :where([data-category="working"]) .because .icon {
+  color: var(--hue);
+}
 
+/* While it works, that is only what it waits for. */
+[data-look="midnight"] [data-category="working"] .because {
+  background: #1f3044;
+  color: var(--ink);
+}
 [data-look="midnight"] .part {
   margin-top: 2.6vh;
   display: grid;
@@ -460,11 +468,12 @@
   color: #e8c793;
 }
 [data-look="midnight"] .item {
+  align-self: baseline; /* the label beside the list lines up with its text, not its icon */
   flex: 1;
   min-width: 0;
 }
 [data-look="midnight"] .check {
-  font-size: 14px;
+  font-size: clamp(14px, 1.7vh, 16px);
   line-height: 1.35;
   color: #92a3b4;
 }
@@ -590,7 +599,7 @@
   font: inherit;
   font-size: 13px;
   font-weight: 500;
-  opacity: 0.75;
+  opacity: 0.9;
 }
 [data-look="midnight"] .segments {
   display: inline-flex;
@@ -604,9 +613,11 @@
   border-radius: 10px;
   font-size: var(--small);
   font-weight: 500;
-  text-transform: capitalize;
   color: var(--body);
   transition: background-color 0.2s;
+}
+[data-look="midnight"] .segment::first-letter {
+  text-transform: uppercase;
 }
 [data-look="midnight"] .segment:hover {
   color: #fff;
@@ -722,12 +733,11 @@
 [data-look="midnight"] .ticks {
   margin-top: 3vh;
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px clamp(8px, 1.6vh, 20px);
   color: #cfe6fb;
 }
 [data-look="midnight"] .ticks .icon {
-  width: 22px;
+  flex: 0 1 4.8vh;
+  min-width: 0;
   height: 22px;
   stroke-width: 1.8;
 }
@@ -774,7 +784,7 @@
 }
 [data-look="midnight"] .sheet.settings {
   right: calc(50% - 380px);
-  width: 460px;
+  width: 480px;
 }
 [data-look="midnight"] .sheet.alfred {
   left: calc(50% - 380px);
@@ -799,6 +809,9 @@
   overflow: hidden auto;
   scrollbar-width: thin;
   scrollbar-color: #4b6178 transparent;
+}
+[data-look="midnight"] .sheet-body:has(+ .sheet-foot) {
+  padding-bottom: 8px;
 }
 [data-look="midnight"] .tail {
   display: flex;
@@ -856,7 +869,7 @@
 [data-look="midnight"] .toggle:disabled .track {
   opacity: 0.55;
 }
-[data-look="midnight"] .error {
+[data-look="midnight"] .wrong {
   padding: 10px 0;
   color: var(--bad);
 }
@@ -1096,10 +1109,19 @@
     opacity: 0.35;
   }
 }
+/* Without it nothing can follow the rows, so the rim keeps a still sheen that points at none, and
+   the selected row is marked on its own. The id is on nothing: it only outranks every rule above. */
 @media (prefers-reduced-motion: reduce) {
-  [data-look="midnight"] .midnight,
-  [data-look="midnight"] * {
+  [data-look="midnight"] :not(#midnight-nothing),
+  [data-look="midnight"] :not(#midnight-nothing)::before,
+  [data-look="midnight"] :not(#midnight-nothing)::after {
     animation: none;
     transition: none;
+  }
+  [data-look="midnight"] :is(.notch, .reach) {
+    display: none;
+  }
+  [data-look="midnight"] .lit .card {
+    background: #1d2a3a;
   }
 }

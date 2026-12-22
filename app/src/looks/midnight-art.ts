@@ -100,7 +100,9 @@ export const light = (key: string): VNode =>
             h("feGaussianBlur", { stdDeviation: "8" }),
           ),
         ),
+        // What reaches out over the list, towards the row.
         h("path", {
+          class: "reach",
           d: "M433.7 305L130 305L130 455L433.7 455A760 760 0 0 1 433.7 305Z",
           fill: "url(#midnight-outer)",
         }),
@@ -149,6 +151,12 @@ export type Icon = keyof typeof ICONS;
 export const icon = (name: Icon): VNode =>
   h(
     "svg",
-    { key: name, class: `icon ${name}`, viewBox: "0 0 20 20", "aria-hidden": "true" },
+    {
+      key: name,
+      class: `icon ${name}`,
+      viewBox: "0 0 20 20",
+      "aria-hidden": "true",
+      preserveAspectRatio: "xMinYMid",
+    },
     ICONS[name].map((d) => h("path", { d })),
   );
