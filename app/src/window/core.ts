@@ -21,7 +21,7 @@ import {
   problem,
   proofKey,
   type State,
-  withHeld,
+  takeBoard,
 } from "./core-state.ts";
 import { buildView, listed, noticeOf, selectedTicket } from "./core-view.ts";
 import { render } from "./h.ts";
@@ -35,6 +35,11 @@ const SYNC_MS = 120_000;
 const SENT_BACK_MS = 6_000;
 /** Proof this old is read again when its ticket is opened. */
 const PROOF_MS = 60_000;
+/** How long A and S wait when another ticket took the place of the one on show. */
+const UNREAD_MS = 1_000;
+/** After this many failed reads in a row, the engine isn't coming back by itself. */
+const STOPPED_AFTER = 5;
+const REOPEN = "Quit and reopen iStack.";
 
 type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
 
@@ -44,7 +49,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   const alfred = alfredPart({
     bridge,
     changed: () => draw(),
-    showPanel: (open) => showPanel(open ? "alfred" : null),
+    showPanel: (open) => {
+      if (open) showPanel("alfred");
+      else if (state.panel === "alfred") showPanel(null);
+    },
     filed: () => sync(),
   });
 
@@ -58,22 +66,44 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   // --- Reading
 
-  function keepBoard(board: Board): void {
-    state.board = withHeld(board, state.held);
+  /** When another ticket took the place of the one the user had on show. */
+  let swapped = 0;
+
+  function keepBoard(board: Board, read: number): void {
+    const was = selectedTicket(state);
+    const left = takeBoard(state, board, read);
     state.status = null;
+    if (left === "lost") sync(); // which finds out whether it is only being routed
+    if (left === "gone") {
+      swapped = Date.now();
+      if (was?.category !== "shipped")
+        state.failed = `#${was?.number} is no longer open for work on GitHub.`;
+    }
     // From the first check of GitHub on, the ticket on show stays when others come before it.
-    const ticket = selectedTicket(state);
-    if (ticket && (state.sync.at || state.sync.error)) state.selected = idOf(ticket);
+    if (left === "gone" || state.sync.at || state.sync.error) pin();
+  }
+
+  /** The ticket on show is the user's choice from now on. */
+  function pin(ticket = selectedTicket(state)): void {
+    if (ticket) state.selected = idOf(ticket);
   }
 
   let reads = 0;
+  let missed = 0;
   /** Reads the board; an answer overtaken by a later read is dropped. */
   async function refresh(): Promise<void> {
     const read = ++reads;
     const board = await bridge.board().catch(() => null);
     if (read !== reads) return;
-    if (board) keepBoard(board);
-    else state.status = { state: "lost", text: "Can't reach the engine. Trying again…" };
+    missed = board ? 0 : missed + 1;
+    if (board) keepBoard(board, read);
+    else {
+      const stopped = missed >= STOPPED_AFTER;
+      const text = stopped
+        ? `The engine stopped. ${REOPEN}`
+        : "Can't reach the engine. Trying again…";
+      state.status = { state: "lost", text };
+    }
     draw();
   }
 
@@ -121,22 +151,34 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     );
   }
 
+  let syncing: Promise<void> | null = null;
   let syncAgain = false;
-  /** Checks GitHub; asked for while it is at it, it checks once more after. Never throws. */
-  async function sync(): Promise<void> {
-    if (state.sync.running) {
-      syncAgain = true;
-      return;
-    }
-    state.sync.running = true;
-    draw();
+  /**
+   * Checks GitHub and reads the board; asked for while it is at it, it checks once more after, and
+   * every caller waits for that. Never throws.
+   */
+  function sync(): Promise<void> {
+    if (syncing) syncAgain = true;
+    syncing ??= check().finally(() => {
+      syncing = null;
+    });
+    return syncing;
+  }
+
+  async function check(): Promise<void> {
     do {
       syncAgain = false;
+      state.sync.running = true;
+      draw();
+      const waiting = [...state.held.values()].filter((one) => one.after <= reads);
       state.sync.error = await bridge.sync().then(() => null, problem);
+      if (!state.sync.error) {
+        state.sync.at = Date.now();
+        for (const one of waiting) one.checked = true;
+      }
+      state.sync.running = syncAgain;
+      await refresh();
     } while (syncAgain);
-    state.sync.running = false;
-    if (!state.sync.error) state.sync.at = Date.now();
-    await refresh();
   }
 
   // --- Tickets
@@ -146,6 +188,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const id = idOf(ticket);
     if (state.busy.has(id)) return false;
     state.busy.add(id);
+    pin(ticket);
     state.failed = null;
     draw();
     const failed = await run().then(() => null, problem);
@@ -156,16 +199,21 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   const tryAgain = async (ticket: BoardTicket) => {
-    const again = async () => {
-      state.held = ticket;
-      await bridge.requeue(ticket);
-      await sync(); // which routes it; a failure shows as one of GitHub's
+    const id = idOf(ticket);
+    const requeue = async () => {
+      const held = { ticket, after: Number.POSITIVE_INFINITY, lost: false, checked: false };
+      state.held.set(id, held);
+      await bridge.requeue(ticket).catch((error) => {
+        state.held.delete(id);
+        throw error;
+      });
+      held.after = reads;
+      alfred.leave(ticket);
     };
-    await write(ticket, "try again", () =>
-      again().finally(() => {
-        state.held = null;
-      }),
-    );
+    await write(ticket, "try again", async () => {
+      if (!state.held.has(id)) await requeue(); // else it was, and only GitHub's check failed
+      await sync(); // which routes it; a failure shows as one of GitHub's
+    });
   };
 
   const actions: Record<TicketAction, (ticket: BoardTicket) => unknown> = {
@@ -179,13 +227,15 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       if (!(await write(ticket, "send back", () => bridge.sendBack(ticket)))) return;
       state.last = idOf(ticket);
       state.sentBack = { id: idOf(ticket), until: Date.now() + SENT_BACK_MS };
-      alfred.revise({ repo: ticket.repo, number: ticket.number }, `#${ticket.number}`);
+      const { repo, number } = ticket;
+      const asked = alfred.revise({ repo, number }, `#${number}`);
       draw();
-      focus.to(byTestId(IDS.input));
+      // While he is on something else, what is typed goes to that: the bar isn't the place yet.
+      focus.to(asked ? byTestId(IDS.input) : SELECTED);
       back.alfred = SELECTED; // Send back is gone, and from its ticket Z undoes it
     },
     async undo(ticket) {
-      state.last = null;
+      if (state.last === idOf(ticket)) state.last = null;
       if (state.panel === "alfred") showPanel(null); // it was asking what to change
       if (ticket.state === "approved") await write(ticket, "undo", () => bridge.unapprove(ticket));
       else await tryAgain(ticket);
@@ -196,11 +246,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     openPr: ({ repo, pr }) => window.open(`https://github.com/${repo}/pull/${pr}`),
   };
 
-  /** Does `action` only if the ticket on show offers it now. */
+  const offers = (ticket: BoardTicket | null | undefined, action: TicketAction) =>
+    !!ticket && stand(ticket, state, Date.now()).actions.includes(action);
+
+  /** Does `action` only if the ticket on show offers it now, and the user could have read it. */
   function doAction(action: TicketAction): void {
     const ticket = selectedTicket(state);
-    if (!ticket || state.busy.has(idOf(ticket))) return;
-    if (stand(ticket, state, Date.now()).actions.includes(action)) actions[action](ticket);
+    if (!ticket || state.busy.has(idOf(ticket)) || !offers(ticket, action)) return;
+    const decides = action === "approve" || action === "sendBack";
+    if (decides && Date.now() - swapped < UNREAD_MS) return;
+    actions[action](ticket);
   }
 
   /** On the ticket on show, a change to its route. */
@@ -212,6 +267,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   function select(id: string): void {
     if (id !== state.selected) Object.assign(state, { whyOpen: false, log: "Loading…" });
     state.selected = id;
+    swapped = 0;
     draw();
     const ticket = selectedTicket(state);
     const read = ticket && state.proofs.get(proofKey(ticket) ?? "");
@@ -321,6 +377,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     panel: ({ panel }) => showPanel(panel === state.panel ? null : panel),
     ticket: ({ action }) => doAction(action),
     toggleWhy: () => {
+      pin();
       state.whyOpen = !state.whyOpen;
       draw();
     },
@@ -330,7 +387,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     ticketEffort: ({ effort }) =>
       change("change the effort of", (ticket) => bridge.setTicketEffort(ticket, effort)),
-    openLog: () => showPanel("log"),
+    openLog: () => {
+      pin();
+      showPanel("log");
+    },
     openIssue: () => {
       const ticket = selectedTicket(state);
       if (ticket) window.open(`https://github.com/${ticket.repo}/issues/${ticket.number}`);
@@ -363,9 +423,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     focus.to(SELECTED);
   }
 
-  /** Undoes the last approve or send back, wherever the user has moved to since. */
+  /** Undoes the ticket on show, else the last approve or send back, wherever the user is since. */
   function undoLast(): void {
-    if (state.last) select(state.last);
+    if (!offers(selectedTicket(state), "undo")) {
+      const last = listed(state.board).find((one) => idOf(one) === state.last);
+      if (!last || !offers(last, "undo")) {
+        state.last = null;
+        return;
+      }
+      select(idOf(last));
+    }
     doAction("undo");
   }
 
@@ -377,6 +444,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     ...{ j: () => move(1), k: () => move(-1), z: undoLast },
     ...{ a: unlessHidden("approve"), s: unlessHidden("sendBack") },
   };
+
+  /** A button may swap for another under the pointer, so a double-click must not press both. */
+  function dropSecondClick(event: Event): void {
+    const again = (event as MouseEvent).detail > 1;
+    const pressed = `${byTestId(IDS.action)}, ${byTestId(IDS.noticeAction)}`;
+    if (again && (event.target as Element).closest(pressed)) event.stopPropagation();
+  }
 
   // --- Start
 
@@ -408,10 +482,15 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   async function start(): Promise<void> {
+    root.addEventListener("click", dropSecondClick, true);
     draw();
     const connection = await bridge.connection();
     if (!connection.ok) {
-      state.status = { state: "lost", text: `Can't start the engine: ${connection.error}` };
+      const why = connection.error.replace(/[.\s]+$/, "");
+      state.status = {
+        state: "lost",
+        text: `Can't start the engine: ${why}. ${REOPEN}`,
+      };
       return draw();
     }
     await loadSettings();

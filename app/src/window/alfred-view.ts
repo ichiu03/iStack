@@ -84,16 +84,22 @@ export function barView(now: Now): BarView {
   };
 }
 
-function placeholder({ state, revising }: Now): string {
+function placeholder({ state, revising, next }: Now): string {
   if (revising) return asks(revising);
-  if (state?.phase === "asking") {
-    return state.question?.choices.length ? "Or answer in your own words" : "Type your answer";
+  switch (state?.phase) {
+    case "asking":
+      if (next) return `Answer this first; ${next.number} is next`;
+      return state.question?.choices.length ? "Or answer in your own words" : "Type your answer";
+    case "drafted":
+      if (next) return `Change these drafts, or file them; ${next.number} is next`;
+      return "Say what to change, or file it";
+    case "failed":
+      return state.revises
+        ? `Try #${state.revises.number} again, or cancel`
+        : "Try again, or cancel";
+    default:
+      return "Tell Alfred what you want";
   }
-  if (state?.phase === "drafted") return "Say what to change, or file it";
-  if (state?.phase === "failed") {
-    return `Try ${state.revises ? `#${state.revises.number} ` : ""}again, or cancel`;
-  }
-  return "Tell Alfred what you want";
 }
 
 const asks = ({ number }: Revising) => `What should change in ${number}?`;

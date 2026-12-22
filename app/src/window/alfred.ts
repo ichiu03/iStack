@@ -57,8 +57,11 @@ export interface AlfredPart {
   view(): { bar: BarView; alfred: AlfredView };
   /** Handles type, send, dictate, answer, file and cancelAlfred; false for any other intent. */
   handle(intent: Intent): boolean;
-  /** The user pressed Send back on a stopped ticket: the bar now asks what to change in it. */
-  revise(ticket: TicketKey, number: string): void;
+  /**
+   * The user pressed Send back on a ticket: the bar asks what to change in it, once he is free.
+   * True when what is typed now is about that ticket.
+   */
+  revise(ticket: TicketKey, number: string): boolean;
   /** The ticket is no longer sent back: whatever he asks or would change about it is dropped. */
   leave(ticket: TicketKey): void;
   /** The core's poll: called every time it reads the board. */
@@ -339,17 +342,18 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     host.changed();
   }
 
-  function revise(revising: Revising): void {
+  function revise(revising: Revising): boolean {
     const { number } = revising.ticket;
-    const asked = now.revising?.ticket.number === number;
     const changing = active(now.state) && now.state?.revises?.number === number;
+    const about = () => changing || now.revising?.ticket.number === number;
     const occupied = now.pending || active(now.state) || (now.revising && now.text.trim());
-    if (!asked && !changing) {
+    if (!about()) {
       if (occupied) now.next = revising;
       else startRevising(revising);
     }
     host.showPanel(true);
     host.changed();
+    return about();
   }
 
   /** Null for an intent that isn't this part's. */
