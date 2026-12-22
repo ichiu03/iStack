@@ -168,7 +168,10 @@ process calls the engine.
     report formats, so they can't differ. A merge moves the ticket but doesn't mark the ledger
     (`pnpm ledger mark` does), so the two counts can differ until it is marked.
   - The look: `GET`/`PUT /settings/look`.
-  - Merging by itself and the catch-up report: their sections below. No window reads them yet.
+  - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
+    The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
+    as seen) and `core-report-view.ts` (its words and order); the looks share `looks/report-parts.ts`
+    and its layout in `app/static/base.css`. The report as the app quits is `app/src/session-end.ts`.
   - Agents' name tags (below, Name tags): `GET`/`PUT /settings/names`, the list, and `builder` and
     `reviewer` on a board's ticket. The window's part is `app/src/window/core-tags.ts`; the looks
     draw its fields, and share `looks/name-form.ts`.
@@ -1148,8 +1151,20 @@ process calls the engine.
   the command and may hold paths). It is looked at again after 1 minute when GitHub couldn't be read
   or is still working it out, else 5; after a refusal 5, 10, 20, up to 60. A new review resets that.
 - As with any merge, the ledger's row stays as it was (`pnpm ledger mark`).
+- The window's switch is "Merge by itself" in every look's settings, among `settings.toggles` (id
+  `auto_merge`). Its line says who merges, or `held`, which is read again each time the settings open.
 
 ## Catch-up report
+- In the window it is "What you missed", behind its own button in the bar. Opening it shows an unread
+  report that has news, else asks for a new one; "Make a new one" asks again. After "Show ticket" the
+  same report is still there on the way back. A report on show is marked as seen, once. The window
+  reads the last one at its start and after the panel's own actions, and never polls for it; an unread
+  one with news gives the button a "New" mark and is offered by the notice, after any problem.
+- As the app quits (`session-end.ts`, on Electron's `before-quit`, so whichever way it came about) with
+  merging by itself on, it asks for a `session_end` report once, hides the window and holds the quit
+  back until the answer, an error or 6 s. Off, a quit asks for nothing and waits for nothing. It goes by
+  what the engine last told the window, since a quit can't wait to ask. A second quit waits with the
+  first. A shutdown or logout (`powerMonitor`) is never held up: the engine is asked, and nobody waits.
 - `POST /catch-up {reason?}` makes one (`CatchUp` in `api.ts`): `requested`, or `session_end` when the
   app quits. Nothing else does, so no PR ever costs one, and no model is asked. `GET /catch-up`
   answers the last one, and `POST /catch-up/seen {id}` notes that the user has seen it.
@@ -1245,9 +1260,9 @@ process calls the engine.
   and no new windows; it reaches the engine only through `window.istack` and the main process.
   The exceptions open in the user's browser: a link to a GitHub issue
   (`https://github.com/<owner>/<name>/issues/<n>`, exactly, by `isIssueUrl` in
-  `app/src/issue-link.ts`), and a link the engine built for the last evidence page the main process
-  relayed (kept in the main process, each checked by `isRepoLink` in `app/src/evidence-links.ts`:
-  that page's repo, and only PR, issue, run, job, step, artifact and commit-file URLs).
+  `app/src/issue-link.ts`), and a pull request of the last board or catch-up report the main process relayed. It builds
+  those links itself, from the board's repo and their PR numbers (`pullLinks` and `reportLinks` in
+  `app/src/evidence-links.ts`, each checked by `isRepoLink`), never from a link or text it was given.
 - Evidence-page text is untrusted PR text: the engine makes it plain (`plain`: no control or
   bidi-override characters, length capped) and builds every link from the repo and IDs; the window
   sets it only as text. Regexes over PR text stay bounded (no unbounded repeats that can
