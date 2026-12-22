@@ -135,10 +135,13 @@ const NONE: Reviewer = {
 };
 
 /**
- * Stops the reviewer an engine that is gone left running, with all it started: only a process that
- * started when the row says, so one that reused its pid is never touched.
+ * Stops the reviewer (or Alfred) an engine that is gone left running, with all it started: only a
+ * process that started when the row says, so one that reused its pid is never touched.
  */
-async function stopLeft({ pid, pid_started }: Review): Promise<void> {
+export async function stopLeft({
+  pid,
+  pid_started,
+}: Pick<Review, "pid" | "pid_started">): Promise<void> {
   if (!pid || !pid_started || (await processStart(pid)) !== pid_started) return;
   const tree = [pid, ...(await descendants(pid))];
   signalAll(tree, "SIGKILL", tree);

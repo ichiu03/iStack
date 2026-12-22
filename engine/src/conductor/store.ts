@@ -5,6 +5,7 @@ import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { ALFRED_TABLES, type AlfredStore, alfredStore } from "../alfred/rows.ts";
 import type {
   Attempt,
   Route,
@@ -214,7 +215,7 @@ export interface PendingFix {
   review: ReviewResult;
 }
 
-export interface TicketStore extends ReviewStore, StartStore {
+export interface TicketStore extends ReviewStore, StartStore, AlfredStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
@@ -249,8 +250,9 @@ export interface TicketStore extends ReviewStore, StartStore {
   /** Runs of `agent` that haven't ended. */
   runningCount(agent: string): number;
   /**
-   * Dollars of the attempts and reviews started at or after `since` (ISO): a running attempt's so
-   * far, and a running review's whole budget, as for one whose cost was never learned.
+   * Dollars of the attempts, reviews and Alfred's runs started at or after `since` (ISO): a running
+   * attempt's so far, and a running review's or Alfred's whole budget, as for one whose cost was
+   * never learned.
    */
   spentSince(since: string): number;
   /** The ticket's failed attempts since it was last requeued. */
@@ -343,6 +345,7 @@ function connect(file: string): DatabaseSync {
   try {
     useWal(db);
     migrate(db, file);
+    db.exec(ALFRED_TABLES);
     return db;
   } catch (error) {
     db.close();
@@ -399,7 +402,8 @@ export function openStore(file: string): TicketStore {
   );
   const spent = db.prepare(
     `SELECT coalesce(sum(usd), 0) AS usd FROM (SELECT usd, started_at FROM attempts
-      UNION ALL SELECT usd, started_at FROM reviews) WHERE started_at >= :since`,
+      UNION ALL SELECT usd, started_at FROM reviews
+      UNION ALL SELECT usd, started_at FROM alfred_runs) WHERE started_at >= :since`,
   );
   const failed = db.prepare(
     `SELECT count(*) AS n FROM attempts ${key} AND counted = 1
@@ -450,6 +454,7 @@ export function openStore(file: string): TicketStore {
   return {
     ...reviews,
     ...starts,
+    ...alfredStore(db),
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {

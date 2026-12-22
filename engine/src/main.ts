@@ -1,6 +1,8 @@
 // Engine entry point: `pnpm engine`, or spawned by the app when no engine is running.
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { Alfred } from "./alfred/alfred.ts";
+import { rulesPath } from "./alfred/rules.ts";
 import { buildId, enginePort, settingsPath } from "./api.ts";
 import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
@@ -74,6 +76,13 @@ try {
   // holds the port, so an engine that fails to start never touches another's runs.
   const left = leftOpen(runs);
   const repo = await readRepo(registryFile);
+  const alfred = new Alfred({
+    ...{ storeFile: ticketsFile, registryFile, settingsFile, repo, gh, env: process.env },
+    ...{ rulesDir: rulesPath(import.meta.dirname), engineFiles },
+    owner: () => runs.runner.owner(),
+    agents: runs.runner.agents,
+    ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
+  });
   const server = await startEngine({
     port,
     settingsFile,
@@ -84,6 +93,7 @@ try {
     repo,
     build: await buildId(import.meta.dirname),
     dispatch: runs,
+    alfred,
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   // Only once it holds the port, as for runs: reviews what comes into review from here on.
@@ -96,6 +106,8 @@ try {
   // Likewise: starts the work of approvals that asked for it, those left by the last engine too.
   const starts = new Starts({ ...runs, repo });
   starts.start();
+  // Likewise: settles what a stopped engine left Alfred doing.
+  void alfred.start();
   if (left.length) {
     // The engine is up by now: a failure here is reported, never a reason to exit.
     await runs.runner
@@ -114,7 +126,8 @@ try {
       // engine that replaces this one finds no ticket left running. No worker outlives it.
       const closed = new Promise((done) => server.close(done));
       // Starts first: from this call on it claims no run, so shutdown sees every one there is.
-      const ended = Promise.all([starts.stop(), runs.runner.shutdown(20_000), reviews.stop()]);
+      const stopped = [starts.stop(), runs.runner.shutdown(20_000), reviews.stop(), alfred.stop()];
+      const ended = Promise.all(stopped);
       const late = new Promise((done) => setTimeout(done, 20_000));
       await Promise.race([ended, late]).catch(() => false);
       await closed;
