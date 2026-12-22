@@ -53,8 +53,8 @@ export const ALFRED_MODEL = "claude-opus-5-5";
 export const ALFRED_EFFORT = "medium";
 /** What one request may take, over all its questions and drafts: his own time, and dollars. */
 export const LIMITS = { ms: 10 * 60_000, usd: 3 };
-/** Less than this left is too little for another answer. */
-const LEAST = { ms: 5_000, usd: 0.05 };
+/** Fewer dollars than this left are too little for another answer. */
+const LEAST_USD = 0.05;
 /** The longest one press of File it may take. */
 const FILING_MS = 5 * 60_000;
 /** The longest message the user may send. */
@@ -373,7 +373,7 @@ export class Alfred {
   #afford(store: TicketStore, { id, ms }: AlfredRequest, cap: number): number {
     const { usd, ms: most } = this.#limits;
     const left = usd - store.alfredSpend(id).charged;
-    if (left < LEAST.usd || most - ms < LEAST.ms) {
+    if (left < LEAST_USD || ms >= most) {
       const limit = `${dollars(usd)} or ${minutes(most)}`;
       const why = `Alfred has used up what one request may take (${limit})`;
       throw new Refusal(409, `${why}: file what there is, or cancel and start a new one`);

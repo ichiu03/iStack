@@ -152,7 +152,7 @@ export async function alfredWorld(
     return { request, version, question: question?.id };
   };
   return {
-    ...{ ...fake, alfred, newAlfred, base, call, state, after },
+    ...{ ...fake, gh: shared.gh, alfred, newAlfred, base, call, state, after },
     say: async (text: string) => (await after(ROUTES.alfredSend, { text })).now,
     /** More words about the current request, answering its question if it asked one. */
     more: async (text: string) => {

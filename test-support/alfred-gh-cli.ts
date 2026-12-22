@@ -25,7 +25,7 @@ const [dir = "", ...args] = process.argv.slice(2);
 const file = join(dir, "github.json");
 const github = JSON.parse(readFileSync(file, "utf8")) as GhWorld;
 const save = () => writeFileSync(file, JSON.stringify(github));
-const command = args.slice(0, 2).join(" ");
+const command = args[0] === "api" ? "api" : args.slice(0, 2).join(" ");
 const values = (name: string) =>
   args.flatMap((arg, i) => (arg === name ? [args[i + 1] ?? ""] : []));
 const body = () => readFileSync(values("--body-file")[0] ?? "", "utf8");
@@ -72,8 +72,7 @@ function edit(): string {
 }
 
 const COMMANDS: Record<string, () => string> = {
-  [`api repos/${repo ?? "owner/repo"}`]: () =>
-    JSON.stringify({ default_branch: "main", private: github.private }),
+  api: () => JSON.stringify({ default_branch: "main", private: github.private }),
   "label list": () => `${github.labels.join("\n")}\n`,
   "issue create": create,
   "issue edit": edit,
