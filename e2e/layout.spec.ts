@@ -90,6 +90,11 @@ for (const look of LOOKS) {
         await legible(s.page, id);
         await s.page.keyboard.press("Escape");
       }
+      await s.by(IDS.openSettings).click();
+      await s.by(IDS.nameInput).scrollIntoViewIfNeeded();
+      await expect(s.by(IDS.nameInput)).toBeInViewport({ ratio: 0.99 });
+      await legible(s.page, "the settings' end");
+      await s.page.keyboard.press("Escape");
       await s.action("approve").click();
       await expect(s.action("undo")).toBeEnabled();
       await legible(s.page, "approved");

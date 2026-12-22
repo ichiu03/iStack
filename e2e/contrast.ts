@@ -94,9 +94,20 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
       const seen = box && element.checkVisibility({ visibilityProperty: true });
       return seen && shows(element, box) ? box : null;
     };
+    /** The line of text in a field, which is in its middle: not its edge, nor the room around it. */
+    const lineIn = (input: HTMLInputElement) => {
+      const { x, y, width, height } = input.getBoundingClientRect();
+      const css = getComputedStyle(input);
+      const px = (...values: string[]) =>
+        values.reduce((sum, one) => sum + Number.parseFloat(one), 0);
+      const left = px(css.borderLeftWidth, css.paddingLeft);
+      const inner = width - left - px(css.borderRightWidth, css.paddingRight);
+      const tall = Math.min(height, px(css.fontSize) * 1.2);
+      return new DOMRect(x + left, y + (height - tall) / 2, inner, tall);
+    };
     /** What a field that can be used holds, or its placeholder: neither is a text node. */
     const field = (input: HTMLInputElement) => {
-      const box = uncut(input, input.getBoundingClientRect());
+      const box = uncut(input, lineIn(input));
       if (input.disabled || !shows(input, box)) return [];
       const [what, part] = input.value ? ["text", null] : ["placeholder", "::placeholder"];
       const { color } = getComputedStyle(input, part);
