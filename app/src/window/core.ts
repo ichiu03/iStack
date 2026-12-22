@@ -182,7 +182,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       alfred.revise({ repo: ticket.repo, number: ticket.number }, `#${ticket.number}`);
       draw();
       focus.to(byTestId(IDS.input));
-      alfredOpener = SELECTED; // Send back is gone, and from its ticket Z undoes it
+      back.alfred = SELECTED; // Send back is gone, and from its ticket Z undoes it
     },
     async undo(ticket) {
       state.last = null;
@@ -225,18 +225,27 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     ...{ alfred: () => {}, settings: () => {}, results: readResults, log: readLog },
   };
 
-  /** Where focus goes when Alfred's panel closes: the bar, unless Send back opened it. */
-  let alfredOpener = OPENER.alfred;
+  /** Where focus goes when each panel closes; for Alfred's, the ticket if Send back opened it. */
+  const back = { ...OPENER };
 
   function showPanel(panel: Panel | null): void {
     const was = state.panel;
     state.panel = panel;
     draw();
-    if (panel) OPENED[panel]();
-    // Alfred's panel leaves focus alone: it opens while the user types to him.
-    if (panel && panel !== "alfred") focus.to(byTestId(IDS.panelClose));
-    else if (was && !panel) focus.to(was === "alfred" ? alfredOpener : OPENER[was]);
-    if (panel !== "alfred") alfredOpener = OPENER.alfred;
+    if (panel) opened(panel);
+    else if (was) closed(was);
+  }
+
+  function opened(panel: Panel): void {
+    OPENED[panel]();
+    if (panel === "alfred") return; // focus stays: it opens while the user types to him
+    focus.to(byTestId(IDS.panelClose));
+    back.alfred = OPENER.alfred;
+  }
+
+  function closed(panel: Panel): void {
+    focus.to(back[panel]);
+    back.alfred = OPENER.alfred;
   }
 
   /** Saves a setting, then shows what the engine saved; a failure says why and changes nothing. */

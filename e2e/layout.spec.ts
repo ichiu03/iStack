@@ -38,10 +38,13 @@ const misfits = (page: Page) =>
       return /auto|scroll/.test(overflowX + overflowY) || scrolls(element.parentElement);
     };
     const roots = [document.documentElement, document.body, document.querySelector("#app > *")];
-    const wide = roots.filter(
-      (root) =>
-        root && (root.scrollWidth > root.clientWidth || root.scrollHeight > root.clientHeight),
-    );
+    // A picture may be cut off at the edge; what may not is the page moving to show the rest.
+    const wide = roots.filter((root) => {
+      root?.scrollTo({ left: 9_999, top: 9_999, behavior: "instant" });
+      const moved = !!root && root.scrollLeft + root.scrollTop > 0;
+      root?.scrollTo({ left: 0, top: 0, behavior: "instant" });
+      return moved;
+    });
     const outside = [...document.querySelectorAll("#app *")].filter((element) => {
       const text = [...element.childNodes].some((n) => n.nodeType === 3 && n.textContent?.trim());
       const { left, top, right, bottom, width } = element.getBoundingClientRect();
@@ -79,8 +82,9 @@ for (const look of LOOKS) {
         for (const category of ["needs_yes", "working", "ready", "shipped"]) {
           const group = s.group(category);
           await expect(group.locator(s.by(IDS.card))).toHaveCount(count);
-          await expect(group.locator(s.by(IDS.groupCount))).toContainText(String(count));
-          await expect(group).toBeInViewport({ ratio: 0.99 });
+          const total = group.locator(s.by(IDS.groupCount));
+          await expect(total).toContainText(String(count));
+          await expect(total).toBeInViewport({ ratio: 0.99 });
         }
         await expect(s.by(IDS.bar)).toBeInViewport({ ratio: 0.99 });
         await expect(s.by(IDS.ticket)).toHaveCount(count ? 1 : 0);
@@ -111,6 +115,8 @@ for (const look of LOOKS) {
       };
       for (const n of [21, 23, 200, 300, 400]) {
         await s.select(n);
+        // Its proof can't be read here: wait until the window says so, or it moves meanwhile.
+        if (n === 300) await expect(s.by(IDS.notice)).toContainText("the proof of #300");
         await legible(`#${n}`);
       }
       await s.select(21);

@@ -113,15 +113,21 @@ test("says when the engine stops answering, keeps what it showed, and recovers",
 test("without Alfred's half of the engine the rest of the window works", async ({ open }) => {
   const s = await open({ look, issues: TICKETS });
   await s.app.evaluate(({ ipcMain }) => {
-    ipcMain.removeHandler("alfred:get");
-    ipcMain.handle("alfred:get", () => {
-      throw new Error('Engine answered 503: {"error":"no claude here"}');
-    });
+    for (const channel of ["alfred:get", "alfred:write"]) {
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, () => {
+        throw new Error('Engine answered 503: {"error":"no claude here"}');
+      });
+    }
   });
   await s.select(22);
   await s.by(IDS.input).fill("Hello");
   await s.page.evaluate(() => window.istack.sync());
   await expect(s.by(IDS.input)).toHaveValue("Hello");
-  await expect(s.by(IDS.send)).toBeDisabled();
+  await expect(s.action("approve")).toBeEnabled();
+  await s.by(IDS.send).click();
+  await expect(s.panel("alfred")).toContainText("Alfred can't work right now. No claude here.");
+  await expect(s.by(IDS.input)).toHaveValue("Hello"); // not lost
+  await s.page.keyboard.press("Escape");
   await expect(s.action("approve")).toBeEnabled();
 });

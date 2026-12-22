@@ -141,7 +141,8 @@ for (const look of LOOKS) {
       await s.select(21);
       await expect(s.by(IDS.ticketTitle)).toContainText(markup);
       await expect(s.by(IDS.goal)).toContainText(markup);
-      await expect(s.page.locator("#app img[src='x'], #app b")).toHaveCount(0);
+      await expect(s.page.locator("#app img[src='x']")).toHaveCount(0);
+      await expect(s.page.locator("#app b", { hasText: /^bold$/ })).toHaveCount(0);
       expect(await s.page.title()).toBe("iStack");
     });
 

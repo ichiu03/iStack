@@ -2,13 +2,27 @@
 import type { Page } from "@playwright/test";
 import { expect, IDS, LOOKS, REPO, TICKETS, test } from "./window.ts";
 
-/** What has focus, by test id, and whether it shows. */
+/**
+ * What has focus, by test id, and whether it shows: it, what it is in or what it holds has an
+ * outline, shadow or border that goes when focus does. Needs reduced motion, so styles don't lag.
+ */
 const focused = (page: Page) =>
   page.evaluate(() => {
     const element = document.activeElement as HTMLElement;
-    const style = getComputedStyle(element);
-    const outline = style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) >= 2;
-    return { what: element.dataset.testid ?? element.tagName, ring: outline };
+    const around = [element, element.parentElement, element.parentElement?.parentElement];
+    const drawn = () =>
+      [...around, ...element.querySelectorAll("*")].flatMap((one) =>
+        [null, "::before", "::after"].map((pseudo) => {
+          if (!one) return "";
+          const { outline, boxShadow, borderColor, borderWidth } = getComputedStyle(one, pseudo);
+          return [outline, boxShadow, borderColor, borderWidth].join();
+        }),
+      );
+    const on = drawn().join("|");
+    element.blur();
+    const off = drawn().join("|");
+    element.focus();
+    return { what: element.dataset.testid ?? element.tagName, ring: on !== off };
   });
 
 /** Everything that moves: elements whose animation or transition takes time, and running animations. */
@@ -30,6 +44,7 @@ for (const look of LOOKS) {
     test("J and K move, A approves, S sends back, and Z undoes each", async ({ open }) => {
       const s = await open({ look, issues: TICKETS });
       const press = (key: string) => s.page.keyboard.press(key);
+      await s.page.emulateMedia({ reducedMotion: "reduce" });
       const shown = (n: number) =>
         expect(s.by(IDS.ticket)).toHaveAttribute("data-ticket", `${REPO}#${n}`);
       await shown(21);
@@ -128,6 +143,7 @@ for (const look of LOOKS) {
     }) => {
       const s = await open({ look, issues: TICKETS });
       await expect(s.card(23)).toBeVisible();
+      await s.page.emulateMedia({ reducedMotion: "reduce" });
       const seen = new Set<string>();
       for (let step = 0; step < 25; step++) {
         await s.page.keyboard.press("Tab");

@@ -63,7 +63,7 @@ for (const look of LOOKS) {
       await s.by(IDS.openSettings).click();
       const toggle = (id: string) => s.option(IDS.toggle, id);
       await expect(toggle("claude-code")).toHaveAttribute("aria-checked", "true");
-      await expect(toggle("claude-code")).toContainText("Claude Code");
+      await expect(toggle("claude-code")).toHaveAccessibleName(/Claude Code/);
       await expect(toggle("devin")).toHaveAttribute("aria-checked", "false");
       await expect(toggle("voice")).toHaveAttribute("aria-checked", "false");
       await expect(s.option(IDS.defaultEffort, "medium")).toHaveAttribute("aria-pressed", "true");
