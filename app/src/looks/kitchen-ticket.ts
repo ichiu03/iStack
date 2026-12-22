@@ -21,7 +21,11 @@ export function drawTicket({ ticket, status }: View, act: Act): VNode {
       h(
         "div",
         { class: "k-ticket-paper" },
-        h("h1", null, status ? status.text : "No orders yet"),
+        h(
+          "h1",
+          { "data-long": (status?.text.length ?? 0) > 110 },
+          status ? status.text : "No orders yet",
+        ),
         !status &&
           h("p", null, "Tell Alfred what you want in the bar below. He writes the ticket for you."),
       ),

@@ -242,7 +242,7 @@ const nothing = ({ status }: View): VNode =>
     h(
       "div",
       null,
-      h("p", { class: "arc-title" }, status ? status.text : "No tickets yet"),
+      h("p", { class: titleSize(status?.text ?? "") }, status ? status.text : "No tickets yet"),
       !status && [
         h("p", null, "Tell Alfred what you want in the bar below. He writes the ticket with you,"),
         h("p", null, "and no work starts until you say yes."),

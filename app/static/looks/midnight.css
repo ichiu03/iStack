@@ -154,6 +154,10 @@
   font-size: 14px;
   line-height: 18px;
   color: var(--quiet);
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 [data-look="midnight"] .brand p[data-state="lost"] {
   color: var(--bad);
@@ -448,7 +452,7 @@
   letter-spacing: -0.01em;
   color: var(--ink);
 }
-[data-look="midnight"] .prose {
+[data-look="midnight"] :is(.prose, .message) {
   white-space: pre-line;
 }
 [data-look="midnight"] .done {
@@ -669,6 +673,15 @@
 
 [data-look="midnight"] .nothing {
   padding-top: var(--top);
+}
+/* A failed start ends with lines of the engine's log. */
+[data-look="midnight"] .nothing .failure {
+  max-height: 64vh;
+  overflow: auto;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 24px;
+  white-space: pre-line;
 }
 [data-look="midnight"] .nothing .goal {
   margin-top: 2vh;

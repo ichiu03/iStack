@@ -776,7 +776,10 @@
   padding: 0 36px;
 }
 [data-look="arcade"] .arc-nothing .arc-title {
+  max-height: 252px; /* a failed start ends with lines of the engine's log */
   margin-bottom: 6px;
+  overflow: auto;
+  white-space: pre-line;
 }
 
 /* Panels: the results and the log lie on the board, Alfred and the settings stand on the bar. */

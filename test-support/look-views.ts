@@ -99,6 +99,14 @@ const CARDS = {
 const NONE: typeof CARDS = { needs_yes: [], working: [], ready: [], shipped: [] };
 const status = (text: string) => ({ state: "connecting" as const, text });
 
+/** As long as it gets: a failed start ends with the engine's last log lines. */
+const STUCK = `Can't start the engine: The engine did not start on port 4517 within 10000 ms. Engine log (/Users/someone/.istack/engine.log):
+file:///Applications/iStack.app/Contents/Resources/app.asar/dist/engine/src/conductor/store.js:412
+    throw new Error("The store is from a newer version");
+    ^
+Error: The store (/Users/someone/.istack/conductor.db) is from a newer version of iStack: it is at version 12 and this app knows 11
+    at openStore (file:///Applications/iStack.app/Contents/Resources/app.asar/dist/engine/src/conductor/store.js:412:11)`;
+
 const LABELS = {
   ...{ needs_yes: "Needs your yes", working: "Working", ready: "Ready to check" },
   shipped: "Shipped",
@@ -192,7 +200,7 @@ export function lookViews(look: Look): Record<string, View> {
         ticket: null,
         status: {
           state: "lost",
-          text: "Can't start the engine: port 4517 answers, but not as the engine the app started. Close what uses it, then open iStack again.",
+          text: STUCK,
         },
       },
       NONE,
