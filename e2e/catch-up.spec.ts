@@ -14,6 +14,8 @@ const LONG =
 const merging = (s: Shown) => s.option(IDS.toggle, "auto_merge");
 const entries = (s: Shown, group: string) =>
   s.option(IDS.reportGroup, group).locator(s.by(IDS.reportEntry));
+const enginePid = async (s: Shown): Promise<number> =>
+  (await fetch(`http://127.0.0.1:${s.port}/health`).then((res) => res.json())).pid;
 const lastReport = (s: Shown) => s.store((store) => store.lastCatchUp(REPO));
 const switchedOn = (s: Shown) => appendFile(s.file("settings"), "auto_merge=on\n");
 
@@ -33,11 +35,15 @@ function seedMerged(store: TicketStore, dir: string, number: number) {
   store.setState(REPO, number, "merged", SEEDED_AT);
 }
 
-/** Quits as the user does, with the engine still there, and answers how long it took, in ms. */
-async function quit(s: Shown): Promise<number> {
+/** Quits, or closes the window, with the engine still there, and answers how long it took, in ms. */
+async function quit(s: Shown, how: "quit" | "close" = "quit"): Promise<number> {
   const gone = new Promise((done) => s.app.process().once("exit", done));
   const from = performance.now();
-  await s.app.evaluate(({ app }) => app.quit()).catch(() => {}); // it may go before it answers
+  const leave = s.app.evaluate(({ app, BrowserWindow }, by) => {
+    if (by === "quit") app.quit();
+    else BrowserWindow.getAllWindows()[0]?.close();
+  }, how);
+  await leave.catch(() => {}); // it may go before it answers
   await gone;
   return performance.now() - from;
 }
@@ -64,7 +70,8 @@ for (const look of LOOKS) {
       await expect(merging(s)).toHaveAttribute("aria-checked", "true");
       await merging(s).click();
       await expect(merging(s)).toHaveAttribute("aria-checked", "false");
-      await s.stopEngine();
+      // Killed, not stopped: a stopping engine still answers a connection the window has open.
+      process.kill(await enginePid(s), "SIGKILL");
       await merging(s).click();
       await expect(s.by(IDS.settingsError)).toBeInViewport({ ratio: 0.99 });
       await expect(merging(s)).toHaveAttribute("aria-checked", "false");
@@ -135,13 +142,13 @@ for (const look of LOOKS) {
       await expect(s.by(IDS.reportGroup)).toHaveCount(1);
     });
 
-    test("quitting with it on leaves a report that the next window offers, without being asked", async ({
+    test("closing the window with it on leaves a report that the next window offers, without being asked", async ({
       open,
     }) => {
       const s = await open({ look, issues: WAITING, before: switchedOn });
       await expect(s.cardIn("needs_yes", 21)).toBeVisible();
       expect(lastReport(s)).toBeUndefined();
-      expect(await quit(s)).toBeLessThan(8_000);
+      expect(await quit(s, "close")).toBeLessThan(8_000);
       const made = lastReport(s);
       expect(made).toMatchObject({ reason: "session_end", seen: false, empty: false });
 
@@ -178,7 +185,7 @@ test("an engine that hangs holds a quit up for about 6 seconds, out of sight, an
 }) => {
   const s = await open({ look: "midnight", issues: WAITING, before: switchedOn });
   await expect(s.cardIn("needs_yes", 21)).toBeVisible();
-  const { pid } = await fetch(`http://127.0.0.1:${s.port}/health`).then((res) => res.json());
+  const pid = await enginePid(s);
   process.kill(pid, "SIGSTOP");
   try {
     const took = quit(s);

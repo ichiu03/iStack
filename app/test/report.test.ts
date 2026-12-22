@@ -193,30 +193,33 @@ function panel(last: CatchUp | null, made: () => Promise<CatchUp> = async () => 
     state.panel = null;
   };
   const shown = () => reportPanelView(state).report?.id;
-  return { state, calls, engine, part, open, close, shown };
+  /** The report it began with was read, and marked as seen, each once. */
+  const marked = async () => {
+    await vi.waitFor(() => expect(state.report.last?.seen).toBe(true));
+    expect(calls).toEqual(["read", "seen unread"]);
+  };
+  return { state, calls, engine, part, open, close, shown, marked };
 }
 
 it("read as the window opens, isn't marked as seen until it is shown, and then once", async () => {
-  const { part, calls, open, shown, state } = panel(report("unread"));
+  const { part, calls, open, shown, state, marked } = panel(report("unread"));
   await part.read();
   expect([calls, hasNews(state)]).toEqual([["read"], true]);
   await open();
   expect(shown()).toBe("unread");
-  await vi.waitFor(() => expect(state.report.last?.seen).toBe(true));
-  expect(calls).toEqual(["read", "seen unread"]);
+  await marked();
 });
 
 it("is marked once, also when it is opened again before the engine has answered", async () => {
   const { promise, resolve } = Promise.withResolvers<void>();
-  const { part, calls, engine, open, close, state } = panel(report("unread"));
+  const { part, engine, open, close, marked } = panel(report("unread"));
   engine.seen = () => promise;
   await part.read();
   await open();
   close();
   await open();
   resolve();
-  await vi.waitFor(() => expect(state.report.last?.seen).toBe(true));
-  expect(calls).toEqual(["read", "seen unread"]);
+  await marked();
 });
 
 it("opened with nothing unread, or only one without news, asks for a new one", async () => {
