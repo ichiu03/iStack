@@ -3,8 +3,8 @@ import { execFile } from "node:child_process";
 import { delimiter } from "node:path";
 import { promisify } from "node:util";
 
-/** Runs `gh` with these arguments and resolves to its stdout. */
-export type Gh = (args: string[]) => Promise<string>;
+/** Runs `gh` with these arguments and resolves to its stdout; `signal` stops it, where it is heeded. */
+export type Gh = (args: string[], signal?: AbortSignal) => Promise<string>;
 
 /** How long one gh call may take before it is killed and fails. */
 const GH_TIMEOUT_MS = 60_000;
@@ -24,13 +24,13 @@ export function ghPath(path: string | undefined): string {
 /** The real `gh`, found on PATH or in Homebrew's folders. Callers name the repo with `-R`. */
 export function runGh(): Gh {
   const env = { ...process.env, PATH: ghPath(process.env.PATH) };
-  return async (args) =>
-    (await promisify(execFile)("gh", args, { env, timeout: GH_TIMEOUT_MS })).stdout;
+  return async (args, signal) =>
+    (await promisify(execFile)("gh", args, { env, timeout: GH_TIMEOUT_MS, signal })).stdout;
 }
 
 /** This gh with `-R repo` on every call, so the folder gh runs in never matters. */
 export function forRepo(gh: Gh, repo: string): Gh {
-  return (args) => gh([...args, "-R", repo]);
+  return (args, signal) => gh([...args, "-R", repo], signal);
 }
 
 export interface TicketLabels {

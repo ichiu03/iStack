@@ -49,24 +49,49 @@ export interface CopyRequest {
 
 const BRANCH = /^(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/;
 
-/** Fetches, reads and checks out the PR as PrCopy describes. */
-export async function copyPr(request: CopyRequest): Promise<PrCopy> {
-  const { url, pr, baseRef, defaultBranch, head, dir } = request;
-  for (const branch of [baseRef, defaultBranch]) {
-    if (!BRANCH.test(branch)) throw new Error(`odd branch name: ${JSON.stringify(branch)}`);
-  }
-  const env = hardened(request.env);
+function checkBranch(branch: string): void {
+  if (!BRANCH.test(branch)) throw new Error(`odd branch name: ${JSON.stringify(branch)}`);
+}
+
+/** Where a copy goes, and what its git commands run with. */
+type CopyPlace = Pick<CopyRequest, "url" | "dir" | "env"> & { signal?: AbortSignal };
+
+/** A fresh repository at `dir`/clone holding `refs`, and git in it. */
+async function fetchInto({ url, dir, env: from, signal }: CopyPlace, refs: string[]) {
+  const env = hardened(from);
   const clone = join(dir, "clone");
   const git = (args: string[], timeout = 120_000) =>
-    runGit(["-C", clone, ...SAFE, ...args], env, timeout);
+    runGit(["-C", clone, ...SAFE, ...args], env, timeout, signal);
   await mkdir(clone, { recursive: true, mode: 0o700 });
   await git(["init", "--quiet"]);
-  const refs = [
+  const fetch = ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
+  await git([...fetch, url, ...refs], 600_000);
+  /** Leaves only the files of `commit`: checked out, and the git folder removed. */
+  const keepFiles = async (commit: string) => {
+    await git(["checkout", "--quiet", "--detach", commit]);
+    await rm(join(clone, ".git"), { recursive: true, force: true });
+  };
+  return { clone, git, keepFiles };
+}
+
+/** A copy of `branch` alone, as data (no git folder), in `dir`/clone; `signal` stops it. */
+export async function copyBranch(place: CopyPlace & { branch: string }): Promise<string> {
+  checkBranch(place.branch);
+  const ref = "refs/istack/head";
+  const { clone, keepFiles } = await fetchInto(place, [`+refs/heads/${place.branch}:${ref}`]);
+  await keepFiles(ref);
+  return clone;
+}
+
+/** Fetches, reads and checks out the PR as PrCopy describes. */
+export async function copyPr(request: CopyRequest): Promise<PrCopy> {
+  const { pr, baseRef, defaultBranch, head, dir } = request;
+  for (const branch of [baseRef, defaultBranch]) checkBranch(branch);
+  const { clone, git, keepFiles } = await fetchInto(request, [
     `+refs/pull/${pr}/head:refs/istack/head`,
     `+refs/heads/${baseRef}:refs/istack/base`,
     `+refs/heads/${defaultBranch}:refs/istack/rules`,
-  ];
-  await git(["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", url, ...refs], 600_000);
+  ]);
   const fetched = (await git(["rev-parse", "--verify", "refs/istack/head^{commit}"])).trim();
   if (fetched !== head) throw new Error(`the PR's head moved to ${fetched} (gh said ${head})`);
   const base = (await git(["rev-parse", "--verify", "refs/istack/base^{commit}"])).trim();
@@ -77,7 +102,6 @@ export async function copyPr(request: CopyRequest): Promise<PrCopy> {
   const rules = (await git(["rev-parse", "--verify", "refs/istack/rules^{commit}"])).trim();
   const rule = (name: string) => git(["show", `${rules}:${name}`]).catch(() => null);
   const read = { review: await rule("REVIEW.md"), agents: await rule("AGENTS.md") };
-  await git(["checkout", "--quiet", "--detach", head]);
-  await rm(join(clone, ".git"), { recursive: true, force: true });
+  await keepFiles(head);
   return { clone, diff, mergeBase, rules: read };
 }
