@@ -47,17 +47,18 @@ export interface Sent {
   before: AlfredState | null;
 }
 
-/** What to press when a button can't start the Mac's dictation. */
+/** What to press when the button may not have started the Mac's dictation. */
 export const DICTATE_HINT =
-  "Press the microphone key, or Control twice, to dictate. " +
+  "If dictation didn't start, press the microphone key, or Control twice. " +
   "Choose the shortcut in System Settings, Keyboard, Dictation.";
 
 const BUSY: readonly AlfredPhase[] = ["thinking", "filing"];
-const CANCELLABLE: readonly AlfredPhase[] = ["thinking", "asking", "drafted"];
+const ACTIVE: readonly AlfredPhase[] = ["thinking", "asking", "drafted", "filing"];
+/** What the user can leave, or carry on with: one that failed takes another try. */
+const CANCELLABLE: readonly AlfredPhase[] = ["thinking", "asking", "drafted", "failed"];
 
 /** Alfred is on a request that hasn't ended. */
-export const active = (state: AlfredState | null) =>
-  state !== null && (cancellable(state) || state.phase === "filing");
+export const active = (state: AlfredState | null) => state !== null && ACTIVE.includes(state.phase);
 
 export const cancellable = (state: AlfredState | null) =>
   state !== null && CANCELLABLE.includes(state.phase);
@@ -83,13 +84,22 @@ export function barView(now: Now): BarView {
   };
 }
 
-function placeholder({ state, revising }: Now): string {
+function placeholder({ state, revising, next }: Now): string {
   if (revising) return asks(revising);
-  if (state?.phase === "asking") {
-    return state.question?.choices.length ? "Or answer in your own words" : "Type your answer";
+  switch (state?.phase) {
+    case "asking":
+      if (next) return `Answer this first; ${next.number} is next`;
+      return state.question?.choices.length ? "Or answer in your own words" : "Type your answer";
+    case "drafted":
+      if (next) return `Change these drafts, or file them; ${next.number} is next`;
+      return "Say what to change, or file it";
+    case "failed":
+      return state.revises
+        ? `Try #${state.revises.number} again, or cancel`
+        : "Try again, or cancel";
+    default:
+      return "Tell Alfred what you want";
   }
-  if (state?.phase === "drafted") return "Say what to change, or file it";
-  return "Tell Alfred what you want";
 }
 
 const asks = ({ number }: Revising) => `What should change in ${number}?`;

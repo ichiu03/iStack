@@ -22,6 +22,20 @@ export interface ProofRead {
   at: number;
 }
 
+/**
+ * A ticket kept on show while the board leaves it out: on its way through routing again, or gone
+ * for a reason not known yet. The selection doesn't jump to a ticket the user didn't choose.
+ */
+export interface Held {
+  ticket: BoardTicket;
+  /** The number of the last board read that may still be from before. */
+  after: number;
+  /** The board lost it by itself: nothing can be done with it until a check of GitHub is done. */
+  lost: boolean;
+  /** GitHub was checked since, so the next board says whether it is still there. */
+  checked: boolean;
+}
+
 export interface State {
   look: Look;
   /** Null when all is well; else what is wrong, or that it is still connecting. */
@@ -31,11 +45,8 @@ export interface State {
   selected: string | null;
   panel: Panel | null;
   whyOpen: boolean;
-  /**
-   * A ticket on its way through routing again: the board leaves it out until it is routed, so it is
-   * shown as it was, and the selection doesn't jump to a ticket the user didn't choose.
-   */
-  held: BoardTicket | null;
+  /** By `idOf`. */
+  held: Map<string, Held>;
   /** Tickets with a write on its way. */
   busy: Set<string>;
   /** A write that failed, until the user dismisses it. */
@@ -59,17 +70,49 @@ export interface State {
 export const firstState = (): State => ({
   ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false },
   status: { state: "connecting", text: "Connecting to the engine…" },
-  ...{ held: null, busy: new Set(), failed: null, last: null, sentBack: null, proofs: new Map() },
+  ...{
+    held: new Map(),
+    busy: new Set(),
+    failed: null,
+    last: null,
+    sentBack: null,
+    proofs: new Map(),
+  },
   results: { window: "30d", read: null, error: null },
   ...{ voice: null, agents: [], effort: null, saving: false, settingsError: null },
   sync: { at: null, running: false, error: null },
   ...{ log: "Loading…", noAlfred: null },
 });
 
-/** The board with the held ticket still on it. */
-export function withHeld(board: Board, held: BoardTicket | null): Board {
-  const there = !held || board.tickets.some((one) => idOf(one) === idOf(held));
-  return there ? board : { ...board, tickets: [...board.tickets, held] };
+const has = (board: Board, id: string) => board.tickets.some((one) => idOf(one) === id);
+
+/** Lets go of the tickets that board number `read` has again, or that GitHub was checked for. */
+function letGo(state: State, board: Board, read: number): void {
+  for (const [id, { after, lost, checked }] of state.held) {
+    if (!checked && !(has(board, id) && read > after)) continue;
+    state.held.delete(id);
+    if (lost) state.busy.delete(id);
+  }
+}
+
+/**
+ * Takes in board number `read`. What became of the ticket the user chose: "lost" when the board
+ * has just left it out, so it is held until GitHub is checked; "gone" when it still does after.
+ */
+export function takeBoard(state: State, board: Board, read: number): "lost" | "gone" | null {
+  const { selected } = state;
+  const was = state.board?.tickets.find((one) => idOf(one) === selected);
+  const waited = selected !== null && state.held.has(selected);
+  letGo(state, board, read);
+  const left = was && selected && !has(board, selected) && !state.held.has(selected);
+  if (left && !waited && was.category !== "shipped") {
+    state.held.set(selected, { ticket: was, after: read, lost: true, checked: false });
+    state.busy.add(selected);
+  }
+  const held = [...state.held].filter(([id]) => !has(board, id)).map(([, { ticket }]) => ticket);
+  state.board = held.length ? { ...board, tickets: [...board.tickets, ...held] } : board;
+  if (!left) return null;
+  return state.held.has(selected) ? "lost" : "gone";
 }
 
 export const idOf = ({ repo, number }: TicketKey) => `${repo}#${number}`;
