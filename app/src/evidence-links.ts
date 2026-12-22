@@ -1,8 +1,7 @@
-// The links an evidence page may open in the user's browser: only those the engine built for that
-// page, and only if each is one of this repo's GitHub pages that the engine builds (a PR, an issue,
-// a CI run, job, step or artifact, a file at a commit). The main process keeps the last page's
-// links and opens nothing else, so neither PR text nor the window can add a link.
-import type { EvidencePage } from "../../engine/src/api.ts";
+// The links the window may open in the user's browser besides a ticket's issue (issue-link.ts): the
+// pull requests of the board the engine last gave, and only if each is one of the repo's GitHub
+// pages. The main process keeps them and opens nothing else, so the window can't add a link.
+import type { Board } from "../../engine/src/api.ts";
 
 const PAGE =
   /^(?:issues\/[1-9][0-9]*|pull\/[1-9][0-9]*(?:#issuecomment-[1-9][0-9]*)?|actions\/runs\/[1-9][0-9]*(?:\/job\/[1-9][0-9]*(?:#step:[1-9][0-9]*:1)?|\/artifacts\/[1-9][0-9]*)?|blob\/[0-9a-f]{40}(?:\/[A-Za-z0-9%._~-]+)+)$/;
@@ -18,15 +17,10 @@ export function isRepoLink(url: string, repo: string): boolean {
   return URL.canParse(url) && new URL(url).href === url;
 }
 
-/** Every link on the page that passes `isRepoLink`. */
-export function pageLinks(page: EvidencePage): string[] {
-  const all = [
-    page.pr.link,
-    page.ticket?.link,
-    page.ci.link,
-    page.guard.link,
-    page.proofComment.link,
-    ...page.criteria.flatMap((c) => c.proof.map((p) => p.link)),
-  ];
-  return all.filter((link): link is string => !!link && isRepoLink(link, page.repo));
+/** The pull requests on the board, each link built here and passing `isRepoLink`. */
+export function pullLinks({ repo, tickets }: Pick<Board, "repo" | "tickets">): string[] {
+  return tickets
+    .filter((ticket) => ticket.pr !== null)
+    .map((ticket) => `https://github.com/${repo}/pull/${ticket.pr}`)
+    .filter((link) => isRepoLink(link, repo));
 }

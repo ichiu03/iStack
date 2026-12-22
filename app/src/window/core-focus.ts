@@ -1,0 +1,79 @@
+// Keyboard focus and the shortcuts. A redraw may move or replace the element that had focus, so it
+// is remembered by the test id and data the looks share, and found again after.
+import { IDS, type Panel } from "./view.ts";
+
+const FACTS = ["testid", "id", "ticket", "action"] as const;
+
+/** A selector for the same control in any look, in any redraw. */
+function selectorOf(element: Element | null): string | null {
+  const data = (element as HTMLElement | null)?.dataset;
+  if (!data?.testid) return null;
+  return FACTS.filter((name) => data[name] !== undefined)
+    .map((name) => `[data-${name}="${CSS.escape(data[name] as string)}"]`)
+    .join("");
+}
+
+export const byTestId = (id: string, more = "") => `[data-testid="${id}"]${more}`;
+export const SELECTED = byTestId(IDS.card, '[aria-current="true"]');
+
+/** What opened each panel, which gets focus back when it closes. */
+export const OPENER: Record<Panel, string> = {
+  alfred: byTestId(IDS.input),
+  results: byTestId(IDS.openResults),
+  settings: byTestId(IDS.openSettings),
+  log: byTestId(IDS.openLog),
+};
+
+export interface Focus {
+  /** Puts focus back where it was, if the redraw lost it; on the selected card if that is gone. */
+  restore(): void;
+  /** Moves focus to what `selector` finds, now or once a redraw makes it. */
+  to(selector: string): void;
+}
+
+export function keepFocus(): Focus {
+  let wanted: string | null = null;
+  document.addEventListener("focusin", (event) => {
+    wanted = selectorOf(event.target as Element);
+  });
+  // A click on nothing in particular lets go of focus on purpose.
+  document.addEventListener("pointerdown", () => {
+    wanted = null;
+  });
+  const focus = (selector: string) =>
+    document.querySelector<HTMLElement>(selector)?.focus() ?? undefined;
+  const restore = () => {
+    if (!wanted || document.activeElement !== document.body) return;
+    const found = document.querySelector(wanted);
+    if (found?.matches(":disabled")) return; // busy: it gets focus back when that ends
+    focus(found ? wanted : SELECTED);
+  };
+  return {
+    restore,
+    to(selector) {
+      wanted = selector;
+      focus(selector);
+    },
+  };
+}
+
+/** Whether a key pressed here is text or belongs to a control, never a shortcut. */
+function typing(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return (
+    target.closest(`input, textarea, select, [contenteditable], ${byTestId(IDS.panel)}`) !== null
+  );
+}
+
+export type Shortcut = "j" | "k" | "a" | "s" | "z";
+
+/** Calls `press` for J, K, A, S and Z, and `leave` for Escape anywhere. */
+export function listenForKeys(press: (key: Shortcut) => void, leave: () => void): void {
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") return leave();
+    const key = event.key.toLowerCase();
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || typing(event.target))
+      return;
+    if (/^[jkasz]$/.test(key)) press(key as Shortcut);
+  });
+}

@@ -1,0 +1,161 @@
+// The View a look draws, from what the window knows. Pure: no engine, page or clock of its own.
+import type {
+  Board,
+  BoardTicket,
+  Category,
+  CriterionEvidence,
+  DoneItem,
+} from "../../../engine/src/api.ts";
+import type { AlfredPart } from "./alfred.ts";
+import { modelLine, plainText } from "./core-names.ts";
+import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
+import { buttons, stand } from "./core-stand.ts";
+import { idOf, type ProofRead, proofOf, type State } from "./core-state.ts";
+import type { Card, DoneRow, Group, TicketView, View, WhyView } from "./view.ts";
+
+/** The categories in order, with their labels. */
+const LABELS: Record<Category, string> = {
+  needs_yes: "Needs your yes",
+  working: "Working",
+  ready: "Ready to check",
+  shipped: "Shipped",
+};
+const CATEGORIES = Object.keys(LABELS) as Category[];
+
+const lastFirst = (a: BoardTicket, b: BoardTicket) => b.updated_at.localeCompare(a.updated_at);
+
+/** Every ticket in the order the window lists it: by category, then number; the last shipped first. */
+export function listed(board: Board | null): BoardTicket[] {
+  return CATEGORIES.flatMap((category) => {
+    const tickets = board?.tickets.filter((one) => one.category === category) ?? [];
+    return category === "shipped" ? tickets.sort(lastFirst) : tickets;
+  });
+}
+
+/** The ticket on show: the user's choice, or the first when they made none or it is gone. */
+export function selectedTicket({ board, selected }: State): BoardTicket | null {
+  const all = listed(board);
+  return all.find((one) => idOf(one) === selected) ?? all[0] ?? null;
+}
+
+function groups(state: State, now: number): Group[] {
+  const tickets = listed(state.board);
+  const on = selectedTicket(state);
+  return CATEGORIES.map((category) => {
+    const cards = tickets
+      .filter((one) => one.category === category)
+      .map((one): Card => {
+        const { line, tag, tone } = stand(one, state, now);
+        const names = { id: idOf(one), number: `#${one.number}`, title: one.title };
+        return { ...names, selected: one === on, line, tag, tone };
+      });
+    const count = category === "shipped" ? (state.board?.shipped ?? 0) : cards.length;
+    return { category, label: LABELS[category], count, cards };
+  });
+}
+
+/** What the PR's proof says of one criterion; anything not proven says so. */
+function verdict(found: CriterionEvidence | undefined): NonNullable<DoneRow["proof"]> {
+  if (!found) return { state: "unproven", text: "Not proven: nothing names it as proven" };
+  if (found.status !== "proven") return { state: "unproven", text: `Not proven: ${found.why}` };
+  const names = found.proof.map((one) => one.name).join(", ");
+  return { state: "proved", text: names ? `Proved by ${names}` : "Proved" };
+}
+
+function proofRow(read: ProofRead | null, id: string): DoneRow["proof"] {
+  if (read?.page) return verdict(read.page.criteria.find((one) => one.id === id));
+  if (read?.state === "failed")
+    return { state: "unproven", text: "Not proven: its proof couldn't be read" };
+  return { state: "loading", text: "Looking for proof…" };
+}
+
+function doneRows(ticket: BoardTicket, state: State): DoneRow[] {
+  const read = proofOf(state, ticket);
+  const ready = ticket.category === "ready";
+  return ticket.brief.done.map(({ id, text, check }: DoneItem) => {
+    const proof = !ready ? null : ticket.pr ? proofRow(read, id) : verdict(undefined);
+    return { id, text, check, proof };
+  });
+}
+
+/** Why this model, and what else it could be while the ticket still waits for a yes. */
+function why(ticket: BoardTicket, { board, whyOpen }: State): WhyView | null {
+  const { route, waiting, reason, model } = ticket;
+  if (!route || !model) return null;
+  const choices = board?.choices ?? [];
+  return {
+    open: whyOpen,
+    text: waiting?.why ?? reason ?? "",
+    choices: !waiting
+      ? []
+      : choices.map(({ agent, model: key, id, name }) => ({
+          ...{
+            id: `${agent}/${key}`,
+            label: name,
+            on: agent === route.agent && id === route.model,
+          },
+        })),
+    efforts: waiting ? effortOptions(route.effort) : [],
+  };
+}
+
+function ticketView(ticket: BoardTicket, state: State, now: number): TicketView {
+  const { because, latest, note, actions } = stand(ticket, state, now);
+  const { goal, reasoning, text } = ticket.brief;
+  return {
+    ...{ id: idOf(ticket), number: `#${ticket.number}`, title: ticket.title },
+    ...{ category: ticket.category, where: LABELS[ticket.category], goal, reasoning },
+    done: doneRows(ticket, state),
+    text: goal || reasoning || ticket.brief.done.length ? null : text,
+    ...{ because, latest, note, model: modelLine(ticket), why: why(ticket, state) },
+    ...{ actions: buttons(actions), busy: state.busy.has(idOf(ticket)) },
+  };
+}
+
+/** The one notice shown, worst first, and which it is, so the core knows what its button does. */
+export function noticeOf(
+  state: State,
+): { kind: "failed" | "proof" | "sync" | "paused" | "off"; notice: View["notice"] } | null {
+  const ticket = selectedTicket(state);
+  const proof = ticket && proofOf(state, ticket);
+  const { state: reviews, why: because } = state.board?.reviews ?? { state: "on", why: null };
+  const error = (text: string, action: string | null) => ({
+    ...{ text: plainText(state, text), tone: "error" as const, action },
+  });
+  if (state.failed) return { kind: "failed", notice: error(state.failed, "OK") };
+  if (proof?.state === "failed") {
+    const text = `Couldn't read the proof of #${ticket?.number}: ${proof.error}`;
+    return { kind: "proof", notice: error(text, "Try again") };
+  }
+  if (state.sync.error) {
+    const text = `Couldn't check GitHub: ${state.sync.error}`;
+    return { kind: "sync", notice: error(text, "Try again") };
+  }
+  if (reviews === "paused") {
+    const text = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
+    return { kind: "paused", notice: error(text, "Resume") };
+  }
+  if (!because) return null;
+  return { kind: "off", notice: error(`Automatic reviews are off: ${because}`, null) };
+}
+
+/** Alfred's part, or an idle one that says why he can't be used. */
+function alfredView(part: ReturnType<AlfredPart["view"]>, reason: string | null) {
+  if (!reason) return part;
+  const status = part.alfred.status ?? "Alfred isn't available right now.";
+  return { bar: { ...part.bar, canSend: false }, alfred: { ...part.alfred, status } };
+}
+
+export function buildView(state: State, part: ReturnType<AlfredPart["view"]>, now: number): View {
+  const ticket = selectedTicket(state);
+  const title = ticket ? `#${ticket.number} log` : "Log";
+  return {
+    ...{ look: state.look, status: state.status, notice: noticeOf(state)?.notice ?? null },
+    groups: groups(state, now),
+    ticket: ticket && ticketView(ticket, state, now),
+    panel: state.panel,
+    ...alfredView(part, state.noAlfred),
+    ...{ results: resultsView(state), settings: settingsView(state, now) },
+    log: state.panel === "log" ? { title, text: state.log } : null,
+  };
+}

@@ -1,0 +1,397 @@
+// The window's core: it asks the engine, keeps what the user is in the middle of, and draws the
+// chosen look. Every change goes through the engine, and the board it answers next is what shows,
+// so a refused change shows the ticket as it really is. See view.ts for what a look gets.
+import type { BoardTicket, Effort, Look, Voice } from "../../../engine/src/api.ts";
+import type { IstackBridge } from "../bridge.ts";
+import { looks } from "../looks/index.ts";
+import { alfredPart } from "./alfred.ts";
+import {
+  byTestId,
+  keepFocus,
+  listenForKeys,
+  OPENER,
+  SELECTED,
+  type Shortcut,
+} from "./core-focus.ts";
+import { firstState, idOf, type ProofRead, problem, proofKey, type State } from "./core-state.ts";
+import { buildView, listed, noticeOf, selectedTicket } from "./core-view.ts";
+import { render } from "./h.ts";
+import { IDS, type Intent, type Panel, type TicketAction, type View } from "./view.ts";
+
+/** How often the window reads the board and Alfred's state from the engine beside it. */
+const POLL_MS = 1_000;
+/** How often tickets sync from GitHub by themselves. */
+const SYNC_MS = 120_000;
+/** How long a ticket sent back may be undone, as long as an approval. */
+const SENT_BACK_MS = 6_000;
+/** Proof this old is read again when its ticket is opened. */
+const PROOF_MS = 60_000;
+
+type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
+
+export function startCore(root: Element, bridge: IstackBridge): void {
+  const state: State = firstState();
+  const focus = keepFocus();
+  const alfred = alfredPart({
+    bridge,
+    changed: () => draw(),
+    showPanel: (open) => showPanel(open ? "alfred" : null),
+    filed: () => sync(),
+  });
+
+  const view = (): View => buildView(state, alfred.view(), Date.now());
+
+  function draw(): void {
+    document.documentElement.dataset.look = state.look;
+    render(root, looks[state.look].render(view(), act));
+    focus.restore();
+  }
+
+  // --- Reading
+
+  let reads = 0;
+  /** Reads the board; an answer overtaken by a later read is dropped. */
+  async function refresh(): Promise<void> {
+    const read = ++reads;
+    try {
+      const board = await bridge.board();
+      if (read !== reads) return;
+      state.board = board;
+      state.status = null;
+      // Now chosen, so it stays on show when its place in the list changes.
+      const ticket = selectedTicket(state);
+      state.selected = ticket && idOf(ticket);
+    } catch {
+      if (read !== reads) return;
+      state.status = { state: "lost", text: "Can't reach the engine. Trying again…" };
+    }
+    draw();
+  }
+
+  async function readProof(force = false): Promise<void> {
+    const ticket = selectedTicket(state);
+    const key = ticket && proofKey(ticket);
+    if (!key || !ticket.pr) return;
+    const was = state.proofs.get(key);
+    if (was?.state === "loading" || (was && !force)) return;
+    const keep = (read: Partial<ProofRead>) => {
+      const page = was?.page ?? null;
+      state.proofs.set(key, { state: "loading", page, error: null, at: Date.now(), ...read });
+      draw();
+    };
+    keep({});
+    try {
+      keep({ state: "read", page: await bridge.evidence(ticket.pr) });
+    } catch (error) {
+      keep({ state: "failed", error: problem(error) });
+    }
+  }
+
+  async function readLog(): Promise<void> {
+    const ticket = selectedTicket(state);
+    if (state.panel !== "log" || !ticket) return;
+    const text = await bridge
+      .log(ticket)
+      .catch((error) => `Couldn't open the log: ${problem(error)}`);
+    if (idOf(ticket) !== state.selected) return; // another ticket was opened meanwhile
+    state.log = text || "Nothing in the log yet.";
+    draw();
+  }
+
+  async function readResults(): Promise<void> {
+    const { window } = state.results;
+    const keep = (more: Partial<State["results"]>) => {
+      if (state.results.window !== window) return; // a later choice is on its way
+      state.results = { window, read: null, error: null, ...more };
+      draw();
+    };
+    keep({});
+    await bridge.results(window).then(
+      (read) => keep({ read }),
+      (error) => keep({ error: problem(error) }),
+    );
+  }
+
+  async function readAlfred(): Promise<void> {
+    state.noAlfred = await alfred.poll().then(() => null, problem);
+  }
+
+  let syncAgain = false;
+  /** Checks GitHub; asked for while it is at it, it checks once more after. Never throws. */
+  async function sync(): Promise<void> {
+    if (state.sync.running) {
+      syncAgain = true;
+      return;
+    }
+    state.sync.running = true;
+    draw();
+    do {
+      syncAgain = false;
+      state.sync.error = await bridge.sync().then(() => null, problem);
+    } while (syncAgain);
+    state.sync.running = false;
+    if (!state.sync.error) state.sync.at = Date.now();
+    await refresh();
+  }
+
+  // --- Tickets
+
+  /** One write on a ticket; whatever comes of it, the engine's board shows next. */
+  async function write(ticket: BoardTicket, verb: string, run: () => Promise<unknown>) {
+    const id = idOf(ticket);
+    if (state.busy.has(id)) return false;
+    state.busy.add(id);
+    state.failed = null;
+    draw();
+    const failed = await run().then(() => null, problem);
+    if (failed) state.failed = `Couldn't ${verb} #${ticket.number}: ${failed}`;
+    state.busy.delete(id);
+    await refresh();
+    return !failed;
+  }
+
+  const tryAgain = async (ticket: BoardTicket) => {
+    if (await write(ticket, "try again", () => bridge.requeue(ticket))) await sync();
+  };
+
+  const actions: Record<TicketAction, (ticket: BoardTicket) => unknown> = {
+    async approve(ticket) {
+      const { version = "" } = ticket.waiting ?? {};
+      if (await write(ticket, "approve", () => bridge.approve(ticket, version))) {
+        state.last = idOf(ticket);
+      }
+    },
+    async sendBack(ticket) {
+      if (!(await write(ticket, "send back", () => bridge.sendBack(ticket)))) return;
+      state.last = idOf(ticket);
+      state.sentBack = { id: idOf(ticket), until: Date.now() + SENT_BACK_MS };
+      alfred.revise({ repo: ticket.repo, number: ticket.number }, `#${ticket.number}`);
+      draw();
+    },
+    async undo(ticket) {
+      state.last = null;
+      if (ticket.state === "approved") await write(ticket, "undo", () => bridge.unapprove(ticket));
+      else await tryAgain(ticket);
+    },
+    run: (ticket) => write(ticket, "start", () => bridge.dispatch(ticket)),
+    tryAgain,
+    reviewAgain: (ticket) => write(ticket, "review", () => bridge.reviewAgain(ticket)),
+    openPr: ({ repo, pr }) => window.open(`https://github.com/${repo}/pull/${pr}`),
+  };
+
+  /** Does `action` only if the ticket on show offers it now. */
+  function doAction(action: TicketAction): void {
+    const ticket = selectedTicket(state);
+    const { actions: offered = [], busy } = view().ticket ?? {};
+    if (ticket && !busy && offered.some((one) => one.action === action)) actions[action](ticket);
+  }
+
+  /** On the ticket on show, a change to its route. */
+  function change(verb: string, run: (ticket: BoardTicket) => Promise<unknown>) {
+    const ticket = selectedTicket(state);
+    return ticket && write(ticket, verb, () => run(ticket));
+  }
+
+  function select(id: string): void {
+    if (id !== state.selected) Object.assign(state, { whyOpen: false, log: "Loading…" });
+    state.selected = id;
+    draw();
+    const ticket = selectedTicket(state);
+    const read = ticket && state.proofs.get(proofKey(ticket) ?? "");
+    readProof(!!read && Date.now() - read.at > PROOF_MS);
+    readLog();
+  }
+
+  // --- Panels and settings
+
+  const OPENED: Record<Panel, () => unknown> = {
+    ...{ alfred: () => {}, settings: () => {}, results: readResults, log: readLog },
+  };
+
+  function showPanel(panel: Panel | null): void {
+    const was = state.panel;
+    state.panel = panel;
+    draw();
+    if (panel) OPENED[panel]();
+    // Alfred's panel leaves focus alone: it opens while the user types to him.
+    if (panel && panel !== "alfred") focus.to(byTestId(IDS.panelClose));
+    else if (was && !panel) focus.to(OPENER[was]);
+  }
+
+  /** Saves a setting, then shows what the engine saved; a failure says why and changes nothing. */
+  async function save<T>(run: () => Promise<T>, keep: (saved: T) => void): Promise<void> {
+    if (state.saving) return;
+    state.saving = true;
+    state.settingsError = null;
+    draw();
+    await run().then(keep, (error) => {
+      state.settingsError = `Couldn't save: ${problem(error)}`;
+    });
+    state.saving = false;
+    draw();
+  }
+
+  async function setLook(look: Look): Promise<void> {
+    const was = state.look;
+    state.look = look; // at once: the engine only keeps it for next time
+    draw();
+    await bridge.setLook(look).catch((error) => {
+      state.look = was;
+      state.settingsError = `Couldn't save the look: ${problem(error)}`;
+      draw();
+    });
+  }
+
+  function toggle(id: string): Promise<void> {
+    if (id === "voice") {
+      const next: Voice = state.voice === "on" ? "off" : "on";
+      return save(
+        () => bridge.setVoice(next),
+        ({ voice }) => {
+          state.voice = voice;
+        },
+      );
+    }
+    const on = state.agents.find((agent) => agent.name === id)?.enabled;
+    return save(
+      () => bridge.setAgent(id, !on),
+      (agents) => {
+        state.agents = agents;
+      },
+    );
+  }
+
+  const defaultEffort = (effort: Effort) =>
+    save(
+      () => bridge.setEffort(effort),
+      (saved) => {
+        state.effort = saved.effort;
+      },
+    );
+
+  const NOTICES = {
+    failed: () => {
+      state.failed = null;
+      draw();
+    },
+    proof: () => readProof(true),
+    sync,
+    paused: () =>
+      bridge.resumeReviews().then(refresh, (error) => {
+        state.failed = `Couldn't resume reviews: ${problem(error)}`;
+        draw();
+      }),
+    off: () => {},
+  };
+
+  // --- Intents and keys
+
+  const handlers: Handlers = {
+    select: ({ ticket }) => select(ticket),
+    panel: ({ panel }) => showPanel(panel === state.panel ? null : panel),
+    ticket: ({ action }) => doAction(action),
+    toggleWhy: () => {
+      state.whyOpen = !state.whyOpen;
+      draw();
+    },
+    assign: ({ choice }) => {
+      const [agent = "", model = ""] = choice.split("/");
+      return change("change the model of", (ticket) => bridge.reassign(ticket, agent, model));
+    },
+    ticketEffort: ({ effort }) =>
+      change("change the effort of", (ticket) => bridge.setTicketEffort(ticket, effort)),
+    openLog: () => showPanel("log"),
+    openIssue: () => {
+      const ticket = selectedTicket(state);
+      if (ticket) window.open(`https://github.com/${ticket.repo}/issues/${ticket.number}`);
+    },
+    notice: () => {
+      const shown = noticeOf(state);
+      if (shown) return NOTICES[shown.kind]();
+    },
+    resultsWindow: ({ window }) => {
+      state.results = { window, read: null, error: null };
+      return readResults();
+    },
+    setLook: ({ look }) => setLook(look),
+    toggle: ({ id }) => toggle(id),
+    defaultEffort: ({ effort }) => defaultEffort(effort),
+    syncNow: sync,
+  };
+
+  function act(intent: Intent): void {
+    if (alfred.handle(intent)) return;
+    (handlers[intent.do] as ((intent: Intent) => unknown) | undefined)?.(intent);
+  }
+
+  function move(by: 1 | -1): void {
+    const all = listed(state.board).map(idOf);
+    const next = all[all.indexOf(state.selected ?? "") + by];
+    if (!next) return;
+    select(next);
+    focus.to(SELECTED);
+  }
+
+  /** Undoes the last approve or send back, wherever the user has moved to since. */
+  function undoLast(): void {
+    if (state.last) select(state.last);
+    doAction("undo");
+  }
+
+  // A yes needs the ticket in sight: with a panel open, A and S do nothing.
+  const unlessHidden = (action: TicketAction) => () => {
+    if (!state.panel) doAction(action);
+  };
+  const KEYS: Record<Shortcut, () => void> = {
+    ...{ j: () => move(1), k: () => move(-1), z: undoLast },
+    ...{ a: unlessHidden("approve"), s: unlessHidden("sendBack") },
+  };
+
+  // --- Start
+
+  async function loadSettings(): Promise<void> {
+    const load = <T>(read: Promise<T>, keep: (saved: T) => void) =>
+      read.then(keep, (error) => {
+        state.settingsError = `Couldn't load the settings: ${problem(error)}`;
+      });
+    await Promise.all([
+      load(bridge.getLook(), ({ look }) => {
+        state.look = look;
+      }),
+      load(bridge.getSettings(), ({ voice }) => {
+        state.voice = voice;
+      }),
+      load(bridge.getAgents(), (agents) => {
+        state.agents = agents;
+      }),
+      load(bridge.getEffort(), ({ effort }) => {
+        state.effort = effort;
+      }),
+    ]);
+  }
+
+  async function poll(): Promise<void> {
+    await Promise.all([refresh(), readAlfred(), readLog()]);
+    readProof();
+    setTimeout(poll, POLL_MS);
+  }
+
+  async function start(): Promise<void> {
+    draw();
+    const connection = await bridge.connection();
+    if (!connection.ok) {
+      state.status = { state: "lost", text: `Can't start the engine: ${connection.error}` };
+      return draw();
+    }
+    await loadSettings();
+    listenForKeys(
+      (key) => KEYS[key](),
+      () => state.panel && showPanel(null),
+    );
+    await poll();
+    sync();
+    setInterval(sync, SYNC_MS);
+  }
+
+  start();
+}
