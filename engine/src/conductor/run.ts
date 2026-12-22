@@ -163,7 +163,8 @@ export class Runner {
     return this.#priceTable;
   }
 
-  #now(): Date {
+  /** The time, by the clock it was given. */
+  now(): Date {
     return this.deps.now?.() ?? new Date();
   }
 
@@ -373,7 +374,7 @@ export class Runner {
     const left = (await work?.discard()) ?? null;
     if (left) this.#write(live, `couldn't remove its clone: ${left}`);
     const verdict = judge(live, exit, outcome, pr);
-    const ended_at = this.#now().toISOString();
+    const ended_at = this.now().toISOString();
     const end = { ...verdict, pr, usd: live.usd, ended_at };
     const claimed = this.#withStore((store) => store.endAttempt(keyOf(attempt), end));
     if (claimed) {
@@ -458,7 +459,7 @@ export class Runner {
       if (!live.work) throw new Error(`${attempt.agent} has no adapter`);
       const used = await live.work.usage();
       const ticket = this.#withStore((store) => store.ticket(attempt.repo, attempt.number));
-      const ended = this.#now();
+      const ended = this.now();
       const row: AttemptRow = {
         v: SCHEMA_VERSION,
         kind: "attempt",
@@ -500,7 +501,7 @@ export class Runner {
       readRunLimits(this.deps.registryFile),
       routingInput(this.deps.registryFile, this.deps.settingsFile, this.agents),
     ]);
-    const now = this.#now();
+    const now = this.now();
     const label = this.#withStore((store) =>
       store.transaction(() => {
         const ticket = store.routedTicket(attempt.repo, attempt.number);

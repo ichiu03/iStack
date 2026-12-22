@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { buildId, enginePort, settingsPath } from "./api.ts";
 import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
+import { Starts } from "./conductor/starts.ts";
 import { storePath } from "./conductor/store.ts";
 import { runGh } from "./gh.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
@@ -92,6 +93,9 @@ try {
     reviewers: reviewers({ engineFiles }),
   });
   reviews.start();
+  // Likewise: starts the work of approvals that asked for it, those left by the last engine too.
+  const starts = new Starts({ ...runs, repo });
+  starts.start();
   if (left.length) {
     // The engine is up by now: a failure here is reported, never a reason to exit.
     await runs.runner
@@ -109,7 +113,8 @@ try {
       // as orphaned before exiting (SIGKILL comes 10 s after SIGTERM; 20 s at most), so an
       // engine that replaces this one finds no ticket left running. No worker outlives it.
       const closed = new Promise((done) => server.close(done));
-      const ended = Promise.all([runs.runner.shutdown(20_000), reviews.stop()]);
+      // Starts first: from this call on it claims no run, so shutdown sees every one there is.
+      const ended = Promise.all([starts.stop(), runs.runner.shutdown(20_000), reviews.stop()]);
       const late = new Promise((done) => setTimeout(done, 20_000));
       await Promise.race([ended, late]).catch(() => false);
       await closed;

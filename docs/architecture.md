@@ -37,7 +37,10 @@ process calls the engine.
   `brief.ts` (the worker's brief), `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
-  `reviews`, `review_pauses` and `review_waits` tables), `cli.ts` (`pnpm conductor sync|route|check`).
+  `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
+  issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
+  the watch of those approvals), `start-rows.ts` (their `starts` table), `watch.ts` (the watches'
+  loop), `board.ts` (the one-page window's data), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
@@ -46,11 +49,11 @@ process calls the engine.
   from gh and git), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
   below. Done check: `done-check.ts` (the rules, pure), `plain.ts` (makes PR and reviewer text plain),
   `facts.ts` (reads the PR, ticket, CI, guard and proof comment through gh), `markdown.ts` (the
-  ticket's done criteria and the PR body's proof rows), `verdict.ts` (reads a review verdict
+  ticket's goal, reasoning and done criteria, and the PR body's proof rows), `verdict.ts` (reads a review verdict
   through `result.ts`'s schema), `done-cli.ts`. It imports `ci/proof-comment.ts`'s constants and
   run filter, so both read CI the same way.
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
-  server only reads it, to serve the report (`buildReport`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
+  server only reads it, to serve the report (`buildReport`) and its overall numbers (`results`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
   (`record` and `mark`, with `gh` injected), `report.ts`, `cli.ts`.
 - `engine/src/bench/`: the benchmark (`docs/plans/benchmark-v1.md`), a command-line tool
@@ -134,6 +137,27 @@ process calls the engine.
   conductor routing (`engine/src/conductor/route.ts`), which obeys them.
 - Ledger panel: `app/src/renderer.ts`, `engine/src/server.ts` (`GET /ledger/report?window=`),
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
+- The one-page window's data (`docs/plans/app-looks-v1.md`, phase 1; no window reads it yet):
+  - `GET /conductor/board` (`board.ts`; types `Board` and `BoardTicket` in `api.ts`): every routed
+    ticket of the repo once, with its category, `brief`, plain names, start, last run and PR. The
+    queue and runs routes keep their shapes for today's window. The window can't import `api.ts` at
+    run time (it has no Node), so the engine sends what the pure functions there work out.
+  - Category (`ticketCategory` in `api.ts`): Needs your yes (`awaiting_approval`, `needs_user`),
+    Working (`approved`, `running`, `in_review` until it is ready), Ready to check, Shipped
+    (`merged`). In review is ready once the done check passes or, with reviews off, once CI has
+    finished on the PR's head, passed or not. A `new` ticket is in none and isn't sent.
+  - `brief` (`ticketBrief` in `review/markdown.ts`): the issue's `### Goal`, `### Why` and
+    `### Done criteria`, plain and length capped, with its own text when it lacks one. From
+    `approved` on it is the body the user approved. Criteria have the same ids as the evidence.
+  - Names (`modelName`, `plainName` in `api.ts`) are made from the id, so a new model needs no
+    table. `why` and `reason` have every `agent/model` and id replaced; `route` and `run.attempt`
+    keep the raw ids, which requests need.
+  - Shipped: the last 50 merged tickets to change, and the count of all. `GET /ledger/results`
+    (`results` in `ledger/report.ts`) gives the numbers behind the report's Overall row, which the
+    report formats, so they can't differ. A merge moves the ticket but doesn't mark the ledger
+    (`pnpm ledger mark` does), so the two counts can differ until it is marked.
+  - The look: `GET`/`PUT /settings/look`.
+  - Alfred's routes (`/alfred…`) are types only in `api.ts`; the engine answers them 404.
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
   runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
   When it finishes, `.github/workflows/test-guard.yml` runs from the default branch on
@@ -496,6 +520,8 @@ process calls the engine.
 - `voice=on|off`: Alfred's voice mode. Missing or other values read as unset.
 - `effort=low|medium|high`: the default effort, never higher. Missing or other values read as
   medium. The engine refuses to write anything else (400).
+- `look=arcade|kitchen|midnight`: how the one-page window looks. Missing or other values read as
+  midnight; the engine refuses to write anything else (400).
 - `agent.<name>=on|off`: the user's switch for a registry agent (`<name>` is its key in
   `.istack/agents.yaml`, e.g. `agent.codex=off`). Missing means the registry's `enabled`. The app
   never writes the registry: it is the project's shared default.
@@ -570,6 +596,11 @@ process calls the engine.
   review), and the done check after `ship` (`done`, `notes`, `checked_at`).
 - `review_pauses` (migration 6), one per repo while its automatic reviews are paused: why and when.
   `review_waits` (migration 6), one per ticket in review: why its review hasn't started.
+- `starts` (migration 7), one per approval that starts the work, until its run is claimed: a random
+  `id`, `due_at` (when its undo time ends), and what it waits for (`wait`, `why`). `setState` drops
+  it on every move, so no start outlives its approval.
+- `ci_results` (migration 7), one per ticket in review while automatic reviews are off: CI's
+  finished result on the PR's `head`.
 - GitHub: the conductor works on the `repo: owner/name` in `.istack/agents.yaml` (read by the
   engine at start and by `pnpm conductor` and `pnpm ledger record` per run), and every gh call,
   the ledger's included, names it with `-R`, so the folder gh runs in never matters. gh is
@@ -642,11 +673,12 @@ process calls the engine.
   - Approve sends the `version` the user saw, and refuses (409) when the route changed since,
     when its agent can no longer take work (switched off, or no adapter), or when its `github`
     isn't `open`, so a stale queue can't approve something other than what was shown. Un-approve
-    moves an `approved` ticket back to `awaiting_approval`, route unchanged. Reassign takes an agent and a model key, refused (400) unless it is
+    moves an `approved` ticket back to `awaiting_approval`, route unchanged, any start of it cancelled. Reassign takes an agent and a model key, refused (400) unless it is
     one of the choices; effort is low, medium or high only. Both keep the state and append to the
     reason ("reassigned by the user to claude-code/hard_design", "effort high, set by the user").
     Send back moves to `needs_user` with the reason "sent back by the user; it was: …".
-  - An approved ticket waits in `approved` until the user presses Run (see "Runs").
+  - An approved ticket waits in `approved` until the user presses Run, unless its approval asked to
+    start the work (`start: true`; see "Runs", Starts).
 - States (`TICKET_STATES` in `api.ts`, moves in `TRANSITIONS`; phase 1 only creates `new`):
 
   | From | To | When (phase) |
@@ -687,7 +719,8 @@ process calls the engine.
   none. The Runner takes its adapters from `RunnerDeps.adapters` (default `WORKERS`), and routing
   counts an agent with none as unable to take work. `engine/test/conductor-worker-port.test.ts`
   plugs in a fake second agent this way.
-- Start (`POST /conductor/dispatch`, the Run button): explicit, never on approve. The engine
+- Start (`launch.ts`): from the Run button (`POST /conductor/dispatch`) or an approval that asked
+  for it (Starts, below), never from a plain approve. The engine
   `gh issue view`s the issue (facts, body, author), upserts its facts and body, then `claimRun`
   (`dispatch.ts`) in one `onTicket` transaction (`BEGIN IMMEDIATE`, so of several dispatchers
   only one starts it): the ticket must be `approved`. An issue whose author is neither the
@@ -704,6 +737,18 @@ process calls the engine.
   and `ps -o lstart` start time, in UTC), and moves the ticket to `running`. 503 when the engine
   runs no workers (an engine started without them, as some tests do), or runs with the sandbox
   off (`ISTACK_WORKER_SANDBOX=0`): workers run only in it.
+- Starts (`starts.ts`): `POST /conductor/approve` with `start: true` approves and, in the same
+  transaction, queues a row in `starts` due `UNDO_MS` (6 s) later. 503, approving nothing, when the
+  engine can't run workers. Today's window doesn't send it.
+  - The engine looks every second for due rows, first come first, and launches each as Run does. At
+    a limit it asks GitHub nothing, notes why (`slot`, `daily_limit`) and looks again; after a
+    failure, such as gh being offline, it tries again 30 s later (`retrying`). A ticket that no
+    longer fits goes back or to the user, as with Run, and its row goes with it.
+  - One approval never starts two runs: the claim re-reads the row inside its transaction and
+    refuses unless it has the `id` it was made for, so a Run, an un-approve, a second approval or
+    another engine that got there first wins. A run that fails needs a new yes.
+  - The rows are the only memory, so a restarted engine carries on. A stopping engine claims
+    nothing more (`main.ts` stops the watch before the runs).
 - Approval and the body: sync stores each listed issue's body as a hash and a 280-character
   excerpt (`bodies`, migration 5). The queue shows the excerpt, and its `version` is 8 hex of
   the route's version then 8 of the body's hash, so approving after either changed is refused,
@@ -923,6 +968,8 @@ process calls the engine.
     `in_review`, and it is no failure. A merged or closed PR is still noticed. In review says so
     (`Runs.reviews`). Both the switch and a pause are checked again right before each claim, the
     pause inside its transaction.
+    Meanwhile the poll keeps CI's finished result on the PR's head in `ci_results` (`#noteCi`), which
+    makes the ticket ready for the user to check.
     The packaged app reads the `agents.yaml` in its own bundle, so set it before `pnpm package`.
   - Once per head: `claimReview` writes the `reviews` row in one transaction, and only for a ticket
     in review, with no review running and no standing verdict on that head. So two engines never

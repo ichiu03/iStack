@@ -2,6 +2,8 @@
 
 /** The length one line of it is cut to. */
 export const LINE = 300;
+/** The length a block of it is cut to. */
+export const BLOCK = 4000;
 
 /**
  * Untrusted text as plain text: no control or bidi-override characters (a terminal escape or a

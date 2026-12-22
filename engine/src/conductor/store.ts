@@ -15,7 +15,8 @@ import type {
   TicketState,
 } from "../api.ts";
 import type { ReviewResult } from "../review/result.ts";
-import { REVIEWS_MIGRATION, type ReviewStore, reviewStore } from "./review-rows.ts";
+import { CI_TABLE, REVIEWS_MIGRATION, type ReviewStore, reviewStore } from "./review-rows.ts";
+import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
 
 /** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
 export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
@@ -112,6 +113,9 @@ export const MIGRATIONS = [
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT`,
   REVIEWS_MIGRATION,
+  // 7: approvals that start the work, and CI's results while automatic reviews are off.
+  `${STARTS_TABLE};
+  ${CI_TABLE}`,
 ];
 
 /**
@@ -190,6 +194,8 @@ export interface IssueBody {
   hash: string;
   excerpt: string;
   approved: string | null;
+  /** Null when synced before the store kept it. */
+  text: string | null;
 }
 
 /** The body the user approved: its hash, and its text (null when approved before it was kept). */
@@ -208,13 +214,13 @@ export interface PendingFix {
   review: ReviewResult;
 }
 
-export interface TicketStore extends ReviewStore {
+export interface TicketStore extends ReviewStore, StartStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
   /** Adds or updates a ticket's facts; updated_at moves only when one of them changed. */
   upsert(facts: TicketFacts, now: Date): Change;
-  /** Moves a ticket along `TRANSITIONS`; throws on any other move. */
+  /** Moves a ticket along `TRANSITIONS`, dropping its queued start; throws on any other move. */
   setState(repo: string, number: number, to: TicketState, now: Date): Ticket;
   /** Every ticket with its route, or null when it has none; ordered as `tickets()`. */
   routedTickets(): RoutedTicket[];
@@ -250,7 +256,7 @@ export interface TicketStore extends ReviewStore {
   forgetFailures(repo: string, number: number): void;
   /** Keeps the issue's body as GitHub has it now. */
   setBody(repo: string, number: number, body: string): void;
-  /** The issue body's hash and excerpt as last synced, and the hash the user approved. */
+  /** The issue's body as last synced, and the hash the user approved. */
   body(repo: string, number: number): IssueBody | undefined;
   /** Notes that the user approved the issue body as last synced. */
   approveBody(repo: string, number: number): void;
@@ -402,7 +408,7 @@ export function openStore(file: string): TicketStore {
       :body) ON CONFLICT (repo, number) DO UPDATE SET hash = excluded.hash,
       excerpt = excluded.excerpt, text = excluded.text`,
   );
-  const oneBody = db.prepare(`SELECT hash, excerpt, approved FROM bodies ${key}`);
+  const oneBody = db.prepare(`SELECT hash, excerpt, approved, text FROM bodies ${key}`);
   const approveBody = db.prepare(`UPDATE bodies SET approved = hash, approved_text = text ${key}`);
   const approvedBody = db.prepare(
     `SELECT approved AS hash, approved_text AS text FROM bodies ${key} AND approved IS NOT NULL`,
@@ -411,6 +417,7 @@ export function openStore(file: string): TicketStore {
     "SELECT number FROM attempts WHERE repo = :repo AND pr = :pr ORDER BY attempt DESC LIMIT 1",
   );
   const reviews = reviewStore(db);
+  const starts = startStore(db);
   /** An attempts row as an Attempt: without its `counted` flag. */
   const asAttempts = (rows: unknown[]) =>
     rows.map((row) => {
@@ -439,6 +446,7 @@ export function openStore(file: string): TicketStore {
 
   return {
     ...reviews,
+    ...starts,
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {
@@ -453,6 +461,7 @@ export function openStore(file: string): TicketStore {
       if (!TRANSITIONS[old.state].includes(to)) {
         throw new Error(`ticket ${repo}#${number} can't move ${old.state} → ${to}`);
       }
+      starts.dropStart({ repo, number }); // first: a crash in between loses a start, never adds one
       move.run({ repo, number, to, now: now.toISOString() });
       return ticket(repo, number) as Ticket;
     },

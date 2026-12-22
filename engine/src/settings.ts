@@ -1,10 +1,20 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
-// Keys: `voice=on|off`, `effort=low|medium|high`, `agent.<name>=on|off`. Unknown lines are kept.
+// Keys: `voice=on|off`, `effort=low|medium|high`, `look=arcade|kitchen|midnight`,
+// `agent.<name>=on|off`. Unknown lines are kept.
 import { randomUUID } from "node:crypto";
 import { mkdir, open, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { DEFAULT_EFFORT, EFFORTS, type Effort, type Voice, type VoiceSetting } from "./api.ts";
+import {
+  DEFAULT_EFFORT,
+  DEFAULT_LOOK,
+  EFFORTS,
+  type Effort,
+  LOOKS,
+  type Look,
+  type Voice,
+  type VoiceSetting,
+} from "./api.ts";
 import { readLines } from "./lines.ts";
 
 /** The value of the last `key=` line, or undefined when there is none. */
@@ -112,12 +122,26 @@ export async function readVoice(file: string): Promise<VoiceSetting> {
 
 export const writeVoice = (file: string, voice: Voice) => writeSetting(file, "voice", voice);
 
-export async function readEffort(file: string): Promise<Effort> {
-  const value = await readSetting(file, "effort");
-  return EFFORTS.find((effort) => effort === value) ?? DEFAULT_EFFORT;
+/** The key's value when it is one of `values`, else `fallback`. */
+async function readOneOf<T extends string>(
+  file: string,
+  key: string,
+  values: readonly T[],
+  fallback: T,
+): Promise<T> {
+  const saved = await readSetting(file, key);
+  return values.find((value) => value === saved) ?? fallback;
 }
 
+export const readEffort = (file: string): Promise<Effort> =>
+  readOneOf(file, "effort", EFFORTS, DEFAULT_EFFORT);
+
 export const writeEffort = (file: string, effort: Effort) => writeSetting(file, "effort", effort);
+
+export const readLook = (file: string): Promise<Look> =>
+  readOneOf(file, "look", LOOKS, DEFAULT_LOOK);
+
+export const writeLook = (file: string, look: Look) => writeSetting(file, "look", look);
 
 /** The user's saved agent switches by registry name. As for voice, the last line per agent wins. */
 export async function readAgentChoices(file: string): Promise<Record<string, boolean>> {

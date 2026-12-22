@@ -33,6 +33,11 @@ export interface ClaimInput {
    * it must be the body approved, whatever a sync wrote to the store since.
    */
   bodyHash: string;
+  /**
+   * The queued start this run is for (starts.ts): claimed only while the ticket still has that
+   * very one, so never for an approval undone or replaced since. Absent for the user's own Run.
+   */
+  start?: string;
   /** The PR the ticket's next run would fix (pendingFix), as GitHub has it now; null for none. */
   pr?: FixedPr | null;
 }
@@ -66,20 +71,31 @@ export function dayStart(now: Date): string {
   return day.toISOString();
 }
 
+/** A limit that holds a run up: the agent's concurrency, or the day's dollars. */
+export type Limit = { slots: number } | { spent: number; cap: number };
+
+/** The limit one more run of `agent` would break now, or null. */
+export function limitReached(
+  store: TicketStore,
+  agent: string,
+  limits: RunLimits,
+  now: Date,
+): Limit | null {
+  const slots = limits.concurrency[agent] ?? 1;
+  if (store.runningCount(agent) >= slots) return { slots };
+  const [spent, cap] = [store.spentSince(dayStart(now)), limits.daily_cap_usd];
+  return spent >= cap ? { spent, cap } : null;
+}
+
 /** Turns down a run that would break the agent's concurrency or the daily cap. */
 function checkLimits(store: TicketStore, agent: string, limits: RunLimits, now: Date) {
-  const most = limits.concurrency[agent] ?? 1;
-  if (store.runningCount(agent) >= most) {
-    throw new Refusal(
-      409,
-      `${agent} is already running ${most}, its concurrency; try once one ends`,
-    );
-  }
-  const spent = store.spentSince(dayStart(now));
-  if (spent >= limits.daily_cap_usd) {
-    const sums = `$${spent.toFixed(2)} spent today, the daily cap is $${limits.daily_cap_usd}`;
-    throw new Refusal(409, `${sums}: no new runs until tomorrow`);
-  }
+  const limit = limitReached(store, agent, limits, now);
+  if (!limit) return;
+  const why =
+    "slots" in limit
+      ? `${agent} is already running ${limit.slots}, its concurrency; try once one ends`
+      : `$${limit.spent.toFixed(2)} spent today, the daily cap is $${limit.cap}: no new runs until tomorrow`;
+  throw new Refusal(409, why);
 }
 
 /** The ticket's next attempt: its own number, branch, clone, log and session. */
@@ -206,13 +222,16 @@ function putBack(store: TicketStore, ticket: RoutedTicket, moved: Moved, now: Da
  * to the user; a ticket that no longer fits its route (issue not open or edited since approval,
  * agent off, labels changed, no budget) goes back to `awaiting_approval`; both with the reason. One
  * whose run would fix a PR that has moved on (fixMoved) goes back to `in_review`.
- * Refuses (`Refusal`, nothing written) a ticket in another state, an agent at its concurrency,
- * and any run once the day's spend has reached the daily cap.
+ * Refuses (`Refusal`, nothing written) a ticket in another state or whose queued start (`run.start`)
+ * is gone, an agent at its concurrency, and any run once the day's spend has reached the daily cap.
  */
 export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, now: Date): Claim {
   let claim: Claim = { back: "", to: "awaiting_approval" };
   onTicket(store, key, "approved", "only an approved ticket can start a run", (ticket) => {
     const { repo, number, route } = ticket;
+    if (run.start && store.start(repo, number)?.id !== run.start) {
+      throw new Refusal(409, `ticket ${repo}#${number}'s start was cancelled`);
+    }
     if (!run.trusted.includes(run.author)) {
       claim = { back: untrusted(store, ticket, run, now), to: "needs_user" };
       return;

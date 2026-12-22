@@ -1,0 +1,92 @@
+// Launching a run: what the user's Run (server.ts) and an approval that starts the work (starts.ts)
+// share. See docs/architecture.md, "Runs".
+import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
+import { forRepo, type Gh } from "../gh.ts";
+import { readRunLimits } from "../registry.ts";
+import { readCi, viewPr } from "../review/gather.ts";
+import { claimRun, type FixedPr, type RunPlaces } from "./dispatch.ts";
+import { routingInput } from "./route.ts";
+import type { Runner } from "./run.ts";
+import { bodyFacts, type PendingFix, Refusal, type TicketStore } from "./store.ts";
+import { fetchIssue } from "./sync.ts";
+
+/** What runs workers, and where. */
+export interface Workers {
+  runner: Runner;
+  places: RunPlaces;
+}
+
+export interface LaunchDeps extends Workers {
+  gh: Gh;
+  registryFile: string;
+  settingsFile: string;
+}
+
+/** A run claimed and ready for `Runner.start`. */
+export interface Launched {
+  attempt: Attempt;
+  ticket: RoutedTicket;
+  body: string;
+}
+
+/** The workers given, or a `Refusal` (503) when this engine can't run any. */
+export function canRun(workers: Workers | undefined): Workers {
+  if (!workers) throw new Refusal(503, "this engine doesn't run workers");
+  if (workers.runner.deps.sandbox) return workers;
+  throw new Refusal(
+    503,
+    "workers run only in Claude Code's sandbox, and this engine has it off (ISTACK_WORKER_SANDBOX=0)",
+  );
+}
+
+/** Where a ticket that couldn't start a run went, in words. */
+const WENT = {
+  needs_user: "went to you",
+  awaiting_approval: "went back for approval",
+  in_review: "went back to review",
+};
+
+/** The PR a fix would run on, as GitHub has it now. */
+async function fixedPr(gh: Gh, repo: string, { pr, head, review }: PendingFix): Promise<FixedPr> {
+  const view = await viewPr(gh, repo, pr);
+  const ciPassed = review.adapter === "ci" && (await readCi(gh, repo, head)).state === "green";
+  return { ...view, ciPassed };
+}
+
+/**
+ * Refreshes an approved ticket's issue from GitHub, then claims its run (claimRun, one
+ * transaction); null, claiming nothing, once `signal` has aborted. `start` is the queued start the
+ * run is for, if it is for one. A ticket that can't run is a `Refusal` saying where it went.
+ */
+export async function launch(
+  store: TicketStore,
+  key: TicketKey,
+  deps: LaunchDeps,
+  { start, signal }: { start?: string; signal?: AbortSignal } = {},
+): Promise<Launched | null> {
+  const { runner, places } = canRun(deps);
+  const { repo, number } = key;
+  if (!store.ticket(repo, number)) throw new Refusal(404, `no ticket ${repo}#${number}`);
+  const issue = await fetchIssue(forRepo(deps.gh, repo), repo, number);
+  store.upsert(issue.facts, runner.now());
+  store.setBody(repo, number, issue.body);
+  const [input, limits, owner, login] = await Promise.all([
+    routingInput(deps.registryFile, deps.settingsFile, runner.agents),
+    readRunLimits(deps.registryFile),
+    runner.owner(),
+    runner.login(),
+  ]);
+  const trusted = [repo.split("/")[0] as string, ...(login ? [login] : [])];
+  const bodyHash = bodyFacts(issue.body).hash;
+  // A fix runs on its PR's branch: only while GitHub has the PR open at the commit reviewed.
+  const fix = store.pendingFix(repo, number);
+  const pr = fix && (await fixedPr(deps.gh, repo, fix));
+  if (signal?.aborted) return null;
+  const run = { input, limits, places, owner, author: issue.author, trusted, bodyHash, pr, start };
+  const claim = claimRun(store, key, run, runner.now());
+  if ("back" in claim) {
+    throw new Refusal(409, `ticket ${repo}#${number} ${WENT[claim.to]}: ${claim.back}`);
+  }
+  const ticket = store.routedTicket(repo, number) as RoutedTicket;
+  return { attempt: claim.attempt, ticket, body: issue.body ?? "" };
+}

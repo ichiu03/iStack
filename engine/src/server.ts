@@ -7,12 +7,12 @@ import {
   type EffortSetting,
   ENGINE_NAME,
   type Health,
+  LOOKS,
+  type LookSetting,
   REPORT_WINDOWS,
   type ReportWindow,
   ROUTES,
-  type RoutedTicket,
   type Runs,
-  type RunView,
   type Settings,
   type TicketKey,
 } from "./api.ts";
@@ -24,31 +24,26 @@ import {
   sendBack,
   unapprove,
 } from "./conductor/approval.ts";
-import { claimRun, type FixedPr, type RunPlaces } from "./conductor/dispatch.ts";
+import { readBoard, runView } from "./conductor/board.ts";
+import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { evidence } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
-import type { Runner } from "./conductor/run.ts";
-import {
-  bodyFacts,
-  openStore,
-  type PendingFix,
-  Refusal,
-  type TicketStore,
-} from "./conductor/store.ts";
-import { fetchIssue, syncTickets } from "./conductor/sync.ts";
-import { reviewAgain, reviewsState, reviewView } from "./conductor/verdict.ts";
-import { forRepo, type Gh } from "./gh.ts";
+import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
+import { syncTickets } from "./conductor/sync.ts";
+import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
+import type { Gh } from "./gh.ts";
 import { readLedger } from "./ledger/ledger.ts";
-import { buildReport } from "./ledger/report.ts";
-import { tail } from "./lines.ts";
-import { readRegistry, readRunLimits } from "./registry.ts";
-import { readCi, viewPr } from "./review/gather.ts";
+import { buildReport, results } from "./ledger/report.ts";
+import { readRegistry } from "./registry.ts";
+import { viewPr } from "./review/gather.ts";
 import {
   readAgentChoices,
   readEffort,
+  readLook,
   readVoice,
   writeAgent,
   writeEffort,
+  writeLook,
   writeVoice,
 } from "./settings.ts";
 
@@ -68,7 +63,7 @@ export interface EngineOptions {
   /** Reported on /health; see buildId in api.ts. */
   build: string;
   /** What runs workers; without it, dispatch answers 503. */
-  dispatch?: { runner: Runner; places: RunPlaces };
+  dispatch?: Workers;
 }
 
 type Handler = (
@@ -137,19 +132,29 @@ async function putVoice(
   send(res, 200, { voice: await readVoice(settingsFile) } satisfies Settings);
 }
 
-async function putEffort(
-  req: IncomingMessage,
-  res: ServerResponse,
-  { settingsFile }: EngineOptions,
-) {
-  const body = await readJson(req, res);
-  if (!body) return;
-  if (!EFFORTS.includes(body.effort as Effort)) {
-    return send(res, 400, { error: `effort must be ${EFFORTS.join(", ")}; never higher` });
-  }
-  await writeEffort(settingsFile, body.effort as Effort);
-  send(res, 200, { effort: await readEffort(settingsFile) } satisfies EffortSetting);
+/** A PUT of `{<key>: value}`, a setting that is one of `values`: saves it, then answers the GET. */
+function putOneOf<T extends string>(
+  key: string,
+  values: readonly T[],
+  write: (file: string, value: T) => Promise<void>,
+  read: Handler,
+  note = "",
+): Handler {
+  return async (req, res, options, url) => {
+    const body = await readJson(req, res);
+    if (!body) return;
+    const value = values.find((one) => one === body[key]);
+    if (!value) return send(res, 400, { error: `${key} must be ${values.join(", ")}${note}` });
+    await write(options.settingsFile, value);
+    await read(req, res, options, url);
+  };
 }
+
+const getEffort: Handler = async (_req, res, { settingsFile }) =>
+  send(res, 200, { effort: await readEffort(settingsFile) } satisfies EffortSetting);
+
+const getLook: Handler = async (_req, res, { settingsFile }) =>
+  send(res, 200, { look: await readLook(settingsFile) } satisfies LookSetting);
 
 async function putAgent(
   req: IncomingMessage,
@@ -169,18 +174,16 @@ async function putAgent(
   send(res, 200, await agentSwitches(options));
 }
 
-async function getReport(
-  _req: IncomingMessage,
-  res: ServerResponse,
-  options: EngineOptions,
-  url: URL,
-) {
-  const window = url.searchParams.get("window") as ReportWindow;
-  if (!REPORT_WINDOWS.includes(window)) {
-    return send(res, 400, { error: `window must be ${REPORT_WINDOWS.join(", ")}` });
-  }
-  // A malformed ledger throws, naming the line; route() answers 500 with that message.
-  send(res, 200, buildReport(await readLedger(options.ledgerFile), window, new Date()));
+/** A GET of what `read` makes of the ledger for its `?window=`. */
+function ledgerView(read: typeof buildReport | typeof results): Handler {
+  return async (_req, res, options, url) => {
+    const window = url.searchParams.get("window") as ReportWindow;
+    if (!REPORT_WINDOWS.includes(window)) {
+      return send(res, 400, { error: `window must be ${REPORT_WINDOWS.join(", ")}` });
+    }
+    // A malformed ledger throws, naming the line; route() answers 500 with that message.
+    send(res, 200, read(await readLedger(options.ledgerFile), window, new Date()));
+  };
 }
 
 /** Runs `work` on the ticket store, opened for this request only. */
@@ -196,6 +199,9 @@ async function withStore(file: string, work: (store: TicketStore) => Promise<voi
 /** The routing input, with the agents this engine's runner has adapters for. */
 const routing = (options: EngineOptions) =>
   routingInput(options.registryFile, options.settingsFile, options.dispatch?.runner.agents);
+
+/** The time, by the runner's clock when there is one: starts are due by it (starts.ts). */
+const clock = ({ dispatch }: EngineOptions) => dispatch?.runner.now() ?? new Date();
 
 async function postSync(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   if (!(await readJson(req, res))) return;
@@ -216,6 +222,14 @@ async function getQueue(_req: IncomingMessage, res: ServerResponse, options: Eng
   const input = await routing(options);
   await withStore(options.ticketsFile, async (store) => {
     send(res, 200, approvalQueue(store, options.repo, input));
+  });
+}
+
+async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  const input = await routing(options);
+  const { ticketsFile, repo, registryFile } = options;
+  await withStore(ticketsFile, async (store) => {
+    send(res, 200, await readBoard(store, repo, input, registryFile, clock(options)));
   });
 }
 
@@ -256,12 +270,14 @@ function decision(decide: Decide): Handler {
   };
 }
 
-const postApprove = decision(async (store, key, { version }, options) => {
+const postApprove = decision(async (store, key, { version, start = false }, options) => {
   if (typeof version !== "string") {
     throw new Refusal(400, "version must be the route version the queue showed");
   }
+  if (typeof start !== "boolean") throw new Refusal(400, "start must be true or false");
+  if (start) canRun(options.dispatch);
   const input = await routing(options);
-  return approve(store, key, version, input, new Date());
+  return approve(store, key, version, input, clock(options), start);
 });
 
 const postReassign = decision(async (store, key, { agent, model = "default" }, options) => {
@@ -278,13 +294,6 @@ const postEffort = decision(async (store, key, { effort }) => {
   }
   return changeEffort(store, key, effort as Effort);
 });
-
-/** The PR a fix would run on, as GitHub has it now. */
-async function fixedPr(gh: Gh, repo: string, { pr, head, review }: PendingFix): Promise<FixedPr> {
-  const view = await viewPr(gh, repo, pr);
-  const ciPassed = review.adapter === "ci" && (await readCi(gh, repo, head)).state === "green";
-  return { ...view, ciPassed };
-}
 
 /** The user's Review again on a ticket sent to them, while its PR is open. */
 const postReviewAgain = decision(async (store, key, _body, options) => {
@@ -312,73 +321,25 @@ async function postResumeReviews(
   });
 }
 
-/** Where a ticket that couldn't start a run went, in words. */
-const WENT = {
-  needs_user: "went to you",
-  awaiting_approval: "went back for approval",
-  in_review: "went back to review",
-};
-
 /**
  * Starts a worker on an approved ticket: refreshes its issue from GitHub, claims the run (one
  * transaction), then starts it, answering the attempt once claude is running.
  */
 const postDispatch = decision(async (store, key, _body, options) => {
-  if (!options.dispatch) {
-    throw new Refusal(503, "this engine doesn't run workers");
-  }
-  const { runner, places } = options.dispatch;
-  if (!runner.deps.sandbox) {
-    throw new Refusal(
-      503,
-      "workers run only in Claude Code's sandbox, and this engine has it off (ISTACK_WORKER_SANDBOX=0)",
-    );
-  }
-  if (!store.ticket(key.repo, key.number))
-    throw new Refusal(404, `no ticket ${key.repo}#${key.number}`);
-  const issue = await fetchIssue(forRepo(options.gh, key.repo), key.repo, key.number);
-  const now = new Date();
-  store.upsert(issue.facts, now);
-  store.setBody(key.repo, key.number, issue.body);
-  const [input, limits, owner, login] = await Promise.all([
-    routing(options),
-    readRunLimits(options.registryFile),
-    runner.owner(),
-    runner.login(),
-  ]);
-  const trusted = [key.repo.split("/")[0] as string, ...(login ? [login] : [])];
-  const bodyHash = bodyFacts(issue.body).hash;
-  // A fix runs on its PR's branch: only while GitHub has the PR open at the commit reviewed.
-  const fix = store.pendingFix(key.repo, key.number);
-  const pr = fix && (await fixedPr(options.gh, key.repo, fix));
-  const run = { input, limits, places, owner, author: issue.author, trusted, bodyHash, pr };
-  const claim = claimRun(store, key, run, now);
-  if ("back" in claim) {
-    throw new Refusal(409, `ticket ${key.repo}#${key.number} ${WENT[claim.to]}: ${claim.back}`);
-  }
-  const ticket = store.routedTicket(key.repo, key.number) as RoutedTicket;
-  await runner.start(claim.attempt, ticket, issue.body ?? "");
+  const workers = canRun(options.dispatch);
+  const run = await launch(store, key, { ...options, ...workers });
+  if (run) await workers.runner.start(run.attempt, run.ticket, run.body);
   return store.attempts(key.repo, key.number).at(-1);
 });
-
-/** A running or in-review ticket as the app shows it; none for one with no attempt. */
-async function runView(store: TicketStore, ticket: RoutedTicket): Promise<RunView[]> {
-  const { repo, number, state } = ticket;
-  const attempt = store.attempts(repo, number).at(-1);
-  if (!attempt) return [];
-  const log_tail = await tail(attempt.log);
-  if (state !== "in_review")
-    return [{ ...ticket, attempt, log_tail, review: null, review_wait: null }];
-  const review = reviewView(store, ticket);
-  return [{ ...ticket, attempt, log_tail, review, review_wait: store.reviewWait(repo, number) }];
-}
 
 async function getRuns(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   await withStore(options.ticketsFile, async (store) => {
     const shown = store
       .routedTickets()
       .filter((t) => t.repo === options.repo && (t.state === "running" || t.state === "in_review"));
-    const views = (await Promise.all(shown.map((ticket) => runView(store, ticket)))).flat();
+    const views = (await Promise.all(shown.map((ticket) => runView(store, ticket)))).filter(
+      (view) => view !== null,
+    );
     const inState = (state: string) => views.filter((view) => view.state === state);
     const runs: Runs = {
       repo: options.repo,
@@ -417,17 +378,19 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.agents}`]: async (_req, res, options) =>
     send(res, 200, await agentSwitches(options)),
   [`PUT ${AGENT_PATH}`]: putAgent,
-  [`GET ${ROUTES.effort}`]: async (_req, res, { settingsFile }) => {
-    send(res, 200, { effort: await readEffort(settingsFile) } satisfies EffortSetting);
-  },
-  [`PUT ${ROUTES.effort}`]: putEffort,
-  [`GET ${ROUTES.ledgerReport}`]: getReport,
+  [`GET ${ROUTES.effort}`]: getEffort,
+  [`PUT ${ROUTES.effort}`]: putOneOf("effort", EFFORTS, writeEffort, getEffort, "; never higher"),
+  [`GET ${ROUTES.look}`]: getLook,
+  [`PUT ${ROUTES.look}`]: putOneOf("look", LOOKS, writeLook, getLook),
+  [`GET ${ROUTES.ledgerReport}`]: ledgerView(buildReport),
+  [`GET ${ROUTES.ledgerResults}`]: ledgerView(results),
   [`POST ${ROUTES.conductorSync}`]: postSync,
   [`POST ${ROUTES.conductorRoute}`]: postRoute,
   [`POST ${ROUTES.conductorRequeue}`]: decision(async (store, { repo, number }) =>
     requeue(store, repo, number, new Date()),
   ),
   [`GET ${ROUTES.conductorQueue}`]: getQueue,
+  [`GET ${ROUTES.conductorBoard}`]: getBoard,
   [`POST ${ROUTES.conductorApprove}`]: postApprove,
   [`POST ${ROUTES.conductorUnapprove}`]: decision(async (store, key) =>
     unapprove(store, key, new Date()),

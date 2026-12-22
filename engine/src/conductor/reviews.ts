@@ -6,7 +6,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { Attempt, EvidencePage, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import {
@@ -35,6 +34,7 @@ import {
   toReview,
   type VerdictContext,
 } from "./verdict.ts";
+import { watch } from "./watch.ts";
 
 export interface ReviewsDeps {
   /** Its store, registry, settings, gh and environment are the watch's too, and its owner. */
@@ -191,13 +191,7 @@ export class Reviews {
 
   /** Polls now, then every `pollMs`, until `stop`. */
   start(): void {
-    const { signal } = this.#stop;
-    this.#loop = (async () => {
-      while (!signal.aborted) {
-        await this.poll();
-        await sleep(this.#timing.pollMs, undefined, { signal }).catch(() => {});
-      }
-    })();
+    this.#loop = watch(this.#stop.signal, this.#timing.pollMs, () => this.poll());
   }
 
   /** Stops polling and every review it runs; each is discarded, for the next engine to run again. */
@@ -333,6 +327,7 @@ export class Reviews {
     const last = await this.#lastReview(ticket, number, head);
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);
     if (running) return;
+    await this.#noteCi(ticket, pr);
     if (last?.head === head && !last.stale) return this.#judgedAlready(ticket, last);
     await this.#begin({ ticket, attempt, pr: number }, pr);
   }
@@ -424,6 +419,24 @@ export class Reviews {
     if (state === "green" || state === "red") return state === "green";
     if (pr.mergeable !== "CONFLICTING") return null;
     throw new Error("the PR has conflicts, so CI won't run on it until its branch is updated");
+  }
+
+  /**
+   * While automatic reviews are off, keeps CI's finished result on the PR's head: the PR is then the
+   * user's to check. A failure is asked about again, since CI may be run again.
+   */
+  async #noteCi({ repo, number }: TicketKey, pr: PrView): Promise<void> {
+    const on = await this.#enabled().catch(() => false);
+    const head = pr.headRefOid;
+    const had = this.#withStore((store) => store.ciResult(repo, number));
+    if (!on && had?.head === head && had.passed) return;
+    if (had && (on || had.head !== head)) {
+      this.#withStore((store) => store.setCiResult({ repo, number }, null));
+    }
+    if (on) return;
+    const passed = await this.#ciPassed(repo, pr);
+    const now = passed === null ? null : { head, passed };
+    this.#withStore((store) => store.setCiResult({ repo, number }, now));
   }
 
   /**

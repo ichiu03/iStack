@@ -5,7 +5,7 @@
 // What moves a ticket on a verdict is verdict.ts, and what runs reviews is reviews.ts. See
 // docs/architecture.md, "Reviewer".
 import type { DatabaseSync } from "node:sqlite";
-import type { TicketKey } from "../api.ts";
+import type { CiFinished, TicketKey } from "../api.ts";
 import type { ReviewResult, Verdict } from "../review/result.ts";
 
 /**
@@ -56,6 +56,16 @@ export const REVIEWS_MIGRATION = `CREATE TABLE reviews (
   ALTER TABLE attempts ADD COLUMN fix_pr INTEGER;
   ALTER TABLE bodies ADD COLUMN text TEXT;
   ALTER TABLE bodies ADD COLUMN approved_text TEXT`;
+
+/** In migration 7: CI's finished result on a ticket's PR, noted while automatic reviews are off. */
+export const CI_TABLE = `CREATE TABLE ci_results (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    passed INTEGER NOT NULL,
+    PRIMARY KEY (repo, number),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT`;
 
 export type ReviewKey = TicketKey & { head: string };
 
@@ -151,6 +161,9 @@ export interface ReviewStore {
   /** Why the ticket's review hasn't started, beyond CI not having finished; null for nothing. */
   reviewWait(repo: string, number: number): string | null;
   setReviewWait(key: TicketKey, why: string | null): void;
+  /** CI's finished result on the ticket's PR's head, as last noted; null for none. */
+  ciResult(repo: string, number: number): CiFinished | null;
+  setCiResult(key: TicketKey, result: CiFinished | null): void;
 }
 
 /** How a review ended without a verdict. */
@@ -232,6 +245,11 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const wait = db.prepare(`SELECT why FROM review_waits WHERE ${ticket}`);
   const putWait = db.prepare("INSERT OR REPLACE INTO review_waits VALUES (:repo, :number, :why)");
   const dropWait = db.prepare(`DELETE FROM review_waits WHERE ${ticket}`);
+  const ci = db.prepare(`SELECT head, passed FROM ci_results WHERE ${ticket}`);
+  const putCi = db.prepare(
+    "INSERT OR REPLACE INTO ci_results VALUES (:repo, :number, :head, :passed)",
+  );
+  const dropCi = db.prepare(`DELETE FROM ci_results WHERE ${ticket}`);
   const why = (row: unknown) => (row as { why: string } | undefined)?.why;
   const posted = db.prepare(`UPDATE reviews SET comment_id = :id ${at}`);
   const checked = db.prepare(
@@ -279,6 +297,14 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     setReviewWait({ repo, number }, reason) {
       if (reason === null) dropWait.run({ repo, number });
       else putWait.run({ repo, number, why: reason });
+    },
+    ciResult(repo, number) {
+      const row = ci.get({ repo, number }) as { head: string; passed: number } | undefined;
+      return row ? { head: row.head, passed: row.passed === 1 } : null;
+    },
+    setCiResult({ repo, number }, result) {
+      if (result === null) dropCi.run({ repo, number });
+      else putCi.run({ repo, number, head: result.head, passed: Number(result.passed) });
     },
   };
 }
