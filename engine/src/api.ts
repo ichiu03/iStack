@@ -654,7 +654,7 @@ export interface AlfredCancel {
  *   the line, when the ledger can't be read
  * - GET `${ledgerResults}?window=7d|30d|all`: Results, the same ledger's; errors as ledgerReport's
  * - POST conductorSync {}: SyncResult. Pulls open `status:triage` issues through `gh` into the
- *   ticket store; 500 with gh's error when it fails, leaving the store unchanged
+ *   ticket store; 500 saying in plain words why gh failed (gh-words.ts), leaving the store unchanged
  * - POST conductorRoute {}: RouteResult. Routes the repo's `new` tickets whose issue is open, by
  *   `.istack/agents.yaml` and the user's switches and default effort
  * - GET conductorQueue: ApprovalQueue, for the repo the conductor works on
