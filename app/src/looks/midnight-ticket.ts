@@ -24,7 +24,7 @@ const doneRow = ({ id, text, check, proof }: DoneRow): VNode => {
     icon(MARK[state] ?? "ring"),
     h(
       "div",
-      { class: "item" },
+      { class: "item pair" },
       h("div", null, h("p", null, text), check && h("p", { class: "check" }, check)),
       proof && h("p", { class: "proof" }, proof.text),
     ),

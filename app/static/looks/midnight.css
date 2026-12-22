@@ -474,17 +474,20 @@
 [data-look="midnight"] .done .gap {
   color: #e8c793;
 }
-/* A short proof stands to the right of what it proves; one too long for that goes under it. */
 [data-look="midnight"] .item {
   align-self: baseline; /* the label beside the list lines up with its text, not its icon */
   flex: 1;
   min-width: 0;
+}
+
+/* A short proof stands to the right of what it proves; one too long for that goes under it. */
+[data-look="midnight"] .pair {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 16px;
 }
-[data-look="midnight"] .item > div {
+[data-look="midnight"] .pair > div {
   flex: 1 1 62%;
 }
 [data-look="midnight"] .check {
