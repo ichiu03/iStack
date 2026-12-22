@@ -54,8 +54,6 @@ export interface State {
   settingsError: string | null;
   sync: { at: number | null; running: boolean; error: string | null };
   log: string;
-  /** Why Alfred can't be used, when his routes don't answer. */
-  noAlfred: string | null;
 }
 
 export const firstState = (): State => ({

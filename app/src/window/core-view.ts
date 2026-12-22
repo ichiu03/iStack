@@ -79,13 +79,14 @@ function doneRows(ticket: BoardTicket, state: State): DoneRow[] {
 }
 
 /** Why this model, and what else it could be while the ticket still waits for a yes. */
-function why(ticket: BoardTicket, { board, whyOpen }: State): WhyView | null {
+function why(ticket: BoardTicket, state: State): WhyView | null {
+  const { board, whyOpen } = state;
   const { route, waiting, reason, model } = ticket;
   if (!route || !model) return null;
   const choices = board?.choices ?? [];
   return {
     open: whyOpen,
-    text: waiting?.why ?? reason ?? "",
+    text: plainText(state, waiting?.why ?? reason ?? ""),
     choices: !waiting
       ? []
       : choices.map(({ agent, model: key, id, name }) => ({
@@ -139,13 +140,6 @@ export function noticeOf(
   return { kind: "off", notice: error(`Automatic reviews are off: ${because}`, null) };
 }
 
-/** Alfred's part, or an idle one that says why he can't be used. */
-function alfredView(part: ReturnType<AlfredPart["view"]>, reason: string | null) {
-  if (!reason) return part;
-  const status = part.alfred.status ?? "Alfred isn't available right now.";
-  return { bar: { ...part.bar, canSend: false }, alfred: { ...part.alfred, status } };
-}
-
 export function buildView(state: State, part: ReturnType<AlfredPart["view"]>, now: number): View {
   const ticket = selectedTicket(state);
   const title = ticket ? `#${ticket.number} log` : "Log";
@@ -154,7 +148,7 @@ export function buildView(state: State, part: ReturnType<AlfredPart["view"]>, no
     groups: groups(state, now),
     ticket: ticket && ticketView(ticket, state, now),
     panel: state.panel,
-    ...alfredView(part, state.noAlfred),
+    ...part,
     ...{ results: resultsView(state), settings: settingsView(state, now) },
     log: state.panel === "log" ? { title, text: state.log } : null,
   };

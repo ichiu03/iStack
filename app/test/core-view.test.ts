@@ -161,6 +161,15 @@ describe("what a ticket says and offers", () => {
   });
 });
 
+describe("what the engine says of a ticket", () => {
+  it("never shows a raw id, why it stopped and why this model included", () => {
+    const reason = "claude-code/default (claude-opus-5-5) gave up";
+    const { ticket: shown } = said(ticket(1, "needs_user", { reason }));
+    expect(shown?.because).toBe("Opus 5.5 (Opus 5.5) gave up");
+    expect(shown?.why?.text).toBe("Opus 5.5 (Opus 5.5) gave up");
+  });
+});
+
 describe("a ready ticket's proof", () => {
   const done = ["C1", "C2", "C3", "C4", "C5"].map((id) => ({ id, text: id, check: null }));
   const ci = { head: HEAD, passed: true };
@@ -270,11 +279,5 @@ describe("words", () => {
       problem(new Error(`Error invoking remote method 'x:y': Error: ${text}`));
     expect(wrapped('Engine answered 409: {"error":"it moved"}')).toBe("it moved");
     expect(wrapped("fetch failed")).toBe("fetch failed");
-  });
-
-  it("shows Alfred as unavailable when his routes don't answer", () => {
-    const { bar, alfred } = view({ ...stateOf([]), noAlfred: "not found" });
-    expect(bar.canSend).toBe(false);
-    expect(alfred.status).toBe("Alfred isn't available right now.");
   });
 });

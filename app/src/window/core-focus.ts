@@ -27,7 +27,7 @@ export const OPENER: Record<Panel, string> = {
 export interface Focus {
   /** Puts focus back where it was, if the redraw lost it; on the selected card if that is gone. */
   restore(): void;
-  /** Moves focus to what `selector` finds, now or once a redraw makes it. */
+  /** Moves focus to what `selector` finds, scrolled into view, now or once a redraw makes it. */
   to(selector: string): void;
 }
 
@@ -53,6 +53,7 @@ export function keepFocus(): Focus {
     to(selector) {
       wanted = selector;
       focus(selector);
+      document.querySelector(selector)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     },
   };
 }

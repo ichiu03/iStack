@@ -13,6 +13,7 @@ import {
   SELECTED,
   type Shortcut,
 } from "./core-focus.ts";
+import { stand } from "./core-stand.ts";
 import {
   firstState,
   idOf,
@@ -47,11 +48,11 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     filed: () => sync(),
   });
 
-  const view = (): View => buildView(state, alfred.view(), Date.now());
-
   function draw(): void {
     document.documentElement.dataset.look = state.look;
-    render(root, looks[state.look].render(view(), act));
+    // Alfred's part takes its view as what the user now sees, so it is asked for only here.
+    const view: View = buildView(state, alfred.view(), Date.now());
+    render(root, looks[state.look].render(view, act));
     focus.restore();
   }
 
@@ -120,10 +121,6 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     );
   }
 
-  async function readAlfred(): Promise<void> {
-    state.noAlfred = await alfred.poll().then(() => null, problem);
-  }
-
   let syncAgain = false;
   /** Checks GitHub; asked for while it is at it, it checks once more after. Never throws. */
   async function sync(): Promise<void> {
@@ -184,6 +181,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       state.sentBack = { id: idOf(ticket), until: Date.now() + SENT_BACK_MS };
       alfred.revise({ repo: ticket.repo, number: ticket.number }, `#${ticket.number}`);
       draw();
+      focus.to(byTestId(IDS.input));
+      alfredOpener = SELECTED; // Send back is gone, and from its ticket Z undoes it
     },
     async undo(ticket) {
       state.last = null;
@@ -200,8 +199,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** Does `action` only if the ticket on show offers it now. */
   function doAction(action: TicketAction): void {
     const ticket = selectedTicket(state);
-    const { actions: offered = [], busy } = view().ticket ?? {};
-    if (ticket && !busy && offered.some((one) => one.action === action)) actions[action](ticket);
+    if (!ticket || state.busy.has(idOf(ticket))) return;
+    if (stand(ticket, state, Date.now()).actions.includes(action)) actions[action](ticket);
   }
 
   /** On the ticket on show, a change to its route. */
@@ -226,6 +225,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     ...{ alfred: () => {}, settings: () => {}, results: readResults, log: readLog },
   };
 
+  /** Where focus goes when Alfred's panel closes: the bar, unless Send back opened it. */
+  let alfredOpener = OPENER.alfred;
+
   function showPanel(panel: Panel | null): void {
     const was = state.panel;
     state.panel = panel;
@@ -233,7 +235,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     if (panel) OPENED[panel]();
     // Alfred's panel leaves focus alone: it opens while the user types to him.
     if (panel && panel !== "alfred") focus.to(byTestId(IDS.panelClose));
-    else if (was && !panel) focus.to(OPENER[was]);
+    else if (was && !panel) focus.to(was === "alfred" ? alfredOpener : OPENER[was]);
+    if (panel !== "alfred") alfredOpener = OPENER.alfred;
   }
 
   /** Saves a setting, then shows what the engine saved; a failure says why and changes nothing. */
@@ -390,7 +393,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   async function poll(): Promise<void> {
-    await Promise.all([refresh(), readAlfred(), readLog()]);
+    await Promise.all([refresh(), alfred.poll(), readLog()]);
     readProof();
     setTimeout(poll, POLL_MS);
   }

@@ -44,7 +44,7 @@ function stopped(ticket: BoardTicket, state: State, now: number): Said {
   const again: TicketAction[] = gone ? [] : ["tryAgain"];
   const review: TicketAction[] =
     ticket.pr && state.board?.reviews.state !== "off" ? ["reviewAgain"] : [];
-  const why = ticket.reason ?? "It needs you.";
+  const why = plainText(state, ticket.reason ?? "It needs you.");
   return said("Stopped", {
     ...{ tag: "Stopped", tone: "problem", note: undo ? "Sent back." : null },
     because: gone ? `${why} Its issue is no longer open for work on GitHub.` : why,

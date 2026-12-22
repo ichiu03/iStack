@@ -54,6 +54,26 @@ for (const look of LOOKS) {
       await press("s");
       await expect(s.by(IDS.note)).toContainText("Sent back.");
       expect(s.stored(21)?.state).toBe("needs_user");
+      // Alfred asks what to change, so typing goes to him; Escape goes back to the ticket.
+      await expect(s.panel("alfred")).toBeVisible();
+      await expect(s.by(IDS.input)).toBeFocused();
+      await press("Escape");
+      await expect(s.card(21)).toBeFocused();
+      await press("z");
+      await expect(s.action("approve")).toBeEnabled();
+      expect(s.stored(21)?.state).toBe("awaiting_approval");
+    });
+
+    test("J brings each card into view", async ({ open }) => {
+      const many = Array.from({ length: 12 }, (_, i) => ({ ...TICKETS[0], number: 40 + i }));
+      const s = await open({ look, issues: many as typeof TICKETS });
+      await s.select(40);
+      await expect(s.card(51)).toBeAttached();
+      for (let n = 41; n <= 51; n++) {
+        await s.page.keyboard.press("j");
+        await expect(s.card(n)).toBeFocused();
+        await expect(s.card(n)).toBeInViewport({ ratio: 0.9 });
+      }
     });
 
     test("the keys are text while typing, and do nothing behind a panel or on a ticket past them", async ({
