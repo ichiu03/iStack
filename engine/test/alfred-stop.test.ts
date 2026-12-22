@@ -119,6 +119,43 @@ describe("in one engine", () => {
     await allGone((await a.w.pids()).slice(1));
   });
 
+  it("a request that failed carries on with all that was said, and with new limits", async () => {
+    const result = { subtype: "error_max_budget_usd", is_error: true };
+    a = await alfredWorld([
+      { answer: question("Which page?") },
+      { result, usd: 2.9 },
+      { answer: drafts("One") },
+    ]);
+    await a.say("a long request");
+    const before = await a.more("Home");
+    a.store((store) => {
+      const now = store.alfredRequest(REPO);
+      if (now) store.putAlfredRequest({ ...now, ms: 600_000 }, "");
+    });
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const now = await a.more("try again");
+    expect(now).toMatchObject({ phase: "drafted", usd: 0.25, error: null });
+    expect(now.messages.map(({ text }) => text).slice(0, 4)).toEqual([
+      ...["a long request", "Which page?", "Home", "try again"],
+    ]);
+    const { args, stdin } = (await a.claudeCalls())[2] ?? { args: [], stdin: "" };
+    expect(stdin).toContain("a long request");
+    expect(args[args.indexOf("--max-budget-usd") + 1]).toBe("3.00");
+    expect(timeout.mock.calls).toEqual([[600_000]]);
+    // The one that failed is over: nothing more can be said to it.
+    const { request } = before;
+    expect((await a.call(ROUTES.alfredSend, { text: "again", request })).status).toBe(409);
+  });
+
+  it("a request that failed can be cancelled, and is forgotten by the next", async () => {
+    a = await alfredWorld([{ result: { is_error: true } }, { answer: drafts("One") }]);
+    const { request, phase } = await a.say("a thing");
+    expect(phase).toBe("failed");
+    const cancelled = { status: 200, body: { phase: "cancelled", error: null } };
+    expect(await cancel(request)).toMatchObject(cancelled);
+    expect((await a.say("another thing")).messages[0]?.text).toBe("another thing");
+  });
+
   it("10 minutes are for the whole request: each answer gets what is left of them", async () => {
     a = await alfredWorld([{ answer: question("Which?") }]);
     const timeout = vi.spyOn(AbortSignal, "timeout");

@@ -1087,6 +1087,9 @@ process calls the engine.
   work (`work`, an id) and answers at once; the work changes the request only while it still has that
   id. So of two presses, or two engines, one gets it, and a late answer to a cancelled request is
   dropped. While he changes drafts they stay in the answer, with a null `version`.
+- A `failed` request can be carried on: `POST /alfred/send` with its id starts a new request (new id,
+  so new limits) with its messages and the ticket it changes, which must still be `needs_user`.
+  Without an id the words start an unrelated one. It can also be cancelled.
 - Tables `alfred_requests` (the conversation, drafts and what is filed, as JSON) and `alfred_runs`
   (each run of claude and its dollars) are made when missing as the store opens, and are not numbered
   migrations: they only add, and an engine without Alfred still opens the store.

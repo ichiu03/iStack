@@ -104,6 +104,7 @@ type Hands = Pick<FilingRun, "gh" | "signal">;
 const ENDED = { work: null, pid: null, pid_started: null };
 
 const ACTIVE: readonly Phase[] = ["thinking", "asking", "drafted", "filing"];
+const CANCELLABLE: readonly Phase[] = ["thinking", "asking", "drafted", "failed"];
 /** With drafts that can be filed, or are. While he changes them they show too, without a version. */
 const FILEABLE: readonly Phase[] = ["drafted", "filing", "filed"];
 const DRAFTS_SHOWN: readonly Phase[] = ["thinking", "asking", ...FILEABLE];
@@ -230,7 +231,7 @@ export class Alfred {
     for (const { end } of this.#running.values()) await end;
   }
 
-  /** The user's words: a new request, an answer, or a change to the drafts. */
+  /** The user's words: a new request, one more try at one that failed, an answer, or a change. */
   async send(body: Body): Promise<AlfredState> {
     await this.start();
     const [text, id, question] = [
@@ -238,9 +239,10 @@ export class Alfred {
       optional(body, "request"),
       optional(body, "question"),
     ];
-    return this.#listen(text, (current) => {
+    return this.#listen(text, (current, store) => {
       if (id === undefined) return this.#fresh(current, null);
       if (current?.id !== id) throw new Refusal(409, "that isn't Alfred's current request");
+      if (current.phase === "failed" && question === undefined) return this.#again(current, store);
       const why = refuseWords(current, question);
       if (why) throw new Refusal(409, why);
       return current;
@@ -251,13 +253,25 @@ export class Alfred {
   async revise({ number }: TicketKey, body: Body): Promise<AlfredState> {
     await this.start();
     return this.#listen(words(body), (current, store) => {
-      const state = store.ticket(this.#deps.repo, number)?.state;
-      if (!state) throw new Refusal(404, `no ticket #${number}`);
-      if (state !== "needs_user") {
-        throw new Refusal(409, `ticket #${number} is ${state}; only one sent back can be changed`);
-      }
+      this.#sentBack(store, number);
       return this.#fresh(current, number);
     });
+  }
+
+  /** Refuses a ticket that isn't waiting for the user's change. */
+  #sentBack(store: TicketStore, number: number): void {
+    const state = store.ticket(this.#deps.repo, number)?.state;
+    if (!state) throw new Refusal(404, `no ticket #${number}`);
+    if (state !== "needs_user") {
+      throw new Refusal(409, `ticket #${number} is ${state}; only one sent back can be changed`);
+    }
+  }
+
+  /** The request that carries on with a failed one: its words and its ticket, with new limits. */
+  #again(current: AlfredRequest, store: TicketStore): AlfredRequest {
+    const { revises, messages, public_repo } = current;
+    if (revises !== null) this.#sentBack(store, revises);
+    return { ...this.#fresh(current, revises), messages, public_repo };
   }
 
   #fresh(current: AlfredRequest | undefined, revises: number | null): AlfredRequest {
@@ -318,7 +332,7 @@ export class Alfred {
     const { was, now } = this.#transact((store, current) => {
       if (current?.id !== id) throw new Refusal(409, "that isn't Alfred's current request");
       const { phase } = current;
-      if (phase === "filing" || !ACTIVE.includes(phase)) {
+      if (!CANCELLABLE.includes(phase)) {
         throw new Refusal(409, `it is too late to cancel: ${phase}`);
       }
       const now: AlfredRequest = { ...current, phase: "cancelled", question: null, error: null };
