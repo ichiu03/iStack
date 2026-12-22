@@ -15,7 +15,7 @@ export const kitchen: LookModule = {
   render: (view, act) =>
     h(
       "main",
-      { "data-testid": IDS.window, "data-look": view.look },
+      { class: "k-window", "data-testid": IDS.window, "data-look": view.look },
       h(
         "div",
         { class: "k-room" },

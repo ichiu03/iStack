@@ -33,7 +33,7 @@
   timeline-scope: --midnight-lit;
   position: fixed;
   inset: 0;
-  overflow: hidden;
+  overflow: clip; /* not hidden: focus could still scroll a hidden box sideways */
   background: linear-gradient(180deg, #0b1017, #070b10) fixed;
   color: var(--body);
   font:

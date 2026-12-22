@@ -60,6 +60,12 @@
   }
 }
 
+/* The room inside is fixed: without a height of its own, the window counts as hidden. */
+[data-look="kitchen"] .k-window,
+.k-window[data-look="kitchen"] {
+  height: 100vh;
+}
+
 /* The room. It is drawn 800px high and zoomed to fit the window, so the kitchen looks the same at
    every size and its type grows with it. The lower stop keeps text and buttons big enough. */
 [data-look="kitchen"] .k-room {
