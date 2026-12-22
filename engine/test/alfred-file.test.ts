@@ -130,6 +130,18 @@ describe("filing", () => {
     expect(await titles()).toEqual(["One", "Two"]);
   });
 
+  it("drafts can't be changed once GitHub has one of them, even if it never said so", async () => {
+    a = await alfredWorld([{ answer: drafts("One") }], { fail: { create: 1, after: true } });
+    const shown = await a.say("a thing");
+    await a.fileIt();
+    const now = await a.more("call it Other");
+    expect(now).toMatchObject({ phase: "drafted", filed: [41], version: shown.version });
+    expect(now.error).toContain("#41 is filed already");
+    expect(await a.claudeCalls()).toHaveLength(1);
+    expect((await a.fileIt()).now).toMatchObject({ phase: "filed", filed: [41] });
+    expect(await titles()).toEqual(["One"]);
+  });
+
   it("when GitHub can't say what is there already, nothing more is filed", async () => {
     a = await alfredWorld([{ answer: drafts("One") }], { fail: { create: 1, after: true } });
     const { request, version } = await a.say("a thing");

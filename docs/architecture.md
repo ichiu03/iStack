@@ -1105,7 +1105,8 @@ process calls the engine.
   user saw. New tickets go through `file-drafts.sh`, copied to a private temp folder: `GH_REPO` names
   the repo and `filed.txt` what is filed already. Each body ends with an HTML comment naming the
   request and the draft. From the second try on, the user's own newest 200 issues are searched for
-  those marks first, so one that GitHub made without its number coming back isn't made again; and a
+  those marks first, so one that GitHub made without its number coming back isn't made again (nor its
+  drafts changed: that would make a second one); and a
   filed draft is handed to the script with GitHub's current text, so linking `#T<NN>` references
   keeps what the user edited.
 - A change to a `needs_user` ticket is written by `gh issue edit` (title, body, labels) only while the

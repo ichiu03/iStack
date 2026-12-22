@@ -17,7 +17,7 @@ import { ownerRuns, processStart } from "../conductor/run.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
 import { fetchIssue } from "../conductor/sync.ts";
-import { forRepo, type Gh } from "../gh.ts";
+import { forRepo, type Gh, ghPath } from "../gh.ts";
 import { readRunLimits } from "../registry.ts";
 import { askClaude } from "../review/claude.ts";
 import { copyBranch } from "../review/clone.ts";
@@ -126,10 +126,14 @@ function refuseWords(current: AlfredRequest, question: string | undefined): stri
   if (question !== undefined && current.question?.id !== question) {
     return "Alfred has moved on from that question";
   }
+  return Object.keys(filed).length > 0 ? cannotChange(filed) : null;
+}
+
+/** New drafts of a ticket that is filed would be a second one of it. */
+function cannotChange(filed: Record<string, number>): string {
   const numbers = Object.values(filed).map((number) => `#${number}`);
-  return numbers.length > 0
-    ? `${numbers.join(", ")} of these drafts is filed already: file the rest, or cancel, before changing them`
-    : null;
+  const is = numbers.length === 1 ? "is" : "are";
+  return `${numbers.join(", ")} ${is} filed already, so the drafts can't be changed: file the rest, or cancel`;
 }
 
 export class Alfred {
@@ -421,11 +425,25 @@ export class Alfred {
       unread,
       this.#deps.gh(["api", `repos/${repo}`], signal).then((text) => JSON.parse(text)),
     )) as { default_branch: string; private: boolean };
+    if (asked.tries > 0) await this.#noneFiled(asked, signal);
     const base = asked.revises === null ? null : await this.#readBase(asked.revises, signal);
-    const place = { url, dir, env, signal, branch: about.default_branch };
+    // For a private repo git asks gh for its login, which a Finder-launched app's PATH doesn't have.
+    const gitEnv = { ...env, PATH: ghPath(env.PATH) };
+    const place = { url, dir, env: gitEnv, signal, branch: about.default_branch };
     const clone = await orSay(unread, copyBranch(place));
     const risk = await readFile(join(clone, ".istack", "risk.yaml"), "utf8").catch(() => null);
     return { request: { ...asked, base, risk, public_repo: !about.private }, clone };
+  }
+
+  /** Turns down a change to drafts of which a filing that failed left one on GitHub after all. */
+  async #noneFiled(request: AlfredRequest, signal: AbortSignal): Promise<void> {
+    if (request.revises !== null) return;
+    const words = "GitHub couldn't be asked what is filed already. Try again.";
+    const found = await orSay(words, alreadyFiled(request, this.#deps.gh, signal));
+    const filed = Object.fromEntries(Object.entries(found).map(([at, { number }]) => [at, number]));
+    if (Object.keys(filed).length === 0) return;
+    this.#update(request.work as string, () => ({ filed }));
+    throw new Shown(`${cannotChange(filed)}.`);
   }
 
   /** An issue as GitHub has it now. */
