@@ -25,12 +25,23 @@ Each folder is one case. No test runner, lint or duplicate check reads this fold
     `git apply hidden-tests.patch`; each must fail at the base commit and pass at the fix
   - `hidden_test_sources`: where each hidden file came from
   - `flaky_tests`: full names of base-suite tests that flake; they're left out of the suite runs
-    and never used to grade
+    and never used to grade. A test in a `describe` is named as Vitest prints it, with ` > `
+    between the parts; any other separator matches nothing, so the test still runs
   - `ticket_edit`, `left_out` (PR tests not used, and why), `notes` (fairness caveats)
 
 The whole existing suite at the base commit (`pnpm test`) is the PASS_TO_PASS set.
 
-A case is immutable once frozen. A fix makes a new case id.
+A case is immutable once frozen. A fix makes a new case id: the old one with `-2` (then `-3`), and
+`notes` saying what changed and why.
+
+## Retired cases
+`retired/<id>/` holds the cases a fix replaced, moved there unchanged. Only folders directly in
+`bench/golden/` are read, so a retired case is in no run or validation. To review an old run that
+used one, pass `--golden bench/golden/retired`.
+
+| Retired | Replaced by | Why |
+|---|---|---|
+| `conductor-approval`, `conductor-routing`, `conductor-store`, `port-flake` | the same id with `-2` | 2026-12-22: the suite held a test whose helper fails under load, whatever the attempt did (`notes` in each) |
 
 ## Validation
 Before every benchmark run, with no model tokens:

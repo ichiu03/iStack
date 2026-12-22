@@ -199,7 +199,7 @@ async function writeCase(golden: string, id: string, base: string, fix: string, 
   await writeFile(join(golden, id, "hidden-tests.patch"), HIDDEN_PATCH);
 }
 
-/** A protected file (a test helper) the case's fix PR changed, as port-flake's did. */
+/** A protected file (a test helper) the case's fix PR changed, as port-flake-2's did. */
 export const FIX_HELPER = "test/helpers.js";
 /** The line the fix PR added to FIX_HELPER. */
 const FIX_HELPER_LINE = "exports.four = 4;";

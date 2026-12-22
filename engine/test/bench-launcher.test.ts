@@ -54,7 +54,7 @@ describe("the container's launcher", () => {
   const TOKEN = "test-token-value";
 
   it("runs the benchmark with no privileges, two mounts and the token only by name", () => {
-    const { dir, repo, status, out, lines } = launch(["run", "--cases", "port-flake"], {
+    const { dir, repo, status, out, lines } = launch(["run", "--cases", "port-flake-2"], {
       CLAUDE_CODE_OAUTH_TOKEN: TOKEN,
     });
     expect(status, out).toBe(0);
@@ -81,7 +81,7 @@ describe("the container's launcher", () => {
       "--export",
       "/home/bench/results",
       "--cases",
-      "port-flake",
+      "port-flake-2",
     ]);
   });
 

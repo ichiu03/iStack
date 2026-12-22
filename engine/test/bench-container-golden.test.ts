@@ -70,12 +70,12 @@ const FIX_PROTECTED: Record<string, string[]> = {
     "M package.json",
     "M test-support/ledger-fixtures.ts",
   ],
-  "conductor-approval": [
+  "conductor-approval-2": [
     "M e2e/app.spec.ts",
     "M engine/test/conductor-routing.test.ts",
     "M test-support/github-fake.ts",
   ],
-  "conductor-routing": [
+  "conductor-routing-2": [
     "M app/test/engine-client.test.ts",
     "M engine/test/conductor-route.test.ts",
     "M engine/test/conductor-store.test.ts",
@@ -83,14 +83,14 @@ const FIX_PROTECTED: Record<string, string[]> = {
     "M engine/test/server.test.ts",
     "M test-support/github-fake.ts",
   ],
-  "conductor-store": [
+  "conductor-store-2": [
     "M app/test/engine-client.test.ts",
     "M e2e/app.spec.ts",
     "M engine/test/server.test.ts",
     "M package.json",
   ],
   "ledger-v1": ["M package.json"],
-  "port-flake": ["M test-support/helpers.ts"],
+  "port-flake-2": ["M test-support/helpers.ts"],
   "settings-lock": [
     "M .claude/skills/alfred/test-voice-mode.sh",
     "M engine/test/alfred-interop.test.ts",
@@ -99,7 +99,7 @@ const FIX_PROTECTED: Record<string, string[]> = {
 };
 
 /** Cases whose base..fix also holds other PRs' protected changes: the stand-in commits all of it. */
-const OTHER_PRS = ["conductor-approval", "port-flake"];
+const OTHER_PRS = ["conductor-approval-2", "port-flake-2"];
 
 /** Whether an attempt came out other than its arm should: its grading log is then printed. */
 const surprising = ({ arm, hidden_tests, suite }: AttemptResult) =>
