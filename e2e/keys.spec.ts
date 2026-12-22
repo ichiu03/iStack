@@ -1,5 +1,6 @@
 // The keyboard, focus and motion (docs/plans/app-looks-v1.md: C6), in every look.
 import type { Page } from "@playwright/test";
+import { moving } from "./checks.ts";
 import { expect, IDS, LOOKS, REPO, TICKETS, test } from "./window.ts";
 
 /**
@@ -23,20 +24,6 @@ const focused = (page: Page) =>
     const off = drawn().join("|");
     element.focus();
     return { what: element.dataset.testid ?? element.tagName, ring: on !== off };
-  });
-
-/** Everything that moves: elements whose animation or transition takes time, and running animations. */
-const moving = (page: Page) =>
-  page.evaluate(() => {
-    const takesTime = (list: string) => list.split(",").some((one) => Number.parseFloat(one) > 0);
-    const styled = [...document.querySelectorAll("*")].flatMap((element) =>
-      [null, "::before", "::after"]
-        .map((pseudo) => getComputedStyle(element, pseudo))
-        .filter((one) => takesTime(one.animationDuration) || takesTime(one.transitionDuration))
-        .map(() => `${element.tagName}.${element.getAttribute("class")}`),
-    );
-    const running = document.getAnimations().filter((one) => one.playState === "running");
-    return [...styled, ...running.map(() => "a running animation")];
   });
 
 for (const look of LOOKS) {
@@ -122,8 +109,13 @@ for (const look of LOOKS) {
       const s = await open({ look, issues: many as typeof TICKETS });
       await expect(s.card(51)).toBeAttached();
       await s.card(51).scrollIntoViewIfNeeded();
-      const top = () => s.card(51).evaluate((card) => card.getBoundingClientRect().top);
-      const before = await top();
+      // Both ways: a look's cards may scroll down or sideways.
+      const place = () =>
+        s.card(51).evaluate((card) => {
+          const { left, top, width, height } = card.getBoundingClientRect();
+          return { left, top, width, height };
+        });
+      const before = await place();
       await s.by(IDS.input).fill("Make the search faster");
       await s.page.keyboard.press("Home");
       // A new ticket arrives, so the board is read and drawn anew.
@@ -133,9 +125,10 @@ for (const look of LOOKS) {
       await expect(s.by(IDS.input)).toBeFocused();
       await s.page.keyboard.type("Please: ");
       await expect(s.by(IDS.input)).toHaveValue("Please: Make the search faster");
-      const moved = (await top()) - before;
-      const row = await s.card(51).evaluate((card) => card.getBoundingClientRect().height);
-      expect(Math.abs(moved)).toBeLessThan(row * 2); // at most the new card's own height
+      const after = await place();
+      // At most the new card's own size.
+      expect(Math.abs(after.top - before.top)).toBeLessThan(before.height * 2);
+      expect(Math.abs(after.left - before.left)).toBeLessThan(before.width * 2);
     });
 
     test("focus shows on everything Tab reaches, and Reduce Motion stops all motion", async ({

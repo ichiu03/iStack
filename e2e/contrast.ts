@@ -1,11 +1,13 @@
-// Contrast as WCAG 2 defines it, for every piece of text on show, against the pixels behind it: a
+// Contrast as WCAG 2 defines it, for every piece of text on show, a field's own or its placeholder
+// included, against the pixels behind it: a
 // look may put text on a gradient or a picture, which no computed style tells. A quarter of them may
 // be worse than the figure given: the shadow or edge that only a text's box touches.
 import type { Page } from "@playwright/test";
 
 const NO_TEXT = `*, *::before, *::after, *::first-letter {
   color: transparent !important; -webkit-text-fill-color: transparent !important;
-  text-shadow: none !important; caret-color: transparent !important; }`;
+  text-shadow: none !important; caret-color: transparent !important; }
+*::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; }`;
 
 export async function contrasts(page: Page): Promise<{ what: string; ratio: number }[]> {
   // A constructed sheet: the window's CSP blocks the one Playwright's own option would add.
@@ -70,8 +72,8 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
       );
     };
     /** The contrast with all but the worst quarter of the pixels in a text's box. */
-    const measure = (element: Element, box: DOMRect) => {
-      const [r, g, b, alpha] = parse(getComputedStyle(element).color);
+    const measure = (element: Element, box: DOMRect, colour = getComputedStyle(element).color) => {
+      const [r, g, b, alpha] = parse(colour);
       const a = (alpha / 255) * faded(element);
       const size = [Math.ceil(box.width), Math.ceil(box.height)] as const;
       const { data } = shot.getImageData(Math.floor(box.x), Math.floor(box.y), ...size);
@@ -92,6 +94,14 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
       const seen = box && element.checkVisibility({ visibilityProperty: true });
       return seen && shows(element, box) ? box : null;
     };
+    /** What a field that can be used holds, or its placeholder: neither is a text node. */
+    const field = (input: HTMLInputElement) => {
+      const box = uncut(input, input.getBoundingClientRect());
+      if (input.disabled || !shows(input, box)) return [];
+      const [what, part] = input.value ? ["text", null] : ["placeholder", "::placeholder"];
+      const { color } = getComputedStyle(input, part);
+      return [{ what: `INPUT ${what}`, ratio: Number(measure(input, box, color).toFixed(2)) }];
+    };
     const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const all: { what: string; ratio: number }[] = [];
     while (texts.nextNode()) {
@@ -102,6 +112,6 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
       const what = `${element.tagName}.${element.getAttribute("class")} "${textContent?.slice(0, 40)}"`;
       all.push({ what, ratio: Number(measure(element, box).toFixed(2)) });
     }
-    return all;
+    return [...all, ...[...document.querySelectorAll("input")].flatMap(field)];
   }, behind.toString("base64"));
 }
