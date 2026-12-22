@@ -15,6 +15,7 @@ import {
   type View,
 } from "../window/view.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
+import { nameForm } from "./name-form.ts";
 
 export function drawBar({ bar, alfred, panel }: View, act: Act): VNode {
   const { text, placeholder, busy, canSend, dictate } = bar;
@@ -260,7 +261,8 @@ function drawSettings(settings: SettingsView, act: Act): Child {
 }
 
 /** The names the kitchen's staff go by. */
-function drawStaff({ list, starting, text, canAdd, error }: NamesView, act: Act): VNode {
+function drawStaff(view: NamesView, act: Act): VNode {
+  const { list, starting, error } = view;
   const name = (one: string) =>
     h(
       "li",
@@ -275,29 +277,11 @@ function drawStaff({ list, starting, text, canAdd, error }: NamesView, act: Act)
         icon("close"),
       ),
     );
-  const add = (event: Event) => {
-    event.preventDefault();
-    act({ do: "addName" });
-  };
   return h(
     "div",
     { class: "k-setting-block" },
     h("h3", null, "Names for your agents"),
-    h(
-      "form",
-      { class: "k-staff-add", onsubmit: add },
-      h("input", {
-        ...{ type: "text", autocomplete: "off", spellcheck: "false", "data-testid": IDS.nameInput },
-        ...{ value: text, placeholder: "Add a name", "aria-label": "Another name" },
-        oninput: (event: Event) =>
-          act({ do: "typeName", text: (event.target as HTMLInputElement).value }),
-      }),
-      h(
-        "button",
-        { type: "submit", class: "k-soft", "data-testid": IDS.addName, disabled: !canAdd },
-        "Add",
-      ),
-    ),
+    nameForm(view, act, { form: "k-staff-add", button: "k-soft" }),
     error !== null &&
       h("p", { "data-testid": IDS.namesError, class: "k-error", role: "alert" }, error),
     h("ul", { class: "k-staff" }, list.map(name)),

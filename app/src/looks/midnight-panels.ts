@@ -13,6 +13,7 @@ import {
 } from "../window/view.ts";
 import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
+import { nameForm } from "./name-form.ts";
 
 /** A tick each for up to this many shipped tickets; more would be wallpaper. */
 const TICKS = 24;
@@ -83,33 +84,7 @@ const names = (view: NamesView, act: Act): VNode =>
     "section",
     { class: "names", "aria-label": "Agents’ names" },
     h("p", null, "Agents’ names", h("small", null, "Each one gets a name as it starts work")),
-    h(
-      "form",
-      {
-        onsubmit: (event: Event) => {
-          event.preventDefault();
-          act({ do: "addName" });
-        },
-      },
-      h("input", {
-        ...{ type: "text", autocomplete: "off", spellcheck: "false", value: view.text },
-        ...{
-          "data-testid": IDS.nameInput,
-          "aria-label": "Another name",
-          placeholder: "Add a name",
-        },
-        oninput: (event: Event) =>
-          act({ do: "typeName", text: (event.currentTarget as HTMLInputElement).value }),
-      }),
-      h(
-        "button",
-        {
-          ...{ type: "submit", class: "soft small", disabled: !view.canAdd },
-          "data-testid": IDS.addName,
-        },
-        "Add",
-      ),
-    ),
+    nameForm(view, act, { button: "soft small" }),
     view.error !== null &&
       h("p", { "data-testid": IDS.namesError, class: "wrong", role: "alert" }, view.error),
     h(
