@@ -97,6 +97,8 @@ type Phase = AlfredRequest["phase"];
 /** How a piece of work leaves its request. */
 type Outcome = Partial<AlfredRequest> & { phase: Phase };
 type Body = Record<string, unknown>;
+/** A piece of work under way: what stops it, when it began and when it has ended. */
+type Running = { abort: AbortController; from: number; end: Promise<void> };
 /** What talks to GitHub, and stops. */
 type Hands = Pick<FilingRun, "gh" | "signal">;
 
@@ -151,8 +153,8 @@ function cannotChange(filed: Record<string, number>): string {
 export class Alfred {
   readonly #deps: AlfredDeps;
   readonly #limits: { ms: number; usd: number };
-  /** The work under way, by its id: what stops it, and when it has ended. */
-  readonly #running = new Map<string, { abort: AbortController; end: Promise<void> }>();
+  /** The work under way, by its id. */
+  readonly #running = new Map<string, Running>();
   /** Work that ended when the store couldn't be written, and how: written once it can be. */
   readonly #unsettled = new Map<string, (request: AlfredRequest) => Outcome>();
   #stopping = false;
@@ -280,7 +282,16 @@ export class Alfred {
     }
     return {
       ...{ id: randomUUID(), repo: this.#deps.repo, phase: "thinking", revises, messages: [] },
-      ...{ question: null, drafts: [], base: null, filed: {}, tries: 0, risk: null, error: null },
+      ...{
+        question: null,
+        drafts: [],
+        drafted: 0,
+        base: null,
+        filed: {},
+        tries: 0,
+        risk: null,
+        error: null,
+      },
       // Public until GitHub says otherwise: the safer thing to tell the user.
       ...{ public_repo: true, ms: 0, ...ENDED, dir: null },
       ...{ owner_pid: 0, owner_started: "" },
@@ -325,6 +336,7 @@ export class Alfred {
     return this.state();
   }
 
+  /** Ends the request; while he changes drafts, only that change, and the drafts are as they were. */
   async cancel(body: Body): Promise<AlfredState> {
     await this.start();
     const id = needed(body, "request");
@@ -334,6 +346,11 @@ export class Alfred {
       const { phase } = current;
       if (!CANCELLABLE.includes(phase)) {
         throw new Refusal(409, `it is too late to cancel: ${phase}`);
+      }
+      if (phase === "thinking" && current.drafts.length > 0) {
+        const now = this.#unchanged(current);
+        store.putAlfredRequest(now, this.#now().toISOString());
+        return { was: current.work, now };
       }
       const now: AlfredRequest = { ...current, phase: "cancelled", question: null, error: null };
       // Filing was tried, so what GitHub has of it is looked up, to be shown and routed.
@@ -346,6 +363,16 @@ export class Alfred {
     if (was) this.#running.get(was)?.abort.abort();
     if (now.work) this.#begin(now, FILING_MS, (signal) => this.#tidy(now, signal));
     return this.state();
+  }
+
+  /** The request without the change he is making: its drafts, and only what was said up to them. */
+  #unchanged(current: AlfredRequest): AlfredRequest {
+    const { messages, drafted, ms, work } = current;
+    const from = this.#running.get(work ?? "")?.from ?? Date.now();
+    return {
+      ...{ ...current, ...ENDED, phase: "drafted", question: null, error: null },
+      ...{ messages: messages.slice(0, drafted), ms: ms + Date.now() - from },
+    };
   }
 
   /**
@@ -400,7 +427,7 @@ export class Alfred {
       })
       .catch(log)
       .finally(() => this.#running.delete(work));
-    this.#running.set(work, { abort, end });
+    this.#running.set(work, { abort, from, end });
   }
 
   /** Ends a piece of work as `how` says, unless the request has moved on without it (cancelled). */
@@ -636,7 +663,8 @@ export class Alfred {
     const count = drafts.length === 1 ? "one ticket" : `${drafts.length} tickets`;
     const messages = say(words || `I drafted ${count}.`);
     // The issue as read goes with the drafts made from it, never with older ones.
-    return { phase: "drafted", messages, drafts, base, risk, public_repo };
+    const drafted = messages.length;
+    return { phase: "drafted", messages, drafts, drafted, base, risk, public_repo };
   }
 
   /** Writes the drafts to GitHub, then syncs and routes what was written. */

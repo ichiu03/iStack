@@ -1090,6 +1090,10 @@ process calls the engine.
 - A `failed` request can be carried on: `POST /alfred/send` with its id starts a new request (new id,
   so new limits) with its messages and the ticket it changes, which must still be `needs_user`.
   Without an id the words start an unrelated one. It can also be cancelled.
+- Cancel while he changes drafts stops only that: the drafts are back, and what was said after them
+  (`drafted` counts the messages up to them) is dropped. His stopped run keeps its whole charge
+  (Limits, below), so the request may have no dollars left for another change, but can be filed. A
+  second cancel ends it.
 - Tables `alfred_requests` (the conversation, drafts and what is filed, as JSON) and `alfred_runs`
   (each run of claude and its dollars) are made when missing as the store opens, and are not numbered
   migrations: they only add, and an engine without Alfred still opens the store.

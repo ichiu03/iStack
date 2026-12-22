@@ -48,6 +48,12 @@ describe("in one engine", () => {
   });
   const begin = async () => (await a.call(ROUTES.alfredSend, { text: "a thing" })).body;
   const cancel = (request: string | null) => a.call(ROUTES.alfredCancel, { request });
+  /** The request's minutes are used up. */
+  const useMinutes = () =>
+    a.store((store) => {
+      const now = store.alfredRequest(REPO);
+      if (now) store.putAlfredRequest({ ...now, ms: 600_000 }, "");
+    });
 
   it("cancel stops him while he thinks, and another request can start", async () => {
     a = await alfredWorld([{ hang: true }, { answer: drafts("One") }]);
@@ -119,6 +125,38 @@ describe("in one engine", () => {
     await allGone((await a.w.pids()).slice(1));
   });
 
+  it("cancel while he changes the drafts stops only that, and they can be filed", async () => {
+    a = await alfredWorld([
+      { answer: drafts("One") },
+      { answer: question("Smaller how?") },
+      { hang: true },
+    ]);
+    const before = await a.say("a thing");
+    const { question: asked, request } = await a.more("make it smaller");
+    const answer = { text: "Yes", request, question: asked?.id };
+    expect((await a.call(ROUTES.alfredSend, answer)).body.phase).toBe("thinking");
+    const pids = await running(a.w, 2);
+    const used = () => a.store((store) => store.alfredRequest(REPO)?.ms ?? 0);
+    const ms = used();
+    expect(await cancel(request)).toMatchObject({ status: 200, body: { phase: "drafted" } });
+    await a.alfred.idle();
+    await allGone(pids);
+    // As before he was asked: neither the change nor the talk about it is left to act on later.
+    const now = await a.state();
+    expect(now).toEqual({ ...before, usd: now.usd });
+    expect(used()).toBeGreaterThan(ms); // his time still counts
+    expect((await a.fileIt()).now).toMatchObject({ phase: "filed", filed: [41] });
+  });
+
+  it("a second cancel, after the change is stopped, ends the request", async () => {
+    a = await alfredWorld([{ answer: drafts("One") }, { hang: true }]);
+    const { request } = await a.say("a thing");
+    await a.call(ROUTES.alfredSend, { text: "make it smaller", request });
+    await running(a.w, 2);
+    expect((await cancel(request)).body.phase).toBe("drafted");
+    expect((await cancel(request)).body).toMatchObject({ phase: "cancelled", drafts: [] });
+  });
+
   it("a request that failed carries on with all that was said, and with new limits", async () => {
     const result = { subtype: "error_max_budget_usd", is_error: true };
     a = await alfredWorld([
@@ -128,10 +166,7 @@ describe("in one engine", () => {
     ]);
     await a.say("a long request");
     const before = await a.more("Home");
-    a.store((store) => {
-      const now = store.alfredRequest(REPO);
-      if (now) store.putAlfredRequest({ ...now, ms: 600_000 }, "");
-    });
+    useMinutes();
     const timeout = vi.spyOn(AbortSignal, "timeout");
     const now = await a.more("try again");
     expect(now).toMatchObject({ phase: "drafted", usd: 0.25, error: null });
@@ -171,10 +206,7 @@ describe("in one engine", () => {
   it("a request that has used its minutes takes no more words", async () => {
     a = await alfredWorld([{ answer: question("Which?") }]);
     const { request } = await a.say("a thing");
-    a.store((store) => {
-      const now = store.alfredRequest(REPO);
-      if (now) store.putAlfredRequest({ ...now, ms: 600_000 }, "");
-    });
+    useMinutes();
     const more = await a.call(ROUTES.alfredSend, { text: "the first", request });
     expect(more.status).toBe(409);
     expect(more.body.error).toContain("used up what one request may take ($3.00 or 10 minutes)");

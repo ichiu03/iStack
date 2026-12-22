@@ -702,7 +702,9 @@ export interface AlfredCancel {
  *     puts the ticket through routing again, so it comes back to Needs your yes
  *   - POST alfredFile AlfredFile: the only write that reaches GitHub. Filing the same version again
  *     files nothing twice
- *   - POST alfredCancel AlfredCancel: ends the request, at any phase before `filing` or once `failed`
+ *   - POST alfredCancel AlfredCancel: ends the request, at any phase before `filing` or once
+ *     `failed`. While he is changing drafts it stops only that: back to `drafted`, with the same
+ *     drafts and `version`, and what the user said to change them is dropped
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {
