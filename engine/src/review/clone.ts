@@ -3,15 +3,16 @@
 // git (never the base's: a PR can be based on a branch its author made), then the head checked out
 // with no symlinks (a link to `~/.ssh` would be a plain file holding its target's path) and the git
 // folder removed, so the reviewer sees only the PR's files. Every git command has no global or
-// system config and no inherited GIT_* variable, no hooks or fsmonitor, no prompt, no lazy fetch,
-// every fetched object checked, only https and local transports, and a timeout that kills the
-// process group.
+// system config and no inherited GIT_* variable, no hooks, fsmonitor or background maintenance, no
+// prompt, no lazy fetch, every fetched object checked, only https and local transports, and a
+// timeout that kills the process group.
 // git itself and its base environment are the conductor's (`conductor/isolation.ts`).
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { hardened as isolated, git as runGit } from "../conductor/isolation.ts";
+import { hardened as isolated, NO_MAINTENANCE, git as runGit } from "../conductor/isolation.ts";
 
 const SAFE = [
+  ...NO_MAINTENANCE,
   ...["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.symlinks=false"],
   ...["-c", "protocol.allow=never", "-c", "protocol.https.allow=always"],
   ...["-c", "protocol.file.allow=always", "-c", "transfer.fsckObjects=true"],

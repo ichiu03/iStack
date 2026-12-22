@@ -790,8 +790,9 @@ process calls the engine.
     `istack/<n>/<agent>/<attempt>` and no remote. Whatever an earlier engine left at that path
     is removed first. Every git command the engine runs has no global or system config
     (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM`), no replace objects, no lazy fetch,
-    no hooks or fsmonitor, only `file` and `https` transports, and is killed with its process
-    group past a timeout.
+    no hooks, fsmonitor or background maintenance (`NO_MAINTENANCE`: it outlives the command, and
+    a `.git` deleted while it writes fails with ENOTEMPTY), only `file` and `https` transports, and
+    is killed with its process group past a timeout.
   - The run's temp folder beside its log (`.tmp/`, 0700): its TMPDIR, XDG folders, npm cache,
     pnpm store, an empty npm user config, a git config with only the user's name and email
     (`GIT_CONFIG_GLOBAL`), and `bin/pnpm`, which runs the repo's pinned pnpm through `npm exec`

@@ -86,4 +86,6 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
   them. Alfred splits a story into iStack's own work tickets linked back to it: tracker issues where
   the team allows them, otherwise a local store. At most iStack posts a status comment on the story.
 - 2026-12-17: Codex waits until I have a Codex subscription; Claude Code is the only worker for now.
+- 2026-12-21: The app is one page with three looks the user can switch between (Arcade, Kitchen,
+  Midnight), and Alfred is in its bar. This replaces the stations layout.
 - Research behind these: `reports/iStack software factory landscape.md`.
