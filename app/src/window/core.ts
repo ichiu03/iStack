@@ -17,10 +17,12 @@ import { plainLog } from "./core-names.ts";
 import { stand } from "./core-stand.ts";
 import {
   firstState,
+  hasTicket,
   idOf,
   type ProofRead,
   problem,
   proofKey,
+  refusal,
   type State,
   takeBoard,
 } from "./core-state.ts";
@@ -72,16 +74,21 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   function keepBoard(board: Board, read: number): void {
     const was = selectedTicket(state);
+    if (was && !hasTicket(board, idOf(was))) pin(was);
     const left = takeBoard(state, board, read);
     state.status = null;
     if (left === "lost") sync(); // which finds out whether it is only being routed
-    if (left === "gone") {
-      swapped = Date.now();
-      if (was?.category !== "shipped")
-        state.failed = `#${was?.number} is no longer open for work on GitHub.`;
-    }
+    if (was) noteSwap(was, left === "gone");
     // From the first check of GitHub on, the ticket on show stays when others come before it.
     if (left === "gone" || state.sync.at || state.sync.error) pin();
+  }
+
+  /** Holds A and S when another ticket took the place of `was`, and says so when that is gone. */
+  function noteSwap(was: BoardTicket, gone: boolean): void {
+    const on = selectedTicket(state);
+    if (!on || idOf(on) !== idOf(was)) swapped = Date.now();
+    if (gone && was.category !== "shipped")
+      state.failed = `#${was.number} is no longer open for work on GitHub.`;
   }
 
   /** The ticket on show is the user's choice from now on. */
@@ -94,18 +101,20 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** Reads the board; an answer overtaken by a later read is dropped. */
   async function refresh(): Promise<void> {
     const read = ++reads;
-    const board = await bridge.board().catch(() => null);
+    const board = await bridge.board().catch((error: unknown) => refusal(error));
     if (read !== reads) return;
-    missed = board ? 0 : missed + 1;
-    if (board) keepBoard(board, read);
-    else {
-      const stopped = missed >= STOPPED_AFTER;
-      const text = stopped
-        ? `The engine stopped. ${REOPEN}`
-        : "Can't reach the engine. Trying again…";
-      state.status = { state: "lost", text };
-    }
+    if (board !== null) missed = 0;
+    if (board !== null && typeof board === "object") keepBoard(board, read);
+    else state.status = { state: "lost", text: unread(board) };
     draw();
+  }
+
+  /** What to say when the board can't be read: `why`, or null when the engine didn't answer. */
+  function unread(why: string | null): string {
+    if (why) return `Couldn't read the tickets: ${why}`;
+    missed += 1;
+    if (missed >= STOPPED_AFTER) return `The engine stopped. ${REOPEN}`;
+    return "Can't reach the engine. Trying again…";
   }
 
   async function readProof(force = false): Promise<void> {

@@ -45,6 +45,8 @@ class FakeEngine extends FakeAlfred {
   /** Each check of GitHub waits for this. */
   github: Promise<void> = Promise.resolve();
   down = false;
+  /** What it answers instead of its board. */
+  broken = "";
   stateOf = async ({ number }: { number: number }) => this.states.get(number);
 
   #write(verb: string, state: TicketState) {
@@ -71,7 +73,9 @@ class FakeEngine extends FakeAlfred {
 
   async board(): Promise<Board> {
     if (this.down) throw new Error("fetch failed");
+    if (this.broken) throw new Error(`Engine answered 500: {"error":"${this.broken}"}`);
     const routed = [...this.states].filter(([, state]) => state !== "new");
+    routed.sort(([a], [b]) => a - b); // as the store lists them
     const tickets = routed.map(([number, state]) => ticket(number, state));
     const start = { state: "slot", at: new Date().toISOString(), why: null };
     for (const one of tickets) if (one.state === "approved") Object.assign(one, { start });
@@ -123,6 +127,23 @@ function holdGithub() {
     done(ok);
     await wait();
   };
+}
+
+/** A does nothing at first, and approves a second later. */
+async function aWaits() {
+  await key("a");
+  expect(engine.writes).toEqual([]);
+  await wait(1_000);
+  await key("a");
+}
+
+/** Opens on ticket `shown`, does `intents`, then the first check of GitHub brings `number`. */
+async function openBefore(number: number, shown: number, ...intents: Intent[]) {
+  const github = holdGithub();
+  await open(shown);
+  await press(...intents);
+  engine.states.set(number, "awaiting_approval");
+  await github();
 }
 
 beforeEach(() => {
@@ -195,11 +216,7 @@ test("the why and the log stay on their ticket when the first check brings one b
   for (const intent of [{ do: "toggleWhy" }, { do: "openLog" }] as const) {
     engine = new FakeEngine();
     Object.assign(engine, { log: async () => "a line" });
-    const github = holdGithub();
-    await open(11);
-    await press(intent);
-    engine.states.set(10, "awaiting_approval");
-    await github();
+    await openBefore(10, 11, intent);
     expect(view.ticket?.id).toBe(idOf(11));
   }
 });
@@ -215,10 +232,7 @@ test("a ticket that leaves GitHub says so, and A doesn't approve the one in its 
   await github();
   expect(view.ticket?.id).toBe(idOf(10));
   expect(view.notice?.text).toBe("#12 is no longer open for work on GitHub.");
-  await key("a");
-  expect(engine.writes).toEqual([]);
-  await wait(1_000);
-  await key("a");
+  await aWaits();
   expect(engine.writes).toEqual(["approve #10"]);
 });
 
@@ -302,6 +316,32 @@ test("the second click of a double-click presses no ticket or notice button", as
   };
   expect([IDS.action, IDS.noticeAction, IDS.card].map((id) => click(2, id))).toEqual([1, 1, 0]);
   expect([0, 1].map((detail) => click(detail, IDS.action))).toEqual([0, 0]); // a key, a click
+});
+
+test("the ticket the window opened on isn't swapped for one A would approve unread", async () => {
+  const github = holdGithub();
+  await open(10, 11);
+  expect(view.ticket?.id).toBe(idOf(10));
+  engine.states.delete(10);
+  await github();
+  await wait(1_000);
+  expect([view.ticket?.number, view.notice?.text]).toEqual([
+    "#11",
+    "#10 is no longer open for work on GitHub.",
+  ]);
+});
+
+test("A waits when the first check brings a ticket before the one on show", async () => {
+  await openBefore(10, 11);
+  await aWaits();
+  expect(engine.writes).toHaveLength(1);
+});
+
+test("an engine that answers with an error hasn't stopped, and says what is wrong", async () => {
+  await open(10);
+  engine.broken = "agents.yaml has a mistake on line 3";
+  await wait(8_000);
+  expect(view.status?.text).toBe("Couldn't read the tickets: agents.yaml has a mistake on line 3");
 });
 
 test("an engine that stays away is said to have stopped, with what to do", async () => {

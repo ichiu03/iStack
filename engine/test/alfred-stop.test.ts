@@ -136,16 +136,38 @@ describe("in one engine", () => {
     const answer = { text: "Yes", request, question: asked?.id };
     expect((await a.call(ROUTES.alfredSend, answer)).body.phase).toBe("thinking");
     const pids = await running(a.w, 2);
-    const used = () => a.store((store) => store.alfredRequest(REPO)?.ms ?? 0);
-    const ms = used();
     expect(await cancel(request)).toMatchObject({ status: 200, body: { phase: "drafted" } });
     await a.alfred.idle();
     await allGone(pids);
     // As before he was asked: neither the change nor the talk about it is left to act on later.
     const now = await a.state();
-    expect(now).toEqual({ ...before, usd: now.usd });
-    expect(used()).toBeGreaterThan(ms); // his time still counts
+    // It has a new id, which is also in its version and in the hidden mark of what it will file.
+    const { request: id, version, usd } = now;
+    const marked = (body: string) => body.replace(request ?? "", id ?? "");
+    const same = before.drafts.map((one) => ({ ...one, body: marked(one.body) }));
+    expect(now).toEqual({ ...before, request: id, version, usd, drafts: same });
     expect((await a.fileIt()).now).toMatchObject({ phase: "filed", filed: [41] });
+  });
+
+  it("after a change is stopped he takes another, and what the first cost still counts", async () => {
+    a = await alfredWorld([{ answer: drafts("One") }, { hang: true }, { answer: drafts("Two") }]);
+    const { request } = await a.say("a thing");
+    await a.call(ROUTES.alfredSend, { text: "make it smaller", request });
+    await running(a.w, 2);
+    await cancel(request);
+    const now = await a.more("make it bigger");
+    expect(now).toMatchObject({ phase: "drafted", drafts: [{ title: "Two" }] });
+    expect(a.store((store) => store.spentSince(new Date(0).toISOString()))).toBeGreaterThanOrEqual(
+      3,
+    );
+  });
+
+  it("a cancel of a change he has finished keeps the drafts", async () => {
+    a = await alfredWorld([{ answer: drafts("One") }, { answer: drafts("Two") }]);
+    await a.say("a thing");
+    const { request, version } = await a.more("make it smaller");
+    const late = await a.call(ROUTES.alfredCancel, { request, changing: true });
+    expect(late).toMatchObject({ status: 200, body: { phase: "drafted", version } });
   });
 
   it("a second cancel, after the change is stopped, ends the request", async () => {
@@ -153,8 +175,9 @@ describe("in one engine", () => {
     const { request } = await a.say("a thing");
     await a.call(ROUTES.alfredSend, { text: "make it smaller", request });
     await running(a.w, 2);
-    expect((await cancel(request)).body.phase).toBe("drafted");
-    expect((await cancel(request)).body).toMatchObject({ phase: "cancelled", drafts: [] });
+    const kept = (await cancel(request)).body;
+    expect(kept.phase).toBe("drafted");
+    expect((await cancel(kept.request)).body).toMatchObject({ phase: "cancelled", drafts: [] });
   });
 
   it("a request that failed carries on with all that was said, and with new limits", async () => {
@@ -449,7 +472,10 @@ describe("in engines of their own (main.ts)", () => {
       const engine = await engineOn(port);
       await send(port);
       const pids = await running(fake.w, least);
-      await expect.poll(async () => (await kept())?.pid_started, SLOW).toBeTruthy();
+      // git's own pid is never noted: it is found by the folder's name. The one noted then is that of
+      // a gh that has ended, whose start time may never be known.
+      const noted = stage.startsWith("git") ? "dir" : "pid_started";
+      await expect.poll(async () => (await kept())?.[noted], SLOW).toBeTruthy();
       const dir = (await kept())?.dir as string;
       expect(existsSync(dir)).toBe(true);
       await stopped(engine, "SIGKILL");

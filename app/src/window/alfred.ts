@@ -90,6 +90,8 @@ export function alfredPart(host: AlfredHost): AlfredPart {
   let lost: Sent | null = null;
   /** The request on screen when Cancel was pressed while a send was on its way. */
   let toCancel: string | null = null;
+  /** A second press of Cancel, meant for the change it stopped, must not drop the drafts too. */
+  let keptUntil = 0;
   let unreadFor: ReturnType<typeof setTimeout> | undefined;
   /** Counts the writes, so a read can tell that one began after it. */
   let writes = 0;
@@ -108,7 +110,7 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     if (moved(before, next)) now.trouble = null;
     if (lost && heard(next, lost)) took(lost);
     if (active(next)) underWay(before, next);
-    else if (!before) told = toldOf(next); // filed before this window opened
+    else if (!before) foundEnded(next);
     tellFiled(next);
   }
 
@@ -116,6 +118,13 @@ export function alfredPart(host: AlfredHost): AlfredPart {
   function underWay(before: AlfredState | null, next: AlfredState): void {
     if (now.revising) giveWay(now.revising, next);
     if (next.request !== before?.request) host.showPanel(true);
+  }
+
+  /** A request that ended before this window opened. */
+  function foundEnded(next: AlfredState): void {
+    told = toldOf(next);
+    // The next words carry on with one that failed, so what it was about must be in sight.
+    if (next.phase === "failed") host.showPanel(true);
   }
 
   /** The engine has the message: it leaves the bar, or what was set aside from the bar since. */
@@ -202,6 +211,8 @@ export function alfredPart(host: AlfredHost): AlfredPart {
 
   /** Sends the bar's text. */
   async function send(): Promise<void> {
+    clearTimeout(unheard);
+    now.hint = null;
     const message: Sent = { typed: now.text, revising: now.revising, before: now.state };
     const again = lost?.typed === message.typed;
     const sent = await deliver(() => post(message));
@@ -257,7 +268,7 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     if (now.pending === "send") {
       now.cancelling = true; // a new request has no id to cancel until its answer comes
       toCancel = seen?.request ?? null;
-    } else if (now.pending === null) {
+    } else if (now.pending === null && Date.now() >= keptUntil) {
       await stop(seen);
     }
     host.changed();
@@ -268,9 +279,20 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     if (now.revising) {
       backOut();
     } else if (state?.request && cancellable(state)) {
-      const { request } = state;
-      await write("cancel", () => bridge.alfredCancel({ request }));
+      const { request, phase, drafts } = state;
+      const changing = phase === "thinking" && drafts.length > 0 && { changing: true };
+      const kept = await write("cancel", () => bridge.alfredCancel({ request, ...changing }));
+      if (changing && kept) keptUntil = Date.now() + UNREAD_MS;
     }
+  }
+
+  /** Cancels the request under way: the first time only a change to its drafts, if he is at one. */
+  async function drop(): Promise<void> {
+    for (let left = 2; left > 0 && now.state?.request && cancellable(now.state); left--) {
+      const { request } = now.state;
+      if (!(await write("cancel", () => bridge.alfredCancel({ request })))) break;
+    }
+    host.changed();
   }
 
   /** Leaves the ticket that was sent back as it is. Words he refused stay in the bar. */
@@ -289,9 +311,8 @@ export function alfredPart(host: AlfredHost): AlfredPart {
   function leave({ number }: TicketKey): void {
     if (now.next?.ticket.number === number) now.next = null;
     if (now.revising?.ticket.number === number) dropQuestion();
-    const { state } = now;
-    // One more try at it would be refused, and so would anything else typed next.
-    if (state?.phase === "failed" && state.revises?.number === number) cancel();
+    // His change to it would be refused, and after a failure so would anything else typed next.
+    if (!now.pending && now.state?.revises?.number === number) drop();
     host.changed();
   }
 

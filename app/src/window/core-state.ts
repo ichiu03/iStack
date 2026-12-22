@@ -84,12 +84,13 @@ export const firstState = (): State => ({
   ...{ log: "Loading…", noAlfred: null },
 });
 
-const has = (board: Board, id: string) => board.tickets.some((one) => idOf(one) === id);
+export const hasTicket = (board: Board, id: string) =>
+  board.tickets.some((one) => idOf(one) === id);
 
 /** Lets go of the tickets that board number `read` has again, or that GitHub was checked for. */
 function letGo(state: State, board: Board, read: number): void {
   for (const [id, { after, lost, checked }] of state.held) {
-    if (!checked && !(has(board, id) && read > after)) continue;
+    if (!checked && !(hasTicket(board, id) && read > after)) continue;
     state.held.delete(id);
     if (lost) state.busy.delete(id);
   }
@@ -104,12 +105,14 @@ export function takeBoard(state: State, board: Board, read: number): "lost" | "g
   const was = state.board?.tickets.find((one) => idOf(one) === selected);
   const waited = selected !== null && state.held.has(selected);
   letGo(state, board, read);
-  const left = was && selected && !has(board, selected) && !state.held.has(selected);
+  const left = was && selected && !hasTicket(board, selected) && !state.held.has(selected);
   if (left && !waited && was.category !== "shipped") {
     state.held.set(selected, { ticket: was, after: read, lost: true, checked: false });
     state.busy.add(selected);
   }
-  const held = [...state.held].filter(([id]) => !has(board, id)).map(([, { ticket }]) => ticket);
+  const held = [...state.held]
+    .filter(([id]) => !hasTicket(board, id))
+    .map(([, { ticket }]) => ticket);
   state.board = held.length ? { ...board, tickets: [...board.tickets, ...held] } : board;
   if (!left) return null;
   return state.held.has(selected) ? "lost" : "gone";
@@ -139,3 +142,7 @@ export function problem(error: unknown): string {
     return plain;
   }
 }
+
+/** The engine's own words when it answered with an error; null when it didn't answer at all. */
+export const refusal = (error: unknown): string | null =>
+  /Engine answered \d+/.test((error as Error).message) ? problem(error) : null;

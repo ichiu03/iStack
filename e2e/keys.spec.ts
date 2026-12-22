@@ -109,13 +109,17 @@ for (const look of LOOKS) {
       const s = await open({ look, issues: many as typeof TICKETS });
       await expect(s.card(51)).toBeAttached();
       await s.card(51).scrollIntoViewIfNeeded();
-      // Both ways: a look's cards may scroll down or sideways.
-      const place = () =>
+      // How far its list is scrolled, down or sideways, as the look has it.
+      const scrolled = () =>
         s.card(51).evaluate((card) => {
-          const { left, top, width, height } = card.getBoundingClientRect();
-          return { left, top, width, height };
+          const { width, height } = card.getBoundingClientRect();
+          let far = 0;
+          for (let on = card.parentElement; on; on = on.parentElement)
+            far += on.scrollTop + on.scrollLeft;
+          return { far, card: Math.max(width, height) };
         });
-      const before = await place();
+      const before = await scrolled();
+      expect(before.far).toBeGreaterThan(0);
       await s.by(IDS.input).fill("Make the search faster");
       await s.page.keyboard.press("Home");
       // A new ticket arrives, so the board is read and drawn anew.
@@ -125,10 +129,10 @@ for (const look of LOOKS) {
       await expect(s.by(IDS.input)).toBeFocused();
       await s.page.keyboard.type("Please: ");
       await expect(s.by(IDS.input)).toHaveValue("Please: Make the search faster");
-      const after = await place();
-      // At most the new card's own size.
-      expect(Math.abs(after.top - before.top)).toBeLessThan(before.height * 2);
-      expect(Math.abs(after.left - before.left)).toBeLessThan(before.width * 2);
+      // It may make room for the new card, but isn't thrown back to its start.
+      const after = await scrolled();
+      expect(Math.abs(after.far - before.far)).toBeLessThan(before.card * 2);
+      expect(after.far).toBeGreaterThan(0);
     });
 
     test("focus shows on everything Tab reaches, and Reduce Motion stops all motion", async ({

@@ -639,6 +639,8 @@ export interface AlfredFile {
 /** POST alfredCancel. */
 export interface AlfredCancel {
   request: string;
+  /** True to stop only the change he is making to the drafts; does nothing once he is done. */
+  changing?: boolean;
 }
 
 /**

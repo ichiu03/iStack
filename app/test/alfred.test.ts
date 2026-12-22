@@ -596,6 +596,51 @@ test("Cancel while he changes the drafts keeps them, and they can still be filed
   expect(shown.alfred).toMatchObject({ phase: "drafted", canFile: true, error: null });
   expect(shown.alfred.drafts.map(({ title }) => title)).toEqual(["Fast search"]);
   expect(shown.alfred.messages.map(({ text }) => text)).not.toContain("Make it smaller");
+  await press({ do: "cancelAlfred" }); // the second half of a double press
+  expect(shown.alfred).toMatchObject({ phase: "drafted", canFile: true });
+  expect(fake.sent("alfredCancel")).toHaveLength(1);
+});
+
+test("Cancel for a change he has just finished leaves the drafts he made", async () => {
+  await drafted(draft("Fast search"));
+  fake.replies = [{ drafts: [draft("Faster search")] }];
+  await say("Make it smaller");
+  await fake.step(); // done, but the window hasn't read it yet
+  await press({ do: "cancelAlfred" });
+  expect(shown.alfred.phase).toBe("drafted");
+  expect(shown.alfred.drafts.map(({ title }) => title)).toEqual(["Faster search"]);
+});
+
+test("a ticket no longer sent back stops his work on it, but not a question about another", async () => {
+  const seven = { ...TICKET, number: 7 };
+  part.revise(seven, "#7");
+  await say("Make it smaller");
+  expect(fake.state).toMatchObject({ phase: "thinking", revises: { number: 7 } });
+  part.leave(seven);
+  await settle();
+  expect(shown.alfred.phase).toBe("cancelled");
+
+  fake.replies = [{ fail: "No network." }];
+  part.revise(seven, "#7");
+  await say("Make it smaller");
+  await step();
+  part.revise(TICKET, "#12");
+  await press({ do: "type", text: "long words about twelve" });
+  part.leave(seven);
+  await settle();
+  expect(fake.state.phase).toBe("cancelled");
+  expect(shown.bar.text).toBe("long words about twelve");
+  expect(shown.bar.placeholder).toContain("#12");
+});
+
+test("a request that failed before this window opened is shown, since the next words carry on", async () => {
+  fake.replies = [{ fail: "No network." }];
+  await say("Make search faster");
+  await step();
+  showPanel.mockClear();
+  open();
+  await part.poll();
+  expect(showPanel).toHaveBeenCalledWith(true);
 });
 
 /** The request the engine holds was cancelled, once. */
@@ -941,6 +986,20 @@ test("C12: Cancel after a refused change keeps the user's words", async () => {
   expect(shown.bar).toMatchObject({
     ...{ text: "Add a dark mode", placeholder: "Tell Alfred what you want" },
   });
+});
+
+test("C14: the shortcut doesn't show once the user has sent what they typed", async () => {
+  vi.useFakeTimers();
+  try {
+    part.handle({ do: "type", text: "typed idea" });
+    part.handle({ do: "dictate" });
+    await vi.advanceTimersByTimeAsync(100);
+    part.handle({ do: "send" });
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(shown.bar.dictate.hint).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("C14: a button that can't start dictation says what to press, until the user types", async () => {

@@ -340,23 +340,16 @@ export class Alfred {
   async cancel(body: Body): Promise<AlfredState> {
     await this.start();
     const id = needed(body, "request");
-    const { pid, started } = await this.#deps.owner();
+    const owner = await this.#deps.owner();
     const { was, now } = this.#transact((store, current) => {
       if (current?.id !== id) throw new Refusal(409, "that isn't Alfred's current request");
       const { phase } = current;
+      const changing = phase === "thinking" && current.drafts.length > 0;
+      if (body.changing === true && !changing) return { was: null, now: current };
       if (!CANCELLABLE.includes(phase)) {
         throw new Refusal(409, `it is too late to cancel: ${phase}`);
       }
-      if (phase === "thinking" && current.drafts.length > 0) {
-        const now = this.#unchanged(current);
-        store.putAlfredRequest(now, this.#now().toISOString());
-        return { was: current.work, now };
-      }
-      const now: AlfredRequest = { ...current, phase: "cancelled", question: null, error: null };
-      // Filing was tried, so what GitHub has of it is looked up, to be shown and routed.
-      const filed = current.revises === null && current.tries > 0 && !this.#stopping;
-      Object.assign(now, ENDED, filed && { work: randomUUID() });
-      Object.assign(now, filed && { owner_pid: pid, owner_started: started });
+      const now = changing ? this.#unchanged(current) : this.#cancelled(current, owner);
       store.putAlfredRequest(now, this.#now().toISOString());
       return { was: current.work, now };
     });
@@ -365,13 +358,24 @@ export class Alfred {
     return this.state();
   }
 
+  /** The request, ended by the user; `owner` is this engine. */
+  #cancelled(current: AlfredRequest, owner: { pid: number; started: string | null }) {
+    const now: AlfredRequest = { ...current, phase: "cancelled", question: null, error: null };
+    // Filing was tried, so what GitHub has of it is looked up, to be shown and routed.
+    const filed = current.revises === null && current.tries > 0 && !this.#stopping;
+    Object.assign(now, ENDED, filed && { work: randomUUID() });
+    return Object.assign(now, filed && { owner_pid: owner.pid, owner_started: owner.started });
+  }
+
   /** The request without the change he is making: its drafts, and only what was said up to them. */
   #unchanged(current: AlfredRequest): AlfredRequest {
-    const { messages, drafted, ms, work } = current;
+    const { messages, drafted, ms, work, tries } = current;
     const from = this.#running.get(work ?? "")?.from ?? Date.now();
     return {
       ...{ ...current, ...ENDED, phase: "drafted", question: null, error: null },
       ...{ messages: messages.slice(0, drafted), ms: ms + Date.now() - from },
+      // The stopped run is charged all this request had left, so a new one makes the next change.
+      ...(tries === 0 && { id: randomUUID(), ms: 0 }),
     };
   }
 
