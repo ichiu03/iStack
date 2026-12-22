@@ -954,6 +954,13 @@
 [data-look="midnight"] .draft .goal {
   font-size: 19px;
 }
+[data-look="midnight"] .news {
+  flex: none;
+  padding: 0 28px;
+}
+[data-look="midnight"] .news > :first-child {
+  padding-top: 14px;
+}
 [data-look="midnight"] .sheet-foot {
   flex: none;
   padding: 14px 28px 20px;

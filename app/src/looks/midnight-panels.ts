@@ -183,6 +183,19 @@ const talk = ({ messages }: AlfredView): VNode[] => {
   });
 };
 
+/** What he is doing, and what went wrong. */
+const news = ({ phase, status, error }: AlfredView): Child[] => [
+  status !== null &&
+    h(
+      "div",
+      { key: "status", class: "alfred-status" },
+      (phase === "thinking" || phase === "filing") && icon("spin"),
+      h("p", { "data-testid": IDS.alfredStatus }, status),
+    ),
+  error !== null &&
+    h("p", { key: "error", "data-testid": IDS.alfredError, class: "wrong", role: "alert" }, error),
+];
+
 const alfredFoot = (view: AlfredView, act: Act): Child =>
   (view.publicNote !== null || view.canCancel || view.canFile) &&
   h(
@@ -200,7 +213,6 @@ const alfredFoot = (view: AlfredView, act: Act): Child =>
   );
 
 const alfred = (view: AlfredView, act: Act): VNode => {
-  const working = view.phase === "thinking" || view.phase === "filing";
   return dialog(
     "alfred",
     "Alfred",
@@ -220,19 +232,7 @@ const alfred = (view: AlfredView, act: Act): VNode => {
         { class: "talk" },
         talk(view),
         view.drafts.map(draft),
-        view.status !== null &&
-          h(
-            "div",
-            { key: "status", class: "alfred-status" },
-            working && icon("spin"),
-            h("p", { "data-testid": IDS.alfredStatus }, view.status),
-          ),
-        view.error !== null &&
-          h(
-            "p",
-            { key: "error", "data-testid": IDS.alfredError, class: "wrong", role: "alert" },
-            view.error,
-          ),
+        !view.drafts.length && news(view),
         view.choices.length > 0 &&
           h(
             "div",
@@ -249,6 +249,9 @@ const alfred = (view: AlfredView, act: Act): VNode => {
           ),
       ),
     ),
+    // Long drafts would push it out of sight, so it stays under them.
+    view.drafts.length > 0 &&
+      h("div", { key: "news", class: "news", "aria-live": "polite" }, news(view)),
     alfredFoot(view, act),
   );
 };
