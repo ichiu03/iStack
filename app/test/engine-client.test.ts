@@ -11,12 +11,17 @@ import {
   type EnsureOptions,
   ensureEngine,
   getAgents,
+  getAutoMerge,
+  getCatchUp,
   getEffort,
   getResults,
   getSettings,
+  makeCatchUp,
   putAgent,
+  putAutoMerge,
   putEffort,
   putVoice,
+  seenCatchUp,
 } from "../src/engine-client.ts";
 
 const BUILD = "current-build";
@@ -206,6 +211,24 @@ describe("control and ledger calls", () => {
     expect(await getEffort(url)).toEqual({ effort: "medium" });
     expect(await putEffort(url, "low")).toEqual({ effort: "low" });
     await expect(putEffort(url, "max" as "low")).rejects.toThrow(/Engine answered 400/);
+  });
+
+  it("turns merging by itself on and off, and says why it is held back", async () => {
+    const url = await engineUrl();
+    expect((await getAutoMerge(url)).auto_merge).toBe("off");
+    expect((await putAutoMerge(url, "on")).auto_merge).toBe("on");
+    expect((await getAutoMerge(url)).auto_merge).toBe("on");
+    await expect(putAutoMerge(url, "yes" as "on")).rejects.toThrow(/Engine answered 400/);
+  });
+
+  it("makes a report for the reason given, reads it again, and marks it as seen", async () => {
+    const url = await engineUrl();
+    expect(await getCatchUp(url)).toEqual({ report: null });
+    const { report } = await makeCatchUp(url, "session_end");
+    expect(report).toMatchObject({ reason: "session_end", seen: false });
+    expect(await getCatchUp(url)).toEqual({ report });
+    expect((await seenCatchUp(url, report?.id ?? "")).report?.seen).toBe(true);
+    await expect(seenCatchUp(url, "no such one")).rejects.toThrow(/Engine answered 404/);
   });
 
   it("returns the ledger's results, or throws the reader's error", async () => {

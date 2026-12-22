@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   type Board,
   type BoardTicket,
+  type CatchUp,
   type TicketState,
   ticketCategory,
 } from "../../engine/src/api.ts";
@@ -37,6 +38,18 @@ function ticket(number: number, state: TicketState): BoardTicket {
   } as unknown as BoardTicket;
 }
 
+/** A report the user hasn't seen, in which ticket `number` waits for their yes. */
+function reportOn(number: number): CatchUp {
+  const link = `https://github.com/${REPO}/issues/${number}`;
+  const waits = { number, title: "", link, pr: null, pr_link: null, for: "yes", why: "docs" };
+  return {
+    ...{ id: "unread", since: null, made_at: "2026-12-21T12:00:00Z", seen: false, empty: false },
+    ...{ summary: "1 waits for you.", stale: null, merged: [], shipped: [], stopped: [] },
+    ...{ failed: [], working: [], waiting: [{ ...waits, notes: [], not_merged: null }] },
+    spent: { usd: 0, today_usd: 0, daily_limit_usd: null },
+  } as unknown as CatchUp;
+}
+
 /** An engine whose tickets are `states`; one that is "new" waits for a sync to route it. */
 class FakeEngine extends FakeAlfred {
   states = new Map<number, TicketState>();
@@ -48,6 +61,23 @@ class FakeEngine extends FakeAlfred {
   /** What it answers instead of its board. */
   broken = "";
   getNames = async () => ({ names: ["Bob"] });
+  merges = "off";
+  getAutoMerge = async () => ({ auto_merge: this.merges, held: null });
+  setAutoMerge = async (on: string) => {
+    if (this.down) throw new Error('Engine answered 500: {"error":"the disk is full"}');
+    this.merges = on;
+    return this.getAutoMerge();
+  };
+  /** The last report made; each new one is about the same. */
+  report: CatchUp | null = null;
+  made = 0;
+  catchUp = async () => ({ report: this.report });
+  makeCatchUp = async () => {
+    this.made += 1;
+    this.report = { ...reportOn(10), id: `made ${this.made}` };
+    return this.catchUp();
+  };
+  seenCatchUp = async () => this.catchUp();
   stateOf = async ({ number }: { number: number }) => this.states.get(number);
 
   #write(verb: string, state: TicketState) {
@@ -363,4 +393,58 @@ test("an engine that can't start says what to do", async () => {
   expect(view.status?.text).toBe(
     "Can't start the engine: Port 1 is in use. Quit and reopen iStack.",
   );
+});
+
+const merging = () => view.settings.toggles.find((one) => one.id === "auto_merge");
+
+test("Merge by itself is saved with the engine, and a failed save says why and changes nothing", async () => {
+  await open(10);
+  expect(merging()).toMatchObject({ on: false, disabled: false });
+  await press({ do: "toggle", id: "auto_merge" });
+  expect([engine.merges, merging()?.on]).toEqual(["on", true]);
+  engine.down = true;
+  await press({ do: "toggle", id: "auto_merge" });
+  expect([engine.merges, merging()?.on]).toEqual(["on", true]);
+  expect(view.settings.error).toBe("Couldn't save: the disk is full");
+});
+
+test("the settings ask again whether merging is held back, each time they open", async () => {
+  await open(10);
+  const held = "Nothing is merged while reviews are paused";
+  Object.assign(engine, { getAutoMerge: async () => ({ auto_merge: "on", held }) });
+  await press({ do: "panel", panel: "settings" });
+  expect(merging()).toMatchObject({ on: true, hint: held });
+});
+
+test("an unread report is offered as the window opens, and nothing asks for one by itself", async () => {
+  engine.report = reportOn(10);
+  await open(10);
+  expect([view.report.isNew, view.notice?.action, view.panel]).toEqual([true, "Read it", null]);
+  expect(focused).toBe("");
+  await press({ do: "type", text: "Half typed" }, { do: "notice" });
+  expect([view.panel, view.report.report?.id, view.report.isNew]).toEqual([
+    ...["report", "unread", false],
+  ]);
+  expect(focused).toContain(IDS.panelClose);
+  await key("Escape");
+  expect([view.panel, view.bar.text]).toEqual([null, "Half typed"]);
+  expect(focused).toContain(IDS.openReport);
+  await wait(60_000);
+  expect([engine.made, view.notice]).toEqual([0, null]);
+  await press({ do: "panel", panel: "report" });
+  expect([engine.made, view.report.report?.id]).toEqual([1, "made 1"]);
+});
+
+test("a ticket in the report opens in its place, and the report is still there after", async () => {
+  await open(10, 11);
+  await press({ do: "select", ticket: idOf(11) }, { do: "panel", panel: "report" });
+  await press({ do: "showTicket", ticket: idOf(10) });
+  expect([view.panel, view.ticket?.id]).toEqual([null, idOf(10)]);
+  expect(focused).toContain(IDS.card);
+  await press({ do: "panel", panel: "report" });
+  expect([engine.made, view.report.report?.id]).toEqual([1, "made 1"]);
+  await key("Escape");
+  expect(focused).toContain(IDS.openReport);
+  await press({ do: "panel", panel: "report" }, { do: "makeReport" });
+  expect(engine.made).toBe(2);
 });
