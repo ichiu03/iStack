@@ -8,7 +8,7 @@ import {
   type TicketState,
   ticketCategory,
 } from "../../engine/src/api.ts";
-import { plainText } from "../src/window/core-names.ts";
+import { plainLog, plainText } from "../src/window/core-names.ts";
 import { firstState, problem, proofKey, type State } from "../src/window/core-state.ts";
 import { buildView, noticeOf } from "../src/window/core-view.ts";
 
@@ -138,11 +138,39 @@ describe("what a ticket says and offers", () => {
     expect(said(ticket(1, "running", { run: run() })).ticket?.latest).toBe("Getting started");
   });
 
+  it("skips the engine's own log lines and JSON in a running ticket's last line", () => {
+    const opening = [
+      "pre-install: the engine installed the packages.",
+      `run o/r#12/1: claude in /Users/me/.istack/clones/x on istack/12-1 from ${HEAD}`,
+      "started: claude-opus-5-5, session 3f2a1b7c-0000",
+    ];
+    const latest = (...lines: string[]) => {
+      const log_tail = lines.map((line) => `2026-12-22T11:59:00.000Z ${line}`);
+      return said(ticket(1, "running", { run: run({ log_tail }) })).ticket?.latest;
+    };
+    expect(latest(...opening)).toBe("Getting started");
+    expect(latest(...opening, "Reading the code.", "stderr: a warning")).toBe("Reading the code.");
+    expect(latest("Reading the code.", '> TodoWrite {"todos":[{"id":1…')).toBe("Using TodoWrite");
+    expect(latest("> TaskList {}")).toBe("Using TaskList");
+    expect(latest("Reading the code.", "> Read app/a.ts")).toBe("> Read app/a.ts");
+    expect(latest("stderr: a warning", `snapshot: ${HEAD}`)).toBe("Working");
+  });
+
   it("says a ready ticket wasn't reviewed, and that its checks failed", () => {
     const ci = { head: HEAD, passed: false };
     const { card, ticket: shown } = said(ticket(1, "in_review", { pr: 5, run: run({ ci }) }));
     expect(card).toMatchObject({ tag: "Not reviewed", tone: "problem", line: "Its checks failed" });
     expect(shown?.because).toContain("Its checks failed, and nobody has reviewed it.");
+  });
+
+  it.each([
+    ["with nothing to look at", [], null],
+    ["with what to look at", ["needs your test approval"], "Look at: needs your test approval"],
+  ])("says a reviewed ticket is ready, %s", (_, notes, because) => {
+    const review = { verdict: "ship", head: HEAD, adapter: "x", done: true, notes };
+    const { card, ticket: shown } = said(ticket(1, "in_review", { pr: 5, run: run({ review }) }));
+    expect(shown).toMatchObject({ category: "ready", because });
+    expect(card).toMatchObject({ line: "Ready to check", tag: null, tone: "normal" });
   });
 
   it("says why one in review isn't ready", () => {
@@ -153,11 +181,11 @@ describe("what a ticket says and offers", () => {
     expect(why({ review }).ticket?.because).toBe("The review passed. Not ready yet: no proof");
   });
 
-  it("shows the issue's own text only when it has none of the three sections", () => {
-    const brief = { goal: null, reasoning: "R", done: [], text: "All of it" };
-    expect(said(ticket(1, "awaiting_approval", { brief })).ticket?.text).toBeNull();
-    const bare = { ...brief, reasoning: null };
-    expect(said(ticket(1, "awaiting_approval", { brief: bare })).ticket?.text).toBe("All of it");
+  it("shows the issue's own text beside its sections whenever the engine sends it", () => {
+    const brief = { goal: "Faster search", reasoning: null, done: [], text: "All of it" };
+    const { ticket: shown } = said(ticket(1, "awaiting_approval", { brief }));
+    expect(shown).toMatchObject({ goal: "Faster search", text: "All of it" });
+    expect(said(ticket(1, "awaiting_approval")).ticket?.text).toBeNull();
   });
 });
 
@@ -226,6 +254,28 @@ describe("the ticket on show", () => {
   });
 });
 
+describe("the status", () => {
+  const status = (state: State, sync: Partial<State["sync"]>) =>
+    view({ ...state, sync: { ...state.sync, ...sync } }).status;
+
+  it("says GitHub is being checked while an empty board may only be early", () => {
+    const empty = stateOf([]);
+    expect(status(empty, { running: true })).toEqual({
+      state: "connecting",
+      text: "Checking GitHub for tickets…",
+    });
+    expect(status(empty, { at: NOW, running: true })).toBeNull();
+    expect(status(empty, { error: "offline" })).toBeNull();
+    expect(status(stateOf([ticket(1, "awaiting_approval")]), { running: true })).toBeNull();
+  });
+
+  it("is the engine's own while there is one", () => {
+    const lost = { state: "lost" as const, text: "Can't reach the engine." };
+    expect(status({ ...stateOf([]), status: lost }, { running: true })).toBe(lost);
+    expect(status(firstState(), {})?.text).toBe("Connecting to the engine…");
+  });
+});
+
 describe("results and settings", () => {
   const numbers = {
     ...{ attempts: 4, shipped: 3, usd_per_shipped: 3.099, merged: 4, undone: 1 },
@@ -258,10 +308,19 @@ describe("results and settings", () => {
     const { synced, toggles } = view(state).settings;
     expect(synced).toBe("Checked GitHub 2 minutes ago");
     expect(toggles.map((one) => [one.label, one.hint])).toEqual([
-      ["Voice mode", "Alfred asks in plain text"],
+      ["Voice mode", null], // not read yet
       ["Claude Code", "Takes work"],
       ["Codex", "Not connected yet"],
     ]);
+  });
+
+  it.each([
+    ["on", "On: Alfred asks in plain text, for listening"],
+    ["off", "Off: Alfred offers buttons to answer with"],
+    ["unset", "Off: Alfred offers buttons to answer with"],
+  ] as const)("says how Alfred asks with voice mode %s", (voice, hint) => {
+    const [toggle] = view({ ...stateOf([]), voice }).settings.toggles;
+    expect(toggle).toMatchObject({ label: "Voice mode", hint, on: voice === "on" });
   });
 });
 
@@ -272,6 +331,13 @@ describe("words", () => {
       `Haiku 5.5, then ${modelName("claude-haiku-5-5")}`,
     );
     expect(plainText(state, "cloned /work/claude-code/1.")).toBe("cloned …");
+  });
+
+  it("names every whole id in a full log, and keeps its paths", () => {
+    const log = "started: claude-opus-5-5, session 3f2a\n> Read /work/claude-code/1.ts\n";
+    expect(plainLog(stateOf([]), log)).toBe(
+      "started: Opus 5.5, session 3f2a\n> Read /work/claude-code/1.ts\n",
+    );
   });
 
   it("gives the engine's own reason, without what wrapped it", () => {

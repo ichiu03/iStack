@@ -76,14 +76,22 @@ function approved({ start }: BoardTicket, _state: State, now: number): Said {
   return said(tag, { tag, because: start.why ?? `${tag}.`, actions: ["undo"] });
 }
 
-/** The last thing the run's log says, without its time. */
-function latestLine(state: State, run: BoardRun | null): string | null {
-  const line = run?.log_tail.findLast((one) => one.trim());
-  return line ? plainText(state, line.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z?\s+/, "")) : null;
+/** What the engine logs before the worker says anything, and what it logs for itself later. */
+const OPENING = /^(?:pre-install:|run \S+: claude in|started:)/;
+const INTERNAL = /^(?:stderr:|snapshot:)/;
+
+/** The last thing the worker's log says, without its time; a tool call given JSON is only named. */
+function latestLine(state: State, run: BoardRun | null): string {
+  const lines = (run?.log_tail ?? [])
+    .map((one) => one.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z?\s+/, ""))
+    .filter((one) => one.trim() && !OPENING.test(one));
+  const line = lines.findLast((one) => !INTERNAL.test(one));
+  if (!line) return lines.length ? "Working" : "Getting started";
+  return plainText(state, line.replace(/^> (\S+) \{["}].*$/, "Using $1"));
 }
 
 function running({ run }: BoardTicket, state: State): Said {
-  const latest = latestLine(state, run) ?? "Getting started";
+  const latest = latestLine(state, run);
   return said(latest, { tone: "live", latest });
 }
 
