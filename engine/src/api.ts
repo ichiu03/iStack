@@ -542,7 +542,7 @@ export interface Board {
 export const SHIPPED_SHOWN = 50;
 
 /*
- * Alfred, the intake agent, in the window's bar. The engine doesn't serve his routes yet (404).
+ * Alfred, the intake agent, in the window's bar.
  * One request at a time: from what the user says, through his questions, to drafts the user files
  * or cancels. A request can take minutes, so every write answers at once with where it stands
  * (AlfredState), and the window polls `GET alfred`, which a reopened window reads the same way.
@@ -596,13 +596,16 @@ export interface AlfredState {
   messages: AlfredMessage[];
   /** Set while `asking`. */
   question: AlfredQuestion | null;
-  /** From `drafted` on. */
+  /** From `drafted` on; they stay while he changes them, with `version` null until he is done. */
   drafts: AlfredDraft[];
   /** Stands for exactly these drafts, as a WaitingTicket's does for its route; null with none. */
   version: string | null;
   /** The issues written so far: after a failure part-way, filing again does only the rest. */
   filed: number[];
-  /** Why it `failed`, or why the last filing did while it is still `drafted`. */
+  /**
+   * Why it `failed`, or why the last filing or change did while it is still `drafted`. On a
+   * `cancelled` one: that a ticket may already be on GitHub.
+   */
   error: string | null;
   /** Dollars so far (API list-price equivalent); they count toward the daily cap. */
   usd: number;
@@ -685,7 +688,7 @@ export interface AlfredCancel {
  *   approved when one of its runs opened the PR; 400 for a bad number, 500 with gh's error when
  *   it fails. A POST with a JSON body so that no web page can make the engine run gh with the
  *   user's login (a GET could come from an <img>).
- * - Alfred's, not served yet. Each write answers AlfredState at once; 409 when it names a request,
+ * - Alfred's. Each write answers AlfredState at once; 409 when it names a request,
  *   question or version that isn't the current one, or the phase doesn't allow it; 503 when this
  *   engine can't run him:
  *   - GET alfred: AlfredState

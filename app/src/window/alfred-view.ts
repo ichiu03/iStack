@@ -200,10 +200,10 @@ const drafts = (state: AlfredState | null): AlfredView["drafts"] =>
     done: done.map(({ id, text, check }) => ({ id, text, check })),
   }));
 
-/** Why he failed, or why the last filing did. */
+/** Why he failed, why the last filing did, or what a cancelled one may have left on GitHub. */
 function failure(state: AlfredState | null): string | null {
   if (state?.phase === "failed") return state.error ?? "Alfred stopped before he was done.";
-  return state?.phase === "drafted" ? state.error : null;
+  return state?.phase === "drafted" || state?.phase === "cancelled" ? state.error : null;
 }
 
 /** How an ended request ended. */

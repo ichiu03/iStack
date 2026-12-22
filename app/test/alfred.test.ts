@@ -576,6 +576,18 @@ test.each([
   expect(fake.sent("alfredSend").at(-1)).toEqual({ text: "Another" });
 });
 
+test("a cancelled request says when one of its tickets may already be on GitHub", async () => {
+  fake.replies = [SEARCH];
+  await say("Make search faster");
+  await step();
+  await press({ do: "cancelAlfred" });
+  const error = "This ticket may already be on GitHub.";
+  fake.state = { ...fake.state, error };
+  open(); // a reopened window reads it again
+  await step();
+  expect(shown.alfred).toMatchObject({ phase: "cancelled", error });
+});
+
 /** The request the engine holds was cancelled, once. */
 function expectCancelled() {
   expect(fake.sent("alfredCancel")).toEqual([{ request: fake.state.request }]);
