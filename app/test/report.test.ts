@@ -206,6 +206,19 @@ it("read as the window opens, isn't marked as seen until it is shown, and then o
   expect(calls).toEqual(["read", "seen unread"]);
 });
 
+it("is marked once, also when it is opened again before the engine has answered", async () => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const { part, calls, engine, open, close, state } = panel(report("unread"));
+  engine.seen = () => promise;
+  await part.read();
+  await open();
+  close();
+  await open();
+  resolve();
+  await vi.waitFor(() => expect(state.report.last?.seen).toBe(true));
+  expect(calls).toEqual(["read", "seen unread"]);
+});
+
 it("opened with nothing unread, or only one without news, asks for a new one", async () => {
   for (const last of [null, report("old", { seen: true }), report("quiet", { empty: true })]) {
     const { part, calls, open, shown } = panel(last);

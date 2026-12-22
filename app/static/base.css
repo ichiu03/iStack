@@ -51,6 +51,7 @@ input {
 }
 .report-list .report-proof summary {
   width: fit-content;
+  margin: 5px 0;
   cursor: pointer;
 }
 .report-list .report-done span {
