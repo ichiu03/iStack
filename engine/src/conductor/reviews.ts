@@ -327,7 +327,7 @@ export class Reviews {
     const last = await this.#lastReview(ticket, number, head);
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);
     if (running) return;
-    await this.#noteCi(ticket, pr);
+    await this.#noteCi(ticket, number, head);
     if (last?.head === head && !last.stale) return this.#judgedAlready(ticket, last);
     await this.#begin({ ticket, attempt, pr: number }, pr);
   }
@@ -413,30 +413,44 @@ export class Reviews {
     }
   }
 
+  /** Whether CI passed on a commit: null while it hasn't finished. */
+  async #ciFinished(repo: string, head: string): Promise<boolean | null> {
+    const { state } = await readCi(this.#gh, repo, head);
+    return state === "green" || state === "red" ? state === "green" : null;
+  }
+
   /** Whether CI passed on the PR's head: null while it hasn't finished; throws if it never will. */
   async #ciPassed(repo: string, pr: PrView): Promise<boolean | null> {
-    const { state } = await readCi(this.#gh, repo, pr.headRefOid);
-    if (state === "green" || state === "red") return state === "green";
+    const passed = await this.#ciFinished(repo, pr.headRefOid);
+    if (passed !== null) return passed;
     if (pr.mergeable !== "CONFLICTING") return null;
     throw new Error("the PR has conflicts, so CI won't run on it until its branch is updated");
   }
 
   /**
    * While automatic reviews are off, keeps CI's finished result on the PR's head: the PR is then the
-   * user's to check. A failure is asked about again, since CI may be run again.
+   * user's to check. A failure is asked about again, since CI may be run again. When CI can't be
+   * read, what it knew of this head stands: with reviews off, no review waits for it.
    */
-  async #noteCi({ repo, number }: TicketKey, pr: PrView): Promise<void> {
+  async #noteCi({ repo, number }: TicketKey, pr: number, head: string): Promise<void> {
     const on = await this.#enabled().catch(() => false);
-    const head = pr.headRefOid;
     const had = this.#withStore((store) => store.ciResult(repo, number));
     if (!on && had?.head === head && had.passed) return;
     if (had && (on || had.head !== head)) {
       this.#withStore((store) => store.setCiResult({ repo, number }, null));
     }
     if (on) return;
-    const passed = await this.#ciPassed(repo, pr);
+    const passed = await this.#ciFinished(repo, head).catch(() => undefined);
+    if (passed === undefined) return;
     const now = passed === null ? null : { head, passed };
-    this.#withStore((store) => store.setCiResult({ repo, number }, now));
+    this.#withStore((store) =>
+      store.transaction(() => {
+        // Only while it still waits on this PR: it may have left review meanwhile.
+        const ticket = store.routedTicket(repo, number);
+        const here = ticket?.state === "in_review" && prToWatch(store, ticket) === pr;
+        if (here) store.setCiResult({ repo, number }, now);
+      }),
+    );
   }
 
   /**

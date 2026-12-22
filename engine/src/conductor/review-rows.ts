@@ -57,7 +57,10 @@ export const REVIEWS_MIGRATION = `CREATE TABLE reviews (
   ALTER TABLE bodies ADD COLUMN text TEXT;
   ALTER TABLE bodies ADD COLUMN approved_text TEXT`;
 
-/** In migration 7: CI's finished result on a ticket's PR, noted while automatic reviews are off. */
+/**
+ * In migration 7: CI's finished result on the PR of a ticket in review, noted while automatic reviews
+ * are off. A ticket that leaves review loses it (store.ts's setState).
+ */
 export const CI_TABLE = `CREATE TABLE ci_results (
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,

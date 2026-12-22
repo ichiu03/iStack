@@ -151,7 +151,8 @@ process calls the engine.
     `approved` on it is the body the user approved. Criteria have the same ids as the evidence.
   - Names (`modelName`, `plainName` in `api.ts`) are made from the id, so a new model needs no
     table. `why` and `reason` have every `agent/model` and id replaced; `route` and `run.attempt`
-    keep the raw ids, which requests need.
+    keep the raw ids, which requests need. A model or agent that left the registry is named in
+    words too ("a Claude Code model no longer listed").
   - Shipped: the last 50 merged tickets to change, and the count of all. `GET /ledger/results`
     (`results` in `ledger/report.ts`) gives the numbers behind the report's Overall row, which the
     report formats, so they can't differ. A merge moves the ticket but doesn't mark the ledger
@@ -599,8 +600,9 @@ process calls the engine.
 - `starts` (migration 7), one per approval that starts the work, until its run is claimed: a random
   `id`, `due_at` (when its undo time ends), and what it waits for (`wait`, `why`). `setState` drops
   it on every move, so no start outlives its approval.
-- `ci_results` (migration 7), one per ticket in review while automatic reviews are off: CI's
-  finished result on the PR's `head`.
+- `ci_results` (migration 7), at most one per ticket in review: CI's finished result on its PR's
+  `head`, noted while automatic reviews are off. `setState` drops it on every move too, so a new
+  run's PR never shows an old PR's CI.
 - GitHub: the conductor works on the `repo: owner/name` in `.istack/agents.yaml` (read by the
   engine at start and by `pnpm conductor` and `pnpm ledger record` per run), and every gh call,
   the ledger's included, names it with `-R`, so the folder gh runs in never matters. gh is
@@ -738,17 +740,21 @@ process calls the engine.
   runs no workers (an engine started without them, as some tests do), or runs with the sandbox
   off (`ISTACK_WORKER_SANDBOX=0`): workers run only in it.
 - Starts (`starts.ts`): `POST /conductor/approve` with `start: true` approves and, in the same
-  transaction, queues a row in `starts` due `UNDO_MS` (6 s) later. 503, approving nothing, when the
+  transaction, queues a row in `starts` due `UNDO_MS` (6 s) later; its answer has that `start`, so
+  the window can time the undo by its `at`. 503, approving nothing, when the
   engine can't run workers. Today's window doesn't send it.
-  - The engine looks every second for due rows, first come first, and launches each as Run does. At
-    a limit it asks GitHub nothing, notes why (`slot`, `daily_limit`) and looks again; after a
+  - The engine looks every second for due rows, first come first, and launches each as Run does, so
+    an edited or closed issue goes back before any limit is checked. One at a limit is noted (`slot`,
+    `daily_limit`) and from then on asks GitHub nothing until the limit lifts or the store shows,
+    after a sync, that it no longer fits; an edit no sync has seen shows when it starts. After a
     failure, such as gh being offline, it tries again 30 s later (`retrying`). A ticket that no
     longer fits goes back or to the user, as with Run, and its row goes with it.
   - One approval never starts two runs: the claim re-reads the row inside its transaction and
     refuses unless it has the `id` it was made for, so a Run, an un-approve, a second approval or
     another engine that got there first wins. A run that fails needs a new yes.
   - The rows are the only memory, so a restarted engine carries on. A stopping engine claims
-    nothing more (`main.ts` stops the watch before the runs).
+    nothing more (`main.ts` stops the watch before the runs), and a run claimed but still without
+    its worker never gets one: `Runner.shutdown` waits until it is recorded as `orphaned`.
 - Approval and the body: sync stores each listed issue's body as a hash and a 280-character
   excerpt (`bodies`, migration 5). The queue shows the excerpt, and its `version` is 8 hex of
   the route's version then 8 of the body's hash, so approving after either changed is refused,
@@ -969,7 +975,8 @@ process calls the engine.
     (`Runs.reviews`). Both the switch and a pause are checked again right before each claim, the
     pause inside its transaction.
     Meanwhile the poll keeps CI's finished result on the PR's head in `ci_results` (`#noteCi`), which
-    makes the ticket ready for the user to check.
+    makes the ticket ready for the user to check. A conflict, or CI it can't read, is no review
+    wait then: the ticket just stays in Working.
     The packaged app reads the `agents.yaml` in its own bundle, so set it before `pnpm package`.
   - Once per head: `claimReview` writes the `reviews` row in one transaction, and only for a ticket
     in review, with no review running and no standing verdict on that head. So two engines never

@@ -7,6 +7,7 @@ import {
   modelName,
   plainName,
   type ReviewsState,
+  type Route,
   type RoutedTicket,
   type RunView,
   SHIPPED_SHOWN,
@@ -37,18 +38,37 @@ export async function runView(store: TicketStore, ticket: RoutedTicket): Promise
 
 const escaped = (words: string[]) => words.map((word) => word.replace(/[^\w-]/g, "\\$&")).join("|");
 
-/** The conductor's own words with every agent and model named plainly: no `claude-code/default`. */
-function plainNames(text: string, { table, unavailable }: RoutingInput): string {
-  const agents = escaped([...new Set([...Object.keys(table.models), ...unavailable.keys()])]);
-  const ids = escaped(Object.values(table.models).flatMap((models) => Object.values(models)));
+/** Where a route's reason names a choice as `agent/key`: its agent may have left the registry since. */
+const CHOSEN = /(?:→ |; fallback |reassigned by the user to )([\w.-]+)\//g;
+
+const noLonger = (agent: string) => {
+  const name = plainName(agent);
+  return `${/^[AEIOU]/.test(name) ? "an" : "a"} ${name} model no longer listed`;
+};
+
+/**
+ * The conductor's own words on a route with every agent and model named plainly: no
+ * `claude-code/default`, also for those that have left the registry.
+ */
+function plainNames(text: string, route: Route, { table, unavailable }: RoutingInput): string {
+  const past = [...route.reason.matchAll(CHOSEN)].flatMap(([, agent]) => agent ?? []);
+  const listed = [...Object.keys(table.models), ...unavailable.keys()];
+  const agents = escaped([...new Set([...listed, ...past, route.agent ?? []].flat())]);
+  const models = Object.values(table.models).flatMap((of) => Object.values(of));
+  const ids = escaped([...models, route.model ?? []].flat());
   const whole = (pattern: string) => new RegExp(`(?<![\\w/-])(?:${pattern})(?![\\w/-])`, "g");
-  return text
-    .replace(whole(`(?:${agents})/[\\w.-]+ \\(([^()\\s]+)\\)`), (_, id) => modelName(id))
-    .replace(whole(`(${agents})/([\\w.-]+)`), (_, agent, key) =>
-      modelName(table.models[agent]?.[key] ?? `${agent} ${key}`),
-    )
-    .replace(whole(ids), modelName)
-    .replace(whole(agents), plainName);
+  return (
+    text
+      // How explainRoute writes a model it can't find in the registry: this route's own.
+      .replace(`${route.agent}/? (?)`, modelName(route.model ?? route.agent ?? ""))
+      .replace(whole(`(?:${agents})/[\\w.-]+ \\(([^()\\s]+)\\)`), (_, id) => modelName(id))
+      .replace(whole(`(${agents})/([\\w.-]+)`), (_, agent, key) => {
+        const id = table.models[agent]?.[key];
+        return id ? modelName(id) : noLonger(agent);
+      })
+      .replace(whole(ids), modelName)
+      .replace(whole(agents), plainName)
+  );
 }
 
 const APPROVED: readonly TicketState[] = ["approved", "running", "in_review", "merged"];
@@ -100,7 +120,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
   const { review = null, ci = null } = run ?? {};
   const category = ticketCategory({ state, review, ci, reviews });
   if (!category) return [];
-  const named = (text: string) => plain(plainNames(text, input), BLOCK, true);
+  const named = (text: string) => plain(route ? plainNames(text, route, input) : text, BLOCK, true);
   const waiting = state === "awaiting_approval" ? waitingOn(store, ticket, input) : null;
   const shown: BoardTicket = {
     ...ticket,
@@ -108,7 +128,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     category,
     brief: ticketBrief(bodyOf(store, ticket)),
     model: route?.model ? modelName(route.model) : null,
-    reason: route ? named(route.reason) : null,
+    reason: route && named(route.reason),
     waiting: waiting && { ...waiting, why: named(waiting.why) },
     start: startView(store, ticket, now),
     run,

@@ -51,7 +51,11 @@ export interface FixedPr {
 }
 
 /** Why an approved ticket no longer fits its route, or undefined when it still does. */
-function misfit(store: TicketStore, ticket: RoutedTicket, run: ClaimInput) {
+export function misfit(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  run: Pick<ClaimInput, "input" | "bodyHash">,
+) {
   const { route } = ticket;
   if (ticket.github !== "open") return `its issue is ${ticket.github}`;
   const approved = store.body(ticket.repo, ticket.number)?.approved;

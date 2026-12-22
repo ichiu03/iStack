@@ -5,8 +5,9 @@
 // docs/architecture.md, "Starts".
 import { readRunLimits } from "../registry.ts";
 import { plain } from "../review/plain.ts";
-import { type Limit, limitReached } from "./dispatch.ts";
+import { type Limit, limitReached, misfit } from "./dispatch.ts";
 import { launch, type Workers } from "./launch.ts";
+import { routingInput } from "./route.ts";
 import type { QueuedStart, StartWait } from "./start-rows.ts";
 import { openStore, Refusal, type TicketStore } from "./store.ts";
 import { watch } from "./watch.ts";
@@ -85,30 +86,42 @@ export class Starts {
     this.#said = what;
   }
 
-  /** Starts one ticket's run, or notes what it waits for. */
+  /**
+   * Starts one ticket's run, or notes what it waits for. One known to wait at a limit isn't
+   * launched until the limit lifts or the store shows that it no longer fits: a launch asks GitHub.
+   */
   async #look(store: TicketStore, start: QueuedStart): Promise<void> {
     const now = this.#deps.runner.now().getTime();
     if ((this.#later.get(start.id) ?? 0) > now) return;
     this.#later.delete(start.id);
     try {
-      const wait = await this.#limit(store, start);
-      if (wait) this.#waits(store, start, wait);
-      else await this.#launch(store, start);
+      const waited = start.wait === "slot" || start.wait === "daily_limit";
+      if (waited && (await this.#held(store, start))) return;
+      await this.#launch(store, start).catch((error) => {
+        // Cancelled or sent back, its row gone; or a limit, which the claim checks last.
+        if (!(error instanceof Refusal && error.status === 409)) throw error;
+        return this.#held(store, start);
+      });
     } catch (error) {
-      // Cancelled, sent back, or a limit reached meanwhile: its row, if it has one, is looked at next.
-      if (error instanceof Refusal && error.status === 409) return;
       this.#later.set(start.id, now + RETRY_MS);
       this.#waits(store, start, { wait: "retrying", why: plain((error as Error).message) });
     }
   }
 
-  /** The limit that holds a start up, asked before GitHub is; the claim checks it again. */
-  async #limit(store: TicketStore, { repo, number }: QueuedStart): Promise<StartWait | null> {
+  /** Whether a limit is all that holds a start up, as far as the store knows; notes it if so. */
+  async #held(store: TicketStore, start: QueuedStart): Promise<boolean> {
     const { runner } = this.#deps;
-    const limits = await readRunLimits(runner.deps.registryFile);
-    const agent = store.routedTicket(repo, number)?.route?.agent ?? "";
-    const limit = limitReached(store, agent, limits, runner.now());
-    return limit && waitFor(limit);
+    const { registryFile, settingsFile } = runner.deps;
+    const [limits, input] = await Promise.all([
+      readRunLimits(registryFile),
+      routingInput(registryFile, settingsFile, runner.agents),
+    ]);
+    const ticket = store.routedTicket(start.repo, start.number);
+    const bodyHash = store.body(start.repo, start.number)?.hash ?? "";
+    if (!ticket?.route?.agent || misfit(store, ticket, { input, bodyHash })) return false;
+    const limit = limitReached(store, ticket.route.agent, limits, runner.now());
+    if (limit) this.#waits(store, start, waitFor(limit));
+    return limit !== null;
   }
 
   #waits(store: TicketStore, { id, ...was }: QueuedStart, wait: StartWait): void {

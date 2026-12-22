@@ -220,7 +220,10 @@ export interface TicketStore extends ReviewStore, StartStore {
   ticket(repo: string, number: number): Ticket | undefined;
   /** Adds or updates a ticket's facts; updated_at moves only when one of them changed. */
   upsert(facts: TicketFacts, now: Date): Change;
-  /** Moves a ticket along `TRANSITIONS`, dropping its queued start; throws on any other move. */
+  /**
+   * Moves a ticket along `TRANSITIONS`; throws on any other move. Drops what held only where it was:
+   * its queued start, and CI's result on the PR it had in review.
+   */
   setState(repo: string, number: number, to: TicketState, now: Date): Ticket;
   /** Every ticket with its route, or null when it has none; ordered as `tickets()`. */
   routedTickets(): RoutedTicket[];
@@ -461,7 +464,9 @@ export function openStore(file: string): TicketStore {
       if (!TRANSITIONS[old.state].includes(to)) {
         throw new Error(`ticket ${repo}#${number} can't move ${old.state} → ${to}`);
       }
-      starts.dropStart({ repo, number }); // first: a crash in between loses a start, never adds one
+      // First, so a crash in between loses these rather than leaving them behind.
+      starts.dropStart({ repo, number });
+      reviews.setCiResult({ repo, number }, null);
       move.run({ repo, number, to, now: now.toISOString() });
       return ticket(repo, number) as Ticket;
     },

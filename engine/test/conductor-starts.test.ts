@@ -42,6 +42,13 @@ async function expectNextIs10() {
   expect(startedRuns()).toEqual([7, 8, 10]);
 }
 
+/** The gh calls made from now on. */
+function callsFromNow(): string[][] {
+  const asked: string[][] = [];
+  w.github.before = async (args) => void asked.push(args);
+  return asked;
+}
+
 /** Holds `gh issue view`, which every start asks before its claim, until `go`; `asked` when it's there. */
 function holdGithub() {
   let go = () => {};
@@ -93,6 +100,15 @@ describe("an approval that starts the work", () => {
     await w.poll();
     expect(w.attempts(7)).toMatchObject([{ attempt: 1, outcome: "pr" }]);
     expect(w.state(7)).toBe("in_review");
+  });
+
+  it("answers when its undo time ends, as the board says it", async () => {
+    const at = new Date(w.clock.now.getTime() + UNDO_MS).toISOString();
+    const { body } = await w.approve(7);
+    expect(body).toMatchObject({ number: 7, start: { state: "undo", at, why: null } });
+    expect(body.start).toEqual((await w.shown(7)).start);
+    expect((await w.approve(8, {})).body).not.toHaveProperty("start");
+    expect((await w.approve(9, { start: false })).body).not.toHaveProperty("start");
   });
 
   it("starts nothing when it is undone in time", async () => {
@@ -159,8 +175,7 @@ describe("a start that can't go yet", () => {
 
   it("asks GitHub nothing while it waits for a slot", async () => {
     await fillSlots();
-    const asked: string[][] = [];
-    w.github.before = async (args) => void asked.push(args);
+    const asked = callsFromNow();
     await w.poll();
     expect(asked).toEqual([]);
   });
@@ -259,6 +274,65 @@ describe("a start whose ticket no longer fits", () => {
     w.github.issues = [ticket(7, { author: "stranger" })];
     await approveAndStart(7);
     expect(await w.shown(7)).toMatchObject({ state: "needs_user", start: null });
+    expect(startedRuns()).toEqual([]);
+  });
+});
+
+describe("a start at a limit whose ticket no longer fits", () => {
+  const edited = () => [ticket(8, { body: "Something else." })];
+  /** #7's run has spent the day's money. */
+  const spendAll = async () => {
+    await approveAndStart(7);
+    await w.end(7);
+    w.inStore((store) => store.setAttemptUsd({ repo: REPO, number: 7, attempt: 1 }, 200));
+  };
+
+  it.each([
+    ["edited", edited, "the issue changed since you approved it"],
+    ["closed", () => [ticket(8, { state: "CLOSED" })], "its issue is closed"],
+  ])("goes back at once when its issue was %s, not tomorrow", async (_, issues, why) => {
+    await spendAll();
+    await w.approve(8);
+    w.github.issues = issues();
+    w.pass(UNDO_MS);
+    await w.poll();
+    expect(await w.shown(8)).toMatchObject({ state: "awaiting_approval", start: null });
+    expect((await w.shown(8)).reason).toContain(`not started: ${why}`);
+  });
+
+  it("goes back once a sync shows the edit, and asks GitHub nothing until then", async () => {
+    await spendAll();
+    await approveAndStart(8);
+    expect((await w.shown(8)).start?.state).toBe("daily_limit");
+    w.github.issues = edited();
+    const asked = callsFromNow();
+    for (let look = 0; look < 3; look++) await w.poll();
+    expect(asked).toEqual([]);
+    await w.sync();
+    await w.poll();
+    expect(await w.shown(8)).toMatchObject({ state: "awaiting_approval", start: null });
+  });
+});
+
+describe("a run that is still being set up when its engine stops", () => {
+  const orphaned = [{ outcome: "orphaned", reason: "the engine stopped" }];
+
+  it("starts no worker, and is recorded before the engine says it is done", async () => {
+    await w.approve(7);
+    w.pass(UNDO_MS);
+    await w.starts.poll(); // claimed, its log still being opened
+    expect(w.state(7)).toBe("running");
+    expect(await w.runner.shutdown(10_000)).toBe(true);
+    expect(w.attempts(7)).toMatchObject(orphaned);
+    await w.starts.idle();
+    expect(startedRuns()).toEqual([]);
+    expect(w.state(7)).toBe("awaiting_approval");
+  });
+
+  it("starts no worker when it was claimed after the stop, as by a Run in flight", async () => {
+    await w.approve(7, {});
+    await w.runner.shutdown(10_000);
+    expect((await w.run(7)).body).toMatchObject(orphaned[0] as object);
     expect(startedRuns()).toEqual([]);
   });
 });

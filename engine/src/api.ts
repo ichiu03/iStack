@@ -438,6 +438,12 @@ export interface StartView {
   why: string | null;
 }
 
+/** What approving answers: the ticket and, only when `start: true` was sent, its queued start. */
+export interface ApprovedTicket extends RoutedTicket {
+  /** In `undo`; time the undo by its `at`, which began before this answer was sent. */
+  start?: StartView;
+}
+
 /** CI's finished result on a PR's head. */
 export interface CiFinished {
   head: string;
@@ -654,7 +660,8 @@ export interface AlfredCancel {
  *   - POST conductorApprove {repo, number, version, start?}: to `approved`, `version` being the
  *     queue's (WaitingTicket); also 409 when the route changed since, its agent can't take work, or
  *     its issue isn't open. `start: true` also starts its run, once: `UNDO_MS` later, or when a
- *     slot and the daily limit allow (StartView), unless un-approved first; 503 as conductorDispatch
+ *     slot and the daily limit allow (StartView), unless un-approved first; 503 as conductorDispatch.
+ *     Answers ApprovedTicket
  *   - POST conductorReassign {repo, number, agent, model?}: the agent and its model (a key under
  *     its `models:`, default "default"); 400 unless it is one of the queue's `choices`
  *   - POST conductorEffort {repo, number, effort}: low, medium or high, never higher

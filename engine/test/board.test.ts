@@ -155,6 +155,25 @@ describe(`GET ${ROUTES.conductorBoard}`, () => {
     }
   });
 
+  it("names a model or an agent that has left the registry in words too", async () => {
+    const w = await withIssues(ticket(7, BODY), ticket(8, BODY));
+    const gone = (number: number, agent: string, model: string, reason: string) =>
+      w.inStore((store) =>
+        store.updateRoute(FAKE_REPO, number, { agent, model, effort: "low", reason }),
+      );
+    gone(7, "claude-code", "claude-opus-4-1", "docs; reassigned by the user to claude-code/gone");
+    gone(8, "old-agent", "old-model-2", "type docs → old-agent/default (rule docs)");
+    expect(await w.shown(7)).toMatchObject({
+      reason: "docs; reassigned by the user to a Claude Code model no longer listed",
+      waiting: { why: expect.stringMatching(/^You picked Opus 4\.1; rule /) },
+    });
+    expect(await w.shown(8)).toMatchObject({
+      reason: "type docs → an Old Agent model no longer listed (rule docs)",
+      waiting: { why: expect.stringMatching(/^You picked Old Model 2; rule /) },
+    });
+    expect((await w.shown(8)).waiting?.why).not.toMatch(/old-agent|\?/);
+  });
+
   it("keeps the last shipped tickets, and counts them all", async () => {
     const w = await withIssues();
     const count = SHIPPED_SHOWN + 2;
@@ -239,6 +258,65 @@ describe("a ticket in review", { timeout: 60_000 }, () => {
     world.github.ci = "pending";
     await world.review();
     expect(await shown(world)).toMatchObject({ category: "working", run: { ci: null } });
+  });
+
+  it("isn't ready from an old PR's CI once a new run has opened another", async () => {
+    const world = await inReview(false);
+    await world.review();
+    expect((await shown(world))?.category).toBe("ready");
+    world.github.pr.state = "CLOSED";
+    await world.review();
+    expect(await shown(world)).toMatchObject({ state: "needs_user", category: "needs_yes" });
+    await world.post(ROUTES.conductorRequeue, world.key);
+    await world.sync();
+    Object.assign(world.github, { ci: "pending" }).pr.state = "OPEN";
+    expect(await world.run()).toEqual([200, 200]);
+    expect(await shown(world)).toMatchObject({
+      ...{ state: "in_review", category: "working" },
+      run: { attempt: { attempt: 2 }, ci: null },
+    });
+  });
+
+  it("keeps no CI result read while the ticket was leaving review", async () => {
+    const world = await inReview(false);
+    let left = false;
+    world.github.fail = (args) => {
+      if (left || !/\bruns?\b/.test(args.join(" "))) return;
+      left = true;
+      world.inStore((store) => store.setState(FAKE_REPO, TICKET, "needs_user", new Date()));
+    };
+    await world.review();
+    expect(left).toBe(true);
+    expect(world.inStore((store) => store.ciResult(FAKE_REPO, TICKET))).toBeNull();
+  });
+
+  it("with reviews off, says nothing of a conflict or of CI it can't read", async () => {
+    const world = await inReview(false);
+    const wait = async () => (await world.inReview())?.review_wait;
+    Object.assign(world.github, { ci: "pending" }).pr.mergeable = "CONFLICTING";
+    await world.review();
+    expect(await wait()).toBeNull();
+    world.github.fail = (args) => {
+      if (/\bruns?\b/.test(args.join(" "))) throw new Error("gh is offline");
+    };
+    await world.review();
+    expect(await wait()).toBeNull();
+  });
+
+  it("with reviews off, still checks a shipped PR that has conflicts", async () => {
+    const world = await inReview(true);
+    world.github.fail = (args) => {
+      const posted = world.github.comments.length > 0;
+      if (posted && args.join(" ").includes("/status")) throw new Error("gh is offline");
+    };
+    await world.review(); // shipped, but its done check couldn't be read
+    expect((await world.inReview())?.review).toMatchObject({ verdict: "ship", done: null });
+    world.github.fail = () => {};
+    const registry = world.file("agents.yaml");
+    await writeFile(registry, switchReviews(await readFile(registry, "utf8"), false));
+    Object.assign(world.github, { ci: "pending" }).pr.mergeable = "CONFLICTING";
+    await world.review();
+    expect((await world.inReview())?.review?.done).toBe(false);
   });
 
   it("is working again once reviews are switched on", async () => {

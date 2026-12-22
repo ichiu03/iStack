@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   type AgentChoice,
   type ApprovalQueue,
+  type ApprovedTicket,
   type Effort,
   type Route,
   type RoutedTicket,
@@ -121,7 +122,8 @@ function approvalRefusal(
  * Approves a waiting ticket as the user saw it (`version`, from the queue: its route and its
  * issue's body), if its agent can still take work and its issue is still open. Notes the body
  * approved, so a run refuses an issue edited since. With `start`, also queues its run for when the
- * undo time is up (starts.ts); without, nothing runs it until the user presses Run.
+ * undo time is up (starts.ts), and answers that start; without, nothing runs it until the user
+ * presses Run.
  */
 export const approve = (
   store: TicketStore,
@@ -130,15 +132,17 @@ export const approve = (
   input: RoutingInput,
   now: Date,
   start = false,
-) =>
-  waiting(store, key, (ticket) => {
+): ApprovedTicket => {
+  const at = new Date(now.getTime() + UNDO_MS).toISOString();
+  const approved = waiting(store, key, (ticket) => {
     const refused = approvalRefusal(store, ticket, version, input);
     if (refused) throw new Refusal(409, `ticket ${key.repo}#${key.number}'s ${refused}`);
     store.approveBody(key.repo, key.number);
     store.setState(key.repo, key.number, "approved", now);
-    const due_at = new Date(now.getTime() + UNDO_MS).toISOString();
-    if (start) store.queueStart({ ...key, id: randomUUID(), due_at });
+    if (start) store.queueStart({ ...key, id: randomUUID(), due_at: at });
   });
+  return start ? { ...approved, start: { state: "undo", at, why: null } } : approved;
+};
 
 /** Moves an approved ticket back to waiting, its route as it was and any start of it cancelled. */
 export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
