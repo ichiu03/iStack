@@ -1,0 +1,439 @@
+// Arcade's bar and its four panels. The results and the log take the board's place; Alfred and the
+// settings stand on the bar. Pure markup, as in arcade.ts.
+import type { Effort, Look, ReportWindow } from "../../../engine/src/api.ts";
+import { h, type VNode } from "../window/h.ts";
+import {
+  type Act,
+  type AlfredView,
+  type DraftView,
+  type Figure,
+  IDS,
+  type Intent,
+  type Option,
+  type Panel,
+  type ResultsView,
+  type SettingsView,
+  type View,
+} from "../window/view.ts";
+import { alfredFace, box, icon } from "./arcade-art.ts";
+
+export const press = (act: Act, intent: Intent) => ({ type: "button", onclick: () => act(intent) });
+
+/** A row of buttons of which one is on; nothing when there is nothing to choose. */
+export function options(
+  label: string,
+  testid: string,
+  all: Option[],
+  busy: boolean,
+  pick: (id: string) => void,
+): VNode | null {
+  if (!all.length) return null;
+  return h(
+    "div",
+    { key: label, class: "arc-options", role: "group", "aria-label": label },
+    h("span", { class: "arc-options-label" }, label),
+    all.map(({ id, label, on }) =>
+      h(
+        "button",
+        {
+          key: id,
+          type: "button",
+          class: "arc-option",
+          disabled: busy,
+          "data-testid": testid,
+          "data-id": id,
+          "aria-pressed": String(on),
+          onclick: () => pick(id),
+        },
+        label,
+      ),
+    ),
+  );
+}
+
+/** One titled part of a ticket, or of a draft of one. */
+export const section = (title: string, className: string, ...content: VNode[]): VNode =>
+  h("section", { key: title, class: className }, h("h3", null, title), content);
+
+export function panel(view: View, act: Act): VNode | null {
+  switch (view.panel) {
+    case "results":
+      return results(view.results, view.ticket?.number, act);
+    case "log":
+      return log(view.log, act);
+    case "settings":
+      return settings(view.settings, act);
+    case "alfred":
+      return alfred(view.alfred, act);
+    default:
+      return null;
+  }
+}
+
+const dialog = (id: Panel, label: string, ...content: (VNode | null | false)[]): VNode =>
+  h(
+    "section",
+    {
+      key: `panel-${id}`,
+      class: `arc-panel arc-panel-${id}`,
+      role: "dialog",
+      "aria-label": label,
+      "data-testid": IDS.panel,
+      "data-panel": id,
+    },
+    content,
+  );
+
+const closeButton = (act: Act, label: string): VNode =>
+  h(
+    "button",
+    {
+      ...press(act, { do: "panel", panel: null }),
+      class: "arc-close",
+      "aria-label": label,
+      "data-testid": IDS.panelClose,
+    },
+    icon("close"),
+  );
+
+const panelHead = (title: string, ...right: (VNode | null)[]): VNode =>
+  h("header", { class: "arc-panel-head" }, h("h2", { class: "arc-title" }, title), right);
+
+function results(view: ResultsView, ticket: string | undefined, act: Act): VNode {
+  return dialog(
+    "results",
+    "Results",
+    panelHead(
+      "Results",
+      options("Period", IDS.resultsWindow, view.windows, false, (id) =>
+        act({ do: "resultsWindow", window: id as ReportWindow }),
+      ),
+      h(
+        "button",
+        {
+          ...press(act, { do: "panel", panel: null }),
+          class: "arc-button",
+          "data-testid": IDS.panelClose,
+        },
+        ticket ? `Back to ticket ${ticket}` : "Close results",
+      ),
+    ),
+    h(
+      "div",
+      { class: "arc-panel-body" },
+      view.figures
+        ? h("div", { class: "arc-figures" }, view.figures.map(figure))
+        : h(
+            "p",
+            { class: "arc-results-empty", "data-testid": IDS.resultsEmpty },
+            view.empty ?? "Counting the coins…",
+          ),
+    ),
+  );
+}
+
+const figure = ({ id, label, value, compared }: Figure): VNode =>
+  h(
+    "div",
+    { key: id, class: `arc-figure arc-figure-${id}`, "data-testid": IDS.figure, "data-id": id },
+    h("p", { class: "arc-value" }, value),
+    h("p", { class: "arc-label" }, label),
+    compared && h("p", { class: "arc-compared" }, compared),
+  );
+
+const log = (view: View["log"], act: Act): VNode =>
+  dialog(
+    "log",
+    view?.title ?? "Log",
+    panelHead(view?.title ?? "Log", closeButton(act, "Close the log")),
+    // The rows run bottom up, so it opens at the newest line and stays there as more come.
+    h(
+      "div",
+      { class: "arc-screen", tabindex: "0", role: "group", "aria-label": "Log text" },
+      h("pre", { "data-testid": IDS.logText }, view?.text ?? "Loading the log…"),
+    ),
+  );
+
+function settings(view: SettingsView, act: Act): VNode {
+  return dialog(
+    "settings",
+    "Settings",
+    panelHead("Settings", closeButton(act, "Close settings")),
+    h(
+      "div",
+      { class: "arc-panel-body" },
+      view.error &&
+        h("p", { class: "arc-error", role: "alert", "data-testid": IDS.settingsError }, view.error),
+      options("Look", IDS.look, view.looks, false, (id) =>
+        act({ do: "setLook", look: id as Look }),
+      ),
+      view.toggles.map((toggle) => switchRow(toggle, act)),
+      options("Usual effort", IDS.defaultEffort, view.efforts, false, (id) =>
+        act({ do: "defaultEffort", effort: id as Effort }),
+      ),
+      h(
+        "div",
+        { class: "arc-row" },
+        h("p", { class: "arc-hint" }, view.synced),
+        h(
+          "button",
+          {
+            ...press(act, { do: "syncNow" }),
+            class: "arc-button arc-small",
+            disabled: view.syncing,
+            "data-testid": IDS.sync,
+          },
+          view.syncing ? "Checking GitHub…" : "Check GitHub now",
+        ),
+      ),
+    ),
+  );
+}
+
+const switchRow = (
+  { id, label, hint, on, disabled }: SettingsView["toggles"][number],
+  act: Act,
+): VNode =>
+  h(
+    "div",
+    { key: id, class: "arc-row" },
+    h("p", null, h("b", null, label), hint && h("span", { class: "arc-hint" }, hint)),
+    h(
+      "button",
+      {
+        ...press(act, { do: "toggle", id }),
+        class: "arc-switch",
+        role: "switch",
+        disabled,
+        "aria-checked": String(on),
+        "aria-label": label,
+        "data-testid": IDS.toggle,
+        "data-id": id,
+      },
+      h("span", { class: "arc-track" }, h("span", { class: "arc-knob" })),
+    ),
+  );
+
+function alfred(view: AlfredView, act: Act): VNode {
+  return dialog(
+    "alfred",
+    "Alfred",
+    h(
+      "div",
+      { class: "arc-frame" },
+      alfredFace(view.phase === "thinking" ? "arc-portrait arc-bob" : "arc-portrait"),
+    ),
+    h("div", { class: "arc-chat" }, talk(view, act), drafts(view), alfredFoot(view, act)),
+    closeButton(act, "Close Alfred"),
+  );
+}
+
+function talk({ messages, status, error, choices }: AlfredView, act: Act): VNode {
+  return h(
+    "div",
+    { class: "arc-talk" },
+    h(
+      "div",
+      { class: "arc-lines" },
+      !messages.length &&
+        !status &&
+        h("p", { class: "arc-said" }, "Tell me what you want, in your own words."),
+      messages.map(({ id, from, text }) =>
+        h(
+          "p",
+          {
+            key: id,
+            class: from === "user" ? "arc-asked" : "arc-said",
+            "data-testid": IDS.message,
+            "data-from": from,
+          },
+          from === "user" ? `You: ${text}` : text,
+        ),
+      ),
+      status &&
+        h(
+          "p",
+          {
+            key: "status",
+            class: "arc-said",
+            role: "status",
+            "data-testid": IDS.alfredStatus,
+          },
+          status,
+        ),
+      error &&
+        h(
+          "p",
+          { key: "error", class: "arc-error", role: "alert", "data-testid": IDS.alfredError },
+          error,
+        ),
+      choices.length > 0 &&
+        h(
+          "div",
+          { key: "choices", class: "arc-choices" },
+          choices.map((choice) =>
+            h(
+              "button",
+              {
+                ...press(act, { do: "answer", choice }),
+                key: choice,
+                class: "arc-choice",
+                "data-testid": IDS.answer,
+              },
+              choice,
+            ),
+          ),
+        ),
+    ),
+  );
+}
+
+const drafts = ({ drafts }: AlfredView): VNode | null =>
+  drafts.length ? h("div", { class: "arc-drafts" }, drafts.map(draftCard)) : null;
+
+const draftCard = ({ id, title, goal, reasoning, done }: DraftView): VNode =>
+  h(
+    "article",
+    { key: id, class: "arc-draft", "data-testid": IDS.draft },
+    h("h2", null, title),
+    section("Goal", "arc-goal", h("p", null, goal)),
+    section("Reasoning", "arc-reasoning", h("p", null, reasoning)),
+    section(
+      "Definition of done",
+      "arc-done",
+      h(
+        "ul",
+        null,
+        done.map((item) =>
+          h(
+            "li",
+            { key: item.id, class: "arc-item" },
+            box("none"),
+            h(
+              "p",
+              null,
+              item.text,
+              item.check && h("span", { class: "arc-check" }, `Check: ${item.check}`),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+function alfredFoot(view: AlfredView, act: Act): VNode | null {
+  const { canFile, canCancel, publicNote, fileLabel } = view;
+  if (!canFile && !canCancel && !publicNote) return null;
+  return h(
+    "footer",
+    { class: "arc-chat-foot" },
+    publicNote && h("p", { class: "arc-hint", "data-testid": IDS.publicNote }, publicNote),
+    canCancel &&
+      h(
+        "button",
+        {
+          ...press(act, { do: "cancelAlfred" }),
+          class: "arc-button arc-small",
+          "data-testid": IDS.cancel,
+        },
+        "Cancel",
+      ),
+    canFile &&
+      h(
+        "button",
+        { ...press(act, { do: "file" }), class: "arc-button arc-main", "data-testid": IDS.file },
+        fileLabel,
+      ),
+  );
+}
+
+export function bar({ bar: view, alfred: { phase, status }, panel: open }: View, act: Act): VNode {
+  const { hint, label } = view.dictate;
+  return h(
+    "form",
+    {
+      class: "arc-bar",
+      "data-testid": IDS.bar,
+      onsubmit: (event: Event) => {
+        event.preventDefault();
+        act({ do: "send" });
+      },
+    },
+    phase !== "idle" &&
+      h(
+        "button",
+        {
+          ...press(act, { do: "panel", panel: "alfred" }),
+          key: "alfred",
+          class: "arc-round",
+          title: status,
+          "aria-label": status ? `Alfred: ${status}` : "Alfred",
+          "aria-expanded": String(open === "alfred"),
+          "data-testid": IDS.openAlfred,
+        },
+        alfredFace(
+          phase === "thinking" || phase === "filing" ? "arc-head-shot arc-bob" : "arc-head-shot",
+        ),
+      ),
+    h("input", {
+      key: "input",
+      type: "text",
+      class: "arc-input",
+      value: view.text,
+      placeholder: view.placeholder,
+      autocomplete: "off",
+      "aria-label": "Message to Alfred",
+      "aria-describedby": hint ? "arc-dictate-hint" : null,
+      "data-testid": IDS.input,
+      oninput: (event: Event) =>
+        act({ do: "type", text: (event.target as HTMLInputElement).value }),
+    }),
+    hint &&
+      h(
+        "span",
+        {
+          key: "hint",
+          id: "arc-dictate-hint",
+          class: "arc-dictate-hint",
+          "data-testid": IDS.dictateHint,
+        },
+        hint,
+      ),
+    h(
+      "button",
+      {
+        key: "send",
+        type: "submit",
+        class: "arc-send",
+        disabled: !view.canSend,
+        "data-testid": IDS.send,
+      },
+      "Send",
+    ),
+    h(
+      "button",
+      {
+        ...press(act, { do: "dictate" }),
+        key: "dictate",
+        class: "arc-round",
+        title: hint ?? label,
+        "aria-label": label,
+        "data-testid": IDS.dictate,
+      },
+      icon("microphone"),
+    ),
+    h(
+      "button",
+      {
+        ...press(act, { do: "panel", panel: "settings" }),
+        key: "settings",
+        class: "arc-round",
+        title: "Settings",
+        "aria-label": "Settings",
+        "aria-expanded": String(open === "settings"),
+        "data-testid": IDS.openSettings,
+      },
+      icon("settings"),
+    ),
+  );
+}
