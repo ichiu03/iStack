@@ -122,10 +122,12 @@ function drawGroup(group: Group, view: View, act: Act): VNode {
 function drawSlip(card: Card, act: Act): VNode {
   // A tag that only repeats the line would say it twice.
   const line = card.line === card.tag ? null : card.line;
+  const { agent } = card;
   return h(
     "button",
     {
-      ...{ type: "button", class: "k-slip", "data-tone": card.tone, title: card.title },
+      ...{ type: "button", class: "k-slip", "data-tone": card.tone },
+      title: agent === null ? card.title : `${card.title}\n${agent} is on it`,
       ...{ "data-testid": IDS.card, "data-ticket": card.id },
       "aria-current": card.selected ? "true" : null,
       onclick: () => act({ do: "select", ticket: card.id }),
@@ -139,6 +141,7 @@ function drawSlip(card: Card, act: Act): VNode {
       h(
         "span",
         { class: "k-slip-foot" },
+        agent !== null && h("span", { class: "k-cook", "data-testid": IDS.cardAgent }, agent),
         line !== null && h("span", { class: "k-slip-line" }, line),
         card.tag !== null && h("span", { class: "k-slip-tag" }, card.tag),
       ),

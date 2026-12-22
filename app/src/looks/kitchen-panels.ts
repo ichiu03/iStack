@@ -8,6 +8,7 @@ import {
   type DraftView,
   type Figure,
   IDS,
+  type NamesView,
   type Panel,
   type ResultsView,
   type SettingsView,
@@ -225,7 +226,7 @@ function drawFigure({ id, label, value, compared }: Figure): VNode {
 }
 
 function drawSettings(settings: SettingsView, act: Act): Child {
-  const { looks, toggles, efforts, synced, syncing, error } = settings;
+  const { looks, toggles, efforts, names, synced, syncing, error } = settings;
   const look = (id: string) => act({ do: "setLook", look: id as Look });
   const effort = (id: string) => act({ do: "defaultEffort", effort: id as Effort });
   return h(
@@ -246,6 +247,7 @@ function drawSettings(settings: SettingsView, act: Act): Child {
       h("h3", null, "Usual effort"),
       choices(IDS.defaultEffort, "Usual effort", efforts, effort),
     ),
+    drawStaff(names, act),
     h(
       "div",
       { class: "k-setting" },
@@ -254,6 +256,55 @@ function drawSettings(settings: SettingsView, act: Act): Child {
         ...{ class: "k-soft", disabled: syncing },
       }),
     ),
+  );
+}
+
+/** The names the kitchen's staff go by. */
+function drawStaff({ list, starting, text, canAdd, error }: NamesView, act: Act): VNode {
+  const name = (one: string) =>
+    h(
+      "li",
+      { key: one, "data-testid": IDS.name, "data-id": one },
+      h("span", null, one),
+      h(
+        "button",
+        {
+          ...{ type: "button", "data-testid": IDS.removeName, "data-id": one },
+          ...{ "aria-label": `Remove ${one}`, onclick: () => act({ do: "removeName", name: one }) },
+        },
+        icon("close"),
+      ),
+    );
+  const add = (event: Event) => {
+    event.preventDefault();
+    act({ do: "addName" });
+  };
+  return h(
+    "div",
+    { class: "k-setting-block" },
+    h("h3", null, "Names for your agents"),
+    h(
+      "form",
+      { class: "k-staff-add", onsubmit: add },
+      h("input", {
+        ...{ type: "text", autocomplete: "off", spellcheck: "false", "data-testid": IDS.nameInput },
+        ...{ value: text, placeholder: "Add a name", "aria-label": "Another name" },
+        oninput: (event: Event) =>
+          act({ do: "typeName", text: (event.target as HTMLInputElement).value }),
+      }),
+      h(
+        "button",
+        { type: "submit", class: "k-soft", "data-testid": IDS.addName, disabled: !canAdd },
+        "Add",
+      ),
+    ),
+    error !== null &&
+      h("p", { "data-testid": IDS.namesError, class: "k-error", role: "alert" }, error),
+    h("ul", { class: "k-staff" }, list.map(name)),
+    !starting &&
+      button(IDS.startingNames, "Put the starting names back", () => act({ do: "startingNames" }), {
+        class: "k-soft",
+      }),
   );
 }
 

@@ -60,6 +60,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
       h("span", { class: "k-number" }, ticket.number),
       h("h1", { "data-testid": IDS.ticketTitle }, title),
     ),
+    drawCooks(ticket),
     because !== null && h("p", { "data-testid": IDS.because, class: "k-because" }, because),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
@@ -68,6 +69,23 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     drawLatest(ticket.latest, act),
     drawModel(ticket, act),
   ];
+}
+
+/** Who cooked it and who tasted it, written on the slip as a waiter's name would be. */
+function drawCooks({ agents }: TicketView): Child {
+  if (agents.length === 0) return null;
+  return h(
+    "p",
+    { key: "cooks", class: "k-cooks" },
+    agents.map(({ role, label, name, working }) =>
+      h(
+        "span",
+        { key: role, "data-testid": IDS.ticketAgent, "data-id": role, "data-working": working },
+        `${label} `,
+        h("span", { class: "k-cook" }, name),
+      ),
+    ),
+  );
 }
 
 function drawDone({ id, text, check, proof }: DoneRow): VNode {

@@ -448,11 +448,35 @@
   font-size: 15px;
   font-weight: 700;
 }
+/* A name, stamped in red on the slip. */
+[data-look="kitchen"] .k-cook {
+  max-width: 100%;
+  padding: 0 6px;
+  border: 1.5px solid currentcolor;
+  border-radius: 4px;
+  color: #a5230f;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+/* The words run on after the name, so a name rarely costs the slip a line. */
+[data-look="kitchen"] .k-slip-foot:has(.k-cook) {
+  display: block;
+}
+[data-look="kitchen"] .k-slip-foot .k-cook {
+  display: inline-block;
+  margin-right: 7px;
+  overflow: hidden;
+  vertical-align: middle;
+  font-size: 14px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 [data-look="kitchen"] [data-tone="problem"] .k-slip-tag {
   background: #a5230f;
   color: #fff;
 }
-[data-look="kitchen"] [data-tone="live"] .k-slip-line::before,
+[data-look="kitchen"] [data-tone="live"] :is(.k-cook, .k-slip-line):first-child::before,
 [data-look="kitchen"] [data-phase="thinking"] .k-alfred-status::before,
 [data-look="kitchen"] [data-phase="filing"] .k-alfred-status::before {
   content: "";
@@ -462,6 +486,11 @@
   margin-right: 7px;
   border-radius: 50%;
   background: #e8590c;
+}
+[data-look="kitchen"] [data-tone="live"] .k-slip-foot .k-cook::before {
+  width: 7px;
+  height: 7px;
+  margin: 0 4px 1px -1px;
 }
 [data-look="kitchen"] .k-slips[data-fit="whole"] .k-slip {
   filter: drop-shadow(-6px 9px 7px rgb(0 20 15 / 0.45));
@@ -548,6 +577,7 @@
   padding: 4px 5px;
   overflow-y: auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 5px;
 }
@@ -561,7 +591,7 @@
 }
 [data-look="kitchen"] [data-fit="rows"] .k-slip-paper {
   min-height: 54px;
-  grid-template: "number title" auto "number foot" 1fr / minmax(46px, auto) 1fr;
+  grid-template: "number title" auto "number foot" 1fr / minmax(46px, auto) minmax(0, 1fr);
   background: #fffefa;
 }
 [data-look="kitchen"] [data-fit="rows"] .k-slip:hover .k-slip-paper {
@@ -769,6 +799,15 @@
 [data-look="kitchen"] .k-title[data-long] h1 {
   font-size: 25px;
   line-height: 28px;
+}
+[data-look="kitchen"] .k-cooks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 4px;
+  color: #5b4d43;
+  font-size: 16px;
+  line-height: 22px;
 }
 [data-look="kitchen"] .k-because {
   margin-top: 10px;
@@ -1213,6 +1252,61 @@
   margin-bottom: 6px;
   font-weight: 700;
 }
+[data-look="kitchen"] .k-staff-add {
+  display: flex;
+  gap: 8px;
+}
+[data-look="kitchen"] .k-staff-add :where(input) {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 2px solid #5b4d43;
+  border-radius: 7px;
+  background: #fffefa;
+}
+[data-look="kitchen"] .k-staff-add input::placeholder {
+  color: #645c55;
+  opacity: 1;
+}
+[data-look="kitchen"] .k-staff-add input:focus-visible {
+  outline: 3px solid #1c1512;
+  outline-offset: 1px;
+}
+[data-look="kitchen"] .k-staff {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 10px 0;
+}
+[data-look="kitchen"] .k-staff li {
+  display: flex;
+  align-items: center;
+  padding-left: 10px;
+  border-radius: 4px;
+  background: #fffefa;
+  box-shadow: -2px 3px 4px rgb(0 20 15 / 0.25);
+  color: #a5230f;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+[data-look="kitchen"] .k-staff button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 4px;
+  background: none;
+  color: #5b4d43;
+}
+[data-look="kitchen"] .k-staff button:hover {
+  background: #f3e9d6;
+}
+[data-look="kitchen"] .k-staff svg {
+  width: 16px;
+  height: 16px;
+}
 [data-look="kitchen"] .k-setting {
   display: flex;
   align-items: center;
@@ -1485,7 +1579,7 @@
 
 /* All the motion there is, and none for anyone who asked for less */
 @media (prefers-reduced-motion: no-preference) {
-  [data-look="kitchen"] [data-tone="live"] .k-slip-line::before,
+  [data-look="kitchen"] [data-tone="live"] :is(.k-cook, .k-slip-line):first-child::before,
   [data-look="kitchen"] [data-phase="thinking"] .k-alfred-status::before,
   [data-look="kitchen"] [data-phase="filing"] .k-alfred-status::before {
     animation: kitchen-blink 1.6s ease-in-out infinite;
