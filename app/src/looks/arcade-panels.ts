@@ -1,7 +1,7 @@
 // Arcade's bar and its four panels. The results and the log take the board's place; Alfred and the
 // settings stand on the bar. Pure markup, as in arcade.ts.
 import type { Effort, Look, ReportWindow } from "../../../engine/src/api.ts";
-import { h, type VNode } from "../window/h.ts";
+import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
   type AlfredView,
@@ -54,6 +54,10 @@ export function options(
 /** One titled part of a ticket, or of a draft of one. */
 export const section = (title: string, className: string, ...content: VNode[]): VNode =>
   h("section", { key: title, class: className }, h("h3", null, title), content);
+
+/** How a done item is to be checked, right after its text. */
+export const howChecked = (check: string | null): Child =>
+  check && [" ", h("span", { class: "arc-check" }, `Check: ${check}`)];
 
 export function panel(view: View, act: Act): VNode | null {
   switch (view.panel) {
@@ -309,12 +313,7 @@ const draftCard = ({ id, title, goal, reasoning, done }: DraftView): VNode =>
             "li",
             { key: item.id, class: "arc-item" },
             box("none"),
-            h(
-              "p",
-              null,
-              item.text,
-              item.check && h("span", { class: "arc-check" }, `Check: ${item.check}`),
-            ),
+            h("p", null, item.text, howChecked(item.check)),
           ),
         ),
       ),

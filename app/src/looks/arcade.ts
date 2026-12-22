@@ -16,7 +16,7 @@ import {
   type WhyView,
 } from "../window/view.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
-import { bar, options, panel, press, section } from "./arcade-panels.ts";
+import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 
 export const arcade: LookModule = {
   id: "arcade",
@@ -358,6 +358,7 @@ function sections({ goal, reasoning, done }: TicketView): VNode | null {
 
 function doneRow({ id, text, check, proof }: DoneRow): VNode {
   const state = proof?.state ?? "none";
+  const checked = howChecked(check);
   return h(
     "li",
     { key: id, class: "arc-item", "data-testid": IDS.done, "data-proof": state },
@@ -365,9 +366,8 @@ function doneRow({ id, text, check, proof }: DoneRow): VNode {
     h(
       "div",
       null,
-      h("p", null, text),
-      proof && h("p", { class: `arc-proof arc-proof-${state}` }, proof.text),
-      check && h("p", { class: "arc-check" }, `Check: ${check}`),
+      h("p", null, text, !proof && checked),
+      proof && h("p", { class: `arc-proof arc-proof-${state}` }, proof.text, checked),
     ),
   );
 }
