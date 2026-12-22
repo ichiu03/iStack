@@ -19,14 +19,23 @@ function known({ board, agents }: State): [string, string][] {
 
 const escaped = (id: string) => id.replace(/[^\w-]/g, "\\$&");
 
+/** The ids to put in words: not one that is a plain word already, such as "codex". */
+const rawIds = (state: State) => known(state).filter(([id]) => /[-/\d]/.test(id));
+
+const named = (text: string, id: string, name: string) =>
+  text.replace(new RegExp(`(?<![\\w/-])${escaped(id)}(?![\\w/-])`, "g"), name);
+
 /** The text with each id it holds in words; a path or branch around one becomes "…". */
-export function plainText(state: State, text: string): string {
-  return known(state).reduce((said, [id, name]) => {
-    if (!/[-/\d]/.test(id)) return said; // a plain word already, such as "codex"
-    const whole = new RegExp(`(?<![\\w/-])${escaped(id)}(?![\\w/-])`, "g");
-    return said.replace(whole, name).replace(new RegExp(`\\S*${escaped(id)}\\S*`, "g"), "…");
-  }, text);
-}
+export const plainText = (state: State, text: string): string =>
+  rawIds(state).reduce(
+    (said, [id, name]) =>
+      named(said, id, name).replace(new RegExp(`\\S*${escaped(id)}\\S*`, "g"), "…"),
+    text,
+  );
+
+/** A full log with each id in words and its paths as they are; quick enough for a long one. */
+export const plainLog = (state: State, log: string): string =>
+  rawIds(state).reduce((said, [id, name]) => named(said, id, name), log);
 
 /** The model a ticket is worked on with, and its effort: "Opus 5.5, low effort". */
 export function modelLine({ run, model, route }: BoardTicket): string | null {

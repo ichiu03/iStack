@@ -36,6 +36,15 @@ describe("a run's full log", () => {
     expect(`${second}\n`).toBe(line);
   });
 
+  it("still opens once the run ended, and is the new one after another starts", async () => {
+    const before = boardWith(await logFile("why it stopped\n"));
+    const ended = logPaths({ tickets: [{ ...KEY, run: null }] } as unknown as Board, before);
+    expect(await readRunLog(ended, KEY)).toBe("why it stopped\n");
+    const log = await logFile("again\n");
+    const again = { tickets: [{ ...KEY, run: { attempt: { log } } }] } as unknown as Board;
+    expect(await readRunLog(logPaths(again, ended), KEY)).toBe("again\n");
+  });
+
   it("is refused for a ticket the board gave no log, and for a link to another file", async () => {
     const real = await logFile("secret\n");
     const paths = boardWith(real);

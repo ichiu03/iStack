@@ -91,13 +91,14 @@ handle("look:get", async () => engine.getLook(await url()));
 handle("look:set", async (look: Look) => engine.putLook(await url(), look));
 handle("ledger:results", async (window: ReportWindow) => engine.getResults(await url(), window));
 
-// What the last board the engine gave lets the window reach: its pull requests and its runs' logs.
+// What the last board the engine gave lets the window reach: its pull requests and its runs' logs,
+// which stay readable once a run ends: that is when its log says why.
 let pulls = new Set<string>();
 let logs = new Map<string, string>();
 handle("conductor:board", async () => {
   const board = await engine.getBoard(await url());
   pulls = new Set(pullLinks(board));
-  logs = logPaths(board);
+  logs = logPaths(board, logs);
   return board;
 });
 handle("conductor:log", async (key: TicketKey) => readRunLog(logs, key));

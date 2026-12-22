@@ -102,12 +102,11 @@ function why(ticket: BoardTicket, state: State): WhyView | null {
 
 function ticketView(ticket: BoardTicket, state: State, now: number): TicketView {
   const { because, latest, note, actions } = stand(ticket, state, now);
-  const { goal, reasoning, text } = ticket.brief;
+  const { goal, reasoning, text } = ticket.brief; // the engine gives `text` when a section is missing
   return {
     ...{ id: idOf(ticket), number: `#${ticket.number}`, title: ticket.title },
     ...{ category: ticket.category, where: LABELS[ticket.category], goal, reasoning },
-    done: doneRows(ticket, state),
-    text: goal || reasoning || ticket.brief.done.length ? null : text,
+    ...{ done: doneRows(ticket, state), text },
     ...{ because, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     ...{ actions: buttons(actions), busy: state.busy.has(idOf(ticket)) },
   };
@@ -140,11 +139,17 @@ export function noticeOf(
   return { kind: "off", notice: error(`Automatic reviews are off: ${because}`, null) };
 }
 
+/** The engine's status; else, until the first check of GitHub ends, that an empty board may be early. */
+function statusOf({ status, board, sync }: State): View["status"] {
+  if (status || !board || board.tickets.length || sync.at !== null || sync.error) return status;
+  return { state: "connecting", text: "Checking GitHub for tickets…" };
+}
+
 export function buildView(state: State, part: ReturnType<AlfredPart["view"]>, now: number): View {
   const ticket = selectedTicket(state);
   const title = ticket ? `#${ticket.number} log` : "Log";
   return {
-    ...{ look: state.look, status: state.status, notice: noticeOf(state)?.notice ?? null },
+    ...{ look: state.look, status: statusOf(state), notice: noticeOf(state)?.notice ?? null },
     groups: groups(state, now),
     ticket: ticket && ticketView(ticket, state, now),
     panel: state.panel,
