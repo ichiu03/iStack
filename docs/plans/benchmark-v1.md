@@ -342,6 +342,11 @@ repeats.
 - `research_notes/iStack software factory landscape/08_measurement_benchmarks.md`
 
 ## Log
+- 2026-12-22: Four cases replaced (`conductor-approval-2`, `conductor-routing-2`,
+  `conductor-store-2`, `port-flake-2`; the old ones are in `bench/golden/retired/`). Their suites
+  held a known flaky test, "switching a fresh store to WAL > waits out another process's write lock
+  instead of failing", which could fail correct work. It is now in their `flaky_tests`. It is the
+  likely cause of the unexplained `conductor-routing` failure of 2026-12-19 below.
 - 2026-12-21: The reviewer is wired in (#96): a run's attempts that pass every other check get the
   verdict of the reviewer that judges real PRs, given the ticket, the diff and the code, blind to
   the arm (`engine/src/bench/judge.ts`; architecture, "Benchmark runs"). The smoke run's cap now

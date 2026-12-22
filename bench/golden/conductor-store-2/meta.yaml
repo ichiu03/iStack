@@ -1,0 +1,32 @@
+# A frozen golden case: see bench/golden/README.md. Never edit it; a fix makes a new case id.
+id: conductor-store-2
+source_pr: 16
+source_issue: 14
+base_commit: ce1ad44a848a785b5601feceeb53ace847efc764
+fix_commit: 88e1bf9851bc9e286aaa4be9b7cf674deebd8c8e
+type: feature
+risk: medium
+size: M
+complexity: unlabelled
+frozen: 2026-12-22
+hidden_tests:
+  - node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts
+# The PR's test files at its head commit 345d4a51e4b7ded3a7d90d1ff758d9604ef75eb0, moved under test/__golden__/ with
+# their paths rewritten to point back to where they were; any other change is in notes.
+hidden_test_sources:
+  - engine/test/conductor-concurrency.test.ts -> test/__golden__/conductor-concurrency.test.ts
+  - engine/test/conductor-route.test.ts -> test/__golden__/conductor-route.test.ts
+  - engine/test/conductor-store.test.ts -> test/__golden__/conductor-store.test.ts
+  - test-support/github-fake.ts -> test/__golden__/github-fake.ts (test helper)
+# Left out of the base suite runs: a timing test that times out on a busy machine, and a test whose
+# helper fails under load (see notes).
+flaky_tests:
+  - voice-mode.sh and the engine writing at almost the same moment keep both lines
+  - switching a fresh store to WAL > waits out another process's write lock instead of failing
+ticket_edit: appended an "Interfaces" section naming the modules, exports, routes and settings the hidden tests use
+left_out:
+  - app/test/engine-client.test.ts and engine/test/server.test.ts (the PR's versions already pass at the base commit)
+  - e2e/app.spec.ts (Playwright, one line)
+notes:
+  - Replaces conductor-store (bench/golden/retired/), same commits and ticket. engine/test/conductor-concurrency.test.ts has the old copy at the fix, and in the hidden tests. Its lock holder opens SQLite with no busy timeout, so under load its COMMIT can fail as locked and the test fails whatever the attempt did (a38dce6 fixed it on main). So that test is in flaky_tests.
+  - The hidden copy of that test still runs, with a38dce6's fix to its helper (`{ timeout: 10_000 }` and the comment on it), the only change to hidden-tests.patch.

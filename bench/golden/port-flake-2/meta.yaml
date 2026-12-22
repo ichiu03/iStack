@@ -1,0 +1,28 @@
+# A frozen golden case: see bench/golden/README.md. Never edit it; a fix makes a new case id.
+id: port-flake-2
+source_pr: 56
+source_issue: 52
+base_commit: 5fc68c30d70b08643bbca0f9a780e03235757912
+fix_commit: d70c805c6a4b3d462347c01042387184ca3b6eb1
+type: bugfix
+risk: medium
+size: S
+complexity: low
+frozen: 2026-12-22
+hidden_tests:
+  - node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts
+# The PR's test files at its head commit 20b0718c57bd9757975c4ffab180fe37a1cc49f6, moved under test/__golden__/ with
+# their paths rewritten to point back to where they were; any other change is in notes.
+hidden_test_sources:
+  - app/test/free-port.test.ts -> test/__golden__/free-port.test.ts
+  - app/test/probe-stall.test.ts -> test/__golden__/probe-stall.test.ts
+# Left out of the base suite runs: a timing test that times out on a busy machine, and a test whose
+# helper fails under load (see notes).
+flaky_tests:
+  - voice-mode.sh and the engine writing at almost the same moment keep both lines
+  - switching a fresh store to WAL > waits out another process's write lock instead of failing
+ticket_edit: none
+left_out:
+notes:
+  - The hidden tests encode the PR's diagnosis (test-support/helpers.ts `freePort` and the probe in app/src/engine-client.ts). A fix of the flake elsewhere fails them. Fixing `freePort` changes a test helper, which the test-change guard treats as a test change.
+  - Replaces port-flake (bench/golden/retired/), same commits and ticket. engine/test/conductor-concurrency.test.ts has the old copy at the base, where attempts start (the fix has the corrected one). Its lock holder opens SQLite with no busy timeout, so under load its COMMIT can fail as locked and the test fails whatever the attempt did (a38dce6 fixed it on main). So that test is in flaky_tests.

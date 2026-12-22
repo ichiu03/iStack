@@ -74,7 +74,8 @@ process calls the engine.
   "Benchmark container".
 - `bench/golden/<id>/`: the golden set, frozen tickets from this repo's history with their PR's
   tests held back (`hidden-tests.patch`); the format is in `bench/golden/README.md`. No test
-  runner, lint or duplicate check reads it.
+  runner, lint or duplicate check reads it. `bench/golden/retired/` keeps replaced cases, which
+  nothing runs.
 - `app/src/`: the Electron app. `main.ts` (main process), `engine-client.ts` (find, start and call
   the engine), `preload.cts` (exposes `window.istack`), `bridge.ts` (that bridge's types),
   `renderer.ts` (the window's script), `approvals.ts` (the approval view, loaded by
