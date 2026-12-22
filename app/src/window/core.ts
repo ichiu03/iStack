@@ -13,6 +13,7 @@ import {
   SELECTED,
   type Shortcut,
 } from "./core-focus.ts";
+import { plainLog } from "./core-names.ts";
 import { stand } from "./core-stand.ts";
 import {
   firstState,
@@ -133,7 +134,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       .log(ticket)
       .catch((error) => `Couldn't open the log: ${problem(error)}`);
     if (selectedTicket(state)?.number !== ticket.number) return; // another ticket was opened meanwhile
-    state.log = text || "Nothing in the log yet.";
+    state.log = plainLog(state, text) || "Nothing in the log yet.";
     draw();
   }
 

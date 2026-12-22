@@ -34,7 +34,7 @@ and `layout` find things only by the ids in `app/src/window/view.ts` and run onc
 | J, K, A, S and Z; the shortcuts do nothing while typing or on a ticket not waiting | `keys.spec.ts`: J and K move…; the keys are text while typing… |
 | screenshots, light and dark, all legible | `layout.spec.ts`: text is at least 4.5:1 on what is behind it, in every state shown. The looks replace light and dark. |
 | **`e2e/dispatch.spec.ts`** | |
-| Run starts an approved ticket, shows its log, then shows it in review | `tickets.spec.ts`: Start work starts a ticket approved before; and for the log and the review, one approval starts one run, across an engine restart, and it ends as a pull request |
+| Run starts an approved ticket, shows its log, then shows it in review | `panels.spec.ts`: Start work starts a ticket approved before; `tickets.spec.ts`: one approval starts one run, across an engine restart, and it ends as a pull request |
 | **`e2e/evidence.spec.ts`** | |
 | a PR's criteria, proof, gates and result, PR text as text | `panels.spec.ts`: a ready ticket shows each done item's proof; `tickets.spec.ts`: what an issue says is shown as text. The window has no separate evidence page, so gates show only through whether a ticket is ready. |
 | a PR whose CI failed shows not done, with the reason | `app/test/core-view.test.ts`: says a ready ticket wasn't reviewed, and that its checks failed |

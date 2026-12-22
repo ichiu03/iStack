@@ -588,6 +588,16 @@ test("a cancelled request says when one of its tickets may already be on GitHub"
   expect(shown.alfred).toMatchObject({ phase: "cancelled", error });
 });
 
+test("Cancel while he changes the drafts keeps them, and they can still be filed", async () => {
+  await drafted(draft("Fast search"));
+  await say("Make it smaller");
+  expect(shown.alfred).toMatchObject({ phase: "thinking", canCancel: true, canFile: false });
+  await press({ do: "cancelAlfred" });
+  expect(shown.alfred).toMatchObject({ phase: "drafted", canFile: true, error: null });
+  expect(shown.alfred.drafts.map(({ title }) => title)).toEqual(["Fast search"]);
+  expect(shown.alfred.messages.map(({ text }) => text)).not.toContain("Make it smaller");
+});
+
 /** The request the engine holds was cancelled, once. */
 function expectCancelled() {
   expect(fake.sent("alfredCancel")).toEqual([{ request: fake.state.request }]);

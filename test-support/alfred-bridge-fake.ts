@@ -124,6 +124,11 @@ export class FakeAlfred implements AlfredBridge {
   async alfredCancel({ request }: AlfredCancel) {
     this.calls.push({ route: "alfredCancel", body: { request } });
     this.#current(request, ["thinking", "asking", "drafted", "failed"]);
+    const { phase, drafts, messages } = this.state;
+    // While he changes drafts, only the change is dropped.
+    if (phase === "thinking" && drafts.length) {
+      return this.#set({ phase: "drafted", messages: messages.slice(0, -1) });
+    }
     return this.#set({ phase: "cancelled", question: null, error: null });
   }
 
