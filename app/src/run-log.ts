@@ -9,9 +9,16 @@ export const LOG_BYTES = 512 * 1024;
 
 const keyOf = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 
-/** Each ticket's log on this board. */
-export const logPaths = ({ tickets }: Pick<Board, "tickets">): Map<string, string> =>
-  new Map(tickets.flatMap((one) => (one.run ? [[keyOf(one), one.run.attempt.log] as const] : [])));
+/** Each ticket's log on this board; one with no run now keeps its log from `before`. */
+export const logPaths = (
+  { tickets }: Pick<Board, "tickets">,
+  before = new Map<string, string>(),
+): Map<string, string> => {
+  const now = tickets.flatMap((one) =>
+    one.run ? [[keyOf(one), one.run.attempt.log] as const] : [],
+  );
+  return new Map([...before, ...now]);
+};
 
 /** The end of the ticket's log, from its first whole line; throws for a ticket with none. */
 export async function readRunLog(paths: Map<string, string>, key: TicketKey): Promise<string> {
