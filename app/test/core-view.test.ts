@@ -309,6 +309,7 @@ describe("results and settings", () => {
     expect(synced).toBe("Checked GitHub 2 minutes ago");
     expect(toggles.map((one) => [one.label, one.hint])).toEqual([
       ["Voice mode", null], // not read yet
+      ["Merge by itself", null],
       ["Claude Code", "Takes work"],
       ["Codex", "Not connected yet"],
     ]);
