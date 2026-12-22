@@ -1,39 +1,52 @@
 // What the preload script exposes to the window as `window.istack`. Types only: the sandboxed
 // preload can't load local modules at run time.
 import type {
-  AgentSwitches,
-  ApprovalQueue,
-  Attempt,
+  AgentSwitch,
+  ApprovedTicket,
+  Board,
   Effort,
   EffortSetting,
   EvidencePage,
+  Look,
+  LookSetting,
   ReportWindow,
+  Results,
   ReviewsState,
   RoutedTicket,
-  Runs,
   Settings,
   TicketKey,
   Voice,
 } from "../../engine/src/api.ts";
-import type { EngineConnection, LedgerView } from "./engine-client.ts";
+import type { EngineConnection } from "./engine-client.ts";
+import type { AlfredBridge } from "./window/alfred.ts";
 
 export type ConnectionState = ({ ok: true } & EngineConnection) | { ok: false; error: string };
 
-export interface IstackBridge {
+/** An agent's switch, with its name in plain words ("Claude Code"). */
+export interface NamedSwitch extends AgentSwitch {
+  label: string;
+}
+
+export interface IstackBridge extends AlfredBridge {
   connection(): Promise<ConnectionState>;
   getSettings(): Promise<Settings>;
   setVoice(voice: Voice): Promise<Settings>;
-  getAgents(): Promise<AgentSwitches>;
-  setAgent(name: string, enabled: boolean): Promise<AgentSwitches>;
+  getAgents(): Promise<NamedSwitch[]>;
+  setAgent(name: string, enabled: boolean): Promise<NamedSwitch[]>;
   getEffort(): Promise<EffortSetting>;
   setEffort(effort: Effort): Promise<EffortSetting>;
-  ledgerReport(window: ReportWindow): Promise<LedgerView>;
-  /** The conductor's approval queue. */
-  queue(): Promise<ApprovalQueue>;
-  /** Syncs GitHub's triage issues, routes them, then answers the queue. */
-  sync(): Promise<ApprovalQueue>;
-  /** `version` is the route version the queue showed for it (WaitingTicket). */
-  approve(key: TicketKey, version: string): Promise<RoutedTicket>;
+  getLook(): Promise<LookSetting>;
+  setLook(look: Look): Promise<LookSetting>;
+  results(window: ReportWindow): Promise<Results>;
+  /** Everything the window shows of the conductor's repo. */
+  board(): Promise<Board>;
+  /** Syncs GitHub's triage issues and routes them. */
+  sync(): Promise<void>;
+  /**
+   * Approves and starts the work once its undo time has gone (`start.at`). `version` is the one the
+   * board showed.
+   */
+  approve(key: TicketKey, version: string): Promise<ApprovedTicket>;
   unapprove(key: TicketKey): Promise<RoutedTicket>;
   /** `model` is a key under the agent's `models:`, e.g. "default". */
   reassign(key: TicketKey, agent: string, model: string): Promise<RoutedTicket>;
@@ -42,17 +55,17 @@ export interface IstackBridge {
   requeue(key: TicketKey): Promise<RoutedTicket>;
   /** Sends a stopped ticket back for another AI review of its open PR. */
   reviewAgain(key: TicketKey): Promise<RoutedTicket>;
+  /** Starts a worker on an approved ticket that has no start of its own. */
+  dispatch(key: TicketKey): Promise<void>;
   /** Ends a pause of automatic reviews. */
   resumeReviews(): Promise<ReviewsState>;
-  /** Layer 6's done check on PR `pr` of the engine's repo, as the evidence page shows it. */
+  /** The done check on PR `pr` of the engine's repo. */
   evidence(pr: number): Promise<EvidencePage>;
-  /** Starts a worker on an approved ticket. */
-  dispatch(key: TicketKey): Promise<Attempt>;
-  /** The running and in-review tickets, with their log tails. */
-  runs(): Promise<Runs>;
+  /** The end of the log of the ticket's last run, as the last board read has it. */
+  log(key: TicketKey): Promise<string>;
 }
 
-/** IPC channels between preload and main, one per bridge method. */
+/** IPC channels between preload and main, one per bridge method but for the ticket decisions. */
 export type Channel =
   | "engine:connection"
   | "settings:get"
@@ -61,10 +74,15 @@ export type Channel =
   | "agents:set"
   | "effort:get"
   | "effort:set"
-  | "ledger:report"
-  | "conductor:queue"
+  | "look:get"
+  | "look:set"
+  | "ledger:results"
+  | "conductor:board"
   | "conductor:sync"
   | "conductor:decide"
   | "conductor:resume"
+  | "conductor:log"
   | "evidence:get"
-  | "conductor:runs";
+  | "alfred:get"
+  | "alfred:write"
+  | "alfred:dictate";
