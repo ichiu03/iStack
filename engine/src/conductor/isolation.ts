@@ -36,8 +36,18 @@ export const hardened = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
   GIT_TERMINAL_PROMPT: "0",
 });
 
-/** On every git command the engine runs: no hooks, no fsmonitor, only local and HTTPS remotes. */
+/**
+ * No `git maintenance` after a fetch: git detaches it, so it outlives the command, and one still
+ * writing in a throwaway repo's `.git` makes deleting that folder fail (ENOTEMPTY).
+ */
+export const NO_MAINTENANCE = ["-c", "maintenance.auto=false"];
+
+/**
+ * On every git command the engine runs: no hooks, no fsmonitor, no background maintenance, only
+ * local and HTTPS remotes.
+ */
 export const SAFE = [
+  ...NO_MAINTENANCE,
   ...["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"],
   ...["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"],
   ...["-c", "protocol.https.allow=always"],
