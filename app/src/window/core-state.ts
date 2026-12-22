@@ -31,6 +31,11 @@ export interface State {
   selected: string | null;
   panel: Panel | null;
   whyOpen: boolean;
+  /**
+   * A ticket on its way through routing again: the board leaves it out until it is routed, so it is
+   * shown as it was, and the selection doesn't jump to a ticket the user didn't choose.
+   */
+  held: BoardTicket | null;
   /** Tickets with a write on its way. */
   busy: Set<string>;
   /** A write that failed, until the user dismisses it. */
@@ -56,12 +61,18 @@ export interface State {
 export const firstState = (): State => ({
   ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false },
   status: { state: "connecting", text: "Connecting to the engine…" },
-  ...{ busy: new Set(), failed: null, last: null, sentBack: null, proofs: new Map() },
+  ...{ held: null, busy: new Set(), failed: null, last: null, sentBack: null, proofs: new Map() },
   results: { window: "30d", read: null, error: null },
   ...{ voice: null, agents: [], effort: null, saving: false, settingsError: null },
   sync: { at: null, running: false, error: null },
   ...{ log: "Loading…", noAlfred: null },
 });
+
+/** The board with the held ticket still on it. */
+export function withHeld(board: Board, held: BoardTicket | null): Board {
+  const there = !held || board.tickets.some((one) => idOf(one) === idOf(held));
+  return there ? board : { ...board, tickets: [...board.tickets, held] };
+}
 
 export const idOf = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 

@@ -1,7 +1,7 @@
 // The window's core: it asks the engine, keeps what the user is in the middle of, and draws the
 // chosen look. Every change goes through the engine, and the board it answers next is what shows,
 // so a refused change shows the ticket as it really is. See view.ts for what a look gets.
-import type { BoardTicket, Effort, Look, Voice } from "../../../engine/src/api.ts";
+import type { Board, BoardTicket, Effort, Look, Voice } from "../../../engine/src/api.ts";
 import type { IstackBridge } from "../bridge.ts";
 import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
@@ -13,7 +13,15 @@ import {
   SELECTED,
   type Shortcut,
 } from "./core-focus.ts";
-import { firstState, idOf, type ProofRead, problem, proofKey, type State } from "./core-state.ts";
+import {
+  firstState,
+  idOf,
+  type ProofRead,
+  problem,
+  proofKey,
+  type State,
+  withHeld,
+} from "./core-state.ts";
 import { buildView, listed, noticeOf, selectedTicket } from "./core-view.ts";
 import { render } from "./h.ts";
 import { IDS, type Intent, type Panel, type TicketAction, type View } from "./view.ts";
@@ -49,22 +57,22 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   // --- Reading
 
+  function keepBoard(board: Board): void {
+    state.board = withHeld(board, state.held);
+    state.status = null;
+    // From the first check of GitHub on, the ticket on show stays when others come before it.
+    const ticket = selectedTicket(state);
+    if (ticket && (state.sync.at || state.sync.error)) state.selected = idOf(ticket);
+  }
+
   let reads = 0;
   /** Reads the board; an answer overtaken by a later read is dropped. */
   async function refresh(): Promise<void> {
     const read = ++reads;
-    try {
-      const board = await bridge.board();
-      if (read !== reads) return;
-      state.board = board;
-      state.status = null;
-      // Now chosen, so it stays on show when its place in the list changes.
-      const ticket = selectedTicket(state);
-      state.selected = ticket && idOf(ticket);
-    } catch {
-      if (read !== reads) return;
-      state.status = { state: "lost", text: "Can't reach the engine. Trying again…" };
-    }
+    const board = await bridge.board().catch(() => null);
+    if (read !== reads) return;
+    if (board) keepBoard(board);
+    else state.status = { state: "lost", text: "Can't reach the engine. Trying again…" };
     draw();
   }
 
@@ -93,7 +101,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const text = await bridge
       .log(ticket)
       .catch((error) => `Couldn't open the log: ${problem(error)}`);
-    if (idOf(ticket) !== state.selected) return; // another ticket was opened meanwhile
+    if (selectedTicket(state)?.number !== ticket.number) return; // another ticket was opened meanwhile
     state.log = text || "Nothing in the log yet.";
     draw();
   }
@@ -151,7 +159,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   const tryAgain = async (ticket: BoardTicket) => {
-    if (await write(ticket, "try again", () => bridge.requeue(ticket))) await sync();
+    const again = async () => {
+      state.held = ticket;
+      await bridge.requeue(ticket);
+      await sync(); // which routes it; a failure shows as one of GitHub's
+    };
+    await write(ticket, "try again", () =>
+      again().finally(() => {
+        state.held = null;
+      }),
+    );
   };
 
   const actions: Record<TicketAction, (ticket: BoardTicket) => unknown> = {
@@ -170,6 +187,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     async undo(ticket) {
       state.last = null;
+      if (state.panel === "alfred") showPanel(null); // it was asking what to change
       if (ticket.state === "approved") await write(ticket, "undo", () => bridge.unapprove(ticket));
       else await tryAgain(ticket);
     },
@@ -326,7 +344,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   function move(by: 1 | -1): void {
     const all = listed(state.board).map(idOf);
-    const next = all[all.indexOf(state.selected ?? "") + by];
+    const ticket = selectedTicket(state);
+    const next = ticket && all[all.indexOf(idOf(ticket)) + by];
     if (!next) return;
     select(next);
     focus.to(SELECTED);
