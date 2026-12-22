@@ -33,7 +33,7 @@ export const arcade: LookModule = {
         "main",
         { class: "arc-stage" },
         h("div", { class: "arc-post arc-post-left", "aria-hidden": "true" }),
-        view.ticket ? board(view.ticket, view.panel, act) : nothing(),
+        view.ticket ? board(view.ticket, view.panel, act) : nothing(view),
         h("div", { class: "arc-post arc-post-right", "aria-hidden": "true" }),
         view.panel && ON_BOARD.has(view.panel) ? panel(view, act) : null,
       ),
@@ -85,6 +85,9 @@ function alerts({ status, notice }: View, act: Act): VNode | null {
   );
 }
 
+/** Nobody can say yet who is where: there is no ticket, and the engine's status says why. */
+const unknown = ({ status, ticket }: View): boolean => status !== null && ticket === null;
+
 const NOBODY: Record<Category, string> = {
   needs_yes: "All caught up",
   working: "Nobody at work",
@@ -121,13 +124,15 @@ function building(group: Group, lit: boolean, view: View, act: Act): VNode {
       group.label,
       h("span", { class: "arc-count", "data-testid": IDS.groupCount }, group.count),
     ),
-    shipped ? shelves(group, act) : crowd(group, act),
+    shipped ? shelves(group, view, act) : crowd(group, view, act),
     shipped && resultsButton(view.panel === "results", act),
   );
 }
 
-function crowd({ category, cards }: Group, act: Act): VNode {
-  if (!cards.length) return h("p", { class: "arc-nobody" }, NOBODY[category]);
+function crowd({ category, cards }: Group, view: View, act: Act): VNode | null {
+  if (!cards.length) {
+    return unknown(view) ? null : h("p", { class: "arc-nobody" }, NOBODY[category]);
+  }
   return h(
     "ul",
     { class: "arc-crowd" },
@@ -185,7 +190,7 @@ const words = (card: Card): VNode[] => [
 
 const SHELVES = 3;
 
-function shelves({ category, cards, count }: Group, act: Act): VNode {
+function shelves({ category, cards, count }: Group, view: View, act: Act): VNode {
   const spare = Math.max(0, SHELVES - cards.length);
   return h(
     "ul",
@@ -210,7 +215,7 @@ function shelves({ category, cards, count }: Group, act: Act): VNode {
           class: count > cards.length ? "arc-shelf arc-coins" : "arc-shelf",
           "aria-hidden": count ? "true" : null,
         },
-        !count && i === 0 && h("span", { class: "arc-bare" }, NOBODY[category]),
+        !count && i === 0 && !unknown(view) && h("span", { class: "arc-bare" }, NOBODY[category]),
       ),
     ),
   );
@@ -228,8 +233,8 @@ const resultsButton = (open: boolean, act: Act): VNode =>
     open ? "Close results" : "See results",
   );
 
-/** The board before there is any ticket. */
-const nothing = (): VNode =>
+/** The board without a ticket: there are none, or the engine's status says why none shows. */
+const nothing = ({ status }: View): VNode =>
   h(
     "div",
     { class: "arc-board arc-nothing" },
@@ -237,9 +242,11 @@ const nothing = (): VNode =>
     h(
       "div",
       null,
-      h("p", { class: "arc-title" }, "No tickets yet"),
-      h("p", null, "Tell Alfred what you want in the bar below. He writes the ticket with you,"),
-      h("p", null, "and no work starts until you say yes."),
+      h("p", { class: "arc-title" }, status ? status.text : "No tickets yet"),
+      !status && [
+        h("p", null, "Tell Alfred what you want in the bar below. He writes the ticket with you,"),
+        h("p", null, "and no work starts until you say yes."),
+      ],
     ),
   );
 

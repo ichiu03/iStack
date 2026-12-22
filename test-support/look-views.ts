@@ -96,6 +96,9 @@ const CARDS = {
   shipped: [card(3, "Show the date on each item", "Shipped")],
 };
 
+const NONE: typeof CARDS = { needs_yes: [], working: [], ready: [], shipped: [] };
+const status = (text: string) => ({ state: "connecting" as const, text });
+
 const LABELS = {
   ...{ needs_yes: "Needs your yes", working: "Working", ready: "Ready to check" },
   shipped: "Shipped",
@@ -180,7 +183,20 @@ export function lookViews(look: Look): Record<string, View> {
     ready: view(look, { ticket: ready }),
     stopped: view(look, { ticket: stopped }),
     undo: view(look, { ticket: undo }),
-    empty: view(look, { ticket: null }, { needs_yes: [], working: [], ready: [], shipped: [] }),
+    empty: view(look, { ticket: null }, NONE),
+    connecting: view(look, { ticket: null, status: status("Connecting to the engine…") }, NONE),
+    firstCheck: view(look, { ticket: null, status: status("Checking GitHub for tickets…") }, NONE),
+    stuck: view(
+      look,
+      {
+        ticket: null,
+        status: {
+          state: "lost",
+          text: "Can't start the engine: port 4517 answers, but not as the engine the app started. Close what uses it, then open iStack again.",
+        },
+      },
+      NONE,
+    ),
     full: view(
       look,
       { ticket: { ...waiting, title: LONG } },

@@ -7,20 +7,23 @@ import {
   type DoneRow,
   IDS,
   type TicketView,
+  type View,
   type WhyView,
 } from "../window/view.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
 
-export function drawTicket(ticket: TicketView | null, act: Act): VNode {
+export function drawTicket({ ticket, status }: View, act: Act): VNode {
   if (!ticket) {
+    // Either there are none, or the engine hasn't said yet, and then its status says so.
     return h(
       "section",
-      { key: "no-ticket", class: "k-ticket k-ticket-none", "aria-label": "No tickets" },
+      { key: "no-ticket", class: "k-ticket k-ticket-none", "aria-label": "Open ticket" },
       h(
         "div",
         { class: "k-ticket-paper" },
-        h("h1", null, "No orders yet"),
-        h("p", null, "Tell Alfred what you want in the bar below. He writes the ticket for you."),
+        h("h1", null, status ? status.text : "No orders yet"),
+        !status &&
+          h("p", null, "Tell Alfred what you want in the bar below. He writes the ticket for you."),
       ),
     );
   }
