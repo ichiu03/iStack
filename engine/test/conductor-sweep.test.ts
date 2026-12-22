@@ -4,7 +4,16 @@
 // each listed process has open, and kills only one with a path in a folder.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, linkSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -89,6 +98,17 @@ describe("sweep, with the real lsof", () => {
     const daemon = await holder(cwd, join(run, "held"), then);
     await expectKilled(run, daemon);
   });
+
+  it("kills a process in a folder reached through a link above it, as macOS's /var is", async () => {
+    const real = folder("istack-sweep-real-");
+    const run = join(real, "run");
+    mkdirSync(run);
+    writeFileSync(join(run, "held"), "x");
+    const link = join(folder("istack-sweep-link-"), "tmp");
+    symlinkSync(real, link);
+    const daemon = await holder(run, join(run, "held"));
+    await expectKilled(join(link, "run"), daemon);
+  });
 });
 
 describe("sweep, with a stand-in lsof", () => {
@@ -109,9 +129,12 @@ describe("sweep, with a stand-in lsof", () => {
     return sleeper;
   }
 
-  it("spares a process lsof lists by the folder but names only outside it", async () => {
+  it.each([
+    ["only outside it", () => "/elsewhere/y"],
+    ["only in a folder whose name starts with its name", (run: string) => `${run}x/y`],
+  ])("spares a process lsof lists by the folder but names %s", async (_, name) => {
     const run = folder("istack-sweep-run-");
-    const bystander = stand((pid) => `p${pid}\nn/elsewhere/y\n`);
+    const bystander = stand((pid) => `p${pid}\nn${name(run)}\n`);
     await expectSpared(run, bystander);
   });
 

@@ -103,9 +103,10 @@ async function isRealFolder(path: string): Promise<boolean> {
  * `/`, and lsof would list every process), and only on lsof's own answer (exit 0, or 1 for none),
  * never a timeout's partial one. And only a process that lsof, asked again by pid, names a path
  * in or below a folder for (holding): `+D` matches by device and inode, so it also lists a process
- * whose own file took the inode of one deleted there, or that holds a hard link to one. Answers
- * how many it killed. Best effort: a process that holds nothing there survives until runs get a
- * container.
+ * whose own file took the inode of one deleted there, or that holds a hard link to one. (macOS
+ * doesn't reuse inodes so, but its lsof may name a hard-linked file by the folder's link, and that
+ * process is killed.) Answers how many it killed. Best effort: a process that holds nothing there
+ * survives until runs get a container.
  */
 export async function sweep(dirs: string[], tree: number[] = []): Promise<number> {
   if (tree.length) signal(tree, "SIGKILL", tree);
@@ -143,8 +144,8 @@ const lsof = (args: string[]) =>
  * Those of `pids` with a file or folder open at or below one of `roots` (real paths), by the path
  * lsof names for each (a deleted file keeps its path, with ` (deleted)` after it). Outside a UTF-8
  * locale lsof writes each byte of a non-ASCII character as `\xNN`, so each folder also matches in
- * that form (lsofName). Control characters it escapes otherwise: a folder with one in its path
- * matches nothing, so a process there is spared, never killed.
+ * that form (lsofName). Control characters and backslashes it escapes otherwise: a folder with one
+ * in its path matches nothing, so a process there is spared, never killed.
  */
 async function holding(pids: number[], roots: string[]): Promise<number[]> {
   if (!pids.length) return [];

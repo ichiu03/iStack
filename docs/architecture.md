@@ -347,7 +347,8 @@ process calls the engine.
   Watched like a conductor run: live dollars from the stream, stopped at its time or dollar cap
   (SIGTERM to its tree, SIGKILL after 10 s). When claude ends, before anything is read or graded,
   the conductor's sweep (`sweep` in `claude-adapter.ts`) kills its tree and any process with a file open in
-  its clone, outbox or temp folders (lsof), so a daemon it left can't change what is graded.
+  its clone, outbox or temp folders (lsof, asked again by pid for the paths), so a daemon it left
+  can't change what is graded.
   Known gap: a daemon that leaves those folders and closes every file in them survives on macOS; on
   Linux each command's processes end with its sandbox. An
   attempt that can't start (say, the fix is reachable) gets a `kind: "error"` line in
@@ -780,7 +781,10 @@ process calls the engine.
   recorded process tree, then any process with a file open under the clone or temp folders
   (`lsof +D`; best effort), each passed only if it is still a real folder at its path (not a
   link, which could name `/`), and acting only on lsof's own answer (exit 0 or 1, never a
-  timeout's partial output, nor if a folder stopped being real while lsof ran). After a clean exit (code 0, no error result, not stopped), in this
+  timeout's partial output, nor if a folder stopped being real while lsof ran). `+D` matches by
+  device and inode, and Linux gives a deleted file's inode to the next new file, so it can list a
+  process with nothing there: only one that lsof, asked again by pid, names a path under a folder
+  for is killed. After a clean exit (code 0, no error result, not stopped), in this
   order, one run per mirror at a time:
   1. Snapshot (`harvest`): the clone's `.git` must still be the folder the engine made (same
      device and inode; a gitfile or another folder fails), its config byte-identical, none
