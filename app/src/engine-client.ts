@@ -3,7 +3,10 @@ import { readFile } from "node:fs/promises";
 import {
   type AgentSwitches,
   type AlfredState,
+  type AutoMergeSetting,
   type Board,
+  type CatchUpAnswer,
+  type CatchUpReason,
   type Effort,
   type EffortSetting,
   ENGINE_NAME,
@@ -186,6 +189,21 @@ export const getNames = (url: string) => call<NamesSetting>(url, ROUTES.names);
 
 export const putNames = (url: string, names: string[]) =>
   call<NamesSetting>(url, ROUTES.names, { names });
+
+export const getAutoMerge = (url: string) => call<AutoMergeSetting>(url, ROUTES.autoMerge);
+
+export const putAutoMerge = (url: string, auto_merge: Voice) =>
+  call<AutoMergeSetting>(url, ROUTES.autoMerge, { auto_merge });
+
+/** The last catch-up report made. */
+export const getCatchUp = (url: string) => call<CatchUpAnswer>(url, ROUTES.catchUp);
+
+/** Makes a catch-up report: as the user asked, or as the app quits. */
+export const makeCatchUp = (url: string, reason: CatchUpReason) =>
+  call<CatchUpAnswer>(url, ROUTES.catchUp, { reason }, "POST");
+
+export const seenCatchUp = (url: string, id: string) =>
+  call<CatchUpAnswer>(url, ROUTES.catchUpSeen, { id }, "POST");
 
 export const getResults = (url: string, window: ReportWindow) =>
   call<Results>(url, `${ROUTES.ledgerResults}?window=${encodeURIComponent(window)}`);

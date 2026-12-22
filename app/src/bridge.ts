@@ -3,7 +3,9 @@
 import type {
   AgentSwitch,
   ApprovedTicket,
+  AutoMergeSetting,
   Board,
+  CatchUpAnswer,
   Effort,
   EffortSetting,
   EvidencePage,
@@ -41,6 +43,14 @@ export interface IstackBridge extends AlfredBridge {
   getNames(): Promise<NamesSetting>;
   /** Saves the whole list; answers it as the engine cleaned it. */
   setNames(names: string[]): Promise<NamesSetting>;
+  getAutoMerge(): Promise<AutoMergeSetting>;
+  setAutoMerge(on: Voice): Promise<AutoMergeSetting>;
+  /** The last report of what the user missed. */
+  catchUp(): Promise<CatchUpAnswer>;
+  /** Makes a new one, which can take half a minute. The one as the app quits is main's to ask for. */
+  makeCatchUp(): Promise<CatchUpAnswer>;
+  /** Tells the engine that the user has seen report `id`. */
+  seenCatchUp(id: string): Promise<CatchUpAnswer>;
   results(window: ReportWindow): Promise<Results>;
   /** Everything the window shows of the conductor's repo. */
   board(): Promise<Board>;
@@ -82,6 +92,11 @@ export type Channel =
   | "look:set"
   | "names:get"
   | "names:set"
+  | "auto-merge:get"
+  | "auto-merge:set"
+  | "catch-up:get"
+  | "catch-up:make"
+  | "catch-up:seen"
   | "ledger:results"
   | "conductor:board"
   | "conductor:sync"

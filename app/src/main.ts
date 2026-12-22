@@ -3,10 +3,13 @@
 import { type StdioOptions, spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { app, BrowserWindow, ipcMain, Menu, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, powerMonitor, shell } from "electron";
 import {
   type AgentSwitches,
+  type AutoMergeSetting,
   buildId,
+  type CatchUp,
+  type CatchUpAnswer,
   type Effort,
   engineLogPath,
   enginePort,
@@ -18,10 +21,11 @@ import {
 } from "../../engine/src/api.ts";
 import type { Channel, ConnectionState, NamedSwitch } from "./bridge.ts";
 import * as engine from "./engine-client.ts";
-import { pullLinks } from "./evidence-links.ts";
+import { pullLinks, reportLinks } from "./evidence-links.ts";
 import { isIssueUrl } from "./issue-link.ts";
 import { launchMode } from "./launch-mode.ts";
 import { logPaths, readRunLog } from "./run-log.ts";
+import { sessionEnd } from "./session-end.ts";
 
 // Built to dist/app/src/main.js; the repo root is three folders up.
 const root = resolve(import.meta.dirname, "../../..");
@@ -91,14 +95,37 @@ handle("look:get", async () => engine.getLook(await url()));
 handle("look:set", async (look: Look) => engine.putLook(await url(), look));
 handle("names:get", async () => engine.getNames(await url()));
 handle("names:set", async (names: string[]) => engine.putNames(await url(), names));
+
+/** Whether the engine merges by itself, as it last said: quitting can't wait to ask. */
+let autoMerge: Voice = "off";
+const keepAutoMerge = (setting: AutoMergeSetting) => {
+  autoMerge = setting.auto_merge;
+  return setting;
+};
+handle("auto-merge:get", async () => keepAutoMerge(await engine.getAutoMerge(await url())));
+handle("auto-merge:set", async (on: Voice) =>
+  keepAutoMerge(await engine.putAutoMerge(await url(), on)),
+);
+
+/** The last report of what the user missed that the window was given: its pull requests may open. */
+let report: CatchUp | null = null;
+const keepReport = (answer: CatchUpAnswer) => {
+  report = answer.report;
+  return answer;
+};
+handle("catch-up:get", async () => keepReport(await engine.getCatchUp(await url())));
+handle("catch-up:make", async () => keepReport(await engine.makeCatchUp(await url(), "requested")));
+handle("catch-up:seen", async (id: string) => engine.seenCatchUp(await url(), id));
 handle("ledger:results", async (window: ReportWindow) => engine.getResults(await url(), window));
 
 // What the last board the engine gave lets the window reach: its pull requests and its runs' logs,
 // which stay readable once a run ends: that is when its log says why.
+let repo = "";
 let pulls = new Set<string>();
 let logs = new Map<string, string>();
 handle("conductor:board", async () => {
   const board = await engine.getBoard(await url());
+  repo = board.repo;
   pulls = new Set(pullLinks(board));
   logs = logPaths(board, logs);
   return board;
@@ -127,10 +154,25 @@ ipcMain.handle("alfred:dictate" satisfies Channel, ({ sender }) => {
   return true;
 });
 
+/** The pages the window may open in the user's browser, and nothing else. */
+const opens = (target: string) =>
+  isIssueUrl(target) || pulls.has(target) || reportLinks(repo, report).includes(target);
+
 const mode = launchMode(process.env, process.platform);
 if (mode.accessory) app.setActivationPolicy("accessory");
 
+const ending = sessionEnd({
+  isOn: () => autoMerge === "on",
+  report: async () => engine.makeCatchUp(await url(), "session_end"),
+  hide: () => {
+    for (const window of BrowserWindow.getAllWindows()) window.hide();
+  },
+  quit: () => app.quit(),
+});
+app.on("before-quit", ending.quitting);
+
 app.whenReady().then(() => {
+  powerMonitor.on("shutdown", ending.shutdown); // macOS says so before it asks the app to quit
   const window = new BrowserWindow({
     ...{ width: 1280, height: 820, minWidth: 1100, minHeight: 720, useContentSize: true },
     title: "iStack",
@@ -146,7 +188,7 @@ app.whenReady().then(() => {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   // The window itself opens nothing; a ticket's GitHub issue or pull request goes to the browser.
   window.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (isIssueUrl(target) || pulls.has(target)) {
+    if (opens(target)) {
       shell.openExternal(target).catch((error: Error) => {
         console.error(`Couldn't open ${target} in the browser: ${error.message}`);
       });

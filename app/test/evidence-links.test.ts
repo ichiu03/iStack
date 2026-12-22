@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Board } from "../../engine/src/api.ts";
-import { isRepoLink, pullLinks } from "../src/evidence-links.ts";
+import type { Board, CatchUp } from "../../engine/src/api.ts";
+import { isRepoLink, pullLinks, reportLinks } from "../src/evidence-links.ts";
 
 const REPO = "owner/repo";
 const SITE = `https://github.com/${REPO}`;
@@ -49,5 +49,16 @@ describe("the links the window may open", () => {
     expect(pullLinks({ repo: REPO, tickets })).toEqual([`${SITE}/pull/5`, `${SITE}/pull/121`]);
     expect(pullLinks({ repo: "evil.example/a/b", tickets })).toEqual([]);
     expect(pullLinks({ repo: REPO, tickets: [{ pr: "5?x=1" }] as never })).toEqual([]);
+  });
+
+  it("are also a report's pull requests, by number alone, whatever its text and links say", () => {
+    const none = { merged: [], shipped: [], stopped: [], failed: [], working: [] };
+    const evil = "https://evil.example/";
+    const one = { number: 1, pr: 9, title: evil, why: evil, link: evil, pr_link: evil };
+    const report = { ...none, waiting: [one], working: [{ ...one, pr: null }], summary: evil };
+    const links = (repo: string) => reportLinks(repo, report as unknown as CatchUp);
+    expect(links(REPO)).toEqual([`${SITE}/pull/9`]);
+    expect(links("")).toEqual([]); // no board yet
+    expect(reportLinks(REPO, null)).toEqual([]);
   });
 });
