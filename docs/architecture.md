@@ -40,7 +40,10 @@ process calls the engine.
   `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
   issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
   the watch of those approvals), `start-rows.ts` (their `starts` table), `watch.ts` (the watches'
-  loop), `board.ts` (the one-page window's data), `cli.ts` (`pnpm conductor sync|route|check`).
+  loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
+  itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
+  `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
+  `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
@@ -158,6 +161,7 @@ process calls the engine.
     report formats, so they can't differ. A merge moves the ticket but doesn't mark the ledger
     (`pnpm ledger mark` does), so the two counts can differ until it is marked.
   - The look: `GET`/`PUT /settings/look`.
+  - Merging by itself and the catch-up report: their sections below. No window reads them yet.
   - Alfred's routes (`/alfred…`) are types only in `api.ts`; the engine answers them 404.
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
   runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
@@ -523,6 +527,8 @@ process calls the engine.
   medium. The engine refuses to write anything else (400).
 - `look=arcade|kitchen|midnight`: how the one-page window looks. Missing or other values read as
   midnight; the engine refuses to write anything else (400).
+- `auto_merge=on|off`: whether the engine merges by itself. Only a valid `on` turns it on; the
+  engine refuses to write anything else (400).
 - `agent.<name>=on|off`: the user's switch for a registry agent (`<name>` is its key in
   `.istack/agents.yaml`, e.g. `agent.codex=off`). Missing means the registry's `enabled`. The app
   never writes the registry: it is the project's shared default.
@@ -603,6 +609,7 @@ process calls the engine.
 - `ci_results` (migration 7), at most one per ticket in review: CI's finished result on its PR's
   `head`, noted while automatic reviews are off. `setState` drops it on every move too, so a new
   run's PR never shows an old PR's CI.
+- `merges`, `moves` and `catch_ups` (migration 8): "Merging by itself" and "Catch-up report" below.
 - GitHub: the conductor works on the `repo: owner/name` in `.istack/agents.yaml` (read by the
   engine at start and by `pnpm conductor` and `pnpm ledger record` per run), and every gh call,
   the ledger's included, names it with `-R`, so the folder gh runs in never matters. gh is
@@ -699,7 +706,7 @@ process calls the engine.
   | `needs_user` | `in_review` | the user's Review again, while its PR is open; or its PR merged (then `merged`, in one transaction) |
   | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, at high effort after a failed or killed run (4) |
   | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
-  | `in_review` | `merged` | the review watch saw its PR merged |
+  | `in_review` | `merged` | the review watch saw its PR merged, or the engine merged it itself |
   | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
 
   - `merged` is final. On engine restart, an orphaned `running` ticket goes back for approval;
@@ -1070,6 +1077,48 @@ process calls the engine.
   that the diff changes or that are files in the PR's copy (`linkablePaths`); others are shown
   unlinked. The criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
 - Proof: `docs/proof/reviewer-core/`.
+
+## Merging by itself
+- `GET`/`PUT /settings/auto-merge` (`auto_merge` in the settings file, off by default). While it is on,
+  `Merges` (`conductor/merges.ts`) looks at the store every 5 s for tickets in review whose PR a
+  finished review shipped. It asks GitHub only about one it never looked at, one reviewed again
+  since, or one due another look.
+- `readiness` reads everything from GitHub then: the done check (`evidence`), the default branch, and
+  last the PR. It merges only if all of this holds: the PR is open, not a draft, from the branch the
+  ticket's run opened it on, into the default branch, its head is the one the review shipped and the
+  done check read, the guard passed (not merely for want of `tests-approved`), the done check
+  passed, and GitHub says `MERGEABLE` with `CLEAN` or `HAS_HOOKS`. `UNSTABLE` (a check that isn't
+  required fails or still runs) waits too. The done check's flags, such as a criterion without
+  proof, don't hold a merge up; the report shows them. Nor does the ticket's risk.
+- So nothing is merged while automatic reviews are off or paused. The setting's answer says so
+  (`held`).
+- The command is `gh pr merge <n> --merge --match-head-commit <head> -R <repo>`: never `--admin` or
+  `--auto`, and no labels. The branch is left alone.
+- Off means off: the setting is read again, the merge claimed and gh started under the settings
+  file's lock, so once a write of `off` has ended no merge starts.
+- Once: a merge is written in `merges` (migration 8, one row per PR) as `merging` in the claim's
+  transaction, before gh is asked. From then on only what GitHub shows of the PR ends it, whichever
+  engine looks and whatever gh said: merged at that commit is `merged` for good and moves the
+  ticket; still open is `waiting` only when GitHub surely refused, or 2 minutes after it was asked
+  (gh is killed after 1). So a crash or a timeout after GitHub took it never asks twice.
+- A PR it didn't merge keeps why, in plain words (`ghProblem` turns gh's errors into them, which hold
+  the command and may hold paths). It is looked at again after 1 minute when GitHub couldn't be read
+  or is still working it out, else 5; after a refusal 5, 10, 20, up to 60. A new review resets that.
+- As with any merge, the ledger's row stays as it was (`pnpm ledger mark`).
+
+## Catch-up report
+- `POST /catch-up {reason?}` makes one (`CatchUp` in `api.ts`): `requested`, or `session_end` when the
+  app quits. Nothing else does, so no PR ever costs one, and no model is asked. `GET /catch-up`
+  answers the last one, and `POST /catch-up/seen {id}` notes that the user has seen it.
+- It covers the time since the last report the user has *seen*: an unread one's news is told again. An
+  empty `session_end` report never replaces an unread one.
+- What happened comes from `moves` (migration 8: every change of a ticket's state, written by
+  `setState`; a ticket from before has one, to the state it was in) and the attempts that ended. A
+  merge is iStack's when `merges` has what it went by, kept from the moment it merged. The dollars are
+  what the repo's runs and reviews came to in all, less what they had when the last seen one was made.
+- Where things stand is the board's, with `readiness` run now on each reviewed PR (one at a time, 30 s
+  in all, 5 s at a session's end). What wasn't read in time is as last seen, and `stale` says so.
+- All its text goes through `scrub`: no path of this Mac, nothing shaped like a secret, no raw gh error.
 
 ## Invariants and boundaries
 - Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the

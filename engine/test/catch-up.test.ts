@@ -3,6 +3,7 @@
 // real store and a fake gh (test-support/merge-world.ts).
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import {
@@ -13,10 +14,11 @@ import {
 } from "../../test-support/merge-world.ts";
 import { seedInReview } from "../../test-support/review-seed.ts";
 import { answer, PR, switchReviews, TICKET } from "../../test-support/review-world.ts";
+import { storeAt } from "../../test-support/starts-world.ts";
 import { type CatchUp, ROUTES } from "../src/api.ts";
 import { makeCatchUp } from "../src/conductor/catch-up.ts";
 import { routingInput } from "../src/conductor/route.ts";
-import { openStore, type TicketStore } from "../src/conductor/store.ts";
+import { MIGRATIONS, openStore, type TicketStore } from "../src/conductor/store.ts";
 
 const FLOW = { timeout: 60_000 };
 const SITE = `https://github.com/${FAKE_REPO}`;
@@ -186,6 +188,23 @@ describe("the report", FLOW, () => {
     }
   });
 });
+
+it("a store from before it keeps what each ticket had come to", async () => {
+  m = await mergeWorld();
+  const file = m.w.file("old.db");
+  const old = new DatabaseSync(file);
+  for (const migration of MIGRATIONS.slice(0, 7)) old.exec(migration);
+  const put = old.prepare(
+    `INSERT INTO tickets (repo, number, title, state, github, filed_at, created_at, updated_at)
+      VALUES (?, ?, 'x', ?, 'open', '2026-12-01', '2026-12-01', '2026-12-02')`,
+  );
+  put.run(FAKE_REPO, 1, "merged");
+  put.run(FAKE_REPO, 2, "new");
+  old.exec("PRAGMA user_version = 7");
+  old.close();
+  const moves = storeAt(file, (store) => store.moves(FAKE_REPO, null, "2026-12-22"));
+  expect(moves).toEqual([{ repo: FAKE_REPO, number: 1, state: "merged", at: "2026-12-02" }]);
+}, 60_000);
 
 describe("when it is made again", FLOW, () => {
   it("covers what happened since the last one the user has seen, across a restart", async () => {

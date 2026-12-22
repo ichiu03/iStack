@@ -3,7 +3,7 @@
 // routes, a real store and a fake gh (test-support/merge-world.ts).
 import { readFile, writeFile } from "node:fs/promises";
 import { request } from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import {
   type MergeWorld,
@@ -14,6 +14,7 @@ import {
 import { answer, hanging, PR, switchReviews } from "../../test-support/review-world.ts";
 import { ROUTES } from "../src/api.ts";
 import { SETTLE_MS } from "../src/conductor/merges.ts";
+import { withLock } from "../src/settings.ts";
 
 const FLOW = { timeout: 60_000 };
 
@@ -219,6 +220,26 @@ describe("turning it off", FLOW, () => {
     leftAlone();
   });
 
+  it("waits for a write of it that has begun, and then doesn't merge", async () => {
+    await ready();
+    const file = m.w.file("settings");
+    let written = Promise.resolve();
+    m.github.before = async (args) => {
+      if (!lastRead(args)) return;
+      await new Promise<void>((held) => {
+        written = withLock(file, async () => {
+          held();
+          // Long enough for a merge that doesn't wait to be asked for; one that does never is.
+          await vi.waitUntil(() => m.asked().length, { timeout: 300 }).catch(() => {});
+          await writeFile(file, "auto_merge=off\n");
+        });
+      });
+    };
+    await m.merges.poll();
+    await written;
+    leftAlone();
+  });
+
   it("stops the engine's too, once it is stopping", async () => {
     await ready();
     m.github.before = async (args) => {
@@ -233,6 +254,7 @@ describe("once, whatever happens", FLOW, () => {
   it("two engines on one store ask GitHub once", async () => {
     await ready();
     const merge = m.github.merge;
+    const polls: Promise<void>[] = [];
     let both = 0;
     let go = () => {};
     const ready2 = new Promise<void>((done) => {
@@ -249,9 +271,11 @@ describe("once, whatever happens", FLOW, () => {
       await m.newMerges().poll(); // a third look, while GitHub is at it
       m.pass(MINUTE);
       await m.newMerges().poll(); // and one when it has been at it for a while
+      if (m.asked().length === 1) await Promise.race(polls); // the other engine is done before it is
       await merge(head);
     };
-    await Promise.all([m.merges.poll(), m.newMerges().poll()]);
+    polls.push(m.merges.poll(), m.newMerges().poll());
+    await Promise.all(polls);
     expect(both).toBe(2);
     expect(m.asked()).toHaveLength(1);
     expect(m.state()).toBe("merged");
