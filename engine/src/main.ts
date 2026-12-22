@@ -1,4 +1,5 @@
 // Engine entry point: `pnpm engine`, or spawned by the app when no engine is running.
+import type { ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Alfred } from "./alfred/alfred.ts";
@@ -123,12 +124,21 @@ try {
       )
       .catch((error) => console.error(`istack engine: open runs: ${(error as Error).message}`));
   }
+  const answering = new Set<ServerResponse>();
+  server.prependListener("request", (_req, res) => {
+    answering.add(res);
+    res.once("close", () => answering.delete(res));
+  });
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, async () => {
       // Stop listening at once, as before runs existed; then stop the workers and record each
       // as orphaned before exiting (SIGKILL comes 10 s after SIGTERM; 20 s at most), so an
       // engine that replaces this one finds no ticket left running. No worker outlives it.
       const closed = new Promise((done) => server.close(done));
+      // close() ends idle connections only: one that is busy now ends with its answer, or it would go
+      // on being served for as long as it is used.
+      server.prependListener("request", (_req, res) => res.setHeader("connection", "close"));
+      for (const res of answering) if (!res.headersSent) res.setHeader("connection", "close");
       // Starts first: from this call on it claims no run, so shutdown sees every one there is.
       const ended = Promise.all([
         starts.stop(),
