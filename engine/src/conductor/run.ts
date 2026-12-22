@@ -99,6 +99,9 @@ interface Live {
   started: number;
 }
 
+/** How a run ends that its engine's stop cut short. */
+const ENGINE_STOPPED = { outcome: "orphaned", why: "the engine stopped" } as const;
+
 /** Why a run never started, if it didn't. */
 interface Exit {
   unstarted?: string;
@@ -143,6 +146,8 @@ export class Runner {
   readonly #ended = new Set<Promise<void>>();
   #priceTable?: Promise<PriceTable>;
   #owner?: Promise<Owner>;
+  /** Set once the engine shuts down: a run that reaches `start` after that never starts. */
+  #stopping = false;
   #login?: Promise<string | null>;
 
   constructor(deps: RunnerDeps) {
@@ -163,7 +168,8 @@ export class Runner {
     return this.#priceTable;
   }
 
-  #now(): Date {
+  /** The time, by the clock it was given. */
+  now(): Date {
     return this.deps.now?.() ?? new Date();
   }
 
@@ -265,24 +271,31 @@ export class Runner {
    * starts the agent. Resolves once the agent is running, or once a run that couldn't start has
    * been recorded (`unstarted`).
    */
-  async start(attempt: Attempt, ticket: RoutedTicket, body: string): Promise<void> {
+  start(attempt: Attempt, ticket: RoutedTicket, body: string): Promise<void> {
+    return this.#track(this.#start(attempt, ticket, body)); // so `idle` waits for a run being set up
+  }
+
+  async #start(attempt: Attempt, ticket: RoutedTicket, body: string): Promise<void> {
     const live = this.#newLive(attempt, ticket.title);
+    if (this.#stopping) live.stopped = ENGINE_STOPPED;
     if (attempt.fix_pr) {
       live.fix = this.#withStore((s) => s.pendingFix(attempt.repo, attempt.number)) ?? undefined;
     }
     this.live.set(id(attempt), live);
-    let ended: Promise<void>;
+    let ended: Promise<void> | undefined;
     try {
       await this.#openLog(live);
       live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
-      const work = this.#work(live, body);
-      ({ ended } = await work.start());
-      const { pid } = work;
-      if (pid) this.#withStore((store) => store.setAttemptPid(keyOf(attempt), pid));
+      if (!live.stopped) {
+        const work = this.#work(live, body);
+        ({ ended } = await work.start());
+        const { pid } = work;
+        if (pid) this.#withStore((store) => store.setAttemptPid(keyOf(attempt), pid));
+      }
     } catch (error) {
-      await this.#track(this.#end(live, { unstarted: `couldn't start: ${message(error)}` }));
-      return;
+      return this.#end(live, { unstarted: `couldn't start: ${message(error)}` });
     }
+    if (!ended) return this.#end(live, {}); // stopped before it had a worker: it never gets one
     this.#track(this.#watch(live, ended));
   }
 
@@ -327,37 +340,41 @@ export class Runner {
 
   /**
    * Stops a run through its adapter, also one still starting (an adapter stops its setup, such
-   * as Claude Code's pre-install, and never starts its agent). Resolves once the stop is sent.
+   * as Claude Code's pre-install, and never starts its agent), or, before it has one, by noting it
+   * for `start` to see. Resolves once the stop is sent.
    */
   async stop(live: Live, outcome: "killed" | "orphaned", why: string): Promise<void> {
-    if (live.stopped || !live.work) return;
+    if (live.stopped) return;
     live.stopped = { outcome, why };
     this.#write(live, `stopping: ${why}`);
-    await live.work.stop();
+    await live.work?.stop();
   }
 
   /** Stops every run, as the engine shuts down: each is recorded `orphaned` as it ends. */
   async stopAll(): Promise<void> {
     const live = [...this.live.values()];
-    await Promise.all(live.map((one) => this.stop(one, "orphaned", "the engine stopped")));
+    const { outcome, why } = ENGINE_STOPPED;
+    await Promise.all(live.map((one) => this.stop(one, outcome, why)));
   }
 
   /**
    * Stops every run and waits up to `timeoutMs` for each to be recorded, so an engine that is
    * replaced leaves no ticket `running` behind it: the new engine leaves runs alone while their
    * owner still runs. Then kills what every stop left, since the grace period's own SIGKILL
-   * wouldn't outlive the engine. Answers whether all were recorded in time.
+   * wouldn't outlive the engine. Answers whether all were recorded in time. From this call on no
+   * run gets a worker, so those live now are all there is to kill.
    */
   async shutdown(timeoutMs: number): Promise<boolean> {
+    this.#stopping = true;
+    const stopped = [...this.live.values()];
     await this.stopAll();
-    const stopped = [...this.live.values()].flatMap((live) => (live.work ? [live.work] : []));
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<false>((done) => {
       timer = setTimeout(() => done(false), timeoutMs);
     });
     const recorded = await Promise.race([this.idle().then(() => true as const), late]);
     clearTimeout(timer);
-    for (const work of stopped) work.kill();
+    for (const { work } of stopped) work?.kill();
     return recorded;
   }
 
@@ -373,7 +390,7 @@ export class Runner {
     const left = (await work?.discard()) ?? null;
     if (left) this.#write(live, `couldn't remove its clone: ${left}`);
     const verdict = judge(live, exit, outcome, pr);
-    const ended_at = this.#now().toISOString();
+    const ended_at = this.now().toISOString();
     const end = { ...verdict, pr, usd: live.usd, ended_at };
     const claimed = this.#withStore((store) => store.endAttempt(keyOf(attempt), end));
     if (claimed) {
@@ -455,10 +472,10 @@ export class Runner {
   async #ledger(live: Live, pr: number | null): Promise<number> {
     const { attempt } = live;
     try {
-      if (!live.work) throw new Error(`${attempt.agent} has no adapter`);
+      if (!live.work) throw new Error("it never got as far as a worker");
       const used = await live.work.usage();
       const ticket = this.#withStore((store) => store.ticket(attempt.repo, attempt.number));
-      const ended = this.#now();
+      const ended = this.now();
       const row: AttemptRow = {
         v: SCHEMA_VERSION,
         kind: "attempt",
@@ -500,7 +517,7 @@ export class Runner {
       readRunLimits(this.deps.registryFile),
       routingInput(this.deps.registryFile, this.deps.settingsFile, this.agents),
     ]);
-    const now = this.#now();
+    const now = this.now();
     const label = this.#withStore((store) =>
       store.transaction(() => {
         const ticket = store.routedTicket(attempt.repo, attempt.number);

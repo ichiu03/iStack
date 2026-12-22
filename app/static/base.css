@@ -1,0 +1,100 @@
+/* What every look stands on: one page that never scrolls, and no motion for those who ask for none. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore-start lint/complexity/noImportantStyles: it must win over every look's rules. */
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+    /* biome-ignore-end lint/complexity/noImportantStyles: it must win over every look's rules. */
+  }
+}
+
+/* --- What you missed --- the layout every look shares; its colours and type are the look's. */
+.report-list {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  container-type: inline-size;
+}
+.report-list :is(p, li, summary) {
+  overflow-wrap: anywhere;
+}
+.report-list .report-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px 20px;
+}
+.report-list .report-notes {
+  padding-left: 18px;
+  list-style: disc;
+}
+.report-list .report-proof summary {
+  width: fit-content;
+  margin: 5px 0;
+  cursor: pointer;
+}
+.report-list .report-done span {
+  display: block;
+}
+.report-list .report-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.report-list .report-buttons button {
+  max-width: 100%;
+}
+/* With room for it, the buttons stand beside the words. */
+@container (min-width: 700px) {
+  .report-list .report-entry {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+  .report-list .report-entry > * {
+    grid-column: 1;
+  }
+  .report-list .report-entry > .report-buttons {
+    grid-area: 1 / 2 / span 9;
+    flex-direction: column;
+    align-items: stretch;
+    margin-top: 0;
+  }
+}
+.report-open {
+  position: relative;
+}
+.report-new {
+  position: absolute;
+  top: -13px;
+  left: 50%;
+  translate: -50%;
+  white-space: nowrap;
+}
+/* --- end of what you missed --- */
+
+/* Scrolled into view when a save fails: not flush against the edge, where rounding clips it. */
+[role="alert"] {
+  scroll-margin-block: 12px;
+}

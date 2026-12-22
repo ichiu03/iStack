@@ -1,0 +1,61 @@
+// What the e2e tests check of any state of the window, in any look: it fits, it reads, and it keeps
+// still when asked to (docs/plans/app-looks-v1.md: C1, C6).
+import { expect, type Page } from "@playwright/test";
+import { contrasts } from "./contrast.ts";
+
+/**
+ * What doesn't fit: the page or the look's root scrolling, or an element with text or a control
+ * reaching outside the window without an area of its own that scrolls to it.
+ */
+export const misfits = (page: Page) =>
+  page.evaluate(() => {
+    const scrolls = (element: Element | null): boolean => {
+      if (!element) return false;
+      const { overflowX, overflowY } = getComputedStyle(element);
+      return /auto|scroll/.test(overflowX + overflowY) || scrolls(element.parentElement);
+    };
+    const roots = [document.documentElement, document.body, document.querySelector("#app > *")];
+    // A picture may be cut off at the edge; what may not is the page moving to show the rest.
+    const wide = roots.filter((root) => {
+      root?.scrollTo({ left: 9_999, top: 9_999, behavior: "instant" });
+      const moved = !!root && root.scrollLeft + root.scrollTop > 0;
+      root?.scrollTo({ left: 0, top: 0, behavior: "instant" });
+      return moved;
+    });
+    const outside = [...document.querySelectorAll("#app *")].filter((element) => {
+      const text = [...element.childNodes].some((n) => n.nodeType === 3 && n.textContent?.trim());
+      const { left, top, right, bottom, width } = element.getBoundingClientRect();
+      const out = left < -1 || top < -1 || right > innerWidth + 1 || bottom > innerHeight + 1;
+      return width > 1 && out && (text || element.matches("button, input")) && !scrolls(element);
+    });
+    const name = (element: Element | null) =>
+      `${element?.tagName} ${element?.getAttribute("data-testid")} ${element?.textContent?.slice(0, 40)}`;
+    return { page: [innerWidth, innerHeight], wide: wide.map(name), outside: outside.map(name) };
+  });
+
+/** `misfits` of a page on which all fits, at the smallest size. */
+export const FITS = { page: [1100, 720], wide: [], outside: [] };
+
+/** Expects all the text on show to be at least 4.5:1 on what is behind it. Needs reduced motion. */
+export async function legible(page: Page, where: string): Promise<void> {
+  const all = await contrasts(page);
+  expect(all.length, `${where}: text checked`).toBeGreaterThan(5);
+  expect(
+    all.filter((one) => one.ratio < 4.5),
+    where,
+  ).toEqual([]);
+}
+
+/** Everything that moves: elements whose animation or transition takes time, and running animations. */
+export const moving = (page: Page) =>
+  page.evaluate(() => {
+    const takesTime = (list: string) => list.split(",").some((one) => Number.parseFloat(one) > 0);
+    const styled = [...document.querySelectorAll("*")].flatMap((element) =>
+      [null, "::before", "::after"]
+        .map((pseudo) => getComputedStyle(element, pseudo))
+        .filter((one) => takesTime(one.animationDuration) || takesTime(one.transitionDuration))
+        .map(() => `${element.tagName}.${element.getAttribute("class")}`),
+    );
+    const running = document.getAnimations().filter((one) => one.playState === "running");
+    return [...styled, ...running.map(() => "a running animation")];
+  });

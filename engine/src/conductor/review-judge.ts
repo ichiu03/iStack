@@ -41,8 +41,8 @@ export interface Bill {
 }
 
 /**
- * What a review came to: its result and comment; `dropped`, since the commit or the CI result
- * it was claimed on isn't what would be judged; or `broken`, why the reviewer can't review at all for now.
+ * What a review came to: its result and comment; `dropped`, since the commit, the base or the CI
+ * result it was claimed on isn't what would be judged; or `broken`, why the reviewer can't review at all for now.
  */
 export type Judged = { result: ReviewResult; comment: string } | "dropped" | { broken: string };
 
@@ -59,10 +59,11 @@ async function approvedTicket(deps: RunnerDeps, job: Job): Promise<TicketText | 
   return `issue #${number} isn't the one you approved any more, and its approved text wasn't kept`;
 }
 
-/** Whether the PR moved on from the reviewed head. If gh can't say, the next poll finds out. */
-async function moved(deps: RunnerDeps, { repo, pr, head }: NewReview): Promise<boolean> {
+/** Whether the PR moved on from the reviewed head or base. If gh can't say, the next poll finds out. */
+async function moved(deps: RunnerDeps, { repo, pr, head, base }: NewReview): Promise<boolean> {
   const now = await viewPr(deps.gh, repo, pr).catch(() => null);
-  return now !== null && (now.state !== "OPEN" || now.headRefOid !== head);
+  if (now === null) return false;
+  return now.state !== "OPEN" || now.headRefOid !== head || now.baseRefName !== base;
 }
 
 /** A review that couldn't complete, why, and its comment. */
@@ -86,7 +87,8 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
     budgetFor: (size) => reviewBudget(settings, size),
   });
   const { ci } = input.proof;
-  const same = input.pr.head === review.head && ci.state === job.ci;
+  const { head, baseRef } = input.pr;
+  const same = head === review.head && baseRef === review.base && ci.state === job.ci;
   if (!same || signal.aborted) return "dropped";
   if (ci.state === "green") Object.assign(bill, { ran: true, usd: null });
   const { result, broken } = await tryReview(job.reviewer, input, { started: job.started });

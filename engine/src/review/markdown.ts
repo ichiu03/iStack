@@ -2,6 +2,8 @@
 // issue form both write `- [ ] <outcome>. Check: <check>`), its goal, and the PR body's "Done
 // criteria and proof" rows with the tests, CI steps and screenshots they name. Plain text in, plain
 // data out; nothing here trusts or renders the text.
+import type { TicketBrief } from "../api.ts";
+import { BLOCK, plain } from "./plain.ts";
 
 /** A ticket's done criterion: `C1`, `C2`, … in order, the outcome, and the check it names. */
 export interface Criterion {
@@ -122,6 +124,24 @@ export function parseCriteria(issueBody: string): Criterion[] {
 /** The ticket's goal, in one line. */
 export const parseGoal = (issueBody: string) =>
   squash((section(issueBody, "### Goal") ?? []).join(" "));
+
+/** A criterion made plain and length capped, as the evidence page and the window show it. */
+export const plainCriterion = ({ id, text, check }: Criterion): Criterion => ({
+  id,
+  text: plain(text),
+  check: check === null ? null : plain(check),
+});
+
+/** What a ticket is for, from its issue's body (null when it was never kept); see TicketBrief. */
+export function ticketBrief(issueBody: string | null): TicketBrief {
+  const body = issueBody ?? "";
+  const goal = plain(parseGoal(body), BLOCK) || null;
+  const why = (section(body, "### Why") ?? []).join("\n").trim();
+  const reasoning = plain(why, BLOCK, true) || null;
+  const done = parseCriteria(body).map(plainCriterion);
+  const whole = goal && reasoning && done.length > 0;
+  return { goal, reasoning, done, text: whole ? null : plain(body.trim(), BLOCK, true) || null };
+}
 
 /**
  * The PR body's "Done criteria and proof" rows: its first table's rows if it has a table, else its

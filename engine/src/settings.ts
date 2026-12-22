@@ -1,11 +1,26 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
-// Keys: `voice=on|off`, `effort=low|medium|high`, `agent.<name>=on|off`. Unknown lines are kept.
+// Keys: `voice=on|off`, `effort=low|medium|high`, `look=arcade|kitchen|midnight`,
+// `auto_merge=on|off`, `agent.<name>=on|off`. Unknown lines are kept.
+// `names=Bob,Ricky,…`, `agent.<name>=on|off`. Unknown lines are kept.
 import { randomUUID } from "node:crypto";
 import { mkdir, open, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { DEFAULT_EFFORT, EFFORTS, type Effort, type Voice, type VoiceSetting } from "./api.ts";
+import {
+  DEFAULT_EFFORT,
+  DEFAULT_LOOK,
+  EFFORTS,
+  type Effort,
+  LOOKS,
+  type Look,
+  MOST_NAMES,
+  type NamesSetting,
+  STARTING_NAMES,
+  type Voice,
+  type VoiceSetting,
+} from "./api.ts";
 import { readLines } from "./lines.ts";
+import { cleanNames, faultOf } from "./names.ts";
 
 /** The value of the last `key=` line, or undefined when there is none. */
 async function readSetting(file: string, key: string): Promise<string | undefined> {
@@ -69,7 +84,10 @@ async function takeLock(lock: string): Promise<void> {
   }
 }
 
-/** Runs `work` holding the settings lock (exported for tests that play the other writer). */
+/**
+ * Runs `work` holding the settings lock, so no setting changes meanwhile. For what must not start once
+ * a setting is off (merges.ts), and for tests that play the other writer.
+ */
 export async function withLock<T>(file: string, work: () => Promise<T>): Promise<T> {
   const lock = `${file}.lock`;
   await takeLock(lock);
@@ -112,12 +130,43 @@ export async function readVoice(file: string): Promise<VoiceSetting> {
 
 export const writeVoice = (file: string, voice: Voice) => writeSetting(file, "voice", voice);
 
-export async function readEffort(file: string): Promise<Effort> {
-  const value = await readSetting(file, "effort");
-  return EFFORTS.find((effort) => effort === value) ?? DEFAULT_EFFORT;
+/** The key's value when it is one of `values`, else `fallback`. */
+async function readOneOf<T extends string>(
+  file: string,
+  key: string,
+  values: readonly T[],
+  fallback: T,
+): Promise<T> {
+  const saved = await readSetting(file, key);
+  return values.find((value) => value === saved) ?? fallback;
 }
 
+export const readEffort = (file: string): Promise<Effort> =>
+  readOneOf(file, "effort", EFFORTS, DEFAULT_EFFORT);
+
 export const writeEffort = (file: string, effort: Effort) => writeSetting(file, "effort", effort);
+
+export const readLook = (file: string): Promise<Look> =>
+  readOneOf(file, "look", LOOKS, DEFAULT_LOOK);
+
+export const writeLook = (file: string, look: Look) => writeSetting(file, "look", look);
+
+/** Whether the engine may merge by itself: only a valid `on` says so. */
+export const readAutoMerge = (file: string): Promise<Voice> =>
+  readOneOf<Voice>(file, "auto_merge", ["on", "off"], "off");
+
+export const writeAutoMerge = (file: string, on: Voice) => writeSetting(file, "auto_merge", on);
+/** The names agents go by. A name in the file the engine wouldn't save is passed over. */
+export async function readNames(file: string): Promise<NamesSetting> {
+  const saved = cleanNames([(await readSetting(file, "names")) ?? ""]);
+  const usable = saved.filter((name) => !faultOf([name])).slice(0, MOST_NAMES);
+  const names = usable.length ? usable : [...STARTING_NAMES];
+  return { names, starting: names.join() === STARTING_NAMES.join() };
+}
+
+/** Saves names that are clean (cleanNames, faultOf); none puts the starting names back. */
+export const writeNames = (file: string, names: string[]) =>
+  writeSetting(file, "names", names.join());
 
 /** The user's saved agent switches by registry name. As for voice, the last line per agent wins. */
 export async function readAgentChoices(file: string): Promise<Record<string, boolean>> {

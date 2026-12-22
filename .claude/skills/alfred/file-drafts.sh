@@ -110,6 +110,7 @@ if [ -n "$missing" ]; then
 fi
 
 # Pass 1: create each issue not yet filed.
+made=" "
 for f in "${drafts[@]}"; do
   nn="$(nn_of "$f")"; title="$(cat "$tmp/$nn.title")"
   labels=(); while read -r l; do labels+=(--label "$l"); done < "$tmp/$nn.labels"
@@ -117,16 +118,28 @@ for f in "${drafts[@]}"; do
   if ! $do_file; then echo "would file: $title  [$(tr '\n' ' ' < "$tmp/$nn.labels")]"; continue; fi
   subst "$tmp/$nn.body" > "$tmp/$nn.out"
   url="$(gh issue create --title "$title" --body-file "$tmp/$nn.out" "${labels[@]}")"
-  echo "$nn ${url##*/}" >> "$state"
+  echo "$nn ${url##*/}" >> "$state"; made="$made$nn "
   echo "filed #${url##*/}: $title  $url"
 done
 
-# Pass 2: fill in references to drafts that were filed after the issue that mentions them.
+# Pass 2: fill in references to drafts that were filed after the issue that mentions them. Each
+# issue's text is read just before it is written, so what the user changed there meanwhile is kept.
 $do_file || exit 0
 for f in "${drafts[@]}"; do
   nn="$(nn_of "$f")"
   grep -qE '#T[0-9]+' "$tmp/$nn.body" || continue
-  subst "$tmp/$nn.body" > "$tmp/$nn.final"
-  gh issue edit "$(num_of "$nn")" --body-file "$tmp/$nn.final" >/dev/null
-  echo "linked references in #$(num_of "$nn")"
+  n="$(num_of "$nn")"
+  if ! gh issue view "$n" --json body -q .body > "$tmp/$nn.now" 2> "$tmp/$nn.err"; then
+    case "$made" in
+      *" $nn "*) cp "$tmp/$nn.out" "$tmp/$nn.now" ;;  # made a moment ago: GitHub may not show it yet
+      *) if grep -qi 'could not resolve to an issue' "$tmp/$nn.err"; then
+           echo "#$n is not on GitHub any more: nothing to link"; continue
+         fi
+         cat "$tmp/$nn.err" >&2; echo "couldn't read #$n, so its references aren't linked" >&2; exit 1 ;;
+    esac
+  fi
+  subst "$tmp/$nn.now" > "$tmp/$nn.final"
+  cmp -s "$tmp/$nn.now" "$tmp/$nn.final" && continue
+  gh issue edit "$n" --body-file "$tmp/$nn.final" >/dev/null
+  echo "linked references in #$n"
 done

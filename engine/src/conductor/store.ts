@@ -5,6 +5,7 @@ import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { ALFRED_TABLES, type AlfredStore, alfredStore } from "../alfred/rows.ts";
 import type {
   Attempt,
   Route,
@@ -15,7 +16,17 @@ import type {
   TicketState,
 } from "../api.ts";
 import type { ReviewResult } from "../review/result.ts";
-import { REVIEWS_MIGRATION, type ReviewStore, reviewStore } from "./review-rows.ts";
+import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
+import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
+import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
+import {
+  CI_TABLE,
+  REVIEW_BASE,
+  REVIEWS_MIGRATION,
+  type ReviewStore,
+  reviewStore,
+} from "./review-rows.ts";
+import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
 
 /** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
 export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
@@ -112,6 +123,13 @@ export const MIGRATIONS = [
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT`,
   REVIEWS_MIGRATION,
+  // 7: approvals that start the work, and CI's results while automatic reviews are off.
+  `${STARTS_TABLE};
+  ${CI_TABLE}`,
+  // 8: what the engine merges by itself, and the catch-up report.
+  `${MERGES_TABLE};
+  ${REVIEW_BASE};
+  ${CATCH_UP_TABLES}`,
 ];
 
 /**
@@ -190,6 +208,8 @@ export interface IssueBody {
   hash: string;
   excerpt: string;
   approved: string | null;
+  /** Null when synced before the store kept it. */
+  text: string | null;
 }
 
 /** The body the user approved: its hash, and its text (null when approved before it was kept). */
@@ -208,13 +228,22 @@ export interface PendingFix {
   review: ReviewResult;
 }
 
-export interface TicketStore extends ReviewStore {
+export interface TicketStore
+  extends ReviewStore,
+    StartStore,
+    AlfredStore,
+    NameStore,
+    MergeStore,
+    CatchUpStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
   /** Adds or updates a ticket's facts; updated_at moves only when one of them changed. */
   upsert(facts: TicketFacts, now: Date): Change;
-  /** Moves a ticket along `TRANSITIONS`; throws on any other move. */
+  /**
+   * Moves a ticket along `TRANSITIONS`; throws on any other move. Drops what held only where it was:
+   * its queued start, and CI's result on the PR it had in review.
+   */
   setState(repo: string, number: number, to: TicketState, now: Date): Ticket;
   /** Every ticket with its route, or null when it has none; ordered as `tickets()`. */
   routedTickets(): RoutedTicket[];
@@ -240,8 +269,9 @@ export interface TicketStore extends ReviewStore {
   /** Runs of `agent` that haven't ended. */
   runningCount(agent: string): number;
   /**
-   * Dollars of the attempts and reviews started at or after `since` (ISO): a running attempt's so
-   * far, and a running review's whole budget, as for one whose cost was never learned.
+   * Dollars of the attempts, reviews and Alfred's runs started at or after `since` (ISO): a running
+   * attempt's so far, and a running review's or Alfred's whole budget, as for one whose cost was
+   * never learned.
    */
   spentSince(since: string): number;
   /** The ticket's failed attempts since it was last requeued. */
@@ -250,7 +280,7 @@ export interface TicketStore extends ReviewStore {
   forgetFailures(repo: string, number: number): void;
   /** Keeps the issue's body as GitHub has it now. */
   setBody(repo: string, number: number, body: string): void;
-  /** The issue body's hash and excerpt as last synced, and the hash the user approved. */
+  /** The issue's body as last synced, and the hash the user approved. */
   body(repo: string, number: number): IssueBody | undefined;
   /** Notes that the user approved the issue body as last synced. */
   approveBody(repo: string, number: number): void;
@@ -334,6 +364,8 @@ function connect(file: string): DatabaseSync {
   try {
     useWal(db);
     migrate(db, file);
+    db.exec(ALFRED_TABLES);
+    db.exec(NAMES_TABLE);
     return db;
   } catch (error) {
     db.close();
@@ -390,7 +422,8 @@ export function openStore(file: string): TicketStore {
   );
   const spent = db.prepare(
     `SELECT coalesce(sum(usd), 0) AS usd FROM (SELECT usd, started_at FROM attempts
-      UNION ALL SELECT usd, started_at FROM reviews) WHERE started_at >= :since`,
+      UNION ALL SELECT usd, started_at FROM reviews
+      UNION ALL SELECT usd, started_at FROM alfred_runs) WHERE started_at >= :since`,
   );
   const failed = db.prepare(
     `SELECT count(*) AS n FROM attempts ${key} AND counted = 1
@@ -402,7 +435,7 @@ export function openStore(file: string): TicketStore {
       :body) ON CONFLICT (repo, number) DO UPDATE SET hash = excluded.hash,
       excerpt = excluded.excerpt, text = excluded.text`,
   );
-  const oneBody = db.prepare(`SELECT hash, excerpt, approved FROM bodies ${key}`);
+  const oneBody = db.prepare(`SELECT hash, excerpt, approved, text FROM bodies ${key}`);
   const approveBody = db.prepare(`UPDATE bodies SET approved = hash, approved_text = text ${key}`);
   const approvedBody = db.prepare(
     `SELECT approved AS hash, approved_text AS text FROM bodies ${key} AND approved IS NOT NULL`,
@@ -411,6 +444,8 @@ export function openStore(file: string): TicketStore {
     "SELECT number FROM attempts WHERE repo = :repo AND pr = :pr ORDER BY attempt DESC LIMIT 1",
   );
   const reviews = reviewStore(db);
+  const starts = startStore(db);
+  const catchUps = catchUpStore(db);
   /** An attempts row as an Attempt: without its `counted` flag. */
   const asAttempts = (rows: unknown[]) =>
     rows.map((row) => {
@@ -439,6 +474,11 @@ export function openStore(file: string): TicketStore {
 
   return {
     ...reviews,
+    ...starts,
+    ...mergeStore(db),
+    ...catchUps,
+    ...alfredStore(db),
+    ...nameStore(db),
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {
@@ -453,7 +493,12 @@ export function openStore(file: string): TicketStore {
       if (!TRANSITIONS[old.state].includes(to)) {
         throw new Error(`ticket ${repo}#${number} can't move ${old.state} → ${to}`);
       }
-      move.run({ repo, number, to, now: now.toISOString() });
+      // First, so a crash in between loses these rather than leaving them behind.
+      starts.dropStart({ repo, number });
+      reviews.setCiResult({ repo, number }, null);
+      const at = now.toISOString();
+      catchUps.noteMove({ repo, number, state: to, at });
+      move.run({ repo, number, to, now: at });
       return ticket(repo, number) as Ticket;
     },
     routedTickets() {
@@ -503,6 +548,16 @@ export function openStore(file: string): TicketStore {
     transaction: (work) => transaction(db, work),
     close: () => db.close(),
   };
+}
+
+/** What `work` makes of the store at `file`, opened for it alone. */
+export function inStore<T>(file: string, work: (store: TicketStore) => T): T {
+  const store = openStore(file);
+  try {
+    return work(store);
+  } finally {
+    store.close();
+  }
 }
 
 /** A request the conductor turns down, with the HTTP status that says why. */

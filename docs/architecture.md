@@ -18,7 +18,7 @@ process calls the engine.
 ## Codemap
 - `engine/src/`: the engine. `api.ts` is the contract and shared configuration (types, `ROUTES`,
   port, settings and log paths, `buildId`); `server.ts` the routes; `settings.ts` the user's
-  settings file; `registry.ts` reads the agent registry (`.istack/agents.yaml`: agents, the
+  settings file; `names.ts` cleans the user's list of agents' names and picks from it; `registry.ts` reads the agent registry (`.istack/agents.yaml`: agents, the
   `repo:` the conductor works on, budgets and routing rules); `lines.ts` reads
   line-based files, including the small YAML files (`yamlLines`, shared with `prices.ts`);
   `main.ts` the entry point.
@@ -37,7 +37,13 @@ process calls the engine.
   `brief.ts` (the worker's brief), `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
-  `reviews`, `review_pauses` and `review_waits` tables), `cli.ts` (`pnpm conductor sync|route|check`).
+  `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
+  issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
+  the watch of those approvals), `start-rows.ts` (their `starts` table), `watch.ts` (the watches'
+  loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
+  itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
+  `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
+  `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
@@ -46,11 +52,16 @@ process calls the engine.
   from gh and git), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
   below. Done check: `done-check.ts` (the rules, pure), `plain.ts` (makes PR and reviewer text plain),
   `facts.ts` (reads the PR, ticket, CI, guard and proof comment through gh), `markdown.ts` (the
-  ticket's done criteria and the PR body's proof rows), `verdict.ts` (reads a review verdict
+  ticket's goal, reasoning and done criteria, and the PR body's proof rows), `verdict.ts` (reads a review verdict
   through `result.ts`'s schema), `done-cli.ts`. It imports `ci/proof-comment.ts`'s constants and
   run filter, so both read CI the same way.
+- `engine/src/alfred/`: Alfred, the intake agent, for the app. `alfred.ts` (`Alfred`: his requests,
+  limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
+  JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
+  `/alfred` skill's files), `leftovers.ts` (what a killed engine left), `words.ts` (failures in plain
+  words). See "Alfred" below.
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
-  server only reads it, to serve the report (`buildReport`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
+  server only reads it, to serve the report (`buildReport`) and its overall numbers (`results`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
   (`record` and `mark`, with `gh` injected), `report.ts`, `cli.ts`.
 - `engine/src/bench/`: the benchmark (`docs/plans/benchmark-v1.md`), a command-line tool
@@ -95,6 +106,8 @@ process calls the engine.
   `test-support/fake-claude.ts` is a fake `claude` (stream-json, a transcript, a plan of
   behaviours per attempt), and `fake-attacks.ts` what a hostile one does to its clone and outbox;
   `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
+  `alfred-world.ts` is Alfred's: an engine with him, his fake `claude` (`alfred-claude-cli.ts`) and a
+  GitHub in a file (`alfred-gh-cli.ts`).
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
   PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
   `bench-*.ts`, `fake-bench-claude.ts` and `fake-bench-reviewer.ts` are the benchmark's fakes and
@@ -116,8 +129,8 @@ process calls the engine.
   (real runs and screenshots, one folder per feature).
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 - `out/`: `pnpm package` output, the packaged `iStack.app`. Not committed. electron-builder (config
-  in `package.json` under `build`) puts `dist/`, `app/static/` and `package.json` in the app's
-  `app.asar`. The app finds its engine relative to its own `main.js`, so the packaged app spawns the
+  in `package.json` under `build`) puts `dist/`, `app/static/`, `package.json`, the `.istack/` files
+  the engine reads and Alfred's rules in the app's `app.asar`. The app finds its engine relative to its own `main.js`, so the packaged app spawns the
   engine from inside its bundle, through Electron's asar support; no path changes were needed.
 
 ## Features
@@ -134,6 +147,36 @@ process calls the engine.
   conductor routing (`engine/src/conductor/route.ts`), which obeys them.
 - Ledger panel: `app/src/renderer.ts`, `engine/src/server.ts` (`GET /ledger/report?window=`),
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
+- The one-page window's data (`docs/plans/app-looks-v1.md`, phase 1; no window reads it yet):
+  - `GET /conductor/board` (`board.ts`; types `Board` and `BoardTicket` in `api.ts`): every routed
+    ticket of the repo once, with its category, `brief`, plain names, start, last run and PR. The
+    queue and runs routes keep their shapes for today's window. The window can't import `api.ts` at
+    run time (it has no Node), so the engine sends what the pure functions there work out.
+  - Category (`ticketCategory` in `api.ts`): Needs your yes (`awaiting_approval`, `needs_user`),
+    Working (`approved`, `running`, `in_review` until it is ready), Ready to check, Shipped
+    (`merged`). In review is ready once the done check passes or, with reviews off, once CI has
+    finished on the PR's head, passed or not. A `new` ticket is in none and isn't sent.
+  - `brief` (`ticketBrief` in `review/markdown.ts`): the issue's `### Goal`, `### Why` and
+    `### Done criteria`, plain and length capped, with its own text when it lacks one. From
+    `approved` on it is the body the user approved. Criteria have the same ids as the evidence.
+  - Names (`modelName`, `plainName` in `api.ts`) are made from the id, so a new model needs no
+    table. `why` and `reason` have every `agent/model` and id replaced; `route` and `run.attempt`
+    keep the raw ids, which requests need. A model or agent that left the registry is named in
+    words too ("a Claude Code model no longer listed").
+  - Shipped: the last 50 merged tickets to change, and the count of all. `GET /ledger/results`
+    (`results` in `ledger/report.ts`) gives the numbers behind the report's Overall row, which the
+    report formats, so they can't differ. A merge moves the ticket but doesn't mark the ledger
+    (`pnpm ledger mark` does), so the two counts can differ until it is marked.
+  - The look: `GET`/`PUT /settings/look`.
+  - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
+    The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
+    as seen) and `core-report-view.ts` (its words and order); the looks share `looks/report-parts.ts`
+    and its layout in `app/static/base.css`. The report as the app quits is `app/src/session-end.ts`.
+  - Agents' name tags (below, Name tags): `GET`/`PUT /settings/names`, the list, and `builder` and
+    `reviewer` on a board's ticket. The window's part is `app/src/window/core-tags.ts`; the looks
+    draw its fields, and share `looks/name-form.ts`.
+- Alfred's requests (`/alfred…`): `engine/src/alfred/`, `engine/src/server.ts`,
+  `.claude/skills/alfred/`.
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
   runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
   When it finishes, `.github/workflows/test-guard.yml` runs from the default branch on
@@ -496,9 +539,33 @@ process calls the engine.
 - `voice=on|off`: Alfred's voice mode. Missing or other values read as unset.
 - `effort=low|medium|high`: the default effort, never higher. Missing or other values read as
   medium. The engine refuses to write anything else (400).
+- `look=arcade|kitchen|midnight`: how the one-page window looks. Missing or other values read as
+  midnight; the engine refuses to write anything else (400).
+- `auto_merge=on|off`: whether the engine merges by itself. Only a valid `on` turns it on; the
+  engine refuses to write anything else (400).
+- `names=Bob,Ricky,…`: the names agents are given (Name tags), parted by commas. Missing or empty
+  reads as the starting names. A hand-edited line is read leniently: what isn't a name is dropped.
 - `agent.<name>=on|off`: the user's switch for a registry agent (`<name>` is its key in
   `.istack/agents.yaml`, e.g. `agent.codex=off`). Missing means the registry's `enabled`. The app
   never writes the registry: it is the project's shared default.
+
+## Name tags
+- Each coding run and each AI review is given a name from the user's list as it starts, in the
+  transaction that claims it: a random one no agent working now has and, while there is one, that no
+  earlier agent on the ticket had, so a retry is someone new. With all in use, the lowest number is
+  added ("Bob 2").
+- Names live in their own table (`conductor/name-rows.ts`), made when missing, not by a numbered
+  migration. They are kept off the attempt and review rows on purpose: those feed the ledger, the
+  worker's brief, branches and PR comments, where a name must never show. Only `board.ts` reads
+  them.
+- The board says who builds or built it (the open run, else the last that opened a PR) and who
+  reviews or reviewed it (the open review, else the latest that finished on the PR's present code).
+  Work from before names has none, and neither has a check that ran no agent (a red CI).
+- The engine cleans the list (`cleanNames`): trimmed, invisible characters, blanks and repeats
+  (whatever their case) dropped; over 20 characters or 50 names is refused, saying why. An empty
+  list puts the starting names (`STARTING_NAMES` in `api.ts`) back.
+- The list is the last thing in every look's settings, since it grows; what couldn't be saved is
+  scrolled into view, focus staying where it is.
 
 ## Attempt ledger
 - A JSON Lines file on the user's machine: `~/.istack/ledger.jsonl`, or `ISTACK_LEDGER`. Never in
@@ -570,6 +637,13 @@ process calls the engine.
   review), and the done check after `ship` (`done`, `notes`, `checked_at`).
 - `review_pauses` (migration 6), one per repo while its automatic reviews are paused: why and when.
   `review_waits` (migration 6), one per ticket in review: why its review hasn't started.
+- `starts` (migration 7), one per approval that starts the work, until its run is claimed: a random
+  `id`, `due_at` (when its undo time ends), and what it waits for (`wait`, `why`). `setState` drops
+  it on every move, so no start outlives its approval.
+- `ci_results` (migration 7), at most one per ticket in review: CI's finished result on its PR's
+  `head`, noted while automatic reviews are off. `setState` drops it on every move too, so a new
+  run's PR never shows an old PR's CI.
+- `merges`, `moves` and `catch_ups` (migration 8): "Merging by itself" and "Catch-up report" below.
 - GitHub: the conductor works on the `repo: owner/name` in `.istack/agents.yaml` (read by the
   engine at start and by `pnpm conductor` and `pnpm ledger record` per run), and every gh call,
   the ledger's included, names it with `-R`, so the folder gh runs in never matters. gh is
@@ -642,11 +716,12 @@ process calls the engine.
   - Approve sends the `version` the user saw, and refuses (409) when the route changed since,
     when its agent can no longer take work (switched off, or no adapter), or when its `github`
     isn't `open`, so a stale queue can't approve something other than what was shown. Un-approve
-    moves an `approved` ticket back to `awaiting_approval`, route unchanged. Reassign takes an agent and a model key, refused (400) unless it is
+    moves an `approved` ticket back to `awaiting_approval`, route unchanged, any start of it cancelled. Reassign takes an agent and a model key, refused (400) unless it is
     one of the choices; effort is low, medium or high only. Both keep the state and append to the
     reason ("reassigned by the user to claude-code/hard_design", "effort high, set by the user").
     Send back moves to `needs_user` with the reason "sent back by the user; it was: …".
-  - An approved ticket waits in `approved` until the user presses Run (see "Runs").
+  - An approved ticket waits in `approved` until the user presses Run, unless its approval asked to
+    start the work (`start: true`; see "Runs", Starts).
 - States (`TICKET_STATES` in `api.ts`, moves in `TRANSITIONS`; phase 1 only creates `new`):
 
   | From | To | When (phase) |
@@ -665,7 +740,7 @@ process calls the engine.
   | `needs_user` | `in_review` | the user's Review again, while its PR is open; or its PR merged (then `merged`, in one transaction) |
   | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, at high effort after a failed or killed run (4) |
   | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
-  | `in_review` | `merged` | the review watch saw its PR merged |
+  | `in_review` | `merged` | the review watch saw its PR merged, or the engine merged it itself |
   | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
 
   - `merged` is final. On engine restart, an orphaned `running` ticket goes back for approval;
@@ -687,7 +762,8 @@ process calls the engine.
   none. The Runner takes its adapters from `RunnerDeps.adapters` (default `WORKERS`), and routing
   counts an agent with none as unable to take work. `engine/test/conductor-worker-port.test.ts`
   plugs in a fake second agent this way.
-- Start (`POST /conductor/dispatch`, the Run button): explicit, never on approve. The engine
+- Start (`launch.ts`): from the Run button (`POST /conductor/dispatch`) or an approval that asked
+  for it (Starts, below), never from a plain approve. The engine
   `gh issue view`s the issue (facts, body, author), upserts its facts and body, then `claimRun`
   (`dispatch.ts`) in one `onTicket` transaction (`BEGIN IMMEDIATE`, so of several dispatchers
   only one starts it): the ticket must be `approved`. An issue whose author is neither the
@@ -698,12 +774,28 @@ process calls the engine.
   route has no agent, the agent can't take work, its labels changed since routing, or its size
   has no budget, it goes back to `awaiting_approval` with "not started: <why>" on its reason
   (409). Concurrency (`concurrency` per agent in `agents.yaml`, counting `running` attempts) and
-  `daily_cap_usd` (attempts' and reviews' `usd` since local midnight, live runs included, a review
-  that is running at its whole budget) answer
+  `daily_cap_usd` (attempts', reviews' and Alfred's `usd` since local midnight, live runs included, a
+  review or Alfred that is running at its whole budget) answer
   409 and leave it `approved`. Otherwise it writes the attempt, owned by this engine (its pid
   and `ps -o lstart` start time, in UTC), and moves the ticket to `running`. 503 when the engine
   runs no workers (an engine started without them, as some tests do), or runs with the sandbox
   off (`ISTACK_WORKER_SANDBOX=0`): workers run only in it.
+- Starts (`starts.ts`): `POST /conductor/approve` with `start: true` approves and, in the same
+  transaction, queues a row in `starts` due `UNDO_MS` (6 s) later; its answer has that `start`, so
+  the window can time the undo by its `at`. 503, approving nothing, when the
+  engine can't run workers. Today's window doesn't send it.
+  - The engine looks every second for due rows, first come first, and launches each as Run does, so
+    an edited or closed issue goes back before any limit is checked. One at a limit is noted (`slot`,
+    `daily_limit`) and from then on asks GitHub nothing until the limit lifts or the store shows,
+    after a sync, that it no longer fits; an edit no sync has seen shows when it starts. After a
+    failure, such as gh being offline, it tries again 30 s later (`retrying`). A ticket that no
+    longer fits goes back or to the user, as with Run, and its row goes with it.
+  - One approval never starts two runs: the claim re-reads the row inside its transaction and
+    refuses unless it has the `id` it was made for, so a Run, an un-approve, a second approval or
+    another engine that got there first wins. A run that fails needs a new yes.
+  - The rows are the only memory, so a restarted engine carries on. A stopping engine claims
+    nothing more (`main.ts` stops the watch before the runs), and a run claimed but still without
+    its worker never gets one: `Runner.shutdown` waits until it is recorded as `orphaned`.
 - Approval and the body: sync stores each listed issue's body as a hash and a 280-character
   excerpt (`bodies`, migration 5). The queue shows the excerpt, and its `version` is 8 hex of
   the route's version then 8 of the body's hash, so approving after either changed is refused,
@@ -924,6 +1016,9 @@ process calls the engine.
     `in_review`, and it is no failure. A merged or closed PR is still noticed. In review says so
     (`Runs.reviews`). Both the switch and a pause are checked again right before each claim, the
     pause inside its transaction.
+    Meanwhile the poll keeps CI's finished result on the PR's head in `ci_results` (`#noteCi`), which
+    makes the ticket ready for the user to check. A conflict, or CI it can't read, is no review
+    wait then: the ticket just stays in Working.
     The packaged app reads the `agents.yaml` in its own bundle, so set it before `pnpm package`.
   - Once per head: `claimReview` writes the `reviews` row in one transaction, and only for a ticket
     in review, with no review running and no standing verdict on that head. So two engines never
@@ -1017,6 +1112,143 @@ process calls the engine.
   unlinked. The criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
 - Proof: `docs/proof/reviewer-core/`.
 
+## Merging by itself
+- `GET`/`PUT /settings/auto-merge` (`auto_merge` in the settings file, off by default). While it is on,
+  `Merges` (`conductor/merges.ts`) looks at the store every 5 s for tickets in review whose PR a
+  finished review shipped. It asks GitHub only about one it never looked at, one reviewed again
+  since, or one due another look.
+- `readiness` reads everything from GitHub then: the done check (`evidence`), the default branch, the
+  PR's files, its issue, and last the PR. It merges only if all of this holds: the PR is open, not a
+  draft, from the branch the ticket's run opened it on, into the default branch, its head is the one
+  the review shipped and the done check read, the guard passed (not merely for want of
+  `tests-approved`), the done check passed, and GitHub says `MERGEABLE` with `CLEAN` or `HAS_HOOKS`.
+  `UNSTABLE` (a check that isn't required fails or still runs) waits too. The done check's flags,
+  such as a criterion without proof, don't hold a merge up; the report shows them.
+- A review counts only for the branch it judged the PR against (`reviews.base`, migration 8): moved to
+  another base with the same head, a PR brings other changes. The review watch then withdraws the
+  review, stops one still running, and reviews that head again. A review from before the column
+  isn't paid for again, and its PR is the user's to merge.
+- The guard's status isn't taken at its word, since a workflow the PR brings could post one. By the
+  guard's own rule (`protectedChanges` in `ci/test-guard.ts`) on the files GitHub lists, a PR with
+  protected changes merges only while `tests-approved` is on it and a person put it there last. Which
+  commit they approved is still only the guard's to say. A PR of 3000 files or more, GitHub's limit
+  for that list, waits.
+- A ticket with `risk:high`, or no `risk:` label it knows, waits for the user (`docs/vision.md`), and so
+  does one whose issue was closed or lost `status:triage`, by the store or by GitHub now.
+- So nothing is merged while automatic reviews are off or paused. The setting's answer says so
+  (`held`).
+- The command is `gh pr merge <n> --merge --match-head-commit <head> -R <repo>`: never `--admin` or
+  `--auto`, and no labels. The branch is left alone.
+- Off means off: the setting is read again, the merge claimed and gh started under the settings
+  file's lock, so once a write of `off` has ended no merge starts.
+- Once: a merge is written in `merges` (migration 8, one row per PR) as `merging` in the claim's
+  transaction, before gh is asked. From then on only what GitHub shows of the PR ends it, whichever
+  engine looks and whatever gh said: merged at that commit, within 2 minutes of being asked
+  (`mergedAt`), is `merged` for good and moves the ticket; merged later is the user's own, so the row
+  goes and the review watch moves the ticket; still open is `waiting` only when GitHub surely refused, or 2 minutes after it was asked
+  (gh is killed after 1). So a crash or a timeout after GitHub took it never asks twice.
+- A PR it didn't merge keeps why, in plain words (`ghProblem` turns gh's errors into them, which hold
+  the command and may hold paths). It is looked at again after 1 minute when GitHub couldn't be read
+  or is still working it out, else 5; after a refusal 5, 10, 20, up to 60. A new review resets that.
+- As with any merge, the ledger's row stays as it was (`pnpm ledger mark`).
+- The window's switch is "Merge by itself" in every look's settings, among `settings.toggles` (id
+  `auto_merge`). Its line says who merges, or `held`, which is read again each time the settings open.
+
+## Catch-up report
+- In the window it is "What you missed", behind its own button in the bar. Opening it shows an unread
+  report that has news, else asks for a new one; "Make a new one" asks again. After "Show ticket" the
+  same report is still there on the way back, for 5 minutes and until the user acts on a ticket. A
+  report never changes, so what waited in it is checked against the board: a ticket that has moved on
+  says where to, and one iStack is merging (`merging`) isn't given to the user to merge. A report on
+  show is marked as seen, once. The window reads the last one at its start and after the panel's own
+  actions, and never polls for it; an unread one with news gives the button a "New" mark and is offered
+  by the notice, after any problem.
+- As the app quits (`session-end.ts`, on Electron's `before-quit`, so whichever way it came about) with
+  merging by itself on, it asks for a `session_end` report once, hides the window and holds the quit
+  back until the answer, an error or 6 s. Off, a quit asks for nothing and waits for nothing. It goes
+  by what the engine last told the window, since a quit can't wait to ask. A second quit waits with the
+  first. From then on no report is marked as seen (`leaving`): one that still reaches the hidden window
+  is offered at the next open. A shutdown or logout (`powerMonitor`) is never held up: the engine is
+  asked, and nobody waits.
+- `POST /catch-up {reason?}` makes one (`CatchUp` in `api.ts`): `requested`, or `session_end` when the
+  app quits. Nothing else does, so no PR ever costs one, and no model is asked. `GET /catch-up`
+  answers the last one, and `POST /catch-up/seen {id}` notes that the user has seen it.
+- It covers the time since the last report the user has *seen*: an unread one's news is told again. A
+  `session_end` report doesn't replace an unread one when nothing has happened since that was made:
+  no ticket moved, no run ended, reviews didn't pause and nothing was spent.
+- What happened comes from `moves` (migration 8: every change of a ticket's state, written by
+  `setState`; a ticket from before has one, to the state it was in) and the attempts that ended. A
+  merge is iStack's when `merges` has what it went by, kept from the moment it merged. The dollars are
+  what the repo's runs and reviews came to in all, less what they had when the last seen one was made.
+- Where things stand is the board's, with `readiness` run now on each reviewed PR (one at a time, 30 s
+  in all, 5 s at a session's end). What wasn't read in time is told as of iStack's last look, from the
+  review's notes and the `merges` row, and `stale` says so. It is made without `agents.yaml` too.
+- While reviews are paused, a PR that needs one waits for the user (`for: "resume"`).
+- All its text goes through `scrub`: nothing shaped like a secret, nor this Mac's home folder. What iStack
+  or a run said also goes through `told`: no local path, raw gh error, or agent or model id. Text from
+  GitHub, such as a title, keeps its paths: it is public. The routes' errors are plain too (`plainly`).
+
+## Alfred
+- In a terminal he is the `/alfred` skill; in the app, `Alfred` (`engine/src/alfred/alfred.ts`), by
+  the same files in `.claude/skills/alfred/`. `prompt.ts` holds only what differs in the app.
+- One request at a time per repo: `thinking` to `asking` or `drafted`, to `filing`, to `filed`, or
+  `cancelled` or `failed`. Each write is one store transaction that gives the request a new piece of
+  work (`work`, an id) and answers at once; the work changes the request only while it still has that
+  id. So of two presses, or two engines, one gets it, and a late answer to a cancelled request is
+  dropped. While he changes drafts they stay in the answer, with a null `version`.
+- A `failed` request can be carried on: `POST /alfred/send` with its id starts a new request (new id,
+  so new limits) with its messages and the ticket it changes, which must still be `needs_user`.
+  Without an id the words start an unrelated one. It can also be cancelled.
+- Cancel while he changes drafts stops only that: the drafts are back, and what was said after them
+  (`drafted` counts the messages up to them) is dropped. His stopped run keeps its whole charge
+  (Limits, below), so the request may have no dollars left for another change, but can be filed. A
+  second cancel ends it. A stopped change is charged all its request had left, so the drafts go on
+  under a new id with new limits. The window's Cancel says `changing` when it means only the change,
+  so one that arrives after he is done loses no drafts.
+- Tables `alfred_requests` (the conversation, drafts and what is filed, as JSON) and `alfred_runs`
+  (each run of claude and its dollars) are made when missing as the store opens, and are not numbered
+  migrations: they only add, and an engine without Alfred still opens the store.
+- He runs as the reviewer does (`askClaude`, `reviewArgs`: Read, Glob and Grep only; same settings
+  and denials), with `ANSWER_SCHEMA`, from an empty folder, with a copy of the default branch
+  (`copyBranch`) added; the environment is the worker's allowlist (`workerEnv`). The conversation,
+  his drafts and an issue's text go on stdin as JSON.
+- Limits (`LIMITS`): 10 minutes of his work and $3 over the whole request, questions and changes
+  included. Each run gets the dollars left as `--max-budget-usd`. A run is charged its whole budget
+  until it says what it cost, and keeps that when it is killed. A request that would pass the daily
+  cap is refused (409). He has no ledger row.
+- His answer: schema, then `readAnswer` (one question or drafts; choices by voice mode; plain text
+  with no invisible characters and none of this Mac's paths; the secret scan; the sections the window
+  shows), then a dry run of `file-drafts.sh`, which checks labels, sections and `.istack/risk.yaml`'s
+  path rules (as in the copy). A failure goes back to him once.
+- Filing (`filing.ts`) runs only from `POST /alfred/file`, for the version (a hash of the drafts) the
+  user saw. New tickets go through `file-drafts.sh`, copied to a private temp folder: `GH_REPO` names
+  the repo and `filed.txt` what is filed already. Each body ends with an HTML comment naming the
+  request and the draft. After a failure, before each further try and when a request that was filed is
+  cancelled, the user's own newest 200 issues are searched for those marks, so one that GitHub made
+  without its number coming back is shown and isn't made again (nor its drafts changed: that would
+  make a second one). What was filed is routed even when the rest failed.
+- The script gets every draft as drafted, never GitHub's text, so what the user made of a filed issue
+  can't fail its checks. To link `#T<NN>` references it reads the issue's text just before writing it.
+- A change to a `needs_user` ticket is written by `gh issue edit` (title, body, labels) only while the
+  issue's title, body and `type:`, `risk:`, `size:` and `complexity:` labels are what he read. A label
+  changes only when the draft changes its section, or it is missing, so one the user set by hand
+  stays; he is told when a label and the text differ. GitHub has no conditional edit, so an edit in the second
+  between that check and the write is kept only in the issue's history on GitHub. Then the ticket is
+  requeued.
+- What is filed is read back by number, so it doesn't wait for a list to show it, and routed; one
+  that is closed or deleted by then is skipped.
+- Stops: cancel, the limits and the engine's stop abort one signal, which kills the process group of
+  claude, the script or git, and `gh`.
+- After an engine is killed: the request keeps its last process's pid and start time (`stopLeft`) and
+  its temp folder's path, noted before the folder is made. An engine that finds the owner gone, at its
+  start and at each call about Alfred, stops that process and any with the folder's name in its
+  arguments (claude, git, the script), removes the folder (`leftovers.ts`) and settles the request:
+  `failed`, or `drafted` when it has drafts.
+- Errors shown are fixed sentences (`words.ts`), a 500's included; a tool's own output goes only to the engine's log.
+- The packaged app: his rules are inside `app.asar`, where only the engine's `node:fs` can read. The
+  rules go in the system prompt as text, and the script is written out before bash runs it. A new
+  rules file goes in `RULE_FILES` and in electron-builder's `files`.
+
 ## Invariants and boundaries
 - Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the
   attempt's branch; opened by the engine's login or the vendor's app, never with a token the
@@ -1033,9 +1265,10 @@ process calls the engine.
   and no new windows; it reaches the engine only through `window.istack` and the main process.
   The exceptions open in the user's browser: a link to a GitHub issue
   (`https://github.com/<owner>/<name>/issues/<n>`, exactly, by `isIssueUrl` in
-  `app/src/issue-link.ts`), and a link the engine built for the last evidence page the main process
-  relayed (kept in the main process, each checked by `isRepoLink` in `app/src/evidence-links.ts`:
-  that page's repo, and only PR, issue, run, job, step, artifact and commit-file URLs).
+  `app/src/issue-link.ts`), and a pull request of the last board or catch-up
+  report the main process relayed. It builds those links itself, from the board's repo and their PR
+  numbers (`pullLinks` and `reportLinks` in `app/src/evidence-links.ts`, each checked by
+  `isRepoLink`), never from a link or text it was given.
 - Evidence-page text is untrusted PR text: the engine makes it plain (`plain`: no control or
   bidi-override characters, length capped) and builds every link from the repo and IDs; the window
   sets it only as text. Regexes over PR text stay bounded (no unbounded repeats that can

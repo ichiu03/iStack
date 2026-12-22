@@ -1,0 +1,45 @@
+// No raw agent or model id reaches the screen: the engine names most of what it says plainly, and
+// this does the rest (a log line, a review's notes, an engine's refusal).
+import type { BoardTicket } from "../../../engine/src/api.ts";
+import type { State } from "./core-state.ts";
+
+/** Every raw id the window has met, with its plain name; longest first, so a part never wins. */
+function known({ board, agents }: State): [string, string][] {
+  const names = new Map<string, string>();
+  for (const { agent, model, id, name } of board?.choices ?? []) {
+    names.set(`${agent}/${model}`, name).set(id, name);
+  }
+  for (const { route, run, model } of board?.tickets ?? []) {
+    if (route?.model && model) names.set(route.model, model);
+    if (run) names.set(run.attempt.model, run.model);
+  }
+  for (const { name, label } of agents) names.set(name, label);
+  return [...names].sort(([a], [b]) => b.length - a.length);
+}
+
+const escaped = (id: string) => id.replace(/[^\w-]/g, "\\$&");
+
+/** The ids to put in words: not one that is a plain word already, such as "codex". */
+const rawIds = (state: State) => known(state).filter(([id]) => /[-/\d]/.test(id));
+
+const named = (text: string, id: string, name: string) =>
+  text.replace(new RegExp(`(?<![\\w/-])${escaped(id)}(?![\\w/-])`, "g"), name);
+
+/** The text with each id it holds in words; a path or branch around one becomes "…". */
+export const plainText = (state: State, text: string): string =>
+  rawIds(state).reduce(
+    (said, [id, name]) =>
+      named(said, id, name).replace(new RegExp(`\\S*${escaped(id)}\\S*`, "g"), "…"),
+    text,
+  );
+
+/** A full log with each id in words and its paths as they are; quick enough for a long one. */
+export const plainLog = (state: State, log: string): string =>
+  rawIds(state).reduce((said, [id, name]) => named(said, id, name), log);
+
+/** The model a ticket is worked on with, and its effort: "Opus 5.5, low effort". */
+export function modelLine({ run, model, route }: BoardTicket): string | null {
+  const name = run?.model ?? model;
+  const effort = run?.attempt.effort ?? route?.effort;
+  return name && effort ? `${name}, ${effort} effort` : name;
+}

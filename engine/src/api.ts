@@ -31,6 +31,44 @@ export interface EffortSetting {
   effort: Effort;
 }
 
+/** How the one-page window looks: one app, three skins. Midnight when nothing valid is saved. */
+export const LOOKS = ["arcade", "kitchen", "midnight"] as const;
+export type Look = (typeof LOOKS)[number];
+export const DEFAULT_LOOK: Look = "midnight";
+
+export interface LookSetting {
+  look: Look;
+}
+
+/** Whether the engine merges by itself a PR that passed everything. Off when nothing valid is saved. */
+export interface AutoMergeSetting {
+  auto_merge: Voice;
+  /**
+   * Why nothing is merged by itself even while it is on, in plain words: automatic reviews are off
+   * or paused, and only what a review passed is ever merged. Null while they are on.
+   */
+  held: string | null;
+}
+
+/**
+ * The names agents go by in the window, the user's to edit: each run and each review is given one at
+ * random as it starts. For people only: never in a prompt, a branch, a commit, on GitHub or in the
+ * ledger. Alfred keeps his own.
+ */
+export const STARTING_NAMES: readonly string[] = [
+  ...["Bob", "Ricky", "Sam", "Lucy", "Max", "Nina", "Joe", "Rosa", "Leo", "Molly"],
+  ...["Gus", "Penny", "Hank", "Ruby", "Otto", "Daisy", "Frank", "Olive", "Walt", "Kim"],
+];
+/** The longest a name may be, in characters, and how many the list may hold. */
+export const NAME_LENGTH = 20;
+export const MOST_NAMES = 50;
+
+export interface NamesSetting {
+  names: string[];
+  /** Whether these are the starting names. */
+  starting: boolean;
+}
+
 /** One agent from `.istack/agents.yaml`: on if the user said so, else the registry's `enabled`. */
 export interface AgentSwitch {
   name: string;
@@ -52,6 +90,30 @@ export interface LedgerReport {
   notes: string[];
   columns: string[];
   sections: { title: string; rows: string[][] }[];
+}
+
+/** What one window of the ledger comes to: the report's "Overall" row as numbers, unrounded. */
+export interface ResultNumbers {
+  attempts: number;
+  /** Tickets merged and not reverted. */
+  shipped: number;
+  /** Every attempt's dollars over the shipped tickets; null when none shipped. */
+  usd_per_shipped: number | null;
+  /** Attempts merged, those reverted since included, and how many of them were reverted. */
+  merged: number;
+  undone: number;
+  /** undone / merged, from 0 to 1; null when none merged. */
+  undone_rate: number | null;
+  /** The user's minutes per shipped ticket: unknown when an attempt has none; null when none shipped. */
+  review_minutes: number | "unknown" | null;
+}
+
+/** The results Shipped opens, from the code behind `pnpm ledger report`, so the two agree. */
+export interface Results {
+  window: ReportWindow;
+  current: ResultNumbers;
+  /** The window of the same length before it; null for `all`. */
+  previous: ResultNumbers | null;
 }
 
 /**
@@ -185,6 +247,28 @@ export interface ApprovalQueue {
   approved: RoutedTicket[];
   needs_user: StoppedTicket[];
   choices: AgentChoice[];
+}
+
+/** One of a ticket's done criteria: C1, C2, … in order, as the done check numbers them. */
+export interface DoneItem {
+  id: string;
+  text: string;
+  /** The check it names ("Check: …"), or null. */
+  check: string | null;
+}
+
+/**
+ * What a ticket is for, from its issue's `### Goal`, `### Why` and `### Done criteria`: the body
+ * the user approved once they have, else the issue as last synced. Untrusted text made plain and
+ * length capped, as on the evidence page; show it only as text.
+ */
+export interface TicketBrief {
+  goal: string | null;
+  reasoning: string | null;
+  /** Empty when the ticket lists none. An id here names the same criterion in EvidencePage. */
+  done: DoneItem[];
+  /** The body's own text, for a ticket that lacks any of the three; null for one with all, or no body. */
+  text: string | null;
 }
 
 /** What a PR names as proof of a done criterion, and whether GitHub bears it out. */
@@ -366,6 +450,343 @@ export interface Runs {
   reviews: ReviewsState;
 }
 
+/** How long the user may undo an approval that starts the work. */
+export const UNDO_MS = 6_000;
+
+/**
+ * An approval that starts the work (conductorApprove's `start`), until its run starts. `undo`: it
+ * starts after `at` unless un-approved; `starting`: any moment now. The rest wait and start by
+ * themselves: `slot` for a run to end, `daily_limit` for tomorrow, `retrying` after something
+ * failed, such as reaching GitHub.
+ */
+export interface StartView {
+  state: "undo" | "starting" | "slot" | "daily_limit" | "retrying";
+  /** When its undo time ends (ISO). */
+  at: string;
+  /** What it waits for, in plain words; null in `undo` and `starting`. */
+  why: string | null;
+}
+
+/** What approving answers: the ticket and, only when `start: true` was sent, its queued start. */
+export interface ApprovedTicket extends RoutedTicket {
+  /** In `undo`; time the undo by its `at`, which began before this answer was sent. */
+  start?: StartView;
+}
+
+/** CI's finished result on a PR's head. */
+export interface CiFinished {
+  head: string;
+  passed: boolean;
+}
+
+/** The window's four categories, in order: Needs your yes, Working, Ready to check, Shipped. */
+export const CATEGORIES = ["needs_yes", "working", "ready", "shipped"] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+/** What decides a ticket's category: its state and, in review, where its PR's checks stand. */
+export interface CategoryFacts {
+  state: TicketState;
+  review: Pick<ReviewView, "done"> | null;
+  ci: CiFinished | null;
+  reviews: ReviewsState["state"];
+}
+
+const CATEGORY: Record<Exclude<TicketState, "in_review">, Category | null> = {
+  new: null,
+  awaiting_approval: "needs_yes",
+  needs_user: "needs_yes",
+  approved: "working",
+  running: "working",
+  merged: "shipped",
+};
+
+/**
+ * The one category a ticket is in; null only for a `new` one, which isn't shown until it is routed.
+ * One in review is ready once the done check passes, or, with automatic reviews off, once CI has
+ * finished (passed or not); paused reviews aren't off.
+ */
+export function ticketCategory({ state, review, ci, reviews }: CategoryFacts): Category | null {
+  if (state !== "in_review") return CATEGORY[state];
+  return review?.done || (reviews === "off" && ci) ? "ready" : "working";
+}
+
+/** An id in words: "claude-code" is "Claude Code", "gpt-6-1-mini" is "GPT 6.1 Mini". */
+export function plainName(id: string): string {
+  const words = id
+    .replace(/(\d)[-_](?=\d{1,2}(?!\d))/g, "$1.")
+    .split(/[-_\s/]+/)
+    .filter((word) => word && !/^\d{8}$/.test(word)); // a release date
+  const named = words.map((word) =>
+    word === "gpt" ? "GPT" : `${word.charAt(0).toUpperCase()}${word.slice(1)}`,
+  );
+  return named.join(" ");
+}
+
+/** A model id as the window says it: "claude-opus-5-5" is "Opus 5.5"; any other id in words. */
+export const modelName = (id: string): string => plainName(id.replace(/^claude-(?=[a-z])/, ""));
+
+/** A run as the window shows it, for a ticket running or in review; RunView has the raw names. */
+export interface BoardRun extends Pick<RunView, "attempt" | "log_tail" | "review" | "review_wait"> {
+  /** The attempt's model, in plain words. */
+  model: string;
+  /**
+   * CI's result on the PR's head, kept while automatic reviews are off; else null. A `ready`
+   * ticket with no `review` is one nobody reviewed, and its CI may have failed.
+   */
+  ci: CiFinished | null;
+}
+
+/** A run or a review by its agent's name, for people. */
+export interface AgentTag {
+  name: string;
+  /** It is at work now. */
+  working: boolean;
+}
+
+/**
+ * A ticket as the one-page window shows it. `route` and `run.attempt` keep the raw ids, which
+ * requests need and the window never shows: it shows `model`, `why` and `reason`.
+ */
+export interface BoardTicket extends RoutedTicket {
+  category: Category;
+  brief: TicketBrief;
+  /** The route's model in plain words ("Opus 5.5"); null for a ticket with none. */
+  model: string | null;
+  /** The route's reason with plain names: for `needs_user`, why it stopped. */
+  reason: string | null;
+  /** While it waits for approval: what approving sends back, and why this model (WaitingTicket). */
+  waiting: { version: string; why: string } | null;
+  /** While `approved`: its start; null when approving it didn't ask for one (conductorDispatch does). */
+  start: StartView | null;
+  run: BoardRun | null;
+  /** The PR its runs opened, if any. */
+  pr: number | null;
+  /**
+   * Who is building it now, else who built what its PR holds; left out when nobody did, or the run
+   * is from before agents had names.
+   */
+  builder?: AgentTag;
+  /** Who is reviewing it now, else whose verdict stands on its PR's head; left out as `builder` is. */
+  reviewer?: AgentTag;
+}
+
+/** Everything the one-page window shows of the conductor's repo, read at once. */
+export interface Board {
+  repo: string;
+  /** Each routed ticket once, by number; of the shipped ones, the last `SHIPPED_SHOWN` to change. */
+  tickets: BoardTicket[];
+  /** How many tickets have shipped in all. */
+  shipped: number;
+  /** The agents and models a ticket may be reassigned to, each with its model in plain words. */
+  choices: (AgentChoice & { name: string })[];
+  reviews: ReviewsState;
+}
+
+export const SHIPPED_SHOWN = 50;
+
+/*
+ * The catch-up report: what happened since the user last read one, and where the project stands. Made
+ * only when asked for or as a session ends, never after a PR, from the engine's own records and
+ * GitHub: no model is asked. Text in it is plain and length capped, with models named in words and
+ * no local paths; show it only as text. The engine builds every link.
+ */
+
+/** Why a report was made: the user asked, or the app is quitting. */
+export const CATCH_UP_REASONS = ["requested", "session_end"] as const;
+export type CatchUpReason = (typeof CATCH_UP_REASONS)[number];
+
+/** The ticket an entry is about, and the PR its runs opened, if any. */
+export interface CatchUpTicket {
+  number: number;
+  title: string;
+  link: string;
+  pr: number | null;
+  pr_link: string | null;
+}
+
+/** What a merge went by, as it was when the engine merged. */
+export interface MergeProof {
+  done: Pick<CriterionEvidence, "id" | "text" | "status" | "why" | "proof">[];
+  review: { verdict: "ship"; summary: string; findings: { severity: string; title: string }[] };
+  /** What the done check would have flagged to the user, such as a criterion without proof. */
+  notes: string[];
+}
+
+/** A PR the engine merged by itself. */
+export interface CatchUpMerged extends CatchUpTicket, MergeProof {
+  at: string;
+  /** The ticket's `risk:` label. */
+  risk: string | null;
+}
+
+/** A ticket shipped some other way: the user merged its PR. */
+export interface CatchUpShipped extends CatchUpTicket {
+  at: string;
+}
+
+/** A ticket sent to the user since, and still with them; or a run that failed since. */
+export interface CatchUpStopped extends CatchUpTicket {
+  at: string;
+  why: string;
+}
+
+/**
+ * What waits for the user now: their `yes` to start, a look at why it `stopped`, a finished PR to
+ * `check`, the `tests-approved` `label`, which only they may add, or a press of Resume reviews
+ * (`resume`): automatic reviews are paused, so its PR isn't reviewed.
+ */
+export interface CatchUpWaiting extends CatchUpTicket {
+  for: "yes" | "stopped" | "check" | "label" | "resume";
+  why: string;
+  /** For `check` and `label`: what the done check found wanting or flagged; else empty. */
+  notes: string[];
+  /** For `check` and `label`: why the engine hasn't merged it; else null. */
+  not_merged: string | null;
+  /** The engine is about to merge it, or has asked GitHub to: there is nothing for the user to do. */
+  merging: boolean;
+}
+
+export interface CatchUpWorking extends CatchUpTicket {
+  /** The model it is with, in plain words. */
+  model: string | null;
+  /** Where it is, in plain words. */
+  doing: string;
+}
+
+export interface CatchUp {
+  id: string;
+  reason: CatchUpReason;
+  /** The period it covers: from the last report the user has seen (null: everything) to `made_at`. */
+  since: string | null;
+  made_at: string;
+  seen: boolean;
+  /** Nothing happened in that period; `summary` says so. What waits now is listed all the same. */
+  empty: boolean;
+  /** One line. */
+  summary: string;
+  merged: CatchUpMerged[];
+  shipped: CatchUpShipped[];
+  stopped: CatchUpStopped[];
+  failed: CatchUpStopped[];
+  waiting: CatchUpWaiting[];
+  working: CatchUpWorking[];
+  /** Dollars (API list-price equivalent) of runs and reviews: in the period, and today. */
+  spent: { usd: number; today_usd: number; daily_limit_usd: number | null };
+  auto_merge: AutoMergeSetting;
+  /**
+   * What couldn't be read, in plain words: GitHub, or not in time, so some of this is as the engine
+   * last saw it; or the project's settings, so its daily limit is missing. Else null.
+   */
+  stale: string | null;
+}
+
+export interface CatchUpAnswer {
+  /** The last report made; null when none ever was. */
+  report: CatchUp | null;
+}
+
+/*
+ * Alfred, the intake agent, in the window's bar.
+ * One request at a time: from what the user says, through his questions, to drafts the user files
+ * or cancels. A request can take minutes, so every write answers at once with where it stands
+ * (AlfredState), and the window polls `GET alfred`, which a reopened window reads the same way.
+ */
+
+export interface AlfredMessage {
+  from: "user" | "alfred";
+  text: string;
+  at: string;
+}
+
+/** What Alfred asks: one question at a time. */
+export interface AlfredQuestion {
+  /** Sent back with the answer, so an answer never lands on a later question. */
+  id: string;
+  text: string;
+  /**
+   * Answers to offer as buttons, his recommendation first; empty for an open question and in voice
+   * mode. The user may always answer in their own words instead.
+   */
+  choices: string[];
+}
+
+/** A ticket Alfred drafted, or the change he drafted to one that was sent back. */
+export interface AlfredDraft {
+  title: string;
+  goal: string;
+  reasoning: string;
+  done: DoneItem[];
+  /** The whole issue body as it would be filed: on a public repo, what everyone will read. */
+  body: string;
+  /** The issue it changes; null for a new one. */
+  number: number | null;
+}
+
+/**
+ * Where the request stands: nothing asked yet (`idle`), Alfred at work (`thinking`), waiting for an
+ * answer (`asking`) or a yes (`drafted`), writing to GitHub (`filing`), or ended: `filed`,
+ * `cancelled` or `failed`.
+ */
+export type AlfredPhase =
+  "idle" | "thinking" | "asking" | "drafted" | "filing" | "filed" | "cancelled" | "failed";
+
+export interface AlfredState {
+  phase: AlfredPhase;
+  /** Names the request in every write about it; null when idle. */
+  request: string | null;
+  /** The ticket being revised; null when the request is for new ones. */
+  revises: TicketKey | null;
+  /** The conversation so far, oldest first. Plain, length-capped text. */
+  messages: AlfredMessage[];
+  /** Set while `asking`. */
+  question: AlfredQuestion | null;
+  /** From `drafted` on; they stay while he changes them, with `version` null until he is done. */
+  drafts: AlfredDraft[];
+  /** Stands for exactly these drafts, as a WaitingTicket's does for its route; null with none. */
+  version: string | null;
+  /** The issues written so far: after a failure part-way, filing again does only the rest. */
+  filed: number[];
+  /**
+   * Why it `failed`, or why the last filing or change did while it is still `drafted`. On a
+   * `cancelled` one: that a ticket may already be on GitHub.
+   */
+  error: string | null;
+  /** Dollars so far (API list-price equivalent); they count toward the daily cap. */
+  usd: number;
+  /** Whether what is filed will be public. */
+  public_repo: boolean;
+}
+
+/** POST alfredSend: a new request, or more about the current one. */
+export interface AlfredSend {
+  text: string;
+  /**
+   * The current request; left out to start one. Naming one that `failed` carries on with it: the
+   * answer's request has a new id, time and dollars, and the same messages and `revises`.
+   */
+  request?: string;
+  /** The question it answers, if it answers one. */
+  question?: string;
+}
+
+/** POST alfredRevise: what to change in a ticket the user sent back; starts a request. */
+export interface AlfredRevise extends TicketKey {
+  text: string;
+}
+
+/** POST alfredFile: the user's yes to the drafts as they saw them. */
+export interface AlfredFile {
+  request: string;
+  version: string;
+}
+
+/** POST alfredCancel. */
+export interface AlfredCancel {
+  request: string;
+  /** True to stop only the change he is making to the drafts; does nothing once he is done. */
+  changing?: boolean;
+}
+
 /**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
@@ -374,26 +795,43 @@ export interface Runs {
  * - GET agents: AgentSwitches. PUT `${agents}/<name>` {enabled: boolean}: AgentSwitches; 404
  *   for a name not in the registry
  * - GET effort: EffortSetting. PUT effort {effort}: EffortSetting
+ * - GET look: LookSetting. PUT look {look}: LookSetting
+ * - GET autoMerge: AutoMergeSetting. PUT autoMerge {auto_merge: "on" | "off"}: AutoMergeSetting. Once
+ *   turning it off has answered, no merge starts; one already with GitHub still ends
+ * - GET catchUp: CatchUpAnswer, the last report made, also after a restart. POST catchUp {reason?}:
+ *   CatchUpAnswer. Makes one, `requested` unless `session_end`, which waits less long for GitHub.
+ *   As a session ends, one the user hasn't seen stays, and is answered, if nothing happened since.
+ *   Until a report is seen, the next one covers its period too
+ * - POST catchUpSeen {id}: CatchUpAnswer. The user has seen that report; 404 for an unknown one
+ * - GET names: NamesSetting. PUT names {names: string[]}, the whole list: NamesSetting, as cleaned.
+ *   Spaces around a name, blanks, repeats (whatever the case), control and invisible characters go;
+ *   a comma parts two names. 400, saying which, for one over `NAME_LENGTH`, more than `MOST_NAMES`,
+ *   or Alfred. An empty list puts the starting names back
  * - GET `${ledgerReport}?window=7d|30d|all`: LedgerReport; 500 with the reader's error, naming
  *   the line, when the ledger can't be read
+ * - GET `${ledgerResults}?window=7d|30d|all`: Results, the same ledger's; errors as ledgerReport's
  * - POST conductorSync {}: SyncResult. Pulls open `status:triage` issues through `gh` into the
- *   ticket store; 500 with gh's error when it fails, leaving the store unchanged
+ *   ticket store; 500 saying in plain words why gh failed (gh-words.ts), leaving the store unchanged
  * - POST conductorRoute {}: RouteResult. Routes the repo's `new` tickets whose issue is open, by
  *   `.istack/agents.yaml` and the user's switches and default effort
  * - GET conductorQueue: ApprovalQueue, for the repo the conductor works on
+ * - GET conductorBoard: Board, what the one-page window shows of that repo
  * - The user's decisions on one ticket, each {repo, number, ...}: RoutedTicket. Each reads and
  *   changes the ticket in one transaction: 404 for an unknown ticket, 409 when it is no longer in
  *   the state the decision needs (it moved since the queue was read), 400 for a bad value or a
  *   repo other than the engine's. On an `awaiting_approval` ticket:
- *   - POST conductorApprove {repo, number, version}: to `approved`, `version` being the queue's
- *     (WaitingTicket); also 409 when the route changed since, its agent can't take work, or its
- *     issue isn't open
+ *   - POST conductorApprove {repo, number, version, start?}: to `approved`, `version` being the
+ *     queue's (WaitingTicket); also 409 when the route changed since, its agent can't take work, or
+ *     its issue isn't open. `start: true` also starts its run, once: `UNDO_MS` later, or when a
+ *     slot and the daily limit allow (StartView), unless un-approved first; 503 as conductorDispatch.
+ *     Answers ApprovedTicket
  *   - POST conductorReassign {repo, number, agent, model?}: the agent and its model (a key under
  *     its `models:`, default "default"); 400 unless it is one of the queue's `choices`
  *   - POST conductorEffort {repo, number, effort}: low, medium or high, never higher
  *   - POST conductorSendBack {repo, number}: to `needs_user`, keeping why in the reason
  *   On others:
- *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`
+ *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`, its
+ *     start cancelled
  *   - POST conductorRequeue {repo, number}: a `needs_user` ticket back to `new`, for routing again
  *   - POST conductorDispatch {repo, number}: starts a worker on an `approved` ticket, answering
  *     its Attempt once the run has started. 409 when the agent is at its concurrency, the day's
@@ -410,6 +848,20 @@ export interface Runs {
  *   approved when one of its runs opened the PR; 400 for a bad number, 500 with gh's error when
  *   it fails. A POST with a JSON body so that no web page can make the engine run gh with the
  *   user's login (a GET could come from an <img>).
+ * - Alfred's. Each write answers AlfredState at once; 409 when it names a request,
+ *   question or version that isn't the current one, or the phase doesn't allow it; 503 when this
+ *   engine can't run him:
+ *   - GET alfred: AlfredState
+ *   - POST alfredSend AlfredSend: while `idle`, ended, `asking` or `drafted` (to change the drafts).
+ *     With the id of a `failed` request it tries that one again (AlfredSend); if that was to change a
+ *     ticket, 409 once the ticket isn't `needs_user` any more, as for alfredRevise
+ *   - POST alfredRevise AlfredRevise: on a `needs_user` ticket; filing it changes the issue, then
+ *     puts the ticket through routing again, so it comes back to Needs your yes
+ *   - POST alfredFile AlfredFile: the only write that reaches GitHub. Filing the same version again
+ *     files nothing twice
+ *   - POST alfredCancel AlfredCancel: ends the request, at any phase before `filing` or once
+ *     `failed`. While he is changing drafts it stops only that: back to `drafted`, with the same
+ *     drafts and `version`, and what the user said to change them is dropped
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {
@@ -417,13 +869,20 @@ export const ROUTES = {
   settings: "/settings",
   agents: "/settings/agents",
   effort: "/settings/effort",
+  look: "/settings/look",
+  autoMerge: "/settings/auto-merge",
+  catchUp: "/catch-up",
+  catchUpSeen: "/catch-up/seen",
+  names: "/settings/names",
   ledgerReport: "/ledger/report",
+  ledgerResults: "/ledger/results",
   conductorSync: "/conductor/sync",
   conductorRoute: "/conductor/route",
   conductorRequeue: "/conductor/requeue",
   conductorReviewAgain: "/conductor/review-again",
   conductorResumeReviews: "/conductor/resume-reviews",
   conductorQueue: "/conductor/queue",
+  conductorBoard: "/conductor/board",
   conductorApprove: "/conductor/approve",
   conductorReassign: "/conductor/reassign",
   conductorEffort: "/conductor/effort",
@@ -432,6 +891,11 @@ export const ROUTES = {
   conductorDispatch: "/conductor/dispatch",
   conductorRuns: "/conductor/runs",
   evidence: "/evidence",
+  alfred: "/alfred",
+  alfredSend: "/alfred/send",
+  alfredRevise: "/alfred/revise",
+  alfredFile: "/alfred/file",
+  alfredCancel: "/alfred/cancel",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */

@@ -126,5 +126,25 @@ report at the M ticket budget (2 h, $25); nothing enforces that there. Reviews a
   Alfred, dictation, then user testing. Fold what lasts into `docs/architecture.md` and delete this
   plan.
 
+## Building it in one go
+On 2026-12-22 the user asked for all of it by 16:00 that day, built in parallel, while away. So phases
+2 and 3 run at once, from the shared branch `app-looks/base` (main, phase 1, this plan, and the
+interface below). Each piece pushes to its own branch and opens no PR; the orchestrator merges them
+into `app-looks/window`, has that reviewed, and opens the PRs. The stop after Midnight is dropped.
+
+**The interface:** `app/src/window/view.ts` (the View a look draws, the intents it may send, and the
+test ids every look carries), `h.ts` (markup and the renderer), `alfred.ts` (Alfred's half of the
+core), and `test-support/look-views.ts` (every state, to draw a look without an engine).
+
+| Piece | Branch | Its files, and only these |
+|---|---|---|
+| Core and e2e | `app-looks/core` | `app/src/*.ts`, `app/src/window/core*.ts`, `app/static/index.html`, `app/static/base.css`, `e2e/` but `e2e/alfred.spec.ts`, `app/test/` |
+| Midnight | `app-looks/midnight` | `app/src/looks/midnight*`, `app/static/looks/midnight*` |
+| Arcade | `app-looks/arcade` | `app/src/looks/arcade*`, `app/static/looks/arcade*` |
+| Kitchen | `app-looks/kitchen` | `app/src/looks/kitchen*`, `app/static/looks/kitchen*` |
+| Alfred's bar | `app-looks/alfred-bar` | `app/src/window/alfred*.ts`, `app/test/alfred*.test.ts`, `e2e/alfred.spec.ts` |
+| Alfred's engine | `app-looks/alfred-engine` | `engine/src/alfred/`, his routes in `engine/src/server.ts` and `main.ts`, `engine/test/alfred*`, his fakes in `test-support/`, `.claude/skills/alfred/`, `package.json`'s `files` |
+
 ## Log
 - 2026-12-21: the user approved the plan, one press for Approve, and the vision's decision line.
+- 2026-12-22: the user asked for the rest by 16:00, in parallel, while away ("Building it in one go").

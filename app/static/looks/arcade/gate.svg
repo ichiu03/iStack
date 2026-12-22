@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges" viewBox="26 56 324 194"><title>Gate</title>
+<g stroke="#1d1b3a" stroke-width="4">
+<path d="M112 136h152v112h-152z" fill="#c9743f"/>
+<path d="M124 164h128v84h-128z" fill="#8a4526"/>
+<path d="M156 164v84M188 164v84M220 164v84M124 188h128" fill="none"/>
+<path d="M40 116h72v132h-72zM264 116h72v132h-72z" fill="#ffe3a3"/>
+<path d="M60 132h32v32h-32zM284 132h32v32h-32z" fill="#2b5fd0"/>
+<path d="M0 48h96v-8h-8v-8h-8v-8h-8v-8h-8v-8h-8v-8h-16v8h-8v8h-8v8h-8v8h-8v8h-8z" transform="translate(28 68)" fill="#ee4436"/>
+<path d="M0 48h96v-8h-8v-8h-8v-8h-8v-8h-8v-8h-8v-8h-16v8h-8v8h-8v8h-8v8h-8v8h-8z" transform="translate(252 68)" fill="#ee4436"/>
+</g>
+</svg>

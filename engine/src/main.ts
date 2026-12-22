@@ -1,9 +1,14 @@
 // Engine entry point: `pnpm engine`, or spawned by the app when no engine is running.
+import type { ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { Alfred } from "./alfred/alfred.ts";
+import { rulesPath } from "./alfred/rules.ts";
 import { buildId, enginePort, settingsPath } from "./api.ts";
+import { Merges } from "./conductor/merges.ts";
 import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
+import { Starts } from "./conductor/starts.ts";
 import { storePath } from "./conductor/store.ts";
 import { runGh } from "./gh.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
@@ -73,6 +78,13 @@ try {
   // holds the port, so an engine that fails to start never touches another's runs.
   const left = leftOpen(runs);
   const repo = await readRepo(registryFile);
+  const alfred = new Alfred({
+    ...{ storeFile: ticketsFile, registryFile, settingsFile, repo, gh, env: process.env },
+    ...{ rulesDir: rulesPath(import.meta.dirname), engineFiles },
+    owner: () => runs.runner.owner(),
+    agents: runs.runner.agents,
+    ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
+  });
   const server = await startEngine({
     port,
     settingsFile,
@@ -83,6 +95,7 @@ try {
     repo,
     build: await buildId(import.meta.dirname),
     dispatch: runs,
+    alfred,
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   // Only once it holds the port, as for runs: reviews what comes into review from here on.
@@ -92,6 +105,14 @@ try {
     reviewers: reviewers({ engineFiles }),
   });
   reviews.start();
+  // Likewise: starts the work of approvals that asked for it, those left by the last engine too.
+  const starts = new Starts({ ...runs, repo });
+  starts.start();
+  // Likewise: merges by itself what passed everything, while the user's setting is on.
+  const merges = new Merges({ runner: runs.runner, repo });
+  merges.start();
+  // Likewise: settles what a stopped engine left Alfred doing.
+  void alfred.start();
   if (left.length) {
     // The engine is up by now: a failure here is reported, never a reason to exit.
     await runs.runner
@@ -103,13 +124,29 @@ try {
       )
       .catch((error) => console.error(`istack engine: open runs: ${(error as Error).message}`));
   }
+  const answering = new Set<ServerResponse>();
+  server.prependListener("request", (_req, res) => {
+    answering.add(res);
+    res.once("close", () => answering.delete(res));
+  });
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, async () => {
       // Stop listening at once, as before runs existed; then stop the workers and record each
       // as orphaned before exiting (SIGKILL comes 10 s after SIGTERM; 20 s at most), so an
       // engine that replaces this one finds no ticket left running. No worker outlives it.
       const closed = new Promise((done) => server.close(done));
-      const ended = Promise.all([runs.runner.shutdown(20_000), reviews.stop()]);
+      // close() ends idle connections only: one that is busy now ends with its answer, or it would go
+      // on being served for as long as it is used.
+      server.prependListener("request", (_req, res) => res.setHeader("connection", "close"));
+      for (const res of answering) if (!res.headersSent) res.setHeader("connection", "close");
+      // Starts first: from this call on it claims no run, so shutdown sees every one there is.
+      const ended = Promise.all([
+        starts.stop(),
+        merges.stop(),
+        runs.runner.shutdown(20_000),
+        reviews.stop(),
+        alfred.stop(),
+      ]);
       const late = new Promise((done) => setTimeout(done, 20_000));
       await Promise.race([ended, late]).catch(() => false);
       await closed;

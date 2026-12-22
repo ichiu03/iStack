@@ -1,0 +1,434 @@
+// What the window hands a look, and the only way a look answers. The core (app/src/window/) owns
+// state, polling, keys, undo and every engine call; a look (app/src/looks/) turns a View into
+// markup and nothing else: no fetches, timers, state or decisions of its own. Types and constants
+// only. See docs/plans/app-looks-v1.md, "Decisions".
+import type { AlfredPhase, Category, Effort, Look, ReportWindow } from "../../../engine/src/api.ts";
+import type { VNode } from "./h.ts";
+
+/** A look: its markup for a view. Its CSS is app/static/looks/<id>.css, all under `[data-look=<id>]`. */
+export interface LookModule {
+  id: Look;
+  render(view: View, act: Act): VNode;
+}
+
+/** The one thing a look may call, from an event handler. */
+export type Act = (intent: Intent) => void;
+
+export type Intent =
+  | { do: "select"; ticket: string }
+  /** Opens a panel, or closes it when it is the open one; null closes any. */
+  | { do: "panel"; panel: Panel | null }
+  /** On the selected ticket: one of its `actions`. */
+  | { do: "ticket"; action: TicketAction }
+  | { do: "toggleWhy" }
+  | { do: "assign"; choice: string }
+  | { do: "ticketEffort"; effort: Effort }
+  | { do: "openLog" }
+  /** Opens the selected ticket's issue on GitHub. */
+  | { do: "openIssue" }
+  | { do: "notice" }
+  | { do: "resultsWindow"; window: ReportWindow }
+  | { do: "setLook"; look: Look }
+  | { do: "toggle"; id: string }
+  | { do: "defaultEffort"; effort: Effort }
+  /** Every keystroke in the settings' name field: the core keeps the text. */
+  | { do: "typeName"; text: string }
+  /** Adds the typed name to the list. */
+  | { do: "addName" }
+  | { do: "removeName"; name: string }
+  /** Puts the starting names back. */
+  | { do: "startingNames" }
+  | { do: "syncNow" }
+  /** Asks for a new report of what the user missed. */
+  | { do: "makeReport" }
+  /** From the report: leaves it for a ticket on the board. */
+  | { do: "showTicket"; ticket: string }
+  /** From the report: a page on GitHub, one of its own links. */
+  | { do: "openLink"; link: string }
+  | { do: "resumeReviews" }
+  /** Every keystroke in the bar: the core keeps the text. */
+  | { do: "type"; text: string }
+  /** Sends the bar's text to Alfred: a request, an answer, or a change to his drafts. */
+  | { do: "send" }
+  | { do: "dictate" }
+  | { do: "answer"; choice: string }
+  | { do: "file" }
+  | { do: "cancelAlfred" };
+
+/** What the core does for each intent. */
+export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
+
+export type Panel = "alfred" | "results" | "settings" | "log" | "report";
+
+export type TicketAction =
+  "approve" | "sendBack" | "undo" | "run" | "tryAgain" | "reviewAgain" | "openPr";
+
+export interface View {
+  look: Look;
+  /** One line when the engine isn't simply connected, or GitHub's first check may still bring tickets. */
+  status: { state: "connecting" | "lost"; text: string } | null;
+  /** One thing the user should know, with at most one button (`{do: "notice"}`), e.g. Resume. */
+  notice: { text: string; tone: "info" | "error"; action: string | null } | null;
+  /** Always all four, in this order: needs_yes, working, ready, shipped. */
+  groups: Group[];
+  /** Null when there are no tickets at all. */
+  ticket: TicketView | null;
+  panel: Panel | null;
+  bar: BarView;
+  alfred: AlfredView;
+  results: ResultsView;
+  settings: SettingsView;
+  report: ReportPanelView;
+  /** The selected ticket's full log, while the log panel is open. */
+  log: { title: string; text: string } | null;
+}
+
+export interface Group {
+  category: Category;
+  /** "Needs your yes", "Working", "Ready to check", "Shipped". */
+  label: string;
+  /** For shipped: all that ever shipped, which can be more than `cards`. */
+  count: number;
+  cards: Card[];
+}
+
+export interface Card {
+  /** Stable: the VNode key of its row, and `ticket` of the select intent. */
+  id: string;
+  /** "#12" */
+  number: string;
+  title: string;
+  selected: boolean;
+  /** One short line: "Opus 5.5, low effort", "Starts in a moment", "Stopped". */
+  line: string;
+  /** A small mark: "Stopped", "Not reviewed", "Waiting for a free slot"; null for none. */
+  tag: string | null;
+  tone: "normal" | "problem" | "live";
+  /** The name of the agent at work on it now; null while nobody is, and for an unnamed one. */
+  agent: string | null;
+}
+
+export interface TicketView {
+  id: string;
+  number: string;
+  title: string;
+  category: Category;
+  /** The category's label. */
+  where: string;
+  goal: string | null;
+  reasoning: string | null;
+  done: DoneRow[];
+  /** The issue's own text, whenever any of the three sections is missing; else null. */
+  text: string | null;
+  /** Why it stopped, or what it waits for; null otherwise. */
+  because: string | null;
+  /** "Opus 5.5, low effort"; null when no model is chosen. */
+  model: string | null;
+  why: WhyView | null;
+  /** Who builds or built it, then who reviews or reviewed it; empty when nobody named has. */
+  agents: AgentView[];
+  /** The latest log line while it works; null otherwise. The full log is `openLog`. */
+  latest: string | null;
+  /** Its buttons in order, the main one first; empty while there is nothing to press. */
+  actions: ActionButton[];
+  /** What just happened ("Approved. Starts in 6 seconds."), shown beside its Undo action. */
+  note: string | null;
+  /** A write is on its way: buttons are disabled. */
+  busy: boolean;
+}
+
+export interface AgentView {
+  role: "builder" | "reviewer";
+  /** What goes before the name: "Built by", or "Being built by" while it is at work. */
+  label: string;
+  name: string;
+  working: boolean;
+}
+
+export interface DoneRow {
+  id: string;
+  text: string;
+  /** How it is to be checked, when the ticket says. */
+  check: string | null;
+  /** Null until it is ready to check. `unproven` always says so in `text`. */
+  proof: { state: "proved" | "unproven" | "loading"; text: string } | null;
+}
+
+/** "Why this model": closed until the user opens it. */
+export interface WhyView {
+  open: boolean;
+  text: string;
+  /** Changing the agent, model and effort; empty when the ticket is past that. */
+  choices: Option[];
+  efforts: Option[];
+}
+
+export interface Option {
+  id: string;
+  label: string;
+  on: boolean;
+}
+
+export interface ActionButton {
+  action: TicketAction;
+  label: string;
+  main: boolean;
+  /** Its key: "A", "S" or "Z"; null for none. */
+  key: string | null;
+}
+
+export interface BarView {
+  text: string;
+  placeholder: string;
+  /** Alfred is working: sending is off, typing isn't. */
+  busy: boolean;
+  canSend: boolean;
+  /** Its button's accessible name, and what to press instead when a button can't start dictation. */
+  dictate: { label: string; hint: string | null };
+}
+
+export interface AlfredView {
+  phase: AlfredPhase;
+  /** "Alfred is reading the code…", "2 tickets filed: #14, #15"; null when there is nothing to say. */
+  status: string | null;
+  messages: { id: string; from: "user" | "alfred"; text: string }[];
+  /** Buttons for his question, his recommendation first; empty for an open one or in voice mode. */
+  choices: string[];
+  drafts: DraftView[];
+  error: string | null;
+  canFile: boolean;
+  /** "File it" or "File all 3". */
+  fileLabel: string;
+  /** "This repo is public: anyone can read these tickets."; null when it isn't. */
+  publicNote: string | null;
+  canCancel: boolean;
+}
+
+export interface DraftView {
+  id: string;
+  title: string;
+  goal: string;
+  reasoning: string;
+  done: { id: string; text: string; check: string | null }[];
+}
+
+export interface ResultsView {
+  window: ReportWindow;
+  windows: Option[];
+  /** Null while loading, or when nothing has been recorded: then `empty` says so. */
+  figures: Figure[] | null;
+  empty: string | null;
+}
+
+export interface Figure {
+  id: "shipped" | "cost" | "undone" | "review";
+  label: string;
+  /** "$3.10", "2 of 18", "Not tracked yet". */
+  value: string;
+  /** "was $4.20 the 30 days before"; null for none. */
+  compared: string | null;
+}
+
+export interface SettingsView {
+  looks: Option[];
+  /** Voice mode, merging by itself and each agent. */
+  toggles: { id: string; label: string; hint: string | null; on: boolean; disabled: boolean }[];
+  efforts: Option[];
+  names: NamesView;
+  /** "Checked GitHub 2 minutes ago". */
+  synced: string;
+  syncing: boolean;
+  error: string | null;
+}
+
+/** The names agents are given, for the user to edit. */
+export interface NamesView {
+  /** No two the same; empty until they have been read. */
+  list: string[];
+  /** They are the starting names already, so there is nothing to put back. */
+  starting: boolean;
+  /** What the user has typed in the name field. */
+  text: string;
+  canAdd: boolean;
+  /** Why the last change wasn't made. */
+  error: string | null;
+}
+
+/** "What you missed": the button that opens it, and the panel. All its text is text only. */
+export interface ReportPanelView {
+  /** Its button's accessible name: "What you missed", and that there is a new one. */
+  label: string;
+  /** There is one the user hasn't seen, with news in it: its button wears a "New" mark. */
+  isNew: boolean;
+  /** What is being waited for, while a report is made; there is no `report` then. */
+  waiting: string | null;
+  /** Why a new one couldn't be made; an older `report` may still be there. */
+  error: string | null;
+  report: ReportView | null;
+}
+
+export interface ReportView {
+  id: string;
+  /** Its one line. */
+  summary: string;
+  /** "From Dec 20, 6:00 PM to Dec 21, 9:14 AM". */
+  period: string;
+  /** What in it may be out of date, and why; else null. */
+  stale: string | null;
+  /** In the order to read them; none is empty. */
+  groups: ReportGroup[];
+  /** The money spent; null in a report without news. */
+  spent: string | null;
+}
+
+export interface ReportGroup {
+  id: "waiting" | "merged" | "shipped" | "stopped" | "working";
+  label: string;
+  entries: ReportEntry[];
+}
+
+export interface ReportEntry {
+  /** Unique in the report. */
+  id: string;
+  /** "#12" */
+  number: string;
+  title: string;
+  /** Beside the title: "Run failed, Dec 21, 9:14 AM"; null for none. */
+  tag: string | null;
+  /** What the user is to do; only on what waits for them. */
+  todo: string | null;
+  /** Why it is there. */
+  why: string | null;
+  notes: string[];
+  /** What a merge went by, folded away until the user opens it. */
+  proof: ReportProof | null;
+  buttons: ReportButton[];
+}
+
+export interface ReportProof {
+  done: { id: string; text: string; proved: boolean; proof: string }[];
+  /** The review's summary, then what it found. */
+  review: string[];
+  notes: string[];
+}
+
+export interface ReportButton {
+  id: "ticket" | "pr" | "issue" | "resume";
+  /** Says which ticket or pull request, as it is read without its entry. */
+  label: string;
+  intent: Intent;
+}
+
+/**
+ * The `data-testid`s every look must put on its elements: the one e2e suite finds everything by
+ * these, in every look. A button's accessible name must contain the view's `label`; a look's own
+ * wording ("Orders up") goes in headings and decoration.
+ */
+export const IDS = {
+  /** The look's outermost element. */
+  window: "window",
+  status: "status",
+  notice: "notice",
+  noticeAction: "notice-action",
+  /** One per group, with `data-category`; holds its label, `groupCount` and its cards. */
+  group: "group",
+  groupCount: "group-count",
+  /** A button, one per card, with `data-ticket` (Card.id) and `aria-current="true"` when selected. */
+  card: "card",
+  /** On a card whose ticket an agent is at work on: `agent`, its name alone. */
+  cardAgent: "card-agent",
+  /** The selected ticket: an <article> with `data-ticket` and `data-category`. */
+  ticket: "ticket",
+  ticketTitle: "ticket-title",
+  where: "ticket-where",
+  goal: "ticket-goal",
+  reasoning: "ticket-reasoning",
+  /** One per done item, with `data-proof`: the proof's state, or "none". */
+  done: "ticket-done",
+  text: "ticket-text",
+  because: "ticket-because",
+  model: "ticket-model",
+  /** A button with `aria-expanded`; `whyText`, `choice` and `effort` exist only while it is open. */
+  why: "ticket-why",
+  whyText: "ticket-why-text",
+  /** Buttons with `data-id` and `aria-pressed`. */
+  choice: "ticket-choice",
+  effort: "ticket-effort",
+  /** One per agent, with `data-id`, its role; its label, then its name. */
+  ticketAgent: "ticket-agent",
+  latest: "ticket-latest",
+  openLog: "open-log",
+  openIssue: "open-issue",
+  /** One per action, with `data-action`. */
+  action: "ticket-action",
+  /** role="status". */
+  note: "ticket-note",
+  /** The open panel, role="dialog" with an accessible name and `data-panel`; one at a time. */
+  panel: "panel",
+  panelClose: "panel-close",
+  logText: "log-text",
+  /** The bar: a <form> whose submit sends; the input is a one-line <input>. */
+  bar: "bar",
+  input: "bar-input",
+  dictate: "bar-dictate",
+  dictateHint: "bar-dictate-hint",
+  /** Beside the microphone; `aria-expanded`. */
+  openSettings: "bar-settings",
+  send: "bar-send",
+  /** In the bar; `aria-expanded`. Its accessible name says when there is a new report. */
+  openReport: "bar-report",
+  /** On it, while there is a new one. */
+  reportNew: "bar-report-new",
+  /** Opens the results; on or in the Shipped group. */
+  openResults: "open-results",
+  /** Reopens Alfred's panel; shown whenever his phase isn't "idle". */
+  openAlfred: "open-alfred",
+  message: "alfred-message",
+  alfredStatus: "alfred-status",
+  answer: "alfred-choice",
+  draft: "alfred-draft",
+  alfredError: "alfred-error",
+  publicNote: "alfred-public",
+  file: "alfred-file",
+  cancel: "alfred-cancel",
+  /** Buttons with `data-id` and `aria-pressed`. */
+  resultsWindow: "results-window",
+  /** With `data-id`. */
+  figure: "results-figure",
+  resultsEmpty: "results-empty",
+  look: "settings-look",
+  /** role="switch" with `data-id` and `aria-checked`. */
+  toggle: "settings-toggle",
+  defaultEffort: "settings-effort",
+  /** One per name on the list, with `data-id`, the name; it holds its button to remove it. */
+  name: "settings-name",
+  /** With `data-id`, the name; its accessible name says which one goes. */
+  removeName: "settings-name-remove",
+  /** A one-line <input> in a <form> whose submit adds it. */
+  nameInput: "settings-name-input",
+  addName: "settings-name-add",
+  startingNames: "settings-names-reset",
+  /** role="alert", beside the name field. */
+  namesError: "settings-names-error",
+  sync: "settings-sync",
+  settingsError: "settings-error",
+  /** Makes a new one; disabled while it is being made. */
+  makeReport: "report-make",
+  /** role="status". */
+  reportWaiting: "report-waiting",
+  /** role="alert". */
+  reportError: "report-error",
+  /** The report itself, which scrolls in its panel. */
+  report: "report",
+  reportSummary: "report-summary",
+  reportStale: "report-stale",
+  /** With `data-id`; holds its entries. */
+  reportGroup: "report-group",
+  reportEntry: "report-entry",
+  reportTodo: "report-todo",
+  /** The <summary> of a merge's proof, with `data-id`, its entry's. */
+  reportProof: "report-proof",
+  /** With `data-id`, its entry's and the button's. */
+  reportButton: "report-button",
+  reportSpent: "report-spent",
+} as const;

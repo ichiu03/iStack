@@ -3,38 +3,29 @@
 import { type StdioOptions, spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, powerMonitor, shell } from "electron";
 import {
+  type AgentSwitches,
+  type AutoMergeSetting,
   buildId,
+  type CatchUp,
+  type CatchUpAnswer,
   type Effort,
   engineLogPath,
   enginePort,
+  type Look,
+  plainName,
   type ReportWindow,
   type TicketKey,
   type Voice,
 } from "../../engine/src/api.ts";
-import type { Channel, ConnectionState } from "./bridge.ts";
-import {
-  type Decision,
-  decide,
-  ensureEngine,
-  getAgents,
-  getEffort,
-  getEvidence,
-  getQueue,
-  getReport,
-  getRuns,
-  getSettings,
-  putAgent,
-  putEffort,
-  putVoice,
-  resumeReviews,
-  type SpawnedEngine,
-  syncQueue,
-} from "./engine-client.ts";
-import { pageLinks } from "./evidence-links.ts";
+import type { Channel, ConnectionState, NamedSwitch } from "./bridge.ts";
+import * as engine from "./engine-client.ts";
+import { pullLinks, reportLinks } from "./evidence-links.ts";
 import { isIssueUrl } from "./issue-link.ts";
 import { launchMode } from "./launch-mode.ts";
+import { logPaths, readRunLog } from "./run-log.ts";
+import { sessionEnd } from "./session-end.ts";
 
 // Built to dist/app/src/main.js; the repo root is three folders up.
 const root = resolve(import.meta.dirname, "../../..");
@@ -45,7 +36,7 @@ const logFile = engineLogPath(process.env);
 // Detached: the engine keeps running after the window closes, as the leader of its own process
 // group, so stop() reaches anything it started too. Its output goes to the log, so a failed start
 // can say why.
-function spawnEngine(): SpawnedEngine {
+function spawnEngine(): engine.SpawnedEngine {
   mkdirSync(dirname(logFile), { recursive: true });
   const log = openSync(logFile, "w");
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
@@ -70,7 +61,7 @@ function spawnEngine(): SpawnedEngine {
 }
 
 const connection = (async () =>
-  ensureEngine({
+  engine.ensureEngine({
     port: enginePort(process.env),
     build: await buildId(engineDir),
     spawn: spawnEngine,
@@ -90,50 +81,104 @@ handle("engine:connection", async (): Promise<ConnectionState> => {
   }
 });
 const url = async () => (await connection).url;
-handle("settings:get", async () => getSettings(await url()));
-handle("settings:voice", async (voice: Voice) => putVoice(await url(), voice));
-handle("agents:get", async () => getAgents(await url()));
+handle("settings:get", async () => engine.getSettings(await url()));
+handle("settings:voice", async (voice: Voice) => engine.putVoice(await url(), voice));
+const named = ({ agents }: AgentSwitches): NamedSwitch[] =>
+  agents.map((agent) => ({ ...agent, label: plainName(agent.name) }));
+handle("agents:get", async () => named(await engine.getAgents(await url())));
 handle("agents:set", async (name: string, enabled: boolean) =>
-  putAgent(await url(), name, enabled),
+  named(await engine.putAgent(await url(), name, enabled)),
 );
-handle("effort:get", async () => getEffort(await url()));
-handle("effort:set", async (effort: Effort) => putEffort(await url(), effort));
-handle("ledger:report", async (window: ReportWindow) => getReport(await url(), window));
-handle("conductor:queue", async () => getQueue(await url()));
-handle("conductor:sync", async () => syncQueue(await url()));
-handle("conductor:resume", async () => resumeReviews(await url()));
-handle("conductor:runs", async () => getRuns(await url()));
-const DECISIONS: readonly Decision[] = [
-  "conductorApprove",
-  "conductorUnapprove",
-  "conductorReassign",
-  "conductorEffort",
-  "conductorSendBack",
-  "conductorRequeue",
-  "conductorDispatch",
-  "conductorReviewAgain",
-];
-handle("conductor:decide", async (decision: Decision, key: TicketKey, extra?: object) => {
-  if (!DECISIONS.includes(decision)) throw new Error(`no decision "${decision}"`);
-  return decide(await url(), decision, key, extra);
-});
+handle("effort:get", async () => engine.getEffort(await url()));
+handle("effort:set", async (effort: Effort) => engine.putEffort(await url(), effort));
+handle("look:get", async () => engine.getLook(await url()));
+handle("look:set", async (look: Look) => engine.putLook(await url(), look));
+handle("names:get", async () => engine.getNames(await url()));
+handle("names:set", async (names: string[]) => engine.putNames(await url(), names));
 
-// The links the last evidence page holds: the engine built them, and the window may open only those.
-let evidenceLinks = new Set<string>();
+/** Whether the engine merges by itself, as it last said: quitting can't wait to ask. */
+let autoMerge: Voice = "off";
+const keepAutoMerge = (setting: AutoMergeSetting) => {
+  autoMerge = setting.auto_merge;
+  return setting;
+};
+handle("auto-merge:get", async () => keepAutoMerge(await engine.getAutoMerge(await url())));
+handle("auto-merge:set", async (on: Voice) =>
+  keepAutoMerge(await engine.putAutoMerge(await url(), on)),
+);
+
+/** The last report of what the user missed that the window was given: its pull requests may open. */
+let report: CatchUp | null = null;
+const keepReport = (answer: CatchUpAnswer) => {
+  report = answer.report;
+  return answer;
+};
+handle("catch-up:get", async () => keepReport(await engine.getCatchUp(await url())));
+handle("catch-up:make", async () => keepReport(await engine.makeCatchUp(await url(), "requested")));
+handle("catch-up:seen", async (id: string) => {
+  // It came to a window nobody sees any more: it stays new, for the next time the app opens.
+  if (ending.leaving()) throw new Error("iStack is quitting");
+  return engine.seenCatchUp(await url(), id);
+});
+handle("ledger:results", async (window: ReportWindow) => engine.getResults(await url(), window));
+
+// What the last board the engine gave lets the window reach: its pull requests and its runs' logs,
+// which stay readable once a run ends: that is when its log says why.
+let repo = "";
+let pulls = new Set<string>();
+let logs = new Map<string, string>();
+handle("conductor:board", async () => {
+  const board = await engine.getBoard(await url());
+  repo = board.repo;
+  pulls = new Set(pullLinks(board));
+  logs = logPaths(board, logs);
+  return board;
+});
+handle("conductor:log", async (key: TicketKey) => readRunLog(logs, key));
+handle("conductor:sync", async () => engine.syncTickets(await url()));
+handle("conductor:resume", async () => engine.resumeReviews(await url()));
+handle("conductor:decide", async (decision: engine.Decision, key: TicketKey, extra?: object) =>
+  engine.decide(await url(), decision, key, extra),
+);
 handle("evidence:get", async (pr: number) => {
   if (!Number.isSafeInteger(pr) || pr <= 0) throw new Error("pr must be a PR number");
-  const page = await getEvidence(await url(), pr);
-  evidenceLinks = new Set(pageLinks(page));
-  return page;
+  return engine.getEvidence(await url(), pr);
 });
+
+handle("alfred:get", async () => engine.getAlfred(await url()));
+handle("alfred:write", async (write: engine.AlfredWrite, body: object) =>
+  engine.writeAlfred(await url(), write, body),
+);
+// macOS only: what its own Edit menu's Start Dictation sends to the focused field. macOS doesn't say
+// whether dictation started, so true means only that it was asked to.
+ipcMain.handle("alfred:dictate" satisfies Channel, ({ sender }) => {
+  if (process.platform !== "darwin") return false;
+  sender.focus();
+  Menu.sendActionToFirstResponder("startDictation:");
+  return true;
+});
+
+/** The pages the window may open in the user's browser, and nothing else. */
+const opens = (target: string) =>
+  isIssueUrl(target) || pulls.has(target) || reportLinks(repo, report).includes(target);
 
 const mode = launchMode(process.env, process.platform);
 if (mode.accessory) app.setActivationPolicy("accessory");
 
+const ending = sessionEnd({
+  isOn: () => autoMerge === "on",
+  report: async () => engine.makeCatchUp(await url(), "session_end"),
+  hide: () => {
+    for (const window of BrowserWindow.getAllWindows()) window.hide();
+  },
+  quit: () => app.quit(),
+});
+app.on("before-quit", ending.quitting);
+
 app.whenReady().then(() => {
+  powerMonitor.on("shutdown", ending.shutdown); // macOS says so before it asks the app to quit
   const window = new BrowserWindow({
-    width: 760,
-    height: 860,
+    ...{ width: 1280, height: 820, minWidth: 1100, minHeight: 720, useContentSize: true },
     title: "iStack",
     show: mode.takeFocus,
     webPreferences: {
@@ -145,10 +190,9 @@ app.whenReady().then(() => {
   });
   // The window shows one local page: no navigating away, no new windows.
   window.webContents.on("will-navigate", (event) => event.preventDefault());
-  // The window itself opens nothing; a ticket's link to its GitHub issue, or a link the engine
-  // built for the evidence page, goes to the browser.
+  // The window itself opens nothing; a ticket's GitHub issue or pull request goes to the browser.
   window.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (isIssueUrl(target) || evidenceLinks.has(target)) {
+    if (opens(target)) {
       shell.openExternal(target).catch((error: Error) => {
         console.error(`Couldn't open ${target} in the browser: ${error.message}`);
       });

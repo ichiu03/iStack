@@ -14,11 +14,12 @@ import {
   matchRows,
   parseCriteria,
   parseGoal,
+  plainCriterion,
   proofRefs,
   proofRows,
   testChanges,
 } from "./markdown.ts";
-import { plain } from "./plain.ts";
+import { BLOCK, plain } from "./plain.ts";
 import type { ReviewResult } from "./verdict.ts";
 
 export { plain } from "./plain.ts";
@@ -36,9 +37,6 @@ const RUNNERS = [
   { files: /\.test\.ts$|(?:^|\/)test-[\w-]+\.sh$/, command: "pnpm test" },
   { files: /\.spec\.ts$/, command: "pnpm e2e" },
 ];
-
-/** The length a block of PR text is cut to. */
-const BLOCK = 4000;
 
 const short = (sha: string) => sha.slice(0, 7);
 
@@ -209,9 +207,7 @@ function criterionEvidence(
       ? { status: "unmet" as const, why: `the reviewer marks it unmet: ${plain(review.why)}` }
       : judged(claim, proof);
   return {
-    id: criterion.id,
-    text: plain(criterion.text),
-    check: criterion.check === null ? null : plain(criterion.check),
+    ...plainCriterion(criterion),
     ...status,
     claim: claim === null ? null : plain(claim, BLOCK),
     proof,

@@ -428,7 +428,7 @@ describe("store migration", () => {
     };
     check.close();
     expect(user_version).toBe(MIGRATIONS.length);
-    expect(MIGRATIONS.length).toBe(6);
+    expect(MIGRATIONS.length).toBe(8);
   });
 });
 

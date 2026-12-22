@@ -1,16 +1,18 @@
 // The user's decisions on a routed ticket: approve it, reassign its agent, change its effort, send
 // it back, or un-approve it. Each reads and changes the ticket in one write transaction, so a ticket that moved
 // since the user saw it is refused, never overwritten. See docs/architecture.md, "Conductor".
-import { createHash } from "node:crypto";
-import type {
-  AgentChoice,
-  ApprovalQueue,
-  Effort,
-  Route,
-  RoutedTicket,
-  TicketKey,
-  TicketState,
-  WaitingTicket,
+import { createHash, randomUUID } from "node:crypto";
+import {
+  type AgentChoice,
+  type ApprovalQueue,
+  type ApprovedTicket,
+  type Effort,
+  type Route,
+  type RoutedTicket,
+  type TicketKey,
+  type TicketState,
+  UNDO_MS,
+  type WaitingTicket,
 } from "../api.ts";
 import { explainRoute, type RoutingInput } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
@@ -65,6 +67,16 @@ export function agentChoices({ table, unavailable }: RoutingInput): AgentChoice[
     );
 }
 
+/** What the user decides a waiting ticket on: the version approving sends back, and why its route. */
+export const waitingOn = (store: TicketStore, ticket: RoutedTicket, input: RoutingInput) => ({
+  version: queueVersion(store, ticket),
+  why: `${fixNote(store, ticket)}${explainRoute(ticket, input)}`,
+});
+
+/** The PR a ticket's runs opened, if any. */
+export const prOf = (store: TicketStore, { repo, number }: TicketKey): number | null =>
+  store.attempts(repo, number).findLast((one) => one.pr !== null)?.pr ?? null;
+
 /** The repo's tickets waiting for approval, approved, and sent to the user, with the choices. */
 export function approvalQueue(
   store: TicketStore,
@@ -75,18 +87,14 @@ export function approvalQueue(
   const inState = (state: TicketState) => tickets.filter((t) => t.state === state);
   const waitingTickets: WaitingTicket[] = inState("awaiting_approval").map((t) => ({
     ...t,
-    version: queueVersion(store, t),
+    ...waitingOn(store, t, input),
     excerpt: store.body(t.repo, t.number)?.excerpt ?? "",
-    why: `${fixNote(store, t)}${explainRoute(t, input)}`,
   }));
   return {
     repo,
     awaiting_approval: waitingTickets,
     approved: inState("approved"),
-    needs_user: inState("needs_user").map((t) => {
-      const pr = store.attempts(t.repo, t.number).findLast((one) => one.pr !== null)?.pr ?? null;
-      return { ...t, pr };
-    }),
+    needs_user: inState("needs_user").map((t) => ({ ...t, pr: prOf(store, t) })),
     choices: agentChoices(input),
   };
 }
@@ -113,7 +121,9 @@ function approvalRefusal(
 /**
  * Approves a waiting ticket as the user saw it (`version`, from the queue: its route and its
  * issue's body), if its agent can still take work and its issue is still open. Notes the body
- * approved, so a run refuses an issue edited since. Nothing runs it until the user presses Run.
+ * approved, so a run refuses an issue edited since. With `start`, also queues its run for when the
+ * undo time is up (starts.ts), and answers that start; without, nothing runs it until the user
+ * presses Run.
  */
 export const approve = (
   store: TicketStore,
@@ -121,15 +131,20 @@ export const approve = (
   version: string,
   input: RoutingInput,
   now: Date,
-) =>
-  waiting(store, key, (ticket) => {
+  start = false,
+): ApprovedTicket => {
+  const at = new Date(now.getTime() + UNDO_MS).toISOString();
+  const approved = waiting(store, key, (ticket) => {
     const refused = approvalRefusal(store, ticket, version, input);
     if (refused) throw new Refusal(409, `ticket ${key.repo}#${key.number}'s ${refused}`);
     store.approveBody(key.repo, key.number);
     store.setState(key.repo, key.number, "approved", now);
+    if (start) store.queueStart({ ...key, id: randomUUID(), due_at: at });
   });
+  return start ? { ...approved, start: { state: "undo", at, why: null } } : approved;
+};
 
-/** Moves an approved ticket back to waiting, its route as it was, before anything runs it. */
+/** Moves an approved ticket back to waiting, its route as it was and any start of it cancelled. */
 export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
   onTicket(store, key, "approved", "only an approved ticket can be un-approved", () => {
     store.setState(key.repo, key.number, "awaiting_approval", now);

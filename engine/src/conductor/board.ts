@@ -1,0 +1,188 @@
+// The board: everything the one-page window shows of the conductor's repo, read at once, each ticket
+// with what it is for, its category and plain names (api.ts, Board).
+import {
+  type AgentTag,
+  type Board,
+  type BoardRun,
+  type BoardTicket,
+  modelName,
+  plainName,
+  type ReviewsState,
+  type Route,
+  type RoutedTicket,
+  type RunView,
+  SHIPPED_SHOWN,
+  type StartView,
+  type TicketKey,
+  type TicketState,
+  ticketCategory,
+} from "../api.ts";
+import { tail } from "../lines.ts";
+import { ticketBrief } from "../review/markdown.ts";
+import { BLOCK, plain } from "../review/plain.ts";
+import { agentChoices, prOf, waitingOn } from "./approval.ts";
+import type { AgentWork } from "./name-rows.ts";
+import type { RoutingInput } from "./route.ts";
+import type { TicketStore } from "./store.ts";
+import { reviewsState, reviewView } from "./verdict.ts";
+
+/** A running or in-review ticket's last run, with its review; null for one with no attempt. */
+export async function runView(store: TicketStore, ticket: RoutedTicket): Promise<RunView | null> {
+  const { repo, number, state } = ticket;
+  const attempt = store.attempts(repo, number).at(-1);
+  if (!attempt) return null;
+  const log_tail = await tail(attempt.log);
+  if (state !== "in_review")
+    return { ...ticket, attempt, log_tail, review: null, review_wait: null };
+  const review = reviewView(store, ticket);
+  return { ...ticket, attempt, log_tail, review, review_wait: store.reviewWait(repo, number) };
+}
+
+/** A pattern for any of `words`; for none, one that never matches. */
+const escaped = (words: string[]) =>
+  words.map((word) => word.replace(/[^\w-]/g, "\\$&")).join("|") || "(?!)";
+
+/** Where a route's reason names a choice as `agent/key`: its agent may have left the registry since. */
+const CHOSEN = /(?:→ |; fallback |reassigned by the user to )([\w.-]+)\//g;
+
+const noLonger = (agent: string) => {
+  const name = plainName(agent);
+  return `${/^[AEIOU]/.test(name) ? "an" : "a"} ${name} model no longer listed`;
+};
+
+/**
+ * The conductor's own words on a route with every agent and model named plainly: no
+ * `claude-code/default`, also for those that have left the registry, as far as `route` names them.
+ */
+export function plainNames(
+  text: string,
+  route: Pick<Route, "agent" | "model" | "reason">,
+  { table, unavailable }: RoutingInput,
+): string {
+  const past = [...route.reason.matchAll(CHOSEN)].flatMap(([, agent]) => agent ?? []);
+  const listed = [...Object.keys(table.models), ...unavailable.keys()];
+  const agents = escaped([...new Set([...listed, ...past, route.agent ?? []].flat())]);
+  const models = Object.values(table.models).flatMap((of) => Object.values(of));
+  const ids = escaped([...models, route.model ?? []].flat());
+  const whole = (pattern: string) => new RegExp(`(?<![\\w/-])(?:${pattern})(?![\\w/-])`, "g");
+  return (
+    text
+      // How explainRoute writes a model it can't find in the registry: this route's own.
+      .replace(`${route.agent}/? (?)`, modelName(route.model ?? route.agent ?? ""))
+      .replace(whole(`(?:${agents})/[\\w.-]+ \\(([^()\\s]+)\\)`), (_, id) => modelName(id))
+      .replace(whole(`(${agents})/([\\w.-]+)`), (_, agent, key) => {
+        const id = table.models[agent]?.[key];
+        return id ? modelName(id) : noLonger(agent);
+      })
+      .replace(whole(ids), modelName)
+      .replace(whole(agents), plainName)
+  );
+}
+
+const APPROVED: readonly TicketState[] = ["approved", "running", "in_review", "merged"];
+
+/** The body to show a ticket by: the one the user approved once they have, else the last synced. */
+function bodyOf(store: TicketStore, { repo, number, state }: RoutedTicket): string | null {
+  const now = store.body(repo, number);
+  const approved = APPROVED.includes(state) && store.approvedBody(repo, number);
+  if (!approved || approved.hash === now?.hash) return now?.text ?? null;
+  return approved.text;
+}
+
+/** Where an approval that starts the work stands; null for a ticket with none queued. */
+function startView(store: TicketStore, { repo, number }: TicketKey, now: Date): StartView | null {
+  const start = store.start(repo, number);
+  if (!start) return null;
+  const { due_at: at, wait, why } = start;
+  if (Date.parse(at) > now.getTime()) return { state: "undo", at, why: null };
+  return { state: wait ?? "starting", at, why };
+}
+
+async function boardRun(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  reviews: ReviewsState["state"],
+): Promise<BoardRun | null> {
+  const { repo, number, state } = ticket;
+  if (state !== "running" && state !== "in_review") return null;
+  const view = await runView(store, ticket);
+  if (!view) return null;
+  const { attempt, log_tail, review, review_wait } = view;
+  const ci = state === "in_review" && reviews === "off" ? store.ciResult(repo, number) : null;
+  return { attempt, log_tail, review, review_wait, model: modelName(attempt.model), ci };
+}
+
+/** Who builds and who reviews a ticket, or did, by the names they were given (BoardTicket). */
+function agentsOf(store: TicketStore, { repo, number }: TicketKey) {
+  const tag = (work: AgentWork | undefined, working: boolean): AgentTag | undefined => {
+    const name = work && store.agentName(work);
+    return name ? { name, working } : undefined;
+  };
+  const runs = store.attempts(repo, number);
+  const building = runs.at(-1)?.ended_at === null;
+  const built = building ? runs.at(-1) : runs.findLast((one) => one.outcome === "pr");
+  const open = store.openReviews().find((one) => one.repo === repo && one.number === number);
+  const last = store.latestReview(repo, number);
+  const stands = last && !last.stale && last.verdict !== "error" ? last : undefined;
+  return { builder: tag(built, building), reviewer: tag(open ?? stands, open !== undefined) };
+}
+
+/** What every ticket on the board is read with. */
+interface Reading {
+  store: TicketStore;
+  input: RoutingInput;
+  reviews: ReviewsState["state"];
+  now: Date;
+}
+
+/** One ticket as the board shows it; none for a `new` one. */
+async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<BoardTicket[]> {
+  const { store, input, reviews, now } = reading;
+  const { state, route } = ticket;
+  const run = await boardRun(store, ticket, reviews);
+  const { review = null, ci = null } = run ?? {};
+  const category = ticketCategory({ state, review, ci, reviews });
+  if (!category) return [];
+  const named = (text: string) => plain(route ? plainNames(text, route, input) : text, BLOCK, true);
+  const waiting = state === "awaiting_approval" ? waitingOn(store, ticket, input) : null;
+  const shown: BoardTicket = {
+    ...ticket,
+    title: plain(ticket.title),
+    category,
+    brief: ticketBrief(bodyOf(store, ticket)),
+    model: route?.model ? modelName(route.model) : null,
+    reason: route && named(route.reason),
+    waiting: waiting && { ...waiting, why: named(waiting.why) },
+    start: startView(store, ticket, now),
+    run,
+    pr: prOf(store, ticket),
+    ...agentsOf(store, ticket),
+  };
+  return [shown];
+}
+
+/** The repo's board as the store has it at `now`; `registryFile` says whether reviews are on. */
+export async function readBoard(
+  store: TicketStore,
+  repo: string,
+  input: RoutingInput,
+  registryFile: string,
+  now: Date,
+): Promise<Board> {
+  const all = store.routedTickets().filter((ticket) => ticket.repo === repo);
+  const merged = all.filter((ticket) => ticket.state === "merged");
+  const last = new Set(
+    merged.toSorted((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, SHIPPED_SHOWN),
+  );
+  const reviews = await reviewsState(store, repo, registryFile);
+  const reading = { store, input, reviews: reviews.state, now };
+  const shown = all.filter((ticket) => ticket.state !== "merged" || last.has(ticket));
+  const tickets = await Promise.all(shown.map((ticket) => boardTicket(ticket, reading)));
+  return {
+    repo,
+    tickets: tickets.flat(),
+    shipped: merged.length,
+    choices: agentChoices(input).map((one) => ({ ...one, name: modelName(one.id) })),
+    reviews,
+  };
+}
