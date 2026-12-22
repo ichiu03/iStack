@@ -26,7 +26,7 @@ function app(engine: () => Promise<unknown>, on = true) {
     hide: () => void said.push("hide"),
     quit,
   });
-  return { said, quit, shutdown: ending.shutdown, left: () => left };
+  return { said, quit, shutdown: ending.shutdown, leaving: ending.leaving, left: () => left };
 }
 
 it("with it off, quits at once and asks for nothing", () => {
@@ -75,6 +75,15 @@ it("a second quit while the first waits asks for nothing more, and changes nothi
   expect(left()).toBe(false);
   await vi.advanceTimersByTimeAsync(3_000);
   expect([left(), said]).toEqual([true, ["report", "hide"]]);
+});
+
+it("is leaving from the moment a quit begins, so what still comes in isn't taken as seen", () => {
+  for (const on of [true, false]) {
+    const { quit, leaving } = app(never, on);
+    expect(leaving()).toBe(false);
+    quit();
+    expect(leaving()).toBe(true);
+  }
 });
 
 it("never holds up a shutdown: not one that comes first, nor one while a quit waits", async () => {

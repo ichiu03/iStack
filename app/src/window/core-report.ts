@@ -3,7 +3,10 @@
 import type { CatchUpAnswer } from "../../../engine/src/api.ts";
 import type { IstackBridge } from "../bridge.ts";
 import { unread } from "./core-report-view.ts";
-import { problem, type State } from "./core-state.ts";
+import { type State, whyNot } from "./core-state.ts";
+
+/** How long after leaving the report for a ticket in it the way back leads to that same report. */
+const BACK_MS = 5 * 60_000;
 
 export interface ReportDeps {
   state: State;
@@ -47,7 +50,7 @@ export function reportPart({ state, bridge, changed }: ReportDeps) {
   /** Has the user wait for `run`, then shows the report there is. */
   async function wait(run: () => Promise<void>): Promise<void> {
     if (mine.making) return;
-    Object.assign(mine, { making: true, error: null, left: false });
+    Object.assign(mine, { making: true, error: null, left: null });
     changed();
     await run();
     mine.making = false;
@@ -58,15 +61,17 @@ export function reportPart({ state, bridge, changed }: ReportDeps) {
   const ask = async () => {
     await marking; // so the new one starts where the seen one ended
     await bridge.makeCatchUp().then(keep, (why) => {
-      mine.error = `Couldn't make a new report: ${problem(why)}`;
+      mine.error = `Couldn't make a new report: ${whyNot(why)}`;
     });
   };
   const make = () => wait(ask);
 
-  /** The panel opened: on the report the user was in, else an unread one, else a new one. */
+  const justLeft = () => mine.left !== null && Date.now() - mine.left < BACK_MS;
+
+  /** The panel opened: on the report the user just left, else an unread one, else a new one. */
   function opened(): Promise<void> | void {
-    if (mine.left || (mine.read && unread(state))) {
-      Object.assign(mine, { left: false, error: null });
+    if (justLeft() || (mine.read && unread(state))) {
+      Object.assign(mine, { left: null, error: null });
       shown();
       return changed();
     }

@@ -200,11 +200,14 @@ function finished(ticket: BoardTicket, live: Readiness | undefined): boolean {
 const clockTime = (at: string) =>
   new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
+const NEXT = "It passed everything: iStack merges it next.";
+const ASKED = "iStack asked GitHub to merge it and is waiting for the answer.";
+/** Why a PR isn't merged yet when the engine is on it, so there is nothing for the user to do. */
+const ON_IT: readonly string[] = [NEXT, ASKED];
+
 /** What came of asking GitHub to merge a PR at its reviewed head, if it was and it hasn't merged it. */
 function asked(row: MergeRow | undefined): string | null {
-  if (row?.state === "merging") {
-    return "iStack asked GitHub to merge it and is waiting for the answer.";
-  }
+  if (row?.state === "merging") return ASKED;
   if (row?.state !== "waiting" || !row.claimed_at) return null;
   return `iStack asked GitHub to merge it, but it didn't: ${row.why}. iStack tries again at ${clockTime(row.next_at)}.`;
 }
@@ -216,10 +219,7 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   const kept = row?.claimed_at ? null : row?.why;
   const why = now ? now.why : (withdrawn(ticket.github) ?? kept);
   if (why) return `Not merged: ${why}.`;
-  const next = now
-    ? "It passed everything: iStack merges it next."
-    : "iStack hasn't checked it on GitHub yet.";
-  return asked(row) ?? next;
+  return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
 
 /** Why a PR that is ready for the user isn't merged. */
@@ -277,14 +277,14 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const last = mergeRow(reading, ticket);
   const waited = last?.why ? waitsForLabel(last.why) : notes.some((note) => LABEL_NOTE.test(note));
   const label = now ? now.label : waited;
+  const not_merged = notMerged(reading, ticket, label);
   return {
     ...about(reading.store, ticket),
     for: label ? "label" : "check",
     why: label
       ? `It ${now ? "changes" : "changed"} existing tests or checks${now ? "" : " when iStack last looked"}. Only you can add the tests-approved label.`
       : whyCheck(reading, ticket, now),
-    notes,
-    not_merged: notMerged(reading, ticket, label),
+    ...{ notes, not_merged, merging: ON_IT.includes(not_merged) },
   };
 }
 
@@ -302,7 +302,7 @@ function waiting(reading: Reading): CatchUpWaiting[] {
   const { store, input, board, live } = reading;
   return board.tickets.flatMap((ticket): CatchUpWaiting[] => {
     if (finished(ticket, live.get(ticket.number))) return [toCheck(reading, ticket)];
-    const entry = { ...about(store, ticket), notes: [], not_merged: null };
+    const entry = { ...about(store, ticket), notes: [], not_merged: null, merging: false };
     if (held(reading, ticket)) {
       const why = `Its review waits: automatic reviews are paused (${pausedWhy(reading)}). Resume them.`;
       return [{ ...entry, for: "resume", why }];

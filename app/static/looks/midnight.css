@@ -1051,7 +1051,7 @@
   color: #a3b2c2;
   opacity: 1;
 }
-[data-look="midnight"] .names .soft:where(:disabled) {
+[data-look="midnight"] :is(.names, .page-top) .soft:where(:disabled) {
   color: #8b9aab;
   background-color: rgb(190 217 243 / 0.04);
 }

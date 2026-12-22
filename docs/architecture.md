@@ -1157,14 +1157,19 @@ process calls the engine.
 ## Catch-up report
 - In the window it is "What you missed", behind its own button in the bar. Opening it shows an unread
   report that has news, else asks for a new one; "Make a new one" asks again. After "Show ticket" the
-  same report is still there on the way back. A report on show is marked as seen, once. The window
-  reads the last one at its start and after the panel's own actions, and never polls for it; an unread
-  one with news gives the button a "New" mark and is offered by the notice, after any problem.
+  same report is still there on the way back, for 5 minutes and until the user acts on a ticket. A
+  report never changes, so what waited in it is checked against the board: a ticket that has moved on
+  says where to, and one iStack is merging (`merging`) isn't given to the user to merge. A report on
+  show is marked as seen, once. The window reads the last one at its start and after the panel's own
+  actions, and never polls for it; an unread one with news gives the button a "New" mark and is offered
+  by the notice, after any problem.
 - As the app quits (`session-end.ts`, on Electron's `before-quit`, so whichever way it came about) with
   merging by itself on, it asks for a `session_end` report once, hides the window and holds the quit
-  back until the answer, an error or 6 s. Off, a quit asks for nothing and waits for nothing. It goes by
-  what the engine last told the window, since a quit can't wait to ask. A second quit waits with the
-  first. A shutdown or logout (`powerMonitor`) is never held up: the engine is asked, and nobody waits.
+  back until the answer, an error or 6 s. Off, a quit asks for nothing and waits for nothing. It goes
+  by what the engine last told the window, since a quit can't wait to ask. A second quit waits with the
+  first. From then on no report is marked as seen (`leaving`): one that still reaches the hidden window
+  is offered at the next open. A shutdown or logout (`powerMonitor`) is never held up: the engine is
+  asked, and nobody waits.
 - `POST /catch-up {reason?}` makes one (`CatchUp` in `api.ts`): `requested`, or `session_end` when the
   app quits. Nothing else does, so no PR ever costs one, and no model is asked. `GET /catch-up`
   answers the last one, and `POST /catch-up/seen {id}` notes that the user has seen it.

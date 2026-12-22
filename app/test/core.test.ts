@@ -78,6 +78,11 @@ class FakeEngine extends FakeAlfred {
     return this.catchUp();
   };
   seenCatchUp = async () => this.catchUp();
+  /** What Resume reviews fails with; once it works, null. */
+  refuses: string | null = null;
+  resumeReviews = async () => {
+    if (this.refuses) throw new Error(this.refuses);
+  };
   stateOf = async ({ number }: { number: number }) => this.states.get(number);
 
   #write(verb: string, state: TicketState) {
@@ -447,4 +452,62 @@ test("a ticket in the report opens in its place, and the report is still there a
   expect(focused).toContain(IDS.openReport);
   await press({ do: "panel", panel: "report" }, { do: "makeReport" });
   expect(engine.made).toBe(2);
+});
+
+/** Opens the report on #10 and leaves it for that ticket. */
+async function leaveReport() {
+  await open(10, 11);
+  await press({ do: "panel", panel: "report" });
+  await press({ do: "showTicket", ticket: idOf(10) });
+  expect(engine.made).toBe(1);
+}
+/** The button then has the engine make a second one. */
+async function opensNew() {
+  await press({ do: "panel", panel: "report" });
+  expect([engine.made, view.report.report?.id]).toEqual([2, "made 2"]);
+}
+
+test("once the user acts on the ticket, the way back asks for a new report", async () => {
+  await leaveReport();
+  await key("a");
+  expect(engine.writes).toEqual(["approve #10"]);
+  await opensNew();
+});
+
+test("a while after leaving the report for a ticket, the button asks for a new one", async () => {
+  await leaveReport();
+  await wait(4 * 60_000);
+  await press({ do: "panel", panel: "report" }, { do: "showTicket", ticket: idOf(10) });
+  expect(engine.made).toBe(1);
+  await wait(6 * 60_000);
+  await opensNew();
+});
+
+test("a failed Resume reviews says why in plain words, and one that works takes that away", async () => {
+  await open(10);
+  const says = [
+    ['Engine answered 500: {"error":"GitHub said no"}', "GitHub said no"],
+    ["fetch failed", "the engine isn't answering. Quit and reopen iStack."],
+  ] as const;
+  for (const [error, why] of says) {
+    engine.refuses = error;
+    await press({ do: "resumeReviews" });
+    expect(view.notice?.text).toBe(`Couldn't resume reviews: ${why}`);
+  }
+  engine.refuses = null;
+  await press({ do: "resumeReviews" });
+  expect(view.notice).toBeNull();
+});
+
+test("a setting that can't be saved because the engine is gone says what to do", async () => {
+  await open(10);
+  const gone = async () => {
+    throw new Error("Error invoking remote method 'auto-merge:set': TypeError: fetch failed");
+  };
+  Object.assign(engine, { setAutoMerge: gone, setLook: gone });
+  const why = "the engine isn't answering. Quit and reopen iStack.";
+  await press({ do: "toggle", id: "auto_merge" });
+  expect([merging()?.on, view.settings.error]).toEqual([false, `Couldn't save: ${why}`]);
+  await press({ do: "setLook", look: "midnight" });
+  expect(view.settings.error).toBe(`Couldn't save the look: ${why}`);
 });

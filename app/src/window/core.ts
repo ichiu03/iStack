@@ -24,9 +24,11 @@ import {
   type ProofRead,
   problem,
   proofKey,
+  REOPEN,
   refusal,
   type State,
   takeBoard,
+  whyNot,
 } from "./core-state.ts";
 import { namesPart } from "./core-tags.ts";
 import { buildView, listed, noticeOf, selectedTicket } from "./core-view.ts";
@@ -52,7 +54,6 @@ const PROOF_MS = 60_000;
 const UNREAD_MS = 1_000;
 /** After this many failed reads in a row, the engine isn't coming back by itself. */
 const STOPPED_AFTER = 5;
-const REOPEN = "Quit and reopen iStack.";
 
 export function startCore(root: Element, bridge: IstackBridge): void {
   const state: State = firstState();
@@ -222,6 +223,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     draw();
     const failed = await run().then(() => null, problem);
     if (failed) state.failed = `Couldn't ${verb} #${ticket.number}: ${failed}`;
+    else state.report.left = null; // the report they left for it no longer says how things stand
     state.busy.delete(id);
     await refresh();
     return !failed;
@@ -351,7 +353,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     state[error] = null;
     draw();
     await run().then(keep, (why) => {
-      state[error] = `Couldn't save: ${problem(why)}`;
+      state[error] = `Couldn't save: ${whyNot(why)}`;
     });
     state.saving = false;
     draw();
@@ -364,7 +366,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     draw();
     await bridge.setLook(look).catch((error) => {
       state.look = was;
-      state.settingsError = `Couldn't save the look: ${problem(error)}`;
+      state.settingsError = `Couldn't save the look: ${whyNot(error)}`;
       draw();
       reveal(byTestId(IDS.settingsError));
     });
@@ -411,11 +413,14 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     save: (list, keep) => save(() => bridge.setNames(list), keep, "namesError"),
   });
 
-  const resumeReviews = () =>
-    bridge.resumeReviews().then(refresh, (error) => {
-      state.failed = `Couldn't resume reviews: ${problem(error)}`;
+  function resumeReviews(): Promise<void> {
+    state.failed = null;
+    draw();
+    return bridge.resumeReviews().then(refresh, (error) => {
+      state.failed = `Couldn't resume reviews: ${whyNot(error)}`;
       draw();
     });
+  }
 
   const NOTICES = {
     failed: () => {
@@ -469,7 +474,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     syncNow: sync,
     makeReport: report.make,
     showTicket: ({ ticket }) => {
-      state.report.left = true;
+      state.report.left = Date.now();
       select(ticket);
       back.report = SELECTED;
       showPanel(null);
@@ -526,7 +531,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   async function loadSettings(): Promise<void> {
     const load = <T>(read: Promise<T>, keep: (saved: T) => void) =>
       read.then(keep, (error) => {
-        state.settingsError = `Couldn't load the settings: ${problem(error)}`;
+        state.settingsError = `Couldn't load the settings: ${whyNot(error)}`;
       });
     await Promise.all([
       load(bridge.getLook(), ({ look }) => {

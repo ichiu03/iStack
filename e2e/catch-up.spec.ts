@@ -3,10 +3,10 @@
 import { appendFile, readFile } from "node:fs/promises";
 import type { TicketStore } from "../engine/src/conductor/store.ts";
 import { HEAD } from "../test-support/pr-fake.ts";
-import { SEEDED_AT } from "../test-support/review-seed.ts";
+import { SEEDED_AT, seedInReview } from "../test-support/review-seed.ts";
 import { seedReady, seedShipped } from "../test-support/window-seed.ts";
 import { FITS, legible, misfits } from "./checks.ts";
-import { expect, IDS, LOOKS, REPO, type Shown, TICKETS, test } from "./window.ts";
+import { expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
 
 const WAITING = TICKETS.slice(0, 1);
 const LONG =
@@ -74,6 +74,7 @@ for (const look of LOOKS) {
       process.kill(await enginePid(s), "SIGKILL");
       await merging(s).click();
       await expect(s.by(IDS.settingsError)).toBeInViewport({ ratio: 0.99 });
+      await expect(s.by(IDS.settingsError)).toContainText("the engine isn't answering. Quit and");
       await expect(merging(s)).toHaveAttribute("aria-checked", "false");
     });
 
@@ -97,6 +98,7 @@ for (const look of LOOKS) {
       });
       await expect(entries(s, "waiting")).toContainText(["#21"]);
       await expect(entries(s, "waiting").locator(s.by(IDS.reportTodo))).toContainText("Say yes");
+      await expect(entries(s, "waiting")).toContainText("It is ready to start"); // not its route
       await expect(entries(s, "shipped")).toHaveCount(3);
       await expect(s.option(IDS.reportGroup, "stopped")).toHaveCount(0);
       expect(await misfits(s.page)).toEqual(FITS);
@@ -142,6 +144,29 @@ for (const look of LOOKS) {
       await expect(s.by(IDS.reportGroup)).toHaveCount(1);
     });
 
+    test("what waited follows the board: reviews resumed from it, in place, and a merge since", async ({
+      open,
+    }) => {
+      const s = await open({
+        look,
+        seed(store, dir) {
+          seedInReview(store, REPO, dir, 32, LONG);
+          store.pauseReviews(REPO, "claude ended: Please run /login", SEEDED_AT.toISOString());
+        },
+      });
+      await s.by(IDS.openReport).click();
+      const waits = entries(s, "waiting");
+      await expect(waits).toContainText("Resume the automatic reviews", { timeout: 40_000 });
+      await s.option(IDS.reportButton, "waiting-0-resume").focus();
+      await s.page.keyboard.press("Enter");
+      await expect(s.option(IDS.reportButton, "waiting-0-resume")).toHaveCount(0);
+      await expect(s.option(IDS.reportButton, "waiting-0-ticket")).toBeFocused();
+      s.store((store) => store.setState(REPO, 32, "merged", new Date()));
+      await expect(waits).toContainText("Merged since this report.");
+      await expect(waits.locator(s.by(IDS.reportTodo))).toHaveCount(0);
+      await s.shoot("report-since");
+    });
+
     test("closing the window with it on leaves a report that the next window offers, without being asked", async ({
       open,
     }) => {
@@ -180,23 +205,104 @@ for (const look of LOOKS) {
   });
 }
 
-test("an engine that hangs holds a quit up for about 6 seconds, out of sight, and no longer", async ({
-  open,
-}) => {
+/** A window with merging by itself on and a ticket that waits, once it is there. */
+async function openOn(open: (setup: Setup) => Promise<Shown>): Promise<Shown> {
   const s = await open({ look: "midnight", issues: WAITING, before: switchedOn });
   await expect(s.cardIn("needs_yes", 21)).toBeVisible();
+  return s;
+}
+
+/** Freezes the engine while `run` goes on: it takes what it is asked, and answers only after. */
+async function frozen(s: Shown, run: () => Promise<void>): Promise<void> {
   const pid = await enginePid(s);
   process.kill(pid, "SIGSTOP");
   try {
-    const took = quit(s);
-    const visible = () =>
-      s.app.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows().some((window) => window.isVisible()),
-      );
-    await expect.poll(visible, { timeout: 2_000 }).toBe(false);
-    expect(await took).toBeGreaterThan(4_000);
-    expect(await took).toBeLessThan(9_000);
+    await run();
   } finally {
     process.kill(pid, "SIGCONT");
   }
+}
+
+const hidden = (s: Shown) => {
+  const visible = () =>
+    s.app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().some((window) => window.isVisible()),
+    );
+  return expect.poll(visible, { timeout: 2_000 }).toBe(false);
+};
+
+test("an engine that hangs holds a quit up for about 6 seconds, out of sight, and no longer", async ({
+  open,
+}) => {
+  const s = await openOn(open);
+  await frozen(s, async () => {
+    const took = quit(s);
+    await hidden(s);
+    expect(await took).toBeGreaterThan(4_000);
+    expect(await took).toBeLessThan(9_000);
+  });
+});
+
+test("a shutdown isn't held up, though merging by itself is on and the engine hangs", async ({
+  open,
+}) => {
+  const s = await openOn(open);
+  await frozen(s, async () => {
+    await s.app.evaluate(({ powerMonitor }) => void powerMonitor.emit("shutdown"));
+    expect(await quit(s)).toBeLessThan(4_000);
+  });
+});
+
+test("the switch counts for the very next quit: off makes no report, on makes one", async ({
+  open,
+}) => {
+  const s = await open({ look: "midnight", issues: WAITING, before: switchedOn });
+  const flip = async (on: boolean) => {
+    await expect(s.cardIn("needs_yes", 21)).toBeVisible();
+    await s.by(IDS.openSettings).click();
+    await merging(s).click();
+    await expect(merging(s)).toHaveAttribute("aria-checked", String(on));
+    await quit(s);
+  };
+  await flip(false);
+  expect(lastReport(s)).toBeUndefined();
+  await s.restart();
+  await flip(true);
+  expect(lastReport(s)).toMatchObject({ reason: "session_end", seen: false, empty: false });
+});
+
+/** Has the app wait with the next report the user asks for, until the function it gives is called. */
+async function holdReport(s: Shown): Promise<() => Promise<void>> {
+  await s.engine("/catch-up");
+  await s.app.evaluate(({ ipcMain }, report) => {
+    const give = new Promise<void>((done) => Object.assign(globalThis, { giveReport: done }));
+    ipcMain.removeHandler("catch-up:make");
+    ipcMain.handle("catch-up:make", () => give.then(() => ({ report })));
+  }, lastReport(s));
+  return () =>
+    s.app.evaluate(() => (globalThis as unknown as { giveReport: () => void }).giveReport());
+}
+
+test("a report that comes once the app is quitting stays new, and the next window offers it", async ({
+  open,
+}) => {
+  const s = await openOn(open);
+  const give = await holdReport(s);
+  await s.by(IDS.openReport).click();
+  await expect(s.by(IDS.reportWaiting)).toBeVisible();
+  const color = () => s.by(IDS.makeReport).evaluate((button) => getComputedStyle(button).color);
+  const dimmed = await color(); // it can't be pressed now, and looks it
+  let took = Promise.resolve(0);
+  await frozen(s, async () => {
+    took = quit(s);
+    await hidden(s);
+    await give();
+    await expect(s.by(IDS.reportSummary)).toContainText("waits for you");
+    expect(await color()).not.toBe(dimmed);
+  });
+  expect(await took).toBeLessThan(9_000);
+  expect(lastReport(s)).toMatchObject({ seen: false, empty: false });
+  await s.restart();
+  await expect(s.by(IDS.reportNew)).toBeVisible();
+  await expect(s.by(IDS.notice)).toContainText("new report of what you missed");
 });

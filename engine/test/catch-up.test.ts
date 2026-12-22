@@ -95,11 +95,11 @@ describe("the report", FLOW, () => {
     const off = "Merging by itself is off, so it waits for you to merge it.";
     const why = "Its checks and its review passed.";
     expect(await waits()).toEqual([
-      expect.objectContaining({ ...OURS, for: "check", why, not_merged: off }),
+      expect.objectContaining({ ...OURS, for: "check", why, not_merged: off, merging: false }),
     ]);
     await m.set("on");
     expect(await waits()).toMatchObject([
-      { not_merged: expect.stringContaining("merges it next") },
+      { not_merged: expect.stringContaining("merges it next"), merging: true },
     ]);
     m.github.view.isDraft = true;
     expect(await waits()).toMatchObject([{ not_merged: "Not merged: it is a draft." }]);

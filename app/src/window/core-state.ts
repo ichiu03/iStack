@@ -49,8 +49,8 @@ export interface ReportState {
   making: boolean;
   /** Why the last one asked for wasn't made. */
   error: string | null;
-  /** The user left the report for a ticket in it, so it is still there when they come back. */
-  left: boolean;
+  /** When the user left the report for a ticket in it: back soon, they find the same one. */
+  left: number | null;
 }
 
 export interface State {
@@ -105,7 +105,7 @@ export const firstState = (): State => ({
   ...{ voice: null, agents: [], effort: null, saving: false, settingsError: null },
   ...{ autoMerge: null, names: null, nameText: "", namesError: null },
   sync: { at: null, running: false, error: null },
-  report: { last: null, read: false, making: false, error: null, left: false },
+  report: { last: null, read: false, making: false, error: null, left: null },
   ...{ log: "Loading…", noAlfred: null },
 });
 
@@ -171,3 +171,9 @@ export function problem(error: unknown): string {
 /** The engine's own words when it answered with an error; null when it didn't answer at all. */
 export const refusal = (error: unknown): string | null =>
   /Engine answered \d+/.test((error as Error).message) ? problem(error) : null;
+
+export const REOPEN = "Quit and reopen iStack.";
+
+/** Why the engine didn't do what the user asked: its own words, or that it is gone and what to do. */
+export const whyNot = (error: unknown): string =>
+  refusal(error) ?? `the engine isn't answering. ${REOPEN}`;

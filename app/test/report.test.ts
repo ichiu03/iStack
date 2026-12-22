@@ -1,7 +1,7 @@
 // "What you missed" in the window: what the panel says of a report, and when one is read, asked for
 // and marked as seen, with an engine the test plays.
 import { expect, it, vi } from "vitest";
-import type { BoardTicket, CatchUp } from "../../engine/src/api.ts";
+import type { BoardTicket, CatchUp, TicketState } from "../../engine/src/api.ts";
 import { reportPart } from "../src/window/core-report.ts";
 import { hasNews, reportPanelView } from "../src/window/core-report-view.ts";
 import { firstState, type State } from "../src/window/core-state.ts";
@@ -16,7 +16,10 @@ const about = (number: number, more: object = {}) => ({
   ...{ pr: number + 100, pr_link: `${SITE}/pull/${number + 100}`, ...more },
 });
 const waits = (number: number, what: string, more: object = {}) =>
-  about(number, { for: what, why: `Why ${number}`, notes: [], not_merged: null, ...more });
+  about(number, {
+    ...{ for: what, why: `Why ${number}`, notes: [], not_merged: null, merging: false },
+    ...more,
+  });
 
 const report = (id: string, more: object = {}): CatchUp =>
   ({
@@ -27,15 +30,20 @@ const report = (id: string, more: object = {}): CatchUp =>
     ...more,
   }) as CatchUp;
 
-function stateOf(last: CatchUp | null, reviews = "on"): State {
-  const tickets = [{ repo: "octo/demo", number: 1, category: "shipped" } as BoardTicket];
+/** The window with that report, ticket 1 being where `now` says. */
+function stateOf(
+  last: CatchUp | null,
+  reviews = "on",
+  now: TicketState = "awaiting_approval",
+): State {
+  const tickets = [{ repo: "octo/demo", number: 1, state: now } as BoardTicket];
   const board = { repo: "octo/demo", tickets, choices: [], reviews: { state: reviews, why: null } };
   const state = { ...firstState(), board } as unknown as State;
   Object.assign(state.report, { last, read: true });
   return state;
 }
-const shownOf = (last: CatchUp, reviews?: string) => {
-  const { report: shown } = reportPanelView(stateOf(last, reviews));
+const shownOf = (last: CatchUp, reviews?: string, now?: TicketState) => {
+  const { report: shown } = reportPanelView(stateOf(last, reviews, now));
   if (!shown) throw new Error("no report");
   return shown;
 };
@@ -97,7 +105,9 @@ it("says what to do about each ticket that waits, and why it wasn't merged", () 
   expect(entries.map((one, i) => one.todo?.includes(todo[i] ?? "?"))).toEqual(
     kinds.map(() => true),
   );
-  expect(entries.map((one) => one.why)).toEqual(kinds.map((_, i) => `Why ${i + 1}`));
+  const ready = "It is ready to start and needs your yes."; // not why it would go to its model
+  const whys = [ready, ...kinds.slice(1).map((_, i) => `Why ${i + 2}`)];
+  expect(entries.map((one) => one.why)).toEqual(whys);
   expect(entries[2]?.notes).toEqual(["a flag", "Not merged: high risk."]);
   const buttons = (i: number) => entries[i]?.buttons.map((one) => one.intent);
   expect(buttons(0)).toEqual([
@@ -111,6 +121,42 @@ it("says what to do about each ticket that waits, and why it wasn't merged", () 
   ]);
   const resumed = shownOf(all, "on").groups[0]?.entries[4];
   expect([resumed?.todo, resumed?.buttons.length]).toEqual([null, 2]);
+});
+
+it("says where a ticket that waited has got to since, and no longer what to do about it", () => {
+  const more = { not_merged: "It passed everything: iStack merges it next." };
+  const seen = (kind: string, now: TicketState) => {
+    const all = report("moved", { waiting: [waits(1, kind, more)] });
+    const { why = "", todo, notes } = shownOf(all, "paused", now).groups[0]?.entries[0] ?? {};
+    return [why, todo, notes];
+  };
+  const moved: [string, TicketState, string][] = [
+    ["check", "merged", "Merged since this report."],
+    ["label", "merged", "Merged since this report."],
+    ["resume", "merged", "Merged since this report."],
+    ["yes", "approved", "You said yes to it since this report."],
+    ["yes", "running", "Work on it has started since this report."],
+    ["stopped", "awaiting_approval", "It waits for your yes now."],
+    ["check", "needs_user", "It has stopped since this report."],
+  ];
+  for (const [kind, now, says] of moved) expect(seen(kind, now)).toEqual([says, null, []]);
+  const still: [string, TicketState][] = [
+    ["yes", "awaiting_approval"],
+    ["stopped", "needs_user"],
+    ["check", "in_review"],
+    ["label", "in_review"],
+    ["resume", "in_review"],
+  ];
+  for (const [kind, now] of still) expect(seen(kind, now)[1]).toMatch(/[a-z]/);
+});
+
+it("doesn't ask the user to merge what iStack is merging", () => {
+  const note = "It passed everything: iStack merges it next.";
+  const all = report("merging", {
+    waiting: [waits(1, "check", { not_merged: note, merging: true })],
+  });
+  const one = shownOf(all, "on", "in_review").groups[0]?.entries[0];
+  expect([one?.todo, one?.why, one?.notes]).toEqual([null, "Why 1", [note]]);
 });
 
 it("without news is one friendly line, what waits, and what may be out of date", () => {
@@ -287,6 +333,16 @@ it("says why a new one couldn't be made, and keeps the last one", async () => {
   expect(reportPanelView(state)).toMatchObject({
     ...{ error: "Couldn't make a new report: the store is locked", waiting: null },
   });
+});
+
+it("says in plain words that a new one can't be made because the engine is gone", async () => {
+  const { open, state } = panel(null, async () => {
+    throw new Error("Error invoking remote method 'catch-up:make': TypeError: fetch failed");
+  });
+  await open();
+  expect(reportPanelView(state).error).toBe(
+    "Couldn't make a new report: the engine isn't answering. Quit and reopen iStack.",
+  );
 });
 
 it("one the engine couldn't be told was seen stays new, and is told again", async () => {

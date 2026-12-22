@@ -225,7 +225,10 @@ const GROUPS: ReportGroup[] = [
     ...{ id: "waiting", label: "Waits for you" },
     entries: [
       missed(12, waiting.title, {
-        ...{ todo: "Say yes to it, or send it back.", why: "A new feature waits for your yes." },
+        ...{
+          todo: "Say yes to it, or send it back.",
+          why: "It is ready to start and needs your yes.",
+        },
       }),
       missed(7, ready.title, {
         ...{ todo: "Check the pull request, then merge it on GitHub.", id: "e7-check" },

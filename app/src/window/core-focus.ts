@@ -25,8 +25,18 @@ export const OPENER: Record<Panel, string> = {
   report: byTestId(IDS.openReport),
 };
 
+/** Where in its open panel focus goes when the control is gone: what is left of its entry, or close. */
+function nearTo(element: Element): string[] {
+  if (!element.closest(byTestId(IDS.panel))) return [];
+  const entry = selectorOf(element.closest(byTestId(IDS.reportEntry)));
+  return [...(entry ? [`${entry} button`] : []), byTestId(IDS.panelClose)];
+}
+
 export interface Focus {
-  /** Puts focus back where it was, if the redraw lost it; on the selected card if that is gone. */
+  /**
+   * Puts focus back where it was, if the redraw lost it. If that is gone, it stays in its panel while
+   * that is open, else it goes to the selected card.
+   */
   restore(): void;
   /** Moves focus to what `selector` finds, scrolled into view, now or once a redraw makes it. */
   to(selector: string): void;
@@ -38,8 +48,10 @@ export const reveal = (selector: string): void =>
 
 export function keepFocus(): Focus {
   let wanted: string | null = null;
+  let near: string[] = [];
   document.addEventListener("focusin", (event) => {
     wanted = selectorOf(event.target as Element);
+    near = nearTo(event.target as Element);
   });
   // A click on nothing in particular lets go of focus on purpose.
   document.addEventListener("pointerdown", () => {
@@ -51,12 +63,13 @@ export function keepFocus(): Focus {
     if (!wanted || document.activeElement !== document.body) return;
     const found = document.querySelector(wanted);
     if (found?.matches(":disabled")) return; // busy: it gets focus back when that ends
-    focus(found ? wanted : SELECTED);
+    focus([wanted, ...near].find((one) => document.querySelector(one)) ?? SELECTED);
   };
   return {
     restore,
     to(selector) {
       wanted = selector;
+      near = [];
       focus(selector);
       reveal(selector);
     },

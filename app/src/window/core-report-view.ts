@@ -1,11 +1,13 @@
 // "What you missed" as the looks draw it: the engine's catch-up report (engine/src/api.ts, CatchUp)
 // in the order to read it, in plain words. Pure.
 import type {
+  BoardTicket,
   CatchUp,
   CatchUpMerged,
   CatchUpStopped,
   CatchUpTicket,
   CatchUpWaiting,
+  TicketState,
 } from "../../../engine/src/api.ts";
 import { idOf, type State } from "./core-state.ts";
 import type {
@@ -17,13 +19,30 @@ import type {
   ReportView,
 } from "./view.ts";
 
-/** What to do about what waits, by what it waits for; `resume` while reviews are still paused. */
+/** What to do about what waits, by what it waits for. */
 const TODO: Record<CatchUpWaiting["for"], string> = {
   yes: "Say yes to it, or send it back.",
   stopped: "Look at why it stopped, then try again or say what to change.",
   check: "Check the pull request, then merge it on GitHub.",
   label: "Look at the test changes, then add the tests-approved label on GitHub.",
   resume: "Resume the automatic reviews.",
+};
+
+/** The state a ticket waits in, by what it waits for: with any other, it has moved on. */
+const WAITS_IN: Record<CatchUpWaiting["for"], TicketState> = {
+  ...{ yes: "awaiting_approval", stopped: "needs_user" },
+  ...{ check: "in_review", label: "in_review", resume: "in_review" },
+};
+
+/** Where a ticket that waited has got to since the report. */
+const SINCE: Record<TicketState, string> = {
+  new: "It has gone back in line since this report.",
+  awaiting_approval: "It waits for your yes now.",
+  needs_user: "It has stopped since this report.",
+  approved: "You said yes to it since this report.",
+  running: "Work on it has started since this report.",
+  in_review: "Its pull request is open now.",
+  merged: "Merged since this report.",
 };
 
 /** The report there is to read, if the user hasn't seen it and something happened in it. */
@@ -48,9 +67,13 @@ function spent({ spent: { usd: spent, today_usd, daily_limit_usd } }: CatchUp): 
   return `Spent: ${usd(spent)} in this time. Today so far: ${usd(today_usd)}${limit}.`;
 }
 
+const onBoard = (state: State, { number }: CatchUpTicket): BoardTicket | undefined =>
+  state.board?.tickets.find((one) => one.number === number);
+
 /** Its ticket, when the board has it, and its pages on GitHub. */
-function buttons(state: State, { number, link, pr, pr_link }: CatchUpTicket): ReportButton[] {
-  const ticket = state.board?.tickets.find((one) => one.number === number);
+function buttons(state: State, one: CatchUpTicket): ReportButton[] {
+  const { number, link, pr, pr_link } = one;
+  const ticket = onBoard(state, one);
   const all: ReportButton[] = [];
   if (ticket) {
     const intent = { do: "showTicket", ticket: idOf(ticket) } as const;
@@ -73,10 +96,20 @@ const entry = (state: State, one: CatchUpTicket, id: string, more: Told): Report
   ...{ notes: [], proof: null, buttons: buttons(state, one), ...more },
 });
 
+/** What waited when the report was made, as the board has it now: the report itself never changes. */
 function waiting(state: State, one: CatchUpWaiting, id: string): ReportEntry {
-  const { for: wants, why, not_merged } = one;
+  const { for: wants, not_merged, merging } = one;
+  const now = onBoard(state, one)?.state;
+  if (now && now !== WAITS_IN[wants]) return entry(state, one, id, { why: SINCE[now] });
+  if (wants === "resume") return paused(state, one, id);
+  // The engine's reason there is why it would go to that model, which its ticket tells.
+  const why = wants === "yes" ? "It is ready to start and needs your yes." : one.why;
   const notes = not_merged === null ? one.notes : [...one.notes, not_merged];
-  if (wants !== "resume") return entry(state, one, id, { todo: TODO[wants], why, notes });
+  return entry(state, one, id, { todo: merging ? null : TODO[wants], why, notes });
+}
+
+/** A ticket whose review waits until the user resumes them. */
+function paused(state: State, one: CatchUpWaiting, id: string): ReportEntry {
   if (state.board?.reviews.state !== "paused") {
     return entry(state, one, id, { why: "Its review waited while automatic reviews were paused." });
   }
@@ -85,7 +118,7 @@ function waiting(state: State, one: CatchUpWaiting, id: string): ReportEntry {
     intent: { do: "resumeReviews" },
   };
   const all = [resume, ...buttons(state, one)];
-  return entry(state, one, id, { todo: TODO.resume, why, notes, buttons: all });
+  return entry(state, one, id, { todo: TODO.resume, why: one.why, buttons: all });
 }
 
 function proof({ done, review, notes }: CatchUpMerged): ReportProof {

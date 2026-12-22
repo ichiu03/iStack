@@ -642,6 +642,8 @@ export interface CatchUpWaiting extends CatchUpTicket {
   notes: string[];
   /** For `check` and `label`: why the engine hasn't merged it; else null. */
   not_merged: string | null;
+  /** The engine is about to merge it, or has asked GitHub to: there is nothing for the user to do. */
+  merging: boolean;
 }
 
 export interface CatchUpWorking extends CatchUpTicket {

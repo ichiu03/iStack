@@ -115,7 +115,11 @@ const keepReport = (answer: CatchUpAnswer) => {
 };
 handle("catch-up:get", async () => keepReport(await engine.getCatchUp(await url())));
 handle("catch-up:make", async () => keepReport(await engine.makeCatchUp(await url(), "requested")));
-handle("catch-up:seen", async (id: string) => engine.seenCatchUp(await url(), id));
+handle("catch-up:seen", async (id: string) => {
+  // It came to a window nobody sees any more: it stays new, for the next time the app opens.
+  if (ending.leaving()) throw new Error("iStack is quitting");
+  return engine.seenCatchUp(await url(), id);
+});
 handle("ledger:results", async (window: ReportWindow) => engine.getResults(await url(), window));
 
 // What the last board the engine gave lets the window reach: its pull requests and its runs' logs,

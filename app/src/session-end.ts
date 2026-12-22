@@ -19,11 +19,14 @@ export const WAIT_MS = 6_000;
 export interface SessionEnd {
   /** For each time the app is about to quit, however that came about: holds it back until the end. */
   quitting(event: { preventDefault(): void }): void;
+  /** Whether the app is on its way out, so nobody sees what still reaches its hidden window. */
+  leaving(): boolean;
   /** The computer is shutting down, or its user logging out, which a waiting app would stop. */
   shutdown(): void;
 }
 
 export function sessionEnd({ isOn, report, hide, quit }: SessionEndDeps): SessionEnd {
+  let leaving = false;
   let asked = false;
   let shuttingDown = false;
   /** Ends the wait there is: quits, once. */
@@ -41,6 +44,7 @@ export function sessionEnd({ isOn, report, hide, quit }: SessionEndDeps): Sessio
 
   return {
     quitting(event) {
+      leaving = true;
       if (!asked && isOn()) {
         asked = true;
         // The engine outlives the app, so it can still finish a report nobody waits for. One it
@@ -52,6 +56,7 @@ export function sessionEnd({ isOn, report, hide, quit }: SessionEndDeps): Sessio
       }
       if (end) event.preventDefault(); // also for another quit while the first one waits
     },
+    leaving: () => leaving,
     shutdown() {
       shuttingDown = true;
       end?.();

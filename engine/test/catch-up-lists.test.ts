@@ -139,7 +139,8 @@ describe("what it couldn't read from GitHub", FLOW, () => {
 describe("why iStack hasn't merged one that passed everything", FLOW, () => {
   it("says what came of asking GitHub, and when it tries again", async () => {
     await reviewed("on");
-    const why = async () => ours((await m.catchUp()).waiting)?.not_merged;
+    const one = async () => ours((await m.catchUp()).waiting);
+    const why = async () => (await one())?.not_merged;
     m.github.merge = async () => {
       throw new Error("Merge commits are not allowed on this repository.");
     };
@@ -149,6 +150,7 @@ describe("why iStack hasn't merged one that passed everything", FLOW, () => {
     expect(await why()).toMatch(refused);
     m.offline();
     expect(await why()).toMatch(refused);
+    expect((await one())?.merging).toBe(false);
     m.online();
 
     // Looked at since, and held back for something else: that is why, not the refusal.
@@ -164,7 +166,7 @@ describe("why iStack hasn't merged one that passed everything", FLOW, () => {
     m.pass(5 * MINUTE);
     await m.merges.poll();
     const pending = "iStack asked GitHub to merge it and is waiting for the answer.";
-    expect(await why()).toBe(pending);
+    expect(await one()).toMatchObject({ not_merged: pending, merging: true });
     await m.set("off");
     expect(await why()).toBe(pending); // turning it off doesn't take that back
   });
