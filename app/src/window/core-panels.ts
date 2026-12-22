@@ -1,6 +1,7 @@
 // The results and settings panels' part of the View.
 import type { Effort, Look, ReportWindow, ResultNumbers } from "../../../engine/src/api.ts";
 import type { State } from "./core-state.ts";
+import { namesView } from "./core-tags.ts";
 import type { Figure, Option, ResultsView, SettingsView } from "./view.ts";
 
 // api.ts's LOOKS, EFFORTS and REPORT_WINDOWS, restated: the sandboxed window can't load api.ts,
@@ -85,6 +86,7 @@ export const settingsView = (state: State, now: number): SettingsView => ({
   looks: options(LOOKS, state.look),
   toggles: toggles(state),
   efforts: effortOptions(state.effort),
+  names: namesView(state),
   synced: synced(state, now),
   syncing: state.sync.running,
   error: state.settingsError,

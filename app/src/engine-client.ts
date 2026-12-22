@@ -11,6 +11,7 @@ import {
   type Health,
   type Look,
   type LookSetting,
+  type NamesSetting,
   type ReportWindow,
   type Results,
   type ReviewsState,
@@ -180,6 +181,11 @@ export const putEffort = (url: string, effort: Effort) =>
 export const getLook = (url: string) => call<LookSetting>(url, ROUTES.look);
 
 export const putLook = (url: string, look: Look) => call<LookSetting>(url, ROUTES.look, { look });
+
+export const getNames = (url: string) => call<NamesSetting>(url, ROUTES.names);
+
+export const putNames = (url: string, names: string[]) =>
+  call<NamesSetting>(url, ROUTES.names, { names });
 
 export const getResults = (url: string, window: ReportWindow) =>
   call<Results>(url, `${ROUTES.ledgerResults}?window=${encodeURIComponent(window)}`);

@@ -11,6 +11,7 @@ import { modelLine, plainText } from "./core-names.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { buttons, stand } from "./core-stand.ts";
 import { idOf, type ProofRead, proofOf, type State } from "./core-state.ts";
+import { agentsOn, atWork } from "./core-tags.ts";
 import type { Card, DoneRow, Group, TicketView, View, WhyView } from "./view.ts";
 
 /** The categories in order, with their labels. */
@@ -47,7 +48,7 @@ function groups(state: State, now: number): Group[] {
       .map((one): Card => {
         const { line, tag, tone } = stand(one, state, now);
         const names = { id: idOf(one), number: `#${one.number}`, title: one.title };
-        return { ...names, selected: one === on, line, tag, tone };
+        return { ...names, selected: one === on, line, tag, tone, agent: atWork(one) };
       });
     const count = category === "shipped" ? (state.board?.shipped ?? 0) : cards.length;
     return { category, label: LABELS[category], count, cards };
@@ -108,6 +109,7 @@ function ticketView(ticket: BoardTicket, state: State, now: number): TicketView 
     ...{ category: ticket.category, where: LABELS[ticket.category], goal, reasoning },
     done: doneRows(ticket, state),
     text: goal || reasoning || ticket.brief.done.length ? null : text,
+    agents: agentsOn(ticket),
     ...{ because, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     ...{ actions: buttons(actions), busy: state.busy.has(idOf(ticket)) },
   };

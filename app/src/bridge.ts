@@ -9,6 +9,7 @@ import type {
   EvidencePage,
   Look,
   LookSetting,
+  NamesSetting,
   ReportWindow,
   Results,
   ReviewsState,
@@ -37,6 +38,9 @@ export interface IstackBridge extends AlfredBridge {
   setEffort(effort: Effort): Promise<EffortSetting>;
   getLook(): Promise<LookSetting>;
   setLook(look: Look): Promise<LookSetting>;
+  getNames(): Promise<NamesSetting>;
+  /** Saves the whole list; answers it as the engine cleaned it. */
+  setNames(names: string[]): Promise<NamesSetting>;
   results(window: ReportWindow): Promise<Results>;
   /** Everything the window shows of the conductor's repo. */
   board(): Promise<Board>;
@@ -76,6 +80,8 @@ export type Channel =
   | "effort:set"
   | "look:get"
   | "look:set"
+  | "names:get"
+  | "names:set"
   | "ledger:results"
   | "conductor:board"
   | "conductor:sync"

@@ -89,6 +89,8 @@ handle("effort:get", async () => engine.getEffort(await url()));
 handle("effort:set", async (effort: Effort) => engine.putEffort(await url(), effort));
 handle("look:get", async () => engine.getLook(await url()));
 handle("look:set", async (look: Look) => engine.putLook(await url(), look));
+handle("names:get", async () => engine.getNames(await url()));
+handle("names:set", async (names: string[]) => engine.putNames(await url(), names));
 handle("ledger:results", async (window: ReportWindow) => engine.getResults(await url(), window));
 
 // What the last board the engine gave lets the window reach: its pull requests and its runs' logs.

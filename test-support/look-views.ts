@@ -5,7 +5,7 @@ import type { Look } from "../engine/src/api.ts";
 
 const card = (n: number, title: string, line: string, more: Partial<Card> = {}): Card => ({
   ...{ id: `octo/demo#${n}`, number: `#${n}`, title, line },
-  ...{ selected: false, tag: null, tone: "normal" as const, ...more },
+  ...{ selected: false, tag: null, tone: "normal" as const, agent: null, ...more },
 });
 
 const done = (id: string, text: string, proof: DoneRow["proof"] = null): DoneRow => ({
@@ -24,7 +24,7 @@ const waiting: TicketView = {
     done("C1", "Undo brings back the list and everything in it"),
     done("C2", "After ten seconds the list is gone for good"),
   ],
-  ...{ text: null, because: null, model: "Opus 5.5, low effort", latest: null },
+  ...{ text: null, because: null, model: "Opus 5.5, low effort", latest: null, agents: [] },
   why: {
     ...{ open: false, text: "It is a small feature, and Opus 5.5 is the default for those." },
     choices: [
@@ -49,12 +49,17 @@ const working: TicketView = {
     why: { ...waiting.why, open: false, text: "It is the default.", choices: [], efforts: [] },
   },
   ...{ latest: "Running the search tests", actions: [] },
+  agents: [{ role: "builder", label: "Being built by", name: "Ricky", working: true }],
 };
 
 const ready: TicketView = {
   ...working,
   ...{ id: "octo/demo#7", number: "#7", title: "Remember the last open list", category: "ready" },
   ...{ where: "Ready to check", latest: null },
+  agents: [
+    { role: "builder", label: "Built by", name: "Bob", working: false },
+    { role: "reviewer", label: "Reviewed by", name: "Lucy", working: false },
+  ],
   done: [
     done("C1", "The app opens on the list you left", {
       state: "proved",
@@ -79,7 +84,7 @@ const stopped: TicketView = {
 
 const undo: TicketView = {
   ...{ ...working, id: waiting.id, number: waiting.number, title: waiting.title },
-  ...{ latest: null, note: "Approved. Work starts in 6 seconds." },
+  ...{ latest: null, note: "Approved. Work starts in 6 seconds.", agents: [] },
   actions: [{ action: "undo", label: "Undo", main: true, key: "Z" }],
 };
 
@@ -89,7 +94,7 @@ const CARDS = {
     card(5, LONG, "Stopped", { tag: "Stopped", tone: "problem" }),
   ],
   working: [
-    card(9, working.title, "Running the search tests", { tone: "live" }),
+    card(9, working.title, "Running the search tests", { tone: "live", agent: "Ricky" }),
     card(8, "Add a dark icon", "Waits for a free slot", { tag: "Waiting" }),
   ],
   ready: [card(7, ready.title, "Checked by the reviewer", { tag: "Not reviewed" })],
@@ -153,6 +158,7 @@ function view(look: Look, more: Partial<View> = {}, cards = CARDS): View {
         { id: "codex", label: "Codex", hint: "Not connected yet", on: false, disabled: true },
       ],
       efforts: ["low", "medium", "high"].map((id) => ({ id, label: id, on: id === "medium" })),
+      names: { list: NAMES, starting: true, text: "", canAdd: false, error: null },
       ...{ synced: "Checked GitHub 2 minutes ago", syncing: false, error: null },
     },
     ...more,
@@ -160,10 +166,21 @@ function view(look: Look, more: Partial<View> = {}, cards = CARDS): View {
   };
 }
 
-const many = (from: number) =>
+/** The widest name the engine keeps, and a number after it. */
+const WIDEST = "Wolfgang Wellington 2";
+
+const many = (from: number, agent: string | null = null) =>
   Array.from({ length: 12 }, (_, i) =>
-    card(from + i, i % 3 ? `Ticket ${from + i}` : LONG, "Opus 5.5, medium effort"),
+    card(from + i, i % 3 ? `Ticket ${from + i}` : LONG, "Opus 5.5, medium effort", {
+      agent: agent && (i % 2 ? agent : "Bob"),
+    }),
   );
+/** One in each category, all with long titles, the working one with the widest name. */
+const one = (from: number, agent: string | null = null) => [
+  card(from, LONG, "Reading the code of the weekly summary email", { agent }),
+];
+
+const NAMES = ["Bob", "Ricky", "Sam", "Lucy", "Max", "Nina", "Joe", "Rosa", "Leo", "Molly"];
 
 /** Every view by name, in `look`. */
 export function lookViews(look: Look): Record<string, View> {
@@ -184,7 +201,20 @@ export function lookViews(look: Look): Record<string, View> {
     full: view(
       look,
       { ticket: { ...waiting, title: LONG } },
-      { needs_yes: many(20), working: many(40), ready: many(60), shipped: many(80) },
+      { needs_yes: many(20), working: many(40, WIDEST), ready: many(60), shipped: many(80) },
+    ),
+    single: view(
+      look,
+      {
+        ticket: {
+          ...{ ...working, id: "octo/demo#40", number: "#40", title: LONG },
+          agents: [
+            { role: "builder", label: "Built by", name: WIDEST, working: false },
+            { role: "reviewer", label: "Being reviewed by", name: WIDEST, working: true },
+          ],
+        },
+      },
+      { needs_yes: one(20), working: one(40, WIDEST), ready: one(60), shipped: one(80) },
     ),
     lost: view(look, {
       status: { state: "lost", text: "Can't reach the engine. Trying again…" },
@@ -196,6 +226,16 @@ export function lookViews(look: Look): Record<string, View> {
     }),
     results: view(look, { panel: "results" }),
     settings: view(look, { panel: "settings" }),
+    names: view(look, {
+      panel: "settings",
+      settings: {
+        ...plain.settings,
+        names: {
+          ...{ list: [...NAMES, WIDEST, "Zoë"], starting: false, text: "Ricky", canAdd: true },
+          error: "Ricky is on the list already",
+        },
+      },
+    }),
     thinking: alfred({
       phase: "thinking",
       status: "Alfred is reading the code…",

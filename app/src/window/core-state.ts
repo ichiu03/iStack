@@ -6,6 +6,7 @@ import type {
   Effort,
   EvidencePage,
   Look,
+  NamesSetting,
   ReportWindow,
   Results,
   TicketKey,
@@ -50,6 +51,10 @@ export interface State {
   voice: VoiceSetting | null;
   agents: NamedSwitch[];
   effort: Effort | null;
+  /** The names agents go by, once read; what the user is typing beside them, and what went wrong. */
+  names: NamesSetting | null;
+  nameText: string;
+  namesError: string | null;
   saving: boolean;
   settingsError: string | null;
   sync: { at: number | null; running: boolean; error: string | null };
@@ -62,6 +67,7 @@ export const firstState = (): State => ({
   ...{ held: null, busy: new Set(), failed: null, last: null, sentBack: null, proofs: new Map() },
   results: { window: "30d", read: null, error: null },
   ...{ voice: null, agents: [], effort: null, saving: false, settingsError: null },
+  ...{ names: null, nameText: "", namesError: null },
   sync: { at: null, running: false, error: null },
   ...{ log: "Loading…", noAlfred: null },
 });

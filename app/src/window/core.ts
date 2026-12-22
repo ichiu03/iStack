@@ -23,9 +23,17 @@ import {
   type State,
   withHeld,
 } from "./core-state.ts";
+import { namesPart } from "./core-tags.ts";
 import { buildView, listed, noticeOf, selectedTicket } from "./core-view.ts";
 import { render } from "./h.ts";
-import { IDS, type Intent, type Panel, type TicketAction, type View } from "./view.ts";
+import {
+  type Handlers,
+  IDS,
+  type Intent,
+  type Panel,
+  type TicketAction,
+  type View,
+} from "./view.ts";
 
 /** How often the window reads the board and Alfred's state from the engine beside it. */
 const POLL_MS = 1_000;
@@ -35,8 +43,6 @@ const SYNC_MS = 120_000;
 const SENT_BACK_MS = 6_000;
 /** Proof this old is read again when its ticket is opened. */
 const PROOF_MS = 60_000;
-
-type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
 
 export function startCore(root: Element, bridge: IstackBridge): void {
   const state: State = firstState();
@@ -248,14 +254,21 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     back.alfred = OPENER.alfred;
   }
 
-  /** Saves a setting, then shows what the engine saved; a failure says why and changes nothing. */
-  async function save<T>(run: () => Promise<T>, keep: (saved: T) => void): Promise<void> {
+  /**
+   * Saves a setting, then shows what the engine saved; a failure says why, in `error`, and changes
+   * nothing.
+   */
+  async function save<T>(
+    run: () => Promise<T>,
+    keep: (saved: T) => void,
+    error: "settingsError" | "namesError" = "settingsError",
+  ): Promise<void> {
     if (state.saving) return;
     state.saving = true;
-    state.settingsError = null;
+    state[error] = null;
     draw();
-    await run().then(keep, (error) => {
-      state.settingsError = `Couldn't save: ${problem(error)}`;
+    await run().then(keep, (why) => {
+      state[error] = `Couldn't save: ${problem(why)}`;
     });
     state.saving = false;
     draw();
@@ -298,6 +311,11 @@ export function startCore(root: Element, bridge: IstackBridge): void {
         state.effort = saved.effort;
       },
     );
+
+  const names = namesPart({
+    ...{ state, changed: draw, focus: focus.to },
+    save: (list, keep) => save(() => bridge.setNames(list), keep, "namesError"),
+  });
 
   const NOTICES = {
     failed: () => {
@@ -346,6 +364,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
     defaultEffort: ({ effort }) => defaultEffort(effort),
+    ...names,
     syncNow: sync,
   };
 
@@ -394,6 +413,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       }),
       load(bridge.getAgents(), (agents) => {
         state.agents = agents;
+      }),
+      load(bridge.getNames(), (saved) => {
+        state.names = saved;
       }),
       load(bridge.getEffort(), ({ effort }) => {
         state.effort = effort;
