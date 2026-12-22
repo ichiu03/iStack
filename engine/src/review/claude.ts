@@ -8,11 +8,11 @@
 import { spawn } from "node:child_process";
 import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { HOME_SECRETS } from "../conductor/claude-worker.ts";
 import { ghPath } from "../gh.ts";
 import { type AdapterAnswer, type Reviewer, ReviewFailure, type ReviewInput } from "./port.ts";
-import { REVIEWER_OUTPUT_SCHEMA } from "./result.ts";
+import { REVIEWER_OUTPUT_SCHEMA, type Schema } from "./result.ts";
 
 /** The only built-in tools the reviewer has; every other tool is absent, not just denied. */
 export const REVIEW_TOOLS = "Read,Glob,Grep";
@@ -63,6 +63,8 @@ export interface ReviewRun {
   usd: number;
   system: string;
   engineFiles: string[];
+  /** What it must answer in; a review's own by default. */
+  schema?: Schema;
 }
 
 /**
@@ -91,7 +93,7 @@ export function reviewArgs(run: ReviewRun): string[] {
     "--add-dir",
     run.clone,
     "--json-schema",
-    JSON.stringify(REVIEWER_OUTPUT_SCHEMA),
+    JSON.stringify(run.schema ?? REVIEWER_OUTPUT_SCHEMA),
     "--append-system-prompt",
     run.system,
     "--model",
@@ -237,21 +239,25 @@ export function readClaudeResult(stdout: string, model: string): AdapterAnswer {
   };
 }
 
+/** A command run in a process group of its own. */
+export interface GroupRun {
+  command: string;
+  args: string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  stdin: string;
+  signal: AbortSignal;
+  /** Gets its pid; when it throws, the group is killed and the run fails with that. */
+  started?: (pid: number) => void;
+}
+
 /**
- * Runs `command` in `cwd` with `stdin`, answering its stdout; the signal kills its process group
- * and closes its output, which something it started out of its group may hold open (it would keep
- * the review from ending, and a command-line run from exiting). `started` gets its pid. One that
- * never starts cost nothing; one killed, or that ends without a result, can't say what it cost.
+ * Runs the command, answering its stdout; the signal kills its process group and closes its output,
+ * which something it started out of its group may hold open (it would keep the review from ending,
+ * and a command-line run from exiting). What it leaves in its group as it ends is killed too. One
+ * that never starts cost nothing; one killed, or that ends without a result, can't say what it cost.
  */
-function run(
-  command: string,
-  args: string[],
-  cwd: string,
-  env: NodeJS.ProcessEnv,
-  stdin: string,
-  signal: AbortSignal,
-  started?: (pid: number) => void,
-) {
+export function runGroup({ command, args, cwd, env, stdin, signal, started }: GroupRun) {
   return new Promise<string>((resolve, reject) => {
     const child = spawn(command, args, {
       cwd,
@@ -261,18 +267,19 @@ function run(
     });
     let out = "";
     let err = "";
-    const kill = () => {
+    const killGroup = () => {
       try {
         process.kill(-(child.pid as number), "SIGKILL");
       } catch {
         // already gone
       }
+    };
+    const kill = () => {
+      killGroup();
       child.stdout.destroy();
       child.stderr.destroy();
     };
     signal.addEventListener("abort", kill, { once: true });
-    if (child.pid) started?.(child.pid);
-    if (signal.aborted) kill(); // stopped before there was anything to kill
     child.stdout.on("data", (chunk) => {
       out += chunk;
       if (out.length > 16 * 1024 * 1024) kill();
@@ -283,16 +290,39 @@ function run(
     child.once("error", (error) =>
       reject(child.pid ? error : new ReviewFailure(error.message, null, 0)),
     );
+    child.once("exit", killGroup);
     child.once("close", (code) => {
       signal.removeEventListener("abort", kill);
       if (signal.aborted) reject(new Error("stopped"));
       else if (code === 0 || out.trim().startsWith("{")) resolve(out);
       else
-        reject(new Error(`claude exited ${code}: ${err.trim().split("\n").slice(-2).join(" / ")}`));
+        reject(
+          new Error(
+            `${basename(command)} exited ${code}: ${err.trim().split("\n").slice(-2).join(" / ")}`,
+          ),
+        );
     });
     child.stdin.on("error", () => {}); // claude ended before reading it all: its exit says why
+    try {
+      if (child.pid) started?.(child.pid);
+    } catch (error) {
+      kill(); // nobody would know of it, so nobody could stop it
+      reject(error);
+    }
+    if (signal.aborted) kill(); // stopped before there was anything to kill
     child.stdin.end(stdin);
   });
+}
+
+/** One headless question to claude (reviewArgs): from `cwd`, with the brief on stdin. */
+export interface Ask extends ReviewRun, Omit<GroupRun, "command" | "args"> {
+  command?: string;
+}
+
+/** Asks claude, answering what its result says (readClaudeResult). */
+export async function askClaude({ command = "claude", ...ask }: Ask): Promise<AdapterAnswer> {
+  const stdout = await runGroup({ ...ask, command, args: reviewArgs(ask) });
+  return readClaudeResult(stdout, ask.model);
 }
 
 export interface ClaudeOptions {
@@ -328,25 +358,12 @@ export function claudeReviewer(options: ClaudeOptions = {}): Reviewer {
       const dir = await mkdtemp(join(options.tempDir ?? tmpdir(), "istack-reviewer-"));
       try {
         const stdin = await (options.folder ?? prFolder)(dir, input);
-        const args = reviewArgs({
+        return await askClaude({
           ...{ clone: input.pr.clone, model, effort: options.effort ?? REVIEW_EFFORT },
-          ...{
-            usd: input.budget.usd,
-            system: systemPrompt(input),
-            engineFiles: options.engineFiles ?? [],
-          },
+          ...{ usd: input.budget.usd, system: systemPrompt(input) },
+          ...{ engineFiles: options.engineFiles ?? [], command: options.command, cwd: dir },
+          ...{ env: reviewEnv(options.env ?? process.env), stdin, signal: input.signal, started },
         });
-        const env = reviewEnv(options.env ?? process.env);
-        const stdout = await run(
-          options.command ?? "claude",
-          args,
-          dir,
-          env,
-          stdin,
-          input.signal,
-          started,
-        );
-        return readClaudeResult(stdout, model);
       } finally {
         await rm(dir, { recursive: true, force: true });
       }

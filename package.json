@@ -47,6 +47,10 @@
       "app/static/**/*",
       ".istack/agents.yaml",
       ".istack/prices.yaml",
+      ".claude/skills/alfred/SKILL.md",
+      ".claude/skills/alfred/ticket-schema.md",
+      ".claude/skills/alfred/readiness-checklist.md",
+      ".claude/skills/alfred/file-drafts.sh",
       "package.json"
     ],
     "mac": {

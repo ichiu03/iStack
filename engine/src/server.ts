@@ -1,7 +1,10 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { type Alfred, IDLE } from "./alfred/alfred.ts";
+import { wordsOf } from "./alfred/words.ts";
 import {
   type AgentSwitches,
+  type AlfredState,
   EFFORTS,
   type Effort,
   type EffortSetting,
@@ -64,6 +67,8 @@ export interface EngineOptions {
   build: string;
   /** What runs workers; without it, dispatch answers 503. */
   dispatch?: Workers;
+  /** Alfred; without him, his writes answer 503. */
+  alfred?: Alfred;
 }
 
 type Handler = (
@@ -259,15 +264,22 @@ function decision(decide: Decide): Handler {
     if (!body) return;
     const key = ticketKey(body, options.repo);
     if (typeof key === "string") return send(res, 400, { error: key });
-    try {
-      await withStore(options.ticketsFile, async (store) => {
+    await orRefuse(res, () =>
+      withStore(options.ticketsFile, async (store) => {
         send(res, 200, await decide(store, key, body, options));
-      });
-    } catch (error) {
-      if (!(error instanceof Refusal)) throw error;
-      send(res, error.status, { error: error.message });
-    }
+      }),
+    );
   };
+}
+
+/** Does `work`, answering a `Refusal`'s status and message. */
+async function orRefuse(res: ServerResponse, work: () => Promise<void>): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    send(res, error.status, { error: error.message });
+  }
 }
 
 const postApprove = decision(async (store, key, { version, start = false }, options) => {
@@ -367,6 +379,34 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
   });
 }
 
+function alfredOf({ alfred }: EngineOptions): Alfred {
+  if (!alfred) throw new Refusal(503, "this engine doesn't run Alfred");
+  return alfred;
+}
+
+/** Answers where Alfred's request stands, or in plain words why not: never with a path. */
+async function alfredAnswer(res: ServerResponse, work: () => Promise<AlfredState>) {
+  try {
+    send(res, 200, await work());
+  } catch (error) {
+    send(res, error instanceof Refusal ? error.status : 500, { error: wordsOf(error) });
+  }
+}
+
+type AlfredWrite = (
+  alfred: Alfred,
+  body: Record<string, unknown>,
+  options: EngineOptions,
+) => Promise<AlfredState>;
+
+/** A POST about Alfred's request: answers where it stands at once. */
+function alfredWrite(write: AlfredWrite): Handler {
+  return async (req, res, options) => {
+    const body = await readJson(req, res);
+    if (body) await alfredAnswer(res, async () => write(alfredOf(options), body, options));
+  };
+}
+
 const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.health}`]: async (_req, res, options) => {
     send(res, 200, { name: ENGINE_NAME, pid: process.pid, build: options.build } satisfies Health);
@@ -405,6 +445,16 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorResumeReviews}`]: postResumeReviews,
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
   [`POST ${ROUTES.evidence}`]: postEvidence,
+  [`GET ${ROUTES.alfred}`]: async (_req, res, { alfred }) =>
+    alfredAnswer(res, async () => alfred?.look() ?? IDLE),
+  [`POST ${ROUTES.alfredSend}`]: alfredWrite((alfred, body) => alfred.send(body)),
+  [`POST ${ROUTES.alfredRevise}`]: alfredWrite((alfred, body, { repo }) => {
+    const key = ticketKey(body, repo);
+    if (typeof key === "string") throw new Refusal(400, key);
+    return alfred.revise(key, body);
+  }),
+  [`POST ${ROUTES.alfredFile}`]: alfredWrite((alfred, body) => alfred.file(body)),
+  [`POST ${ROUTES.alfredCancel}`]: alfredWrite((alfred, body) => alfred.cancel(body)),
 };
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
