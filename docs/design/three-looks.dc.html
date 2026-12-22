@@ -1,0 +1,948 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>iStack with three looks</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@600;700;800;900&family=Sofia+Sans:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;600;700&family=Rubik:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0B1017}
+.kit button,.kit input{font-family:inherit}
+.kit button{cursor:pointer}
+.kit .tiles{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='192' height='80'%3E%3Cdefs%3E%3ClinearGradient id='a' x1='1' y1='0' x2='.2' y2='1'%3E%3Cstop stop-color='%23278a73'/%3E%3Cstop offset='.5' stop-color='%231a6f5c'/%3E%3Cstop offset='1' stop-color='%23135648'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='192' height='80' fill='%23093a30'/%3E%3Cg fill='url(%23a)'%3E%3Crect x='1' y='1' width='94' height='38' rx='3'/%3E%3Crect x='97' y='1' width='94' height='38' rx='3' opacity='.86'/%3E%3Crect x='-47' y='41' width='94' height='38' rx='3' opacity='.92'/%3E%3Crect x='49' y='41' width='94' height='38' rx='3'/%3E%3Crect x='145' y='41' width='94' height='38' rx='3' opacity='.92'/%3E%3C/g%3E%3Cg stroke='%23bff2dd' stroke-opacity='.34' stroke-width='1.4' stroke-linecap='round'%3E%3Cpath d='M30 3.5H91M128 3.5H187M4 43.5H43M80 43.5H139M176 43.5H190'/%3E%3C/g%3E%3C/svg%3E")}
+.kit .steel{background-image:repeating-linear-gradient(90deg,rgba(255,255,255,.07) 0 1px,rgba(0,0,0,.02) 1px 3px),linear-gradient(#f4f7f6,#cbd3d1 38%,#aab5b2 72%,#87938f)}
+.kit .teeth{height:6px;background-image:linear-gradient(135deg,#f6f2e9 25%,transparent 25.5%),linear-gradient(225deg,#f6f2e9 25%,transparent 25.5%);background-size:12px 12px}
+.kit .slip{transition:transform .25s ease}
+.kit .slip:hover{filter:drop-shadow(-7px 14px 10px rgba(0,20,15,.55))!important}
+.kit .go:hover{filter:brightness(1.12)}
+.kit .soft:hover{background-color:#f3e9d6!important}
+.kit button:focus-visible{outline:3px solid #ffd65a;outline-offset:3px;box-shadow:0 0 0 3px #1c1512}
+.kit form:focus-within{outline:3px solid #ffd65a;outline-offset:3px}
+.kit input:focus{outline:none}
+.kit input::placeholder{color:#645c55;opacity:1}
+@keyframes kit-flick{50%{transform:scaleY(.86)}}
+@keyframes kit-steam{50%{transform:translateY(-6px);opacity:.35}}
+@keyframes kit-drop{from{transform:translateY(-26px)}}
+@keyframes kit-up{from{transform:translateY(16px)}}
+@media (prefers-reduced-motion:reduce){
+.kit *{animation:none!important;transition:none!important}
+}
+.arc button{cursor:pointer}
+.arc button:focus-visible,.arc input:focus-visible{outline:4px solid #2b5fd0;outline-offset:2px}
+.arc input::placeholder{color:#56547a;opacity:1}
+.arc .push:hover{filter:brightness(1.08)}
+.arc .push:active{transform:translateY(3px)}
+.arc .bot:hover .plate{background:#ffe88a}
+.arc .bob{animation:arc-bob 1s steps(2) infinite}
+@keyframes arc-bob{50%{transform:translateY(-4px)}}
+@media (prefers-reduced-motion:reduce){
+.arc .bob{animation:none}
+}
+.mid *{box-sizing:border-box}
+.mid h1,.mid h2,.mid p,.mid ul{margin:0;padding:0;font-weight:inherit}
+.mid button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:pointer;text-align:left}
+.mid input::placeholder{color:#A3B2C2;opacity:1}
+.mid :focus-visible{outline:2px solid #BFDDF7;outline-offset:3px}
+.mid input:focus-visible{outline:none}
+.mid .bar:focus-within{outline:1px solid rgba(191,221,247,.5)}
+.mid .row:hover{color:#fff!important}
+.mid .soft{transition:background .16s,transform .16s}
+.mid .soft:hover{background:rgba(190,217,243,.17)!important}
+.mid .soft:active,.mid .go:active{transform:translateY(1px) scale(.99)}
+.mid .go{transition:transform .16s,filter .16s}
+.mid .go:hover{filter:brightness(1.06)}
+.mid .go:active{filter:brightness(.88)}
+.mid .tick{stroke-dasharray:24;animation:mid-draw .28s ease-out}
+.mid .rise{animation:mid-rise .24s cubic-bezier(.2,.7,.2,1)}
+@keyframes mid-draw{from{stroke-dashoffset:13}}
+@keyframes mid-rise{from{transform:translateY(12px)}}
+@media (prefers-reduced-motion:reduce){
+.mid *{transition:none!important;animation:none!important}
+}
+</style>
+</helmet>
+<sc-if value="{{is_kit}}" hint-placeholder-val="{{false}}">
+<div class="kit">
+<div onKeyDown="{{kit.esc}}" style="position:relative;width:100%;height:100vh;min-height:720px;overflow:hidden;box-sizing:border-box;font-family:'Sofia Sans','Avenir Next',sans-serif;font-size:17px;line-height:23px;color:#221a15;background:#0f5244">
+
+<div class="tiles" aria-hidden="true" style="position:absolute;inset:0"></div>
+<div aria-hidden="true" style="position:absolute;inset:0;background:radial-gradient(330px 330px at calc(50% + 278px) 480px,rgba(255,190,84,.62),rgba(255,176,64,.2) 55%,transparent 78%),radial-gradient(900px 420px at 80% -40px,rgba(255,220,150,.34),transparent 72%),linear-gradient(90deg,rgba(2,26,21,.5),rgba(2,26,21,0) 48%)"></div>
+
+<!-- counter -->
+<div aria-hidden="true" style="position:absolute;left:0;right:0;top:632px;bottom:0;background:linear-gradient(#8d9a96,#c3cdca 40px,#eef3f1 62px,#7a8783 65px,#52605c 70px,#3f4c48 120px,#2c3734 100%);box-shadow:0 -6px 18px rgba(0,25,20,.4)"></div>
+<div aria-hidden="true" style="position:absolute;left:50%;margin-left:120px;top:634px;width:316px;height:56px;background:radial-gradient(closest-side,rgba(255,206,110,.85),transparent)"></div>
+
+<!-- main rail -->
+<div class="steel" aria-hidden="true" style="position:absolute;z-index:4;left:0;right:0;top:20px;height:42px;box-shadow:0 7px 12px rgba(0,22,17,.5),inset 0 1px 0 #fff,inset 0 -2px 0 rgba(0,0,0,.22)"></div>
+
+<div style="position:absolute;left:50%;top:0;margin-left:-640px;width:1280px;height:800px">
+
+<div style="position:absolute;z-index:5;left:30px;top:20px;height:42px;line-height:42px;font-family:'Sofia Sans Condensed','Arial Narrow',sans-serif;font-weight:900;font-size:29px;color:#1f2a27;text-shadow:0 1px 0 rgba(255,255,255,.8)">iStack</div>
+
+<h2 style="position:absolute;z-index:5;left:584px;top:25px;margin:0;height:32px;display:flex;align-items:center;gap:10px;padding:0 6px 0 14px;border-radius:5px;background:#cf3520;color:#fff;font-size:18px;font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.35)">Needs your yes<span style="min-width:24px;height:22px;line-height:23px;border-radius:4px;background:#fff;color:#a5230f;text-align:center;font-weight:800">{{kit.yesCount}}</span></h2>
+
+<!-- slips waiting on the rail -->
+<div style="position:absolute;z-index:3;left:584px;top:48px;width:668px;display:flex;gap:19px">
+<sc-for list="{{kit.waiting}}" as="t" hint-placeholder-count="3">
+<button type="button" class="slip" onClick="{{t.pick}}" aria-pressed="{{t.on}}" style="flex:0 0 210px;padding:0;border:0;background:none;text-align:left;color:#221a15;transform:translateY({{t.drop}}) rotate({{t.tilt}});transform-origin:50% 0;filter:drop-shadow(-6px 9px 7px rgba(0,20,15,.45))">
+<span style="display:block;height:174px;box-sizing:border-box;background:linear-gradient(200deg,#fffefa,#f6f2e9);box-shadow:{{t.ring}}">
+<span style="display:flex;justify-content:space-between;align-items:flex-end;height:46px;box-sizing:border-box;padding:0 14px 5px;background:{{t.color}};color:{{t.ink}};font-weight:700;font-size:17px"><span style="font-weight:800;font-size:19px">{{t.id}}</span><span>{{t.open}}</span></span>
+<span style="display:flex;flex-direction:column;justify-content:space-between;height:128px;box-sizing:border-box;padding:12px 14px 9px">
+<span style="font-family:'Sofia Sans Condensed','Arial Narrow',sans-serif;font-weight:700;font-size:21px;line-height:23px">{{t.title}}</span>
+<span style="font-size:16px;line-height:20px;color:#5b4d43">{{t.meta}}</span>
+</span></span>
+<span class="teeth" style="display:block"></span>
+</button>
+</sc-for>
+<sc-if value="{{kit.noneWaiting}}" hint-placeholder-val="{{false}}">
+<div style="margin-top:34px;padding:16px 22px;background:#fffefa;font-size:18px;box-shadow:-6px 9px 14px rgba(0,20,15,.4)">Nothing is waiting for your yes.</div>
+</sc-if>
+</div>
+
+<!-- shelf over the kitchen -->
+<div class="steel" aria-hidden="true" style="position:absolute;z-index:4;left:570px;top:262px;width:1600px;height:42px;border-radius:5px 0 0 5px;box-shadow:0 7px 12px rgba(0,22,17,.5),inset 0 1px 0 #fff,inset 0 -2px 0 rgba(0,0,0,.22)"></div>
+<h2 style="position:absolute;z-index:5;left:584px;top:267px;margin:0;height:32px;display:flex;align-items:center;gap:10px;padding:0 6px 0 14px;border-radius:5px;background:#ffb52e;color:#2a1a00;font-size:18px;font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.5)">Working<span style="min-width:24px;height:22px;line-height:23px;border-radius:4px;background:#fff;text-align:center;font-weight:800">{{kit.workCount}}</span></h2>
+<h2 style="position:absolute;z-index:5;left:814px;top:267px;margin:0;height:32px;display:flex;align-items:center;gap:10px;padding:0 6px 0 14px;border-radius:5px;background:#c3e86a;color:#1c2a05;font-size:18px;font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.5)">Ready to check<span style="min-width:24px;height:22px;line-height:23px;border-radius:4px;background:#fff;text-align:center;font-weight:800">1</span></h2>
+<h2 style="position:absolute;z-index:5;left:1044px;top:267px;margin:0;height:32px;display:flex;align-items:center;gap:10px;padding:0 6px 0 14px;border-radius:5px;background:#a5d7fb;color:#08263c;font-size:18px;font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.5)">Shipped<span style="min-width:30px;height:22px;line-height:23px;border-radius:4px;background:#fff;text-align:center;font-weight:800">18</span></h2>
+
+<!-- working: the stove -->
+<svg aria-hidden="true" width="230" height="184" viewBox="0 0 230 184" style="position:absolute;left:576px;top:486px;overflow:visible">
+<defs>
+<linearGradient id="copper" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6d2a10"></stop><stop offset=".35" stop-color="#c2602c"></stop><stop offset=".74" stop-color="#ffc08a"></stop><stop offset=".84" stop-color="#e88a4e"></stop><stop offset="1" stop-color="#a24a1e"></stop></linearGradient>
+<linearGradient id="iron" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b5452"></stop><stop offset="1" stop-color="#141a19"></stop></linearGradient>
+</defs>
+<ellipse cx="94" cy="168" rx="96" ry="10" fill="#10201c" opacity=".45"></ellipse>
+<g style="animation:kit-steam 4s ease-in-out infinite" fill="none" stroke="#fff6e2" stroke-width="5" stroke-linecap="round" opacity=".6"><path d="M66 34c-9-10 8-16 0-27"></path><path d="M96 30c-9-10 9-18 0-30"></path><path d="M126 34c-9-10 8-16 0-27"></path></g>
+<g style="animation:kit-flick .9s ease-in-out infinite;transform-origin:96px 154px">
+<path d="M48 154c-4-14 6-18 8-30 8 8 8 12 12 15 1-9 6-12 8-19 7 8 8 12 11 18 3-8 7-11 9-18 6 8 8 12 10 18 3-7 7-10 9-18 7 8 7 13 9 19 4-4 6-8 11-15 3 12 12 17 8 30z" fill="#ff7a1f"></path>
+<path d="M58 154c-2-9 4-12 6-19 6 6 7 9 10 13 3-6 5-8 7-14 6 6 7 10 9 14 2-5 5-8 7-14 5 6 7 10 9 14 3-5 4-8 7-14 5 6 6 9 8 13 4-4 5-7 9-12 3 8 6 12 4 19z" fill="#ffd34a"></path>
+<path d="M66 154c0-6 3-7 5-11 5 6 6 6 8 6 3-2 4-5 6-8 4 5 5 7 9 7 3-1 5-4 7-7 4 5 6 7 9 7 2-1 4-3 7-7 3 5 6 7 6 13z" fill="#4db4ff"></path>
+</g>
+<path d="M140 62 226 48c6-1 7 9 1 11l-86 17z" fill="url(#iron)"></path><path d="M150 62 224 50" stroke="#a9b5b1" stroke-width="2" stroke-linecap="round" fill="none"></path>
+<path d="M36 54h120l-6 60c-1 9-7 13-15 13H57c-8 0-14-4-15-13z" fill="url(#copper)"></path>
+<path d="M39 82h114" stroke="#7b3214" stroke-width="1.5" opacity=".45"></path>
+<ellipse cx="96" cy="54" rx="61" ry="13" fill="#e9a371"></ellipse><ellipse cx="96" cy="55" rx="55" ry="10" fill="#7b2410"></ellipse><ellipse cx="96" cy="57" rx="51" ry="8" fill="#e23d1e"></ellipse>
+<path d="M70 57c6-4 14-4 18-1M104 60c7 2 16 1 21-2" stroke="#ff9a6d" stroke-width="2.5" stroke-linecap="round" fill="none"></path>
+<path d="M88 56c4-8 14-9 19-6-3 7-11 10-19 6z" fill="#4c9b2f"></path><path d="M74 60c-1-6 5-9 11-8 0 5-4 9-11 8z" fill="#67b83c"></path>
+<path d="M18 128h156v8H18z" fill="url(#iron)"></path><path d="M26 134h9v28h-9zM157 134h9v28h-9zM78 134h6v10h-6zM108 134h6v10h-6z" fill="url(#iron)"></path>
+<path d="M10 154h172c5 0 7 3 7 7v6H3v-6c0-4 2-7 7-7z" fill="url(#iron)"></path><path d="M12 156h168" stroke="#87938f" stroke-width="1.5"></path>
+</svg>
+<div style="position:absolute;z-index:3;left:584px;top:300px;width:208px;display:flex;flex-direction:column;gap:4px">
+<sc-for list="{{kit.working}}" as="t" hint-placeholder-count="1">
+<button type="button" class="slip" onClick="{{t.pick}}" aria-pressed="{{t.on}}" style="display:block;width:208px;padding:0;border:0;background:none;text-align:left;color:#221a15;filter:drop-shadow(-6px 8px 6px rgba(0,20,15,.42));animation:kit-drop .35s ease-out">
+<sc-if value="{{t.big}}" hint-placeholder-val="{{true}}">
+<span style="display:block;height:148px;box-sizing:border-box;background:linear-gradient(200deg,#fffefa,#f6f2e9);box-shadow:{{t.ring}}">
+<span style="display:flex;justify-content:space-between;align-items:flex-end;height:36px;box-sizing:border-box;padding:0 14px 4px;background:#ffb52e;color:#2a1a00;font-weight:700"><span style="font-weight:800;font-size:19px">{{t.id}}</span><span>{{t.open}}</span></span>
+<span style="display:block;padding:11px 14px 0;font-family:'Sofia Sans Condensed','Arial Narrow',sans-serif;font-weight:700;font-size:21px;line-height:23px">{{t.title}}</span>
+<span style="display:block;padding:7px 14px 0;font-size:16px;line-height:20px;color:#5b4d43">{{t.meta}}</span>
+</span><span class="teeth" style="display:block"></span>
+</sc-if>
+<sc-if value="{{t.slim}}" hint-placeholder-val="{{false}}">
+<span style="display:flex;align-items:stretch;height:{{t.h}};background:#fffefa;box-shadow:{{t.ring}}">
+<span style="flex:0 0 46px;display:flex;align-items:center;justify-content:center;background:#ffb52e;color:#2a1a00;font-weight:800;font-size:18px">{{t.id}}</span>
+<span style="flex:1;display:flex;align-items:center;padding:0 10px;font-family:'Sofia Sans Condensed','Arial Narrow',sans-serif;font-weight:700;font-size:18px;line-height:20px">{{t.label}}</span>
+</span>
+</sc-if>
+</button>
+</sc-for>
+</div>
+
+<!-- ready: the heat lamp -->
+<svg aria-hidden="true" width="260" height="364" viewBox="0 0 260 364" style="position:absolute;left:788px;top:300px;overflow:visible">
+<defs>
+<linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff0b8" stop-opacity=".9"></stop><stop offset="1" stop-color="#ffcf6b" stop-opacity=".12"></stop></linearGradient>
+<linearGradient id="dome" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6d2a10"></stop><stop offset=".4" stop-color="#c2602c"></stop><stop offset=".72" stop-color="#ffc794"></stop><stop offset="1" stop-color="#a24a1e"></stop></linearGradient>
+</defs>
+<path d="M78 92h104l70 256H8z" fill="url(#beam)"></path>
+<path d="M130 0v26" stroke="#1b2522" stroke-width="6"></path>
+<path d="M116 22h28l5 14h-38z" fill="#2a3532"></path>
+<path d="M111 36h38c22 8 36 28 40 54H71c4-26 18-46 40-54z" fill="url(#dome)"></path>
+<ellipse cx="130" cy="90" rx="59" ry="8" fill="#8a3b17"></ellipse><ellipse cx="130" cy="91" rx="50" ry="6" fill="#fff6d2"></ellipse>
+<ellipse cx="124" cy="346" rx="98" ry="13" fill="#3a2a12" opacity=".4"></ellipse>
+<ellipse cx="130" cy="334" rx="96" ry="20" fill="#cdbf9f"></ellipse><ellipse cx="130" cy="330" rx="96" ry="19" fill="#fffaf0"></ellipse><ellipse cx="130" cy="330" rx="68" ry="12" fill="#efe2c6"></ellipse>
+<path d="M74 327c2-28 26-42 56-42s55 14 57 42c-22 12-90 12-113 0z" fill="#eda92c"></path>
+<g fill="none" stroke="#ffd970" stroke-width="5" stroke-linecap="round"><path d="M80 324c10-26 38-34 62-24"></path><path d="M92 330c4-22 36-30 58-14"></path><path d="M112 332c2-14 28-20 40-6"></path><path d="M150 330c20 0 32-10 28-22"></path><path d="M106 298c26-12 56-6 66 12"></path><path d="M128 316c14-8 30-4 38 6"></path></g>
+<circle cx="112" cy="298" r="10" fill="#dd3a1e"></circle><circle cx="150" cy="306" r="11" fill="#e6452a"></circle><circle cx="132" cy="290" r="8" fill="#c92d14"></circle><path d="M115 293c3 0 4 2 4 4M154 300c3 1 4 3 4 5" stroke="#ffc2a8" stroke-width="2.5" stroke-linecap="round" fill="none"></path>
+<path d="M134 298c4-12 18-14 26-9-4 11-15 15-26 9z" fill="#3f9130"></path><path d="M126 302c-12 2-19-6-18-14 10-1 18 5 18 14z" fill="#62b53d"></path>
+</svg>
+<button type="button" class="slip" onClick="{{kit.ready.pick}}" aria-pressed="{{kit.ready.on}}" style="position:absolute;z-index:3;left:814px;top:410px;width:208px;padding:0;border:0;background:none;text-align:left;color:#221a15;filter:drop-shadow(-3px 12px 7px rgba(60,30,0,.45))">
+<span style="display:block;height:152px;box-sizing:border-box;background:linear-gradient(#fffdf0,#fff5d9);box-shadow:{{kit.ready.ring}}">
+<span style="display:flex;justify-content:space-between;align-items:center;height:32px;box-sizing:border-box;padding:0 14px;background:#c3e86a;color:#1c2a05;font-weight:700"><span style="font-weight:800;font-size:19px">911</span><span>{{kit.ready.open}}</span></span>
+<span style="display:block;padding:11px 14px 0;font-family:'Sofia Sans Condensed','Arial Narrow',sans-serif;font-weight:700;font-size:21px;line-height:23px">Add a keyboard shortcut list</span>
+<span style="display:block;padding:7px 14px 0;font-size:16px;line-height:20px;color:#5b4d43">{{kit.readyNote}}</span>
+</span><span class="teeth" style="display:block"></span>
+</button>
+
+<!-- shipped: the spike -->
+<div aria-hidden="true" style="position:absolute;left:1044px;top:462px;width:208px;height:204px">
+<div style="position:absolute;left:38px;bottom:4px;width:120px;height:26px;border-radius:50%;background:#10201c;opacity:.4"></div>
+<div style="position:absolute;left:48px;bottom:14px;width:112px;height:28px;border-radius:50%;background:linear-gradient(100deg,#67736f,#eef3f1 70%,#a6b2ae);box-shadow:0 5px 0 #56625e"></div>
+<div style="position:absolute;left:102px;bottom:28px;width:4px;height:174px;border-radius:4px 4px 0 0;background:linear-gradient(90deg,#6f7c78,#fff)"></div>
+<sc-for list="{{kit.spike}}" as="p" hint-placeholder-count="18">
+<div style="position:absolute;left:{{p.x}};bottom:{{p.y}};width:104px;height:25px;box-sizing:border-box;border-left:11px solid #7fc4f5;border-bottom:1.5px solid #a99f8c;background:linear-gradient(90deg,#ddd5c4,#fffdf6 70%);transform:rotate({{p.r}}) skewX(-28deg)"></div>
+</sc-for>
+</div>
+<button type="button" class="slip" onClick="{{kit.toggleResults}}" aria-expanded="{{kit.results}}" style="position:absolute;z-index:3;left:1044px;top:300px;width:208px;padding:0;border:0;background:none;text-align:left;color:#221a15;filter:drop-shadow(-6px 8px 6px rgba(0,20,15,.42))">
+<span style="display:block;height:140px;box-sizing:border-box;background:linear-gradient(200deg,#fffefa,#f6f2e9)">
+<span style="display:flex;align-items:flex-end;height:36px;box-sizing:border-box;padding:0 14px 4px;background:#a5d7fb;color:#08263c;font-weight:700">Last 7 days</span>
+<span style="display:block;padding:11px 14px 0;font-family:'Sofia Sans Condensed','Arial Narrow',sans-serif;font-weight:700;font-size:21px;line-height:23px">18 of 18 started tickets shipped</span>
+<span style="display:block;padding:8px 14px 0;font-weight:700;line-height:20px;color:#0b5b8c;text-decoration:underline;text-underline-offset:3px">See the results</span>
+</span><span class="teeth" style="display:block"></span>
+</button>
+
+<!-- the slip pulled down to read -->
+<section aria-label="Open ticket" style="position:absolute;z-index:3;left:28px;top:54px;width:528px;filter:drop-shadow(-10px 16px 14px rgba(0,18,14,.55))">
+<div style="background:linear-gradient(205deg,#fffffc,#fbf8f0 50%,#f6f2e9)">
+<div style="display:flex;justify-content:space-between;align-items:flex-end;height:48px;box-sizing:border-box;padding:0 32px 8px;background:{{kit.o.color}};color:{{kit.o.ink}};font-weight:700;font-size:18px"><span style="font-size:20px;font-weight:800">{{kit.o.catName}}</span><span>{{kit.o.size}}</span></div>
+<div style="padding:14px 32px 16px">
+<div style="display:flex;align-items:center;gap:16px;min-height:66px">
+<span style="font-family:'Sofia Sans Condensed','Arial Narrow',sans-serif;font-weight:900;font-size:62px;line-height:62px;color:#a5230f">{{kit.o.id}}</span>
+<h1 style="margin:0;font-family:'Sofia Sans Condensed','Arial Narrow',sans-serif;font-weight:800;font-size:30px;line-height:32px;text-wrap:balance">{{kit.o.title}}</h1>
+</div>
+<h3 style="margin:10px 0 0;font-size:16px;line-height:20px;font-weight:800;color:#a5230f">Goal</h3>
+<p style="margin:0;font-size:18px;line-height:23px;font-weight:600">{{kit.o.goal}}</p>
+<h3 style="margin:10px 0 0;font-size:16px;line-height:20px;font-weight:800;color:#a5230f">Reasoning</h3>
+<p style="margin:0">{{kit.o.reasoning}}</p>
+<h3 style="margin:10px 0 1px;font-size:16px;line-height:20px;font-weight:800;color:#a5230f">Definition of done</h3>
+<sc-for list="{{kit.o.done}}" as="d" hint-placeholder-count="2">
+<div style="display:flex;align-items:flex-start;gap:10px;padding:{{kit.o.donePad}} 0">
+<sc-if value="{{d.open}}" hint-placeholder-val="{{true}}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" style="flex:none;margin-top:2px"><rect x="1.5" y="1.5" width="15" height="15" rx="3" fill="#fff" stroke="#8a7a6c" stroke-width="2"></rect></svg></sc-if>
+<sc-if value="{{d.proved}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" style="flex:none;margin-top:2px"><rect x="0" y="0" width="18" height="18" rx="4" fill="#2f7d1f"></rect><path d="m4.5 9.3 3 3 6-6.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if>
+<span style="flex:1">{{d.text}}</span>
+<sc-if value="{{d.proved}}" hint-placeholder-val="{{false}}"><span style="flex:none;padding:0 9px;border-radius:4px;background:#e4f5bd;color:#28500f;font-size:16px;font-weight:600">{{d.proof}}</span></sc-if>
+</div>
+</sc-for>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:9px;padding-top:7px;border-top:2px dashed #cbbfac">
+<div style="font-size:16px;line-height:21px"><strong style="font-weight:800">{{kit.o.model}}</strong><br>{{kit.o.limit}}</div>
+<sc-if value="{{kit.o.hasWhy}}" hint-placeholder-val="{{true}}">
+<button type="button" class="soft" onClick="{{kit.toggleWhy}}" aria-expanded="{{kit.why}}" style="flex:none;display:flex;align-items:center;gap:8px;height:42px;padding:0 10px 0 12px;border:0;border-radius:6px;background:none;color:#221a15;font-size:17px;font-weight:700">Why this model<svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" style="transform:rotate({{kit.whyTurn}})"><path d="m2 4.5 5 5 5-5" fill="none" stroke="#a5230f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path></svg></button>
+</sc-if>
+</div>
+<sc-if value="{{kit.showWhy}}" hint-placeholder-val="{{false}}"><p style="margin:4px 0 0;font-size:16px;line-height:21px;color:#4b3e35">{{kit.o.whyText}}</p></sc-if>
+
+<div style="display:flex;align-items:center;gap:12px;min-height:48px;margin-top:12px">
+<sc-if value="{{kit.o.canApprove}}" hint-placeholder-val="{{true}}">
+<button type="button" class="go" onClick="{{kit.approve}}" style="flex:1;height:48px;border:0;border-radius:7px;background:#cf3520;color:#fff;font-size:19px;font-weight:800;box-shadow:0 3px 0 #8d1d0c">Approve</button>
+<button type="button" class="soft" onClick="{{kit.sendBack}}" style="flex:1;height:48px;border:2px solid #221a15;border-radius:7px;background:#fffefa;color:#221a15;font-size:18px;font-weight:700">Send back to Alfred</button>
+</sc-if>
+<sc-if value="{{kit.o.canShip}}" hint-placeholder-val="{{false}}">
+<button type="button" class="go" onClick="{{kit.openPr}}" style="flex:1;height:48px;border:0;border-radius:7px;background:#2f7d1f;color:#fff;font-size:19px;font-weight:800;box-shadow:0 3px 0 #1b5010">Open pull request</button>
+</sc-if>
+<sc-if value="{{kit.o.hasNote}}" hint-placeholder-val="{{false}}"><p role="status" style="flex:1;margin:0;font-weight:700;font-size:18px">{{kit.o.note}}</p></sc-if>
+<sc-if value="{{kit.o.canUndo}}" hint-placeholder-val="{{false}}"><button type="button" class="soft" onClick="{{kit.undo}}" style="flex:none;height:46px;padding:0 24px;border:2px solid #221a15;border-radius:7px;background:#fffefa;color:#221a15;font-size:18px;font-weight:700">Undo</button></sc-if>
+</div>
+</div></div>
+<div class="teeth"></div>
+</section>
+
+<!-- results board -->
+<sc-if value="{{kit.results}}" hint-placeholder-val="{{false}}">
+<section aria-label="Results" style="position:absolute;z-index:6;left:576px;top:74px;width:684px;height:606px;box-sizing:border-box;padding:24px 32px;border:9px solid #c2602c;border-radius:10px;background:radial-gradient(700px 420px at 80% 0,#33423d,#1b2623 75%);color:#fffaf0;box-shadow:-12px 20px 34px rgba(0,16,12,.65),inset 0 0 0 2px #5b2410;animation:kit-up .25s ease-out">
+<div style="display:flex;align-items:center;justify-content:space-between"><h2 style="margin:0;font-size:24px;line-height:30px;font-weight:800">How the last 7 days went</h2>
+<button type="button" class="go" onClick="{{kit.toggleResults}}" style="height:42px;padding:0 18px;border:2px solid #fffaf0;border-radius:7px;background:#1b2623;color:#fffaf0;font-size:17px;font-weight:700">Close results</button></div>
+<div style="display:flex;align-items:center;gap:26px;margin-top:20px">
+<div style="flex:none;font-family:'Sofia Sans Condensed','Arial Narrow',sans-serif;font-weight:900;font-size:116px;line-height:104px;color:#ffcf4d">18 of 18</div>
+<p style="margin:0;font-size:22px;line-height:28px;font-weight:600">Every ticket that was started got shipped.</p>
+</div>
+<div aria-hidden="true" style="display:flex;gap:8px;margin-top:20px">
+<sc-for list="{{kit.spike}}" as="p" hint-placeholder-count="18"><span style="flex:1;height:36px;border-top:9px solid #7fc4f5;box-sizing:border-box;background:#fffaf0;display:flex;align-items:center;justify-content:center"><svg width="14" height="14" viewBox="0 0 14 14"><path d="m2.5 7.5 3 3 6-7" fill="none" stroke="#2f7d1f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path></svg></span></sc-for>
+</div>
+<div style="margin-top:26px;border-top:2px solid #5d6f69">
+<div style="display:flex;align-items:center;gap:22px;height:84px;border-bottom:2px solid #5d6f69"><strong style="flex:0 0 176px;font-family:'Sofia Sans Condensed','Arial Narrow',sans-serif;font-weight:800;font-size:46px;color:#ffcf4d">$5.39</strong><span style="font-size:19px;line-height:25px">What each shipped ticket cost.<br>About $97 in all.</span></div>
+<div style="display:flex;align-items:center;gap:22px;height:84px;border-bottom:2px solid #5d6f69"><strong style="flex:0 0 176px;font-family:'Sofia Sans Condensed','Arial Narrow',sans-serif;font-weight:800;font-size:46px;color:#c3e86a">None</strong><span style="font-size:19px;line-height:25px">Undone after merging, so the work held up.<br>The target is 5% or less.</span></div>
+<div style="display:flex;align-items:center;gap:22px;height:84px"><strong style="flex:0 0 176px;font-family:'Sofia Sans Condensed','Arial Narrow',sans-serif;font-weight:800;font-size:30px;line-height:32px;color:#d5dedb">Not tracked yet</strong><span style="font-size:19px;line-height:25px">The time you spend reviewing.</span></div>
+</div>
+</section>
+</sc-if>
+</div>
+
+<!-- Alfred's question -->
+<sc-if value="{{kit.chatOpen}}" hint-placeholder-val="{{false}}">
+<section aria-label="Alfred" aria-live="polite" style="position:absolute;z-index:9;left:50%;margin-left:-380px;bottom:102px;width:760px;box-sizing:border-box;display:flex;gap:22px;padding:20px 24px;border-radius:30px;background:#fffefa;box-shadow:0 0 0 3px #cf3520,-10px 22px 44px rgba(0,16,12,.6);animation:kit-up .25s ease-out">
+<svg aria-hidden="true" width="104" height="128" viewBox="0 0 104 128" style="flex:none;align-self:flex-end;margin-bottom:-20px">
+<path d="M4 128c0-26 16-36 34-40h28c18 4 34 14 34 40z" fill="#1d1d22"></path><path d="M38 88h28l-14 38z" fill="#fff"></path>
+<path d="m52 97-15-8v17zM52 97l15-8v17z" fill="#cf3520"></path><circle cx="52" cy="97" r="4" fill="#97200d"></circle>
+<path d="M42 70h20v18c-4 6-16 6-20 0z" fill="#e2a077"></path>
+<path d="M28 42c0-20 11-30 24-30s24 10 24 30c0 22-10 36-24 36S28 64 28 42z" fill="#f4bd94"></path>
+<path d="M27 46c-5-22 5-40 25-40s30 18 25 40c-4-3-5-10-6-17-10-6-28-6-38 0-1 7-2 14-6 17z" fill="#d9dedd"></path>
+<path d="M36 38c3-3 8-3 10 0M58 38c2-3 7-3 10 0" stroke="#7d8583" stroke-width="3" stroke-linecap="round" fill="none"></path><circle cx="42" cy="46" r="2.6" fill="#2a1c14"></circle><circle cx="62" cy="46" r="2.6" fill="#2a1c14"></circle>
+<path d="M52 46v10h-4" stroke="#cf8a5e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"></path>
+<path d="M52 60c-5-3-12 0-17 5 6 2 13 1 17-2 4 3 11 4 17 2-5-5-12-8-17-5z" fill="#c4cbc9"></path><path d="M46 69c4 2 8 2 12 0" stroke="#a65f38" stroke-width="2.2" stroke-linecap="round" fill="none"></path>
+</svg>
+<div style="flex:1">
+<p style="margin:0 44px 6px 0;font-size:16px;line-height:21px;color:#5b4d43">You said: {{kit.said}}</p>
+<sc-if value="{{kit.asking}}" hint-placeholder-val="{{true}}">
+<h2 style="margin:0 0 14px;font-size:25px;line-height:30px;font-weight:800">How should I let you know?</h2>
+<div style="display:flex;gap:10px"><sc-for list="{{kit.choices}}" as="c" hint-placeholder-count="3"><button type="button" class="soft" onClick="{{c.pick}}" style="flex:auto;height:48px;padding:0 10px;border:2px solid #cf3520;border-radius:24px;background:#fffefa;color:#8d1d0c;font-size:17px;font-weight:700">{{c.name}}</button></sc-for></div>
+</sc-if>
+<sc-if value="{{kit.answered}}" hint-placeholder-val="{{false}}">
+<p style="margin:0 0 6px;font-weight:700">{{kit.choice}}</p>
+<h2 style="margin:0;font-size:23px;line-height:29px;font-weight:800">Got it. I'll write the ticket and it'll be waiting for your yes.</h2>
+</sc-if>
+</div>
+<button type="button" class="soft" onClick="{{kit.closeAll}}" aria-label="Close Alfred's message" style="position:absolute;right:14px;top:12px;width:42px;height:42px;border:0;border-radius:50%;background:#fffefa;color:#221a15"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></path></svg></button>
+</section>
+</sc-if>
+
+<!-- settings -->
+<sc-if value="{{kit.settings}}" hint-placeholder-val="{{false}}">
+<section aria-label="Settings" style="position:absolute;z-index:9;left:50%;margin-left:-40px;bottom:102px;width:420px;box-sizing:border-box;padding:16px 24px 20px;border-radius:26px;background:linear-gradient(200deg,#fbfdfc,#dfe6e3);box-shadow:0 0 0 2px #fff,0 0 0 4px #8d9a96,-10px 22px 44px rgba(0,16,12,.6);animation:kit-up .25s ease-out">
+<div style="display:flex;align-items:center;justify-content:space-between"><h2 style="margin:0;font-size:24px;font-weight:800">Settings</h2><button type="button" class="soft" onClick="{{kit.toggleSettings}}" aria-label="Close settings" style="width:42px;height:42px;margin-right:-10px;border:0;border-radius:50%;background:transparent;color:#221a15"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></path></svg></button></div>
+<div style="padding:8px 0 12px;border-top:1.5px solid #b4bfbb"><strong style="font-weight:700">Look</strong>
+<div role="group" aria-label="Look" style="display:flex;gap:8px;margin-top:6px"><sc-for list="{{kit.looks}}" as="lk" hint-placeholder-count="3"><button type="button" onClick="{{lk.pick}}" aria-pressed="{{lk.on}}" style="flex:1;height:42px;border:2px solid #221a15;border-radius:7px;background:{{lk.bg}};color:{{lk.ink}};font-size:17px;font-weight:700">{{lk.name}}</button></sc-for></div></div>
+<sc-for list="{{kit.switches}}" as="w" hint-placeholder-count="4">
+<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;height:56px;border-top:1.5px solid #b4bfbb"><span><strong style="font-weight:700">{{w.name}}</strong><span style="display:block;font-size:15px;line-height:18px;color:#46524e">{{w.note}}</span></span>
+<button type="button" role="switch" aria-checked="{{w.on}}" aria-label="{{w.name}}" onClick="{{w.flip}}" style="flex:none;display:flex;align-items:center;justify-content:{{w.side}};width:66px;height:40px;padding:5px;box-sizing:border-box;border:0;border-radius:20px;background:{{w.bg}};box-shadow:inset 0 2px 4px rgba(0,0,0,.35)"><span style="width:30px;height:30px;border-radius:50%;background:linear-gradient(200deg,#fff,#cfd8d5);box-shadow:0 1px 3px rgba(0,0,0,.5)"></span></button></div>
+</sc-for>
+<div style="padding-top:10px;border-top:1.5px solid #b4bfbb"><strong style="font-weight:700">Usual effort</strong>
+<div style="display:flex;gap:8px;margin-top:6px"><sc-for list="{{kit.efforts}}" as="e" hint-placeholder-count="3"><button type="button" onClick="{{e.pick}}" aria-pressed="{{e.on}}" style="flex:1;height:42px;border:2px solid #221a15;border-radius:7px;background:{{e.bg}};color:{{e.ink}};font-size:17px;font-weight:700">{{e.name}}</button></sc-for></div></div>
+</section>
+</sc-if>
+
+<!-- floating Alfred bar -->
+<form onSubmit="{{kit.send}}" style="position:absolute;z-index:10;left:50%;margin-left:-380px;bottom:24px;width:760px;height:66px;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 9px 0 8px;border:3px solid transparent;border-radius:999px;background:linear-gradient(#fffefa,#fbf6ea) padding-box,linear-gradient(200deg,#fff,#aab5b2 60%,#eef3f1) border-box;box-shadow:-6px 18px 30px rgba(0,14,10,.6),0 3px 6px rgba(0,14,10,.4)">
+<svg aria-hidden="true" width="46" height="46" viewBox="0 0 46 46" style="flex:none"><defs><clipPath id="face"><circle cx="23" cy="23" r="23"></circle></clipPath></defs><g clip-path="url(#face)"><rect width="46" height="46" fill="#ffb52e"></rect><path d="M5 48c0-11 8-14 14-15h8c6 1 14 4 14 15z" fill="#1d1d22"></path><path d="M18 33h10l-5 12z" fill="#fff"></path><path d="M13 19c0-8 4-12 10-12s10 4 10 12c0 9-4 14-10 14s-10-5-10-14z" fill="#f4bd94"></path><path d="M12 21C10 11 14 5 23 5s13 6 11 16c-2-2-2-5-3-8-4-2-12-2-16 0-1 3-1 6-3 8z" fill="#eef1f0"></path><circle cx="19" cy="20" r="1.5" fill="#2a1c14"></circle><circle cx="27" cy="20" r="1.5" fill="#2a1c14"></circle><path d="M23 25c-2-1-5 0-7 2 3 1 5 1 7 0 2 1 4 1 7 0-2-2-5-3-7-2z" fill="#aeb7b4"></path><path d="m23 36-6-3v7zM23 36l6-3v7z" fill="#cf3520"></path></g></svg>
+<label for="alfred-kitchen" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">Tell Alfred what you want</label>
+<input id="alfred-kitchen" type="text" autocomplete="off" value="{{kit.text}}" onChange="{{kit.type}}" placeholder="{{kit.hint}}" style="flex:1;min-width:0;height:48px;padding:0 6px;border:0;background:transparent;font-size:18px;color:#221a15">
+<button type="submit" class="go" style="flex:none;height:46px;padding:0 24px;border:0;border-radius:23px;background:#cf3520;color:#fff;font-size:18px;font-weight:800">Send</button>
+<button type="button" class="go" onClick="{{kit.mic}}" aria-pressed="{{kit.listening}}" aria-label="{{kit.micLabel}}" style="flex:none;width:46px;height:46px;padding:0;border:0;border-radius:50%;background:{{kit.micBg}};color:{{kit.micInk}}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"></path></svg></button>
+<button type="button" class="go" onClick="{{kit.toggleSettings}}" aria-expanded="{{kit.settings}}" aria-label="Settings" style="flex:none;width:46px;height:46px;padding:0;border:0;border-radius:50%;background:#e6dfd0;color:#221a15"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" style="vertical-align:middle"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"></path><circle cx="16" cy="7" r="3"></circle><circle cx="8" cy="17" r="3"></circle></svg></button>
+</form>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{is_arc}}" hint-placeholder-val="{{false}}">
+<div class="arc">
+<div onKeyDown="{{arc.esc}}" style="position:relative;width:100%;height:100vh;min-height:720px;overflow:hidden;box-sizing:border-box;background:#55c1f7;color:#1d1b3a;font:400 16px/24px Rubik,Verdana,sans-serif">
+
+<div style="position:absolute;left:0;right:0;top:112px;height:140px;background:#97e0ff"></div>
+<div style="position:absolute;left:0;right:0;top:104px;height:8px;background:repeating-linear-gradient(90deg,#97e0ff 0 8px,#55c1f7 8px 16px)"></div>
+<div style="position:absolute;left:0;right:0;top:248px;bottom:0;background-color:#b5613a;background-image:linear-gradient(#d07f50 4px,transparent 4px),linear-gradient(0deg,#8c4327 4px,transparent 4px),linear-gradient(90deg,#8c4327 4px,transparent 4px);background-size:64px 48px;background-position:0 12px"></div>
+<div style="position:absolute;left:0;right:0;top:248px;height:12px;background:#62d63e;border-top:4px solid #1d1b3a;box-sizing:border-box"></div>
+<div style="position:absolute;left:0;right:0;top:260px;height:8px;background:repeating-linear-gradient(90deg,#2f9a34 0 16px,transparent 16px 24px)"></div>
+
+<div style="position:absolute;left:50%;top:0;width:1280px;height:800px;margin-left:-640px">
+<svg width="1280" height="250" viewBox="0 0 1280 250" aria-hidden="true" shape-rendering="crispEdges" style="position:absolute;left:0;top:0">
+<defs>
+<path id="roof" d="M0 48h96v-8h-8v-8h-8v-8h-8v-8h-8v-8h-8v-8h-16v8h-8v8h-8v8h-8v8h-8v8h-8z"></path>
+<g id="cloud"><path d="M16 40h112v-16h-16v-12h-24v-12h-40v12h-16v12h-16z" fill="#ffffff"></path><path d="M16 40h112v-8h-112z" fill="#c4ecff"></path></g>
+<g id="coin"><path d="M8 0h12v4h4v4h4v12h-4v4h-4v4h-12v-4h-4v-4h-4v-12h4v-4h4z" fill="#ffd23e"></path><path d="M8 4h8v4h-8v8h-4v-8h4z" fill="#fff6c2"></path><path d="M14 10h4v10h-4z" fill="#c97a10"></path></g>
+<g id="row"><use href="#coin" x="0"></use><use href="#coin" x="30"></use><use href="#coin" x="60"></use><use href="#coin" x="90"></use><use href="#coin" x="120"></use><use href="#coin" x="150"></use></g>
+</defs>
+<use href="#cloud" x="270" y="66"></use><use href="#cloud" x="726" y="10"></use><use href="#cloud" x="-50" y="40"></use>
+<path d="M0 250V176h48v-16h48v-16h96v16h48v16h64v16h80v-16h48v-24h32v-16h80v16h48v24h64v16h96v-24h32v-16h64v-16h80v16h48v24h64v16h112v-24h128V250z" fill="#5fdc9a"></path>
+<path d="M0 250V216h112v-16h96v16h144v-24h64v16h352v-16h48v24h160v-16h304V250z" fill="#30b873"></path>
+<g stroke="#1d1b3a" stroke-width="4">
+<path d="M112 136h152v112h-152z" fill="#c9743f"></path>
+<path d="M124 164h128v84h-128z" fill="#8a4526"></path>
+<path d="M156 164v84M188 164v84M220 164v84M124 188h128" fill="none"></path>
+<path d="M40 116h72v132h-72zM264 116h72v132h-72z" fill="#ffe3a3"></path>
+<path d="M60 132h32v32h-32zM284 132h32v32h-32z" fill="#2b5fd0"></path>
+<use href="#roof" x="28" y="68" fill="#ee4436"></use><use href="#roof" x="252" y="68" fill="#ee4436"></use>
+<path d="M740 84h32v164h-32z" fill="#d9534a"></path><path d="M732 76h48v16h-48z" fill="#ff8a70"></path>
+<path d="M440 124h288v124h-288z" fill="#ffb14f"></path>
+<path d="M440 128V80h16v8h16v8h16v8h16v8h16v8h16V80h16v8h16v8h16v8h16v8h16v8h16V80h16v8h16v8h16v8h16v8h16v8h16v8z" fill="#3b6fe0"></path>
+<path d="M464 142h48v32h-48zM560 142h48v32h-48zM656 142h48v32h-48z" fill="#fff3a6"></path>
+<path d="M488 142v32M584 142v32M680 142v32" fill="none"></path>
+<path d="M532 188h104v60h-104z" fill="#5b2f52"></path>
+<path d="M392 208h40v40h-40z" fill="#d99a4e"></path><path d="M392 220h40M392 236h40" fill="none"></path>
+<path d="M846 82V60M974 82V60" fill="none"></path>
+<path d="M848 60h20v12h-20zM976 60h20v12h-20z" fill="#62d63e"></path>
+<path d="M870 248V108h16v12h16v-12h16v12h16v-12h16V248z" fill="#dbe4fb"></path>
+<path d="M822 248V80h16v12h16V80h16V248zM950 248V80h16v12h16V80h16V248z" fill="#b3c1ea"></path>
+<path d="M838 116h16v32h-16zM966 116h16v32h-16z" fill="#1d1b3a"></path>
+<path d="M898 132h24v8h8v24h-8v8h-24v-8h-8v-24h8z" fill="#55c1f7"></path>
+<path d="M882 188h56v60h-56z" fill="#4a5a96"></path>
+<path d="M1016 248V120h8V88h16V72h200v16h16v32h8V248z" fill="#7f8fe0"></path>
+<path d="M1044 84h192v164h-192z" fill="#2a2555"></path>
+</g>
+<path d="M1046 122h188v8h-188zM1046 174h188v8h-188zM1046 226h188v20h-188z" fill="#c9743f"></path>
+<use href="#row" x="1051" y="93"></use><use href="#row" x="1051" y="145"></use><use href="#row" x="1051" y="197"></use>
+</svg>
+
+<sc-for list="{{arc.areas}}" as="a" hint-placeholder-count="3">
+<section aria-label="{{a.name}}" style="position:absolute;left:{{a.x}}px;top:0;width:{{a.w}}px;height:308px">
+<div style="position:absolute;left:0;right:0;top:14px;display:flex;justify-content:center">
+<h2 style="margin:0;box-sizing:border-box;height:42px;display:flex;align-items:center;gap:10px;padding:0 5px 0 13px;border:4px solid #1d1b3a;background:{{a.bg}};color:{{a.ink}};font:600 18px/20px 'Pixelify Sans',monospace;white-space:nowrap">{{a.name}}<span style="min-width:16px;padding:2px 5px;text-align:center;background:#ffffff;color:#1d1b3a;font-family:Rubik,Verdana,sans-serif;font-weight:700">{{a.count}}</span></h2>
+</div>
+<div style="position:absolute;left:0;right:0;top:148px;display:flex;justify-content:center">
+<sc-for list="{{a.items}}" as="t" hint-placeholder-count="1">
+<button type="button" class="bot" onClick="{{t.pick}}" aria-pressed="{{t.on}}" aria-label="{{t.label}}" style="width:104px;height:158px;padding:0;border:0;background:transparent;color:#1d1b3a;display:flex;flex-direction:column;align-items:center;justify-content:flex-start">
+<svg class="{{t.bob}}" width="28" height="28" viewBox="0 0 7 7" aria-hidden="true" shape-rendering="crispEdges" style="display:block;flex:none;margin-bottom:8px"><path d="{{t.mk}}" fill="#1d1b3a"></path><path d="{{t.my}}" fill="#ffd23e"></path></svg>
+<svg width="64" height="64" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges" style="display:block;flex:none"><path d="{{t.pk}}" fill="#1d1b3a"></path><path d="{{t.pa}}" fill="{{t.body}}"></path><path d="{{t.pb}}" fill="#e9fbff"></path><path d="{{t.pc}}" fill="{{t.trim}}"></path></svg>
+<span class="plate" style="flex:none;box-sizing:border-box;width:100px;height:44px;margin-top:12px;display:flex;align-items:center;justify-content:center;border:3px solid #1d1b3a;background:{{t.plate}};font:600 13px/16px Rubik,Verdana,sans-serif;text-align:center">{{t.short}}</span>
+</button>
+</sc-for>
+</div>
+</section>
+</sc-for>
+
+<section aria-label="Shipped" style="position:absolute;left:1016px;top:0;width:248px;height:308px">
+<div style="position:absolute;left:0;right:0;top:14px;display:flex;justify-content:center">
+<h2 style="margin:0;box-sizing:border-box;height:42px;display:flex;align-items:center;gap:10px;padding:0 5px 0 13px;border:4px solid #1d1b3a;background:{{arc.vaultBg}};color:{{arc.vaultInk}};font:600 18px/20px 'Pixelify Sans',monospace">Shipped<span style="padding:2px 5px;background:#ffffff;color:#1d1b3a;font-family:Rubik,Verdana,sans-serif;font-weight:700">18</span></h2>
+</div>
+<button type="button" class="push" onClick="{{arc.toggleRes}}" aria-expanded="{{arc.res}}" style="position:absolute;left:44px;top:260px;width:160px;height:44px;box-sizing:border-box;border:3px solid #1d1b3a;background:#ffd23e;color:#1d1b3a;font:600 15px/20px Rubik,Verdana,sans-serif">{{arc.resWord}}</button>
+</section>
+
+<article aria-label="Open quest" style="position:absolute;left:52px;top:322px;width:1176px;height:362px;box-sizing:border-box;background:#fffef6;border-top:4px solid #1d1b3a;border-bottom:4px solid #1d1b3a;box-shadow:0 8px 0 rgba(29,27,58,.45);padding:16px 48px 16px 48px;display:flex;flex-direction:column">
+<sc-if value="{{arc.showT}}" hint-placeholder-val="{{true}}">
+<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:24px">
+<div>
+<div style="display:flex;align-items:center;gap:14px;font:500 15px/24px Rubik,Verdana,sans-serif"><span style="padding:0 10px;background:#1d1b3a;color:#ffd23e;font-weight:600">{{arc.cur.catName}}</span><span>Ticket {{arc.cur.id}}</span><span>{{arc.cur.size}}</span></div>
+<h1 style="margin:6px 0 0;font:700 31px/38px 'Pixelify Sans',monospace">{{arc.cur.title}}</h1>
+</div>
+<div style="flex:none;display:flex;align-items:center;gap:12px;padding-top:8px">
+<sc-if value="{{arc.cur.hasNote}}" hint-placeholder-val="{{false}}"><span role="status" style="max-width:230px;font-weight:600;line-height:21px">{{arc.cur.note}}</span></sc-if>
+<sc-if value="{{arc.cur.hasUndo}}" hint-placeholder-val="{{false}}"><button type="button" class="push" onClick="{{arc.undo}}" style="height:48px;padding:0 20px;border:4px solid #1d1b3a;background:#ffffff;color:#1d1b3a;font:600 16px/20px Rubik,Verdana,sans-serif">Undo</button></sc-if>
+<sc-if value="{{arc.cur.canAct}}" hint-placeholder-val="{{true}}"><button type="button" class="push" onClick="{{arc.sendBack}}" style="height:48px;padding:0 16px;border:4px solid #1d1b3a;background:#ffffff;color:#1d1b3a;font:600 15px/20px Rubik,Verdana,sans-serif;white-space:nowrap">Send back to Alfred</button></sc-if>
+<sc-if value="{{arc.cur.canYes}}" hint-placeholder-val="{{true}}"><button type="button" class="push" onClick="{{arc.approve}}" style="height:48px;padding:0 26px;border:4px solid #1d1b3a;background:#62d63e;color:#1d1b3a;box-shadow:0 4px 0 #1d1b3a;font:700 17px/20px Rubik,Verdana,sans-serif">Approve</button></sc-if>
+<sc-if value="{{arc.cur.canPr}}" hint-placeholder-val="{{false}}"><button type="button" class="push" onClick="{{arc.openPr}}" style="height:48px;padding:0 20px;border:4px solid #1d1b3a;background:#62d63e;color:#1d1b3a;box-shadow:0 4px 0 #1d1b3a;font:700 16px/20px Rubik,Verdana,sans-serif;white-space:nowrap">Open pull request</button></sc-if>
+</div>
+</div>
+<div style="display:grid;grid-template-columns:304px 304px 1fr;gap:36px;margin-top:14px">
+<section><h3 style="margin:0 0 4px;font:600 20px/24px 'Pixelify Sans',monospace;color:#c22a1e">Goal</h3><p style="margin:0">{{arc.cur.goal}}</p></section>
+<section><h3 style="margin:0 0 4px;font:600 20px/24px 'Pixelify Sans',monospace;color:#2450b8">Reasoning</h3><p style="margin:0">{{arc.cur.reason}}</p></section>
+<section><h3 style="margin:0 0 4px;font:600 20px/24px 'Pixelify Sans',monospace;color:#1c7426">Definition of done</h3>
+<ul style="margin:0;padding:0;list-style:none">
+<sc-for list="{{arc.done}}" as="d" hint-placeholder-count="2">
+<li style="display:flex;gap:10px;margin-bottom:5px"><svg width="20" height="20" viewBox="0 0 10 10" aria-hidden="true" shape-rendering="crispEdges" style="flex:none;margin-top:2px"><path d="M0 0h10v10h-10z" fill="#1d1b3a"></path><path d="M1 1h8v8h-8z" fill="{{d.box}}"></path><path d="{{d.tick}}" fill="#1d1b3a"></path></svg><span>{{d.text}}<sc-if value="{{d.has}}" hint-placeholder-val="{{false}}"><span style="display:block;font-size:14px;line-height:18px;color:#1c6a26;font-weight:500">Proof: {{d.proof}}</span></sc-if></span></li>
+</sc-for>
+</ul></section>
+</div>
+<div style="margin-top:auto;min-height:64px;box-sizing:border-box;border-top:4px dotted #b9b6cf;padding-top:8px;display:flex;align-items:center;gap:20px;font-size:15px;line-height:20px">
+<div style="flex:none"><strong style="display:block;font-weight:600">{{arc.cur.model}}</strong>{{arc.cur.cap}}</div>
+<sc-if value="{{arc.cur.hasWhy}}" hint-placeholder-val="{{true}}"><button type="button" class="push" onClick="{{arc.toggleWhy}}" aria-expanded="{{arc.why}}" style="flex:none;height:42px;padding:0 14px;display:flex;align-items:center;gap:10px;border:3px solid #1d1b3a;background:#dff3ff;color:#1d1b3a;font:600 15px/20px Rubik,Verdana,sans-serif">Why this model<svg width="14" height="14" viewBox="0 0 7 7" aria-hidden="true" shape-rendering="crispEdges" style="transform:rotate({{arc.whyTurn}}deg)"><path d="M0 1h2v1h1v1h1v-1h1v-1h2v2h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1v-1h-1z" fill="#1d1b3a"></path></svg></button></sc-if>
+<sc-if value="{{arc.whyOpen}}" hint-placeholder-val="{{false}}"><p style="margin:0">{{arc.cur.why}}</p></sc-if>
+<sc-if value="{{arc.cur.isCheck}}" hint-placeholder-val="{{false}}"><p style="margin:0">No existing tests were changed.</p></sc-if>
+</div>
+</sc-if>
+<sc-if value="{{arc.res}}" hint-placeholder-val="{{false}}">
+<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:24px">
+<div><div style="font:500 15px/24px Rubik,Verdana,sans-serif">Results for the last 7 days</div><h1 style="margin:6px 0 0;font:700 31px/38px 'Pixelify Sans',monospace">Everything you started this week shipped</h1></div>
+<button type="button" class="push" onClick="{{arc.toggleRes}}" style="flex:none;margin-top:8px;height:48px;padding:0 20px;border:4px solid #1d1b3a;background:#ffffff;color:#1d1b3a;font:600 16px/20px Rubik,Verdana,sans-serif">Back to ticket {{arc.cur.id}}</button>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:24px;margin-top:24px">
+<div style="padding:16px 20px;border:4px solid #1d1b3a;background:#ffd23e"><div style="font:700 42px/50px Rubik,sans-serif">18 of 18</div><p style="margin:6px 0 0;font-weight:500">started tickets shipped</p></div>
+<div style="padding:16px 20px;border:4px solid #1d1b3a;background:#97e0ff"><div style="font:700 42px/50px Rubik,sans-serif">$5.39</div><p style="margin:6px 0 0;font-weight:500">per shipped ticket, about $97 in all</p></div>
+<div style="padding:16px 20px;border:4px solid #1d1b3a;background:#a6ef8c"><div style="font:700 42px/50px Rubik,sans-serif">0 undone</div><p style="margin:6px 0 0;font-weight:500">after merging. The target is 5% or less</p></div>
+</div>
+<p style="margin:auto 0 6px">Your review time isn't tracked yet.</p>
+</sc-if>
+</article>
+<div style="position:absolute;left:32px;top:312px;width:36px;height:382px;box-sizing:border-box;border:4px solid #1d1b3a;background:linear-gradient(90deg,#ff8a70 0 6px,#ee4436 6px 20px,#b52a22 20px)"></div>
+<div style="position:absolute;left:1212px;top:312px;width:36px;height:382px;box-sizing:border-box;border:4px solid #1d1b3a;background:linear-gradient(90deg,#ff8a70 0 6px,#ee4436 6px 20px,#b52a22 20px)"></div>
+</div>
+
+<sc-if value="{{arc.chat}}" hint-placeholder-val="{{false}}">
+<section aria-label="Alfred" style="position:absolute;left:50%;bottom:104px;width:780px;margin-left:-390px;box-sizing:border-box;background:#ffffff;border:4px solid #1d1b3a;box-shadow:0 8px 0 #1d1b3a;padding:18px 20px 20px;display:flex;gap:20px">
+<div style="flex:none;width:80px;height:80px;box-sizing:border-box;border:4px solid #1d1b3a;background:#97e0ff;padding:4px"><svg width="64" height="64" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges" style="display:block"><path d="{{arc.al.k}}" fill="#1d1b3a"></path><path d="{{arc.al.a}}" fill="#5a62a8"></path><path d="{{arc.al.b}}" fill="#fff3a6"></path><path d="{{arc.al.c}}" fill="#ffffff"></path></svg></div>
+<div style="flex:1;min-width:0">
+<p style="margin:0 44px 8px 0;font-size:15px;line-height:21px;color:#4a4870">You: {{arc.said}}</p>
+<sc-if value="{{arc.asking}}" hint-placeholder-val="{{true}}">
+<p style="margin:0 0 14px;font-size:19px;line-height:26px;font-weight:600">How should I let you know?</p>
+<div style="display:flex;gap:10px"><sc-for list="{{arc.choices}}" as="c" hint-placeholder-count="3"><button type="button" class="push" onClick="{{c.pick}}" style="flex:1;height:48px;padding:0 8px;border:3px solid #1d1b3a;background:#ffe88a;color:#1d1b3a;font:600 15px/18px Rubik,Verdana,sans-serif">{{c.name}}</button></sc-for></div>
+</sc-if>
+<sc-if value="{{arc.answered}}" hint-placeholder-val="{{false}}">
+<p style="margin:0 0 8px;font-size:15px;line-height:21px;color:#4a4870">You: {{arc.choice}}</p>
+<p role="status" style="margin:0;font-size:19px;line-height:26px;font-weight:600">Got it. I'll write the ticket and it'll be waiting for your yes.</p>
+</sc-if>
+</div>
+<button type="button" onClick="{{arc.close}}" aria-label="Close Alfred" style="position:absolute;right:8px;top:8px;width:40px;height:40px;padding:0;border:0;background:transparent;color:#1d1b3a"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16"></path></svg></button>
+</section>
+</sc-if>
+
+<sc-if value="{{arc.settings}}" hint-placeholder-val="{{false}}">
+<section aria-label="Settings" style="position:absolute;left:50%;bottom:104px;width:400px;margin-left:-10px;box-sizing:border-box;background:#ffffff;border:4px solid #1d1b3a;box-shadow:0 8px 0 #1d1b3a;padding:12px 20px 20px">
+<div style="display:flex;align-items:center;justify-content:space-between"><h2 style="margin:0;font:600 24px/40px 'Pixelify Sans',monospace">Settings</h2><button type="button" onClick="{{arc.close}}" aria-label="Close settings" style="width:40px;height:40px;margin-right:-8px;padding:0;border:0;background:transparent;color:#1d1b3a"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16"></path></svg></button></div>
+<div style="border-top:2px solid #dcdaea;padding-top:8px;font-weight:600">Look</div>
+<div role="group" aria-label="Look" style="display:flex;gap:8px;margin:6px 0 12px"><sc-for list="{{arc.looks}}" as="lk" hint-placeholder-count="3"><button type="button" onClick="{{lk.pick}}" aria-pressed="{{lk.on}}" style="flex:1;height:42px;border:3px solid #1d1b3a;background:{{lk.bg}};color:#1d1b3a;font:600 15px/18px Rubik,Verdana,sans-serif">{{lk.name}}</button></sc-for></div>
+<sc-for list="{{arc.rows}}" as="r" hint-placeholder-count="4">
+<div style="display:flex;align-items:center;justify-content:space-between;min-height:48px;border-top:2px solid #dcdaea"><span style="font-weight:600;line-height:20px">{{r.name}}<span style="display:block;font-weight:400;font-size:14px;line-height:18px;color:#4a4870">{{r.note}}</span></span>
+<button type="button" role="switch" aria-checked="{{r.on}}" aria-label="{{r.name}}" onClick="{{r.flip}}" style="flex:none;width:60px;height:42px;padding:6px 0;border:0;background:transparent"><span style="display:block;position:relative;box-sizing:border-box;height:30px;border:4px solid #1d1b3a;background:{{r.bg}}"><span style="position:absolute;top:0;left:{{r.x}}px;width:22px;height:22px;background:#1d1b3a"></span></span></button></div>
+</sc-for>
+<div style="border-top:2px solid #dcdaea;padding-top:10px;font-weight:600">Usual effort</div>
+<div style="display:flex;gap:8px;margin-top:6px"><sc-for list="{{arc.efforts}}" as="f" hint-placeholder-count="3"><button type="button" onClick="{{f.pick}}" aria-pressed="{{f.on}}" style="flex:1;height:42px;border:3px solid #1d1b3a;background:{{f.bg}};color:#1d1b3a;font:600 15px/18px Rubik,Verdana,sans-serif">{{f.name}}</button></sc-for></div>
+</section>
+</sc-if>
+
+<form onSubmit="{{arc.send}}" style="position:absolute;left:50%;bottom:24px;width:780px;height:66px;margin:0 0 0 -390px;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 8px;border:4px solid #1d1b3a;border-radius:999px;background:#ffffff;box-shadow:0 6px 0 #1d1b3a,0 18px 24px rgba(29,27,58,.4)">
+<label for="ask22" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">Message to Alfred</label>
+<input id="ask22" type="text" autocomplete="off" value="{{arc.text}}" onChange="{{arc.type}}" placeholder="{{arc.hint}}" style="flex:1;min-width:0;height:44px;box-sizing:border-box;padding:0 18px;border:0;border-radius:999px;background:transparent;color:#1d1b3a;font:500 17px/24px Rubik,Verdana,sans-serif">
+<button type="submit" class="push" style="flex:none;height:44px;padding:0 22px;border:3px solid #1d1b3a;border-radius:999px;background:#ffd23e;color:#1d1b3a;font:700 16px/20px Rubik,Verdana,sans-serif">Send</button>
+<button type="button" class="push" onClick="{{arc.toggleMic}}" aria-pressed="{{arc.mic}}" aria-label="{{arc.micLabel}}" style="flex:none;width:44px;height:44px;padding:0;display:flex;align-items:center;justify-content:center;border:3px solid #1d1b3a;border-radius:999px;background:{{arc.micBg}};color:#1d1b3a"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M9 3h6v11H9zM5 11v7h14v-7M12 18v4"></path></svg></button>
+<button type="button" class="push" onClick="{{arc.toggleSet}}" aria-expanded="{{arc.settings}}" aria-label="Settings" style="flex:none;width:44px;height:44px;padding:0;display:flex;align-items:center;justify-content:center;border:3px solid #1d1b3a;border-radius:999px;background:{{arc.setBg}};color:#1d1b3a"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M3 7h9M18 7h3M12 4h6v6h-6zM3 17h3M12 17h9M6 14h6v6H6z"></path></svg></button>
+</form>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{is_mid}}" hint-placeholder-val="{{true}}">
+<div class="mid">
+<div style="position:relative;width:100%;height:100vh;min-height:720px;overflow:hidden;box-sizing:border-box;background:linear-gradient(180deg,#0B1017,#070B10);color:#C6D2DE;font-family:'Hanken Grotesk','Helvetica Neue',Arial,sans-serif;font-size:17px;line-height:26px;-webkit-font-smoothing:antialiased">
+
+<svg aria-hidden="true" viewBox="0 0 1280 800" style="position:absolute;left:0;top:0;width:1280px;height:800px;overflow:visible;pointer-events:none">
+<defs>
+<linearGradient id="face" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="800"><stop offset="0" stop-color="#172231"></stop><stop offset="1" stop-color="#0C131C"></stop></linearGradient>
+<linearGradient id="cham" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="800"><stop offset="0" stop-color="#25364A"></stop><stop offset="1" stop-color="#141E2A"></stop></linearGradient>
+</defs>
+<circle cx="1190" cy="380" r="760" fill="url(#face)"></circle>
+<circle cx="1190" cy="380" r="754" fill="none" stroke="url(#cham)" stroke-width="12"></circle>
+<circle cx="1190" cy="380" r="747.5" fill="none" stroke="#070B10" stroke-opacity=".55" stroke-width="1"></circle>
+<circle cx="1190" cy="380" r="760" fill="none" stroke="#B4D2F0" stroke-opacity=".2" stroke-width="1"></circle>
+</svg>
+
+<svg aria-hidden="true" viewBox="0 0 1280 800" style="position:absolute;left:0;top:0;width:1280px;height:800px;overflow:visible;pointer-events:none;transform-origin:1190px 380px;transform:rotate({{mid.light}}deg);transition:transform .3s cubic-bezier(.35,.1,.2,1);will-change:transform">
+<defs>
+<linearGradient id="sweep" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="760"><stop offset="0" stop-color="#9CC6EC" stop-opacity="0"></stop><stop offset=".28" stop-color="#A9CFF1" stop-opacity=".3"></stop><stop offset=".43" stop-color="#D3E8FB" stop-opacity=".8"></stop><stop offset=".5" stop-color="#FAFDFF"></stop><stop offset=".57" stop-color="#D3E8FB" stop-opacity=".8"></stop><stop offset=".72" stop-color="#A9CFF1" stop-opacity=".3"></stop><stop offset="1" stop-color="#9CC6EC" stop-opacity="0"></stop></linearGradient>
+<radialGradient id="spill" gradientUnits="userSpaceOnUse" cx="430" cy="380" r="430"><stop offset="0" stop-color="#A5CDF1" stop-opacity=".24"></stop><stop offset=".3" stop-color="#8DBAE3" stop-opacity=".1"></stop><stop offset=".65" stop-color="#7FAEDB" stop-opacity=".03"></stop><stop offset="1" stop-color="#7FAEDB" stop-opacity="0"></stop></radialGradient>
+<radialGradient id="outer" gradientUnits="userSpaceOnUse" cx="430" cy="380" r="300" gradientTransform="translate(0 285) scale(1 .25)"><stop offset="0" stop-color="#A5CDF1" stop-opacity=".2"></stop><stop offset=".5" stop-color="#8DBAE3" stop-opacity=".06"></stop><stop offset="1" stop-color="#7FAEDB" stop-opacity="0"></stop></radialGradient>
+<filter id="soft" x="-60%" y="-6%" width="220%" height="112%"><feGaussianBlur stdDeviation="8"></feGaussianBlur></filter>
+</defs>
+<path d="M433.7 305 L130 305 L130 455 L433.7 455 A760 760 0 0 1 433.7 305 Z" fill="url(#outer)"></path>
+<circle cx="1190" cy="380" r="760" fill="url(#spill)"></circle>
+<path d="M537 3 A754 754 0 0 0 537 757" fill="none" stroke="url(#sweep)" stroke-opacity=".28" stroke-width="12"></path>
+<path d="M531.8 0 A760 760 0 0 0 531.8 760 A800.1 800.1 0 0 1 531.8 0 Z" fill="url(#sweep)" fill-opacity=".6" filter="url(#soft)"></path>
+<path d="M531.8 0 A760 760 0 0 0 531.8 760 A790 790 0 0 1 531.8 0 Z" fill="url(#sweep)"></path>
+</svg>
+
+<sc-for list="{{mid.notches}}" as="n" hint-placeholder-count="6">
+<div aria-hidden="true" style="position:absolute;left:430px;top:379px;width:12px;height:2px;background:{{n.color}};transform-origin:760px 1px;transform:rotate({{n.deg}}deg);transition:transform .3s cubic-bezier(.35,.1,.2,1),background .3s"></div>
+</sc-for>
+
+<nav aria-label="Tickets by category">
+<div style="position:absolute;left:56px;top:44px;font-size:18px;font-weight:600;letter-spacing:-.01em;color:#EAF2FA">iStack</div>
+<sc-for list="{{mid.heads}}" as="h" hint-placeholder-count="4">
+<button type="button" class="row" onClick="{{h.pick}}" style="position:absolute;left:44px;top:0;width:340px;height:44px;padding-left:12px;display:flex;align-items:center;border-radius:10px;color:#DCE6F0;transform:translateY({{h.y}}px);transition:transform .3s cubic-bezier(.35,.1,.2,1),color .16s">
+<span style="width:40px;font-size:25px;letter-spacing:-.02em;color:{{h.color}}">{{h.count}}</span>
+<span style="font-weight:600">{{h.name}}</span>
+</button>
+</sc-for>
+<sc-for list="{{mid.rows}}" as="r" hint-placeholder-count="6">
+<button type="button" class="row" onClick="{{r.pick}}" aria-current="{{r.on}}" style="position:absolute;left:84px;top:0;width:332px;height:44px;padding-left:12px;border-radius:10px;font-size:16px;font-weight:{{r.weight}};color:{{r.color}};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transform:translateY({{r.y}}px);transition:transform .3s cubic-bezier(.35,.1,.2,1),color .2s">{{r.title}}</button>
+</sc-for>
+</nav>
+
+<sc-if value="{{mid.showTicket}}" hint-placeholder-val="{{true}}">
+<main style="position:absolute;left:552px;top:56px;width:680px">
+<div style="display:flex;gap:20px;font-size:16px;line-height:24px;color:#9AABBC">
+<span style="color:{{mid.t.color}};font-weight:600">{{mid.t.cat}}</span><span>{{mid.t.size}}</span><span>Ticket {{mid.t.id}}</span>
+</div>
+<h1 style="margin-top:12px;font-size:40px;line-height:44px;font-weight:500;letter-spacing:-.025em;color:#F7FBFF;text-wrap:balance">{{mid.t.title}}</h1>
+
+<section style="margin-top:28px;display:grid;grid-template-columns:152px 1fr;align-items:baseline">
+<h2 style="font-size:16px;color:#9AABBC">Goal</h2>
+<p style="font-size:22px;line-height:31px;letter-spacing:-.01em;color:#EDF5FC">{{mid.t.goal}}</p>
+</section>
+<section style="margin-top:22px;display:grid;grid-template-columns:152px 1fr;align-items:baseline">
+<h2 style="font-size:16px;color:#9AABBC">Reasoning</h2>
+<p>{{mid.t.reason}}</p>
+</section>
+<section style="margin-top:22px;display:grid;grid-template-columns:152px 1fr;align-items:baseline">
+<h2 style="font-size:16px;color:#9AABBC">Definition of done</h2>
+<ul style="list-style:none;display:flex;flex-direction:column;gap:9px">
+<sc-for list="{{mid.t.done}}" as="d" hint-placeholder-count="3">
+<li style="display:flex;align-items:center;gap:12px;color:#DDE7F1">
+<svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke-linecap="round" stroke-linejoin="round" style="flex:none">
+<circle cx="10" cy="10" r="8" stroke="#7C91A6" stroke-width="1.5" stroke-opacity="{{d.ring}}"></circle>
+<path class="tick" d="M3.5 10.5l4.5 4.5L17 5" stroke="#A8E0C3" stroke-width="2" stroke-opacity="{{d.tick}}"></path>
+</svg>
+<span style="flex:1">{{d.text}}</span>
+<span style="font-size:16px;color:#A8E0C3">{{d.proof}}</span>
+</li>
+</sc-for>
+</ul>
+</section>
+<section style="margin-top:16px;display:grid;grid-template-columns:152px 1fr;align-items:baseline">
+<h2 style="font-size:16px;color:#9AABBC">Model</h2>
+<div>
+<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;min-height:40px;font-size:16px">
+<span>{{mid.t.model}}</span>
+<sc-if value="{{mid.t.hasWhy}}" hint-placeholder-val="{{true}}">
+<button type="button" class="row" onClick="{{mid.toggleWhy}}" aria-expanded="{{mid.why}}" style="height:40px;display:flex;align-items:center;gap:6px;border-radius:8px;font-weight:500;color:#BFDDF7">Why this model
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate({{mid.whyDeg}}deg);transition:transform .2s"><path d="M4 6l4 4 4-4"></path></svg>
+</button>
+</sc-if>
+</div>
+<sc-if value="{{mid.showWhy}}" hint-placeholder-val="{{false}}">
+<p style="font-size:16px;line-height:25px;color:#C6D2DE">{{mid.t.why}}</p>
+</sc-if>
+</div>
+</section>
+
+<div aria-live="polite" style="margin-top:22px;min-height:52px;display:flex;align-items:center;gap:12px">
+<sc-if value="{{mid.t.canApprove}}" hint-placeholder-val="{{true}}">
+<button type="button" class="go" onClick="{{mid.approve}}" style="height:52px;padding:0 34px;border-radius:12px;font-weight:600;color:#0A131E;background:linear-gradient(180deg,#EAF5FE,#B4D3EE);box-shadow:inset 0 1px 0 #fff,0 10px 24px -10px rgba(0,0,0,.7)">Approve</button>
+<button type="button" class="soft" onClick="{{mid.sendBack}}" style="height:52px;padding:0 24px;border-radius:12px;font-weight:500;color:#DCE6F0;background:rgba(190,217,243,.09)">Send back to Alfred</button>
+</sc-if>
+<sc-if value="{{mid.t.canOpen}}" hint-placeholder-val="{{false}}">
+<button type="button" class="go" onClick="{{mid.openPr}}" style="height:52px;padding:0 30px;border-radius:12px;font-weight:600;color:#0A131E;background:linear-gradient(180deg,#EAF5FE,#B4D3EE);box-shadow:inset 0 1px 0 #fff,0 10px 24px -10px rgba(0,0,0,.7)">Open pull request</button>
+</sc-if>
+<sc-if value="{{mid.t.hasNote}}" hint-placeholder-val="{{false}}">
+<svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="{{mid.t.color}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="{{mid.t.icon}}"></path></svg>
+<span style="color:#EDF5FC">{{mid.t.note}}</span>
+</sc-if>
+<sc-if value="{{mid.t.canUndo}}" hint-placeholder-val="{{false}}">
+<button type="button" class="soft" onClick="{{mid.undo}}" style="height:44px;margin-left:8px;padding:0 20px;border-radius:12px;font-weight:500;color:#DCE6F0;background:rgba(190,217,243,.09)">Undo</button>
+</sc-if>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{mid.showResults}}" hint-placeholder-val="{{false}}">
+<main style="position:absolute;left:552px;top:56px;width:680px">
+<div style="display:flex;gap:20px;font-size:16px;line-height:24px;color:#9AABBC"><span style="color:#C3D0DD;font-weight:600">Shipped</span><span>Results, last 7 days</span></div>
+<h1 style="margin-top:12px;font-size:40px;line-height:44px;font-weight:500;letter-spacing:-.025em;color:#F7FBFF">18 of 18 started tickets shipped</h1>
+<div role="img" aria-label="18 ticks, one for each shipped ticket" style="margin-top:32px;display:flex;justify-content:space-between">
+<sc-for list="{{mid.eighteen}}" as="k" hint-placeholder-count="18">
+<svg aria-hidden="true" width="24" height="24" viewBox="0 0 20 20" fill="none" stroke="#CFE6FB" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="tick" d="{{k.d}}"></path></svg>
+</sc-for>
+</div>
+<sc-for list="{{mid.results}}" as="q" hint-placeholder-count="3">
+<div style="margin-top:36px;display:grid;grid-template-columns:240px 1fr;align-items:baseline">
+<div style="font-size:32px;line-height:36px;letter-spacing:-.02em;color:#F7FBFF">{{q.big}}</div>
+<div><div style="color:#EDF5FC">{{q.what}}</div><div style="font-size:16px;color:#A6B5C5">{{q.more}}</div></div>
+</div>
+</sc-for>
+<button type="button" class="soft" onClick="{{mid.closeResults}}" style="margin-top:36px;height:52px;padding:0 24px;border-radius:12px;font-weight:500;color:#DCE6F0;background:rgba(190,217,243,.09)">Close results</button>
+</main>
+</sc-if>
+
+<sc-if value="{{mid.showChat}}" hint-placeholder-val="{{false}}">
+<section class="rise" aria-label="Alfred" aria-live="polite" style="position:absolute;left:calc(50% - 380px);bottom:108px;width:760px;padding:26px 28px 28px;border-radius:28px;background:linear-gradient(180deg,#1E2B3B,#17212E);box-shadow:inset 0 1px 0 rgba(200,225,250,.2),0 32px 64px rgba(0,0,0,.6)">
+<div style="display:flex;align-items:flex-start;gap:16px">
+<p style="flex:1;padding-top:7px;font-size:16px;color:#A9B8C8">You said: {{mid.said}}</p>
+<button type="button" class="soft" onClick="{{mid.closeChat}}" aria-label="Close Alfred's reply" style="width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#C6D2DE"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 4l10 10M14 4L4 14"></path></svg></button>
+</div>
+<sc-if value="{{mid.asking}}" hint-placeholder-val="{{true}}">
+<h2 style="margin-top:12px;font-size:25px;line-height:32px;letter-spacing:-.015em;color:#F7FBFF">How should I let you know?</h2>
+<div style="margin-top:20px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
+<sc-for list="{{mid.choices}}" as="c" hint-placeholder-count="3">
+<button type="button" class="soft" onClick="{{c.pick}}" style="height:52px;padding:0 10px;border-radius:14px;text-align:center;font-size:16px;font-weight:500;color:#EDF5FC;background:rgba(190,217,243,.1)">{{c.name}}</button>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{mid.answered}}" hint-placeholder-val="{{false}}">
+<p style="margin-top:4px;font-size:16px;color:#A9B8C8">You chose: {{mid.choice}}</p>
+<h2 style="margin-top:14px;font-size:25px;line-height:33px;letter-spacing:-.015em;color:#F7FBFF">Got it. I'll write the ticket and it'll be waiting for your yes.</h2>
+</sc-if>
+</section>
+</sc-if>
+
+<sc-if value="{{mid.showSettings}}" hint-placeholder-val="{{false}}">
+<section class="rise" aria-label="Settings" style="position:absolute;left:calc(50% - 60px);bottom:108px;width:440px;padding:20px 28px 28px;border-radius:28px;background:linear-gradient(180deg,#1E2B3B,#17212E);box-shadow:inset 0 1px 0 rgba(200,225,250,.2),0 32px 64px rgba(0,0,0,.6)">
+<div style="display:flex;align-items:center;justify-content:space-between;height:44px">
+<h2 style="font-size:22px;font-weight:500;letter-spacing:-.015em;color:#F7FBFF">Settings</h2>
+<button type="button" class="soft" onClick="{{mid.toggleSettings}}" aria-label="Close settings" style="width:40px;height:40px;margin-right:-10px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#C6D2DE"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 4l10 10M14 4L4 14"></path></svg></button>
+</div>
+<div style="margin:8px 0;display:flex;align-items:center;justify-content:space-between">
+<span style="color:#EDF5FC">Look</span>
+<div role="group" aria-label="Look" style="display:flex;padding:4px;border-radius:14px;background:#0F1721">
+<sc-for list="{{mid.looks}}" as="lk" hint-placeholder-count="3">
+<button type="button" onClick="{{lk.pick}}" aria-pressed="{{lk.on}}" style="height:40px;padding:0 16px;border-radius:10px;font-size:16px;font-weight:500;color:{{lk.ink}};background:{{lk.bg}};transition:background .2s">{{lk.name}}</button>
+</sc-for>
+</div>
+</div>
+<sc-for list="{{mid.toggles}}" as="g" hint-placeholder-count="4">
+<button type="button" role="switch" aria-checked="{{g.on}}" onClick="{{g.flip}}" style="width:100%;height:60px;display:flex;align-items:center;border-radius:10px">
+<span style="flex:1;line-height:22px"><span style="display:block;color:#EDF5FC">{{g.name}}</span><span style="display:block;font-size:15px;color:#A9B8C8">{{g.note}}</span></span>
+<span style="width:46px;height:28px;padding:3px;border-radius:14px;background:{{g.track}};transition:background .2s"><span style="display:block;width:22px;height:22px;border-radius:50%;background:{{g.knob}};transform:translateX({{g.x}}px);transition:transform .2s,background .2s"></span></span>
+</button>
+</sc-for>
+<div style="margin-top:12px;display:flex;align-items:center;justify-content:space-between">
+<span style="color:#EDF5FC">Usual effort</span>
+<div role="group" aria-label="Usual effort" style="display:flex;padding:4px;border-radius:14px;background:#0F1721">
+<sc-for list="{{mid.efforts}}" as="e" hint-placeholder-count="3">
+<button type="button" onClick="{{e.pick}}" aria-pressed="{{e.on}}" style="height:40px;padding:0 16px;border-radius:10px;font-size:16px;font-weight:500;color:{{e.color}};background:{{e.bg}};transition:background .2s">{{e.name}}</button>
+</sc-for>
+</div>
+</div>
+</section>
+</sc-if>
+
+<form class="bar" onSubmit="{{mid.send}}" style="position:absolute;left:calc(50% - 380px);bottom:28px;width:760px;height:64px;padding:0 10px 0 30px;border-radius:999px;display:flex;align-items:center;gap:6px;background:linear-gradient(180deg,#233245,#17212E);box-shadow:inset 0 1px 0 rgba(205,229,252,.3),inset 0 -1px 0 rgba(0,0,0,.4),0 22px 44px rgba(0,0,0,.6),0 4px 10px rgba(0,0,0,.35)">
+<label for="alfred" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">Tell Alfred what you want</label>
+<input id="alfred" type="text" autocomplete="off" aria-label="Tell Alfred what you want" value="{{mid.draft}}" onChange="{{mid.type}}" placeholder="{{mid.hint}}" style="flex:1;min-width:0;height:48px;border:0;background:none;font:inherit;color:#F7FBFF;outline:none">
+<button type="submit" class="soft" disabled="{{mid.empty}}" style="height:44px;padding:0 20px;border-radius:999px;font-weight:600;color:{{mid.sendColor}}">Send</button>
+<button type="button" class="soft" onClick="{{mid.mic}}" aria-pressed="{{mid.listening}}" aria-label="{{mid.micLabel}}" style="width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:{{mid.micColor}};background:{{mid.micBg}}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2.5" width="6" height="10.5" rx="3"></rect><path d="M4.5 10.5a6.5 6.5 0 0 0 13 0M11 17v2.5"></path></svg></button>
+<button type="button" class="soft" onClick="{{mid.toggleSettings}}" aria-expanded="{{mid.showSettings}}" aria-label="Settings" style="width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#DCE6F0;background:{{mid.setBg}}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 7h8M17 7h2M3 15h2M11 15h8"></path><circle cx="14" cy="7" r="2.6"></circle><circle cx="8" cy="15" r="2.6"></circle></svg></button>
+</form>
+</div>
+</div>
+</sc-if>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+// One set of tickets, three looks. Every look reads and writes the same shared state.
+class Look {
+  constructor(host) { this.host = host; }
+  get state() { return this.read(this.host.state); }
+  setState(patch) { this.host.setState(this.write(Object.assign({}, this.state, patch))); }
+}
+const mapValues = (o, f) => { const r = {}; Object.keys(o).forEach((k) => { if (o[k]) r[k] = f(o[k]); }); return r; };
+class Kit extends Look {
+
+  tickets = [
+    { id: 901, cat: 'yes', title: 'Fix the spelling mistakes in the README', short: 'README spelling', size: 'Small, low risk', goal: 'Anyone reading the README sees "receive" spelled correctly.', reasoning: 'The README is the first thing people see, and "recieve" appears in it twice.', done: ['Both mistakes are fixed', 'No other text changes'], model: 'Opus 5.5, low effort', limit: 'Up to 45 minutes and $10', why: "It's a small writing job, so a cheaper model would normally take it. That one isn't connected yet, so Opus 5.5 does it at low effort." },
+    { id: 902, cat: 'yes', title: 'Remember the window size', short: 'Window size', size: 'Small, low risk', goal: 'iStack opens at the size and place you left it.', reasoning: 'It resets every time, so you have to resize it on each launch.', done: ['Size and place survive a restart', 'It still opens on screen after a monitor is unplugged'], model: 'Opus 5.5, low effort', limit: 'Up to 45 minutes and $10', why: 'A small app change with a clear finish line, so low effort is enough.' },
+    { id: 903, cat: 'yes', title: 'Pause new work at the daily limit', short: 'Daily limit', size: 'Medium, high risk', goal: "iStack stops starting new work once the day's spending limit is reached.", reasoning: 'One bad day could cost far more than planned, and today nothing stops it.', done: ['No ticket starts after the limit is reached', 'Work already running finishes', 'You see why work is paused'], model: 'Opus 5.5, high effort', limit: 'Up to 3 hours and $40', why: 'It controls spending, so it gets high effort and a separate review at the end.' },
+    { id: 912, cat: 'work', title: 'Show why a run failed', short: 'Failed run reason', size: 'Medium, low risk', goal: 'When a run fails, you can read the reason in one sentence.', reasoning: 'Today you have to open the log and search for it.', done: ['Every failed ticket shows a reason', 'The full log is still one click away'], model: 'Opus 5.5, medium effort', limit: 'Up to 90 minutes and $20', why: 'A normal app change, so it gets medium effort.' },
+    { id: 911, cat: 'ready', title: 'Add a keyboard shortcut list', short: 'Shortcut list', size: 'Small, low risk', goal: 'Pressing ? shows every keyboard shortcut in one place.', reasoning: 'The shortcuts exist, but nothing in the app tells you about them.', done: ['Pressing ? opens the list', 'Escape closes it', 'It lists every shortcut'], proof: ['Recorded run of the app', 'Recorded run of the app', 'Automatic test'], model: 'Opus 5.5 took 22 minutes and $3.10', limit: 'No existing tests were changed.', why: '' }
+  ];
+
+  renderVals() {
+    const s = this.state;
+    const set = (o) => this.setState(o);
+    const cats = {
+      yes: { name: 'Needs your yes', color: '#cf3520', ink: '#ffffff' },
+      work: { name: 'Working', color: '#ffb52e', ink: '#2a1a00' },
+      ready: { name: 'Ready to check', color: '#c3e86a', ink: '#1c2a05' },
+      back: { name: 'Back with Alfred', color: '#2f2b2a', ink: '#ffffff' }
+    };
+    const catOf = (t) => s.moves[t.id] === 'approved' ? 'work' : s.moves[t.id] === 'back' ? 'back' : t.cat;
+    const move = (to) => { const m = Object.assign({}, s.moves); if (to) m[s.sel] = to; else delete m[s.sel]; set({ moves: m, why: false, chat: '', settings: false }); };
+    const tilts = { 901: '-.7deg', 902: '.5deg', 903: '-.3deg' };
+    const view = (t) => {
+      const c = catOf(t), on = t.id === s.sel;
+      return {
+        id: t.id, title: t.title, on: on, open: on ? 'Open' : '', color: cats[c].color, ink: cats[c].ink,
+        meta: c === 'back' ? 'Back with Alfred' : c === 'work' ? (t.id === 912 ? 'Running the tests' : 'Just approved') : t.size,
+        drop: on ? '10px' : '0px', tilt: tilts[t.id] || '0deg', ring: on ? '0 0 0 4px #ffd65a' : 'none',
+        pick: () => set({ sel: t.id, why: false, results: false, settings: false, chat: '' })
+      };
+    };
+    const waitingT = this.tickets.filter((t) => t.cat === 'yes' && catOf(t) !== 'work');
+    const workT = this.tickets.filter((t) => catOf(t) === 'work').sort((a, b) => b.id - a.id);
+    const n = workT.length;
+    const working = workT.map((t) => Object.assign(view(t), { big: n === 1, slim: n > 1, h: n === 2 ? '80px' : n === 3 ? '54px' : '42px', label: n > 2 ? t.short : t.title }));
+    const t = this.tickets.find((x) => x.id === s.sel);
+    const c = catOf(t), mv = s.moves[t.id];
+    const note = mv === 'approved' ? 'Approved. Opus 5.5 is starting on it.' : mv === 'back' ? 'Sent back. Tell Alfred what to change.' : mv === 'pr' ? 'The pull request is open.' : t.id === 912 ? 'Now: running the tests.' : '';
+    const o = {
+      id: t.id, title: t.title, goal: t.goal, reasoning: t.reasoning, size: t.size, catName: cats[c].name, color: cats[c].color, ink: cats[c].ink,
+      done: t.done.map((d, i) => ({ text: d, proof: t.proof ? t.proof[i] : '', proved: !!t.proof, open: !t.proof })),
+      donePad: t.proof ? '5px' : '1.5px', model: t.model, limit: t.limit, whyText: t.why, hasWhy: !!t.why,
+      canApprove: c === 'yes', canShip: c === 'ready' && !mv, hasNote: !!note, note: note, canUndo: !!mv
+    };
+    const sample = 'I want to know when something finishes without checking the app.';
+    const sw = (key, name, text) => ({ name: name, note: text, on: s.on[key], side: s.on[key] ? 'flex-end' : 'flex-start', bg: s.on[key] ? '#2f7d1f' : '#66736f', flip: () => { const x = Object.assign({}, s.on); x[key] = !x[key]; set({ on: x }); } });
+    const spike = [];
+    for (let i = 0; i < 18; i++) spike.push({ x: (52 + [0, 5, -4, 3, -6, 2][i % 6]) + 'px', y: (30 + i * 6) + 'px', r: [-2, 3, -4, 1, 5, -1, 2][i % 7] + 'deg' });
+    const ready = view(this.tickets[4]);
+    return {
+      o: o, waiting: waitingT.map(view), noneWaiting: waitingT.length === 0, yesCount: waitingT.filter((x) => catOf(x) === 'yes').length,
+      working: working, workCount: n, ready: ready, readyNote: s.moves[911] ? 'Pull request open' : '3 of 3 done, with proof', spike: spike,
+      why: s.why, showWhy: s.why && o.hasWhy, whyTurn: s.why ? '180deg' : '0deg', toggleWhy: () => set({ why: !s.why }),
+      approve: () => move('approved'), sendBack: () => move('back'), openPr: () => move('pr'), undo: () => move(''),
+      results: s.results, toggleResults: () => set({ results: !s.results, settings: false, chat: '' }),
+      settings: s.settings, toggleSettings: () => set({ settings: !s.settings, chat: '' }),
+      switches: [sw('voice', 'Voice mode', 'Alfred asks one question at a time'), sw('claude', 'Claude Code', s.on.claude ? 'On' : 'Off'), sw('codex', 'Codex', 'Not connected yet'), sw('devin', 'Devin', s.on.devin ? 'On' : 'Off')],
+      efforts: ['Low', 'Medium', 'High'].map((e) => ({ name: e, on: s.effort === e, bg: s.effort === e ? '#221a15' : '#fffefa', ink: s.effort === e ? '#ffffff' : '#221a15', pick: () => set({ effort: e }) })),
+      text: s.text, type: (e) => set({ text: e.target.value }), hint: s.listening ? 'Listening. Press the microphone to stop.' : 'Tell Alfred what you want',
+      send: (e) => { e.preventDefault(); const v = s.text.trim(); if (v) set({ said: v, text: '', chat: 'ask', choice: '', settings: false, listening: false }); },
+      listening: s.listening, micLabel: s.listening ? 'Stop dictation' : 'Start dictation', micBg: s.listening ? '#221a15' : '#e6dfd0', micInk: s.listening ? '#ffcf4d' : '#221a15',
+      mic: () => set(s.listening ? { listening: false, text: s.text || sample } : { listening: true, settings: false, chat: '' }),
+      chatOpen: !!s.chat, asking: s.chat === 'ask', answered: s.chat === 'done', said: s.said, choice: s.choice,
+      choices: ['A Mac notification', 'A text message', 'Just a badge on the icon'].map((x) => ({ name: x, pick: () => set({ chat: 'done', choice: x }) })),
+      closeAll: () => set({ chat: '', settings: false }),
+      esc: (e) => { if (e.key === 'Escape') set({ chat: '', settings: false, results: false }); }
+    };
+  }
+}
+class Arc extends Look {
+tickets = [
+{ id: 901, cat: 'need', short: 'Fix README spelling', title: 'Fix the spelling mistakes in the README', size: 'Small, low risk', goal: 'Anyone reading the README sees "receive" spelled correctly.', reason: 'The README is the first thing people see, and "recieve" appears in it twice.', done: ['Both mistakes are fixed', 'No other text changes'], model: 'Opus 5.5, low effort', cap: 'Up to 45 minutes and $10', why: "It's a small writing job, so a cheaper model would normally take it. That one isn't connected yet, so Opus 5.5 does it at low effort.", top: 0, body: '#ff6b57', trim: '#ffd23e' },
+{ id: 902, cat: 'need', short: 'Remember window size', title: 'Remember the window size', size: 'Small, low risk', goal: 'iStack opens at the size and place you left it.', reason: 'It resets every time, so you have to resize it on each launch.', done: ['Size and place survive a restart', 'It still opens on screen after a monitor is unplugged'], model: 'Opus 5.5, low effort', cap: 'Up to 45 minutes and $10', why: 'A small app change with a clear finish line, so low effort is enough.', top: 1, body: '#4f8dff', trim: '#ffffff' },
+{ id: 903, cat: 'need', short: 'Pause at daily limit', title: 'Pause new work at the daily limit', size: 'Medium, high risk', goal: "iStack stops starting new work once the day's spending limit is reached.", reason: 'One bad day could cost far more than planned, and today nothing stops it.', done: ['No ticket starts after the limit is reached', 'Work already running finishes', 'You see why work is paused'], model: 'Opus 5.5, high effort', cap: 'Up to 3 hours and $40', why: 'It controls spending, so it gets high effort and a separate review at the end.', top: 2, body: '#b06bf0', trim: '#ffd23e' },
+{ id: 912, cat: 'work', short: 'Show why a run failed', title: 'Show why a run failed', size: 'Medium, low risk', goal: 'When a run fails, you can read the reason in one sentence.', reason: 'Today you have to open the log and search for it.', done: ['Every failed ticket shows a reason', 'The full log is still one click away'], model: 'Opus 5.5, medium effort', cap: 'Up to 90 minutes and $20', why: 'A normal app change, so it gets medium effort.', top: 0, body: '#2fc9a8', trim: '#ff6b57' },
+{ id: 911, cat: 'check', short: 'Keyboard shortcuts', title: 'Add a keyboard shortcut list', size: 'Small, low risk', goal: 'Pressing ? shows every keyboard shortcut in one place.', reason: 'The shortcuts exist, but nothing in the app tells you about them.', done: ['Pressing ? opens the list', 'Escape closes it', 'It lists every shortcut'], proof: ['recorded run of the app', 'recorded run of the app', 'automatic test'], model: 'Built by Opus 5.5', cap: 'Took 22 minutes and $3.10', why: '', top: 1, body: '#ffb02e', trim: '#4f8dff' }
+];
+tops = [['.......cc.......', '.......kk.......'], ['..kk........kk..', '..kak......kak..'], ['...k...kk...k...', '...kckkcckkck...']];
+bot = ['...kkkkkkkkkk...', '..kaaaaaaaaaak..', '..kabbbbbbbbak..', '..kabkbbbbkbak..', '..kabkbbbbkbak..', '..kabbbbbbbbak..', '..kaaaaaaaaaak..', '...kkkkkkkkkk...', '..kkaaccccaakk..', '.kakaaccccaakak.', '.kakaaaaaaaakak.', '..kkkkkkkkkkkk..', '....kak..kak....', '....kkk..kkk....'];
+arrow = ['.kkkkk.', '.kyyyk.', 'kkyyykk', 'kyyyyyk', '.kyyyk.', '..kyk..', '...k...'];
+bang = ['..kkk..', '..kyk..', '..kyk..', '..kyk..', '..kkk..', '..kyk..', '..kkk..'];
+px(rows, ch) {
+  let d = '';
+  rows.forEach(function (r, y) {
+    for (let x = 0; x < r.length; x++) {
+      if (r[x] !== ch) continue;
+      let w = 1;
+      while (r[x + w] === ch) w++;
+      d += 'M' + x + ' ' + y + 'h' + w + 'v1h-' + w + 'z';
+      x += w - 1;
+    }
+  });
+  return d;
+}
+renderVals() {
+  const s = this.state, up = (o) => this.setState(o);
+  const names = { need: 'Needs your yes', work: 'Working', check: 'Ready to check' };
+  const catOf = (t) => (t.cat === 'need' && s.act[t.id] === 'yes' ? 'work' : t.cat);
+  const mark = (v) => () => up({ act: Object.assign({}, s.act, { [s.sel]: v }), panel: '' });
+  const t = this.tickets.find((x) => x.id === s.sel);
+  const cat = catOf(t), act = s.act[t.id] || '';
+  const notes = { yes: 'Approved. It has moved to Working.', back: 'Sent back. Tell Alfred what to change.', pr: 'Pull request opened.' };
+  const note = act ? notes[act] : t.id === 912 ? 'Now: running the tests.' : '';
+  const view = (x) => {
+    const on = x.id === s.sel && !s.res, rows = this.tops[x.top].concat(this.bot);
+    const m = on ? this.arrow : catOf(x) === 'need' ? this.bang : [];
+    return { short: x.short, on: on, label: x.title + ', ' + names[catOf(x)], pick: () => up({ sel: x.id, why: false, res: false, panel: '' }), bob: on ? 'bob' : 'still', mk: this.px(m, 'k'), my: this.px(m, 'y'), pk: this.px(rows, 'k'), pa: this.px(rows, 'a'), pb: this.px(rows, 'b'), pc: this.px(rows, 'c'), body: x.body, trim: x.trim, plate: on ? '#ffd23e' : '#ffffff' };
+  };
+  const area = (key, x, w) => {
+    const items = this.tickets.filter((q) => catOf(q) === key).sort((a, b) => (a.cat === key ? 0 : 1) - (b.cat === key ? 0 : 1));
+    const lit = cat === key && !s.res;
+    return { name: names[key], count: items.length, x: x, w: w, items: items.map(view), bg: lit ? '#ffd23e' : '#1d1b3a', ink: lit ? '#1d1b3a' : '#ffffff' };
+  };
+  const tick = 'M2 5h1v1h1v1h1v-1h1v-1h1v-1h1v-2h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1z';
+  const row = (k, name, noteText) => ({ name: name, note: noteText, on: s.tog[k], bg: s.tog[k] ? '#62d63e' : '#ffffff', x: s.tog[k] ? 30 : 0, flip: () => up({ tog: Object.assign({}, s.tog, { [k]: !s.tog[k] }) }) });
+  const alf = this.tops[0].concat(this.bot);
+  return {
+    areas: [area('need', 24, 328), area('work', 378, 416), area('check', 818, 184)],
+    cur: { id: t.id, title: t.title, size: t.size, catName: names[cat], goal: t.goal, reason: t.reason, model: t.model, cap: t.cap, why: t.why, hasWhy: !!t.why, isCheck: t.cat === 'check', note: note, hasNote: !!note, hasUndo: !!act, canAct: !act && cat !== 'work', canYes: !act && cat === 'need', canPr: !act && cat === 'check' },
+    done: t.done.map((d, i) => ({ text: d, has: !!t.proof, proof: t.proof ? t.proof[i] : '', box: t.proof ? '#62d63e' : '#ffffff', tick: t.proof ? tick : '' })),
+    approve: mark('yes'), sendBack: mark('back'), openPr: mark('pr'), undo: mark(''),
+    why: s.why, whyOpen: s.why && !!t.why, whyTurn: s.why ? 180 : 0, toggleWhy: () => up({ why: !s.why }),
+    res: s.res, showT: !s.res, toggleRes: () => up({ res: !s.res, panel: '' }), resWord: s.res ? 'Close results' : 'See results', vaultBg: s.res ? '#ffd23e' : '#1d1b3a', vaultInk: s.res ? '#1d1b3a' : '#ffffff',
+    settings: s.panel === 'settings', toggleSet: () => up({ panel: s.panel === 'settings' ? '' : 'settings' }), setBg: s.panel === 'settings' ? '#ffd23e' : '#dff3ff',
+    rows: [row('voice', 'Voice mode', 'Alfred asks one question at a time'), row('claude', 'Claude Code', 'Builds your tickets'), row('codex', 'Codex', 'Not connected yet'), row('devin', 'Devin', s.tog.devin ? 'On' : 'Off')],
+    efforts: ['Low', 'Medium', 'High'].map((n) => ({ name: n, on: s.effort === n, bg: s.effort === n ? '#ffd23e' : '#ffffff', pick: () => up({ effort: n }) })),
+    chat: s.panel === 'chat', asking: !s.choice, answered: !!s.choice, said: s.said, choice: s.choice,
+    choices: ['A Mac notification', 'A text message', 'Just a badge on the icon'].map((n) => ({ name: n, pick: () => up({ choice: n }) })),
+    al: { k: this.px(alf, 'k'), a: this.px(alf, 'a'), b: this.px(alf, 'b'), c: this.px(alf, 'c') },
+    close: () => up({ panel: '' }), esc: (e) => { if (e.key === 'Escape') up({ panel: '' }); },
+    text: s.text, type: (e) => up({ text: e.target.value }),
+    send: (e) => { if (e && e.preventDefault) e.preventDefault(); const v = s.text.trim(); if (v) up({ said: v, text: '', choice: '', panel: 'chat', mic: false }); },
+    mic: s.mic, micBg: s.mic ? '#ff8a70' : '#dff3ff', micLabel: s.mic ? 'Stop dictation' : 'Start dictation', hint: s.mic ? 'Listening. Press the microphone to stop.' : 'Tell Alfred what you want',
+    toggleMic: () => up(s.mic ? { mic: false, text: s.text || 'I want to know when something finishes without checking the app.' } : { mic: true, panel: '' })
+  };
+}
+}
+class Mid extends Look {
+cats = [
+  { k: 'need', name: 'Needs your yes', color: '#E8C793' },
+  { k: 'work', name: 'Working', color: '#93C0EC' },
+  { k: 'ready', name: 'Ready to check', color: '#A8E0C3' },
+  { k: 'ship', name: 'Shipped', color: '#C3D0DD' }
+];
+tickets = [
+  { id: 901, at: 'need', title: 'Fix the spelling mistakes in the README', size: 'Small, low risk', goal: 'Anyone reading the README sees "receive" spelled correctly.', reason: 'The README is the first thing people see, and "recieve" appears in it twice.', done: ['Both mistakes are fixed', 'No other text changes'], model: 'Opus 5.5, low effort, up to 45 minutes and $10', why: "It's a small writing job, so a cheaper model would normally take it. That one isn't connected yet, so Opus 5.5 does it at low effort." },
+  { id: 902, at: 'need', title: 'Remember the window size', size: 'Small, low risk', goal: 'iStack opens at the size and place you left it.', reason: 'It resets every time, so you have to resize it on each launch.', done: ['Size and place survive a restart', 'It still opens on screen after a monitor is unplugged'], model: 'Opus 5.5, low effort, up to 45 minutes and $10', why: 'A small app change with a clear finish line, so low effort is enough.' },
+  { id: 903, at: 'need', title: 'Pause new work at the daily limit', size: 'Medium, high risk', goal: "iStack stops starting new work once the day's spending limit is reached.", reason: 'One bad day could cost far more than planned, and today nothing stops it.', done: ['No ticket starts after the limit is reached', 'Work already running finishes', 'You see why work is paused'], model: 'Opus 5.5, high effort, up to 3 hours and $40', why: 'It controls spending, so it gets high effort and a separate review at the end.' },
+  { id: 912, at: 'work', title: 'Show why a run failed', size: 'Medium, low risk', goal: 'When a run fails, you can read the reason in one sentence.', reason: 'Today you have to open the log and search for it.', done: ['Every failed ticket shows a reason', 'The full log is still one click away'], model: 'Opus 5.5, medium effort, up to 90 minutes and $20', why: 'A normal app change, so it gets medium effort.' },
+  { id: 911, at: 'ready', title: 'Add a keyboard shortcut list', size: 'Small, low risk', goal: 'Pressing ? shows every keyboard shortcut in one place.', reason: 'The shortcuts exist, but nothing in the app tells you about them.', done: ['Pressing ? opens the list', 'Escape closes it', 'It lists every shortcut'], proof: ['Recorded run of the app', 'Recorded run of the app', 'Automatic test'], model: 'Opus 5.5, took 22 minutes and $3.10. No existing tests were changed.' }
+];
+flag(key, id, value) {
+  const next = Object.assign({}, this.state[key]);
+  next[id] = value;
+  this.setState({ [key]: next });
+}
+renderVals() {
+  const s = this.state;
+  const sample = 'I want to know when something finishes without checking the app.';
+  const place = t => s.ok[t.id] ? 'work' : t.at;
+  const deg = y => -(Math.asin((y + 22 - 380) / 760) * 180 / Math.PI).toFixed(2);
+  const pick = id => () => this.setState({ sel: id, results: false, why: false, settings: false, chat: '' });
+  const openResults = () => this.setState({ results: true, settings: false, chat: '' });
+  const pos = {};
+  const heads = [];
+  let y = 100;
+  this.cats.forEach(c => {
+    const mine = this.tickets.filter(t => place(t) === c.k).sort((a, b) => (s.ok[a.id] ? 1 : 0) - (s.ok[b.id] ? 1 : 0));
+    const ship = c.k === 'ship';
+    heads.push({ name: c.name, color: c.color, y: y, count: ship ? 18 : mine.filter(t => !s.back[t.id]).length, pick: ship ? openResults : (mine.length ? pick(mine[0].id) : () => {}) });
+    y += 44;
+    mine.forEach(t => { pos[t.id] = y; y += 44; });
+    if (ship) { pos.results = y; y += 44; }
+    y += 20;
+  });
+  const colorOf = t => this.cats.filter(c => c.k === place(t))[0].color;
+  const rows = this.tickets.map(t => {
+    const on = !s.results && s.sel === t.id;
+    return { on: on, y: pos[t.id], title: s.back[t.id] ? t.id + ' is back with Alfred' : t.title, color: on ? '#FFFFFF' : '#A9B7C6', weight: on ? 500 : 400, pick: pick(t.id), mark: colorOf(t) };
+  });
+  rows.push({ on: s.results, y: pos.results, title: 'Results, last 7 days', color: s.results ? '#FFFFFF' : '#A9B7C6', weight: s.results ? 500 : 400, pick: openResults, mark: '#C3D0DD' });
+  const b = this.tickets.filter(t => t.id === s.sel)[0];
+  const ok = !!s.ok[b.id], back = !!s.back[b.id], ready = b.at === 'ready', opened = ready && s.pr;
+  const cat = this.cats.filter(c => c.k === place(b))[0];
+  const tickPath = 'M3.5 10.5l4.5 4.5L17 5';
+  const t = {
+    id: b.id, title: b.title, size: b.size, goal: b.goal, reason: b.reason, model: b.model, why: b.why, hasWhy: !!b.why,
+    cat: back ? 'Back with Alfred' : cat.name, color: cat.color,
+    done: b.done.map((text, i) => ({ text: text, proof: b.proof ? b.proof[i] : '', ring: b.proof ? 0 : 1, tick: b.proof ? 1 : 0 })),
+    canApprove: b.at === 'need' && !ok && !back, canOpen: ready && !opened, canUndo: ok || back,
+    hasNote: ok || back || opened || b.at === 'work',
+    note: ok ? 'Approved. It moved to Working.' : back ? 'Sent back. Alfred will rewrite it for your yes.' : opened ? 'Pull request opened.' : 'Now: running the tests.',
+    icon: ok || opened ? tickPath : back ? 'M8 4L4 8l4 4M4 8h8a4 4 0 0 1 0 8h-2' : 'M10 3a7 7 0 1 1-7 7'
+  };
+  const notes = { codex: 'Not connected yet', voice: 'Alfred asks one question at a time' };
+  const toggles = [['voice', 'Voice mode'], ['claude', 'Claude Code'], ['codex', 'Codex'], ['devin', 'Devin']].map(p => {
+    const on = s.on[p[0]];
+    return { name: p[1], note: notes[p[0]] || (on ? 'On' : 'Off'), on: on, x: on ? 18 : 0, track: on ? '#BFDDF7' : '#3B4C5F', knob: on ? '#0F1A27' : '#D5E0EA', flip: () => this.flag('on', p[0], !on) };
+  });
+  const empty = !s.draft.trim();
+  return {
+    t: t, heads: heads, rows: rows, toggles: toggles,
+    notches: rows.map(r => ({ deg: deg(r.y), color: r.on ? '#FFFFFF' : r.mark })),
+    light: deg(s.results ? pos.results : pos[s.sel]),
+    showTicket: !s.results, showResults: s.results,
+    closeResults: () => this.setState({ results: false }),
+    eighteen: Array.from({ length: 18 }, () => ({ d: tickPath })),
+    results: [
+      { big: '$5.39', what: 'per shipped ticket', more: 'About $97 in all' },
+      { big: '0', what: 'undone after merging', more: 'The target is 5% or less' },
+      { big: 'Not tracked yet', what: 'your review time', more: 'So there is no number to show' }
+    ],
+    why: s.why, showWhy: s.why && !!b.why, whyDeg: s.why ? 180 : 0,
+    toggleWhy: () => this.setState({ why: !s.why }),
+    approve: () => this.flag('ok', b.id, true),
+    sendBack: () => this.flag('back', b.id, true),
+    undo: () => this.flag(ok ? 'ok' : 'back', b.id, false),
+    openPr: () => this.setState({ pr: true }),
+    showSettings: s.settings, setBg: s.settings ? 'rgba(190,217,243,.18)' : 'rgba(190,217,243,0)',
+    toggleSettings: () => this.setState({ settings: !s.settings, chat: '' }),
+    efforts: ['Low', 'Medium', 'High'].map(n => ({ name: n, on: s.effort === n, color: s.effort === n ? '#0F1A27' : '#C6D2DE', bg: s.effort === n ? '#BFDDF7' : 'transparent', pick: () => this.setState({ effort: n }) })),
+    draft: s.draft, empty: empty, sendColor: empty ? '#93A4B6' : '#D3E9FC',
+    hint: s.listening ? 'Listening. Press the microphone to stop.' : 'Tell Alfred what you want',
+    type: e => this.setState({ draft: e.target.value }),
+    send: e => {
+      if (e && e.preventDefault) e.preventDefault();
+      if (!empty) this.setState({ said: s.draft.trim(), draft: '', chat: 'ask', choice: '', settings: false, listening: false });
+    },
+    listening: s.listening, micLabel: s.listening ? 'Stop dictation' : 'Start dictation',
+    micColor: s.listening ? '#0A131E' : '#DCE6F0', micBg: s.listening ? '#CFE6FB' : 'rgba(190,217,243,0)',
+    mic: () => this.setState(s.listening ? { listening: false, draft: s.draft || sample } : { listening: true }),
+    showChat: !!s.chat, asking: s.chat === 'ask', answered: s.chat === 'done', said: s.said, choice: s.choice,
+    closeChat: () => this.setState({ chat: '' }),
+    choices: ['A Mac notification', 'A text message', 'Just a badge on the icon'].map(n => ({ name: n, pick: () => this.setState({ chat: 'done', choice: n }) }))
+  };
+}
+}
+Kit.prototype.read = (s) => ({ sel: s.sel, moves: mapValues(s.acts, (v) => v === 'yes' ? 'approved' : v), why: s.why, settings: s.settings, results: s.results, text: s.text, said: s.said, chat: s.chat, choice: s.choice, listening: s.listening, on: s.on, effort: s.effort });
+Kit.prototype.write = (l) => ({ sel: l.sel, acts: mapValues(l.moves, (v) => v === 'approved' ? 'yes' : v), why: l.why, settings: l.settings, results: l.results, text: l.text, said: l.said, chat: l.chat, choice: l.choice, listening: l.listening, on: l.on, effort: l.effort });
+Arc.prototype.read = (s) => ({ sel: s.sel, act: s.acts, why: s.why, res: s.results, panel: s.settings ? 'settings' : s.chat ? 'chat' : '', mic: s.listening, text: s.text, said: s.said, choice: s.choice, effort: s.effort, tog: s.on });
+Arc.prototype.write = (l) => ({ sel: l.sel, acts: mapValues(l.act, (v) => v), why: l.why, results: l.res, settings: l.panel === 'settings', chat: l.panel === 'chat' ? (l.choice ? 'done' : 'ask') : '', listening: l.mic, text: l.text, said: l.said, choice: l.choice, effort: l.effort, on: l.tog });
+Mid.prototype.read = (s) => { const ok = {}, back = {}; Object.keys(s.acts).forEach((id) => { if (s.acts[id] === 'yes') ok[id] = true; if (s.acts[id] === 'back') back[id] = true; }); return { sel: s.sel, results: s.results, why: s.why, settings: s.settings, listening: s.listening, draft: s.text, said: s.said, chat: s.chat, choice: s.choice, pr: s.acts[911] === 'pr', ok: ok, back: back, on: s.on, effort: s.effort }; };
+Mid.prototype.write = (l) => { const acts = Object.assign(mapValues(l.ok, () => 'yes'), mapValues(l.back, () => 'back')); if (l.pr) acts[911] = 'pr'; return { sel: l.sel, acts: acts, results: l.results, why: l.why, settings: l.settings, listening: l.listening, text: l.draft, said: l.said, chat: l.chat, choice: l.choice, on: l.on, effort: l.effort }; };
+
+class Component extends DCLogic {
+  state = { look: 'mid', sel: 901, acts: {}, why: false, results: false, settings: false, chat: '', said: '', choice: '', text: '', listening: false, on: { voice: true, claude: true, codex: false, devin: false }, effort: 'Medium' };
+  kit = new Kit(this);
+  arc = new Arc(this);
+  mid = new Mid(this);
+  renderVals() {
+    const now = this.state.look;
+    const looks = (on, off) => [['arc', 'Arcade'], ['kit', 'Kitchen'], ['mid', 'Midnight']].map((l) => ({ name: l[1], on: now === l[0], bg: now === l[0] ? on[0] : off[0], ink: now === l[0] ? on[1] : off[1], pick: () => this.setState({ look: l[0] }) }));
+    return {
+      is_kit: now === 'kit', is_arc: now === 'arc', is_mid: now === 'mid',
+      kit: Object.assign(this.kit.renderVals(), { looks: looks(['#221a15', '#ffffff'], ['#fffefa', '#221a15']) }),
+      arc: Object.assign(this.arc.renderVals(), { looks: looks(['#ffd23e', '#1d1b3a'], ['#ffffff', '#1d1b3a']) }),
+      mid: Object.assign(this.mid.renderVals(), { looks: looks(['#BFDDF7', '#0F1A27'], ['transparent', '#C6D2DE']) })
+    };
+  }
+}
+</script>
+</body>
+</html>
