@@ -258,19 +258,19 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
     h("header", { class: "arc-head" }, heading(ticket, act), controls(ticket, act)),
     h(
       "div",
-      { class: "arc-body" },
+      { class: "arc-body", tabindex: "0", role: "group", "aria-label": "Ticket text" },
       ticket.because &&
         h("p", { class: "arc-because", "data-testid": IDS.because }, mark("bang"), ticket.because),
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
       sections(ticket),
+      ticket.model || ticket.why ? footer(ticket, act) : null,
     ),
-    ticket.model || ticket.why ? footer(ticket, act) : null,
   );
 }
 
-/** Long titles are set smaller, so they stay whole. */
+/** Long titles are set smaller, so they stay whole. The longest are long ones too. */
 function titleSize({ length }: string): string {
-  if (length > 110) return "arc-title arc-title-longest";
+  if (length > 110) return "arc-title arc-title-long arc-title-longest";
   return length > 45 ? "arc-title arc-title-long" : "arc-title";
 }
 
@@ -323,7 +323,8 @@ function controls(ticket: TicketView, act: Act): VNode {
       h(
         "div",
         { class: "arc-actions" },
-        ticket.actions.map((button) => action(button, ticket.busy, act)),
+        // The main one stands last, on the right.
+        [...ticket.actions].reverse().map((button) => action(button, ticket.busy, act)),
       ),
   );
 }
