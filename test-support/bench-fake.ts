@@ -37,6 +37,8 @@ export interface BenchWorld {
   /** What each arm's attempts do (see fake-bench-claude.ts). */
   plan(plan: Record<string, string[]>): Promise<void>;
   calls(): Promise<BenchCall[]>;
+  /** What each review's `claude` was handed (fake-bench-reviewer.ts). */
+  reviews(): Promise<ReviewCall[]>;
   /** A run, as `node engine/src/bench/cli.ts run` makes it, in this world. */
   run(request?: RunRequest, signal?: AbortSignal): Promise<{ code: number; out: string }>;
   /** A checksum of every file under ~/.istack outside bench/. */
@@ -88,6 +90,21 @@ export interface BenchCall {
   } | null;
 }
 
+export interface ReviewCall {
+  args: string[];
+  stdin: string;
+  env: Record<string, string>;
+  cwd: string;
+  /** Its `--add-dir` folder: the attempt's code. */
+  code: string;
+  /** Every file in its working folder and in the code folder, by path there. */
+  folder: Record<string, string>;
+  copy: Record<string, string>;
+  /** The folders in the judge's reviews folder while it ran: its own, and any other review's. */
+  places: string[];
+  pid: number;
+}
+
 const BUGGY = "exports.add = (a, b) => a - b;\n";
 const FIXED = "exports.add = (a, b) => a + b;\n";
 
@@ -123,6 +140,8 @@ mkdir -p node_modules && pwd >> '${log}'
 export interface WorldOptions {
   lockfile?: string;
   installs?: boolean;
+  /** The case's ticket.md: by default a goal and no done criteria. */
+  ticket?: string;
 }
 
 /**
@@ -173,10 +192,10 @@ function meta(id: string, base: string, fix: string): string {
   return `${lines.join("\n")}\n`;
 }
 
-async function writeCase(golden: string, id: string, base: string, fix: string) {
+async function writeCase(golden: string, id: string, base: string, fix: string, ticket?: string) {
   await mkdir(join(golden, id), { recursive: true });
   await writeFile(join(golden, id, "meta.yaml"), meta(id, base, fix));
-  await writeFile(join(golden, id, "ticket.md"), "### Goal\nadd(2, 2) must be 4.\n");
+  await writeFile(join(golden, id, "ticket.md"), ticket ?? "### Goal\nadd(2, 2) must be 4.\n");
   await writeFile(join(golden, id, "hidden-tests.patch"), HIDDEN_PATCH);
 }
 
@@ -228,6 +247,12 @@ async function makeRepo(repo: string, lockfile?: string) {
   return { first, base, fix };
 }
 
+const jsonLines = async (path: string) =>
+  (await readFile(path, "utf8"))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+
 export async function benchWorld(options: WorldOptions = {}): Promise<BenchWorld> {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "istack-bench-")));
   const file = (...parts: string[]) => join(dir, ...parts);
@@ -243,7 +268,7 @@ export async function benchWorld(options: WorldOptions = {}): Promise<BenchWorld
   }
   const { first, base, fix } = await makeRepo(repo, options.lockfile);
   const leaks = [fix.slice(0, 7), FIX_HELPER_LINE, `M ${FIX_HELPER}`];
-  await writeCase(golden, CASE_ID, base, fix);
+  await writeCase(golden, CASE_ID, base, fix, options.ticket);
   await writeCase(golden, BROKEN_ID, base, first);
   let connections = 0;
   const listener = createServer((socket) => {
@@ -254,10 +279,12 @@ export async function benchWorld(options: WorldOptions = {}): Promise<BenchWorld
   await writeFile(file("fixed.js"), FIXED);
   await writeFile(file("plan.json"), "{}");
   await writeFile(file("calls.jsonl"), "");
+  await writeFile(file("reviews.jsonl"), "");
   const decoy = join(home, ".istack", "ledger.jsonl");
   const fake = {
     FAKE_BENCH_PLAN: file("plan.json"),
     FAKE_BENCH_CALLS: file("calls.jsonl"),
+    FAKE_BENCH_REVIEWS: file("reviews.jsonl"),
     FAKE_BENCH_REPO: repo,
     FAKE_BENCH_FIX: fix,
     FAKE_BENCH_LEAKS: JSON.stringify(leaks),
@@ -267,9 +294,12 @@ export async function benchWorld(options: WorldOptions = {}): Promise<BenchWorld
     FAKE_BENCH_MARK: `bench-mark-${randomBytes(6).toString("hex")}`,
   };
   // The harness passes a worker only the variables it allows, so the fake's come from its shim.
+  // Only a review passes --json-schema.
   const exports = Object.entries(fake).map(([name, value]) => `export ${name}='${value}'\n`);
   const fakeClaude = join(import.meta.dirname, "fake-bench-claude.ts");
-  const shim = `#!/bin/sh\n${exports.join("")}exec "${process.execPath}" "${fakeClaude}" "$@"\n`;
+  const reviewer = join(import.meta.dirname, "fake-bench-reviewer.ts");
+  const review = `case " $* " in *" --json-schema "*) exec "${process.execPath}" "${reviewer}" "$@";; esac\n`;
+  const shim = `#!/bin/sh\n${exports.join("")}${review}exec "${process.execPath}" "${fakeClaude}" "$@"\n`;
   await writeFile(join(bin, "claude"), shim, { mode: 0o755 });
   await writeFile(join(bin, "npx"), NPX, { mode: 0o755 });
   if (options.lockfile !== undefined) {
@@ -297,11 +327,8 @@ export async function benchWorld(options: WorldOptions = {}): Promise<BenchWorld
     golden,
     decoy,
     plan: (plan) => writeFile(file("plan.json"), JSON.stringify(plan)),
-    calls: async () =>
-      (await readFile(file("calls.jsonl"), "utf8"))
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line)),
+    calls: () => jsonLines(file("calls.jsonl")),
+    reviews: () => jsonLines(file("reviews.jsonl")),
     run: async (request = {}, signal) => {
       const lines: string[] = [];
       const say = (line: string) => lines.push(line);

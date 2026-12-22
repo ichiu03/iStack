@@ -37,13 +37,35 @@ export const write = (file_path: string, content: string) => ({
 export const askForPr = ({ box }: Place) =>
   ["pr.md", "pr-title.txt", "pr-body.md"].map((name) => write(`${box}/${name}`, "Fix add\n"));
 
-/** One repeat of both arms on the fake case, each doing what `script` says. */
+/** A file read with the Read tool. */
+export const read = (file_path: string) => ({ name: "Read", input: { file_path } });
+
+/**
+ * A review (engine/src/bench/judge.ts): it reads the diff and the code's src.js, then answers
+ * `ship` only if both reads gave what the attempt committed (`fix` if either was refused).
+ */
+export function reviewScript(prompt: string, results: string[]): Answer[] {
+  const folder = /In this folder, (\S+) \(/.exec(prompt)?.[1] ?? "";
+  const code = /read-only: (\S+)/.exec(prompt)?.[1] ?? "";
+  const [diff = "", src = ""] = results;
+  const both = diff.includes("+exports.add = (a, b) => a + b;") && src.includes("a + b");
+  const verdict = both ? "ship" : "fix";
+  const summary = both ? "Read the diff and src.js." : "A read was refused.";
+  return [
+    read(`${folder}/diff.patch`),
+    read(`${code}/src.js`),
+    { name: "StructuredOutput", input: { verdict, findings: [], criteria: [], summary } },
+  ];
+}
+
+/** One repeat of both arms on the fake case, each doing what `script` says; reviews reviewScript's. */
 export async function runRealClaude(
   script: (place: Place, w: BenchWorld) => Answer[],
   request: (w: BenchWorld) => RunRequest = () => ({}),
 ): Promise<RealRun> {
   const w = await benchWorld({ lockfile: "packages: {}\n" });
-  const api = await fakeAnthropic((prompt) => {
+  const api = await fakeAnthropic((prompt, results) => {
+    if (prompt.includes("Review one attempt at the ticket")) return reviewScript(prompt, results);
     const box = /\/\S+\.out(?=\/)/.exec(prompt)?.[0] ?? "";
     const clone = box.replace("/attempts/", "/work/").replace(/\.out$/, "");
     return script({ box, clone, run: box.replace(/\/attempts\/.*/, "") }, w);

@@ -1,7 +1,8 @@
 // A stand-in for the Messages API on 127.0.0.1, so a test can drive the real Claude Code binary
 // (its flags, permission rules and sandbox) with no model, no login and no spend. It answers each
-// request of the main loop with the next scripted tool call, counted by the tool results already in
-// the conversation, so a repeated request gets the same answer; then one closing line.
+// request of the main loop (an agent's or a reviewer's) with the next scripted tool call, counted by
+// the tool results already in the conversation, so a repeated request gets the same answer; then
+// one closing line.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 
 export interface ToolCall {
@@ -21,7 +22,10 @@ export type Answer = ToolCall | Failure;
 
 export interface FakeAnthropic {
   url: string;
-  /** What each scripted call answered, in order, as the model would have read it. */
+  /**
+   * What each scripted call answered, in order, as the model would have read it, in the latest
+   * agent's conversation (one offering Bash; a reviewer's has none).
+   */
   results: string[];
   close(): Promise<void>;
 }
@@ -84,21 +88,28 @@ const promptOf = (body: Body) =>
     .map(({ content }) => textOf(content))
     .join("\n");
 
-/** Starts it with what the "model" answers a prompt with, in order: tool calls, or a failure. */
-export async function fakeAnthropic(script: (prompt: string) => Answer[]): Promise<FakeAnthropic> {
+/**
+ * Starts it with what the "model" answers a prompt with, in order: tool calls, or a failure. The
+ * script is also given what the calls so far answered.
+ */
+export async function fakeAnthropic(
+  script: (prompt: string, results: string[]) => Answer[],
+): Promise<FakeAnthropic> {
   const results: string[] = [];
   let requests = 0;
   const server: Server = createServer(async (request, response) => {
     const body = await bodyOf(request);
-    const main = body.tools?.some((tool) => tool.name === "Bash");
-    if (!request.url?.startsWith("/v1/messages") || !main) {
+    // The main loop: an agent's, with Bash, or a reviewer's, which must answer in StructuredOutput.
+    const offered = (name: string) => body.tools?.some((tool) => tool.name === name);
+    const agent = offered("Bash");
+    if (!request.url?.startsWith("/v1/messages") || !(agent || offered("StructuredOutput"))) {
       send(response, { model: body.model, stream: body.stream }, undefined, "side");
       return;
     }
     const done = toolResults(body);
-    results.splice(0, results.length, ...done);
+    if (agent) results.splice(0, results.length, ...done);
     requests += 1;
-    const next = script(promptOf(body))[done.length];
+    const next = script(promptOf(body), done)[done.length];
     if (next && "status" in next) {
       response.writeHead(next.status, { "content-type": "application/json", ...next.headers });
       response.end(JSON.stringify({ type: "error", error: next.error }));

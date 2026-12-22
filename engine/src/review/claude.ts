@@ -238,9 +238,10 @@ export function readClaudeResult(stdout: string, model: string): AdapterAnswer {
 }
 
 /**
- * Runs `command` in `cwd` with `stdin`, answering its stdout; the signal kills its process group.
- * `started` gets its pid. One that never starts cost nothing; one killed, or that ends without a
- * result, can't say what it cost.
+ * Runs `command` in `cwd` with `stdin`, answering its stdout; the signal kills its process group
+ * and closes its output, which something it started out of its group may hold open (it would keep
+ * the review from ending, and a command-line run from exiting). `started` gets its pid. One that
+ * never starts cost nothing; one killed, or that ends without a result, can't say what it cost.
  */
 function run(
   command: string,
@@ -266,6 +267,8 @@ function run(
       } catch {
         // already gone
       }
+      child.stdout.destroy();
+      child.stderr.destroy();
     };
     signal.addEventListener("abort", kill, { once: true });
     if (child.pid) started?.(child.pid);
@@ -300,6 +303,19 @@ export interface ClaudeOptions {
   env?: NodeJS.ProcessEnv;
   /** The engine's state files outside `~/.istack` (ISTACK_* overrides), denied to Read. */
   engineFiles?: string[];
+  /** Where review folders are made; the system's temp folder by default. */
+  tempDir?: string;
+  /**
+   * Writes the review folder `dir` and answers the brief; by default a PR's (writeReviewFolder,
+   * brief). A benchmark review has no PR, CI or transcript (engine/src/bench/judge.ts).
+   */
+  folder?: (dir: string, input: ReviewInput) => Promise<string>;
+}
+
+/** A PR's review folder and brief. */
+async function prFolder(dir: string, input: ReviewInput): Promise<string> {
+  await writeReviewFolder(dir, input);
+  return brief(input, input.pr.clone as string);
 }
 
 /** The Claude reviewer: each review in a fresh review folder, removed after. */
@@ -309,9 +325,9 @@ export function claudeReviewer(options: ClaudeOptions = {}): Reviewer {
     name: "claude",
     review: async (input, started) => {
       if (!input.pr.clone) throw new Error("the Claude reviewer needs a copy of the PR");
-      const dir = await mkdtemp(join(tmpdir(), "istack-reviewer-"));
+      const dir = await mkdtemp(join(options.tempDir ?? tmpdir(), "istack-reviewer-"));
       try {
-        await writeReviewFolder(dir, input);
+        const stdin = await (options.folder ?? prFolder)(dir, input);
         const args = reviewArgs({
           ...{ clone: input.pr.clone, model, effort: options.effort ?? REVIEW_EFFORT },
           ...{
@@ -326,7 +342,7 @@ export function claudeReviewer(options: ClaudeOptions = {}): Reviewer {
           args,
           dir,
           env,
-          brief(input, input.pr.clone),
+          stdin,
           input.signal,
           started,
         );
