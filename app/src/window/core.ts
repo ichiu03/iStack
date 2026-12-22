@@ -10,6 +10,7 @@ import {
   keepFocus,
   listenForKeys,
   OPENER,
+  reveal,
   SELECTED,
   type Shortcut,
 } from "./core-focus.ts";
@@ -255,8 +256,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   /**
-   * Saves a setting, then shows what the engine saved; a failure says why, in `error`, and changes
-   * nothing.
+   * Saves a setting, then shows what the engine saved; a failure says why, in `error`, where the
+   * user can see it, and changes nothing.
    */
   async function save<T>(
     run: () => Promise<T>,
@@ -272,6 +273,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     });
     state.saving = false;
     draw();
+    reveal(byTestId(IDS[error])); // drawn only when something is wrong
   }
 
   async function setLook(look: Look): Promise<void> {
@@ -282,6 +284,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       state.look = was;
       state.settingsError = `Couldn't save the look: ${problem(error)}`;
       draw();
+      reveal(byTestId(IDS.settingsError));
     });
   }
 

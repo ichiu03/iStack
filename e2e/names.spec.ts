@@ -1,6 +1,6 @@
 // Agents' name tags: on tickets, and the list of names in the settings, in every look.
 import { appendFile, readFile, writeFile } from "node:fs/promises";
-import { STARTING_NAMES } from "../engine/src/api.ts";
+import { MOST_NAMES, STARTING_NAMES } from "../engine/src/api.ts";
 import { HEAD } from "../test-support/pr-fake.ts";
 import { seedReady } from "../test-support/window-seed.ts";
 import { expect, IDS, LOOKS, REPO, type Shown, TICKETS, test } from "./window.ts";
@@ -111,6 +111,8 @@ for (const look of LOOKS) {
       const add = s.by(IDS.addName);
       await s.by(IDS.openSettings).click();
       await expect(add).toBeDisabled();
+      await field.fill(",");
+      await expect(add).toBeDisabled(); // no name in it
       await field.fill("bob");
       await add.click();
       await expect(s.by(IDS.namesError)).toHaveText("bob is on the list already");
@@ -137,6 +139,24 @@ for (const look of LOOKS) {
       await s.option(IDS.removeName, "Ricky").click(); // the last one: the starting names are back
       await expect.poll(() => list(s)).toEqual([...STARTING_NAMES]);
       await expect(field).toHaveValue("Half a na");
+    });
+
+    test("a change that couldn't be saved says so in view, however long the list", async ({
+      open,
+    }) => {
+      const names = Array.from({ length: MOST_NAMES }, (_, i) => `Name number ${i}`);
+      const before = (s: Shown) => appendFile(s.file("settings"), `names=${names}\n`);
+      const s = await open({ look, issues: TICKETS, before });
+      await s.by(IDS.openSettings).click();
+      await expect.poll(() => list(s)).toEqual(names);
+      await s.stopEngine();
+      await s.option(IDS.toggle, "voice").click();
+      await expect(s.by(IDS.settingsError)).toBeInViewport({ ratio: 0.99 });
+      const last = s.option(IDS.removeName, names.at(-1) as string);
+      await last.click();
+      await expect(s.by(IDS.namesError)).toBeInViewport({ ratio: 0.99 });
+      await expect(last).toBeFocused();
+      expect(await list(s)).toEqual(names);
     });
   });
 }

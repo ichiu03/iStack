@@ -1303,6 +1303,11 @@
 [data-look="kitchen"] .k-staff button:hover {
   background: #f3e9d6;
 }
+[data-look="kitchen"] .k-room .k-staff button:focus-visible {
+  outline-color: #1c1512;
+  outline-offset: -3px;
+  box-shadow: none;
+}
 [data-look="kitchen"] .k-staff svg {
   width: 16px;
   height: 16px;

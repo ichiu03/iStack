@@ -555,6 +555,8 @@ process calls the engine.
 - The engine cleans the list (`cleanNames`): trimmed, invisible characters, blanks and repeats
   (whatever their case) dropped; over 20 characters or 50 names is refused, saying why. An empty
   list puts the starting names (`STARTING_NAMES` in `api.ts`) back.
+- The list is the last thing in every look's settings, since it grows; what couldn't be saved is
+  scrolled into view, focus staying where it is.
 
 ## Attempt ledger
 - A JSON Lines file on the user's machine: `~/.istack/ledger.jsonl`, or `ISTACK_LEDGER`. Never in

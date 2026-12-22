@@ -1022,6 +1022,10 @@
   width: 30px;
   height: 28px;
 }
+[data-look="arcade"] .arc-unpin:focus-visible {
+  outline-width: 3px;
+  outline-offset: -3px;
+}
 [data-look="arcade"] .arc-unpin:hover {
   background: var(--gold);
 }

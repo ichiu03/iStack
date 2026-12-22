@@ -932,6 +932,10 @@
   color: #a3b2c2;
   opacity: 1;
 }
+[data-look="midnight"] .names .soft:where(:disabled) {
+  color: #8b9aab;
+  background-color: rgb(190 217 243 / 0.04);
+}
 [data-look="midnight"] .names ul {
   margin: 12px 0;
   display: flex;
@@ -955,6 +959,9 @@
   display: grid;
   place-items: center;
   color: #a9b8c8;
+}
+[data-look="midnight"] .drop:focus-visible {
+  outline-offset: -2px;
 }
 [data-look="midnight"] .drop:hover {
   color: #fff;

@@ -177,7 +177,6 @@ function settings(view: SettingsView, act: Act): VNode {
       options("Usual effort", IDS.defaultEffort, view.efforts, false, (id) =>
         act({ do: "defaultEffort", effort: id as Effort }),
       ),
-      crew(view.names, act),
       h(
         "div",
         { class: "arc-row" },
@@ -193,6 +192,7 @@ function settings(view: SettingsView, act: Act): VNode {
           view.syncing ? "Checking GitHub…" : "Check GitHub now",
         ),
       ),
+      crew(view.names, act), // last: it grows with the list
     ),
   );
 }

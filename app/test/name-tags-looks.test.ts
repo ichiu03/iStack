@@ -21,7 +21,9 @@ describe.each(LOOKS)("in %s", (look) => {
     if (!view) throw new Error(`no view ${name}`);
     const all = inside(looks[look].render(view, (intent) => void acts.push(intent)));
     const by = (id: string) => all.filter((node) => node.props["data-testid"] === id);
-    return { view, by };
+    /** Where in the page the first with this test id is. */
+    const place = (id: string) => all.findIndex((node) => node.props["data-testid"] === id);
+    return { view, by, place };
   };
 
   it("who is at work is on the ticket's card, and nobody on the others", () => {
@@ -60,5 +62,14 @@ describe.each(LOOKS)("in %s", (look) => {
       (node?.props as { onclick(): void } | undefined)?.onclick();
     }
     expect(acts).toEqual([{ do: "removeName", name: list[1] }, { do: "startingNames" }]);
+  });
+
+  it("a setting that didn't save says so above them all, and the growing list is last", () => {
+    const { by, place } = drawn("settingsFailed");
+    expect(by(IDS.settingsError).map(text)).toEqual(["Couldn't save: the engine did not answer"]);
+    const order = [IDS.settingsError, IDS.look, IDS.toggle, IDS.defaultEffort, IDS.sync, IDS.name];
+    const places = order.map(place);
+    expect(places).not.toContain(-1);
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
   });
 });

@@ -180,7 +180,11 @@ const one = (from: number, agent: string | null = null) => [
   card(from, LONG, "Reading the code of the weekly summary email", { agent }),
 ];
 
-const NAMES = ["Bob", "Ricky", "Sam", "Lucy", "Max", "Nina", "Joe", "Rosa", "Leo", "Molly"];
+/** Twenty, as many as there are to start with. */
+const NAMES = [
+  ...["Bob", "Ricky", "Sam", "Lucy", "Max", "Nina", "Joe", "Rosa", "Leo", "Molly"],
+  ...["Ann", "Ben", "Cora", "Dan", "Ella", "Fred", "Grace", "Hugo", "Iris", "Jack"],
+];
 
 /** Every view by name, in `look`. */
 export function lookViews(look: Look): Record<string, View> {
@@ -234,6 +238,13 @@ export function lookViews(look: Look): Record<string, View> {
           ...{ list: [...NAMES, WIDEST, "Zoë"], starting: false, text: "Ricky", canAdd: true },
           error: "Ricky is on the list already",
         },
+      },
+    }),
+    settingsFailed: view(look, {
+      panel: "settings",
+      settings: {
+        ...plain.settings,
+        error: "Couldn't save: the engine did not answer",
       },
     }),
     thinking: alfred({

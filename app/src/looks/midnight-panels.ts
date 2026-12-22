@@ -129,6 +129,8 @@ const settings = (view: SettingsView, act: Act): VNode =>
     h(
       "div",
       { class: "sheet-body" },
+      view.error !== null &&
+        h("p", { "data-testid": IDS.settingsError, class: "wrong", role: "alert" }, view.error),
       h(
         "div",
         { class: "setting" },
@@ -160,7 +162,6 @@ const settings = (view: SettingsView, act: Act): VNode =>
           if (effort) act({ do: "defaultEffort", effort });
         }),
       ),
-      names(view.names, act),
       h(
         "div",
         { class: "setting" },
@@ -173,8 +174,7 @@ const settings = (view: SettingsView, act: Act): VNode =>
           view.syncing ? "Checking GitHub…" : "Check GitHub now",
         ),
       ),
-      view.error !== null &&
-        h("p", { "data-testid": IDS.settingsError, class: "wrong", role: "alert" }, view.error),
+      names(view.names, act), // last: it grows with the list
     ),
   );
 

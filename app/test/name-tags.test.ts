@@ -2,8 +2,9 @@
 // of names, by its intents, with an engine and a focus the test plays.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentTag, BoardTicket } from "../../engine/src/api.ts";
+import { cleanNames } from "../../engine/src/names.ts";
 import { firstState, type State } from "../src/window/core-state.ts";
-import { namesPart } from "../src/window/core-tags.ts";
+import { namesPart, namesView } from "../src/window/core-tags.ts";
 import { buildView } from "../src/window/core-view.ts";
 
 const shownIn = (state: State) => buildView(state, {} as never, 0);
@@ -80,6 +81,29 @@ describe("the list of names in the settings", () => {
     state.names = null as never; // not read yet
     part.typeName({ do: "typeName", text: "Ann" });
     expect(view()).toMatchObject({ list: [], text: "Ann", canAdd: false });
+  });
+
+  it("adds nothing when what is typed holds no name, by the engine's own rule", async () => {
+    const { part, view, saves } = list("Bob");
+    const canAdd = (text: string) => {
+      part.typeName({ do: "typeName", text });
+      return view().canAdd;
+    };
+    for (const text of [",", " , ", "\u200b", "\u3164\u2800", "\u0007"]) {
+      expect(canAdd(text), JSON.stringify(text)).toBe(false);
+      await part.addName();
+      expect(view()).toMatchObject({ text, error: null });
+    }
+    expect(saves).toEqual([]);
+    // Every character up to U+FFFF, and the invisible ones above: tags and variation selectors.
+    const differ: string[] = [];
+    const state = { ...firstState(), names: { names: [], starting: false } };
+    const agrees = (nameText: string) =>
+      namesView({ ...state, nameText }).canAdd === cleanNames([nameText]).length > 0;
+    for (let code = 0; code <= 0xe0fff; code = code === 0xffff ? 0xe0000 : code + 1) {
+      if (!agrees(String.fromCodePoint(code))) differ.push(code.toString(16));
+    }
+    expect(differ).toEqual([]);
   });
 
   it("keeps a name that is there already, saying so until the user types on", async () => {

@@ -31,6 +31,10 @@ export interface Focus {
   to(selector: string): void;
 }
 
+/** Scrolls what `selector` finds into view, leaving focus where it is. */
+export const reveal = (selector: string): void =>
+  document.querySelector(selector)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+
 export function keepFocus(): Focus {
   let wanted: string | null = null;
   document.addEventListener("focusin", (event) => {
@@ -53,7 +57,7 @@ export function keepFocus(): Focus {
     to(selector) {
       wanted = selector;
       focus(selector);
-      document.querySelector(selector)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      reveal(selector);
     },
   };
 }

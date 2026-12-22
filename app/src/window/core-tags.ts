@@ -21,9 +21,12 @@ export const agentsOn = (ticket: BoardTicket): AgentView[] =>
 export const atWork = (ticket: BoardTicket): string | null =>
   agentsOn(ticket).find((agent) => agent.working)?.name ?? null;
 
+/** Text with something to read in it: the engine drops the rest (engine/src/names.ts). */
+const NAMED = /[^\s,\p{C}\p{Default_Ignorable_Code_Point}\u2800]/u;
+
 export const namesView = ({ names, nameText, namesError, saving }: State): NamesView => ({
   ...{ list: names?.names ?? [], starting: names?.starting ?? true, text: nameText },
-  ...{ canAdd: names !== null && !saving && nameText.trim() !== "", error: namesError },
+  ...{ canAdd: names !== null && !saving && NAMED.test(nameText), error: namesError },
 });
 
 const removeButton = (name: string) => byTestId(IDS.removeName, `[data-id="${CSS.escape(name)}"]`);

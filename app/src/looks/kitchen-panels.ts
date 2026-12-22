@@ -248,7 +248,6 @@ function drawSettings(settings: SettingsView, act: Act): Child {
       h("h3", null, "Usual effort"),
       choices(IDS.defaultEffort, "Usual effort", efforts, effort),
     ),
-    drawStaff(names, act),
     h(
       "div",
       { class: "k-setting" },
@@ -257,6 +256,7 @@ function drawSettings(settings: SettingsView, act: Act): Child {
         ...{ class: "k-soft", disabled: syncing },
       }),
     ),
+    drawStaff(names, act), // last: it grows with the list
   );
 }
 
