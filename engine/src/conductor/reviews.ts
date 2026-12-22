@@ -90,8 +90,8 @@ function prToWatch(store: TicketStore, { repo, number, state }: RoutedTicket): n
   return store.attempts(repo, number).findLast((one) => one.pr !== null)?.pr ?? null;
 }
 
-/** Moves a ticket whose PR the user merged or closed, unless it stopped waiting on that PR. */
-function settlePr(
+/** Moves a ticket whose PR was merged or closed, unless it stopped waiting on that PR. */
+export function settlePr(
   store: TicketStore,
   { repo, number }: TicketKey,
   { pr, merged }: { pr: number; merged: boolean },

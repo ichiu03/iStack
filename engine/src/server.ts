@@ -2,6 +2,9 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {
   type AgentSwitches,
+  CATCH_UP_REASONS,
+  type CatchUpAnswer,
+  type CatchUpReason,
   EFFORTS,
   type Effort,
   type EffortSetting,
@@ -25,7 +28,9 @@ import {
   unapprove,
 } from "./conductor/approval.ts";
 import { readBoard, runView } from "./conductor/board.ts";
+import { makeCatchUp } from "./conductor/catch-up.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
+import { autoMergeSetting } from "./conductor/merges.ts";
 import { evidence } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
@@ -42,6 +47,7 @@ import {
   readLook,
   readVoice,
   writeAgent,
+  writeAutoMerge,
   writeEffort,
   writeLook,
   writeVoice,
@@ -367,6 +373,44 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
   });
 }
 
+// Merging by itself, and the catch-up report.
+
+const getAutoMerge: Handler = (_req, res, options) =>
+  withStore(options.ticketsFile, async (store) => {
+    send(res, 200, await autoMergeSetting(store, options.repo, options));
+  });
+
+const getCatchUp: Handler = (_req, res, { ticketsFile, repo }) =>
+  withStore(ticketsFile, async (store) => {
+    send(res, 200, { report: store.lastCatchUp(repo) ?? null } satisfies CatchUpAnswer);
+  });
+
+const postCatchUp: Handler = async (req, res, options) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  const { reason = "requested" } = body;
+  if (!CATCH_UP_REASONS.includes(reason as CatchUpReason)) {
+    return send(res, 400, { error: `reason must be ${CATCH_UP_REASONS.join(" or ")}` });
+  }
+  const deps = { ...options, input: await routing(options), now: () => clock(options) };
+  await withStore(options.ticketsFile, async (store) => {
+    const report = await makeCatchUp(store, reason as CatchUpReason, deps);
+    send(res, 200, { report } satisfies CatchUpAnswer);
+  });
+};
+
+const postCatchUpSeen: Handler = async (req, res, options) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  const { id } = body;
+  if (typeof id !== "string") return send(res, 400, { error: "id must be a report's id" });
+  await withStore(options.ticketsFile, async (store) => {
+    const known = store.seeCatchUp(options.repo, id, clock(options).toISOString());
+    if (!known) return send(res, 404, { error: "there is no such report" });
+    send(res, 200, { report: store.lastCatchUp(options.repo) ?? null } satisfies CatchUpAnswer);
+  });
+};
+
 const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.health}`]: async (_req, res, options) => {
     send(res, 200, { name: ENGINE_NAME, pid: process.pid, build: options.build } satisfies Health);
@@ -382,6 +426,11 @@ const HANDLERS: Record<string, Handler> = {
   [`PUT ${ROUTES.effort}`]: putOneOf("effort", EFFORTS, writeEffort, getEffort, "; never higher"),
   [`GET ${ROUTES.look}`]: getLook,
   [`PUT ${ROUTES.look}`]: putOneOf("look", LOOKS, writeLook, getLook),
+  [`GET ${ROUTES.autoMerge}`]: getAutoMerge,
+  [`PUT ${ROUTES.autoMerge}`]: putOneOf("auto_merge", ["on", "off"], writeAutoMerge, getAutoMerge),
+  [`GET ${ROUTES.catchUp}`]: getCatchUp,
+  [`POST ${ROUTES.catchUp}`]: postCatchUp,
+  [`POST ${ROUTES.catchUpSeen}`]: postCatchUpSeen,
   [`GET ${ROUTES.ledgerReport}`]: ledgerView(buildReport),
   [`GET ${ROUTES.ledgerResults}`]: ledgerView(results),
   [`POST ${ROUTES.conductorSync}`]: postSync,

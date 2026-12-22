@@ -2,6 +2,7 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildId, enginePort, settingsPath } from "./api.ts";
+import { Merges } from "./conductor/merges.ts";
 import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
 import { Starts } from "./conductor/starts.ts";
@@ -96,6 +97,9 @@ try {
   // Likewise: starts the work of approvals that asked for it, those left by the last engine too.
   const starts = new Starts({ ...runs, repo });
   starts.start();
+  // Likewise: merges by itself what passed everything, while the user's setting is on.
+  const merges = new Merges({ runner: runs.runner, repo });
+  merges.start();
   if (left.length) {
     // The engine is up by now: a failure here is reported, never a reason to exit.
     await runs.runner
@@ -114,7 +118,12 @@ try {
       // engine that replaces this one finds no ticket left running. No worker outlives it.
       const closed = new Promise((done) => server.close(done));
       // Starts first: from this call on it claims no run, so shutdown sees every one there is.
-      const ended = Promise.all([starts.stop(), runs.runner.shutdown(20_000), reviews.stop()]);
+      const ended = Promise.all([
+        starts.stop(),
+        merges.stop(),
+        runs.runner.shutdown(20_000),
+        reviews.stop(),
+      ]);
       const late = new Promise((done) => setTimeout(done, 20_000));
       await Promise.race([ended, late]).catch(() => false);
       await closed;

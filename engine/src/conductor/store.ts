@@ -15,6 +15,8 @@ import type {
   TicketState,
 } from "../api.ts";
 import type { ReviewResult } from "../review/result.ts";
+import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
+import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { CI_TABLE, REVIEWS_MIGRATION, type ReviewStore, reviewStore } from "./review-rows.ts";
 import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
 
@@ -116,6 +118,9 @@ export const MIGRATIONS = [
   // 7: approvals that start the work, and CI's results while automatic reviews are off.
   `${STARTS_TABLE};
   ${CI_TABLE}`,
+  // 8: what the engine merges by itself, and the catch-up report.
+  `${MERGES_TABLE};
+  ${CATCH_UP_TABLES}`,
 ];
 
 /**
@@ -214,7 +219,7 @@ export interface PendingFix {
   review: ReviewResult;
 }
 
-export interface TicketStore extends ReviewStore, StartStore {
+export interface TicketStore extends ReviewStore, StartStore, MergeStore, CatchUpStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
@@ -421,6 +426,7 @@ export function openStore(file: string): TicketStore {
   );
   const reviews = reviewStore(db);
   const starts = startStore(db);
+  const catchUps = catchUpStore(db);
   /** An attempts row as an Attempt: without its `counted` flag. */
   const asAttempts = (rows: unknown[]) =>
     rows.map((row) => {
@@ -450,6 +456,8 @@ export function openStore(file: string): TicketStore {
   return {
     ...reviews,
     ...starts,
+    ...mergeStore(db),
+    ...catchUps,
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {
@@ -467,7 +475,9 @@ export function openStore(file: string): TicketStore {
       // First, so a crash in between loses these rather than leaving them behind.
       starts.dropStart({ repo, number });
       reviews.setCiResult({ repo, number }, null);
-      move.run({ repo, number, to, now: now.toISOString() });
+      const at = now.toISOString();
+      catchUps.noteMove({ repo, number, state: to, at });
+      move.run({ repo, number, to, now: at });
       return ticket(repo, number) as Ticket;
     },
     routedTickets() {

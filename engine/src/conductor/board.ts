@@ -50,7 +50,11 @@ const noLonger = (agent: string) => {
  * The conductor's own words on a route with every agent and model named plainly: no
  * `claude-code/default`, also for those that have left the registry.
  */
-function plainNames(text: string, route: Route, { table, unavailable }: RoutingInput): string {
+export function plainNames(
+  text: string,
+  route: Route,
+  { table, unavailable }: RoutingInput,
+): string {
   const past = [...route.reason.matchAll(CHOSEN)].flatMap(([, agent]) => agent ?? []);
   const listed = [...Object.keys(table.models), ...unavailable.keys()];
   const agents = escaped([...new Set([...listed, ...past, route.agent ?? []].flat())]);

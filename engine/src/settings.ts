@@ -1,6 +1,6 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
 // Keys: `voice=on|off`, `effort=low|medium|high`, `look=arcade|kitchen|midnight`,
-// `agent.<name>=on|off`. Unknown lines are kept.
+// `auto_merge=on|off`, `agent.<name>=on|off`. Unknown lines are kept.
 import { randomUUID } from "node:crypto";
 import { mkdir, open, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -79,7 +79,10 @@ async function takeLock(lock: string): Promise<void> {
   }
 }
 
-/** Runs `work` holding the settings lock (exported for tests that play the other writer). */
+/**
+ * Runs `work` holding the settings lock, so no setting changes meanwhile. For what must not start once
+ * a setting is off (merges.ts), and for tests that play the other writer.
+ */
 export async function withLock<T>(file: string, work: () => Promise<T>): Promise<T> {
   const lock = `${file}.lock`;
   await takeLock(lock);
@@ -142,6 +145,12 @@ export const readLook = (file: string): Promise<Look> =>
   readOneOf(file, "look", LOOKS, DEFAULT_LOOK);
 
 export const writeLook = (file: string, look: Look) => writeSetting(file, "look", look);
+
+/** Whether the engine may merge by itself: only a valid `on` says so. */
+export const readAutoMerge = (file: string): Promise<Voice> =>
+  readOneOf<Voice>(file, "auto_merge", ["on", "off"], "off");
+
+export const writeAutoMerge = (file: string, on: Voice) => writeSetting(file, "auto_merge", on);
 
 /** The user's saved agent switches by registry name. As for voice, the last line per agent wins. */
 export async function readAgentChoices(file: string): Promise<Record<string, boolean>> {
