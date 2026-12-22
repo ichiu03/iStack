@@ -270,6 +270,25 @@
 [data-look="midnight"] .live .says {
   color: var(--hue);
 }
+/* An agent's name tag: on its ticket's line, on the ticket and in the settings. */
+[data-look="midnight"] .agent {
+  max-width: 100%;
+  padding: 0 0.55em;
+  border-radius: 0.45em;
+  font-weight: 500;
+  color: #dbe7f2;
+  background: rgb(190 217 243 / 0.13);
+  overflow-wrap: anywhere;
+}
+[data-look="midnight"] .line .agent {
+  flex: none;
+  max-width: 38%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-look="midnight"] .at-work {
+  color: var(--hue);
+}
 [data-look="midnight"] .notch {
   position: absolute;
   z-index: 3;
@@ -883,6 +902,67 @@
 }
 [data-look="midnight"] .toggle:disabled .track {
   opacity: 0.55;
+}
+[data-look="midnight"] .names {
+  padding: 12px 0;
+  line-height: 1.3;
+  color: var(--ink);
+}
+[data-look="midnight"] .names small {
+  display: block;
+  font-size: 15px;
+  color: #a9b8c8;
+}
+[data-look="midnight"] .names form {
+  margin-top: 10px;
+  display: flex;
+  gap: 8px;
+}
+[data-look="midnight"] .names input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 12px;
+  font-size: var(--small);
+  color: #f7fbff;
+  background: #0f1721;
+}
+[data-look="midnight"] .names input::placeholder {
+  color: #a3b2c2;
+  opacity: 1;
+}
+[data-look="midnight"] .names ul {
+  margin: 12px 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+[data-look="midnight"] .names li {
+  min-height: 32px;
+  padding: 0 2px 0 12px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  font-size: var(--small);
+}
+[data-look="midnight"] .drop {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: #a9b8c8;
+}
+[data-look="midnight"] .drop:hover {
+  color: #fff;
+  background-color: rgb(190 217 243 / 0.17);
+}
+[data-look="midnight"] .drop .icon {
+  width: 16px;
+  height: 16px;
 }
 [data-look="midnight"] .wrong {
   padding: 10px 0;

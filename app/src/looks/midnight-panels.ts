@@ -6,6 +6,7 @@ import {
   type DraftView,
   type Figure,
   IDS,
+  type NamesView,
   type ResultsView,
   type SettingsView,
   type View,
@@ -77,6 +78,68 @@ const log = ({ title, text }: { title: string; text: string }, act: Act): VNode 
     ),
   );
 
+const names = (view: NamesView, act: Act): VNode =>
+  h(
+    "section",
+    { class: "names", "aria-label": "Agents’ names" },
+    h("p", null, "Agents’ names", h("small", null, "Each one gets a name as it starts work")),
+    h(
+      "form",
+      {
+        onsubmit: (event: Event) => {
+          event.preventDefault();
+          act({ do: "addName" });
+        },
+      },
+      h("input", {
+        ...{ type: "text", autocomplete: "off", spellcheck: "false", value: view.text },
+        ...{
+          "data-testid": IDS.nameInput,
+          "aria-label": "Another name",
+          placeholder: "Add a name",
+        },
+        oninput: (event: Event) =>
+          act({ do: "typeName", text: (event.currentTarget as HTMLInputElement).value }),
+      }),
+      h(
+        "button",
+        {
+          ...{ type: "submit", class: "soft small", disabled: !view.canAdd },
+          "data-testid": IDS.addName,
+        },
+        "Add",
+      ),
+    ),
+    view.error !== null &&
+      h("p", { "data-testid": IDS.namesError, class: "wrong", role: "alert" }, view.error),
+    h(
+      "ul",
+      null,
+      view.list.map((name) =>
+        h(
+          "li",
+          { key: name, class: "agent", "data-testid": IDS.name, "data-id": name },
+          name,
+          button(
+            IDS.removeName,
+            "drop",
+            () => act({ do: "removeName", name }),
+            { "data-id": name, "aria-label": `Remove ${name}` },
+            icon("close"),
+          ),
+        ),
+      ),
+    ),
+    !view.starting &&
+      button(
+        IDS.startingNames,
+        "soft small",
+        () => act({ do: "startingNames" }),
+        {},
+        "Put the starting names back",
+      ),
+  );
+
 const settings = (view: SettingsView, act: Act): VNode =>
   dialog(
     "settings",
@@ -122,6 +185,7 @@ const settings = (view: SettingsView, act: Act): VNode =>
           if (effort) act({ do: "defaultEffort", effort });
         }),
       ),
+      names(view.names, act),
       h(
         "div",
         { class: "setting" },

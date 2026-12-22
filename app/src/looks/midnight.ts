@@ -34,13 +34,17 @@ const card = (one: Card, lit: boolean, act: Act): VNode =>
       () => act({ do: "select", ticket: one.id }),
       {
         ...{ "data-ticket": one.id, "aria-current": one.selected ? "true" : null },
-        title: `${one.title}\n${one.line}`,
+        title: [one.title, one.line, one.agent && `${one.agent} is on it`]
+          .filter(Boolean)
+          .join("\n"),
       },
       h("span", { class: "name" }, one.title),
       h(
         "span",
         { class: "line" },
         h("span", { class: "number" }, one.number),
+        one.agent !== null &&
+          h("span", { class: "agent", "data-testid": IDS.cardAgent }, one.agent),
         one.tag !== null && h("span", { class: "tag" }, one.tag),
         one.line !== one.tag && h("span", { class: "says" }, one.line),
       ),

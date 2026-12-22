@@ -124,6 +124,14 @@ const top = (ticket: TicketView, act: Act): Child[] => [
       `Ticket ${ticket.number}`,
       icon("away"),
     ),
+    ticket.agents.map(({ role, label, name, working }) =>
+      h(
+        "p",
+        { key: role, "data-testid": IDS.ticketAgent, "data-id": role },
+        `${label} `,
+        h("span", { class: working ? "agent at-work" : "agent" }, name),
+      ),
+    ),
   ),
   h(
     "h2",
