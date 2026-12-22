@@ -226,6 +226,37 @@
   width: calc(64px * var(--s));
   height: calc(64px * var(--s));
 }
+/* A name tag: white with a red band, on the robot at work, on the board and in the settings. */
+[data-look="arcade"] .arc-name {
+  padding: 0 6px;
+  border: 3px solid var(--ink);
+  border-top: 6px solid #e8412f;
+  background: #fff;
+  color: var(--ink);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+/* Worn over the chest, it takes no room of its own: the robot stands where it stood. */
+[data-look="arcade"] .arc-worn {
+  position: relative;
+  flex: none;
+  max-width: calc(100% - 8px);
+  height: 26px;
+  margin: -27px 0 1px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-look="arcade"] .arc-credit .arc-name {
+  display: inline-block;
+  margin-left: 4px;
+  line-height: 18px;
+}
+[data-look="arcade"] .arc-name.arc-busy {
+  border-top-color: #2b9a13;
+}
 [data-look="arcade"] .arc-mark {
   flex: none;
   width: calc(28px * var(--s));
@@ -488,7 +519,8 @@
 [data-look="arcade"] .arc-eyebrow {
   display: flex;
   align-items: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 0 14px;
   font-size: 15px;
   font-weight: 500;
 }
@@ -942,6 +974,57 @@
   height: 40px;
   padding: 0 6px;
 }
+[data-look="arcade"] .arc-crew {
+  padding: 8px 0 12px;
+  border-top: 2px solid #dcdaea;
+  line-height: 20px;
+}
+[data-look="arcade"] .arc-crew p b {
+  font-weight: 600;
+}
+[data-look="arcade"] .arc-crew form {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+[data-look="arcade"] .arc-crew :where(form) .arc-button {
+  height: 40px;
+}
+[data-look="arcade"] .arc-field {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 3px solid var(--ink);
+  background: #fff;
+  color: inherit;
+  font: 500 16px / 24px var(--plain);
+}
+[data-look="arcade"] .arc-field::placeholder {
+  color: #56547a;
+  opacity: 1;
+}
+[data-look="arcade"] .arc-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+[data-look="arcade"] .arc-tags .arc-name {
+  display: flex;
+  align-items: center;
+  padding: 0 0 0 8px;
+  font-size: 15px;
+}
+[data-look="arcade"] .arc-unpin {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+}
+[data-look="arcade"] .arc-unpin:hover {
+  background: var(--gold);
+}
 [data-look="arcade"] .arc-switch {
   flex: none;
   width: 60px;
@@ -974,6 +1057,9 @@
   background: #ffe0da;
   font-weight: 500;
   overflow-wrap: anywhere;
+}
+[data-look="arcade"] .arc-crew .arc-error {
+  margin-top: 8px;
 }
 [data-look="arcade"] .arc-panel-alfred {
   width: var(--bar);
@@ -1187,6 +1273,10 @@
 [data-look="arcade"] .arc-icon-close {
   stroke-width: 3.4;
 }
+[data-look="arcade"] .arc-unpin .arc-icon {
+  width: 14px;
+  height: 14px;
+}
 [data-look="arcade"] :is(.arc-icon-chevron, .arc-icon-away) {
   width: 16px;
   height: 16px;
@@ -1298,6 +1388,14 @@
   [data-look="arcade"] .arc-sign {
     top: 3px;
     height: 35px;
+  }
+  [data-look="arcade"] .arc-worn {
+    height: 23px;
+    margin-top: -23px;
+    margin-bottom: 0;
+    border-top-width: 4px;
+    font-size: 11.5px;
+    line-height: 16px;
   }
   [data-look="arcade"] .arc-needs_yes {
     --slot: 27.5vw;

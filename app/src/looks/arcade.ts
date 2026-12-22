@@ -141,6 +141,8 @@ function crowd({ category, cards }: Group, act: Act): VNode {
           card.selected && mark("arrow"),
           card.tag ? bubble(card, card.tag) : sign(category, card),
           robot(card.number),
+          card.agent &&
+            h("span", { class: "arc-name arc-worn", "data-testid": IDS.cardAgent }, card.agent),
           h("span", { class: "arc-plate" }, words(card)),
         ),
       ),
@@ -167,7 +169,7 @@ const bubble = (card: Card, tag: string): VNode =>
 const cardProps = (card: Card, act: Act, className: string) => ({
   ...press(act, { do: "select", ticket: card.id }),
   class: className,
-  title: `${card.number} ${card.title}\n${card.line}`,
+  title: `${card.number} ${card.title}\n${card.line}${card.agent ? `\n${card.agent} is on it` : ""}`,
   "data-testid": IDS.card,
   "data-ticket": card.id,
   "aria-current": card.selected ? "true" : null,
@@ -292,6 +294,14 @@ function heading(ticket: TicketView, act: Act): VNode {
         },
         "Open on GitHub",
         icon("away"),
+      ),
+      ticket.agents.map(({ role, label, name, working }) =>
+        h(
+          "span",
+          { key: role, class: "arc-credit", "data-testid": IDS.ticketAgent, "data-id": role },
+          `${label} `,
+          h("b", { class: working ? "arc-name arc-busy" : "arc-name" }, name),
+        ),
       ),
     ),
     h("h2", { class: titleSize(ticket.title), "data-testid": IDS.ticketTitle }, ticket.title),

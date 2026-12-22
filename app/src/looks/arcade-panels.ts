@@ -9,6 +9,7 @@ import {
   type Figure,
   IDS,
   type Intent,
+  type NamesView,
   type Option,
   type Panel,
   type ResultsView,
@@ -175,6 +176,7 @@ function settings(view: SettingsView, act: Act): VNode {
       options("Usual effort", IDS.defaultEffort, view.efforts, false, (id) =>
         act({ do: "defaultEffort", effort: id as Effort }),
       ),
+      crew(view.names, act),
       h(
         "div",
         { class: "arc-row" },
@@ -193,6 +195,78 @@ function settings(view: SettingsView, act: Act): VNode {
     ),
   );
 }
+
+/** The name tags agents are handed as they start work. */
+const crew = ({ list, starting, text, canAdd, error }: NamesView, act: Act): VNode =>
+  h(
+    "section",
+    { class: "arc-crew", "aria-label": "Agents’ name tags" },
+    h("p", null, h("b", null, "Name tags"), h("span", { class: "arc-hint" }, "For your agents")),
+    h(
+      "form",
+      {
+        onsubmit: (event: Event) => {
+          event.preventDefault();
+          act({ do: "addName" });
+        },
+      },
+      h("input", {
+        type: "text",
+        class: "arc-field",
+        value: text,
+        placeholder: "Add a name",
+        autocomplete: "off",
+        spellcheck: "false",
+        "aria-label": "Another name",
+        "data-testid": IDS.nameInput,
+        oninput: (event: Event) =>
+          act({ do: "typeName", text: (event.target as HTMLInputElement).value }),
+      }),
+      h(
+        "button",
+        {
+          type: "submit",
+          class: "arc-button arc-small",
+          disabled: !canAdd,
+          "data-testid": IDS.addName,
+        },
+        "Add",
+      ),
+    ),
+    error && h("p", { class: "arc-error", role: "alert", "data-testid": IDS.namesError }, error),
+    h(
+      "ul",
+      { class: "arc-tags" },
+      list.map((name) =>
+        h(
+          "li",
+          { key: name, class: "arc-name", "data-testid": IDS.name, "data-id": name },
+          name,
+          h(
+            "button",
+            {
+              ...press(act, { do: "removeName", name }),
+              class: "arc-unpin",
+              "aria-label": `Remove ${name}`,
+              "data-testid": IDS.removeName,
+              "data-id": name,
+            },
+            icon("close"),
+          ),
+        ),
+      ),
+    ),
+    !starting &&
+      h(
+        "button",
+        {
+          ...press(act, { do: "startingNames" }),
+          class: "arc-button arc-small",
+          "data-testid": IDS.startingNames,
+        },
+        "Put the starting names back",
+      ),
+  );
 
 const switchRow = (
   { id, label, hint, on, disabled }: SettingsView["toggles"][number],
