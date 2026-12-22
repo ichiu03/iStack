@@ -1,9 +1,217 @@
-// The midnight look: markup only. Its CSS is app/static/looks/midnight.css.
-import { h } from "../window/h.ts";
-import { IDS, type LookModule } from "../window/view.ts";
+// The midnight look: markup only. Its CSS is app/static/looks/midnight.css. Every ticket is a notch
+// on the rim of a dial, and a light on the rim points at the selected one.
+import { type Child, h, type VNode } from "../window/h.ts";
+import {
+  type Act,
+  type Card,
+  type Group,
+  IDS,
+  type LookModule,
+  type Panel,
+  type View,
+} from "../window/view.ts";
+import { dial, icon, light } from "./midnight-art.ts";
+import { page, sheet } from "./midnight-panels.ts";
+import { button } from "./midnight-parts.ts";
+import { ticketPage } from "./midnight-ticket.ts";
 
-/** Placeholder until the look is built. */
+/** One line of the list and its notch on the rim; the light finds the notch that is `lit`. */
+const row = (key: string, lit: boolean, inside: VNode): VNode =>
+  h(
+    "li",
+    { key, class: lit ? "row lit" : "row" },
+    inside,
+    h("span", { class: "notch", "aria-hidden": "true" }),
+  );
+
+const card = (one: Card, lit: boolean, act: Act): VNode =>
+  row(
+    one.id,
+    lit,
+    button(
+      IDS.card,
+      `card ${one.tone}`,
+      () => act({ do: "select", ticket: one.id }),
+      {
+        ...{ "data-ticket": one.id, "aria-current": one.selected ? "true" : null },
+        title: one.title,
+      },
+      h("span", { class: "name" }, one.title),
+      h(
+        "span",
+        { class: "line" },
+        h("span", { class: "number" }, one.number),
+        one.tag !== null && h("span", { class: "tag" }, one.tag),
+        one.line !== one.tag && h("span", { class: "says" }, one.line),
+      ),
+    ),
+  );
+
+const resultsRow = (view: View, act: Act): VNode => {
+  const open = view.panel === "results";
+  const from = view.results.windows.find((one) => one.on);
+  return row(
+    "results",
+    open,
+    button(
+      IDS.openResults,
+      "card",
+      () => act({ do: "panel", panel: "results" }),
+      { "aria-expanded": String(open) },
+      h("span", { class: "name" }, from ? `Results, ${from.label.toLowerCase()}` : "Results"),
+    ),
+  );
+};
+
+const group = (one: Group, view: View, act: Act): VNode =>
+  h(
+    "section",
+    {
+      ...{ key: one.category, class: "group", "aria-label": one.label },
+      ...{ "data-testid": IDS.group, "data-category": one.category },
+    },
+    h(
+      "h2",
+      { class: "head" },
+      h("span", { class: "count", "data-testid": IDS.groupCount }, one.count),
+      h("span", null, one.label),
+    ),
+    h(
+      "ul",
+      null,
+      one.category === "shipped" && resultsRow(view, act),
+      one.cards.map((each) => card(each, each.selected && view.panel !== "results", act)),
+    ),
+  );
+
+const notice = ({ notice: one }: View, act: Act): Child =>
+  one &&
+  h(
+    "div",
+    {
+      ...{ key: "notice", class: `notice ${one.tone}` },
+      ...{ "data-testid": IDS.notice, role: "status" },
+    },
+    icon("stop"),
+    h("p", null, one.text),
+    one.action !== null &&
+      button(IDS.noticeAction, "soft small", () => act({ do: "notice" }), {}, one.action),
+  );
+
+const nothing = (): VNode =>
+  h(
+    "div",
+    { key: "nothing", class: "nothing" },
+    h("h2", { class: "title" }, "Nothing here yet"),
+    h("p", { class: "goal" }, "Tell Alfred what you want. His tickets wait here for your yes."),
+  );
+
+const stage = (view: View, act: Act): VNode => {
+  const over = page(view, act);
+  return h(
+    "main",
+    { class: "stage" },
+    notice(view, act),
+    h(
+      "div",
+      { key: "face", class: "face" },
+      view.ticket ? ticketPage(view.ticket, Boolean(over), act) : !over && nothing(),
+      over,
+    ),
+  );
+};
+
+const bar = ({ bar: view, alfred, panel }: View, act: Act): VNode => {
+  const toggle = (which: Panel) => () => act({ do: "panel", panel: which });
+  return h(
+    "form",
+    {
+      ...{ class: "bar", "data-testid": IDS.bar, "aria-label": "Alfred" },
+      onsubmit: (event: Event) => {
+        event.preventDefault();
+        act({ do: "send" });
+      },
+    },
+    alfred.phase !== "idle" &&
+      button(
+        IDS.openAlfred,
+        `soft alfred ${alfred.phase}`,
+        toggle("alfred"),
+        { key: "alfred", "aria-expanded": String(panel === "alfred") },
+        h("span", { class: "dot", "aria-hidden": "true" }),
+        "Alfred",
+      ),
+    h("input", {
+      ...{ key: "input", "data-testid": IDS.input, type: "text", autocomplete: "off" },
+      ...{ "aria-label": "Tell Alfred what you want", placeholder: view.placeholder },
+      "aria-describedby": view.dictate.hint === null ? null : "midnight-dictate-hint",
+      value: view.text,
+      oninput: (event: Event) =>
+        act({ do: "type", text: (event.currentTarget as HTMLInputElement).value }),
+    }),
+    h(
+      "button",
+      {
+        ...{ key: "send", type: "submit", "data-testid": IDS.send, class: "soft send" },
+        disabled: view.busy || !view.canSend,
+      },
+      "Send",
+    ),
+    button(
+      IDS.dictate,
+      "soft round",
+      () => act({ do: "dictate" }),
+      { key: "mic", "aria-label": view.dictate.label, title: view.dictate.label },
+      icon("mic"),
+    ),
+    button(
+      IDS.openSettings,
+      "soft round",
+      toggle("settings"),
+      {
+        ...{ key: "settings", "aria-label": "Settings", title: "Settings" },
+        "aria-expanded": String(panel === "settings"),
+      },
+      icon("sliders"),
+    ),
+    view.dictate.hint !== null &&
+      h(
+        "p",
+        {
+          ...{ key: "hint", id: "midnight-dictate-hint", class: "hint" },
+          "data-testid": IDS.dictateHint,
+        },
+        view.dictate.hint,
+      ),
+  );
+};
+
 export const midnight: LookModule = {
   id: "midnight",
-  render: (view) => h("main", { "data-testid": IDS.window, "data-look": view.look }, "midnight"),
+  render: (view, act) =>
+    h(
+      "div",
+      { class: "midnight", "data-testid": IDS.window, "data-look": view.look },
+      dial(),
+      light(view.panel === "results" ? "results" : (view.ticket?.id ?? "none")),
+      h(
+        "header",
+        { class: "brand" },
+        h("h1", null, "iStack"),
+        view.status &&
+          h(
+            "p",
+            { "data-testid": IDS.status, "data-state": view.status.state, role: "status" },
+            view.status.text,
+          ),
+      ),
+      h(
+        "nav",
+        { class: "list", "aria-label": "Tickets by category" },
+        view.groups.map((one) => group(one, view, act)),
+      ),
+      stage(view, act),
+      sheet(view, act),
+      bar(view, act),
+    ),
 };

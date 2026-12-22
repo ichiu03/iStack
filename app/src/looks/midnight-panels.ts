@@ -1,0 +1,266 @@
+// Midnight's panels: results and the log lie on the dial; Alfred and Settings float over the bar.
+import { type Child, h, type VNode } from "../window/h.ts";
+import {
+  type Act,
+  type AlfredView,
+  type DraftView,
+  type Figure,
+  IDS,
+  type ResultsView,
+  type SettingsView,
+  type View,
+} from "../window/view.ts";
+import { icon } from "./midnight-art.ts";
+import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
+
+/** A tick each for up to this many shipped tickets; more would be wallpaper. */
+const TICKS = 24;
+
+const figure = ({ id, label, value, compared }: Figure): VNode =>
+  h(
+    "div",
+    { key: id, class: `figure ${id}`, "data-testid": IDS.figure, "data-id": id },
+    h("p", { class: "value" }, value),
+    h("div", null, h("p", null, label), compared !== null && h("p", { class: "quiet" }, compared)),
+  );
+
+const ticks = (figures: Figure[]): Child => {
+  const shipped = Number(figures.find((one) => one.id === "shipped")?.value);
+  if (!(shipped > 0 && shipped <= TICKS)) return null;
+  return h(
+    "div",
+    { class: "ticks" },
+    Array.from({ length: shipped }, () => icon("tick")),
+  );
+};
+
+const results = ({ windows, figures, empty }: ResultsView, act: Act): VNode =>
+  dialog(
+    "results",
+    "Results",
+    "page",
+    h(
+      "div",
+      { class: "page-top" },
+      h("h2", { class: "where" }, "Results"),
+      segments(IDS.resultsWindow, "Results from", windows, (id) => {
+        const window = (["7d", "30d", "all"] as const).find((one) => one === id);
+        if (window) act({ do: "resultsWindow", window });
+      }),
+      closer("results", "Close results", act),
+    ),
+    h(
+      "div",
+      { class: "scroll" },
+      figures
+        ? [...figures.slice(0, 1).map(figure), ticks(figures), figures.slice(1).map(figure)]
+        : h("p", { "data-testid": IDS.resultsEmpty, class: "goal" }, empty ?? "Loading…"),
+    ),
+  );
+
+const log = ({ title, text }: { title: string; text: string }, act: Act): VNode =>
+  dialog(
+    "log",
+    title,
+    "page",
+    h(
+      "div",
+      { class: "page-top" },
+      h("h2", { class: "page-title" }, title),
+      closer("log", "Close the log", act),
+    ),
+    // Newest last, and the CSS starts it there.
+    h(
+      "div",
+      { class: "log-box", tabindex: "0", role: "region", "aria-label": "Log text" },
+      h("pre", { "data-testid": IDS.logText }, text),
+    ),
+  );
+
+const settings = (view: SettingsView, act: Act): VNode =>
+  dialog(
+    "settings",
+    "Settings",
+    "sheet",
+    h(
+      "div",
+      { class: "sheet-top" },
+      h("h2", null, "Settings"),
+      closer("settings", "Close settings", act),
+    ),
+    h(
+      "div",
+      { class: "sheet-body" },
+      h(
+        "div",
+        { class: "setting" },
+        h("p", null, "Look"),
+        segments(IDS.look, "Look", view.looks, (id) => {
+          const look = (["arcade", "kitchen", "midnight"] as const).find((one) => one === id);
+          if (look) act({ do: "setLook", look });
+        }),
+      ),
+      view.toggles.map(({ id, label, hint, on, disabled }) =>
+        button(
+          IDS.toggle,
+          "setting toggle",
+          () => act({ do: "toggle", id }),
+          {
+            ...{ key: id, "data-id": id, role: "switch", "aria-checked": String(on), disabled },
+            "aria-label": hint === null ? label : `${label}. ${hint}`,
+          },
+          h("span", null, label, h("small", null, hint ?? (on ? "On" : "Off"))),
+          h("span", { class: "track" }, h("span", { class: "knob" })),
+        ),
+      ),
+      h(
+        "div",
+        { class: "setting" },
+        h("p", null, "Usual effort"),
+        segments(IDS.defaultEffort, "Usual effort", view.efforts, (id) => {
+          const effort = (["low", "medium", "high"] as const).find((one) => one === id);
+          if (effort) act({ do: "defaultEffort", effort });
+        }),
+      ),
+      h(
+        "div",
+        { class: "setting" },
+        h("p", { class: "quiet" }, view.synced),
+        button(
+          IDS.sync,
+          "soft small",
+          () => act({ do: "syncNow" }),
+          { disabled: view.syncing },
+          view.syncing ? "Checking GitHub…" : "Check GitHub now",
+        ),
+      ),
+      view.error !== null &&
+        h("p", { "data-testid": IDS.settingsError, class: "error", role: "alert" }, view.error),
+    ),
+  );
+
+const draft = ({ id, title, goal, reasoning, done }: DraftView): VNode =>
+  h(
+    "article",
+    { key: id, class: "draft", "data-testid": IDS.draft },
+    h("h3", { class: "draft-title" }, title),
+    part("Goal", h("p", { class: "goal" }, goal)),
+    part("Reasoning", h("p", null, reasoning)),
+    part(
+      "Definition of done",
+      h(
+        "ul",
+        { class: "done" },
+        done.map((one) =>
+          h(
+            "li",
+            { key: one.id },
+            icon("ring"),
+            h(
+              "div",
+              { class: "item" },
+              h("p", null, one.text),
+              one.check && h("p", { class: "check" }, one.check),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+/** What was said, Alfred's last line the largest. */
+const talk = ({ messages }: AlfredView): VNode[] => {
+  const last = messages.at(-1);
+  return messages.map((one) => {
+    const mine = one.from === "user";
+    const size = mine ? "quiet" : one === last ? "asks" : "earlier";
+    return h(
+      "p",
+      { key: one.id, class: `message ${size}`, "data-testid": IDS.message, "data-from": one.from },
+      mine && "You said: ",
+      one.text,
+    );
+  });
+};
+
+const alfredFoot = (view: AlfredView, act: Act): Child =>
+  (view.publicNote !== null || view.canCancel || view.canFile) &&
+  h(
+    "footer",
+    { class: "sheet-foot" },
+    h(
+      "p",
+      { "data-testid": view.publicNote === null ? null : IDS.publicNote, class: "quiet" },
+      view.publicNote,
+    ),
+    view.canCancel &&
+      button(IDS.cancel, "soft small", () => act({ do: "cancelAlfred" }), { key: "no" }, "Cancel"),
+    view.canFile &&
+      button(IDS.file, "go small", () => act({ do: "file" }), { key: "yes" }, view.fileLabel),
+  );
+
+const alfred = (view: AlfredView, act: Act): VNode => {
+  const working = view.phase === "thinking" || view.phase === "filing";
+  return dialog(
+    "alfred",
+    "Alfred",
+    "sheet",
+    h(
+      "div",
+      { class: "sheet-top" },
+      h("h2", null, "Alfred"),
+      closer("alfred", "Close Alfred", act),
+    ),
+    h(
+      "div",
+      // A long talk starts at its end; drafts start at the first one.
+      { class: view.drafts.length ? "sheet-body" : "sheet-body tail", "aria-live": "polite" },
+      h(
+        "div",
+        { class: "talk" },
+        talk(view),
+        view.drafts.map(draft),
+        view.status !== null &&
+          h(
+            "div",
+            { key: "status", class: "alfred-status" },
+            working && icon("spin"),
+            h("p", { "data-testid": IDS.alfredStatus }, view.status),
+          ),
+        view.error !== null &&
+          h(
+            "p",
+            { key: "error", "data-testid": IDS.alfredError, class: "error", role: "alert" },
+            view.error,
+          ),
+        view.choices.length > 0 &&
+          h(
+            "div",
+            { key: "choices", class: "choices" },
+            view.choices.map((choice) =>
+              button(
+                IDS.answer,
+                "soft",
+                () => act({ do: "answer", choice }),
+                { key: choice },
+                choice,
+              ),
+            ),
+          ),
+      ),
+    ),
+    alfredFoot(view, act),
+  );
+};
+
+/** The panel that lies on the dial, in the ticket's place. */
+export const page = ({ panel, results: figures, log: text }: View, act: Act): Child => {
+  if (panel === "results") return results(figures, act);
+  return panel === "log" && text !== null && log(text, act);
+};
+
+/** The panel that floats over the bar. */
+export const sheet = (view: View, act: Act): Child => {
+  if (view.panel === "settings") return settings(view.settings, act);
+  return view.panel === "alfred" && alfred(view.alfred, act);
+};
