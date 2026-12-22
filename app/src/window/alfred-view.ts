@@ -33,6 +33,18 @@ export interface Now {
   /** Why Alfred can't be read at all. */
   away: string | null;
   hint: string | null;
+  /** These drafts have only just taken the place of others: File it waits. */
+  unread: boolean;
+}
+
+/** A message from the bar, as it was sent. */
+export interface Sent {
+  /** The bar's text. */
+  typed: string;
+  /** The ticket it was a change to. */
+  revising: Revising | null;
+  /** Where he stood before it. */
+  before: AlfredState | null;
 }
 
 /** What to press when a button can't start the Mac's dictation. */
@@ -55,8 +67,8 @@ export const canSend = (now: Now) =>
   now.pending === null && now.text.trim() !== "" && !working(now);
 
 /** Whether the drafts can be filed now. */
-export const canFile = ({ state, pending, revising }: Now) =>
-  pending === null && !revising && state?.phase === "drafted" && state.version !== null;
+export const canFile = ({ state, pending, revising, unread }: Now) =>
+  pending === null && !(revising || unread) && state?.phase === "drafted" && state.version !== null;
 
 const working = ({ state, revising }: Now) =>
   revising === null && state !== null && BUSY.includes(state.phase);
@@ -125,11 +137,13 @@ function status(now: Now, stands: string | null): string | null {
   if (now.cancelling || now.pending === "cancel") return "Cancelling…";
   if (now.pending === "send") return "Sending to Alfred…";
   if (now.pending === "file") return "Filing on GitHub…";
-  // The trouble says it already.
-  if (now.away && !now.trouble) return now.away;
-  const later = now.next && `Next: what to change in ${now.next.number}.`;
-  return [stands, later].filter(Boolean).join(" ") || null;
+  if (now.away) return now.trouble?.includes(now.away) ? null : now.away;
+  return [stands, now.next && later(now.next, now.text)].filter(Boolean).join(" ") || null;
 }
+
+/** The ticket that waits; what is in the bar is not about it, and goes first. */
+const later = ({ number }: Revising, text: string) =>
+  `Next${text.trim() ? ", once your text is sent or cleared" : ""}: what to change in ${number}.`;
 
 const list = (numbers: number[]) => numbers.map((number) => `#${number}`).join(", ");
 
@@ -244,9 +258,13 @@ export function reason({ status, words }: Refusal): string {
 
 /** What to tell the user when a press didn't work. */
 export function troubleWith(kind: Pending, why: string, unanswered: boolean): string {
-  if (kind === "send") return `${why} Your message wasn't sent.`;
-  if (kind === "cancel") return `${why} Nothing was cancelled.`;
-  // It may have been filed all the same, if only the answer was lost.
+  // Without an answer, the engine may have done it all the same.
+  if (kind === "send") {
+    return `${why} Your message ${unanswered ? "may not have arrived" : "wasn't sent"}.`;
+  }
+  if (kind === "cancel") {
+    return `${why} ${unanswered ? "It may not have been cancelled" : "Nothing was cancelled"}.`;
+  }
   return unanswered ? `${why} It's safe to press it again: nothing is filed twice.` : why;
 }
 
@@ -260,6 +278,21 @@ const place = (state: AlfredState | null) => [
   state?.question?.id ?? null,
   state?.version ?? null,
 ];
+
+/** Whether other drafts have taken the place of the ones the user `saw`. */
+export const replaced = (saw: AlfredState | null, now: AlfredState | null) =>
+  saw?.phase === "drafted" && now?.phase === "drafted" && moved(saw, now);
+
+/** Whether `now` shows that a message whose answer was lost had arrived. */
+export function heard(now: AlfredState, { typed, revising, before }: Sent): boolean {
+  const started = now.request !== null && now.request !== (before?.request ?? null);
+  if (started && revising && now.revises?.number === revising.ticket.number) return true;
+  const said = fromUser(now);
+  return (started || said.length > fromUser(before).length) && said.at(-1)?.text === typed.trim();
+}
+
+const fromUser = (state: AlfredState | null) =>
+  (state?.messages ?? []).filter((one) => one.from === "user");
 
 /** What is different `now` from what the user saw; null when nothing is. */
 export function whatChanged(saw: AlfredState | null, now: AlfredState): string | null {

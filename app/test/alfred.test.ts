@@ -1,6 +1,7 @@
 // Alfred's half of the window against a fake Alfred: what the bar and panel show in each phase,
 // what each press sends, and the races (late answers, double presses, a failure part-way).
 import { beforeEach, expect, test, vi } from "vitest";
+import type { AlfredState } from "../../engine/src/api.ts";
 import { draft, FakeAlfred, Refused, type Reply } from "../../test-support/alfred-bridge-fake.ts";
 import { type AlfredBridge, type AlfredPart, alfredPart } from "../src/window/alfred.ts";
 import type { Intent } from "../src/window/view.ts";
@@ -27,6 +28,13 @@ function open(bridge: AlfredBridge = fake) {
 const draw = () => {
   shown = part.view();
 };
+
+/** A window that has read him, under a core that draws only when the test calls `view`. */
+async function openSlow(): Promise<AlfredPart> {
+  const slowCore = alfredPart({ bridge: fake, changed: () => {}, showPanel, filed });
+  await slowCore.poll();
+  return slowCore;
+}
 
 async function press(...intents: Intent[]) {
   for (const intent of intents) expect(part.handle(intent)).toBe(true);
@@ -75,6 +83,15 @@ function hold(route: keyof AlfredBridge) {
 /** Makes the next call to `route` fail with `error`. */
 function failOnce(route: keyof AlfredBridge, error: Error) {
   vi.spyOn(fake, route).mockRejectedValueOnce(error);
+}
+
+/** The next call to `route` reaches the engine, but its answer never comes back. */
+function loseAnswer(route: "alfredSend" | "alfredRevise") {
+  const real = fake[route].bind(fake) as (body: unknown) => Promise<AlfredState>;
+  vi.spyOn(fake, route).mockImplementationOnce(async (body: unknown) => {
+    await real(body);
+    throw new Error("fetch failed");
+  });
 }
 
 const texts = () => shown.alfred.messages.map(({ from, text }) => `${from}: ${text}`);
@@ -138,7 +155,7 @@ test.each([
   [new Refused(400, "that is too long"), "That is too long. Your message wasn't sent."],
   [
     new Error("Error invoking remote method 'alfred:send': TypeError: fetch failed"),
-    "Can't reach Alfred: the engine isn't answering. Your message wasn't sent.",
+    "Can't reach Alfred: the engine isn't answering. Your message may not have arrived.",
   ],
   [
     new Refused(503, "claude isn't installed"),
@@ -161,6 +178,40 @@ test.each([
   expect(shown.alfred).toMatchObject({ error: null, status: "Sending to Alfred…" });
   await sending.release();
   expect(shown.alfred).toMatchObject({ error: null, phase: "thinking" });
+});
+
+test("a request whose answer was lost leaves the bar once it shows up", async () => {
+  fake.replies = [WHICH];
+  loseAnswer("alfredSend");
+  await say("Make it fast");
+  expect(shown.bar.text).toBe("Make it fast");
+  await step();
+  expect(shown.alfred).toMatchObject({ phase: "asking", error: null });
+  expect(shown.bar).toMatchObject({ text: "", canSend: false });
+
+  loseAnswer("alfredSend");
+  await say("Across lists");
+  await part.poll();
+  expect(shown.bar.text).toBe("");
+});
+
+test("a message that was lost stays in the bar, whatever else is read", async () => {
+  fake.replies = [WHICH];
+  await say("Make it fast");
+  await step();
+  failOnce("alfredSend", new Error("fetch failed"));
+  await say("Make it fast"); // the same words, but this one never arrived
+  await part.poll();
+  draw();
+  expect(shown.bar.text).toBe("Make it fast");
+});
+
+test("a word changed while it is sent stays whole in the bar", async () => {
+  const sending = hold("alfredSend");
+  await say("Make it fast");
+  await press({ do: "type", text: "Make it faster" });
+  await sending.release();
+  expect(shown.bar.text).toBe("Make it faster");
 });
 
 test("C9: a question's choices are buttons, and pressing one answers that question", async () => {
@@ -241,19 +292,30 @@ test("C10: nothing is filed when the drafts changed since: it says so and shows 
   await press({ do: "file" });
   expect(fake.state).toMatchObject({ phase: "drafted", filed: [] });
   expect(shown.alfred).toMatchObject({
-    ...{ phase: "drafted", canFile: true, drafts: [{ title: "Another" }] },
+    ...{ phase: "drafted", canFile: false, drafts: [{ title: "Another" }] },
     error: "The drafts have changed. Read them again first.",
   });
+  await press({ do: "file" }); // a double press: these drafts haven't been read
+  expect(fake.sent("alfredFile")).toHaveLength(1);
+  await vi.waitFor(() => expect(shown.alfred.canFile).toBe(true), { timeout: 3000 });
   await press({ do: "file" });
   expect(fake.sent("alfredFile").at(-1)).toMatchObject({ version: "v9" });
   expect(shown.alfred).toMatchObject({ phase: "filing", error: null });
 });
 
+test("C10: drafts a read puts in place of the ones on screen wait to be read, too", async () => {
+  await drafted(draft("One"));
+  fake.state = { ...fake.state, version: "v9", drafts: [draft("Another")] };
+  await part.poll();
+  expect(shown.alfred).toMatchObject({ canFile: false, drafts: [{ title: "Another" }] });
+  await press({ do: "file" });
+  expect(fake.sent("alfredFile")).toEqual([]);
+});
+
 test("C10: a version read but not drawn yet is not the one filed", async () => {
   await drafted(draft("One"));
   const saw = fake.state.version;
-  const slowCore = alfredPart({ bridge: fake, changed: () => {}, showPanel, filed });
-  await slowCore.poll();
+  const slowCore = await openSlow();
   expect(slowCore.view().alfred.drafts[0]?.title).toBe("One");
   fake.state = { ...fake.state, version: "v9", drafts: [draft("Another")] };
   await slowCore.poll();
@@ -307,6 +369,27 @@ test("C11: the core hears once that tickets were filed", async () => {
   await press({ do: "file" });
   await step();
   expect(filed).toHaveBeenCalledTimes(2);
+});
+
+test("C11: tickets filed before the window opened aren't told of again", async () => {
+  await drafted(draft("One"));
+  await press({ do: "file" });
+  await step();
+  expect(filed).toHaveBeenCalledTimes(1);
+  open();
+  await part.poll();
+  await part.poll();
+  expect(shown.alfred.status).toBe("1 ticket filed: #14");
+  expect(filed).toHaveBeenCalledTimes(1);
+});
+
+test("C11: a reopened window tells of tickets filed while it is open", async () => {
+  await drafted(draft("One"));
+  await press({ do: "file" });
+  open();
+  await part.poll();
+  await step();
+  expect(filed).toHaveBeenCalledTimes(1);
 });
 
 test("C12: Send back asks what to change in that ticket, then revises it on a yes", async () => {
@@ -381,6 +464,86 @@ test("C12: while Alfred is on another request, the ticket waits its turn", async
   expect(fake.sent("alfredRevise")).toEqual([{ ...TICKET, text: "Ten seconds" }]);
 });
 
+test("C12: when the answer to a change is lost, the request it started takes over", async () => {
+  await press({ do: "type", text: "Something else" });
+  part.revise(TICKET, "#12");
+  fake.replies = [{ drafts: [draft("Changed", { number: 12 })] }];
+  loseAnswer("alfredRevise");
+  await say("Ten seconds");
+  expect(shown.alfred.error).toContain("Your message may not have arrived.");
+  expect(shown.bar.text).toBe("Ten seconds");
+  await fake.step();
+  const messages = [{ from: "user" as const, text: "Ten sec…", at: "" }]; // the engine caps them
+  fake.state = { ...fake.state, messages };
+  await part.poll();
+  expect(shown.alfred).toMatchObject({
+    ...{ phase: "drafted", drafts: [{ title: "Changed" }], canFile: true, error: null },
+    status: null, // #12 isn't asked about again
+  });
+  expect(shown.bar.text).toBe("Something else");
+});
+
+test("C12: a change found to have arrived doesn't drop another ticket sent back since", async () => {
+  part.revise(TICKET, "#12");
+  loseAnswer("alfredRevise");
+  await say("Ten seconds");
+  await press({ do: "cancelAlfred" });
+  part.revise({ ...TICKET, number: 20 }, "#20");
+  await part.poll();
+  expect(shown.alfred).toMatchObject({
+    ...{ phase: "thinking", canCancel: true },
+    status: "Alfred is working on #12… Next: what to change in #20.",
+  });
+});
+
+test("C12: a change sent again after its answer was lost isn't called unsent", async () => {
+  part.revise(TICKET, "#12");
+  loseAnswer("alfredRevise");
+  await say("Ten seconds");
+  await press({ do: "send" });
+  expect(shown.alfred).toMatchObject({ phase: "thinking", error: null });
+  expect(shown.bar.text).toBe("");
+});
+
+test("C12: a request found under way is shown, and the ticket sent back waits", async () => {
+  await drafted(draft("One"));
+  open();
+  part.revise(TICKET, "#12"); // before the first read
+  await press({ do: "type", text: "Ten sec" });
+  await part.poll();
+  expect(shown.alfred).toMatchObject({
+    ...{ phase: "drafted", drafts: [{ title: "One" }], canFile: true },
+    status: "Next, once your text is sent or cleared: what to change in #12.",
+  });
+  expect(shown.bar.text).toBe("Ten sec");
+  await press({ do: "type", text: "" });
+  expect(shown.alfred.status).toBe("Next: what to change in #12.");
+  await press({ do: "cancelAlfred" });
+  await part.poll();
+  expect(shown.bar.placeholder).toBe("What should change in #12?");
+});
+
+test("C12: a change refused because he is on another request shows that request", async () => {
+  await part.poll();
+  part.revise(TICKET, "#12");
+  await fake.alfredSend({ text: "From elsewhere" });
+  await say("Ten seconds");
+  expect(texts()).toEqual(["user: From elsewhere"]);
+  expect(shown.alfred).toMatchObject({ phase: "thinking", canCancel: true });
+  expect(shown.alfred.error).toContain("on another request now, shown here");
+  expect(shown.bar.text).toBe("Ten seconds");
+});
+
+test("C12: text set aside is kept when the user types on while the change is sent", async () => {
+  await press({ do: "type", text: "Half typed request" });
+  part.revise(TICKET, "#12");
+  const sending = hold("alfredRevise");
+  await say("Ten seconds");
+  await press({ do: "type", text: "Ten seconds please" });
+  await sending.release();
+  expect(shown.bar.text).toBe("Half typed request please");
+});
+
 test("a second ticket sent back waits while the first change is half typed", async () => {
   part.revise(TICKET, "#12");
   await press({ do: "type", text: "Ten sec" });
@@ -423,6 +586,56 @@ test("Cancel pressed before the engine has answered cancels the request it start
   expect(shown.alfred.phase).toBe("cancelled");
 });
 
+/** Cancel pressed while the engine still has the message. */
+async function sayThenCancel(text: string) {
+  const sending = hold("alfredSend");
+  await say(text);
+  await press({ do: "cancelAlfred" });
+  await sending.release();
+}
+
+test("Cancel pressed during a send that is refused leaves a request it never saw alone", async () => {
+  await drafted(draft("One"));
+  open(); // knows nothing of it yet
+  await sayThenCancel("Another thing");
+  expect(fake.sent("alfredCancel")).toEqual([]);
+  expect(shown.alfred).toMatchObject({
+    ...{ phase: "drafted", drafts: [{ title: "One" }], canCancel: true },
+    error: "Alfred is on another request now, shown here. Your message wasn't sent.",
+  });
+  expect(shown.bar.text).toBe("Another thing");
+});
+
+test("Cancel pressed during an answer that is refused still cancels that request", async () => {
+  fake.replies = [WHICH];
+  await say("Search is slow");
+  await step();
+  fake.state = { ...fake.state, question: { id: "q9", text: "On which device?", choices: [] } };
+  await sayThenCancel("In a list");
+  expect(fake.sent("alfredCancel")).toEqual([{ request: fake.state.request }]);
+  expect(shown.alfred.phase).toBe("cancelled");
+});
+
+test("Cancel names the request on screen, not one read but not drawn yet", async () => {
+  await drafted(draft("One"));
+  const { request } = fake.state;
+  const slowCore = await openSlow();
+  slowCore.view();
+  fake.state = { ...fake.state, request: "r9" };
+  await slowCore.poll();
+  slowCore.handle({ do: "cancelAlfred" });
+  await settle();
+  expect(fake.sent("alfredCancel")).toEqual([{ request }]);
+  expect(fake.state.phase).toBe("drafted");
+});
+
+test("when the answer to Cancel is lost, it doesn't claim nothing was cancelled", async () => {
+  await drafted(draft("One"));
+  failOnce("alfredCancel", new Error("fetch failed"));
+  await press({ do: "cancelAlfred" });
+  expect(shown.alfred.error).toContain("It may not have been cancelled.");
+});
+
 test("Cancel too late says the tickets are being filed", async () => {
   await drafted(draft("One"));
   fake.state = { ...fake.state, phase: "filing" };
@@ -445,6 +658,32 @@ test("an answer to a question that has moved on is refused, and the new one show
   );
   expect(shown.bar.text).toBe("In a list");
   expect(texts()).toEqual(["alfred: On which device?"]);
+});
+
+test("a question read but not drawn yet is not the one answered", async () => {
+  fake.replies = [WHICH];
+  await say("Search is slow");
+  await step();
+  const slowCore = await openSlow();
+  expect(slowCore.view().alfred.choices).toHaveLength(2);
+  const shownQuestion = fake.state.question?.id;
+  const question = { id: "q9", text: "On which device?", choices: ["In a list"] };
+  fake.state = { ...fake.state, question };
+  await slowCore.poll();
+  const about = { request: fake.state.request, question: shownQuestion };
+  slowCore.handle({ do: "answer", choice: "In a list" });
+  await settle();
+  expect(fake.sent("alfredSend").at(-1)).toEqual({ text: "In a list", ...about });
+  slowCore.view();
+  fake.state = { ...fake.state, question: { ...question, id: "q10" } };
+  await slowCore.poll();
+  slowCore.handle({ do: "type", text: "On phones" });
+  slowCore.handle({ do: "send" });
+  await settle();
+  expect(fake.sent("alfredSend").at(-1)).toEqual({
+    ...{ text: "On phones", request: fake.state.request, question: "q9" },
+  });
+  expect(fake.state.phase).toBe("asking"); // both refused
 });
 
 test("a late read, from before an answer was sent, doesn't bring the old question back", async () => {
@@ -559,6 +798,17 @@ test.each([
   await part.poll();
   await press({ do: "send" });
   expect(shown.alfred).toMatchObject({ status: "Alfred is reading the code…", error: null });
+});
+
+test("an earlier error doesn't hide that Alfred has gone away since", async () => {
+  failOnce("alfredSend", new Refused(400, "too long"));
+  await say("Make search faster");
+  failOnce("alfred", new Error("connect ECONNREFUSED"));
+  await part.poll();
+  expect(shown.alfred).toMatchObject({
+    status: "Can't reach Alfred: the engine isn't answering.",
+    error: "Too long. Your message wasn't sent.",
+  });
 });
 
 test("a request the engine lost says so, instead of an empty panel", async () => {
