@@ -71,11 +71,11 @@
 [data-look="midnight"] :where(button:disabled) {
   cursor: default;
 }
-[data-look="midnight"] .midnight :focus-visible {
+[data-look="midnight"] :focus-visible {
   outline: 2px solid var(--lit);
   outline-offset: 3px;
 }
-[data-look="midnight"] .midnight ::selection {
+[data-look="midnight"] ::selection {
   background: #35506b;
   color: #fff;
 }
@@ -117,6 +117,13 @@
   transform-origin: 148.75vh 47.5vh;
   animation: midnight-aim linear both;
   animation-timeline: --midnight-lit;
+}
+/* No ticket to point at: only the rim keeps a faint sheen. */
+[data-look="midnight"] .idle .reach {
+  display: none;
+}
+[data-look="midnight"] .idle .beam {
+  opacity: 0.4;
 }
 [data-look="midnight"] .swing {
   transform-origin: 148.75vh 47.5vh;
@@ -309,7 +316,7 @@
   display: flex;
   flex-direction: column;
 }
-[data-look="midnight"] .away {
+[data-look="midnight"] .ticket.away {
   visibility: hidden;
 }
 [data-look="midnight"] .scroll {
@@ -467,10 +474,18 @@
 [data-look="midnight"] .done .gap {
   color: #e8c793;
 }
+/* A short proof stands to the right of what it proves; one too long for that goes under it. */
 [data-look="midnight"] .item {
   align-self: baseline; /* the label beside the list lines up with its text, not its icon */
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 16px;
+}
+[data-look="midnight"] .item > div {
+  flex: 1 1 62%;
 }
 [data-look="midnight"] .check {
   font-size: clamp(14px, 1.7vh, 16px);
@@ -478,10 +493,7 @@
   color: #92a3b4;
 }
 [data-look="midnight"] .proof {
-  max-width: 45%;
-  padding-top: 0.1em;
   font-size: var(--small);
-  text-align: right;
   color: var(--quiet);
 }
 [data-look="midnight"] [data-proof="proved"] .proof {

@@ -50,6 +50,7 @@ const card = (one: Card, lit: boolean, act: Act): VNode =>
 const resultsRow = (view: View, act: Act): VNode => {
   const open = view.panel === "results";
   const from = view.results.windows.find((one) => one.on);
+  const span = from && `${from.id === "all" ? "" : "last "}${from.label.toLowerCase()}`;
   return row(
     "results",
     open,
@@ -58,7 +59,7 @@ const resultsRow = (view: View, act: Act): VNode => {
       "card",
       () => act({ do: "panel", panel: "results" }),
       { "aria-expanded": String(open) },
-      h("span", { class: "name" }, from ? `Results, ${from.label.toLowerCase()}` : "Results"),
+      h("span", { class: "name" }, span ? `Results, ${span}` : "Results"),
     ),
   );
 };
@@ -98,12 +99,14 @@ const notice = ({ notice: one }: View, act: Act): Child =>
       button(IDS.noticeAction, "soft small", () => act({ do: "notice" }), {}, one.action),
   );
 
-const nothing = (): VNode =>
+/** No ticket: either there are none, or the engine hasn't said yet, and then its status says so. */
+const nothing = ({ status }: View): VNode =>
   h(
     "div",
     { key: "nothing", class: "nothing" },
-    h("h2", { class: "title" }, "Nothing here yet"),
-    h("p", { class: "goal" }, "Tell Alfred what you want. His tickets wait here for your yes."),
+    h("h2", { class: "title" }, status ? status.text : "Nothing here yet"),
+    !status &&
+      h("p", { class: "goal" }, "Tell Alfred what you want. His tickets wait here for your yes."),
   );
 
 const stage = (view: View, act: Act): VNode => {
@@ -115,7 +118,7 @@ const stage = (view: View, act: Act): VNode => {
     h(
       "div",
       { key: "face", class: "face" },
-      view.ticket ? ticketPage(view.ticket, Boolean(over), act) : !over && nothing(),
+      view.ticket ? ticketPage(view.ticket, Boolean(over), act) : !over && nothing(view),
       over,
     ),
   );
@@ -193,7 +196,7 @@ export const midnight: LookModule = {
       "div",
       { class: "midnight", "data-testid": IDS.window, "data-look": view.look },
       dial(),
-      light(view.panel === "results" ? "results" : (view.ticket?.id ?? "none")),
+      light(view.panel === "results" ? "results" : (view.ticket?.id ?? null)),
       h(
         "header",
         { class: "brand" },

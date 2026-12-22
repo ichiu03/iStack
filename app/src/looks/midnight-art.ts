@@ -53,14 +53,17 @@ export const dial = (): VNode =>
     rim(760, "#B4D2F0", "1", ".2"),
   );
 
-/** The light on the rim. `key` changes with what it points at, so it swings in again. */
-export const light = (key: string): VNode =>
+/**
+ * The light on the rim. `key` changes with what it points at, so it swings in again; null when
+ * there is nothing to point at.
+ */
+export const light = (key: string | null): VNode =>
   h(
     "div",
-    { class: "light", "aria-hidden": "true" },
+    { class: key === null ? "light idle" : "light", "aria-hidden": "true" },
     h(
       "div",
-      { class: "swing", key },
+      { class: "swing", key: key ?? "none" },
       picture(
         "beam",
         h(

@@ -22,8 +22,12 @@ const doneRow = ({ id, text, check, proof }: DoneRow): VNode => {
     "li",
     { key: id, "data-testid": IDS.done, "data-proof": state },
     icon(MARK[state] ?? "ring"),
-    h("div", { class: "item" }, h("p", null, text), check && h("p", { class: "check" }, check)),
-    proof && h("p", { class: "proof" }, proof.text),
+    h(
+      "div",
+      { class: "item" },
+      h("div", null, h("p", null, text), check && h("p", { class: "check" }, check)),
+      proof && h("p", { class: "proof" }, proof.text),
+    ),
   );
 };
 
