@@ -12,6 +12,7 @@ import {
   type Health,
   LOOKS,
   type LookSetting,
+  type NamesSetting,
   REPORT_WINDOWS,
   type ReportWindow,
   ROUTES,
@@ -37,16 +38,19 @@ import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
 import type { Gh } from "./gh.ts";
 import { readLedger } from "./ledger/ledger.ts";
 import { buildReport, results } from "./ledger/report.ts";
+import { cleanNames, faultOf } from "./names.ts";
 import { readRegistry } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
 import {
   readAgentChoices,
   readEffort,
   readLook,
+  readNames,
   readVoice,
   writeAgent,
   writeEffort,
   writeLook,
+  writeNames,
   writeVoice,
 } from "./settings.ts";
 
@@ -160,6 +164,23 @@ const getEffort: Handler = async (_req, res, { settingsFile }) =>
 
 const getLook: Handler = async (_req, res, { settingsFile }) =>
   send(res, 200, { look: await readLook(settingsFile) } satisfies LookSetting);
+
+const getNames: Handler = async (_req, res, { settingsFile }) =>
+  send(res, 200, (await readNames(settingsFile)) satisfies NamesSetting);
+
+const putNames: Handler = async (req, res, options, url) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  const { names: typed } = body;
+  if (!Array.isArray(typed) || !typed.every((name) => typeof name === "string")) {
+    return send(res, 400, { error: "names must be a list of names" });
+  }
+  const names = cleanNames(typed);
+  const fault = faultOf(names);
+  if (fault) return send(res, 400, { error: fault });
+  await writeNames(options.settingsFile, names);
+  await getNames(req, res, options, url);
+};
 
 async function putAgent(
   req: IncomingMessage,
@@ -422,6 +443,8 @@ const HANDLERS: Record<string, Handler> = {
   [`PUT ${ROUTES.effort}`]: putOneOf("effort", EFFORTS, writeEffort, getEffort, "; never higher"),
   [`GET ${ROUTES.look}`]: getLook,
   [`PUT ${ROUTES.look}`]: putOneOf("look", LOOKS, writeLook, getLook),
+  [`GET ${ROUTES.names}`]: getNames,
+  [`PUT ${ROUTES.names}`]: putNames,
   [`GET ${ROUTES.ledgerReport}`]: ledgerView(buildReport),
   [`GET ${ROUTES.ledgerResults}`]: ledgerView(results),
   [`POST ${ROUTES.conductorSync}`]: postSync,

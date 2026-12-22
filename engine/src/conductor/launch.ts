@@ -4,6 +4,7 @@ import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { readRunLimits } from "../registry.ts";
 import { readCi, viewPr } from "../review/gather.ts";
+import { readNames } from "../settings.ts";
 import { claimRun, type FixedPr, type RunPlaces } from "./dispatch.ts";
 import { routingInput } from "./route.ts";
 import type { Runner } from "./run.ts";
@@ -70,11 +71,12 @@ export async function launch(
   const issue = await fetchIssue(forRepo(deps.gh, repo), repo, number);
   store.upsert(issue.facts, runner.now());
   store.setBody(repo, number, issue.body);
-  const [input, limits, owner, login] = await Promise.all([
+  const [input, limits, owner, login, { names }] = await Promise.all([
     routingInput(deps.registryFile, deps.settingsFile, runner.agents),
     readRunLimits(deps.registryFile),
     runner.owner(),
     runner.login(),
+    readNames(deps.settingsFile),
   ]);
   const trusted = [repo.split("/")[0] as string, ...(login ? [login] : [])];
   const bodyHash = bodyFacts(issue.body).hash;
@@ -82,7 +84,8 @@ export async function launch(
   const fix = store.pendingFix(repo, number);
   const pr = fix && (await fixedPr(deps.gh, repo, fix));
   if (signal?.aborted) return null;
-  const run = { input, limits, places, owner, author: issue.author, trusted, bodyHash, pr, start };
+  const { author } = issue;
+  const run = { input, limits, places, owner, author, trusted, bodyHash, pr, start, names };
   const claim = claimRun(store, key, run, runner.now());
   if ("back" in claim) {
     throw new Refusal(409, `ticket ${repo}#${number} ${WENT[claim.to]}: ${claim.back}`);

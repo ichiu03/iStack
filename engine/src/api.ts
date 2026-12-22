@@ -40,6 +40,25 @@ export interface LookSetting {
   look: Look;
 }
 
+/**
+ * The names agents go by in the window, the user's to edit: each run and each review is given one at
+ * random as it starts. For people only: never in a prompt, a branch, a commit, on GitHub or in the
+ * ledger. Alfred keeps his own.
+ */
+export const STARTING_NAMES: readonly string[] = [
+  ...["Bob", "Ricky", "Sam", "Lucy", "Max", "Nina", "Joe", "Rosa", "Leo", "Molly"],
+  ...["Gus", "Penny", "Hank", "Ruby", "Otto", "Daisy", "Frank", "Olive", "Walt", "Kim"],
+];
+/** The longest a name may be, in characters, and how many the list may hold. */
+export const NAME_LENGTH = 20;
+export const MOST_NAMES = 50;
+
+export interface NamesSetting {
+  names: string[];
+  /** Whether these are the starting names. */
+  starting: boolean;
+}
+
 /** One agent from `.istack/agents.yaml`: on if the user said so, else the registry's `enabled`. */
 export interface AgentSwitch {
   name: string;
@@ -507,6 +526,13 @@ export interface BoardRun extends Pick<RunView, "attempt" | "log_tail" | "review
   ci: CiFinished | null;
 }
 
+/** A run or a review by its agent's name, for people. */
+export interface AgentTag {
+  name: string;
+  /** It is at work now. */
+  working: boolean;
+}
+
 /**
  * A ticket as the one-page window shows it. `route` and `run.attempt` keep the raw ids, which
  * requests need and the window never shows: it shows `model`, `why` and `reason`.
@@ -525,6 +551,13 @@ export interface BoardTicket extends RoutedTicket {
   run: BoardRun | null;
   /** The PR its runs opened, if any. */
   pr: number | null;
+  /**
+   * Who is building it now, else who built what its PR holds; left out when nobody did, or the run
+   * is from before agents had names.
+   */
+  builder?: AgentTag;
+  /** Who is reviewing it now, else whose verdict stands on its PR's head; left out as `builder` is. */
+  reviewer?: AgentTag;
 }
 
 /** Everything the one-page window shows of the conductor's repo, read at once. */
@@ -647,6 +680,10 @@ export interface AlfredCancel {
  *   for a name not in the registry
  * - GET effort: EffortSetting. PUT effort {effort}: EffortSetting
  * - GET look: LookSetting. PUT look {look}: LookSetting
+ * - GET names: NamesSetting. PUT names {names: string[]}, the whole list: NamesSetting, as cleaned.
+ *   Spaces around a name, blanks, repeats (whatever the case), control and invisible characters go;
+ *   a comma parts two names. 400, saying which, for one over `NAME_LENGTH`, more than `MOST_NAMES`,
+ *   or Alfred. An empty list puts the starting names back
  * - GET `${ledgerReport}?window=7d|30d|all`: LedgerReport; 500 with the reader's error, naming
  *   the line, when the ledger can't be read
  * - GET `${ledgerResults}?window=7d|30d|all`: Results, the same ledger's; errors as ledgerReport's
@@ -706,6 +743,7 @@ export const ROUTES = {
   agents: "/settings/agents",
   effort: "/settings/effort",
   look: "/settings/look",
+  names: "/settings/names",
   ledgerReport: "/ledger/report",
   ledgerResults: "/ledger/results",
   conductorSync: "/conductor/sync",

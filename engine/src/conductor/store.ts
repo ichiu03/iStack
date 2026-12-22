@@ -16,6 +16,7 @@ import type {
   TicketState,
 } from "../api.ts";
 import type { ReviewResult } from "../review/result.ts";
+import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
 import { CI_TABLE, REVIEWS_MIGRATION, type ReviewStore, reviewStore } from "./review-rows.ts";
 import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
 
@@ -215,7 +216,7 @@ export interface PendingFix {
   review: ReviewResult;
 }
 
-export interface TicketStore extends ReviewStore, StartStore, AlfredStore {
+export interface TicketStore extends ReviewStore, StartStore, AlfredStore, NameStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
@@ -346,6 +347,7 @@ function connect(file: string): DatabaseSync {
     useWal(db);
     migrate(db, file);
     db.exec(ALFRED_TABLES);
+    db.exec(NAMES_TABLE);
     return db;
   } catch (error) {
     db.close();
@@ -455,6 +457,7 @@ export function openStore(file: string): TicketStore {
     ...reviews,
     ...starts,
     ...alfredStore(db),
+    ...nameStore(db),
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {

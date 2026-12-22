@@ -74,6 +74,8 @@ export interface ClaimTerms {
   usd: number;
   cap: number | null;
   unpaused?: boolean;
+  /** The names agents go by (NamesSetting), for a reviewer; none when no agent reviews. */
+  names?: readonly string[];
 }
 
 /**
@@ -86,7 +88,7 @@ export interface ClaimTerms {
 export function claimReview(
   store: TicketStore,
   review: NewReview,
-  { usd, cap, unpaused }: ClaimTerms,
+  { usd, cap, unpaused, names = [] }: ClaimTerms,
   now: Date,
 ): "claimed" | "busy" | "capped" {
   const { repo, number } = review;
@@ -98,6 +100,7 @@ export function claimReview(
     if (unpaused && store.reviewPause(repo) !== undefined) return "busy";
     if (cap !== null && store.spentSince(dayStart(now)) + usd > cap) return "capped";
     store.startReview(review, usd);
+    store.nameAgent(review, names);
     return "claimed";
   });
 }

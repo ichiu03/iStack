@@ -40,6 +40,8 @@ export interface ClaimInput {
   start?: string;
   /** The PR the ticket's next run would fix (pendingFix), as GitHub has it now; null for none. */
   pr?: FixedPr | null;
+  /** The names agents go by (NamesSetting); without them the run gets none. */
+  names?: readonly string[];
 }
 
 /** What a fix run needs to know of its PR: whether it is still open, and at which commit. */
@@ -252,7 +254,9 @@ export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, no
       return;
     }
     checkLimits(store, route?.agent as string, run.limits, now);
-    store.startAttempt(nextAttempt(store, ticket, run, now));
+    const next = nextAttempt(store, ticket, run, now);
+    store.startAttempt(next);
+    store.nameAgent(next, run.names ?? []);
     store.setState(repo, number, "running", now);
     claim = { attempt: store.attempts(repo, number).at(-1) as Attempt };
   });

@@ -20,6 +20,7 @@ import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
+import { readNames } from "../settings.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
@@ -466,10 +467,11 @@ export class Reviews {
     const ci = green ? "green" : "red";
     const asked = green ? this.#toAsk(settings.adapter) : { reviewer: NONE, trial: false };
     if (!asked || this.#running.size >= settings.concurrency) return;
-    const [limits, owner, context] = await Promise.all([
+    const [limits, owner, context, { names }] = await Promise.all([
       readRunLimits(registryFile),
       this.#deps.runner.owner(),
       this.#verdictContext(),
+      readNames(this.#deps.runner.deps.settingsFile),
     ]);
     const review: NewReview = {
       ...{ repo, number, head: pr.headRefOid, attempt: watched.attempt.attempt, pr: watched.pr },
@@ -481,7 +483,7 @@ export class Reviews {
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
     const { usd } = reviewBudget(settings, size);
-    const terms = { usd, cap: limits.daily_cap_usd, unpaused: !asked.trial };
+    const terms = { usd, cap: limits.daily_cap_usd, unpaused: !asked.trial, names };
     this.#claim({ ...watched, ...asked, ci, review, settings, context }, green ? terms : FREE);
   }
 

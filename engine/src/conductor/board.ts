@@ -1,6 +1,7 @@
 // The board: everything the one-page window shows of the conductor's repo, read at once, each ticket
 // with what it is for, its category and plain names (api.ts, Board).
 import {
+  type AgentTag,
   type Board,
   type BoardRun,
   type BoardTicket,
@@ -20,6 +21,7 @@ import { tail } from "../lines.ts";
 import { ticketBrief } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { agentChoices, prOf, waitingOn } from "./approval.ts";
+import type { AgentWork } from "./name-rows.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
 import { reviewsState, reviewView } from "./verdict.ts";
@@ -104,6 +106,21 @@ async function boardRun(
   return { attempt, log_tail, review, review_wait, model: modelName(attempt.model), ci };
 }
 
+/** Who builds and who reviews a ticket, or did, by the names they were given (BoardTicket). */
+function agentsOf(store: TicketStore, { repo, number }: TicketKey) {
+  const tag = (work: AgentWork | undefined, working: boolean): AgentTag | undefined => {
+    const name = work && store.agentName(work);
+    return name ? { name, working } : undefined;
+  };
+  const runs = store.attempts(repo, number);
+  const building = runs.at(-1)?.ended_at === null;
+  const built = building ? runs.at(-1) : runs.findLast((one) => one.outcome === "pr");
+  const open = store.openReviews().find((one) => one.repo === repo && one.number === number);
+  const last = store.latestReview(repo, number);
+  const stands = last && !last.stale && last.verdict !== "error" ? last : undefined;
+  return { builder: tag(built, building), reviewer: tag(open ?? stands, open !== undefined) };
+}
+
 /** What every ticket on the board is read with. */
 interface Reading {
   store: TicketStore;
@@ -133,6 +150,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     start: startView(store, ticket, now),
     run,
     pr: prOf(store, ticket),
+    ...agentsOf(store, ticket),
   };
   return [shown];
 }

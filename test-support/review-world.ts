@@ -7,7 +7,13 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { type ApprovalQueue, type EvidencePage, ROUTES, type Runs } from "../engine/src/api.ts";
+import {
+  type ApprovalQueue,
+  type Board,
+  type EvidencePage,
+  ROUTES,
+  type Runs,
+} from "../engine/src/api.ts";
 import { claudeCode } from "../engine/src/conductor/claude-adapter.ts";
 import { Reviews } from "../engine/src/conductor/reviews.ts";
 import { Runner } from "../engine/src/conductor/run.ts";
@@ -427,6 +433,7 @@ export async function reviewWorld(options: WorldOptions = {}) {
     /** The user's Review again, and their Resume reviews. */
     reviewAgain: () => post("/conductor/review-again", key),
     resume: () => post("/conductor/resume-reviews"),
+    board: () => get<Board>(ROUTES.conductorBoard),
     /** Everything In review shows, and whether automatic reviews are on. */
     shown: () => get<Runs>(ROUTES.conductorRuns),
     /** Dollars counted toward the daily cap so far. */
