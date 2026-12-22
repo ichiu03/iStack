@@ -102,20 +102,28 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     host.filed();
   }
 
+  /** Reads where he stands, unless a write overtakes it. */
   async function read(): Promise<void> {
     const began = writes;
     const before = JSON.stringify([now.state, now.away]);
+    let take: () => void;
     try {
       const next = await bridge.alfred();
-      if (began !== writes) return;
-      const lost = active(now.state) && next.phase === "idle";
-      accept(next);
-      if (lost) now.trouble = LOST;
+      take = () => acceptRead(next);
     } catch (error) {
-      if (began !== writes) return;
-      now.away = reason(refusal(error));
+      take = () => {
+        now.away = reason(refusal(error));
+      };
     }
+    if (began !== writes) return;
+    take();
     if (askNext() || JSON.stringify([now.state, now.away]) !== before) host.changed();
+  }
+
+  function acceptRead(next: AlfredState): void {
+    const lost = active(now.state) && next.phase === "idle";
+    accept(next);
+    if (lost) now.trouble = LOST;
   }
 
   /** One write, unless one is out. True once the engine has accepted it. */
