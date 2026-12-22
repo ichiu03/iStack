@@ -71,7 +71,7 @@ for (const look of LOOKS) {
     }) => {
       const s = await open({ look, issues: TICKETS });
       const press = (key: string) => s.page.keyboard.press(key);
-      const field = s.by(IDS.nameInput);
+      let field = s.by(IDS.nameInput);
       await s.by(IDS.openSettings).click();
       await expect.poll(() => list(s)).toEqual([...STARTING_NAMES]);
       await expect(s.by(IDS.startingNames)).toHaveCount(0);
@@ -96,6 +96,7 @@ for (const look of LOOKS) {
       await s.by(IDS.openSettings).click();
       await expect.poll(() => list(s)).toEqual([...STARTING_NAMES.slice(1), "Jas"]);
 
+      field = s.by(IDS.nameInput); // the new window's
       await s.by(IDS.startingNames).focus();
       await press("Enter");
       await expect.poll(() => list(s)).toEqual([...STARTING_NAMES]);

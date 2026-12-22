@@ -29,3 +29,8 @@ input {
     /* biome-ignore-end lint/complexity/noImportantStyles: it must win over every look's rules. */
   }
 }
+
+/* Scrolled into view when a save fails: not flush against the edge, where rounding clips it. */
+[role="alert"] {
+  scroll-margin-block: 12px;
+}
