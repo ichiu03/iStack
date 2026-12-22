@@ -1,7 +1,11 @@
 // A fake Alfred for the window: his routes' contract (engine/src/api.ts) over replies a test plans,
 // with no claude and no gh. Unit tests hand it to the window as its bridge and call `step` to let
-// him finish; e2e tests put it in front of a real engine (`serveAlfred`), where he steps by himself.
+// him finish; e2e tests put it in front of a real engine (`alfredWorld`), where he steps by himself.
+import { spawn } from "node:child_process";
+import { writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import type { AlfredBridge } from "../app/src/window/alfred.ts";
 import type {
   AlfredCancel,
@@ -12,17 +16,36 @@ import type {
   AlfredSend,
   AlfredState,
 } from "../engine/src/api.ts";
+import { ROUTES } from "../engine/src/api.ts";
+import { readRepo } from "../engine/src/registry.ts";
+import { issue, writeWorld } from "./github-fake.ts";
+import { engineHealth, freePort } from "./helpers.ts";
+import {
+  DOCS_TICKET,
+  engineEnv,
+  fakeRunGhBin,
+  REGISTRY,
+  type RunIssue,
+  runWorld,
+} from "./worker-fake.ts";
 
 /** What he comes back with after thinking. */
 export type Reply =
   { ask: string; choices?: string[] } | { drafts: AlfredDraft[] } | { fail: string };
 
 export function draft(title: string, more: Partial<AlfredDraft> = {}): AlfredDraft {
-  return {
+  const one = {
     ...{ title, goal: `${title}, so it helps.`, reasoning: "People asked for it.", number: null },
     done: [{ id: "C1", text: `${title} works`, check: "unit test" }],
-    ...{ body: `### Goal\n${title}`, ...more },
+    ...more,
   };
+  return { body: issueBody(one), ...one };
+}
+
+/** The issue the draft is filed as (.github/ISSUE_TEMPLATE/ticket.yml). */
+function issueBody({ goal, reasoning, done }: Omit<AlfredDraft, "body">): string {
+  const criteria = done.map(({ text, check }) => `- [ ] ${text}. Check: ${check}`).join("\n");
+  return `### Goal\n\n${goal}\n\n### Why\n\n${reasoning}\n\n### Done criteria\n\n${criteria}\n`;
 }
 
 const IDLE: AlfredState = {
@@ -160,11 +183,13 @@ export class FakeAlfred implements AlfredBridge {
 
 type Write = "alfredSend" | "alfredRevise" | "alfredFile" | "alfredCancel";
 const WRITES: Record<string, Write> = {
-  "/alfred/send": "alfredSend",
-  "/alfred/revise": "alfredRevise",
-  "/alfred/file": "alfredFile",
-  "/alfred/cancel": "alfredCancel",
+  [ROUTES.alfredSend]: "alfredSend",
+  [ROUTES.alfredRevise]: "alfredRevise",
+  [ROUTES.alfredFile]: "alfredFile",
+  [ROUTES.alfredCancel]: "alfredCancel",
 };
+
+const ENGINE = join(import.meta.dirname, "..", "dist", "engine", "src", "main.js");
 
 /** Long enough for a test to see him at work. */
 const STEP_MS = 400;
@@ -173,7 +198,7 @@ const STEP_MS = 400;
  * An engine with this Alfred: his routes answered here, everything else passed to the real engine
  * at `engineUrl`. The app takes it for the real one, whose health it passes on.
  */
-export async function serveAlfred(alfred: FakeAlfred, engineUrl: string, port: number) {
+async function serveAlfred(alfred: FakeAlfred, engineUrl: string, port: number) {
   const server: Server = createServer((req, res) => {
     const answered = req.url?.startsWith("/alfred")
       ? answer(alfred, req, res)
@@ -200,7 +225,7 @@ async function answer(alfred: FakeAlfred, req: IncomingMessage, res: ServerRespo
   const write = WRITES[req.url ?? ""];
   if (!write) return json(res, 200, await alfred.alfred());
   const state = await alfred[write](JSON.parse(await text(req)));
-  setTimeout(() => alfred.step(), STEP_MS);
+  void setTimeout(STEP_MS).then(() => alfred.step());
   return json(res, 200, state);
 }
 
@@ -209,4 +234,56 @@ async function forward(engineUrl: string, req: IncomingMessage, res: ServerRespo
   const headers = { "content-type": req.headers["content-type"] ?? "application/json" };
   const got = await fetch(`${engineUrl}${req.url}`, { method: req.method ?? "GET", headers, body });
   res.writeHead(got.status, { "content-type": "application/json" }).end(await got.text());
+}
+
+/**
+ * What the app needs to talk to this Alfred, in a temp world: a real engine on a fake GitHub that
+ * holds `issues`, synced and routed, with him in front of it at `port`. What he files or changes
+ * lands on that GitHub, as the engine's `file-drafts.sh` would put it there. `entry` is the engine
+ * to run: the app takes only one of its own build.
+ */
+export async function alfredWorld(issues: RunIssue[], settings = "", entry = ENGINE) {
+  const world = await runWorld();
+  const repo = await readRepo(REGISTRY);
+  const worldFile = join(world.dir, "world.json");
+  await fakeRunGhBin(world.bin, worldFile, world.prsFile, repo);
+  await writeWorld(worldFile, ...issues);
+  const enginePort = await freePort();
+  const env = engineEnv(world, enginePort);
+  await writeFile(join(world.dir, "settings"), settings);
+  const engine = spawn(process.execPath, [entry], { env, stdio: "ignore" });
+  const engineUrl = `http://127.0.0.1:${enginePort}`;
+  const post = (route: string, body: object) =>
+    fetch(`${engineUrl}${route}`, {
+      ...{ method: "POST", headers: { "content-type": "application/json" } },
+      body: JSON.stringify(body),
+    });
+  while (!(await engineHealth(enginePort))) {
+    if (engine.exitCode !== null) throw new Error(`the engine ended with ${engine.exitCode}`);
+    await setTimeout(50);
+  }
+  await post(ROUTES.conductorSync, {});
+  await post(ROUTES.conductorRoute, {});
+
+  const alfred = new FakeAlfred();
+  alfred.write = async ({ title, body, number }) => {
+    const known = issues.find((one) => one.number === number);
+    const written = known?.number ?? Math.max(0, ...issues.map((one) => one.number)) + 1;
+    if (known) Object.assign(known, { title, body });
+    else issues.push({ ...issue(written, DOCS_TICKET, { title }), body });
+    await writeWorld(worldFile, ...issues);
+    if (known) await post(ROUTES.conductorRequeue, { repo, number });
+    return written;
+  };
+  const port = await freePort();
+  const front = await serveAlfred(alfred, engineUrl, port);
+  return {
+    ...{ alfred, repo, port, issues },
+    env: { ...env, ISTACK_ENGINE_PORT: String(port) },
+    async close() {
+      engine.kill();
+      front.closeAllConnections();
+      await new Promise((done) => front.close(done));
+    },
+  };
 }
