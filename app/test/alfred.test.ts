@@ -576,14 +576,19 @@ test.each([
   expect(fake.sent("alfredSend").at(-1)).toEqual({ text: "Another" });
 });
 
+/** The request the engine holds was cancelled, once. */
+function expectCancelled() {
+  expect(fake.sent("alfredCancel")).toEqual([{ request: fake.state.request }]);
+  expect(shown.alfred.phase).toBe("cancelled");
+}
+
 test("Cancel pressed before the engine has answered cancels the request it started", async () => {
   const sending = hold("alfredSend");
   await say("Make search faster");
   await press({ do: "cancelAlfred" });
   expect(shown.alfred).toMatchObject({ status: "Cancelling…", canCancel: false });
   await sending.release();
-  expect(fake.sent("alfredCancel")).toEqual([{ request: fake.state.request }]);
-  expect(shown.alfred.phase).toBe("cancelled");
+  expectCancelled();
 });
 
 /** Cancel pressed while the engine still has the message. */
@@ -612,8 +617,7 @@ test("Cancel pressed during an answer that is refused still cancels that request
   await step();
   fake.state = { ...fake.state, question: { id: "q9", text: "On which device?", choices: [] } };
   await sayThenCancel("In a list");
-  expect(fake.sent("alfredCancel")).toEqual([{ request: fake.state.request }]);
-  expect(shown.alfred.phase).toBe("cancelled");
+  expectCancelled();
 });
 
 test("Cancel names the request on screen, not one read but not drawn yet", async () => {
