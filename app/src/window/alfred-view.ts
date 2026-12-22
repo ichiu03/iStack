@@ -1,0 +1,278 @@
+// What the bar and Alfred's panel show and say, worked out from where he stands. No state and no
+// engine calls: those are alfred.ts's.
+import type { AlfredPhase, AlfredState, TicketKey } from "../../../engine/src/api.ts";
+import type { AlfredView, BarView } from "./view.ts";
+
+/** A ticket the user sent back, whose change they are asked for. */
+export interface Revising {
+  ticket: TicketKey;
+  /** "#12" */
+  number: string;
+  /** How the request before it ended, when this one had to wait for that. */
+  after?: string | null;
+}
+
+/** A write on its way to the engine. */
+export type Pending = "send" | "file" | "cancel";
+
+/** Everything the bar and panel are drawn from. */
+export interface Now {
+  /** The bar's text. */
+  text: string;
+  /** Where the engine last said he stands; null until it has. */
+  state: AlfredState | null;
+  pending: Pending | null;
+  /** The user pressed Cancel while a send was on its way: it goes next. */
+  cancelling: boolean;
+  /** Asked for now, in place of the request the state is about. */
+  revising: Revising | null;
+  /** To be asked for once Alfred is free. */
+  next: Revising | null;
+  /** Why the user's last press didn't work. */
+  trouble: string | null;
+  /** Why Alfred can't be read at all. */
+  away: string | null;
+  hint: string | null;
+}
+
+/** What to press when a button can't start the Mac's dictation. */
+export const DICTATE_HINT =
+  "Press the microphone key, or Control twice, to dictate. " +
+  "Choose the shortcut in System Settings, Keyboard, Dictation.";
+
+const BUSY: readonly AlfredPhase[] = ["thinking", "filing"];
+const CANCELLABLE: readonly AlfredPhase[] = ["thinking", "asking", "drafted"];
+
+/** Alfred is on a request that hasn't ended. */
+export const active = (state: AlfredState | null) =>
+  state !== null && (cancellable(state) || state.phase === "filing");
+
+export const cancellable = (state: AlfredState | null) =>
+  state !== null && CANCELLABLE.includes(state.phase);
+
+/** Whether the user's text can go to him now. */
+export const canSend = (now: Now) =>
+  now.pending === null && now.text.trim() !== "" && !working(now);
+
+/** Whether the drafts can be filed now. */
+export const canFile = ({ state, pending, revising }: Now) =>
+  pending === null && !revising && state?.phase === "drafted" && state.version !== null;
+
+const working = ({ state, revising }: Now) =>
+  revising === null && state !== null && BUSY.includes(state.phase);
+
+export function barView(now: Now): BarView {
+  return {
+    text: now.text,
+    placeholder: placeholder(now),
+    busy: now.pending === "send" || now.pending === "file" || working(now),
+    canSend: canSend(now),
+    dictate: { label: "Dictate", hint: now.hint },
+  };
+}
+
+function placeholder({ state, revising }: Now): string {
+  if (revising) return asks(revising);
+  if (state?.phase === "asking") {
+    return state.question?.choices.length ? "Or answer in your own words" : "Type your answer";
+  }
+  if (state?.phase === "drafted") return "Say what to change, or file it";
+  return "Tell Alfred what you want";
+}
+
+const asks = ({ number }: Revising) => `What should change in ${number}?`;
+
+export function alfredView(now: Now): AlfredView {
+  const { state, revising, trouble } = now;
+  const shared = {
+    publicNote: publicNote(state),
+    canFile: canFile(now),
+    canCancel: canCancel(now),
+  };
+  if (revising) {
+    // His own question, asked here: the engine hears of the change once the user has said it.
+    const question = { id: `revise:${revising.number}`, from: "alfred" as const };
+    return {
+      ...{
+        phase: "asking",
+        status: status(now, revising.after ?? null),
+        choices: [],
+        drafts: [],
+        error: trouble,
+      },
+      messages: [{ ...question, text: asks(revising) }],
+      ...{ ...shared, fileLabel: "File it" },
+    };
+  }
+  return {
+    phase: state?.phase ?? "idle",
+    status: status(now, state && standing(state)),
+    messages: messages(state),
+    choices: state?.phase === "asking" ? (state.question?.choices ?? []) : [],
+    drafts: drafts(state),
+    error: trouble ?? failure(state),
+    ...{ ...shared, fileLabel: fileLabel(state) },
+  };
+}
+
+function canCancel({ state, pending, revising, cancelling }: Now): boolean {
+  if (pending === "send") return !cancelling;
+  return pending === null && (revising !== null || cancellable(state));
+}
+
+/** One line: what is on its way, else why he can't be read, else where he stands. */
+function status(now: Now, stands: string | null): string | null {
+  if (now.cancelling || now.pending === "cancel") return "Cancelling…";
+  if (now.pending === "send") return "Sending to Alfred…";
+  if (now.pending === "file") return "Filing on GitHub…";
+  // The trouble says it already.
+  if (now.away && !now.trouble) return now.away;
+  const later = now.next && `Next: what to change in ${now.next.number}.`;
+  return [stands, later].filter(Boolean).join(" ") || null;
+}
+
+const list = (numbers: number[]) => numbers.map((number) => `#${number}`).join(", ");
+
+/** Where the request stands, when its messages and drafts don't show it. */
+function standing(state: AlfredState): string | null {
+  const { phase, filed, revises, drafts } = state;
+  switch (phase) {
+    case "thinking":
+      return thinking(state);
+    case "filing":
+      return revises ? `Updating #${revises.number} on GitHub…` : "Filing on GitHub…";
+    case "filed":
+      return done(state);
+    case "cancelled":
+      return filed.length ? `Cancelled. Already filed: ${list(filed)}.` : "Cancelled.";
+    case "drafted":
+    case "failed":
+      return filed.length ? partly(filed, drafts.length - filed.length) : null;
+    default:
+      return null;
+  }
+}
+
+function thinking({ drafts, revises }: AlfredState): string {
+  if (drafts.length) return "Alfred is changing the drafts…";
+  return revises ? `Alfred is working on #${revises.number}…` : "Alfred is reading the code…";
+}
+
+/** "2 tickets filed: #14, #15", or that the ticket sent back is changed. */
+function done({ revises, filed }: AlfredState): string {
+  if (revises) return `#${revises.number} is updated on GitHub.`;
+  return `${filed.length} ${filed.length === 1 ? "ticket" : "tickets"} filed: ${list(filed)}`;
+}
+
+function partly(filed: number[], left: number): string {
+  const rest = left > 0 ? ` ${left} still to file.` : "";
+  return `Filed so far: ${list(filed)}.${rest}`;
+}
+
+/** The conversation, ending with the open question if the engine's messages don't. */
+function messages(state: AlfredState | null): AlfredView["messages"] {
+  if (!state) return [];
+  const { phase, question } = state;
+  const said = state.messages.map(({ from, text }) => ({ from, text }));
+  const last = said.at(-1);
+  const asked = last?.from === "alfred" && last.text.includes(question?.text ?? "");
+  if (phase === "asking" && question && !asked) said.push({ from: "alfred", text: question.text });
+  return said.map((one, i) => ({ id: `${state.request}:${i}`, ...one }));
+}
+
+const drafts = (state: AlfredState | null): AlfredView["drafts"] =>
+  (state?.drafts ?? []).map(({ title, goal, reasoning, done }, i) => ({
+    ...{ id: `${state?.request}:${i}`, title, goal, reasoning },
+    done: done.map(({ id, text, check }) => ({ id, text, check })),
+  }));
+
+/** Why he failed, or why the last filing did. */
+function failure(state: AlfredState | null): string | null {
+  if (state?.phase === "failed") return state.error ?? "Alfred stopped before he was done.";
+  return state?.phase === "drafted" ? state.error : null;
+}
+
+/** How an ended request ended. */
+export const ending = (state: AlfredState | null) => state && (failure(state) ?? standing(state));
+
+function fileLabel(state: AlfredState | null): string {
+  if (!state) return "File it";
+  if (state.revises) return `Update #${state.revises.number}`;
+  const left = state.drafts.length - state.filed.length;
+  if (state.filed.length && left > 0) return `File the other ${left}`;
+  return left > 1 ? `File all ${left}` : "File it";
+}
+
+function publicNote(state: AlfredState | null): string | null {
+  if (!state?.public_repo) return null;
+  const what = state.drafts.length > 1 ? "these tickets" : "this ticket";
+  return `This repo is public: anyone can read ${state.drafts.length ? what : "what is filed"}.`;
+}
+
+/** A failed call: the engine's status and its own words, both null when it didn't answer. */
+export interface Refusal {
+  status: number | null;
+  words: string | null;
+}
+
+/** Reads what engine-client.ts throws ("Engine answered 409: {"error": …}"), as IPC wraps it. */
+export function refusal(error: unknown): Refusal {
+  const text = error instanceof Error ? error.message : String(error);
+  const [, status, body] = /Engine answered (\d+): ([\s\S]*)$/.exec(text) ?? [];
+  if (!status) return { status: null, words: null };
+  try {
+    const words = (JSON.parse(body ?? "") as { error?: unknown }).error;
+    return { status: Number(status), words: typeof words === "string" && words ? words : null };
+  } catch {
+    return { status: Number(status), words: null };
+  }
+}
+
+const sentence = (words: string) =>
+  `${words.charAt(0).toUpperCase()}${words.slice(1).replace(/[.\s]+$/, "")}.`;
+
+/** The engine's answer to a route it doesn't have. */
+const NO_ROUTE = "not found";
+
+/** Why Alfred can't be read or didn't take a press, in plain words. */
+export function reason({ status, words }: Refusal): string {
+  if (status === null) return "Can't reach Alfred: the engine isn't answering.";
+  if (status === 404 && (!words || words === NO_ROUTE)) return "Alfred isn't available yet.";
+  if (status === 503) return `Alfred can't work right now.${words ? ` ${sentence(words)}` : ""}`;
+  return words ? sentence(words) : "Something went wrong on Alfred's side.";
+}
+
+/** What to tell the user when a press didn't work. */
+export function troubleWith(kind: Pending, why: string, unanswered: boolean): string {
+  if (kind === "send") return `${why} Your message wasn't sent.`;
+  if (kind === "cancel") return `${why} Nothing was cancelled.`;
+  // It may have been filed all the same, if only the answer was lost.
+  return unanswered ? `${why} It's safe to press it again: nothing is filed twice.` : why;
+}
+
+/** Whether he stands somewhere else `now`: another request, phase, question or version. */
+export const moved = (before: AlfredState | null, now: AlfredState) =>
+  JSON.stringify(place(before)) !== JSON.stringify(place(now));
+
+const place = (state: AlfredState | null) => [
+  state?.request ?? null,
+  state?.phase ?? "idle",
+  state?.question?.id ?? null,
+  state?.version ?? null,
+];
+
+/** What is different `now` from what the user saw; null when nothing is. */
+export function whatChanged(saw: AlfredState | null, now: AlfredState): string | null {
+  if (!moved(saw, now)) return null;
+  if (now.request !== (saw?.request ?? null)) {
+    return active(now)
+      ? "Alfred is on another request now, shown here."
+      : "That request has ended.";
+  }
+  if (now.phase === "filed") return "This was filed already.";
+  if (now.phase === "filing") return "This is being filed already.";
+  if (now.phase === "cancelled") return "This was cancelled already.";
+  if (now.phase === "drafted") return "The drafts have changed. Read them again first.";
+  if (now.phase === "asking") return "Alfred has moved on to another question.";
+  return "Alfred has moved on since.";
+}
