@@ -4,15 +4,8 @@
 // fonts are in app/static/looks/kitchen/.
 import type { Category } from "../../../engine/src/api.ts";
 import { type Child, h, type VNode } from "../window/h.ts";
-import {
-  type Act,
-  type Card,
-  type Group,
-  IDS,
-  type LookModule,
-  type Panel,
-  type View,
-} from "../window/view.ts";
+import type { Act, Card, Group, LookModule, Panel, View } from "../window/view.ts";
+import { IDS } from "../window/view.ts";
 import { drawBar, drawPanel } from "./kitchen-panels.ts";
 import { art, button } from "./kitchen-parts.ts";
 import { drawTicket } from "./kitchen-ticket.ts";
