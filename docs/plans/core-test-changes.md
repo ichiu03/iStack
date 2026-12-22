@@ -11,6 +11,7 @@ and `layout` find things only by the ids in `app/src/window/view.ts` and run onc
 |---|---|
 | `app/test/engine-client.test.ts`: returns the ledger report, or the reader's error instead of throwing | The window reads `GET /ledger/results` now, so it checks `getResults`, which throws the reader's error like the other calls. |
 | `app/test/evidence-links.test.ts`: are the page's own links, only those of its repo | The window shows no evidence page, so the links it may open are its board's pull requests, still only on its repo. The `isRepoLink` cases are unchanged. |
+| `engine/test/conductor-route.test.ts`: answers 500 with gh's error when gh fails | The window shows this message, so the engine now says it in plain words. The test checks five kinds of failure, and that gh's own words are in the log. |
 | `engine/test/conductor-routing.test.ts`: upgrades a v1 store: keeps its tickets and adds routes | The store has one new migration, so the count it expects is 7, not 6. |
 
 ## Removed, and what covers each now
