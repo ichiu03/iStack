@@ -10,6 +10,7 @@ import {
   type Group,
   IDS,
   type LookModule,
+  type Panel,
   type View,
 } from "../window/view.ts";
 import { drawBar, drawPanel } from "./kitchen-panels.ts";
@@ -61,11 +62,14 @@ function drawRail({ status, notice }: View, act: Act): Child[] {
     notice &&
       h(
         "div",
-        { key: "notice", "data-testid": IDS.notice, "data-tone": notice.tone, class: "k-notice" },
-        h("p", { class: "k-clip", role: "status", title: notice.text }, notice.text),
+        {
+          ...{ key: "notice", "data-testid": IDS.notice, class: "k-notice" },
+          ...{ "data-tone": notice.tone, "data-long": notice.text.length > 90 },
+        },
+        h("p", { role: "status", title: notice.text }, h("span", { class: "k-clip" }, notice.text)),
         notice.action !== null &&
           button(IDS.noticeAction, notice.action, () => act({ do: "notice" }), {
-            class: "k-notice-act",
+            ...{ key: notice.action, class: "k-notice-act" },
           }),
       ),
   ];
@@ -87,6 +91,9 @@ const EMPTY: Record<Category, string> = {
 /** The most slips a station shows whole; with more they become rows that scroll. */
 const WHOLE: Record<Category, number> = { needs_yes: 3, working: 1, ready: 1, shipped: 0 };
 
+/** The panels that cover every station while they are open. */
+const BOARDS = new Set<Panel | null>(["results", "log"]);
+
 function drawGroup(group: Group, view: View, act: Act): VNode {
   const { category, label, count, cards } = group;
   const fit = cards.length > WHOLE[category] ? "rows" : "whole";
@@ -95,6 +102,7 @@ function drawGroup(group: Group, view: View, act: Act): VNode {
     {
       ...{ key: category, class: "k-group", "aria-label": label },
       ...{ "data-testid": IDS.group, "data-category": category, "data-busy": cards.length > 0 },
+      inert: BOARDS.has(view.panel), // or Tab would walk through what the board hides
     },
     h(
       "h2",

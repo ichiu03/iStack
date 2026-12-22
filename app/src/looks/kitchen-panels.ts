@@ -1,6 +1,6 @@
 // The kitchen look's bar and the panels over it: Alfred, the results, a log and settings. Markup only.
 import type { Effort, Look, ReportWindow } from "../../../engine/src/api.ts";
-import type { Child, VNode } from "../window/h.ts";
+import type { Child, Props, VNode } from "../window/h.ts";
 import { h } from "../window/h.ts";
 import {
   type Act,
@@ -119,10 +119,9 @@ function drawLog(log: View["log"]): VNode {
 
 function drawAlfred(alfred: AlfredView, act: Act): Child[] {
   const { phase, messages, drafts } = alfred;
-  const last = messages.at(-1);
-  // His newest words lead; what came before them goes above, or under the drafts to read first.
-  const said = last?.from === "alfred" ? last : null;
-  const before = (said ? messages.slice(0, -1) : messages).map(drawMessage);
+  // Over drafts, only what they answer: the user's last words on. What came before goes under them.
+  const asked = messages.findLastIndex((message) => message.from === "user");
+  const newest = drafts.length > 0 ? Math.max(asked, 0) : 0;
   return [
     art("k-alfred"),
     h(
@@ -134,10 +133,9 @@ function drawAlfred(alfred: AlfredView, act: Act): Child[] {
       h(
         "div",
         { class: "k-talk-lines" },
-        drafts.length === 0 && before,
-        said && drawMessage(said),
+        messages.slice(newest).map(drawMessage),
         drafts.map(drawDraft),
-        drafts.length > 0 && before,
+        messages.slice(0, newest).map(drawMessage),
       ),
     ),
     drawAnswers(alfred, act),
@@ -156,22 +154,26 @@ function drawMessage({ id, from, text }: AlfredView["messages"][number]): VNode 
 /** Always in sight under the talk: what he is doing or what went wrong, and what the user can press. */
 function drawAnswers(alfred: AlfredView, act: Act): VNode {
   const { phase, status, error, choices: answers, canFile, fileLabel, publicNote } = alfred;
+  // Every one has a key: a refresh must never turn a focused Cancel into "File it".
+  const line = (testid: string, text: string | null, more: Props) =>
+    text !== null && h("p", { key: testid, "data-testid": testid, ...more }, text);
   return h(
     "div",
     { key: "answers", class: "k-answers", "data-phase": phase },
-    status !== null &&
-      h("p", { "data-testid": IDS.alfredStatus, class: "k-alfred-status", role: "status" }, status),
-    error !== null &&
-      h("p", { "data-testid": IDS.alfredError, class: "k-error", role: "alert" }, error),
-    publicNote !== null && h("p", { "data-testid": IDS.publicNote, class: "k-public" }, publicNote),
+    line(IDS.alfredStatus, status, { class: "k-alfred-status", role: "status" }),
+    line(IDS.alfredError, error, { class: "k-error", role: "alert" }),
+    line(IDS.publicNote, publicNote, { class: "k-public" }),
     answers.map((choice) =>
       button(IDS.answer, choice, () => act({ do: "answer", choice }), {
         ...{ key: `answer ${choice}`, class: "k-answer" },
       }),
     ),
-    canFile && button(IDS.file, fileLabel, () => act({ do: "file" }), { class: "k-go" }),
+    canFile &&
+      button(IDS.file, fileLabel, () => act({ do: "file" }), { key: "file", class: "k-go" }),
     alfred.canCancel &&
-      button(IDS.cancel, "Cancel", () => act({ do: "cancelAlfred" }), { class: "k-soft k-cancel" }),
+      button(IDS.cancel, "Cancel", () => act({ do: "cancelAlfred" }), {
+        ...{ key: "cancel", class: "k-soft" },
+      }),
   );
 }
 

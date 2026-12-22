@@ -66,6 +66,7 @@
   --shelf: calc(262px + (100% - 800px) * 0.3);
   --right: calc(43% + 28px);
   --floor: 168px;
+  --over-bar: 102px;
   --slip: "Kitchen Slip", "Avenir Next Condensed", "Arial Narrow", sans-serif;
   zoom: clamp(0.86, min(100vh / 800px, 100vw / 1222px), 2);
   position: fixed;
@@ -222,16 +223,19 @@
 [data-look="kitchen"] .k-notice {
   position: absolute;
   z-index: 5;
-  top: 21px;
+  top: 0;
   right: 0;
   left: calc(var(--right) + 206px);
-  height: 40px;
+  height: 61px;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: flex-end;
   gap: 12px;
 }
 [data-look="kitchen"] .k-notice p {
+  min-height: 38px;
+  display: flex;
+  align-items: center;
   padding: 2px 12px;
   border-radius: 5px;
   background: #fff0cd;
@@ -239,6 +243,17 @@
   font-size: 16px;
   line-height: 18px;
   font-weight: 700;
+}
+[data-look="kitchen"] .k-notice .k-clip {
+  -webkit-line-clamp: 3;
+}
+[data-look="kitchen"] .k-notice[data-long] p {
+  margin-bottom: -1px;
+  padding-block: 0;
+}
+[data-look="kitchen"] .k-notice[data-long] .k-clip {
+  -webkit-line-clamp: 4;
+  font: 700 15px / 15px var(--slip);
 }
 [data-look="kitchen"] .k-notice[data-tone="error"] p {
   color: #6d1508;
@@ -447,6 +462,11 @@
 [data-look="kitchen"] [aria-current="true"] .k-slip-paper {
   box-shadow: 0 0 0 4px #ffd65a;
 }
+[data-look="kitchen"] .k-slip[aria-current="true"]:focus-visible {
+  outline-color: #fff;
+  outline-offset: 9px;
+  box-shadow: 0 0 0 9px #1c1512;
+}
 [data-look="kitchen"] [data-fit="whole"] .k-slip-paper {
   min-height: 148px;
 }
@@ -467,13 +487,17 @@
 }
 [data-look="kitchen"] :where([data-category="needs_yes"]) [data-fit="whole"] .k-slip-paper {
   min-height: 174px;
-  grid-template-rows: 46px 1fr auto;
+  grid-template-rows: 50px 1fr auto;
   background: linear-gradient(200deg, #fffefa, #f6f2e9) #f6f2e9;
 }
 [data-look="kitchen"] [data-fit="rows"] .k-slip:focus-visible {
   z-index: 1;
   outline-offset: 2px;
   box-shadow: 0 0 0 2px #1c1512;
+}
+[data-look="kitchen"] [data-fit="rows"] .k-slip[aria-current="true"]:focus-visible {
+  outline: 4px solid #1c1512;
+  outline-offset: -4px;
 }
 [data-look="kitchen"] [data-category="needs_yes"] [data-fit="whole"] .k-slip {
   transform: rotate(-0.7deg);
@@ -499,11 +523,18 @@
 [data-look="kitchen"] .k-slips[data-fit="whole"] .k-slip:hover {
   filter: drop-shadow(-7px 14px 10px rgb(0 20 15 / 0.6));
 }
+[data-look="kitchen"] :where([data-category="ready"]) [data-fit="whole"] .k-slip-title {
+  -webkit-line-clamp: 2;
+}
 [data-look="kitchen"] :where([data-category="ready"]) [data-fit="whole"] .k-slip-paper {
   background: linear-gradient(#fffdf0, #fff5d9) #fff5d9;
 }
 
-/* The rows */
+/* The rows. Their scrollbar is light, to stand out on the tiles. */
+[data-look="kitchen"] .k-slips::-webkit-scrollbar-thumb {
+  border-color: #1c1512;
+  background: #f4f7f6 padding-box;
+}
 [data-look="kitchen"] .k-slips[data-fit="rows"] {
   min-height: 0;
   margin: 0 -5px;
@@ -570,6 +601,7 @@
 [data-look="kitchen"]
   :is(.k-stove, .k-flame, .k-steam, .k-lamp, .k-dish, .k-beam, .k-glow, .k-spike) {
   position: absolute;
+  z-index: 1;
   left: 50%;
   background: center / 100% 100% no-repeat;
 }
@@ -621,6 +653,7 @@
   clip-path: polygon(28.7% 0, 71.3% 0, 100% 100%, 0 100%);
 }
 [data-look="kitchen"] .k-glow {
+  z-index: 0;
   bottom: 40px;
   width: 660px;
   height: 570px;
@@ -791,17 +824,11 @@
 [data-look="kitchen"] .k-done-text {
   flex: 1;
 }
-[data-look="kitchen"] .k-done-text > span:first-child {
-  margin-right: 10px;
-}
 [data-look="kitchen"] .k-check {
   display: block;
   color: #5b4d43;
   font-size: 15px;
   line-height: 18px;
-}
-[data-look="kitchen"] .k-done .k-check {
-  display: inline-block;
 }
 [data-look="kitchen"] .k-proof {
   flex: 0 1 auto;
@@ -1094,26 +1121,30 @@
 }
 [data-look="kitchen"] .k-hint {
   position: absolute;
-  top: 100%;
-  right: 24px;
-  max-width: 90%;
-  padding: 0 10px;
-  border-radius: 6px;
-  background: #2c3734;
+  right: 12px;
+  bottom: calc(100% + 11px);
+  width: max-content;
+  max-width: 440px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  background: #1c1512;
   color: #fffaf0;
   font-size: 15px;
-  line-height: 22px;
-  text-align: right;
+  line-height: 20px;
+  text-wrap: balance;
 }
 
-/* The panels over it all */
+/* The panels over it all. They make room for the dictation hint, which hangs over the bar. */
+[data-look="kitchen"] .k-room:has(.k-hint) {
+  --over-bar: 178px;
+}
 [data-look="kitchen"] .k-panel {
   position: absolute;
   z-index: 9;
-  bottom: 102px;
+  bottom: var(--over-bar);
   display: flex;
   flex-direction: column;
-  max-height: calc(100% - 102px - 70px);
+  max-height: calc(100% - var(--over-bar) - 70px);
   background: #fffefa;
 }
 [data-look="kitchen"] .k-panel-head {
@@ -1261,7 +1292,7 @@
   font-size: 16px;
   line-height: 21px;
 }
-[data-look="kitchen"] .k-message[data-from="alfred"]:last-of-type {
+[data-look="kitchen"] .k-message[data-from="alfred"]:last-of-type:not(.k-draft ~ *) {
   font-size: 23px;
   font-weight: 800;
   line-height: 29px;
@@ -1319,7 +1350,7 @@
   z-index: 6;
   top: 66px;
   right: -8px;
-  bottom: 118px;
+  bottom: calc(var(--over-bar) + 16px);
   left: calc(var(--right) - 8px);
   max-height: none;
   padding: 20px 32px;
@@ -1431,6 +1462,18 @@
     monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* What the keyboard is on is never hidden: the ticket comes over these two panels while it has the
+   focus, still under the rail, and they go behind the stations' slips while one of those has it. */
+[data-look="kitchen"] .k-ticket:has(:focus-visible) {
+  z-index: 10;
+  clip-path: inset(8px -40px -50px);
+}
+[data-look="kitchen"]
+  .k-stage:has(.k-group :focus-visible)
+  > .k-panel:is([data-panel="alfred"], [data-panel="settings"]) {
+  z-index: 2;
 }
 
 /* All the motion there is, and none for anyone who asked for less */
