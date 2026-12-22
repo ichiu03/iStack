@@ -22,6 +22,7 @@ export const OPENER: Record<Panel, string> = {
   results: byTestId(IDS.openResults),
   settings: byTestId(IDS.openSettings),
   log: byTestId(IDS.openLog),
+  report: byTestId(IDS.openReport),
 };
 
 export interface Focus {

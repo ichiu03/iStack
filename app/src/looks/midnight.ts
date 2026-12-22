@@ -14,6 +14,7 @@ import { dial, icon, light } from "./midnight-art.ts";
 import { page, sheet } from "./midnight-panels.ts";
 import { button } from "./midnight-parts.ts";
 import { ticketPage } from "./midnight-ticket.ts";
+import { openReport } from "./report-parts.ts";
 
 /** One line of the list and its notch on the rim; the light finds the notch that is `lit`. */
 const row = (key: string, lit: boolean, inside: VNode): VNode =>
@@ -130,7 +131,8 @@ const stage = (view: View, act: Act): VNode => {
   );
 };
 
-const bar = ({ bar: view, alfred, panel }: View, act: Act): VNode => {
+const bar = (all: View, act: Act): VNode => {
+  const { bar: view, alfred, panel } = all;
   const toggle = (which: Panel) => () => act({ do: "panel", panel: which });
   return h(
     "form",
@@ -173,6 +175,7 @@ const bar = ({ bar: view, alfred, panel }: View, act: Act): VNode => {
       { key: "mic", "aria-label": view.dictate.label, title: view.dictate.label },
       icon("mic"),
     ),
+    openReport(all, act, "soft round", icon("report")),
     button(
       IDS.openSettings,
       "soft round",

@@ -39,6 +39,13 @@ export type Intent =
   /** Puts the starting names back. */
   | { do: "startingNames" }
   | { do: "syncNow" }
+  /** Asks for a new report of what the user missed. */
+  | { do: "makeReport" }
+  /** From the report: leaves it for a ticket on the board. */
+  | { do: "showTicket"; ticket: string }
+  /** From the report: a page on GitHub, one of its own links. */
+  | { do: "openLink"; link: string }
+  | { do: "resumeReviews" }
   /** Every keystroke in the bar: the core keeps the text. */
   | { do: "type"; text: string }
   /** Sends the bar's text to Alfred: a request, an answer, or a change to his drafts. */
@@ -51,7 +58,7 @@ export type Intent =
 /** What the core does for each intent. */
 export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
 
-export type Panel = "alfred" | "results" | "settings" | "log";
+export type Panel = "alfred" | "results" | "settings" | "log" | "report";
 
 export type TicketAction =
   "approve" | "sendBack" | "undo" | "run" | "tryAgain" | "reviewAgain" | "openPr";
@@ -71,6 +78,7 @@ export interface View {
   alfred: AlfredView;
   results: ResultsView;
   settings: SettingsView;
+  report: ReportPanelView;
   /** The selected ticket's full log, while the log panel is open. */
   log: { title: string; text: string } | null;
 }
@@ -223,7 +231,7 @@ export interface Figure {
 
 export interface SettingsView {
   looks: Option[];
-  /** Voice mode and each agent. */
+  /** Voice mode, merging by itself and each agent. */
   toggles: { id: string; label: string; hint: string | null; on: boolean; disabled: boolean }[];
   efforts: Option[];
   names: NamesView;
@@ -244,6 +252,71 @@ export interface NamesView {
   canAdd: boolean;
   /** Why the last change wasn't made. */
   error: string | null;
+}
+
+/** "What you missed": the button that opens it, and the panel. All its text is text only. */
+export interface ReportPanelView {
+  /** Its button's accessible name: "What you missed", and that there is a new one. */
+  label: string;
+  /** There is one the user hasn't seen, with news in it: its button wears a "New" mark. */
+  isNew: boolean;
+  /** What is being waited for, while a report is made; there is no `report` then. */
+  waiting: string | null;
+  /** Why a new one couldn't be made; an older `report` may still be there. */
+  error: string | null;
+  report: ReportView | null;
+}
+
+export interface ReportView {
+  id: string;
+  /** Its one line. */
+  summary: string;
+  /** "From Dec 20, 6:00 PM to Dec 21, 9:14 AM". */
+  period: string;
+  /** What in it may be out of date, and why; else null. */
+  stale: string | null;
+  /** In the order to read them; none is empty. */
+  groups: ReportGroup[];
+  /** The money spent; null in a report without news. */
+  spent: string | null;
+}
+
+export interface ReportGroup {
+  id: "waiting" | "merged" | "shipped" | "stopped" | "working";
+  label: string;
+  entries: ReportEntry[];
+}
+
+export interface ReportEntry {
+  /** Unique in the report. */
+  id: string;
+  /** "#12" */
+  number: string;
+  title: string;
+  /** Beside the title: "Run failed, Dec 21, 9:14 AM"; null for none. */
+  tag: string | null;
+  /** What the user is to do; only on what waits for them. */
+  todo: string | null;
+  /** Why it is there. */
+  why: string | null;
+  notes: string[];
+  /** What a merge went by, folded away until the user opens it. */
+  proof: ReportProof | null;
+  buttons: ReportButton[];
+}
+
+export interface ReportProof {
+  done: { id: string; text: string; proved: boolean; proof: string }[];
+  /** The review's summary, then what it found. */
+  review: string[];
+  notes: string[];
+}
+
+export interface ReportButton {
+  id: "ticket" | "pr" | "issue" | "resume";
+  /** Says which ticket or pull request, as it is read without its entry. */
+  label: string;
+  intent: Intent;
 }
 
 /**
@@ -302,6 +375,10 @@ export const IDS = {
   /** Beside the microphone; `aria-expanded`. */
   openSettings: "bar-settings",
   send: "bar-send",
+  /** In the bar; `aria-expanded`. Its accessible name says when there is a new report. */
+  openReport: "bar-report",
+  /** On it, while there is a new one. */
+  reportNew: "bar-report-new",
   /** Opens the results; on or in the Shipped group. */
   openResults: "open-results",
   /** Reopens Alfred's panel; shown whenever his phase isn't "idle". */
@@ -335,4 +412,23 @@ export const IDS = {
   namesError: "settings-names-error",
   sync: "settings-sync",
   settingsError: "settings-error",
+  /** Makes a new one; disabled while it is being made. */
+  makeReport: "report-make",
+  /** role="status". */
+  reportWaiting: "report-waiting",
+  /** role="alert". */
+  reportError: "report-error",
+  /** The report itself, which scrolls in its panel. */
+  report: "report",
+  reportSummary: "report-summary",
+  reportStale: "report-stale",
+  /** With `data-id`; holds its entries. */
+  reportGroup: "report-group",
+  reportEntry: "report-entry",
+  reportTodo: "report-todo",
+  /** The <summary> of a merge's proof, with `data-id`, its entry's. */
+  reportProof: "report-proof",
+  /** With `data-id`, its entry's and the button's. */
+  reportButton: "report-button",
+  reportSpent: "report-spent",
 } as const;

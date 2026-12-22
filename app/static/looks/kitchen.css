@@ -1461,7 +1461,8 @@
 }
 
 /* The board: the results, and a log */
-[data-look="kitchen"] .k-panel:is([data-panel="results"], [data-panel="log"]) {
+[data-look="kitchen"]
+  .k-panel:is([data-panel="results"], [data-panel="log"], [data-panel="report"]) {
   z-index: 6;
   top: 66px;
   right: -8px;
@@ -1477,7 +1478,9 @@
     -12px 20px 34px rgb(0 16 12 / 0.65),
     inset 0 0 0 2px #5b2410;
 }
-[data-look="kitchen"] :is([data-panel="results"], [data-panel="log"]) .k-close:hover:enabled {
+[data-look="kitchen"]
+  :is([data-panel="results"], [data-panel="log"], [data-panel="report"])
+  .k-close:hover:enabled {
   background: #46564f;
 }
 [data-look="kitchen"] [data-panel="results"] .k-options {
@@ -1578,6 +1581,131 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* --- What you missed --- the board again, with an order slip pinned to it for each ticket. */
+[data-look="kitchen"] [data-panel="report"] .k-panel-head {
+  gap: 10px;
+}
+[data-look="kitchen"] [data-panel="report"] .k-panel-head h2 {
+  flex: 1;
+}
+[data-look="kitchen"] [data-panel="report"] .k-panel-head .k-soft {
+  border-color: #fffaf0;
+  color: #fffaf0;
+}
+[data-look="kitchen"] [data-panel="report"] .k-panel-head .k-soft:hover:enabled {
+  background: #46564f;
+}
+[data-look="kitchen"] .k-report {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px -18px 0 -4px;
+}
+[data-look="kitchen"] .k-report .report-list {
+  padding: 4px 18px 4px 4px;
+}
+[data-look="kitchen"] :is(.report-summary, .report-wait) {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 27px;
+}
+[data-look="kitchen"] .report-wait {
+  padding: 14px 4px;
+}
+[data-look="kitchen"] .report-period {
+  color: #d5dedb;
+}
+[data-look="kitchen"] .report-error {
+  flex: none;
+  margin-right: 18px;
+}
+[data-look="kitchen"] :is(.report-error, .report-stale) {
+  padding: 8px 14px;
+  border-left: 6px solid #cf3520;
+  background: #fde3d8;
+  color: #4d1207;
+  font-weight: 600;
+}
+[data-look="kitchen"] .report-stale {
+  margin-top: 10px;
+  border-color: #b77400;
+  background: #fff0cd;
+  color: #2a1a00;
+}
+[data-look="kitchen"] .report-group h3 {
+  margin: 18px 0 8px;
+  color: #ffcf4d;
+  font-size: 19px;
+  font-weight: 800;
+}
+[data-look="kitchen"] .report-count {
+  margin-left: 6px;
+  color: #fffaf0;
+}
+[data-look="kitchen"] .report-entry {
+  padding: 12px 16px 14px;
+  border-top: 7px solid #8d9a96;
+  background: #fffdf6;
+  color: #221a15;
+}
+[data-look="kitchen"] .report-entry + .report-entry {
+  margin-top: 10px;
+}
+[data-look="kitchen"] .report-waiting .report-entry {
+  border-color: #cf3520;
+}
+[data-look="kitchen"] .report-merged .report-entry {
+  border-color: #3d8a2c;
+}
+[data-look="kitchen"] .report-shipped .report-entry {
+  border-color: #7fc4f5;
+}
+[data-look="kitchen"] .report-working .report-entry {
+  border-color: #ffb52e;
+}
+[data-look="kitchen"] .report-title {
+  font: 800 22px / 25px var(--slip);
+}
+[data-look="kitchen"] .report-title b {
+  color: #a5240f;
+}
+[data-look="kitchen"] .report-tag {
+  color: #5b4d43;
+  font-size: 15px;
+}
+[data-look="kitchen"] .report-todo {
+  font-weight: 800;
+}
+[data-look="kitchen"] .report-proof summary {
+  font-weight: 700;
+}
+[data-look="kitchen"] .report-done {
+  margin-top: 6px;
+}
+[data-look="kitchen"] .report-done span {
+  color: #22601a;
+  font-size: 15px;
+}
+[data-look="kitchen"] .report-done[data-proved="false"] span {
+  color: #a5240f;
+}
+[data-look="kitchen"] .report-spent {
+  margin-top: 18px;
+  font-weight: 600;
+}
+[data-look="kitchen"] .report-new {
+  padding: 0 7px;
+  border-radius: 9px;
+  background: #b42a17;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 18px;
+}
+/* --- end of what you missed --- */
 
 /* What the keyboard is on is never hidden: the ticket comes over these two panels while it has the
    focus, still under the rail, and they go behind the stations' slips while one of those has it. */

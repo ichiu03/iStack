@@ -1,5 +1,6 @@
 // The results and settings panels' part of the View.
 import type {
+  AutoMergeSetting,
   Effort,
   Look,
   ReportWindow,
@@ -75,7 +76,14 @@ const VOICE: Record<VoiceSetting, string> = {
   ...{ on: "On: Alfred asks in plain text, for listening", off: BUTTONS, unset: BUTTONS },
 };
 
-function toggles({ voice, agents, saving, board }: State): SettingsView["toggles"] {
+const MERGES =
+  "Merges what passed every check and the review. High-risk tickets, and ones that need the tests-approved label, still wait for you";
+
+/** Who merges; while the engine merges nothing though it may, why. */
+const mergeHint = ({ auto_merge, held }: AutoMergeSetting): string =>
+  auto_merge === "on" ? (held ?? MERGES) : "You merge each pull request";
+
+function toggles({ voice, autoMerge, agents, saving, board }: State): SettingsView["toggles"] {
   const connected = new Set(board?.choices.map((choice) => choice.agent));
   const hint = (name: string, on: boolean) => {
     if (!on) return "Off: gets no work";
@@ -85,6 +93,10 @@ function toggles({ voice, agents, saving, board }: State): SettingsView["toggles
     {
       ...{ id: "voice", label: "Voice mode", hint: voice && VOICE[voice] },
       ...{ on: voice === "on", disabled: saving || voice === null },
+    },
+    {
+      ...{ id: "auto_merge", label: "Merge by itself", hint: autoMerge && mergeHint(autoMerge) },
+      ...{ on: autoMerge?.auto_merge === "on", disabled: saving || autoMerge === null },
     },
     ...agents.map(({ name, label, enabled }) => ({
       ...{ id: name, label, hint: hint(name, enabled), on: enabled, disabled: saving },

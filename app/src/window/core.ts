@@ -15,6 +15,7 @@ import {
   type Shortcut,
 } from "./core-focus.ts";
 import { plainLog } from "./core-names.ts";
+import { reportPart } from "./core-report.ts";
 import { stand } from "./core-stand.ts";
 import {
   firstState,
@@ -65,6 +66,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     filed: () => sync(),
   });
+
+  const report = reportPart({ state, bridge, changed: () => draw() });
 
   function draw(): void {
     document.documentElement.dataset.look = state.look;
@@ -151,6 +154,15 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       .catch((error) => `Couldn't open the log: ${problem(error)}`);
     if (selectedTicket(state)?.number !== ticket.number) return; // another ticket was opened meanwhile
     state.log = plainLog(state, text) || "Nothing in the log yet.";
+    draw();
+  }
+
+  /** Whether merging is held back changes with the reviews, so the settings ask again as they open. */
+  async function readAutoMerge(): Promise<void> {
+    const was = state.autoMerge;
+    const now = await bridge.getAutoMerge().catch(() => was); // what they show stays
+    if (state.saving || state.autoMerge !== was) return; // saved meanwhile
+    state.autoMerge = now;
     draw();
   }
 
@@ -295,10 +307,14 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   // --- Panels and settings
 
   const OPENED: Record<Panel, () => unknown> = {
-    ...{ alfred: () => {}, settings: () => {}, results: readResults, log: readLog },
+    ...{ alfred: () => {}, settings: readAutoMerge, results: readResults, log: readLog },
+    report: report.opened,
   };
 
-  /** Where focus goes when each panel closes; for Alfred's, the ticket if Send back opened it. */
+  /**
+   * Where focus goes when each panel closes; for Alfred's, the ticket if Send back opened it; for the
+   * report, the ticket the user left it for.
+   */
   const back = { ...OPENER };
 
   function showPanel(panel: Panel | null): void {
@@ -313,12 +329,12 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     OPENED[panel]();
     if (panel === "alfred") return; // focus stays: it opens while the user types to him
     focus.to(byTestId(IDS.panelClose));
-    back.alfred = OPENER.alfred;
+    Object.assign(back, OPENER);
   }
 
   function closed(panel: Panel): void {
     focus.to(back[panel]);
-    back.alfred = OPENER.alfred;
+    Object.assign(back, OPENER);
   }
 
   /**
@@ -364,6 +380,15 @@ export function startCore(root: Element, bridge: IstackBridge): void {
         },
       );
     }
+    if (id === "auto_merge") {
+      const next: Voice = state.autoMerge?.auto_merge === "on" ? "off" : "on";
+      return save(
+        () => bridge.setAutoMerge(next),
+        (saved) => {
+          state.autoMerge = saved;
+        },
+      );
+    }
     const on = state.agents.find((agent) => agent.name === id)?.enabled;
     return save(
       () => bridge.setAgent(id, !on),
@@ -386,6 +411,12 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     save: (list, keep) => save(() => bridge.setNames(list), keep, "namesError"),
   });
 
+  const resumeReviews = () =>
+    bridge.resumeReviews().then(refresh, (error) => {
+      state.failed = `Couldn't resume reviews: ${problem(error)}`;
+      draw();
+    });
+
   const NOTICES = {
     failed: () => {
       state.failed = null;
@@ -393,11 +424,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     proof: () => readProof(true),
     sync,
-    paused: () =>
-      bridge.resumeReviews().then(refresh, (error) => {
-        state.failed = `Couldn't resume reviews: ${problem(error)}`;
-        draw();
-      }),
+    paused: resumeReviews,
+    report: () => showPanel("report"),
     off: () => {},
   };
 
@@ -439,6 +467,15 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     defaultEffort: ({ effort }) => defaultEffort(effort),
     ...names,
     syncNow: sync,
+    makeReport: report.make,
+    showTicket: ({ ticket }) => {
+      state.report.left = true;
+      select(ticket);
+      back.report = SELECTED;
+      showPanel(null);
+    },
+    openLink: ({ link }) => window.open(link), // main opens only what it knows the engine gave
+    resumeReviews,
   };
 
   function act(intent: Intent): void {
@@ -501,6 +538,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       load(bridge.getAgents(), (agents) => {
         state.agents = agents;
       }),
+      load(bridge.getAutoMerge(), (saved) => {
+        state.autoMerge = saved;
+      }),
       load(bridge.getNames(), (saved) => {
         state.names = saved;
       }),
@@ -533,6 +573,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       (key) => KEYS[key](),
       () => state.panel && showPanel(null),
     );
+    report.read();
     await poll();
     sync();
     setInterval(sync, SYNC_MS);

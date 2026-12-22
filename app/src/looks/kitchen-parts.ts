@@ -29,11 +29,12 @@ export function choices(
 }
 
 /** A line drawing in the button's own colour. */
-export function icon(name: "close" | "microphone" | "settings" | "turn"): VNode {
+export function icon(name: "close" | "microphone" | "report" | "settings" | "turn"): VNode {
   const lines = {
     close: "m6 6 12 12M18 6 6 18",
     microphone:
       "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3",
+    report: "M5 3.5h14V21l-2.3-1.7L14.3 21 12 19.3 9.7 21l-2.4-1.7L5 21zM9 8.5h6M9 12.5h6",
     settings:
       "M4 7h9M19 7h1M4 17h1M11 17h9M13 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0M5 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
     turn: "m5 9 7 7 7-7",

@@ -9,6 +9,7 @@ import type {
 import type { AlfredPart } from "./alfred.ts";
 import { modelLine, plainText } from "./core-names.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
+import { hasNews, reportPanelView } from "./core-report-view.ts";
 import { buttons, stand } from "./core-stand.ts";
 import { idOf, type ProofRead, proofOf, type State } from "./core-state.ts";
 import { agentsOn, atWork } from "./core-tags.ts";
@@ -115,9 +116,10 @@ function ticketView(ticket: BoardTicket, state: State, now: number): TicketView 
 }
 
 /** The one notice shown, worst first, and which it is, so the core knows what its button does. */
-export function noticeOf(
-  state: State,
-): { kind: "failed" | "proof" | "sync" | "paused" | "off"; notice: View["notice"] } | null {
+export function noticeOf(state: State): {
+  kind: "failed" | "proof" | "sync" | "paused" | "report" | "off";
+  notice: View["notice"];
+} | null {
   const ticket = selectedTicket(state);
   const proof = ticket && proofOf(state, ticket);
   const { state: reviews, why: because } = state.board?.reviews ?? { state: "on", why: null };
@@ -136,6 +138,10 @@ export function noticeOf(
   if (reviews === "paused") {
     const text = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
     return { kind: "paused", notice: error(text, "Resume") };
+  }
+  if (hasNews(state)) {
+    const text = "There is a new report of what you missed.";
+    return { kind: "report", notice: { text, tone: "info", action: "Read it" } };
   }
   if (!because) return null;
   return { kind: "off", notice: error(`Automatic reviews are off: ${because}`, null) };
@@ -157,6 +163,7 @@ export function buildView(state: State, part: ReturnType<AlfredPart["view"]>, no
     panel: state.panel,
     ...part,
     ...{ results: resultsView(state), settings: settingsView(state, now) },
+    report: reportPanelView(state),
     log: state.panel === "log" ? { title, text: state.log } : null,
   };
 }

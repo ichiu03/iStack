@@ -1,8 +1,10 @@
 // What the window knows: the engine's answers and what the user is in the middle of. The core
 // (core.ts) changes it; core-view.ts turns it into the View.
 import type {
+  AutoMergeSetting,
   Board,
   BoardTicket,
+  CatchUp,
   Effort,
   EvidencePage,
   Look,
@@ -37,6 +39,20 @@ export interface Held {
   checked: boolean;
 }
 
+/** The report of what the user missed (core-report.ts). */
+export interface ReportState {
+  /** The last one the engine gave; null when none was ever made. */
+  last: CatchUp | null;
+  /** The engine has said which one that is. */
+  read: boolean;
+  /** One is being read or made, for the user to wait for. */
+  making: boolean;
+  /** Why the last one asked for wasn't made. */
+  error: string | null;
+  /** The user left the report for a ticket in it, so it is still there when they come back. */
+  left: boolean;
+}
+
 export interface State {
   look: Look;
   /** Null when all is well; else what is wrong, or that it is still connecting. */
@@ -62,6 +78,8 @@ export interface State {
   voice: VoiceSetting | null;
   agents: NamedSwitch[];
   effort: Effort | null;
+  autoMerge: AutoMergeSetting | null;
+  report: ReportState;
   /** The names agents go by, once read; what the user is typing beside them, and what went wrong. */
   names: NamesSetting | null;
   nameText: string;
@@ -85,8 +103,9 @@ export const firstState = (): State => ({
   },
   results: { window: "30d", read: null, error: null },
   ...{ voice: null, agents: [], effort: null, saving: false, settingsError: null },
-  ...{ names: null, nameText: "", namesError: null },
+  ...{ autoMerge: null, names: null, nameText: "", namesError: null },
   sync: { at: null, running: false, error: null },
+  report: { last: null, read: false, making: false, error: null, left: false },
   ...{ log: "Loading…", noAlfred: null },
 });
 

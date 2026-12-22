@@ -44,7 +44,7 @@ export const arcade: LookModule = {
 };
 
 /** Panels that take the board's place; the others stand on the bar. */
-const ON_BOARD = new Set<View["panel"]>(["results", "log"]);
+const ON_BOARD = new Set<View["panel"]>(["results", "log", "report"]);
 
 function alerts({ status, notice }: View, act: Act): VNode | null {
   if (!status && !notice) return null;

@@ -1,4 +1,4 @@
-// Midnight's panels: results and the log lie on the dial; Alfred and Settings float over the bar.
+// Midnight's panels: results, the log and what the user missed lie on the dial; Alfred and Settings float over the bar.
 import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
@@ -7,6 +7,7 @@ import {
   type Figure,
   IDS,
   type NamesView,
+  type ReportPanelView,
   type ResultsView,
   type SettingsView,
   type View,
@@ -14,6 +15,7 @@ import {
 import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
 import { nameForm } from "./name-form.ts";
+import { makeReport, reportBody } from "./report-parts.ts";
 
 /** A tick each for up to this many shipped tickets; more would be wallpaper. */
 const TICKS = 24;
@@ -77,6 +79,21 @@ const log = ({ title, text }: { title: string; text: string }, act: Act): VNode 
       { class: "log-box", tabindex: "0", role: "region", "aria-label": "Log text" },
       h("pre", { "data-testid": IDS.logText }, text),
     ),
+  );
+
+const report = (view: ReportPanelView, act: Act): VNode =>
+  dialog(
+    "report",
+    "What you missed",
+    "page",
+    h(
+      "div",
+      { class: "page-top" },
+      h("h2", { class: "page-title" }, "What you missed"),
+      makeReport(view, act, "soft small"),
+      closer("report", "Close what you missed", act),
+    ),
+    reportBody(view, act, "soft small"),
   );
 
 const names = (view: NamesView, act: Act): VNode =>
@@ -296,7 +313,11 @@ const alfred = (view: AlfredView, act: Act): VNode => {
 };
 
 /** The panel that lies on the dial, in the ticket's place. */
-export const page = ({ panel, results: figures, log: text }: View, act: Act): Child => {
+export const page = (
+  { panel, results: figures, log: text, report: missed }: View,
+  act: Act,
+): Child => {
+  if (panel === "report") return report(missed, act);
   if (panel === "results") return results(figures, act);
   return panel === "log" && text !== null && log(text, act);
 };

@@ -1,5 +1,5 @@
-// Arcade's bar and its four panels. The results and the log take the board's place; Alfred and the
-// settings stand on the bar. Pure markup, as in arcade.ts.
+// Arcade's bar and its five panels. The results, the log and the report of what the user missed take
+// the board's place; Alfred and the settings stand on the bar. Pure markup, as in arcade.ts.
 import type { Effort, Look, ReportWindow } from "../../../engine/src/api.ts";
 import { type Child, h, type VNode } from "../window/h.ts";
 import {
@@ -18,6 +18,7 @@ import {
 } from "../window/view.ts";
 import { alfredFace, box, icon } from "./arcade-art.ts";
 import { nameForm } from "./name-form.ts";
+import { makeReport, openReport, reportBody } from "./report-parts.ts";
 
 export const press = (act: Act, intent: Intent) => ({ type: "button", onclick: () => act(intent) });
 
@@ -67,6 +68,8 @@ export function panel(view: View, act: Act): VNode | null {
       return results(view.results, view.ticket?.number, act);
     case "log":
       return log(view.log, act);
+    case "report":
+      return report(view.report, act);
     case "settings":
       return settings(view.settings, act);
     case "alfred":
@@ -158,6 +161,18 @@ const log = (view: View["log"], act: Act): VNode =>
       { class: "arc-screen", tabindex: "0", role: "group", "aria-label": "Log text" },
       h("pre", { "data-testid": IDS.logText }, view?.text ?? "Loading the log…"),
     ),
+  );
+
+const report = (view: View["report"], act: Act): VNode =>
+  dialog(
+    "report",
+    "What you missed",
+    panelHead(
+      "What you missed",
+      makeReport(view, act, "arc-button arc-small"),
+      closeButton(act, "Close what you missed"),
+    ),
+    h("div", { class: "arc-report" }, reportBody(view, act, "arc-button arc-small")),
   );
 
 function settings(view: SettingsView, act: Act): VNode {
@@ -392,7 +407,12 @@ function alfredFoot(view: AlfredView, act: Act): VNode | null {
   );
 }
 
-export function bar({ bar: view, alfred: { phase, status }, panel: open }: View, act: Act): VNode {
+export function bar(all: View, act: Act): VNode {
+  const {
+    bar: view,
+    alfred: { phase, status },
+    panel: open,
+  } = all;
   const { hint, label } = view.dictate;
   return h(
     "form",
@@ -467,6 +487,7 @@ export function bar({ bar: view, alfred: { phase, status }, panel: open }: View,
       },
       icon("microphone"),
     ),
+    openReport(all, act, "arc-round", icon("report")),
     h(
       "button",
       {

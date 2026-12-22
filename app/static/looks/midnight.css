@@ -813,6 +813,112 @@
   color: #ccd8e4;
 }
 
+/* --- What you missed --- on the dial, each ticket set apart by a thin line. */
+[data-look="midnight"] .page > .report-list {
+  margin: 0 -12px;
+  padding: 2vh 12px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: #40566d transparent;
+  mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 16px), transparent);
+}
+[data-look="midnight"] :is(.report-summary, .report-wait) {
+  font-size: 1.15em;
+  font-weight: 500;
+  line-height: 1.4;
+  color: #f7fbff;
+}
+[data-look="midnight"] .report-wait {
+  padding-top: 3vh;
+}
+[data-look="midnight"] :is(.report-period, .report-tag) {
+  color: var(--quiet);
+  font-size: var(--small);
+}
+[data-look="midnight"] .report-error {
+  padding-top: 1.5vh;
+  color: var(--bad);
+}
+[data-look="midnight"] .report-stale {
+  margin-top: 1.2vh;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: #2b2a26;
+  color: #f0d9b2;
+  font-size: var(--small);
+}
+[data-look="midnight"] .report-group {
+  --hue: #c3d0dd;
+}
+[data-look="midnight"] .report-waiting {
+  --hue: #e8c793;
+}
+[data-look="midnight"] .report-merged {
+  --hue: #a8e0c3;
+}
+[data-look="midnight"] .report-stopped {
+  --hue: var(--bad);
+}
+[data-look="midnight"] .report-working {
+  --hue: #93c0ec;
+}
+[data-look="midnight"] .report-group h3 {
+  margin-top: 3.2vh;
+  font-weight: 600;
+  color: var(--hue);
+}
+[data-look="midnight"] .report-count {
+  margin-left: 4px;
+  font-weight: 400;
+}
+[data-look="midnight"] .report-entry {
+  padding: 1.5vh 0 1.8vh;
+}
+[data-look="midnight"] .report-entry + .report-entry {
+  border-top: 1px solid rgb(190 217 243 / 0.16);
+}
+[data-look="midnight"] .report-title {
+  font-weight: 500;
+  color: var(--ink);
+}
+[data-look="midnight"] .report-title b {
+  font-weight: 400;
+  color: var(--quiet);
+}
+[data-look="midnight"] .report-todo {
+  color: #f7fbff;
+  font-weight: 600;
+}
+[data-look="midnight"] :is(.report-why, .report-notes, .report-done) {
+  font-size: var(--small);
+}
+[data-look="midnight"] .report-proof summary {
+  color: var(--lit);
+  font-size: var(--small);
+  font-weight: 500;
+}
+[data-look="midnight"] .report-done {
+  margin-top: 8px;
+}
+[data-look="midnight"] .report-done span {
+  color: #a8e0c3;
+}
+[data-look="midnight"] .report-done[data-proved="false"] span {
+  color: var(--bad);
+}
+[data-look="midnight"] .report-spent {
+  margin-top: 3.2vh;
+}
+[data-look="midnight"] .report-new {
+  padding: 0 7px;
+  border-radius: 9px;
+  background: #e8c793;
+  color: #1b1408;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 17px;
+}
+/* --- end of what you missed --- */
+
 /* --- the panels over the bar --- */
 [data-look="midnight"] .sheet {
   position: absolute;

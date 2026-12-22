@@ -111,6 +111,7 @@ export const box = (state: keyof typeof BOXES): VNode =>
 const ICONS = {
   microphone: "M9 3h6v11H9zM5 11v7h14v-7M12 18v4",
   settings: "M3 7h9M18 7h3M12 4h6v6h-6zM3 17h3M12 17h9M6 14h6v6H6z",
+  report: "M4 3h16v18H4zM8 8h8M8 12h8M8 16h4",
   close: "M5 5l14 14M19 5L5 19",
   chevron: "M4 8l8 8 8-8",
   away: "M7 17L18 6M9 6h9v9",

@@ -1,6 +1,14 @@
 // Views to draw a look with before, or without, an engine: every state a look must handle. All made up.
 
-import type { Card, DoneRow, TicketView, View } from "../app/src/window/view.ts";
+import type {
+  Card,
+  DoneRow,
+  ReportEntry,
+  ReportGroup,
+  ReportView,
+  TicketView,
+  View,
+} from "../app/src/window/view.ts";
 import type { Look } from "../engine/src/api.ts";
 
 const card = (n: number, title: string, line: string, more: Partial<Card> = {}): Card => ({
@@ -168,6 +176,10 @@ function view(look: Look, more: Partial<View> = {}, cards = CARDS): View {
           on: false,
           disabled: false,
         },
+        {
+          ...{ id: "auto_merge", label: "Merge by itself", hint: "You merge each pull request" },
+          ...{ on: false, disabled: false },
+        },
         { id: "claude-code", label: "Claude Code", hint: null, on: true, disabled: false },
         { id: "codex", label: "Codex", hint: "Not connected yet", on: false, disabled: true },
       ],
@@ -175,10 +187,96 @@ function view(look: Look, more: Partial<View> = {}, cards = CARDS): View {
       names: { list: NAMES, starting: true, text: "", canAdd: false, error: null },
       ...{ synced: "Checked GitHub 2 minutes ago", syncing: false, error: null },
     },
+    report: { label: MISSED, isNew: false, waiting: null, error: null, report: null },
     ...more,
     ticket,
   };
 }
+
+const MISSED = "What you missed";
+
+const missed = (n: number, title: string, more: Partial<ReportEntry> = {}): ReportEntry => ({
+  ...{ id: `e${n}`, number: `#${n}`, title, tag: null, todo: null, why: null },
+  ...{ notes: [], proof: null },
+  buttons: [
+    {
+      ...{ id: "ticket", label: `Show ticket #${n}` },
+      intent: { do: "showTicket", ticket: `octo/demo#${n}` },
+    },
+    {
+      ...{ id: "pr", label: `Open pull request #${n + 100}` },
+      intent: { do: "openLink", link: `https://github.com/octo/demo/pull/${n + 100}` },
+    },
+  ],
+  ...more,
+});
+
+const PROOF: ReportEntry["proof"] = {
+  done: [
+    { id: "C1", text: "Each item shows its date", proved: true, proof: "Proved by e2e" },
+    { id: "C2", text: "Old items too", proved: false, proof: "Not proven: nothing names it" },
+  ],
+  review: ["Small and clear. The date is set once.", "minor: A comment repeats the code"],
+  notes: ["1 criterion has no proof"],
+};
+
+const GROUPS: ReportGroup[] = [
+  {
+    ...{ id: "waiting", label: "Waits for you" },
+    entries: [
+      missed(12, waiting.title, {
+        ...{ todo: "Say yes to it, or send it back.", why: "A new feature waits for your yes." },
+      }),
+      missed(7, ready.title, {
+        ...{ todo: "Check the pull request, then merge it on GitHub.", id: "e7-check" },
+        why: "Its checks and its review passed.",
+        notes: ["Not merged: this is a high-risk ticket, so it waits for you."],
+      }),
+    ],
+  },
+  {
+    ...{ id: "merged", label: "Merged by itself" },
+    entries: [
+      missed(3, "Show the date on each item", { tag: "Dec 21, 6:40 PM, low risk", proof: PROOF }),
+    ],
+  },
+  {
+    ...{ id: "shipped", label: "Merged by you" },
+    entries: [missed(2, "Sort lists by name", { tag: "Dec 21, 7:05 PM" })],
+  },
+  {
+    ...{ id: "stopped", label: "Stopped or failed" },
+    entries: [
+      missed(5, LONG, { tag: "Stopped Dec 21, 8:12 PM", why: "It ran into its time limit twice." }),
+    ],
+  },
+  {
+    ...{ id: "working", label: "Being worked on" },
+    entries: [missed(9, working.title, { tag: "Opus 5.5", why: "A run is going." })],
+  },
+];
+
+const REPORT: ReportView = {
+  ...{ id: "r1", stale: null, groups: GROUPS, period: "From Dec 20, 6:00 PM to Dec 21, 9:14 PM" },
+  summary: "1 merged by iStack; 1 merged by you; 1 stopped; 2 wait for you; $4.20 spent.",
+  spent: "Spent: $4.20 in this time. Today so far: $6.75, of your $200.00 daily limit.",
+};
+
+/** As much and as long as a report gets: many entries, and words without a space to break at. */
+const LONG_REPORT: ReportView = {
+  ...{ ...REPORT, id: "r2", summary: `${REPORT.summary} ${LONG}.` },
+  stale: "GitHub couldn't be read in time, so some of this is as iStack last saw it.",
+  groups: GROUPS.map((group) => ({
+    ...group,
+    entries: Array.from({ length: 8 }, (_, i) =>
+      missed(20 + i, i % 2 ? "x".repeat(140) : `${LONG}, ${LONG}`, {
+        ...{ ...group.entries[0], id: `${group.id}-${i}`, number: `#${1200 + i}` },
+        ...{ title: i % 2 ? "x".repeat(140) : `${LONG}, ${LONG}`, why: `${LONG}. ${LONG}.` },
+        notes: [LONG, `path/${"y".repeat(120)}`],
+      }),
+    ),
+  })),
+};
 
 /** The widest name the engine keeps, and a number after it. */
 const WIDEST = "Wolfgang Wellington 2";
@@ -216,6 +314,8 @@ export function lookViews(look: Look): Record<string, View> {
   const plain = view(look);
   const alfred = (more: Partial<View["alfred"]>) =>
     view(look, { panel: "alfred", alfred: { ...plain.alfred, canCancel: true, ...more } });
+  const reported = (more: Partial<View["report"]>) =>
+    view(look, { panel: "report", report: { ...plain.report, ...more } });
   const asked = { id: "m1", from: "user" as const, text: "Make search faster" };
   return {
     waiting: plain,
@@ -268,6 +368,48 @@ export function lookViews(look: Look): Record<string, View> {
     }),
     results: view(look, { panel: "results" }),
     settings: view(look, { panel: "settings" }),
+    mergesHeld: view(look, {
+      panel: "settings",
+      settings: {
+        ...plain.settings,
+        toggles: plain.settings.toggles.map((one) =>
+          one.id === "auto_merge"
+            ? {
+                ...{ ...one, on: true },
+                hint: "Nothing is merged by itself while automatic reviews are paused",
+              }
+            : one,
+        ),
+      },
+    }),
+    report: reported({ report: REPORT }),
+    reportQuiet: reported({
+      report: {
+        ...{ ...REPORT, id: "r3", spent: null, groups: GROUPS.slice(0, 1) },
+        summary: "Nothing new since you last looked. This still waits for you.",
+      },
+    }),
+    reportNothing: reported({
+      report: {
+        ...{ ...REPORT, id: "r4", spent: null, groups: [] },
+        summary: "Nothing new since you last looked. You're all caught up.",
+      },
+    }),
+    reportStale: reported({ report: { ...REPORT, stale: LONG_REPORT.stale } }),
+    reportLong: reported({ report: LONG_REPORT }),
+    reportWaiting: reported({
+      waiting: "Checking where everything stands. This can take half a minute.",
+    }),
+    reportFailed: reported({
+      error: `Couldn't make a new report: ${LONG}`,
+      report: REPORT,
+    }),
+    reportNew: view(look, {
+      report: { ...plain.report, label: `${MISSED}, new report`, isNew: true },
+      notice: {
+        ...{ text: "There is a new report of what you missed.", tone: "info", action: "Read it" },
+      },
+    }),
     names: view(look, {
       panel: "settings",
       settings: {

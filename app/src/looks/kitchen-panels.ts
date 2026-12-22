@@ -1,4 +1,5 @@
-// The kitchen look's bar and the panels over it: Alfred, the results, a log and settings. Markup only.
+// The kitchen look's bar and the panels over it: Alfred, the results, a log, what the user
+// missed and settings. Markup only.
 import type { Effort, Look, ReportWindow } from "../../../engine/src/api.ts";
 import type { Child, Props, VNode } from "../window/h.ts";
 import { h } from "../window/h.ts";
@@ -16,8 +17,10 @@ import {
 } from "../window/view.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
 import { nameForm } from "./name-form.ts";
+import { makeReport, openReport, reportBody } from "./report-parts.ts";
 
-export function drawBar({ bar, alfred, panel }: View, act: Act): VNode {
+export function drawBar(view: View, act: Act): VNode {
+  const { bar, alfred, panel } = view;
   const { text, placeholder, busy, canSend, dictate } = bar;
   return h(
     "form",
@@ -49,6 +52,7 @@ export function drawBar({ bar, alfred, panel }: View, act: Act): VNode {
       },
       icon("microphone"),
     ),
+    openReport(view, act, "k-round", icon("report")),
     h(
       "button",
       {
@@ -82,11 +86,16 @@ export function drawPanel(view: View, act: Act): Child {
   if (panel === "alfred") return frame(panel, "Alfred", drawAlfred(alfred, act), act);
   if (panel === "results") return frame(panel, "Results", drawResults(results, act), act);
   if (panel === "settings") return frame(panel, "Settings", drawSettings(settings, act), act);
+  if (panel === "report") {
+    const body = h("div", { class: "k-report" }, reportBody(view.report, act, "k-soft"));
+    return frame(panel, "What you missed", body, act, makeReport(view.report, act, "k-soft"));
+  }
   if (panel === "log") return frame(panel, log?.title ?? "Log", drawLog(log), act);
   return null;
 }
 
-function frame(panel: Panel, title: string, body: Child, act: Act): VNode {
+/** `more` stands in its head, before the close button. */
+function frame(panel: Panel, title: string, body: Child, act: Act, more: Child = null): VNode {
   return h(
     "section",
     {
@@ -97,6 +106,7 @@ function frame(panel: Panel, title: string, body: Child, act: Act): VNode {
       "header",
       { class: "k-panel-head" },
       h("h2", null, title),
+      more,
       h(
         "button",
         {
