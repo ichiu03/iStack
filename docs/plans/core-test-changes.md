@@ -30,7 +30,7 @@ and `layout` find things only by the ids in `app/src/window/view.ts` and run onc
 | nothing runs without approval | `tickets.spec.ts`: nothing runs without a yes, and an undo in time means no run |
 | **`e2e/approvals.spec.ts`** | |
 | the inspector shows the reason, risk, size and effort | `tickets.spec.ts`: says its goal, reasoning… The plan leaves risk and size out of the window. |
-| J, K, A, S and Z; the shortcuts do nothing while typing or on a ticket not waiting | `keys.spec.ts`: the first two tests |
+| J, K, A, S and Z; the shortcuts do nothing while typing or on a ticket not waiting | `keys.spec.ts`: J and K move…; the keys are text while typing… |
 | screenshots, light and dark, all legible | `layout.spec.ts`: text is at least 4.5:1 on what is behind it, in every state shown. The looks replace light and dark. |
 | **`e2e/dispatch.spec.ts`** | |
 | Run starts an approved ticket, shows its log, then shows it in review | `tickets.spec.ts`: one approval starts one run, across an engine restart, and it ends as a pull request |
