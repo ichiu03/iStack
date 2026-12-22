@@ -1,5 +1,7 @@
 # App redesign v1
 
+**Superseded 2026-12-21** by `app-looks-v1.md`. Kept until that ships, for what parts 1 and 2 proved.
+
 **Decision (the user, 2026-12-17):** direction C's layout ("the line") with direction B's warmth.
 
 - **Layout (C):** tickets travel along stations — needs a yes, approved, running, in review, merged —
