@@ -63,17 +63,24 @@ export const PUSH_LIMITS = { commits: 100, bytes: 20 * 1024 * 1024 };
  * hostile repository (a FIFO where an object should be, say) can't hang the engine. Answers its
  * stdout; a failure names the subcommand and git's last lines.
  */
-export async function git(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 120_000) {
-  return (await gitBytes(args, env, timeoutMs)).toString("utf8");
+export async function git(
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  timeoutMs = 120_000,
+  signal?: AbortSignal,
+) {
+  return (await gitBytes(args, env, timeoutMs, undefined, signal)).toString("utf8");
 }
 
-/** As git, with `input` on its stdin, answering stdout's bytes. */
+/** As git, with `input` on its stdin, answering stdout's bytes. `signal` kills its process group. */
 export function gitBytes(
   args: string[],
   env: NodeJS.ProcessEnv,
   timeoutMs = 120_000,
   input?: string,
+  signal?: AbortSignal,
 ): Promise<Buffer> {
+  signal?.throwIfAborted();
   const what = args.find((arg) => /^[a-z][a-z-]*$/.test(arg) && arg !== "-C") ?? "git";
   return new Promise((resolve, reject) => {
     const stdin = input === undefined ? "ignore" : "pipe";
@@ -94,6 +101,7 @@ export function gitBytes(
       kill();
       reject(new Error(`git ${what} took over ${timeoutMs / 1000} s`));
     }, timeoutMs);
+    signal?.addEventListener("abort", kill, { once: true });
     child.stdout?.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size > 64 * 1024 * 1024) kill();
@@ -105,6 +113,7 @@ export function gitBytes(
     child.once("error", reject);
     child.once("close", (code) => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", kill);
       const lines = err.split("\n").filter((line) => line.trim() && !line.startsWith("hint:"));
       const last = lines.slice(-3).join(" / ");
       if (code === 0) resolve(Buffer.concat(out));

@@ -11,7 +11,7 @@ const FIELDS = "number,title,labels,state,createdAt";
 /** The list asks for bodies too: the approval view shows their start, and runs check them. */
 const LIST_FIELDS = `${FIELDS},body`;
 /** What gh says about an issue that was deleted (or that it otherwise can't find). */
-const UNRESOLVABLE = /Could not resolve to an issue/i;
+export const UNRESOLVABLE = /Could not resolve to an issue/i;
 
 interface Issue {
   number: number;

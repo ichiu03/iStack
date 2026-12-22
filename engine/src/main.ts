@@ -1,6 +1,8 @@
 // Engine entry point: `pnpm engine`, or spawned by the app when no engine is running.
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { Alfred } from "./alfred/alfred.ts";
+import { rulesPath } from "./alfred/rules.ts";
 import { buildId, enginePort, settingsPath } from "./api.ts";
 import { Merges } from "./conductor/merges.ts";
 import { Reviews } from "./conductor/reviews.ts";
@@ -75,6 +77,13 @@ try {
   // holds the port, so an engine that fails to start never touches another's runs.
   const left = leftOpen(runs);
   const repo = await readRepo(registryFile);
+  const alfred = new Alfred({
+    ...{ storeFile: ticketsFile, registryFile, settingsFile, repo, gh, env: process.env },
+    ...{ rulesDir: rulesPath(import.meta.dirname), engineFiles },
+    owner: () => runs.runner.owner(),
+    agents: runs.runner.agents,
+    ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
+  });
   const server = await startEngine({
     port,
     settingsFile,
@@ -85,6 +94,7 @@ try {
     repo,
     build: await buildId(import.meta.dirname),
     dispatch: runs,
+    alfred,
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   // Only once it holds the port, as for runs: reviews what comes into review from here on.
@@ -100,6 +110,8 @@ try {
   // Likewise: merges by itself what passed everything, while the user's setting is on.
   const merges = new Merges({ runner: runs.runner, repo });
   merges.start();
+  // Likewise: settles what a stopped engine left Alfred doing.
+  void alfred.start();
   if (left.length) {
     // The engine is up by now: a failure here is reported, never a reason to exit.
     await runs.runner
@@ -123,6 +135,7 @@ try {
         merges.stop(),
         runs.runner.shutdown(20_000),
         reviews.stop(),
+        alfred.stop(),
       ]);
       const late = new Promise((done) => setTimeout(done, 20_000));
       await Promise.race([ended, late]).catch(() => false);

@@ -13,10 +13,15 @@ const bridge: IstackBridge = {
   setAgent: (name, enabled) => invoke("agents:set", name, enabled),
   getEffort: () => invoke("effort:get"),
   setEffort: (effort) => invoke("effort:set", effort),
-  ledgerReport: (window) => invoke("ledger:report", window),
-  queue: () => invoke("conductor:queue"),
+  getLook: () => invoke("look:get"),
+  setLook: (look) => invoke("look:set", look),
+  getNames: () => invoke("names:get"),
+  setNames: (names) => invoke("names:set", names),
+  results: (window) => invoke("ledger:results", window),
+  board: () => invoke("conductor:board"),
   sync: () => invoke("conductor:sync"),
-  approve: (key, version) => invoke("conductor:decide", "conductorApprove", key, { version }),
+  approve: (key, version) =>
+    invoke("conductor:decide", "conductorApprove", key, { version, start: true }),
   unapprove: (key) => invoke("conductor:decide", "conductorUnapprove", key),
   reassign: (key, agent, model) =>
     invoke("conductor:decide", "conductorReassign", key, { agent, model }),
@@ -24,10 +29,16 @@ const bridge: IstackBridge = {
   sendBack: (key) => invoke("conductor:decide", "conductorSendBack", key),
   requeue: (key) => invoke("conductor:decide", "conductorRequeue", key),
   reviewAgain: (key) => invoke("conductor:decide", "conductorReviewAgain", key),
+  dispatch: (key) => invoke("conductor:decide", "conductorDispatch", key),
   resumeReviews: () => invoke("conductor:resume"),
   evidence: (pr) => invoke("evidence:get", pr),
-  dispatch: (key) => invoke("conductor:decide", "conductorDispatch", key),
-  runs: () => invoke("conductor:runs"),
+  log: (key) => invoke("conductor:log", key),
+  alfred: () => invoke("alfred:get"),
+  alfredSend: (send) => invoke("alfred:write", "alfredSend", send),
+  alfredRevise: (revise) => invoke("alfred:write", "alfredRevise", revise),
+  alfredFile: (file) => invoke("alfred:write", "alfredFile", file),
+  alfredCancel: (cancel) => invoke("alfred:write", "alfredCancel", cancel),
+  dictate: () => invoke("alfred:dictate"),
 };
 
 contextBridge.exposeInMainWorld("istack", bridge);

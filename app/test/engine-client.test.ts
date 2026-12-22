@@ -12,7 +12,7 @@ import {
   ensureEngine,
   getAgents,
   getEffort,
-  getReport,
+  getResults,
   getSettings,
   putAgent,
   putEffort,
@@ -208,15 +208,11 @@ describe("control and ledger calls", () => {
     await expect(putEffort(url, "max" as "low")).rejects.toThrow(/Engine answered 400/);
   });
 
-  it("returns the ledger report, or the reader's error instead of throwing", async () => {
+  it("returns the ledger's results, or throws the reader's error", async () => {
     const url = await engineUrl();
     await writeLedger(ledgerFile, [attemptRow()]);
-    const view = await getReport(url, "all");
-    expect(view.ok && view.report.attempts).toBe(1);
+    expect(await getResults(url, "all")).toMatchObject({ window: "all", current: { attempts: 1 } });
     await writeFile(ledgerFile, "{}\n");
-    expect(await getReport(url, "all")).toEqual({
-      ok: false,
-      error: expect.stringMatching(/^Ledger line 1: unknown schema version/),
-    });
+    await expect(getResults(url, "all")).rejects.toThrow(/Ledger line 1: unknown schema version/);
   });
 });

@@ -1,0 +1,154 @@
+// What the window knows: the engine's answers and what the user is in the middle of. The core
+// (core.ts) changes it; core-view.ts turns it into the View.
+import type {
+  Board,
+  BoardTicket,
+  Effort,
+  EvidencePage,
+  Look,
+  NamesSetting,
+  ReportWindow,
+  Results,
+  TicketKey,
+  VoiceSetting,
+} from "../../../engine/src/api.ts";
+import type { NamedSwitch } from "../bridge.ts";
+import type { Panel } from "./view.ts";
+
+/** One read of a ready ticket's proof. While it is read again, the last page stays. */
+export interface ProofRead {
+  state: "loading" | "read" | "failed";
+  page: EvidencePage | null;
+  error: string | null;
+  at: number;
+}
+
+/**
+ * A ticket kept on show while the board leaves it out: on its way through routing again, or gone
+ * for a reason not known yet. The selection doesn't jump to a ticket the user didn't choose.
+ */
+export interface Held {
+  ticket: BoardTicket;
+  /** The number of the last board read that may still be from before. */
+  after: number;
+  /** The board lost it by itself: nothing can be done with it until a check of GitHub is done. */
+  lost: boolean;
+  /** GitHub was checked since, so the next board says whether it is still there. */
+  checked: boolean;
+}
+
+export interface State {
+  look: Look;
+  /** Null when all is well; else what is wrong, or that it is still connecting. */
+  status: { state: "connecting" | "lost"; text: string } | null;
+  board: Board | null;
+  /** The ticket the user chose, by `idOf`; the view falls back to the first when it is gone. */
+  selected: string | null;
+  panel: Panel | null;
+  whyOpen: boolean;
+  /** By `idOf`. */
+  held: Map<string, Held>;
+  /** Tickets with a write on its way. */
+  busy: Set<string>;
+  /** A write that failed, until the user dismisses it. */
+  failed: string | null;
+  /** The last ticket approved or sent back, which Z undoes. */
+  last: string | null;
+  /** A ticket just sent back may be undone until then. */
+  sentBack: { id: string; until: number } | null;
+  /** By `proofKey`. */
+  proofs: Map<string, ProofRead>;
+  results: { window: ReportWindow; read: Results | null; error: string | null };
+  voice: VoiceSetting | null;
+  agents: NamedSwitch[];
+  effort: Effort | null;
+  /** The names agents go by, once read; what the user is typing beside them, and what went wrong. */
+  names: NamesSetting | null;
+  nameText: string;
+  namesError: string | null;
+  saving: boolean;
+  settingsError: string | null;
+  sync: { at: number | null; running: boolean; error: string | null };
+  log: string;
+}
+
+export const firstState = (): State => ({
+  ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false },
+  status: { state: "connecting", text: "Connecting to the engine…" },
+  ...{
+    held: new Map(),
+    busy: new Set(),
+    failed: null,
+    last: null,
+    sentBack: null,
+    proofs: new Map(),
+  },
+  results: { window: "30d", read: null, error: null },
+  ...{ voice: null, agents: [], effort: null, saving: false, settingsError: null },
+  ...{ names: null, nameText: "", namesError: null },
+  sync: { at: null, running: false, error: null },
+  ...{ log: "Loading…", noAlfred: null },
+});
+
+export const hasTicket = (board: Board, id: string) =>
+  board.tickets.some((one) => idOf(one) === id);
+
+/** Lets go of the tickets that board number `read` has again, or that GitHub was checked for. */
+function letGo(state: State, board: Board, read: number): void {
+  for (const [id, { after, lost, checked }] of state.held) {
+    if (!checked && !(hasTicket(board, id) && read > after)) continue;
+    state.held.delete(id);
+    if (lost) state.busy.delete(id);
+  }
+}
+
+/**
+ * Takes in board number `read`. What became of the ticket the user chose: "lost" when the board
+ * has just left it out, so it is held until GitHub is checked; "gone" when it still does after.
+ */
+export function takeBoard(state: State, board: Board, read: number): "lost" | "gone" | null {
+  const { selected } = state;
+  const was = state.board?.tickets.find((one) => idOf(one) === selected);
+  const waited = selected !== null && state.held.has(selected);
+  letGo(state, board, read);
+  const left = was && selected && !hasTicket(board, selected) && !state.held.has(selected);
+  if (left && !waited && was.category !== "shipped") {
+    state.held.set(selected, { ticket: was, after: read, lost: true, checked: false });
+    state.busy.add(selected);
+  }
+  const held = [...state.held]
+    .filter(([id]) => !hasTicket(board, id))
+    .map(([, { ticket }]) => ticket);
+  state.board = held.length ? { ...board, tickets: [...board.tickets, ...held] } : board;
+  if (!left) return null;
+  return state.held.has(selected) ? "lost" : "gone";
+}
+
+export const idOf = ({ repo, number }: TicketKey) => `${repo}#${number}`;
+
+/** The PR a ready ticket's proof is read from, at the commit that made it ready; else null. */
+export function proofKey(ticket: BoardTicket): string | null {
+  if (ticket.category !== "ready" || !ticket.pr || !ticket.brief.done.length) return null;
+  const head = ticket.run?.review?.head ?? ticket.run?.ci?.head ?? "";
+  return `${idOf(ticket)}/${ticket.pr}@${head}`;
+}
+
+export const proofOf = (state: State, ticket: BoardTicket): ProofRead | null =>
+  state.proofs.get(proofKey(ticket) ?? "") ?? null;
+
+/** The engine's own words for a refusal, without the IPC and HTTP wrapping around them. */
+export function problem(error: unknown): string {
+  const text = (error as Error).message.replace(/^Error invoking remote method '[^']*': /, "");
+  const body = /Engine answered \d+: (\{.*\})$/s.exec(text)?.[1];
+  const plain = text.replace(/^(?:\w*Error: )+/, "");
+  if (!body) return plain;
+  try {
+    return (JSON.parse(body) as { error?: string }).error ?? plain;
+  } catch {
+    return plain;
+  }
+}
+
+/** The engine's own words when it answered with an error; null when it didn't answer at all. */
+export const refusal = (error: unknown): string | null =>
+  /Engine answered \d+/.test((error as Error).message) ? problem(error) : null;

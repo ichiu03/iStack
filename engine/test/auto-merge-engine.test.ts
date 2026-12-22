@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { engineHealth, freePort } from "../../test-support/helpers.ts";
 import { greenWorld, HEAD, prFakeBin } from "../../test-support/pr-fake.ts";
-import { seededReview, seedInReview } from "../../test-support/review-seed.ts";
+import { SEEDED_AT, seededReview, seedInReview } from "../../test-support/review-seed.ts";
 import { switchReviews } from "../../test-support/review-world.ts";
 import { storeAt } from "../../test-support/starts-world.ts";
 import { engineEnv, REGISTRY, runWorld } from "../../test-support/worker-fake.ts";
@@ -43,18 +43,31 @@ it("an engine killed as GitHub merges leaves the next one a merge to record, not
       headRefName: `istack/${TICKET}/claude-code/1`,
     },
     ...{ state: "OPEN", isDraft: false, isCrossRepository: false },
-    ...{ mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" },
+    ...{ mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", labels: [], mergedAt: null },
   };
-  await prFakeBin(file("fake"), file("world.json"), { ...green, pr: open });
+  // The issue, still wanted and low risk; the files the PR changes are none of the guard's.
+  const labels = ["status:triage", "type:docs", "risk:low", "size:S", "complexity:low"];
+  const issue = { state: "OPEN", createdAt: SEEDED_AT, updatedAt: SEEDED_AT, author: null };
+  const issues = green.issues.map((one) => ({
+    ...{ ...one, ...issue, labels: labels.map((name) => ({ name })) },
+  }));
+  await prFakeBin(file("fake"), file("world.json"), { ...green, issues, pr: open });
   await writeFile(
     file("merged.json"),
-    JSON.stringify({ ...green, pr: { ...open, state: "MERGED" } }),
+    JSON.stringify({ ...green, issues, pr: { ...open, state: "MERGED", mergedAt: "MERGED_AT" } }),
   );
   const gh = `#!/bin/sh
 case "$1 $2" in
-  "pr merge") echo "$@" >> '${file("asked")}'; mv '${file("merged.json")}' '${file("world.json")}'
+  "pr merge") echo "$@" >> '${file("asked")}'
+    sed "s/MERGED_AT/$(date -u +%Y-%m-%dT%H:%M:%SZ)/" '${file("merged.json")}' > '${file("world.tmp")}'
+    mv '${file("world.tmp")}' '${file("world.json")}'
     echo $$ > '${file("pid.tmp")}'; mv '${file("pid.tmp")}' '${file("gh.pid")}'; exec sleep 600 ;;
   "api repos/${repo}") echo main ;;
+  "api --paginate") case "$*" in
+    */pulls/${PR}/files*) echo '[[{"filename":"README.md","status":"modified"}]]' ;;
+    */issues/${PR}/events*) echo '[[]]' ;;
+    *) exec '${file("fake/gh")}' "$@" ;;
+    esac ;;
   *) exec '${file("fake/gh")}' "$@" ;;
 esac
 `;
@@ -64,7 +77,7 @@ esac
   const inStore = <T>(work: (store: TicketStore) => T) => storeAt(file("conductor.db"), work);
   inStore((store) => {
     seedInReview(store, repo, w.dir, TICKET, "Make the thing work");
-    const review = seededReview(repo, TICKET, HEAD);
+    const review = { ...seededReview(repo, TICKET, HEAD), base: "main" };
     store.startReview(review, 0);
     const ship = { verdict: "ship" as const, findings: [], criteria: [], summary: "Fine." };
     const by = { reviewedHead: HEAD, adapter: "claude", model: null, costUsd: 1, minutes: 1 };

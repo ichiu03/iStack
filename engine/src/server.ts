@@ -1,7 +1,10 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { type Alfred, IDLE } from "./alfred/alfred.ts";
+import { wordsOf } from "./alfred/words.ts";
 import {
   type AgentSwitches,
+  type AlfredState,
   CATCH_UP_REASONS,
   type CatchUpAnswer,
   type CatchUpReason,
@@ -12,6 +15,7 @@ import {
   type Health,
   LOOKS,
   type LookSetting,
+  type NamesSetting,
   REPORT_WINDOWS,
   type ReportWindow,
   ROUTES,
@@ -37,19 +41,23 @@ import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
 import type { Gh } from "./gh.ts";
+import { inWords } from "./gh-words.ts";
 import { readLedger } from "./ledger/ledger.ts";
 import { buildReport, results } from "./ledger/report.ts";
+import { cleanNames, faultOf } from "./names.ts";
 import { readRegistry } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
 import {
   readAgentChoices,
   readEffort,
   readLook,
+  readNames,
   readVoice,
   writeAgent,
   writeAutoMerge,
   writeEffort,
   writeLook,
+  writeNames,
   writeVoice,
 } from "./settings.ts";
 
@@ -70,6 +78,8 @@ export interface EngineOptions {
   build: string;
   /** What runs workers; without it, dispatch answers 503. */
   dispatch?: Workers;
+  /** Alfred; without him, his writes answer 503. */
+  alfred?: Alfred;
 }
 
 type Handler = (
@@ -162,6 +172,23 @@ const getEffort: Handler = async (_req, res, { settingsFile }) =>
 const getLook: Handler = async (_req, res, { settingsFile }) =>
   send(res, 200, { look: await readLook(settingsFile) } satisfies LookSetting);
 
+const getNames: Handler = async (_req, res, { settingsFile }) =>
+  send(res, 200, (await readNames(settingsFile)) satisfies NamesSetting);
+
+const putNames: Handler = async (req, res, options, url) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  const { names: typed } = body;
+  if (!Array.isArray(typed) || !typed.every((name) => typeof name === "string")) {
+    return send(res, 400, { error: "names must be a list of names" });
+  }
+  const names = cleanNames(typed);
+  const fault = faultOf(names);
+  if (fault) return send(res, 400, { error: fault });
+  await writeNames(options.settingsFile, names);
+  await getNames(req, res, options, url);
+};
+
 async function putAgent(
   req: IncomingMessage,
   res: ServerResponse,
@@ -212,7 +239,7 @@ const clock = ({ dispatch }: EngineOptions) => dispatch?.runner.now() ?? new Dat
 async function postSync(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   if (!(await readJson(req, res))) return;
   await withStore(options.ticketsFile, async (store) => {
-    send(res, 200, await syncTickets(store, options.gh, options.repo, new Date()));
+    send(res, 200, await syncTickets(store, inWords(options.gh), options.repo, new Date()));
   });
 }
 
@@ -265,15 +292,22 @@ function decision(decide: Decide): Handler {
     if (!body) return;
     const key = ticketKey(body, options.repo);
     if (typeof key === "string") return send(res, 400, { error: key });
-    try {
-      await withStore(options.ticketsFile, async (store) => {
+    await orRefuse(res, () =>
+      withStore(options.ticketsFile, async (store) => {
         send(res, 200, await decide(store, key, body, options));
-      });
-    } catch (error) {
-      if (!(error instanceof Refusal)) throw error;
-      send(res, error.status, { error: error.message });
-    }
+      }),
+    );
   };
+}
+
+/** Does `work`, answering a `Refusal`'s status and message. */
+async function orRefuse(res: ServerResponse, work: () => Promise<void>): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    send(res, error.status, { error: error.message });
+  }
 }
 
 const postApprove = decision(async (store, key, { version, start = false }, options) => {
@@ -310,7 +344,7 @@ const postReviewAgain = decision(async (store, key, _body, options) => {
   }
   const attempts = store.attempts(key.repo, key.number);
   const number = attempts.findLast((one) => one.pr !== null)?.pr;
-  const view = number ? await viewPr(options.gh, key.repo, number) : null;
+  const view = number ? await viewPr(inWords(options.gh), key.repo, number) : null;
   return reviewAgain(store, key, view, new Date());
 });
 
@@ -435,6 +469,33 @@ const postCatchUpSeen: Handler = async (req, res, options) => {
     send(res, 200, { report: store.lastCatchUp(options.repo) ?? null } satisfies CatchUpAnswer);
   });
 };
+function alfredOf({ alfred }: EngineOptions): Alfred {
+  if (!alfred) throw new Refusal(503, "this engine doesn't run Alfred");
+  return alfred;
+}
+
+/** Answers where Alfred's request stands, or in plain words why not: never with a path. */
+async function alfredAnswer(res: ServerResponse, work: () => Promise<AlfredState>) {
+  try {
+    send(res, 200, await work());
+  } catch (error) {
+    send(res, error instanceof Refusal ? error.status : 500, { error: wordsOf(error) });
+  }
+}
+
+type AlfredWrite = (
+  alfred: Alfred,
+  body: Record<string, unknown>,
+  options: EngineOptions,
+) => Promise<AlfredState>;
+
+/** A POST about Alfred's request: answers where it stands at once. */
+function alfredWrite(write: AlfredWrite): Handler {
+  return async (req, res, options) => {
+    const body = await readJson(req, res);
+    if (body) await alfredAnswer(res, async () => write(alfredOf(options), body, options));
+  };
+}
 
 const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.health}`]: async (_req, res, options) => {
@@ -459,6 +520,8 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.catchUp}`]: plainly("read its last report", getCatchUp),
   [`POST ${ROUTES.catchUp}`]: plainly("make a report", postCatchUp),
   [`POST ${ROUTES.catchUpSeen}`]: plainly("mark that report as seen", postCatchUpSeen),
+  [`GET ${ROUTES.names}`]: getNames,
+  [`PUT ${ROUTES.names}`]: putNames,
   [`GET ${ROUTES.ledgerReport}`]: ledgerView(buildReport),
   [`GET ${ROUTES.ledgerResults}`]: ledgerView(results),
   [`POST ${ROUTES.conductorSync}`]: postSync,
@@ -482,6 +545,16 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorResumeReviews}`]: postResumeReviews,
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
   [`POST ${ROUTES.evidence}`]: postEvidence,
+  [`GET ${ROUTES.alfred}`]: async (_req, res, { alfred }) =>
+    alfredAnswer(res, async () => alfred?.look() ?? IDLE),
+  [`POST ${ROUTES.alfredSend}`]: alfredWrite((alfred, body) => alfred.send(body)),
+  [`POST ${ROUTES.alfredRevise}`]: alfredWrite((alfred, body, { repo }) => {
+    const key = ticketKey(body, repo);
+    if (typeof key === "string") throw new Refusal(400, key);
+    return alfred.revise(key, body);
+  }),
+  [`POST ${ROUTES.alfredFile}`]: alfredWrite((alfred, body) => alfred.file(body)),
+  [`POST ${ROUTES.alfredCancel}`]: alfredWrite((alfred, body) => alfred.cancel(body)),
 };
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {

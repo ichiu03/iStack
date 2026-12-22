@@ -50,6 +50,25 @@ export interface AutoMergeSetting {
   held: string | null;
 }
 
+/**
+ * The names agents go by in the window, the user's to edit: each run and each review is given one at
+ * random as it starts. For people only: never in a prompt, a branch, a commit, on GitHub or in the
+ * ledger. Alfred keeps his own.
+ */
+export const STARTING_NAMES: readonly string[] = [
+  ...["Bob", "Ricky", "Sam", "Lucy", "Max", "Nina", "Joe", "Rosa", "Leo", "Molly"],
+  ...["Gus", "Penny", "Hank", "Ruby", "Otto", "Daisy", "Frank", "Olive", "Walt", "Kim"],
+];
+/** The longest a name may be, in characters, and how many the list may hold. */
+export const NAME_LENGTH = 20;
+export const MOST_NAMES = 50;
+
+export interface NamesSetting {
+  names: string[];
+  /** Whether these are the starting names. */
+  starting: boolean;
+}
+
 /** One agent from `.istack/agents.yaml`: on if the user said so, else the registry's `enabled`. */
 export interface AgentSwitch {
   name: string;
@@ -517,6 +536,13 @@ export interface BoardRun extends Pick<RunView, "attempt" | "log_tail" | "review
   ci: CiFinished | null;
 }
 
+/** A run or a review by its agent's name, for people. */
+export interface AgentTag {
+  name: string;
+  /** It is at work now. */
+  working: boolean;
+}
+
 /**
  * A ticket as the one-page window shows it. `route` and `run.attempt` keep the raw ids, which
  * requests need and the window never shows: it shows `model`, `why` and `reason`.
@@ -535,6 +561,13 @@ export interface BoardTicket extends RoutedTicket {
   run: BoardRun | null;
   /** The PR its runs opened, if any. */
   pr: number | null;
+  /**
+   * Who is building it now, else who built what its PR holds; left out when nobody did, or the run
+   * is from before agents had names.
+   */
+  builder?: AgentTag;
+  /** Who is reviewing it now, else whose verdict stands on its PR's head; left out as `builder` is. */
+  reviewer?: AgentTag;
 }
 
 /** Everything the one-page window shows of the conductor's repo, read at once. */
@@ -651,7 +684,7 @@ export interface CatchUpAnswer {
 }
 
 /*
- * Alfred, the intake agent, in the window's bar. The engine doesn't serve his routes yet (404).
+ * Alfred, the intake agent, in the window's bar.
  * One request at a time: from what the user says, through his questions, to drafts the user files
  * or cancels. A request can take minutes, so every write answers at once with where it stands
  * (AlfredState), and the window polls `GET alfred`, which a reopened window reads the same way.
@@ -705,13 +738,16 @@ export interface AlfredState {
   messages: AlfredMessage[];
   /** Set while `asking`. */
   question: AlfredQuestion | null;
-  /** From `drafted` on. */
+  /** From `drafted` on; they stay while he changes them, with `version` null until he is done. */
   drafts: AlfredDraft[];
   /** Stands for exactly these drafts, as a WaitingTicket's does for its route; null with none. */
   version: string | null;
   /** The issues written so far: after a failure part-way, filing again does only the rest. */
   filed: number[];
-  /** Why it `failed`, or why the last filing did while it is still `drafted`. */
+  /**
+   * Why it `failed`, or why the last filing or change did while it is still `drafted`. On a
+   * `cancelled` one: that a ticket may already be on GitHub.
+   */
   error: string | null;
   /** Dollars so far (API list-price equivalent); they count toward the daily cap. */
   usd: number;
@@ -722,7 +758,10 @@ export interface AlfredState {
 /** POST alfredSend: a new request, or more about the current one. */
 export interface AlfredSend {
   text: string;
-  /** The current request; left out to start one. */
+  /**
+   * The current request; left out to start one. Naming one that `failed` carries on with it: the
+   * answer's request has a new id, time and dollars, and the same messages and `revises`.
+   */
   request?: string;
   /** The question it answers, if it answers one. */
   question?: string;
@@ -742,6 +781,8 @@ export interface AlfredFile {
 /** POST alfredCancel. */
 export interface AlfredCancel {
   request: string;
+  /** True to stop only the change he is making to the drafts; does nothing once he is done. */
+  changing?: boolean;
 }
 
 /**
@@ -760,11 +801,15 @@ export interface AlfredCancel {
  *   As a session ends, one the user hasn't seen stays, and is answered, if nothing happened since.
  *   Until a report is seen, the next one covers its period too
  * - POST catchUpSeen {id}: CatchUpAnswer. The user has seen that report; 404 for an unknown one
+ * - GET names: NamesSetting. PUT names {names: string[]}, the whole list: NamesSetting, as cleaned.
+ *   Spaces around a name, blanks, repeats (whatever the case), control and invisible characters go;
+ *   a comma parts two names. 400, saying which, for one over `NAME_LENGTH`, more than `MOST_NAMES`,
+ *   or Alfred. An empty list puts the starting names back
  * - GET `${ledgerReport}?window=7d|30d|all`: LedgerReport; 500 with the reader's error, naming
  *   the line, when the ledger can't be read
  * - GET `${ledgerResults}?window=7d|30d|all`: Results, the same ledger's; errors as ledgerReport's
  * - POST conductorSync {}: SyncResult. Pulls open `status:triage` issues through `gh` into the
- *   ticket store; 500 with gh's error when it fails, leaving the store unchanged
+ *   ticket store; 500 saying in plain words why gh failed (gh-words.ts), leaving the store unchanged
  * - POST conductorRoute {}: RouteResult. Routes the repo's `new` tickets whose issue is open, by
  *   `.istack/agents.yaml` and the user's switches and default effort
  * - GET conductorQueue: ApprovalQueue, for the repo the conductor works on
@@ -801,16 +846,20 @@ export interface AlfredCancel {
  *   approved when one of its runs opened the PR; 400 for a bad number, 500 with gh's error when
  *   it fails. A POST with a JSON body so that no web page can make the engine run gh with the
  *   user's login (a GET could come from an <img>).
- * - Alfred's, not served yet. Each write answers AlfredState at once; 409 when it names a request,
+ * - Alfred's. Each write answers AlfredState at once; 409 when it names a request,
  *   question or version that isn't the current one, or the phase doesn't allow it; 503 when this
  *   engine can't run him:
  *   - GET alfred: AlfredState
- *   - POST alfredSend AlfredSend: while `idle`, ended, `asking` or `drafted` (to change the drafts)
+ *   - POST alfredSend AlfredSend: while `idle`, ended, `asking` or `drafted` (to change the drafts).
+ *     With the id of a `failed` request it tries that one again (AlfredSend); if that was to change a
+ *     ticket, 409 once the ticket isn't `needs_user` any more, as for alfredRevise
  *   - POST alfredRevise AlfredRevise: on a `needs_user` ticket; filing it changes the issue, then
  *     puts the ticket through routing again, so it comes back to Needs your yes
  *   - POST alfredFile AlfredFile: the only write that reaches GitHub. Filing the same version again
  *     files nothing twice
- *   - POST alfredCancel AlfredCancel: stops him, at any phase before `filing`
+ *   - POST alfredCancel AlfredCancel: ends the request, at any phase before `filing` or once
+ *     `failed`. While he is changing drafts it stops only that: back to `drafted`, with the same
+ *     drafts and `version`, and what the user said to change them is dropped
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {
@@ -822,6 +871,7 @@ export const ROUTES = {
   autoMerge: "/settings/auto-merge",
   catchUp: "/catch-up",
   catchUpSeen: "/catch-up/seen",
+  names: "/settings/names",
   ledgerReport: "/ledger/report",
   ledgerResults: "/ledger/results",
   conductorSync: "/conductor/sync",

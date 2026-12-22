@@ -1,133 +1,16 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-look="midnight">
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'" />
     <title>iStack</title>
-    <link rel="stylesheet" href="tokens.css" />
-    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="base.css" />
+    <link rel="stylesheet" href="looks/arcade.css" />
+    <link rel="stylesheet" href="looks/kitchen.css" />
+    <link rel="stylesheet" href="looks/midnight.css" />
     <script type="module" src="../../dist/app/src/renderer.js"></script>
-    <script type="module" src="../../dist/app/src/evidence.js"></script>
   </head>
   <body>
-    <div class="app">
-      <header class="top" data-testid="shell-header">
-        <div class="logo" aria-hidden="true">i</div>
-        <div class="hello">
-          <h1>iStack</h1>
-          <p id="status" data-testid="engine-status" data-state="connecting">Connecting to the engine…</p>
-        </div>
-      </header>
-
-      <nav class="tabs" aria-label="Sections" data-testid="shell-nav">
-        <a class="tab" href="#approvals-section" aria-current="true">Approvals</a>
-        <a class="tab" href="#settings">Settings</a>
-        <a class="tab" href="#ledger">Ledger</a>
-      </nav>
-
-      <main>
-        <section id="approvals-section" class="screen approvals" aria-labelledby="approvals-title">
-          <h2 id="approvals-title" tabindex="-1">Approvals</h2>
-          <p class="lede">Nothing runs until you approve it.</p>
-          <fieldset id="approvals" data-testid="approvals" data-state="loading" class="floor" disabled>
-            <div class="line">
-              <div class="line-top">
-                <span class="lab">The line</span>
-                <button id="sync" type="button" class="pill">Sync</button>
-              </div>
-              <div class="station first">
-                <h3><span class="stop" aria-hidden="true">1</span>Needs a yes<span class="count" data-count="awaiting"></span></h3>
-                <ul id="awaiting" data-testid="awaiting" class="tickets" data-empty="All caught up"></ul>
-              </div>
-              <div class="station">
-                <h3><span class="stop" aria-hidden="true">2</span>Approved<span class="count" data-count="approved"></span></h3>
-                <ul id="approved" data-testid="approved" class="tickets" data-empty="None approved"></ul>
-              </div>
-              <div class="station" data-station="running">
-                <h3><span class="stop" aria-hidden="true">3</span>Running<span class="count" data-count="running"></span></h3>
-                <ul id="running" data-testid="running" class="tickets" data-empty="None running"></ul>
-              </div>
-              <div class="station">
-                <h3><span class="stop" aria-hidden="true">4</span>In review<span class="count" data-count="in-review"></span></h3>
-                <div id="reviews" data-testid="reviews" class="notice" hidden>
-                  <p id="reviews-text"></p>
-                  <button id="resume-reviews" type="button">Resume reviews</button>
-                </div>
-                <ul id="in-review" data-testid="in-review" class="tickets" data-empty="None"></ul>
-              </div>
-              <div class="siding">
-                <h3><span class="curve" aria-hidden="true"></span>Off the line: needs you<span class="count" data-count="needs-user"></span></h3>
-                <ul id="needs-user" data-testid="needs-user" class="tickets" data-empty="Nothing off the line"></ul>
-              </div>
-            </div>
-            <aside class="insp" aria-label="Inspector" data-testid="inspector">
-              <div id="inspector"></div>
-              <p class="keys">
-                <span><kbd>J</kbd> <kbd>K</kbd> move</span>
-                <span><kbd>A</kbd> approve</span>
-                <span><kbd>S</kbd> send back</span>
-                <span><kbd>Z</kbd> undo</span>
-              </p>
-            </aside>
-          </fieldset>
-          <p id="approvals-hint" class="hint"></p>
-          <div id="toast" class="toast" role="status">
-            <span id="toast-text"></span>
-            <button id="undo" type="button">Undo <kbd>Z</kbd></button>
-          </div>
-        </section>
-
-        <section id="settings" class="screen" aria-labelledby="settings-title" data-testid="settings">
-          <h2 id="settings-title" tabindex="-1">Settings</h2>
-          <p class="lede">Each change saves through the engine.</p>
-          <div class="sets">
-            <div class="set">
-              <label class="set-top">
-                <span>Voice mode</span>
-                <span class="sw"><input id="voice" type="checkbox" disabled /><i aria-hidden="true"></i></span>
-              </label>
-              <small>Alfred asks one question at a time</small>
-              <p id="voice-hint" class="hint"></p>
-            </div>
-            <div class="set">
-              <fieldset id="effort" class="choices" disabled>
-                <legend class="set-top">Default effort</legend>
-                <span class="seg">
-                  <label><input type="radio" name="effort" value="low" /><span>low</span></label>
-                  <label><input type="radio" name="effort" value="medium" /><span>medium</span></label>
-                  <label><input type="radio" name="effort" value="high" /><span>high</span></label>
-                </span>
-              </fieldset>
-              <small>For tickets that don't set their own</small>
-              <p id="effort-hint" class="hint"></p>
-            </div>
-          </div>
-          <fieldset id="agents" class="sets agents" disabled>
-            <legend>Agents</legend>
-          </fieldset>
-          <p id="agents-hint" class="hint"></p>
-        </section>
-
-        <section id="evidence-section" class="screen evidence" aria-labelledby="evidence-title">
-          <h2 id="evidence-title" tabindex="-1">Evidence</h2>
-          <p class="lede">Layer 6's done check on one PR, from GitHub's own records.</p>
-          <form id="evidence-form" class="choices">
-            <label>PR <input id="evidence-pr" type="number" min="1" required /></label>
-            <button type="submit">Check</button>
-          </form>
-          <div id="evidence" data-testid="evidence" data-state="idle"></div>
-        </section>
-
-        <section id="ledger" class="screen ledger" aria-labelledby="ledger-title" data-testid="ledger">
-          <h2 id="ledger-title" tabindex="-1">Ledger</h2>
-          <fieldset id="ledger-window" class="seg" aria-label="Ledger window">
-            <label><input type="radio" name="window" value="7d" checked /><span>Last 7 days</span></label>
-            <label><input type="radio" name="window" value="30d" /><span>Last 30 days</span></label>
-            <label><input type="radio" name="window" value="all" /><span>All time</span></label>
-          </fieldset>
-          <div id="ledger-report" data-testid="ledger-report" data-state="loading">Loading…</div>
-        </section>
-      </main>
-    </div>
+    <div id="app"></div>
   </body>
 </html>

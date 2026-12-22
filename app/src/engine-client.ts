@@ -2,18 +2,21 @@
 import { readFile } from "node:fs/promises";
 import {
   type AgentSwitches,
-  type ApprovalQueue,
+  type AlfredState,
+  type Board,
   type Effort,
   type EffortSetting,
   ENGINE_NAME,
   type EvidencePage,
   type Health,
-  type LedgerReport,
+  type Look,
+  type LookSetting,
+  type NamesSetting,
   type ReportWindow,
+  type Results,
   type ReviewsState,
   ROUTES,
   type RoutedTicket,
-  type Runs,
   type Settings,
   type TicketKey,
   type Voice,
@@ -25,9 +28,6 @@ export interface EngineConnection {
   /** existing: already running; started: the app spawned it; replaced: an old build was swapped. */
   source: "existing" | "started" | "replaced";
 }
-
-/** The ledger report, or the reader's error (a malformed line) to show in its place. */
-export type LedgerView = { ok: true; report: LedgerReport } | { ok: false; error: string };
 
 /** An engine process the app started: its pid, and how to stop it (and anything it started). */
 export interface SpawnedEngine {
@@ -178,41 +178,58 @@ export const getEffort = (url: string) => call<EffortSetting>(url, ROUTES.effort
 export const putEffort = (url: string, effort: Effort) =>
   call<EffortSetting>(url, ROUTES.effort, { effort });
 
-export async function getReport(url: string, window: ReportWindow): Promise<LedgerView> {
-  const res = await fetch(`${url}${ROUTES.ledgerReport}?window=${window}`);
-  const body = await res.json();
-  return res.ok ? { ok: true, report: body } : { ok: false, error: body.error };
-}
+export const getLook = (url: string) => call<LookSetting>(url, ROUTES.look);
 
-export const getQueue = (url: string) => call<ApprovalQueue>(url, ROUTES.conductorQueue);
+export const putLook = (url: string, look: Look) => call<LookSetting>(url, ROUTES.look, { look });
 
-export const getRuns = (url: string) => call<Runs>(url, ROUTES.conductorRuns);
+export const getNames = (url: string) => call<NamesSetting>(url, ROUTES.names);
+
+export const putNames = (url: string, names: string[]) =>
+  call<NamesSetting>(url, ROUTES.names, { names });
+
+export const getResults = (url: string, window: ReportWindow) =>
+  call<Results>(url, `${ROUTES.ledgerResults}?window=${encodeURIComponent(window)}`);
+
+export const getBoard = (url: string) => call<Board>(url, ROUTES.conductorBoard);
 
 export const resumeReviews = (url: string) =>
   call<ReviewsState>(url, ROUTES.conductorResumeReviews, {}, "POST");
 
-/** Syncs the repo's triage issues, routes them, then answers the approval queue. */
-export async function syncQueue(url: string): Promise<ApprovalQueue> {
+/** Syncs the repo's triage issues, then routes them. */
+export async function syncTickets(url: string): Promise<void> {
   await call(url, ROUTES.conductorSync, {}, "POST");
   await call(url, ROUTES.conductorRoute, {}, "POST");
-  return getQueue(url);
 }
 
 /** The engine's decision routes on one ticket, by name; see ROUTES in api.ts. */
-export type Decision =
-  | "conductorApprove"
-  | "conductorUnapprove"
-  | "conductorReassign"
-  | "conductorEffort"
-  | "conductorSendBack"
-  | "conductorRequeue"
-  | "conductorDispatch"
-  | "conductorReviewAgain";
+export const DECISIONS = [
+  "conductorApprove",
+  "conductorUnapprove",
+  "conductorReassign",
+  "conductorEffort",
+  "conductorSendBack",
+  "conductorRequeue",
+  "conductorDispatch",
+  "conductorReviewAgain",
+] as const;
+export type Decision = (typeof DECISIONS)[number];
 
-/** One decision on a ticket, with its extra fields (agent and model, or effort). */
-export const decide = (url: string, decision: Decision, key: TicketKey, extra: object = {}) =>
-  call<RoutedTicket>(url, ROUTES[decision], { ...key, ...extra }, "POST");
+/** One decision on a ticket, with its extra fields (agent and model, effort, or version). */
+export function decide(url: string, decision: Decision, key: TicketKey, extra: object = {}) {
+  if (!DECISIONS.includes(decision)) throw new Error(`no decision "${decision}"`);
+  return call<RoutedTicket>(url, ROUTES[decision], { ...key, ...extra }, "POST");
+}
 
-/** Layer 6's done check on one PR, as the engine reads it from GitHub. */
+/** The done check on one PR, as the engine reads it from GitHub. */
 export const getEvidence = (url: string, pr: number) =>
   call<EvidencePage>(url, ROUTES.evidence, { pr }, "POST");
+
+export const getAlfred = (url: string) => call<AlfredState>(url, ROUTES.alfred);
+
+const ALFRED_WRITES = ["alfredSend", "alfredRevise", "alfredFile", "alfredCancel"] as const;
+export type AlfredWrite = (typeof ALFRED_WRITES)[number];
+
+export function writeAlfred(url: string, write: AlfredWrite, body: object) {
+  if (!ALFRED_WRITES.includes(write)) throw new Error(`Alfred has no "${write}"`);
+  return call<AlfredState>(url, ROUTES[write], body, "POST");
+}

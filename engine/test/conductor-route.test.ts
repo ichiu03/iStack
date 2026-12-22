@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAKE_REPO, fakeGh, issue, world } from "../../test-support/github-fake.ts";
 import { ROUTES, type RoutedTicket, type RouteResult, type SyncResult } from "../src/api.ts";
 import { openStore } from "../src/conductor/store.ts";
@@ -90,13 +90,43 @@ describe(`POST ${ROUTES.conductorSync}`, () => {
     expect(body.tickets[0]).toMatchObject({ number: 7, state: "awaiting_approval" });
   });
 
-  it("answers 500 with gh's error when gh fails", async () => {
-    const base = await engine(async () => {
-      throw new Error("gh: not logged in");
-    });
-    const res = await sync(base);
+  const command = "Command failed: gh issue list --label status:triage -R owner/repo\n";
+  const signIn =
+    "GitHub isn't signed in on this Mac. Run gh auth login in a terminal, then try again.";
+  it.each([
+    [
+      "not signed in",
+      `${command}To get started with GitHub CLI, please run: gh auth login`,
+      signIn,
+    ],
+    ["logged out", "gh: not logged in", signIn],
+    ["a login that ended", `${command}HTTP 401: Bad credentials`, signIn],
+    ["no gh", "spawn gh ENOENT", "The GitHub tool gh isn't installed on this Mac."],
+    [
+      "no network",
+      `${command}error connecting to api.github.com`,
+      "GitHub couldn't be reached. Try again.",
+    ],
+  ])(
+    "answers 500 in plain words when gh fails, and logs what it said: %s",
+    async (_what, said, error) => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const base = await engine(async () => {
+        throw new Error(said);
+      });
+      const res = await sync(base);
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error });
+      expect(log.mock.calls.join()).toContain(said.split("\n").at(-1));
+      log.mockRestore();
+    },
+  );
+
+  it("doesn't blame GitHub for the engine's own error", async () => {
+    await writeFile(ticketsFile, "not a database, but long enough to be read as one".repeat(20));
+    const res = await sync(await engine());
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: "gh: not logged in" });
+    expect((await res.json()).error).not.toContain("GitHub");
   });
 });
 

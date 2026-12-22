@@ -31,6 +31,13 @@ export type Intent =
   | { do: "setLook"; look: Look }
   | { do: "toggle"; id: string }
   | { do: "defaultEffort"; effort: Effort }
+  /** Every keystroke in the settings' name field: the core keeps the text. */
+  | { do: "typeName"; text: string }
+  /** Adds the typed name to the list. */
+  | { do: "addName" }
+  | { do: "removeName"; name: string }
+  /** Puts the starting names back. */
+  | { do: "startingNames" }
   | { do: "syncNow" }
   /** Every keystroke in the bar: the core keeps the text. */
   | { do: "type"; text: string }
@@ -41,6 +48,9 @@ export type Intent =
   | { do: "file" }
   | { do: "cancelAlfred" };
 
+/** What the core does for each intent. */
+export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
+
 export type Panel = "alfred" | "results" | "settings" | "log";
 
 export type TicketAction =
@@ -48,7 +58,7 @@ export type TicketAction =
 
 export interface View {
   look: Look;
-  /** One line about the engine when it isn't simply connected; null when all is well. */
+  /** One line when the engine isn't simply connected, or GitHub's first check may still bring tickets. */
   status: { state: "connecting" | "lost"; text: string } | null;
   /** One thing the user should know, with at most one button (`{do: "notice"}`), e.g. Resume. */
   notice: { text: string; tone: "info" | "error"; action: string | null } | null;
@@ -86,6 +96,8 @@ export interface Card {
   /** A small mark: "Stopped", "Not reviewed", "Waiting for a free slot"; null for none. */
   tag: string | null;
   tone: "normal" | "problem" | "live";
+  /** The name of the agent at work on it now; null while nobody is, and for an unnamed one. */
+  agent: string | null;
 }
 
 export interface TicketView {
@@ -98,13 +110,15 @@ export interface TicketView {
   goal: string | null;
   reasoning: string | null;
   done: DoneRow[];
-  /** The issue's own text, only when it has none of the three sections; else null. */
+  /** The issue's own text, whenever any of the three sections is missing; else null. */
   text: string | null;
   /** Why it stopped, or what it waits for; null otherwise. */
   because: string | null;
   /** "Opus 5.5, low effort"; null when no model is chosen. */
   model: string | null;
   why: WhyView | null;
+  /** Who builds or built it, then who reviews or reviewed it; empty when nobody named has. */
+  agents: AgentView[];
   /** The latest log line while it works; null otherwise. The full log is `openLog`. */
   latest: string | null;
   /** Its buttons in order, the main one first; empty while there is nothing to press. */
@@ -113,6 +127,14 @@ export interface TicketView {
   note: string | null;
   /** A write is on its way: buttons are disabled. */
   busy: boolean;
+}
+
+export interface AgentView {
+  role: "builder" | "reviewer";
+  /** What goes before the name: "Built by", or "Being built by" while it is at work. */
+  label: string;
+  name: string;
+  working: boolean;
 }
 
 export interface DoneRow {
@@ -204,9 +226,23 @@ export interface SettingsView {
   /** Voice mode and each agent. */
   toggles: { id: string; label: string; hint: string | null; on: boolean; disabled: boolean }[];
   efforts: Option[];
+  names: NamesView;
   /** "Checked GitHub 2 minutes ago". */
   synced: string;
   syncing: boolean;
+  error: string | null;
+}
+
+/** The names agents are given, for the user to edit. */
+export interface NamesView {
+  /** No two the same; empty until they have been read. */
+  list: string[];
+  /** They are the starting names already, so there is nothing to put back. */
+  starting: boolean;
+  /** What the user has typed in the name field. */
+  text: string;
+  canAdd: boolean;
+  /** Why the last change wasn't made. */
   error: string | null;
 }
 
@@ -226,6 +262,8 @@ export const IDS = {
   groupCount: "group-count",
   /** A button, one per card, with `data-ticket` (Card.id) and `aria-current="true"` when selected. */
   card: "card",
+  /** On a card whose ticket an agent is at work on: `agent`, its name alone. */
+  cardAgent: "card-agent",
   /** The selected ticket: an <article> with `data-ticket` and `data-category`. */
   ticket: "ticket",
   ticketTitle: "ticket-title",
@@ -243,6 +281,8 @@ export const IDS = {
   /** Buttons with `data-id` and `aria-pressed`. */
   choice: "ticket-choice",
   effort: "ticket-effort",
+  /** One per agent, with `data-id`, its role; its label, then its name. */
+  ticketAgent: "ticket-agent",
   latest: "ticket-latest",
   openLog: "open-log",
   openIssue: "open-issue",
@@ -283,6 +323,16 @@ export const IDS = {
   /** role="switch" with `data-id` and `aria-checked`. */
   toggle: "settings-toggle",
   defaultEffort: "settings-effort",
+  /** One per name on the list, with `data-id`, the name; it holds its button to remove it. */
+  name: "settings-name",
+  /** With `data-id`, the name; its accessible name says which one goes. */
+  removeName: "settings-name-remove",
+  /** A one-line <input> in a <form> whose submit adds it. */
+  nameInput: "settings-name-input",
+  addName: "settings-name-add",
+  startingNames: "settings-names-reset",
+  /** role="alert", beside the name field. */
+  namesError: "settings-names-error",
   sync: "settings-sync",
   settingsError: "settings-error",
 } as const;

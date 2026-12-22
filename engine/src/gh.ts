@@ -3,11 +3,20 @@ import { execFile } from "node:child_process";
 import { delimiter } from "node:path";
 import { promisify } from "node:util";
 
-/** Runs `gh` with these arguments and resolves to its stdout. */
-export type Gh = (args: string[]) => Promise<string>;
+/**
+ * Runs `gh` with these arguments and resolves to its stdout; `signal` stops it and `started` gets its
+ * pid, where they are heeded.
+ */
+export type Gh = (
+  args: string[],
+  signal?: AbortSignal,
+  started?: (pid: number) => void,
+) => Promise<string>;
 
 /** How long one gh call may take before it is killed and fails. */
 const GH_TIMEOUT_MS = 60_000;
+/** The most one gh call may print. Node's own limit, 1 MB, is about 150 issues with their bodies. */
+const GH_MOST_BYTES = 64 * 1024 * 1024;
 
 /** Where Homebrew installs gh, on Apple silicon and Intel Macs. */
 const GH_DIRS = ["/opt/homebrew/bin", "/usr/local/bin"];
@@ -24,13 +33,23 @@ export function ghPath(path: string | undefined): string {
 /** The real `gh`, found on PATH or in Homebrew's folders. Callers name the repo with `-R`. */
 export function runGh(): Gh {
   const env = { ...process.env, PATH: ghPath(process.env.PATH) };
-  return async (args) =>
-    (await promisify(execFile)("gh", args, { env, timeout: GH_TIMEOUT_MS })).stdout;
+  const limits = { env, timeout: GH_TIMEOUT_MS, maxBuffer: GH_MOST_BYTES };
+  return async (args, signal, started) => {
+    const run = promisify(execFile)("gh", args, { ...limits, signal });
+    try {
+      if (run.child.pid) started?.(run.child.pid);
+    } catch (error) {
+      run.catch(() => {}); // `error` says why
+      run.child.kill("SIGKILL");
+      throw error;
+    }
+    return (await run).stdout;
+  };
 }
 
 /** This gh with `-R repo` on every call, so the folder gh runs in never matters. */
 export function forRepo(gh: Gh, repo: string): Gh {
-  return (args) => gh([...args, "-R", repo]);
+  return (args, ...rest) => gh([...args, "-R", repo], ...rest);
 }
 
 export interface TicketLabels {

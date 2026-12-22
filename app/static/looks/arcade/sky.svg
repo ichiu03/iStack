@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges" width="1280" height="250" viewBox="0 0 1280 250"><title>Sky</title>
+<defs><g id="c"><path d="M16 40h112v-16h-16v-12h-24v-12h-40v12h-16v12h-16z" fill="#fff"/><path d="M16 40h112v-8h-112z" fill="#c4ecff"/></g><pattern id="d" width="16" height="8" patternUnits="userSpaceOnUse"><path d="M0 0h8v8h-8z" fill="#97e0ff"/></pattern></defs>
+<path d="M0 0h1280v250h-1280z" fill="#55c1f7"/>
+<path d="M0 112h1280v138h-1280z" fill="#97e0ff"/>
+<path d="M0 104h1280v8h-1280z" fill="url(#d)"/>
+<use href="#c" x="270" y="66"/><use href="#c" x="726" y="10"/><use href="#c" x="-50" y="40"/><use href="#c" x="1230" y="40"/>
+<path d="M0 250V176h48v-16h48v-16h96v16h48v16h64v16h80v-16h48v-24h32v-16h80v16h48v24h64v16h96v-24h32v-16h64v-16h80v16h48v24h64v16h112v-24h128V250z" fill="#5fdc9a"/>
+<path d="M0 250V216h112v-16h96v16h144v-24h64v16h352v-16h48v24h160v-16h304V250z" fill="#30b873"/>
+</svg>

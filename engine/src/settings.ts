@@ -1,6 +1,7 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
 // Keys: `voice=on|off`, `effort=low|medium|high`, `look=arcade|kitchen|midnight`,
 // `auto_merge=on|off`, `agent.<name>=on|off`. Unknown lines are kept.
+// `names=Bob,Ricky,…`, `agent.<name>=on|off`. Unknown lines are kept.
 import { randomUUID } from "node:crypto";
 import { mkdir, open, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -12,10 +13,14 @@ import {
   type Effort,
   LOOKS,
   type Look,
+  MOST_NAMES,
+  type NamesSetting,
+  STARTING_NAMES,
   type Voice,
   type VoiceSetting,
 } from "./api.ts";
 import { readLines } from "./lines.ts";
+import { cleanNames, faultOf } from "./names.ts";
 
 /** The value of the last `key=` line, or undefined when there is none. */
 async function readSetting(file: string, key: string): Promise<string | undefined> {
@@ -151,6 +156,17 @@ export const readAutoMerge = (file: string): Promise<Voice> =>
   readOneOf<Voice>(file, "auto_merge", ["on", "off"], "off");
 
 export const writeAutoMerge = (file: string, on: Voice) => writeSetting(file, "auto_merge", on);
+/** The names agents go by. A name in the file the engine wouldn't save is passed over. */
+export async function readNames(file: string): Promise<NamesSetting> {
+  const saved = cleanNames([(await readSetting(file, "names")) ?? ""]);
+  const usable = saved.filter((name) => !faultOf([name])).slice(0, MOST_NAMES);
+  const names = usable.length ? usable : [...STARTING_NAMES];
+  return { names, starting: names.join() === STARTING_NAMES.join() };
+}
+
+/** Saves names that are clean (cleanNames, faultOf); none puts the starting names back. */
+export const writeNames = (file: string, names: string[]) =>
+  writeSetting(file, "names", names.join());
 
 /** The user's saved agent switches by registry name. As for voice, the last line per agent wins. */
 export async function readAgentChoices(file: string): Promise<Record<string, boolean>> {

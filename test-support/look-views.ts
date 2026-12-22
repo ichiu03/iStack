@@ -5,7 +5,7 @@ import type { Look } from "../engine/src/api.ts";
 
 const card = (n: number, title: string, line: string, more: Partial<Card> = {}): Card => ({
   ...{ id: `octo/demo#${n}`, number: `#${n}`, title, line },
-  ...{ selected: false, tag: null, tone: "normal" as const, ...more },
+  ...{ selected: false, tag: null, tone: "normal" as const, agent: null, ...more },
 });
 
 const done = (id: string, text: string, proof: DoneRow["proof"] = null): DoneRow => ({
@@ -14,6 +14,9 @@ const done = (id: string, text: string, proof: DoneRow["proof"] = null): DoneRow
 
 const LONG =
   "Let the weekly summary email leave out projects nobody has touched since the previous summary went out";
+
+/** Text with paragraphs and a list, as issues and Alfred write it. */
+const LINES = "People wait seconds for each letter.\n\n- One asked for it.\n- Two left over it.";
 
 const waiting: TicketView = {
   ...{ id: "octo/demo#12", number: "#12", title: "Let people undo a deleted list" },
@@ -24,7 +27,7 @@ const waiting: TicketView = {
     done("C1", "Undo brings back the list and everything in it"),
     done("C2", "After ten seconds the list is gone for good"),
   ],
-  ...{ text: null, because: null, model: "Opus 5.5, low effort", latest: null },
+  ...{ text: null, because: null, model: "Opus 5.5, low effort", latest: null, agents: [] },
   why: {
     ...{ open: false, text: "It is a small feature, and Opus 5.5 is the default for those." },
     choices: [
@@ -49,12 +52,17 @@ const working: TicketView = {
     why: { ...waiting.why, open: false, text: "It is the default.", choices: [], efforts: [] },
   },
   ...{ latest: "Running the search tests", actions: [] },
+  agents: [{ role: "builder", label: "Being built by", name: "Ricky", working: true }],
 };
 
 const ready: TicketView = {
   ...working,
   ...{ id: "octo/demo#7", number: "#7", title: "Remember the last open list", category: "ready" },
   ...{ where: "Ready to check", latest: null },
+  agents: [
+    { role: "builder", label: "Built by", name: "Bob", working: false },
+    { role: "reviewer", label: "Reviewed by", name: "Lucy", working: false },
+  ],
   done: [
     done("C1", "The app opens on the list you left", {
       state: "proved",
@@ -79,7 +87,7 @@ const stopped: TicketView = {
 
 const undo: TicketView = {
   ...{ ...working, id: waiting.id, number: waiting.number, title: waiting.title },
-  ...{ latest: null, note: "Approved. Work starts in 6 seconds." },
+  ...{ latest: null, note: "Approved. Work starts in 6 seconds.", agents: [] },
   actions: [{ action: "undo", label: "Undo", main: true, key: "Z" }],
 };
 
@@ -89,12 +97,23 @@ const CARDS = {
     card(5, LONG, "Stopped", { tag: "Stopped", tone: "problem" }),
   ],
   working: [
-    card(9, working.title, "Running the search tests", { tone: "live" }),
+    card(9, working.title, "Running the search tests", { tone: "live", agent: "Ricky" }),
     card(8, "Add a dark icon", "Waits for a free slot", { tag: "Waiting" }),
   ],
   ready: [card(7, ready.title, "Checked by the reviewer", { tag: "Not reviewed" })],
   shipped: [card(3, "Show the date on each item", "Shipped")],
 };
+
+const NONE: typeof CARDS = { needs_yes: [], working: [], ready: [], shipped: [] };
+const status = (text: string) => ({ state: "connecting" as const, text });
+
+/** As long as it gets: a failed start ends with the engine's last log lines. */
+const STUCK = `Can't start the engine: The engine did not start on port 4517 within 10000 ms. Engine log (/Users/someone/.istack/engine.log):
+file:///Applications/iStack.app/Contents/Resources/app.asar/dist/engine/src/conductor/store.js:412
+    throw new Error("The store is from a newer version");
+    ^
+Error: The store (/Users/someone/.istack/conductor.db) is from a newer version of iStack: it is at version 12 and this app knows 11
+    at openStore (file:///Applications/iStack.app/Contents/Resources/app.asar/dist/engine/src/conductor/store.js:412:11)`;
 
 const LABELS = {
   ...{ needs_yes: "Needs your yes", working: "Working", ready: "Ready to check" },
@@ -153,6 +172,7 @@ function view(look: Look, more: Partial<View> = {}, cards = CARDS): View {
         { id: "codex", label: "Codex", hint: "Not connected yet", on: false, disabled: true },
       ],
       efforts: ["low", "medium", "high"].map((id) => ({ id, label: id, on: id === "medium" })),
+      names: { list: NAMES, starting: true, text: "", canAdd: false, error: null },
       ...{ synced: "Checked GitHub 2 minutes ago", syncing: false, error: null },
     },
     ...more,
@@ -160,10 +180,36 @@ function view(look: Look, more: Partial<View> = {}, cards = CARDS): View {
   };
 }
 
-const many = (from: number) =>
+/** The widest name the engine keeps, and a number after it. */
+const WIDEST = "Wolfgang Wellington 2";
+
+const many = (from: number, agent: string | null = null) =>
   Array.from({ length: 12 }, (_, i) =>
-    card(from + i, i % 3 ? `Ticket ${from + i}` : LONG, "Opus 5.5, medium effort"),
+    card(from + i, i % 3 ? `Ticket ${from + i}` : LONG, "Opus 5.5, medium effort", {
+      agent: agent && (i % 2 ? agent : "Bob"),
+    }),
   );
+/** One in each category, all with long titles, the working one with the widest name. */
+const one = (from: number, agent: string | null = null) => [
+  card(from, LONG, "Reading the code of the weekly summary email", { agent }),
+];
+
+/** Twenty, as many as there are to start with. */
+const NAMES = [
+  ...["Bob", "Ricky", "Sam", "Lucy", "Max", "Nina", "Joe", "Rosa", "Leo", "Molly"],
+  ...["Ann", "Ben", "Cora", "Dan", "Ella", "Fred", "Grace", "Hugo", "Iris", "Jack"],
+];
+
+const LONG_DRAFTS: Partial<View["alfred"]> = {
+  ...{ phase: "drafted", messages: [{ id: "m1", from: "user", text: LINES }], canFile: true },
+  ...{ fileLabel: "File all 4", publicNote: "This repo is public: anyone can read these." },
+  drafts: [1, 2, 3, 4].map((n) => ({
+    ...{ id: `d${n}`, title: LONG, goal: `${LONG}.`, reasoning: LINES },
+    done: Array.from({ length: 6 }, (_, i) => ({
+      ...{ id: `C${i}`, text: `${LONG}, part ${i + 1}`, check: "an e2e test" },
+    })),
+  })),
+};
 
 /** Every view by name, in `look`. */
 export function lookViews(look: Look): Record<string, View> {
@@ -180,11 +226,37 @@ export function lookViews(look: Look): Record<string, View> {
     ready: view(look, { ticket: ready }),
     stopped: view(look, { ticket: stopped }),
     undo: view(look, { ticket: undo }),
-    empty: view(look, { ticket: null }, { needs_yes: [], working: [], ready: [], shipped: [] }),
+    empty: view(look, { ticket: null }, NONE),
+    connecting: view(look, { ticket: null, status: status("Connecting to the engine…") }, NONE),
+    firstCheck: view(look, { ticket: null, status: status("Checking GitHub for tickets…") }, NONE),
+    stuck: view(
+      look,
+      {
+        ticket: null,
+        status: {
+          state: "lost",
+          text: STUCK,
+        },
+      },
+      NONE,
+    ),
     full: view(
       look,
       { ticket: { ...waiting, title: LONG } },
-      { needs_yes: many(20), working: many(40), ready: many(60), shipped: many(80) },
+      { needs_yes: many(20), working: many(40, WIDEST), ready: many(60), shipped: many(80) },
+    ),
+    single: view(
+      look,
+      {
+        ticket: {
+          ...{ ...working, id: "octo/demo#40", number: "#40", title: LONG },
+          agents: [
+            { role: "builder", label: "Built by", name: WIDEST, working: false },
+            { role: "reviewer", label: "Being reviewed by", name: WIDEST, working: true },
+          ],
+        },
+      },
+      { needs_yes: one(20), working: one(40, WIDEST), ready: one(60), shipped: one(80) },
     ),
     lost: view(look, {
       status: { state: "lost", text: "Can't reach the engine. Trying again…" },
@@ -196,6 +268,23 @@ export function lookViews(look: Look): Record<string, View> {
     }),
     results: view(look, { panel: "results" }),
     settings: view(look, { panel: "settings" }),
+    names: view(look, {
+      panel: "settings",
+      settings: {
+        ...plain.settings,
+        names: {
+          ...{ list: [...NAMES, WIDEST, "Zoë"], starting: false, text: "Ricky", canAdd: true },
+          error: "Ricky is on the list already",
+        },
+      },
+    }),
+    settingsFailed: view(look, {
+      panel: "settings",
+      settings: {
+        ...plain.settings,
+        error: "Couldn't save: the engine did not answer",
+      },
+    }),
     thinking: alfred({
       phase: "thinking",
       status: "Alfred is reading the code…",
@@ -205,6 +294,10 @@ export function lookViews(look: Look): Record<string, View> {
       phase: "asking",
       messages: [asked, { id: "m2", from: "alfred", text: "Which search is slow?" }],
       choices: ["Search inside a list", "Search across lists"],
+    }),
+    askingLines: alfred({
+      phase: "asking",
+      messages: [asked, { id: "m2", from: "alfred", text: LINES }],
     }),
     drafted: alfred({
       ...{ phase: "drafted", messages: [asked], canFile: true, fileLabel: "File it" },
@@ -217,6 +310,11 @@ export function lookViews(look: Look): Record<string, View> {
           done: [{ id: "C1", text: "5,000 items answer in under 100 ms", check: "benchmark" }],
         },
       ],
+    }),
+    draftedLong: alfred(LONG_DRAFTS),
+    refused: alfred({
+      ...{ ...LONG_DRAFTS, status: "Filed so far: #14" },
+      error: `GitHub refused "${LONG}"`,
     }),
     failed: alfred({
       phase: "failed",

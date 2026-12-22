@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { EvidencePage } from "../../engine/src/api.ts";
-import { isRepoLink, pageLinks } from "../src/evidence-links.ts";
+import type { Board } from "../../engine/src/api.ts";
+import { isRepoLink, pullLinks } from "../src/evidence-links.ts";
 
 const REPO = "owner/repo";
 const SITE = `https://github.com/${REPO}`;
 const SHA = "a".repeat(40);
 
-describe("the links an evidence page may open", () => {
+describe("the links the window may open", () => {
   it.each([
     `${SITE}/pull/5`,
     `${SITE}/pull/5#issuecomment-41`,
@@ -44,21 +44,10 @@ describe("the links an evidence page may open", () => {
     expect(isRepoLink("https://github.com/a/b/c/pull/5", "a/b/c")).toBe(false);
   });
 
-  it("are the page's own links, only those of its repo", () => {
-    const page = {
-      repo: REPO,
-      pr: { link: `${SITE}/pull/5` },
-      ticket: { link: `${SITE}/issues/7` },
-      ci: { link: `${SITE}/actions/runs/900` },
-      guard: { link: null },
-      proofComment: { link: "https://evil.example/x" },
-      criteria: [{ proof: [{ link: `${SITE}/actions/runs/900/artifacts/77` }, { link: null }] }],
-    } as unknown as EvidencePage;
-    expect(pageLinks(page)).toEqual([
-      `${SITE}/pull/5`,
-      `${SITE}/issues/7`,
-      `${SITE}/actions/runs/900`,
-      `${SITE}/actions/runs/900/artifacts/77`,
-    ]);
+  it("are the pull requests of the engine's board, only on its repo", () => {
+    const tickets = [{ pr: 5 }, { pr: null }, { pr: 121 }] as Board["tickets"];
+    expect(pullLinks({ repo: REPO, tickets })).toEqual([`${SITE}/pull/5`, `${SITE}/pull/121`]);
+    expect(pullLinks({ repo: "evil.example/a/b", tickets })).toEqual([]);
+    expect(pullLinks({ repo: REPO, tickets: [{ pr: "5?x=1" }] as never })).toEqual([]);
   });
 });

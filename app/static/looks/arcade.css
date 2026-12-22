@@ -1,1 +1,1607 @@
-/* The arcade look. Every rule starts with [data-look="arcade"]. */
+/*
+ * The arcade look. Every rule starts with [data-look="arcade"], so it works with the attribute on
+ * the page or on the look's own root, and touches no other look. The pixel font is for headings
+ * only, and never for digits (left out of its range below), because its 2 reads as an 8. Fonts and pictures are in arcade/, licences beside them.
+ */
+@font-face {
+  font-family: "Arcade Pixelify";
+  src: url("arcade/pixelify-sans-latin-wght-normal.woff2") format("woff2");
+  font-weight: 400 700;
+  unicode-range: U+0020-002F, U+003A-007E, U+00A0-00FF, U+2010-2026;
+}
+@font-face {
+  font-family: "Arcade Pixelify";
+  src: url("arcade/pixelify-sans-latin-ext-wght-normal.woff2") format("woff2");
+  font-weight: 400 700;
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Arcade Rubik";
+  src: url("arcade/rubik-latin-wght-normal.woff2") format("woff2");
+  font-weight: 300 900;
+}
+@font-face {
+  font-family: "Arcade Rubik";
+  src: url("arcade/rubik-latin-ext-wght-normal.woff2") format("woff2");
+  font-weight: 300 900;
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* The page: sky, street and wall. --s scales the art in steps that keep its pixels even. */
+[data-look="arcade"].arc,
+[data-look="arcade"] .arc {
+  --s: 1;
+  --head: 48px;
+  --ground: calc(var(--head) + 192px * var(--s));
+  --plate: 56px;
+  --plates: calc(var(--plate) + 22px);
+  --bar-room: 92px;
+  --bar: 780px;
+  --ink: #1d1b3a;
+  --soft-ink: #4a4870;
+  --paper: #fffef6;
+  --gold: #ffd23e;
+  --sky: #97e0ff;
+  --pale: #dff3ff;
+  --go: #62d63e;
+  --pixel: "Arcade Pixelify", "Arcade Rubik", monospace;
+  --plain: "Arcade Rubik", Verdana, sans-serif;
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: var(--bar-room);
+  background: #55c1f7;
+  color: var(--ink);
+  font: 400 16px / 23px var(--plain);
+}
+[data-look="arcade"] :where(.arc, .arc *, .arc *::before) {
+  box-sizing: border-box;
+}
+[data-look="arcade"] :where(.arc :is(h1, h2, h3, p, ul, pre)) {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  list-style: none;
+}
+[data-look="arcade"] :where(.arc button) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+[data-look="arcade"] :where(.arc button:disabled) {
+  cursor: default;
+}
+[data-look="arcade"] :where(.arc :focus-visible) {
+  outline: 4px solid #2b5fd0;
+  outline-offset: 2px;
+}
+[data-look="arcade"] .arc-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+[data-look="arcade"] .arc-sky {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--ground);
+  background: url("arcade/sky.svg") 50% 100% / calc(1280px * var(--s)) auto repeat-x;
+}
+[data-look="arcade"] .arc-wall {
+  position: absolute;
+  inset: calc(var(--ground) - 2px) 0 0;
+  border-top: 4px solid var(--ink);
+  background:
+    repeating-linear-gradient(90deg, #2f9a34 0 16px, transparent 16px 24px) 0 8px / 100% 8px
+    no-repeat,
+    linear-gradient(#62d63e, #62d63e) 0 0 / 100% 8px no-repeat,
+    linear-gradient(#d07f50 4px, transparent 4px) 0 8px / 64px 48px,
+    linear-gradient(0deg, #8c4327 4px, transparent 4px) 0 8px / 64px 48px,
+    linear-gradient(90deg, #8c4327 4px, transparent 4px) 0 8px / 64px 48px,
+    #b5613a;
+}
+
+/* The street: one building per category, its robots in front and their plates on the wall. */
+[data-look="arcade"] .arc-street {
+  position: relative;
+  flex: none;
+  display: flex;
+  justify-content: space-evenly;
+  height: calc(var(--ground) + var(--plates));
+}
+[data-look="arcade"] .arc-building {
+  position: relative;
+  flex: none;
+  width: var(--slot, calc(var(--w) * var(--s)));
+  background: var(--art) 50% var(--head) / calc(var(--w) * var(--s)) auto no-repeat;
+}
+[data-look="arcade"] .arc-needs_yes {
+  --w: 324px;
+  --in-sight: 2;
+  --art: url("arcade/gate.svg");
+}
+[data-look="arcade"] .arc-working {
+  --w: 344px;
+  --in-sight: 2;
+  --art: url("arcade/factory.svg");
+}
+[data-look="arcade"] .arc-ready {
+  --w: 180px;
+  --in-sight: 1;
+  --slot: 16vw;
+  --art: url("arcade/castle.svg");
+  flex-shrink: 1;
+  min-width: calc(var(--w) * var(--s));
+}
+/* As many robots as fit whole; with more than that, the next one peeks in. */
+[data-look="arcade"] :is(.arc-needs_yes, .arc-working):has(.arc-spot:nth-child(3)) {
+  --in-sight: 3;
+}
+[data-look="arcade"] :is(.arc-needs_yes, .arc-working):has(.arc-spot:nth-child(4)) {
+  --in-sight: 2.4;
+}
+[data-look="arcade"] .arc-ready:has(.arc-spot:nth-child(2)) {
+  --in-sight: 2;
+}
+[data-look="arcade"] .arc-ready:has(.arc-spot:nth-child(3)) {
+  --in-sight: 1.6;
+}
+[data-look="arcade"] .arc-shipped {
+  --w: 236px;
+  --art: url("arcade/vault.svg");
+  background-size: 100% calc(194px * var(--s)); /* the one picture that stretches */
+}
+[data-look="arcade"] .arc-crate {
+  display: none;
+  align-self: flex-start;
+  width: calc(44px * var(--s));
+  height: calc(44px * var(--s));
+  margin-top: calc(var(--ground) - 42px * var(--s));
+  background: url("arcade/crate.svg") 0 0 / 100% 100% no-repeat;
+}
+[data-look="arcade"] .arc-sign {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  translate: -50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 5px 0 12px;
+  border: 4px solid var(--ink);
+  background: var(--ink);
+  color: #fff;
+  font: 600 18px / 20px var(--pixel);
+  white-space: nowrap;
+}
+[data-look="arcade"] .arc-lit {
+  background: var(--gold);
+  color: var(--ink);
+}
+[data-look="arcade"] .arc-count {
+  min-width: 26px;
+  padding: 1px 5px;
+  background: #fff;
+  color: var(--ink);
+  font-family: var(--plain);
+  font-weight: 700;
+  text-align: center;
+}
+[data-look="arcade"] .arc-crowd {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: safe center;
+  height: calc(var(--plates) + 124px * var(--s));
+  overflow: auto hidden;
+  scroll-snap-type: x proximity;
+}
+[data-look="arcade"] .arc-spot {
+  flex: none;
+  width: calc(100% / var(--in-sight));
+  scroll-snap-align: start;
+}
+[data-look="arcade"] .arc-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  height: calc(var(--plates) + 124px * var(--s) - 10px);
+  justify-content: flex-end;
+}
+[data-look="arcade"] .arc-robot {
+  flex: none;
+  width: calc(64px * var(--s));
+  height: calc(64px * var(--s));
+}
+/* A name tag: white with a red band, on the robot at work, on the board and in the settings. */
+[data-look="arcade"] .arc-name {
+  padding: 0 6px;
+  border: 3px solid var(--ink);
+  border-top: 6px solid #e8412f;
+  background: #fff;
+  color: var(--ink);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+/* Worn over the chest, it takes no room of its own: the robot stands where it stood. */
+[data-look="arcade"] .arc-worn {
+  position: relative;
+  flex: none;
+  max-width: calc(100% - 8px);
+  height: 26px;
+  margin: -27px 0 1px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-look="arcade"] .arc-credit .arc-name {
+  display: inline-block;
+  margin-left: 4px;
+  line-height: 18px;
+}
+[data-look="arcade"] .arc-name.arc-busy {
+  border-top-color: #2b9a13;
+}
+[data-look="arcade"] .arc-mark {
+  flex: none;
+  width: calc(28px * var(--s));
+  height: calc(28px * var(--s));
+  margin-bottom: 6px;
+}
+[data-look="arcade"] .arc-mark-arrow {
+  animation: arcade-bob 1s steps(2) infinite;
+}
+[data-look="arcade"] .arc-mark-live {
+  animation: arcade-blink 1.6s steps(2) infinite;
+}
+[data-look="arcade"] .arc-plate {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: calc(100% - 6px);
+  height: var(--plate);
+  margin-top: 12px;
+  padding: 0 3px;
+  border: 3px solid var(--ink);
+  background: #fff;
+  font-size: 13px;
+  line-height: 15px;
+  text-align: center;
+}
+[data-look="arcade"] .arc-card:hover .arc-plate {
+  background: #ffe88a;
+}
+[data-look="arcade"] .arc-card[aria-current] .arc-plate {
+  background: var(--gold);
+}
+[data-look="arcade"] .arc-card:focus-visible {
+  outline: none;
+}
+[data-look="arcade"] .arc-card:focus-visible .arc-plate {
+  outline: 4px solid #fff;
+  box-shadow: inset 0 0 0 3px #2b5fd0;
+}
+[data-look="arcade"] .arc-card-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+[data-look="arcade"] .arc-number {
+  font-weight: 700;
+}
+[data-look="arcade"] .arc-card-line {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--soft-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-look="arcade"] [aria-current] .arc-card-line {
+  color: var(--ink);
+}
+[data-look="arcade"] .arc-bubble {
+  flex: none;
+  max-width: calc(100% - 8px);
+  margin-bottom: 8px;
+  padding: 1px 5px;
+  overflow: hidden;
+  border: 3px solid var(--ink);
+  background: #fff;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-look="arcade"] .arc-tone-problem {
+  background: #b3261c;
+  color: #fff;
+}
+[data-look="arcade"] .arc-nobody {
+  position: absolute;
+  top: calc(var(--ground) + 12px);
+  left: 50%;
+  translate: -50%;
+  padding: 7px 12px;
+  border: 3px solid var(--ink);
+  background: var(--pale);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* The vault: each shelf holds one shipped ticket. */
+[data-look="arcade"] .arc-shelves {
+  position: absolute;
+  top: calc(var(--head) + 30px * var(--s));
+  left: 10.17%;
+  width: 79.66%;
+  height: calc(160px * var(--s));
+  overflow: hidden auto;
+  background: #2a2555;
+}
+[data-look="arcade"] .arc-shelf {
+  min-height: 33.334%;
+  border-bottom: calc(8px * var(--s)) solid #c9743f;
+}
+[data-look="arcade"] .arc-coins {
+  background: url("arcade/coin.svg") 0 100% / calc(30px * var(--s)) auto round;
+  background-repeat: round no-repeat;
+}
+[data-look="arcade"] .arc-coin {
+  flex: none;
+  width: calc(30px * var(--s));
+  height: calc(28px * var(--s));
+  background: url("arcade/coin.svg") 0 0 / 100% 100% no-repeat;
+}
+[data-look="arcade"] .arc-bare {
+  display: block;
+  padding: 12px 6px 0;
+  color: #fff;
+  font-size: 14px;
+  text-align: center;
+}
+[data-look="arcade"] .arc-prize {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: calc(45px * var(--s));
+  padding: 0 4px 0 5px;
+  color: #fff;
+  font-size: 13px;
+  line-height: 15px;
+  text-align: left;
+}
+[data-look="arcade"] .arc-prize-words {
+  flex: 1;
+  min-width: 0;
+}
+[data-look="arcade"] .arc-prize .arc-card-line {
+  display: block;
+  color: #d5d1f7;
+}
+[data-look="arcade"] .arc-prize .arc-bubble {
+  display: inline-block;
+  max-width: 100%;
+  margin: 2px 0;
+}
+[data-look="arcade"] .arc-prize:hover {
+  background: #45407e;
+}
+[data-look="arcade"] .arc-prize[aria-current] {
+  background: var(--gold);
+  color: var(--ink);
+}
+[data-look="arcade"] .arc-prize[aria-current] .arc-coin {
+  filter: drop-shadow(2px 0 var(--ink)) drop-shadow(-2px 0 var(--ink)) drop-shadow(0 2px var(--ink))
+    drop-shadow(0 -2px var(--ink));
+}
+[data-look="arcade"] .arc-prize[aria-current] .arc-card-line {
+  color: var(--ink);
+}
+[data-look="arcade"] .arc-prize:focus-visible {
+  outline-width: 3px;
+  outline-offset: -3px;
+  background: #fff;
+  color: var(--ink);
+}
+[data-look="arcade"] .arc-prize:focus-visible .arc-card-line {
+  color: var(--ink);
+}
+[data-look="arcade"] .arc-results-button {
+  position: absolute;
+  top: calc(var(--ground) + 12px);
+  left: 50%;
+  translate: -50%;
+  width: calc(160px * var(--s));
+  height: 44px;
+  border: 3px solid var(--ink);
+  background: var(--gold);
+  font-size: 15px;
+  font-weight: 600;
+}
+[data-look="arcade"] .arc-results-button:focus-visible {
+  outline-color: #fff;
+}
+
+/* What the user should know now, hung between the street and the board. */
+[data-look="arcade"] .arc-alerts {
+  position: relative;
+  flex: none;
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  padding: 0 32px 8px;
+}
+[data-look="arcade"] .arc-alert {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 1px 12px;
+  border: 3px solid var(--ink);
+  background: var(--pale);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 19px;
+}
+[data-look="arcade"] .arc-alert-error {
+  background: #ffe0da;
+}
+
+/* The board, between its two posts. */
+[data-look="arcade"] .arc-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  margin: 0 32px;
+}
+[data-look="arcade"] .arc-post {
+  z-index: 1;
+  flex: none;
+  width: 36px;
+  border: 4px solid var(--ink);
+  background: linear-gradient(90deg, #ff8a70 0 6px, #ee4436 6px 20px, #b52a22 20px);
+}
+[data-look="arcade"] .arc-panel {
+  position: absolute;
+  z-index: 2;
+}
+[data-look="arcade"] .arc-board,
+[data-look="arcade"] .arc-stage .arc-panel {
+  display: flex;
+  flex-direction: column;
+  border: solid var(--ink);
+  border-width: 4px 0;
+  background: var(--paper);
+  box-shadow: 0 8px 0 rgb(29 27 58 / 45%);
+}
+[data-look="arcade"] .arc-board {
+  flex: 1;
+  min-width: 0;
+  margin: 8px 0;
+  overflow: hidden;
+}
+[data-look="arcade"] .arc-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 8px 36px 10px;
+}
+[data-look="arcade"] .arc-heading {
+  min-width: 0;
+}
+[data-look="arcade"] .arc-eyebrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  font-size: 15px;
+  font-weight: 500;
+}
+[data-look="arcade"] .arc-where {
+  padding: 1px 10px;
+  background: var(--ink);
+  color: var(--gold);
+  font-weight: 600;
+}
+[data-look="arcade"] .arc-link {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+[data-look="arcade"] .arc-title {
+  font: 700 30px / 34px var(--pixel);
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .arc-title-long {
+  font-size: 24px;
+  line-height: 27px;
+}
+[data-look="arcade"] .arc-title-longest {
+  font: 600 17px / 21px var(--plain);
+}
+[data-look="arcade"] .arc-controls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 58%;
+  padding-top: 8px;
+}
+[data-look="arcade"] .arc-actions {
+  flex: none;
+  display: flex;
+  gap: 12px;
+}
+[data-look="arcade"] .arc-note {
+  max-width: 230px;
+  font-weight: 600;
+  line-height: 21px;
+}
+[data-look="arcade"] .arc-now {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+[data-look="arcade"] .arc-now p {
+  display: -webkit-box;
+  max-width: 320px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-weight: 600;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .arc-button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 16px;
+  border: 4px solid var(--ink);
+  background: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+  white-space: nowrap;
+}
+[data-look="arcade"] .arc-alert .arc-button {
+  margin-right: -11px;
+}
+[data-look="arcade"] .arc-main {
+  padding: 0 20px;
+  background: var(--go);
+  box-shadow: 0 4px 0 var(--ink);
+  font-size: 17px;
+  font-weight: 700;
+}
+[data-look="arcade"] .arc-small {
+  height: 34px;
+  padding: 0 12px;
+  border-width: 3px;
+}
+[data-look="arcade"]
+  :is(.arc-button, .arc-choice, .arc-option, .arc-round, .arc-send):hover:enabled {
+  filter: brightness(1.06) saturate(1.15);
+}
+[data-look="arcade"]
+  :is(.arc-button, .arc-choice, .arc-option, .arc-round, .arc-send):active:enabled {
+  transform: translateY(3px);
+}
+[data-look="arcade"] :is(.arc-button, .arc-option, .arc-send):disabled {
+  background: #e9e7f3;
+  color: #56547a;
+}
+[data-look="arcade"] .arc-key {
+  min-width: 22px;
+  padding: 0 5px;
+  border: 2px solid currentcolor;
+  font: 600 13px / 18px var(--plain);
+  text-align: center;
+}
+[data-look="arcade"] .arc-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-right: 10px;
+  padding: 2px 26px 0 36px;
+  overflow: hidden auto;
+}
+/* Text that goes on below fades out; at its end, this is the space under it. */
+[data-look="arcade"] .arc-body::after {
+  content: "";
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  height: 20px;
+  background: linear-gradient(rgb(255 254 246 / 0%), var(--paper) 80%);
+  pointer-events: none;
+}
+[data-look="arcade"] .arc-body > * {
+  flex: none;
+}
+[data-look="arcade"] .arc-body:focus-visible {
+  outline-offset: -4px;
+}
+[data-look="arcade"] .arc-because {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 8px 14px;
+  border: 3px solid var(--ink);
+  background: #fff0b8;
+  font-weight: 500;
+}
+[data-look="arcade"] .arc-because .arc-mark {
+  width: 21px;
+  height: 21px;
+  margin: 0;
+}
+[data-look="arcade"] .arc-text {
+  max-width: 90ch;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+[data-look="arcade"] .arc-sections {
+  display: flex;
+  gap: 32px;
+  margin-bottom: 14px;
+}
+[data-look="arcade"] .arc-sections > section {
+  flex: 1;
+  min-width: 0;
+}
+[data-look="arcade"] .arc-sections > .arc-done {
+  flex-grow: 1.2;
+}
+[data-look="arcade"] h3 {
+  margin-bottom: 3px;
+  font: 600 20px / 24px var(--pixel);
+}
+[data-look="arcade"] :is(.arc-sections, .arc-draft) p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+[data-look="arcade"] .arc-goal h3 {
+  color: #c22a1e;
+}
+[data-look="arcade"] .arc-reasoning h3 {
+  color: #2450b8;
+}
+[data-look="arcade"] .arc-done h3 {
+  color: #1c7426;
+}
+[data-look="arcade"] .arc-item {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 5px;
+}
+[data-look="arcade"] .arc-item > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .arc-box {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+}
+[data-look="arcade"] .arc-sections .arc-proof {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 18px;
+}
+[data-look="arcade"] .arc-proof-proved {
+  color: #1c6a26;
+}
+[data-look="arcade"] .arc-proof-unproven {
+  color: #b3261c;
+}
+[data-look="arcade"] .arc-proof-loading,
+[data-look="arcade"] .arc-check {
+  color: var(--soft-ink);
+}
+[data-look="arcade"] .arc-check {
+  display: inline-block;
+  max-width: 100%;
+  font-size: max(14px, 0.8em);
+  font-weight: 400;
+}
+[data-look="arcade"] .arc-foot {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 20px;
+  margin-top: auto;
+  padding: 7px 4px 6px 0;
+  background: var(--paper);
+  border-top: 4px dotted #b9b6cf;
+  font-size: 15px;
+  line-height: 20px;
+}
+[data-look="arcade"] .arc-model,
+[data-look="arcade"] .arc-why-text {
+  padding: 10px 0;
+}
+[data-look="arcade"] .arc-model {
+  font-weight: 600;
+}
+[data-look="arcade"] .arc-why {
+  height: 40px;
+  margin-left: 4px;
+  padding: 0 14px;
+  border-width: 3px;
+  background: var(--pale);
+}
+[data-look="arcade"] .arc-change {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+}
+[data-look="arcade"] .arc-change:empty {
+  display: none;
+}
+[data-look="arcade"] .arc-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+[data-look="arcade"] .arc-options-label {
+  font-weight: 600;
+}
+[data-look="arcade"] .arc-option {
+  height: 36px;
+  padding: 0 14px;
+  border: 3px solid var(--ink);
+  background: #fff;
+  font-size: 15px;
+  font-weight: 600;
+}
+[data-look="arcade"] .arc-option::first-letter {
+  text-transform: uppercase;
+}
+[data-look="arcade"] .arc-option[aria-pressed="true"] {
+  background: var(--gold);
+  color: var(--ink);
+}
+[data-look="arcade"] .arc-nothing {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  padding: 0 36px;
+}
+[data-look="arcade"] .arc-nothing .arc-title {
+  max-height: 252px; /* a failed start ends with lines of the engine's log */
+  margin-bottom: 6px;
+  overflow: auto;
+  white-space: pre-line;
+}
+
+/* Panels: the results and the log lie on the board, Alfred and the settings stand on the bar. */
+[data-look="arcade"] .arc-stage .arc-panel {
+  inset: 8px 36px;
+}
+[data-look="arcade"] :is(.arc-panel-alfred, .arc-panel-settings) {
+  bottom: calc(var(--bar-room) + 2px);
+  left: 50%;
+  display: flex;
+  border: 4px solid var(--ink);
+  background: #fff;
+  box-shadow: 0 8px 0 var(--ink);
+}
+[data-look="arcade"] .arc-panel-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  min-height: 48px;
+}
+[data-look="arcade"] .arc-panel-head h2 {
+  flex: 1;
+  min-width: 0;
+}
+[data-look="arcade"] .arc-stage .arc-panel-head {
+  padding: 12px 36px 8px;
+}
+[data-look="arcade"] .arc-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+}
+[data-look="arcade"] .arc-close:hover {
+  background: var(--gold);
+}
+[data-look="arcade"] .arc-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+}
+[data-look="arcade"] .arc-stage .arc-panel-body {
+  padding: 8px 36px 12px;
+}
+[data-look="arcade"] .arc-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 20px;
+}
+[data-look="arcade"] .arc-figure {
+  padding: 12px 18px;
+  border: 4px solid var(--ink);
+  background: var(--gold);
+  font-weight: 500;
+}
+[data-look="arcade"] .arc-figure-cost {
+  background: var(--sky);
+}
+[data-look="arcade"] .arc-figure-undone {
+  background: #a6ef8c;
+}
+[data-look="arcade"] .arc-figure-review {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+}
+[data-look="arcade"] .arc-value {
+  font-size: 38px;
+  font-weight: 700;
+  line-height: 44px;
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .arc-figure-review .arc-value {
+  font-size: inherit;
+  line-height: inherit;
+}
+[data-look="arcade"] .arc-compared {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+}
+[data-look="arcade"] .arc-results-empty {
+  font-size: 19px;
+  line-height: 27px;
+}
+[data-look="arcade"] .arc-screen {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column-reverse;
+  margin: 0 36px 16px;
+  padding: 10px 14px;
+  overflow: hidden auto;
+  border: 4px solid var(--ink);
+  background: #17152e;
+  color: #c9f7b9;
+}
+[data-look="arcade"] .arc-screen pre {
+  margin-bottom: auto;
+  font:
+    400 14px / 20px ui-monospace,
+    Menlo,
+    monospace;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+[data-look="arcade"] .arc-panel-settings {
+  width: 400px;
+  max-height: calc(100% - var(--bar-room) - 12px);
+  margin-left: calc(var(--bar) / 2 - 400px);
+  padding: 6px 0 14px;
+  flex-direction: column;
+}
+[data-look="arcade"] .arc-panel-settings .arc-panel-head {
+  padding: 0 10px 0 20px;
+}
+[data-look="arcade"] .arc-panel-settings .arc-title {
+  font: 600 24px / 40px var(--pixel);
+}
+[data-look="arcade"] .arc-panel-settings .arc-panel-body {
+  padding: 0 20px;
+}
+/* The pixel font's "fi" is one glyph that reads as a capital A. */
+[data-look="arcade"] :is(h3, .arc-title, .arc-sign, .arc-panel-settings .arc-title) {
+  font-variant-ligatures: none;
+}
+[data-look="arcade"] .arc-row,
+[data-look="arcade"] .arc-panel-settings .arc-options {
+  border-top: 2px solid #dcdaea;
+}
+[data-look="arcade"] .arc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 50px;
+  line-height: 20px;
+}
+[data-look="arcade"] .arc-row b {
+  font-weight: 600;
+}
+[data-look="arcade"] .arc-hint {
+  display: block;
+  color: var(--soft-ink);
+  font-size: 14px;
+  line-height: 18px;
+}
+[data-look="arcade"] .arc-panel-settings .arc-options {
+  padding: 8px 0 12px;
+}
+[data-look="arcade"] .arc-panel-settings .arc-options-label {
+  flex: 1 0 100%;
+}
+[data-look="arcade"] .arc-panel-settings .arc-option {
+  flex: 1;
+  height: 40px;
+  padding: 0 6px;
+}
+[data-look="arcade"] .arc-crew {
+  padding: 8px 0 12px;
+  border-top: 2px solid #dcdaea;
+  line-height: 20px;
+}
+[data-look="arcade"] .arc-crew p b {
+  font-weight: 600;
+}
+[data-look="arcade"] .arc-crew form {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+[data-look="arcade"] .arc-crew :where(form) .arc-button {
+  height: 40px;
+}
+[data-look="arcade"] .arc-field {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 3px solid var(--ink);
+  background: #fff;
+  color: inherit;
+  font: 500 16px / 24px var(--plain);
+}
+[data-look="arcade"] .arc-field::placeholder {
+  color: #56547a;
+  opacity: 1;
+}
+[data-look="arcade"] .arc-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+[data-look="arcade"] .arc-tags .arc-name {
+  display: flex;
+  align-items: center;
+  padding: 0 0 0 8px;
+  font-size: 15px;
+}
+[data-look="arcade"] .arc-unpin {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+}
+[data-look="arcade"] .arc-unpin:focus-visible {
+  outline-width: 3px;
+  outline-offset: -3px;
+}
+[data-look="arcade"] .arc-unpin:hover {
+  background: var(--gold);
+}
+[data-look="arcade"] .arc-switch {
+  flex: none;
+  width: 60px;
+  height: 42px;
+}
+[data-look="arcade"] .arc-track {
+  display: flex;
+  height: 30px;
+  border: 4px solid var(--ink);
+  background: #fff;
+}
+[data-look="arcade"] .arc-knob {
+  width: 22px;
+  background: var(--ink);
+}
+[data-look="arcade"] [aria-checked="true"] .arc-track {
+  justify-content: flex-end;
+  background: var(--go);
+}
+[data-look="arcade"] .arc-switch:disabled .arc-track {
+  border-color: #8a88a6;
+  background: #e9e7f3;
+}
+[data-look="arcade"] .arc-switch:disabled .arc-knob {
+  background: #8a88a6;
+}
+[data-look="arcade"] .arc-error {
+  padding: 8px 12px;
+  border: 3px solid var(--ink);
+  background: #ffe0da;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .arc-crew .arc-error {
+  margin-top: 8px;
+}
+[data-look="arcade"] .arc-panel-alfred {
+  width: var(--bar);
+  max-height: calc(100% - var(--bar-room) - 60px);
+  margin-left: calc(var(--bar) / -2);
+  padding: 16px 20px 18px;
+  gap: 20px;
+}
+[data-look="arcade"] .arc-frame {
+  flex: none;
+  width: 80px;
+  height: 80px;
+  padding: 4px;
+  border: 4px solid var(--ink);
+  background: var(--sky);
+}
+[data-look="arcade"] .arc-portrait {
+  flex: none;
+  display: block;
+  width: 64px;
+  height: 64px;
+}
+[data-look="arcade"] .arc-nothing .arc-portrait {
+  width: 96px;
+  height: 96px;
+}
+[data-look="arcade"] .arc-chat {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+[data-look="arcade"] .arc-panel-alfred > .arc-close {
+  margin: -8px -12px 0 -12px;
+}
+/* Bottom up, so the newest line shows first; the drafts below it keep their own scroll. */
+[data-look="arcade"] .arc-talk {
+  flex: 0 1 auto;
+  min-height: 60px;
+  display: flex;
+  flex-direction: column-reverse;
+  margin: 0 -6px -6px;
+  overflow: hidden auto;
+}
+[data-look="arcade"] .arc-talk:not(:last-child):has(+ .arc-drafts) {
+  flex-shrink: 0;
+  min-height: 0;
+  max-height: 90px;
+}
+[data-look="arcade"] .arc-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: auto;
+  padding: 0 6px 6px; /* room for the answers' focus ring */
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+[data-look="arcade"] .arc-asked {
+  color: var(--soft-ink);
+  font-size: 15px;
+  line-height: 21px;
+}
+[data-look="arcade"] .arc-said {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 25px;
+}
+[data-look="arcade"] .arc-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  padding-top: 6px;
+}
+[data-look="arcade"] .arc-choice {
+  min-height: 46px;
+  padding: 5px 10px;
+  border: 3px solid var(--ink);
+  background: #ffe88a;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 18px;
+}
+[data-look="arcade"] .arc-drafts {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden auto;
+}
+[data-look="arcade"] .arc-draft {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 24px;
+  padding: 10px 16px 8px;
+  border: 3px solid var(--ink);
+  background: var(--paper);
+  font-size: 15px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .arc-draft h2,
+[data-look="arcade"] .arc-draft .arc-done {
+  grid-column: 1 / -1;
+}
+[data-look="arcade"] .arc-draft h2 {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 24px;
+}
+[data-look="arcade"] .arc-chat-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+[data-look="arcade"] .arc-chat-foot .arc-hint {
+  flex: 1;
+}
+[data-look="arcade"] .arc-chat-foot .arc-button {
+  height: 42px;
+}
+
+/* The bar */
+[data-look="arcade"] .arc-bar {
+  position: absolute;
+  z-index: 3;
+  bottom: 18px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: var(--bar);
+  height: 62px;
+  margin: 0 0 0 calc(var(--bar) / -2);
+  padding: 0 7px;
+  border: 4px solid var(--ink);
+  border-radius: 999px;
+  background: #fff;
+  box-shadow:
+    0 6px 0 var(--ink),
+    0 14px 20px rgb(29 27 58 / 40%);
+}
+[data-look="arcade"] .arc-input {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: 500 17px / 24px var(--plain);
+}
+[data-look="arcade"] .arc-input:focus-visible {
+  outline-offset: -2px;
+}
+[data-look="arcade"] .arc-input::placeholder {
+  color: #56547a;
+  opacity: 1;
+}
+[data-look="arcade"] .arc-dictate-hint {
+  max-width: 190px;
+  color: var(--soft-ink);
+  font-size: 13px;
+  line-height: 16px;
+  text-align: right;
+}
+[data-look="arcade"] .arc-send {
+  flex: none;
+  height: 42px;
+  padding: 0 22px;
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  background: var(--gold);
+  font-size: 16px;
+  font-weight: 700;
+}
+[data-look="arcade"] .arc-round {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  background: var(--pale);
+}
+[data-look="arcade"] .arc-round[aria-expanded="true"] {
+  background: var(--gold);
+}
+[data-look="arcade"] .arc-head-shot {
+  width: 28px;
+  height: 28px;
+}
+
+/* The small art's inks */
+[data-look="arcade"] .arc-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2.4;
+}
+[data-look="arcade"] .arc-icon-close {
+  stroke-width: 3.4;
+}
+[data-look="arcade"] .arc-unpin .arc-icon {
+  width: 14px;
+  height: 14px;
+}
+[data-look="arcade"] :is(.arc-icon-chevron, .arc-icon-away) {
+  width: 16px;
+  height: 16px;
+  stroke-width: 3.6;
+}
+[data-look="arcade"] [aria-expanded="true"] > .arc-icon-chevron {
+  rotate: 180deg;
+}
+[data-look="arcade"] .arc-ink {
+  fill: var(--ink);
+}
+[data-look="arcade"] .arc-gold {
+  fill: var(--gold);
+}
+[data-look="arcade"] .arc-red {
+  fill: #ff5a48;
+}
+[data-look="arcade"] .arc-coat {
+  fill: var(--coat);
+}
+[data-look="arcade"] .arc-visor {
+  fill: var(--visor, #e9fbff);
+}
+[data-look="arcade"] .arc-trim {
+  fill: var(--trim);
+}
+[data-look="arcade"] .arc-paint-0 {
+  --coat: #ff6b57;
+  --trim: #ffd23e;
+}
+[data-look="arcade"] .arc-paint-1 {
+  --coat: #4f8dff;
+  --trim: #ffffff;
+}
+[data-look="arcade"] .arc-paint-2 {
+  --coat: #b06bf0;
+  --trim: #ffd23e;
+}
+[data-look="arcade"] .arc-paint-3 {
+  --coat: #2fc9a8;
+  --trim: #ff6b57;
+}
+[data-look="arcade"] .arc-paint-4 {
+  --coat: #ffb02e;
+  --trim: #4f8dff;
+}
+[data-look="arcade"] .arc-paint-alfred {
+  --coat: #5a62a8;
+  --visor: #fff3a6;
+  --trim: #fff;
+}
+[data-look="arcade"] .arc-box-fill {
+  fill: #fff;
+}
+[data-look="arcade"] .arc-box-sign {
+  fill: var(--ink);
+}
+[data-look="arcade"] .arc-box-proved .arc-box-fill {
+  fill: var(--go);
+}
+[data-look="arcade"] .arc-box-unproven .arc-box-fill {
+  fill: #ffe0da;
+}
+[data-look="arcade"] .arc-box-unproven .arc-box-sign {
+  fill: #b3261c;
+}
+[data-look="arcade"] .arc-bob {
+  animation: arcade-bob 1s steps(2) infinite;
+}
+
+/* Chunky scroll bars, always in sight where there is more to see. */
+[data-look="arcade"] ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+[data-look="arcade"] ::-webkit-scrollbar-track {
+  background: #dcdaea;
+}
+[data-look="arcade"] ::-webkit-scrollbar-thumb {
+  border: 2px solid #dcdaea;
+  background: var(--ink);
+}
+
+@keyframes arcade-bob {
+  50% {
+    transform: translateY(-4px);
+  }
+}
+@keyframes arcade-blink {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+/* Room to spare: first the crate and taller type, then the whole street a size up. */
+@media (min-width: 1180px) {
+  [data-look="arcade"] .arc-crate {
+    display: block;
+  }
+}
+@media (max-height: 789px) {
+  [data-look="arcade"].arc,
+  [data-look="arcade"] .arc {
+    --s: 0.75;
+    --head: 40px;
+    --plate: 52px;
+    --bar-room: 84px;
+  }
+  [data-look="arcade"] .arc-sign {
+    top: 3px;
+    height: 35px;
+  }
+  [data-look="arcade"] .arc-worn {
+    height: 23px;
+    margin-top: -23px;
+    margin-bottom: 0;
+    border-top-width: 4px;
+    font-size: 11.5px;
+    line-height: 16px;
+  }
+  [data-look="arcade"] .arc-needs_yes {
+    --slot: 27.5vw;
+  }
+  [data-look="arcade"] .arc-working {
+    --slot: 28vw;
+  }
+  [data-look="arcade"] .arc-ready {
+    --slot: 18.5vw;
+  }
+  /* Full width, so a shelf still holds a ticket's words. */
+  [data-look="arcade"] .arc-shipped {
+    --slot: 236px;
+  }
+  [data-look="arcade"] .arc-prize .arc-card-title {
+    -webkit-line-clamp: 1;
+  }
+  [data-look="arcade"] .arc-bare {
+    padding-top: 6px;
+  }
+  [data-look="arcade"] .arc-head {
+    padding: 6px 36px;
+  }
+  [data-look="arcade"] .arc-controls {
+    padding-top: 4px;
+  }
+  [data-look="arcade"] .arc-title {
+    font-size: 26px;
+    line-height: 30px;
+  }
+  /* A long title gets the whole width, under the buttons. */
+  [data-look="arcade"] .arc-head:has(.arc-title-long) {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 2px 24px;
+  }
+  [data-look="arcade"] .arc-head:has(.arc-title-long) .arc-heading {
+    display: contents;
+  }
+  [data-look="arcade"] .arc-head:has(.arc-title-long) .arc-controls {
+    grid-area: 1 / 2;
+    max-width: none;
+    padding: 0 0 4px;
+  }
+  [data-look="arcade"] .arc-title-long {
+    grid-column: 1 / -1;
+    font-size: 21px;
+    line-height: 24px;
+  }
+  [data-look="arcade"] .arc-title-longest {
+    font-size: 17px;
+    line-height: 21px;
+  }
+  [data-look="arcade"] .arc-sections {
+    gap: 26px;
+  }
+  [data-look="arcade"] .arc-sections > .arc-done {
+    flex-grow: 1.5;
+  }
+  [data-look="arcade"] .arc-head .arc-button:not(.arc-small) {
+    height: 42px;
+  }
+  [data-look="arcade"] .arc-bar {
+    bottom: 14px;
+  }
+}
+@media (min-width: 1180px) {
+  [data-look="arcade"] :is(.arc-needs_yes, .arc-working):has(.arc-spot:nth-child(4)) {
+    --in-sight: 3.3;
+  }
+}
+@media (min-height: 860px) {
+  /* Tall enough to keep the model in sight, with the text running under it. */
+  [data-look="arcade"] .arc-foot {
+    position: sticky;
+    bottom: 0;
+    padding-bottom: 12px;
+  }
+  [data-look="arcade"] .arc-foot::before {
+    content: "";
+    position: absolute;
+    inset: auto 0 calc(100% + 4px);
+    height: 20px;
+    background: linear-gradient(rgb(255 254 246 / 0%), var(--paper) 80%);
+    pointer-events: none;
+  }
+  [data-look="arcade"] .arc-body:has(> .arc-foot)::after {
+    content: none;
+  }
+}
+@media (min-height: 790px) {
+  [data-look="arcade"].arc,
+  [data-look="arcade"] .arc {
+    --head: 56px;
+    --bar-room: 100px;
+  }
+  [data-look="arcade"] .arc-head {
+    padding-top: 14px;
+  }
+  [data-look="arcade"] .arc-foot {
+    padding-block: 10px 12px;
+  }
+}
+@media (min-width: 1420px) and (min-height: 860px) {
+  [data-look="arcade"].arc,
+  [data-look="arcade"] .arc {
+    --s: 1.25;
+    --plate: 62px;
+    font-size: 17px;
+    line-height: 25px;
+  }
+  [data-look="arcade"] .arc-ready:has(.arc-spot:nth-child(3)) {
+    --in-sight: 2.3;
+  }
+  [data-look="arcade"] :is(.arc-plate, .arc-prize) {
+    font-size: 15px;
+    line-height: 17px;
+  }
+  [data-look="arcade"] .arc-card-line {
+    font-size: 13px;
+  }
+  [data-look="arcade"] .arc-title {
+    font-size: 34px;
+    line-height: 40px;
+  }
+  [data-look="arcade"] .arc-title-long {
+    font-size: 28px;
+    line-height: 32px;
+  }
+  [data-look="arcade"] .arc-title-longest {
+    font-size: 19px;
+    line-height: 24px;
+  }
+}
+@media (min-width: 1700px) and (min-height: 980px) {
+  [data-look="arcade"].arc,
+  [data-look="arcade"] .arc {
+    --s: 1.5;
+    --head: 62px;
+    --plate: 70px;
+    --bar-room: 108px;
+    --bar: 960px;
+    font-size: 19px;
+    line-height: 28px;
+  }
+  [data-look="arcade"] :is(.arc-foot, .arc-eyebrow, .arc-button, .arc-option) {
+    font-size: 17px;
+  }
+  [data-look="arcade"] .arc-sign {
+    top: 10px;
+    height: 42px;
+    font-size: 21px;
+  }
+  [data-look="arcade"] :is(.arc-plate, .arc-prize) {
+    font-size: 16px;
+    line-height: 19px;
+  }
+  [data-look="arcade"] .arc-card-line {
+    font-size: 14px;
+  }
+  [data-look="arcade"] .arc-title {
+    font-size: 40px;
+    line-height: 46px;
+  }
+  [data-look="arcade"] .arc-title-long {
+    font-size: 32px;
+    line-height: 36px;
+  }
+  [data-look="arcade"] .arc-title-longest {
+    font-size: 22px;
+    line-height: 27px;
+  }
+  [data-look="arcade"] h3 {
+    font-size: 24px;
+    line-height: 30px;
+  }
+  [data-look="arcade"] .arc-bar {
+    bottom: 24px;
+  }
+  [data-look="arcade"] .arc-said {
+    font-size: 20px;
+    line-height: 28px;
+  }
+  [data-look="arcade"] :is(.arc-asked, .arc-draft, .arc-choice) {
+    font-size: 17px;
+    line-height: 24px;
+  }
+  [data-look="arcade"] .arc-draft h2 {
+    font-size: 21px;
+    line-height: 28px;
+  }
+  [data-look="arcade"] :is(.arc-send, .arc-input) {
+    font-size: 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-look="arcade"] :is(.arc, .arc *, .arc *::before) {
+    animation: none;
+    transition: none;
+  }
+}

@@ -10,14 +10,17 @@ import { badYamlLine, uncomment, type YamlLine, yamlLines } from "./lines.ts";
 const FILE = ".istack/agents.yaml";
 
 /**
- * The registry of the package the engine runs from: the nearest folder above `engineDir` with a
- * package.json. That is the repo for the sources and for dist/, and app.asar in the packaged app.
+ * The package the engine runs from: the nearest folder above `engineDir` with a package.json. That
+ * is the repo for the sources and for dist/, and app.asar in the packaged app.
  */
-export function registryPath(engineDir: string): string {
+export function packageRoot(engineDir: string): string {
   let dir = engineDir;
   while (!existsSync(join(dir, "package.json")) && dirname(dir) !== dir) dir = dirname(dir);
-  return join(dir, FILE);
+  return dir;
 }
+
+/** The registry of the package the engine runs from. */
+export const registryPath = (engineDir: string): string => join(packageRoot(engineDir), FILE);
 
 export async function readRegistry(file: string): Promise<AgentSwitch[]> {
   return parseRegistry(await readFile(file, "utf8"));
