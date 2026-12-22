@@ -189,6 +189,12 @@
   display: flex;
   align-items: center;
   gap: 18px;
+  background:
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.07) 0 1px, rgb(0 0 0 / 0.02) 1px 3px),
+    linear-gradient(#f4f7f6, #cbd3d1 38%, #aab5b2 72%, #87938f) #b8c2bf;
+  box-shadow:
+    inset 0 1px 0 #fff,
+    inset 0 -2px 0 rgb(0 0 0 / 0.22);
 }
 [data-look="kitchen"] .k-name {
   font: 900 29px / 42px var(--slip);
@@ -226,13 +232,17 @@
   gap: 12px;
 }
 [data-look="kitchen"] .k-notice p {
-  color: #1f2a27;
+  padding: 2px 12px;
+  border-radius: 5px;
+  background: #fff0cd;
+  color: #2a1a00;
   font-size: 16px;
   line-height: 18px;
   font-weight: 700;
 }
 [data-look="kitchen"] .k-notice[data-tone="error"] p {
   color: #6d1508;
+  background: #fde3d8;
 }
 [data-look="kitchen"] .k-notice-act {
   flex: none;
@@ -326,7 +336,7 @@
   z-index: 3;
   top: 38px;
   right: 0;
-  bottom: 320px;
+  bottom: 300px;
   left: 0;
   display: flex;
   flex-direction: column;
@@ -365,24 +375,27 @@
 [data-look="kitchen"] .k-slip-paper {
   display: grid;
   grid-template: "number open" 36px "title title" 1fr "foot foot" auto / auto 1fr;
-  background:
-    linear-gradient(var(--color) 36px, transparent 36px), linear-gradient(200deg, #fffefa, #f6f2e9);
+  background: linear-gradient(200deg, #fffefa, #f6f2e9) #f6f2e9;
 }
 [data-look="kitchen"] .k-slip-number {
   grid-area: number;
-  align-self: end;
+  display: flex;
+  align-items: end;
   padding: 0 0 5px 14px;
+  background: var(--color);
   color: var(--ink);
   font-size: 19px;
   font-weight: 800;
 }
 [data-look="kitchen"] .k-slip-open {
   grid-area: open;
-  align-self: end;
+  display: flex;
+  align-items: end;
+  justify-content: end;
   padding: 0 14px 5px 0;
+  background: var(--color);
   color: var(--ink);
   font-weight: 700;
-  text-align: right;
 }
 [data-look="kitchen"] .k-slip-title {
   grid-area: title;
@@ -417,7 +430,9 @@
   background: #a5230f;
   color: #fff;
 }
-[data-look="kitchen"] [data-tone="live"] .k-slip-line::before {
+[data-look="kitchen"] [data-tone="live"] .k-slip-line::before,
+[data-look="kitchen"] [data-phase="thinking"] .k-alfred-status::before,
+[data-look="kitchen"] [data-phase="filing"] .k-alfred-status::before {
   content: "";
   display: inline-block;
   width: 9px;
@@ -425,66 +440,74 @@
   margin-right: 7px;
   border-radius: 50%;
   background: #e8590c;
-  animation: kitchen-blink 1.6s ease-in-out infinite;
 }
 [data-look="kitchen"] .k-slips[data-fit="whole"] .k-slip {
   filter: drop-shadow(-6px 9px 7px rgb(0 20 15 / 0.45));
-  transition: transform 0.25s ease;
-  animation: kitchen-drop 0.35s ease-out;
-}
-[data-look="kitchen"] .k-slips[data-fit="whole"] .k-slip-paper {
-  min-height: 148px;
-}
-[data-look="kitchen"] .k-slips[data-fit="whole"] .k-slip:hover {
-  filter: drop-shadow(-7px 14px 10px rgb(0 20 15 / 0.6));
-}
-[data-look="kitchen"] .k-slips[data-fit="whole"] .k-slip::after,
-[data-look="kitchen"] .k-ticket::after,
-[data-look="kitchen"] .k-draft::after {
-  content: "";
-  display: block;
-  height: 6px;
-  background:
-    linear-gradient(135deg, #f6f2e9 25%, transparent 25.5%) 0 0 / 12px 12px,
-    linear-gradient(225deg, #f6f2e9 25%, transparent 25.5%) 0 0 / 12px 12px;
 }
 [data-look="kitchen"] [aria-current="true"] .k-slip-paper {
   box-shadow: 0 0 0 4px #ffd65a;
+}
+[data-look="kitchen"] [data-fit="whole"] .k-slip-paper {
+  min-height: 148px;
+}
+[data-look="kitchen"] .k-slips[data-fit="whole"] .k-slip::after,
+[data-look="kitchen"] .k-ticket::after {
+  content: "";
+  display: block;
+  height: 7px;
+  margin-top: -1px;
+  background:
+    linear-gradient(#f6f2e9, #f6f2e9) 0 0 / 100% 1px no-repeat,
+    conic-gradient(from -45deg at 50% 100%, #f6f2e9 90deg, transparent 0) 0 1px / 12px 6px repeat-x;
 }
 [data-look="kitchen"] [data-category="needs_yes"] .k-slips[data-fit="whole"] {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 19px;
 }
-[data-look="kitchen"] [data-category="needs_yes"] [data-fit="whole"] .k-slip-paper {
+[data-look="kitchen"] :where([data-category="needs_yes"]) [data-fit="whole"] .k-slip-paper {
   min-height: 174px;
   grid-template-rows: 46px 1fr auto;
-  background:
-    linear-gradient(var(--color) 46px, transparent 46px), linear-gradient(200deg, #fffefa, #f6f2e9);
+  background: linear-gradient(200deg, #fffefa, #f6f2e9) #f6f2e9;
+}
+[data-look="kitchen"] [data-fit="rows"] .k-slip:focus-visible {
+  z-index: 1;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #1c1512;
 }
 [data-look="kitchen"] [data-category="needs_yes"] [data-fit="whole"] .k-slip {
   transform: rotate(-0.7deg);
   transform-origin: 50% 0;
 }
-[data-look="kitchen"] [data-category="needs_yes"] [data-fit="whole"] li:nth-child(2) .k-slip {
+[data-look="kitchen"]
+  [data-category="needs_yes"]
+  [data-fit="whole"]
+  :where(li:nth-child(2))
+  .k-slip {
   transform: rotate(0.5deg);
 }
-[data-look="kitchen"] [data-category="needs_yes"] [data-fit="whole"] li:nth-child(3) .k-slip {
+[data-look="kitchen"]
+  [data-category="needs_yes"]
+  [data-fit="whole"]
+  :where(li:nth-child(3))
+  .k-slip {
   transform: rotate(-0.3deg);
 }
 [data-look="kitchen"] [data-category="needs_yes"] [data-fit="whole"] .k-slip[aria-current="true"] {
   transform: translateY(10px) rotate(-0.5deg);
 }
-[data-look="kitchen"] [data-category="ready"] [data-fit="whole"] .k-slip-paper {
-  background:
-    linear-gradient(var(--color) 36px, transparent 36px), linear-gradient(#fffdf0, #fff5d9);
+[data-look="kitchen"] .k-slips[data-fit="whole"] .k-slip:hover {
+  filter: drop-shadow(-7px 14px 10px rgb(0 20 15 / 0.6));
+}
+[data-look="kitchen"] :where([data-category="ready"]) [data-fit="whole"] .k-slip-paper {
+  background: linear-gradient(#fffdf0, #fff5d9) #fff5d9;
 }
 
 /* The rows */
 [data-look="kitchen"] .k-slips[data-fit="rows"] {
   min-height: 0;
   margin: 0 -5px;
-  padding: 6px 5px;
+  padding: 4px 5px;
   overflow-y: auto;
   display: grid;
   align-content: start;
@@ -500,19 +523,17 @@
 }
 [data-look="kitchen"] [data-fit="rows"] .k-slip-paper {
   min-height: 54px;
-  grid-template: "number title" 1fr "number foot" auto / minmax(46px, auto) 1fr;
+  grid-template: "number title" auto "number foot" 1fr / minmax(46px, auto) 1fr;
   background: #fffefa;
 }
 [data-look="kitchen"] [data-fit="rows"] .k-slip:hover .k-slip-paper {
   background: #fff4da;
 }
 [data-look="kitchen"] [data-fit="rows"] .k-slip-number {
-  align-self: stretch;
   display: grid;
   place-items: center;
-  padding: 0 6px;
-  background: var(--color);
-  font-size: 18px;
+  padding: 0 5px;
+  font-size: 17px;
 }
 [data-look="kitchen"] [data-fit="rows"] .k-slip-open {
   display: none;
@@ -524,6 +545,7 @@
   line-height: 20px;
 }
 [data-look="kitchen"] [data-fit="rows"] .k-slip-foot {
+  align-content: start;
   padding: 1px 10px 6px;
   font-size: 15px;
   line-height: 19px;
@@ -565,7 +587,6 @@
   margin-left: -72px;
   background-image: url("kitchen/flame.svg");
   transform-origin: 50% 100%;
-  animation: kitchen-flick 0.9s ease-in-out infinite;
 }
 [data-look="kitchen"] .k-steam {
   bottom: 274px;
@@ -573,7 +594,6 @@
   height: 44px;
   margin-left: -56px;
   background-image: url("kitchen/steam.svg");
-  animation: kitchen-steam 4s ease-in-out infinite;
 }
 [data-look="kitchen"] .k-lamp {
   top: 38px;
@@ -601,14 +621,14 @@
   clip-path: polygon(28.7% 0, 71.3% 0, 100% 100%, 0 100%);
 }
 [data-look="kitchen"] .k-glow {
-  bottom: 90px;
+  bottom: 40px;
   width: 660px;
-  height: 520px;
+  height: 570px;
   margin-left: -330px;
   background-image:
-    radial-gradient(158px 28px at 50% 402px, rgb(255 206 110 / 0.85), transparent),
+    radial-gradient(158px 28px at 50% 472px, rgb(255 206 110 / 0.85), transparent),
     radial-gradient(
-      330px 300px at 50% 240px,
+      330px 300px at 50% 290px,
       rgb(255 190 84 / 0.55),
       rgb(255 176 64 / 0.18) 55%,
       transparent 78%
@@ -628,7 +648,7 @@
   top: 54px;
   left: 0;
   width: 43%;
-  max-height: calc(100% - 54px - 104px);
+  max-height: calc(100% - 54px - 98px);
   display: flex;
   flex-direction: column;
   filter: drop-shadow(-10px 16px 14px rgb(0 18 14 / 0.55));
@@ -640,7 +660,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(205deg, #fffffc, #fbf8f0 50%, #f6f2e9);
+  background: linear-gradient(205deg, #fffffc, #fbf8f0 50%, #f6f2e9) #f6f2e9;
 }
 [data-look="kitchen"] .k-ticket-none .k-ticket-paper {
   padding: 40px 32px 34px;
@@ -682,7 +702,7 @@
 [data-look="kitchen"] .k-ticket-body {
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 32px 14px;
+  padding: 12px 32px 8px;
 }
 [data-look="kitchen"] .k-ticket-body:focus-visible {
   outline-offset: -4px;
@@ -695,7 +715,7 @@
   display: flex;
   align-items: center;
   gap: 16px;
-  min-height: 66px;
+  min-height: 60px;
 }
 [data-look="kitchen"] .k-number {
   flex: none;
@@ -771,11 +791,17 @@
 [data-look="kitchen"] .k-done-text {
   flex: 1;
 }
+[data-look="kitchen"] .k-done-text > span:first-child {
+  margin-right: 10px;
+}
 [data-look="kitchen"] .k-check {
   display: block;
   color: #5b4d43;
   font-size: 15px;
   line-height: 18px;
+}
+[data-look="kitchen"] .k-done .k-check {
+  display: inline-block;
 }
 [data-look="kitchen"] .k-proof {
   flex: 0 1 auto;
@@ -853,7 +879,7 @@
   margin-top: 9px;
   font-weight: 700;
 }
-[data-look="kitchen"] .k-why-row > span {
+[data-look="kitchen"] .k-why-label {
   flex: 0 0 48px;
 }
 [data-look="kitchen"] .k-options {
@@ -885,7 +911,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  padding: 4px 32px 16px;
+  padding: 6px 32px 16px;
 }
 [data-look="kitchen"] .k-ticket-foot > button {
   flex: 1;
@@ -899,6 +925,9 @@
   flex: none;
 }
 [data-look="kitchen"] :is(.k-go, .k-other) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   min-height: 48px;
   padding: 4px 22px;
   border-radius: 7px;
@@ -911,6 +940,9 @@
   font-size: 19px;
   font-weight: 800;
   box-shadow: 0 3px 0 #8d1d0c;
+}
+[data-look="kitchen"] .k-answers .k-go {
+  flex: 1;
 }
 [data-look="kitchen"] [data-category="ready"] .k-go {
   background: #2f7d1f;
@@ -980,7 +1012,7 @@
   border-radius: 999px;
   background:
     linear-gradient(#fffefa, #fbf6ea) padding-box,
-    linear-gradient(200deg, #fff, #aab5b2 60%, #eef3f1) border-box;
+    linear-gradient(200deg, #fff, #aab5b2 60%, #eef3f1) border-box #fbf6ea;
   box-shadow:
     -6px 18px 30px rgb(0 14 10 / 0.6),
     0 3px 6px rgb(0 14 10 / 0.4);
@@ -1036,12 +1068,12 @@
   font-size: 18px;
   font-weight: 800;
 }
-[data-look="kitchen"] .k-send:hover:enabled {
-  background: #b42a17;
-}
 [data-look="kitchen"] .k-send:disabled {
   background: #e3b5a9;
   color: #5a1408;
+}
+[data-look="kitchen"] .k-send:hover:enabled {
+  background: #b42a17;
 }
 [data-look="kitchen"] .k-round {
   flex: none;
@@ -1064,7 +1096,10 @@
   position: absolute;
   top: 100%;
   right: 24px;
-  left: 24px;
+  max-width: 90%;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: #2c3734;
   color: #fffaf0;
   font-size: 15px;
   line-height: 22px;
@@ -1080,7 +1115,6 @@
   flex-direction: column;
   max-height: calc(100% - 102px - 70px);
   background: #fffefa;
-  animation: kitchen-up 0.25s ease-out;
 }
 [data-look="kitchen"] .k-panel-head {
   flex: none;
@@ -1119,7 +1153,7 @@
   width: 420px;
   padding: 10px 24px 14px;
   border-radius: 26px;
-  background: linear-gradient(200deg, #fbfdfc, #dfe6e3);
+  background: linear-gradient(200deg, #fbfdfc, #dfe6e3) #dfe6e3;
   box-shadow:
     0 0 0 2px #fff,
     0 0 0 4px #8d9a96,
@@ -1169,7 +1203,6 @@
   border-radius: 50%;
   background: linear-gradient(200deg, #fff, #cfd8d5);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
-  transition: transform 0.15s ease;
 }
 [data-look="kitchen"] .k-switch[aria-checked="true"] {
   background: #2f7d1f;
@@ -1234,12 +1267,10 @@
   line-height: 29px;
 }
 [data-look="kitchen"] .k-alfred-status {
+  flex: 1 0 100%;
   font-size: 19px;
   font-weight: 700;
   line-height: 26px;
-}
-[data-look="kitchen"] [data-phase="thinking"] .k-alfred-status {
-  animation: kitchen-blink 2.4s ease-in-out infinite;
 }
 [data-look="kitchen"] .k-answers {
   flex: none;
@@ -1264,18 +1295,15 @@
   color: #4b3e35;
   font-weight: 600;
 }
-[data-look="kitchen"] .k-answers .k-go {
-  flex: 1;
+[data-look="kitchen"] .k-answers .k-error {
+  flex: 1 0 100%;
+  margin: 0;
 }
 [data-look="kitchen"] .k-draft {
   margin: 4px 0 12px;
-  padding: 12px 18px 0;
-  background: linear-gradient(#fffdf6, #f6f2e9);
+  padding: 12px 18px 12px;
+  background: linear-gradient(#fffdf6, #f6f2e9) #f6f2e9;
   box-shadow: 0 0 0 1.5px #d8ccb8;
-}
-[data-look="kitchen"] .k-draft::after {
-  height: 10px;
-  background: none;
 }
 [data-look="kitchen"] .k-draft-title {
   font: 800 25px / 28px var(--slip);
@@ -1289,7 +1317,7 @@
 /* The board: the results, and a log */
 [data-look="kitchen"] .k-panel:is([data-panel="results"], [data-panel="log"]) {
   z-index: 6;
-  top: 74px;
+  top: 66px;
   right: -8px;
   bottom: 118px;
   left: calc(var(--right) - 8px);
@@ -1357,9 +1385,12 @@
   font-size: 116px;
   font-weight: 900;
   line-height: 104px;
+  flex: none;
+  min-width: 176px;
+  overflow-wrap: normal;
 }
 [data-look="kitchen"] .k-figure[data-id="undone"] dd {
-  color: #c3e86a;
+  color: #fffaf0;
 }
 [data-look="kitchen"] .k-figure dt {
   font-size: 19px;
@@ -1402,11 +1433,27 @@
   overflow-wrap: anywhere;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  [data-look="kitchen"] .k-room *,
-  [data-look="kitchen"] .k-room *::before,
-  [data-look="kitchen"] .k-room *::after {
-    animation: none !important;
-    transition: none !important;
+/* All the motion there is, and none for anyone who asked for less */
+@media (prefers-reduced-motion: no-preference) {
+  [data-look="kitchen"] [data-tone="live"] .k-slip-line::before,
+  [data-look="kitchen"] [data-phase="thinking"] .k-alfred-status::before,
+  [data-look="kitchen"] [data-phase="filing"] .k-alfred-status::before {
+    animation: kitchen-blink 1.6s ease-in-out infinite;
+  }
+  [data-look="kitchen"] .k-slips[data-fit="whole"] .k-slip {
+    transition: transform 0.25s ease;
+    animation: kitchen-drop 0.35s ease-out;
+  }
+  [data-look="kitchen"] .k-flame {
+    animation: kitchen-flick 0.9s ease-in-out infinite;
+  }
+  [data-look="kitchen"] .k-steam {
+    animation: kitchen-steam 4s ease-in-out infinite;
+  }
+  [data-look="kitchen"] .k-panel {
+    animation: kitchen-up 0.25s ease-out;
+  }
+  [data-look="kitchen"] .k-switch::before {
+    transition: transform 0.15s ease;
   }
 }

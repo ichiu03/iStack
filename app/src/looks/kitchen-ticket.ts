@@ -79,8 +79,8 @@ function drawDone({ id, text, check, proof }: DoneRow): VNode {
     h(
       "span",
       { class: "k-done-text" },
-      text,
-      check !== null && h("span", { class: "k-check" }, `Checked by: ${check}`),
+      h("span", null, text),
+      check !== null && h("span", { class: "k-check" }, `Check: ${check}`),
     ),
     proof && h("span", { class: "k-proof" }, proof.text),
   );
@@ -131,7 +131,12 @@ function drawWhy({ text, choices: models, efforts }: WhyView, busy: boolean, act
   const assign = (choice: string) => act({ do: "assign", choice });
   const effort = (id: string) => act({ do: "ticketEffort", effort: id as Effort });
   const row = (label: string, options: VNode) =>
-    h("div", { key: label, class: "k-why-row" }, h("span", null, label), options);
+    h(
+      "div",
+      { key: label, class: "k-why-row" },
+      h("span", { class: "k-why-label" }, label),
+      options,
+    );
   return h(
     "div",
     { key: "why", class: "k-why-open" },

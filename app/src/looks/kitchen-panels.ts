@@ -1,6 +1,7 @@
 // The kitchen look's bar and the panels over it: Alfred, the results, a log and settings. Markup only.
 import type { Effort, Look, ReportWindow } from "../../../engine/src/api.ts";
-import { type Child, h, type VNode } from "../window/h.ts";
+import type { Child, VNode } from "../window/h.ts";
+import { h } from "../window/h.ts";
 import {
   type Act,
   type AlfredView,
@@ -117,7 +118,7 @@ function drawLog(log: View["log"]): VNode {
 }
 
 function drawAlfred(alfred: AlfredView, act: Act): Child[] {
-  const { phase, status, messages, drafts, error } = alfred;
+  const { phase, messages, drafts } = alfred;
   const last = messages.at(-1);
   // His newest words lead; what came before them goes above, or under the drafts to read first.
   const said = last?.from === "alfred" ? last : null;
@@ -137,14 +138,6 @@ function drawAlfred(alfred: AlfredView, act: Act): Child[] {
         said && drawMessage(said),
         drafts.map(drawDraft),
         drafts.length > 0 && before,
-        status !== null &&
-          h(
-            "p",
-            { "data-testid": IDS.alfredStatus, class: "k-alfred-status", role: "status" },
-            status,
-          ),
-        error !== null &&
-          h("p", { "data-testid": IDS.alfredError, class: "k-error", role: "alert" }, error),
       ),
     ),
     drawAnswers(alfred, act),
@@ -160,13 +153,16 @@ function drawMessage({ id, from, text }: AlfredView["messages"][number]): VNode 
   );
 }
 
-/** What the user can press: an answer, filing the drafts, or stopping him. */
-function drawAnswers(alfred: AlfredView, act: Act): Child {
-  const { choices: answers, canFile, fileLabel, publicNote, canCancel } = alfred;
-  if (!answers.length && !canFile && !canCancel && publicNote === null) return null;
+/** Always in sight under the talk: what he is doing or what went wrong, and what the user can press. */
+function drawAnswers(alfred: AlfredView, act: Act): VNode {
+  const { phase, status, error, choices: answers, canFile, fileLabel, publicNote } = alfred;
   return h(
     "div",
-    { key: "answers", class: "k-answers" },
+    { key: "answers", class: "k-answers", "data-phase": phase },
+    status !== null &&
+      h("p", { "data-testid": IDS.alfredStatus, class: "k-alfred-status", role: "status" }, status),
+    error !== null &&
+      h("p", { "data-testid": IDS.alfredError, class: "k-error", role: "alert" }, error),
     publicNote !== null && h("p", { "data-testid": IDS.publicNote, class: "k-public" }, publicNote),
     answers.map((choice) =>
       button(IDS.answer, choice, () => act({ do: "answer", choice }), {
@@ -174,7 +170,7 @@ function drawAnswers(alfred: AlfredView, act: Act): Child {
       }),
     ),
     canFile && button(IDS.file, fileLabel, () => act({ do: "file" }), { class: "k-go" }),
-    canCancel &&
+    alfred.canCancel &&
       button(IDS.cancel, "Cancel", () => act({ do: "cancelAlfred" }), { class: "k-soft k-cancel" }),
   );
 }
@@ -196,7 +192,7 @@ function drawDraft({ id, title, goal, reasoning, done }: DraftView): VNode {
             "li",
             { key: item.id },
             item.text,
-            item.check !== null && h("span", { class: "k-check" }, `Checked by: ${item.check}`),
+            item.check !== null && h("span", { class: "k-check" }, `Check: ${item.check}`),
           ),
         ),
       ),
