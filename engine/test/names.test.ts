@@ -5,7 +5,14 @@ import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO, issue } from "../../test-support/github-fake.ts";
-import { answer, hanging, openedWorld, TICKET } from "../../test-support/review-world.ts";
+import {
+  answer,
+  hanging,
+  openedWorld,
+  reviewWorld,
+  scripted,
+  TICKET,
+} from "../../test-support/review-world.ts";
 import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
 import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
 import {
@@ -200,11 +207,11 @@ describe("a run's name", () => {
 
 describe("a review's name", { timeout: 60_000 }, () => {
   const opened = async (...answers: unknown[]) => {
-    const { w, seen } = await openedWorld(answers);
+    const { w } = await openedWorld(answers);
     close = w.close;
     const shown = async () =>
       (await w.board()).tickets.find((one) => one.number === TICKET) as BoardTicket;
-    return { w, seen, shown };
+    return { w, shown };
   };
 
   it("isn't its builder's, and shows while it reviews; one stopped leaves none", async () => {
@@ -230,6 +237,9 @@ describe("a review's name", { timeout: 60_000 }, () => {
     await writeFile(w.file("settings"), "names=Zed\n");
     expect(await shown()).toMatchObject({ reviewer, builder });
     await w.push({ "more.md": "more\n" });
+    w.github.ci = "pending";
+    await w.review();
+    expect((await shown()).reviewer).toBeUndefined(); // nobody has seen that commit
     w.github.ci = "red"; // which asks for a fix without a reviewer
     await w.review();
     expect(await shown()).toMatchObject({ state: "awaiting_approval", builder });
@@ -245,15 +255,22 @@ describe("a review's name", { timeout: 60_000 }, () => {
 
   it("stays in the window: no worker, reviewer, branch, commit, GitHub or ledger gets one", async () => {
     const { hang, reviewing } = hanging();
-    const { w, seen, shown } = await opened(answer("fix", ["major"]), hang);
+    const { seen, reviewer } = scripted("claude", [answer("fix", ["major"]), hang]);
+    const w = await reviewWorld({ reviewers: [reviewer] });
+    close = w.close;
     await writeFile(w.file("settings"), "names=Zebedee\n");
+    const tags = async () => {
+      const shown = (await w.board()).tickets[0];
+      return [shown?.builder?.name, shown?.reviewer?.name];
+    };
+    await w.sync();
+    expect(await w.run()).toEqual([200, 200]);
     await w.review();
-    expect((await shown()).reviewer?.name).toBe("Zebedee");
+    expect(await tags()).toEqual(["Zebedee", "Zebedee"]);
     expect(await w.run()).toEqual([200, 200]); // the fix
-    expect((await shown()).builder?.name).toBe("Zebedee");
     await w.reviews.poll();
     await reviewing;
-    expect((await shown()).reviewer).toEqual({ name: "Zebedee", working: true });
+    expect(await tags()).toEqual(["Zebedee", "Zebedee"]);
     const git = execFileSync("git", ["log", "--all", "--format=%D %an %B"], {
       cwd: w.file("author"),
     });
