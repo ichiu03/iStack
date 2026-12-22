@@ -47,6 +47,8 @@ export interface RequestData {
   question: AlfredQuestion | null;
   /** His last drafts, kept while he changes them. */
   drafts: Draft[];
+  /** How many of `messages` led to those drafts, his own included; what follows asks to change them. */
+  drafted: number;
   /** The number of the ticket to change; null for new ones. */
   revises: number | null;
   /** Null until he has read that ticket's issue. */

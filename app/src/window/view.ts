@@ -58,7 +58,7 @@ export type TicketAction =
 
 export interface View {
   look: Look;
-  /** One line about the engine when it isn't simply connected; null when all is well. */
+  /** One line when the engine isn't simply connected, or GitHub's first check may still bring tickets. */
   status: { state: "connecting" | "lost"; text: string } | null;
   /** One thing the user should know, with at most one button (`{do: "notice"}`), e.g. Resume. */
   notice: { text: string; tone: "info" | "error"; action: string | null } | null;
@@ -110,7 +110,7 @@ export interface TicketView {
   goal: string | null;
   reasoning: string | null;
   done: DoneRow[];
-  /** The issue's own text, only when it has none of the three sections; else null. */
+  /** The issue's own text, whenever any of the three sections is missing; else null. */
   text: string | null;
   /** Why it stopped, or what it waits for; null otherwise. */
   because: string | null;

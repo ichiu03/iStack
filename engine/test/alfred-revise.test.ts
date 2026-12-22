@@ -216,3 +216,37 @@ it("takes only a ticket that was sent back, of this repo", async () => {
   expect(await ask(key)).toBe(409);
   expect(await a.claudeCalls()).toEqual([]);
 });
+
+/** He fails before he has a draft, as when Claude Code isn't signed in. */
+const failFirst = async () => {
+  const result = { is_error: true, subtype: "error_during_execution" };
+  await a.answer([{ result, usd: 2.5 }, { answer }]);
+  const now = await revise();
+  expect(now).toMatchObject({ phase: "failed", revises: key });
+  return now;
+};
+
+it("a change that failed is tried again on the same ticket, and files no new one", async () => {
+  const before = await failFirst();
+  const now = await a.more("make it smaller");
+  expect(now).toMatchObject({ phase: "drafted", revises: key, drafts: [{ number: 7 }] });
+  expect(now.request).not.toBe(before.request);
+  expect(now.messages.map(({ text }) => text).slice(0, 2)).toEqual([
+    "say how to stop instead",
+    "make it smaller",
+  ]);
+  const { args, stdin } = (await a.claudeCalls())[1] ?? { args: [], stdin: "" };
+  expect(stdin).toContain("The README says how to start."); // the ticket's own text
+  expect(args[args.indexOf("--max-budget-usd") + 1]).toBe("3.00");
+  expect((await a.fileIt()).now).toMatchObject({ phase: "filed", filed: [7] });
+  expect(await a.count("issue create")).toBe(0);
+});
+
+it("a change that failed isn't tried again once its ticket has moved on", async () => {
+  const { request } = await failFirst();
+  await a.call(ROUTES.conductorRequeue, key);
+  const again = await a.call(ROUTES.alfredSend, { text: "try again", request });
+  expect(again.status).toBe(409);
+  expect(again.body.error).toContain("only one sent back can be changed");
+  expect(await a.state()).toMatchObject({ phase: "failed", request });
+});

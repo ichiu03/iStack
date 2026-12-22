@@ -15,6 +15,9 @@ import type {
   AlfredRevise,
   AlfredSend,
   AlfredState,
+  Board,
+  TicketKey,
+  TicketState,
 } from "../engine/src/api.ts";
 import { ROUTES } from "../engine/src/api.ts";
 import { readRepo } from "../engine/src/registry.ts";
@@ -76,6 +79,8 @@ export class FakeAlfred implements AlfredBridge {
   /** Titles GitHub refuses, once each. */
   refuse = new Set<string>();
   dictation = true;
+  /** Where the engine has a ticket; undefined when it has none. */
+  stateOf: (ticket: TicketKey) => Promise<TicketState | undefined> = async () => "needs_user";
   /** Writes one draft to GitHub and answers its number. */
   write: (one: AlfredDraft) => Promise<number> = async (one) => one.number ?? this.#nextIssue++;
   #nextIssue = 14;
@@ -90,7 +95,12 @@ export class FakeAlfred implements AlfredBridge {
     this.calls.push({ route: "alfredSend", body: send });
     const { phase, question } = this.state;
     if (send.request === undefined) return this.#start(send.text, {});
-    this.#current(send.request, ["asking", "drafted"]);
+    this.#current(send.request, ["asking", "drafted", "failed"]);
+    if (phase === "failed") {
+      const { revises, messages } = this.state;
+      if (revises) await this.#sentBack(revises);
+      return this.#start(send.text, { revises, messages });
+    }
     if (phase === "asking" && send.question !== question?.id) {
       throw new Refused(409, "that question isn't open any more");
     }
@@ -99,6 +109,7 @@ export class FakeAlfred implements AlfredBridge {
 
   async alfredRevise({ text, ...revises }: AlfredRevise) {
     this.calls.push({ route: "alfredRevise", body: { text, ...revises } });
+    await this.#sentBack(revises);
     return this.#start(text, { revises });
   }
 
@@ -110,10 +121,18 @@ export class FakeAlfred implements AlfredBridge {
     return this.#set({ phase: "filing", error: null });
   }
 
-  async alfredCancel({ request }: AlfredCancel) {
-    this.calls.push({ route: "alfredCancel", body: { request } });
-    this.#current(request, ["thinking", "asking", "drafted"]);
-    return this.#set({ phase: "cancelled", question: null });
+  async alfredCancel({ request, changing }: AlfredCancel) {
+    this.calls.push({ route: "alfredCancel", body: { request, ...(changing && { changing }) } });
+    this.#current(request, ["thinking", "asking", "drafted", "failed"]);
+    const { phase, drafts, messages } = this.state;
+    // While he changes drafts, only the change is dropped, and a new request makes the next.
+    if (phase === "thinking" && drafts.length) {
+      this.#made += 1;
+      const request = `r${this.#made}`;
+      return this.#set({ phase: "drafted", request, messages: messages.slice(0, -1) });
+    }
+    if (changing) return this.state;
+    return this.#set({ phase: "cancelled", question: null, error: null });
   }
 
   async dictate() {
@@ -142,6 +161,15 @@ export class FakeAlfred implements AlfredBridge {
   #set(change: Partial<AlfredState>): AlfredState {
     this.state = { ...this.state, ...change };
     return this.state;
+  }
+
+  /** Refuses a ticket that isn't waiting for the user's change, in the engine's words. */
+  async #sentBack(ticket: TicketKey): Promise<void> {
+    const state = await this.stateOf(ticket);
+    if (!state) throw new Refused(404, `no ticket #${ticket.number}`);
+    if (state === "needs_user") return;
+    const why = `ticket #${ticket.number} is ${state}; only one sent back can be changed`;
+    throw new Refused(409, why);
   }
 
   #start(text: string, more: Partial<AlfredState>): AlfredState {
@@ -274,6 +302,10 @@ export async function alfredWorld(issues: RunIssue[], settings = "", entry = ENG
     await writeWorld(worldFile, ...issues);
     if (known) await post(ROUTES.conductorRequeue, { repo, number });
     return written;
+  };
+  alfred.stateOf = async ({ number }) => {
+    const board = (await (await fetch(`${engineUrl}${ROUTES.conductorBoard}`)).json()) as Board;
+    return board.tickets.find((one) => one.number === number)?.state;
   };
   const port = await freePort();
   const front = await serveAlfred(alfred, engineUrl, port);

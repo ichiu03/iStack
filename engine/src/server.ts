@@ -36,6 +36,7 @@ import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
 import type { Gh } from "./gh.ts";
+import { inWords } from "./gh-words.ts";
 import { readLedger } from "./ledger/ledger.ts";
 import { buildReport, results } from "./ledger/report.ts";
 import { cleanNames, faultOf } from "./names.ts";
@@ -232,7 +233,7 @@ const clock = ({ dispatch }: EngineOptions) => dispatch?.runner.now() ?? new Dat
 async function postSync(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   if (!(await readJson(req, res))) return;
   await withStore(options.ticketsFile, async (store) => {
-    send(res, 200, await syncTickets(store, options.gh, options.repo, new Date()));
+    send(res, 200, await syncTickets(store, inWords(options.gh), options.repo, new Date()));
   });
 }
 
@@ -337,7 +338,7 @@ const postReviewAgain = decision(async (store, key, _body, options) => {
   }
   const attempts = store.attempts(key.repo, key.number);
   const number = attempts.findLast((one) => one.pr !== null)?.pr;
-  const view = number ? await viewPr(options.gh, key.repo, number) : null;
+  const view = number ? await viewPr(inWords(options.gh), key.repo, number) : null;
   return reviewAgain(store, key, view, new Date());
 });
 

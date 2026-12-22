@@ -692,7 +692,7 @@
   margin-bottom: 3px;
   font: 600 20px / 24px var(--pixel);
 }
-[data-look="arcade"] .arc-sections p {
+[data-look="arcade"] :is(.arc-sections, .arc-draft) p {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -808,7 +808,10 @@
   padding: 0 36px;
 }
 [data-look="arcade"] .arc-nothing .arc-title {
+  max-height: 252px; /* a failed start ends with lines of the engine's log */
   margin-bottom: 6px;
+  overflow: auto;
+  white-space: pre-line;
 }
 
 /* Panels: the results and the log lie on the board, Alfred and the settings stand on the bar. */

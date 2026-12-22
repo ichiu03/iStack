@@ -97,6 +97,8 @@ type Phase = AlfredRequest["phase"];
 /** How a piece of work leaves its request. */
 type Outcome = Partial<AlfredRequest> & { phase: Phase };
 type Body = Record<string, unknown>;
+/** A piece of work under way: what stops it, when it began and when it has ended. */
+type Running = { abort: AbortController; from: number; end: Promise<void> };
 /** What talks to GitHub, and stops. */
 type Hands = Pick<FilingRun, "gh" | "signal">;
 
@@ -104,6 +106,7 @@ type Hands = Pick<FilingRun, "gh" | "signal">;
 const ENDED = { work: null, pid: null, pid_started: null };
 
 const ACTIVE: readonly Phase[] = ["thinking", "asking", "drafted", "filing"];
+const CANCELLABLE: readonly Phase[] = ["thinking", "asking", "drafted", "failed"];
 /** With drafts that can be filed, or are. While he changes them they show too, without a version. */
 const FILEABLE: readonly Phase[] = ["drafted", "filing", "filed"];
 const DRAFTS_SHOWN: readonly Phase[] = ["thinking", "asking", ...FILEABLE];
@@ -150,8 +153,8 @@ function cannotChange(filed: Record<string, number>): string {
 export class Alfred {
   readonly #deps: AlfredDeps;
   readonly #limits: { ms: number; usd: number };
-  /** The work under way, by its id: what stops it, and when it has ended. */
-  readonly #running = new Map<string, { abort: AbortController; end: Promise<void> }>();
+  /** The work under way, by its id. */
+  readonly #running = new Map<string, Running>();
   /** Work that ended when the store couldn't be written, and how: written once it can be. */
   readonly #unsettled = new Map<string, (request: AlfredRequest) => Outcome>();
   #stopping = false;
@@ -230,7 +233,7 @@ export class Alfred {
     for (const { end } of this.#running.values()) await end;
   }
 
-  /** The user's words: a new request, an answer, or a change to the drafts. */
+  /** The user's words: a new request, one more try at one that failed, an answer, or a change. */
   async send(body: Body): Promise<AlfredState> {
     await this.start();
     const [text, id, question] = [
@@ -238,9 +241,10 @@ export class Alfred {
       optional(body, "request"),
       optional(body, "question"),
     ];
-    return this.#listen(text, (current) => {
+    return this.#listen(text, (current, store) => {
       if (id === undefined) return this.#fresh(current, null);
       if (current?.id !== id) throw new Refusal(409, "that isn't Alfred's current request");
+      if (current.phase === "failed" && question === undefined) return this.#again(current, store);
       const why = refuseWords(current, question);
       if (why) throw new Refusal(409, why);
       return current;
@@ -251,13 +255,25 @@ export class Alfred {
   async revise({ number }: TicketKey, body: Body): Promise<AlfredState> {
     await this.start();
     return this.#listen(words(body), (current, store) => {
-      const state = store.ticket(this.#deps.repo, number)?.state;
-      if (!state) throw new Refusal(404, `no ticket #${number}`);
-      if (state !== "needs_user") {
-        throw new Refusal(409, `ticket #${number} is ${state}; only one sent back can be changed`);
-      }
+      this.#sentBack(store, number);
       return this.#fresh(current, number);
     });
+  }
+
+  /** Refuses a ticket that isn't waiting for the user's change. */
+  #sentBack(store: TicketStore, number: number): void {
+    const state = store.ticket(this.#deps.repo, number)?.state;
+    if (!state) throw new Refusal(404, `no ticket #${number}`);
+    if (state !== "needs_user") {
+      throw new Refusal(409, `ticket #${number} is ${state}; only one sent back can be changed`);
+    }
+  }
+
+  /** The request that carries on with a failed one: its words and its ticket, with new limits. */
+  #again(current: AlfredRequest, store: TicketStore): AlfredRequest {
+    const { revises, messages, public_repo } = current;
+    if (revises !== null) this.#sentBack(store, revises);
+    return { ...this.#fresh(current, revises), messages, public_repo };
   }
 
   #fresh(current: AlfredRequest | undefined, revises: number | null): AlfredRequest {
@@ -266,7 +282,16 @@ export class Alfred {
     }
     return {
       ...{ id: randomUUID(), repo: this.#deps.repo, phase: "thinking", revises, messages: [] },
-      ...{ question: null, drafts: [], base: null, filed: {}, tries: 0, risk: null, error: null },
+      ...{
+        question: null,
+        drafts: [],
+        drafted: 0,
+        base: null,
+        filed: {},
+        tries: 0,
+        risk: null,
+        error: null,
+      },
       // Public until GitHub says otherwise: the safer thing to tell the user.
       ...{ public_repo: true, ms: 0, ...ENDED, dir: null },
       ...{ owner_pid: 0, owner_started: "" },
@@ -311,27 +336,47 @@ export class Alfred {
     return this.state();
   }
 
+  /** Ends the request; while he changes drafts, only that change, and the drafts are as they were. */
   async cancel(body: Body): Promise<AlfredState> {
     await this.start();
     const id = needed(body, "request");
-    const { pid, started } = await this.#deps.owner();
+    const owner = await this.#deps.owner();
     const { was, now } = this.#transact((store, current) => {
       if (current?.id !== id) throw new Refusal(409, "that isn't Alfred's current request");
       const { phase } = current;
-      if (phase === "filing" || !ACTIVE.includes(phase)) {
+      const changing = phase === "thinking" && current.drafts.length > 0;
+      if (body.changing === true && !changing) return { was: null, now: current };
+      if (!CANCELLABLE.includes(phase)) {
         throw new Refusal(409, `it is too late to cancel: ${phase}`);
       }
-      const now: AlfredRequest = { ...current, phase: "cancelled", question: null, error: null };
-      // Filing was tried, so what GitHub has of it is looked up, to be shown and routed.
-      const filed = current.revises === null && current.tries > 0 && !this.#stopping;
-      Object.assign(now, ENDED, filed && { work: randomUUID() });
-      Object.assign(now, filed && { owner_pid: pid, owner_started: started });
+      const now = changing ? this.#unchanged(current) : this.#cancelled(current, owner);
       store.putAlfredRequest(now, this.#now().toISOString());
       return { was: current.work, now };
     });
     if (was) this.#running.get(was)?.abort.abort();
     if (now.work) this.#begin(now, FILING_MS, (signal) => this.#tidy(now, signal));
     return this.state();
+  }
+
+  /** The request, ended by the user; `owner` is this engine. */
+  #cancelled(current: AlfredRequest, owner: { pid: number; started: string | null }) {
+    const now: AlfredRequest = { ...current, phase: "cancelled", question: null, error: null };
+    // Filing was tried, so what GitHub has of it is looked up, to be shown and routed.
+    const filed = current.revises === null && current.tries > 0 && !this.#stopping;
+    Object.assign(now, ENDED, filed && { work: randomUUID() });
+    return Object.assign(now, filed && { owner_pid: owner.pid, owner_started: owner.started });
+  }
+
+  /** The request without the change he is making: its drafts, and only what was said up to them. */
+  #unchanged(current: AlfredRequest): AlfredRequest {
+    const { messages, drafted, ms, work, tries } = current;
+    const from = this.#running.get(work ?? "")?.from ?? Date.now();
+    return {
+      ...{ ...current, ...ENDED, phase: "drafted", question: null, error: null },
+      ...{ messages: messages.slice(0, drafted), ms: ms + Date.now() - from },
+      // The stopped run is charged all this request had left, so a new one makes the next change.
+      ...(tries === 0 && { id: randomUUID(), ms: 0 }),
+    };
   }
 
   /**
@@ -386,7 +431,7 @@ export class Alfred {
       })
       .catch(log)
       .finally(() => this.#running.delete(work));
-    this.#running.set(work, { abort, end });
+    this.#running.set(work, { abort, from, end });
   }
 
   /** Ends a piece of work as `how` says, unless the request has moved on without it (cancelled). */
@@ -622,7 +667,8 @@ export class Alfred {
     const count = drafts.length === 1 ? "one ticket" : `${drafts.length} tickets`;
     const messages = say(words || `I drafted ${count}.`);
     // The issue as read goes with the drafts made from it, never with older ones.
-    return { phase: "drafted", messages, drafts, base, risk, public_repo };
+    const drafted = messages.length;
+    return { phase: "drafted", messages, drafts, drafted, base, risk, public_repo };
   }
 
   /** Writes the drafts to GitHub, then syncs and routes what was written. */

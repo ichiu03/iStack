@@ -108,7 +108,9 @@ const nothing = ({ status }: View): VNode =>
   h(
     "div",
     { key: "nothing", class: "nothing" },
-    h("h2", { class: "title" }, status ? status.text : "Nothing here yet"),
+    status && status.text.length > 110
+      ? h("h2", { class: "failure" }, status.text)
+      : h("h2", { class: "title" }, status ? status.text : "Nothing here yet"),
     !status &&
       h("p", { class: "goal" }, "Tell Alfred what you want. His tickets wait here for your yes."),
   );
@@ -208,7 +210,10 @@ export const midnight: LookModule = {
         view.status &&
           h(
             "p",
-            { "data-testid": IDS.status, "data-state": view.status.state, role: "status" },
+            {
+              ...{ "data-testid": IDS.status, "data-state": view.status.state, role: "status" },
+              title: view.status.text,
+            },
             view.status.text,
           ),
       ),

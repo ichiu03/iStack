@@ -649,7 +649,10 @@ export interface AlfredState {
 /** POST alfredSend: a new request, or more about the current one. */
 export interface AlfredSend {
   text: string;
-  /** The current request; left out to start one. */
+  /**
+   * The current request; left out to start one. Naming one that `failed` carries on with it: the
+   * answer's request has a new id, time and dollars, and the same messages and `revises`.
+   */
   request?: string;
   /** The question it answers, if it answers one. */
   question?: string;
@@ -669,6 +672,8 @@ export interface AlfredFile {
 /** POST alfredCancel. */
 export interface AlfredCancel {
   request: string;
+  /** True to stop only the change he is making to the drafts; does nothing once he is done. */
+  changing?: boolean;
 }
 
 /**
@@ -688,7 +693,7 @@ export interface AlfredCancel {
  *   the line, when the ledger can't be read
  * - GET `${ledgerResults}?window=7d|30d|all`: Results, the same ledger's; errors as ledgerReport's
  * - POST conductorSync {}: SyncResult. Pulls open `status:triage` issues through `gh` into the
- *   ticket store; 500 with gh's error when it fails, leaving the store unchanged
+ *   ticket store; 500 saying in plain words why gh failed (gh-words.ts), leaving the store unchanged
  * - POST conductorRoute {}: RouteResult. Routes the repo's `new` tickets whose issue is open, by
  *   `.istack/agents.yaml` and the user's switches and default effort
  * - GET conductorQueue: ApprovalQueue, for the repo the conductor works on
@@ -729,12 +734,16 @@ export interface AlfredCancel {
  *   question or version that isn't the current one, or the phase doesn't allow it; 503 when this
  *   engine can't run him:
  *   - GET alfred: AlfredState
- *   - POST alfredSend AlfredSend: while `idle`, ended, `asking` or `drafted` (to change the drafts)
+ *   - POST alfredSend AlfredSend: while `idle`, ended, `asking` or `drafted` (to change the drafts).
+ *     With the id of a `failed` request it tries that one again (AlfredSend); if that was to change a
+ *     ticket, 409 once the ticket isn't `needs_user` any more, as for alfredRevise
  *   - POST alfredRevise AlfredRevise: on a `needs_user` ticket; filing it changes the issue, then
  *     puts the ticket through routing again, so it comes back to Needs your yes
  *   - POST alfredFile AlfredFile: the only write that reaches GitHub. Filing the same version again
  *     files nothing twice
- *   - POST alfredCancel AlfredCancel: stops him, at any phase before `filing`
+ *   - POST alfredCancel AlfredCancel: ends the request, at any phase before `filing` or once
+ *     `failed`. While he is changing drafts it stops only that: back to `drafted`, with the same
+ *     drafts and `version`, and what the user said to change them is dropped
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {

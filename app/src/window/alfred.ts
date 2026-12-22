@@ -39,7 +39,10 @@ export interface AlfredBridge {
   alfredRevise(revise: AlfredRevise): Promise<AlfredState>;
   alfredFile(file: AlfredFile): Promise<AlfredState>;
   alfredCancel(cancel: AlfredCancel): Promise<AlfredState>;
-  /** Starts the Mac's dictation in the focused field; false when it can't from here. */
+  /**
+   * Asks the Mac to dictate into the focused field; false when it can't from here. True is no
+   * promise that it started: the Mac doesn't say.
+   */
   dictate(): Promise<boolean>;
 }
 
@@ -57,8 +60,13 @@ export interface AlfredPart {
   view(): { bar: BarView; alfred: AlfredView };
   /** Handles type, send, dictate, answer, file and cancelAlfred; false for any other intent. */
   handle(intent: Intent): boolean;
-  /** The user pressed Send back on a stopped ticket: the bar now asks what to change in it. */
-  revise(ticket: TicketKey, number: string): void;
+  /**
+   * The user pressed Send back on a ticket: the bar asks what to change in it, once he is free.
+   * True when what is typed now is about that ticket.
+   */
+  revise(ticket: TicketKey, number: string): boolean;
+  /** The ticket is no longer sent back: whatever he asks or would change about it is dropped. */
+  leave(ticket: TicketKey): void;
   /** The core's poll: called every time it reads the board. */
   poll(): Promise<void>;
 }
@@ -82,11 +90,15 @@ export function alfredPart(host: AlfredHost): AlfredPart {
   let lost: Sent | null = null;
   /** The request on screen when Cancel was pressed while a send was on its way. */
   let toCancel: string | null = null;
+  /** A second press of Cancel, meant for the change it stopped, must not drop the drafts too. */
+  let keptUntil = 0;
   let unreadFor: ReturnType<typeof setTimeout> | undefined;
   /** Counts the writes, so a read can tell that one began after it. */
   let writes = 0;
   let reading: Promise<void> | null = null;
   let dictating = false;
+  /** Runs out when no words have come since the user pressed the microphone. */
+  let unheard: ReturnType<typeof setTimeout> | undefined;
   /** The request whose tickets the core was last told of, and how many. */
   let told = { request: null as string | null, filed: 0, ended: false };
 
@@ -98,7 +110,7 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     if (moved(before, next)) now.trouble = null;
     if (lost && heard(next, lost)) took(lost);
     if (active(next)) underWay(before, next);
-    else if (!before) told = toldOf(next); // filed before this window opened
+    else if (!before) foundEnded(next);
     tellFiled(next);
   }
 
@@ -106,6 +118,13 @@ export function alfredPart(host: AlfredHost): AlfredPart {
   function underWay(before: AlfredState | null, next: AlfredState): void {
     if (now.revising) giveWay(now.revising, next);
     if (next.request !== before?.request) host.showPanel(true);
+  }
+
+  /** A request that ended before this window opened. */
+  function foundEnded(next: AlfredState): void {
+    told = toldOf(next);
+    // The next words carry on with one that failed, so what it was about must be in sight.
+    if (next.phase === "failed") host.showPanel(true);
   }
 
   /** The engine has the message: it leaves the bar, or what was set aside from the bar since. */
@@ -192,6 +211,8 @@ export function alfredPart(host: AlfredHost): AlfredPart {
 
   /** Sends the bar's text. */
   async function send(): Promise<void> {
+    clearTimeout(unheard);
+    now.hint = null;
     const message: Sent = { typed: now.text, revising: now.revising, before: now.state };
     const again = lost?.typed === message.typed;
     const sent = await deliver(() => post(message));
@@ -247,7 +268,7 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     if (now.pending === "send") {
       now.cancelling = true; // a new request has no id to cancel until its answer comes
       toCancel = seen?.request ?? null;
-    } else if (now.pending === null) {
+    } else if (now.pending === null && Date.now() >= keptUntil) {
       await stop(seen);
     }
     host.changed();
@@ -258,17 +279,41 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     if (now.revising) {
       backOut();
     } else if (state?.request && cancellable(state)) {
-      const { request } = state;
-      await write("cancel", () => bridge.alfredCancel({ request }));
+      const { request, phase, drafts } = state;
+      const changing = phase === "thinking" && drafts.length > 0 && { changing: true };
+      const kept = await write("cancel", () => bridge.alfredCancel({ request, ...changing }));
+      if (changing && kept) keptUntil = Date.now() + UNREAD_MS;
     }
   }
 
-  /** Leaves the ticket that was sent back as it is. */
+  /** Cancels the request under way: the first time only a change to its drafts, if he is at one. */
+  async function drop(): Promise<void> {
+    for (let left = 2; left > 0 && now.state?.request && cancellable(now.state); left--) {
+      const { request } = now.state;
+      if (!(await write("cancel", () => bridge.alfredCancel({ request })))) break;
+    }
+    host.changed();
+  }
+
+  /** Leaves the ticket that was sent back as it is. Words he refused stay in the bar. */
   function backOut(): void {
-    now.text = "";
+    if (!now.trouble) now.text = "";
+    dropQuestion();
+  }
+
+  /** Stops asking about a ticket, and closes the panel when that was all it held. */
+  function dropQuestion(): void {
     now.trouble = null;
     stopRevising();
     if (now.state === null || now.state.phase === "idle") host.showPanel(false);
+  }
+
+  function leave({ number }: TicketKey): void {
+    if (now.next?.ticket.number === number) now.next = null;
+    if (now.revising?.ticket.number === number) dropQuestion();
+    // His change to it would be refused, and after a failure so would anything else typed next.
+    if (!now.pending && now.state?.revises?.number === number) drop();
+    host.changed();
   }
 
   /** Asks what to change in a ticket, keeping what was in the bar for afterwards. */
@@ -306,34 +351,41 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     if (dictating) return;
     dictating = true;
     focusBar();
-    let started = false;
-    try {
-      started = await bridge.dictate();
-    } catch {
-      // Said by the hint.
-    }
+    clearTimeout(unheard);
+    now.hint = null;
+    const before = now.text;
+    const asked = await bridge.dictate().catch(() => false);
     dictating = false;
-    now.hint = started ? null : DICTATE_HINT;
+    // Words that come before the Mac's answer show it started.
+    if (!asked) showHint();
+    else if (now.text === before) unheard = setTimeout(showHint, UNHEARD_MS);
+    host.changed();
+  }
+
+  function showHint(): void {
+    now.hint = DICTATE_HINT;
     host.changed();
   }
 
   function type(text: string): void {
     now.text = text;
     now.hint = null;
+    clearTimeout(unheard);
     host.changed();
   }
 
-  function revise(revising: Revising): void {
+  function revise(revising: Revising): boolean {
     const { number } = revising.ticket;
-    const asked = now.revising?.ticket.number === number;
     const changing = active(now.state) && now.state?.revises?.number === number;
+    const about = () => changing || now.revising?.ticket.number === number;
     const occupied = now.pending || active(now.state) || (now.revising && now.text.trim());
-    if (!asked && !changing) {
+    if (!about()) {
       if (occupied) now.next = revising;
       else startRevising(revising);
     }
     host.showPanel(true);
     host.changed();
+    return about();
   }
 
   /** Null for an intent that isn't this part's. */
@@ -368,6 +420,7 @@ export function alfredPart(host: AlfredHost): AlfredPart {
       return run !== null;
     },
     revise: (ticket, number) => revise({ ticket, number }),
+    leave,
     async poll() {
       if (now.pending) return;
       reading ??= read().finally(() => {
@@ -381,10 +434,13 @@ export function alfredPart(host: AlfredHost): AlfredPart {
 /** How long File it waits when other drafts took the place of the ones on screen. */
 const UNREAD_MS = 1000;
 
+/** How long after the microphone is pressed, with no words yet, the shortcut shows instead. */
+const UNHEARD_MS = 3500;
+
 /** The engine keeps a request only while it runs. */
 const DROPPED = "Alfred lost this request when the engine restarted. Please ask again.";
 
-/** What a send is about, from what the user was shown: a new request, an answer or a change. */
+/** What a send is about, from what the user was shown: a new request, or more on the current one. */
 function about(seen: AlfredState | null): Omit<AlfredSend, "text"> {
   if (!seen?.request || !cancellable(seen)) return {};
   const { request, phase, question } = seen;

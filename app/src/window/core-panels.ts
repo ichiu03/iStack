@@ -1,5 +1,11 @@
 // The results and settings panels' part of the View.
-import type { Effort, Look, ReportWindow, ResultNumbers } from "../../../engine/src/api.ts";
+import type {
+  Effort,
+  Look,
+  ReportWindow,
+  ResultNumbers,
+  VoiceSetting,
+} from "../../../engine/src/api.ts";
 import type { State } from "./core-state.ts";
 import { namesView } from "./core-tags.ts";
 import type { Figure, Option, ResultsView, SettingsView } from "./view.ts";
@@ -63,17 +69,21 @@ function synced({ sync }: State, now: number): string {
   return sync.at === null ? "Not checked yet" : `Checked GitHub ${ago(now - sync.at)}`;
 }
 
+const BUTTONS = "Off: Alfred offers buttons to answer with";
+/** How Alfred asks; the engine takes a voice mode never set as off. */
+const VOICE: Record<VoiceSetting, string> = {
+  ...{ on: "On: Alfred asks in plain text, for listening", off: BUTTONS, unset: BUTTONS },
+};
+
 function toggles({ voice, agents, saving, board }: State): SettingsView["toggles"] {
   const connected = new Set(board?.choices.map((choice) => choice.agent));
-  const voiceHint =
-    voice === "unset" ? "Not set yet: Alfred will ask" : "Alfred asks in plain text";
   const hint = (name: string, on: boolean) => {
     if (!on) return "Off: gets no work";
     return !board || connected.has(name) ? "Takes work" : "Not connected yet";
   };
   return [
     {
-      ...{ id: "voice", label: "Voice mode", hint: voiceHint },
+      ...{ id: "voice", label: "Voice mode", hint: voice && VOICE[voice] },
       ...{ on: voice === "on", disabled: saving || voice === null },
     },
     ...agents.map(({ name, label, enabled }) => ({

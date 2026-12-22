@@ -742,6 +742,12 @@
   color: #a5230f;
   font: 900 44px / 48px var(--slip);
 }
+/* A failed start ends with lines of the engine's log. */
+[data-look="kitchen"] .k-ticket-none h1[data-long] {
+  overflow: auto;
+  font: 600 17px / 22px var(--slip);
+  white-space: pre-line;
+}
 [data-look="kitchen"] .k-ticket-head {
   flex: none;
   display: flex;
@@ -1389,6 +1395,9 @@
 }
 [data-look="kitchen"] .k-talk-lines {
   flex: none;
+}
+[data-look="kitchen"] :is(.k-part p, .k-message) {
+  white-space: pre-line;
 }
 [data-look="kitchen"] .k-message {
   margin-bottom: 6px;

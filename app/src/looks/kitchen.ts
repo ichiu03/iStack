@@ -24,7 +24,7 @@ export const kitchen: LookModule = {
           "div",
           { class: "k-stage" },
           drawRail(view, act),
-          drawTicket(view.ticket, act),
+          drawTicket(view, act),
           drawStations(view, act),
           drawPanel(view, act),
         ),
@@ -108,7 +108,9 @@ function drawGroup(group: Group, view: View, act: Act): VNode {
       "div",
       { class: "k-hang" },
       category === "shipped" && drawResultsSlip(view, act),
-      cards.length === 0 && h("p", { key: "empty", class: "k-empty" }, EMPTY[category]),
+      cards.length === 0 &&
+        (view.ticket || !view.status) && // else nobody can say yet that it is empty
+        h("p", { key: "empty", class: "k-empty" }, EMPTY[category]),
       cards.length > 0 &&
         h(
           "ul",

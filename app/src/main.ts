@@ -93,13 +93,14 @@ handle("names:get", async () => engine.getNames(await url()));
 handle("names:set", async (names: string[]) => engine.putNames(await url(), names));
 handle("ledger:results", async (window: ReportWindow) => engine.getResults(await url(), window));
 
-// What the last board the engine gave lets the window reach: its pull requests and its runs' logs.
+// What the last board the engine gave lets the window reach: its pull requests and its runs' logs,
+// which stay readable once a run ends: that is when its log says why.
 let pulls = new Set<string>();
 let logs = new Map<string, string>();
 handle("conductor:board", async () => {
   const board = await engine.getBoard(await url());
   pulls = new Set(pullLinks(board));
-  logs = logPaths(board);
+  logs = logPaths(board, logs);
   return board;
 });
 handle("conductor:log", async (key: TicketKey) => readRunLog(logs, key));
@@ -117,7 +118,8 @@ handle("alfred:get", async () => engine.getAlfred(await url()));
 handle("alfred:write", async (write: engine.AlfredWrite, body: object) =>
   engine.writeAlfred(await url(), write, body),
 );
-// macOS only: what its own Edit menu's Start Dictation sends to the focused field.
+// macOS only: what its own Edit menu's Start Dictation sends to the focused field. macOS doesn't say
+// whether dictation started, so true means only that it was asked to.
 ipcMain.handle("alfred:dictate" satisfies Channel, ({ sender }) => {
   if (process.platform !== "darwin") return false;
   sender.focus();

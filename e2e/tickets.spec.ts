@@ -80,6 +80,23 @@ for (const look of LOOKS) {
       expect(await s.w.calls()).toEqual([]);
     });
 
+    test("a double-click on Undo undoes, whatever button takes its place", async ({ open }) => {
+      const s = await open({ look, issues: TICKETS });
+      await s.select(21);
+      await s.action("approve").click();
+      await expect(s.action("undo")).toBeEnabled();
+      const box = await s.action("undo").boundingBox();
+      if (!box) throw new Error("Undo isn't on screen");
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      await s.page.mouse.click(x, y);
+      await expect(s.action("approve")).toBeEnabled(); // it may be under the pointer now
+      await s.page.mouse.down({ clickCount: 2 });
+      await s.page.mouse.up({ clickCount: 2 });
+      await s.engine("/conductor/sync"); // time for a second press to have gone through
+      expect(s.stored(21)?.state).toBe("awaiting_approval");
+      await expect(s.action("approve")).toBeEnabled();
+    });
+
     test("one approval starts one run, across an engine restart, and it ends as a pull request", async ({
       open,
     }) => {
@@ -112,15 +129,19 @@ for (const look of LOOKS) {
       open,
     }) => {
       const s = await open({ look, issues: TICKETS });
+      await s.by(IDS.input).fill("Half typed");
       await s.select(22);
       await s.action("sendBack").click();
       await expect(s.by(IDS.because)).toContainText("sent back by the user");
       await expect(s.by(IDS.note)).toContainText("Sent back.");
       expect(s.stored(22)?.state).toBe("needs_user");
       await expect(s.panel("alfred")).toBeVisible(); // he asks what to change
+      await expect(s.by(IDS.input)).toHaveAttribute("placeholder", "What should change in #22?");
       await s.page.keyboard.press("Escape");
       await s.action("undo").click();
       await expect(s.action("approve")).toBeEnabled();
+      await expect(s.by(IDS.input)).toHaveValue("Half typed");
+      await expect(s.by(IDS.input)).toHaveAttribute("placeholder", "Tell Alfred what you want");
       expect(s.stored(22)?.state).toBe("awaiting_approval");
 
       await s.action("sendBack").click();

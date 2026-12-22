@@ -588,6 +588,61 @@ test("a cancelled request says when one of its tickets may already be on GitHub"
   expect(shown.alfred).toMatchObject({ phase: "cancelled", error });
 });
 
+test("Cancel while he changes the drafts keeps them, and they can still be filed", async () => {
+  await drafted(draft("Fast search"));
+  await say("Make it smaller");
+  expect(shown.alfred).toMatchObject({ phase: "thinking", canCancel: true, canFile: false });
+  await press({ do: "cancelAlfred" });
+  expect(shown.alfred).toMatchObject({ phase: "drafted", canFile: true, error: null });
+  expect(shown.alfred.drafts.map(({ title }) => title)).toEqual(["Fast search"]);
+  expect(shown.alfred.messages.map(({ text }) => text)).not.toContain("Make it smaller");
+  await press({ do: "cancelAlfred" }); // the second half of a double press
+  expect(shown.alfred).toMatchObject({ phase: "drafted", canFile: true });
+  expect(fake.sent("alfredCancel")).toHaveLength(1);
+});
+
+test("Cancel for a change he has just finished leaves the drafts he made", async () => {
+  await drafted(draft("Fast search"));
+  fake.replies = [{ drafts: [draft("Faster search")] }];
+  await say("Make it smaller");
+  await fake.step(); // done, but the window hasn't read it yet
+  await press({ do: "cancelAlfred" });
+  expect(shown.alfred.phase).toBe("drafted");
+  expect(shown.alfred.drafts.map(({ title }) => title)).toEqual(["Faster search"]);
+});
+
+test("a ticket no longer sent back stops his work on it, but not a question about another", async () => {
+  const seven = { ...TICKET, number: 7 };
+  part.revise(seven, "#7");
+  await say("Make it smaller");
+  expect(fake.state).toMatchObject({ phase: "thinking", revises: { number: 7 } });
+  part.leave(seven);
+  await settle();
+  expect(shown.alfred.phase).toBe("cancelled");
+
+  fake.replies = [{ fail: "No network." }];
+  part.revise(seven, "#7");
+  await say("Make it smaller");
+  await step();
+  part.revise(TICKET, "#12");
+  await press({ do: "type", text: "long words about twelve" });
+  part.leave(seven);
+  await settle();
+  expect(fake.state.phase).toBe("cancelled");
+  expect(shown.bar.text).toBe("long words about twelve");
+  expect(shown.bar.placeholder).toContain("#12");
+});
+
+test("a request that failed before this window opened is shown, since the next words carry on", async () => {
+  fake.replies = [{ fail: "No network." }];
+  await say("Make search faster");
+  await step();
+  showPanel.mockClear();
+  open();
+  await part.poll();
+  expect(showPanel).toHaveBeenCalledWith(true);
+});
+
 /** The request the engine holds was cancelled, once. */
 function expectCancelled() {
   expect(fake.sent("alfredCancel")).toEqual([{ request: fake.state.request }]);
@@ -835,15 +890,116 @@ test("a request the engine lost says so, instead of an empty panel", async () =>
   expect(shown.alfred.error).toContain("lost this request");
 });
 
-test("why Alfred failed is shown, and the next message starts over", async () => {
-  fake.replies = [{ fail: "Alfred stopped at his time limit." }];
+test("why Alfred failed is shown, and the next message carries on with that request", async () => {
+  fake.replies = [WHICH, { fail: "Alfred stopped at his time limit." }];
   await say("Make search faster");
   await step();
+  await say("Across lists");
+  await step();
   expect(shown.alfred).toMatchObject({
-    ...{ phase: "failed", error: "Alfred stopped at his time limit.", canCancel: false },
+    ...{ phase: "failed", error: "Alfred stopped at his time limit.", canCancel: true },
   });
+  expect(shown.bar.placeholder).toBe("Try again, or cancel");
+  const { request } = fake.state;
   await say("Again");
-  expect(fake.sent("alfredSend").at(-1)).toEqual({ text: "Again" });
+  expect(fake.sent("alfredSend").at(-1)).toEqual({ text: "Again", request });
+  expect(texts()).toEqual([
+    ...["user: Make search faster", "alfred: Which search is slow?"],
+    ...["user: Across lists", "user: Again"],
+  ]);
+});
+
+test("C12: after a change to a ticket failed, trying again still changes that ticket", async () => {
+  part.revise(TICKET, "#12");
+  fake.replies = [
+    { fail: "Not signed in. Try again." },
+    { drafts: [draft("Smaller", { number: 12 })] },
+  ];
+  await say("Make it smaller");
+  await step();
+  expect(shown.bar).toMatchObject({ text: "", placeholder: "Try #12 again, or cancel" });
+  await say("Make it smaller");
+  await step();
+  expect(shown.alfred).toMatchObject({ phase: "drafted", fileLabel: "Update #12" });
+});
+
+test("a failed request can be cancelled, and what is typed next starts a new one", async () => {
+  fake.replies = [{ fail: "Alfred stopped." }];
+  await say("Make search faster");
+  await step();
+  await press({ do: "cancelAlfred" });
+  expect(shown.alfred).toMatchObject({ phase: "cancelled", error: null, canCancel: false });
+  await say("Add a dark mode");
+  expect(fake.sent("alfredSend").at(-1)).toEqual({ text: "Add a dark mode" });
+});
+
+/** The ticket went back to waiting for a yes. */
+function undone() {
+  fake.stateOf = async () => "awaiting_approval";
+  part.leave(TICKET);
+}
+
+test("C12: a ticket no longer sent back isn't asked about, and what was typed is kept", async () => {
+  await press({ do: "type", text: "Half typed" });
+  part.revise(TICKET, "#12");
+  undone();
+  expect(showPanel).toHaveBeenLastCalledWith(false);
+  expect(shown.bar).toMatchObject({
+    ...{ text: "Half typed", placeholder: "Tell Alfred what you want" },
+  });
+  await press({ do: "send" });
+  expect(fake.sent("alfredSend")).toEqual([{ text: "Half typed" }]);
+});
+
+test("C12: a ticket that waits its turn isn't asked about once it is no longer sent back", async () => {
+  await drafted(draft("One"));
+  part.revise(TICKET, "#12");
+  part.leave({ ...TICKET, number: 20 }); // another ticket's undo changes nothing
+  expect(shown.alfred.status).toBe("Next: what to change in #12.");
+  showPanel.mockClear();
+  undone();
+  expect(showPanel).not.toHaveBeenCalled(); // the drafts are still there to read
+  expect(shown.alfred.status).toBeNull();
+  await press({ do: "cancelAlfred" });
+  await part.poll();
+  expect(shown.bar.placeholder).toBe("Tell Alfred what you want");
+});
+
+test("C12: a failed change to a ticket no longer sent back isn't tried again", async () => {
+  part.revise(TICKET, "#12");
+  fake.replies = [{ fail: "Alfred stopped." }];
+  await say("Make it smaller");
+  await step();
+  undone();
+  await settle();
+  await say("Add a dark mode");
+  expect(fake.sent("alfredSend")).toEqual([{ text: "Add a dark mode" }]);
+  expect(shown.alfred).toMatchObject({ phase: "thinking", error: null });
+});
+
+test("C12: Cancel after a refused change keeps the user's words", async () => {
+  part.revise(TICKET, "#12");
+  fake.stateOf = async () => "awaiting_approval";
+  await say("Add a dark mode");
+  expect(shown.alfred.error).toMatch(/only one sent back can be changed.*wasn't sent/);
+  await press({ do: "cancelAlfred" });
+  expect(shown.bar).toMatchObject({
+    ...{ text: "Add a dark mode", placeholder: "Tell Alfred what you want" },
+  });
+});
+
+test("C14: the shortcut doesn't show once the user has sent what they typed", async () => {
+  vi.useFakeTimers();
+  try {
+    part.handle({ do: "type", text: "typed idea" });
+    part.handle({ do: "dictate" });
+    await vi.advanceTimersByTimeAsync(100);
+    part.handle({ do: "send" });
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(shown.bar.dictate.hint).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("C14: a button that can't start dictation says what to press, until the user types", async () => {
@@ -857,6 +1013,28 @@ test("C14: a button that can't start dictation says what to press, until the use
   failOnce("dictate", new Error("no such channel"));
   await press({ do: "dictate" });
   expect(shown.bar.dictate.hint).not.toBeNull();
+});
+
+test("C14: when no words come after the microphone is pressed, the shortcut shows", async () => {
+  vi.useFakeTimers();
+  try {
+    const dictate = async (ms: number) => {
+      part.handle({ do: "dictate" });
+      await vi.advanceTimersByTimeAsync(ms);
+    };
+    await dictate(3_000);
+    expect(shown.bar.dictate.hint).toBeNull();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(shown.bar.dictate.hint).toMatch(/^If dictation didn't start, press the microphone key/);
+
+    await dictate(1_000); // pressed again: it has its time again
+    expect(shown.bar.dictate.hint).toBeNull();
+    part.handle({ do: "type", text: "Make" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(shown.bar.dictate.hint).toBeNull(); // the words came
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("the public note follows the repo", async () => {

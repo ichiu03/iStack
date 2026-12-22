@@ -48,6 +48,12 @@ describe("in one engine", () => {
   });
   const begin = async () => (await a.call(ROUTES.alfredSend, { text: "a thing" })).body;
   const cancel = (request: string | null) => a.call(ROUTES.alfredCancel, { request });
+  /** The request's minutes are used up. */
+  const useMinutes = () =>
+    a.store((store) => {
+      const now = store.alfredRequest(REPO);
+      if (now) store.putAlfredRequest({ ...now, ms: 600_000 }, "");
+    });
 
   it("cancel stops him while he thinks, and another request can start", async () => {
     a = await alfredWorld([{ hang: true }, { answer: drafts("One") }]);
@@ -119,6 +125,95 @@ describe("in one engine", () => {
     await allGone((await a.w.pids()).slice(1));
   });
 
+  it("cancel while he changes the drafts stops only that, and they can be filed", async () => {
+    a = await alfredWorld([
+      { answer: drafts("One") },
+      { answer: question("Smaller how?") },
+      { hang: true },
+    ]);
+    const before = await a.say("a thing");
+    const { question: asked, request } = await a.more("make it smaller");
+    const answer = { text: "Yes", request, question: asked?.id };
+    expect((await a.call(ROUTES.alfredSend, answer)).body.phase).toBe("thinking");
+    const pids = await running(a.w, 2);
+    expect(await cancel(request)).toMatchObject({ status: 200, body: { phase: "drafted" } });
+    await a.alfred.idle();
+    await allGone(pids);
+    // As before he was asked: neither the change nor the talk about it is left to act on later.
+    const now = await a.state();
+    // It has a new id, which is also in its version and in the hidden mark of what it will file.
+    const { request: id, version, usd } = now;
+    const marked = (body: string) => body.replace(request ?? "", id ?? "");
+    const same = before.drafts.map((one) => ({ ...one, body: marked(one.body) }));
+    expect(now).toEqual({ ...before, request: id, version, usd, drafts: same });
+    expect((await a.fileIt()).now).toMatchObject({ phase: "filed", filed: [41] });
+  });
+
+  it("after a change is stopped he takes another, and what the first cost still counts", async () => {
+    a = await alfredWorld([{ answer: drafts("One") }, { hang: true }, { answer: drafts("Two") }]);
+    const { request } = await a.say("a thing");
+    await a.call(ROUTES.alfredSend, { text: "make it smaller", request });
+    await running(a.w, 2);
+    await cancel(request);
+    const now = await a.more("make it bigger");
+    expect(now).toMatchObject({ phase: "drafted", drafts: [{ title: "Two" }] });
+    expect(a.store((store) => store.spentSince(new Date(0).toISOString()))).toBeGreaterThanOrEqual(
+      3,
+    );
+  });
+
+  it("a cancel of a change he has finished keeps the drafts", async () => {
+    a = await alfredWorld([{ answer: drafts("One") }, { answer: drafts("Two") }]);
+    await a.say("a thing");
+    const { request, version } = await a.more("make it smaller");
+    const late = await a.call(ROUTES.alfredCancel, { request, changing: true });
+    expect(late).toMatchObject({ status: 200, body: { phase: "drafted", version } });
+  });
+
+  it("a second cancel, after the change is stopped, ends the request", async () => {
+    a = await alfredWorld([{ answer: drafts("One") }, { hang: true }]);
+    const { request } = await a.say("a thing");
+    await a.call(ROUTES.alfredSend, { text: "make it smaller", request });
+    await running(a.w, 2);
+    const kept = (await cancel(request)).body;
+    expect(kept.phase).toBe("drafted");
+    expect((await cancel(kept.request)).body).toMatchObject({ phase: "cancelled", drafts: [] });
+  });
+
+  it("a request that failed carries on with all that was said, and with new limits", async () => {
+    const result = { subtype: "error_max_budget_usd", is_error: true };
+    a = await alfredWorld([
+      { answer: question("Which page?") },
+      { result, usd: 2.9 },
+      { answer: drafts("One") },
+    ]);
+    await a.say("a long request");
+    const before = await a.more("Home");
+    useMinutes();
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const now = await a.more("try again");
+    expect(now).toMatchObject({ phase: "drafted", usd: 0.25, error: null });
+    expect(now.messages.map(({ text }) => text).slice(0, 4)).toEqual([
+      ...["a long request", "Which page?", "Home", "try again"],
+    ]);
+    const { args, stdin } = (await a.claudeCalls())[2] ?? { args: [], stdin: "" };
+    expect(stdin).toContain("a long request");
+    expect(args[args.indexOf("--max-budget-usd") + 1]).toBe("3.00");
+    expect(timeout.mock.calls).toEqual([[600_000]]);
+    // The one that failed is over: nothing more can be said to it.
+    const { request } = before;
+    expect((await a.call(ROUTES.alfredSend, { text: "again", request })).status).toBe(409);
+  });
+
+  it("a request that failed can be cancelled, and is forgotten by the next", async () => {
+    a = await alfredWorld([{ result: { is_error: true } }, { answer: drafts("One") }]);
+    const { request, phase } = await a.say("a thing");
+    expect(phase).toBe("failed");
+    const cancelled = { status: 200, body: { phase: "cancelled", error: null } };
+    expect(await cancel(request)).toMatchObject(cancelled);
+    expect((await a.say("another thing")).messages[0]?.text).toBe("another thing");
+  });
+
   it("10 minutes are for the whole request: each answer gets what is left of them", async () => {
     a = await alfredWorld([{ answer: question("Which?") }]);
     const timeout = vi.spyOn(AbortSignal, "timeout");
@@ -134,10 +229,7 @@ describe("in one engine", () => {
   it("a request that has used its minutes takes no more words", async () => {
     a = await alfredWorld([{ answer: question("Which?") }]);
     const { request } = await a.say("a thing");
-    a.store((store) => {
-      const now = store.alfredRequest(REPO);
-      if (now) store.putAlfredRequest({ ...now, ms: 600_000 }, "");
-    });
+    useMinutes();
     const more = await a.call(ROUTES.alfredSend, { text: "the first", request });
     expect(more.status).toBe(409);
     expect(more.body.error).toContain("used up what one request may take ($3.00 or 10 minutes)");
@@ -380,7 +472,10 @@ describe("in engines of their own (main.ts)", () => {
       const engine = await engineOn(port);
       await send(port);
       const pids = await running(fake.w, least);
-      await expect.poll(async () => (await kept())?.pid_started, SLOW).toBeTruthy();
+      // git's own pid is never noted: it is found by the folder's name. The one noted then is that of
+      // a gh that has ended, whose start time may never be known.
+      const noted = stage.startsWith("git") ? "dir" : "pid_started";
+      await expect.poll(async () => (await kept())?.[noted], SLOW).toBeTruthy();
       const dir = (await kept())?.dir as string;
       expect(existsSync(dir)).toBe(true);
       await stopped(engine, "SIGKILL");
