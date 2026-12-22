@@ -71,7 +71,7 @@ export function clean(raw: string, max: number, folders: string[], block = false
     .replace(/\t/g, "  ")
     .replace(/\p{Cf}/gu, "");
   for (const folder of folders) kept = kept.replaceAll(`${folder}/`, "").replaceAll(folder, "");
-  return plain(kept.replaceAll(homedir(), "~").trim(), max, block);
+  return plain(kept.replaceAll(homedir(), "~"), max, block).trim();
 }
 
 /** What `file-drafts.sh` takes off a title: quotes around the whole of it. */

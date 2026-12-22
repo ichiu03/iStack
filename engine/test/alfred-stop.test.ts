@@ -19,6 +19,7 @@ import { engineEnv, REGISTRY, type RunWorld } from "../../test-support/worker-fa
 import { type AlfredState, ROUTES } from "../src/api.ts";
 import { readRepo } from "../src/registry.ts";
 
+const MAIN = join(import.meta.dirname, "../src/main.ts");
 const SLOW = { timeout: 20_000 };
 
 /** The pids noted by what the fakes started, once there are `least`. */
@@ -173,12 +174,11 @@ describe("in engines of their own (main.ts)", () => {
   });
 
   async function engineOn(port: number): Promise<ChildProcess> {
-    const main = join(import.meta.dirname, "..", "src", "main.ts");
-    const engine = spawn(process.execPath, [main], {
-      ...{ env: engineEnv(fake.w, port), stdio: "ignore" },
-    });
+    const env = engineEnv(fake.w, port);
+    const engine = spawn(process.execPath, [MAIN], { env, stdio: "ignore" });
     engines.push(engine);
-    await expect.poll(() => engineHealth(port), SLOW).toMatchObject({ pid: engine.pid });
+    const pid = async () => (await engineHealth(port))?.pid;
+    await expect.poll(pid, SLOW).toBe(engine.pid);
     return engine;
   }
   const stopped = async (engine: ChildProcess, signal: NodeJS.Signals) => {

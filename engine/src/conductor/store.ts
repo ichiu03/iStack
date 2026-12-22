@@ -524,6 +524,16 @@ export function openStore(file: string): TicketStore {
   };
 }
 
+/** What `work` makes of the store at `file`, opened for it alone. */
+export function inStore<T>(file: string, work: (store: TicketStore) => T): T {
+  const store = openStore(file);
+  try {
+    return work(store);
+  } finally {
+    store.close();
+  }
+}
+
 /** A request the conductor turns down, with the HTTP status that says why. */
 export class Refusal extends Error {
   readonly status: 400 | 404 | 409 | 503;

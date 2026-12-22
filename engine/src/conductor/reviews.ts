@@ -26,7 +26,7 @@ import type { Discard, NewReview, Review } from "./review-rows.ts";
 import { routingInput, toUser } from "./route.ts";
 import { ownerRuns, processStart, type Runner } from "./run.ts";
 import { secretInPr } from "./secrets.ts";
-import { openStore, type TicketStore } from "./store.ts";
+import { inStore, openStore, type TicketStore } from "./store.ts";
 import {
   applyVerdict,
   type ClaimTerms,
@@ -184,12 +184,7 @@ export class Reviews {
   }
 
   #withStore<T>(work: (store: TicketStore) => T): T {
-    const store = openStore(this.#deps.runner.deps.storeFile);
-    try {
-      return work(store);
-    } finally {
-      store.close();
-    }
+    return inStore(this.#deps.runner.deps.storeFile, work);
   }
 
   /** Polls now, then every `pollMs`, until `stop`. */

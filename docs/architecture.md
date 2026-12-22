@@ -52,6 +52,10 @@ process calls the engine.
   ticket's goal, reasoning and done criteria, and the PR body's proof rows), `verdict.ts` (reads a review verdict
   through `result.ts`'s schema), `done-cli.ts`. It imports `ci/proof-comment.ts`'s constants and
   run filter, so both read CI the same way.
+- `engine/src/alfred/`: Alfred, the intake agent, for the app. `alfred.ts` (`Alfred`: his requests,
+  limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
+  JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
+  `/alfred` skill's files), `words.ts` (failures in plain words). See "Alfred" below.
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`) and its overall numbers (`results`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -98,6 +102,8 @@ process calls the engine.
   `test-support/fake-claude.ts` is a fake `claude` (stream-json, a transcript, a plan of
   behaviours per attempt), and `fake-attacks.ts` what a hostile one does to its clone and outbox;
   `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
+  `alfred-world.ts` is Alfred's: an engine with him, his fake `claude` (`alfred-claude-cli.ts`) and a
+  GitHub in a file (`alfred-gh-cli.ts`).
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
   PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
   `bench-*.ts`, `fake-bench-claude.ts` and `fake-bench-reviewer.ts` are the benchmark's fakes and
@@ -119,8 +125,8 @@ process calls the engine.
   (real runs and screenshots, one folder per feature).
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 - `out/`: `pnpm package` output, the packaged `iStack.app`. Not committed. electron-builder (config
-  in `package.json` under `build`) puts `dist/`, `app/static/` and `package.json` in the app's
-  `app.asar`. The app finds its engine relative to its own `main.js`, so the packaged app spawns the
+  in `package.json` under `build`) puts `dist/`, `app/static/`, `package.json`, the `.istack/` files
+  the engine reads and Alfred's rules in the app's `app.asar`. The app finds its engine relative to its own `main.js`, so the packaged app spawns the
   engine from inside its bundle, through Electron's asar support; no path changes were needed.
 
 ## Features
@@ -158,7 +164,8 @@ process calls the engine.
     report formats, so they can't differ. A merge moves the ticket but doesn't mark the ledger
     (`pnpm ledger mark` does), so the two counts can differ until it is marked.
   - The look: `GET`/`PUT /settings/look`.
-  - Alfred's routes (`/alfred…`) are types only in `api.ts`; the engine answers them 404.
+- Alfred's requests (`/alfred…`): `engine/src/alfred/`, `engine/src/server.ts`,
+  `.claude/skills/alfred/`.
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
   runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
   When it finishes, `.github/workflows/test-guard.yml` runs from the default branch on
@@ -733,8 +740,8 @@ process calls the engine.
   route has no agent, the agent can't take work, its labels changed since routing, or its size
   has no budget, it goes back to `awaiting_approval` with "not started: <why>" on its reason
   (409). Concurrency (`concurrency` per agent in `agents.yaml`, counting `running` attempts) and
-  `daily_cap_usd` (attempts' and reviews' `usd` since local midnight, live runs included, a review
-  that is running at its whole budget) answer
+  `daily_cap_usd` (attempts', reviews' and Alfred's `usd` since local midnight, live runs included, a
+  review or Alfred that is running at its whole budget) answer
   409 and leave it `approved`. Otherwise it writes the attempt, owned by this engine (its pid
   and `ps -o lstart` start time, in UTC), and moves the ticket to `running`. 503 when the engine
   runs no workers (an engine started without them, as some tests do), or runs with the sandbox
@@ -1070,6 +1077,50 @@ process calls the engine.
   that the diff changes or that are files in the PR's copy (`linkablePaths`); others are shown
   unlinked. The criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
 - Proof: `docs/proof/reviewer-core/`.
+
+## Alfred
+- In a terminal he is the `/alfred` skill; in the app, `Alfred` (`engine/src/alfred/alfred.ts`), by
+  the same files in `.claude/skills/alfred/`. `prompt.ts` holds only what differs in the app.
+- One request at a time per repo: `thinking` to `asking` or `drafted`, to `filing`, to `filed`, or
+  `cancelled` or `failed`. Each write is one store transaction that gives the request a new piece of
+  work (`work`, an id) and answers at once; the work changes the request only while it still has that
+  id. So of two presses, or two engines, one gets it, and a late answer to a cancelled request is
+  dropped.
+- Tables `alfred_requests` (the conversation, drafts and what is filed, as JSON) and `alfred_runs`
+  (each run of claude and its dollars) are made when missing as the store opens, and are not numbered
+  migrations: they only add, and an engine without Alfred still opens the store.
+- He runs as the reviewer does (`askClaude`, `reviewArgs`: Read, Glob and Grep only; same settings
+  and denials), with `ANSWER_SCHEMA`, from an empty folder, with a copy of the default branch
+  (`copyBranch`) added; the environment is the worker's allowlist (`workerEnv`). The conversation,
+  his drafts and an issue's text go on stdin as JSON.
+- Limits (`LIMITS`): 10 minutes of his work and $3 over the whole request, questions and changes
+  included. Each run gets the dollars left as `--max-budget-usd`. A run is charged its whole budget
+  until it says what it cost, and keeps that when it is killed. A request that would pass the daily
+  cap is refused (409). He has no ledger row.
+- His answer: schema, then `readAnswer` (one question or drafts; choices by voice mode; plain text
+  with no invisible characters and none of this Mac's paths; the secret scan; the sections the window
+  shows), then a dry run of `file-drafts.sh`, which checks labels, sections and `.istack/risk.yaml`'s
+  path rules (as in the copy). A failure goes back to him once.
+- Filing (`filing.ts`) runs only from `POST /alfred/file`, for the version (a hash of the drafts) the
+  user saw. New tickets go through `file-drafts.sh`, copied to a private temp folder: `GH_REPO` names
+  the repo and `filed.txt` what is filed already. Each body ends with an HTML comment naming the
+  request and the draft. From the second try on, the user's own newest 200 issues are searched for
+  those marks first, so one that GitHub made without its number coming back isn't made again; and a
+  filed draft is handed to the script with GitHub's current text, so linking `#T<NN>` references
+  keeps what the user edited.
+- A change to a `needs_user` ticket is written by `gh issue edit` (title, body, labels) only while the
+  issue's title and body are what he read; GitHub has no conditional edit, so an edit in the second
+  between that check and the write is kept only in the issue's history on GitHub. Then the ticket is
+  requeued.
+- What is filed is read back by number, so it doesn't wait for a list to show it, and routed.
+- Stops: cancel, the limits and the engine's stop abort one signal, which kills the process group of
+  claude, the script or git, and `gh`. The request keeps its process's pid and start time, so the
+  next engine stops what a killed one left (`stopLeft`) and settles the request: `failed`, or
+  `drafted` when it has drafts.
+- Errors shown are fixed sentences (`words.ts`); a tool's own output goes only to the engine's log.
+- The packaged app: his rules are inside `app.asar`, where only the engine's `node:fs` can read. The
+  rules go in the system prompt as text, and the script is written out before bash runs it. A new
+  rules file goes in `RULE_FILES` and in electron-builder's `files`.
 
 ## Invariants and boundaries
 - Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the

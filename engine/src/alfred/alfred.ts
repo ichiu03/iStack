@@ -15,7 +15,7 @@ import { stopLeft } from "../conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "../conductor/route.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
 import { findSecret } from "../conductor/secrets.ts";
-import { openStore, Refusal, type TicketStore } from "../conductor/store.ts";
+import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
 import { fetchIssue } from "../conductor/sync.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { readRunLimits } from "../registry.ts";
@@ -146,14 +146,7 @@ export class Alfred {
 
   #now = () => this.#deps.now?.() ?? new Date();
 
-  #withStore<T>(work: (store: TicketStore) => T): T {
-    const store = openStore(this.#deps.storeFile);
-    try {
-      return work(store);
-    } finally {
-      store.close();
-    }
-  }
+  #withStore = <T>(work: (store: TicketStore) => T): T => inStore(this.#deps.storeFile, work);
 
   /** Runs `work` on the current request in one write transaction. */
   #transact<T>(work: (store: TicketStore, current: AlfredRequest | undefined) => T): T {
@@ -192,9 +185,7 @@ export class Alfred {
 
   /** Resolves once nothing is under way. */
   async idle(): Promise<void> {
-    while (this.#running.size > 0) {
-      await Promise.all([...this.#running.values()].map(({ end }) => end));
-    }
+    for (const { end } of this.#running.values()) await end;
   }
 
   /** The user's words: a new request, an answer, or a change to the drafts. */
