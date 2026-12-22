@@ -59,6 +59,8 @@ export interface AlfredPart {
   handle(intent: Intent): boolean;
   /** The user pressed Send back on a stopped ticket: the bar now asks what to change in it. */
   revise(ticket: TicketKey, number: string): void;
+  /** The ticket is no longer sent back: whatever he asks or would change about it is dropped. */
+  leave(ticket: TicketKey): void;
   /** The core's poll: called every time it reads the board. */
   poll(): Promise<void>;
 }
@@ -263,12 +265,26 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     }
   }
 
-  /** Leaves the ticket that was sent back as it is. */
+  /** Leaves the ticket that was sent back as it is. Words he refused stay in the bar. */
   function backOut(): void {
-    now.text = "";
+    if (!now.trouble) now.text = "";
+    dropQuestion();
+  }
+
+  /** Stops asking about a ticket, and closes the panel when that was all it held. */
+  function dropQuestion(): void {
     now.trouble = null;
     stopRevising();
     if (now.state === null || now.state.phase === "idle") host.showPanel(false);
+  }
+
+  function leave({ number }: TicketKey): void {
+    if (now.next?.ticket.number === number) now.next = null;
+    if (now.revising?.ticket.number === number) dropQuestion();
+    const { state } = now;
+    // One more try at it would be refused, and so would anything else typed next.
+    if (state?.phase === "failed" && state.revises?.number === number) cancel();
+    host.changed();
   }
 
   /** Asks what to change in a ticket, keeping what was in the bar for afterwards. */
@@ -368,6 +384,7 @@ export function alfredPart(host: AlfredHost): AlfredPart {
       return run !== null;
     },
     revise: (ticket, number) => revise({ ticket, number }),
+    leave,
     async poll() {
       if (now.pending) return;
       reading ??= read().finally(() => {
@@ -384,7 +401,7 @@ const UNREAD_MS = 1000;
 /** The engine keeps a request only while it runs. */
 const DROPPED = "Alfred lost this request when the engine restarted. Please ask again.";
 
-/** What a send is about, from what the user was shown: a new request, an answer or a change. */
+/** What a send is about, from what the user was shown: a new request, or more on the current one. */
 function about(seen: AlfredState | null): Omit<AlfredSend, "text"> {
   if (!seen?.request || !cancellable(seen)) return {};
   const { request, phase, question } = seen;

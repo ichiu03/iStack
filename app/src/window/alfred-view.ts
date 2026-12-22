@@ -53,11 +53,12 @@ export const DICTATE_HINT =
   "Choose the shortcut in System Settings, Keyboard, Dictation.";
 
 const BUSY: readonly AlfredPhase[] = ["thinking", "filing"];
-const CANCELLABLE: readonly AlfredPhase[] = ["thinking", "asking", "drafted"];
+const ACTIVE: readonly AlfredPhase[] = ["thinking", "asking", "drafted", "filing"];
+/** What the user can leave, or carry on with: one that failed takes another try. */
+const CANCELLABLE: readonly AlfredPhase[] = ["thinking", "asking", "drafted", "failed"];
 
 /** Alfred is on a request that hasn't ended. */
-export const active = (state: AlfredState | null) =>
-  state !== null && (cancellable(state) || state.phase === "filing");
+export const active = (state: AlfredState | null) => state !== null && ACTIVE.includes(state.phase);
 
 export const cancellable = (state: AlfredState | null) =>
   state !== null && CANCELLABLE.includes(state.phase);
@@ -89,6 +90,9 @@ function placeholder({ state, revising }: Now): string {
     return state.question?.choices.length ? "Or answer in your own words" : "Type your answer";
   }
   if (state?.phase === "drafted") return "Say what to change, or file it";
+  if (state?.phase === "failed") {
+    return `Try ${state.revises ? `#${state.revises.number} ` : ""}again, or cancel`;
+  }
   return "Tell Alfred what you want";
 }
 
