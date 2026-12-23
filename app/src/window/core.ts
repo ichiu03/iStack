@@ -143,7 +143,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     try {
       keep({ state: "read", page: await bridge.evidence(ticket.pr) });
     } catch (error) {
-      keep({ state: "failed", error: problem(error) });
+      keep({ state: "failed", error: whyNot(error) });
     }
   }
 
@@ -177,7 +177,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     keep({});
     await bridge.results(window).then(
       (read) => keep({ read }),
-      (error) => keep({ error: problem(error) }),
+      (error) => keep({ error: whyNot(error) }),
     );
   }
 
@@ -201,7 +201,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       state.sync.running = true;
       draw();
       const waiting = [...state.held.values()].filter((one) => one.after <= reads);
-      state.sync.error = await bridge.sync().then(() => null, problem);
+      state.sync.error = await bridge.sync().then(() => null, whyNot);
       if (!state.sync.error) {
         state.sync.at = Date.now();
         for (const one of waiting) one.checked = true;
@@ -221,7 +221,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     pin(ticket);
     state.failed = null;
     draw();
-    const failed = await run().then(() => null, problem);
+    const failed = await run().then(() => null, whyNot);
     if (failed) state.failed = `Couldn't ${verb} #${ticket.number}: ${failed}`;
     else state.report.left = null; // the report they left for it no longer says how things stand
     state.busy.delete(id);

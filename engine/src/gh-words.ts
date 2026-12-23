@@ -12,7 +12,17 @@ const KNOWN: [RegExp, string][] = [
     "GitHub isn't signed in on this Mac. Run gh auth login in a terminal, then try again.",
   ],
 ];
-const UNREACHED = "GitHub couldn't be reached. Try again.";
+const UNREACHED = "GitHub couldn't be reached.";
+
+/** What gh's failure means, and what then; its own words go to the engine's log. */
+function inSentence(message: string, next = "Try again."): string {
+  console.error(`istack engine: gh: ${plain(message)}`);
+  return KNOWN.find(([pattern]) => pattern.test(message))?.[1] ?? `${UNREACHED} ${next}`;
+}
+
+/** An error's message for the window: a sentence for a gh command that failed, else as it is. */
+export const errorWords = (message: string, next?: string): string =>
+  /^(?:Command failed: gh|spawn gh) /.test(message) ? inSentence(message, next) : message;
 
 /**
  * This gh, its failures logged and thrown in words the user can act on. That an issue is not on
@@ -25,8 +35,7 @@ export function inWords(gh: Gh): Gh {
     } catch (error) {
       const { message } = error as Error;
       if (UNRESOLVABLE.test(message)) throw error;
-      console.error(`istack engine: gh: ${plain(message)}`);
-      throw new Error(KNOWN.find(([pattern]) => pattern.test(message))?.[1] ?? UNREACHED);
+      throw new Error(inSentence(message));
     }
   };
 }

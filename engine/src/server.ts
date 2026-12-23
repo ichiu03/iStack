@@ -41,7 +41,7 @@ import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
 import type { Gh } from "./gh.ts";
-import { inWords } from "./gh-words.ts";
+import { errorWords, inWords } from "./gh-words.ts";
 import { readLedger } from "./ledger/ledger.ts";
 import { buildReport, results } from "./ledger/report.ts";
 import { cleanNames, faultOf } from "./names.ts";
@@ -583,7 +583,9 @@ async function route(req: IncomingMessage, res: ServerResponse, options: EngineO
 /** Starts the engine on 127.0.0.1 only; resolves once it is listening. */
 export async function startEngine(options: EngineOptions): Promise<Server> {
   const server = createServer((req, res) => {
-    route(req, res, options).catch((error: Error) => send(res, 500, { error: error.message }));
+    route(req, res, options).catch((error: Error) =>
+      send(res, 500, { error: errorWords(error.message) }),
+    );
   });
   server.listen(options.port, HOST);
   await once(server, "listening");

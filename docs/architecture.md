@@ -171,6 +171,9 @@ process calls the engine.
     user ended, when it left no PR: its outcome, how many runs failed, one plain sentence on why,
     what it cost and its log. The window marks the ticket ("Failed once", "You stopped it") and its
     Approve reads "Try again"; `reason` is plain too (`plainReason`), and the stored one is as it was.
+  - Errors reach the window as sentences: a gh command that failed goes through `errorWords`
+    (`gh-words.ts`) in the 500 answer and on a start that is retried, and an engine that doesn't
+    answer through the window's `whyNot`. The raw text is in the engine's log.
   - The look: `GET`/`PUT /settings/look`.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
