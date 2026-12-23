@@ -129,9 +129,6 @@ function drawLog(log: View["log"]): VNode {
 
 function drawAlfred(alfred: AlfredView, act: Act): Child[] {
   const { phase, messages, drafts } = alfred;
-  // Over drafts, only what they answer: the user's last words on. What came before goes under them.
-  const asked = messages.findLastIndex((message) => message.from === "user");
-  const newest = drafts.length > 0 ? Math.max(asked, 0) : 0;
   return [
     art("k-alfred"),
     h(
@@ -140,13 +137,7 @@ function drawAlfred(alfred: AlfredView, act: Act): Child[] {
         ...{ key: "talk", class: "k-talk", "data-phase": phase, tabindex: "0" },
         ...{ role: "group", "aria-label": "What you and Alfred said", "aria-live": "polite" },
       },
-      h(
-        "div",
-        { class: "k-talk-lines" },
-        messages.slice(newest).map(drawMessage),
-        drafts.map(drawDraft),
-        messages.slice(0, newest).map(drawMessage),
-      ),
+      h("div", { class: "k-talk-lines" }, messages.map(drawMessage), drafts.map(drawDraft)),
     ),
     drawAnswers(alfred, act),
   ];

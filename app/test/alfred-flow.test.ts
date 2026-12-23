@@ -375,6 +375,43 @@ describe("Cancel gives the user's words back", () => {
   });
 });
 
+test("over drafts, the change asked for and his words on it are brought in sight", async () => {
+  const w = await coreWindow(10);
+  w.engine.replies = [{ drafts: [draft("Search"), draft("Menus")] }];
+  await w.say("Search and menus are slow");
+  await w.step();
+  expect(w.on.revealed.at(-1)).toContain(IDS.draft);
+  await w.say("Smaller");
+  expect(w.on.revealed.at(-1)).toContain(IDS.message);
+  const seen = w.on.revealed.length;
+  w.engine.state = { ...w.engine.state, speaking: "I'll make them" };
+  await wait(1_000);
+  expect(w.on.revealed.slice(seen).at(-1)).toContain(IDS.message);
+  const said = w.on.revealed.length;
+  w.engine.state = { ...w.engine.state, speaking: "I'll make them both smaller" };
+  await wait(1_000);
+  expect(w.on.revealed).toHaveLength(said); // the user may be scrolling
+});
+
+describe("a ticket the user sent back and left", () => {
+  test("offers to put it back or to say what to change, and is no failure", async () => {
+    const w = await coreWindow(10);
+    await w.does("sendBack");
+    await w.key("Escape");
+    await wait(7_000);
+    const { ticket, groups } = w.view();
+    expect(ticket?.because).toBe("You sent this back. Put it back, or say what to change.");
+    expect(ticket?.actions.map((one) => one.label)).toEqual(["Put it back", "Say what to change"]);
+    expect(groups[0]?.cards[0]).toMatchObject({ tag: "Sent back", tone: "normal" });
+    await w.does("change");
+    expect(w.view()).toMatchObject({ panel: "alfred", bar: { changing: "#10" } });
+    expect(bar(w)).toBe(true);
+    await w.key("Escape");
+    await w.does("tryAgain");
+    expect(w.engine.undone).toEqual([10]);
+  });
+});
+
 describe("words not sent yet", () => {
   test("are kept as they change, a question's and those from before it, and come back", async () => {
     const w = await coreWindow(10);

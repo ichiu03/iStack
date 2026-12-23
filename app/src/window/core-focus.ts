@@ -14,6 +14,8 @@ function selectorOf(element: Element | null): string | null {
 }
 
 export const byTestId = (id: string, more = "") => `[data-testid="${id}"]${more}`;
+/** The last message in Alfred's chat. */
+export const LAST_SAID = byTestId(IDS.message, `:not(:has(~ ${byTestId(IDS.message)}))`);
 export const SELECTED = byTestId(IDS.card, '[aria-current="true"]');
 
 /** What opened each panel, which gets focus back when it closes. */

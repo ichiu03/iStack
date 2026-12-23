@@ -8,6 +8,7 @@ import { alfredPart } from "./alfred.ts";
 import {
   byTestId,
   keepFocus,
+  LAST_SAID,
   listenForKeys,
   measureBar,
   OPENER,
@@ -97,10 +98,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   let drafts = "";
-  /** New drafts in the chat start at the first, after however long a talk; then the user scrolls. */
-  function openOnDrafts({ panel, alfred: { drafts: all } }: View): void {
-    const shown = panel === "alfred" && all.length ? JSON.stringify(all) : "";
-    if (shown && shown !== drafts) toTop(byTestId(IDS.draft));
+  /**
+   * New drafts in the chat start at the first, under what he says of them, after however long a talk;
+   * while he changes them, the change asked for and his words are in sight. Then the user scrolls.
+   */
+  function openOnDrafts({ panel, alfred: { phase, drafts: all, messages } }: View): void {
+    const shown = panel === "alfred" && all.length ? JSON.stringify([all, messages.length]) : "";
+    if (shown && shown !== drafts) {
+      toTop(byTestId(IDS.draft));
+      if (phase === "thinking" || messages.at(-1)?.from === "alfred") toTop(LAST_SAID);
+    }
     drafts = shown;
   }
 
