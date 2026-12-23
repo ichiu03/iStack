@@ -123,6 +123,60 @@ for (const look of LOOKS) {
     await shown(25);
   });
 
+  test(`${look}: words left before Send back stay out of that ticket, and come back after it`, async () => {
+    const { world, page, app } = await start(look);
+    const on =
+      (at: Page) =>
+      (id: string, more = "") =>
+        at.locator(`[data-testid="${id}"]${more}`);
+    const by = on(page);
+    const input = by(IDS.input);
+    const action = (name: string) => by(IDS.action, `[data-action="${name}"]`);
+    const sendBack = async (words: string) => {
+      await input.fill(words);
+      await expect(action("approve")).toBeEnabled({ timeout: 10_000 });
+      await action("sendBack").click();
+      await expect(by(IDS.changing)).toContainText("Changing #21");
+      await expect(input).toHaveValue("");
+    };
+    await by(IDS.card, `[data-ticket$="#21"]`).click();
+
+    // Cancel on the question keeps what was typed since, and what was there before.
+    await sendBack("Before.");
+    await page.keyboard.type("Since.");
+    await by(IDS.cancel).click();
+    await expect(by(IDS.changing)).toHaveCount(0);
+    await expect(input).toHaveValue("Before. Since.");
+    await snap(page, look, "cancel-keeps");
+
+    // While Alfred is at the change, Enter has nothing to send but words for it.
+    world.alfred.replies = [{ ask: "How small?" }, { drafts: [draft("Smaller", { number: 21 })] }];
+    await sendBack("For later.");
+    await page.keyboard.type("Smaller");
+    await page.keyboard.press("Enter");
+    await expect(by(IDS.message).last()).toContainText("How small?");
+    await expect(input).toHaveValue("");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Half");
+    await page.keyboard.press("Enter");
+    await expect(by(IDS.file)).toHaveText("Update #21");
+    await expect(by(IDS.changing)).toContainText("Changing #21");
+    await expect(input).toHaveValue("");
+    await snap(page, look, "set-aside");
+
+    // Nor after a restart; once the change is on GitHub, they are back.
+    await app.close();
+    const again = on((await openOn(world)).page);
+    await expect(again(IDS.changing)).toContainText("Changing #21");
+    await expect(again(IDS.input)).toHaveValue("");
+    await again(IDS.file).click();
+    await expect(again(IDS.alfredStatus).last()).toContainText("#21 is updated on GitHub.");
+    await expect(again(IDS.input)).toHaveValue("For later.");
+    await expect(again(IDS.changing)).toHaveCount(0);
+    expect(world.alfred.sent("alfredRevise")).toMatchObject([{ number: 21, text: "Smaller" }]);
+    expect(world.alfred.sent("alfredSend")).toMatchObject([{ text: "Half" }]);
+  });
+
   test(`${look}: a long brain dump can be read before it is sent, and is never lost`, async () => {
     const { world, page, app } = await start(look);
     const by = (id: string, more = "") => page.locator(`[data-testid="${id}"]${more}`);
