@@ -321,7 +321,8 @@ describe("once his tickets are filed", () => {
 describe("once a change to a ticket is on GitHub", () => {
   /** #10 was sent back, and Alfred is updating it, `first` something else. */
   async function updating(first = async (_: Window) => {}) {
-    const w = await coreWindow(10, 11);
+    const w = await coreWindow(9, 10, 11);
+    await w.select(10);
     await w.does("sendBack");
     w.engine.write = async () => {
       w.engine.tickets.set(10, "awaiting_approval"); // the engine routes it before he is done
@@ -336,6 +337,48 @@ describe("once a change to a ticket is on GitHub", () => {
     return w;
   }
   const onCard = (w: Window) => w.on.focused.includes(`"${IDS.card}"`);
+
+  /** He finishes, and at that moment the user, whose caret was in the bar, types `words`. */
+  async function typesAsItEnds(w: Window, words: string) {
+    await w.engine.step();
+    for (let ms = 0; ms < 2_000 && w.view().panel; ms += 10) await wait(10);
+    expect(onCard(w)).toBe(true);
+    for (const key of words) {
+      await w.key(key);
+      // The browser takes a space on a card for a click on it.
+      if (key === " ") await w.press({ do: "select", ticket: w.view().ticket?.id ?? "" });
+      await wait(120);
+    }
+  }
+
+  test.each([
+    ["words with a K and an A in them", "make a", 10],
+    ["a letter that is a key by itself", "add", 10],
+    ["a sentence that takes longer than a second", "add a setting so that jazz asks", 10],
+    ["words, on a ticket they picked meanwhile", "add", 11],
+    ["a sentence, on a ticket they picked meanwhile", "add a setting so that jazz asks", 11],
+  ])("typing as he finishes presses no key: %s", async (_, words, on) => {
+    const w = await updating();
+    if (on !== 10) await w.select(on);
+    await typesAsItEnds(w, words);
+    expect(w.engine.writes).toEqual(["sendBack #10"]);
+    expect([w.view().panel, w.view().ticket?.id]).toEqual([null, idOf(on)]);
+    await wait(1_000);
+    await w.key("a"); // a second after the last letter, it is a key
+    expect(w.engine.writes).toEqual(["sendBack #10", `approve #${on}`]);
+  });
+
+  test("J and K move again a second after he finishes, and Escape works at once", async () => {
+    const w = await updating();
+    await typesAsItEnds(w, "j");
+    expect(w.view().ticket?.id).toBe(idOf(10));
+    await w.press({ do: "panel", panel: "settings" });
+    await w.key("Escape");
+    expect(w.view().panel).toBeNull();
+    await wait(1_000);
+    await w.key("j");
+    expect(w.view().ticket?.id).toBe(idOf(11));
+  });
 
   test("the chat closes on the ticket, the bar says so, and A and S work", async () => {
     for (const [key, write] of [
@@ -379,6 +422,7 @@ describe("once a change to a ticket is on GitHub", () => {
     expect([w.view().panel, w.view().ticket?.id]).toEqual([null, idOf(11)]);
     expect(w.view().bar.filed?.numbers).toEqual([10]);
     expect(onCard(w)).toBe(true);
+    await wait(1_000); // the keyboard came from the bar, so what is typed first isn't a key
     await w.key("a");
     expect(w.engine.writes).toEqual(["sendBack #10", "approve #11"]);
   });

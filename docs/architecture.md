@@ -1382,8 +1382,9 @@ process calls the engine.
   selected once the board has it, unless that takes over 30 seconds, the user selected a ticket since
   File it, the chat isn't the panel on show any more, or Alfred asks about one. A and S wait a second
   then. The bar stops naming them at the next press on a ticket, too. A change to a ticket ends the same
-  way, on that ticket, but the keyboard goes to its card, as in the bar A and S are letters; it stays in
-  the bar while that has words in it, or when Alfred asks about another ticket next.
+  way, on that ticket, but the keyboard goes to its card, as in the bar A and S are letters. The user
+  may start typing right then, so J, K, A, S and Z do nothing until no key was pressed for a second. The
+  keyboard stays in the bar while that has words in it, or when Alfred asks about another ticket next.
 - A and S do nothing under an open chat, so it doesn't stay open once a request is over. A cancel closes
   it as the words go back, and the bar says "Cancelled." for 10 seconds; a pick of a ticket (a card, a
   group's heading, J and K) closes one whose request is filed or cancelled. It stays while it says that

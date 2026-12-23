@@ -57,6 +57,8 @@ const SENT_BACK_MS = 6_000;
 const PROOF_MS = 60_000;
 /** How long A and S wait when another ticket took the place of the one on show. */
 const UNREAD_MS = 1_000;
+/** How long no key may be pressed, once the keyboard was taken out of the bar, before one is a shortcut. */
+const PAUSE_MS = 1_000;
 /** A new ticket that takes longer to come doesn't take the place of the one on show any more. */
 const ARRIVING_MS = 30_000;
 /** After this many failed reads in a row, the engine isn't coming back by itself. */
@@ -164,19 +166,38 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     state.arriving = null;
   }
 
+  /**
+   * Until when J, K, A, S and Z do nothing: the keyboard went from the bar to a ticket by itself, and
+   * the user may be typing. Picking a ticket doesn't end it, as a space typed on a card does that.
+   */
+  let keysHeld = 0;
+  const holdKeys = () => {
+    keysHeld = Date.now() + PAUSE_MS;
+  };
+
+  /** Whether a key pressed now is held; then the time starts again, so none in a sentence gets through. */
+  function heldKey(): boolean {
+    const held = Date.now() < keysHeld;
+    if (held) holdKeys();
+    return held;
+  }
+
   /** The user has turned to a ticket since they pressed File it. */
   let turned = false;
 
   /**
    * Closes the chat once its tickets are filed or changed, for the first of them unless the user has
-   * moved on. With `toTicket` the keyboard goes to the one on show, so A and S are keys, not letters.
+   * moved on. With `toTicket` the keyboard goes to the one on show, so A and S are keys, not letters,
+   * once the user has stopped typing.
    */
   function leaveChat(number: number, toTicket: boolean): void {
     const on = state.panel === "alfred";
     if (on) back.alfred = OPENER.alfred; // the bar: what the chat was opened for is done
     closeChat();
     if (on && !turned) show(number);
-    if (on && toTicket) focus.to(SELECTED);
+    if (!on || !toTicket) return;
+    focus.to(SELECTED);
+    holdKeys();
   }
 
   /** Shows ticket `number`, just filed or changed, now or as soon as the board has it. */
@@ -765,6 +786,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     listenForKeys(
       (key) => KEYS[key](),
       () => state.panel && leavePanel(false),
+      heldKey,
     );
     report.read();
     await quietly(findPlace);

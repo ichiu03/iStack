@@ -197,11 +197,11 @@ for (const look of LOOKS) {
     });
     await expect(page.getByTestId(IDS.goal)).toContainText(goal);
     await expect(needsYes(page, 21)).toBeFocused();
-    // A waits a second after a ticket comes on show, so it may take more than one press.
+    // A works once no key was pressed for a second, so it may take more than one press, well apart.
     const approved = page.getByTestId(IDS.note).filter({ hasText: "Approved" });
     await expect(async () => {
       await page.keyboard.press("a");
       await expect(approved).toBeVisible({ timeout: 500 });
-    }).toPass({ timeout: 10_000 });
+    }).toPass({ timeout: 10_000, intervals: [1_000] });
   });
 }
