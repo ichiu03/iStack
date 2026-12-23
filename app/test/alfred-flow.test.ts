@@ -216,6 +216,52 @@ describe("once his tickets are filed", () => {
     expect(w.view().ticket?.id).toBe(idOf(10));
   });
 
+  test("a ticket or log the user turned to while he files stays, and so does a closed chat", async () => {
+    const w = await filed("Fast search");
+    await w.select(10);
+    await w.press({ do: "openLog" });
+    await w.step();
+    await w.press({ do: "syncNow" });
+    expect([w.view().panel, w.view().log?.title]).toEqual(["log", "#10 log"]);
+    expect(w.view().bar.filed?.numbers).toEqual([20]);
+    closeCore();
+
+    const left = await filed("Fast search");
+    await left.key("Escape");
+    await left.step();
+    await left.press({ do: "syncNow" });
+    expect([left.view().panel, left.view().ticket?.id]).toEqual([null, idOf(11)]);
+  });
+
+  test("its number by the bar shows it, whatever panel was open", async () => {
+    const w = await filed("Fast search");
+    await w.press({ do: "panel", panel: "settings" });
+    await w.step();
+    expect(w.view().panel).toBe("settings");
+    await w.press({ do: "showFiled", number: 20 });
+    expect([w.view().panel, w.view().ticket?.id]).toEqual([null, idOf(20)]);
+    expect(w.has(IDS.card)).toBe(true);
+  });
+
+  test("the bar stops saying it at the next press on a ticket", async () => {
+    const w = await filed("Fast search");
+    await w.step();
+    await wait(1_000);
+    expect(w.view().bar.filed).not.toBeNull();
+    await w.key("a");
+    expect(w.engine.writes).toEqual(["approve #20"]);
+    expect(w.view().bar.filed).toBeNull();
+  });
+
+  test("Cancel after a failure part-way doesn't give back words that are filed", async () => {
+    const w = await filed("Fast search", "Fast menus");
+    w.engine.refuse.add("Fast menus");
+    await w.step();
+    await w.press({ do: "cancelAlfred" });
+    expect(w.view().alfred.status).toBe("Cancelled. Already filed: #20.");
+    expect(w.view().bar.text).toBe("");
+  });
+
   test("a failure part-way keeps the chat and its drafts open", async () => {
     const w = await filed("Fast search", "Fast menus");
     w.engine.refuse.add("Fast menus");

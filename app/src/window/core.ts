@@ -77,7 +77,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       else dropChat();
     },
     filed: (first) => {
-      if (first !== null) leaveFor(first);
+      if (first !== null) leaveChat(first);
       sync();
     },
     putBack: (ticket) => putBack(idOf(ticket)),
@@ -134,11 +134,20 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     state.arriving = null;
   }
 
-  /** Closes the chat, and shows the ticket filed as `number`, now or as soon as the board has it. */
-  function leaveFor(number: number): void {
-    Object.assign(back, OPENER); // the bar: what the chat was opened for is done
-    if (state.panel === "alfred") showPanel(null);
+  /** The user has turned to a ticket since they pressed File it. */
+  let turned = false;
+
+  /** Closes the chat once its tickets are filed, for the first of them unless the user has moved on. */
+  function leaveChat(number: number): void {
+    const on = state.panel === "alfred";
+    if (on) Object.assign(back, OPENER); // the bar: what the chat was opened for is done
+    if (on) showPanel(null);
     else dropChat();
+    if (on && !turned) show(number);
+  }
+
+  /** Shows the ticket filed as `number`, now or as soon as the board has it. */
+  function show(number: number): void {
     state.arriving = { number, until: Date.now() + ARRIVING_MS };
     arrive();
   }
@@ -373,6 +382,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     if (id !== state.selected) Object.assign(state, { whyOpen: false, log: "Loading…" });
     Object.assign(state, { selected: id, arriving: null });
     swapped = 0;
+    turned = true;
     draw();
     if (left) focus.to(SELECTED); // the chat that closed gave it to the ticket before
     const ticket = selectedTicket(state);
@@ -583,7 +593,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       showPanel(null);
     },
     showFiled: ({ number }) => {
-      leaveFor(number);
+      showPanel(null);
+      dropChat();
+      show(number);
       focus.to(SELECTED);
     },
     openLink: ({ link }) => window.open(link), // main opens only what it knows the engine gave
@@ -591,6 +603,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   };
 
   function act(intent: Intent): void {
+    if (intent.do === "file") turned = false;
     if (alfred.handle(intent)) return;
     (handlers[intent.do] as ((intent: Intent) => unknown) | undefined)?.(intent);
   }
@@ -619,7 +632,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   // A yes needs the ticket in sight: with a panel open, A and S do nothing.
   const unlessHidden = (action: TicketAction) => () => {
-    if (!state.panel) doAction(action);
+    if (!state.panel) act({ do: "ticket", action });
   };
   const KEYS: Record<Shortcut, () => void> = {
     ...{ j: () => move(1), k: () => move(-1), z: undoLast },

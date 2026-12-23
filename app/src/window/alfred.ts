@@ -531,6 +531,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
       return { bar: barView(now), alfred: alfredView(now) };
     },
     handle(intent) {
+      if (intent.do === "ticket") now.news = false; // it would lie over what they now look at
       const run = handler(intent);
       run?.();
       if (THEN_TYPE.includes(intent.do)) focusBar();
