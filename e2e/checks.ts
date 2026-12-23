@@ -26,7 +26,7 @@ export const misfits = (page: Page) =>
       const text = [...element.childNodes].some((n) => n.nodeType === 3 && n.textContent?.trim());
       const { left, top, right, bottom, width } = element.getBoundingClientRect();
       const out = left < -1 || top < -1 || right > innerWidth + 1 || bottom > innerHeight + 1;
-      return width > 1 && out && (text || element.matches("button, input")) && !scrolls(element);
+      return width > 1 && out && (text || element.matches("button, input, textarea")) && !scrolls(element);
     });
     const name = (element: Element | null) =>
       `${element?.tagName} ${element?.getAttribute("data-testid")} ${element?.textContent?.slice(0, 40)}`;

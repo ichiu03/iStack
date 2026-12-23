@@ -127,7 +127,7 @@ export class Shown {
       BrowserWindow.getAllWindows()[0]?.setContentSize(1100, 720);
     });
     await expect(this.by(IDS.window)).toHaveAttribute("data-look", look);
-    await expect(this.by(IDS.status)).toHaveCount(0);
+    await expect(this.by(IDS.status)).toHaveCount(0, { timeout: 20_000 }); // the engine starts
   }
 
   /** A write straight to the engine, as another client would make it. */
