@@ -115,6 +115,9 @@ process calls the engine.
   `fake-anthropic.ts` stands in for the model's API, so a test can drive the real `claude`
   (`real-claude.ts`); `bench-probe.ts` is what runs inside the sandboxes to test them, and
   `bench-host-check.ts` is `run.sh check`.
+- `.claude/skills/verify-istack/`: runs the real app on the tests' fakes and drives it by command, for
+  agents and QA passes. `features/` maps what a user can do; each run's evidence is in `.verify/`
+  (not committed). Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
 - `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
   artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
   test-change guard),
