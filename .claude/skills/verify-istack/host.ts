@@ -70,6 +70,7 @@ process.on("SIGINT", end);
 await writeFile(join(evidence, "run.json"), `${JSON.stringify(run, null, 1)}\n`);
 try {
   await shown.open();
+  await shown.verbs.see?.("card:904"); // the first check of GitHub has brought the samples
   await new Promise<void>((done) => server.listen(run.socket, done));
   console.log("ready");
 } catch (error) {

@@ -37,4 +37,6 @@ Preconditions:
 - A switch takes a moment to save. Give `attr` the value to wait for, or you read the old one.
 - The panel scrolls, so a picture shows only part of it. Names are at the end.
 - Test ids are the same in every look, but headings aren't ("Name tags", "Agents' names").
+- In kitchen, `fits` also fails when the whole room has slid sideways. That is the app, not the recipe:
+  take a `shot` and report it with the steps before it.
 - Turning on `auto_merge` changes what quitting does: see [merge-report.md](merge-report.md).

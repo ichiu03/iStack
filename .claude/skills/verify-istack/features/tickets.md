@@ -37,7 +37,7 @@ Preconditions:
   changes the effort, and `board` keeps the ticket where it was.
 - **A run that fails.** `click card:903`, `click ticket-action:approve`,
   `see group:working/card:903`, then `see group:needs_yes/card:903`. The ticket should say its run
-  failed.
+  failed; the report does ([merge-report.md](merge-report.md)).
 - **Proof.** A `shot` before and after, and `board`.
 
 ## Gotchas

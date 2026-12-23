@@ -31,5 +31,6 @@ Preconditions:
 - At first every item says "Looking for proof…". A picture taken then proves nothing: wait for
   `ticket-done:proved`.
 - Links are written down, never opened.
+- The numbers above are the samples'. Each run you start adds its own, so check them before any.
 - The Shipped group counts merged tickets, the results count what the ledger has. Here they differ on
   purpose.

@@ -109,7 +109,7 @@ export class PracticeWindow {
   async #see(target = "", ...text: string[]): Promise<string> {
     const wanted = this.#at(target).filter(text.length ? { hasText: text.join(" ") } : {});
     await wanted.first().waitFor({ timeout: WAIT_MS });
-    return this.#text(target);
+    return this.#text(target).catch(() => "it showed, and is gone already");
   }
 
   async #text(target = ""): Promise<string> {

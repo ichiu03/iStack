@@ -20,7 +20,7 @@ Preconditions:
 - A fresh run. #5 was merged by iStack, #3 by the user.
 
 - **The switch.** `click bar-settings`, `attr settings-toggle:auto_merge aria-checked false`,
-  `see settings-toggle:auto_merge "You merge each pull request"`, `click settings-toggle:auto_merge`,
+  `see panel:settings "You merge each pull request"`, `click settings-toggle:auto_merge`,
   `attr settings-toggle:auto_merge aria-checked true`. Its line now says what is merged and what still
   waits. `settings` says `auto_merge=on`.
 - **By quitting.** `press Escape`, `quit`, `open`, `see bar-report-new`. `see notice` offers the report.
