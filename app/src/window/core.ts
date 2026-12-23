@@ -75,8 +75,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     changed: () => draw(),
     showPanel: (open) => {
       if (open) showPanel("alfred");
-      else if (state.panel === "alfred") showPanel(null);
-      else dropChat();
+      else closeChat();
     },
     filed: (first) => {
       if (first !== null) leaveChat(first);
@@ -148,9 +147,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** Closes the chat once its tickets are filed, for the first of them unless the user has moved on. */
   function leaveChat(number: number): void {
     const on = state.panel === "alfred";
-    if (on) Object.assign(back, OPENER); // the bar: what the chat was opened for is done
-    if (on) showPanel(null);
-    else dropChat();
+    if (on) back.alfred = OPENER.alfred; // the bar: what the chat was opened for is done
+    closeChat();
     if (on && !turned) show(number);
   }
 
@@ -406,6 +404,15 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     readLog();
   }
 
+  /** The user picks a ticket: a chat with nothing left to do in it makes way, so A and S work. */
+  function pick(id: string): void {
+    const over = alfred.over();
+    const covered = over && state.panel === "alfred";
+    if (over) closeChat();
+    select(id);
+    if (covered) focus.to(SELECTED); // the chat that closed gave it to the bar
+  }
+
   // --- Panels and settings
 
   const OPENED: Record<Panel, () => unknown> = {
@@ -439,6 +446,12 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const covering = state.chatUnder ? state.panel : null;
     showPanel(covering && "alfred");
     if (covering) focus.to(back[covering]);
+  }
+
+  /** Closes the chat, on show or under another panel. */
+  function closeChat(): void {
+    if (state.panel === "alfred") showPanel(null);
+    else dropChat();
   }
 
   /** The chat under the panel on show has nothing left to come back for. */
@@ -556,10 +569,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   // --- Intents and keys
 
   const handlers: Handlers = {
-    select: ({ ticket }) => select(ticket),
+    select: ({ ticket }) => pick(ticket),
     openGroup: ({ category }) => {
       const first = listed(state).find((one) => one.category === category);
-      if (first) select(idOf(first));
+      if (first) pick(idOf(first));
       focus.to(SELECTED);
     },
     panel: ({ panel }) =>
@@ -619,6 +632,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   function act(intent: Intent): void {
     if (intent.do === "file") turned = false;
+    // They give the caret back to the bar, so a chat they close must too.
+    if (intent.do === "cancelAlfred" || intent.do === "leaveChange") back.alfred = OPENER.alfred;
     if (alfred.handle(intent)) return;
     (handlers[intent.do] as ((intent: Intent) => unknown) | undefined)?.(intent);
   }
@@ -628,7 +643,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const ticket = selectedTicket(state);
     const next = ticket && all[all.indexOf(idOf(ticket)) + by];
     if (!next) return;
-    select(next);
+    pick(next);
     focus.to(SELECTED);
   }
 

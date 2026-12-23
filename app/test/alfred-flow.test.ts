@@ -402,6 +402,79 @@ describe("Cancel gives the user's words back", () => {
   });
 });
 
+describe("a request that is over", () => {
+  test.each([
+    ["Cancel", "cancelAlfred"],
+    ["the chip's x", "leaveChange"],
+  ] as const)("%s closes the chat, says so by the bar, and lets A and S work", async (_, leave) => {
+    const w = await coreWindow(10);
+    await w.does("sendBack");
+    await w.say("Smaller");
+    await w.press({ do: leave });
+    await wait(1_000);
+    expect(w.view()).toMatchObject({ panel: null, bar: { text: "Smaller", changing: null } });
+    expect(w.view().bar.filed).toEqual({ text: "Cancelled.", numbers: [] });
+    expect(bar(w)).toBe(true); // not the ticket Send back was pressed on
+    await w.key("a");
+    expect(w.engine.writes.at(-1)).toBe("approve #10");
+    expect(w.view().bar.filed).toBeNull();
+  });
+
+  test("Cancel leaves another panel open, and the chat doesn't come back under it", async () => {
+    const w = await coreWindow(10);
+    await w.say("Something");
+    await w.press({ do: "cancelAlfred" }, { do: "panel", panel: "settings" });
+    expect(w.view().panel).toBe("settings");
+    await w.key("Escape");
+    expect(w.view().panel).toBeNull();
+  });
+
+  test("the chat stays for drafts that are left, and for what is on GitHub already", async () => {
+    const w = await coreWindow(10);
+    w.engine.replies = [{ drafts: [draft("Search"), draft("Menus")] }];
+    await w.say("Search and menus are slow");
+    await w.step();
+    await w.say("Smaller");
+    await w.press({ do: "cancelAlfred" });
+    expect([w.view().panel, w.view().alfred.phase]).toEqual(["alfred", "drafted"]);
+    w.engine.refuse.add("Menus");
+    await w.press({ do: "file" });
+    await w.step();
+    await w.press({ do: "cancelAlfred" });
+    expect([w.view().panel, w.view().alfred.phase]).toEqual(["alfred", "cancelled"]);
+  });
+
+  test("a pick of a ticket closes a chat with nothing left to do in it, but no other", async () => {
+    const w = await coreWindow(10, 11);
+    await w.say("Something");
+    await w.select(11);
+    expect(w.view().panel).toBe("alfred"); // he is at it
+    await w.press({ do: "cancelAlfred" });
+    await w.press({ do: "panel", panel: "alfred" });
+    expect([w.view().panel, w.view().alfred.phase]).toEqual(["alfred", "cancelled"]);
+    await w.select(10);
+    expect([w.view().panel, w.view().ticket?.id]).toEqual([null, idOf(10)]);
+    expect(w.has(IDS.card)).toBe(true);
+
+    await w.press({ do: "panel", panel: "alfred" });
+    await w.key("j");
+    expect([w.view().panel, w.view().ticket?.id]).toEqual([null, idOf(11)]);
+    await w.key("a");
+    expect(w.engine.writes).toEqual(["approve #11"]);
+  });
+
+  test("a pick right after Cancel keeps the chat for the question that comes next", async () => {
+    const w = await coreWindow(10, 11);
+    await w.say("Something");
+    await w.does("sendBack");
+    await w.press({ do: "cancelAlfred" });
+    await w.select(10);
+    expect(w.view().panel).toBe("alfred");
+    await wait(1_000);
+    expect(w.view()).toMatchObject({ panel: "alfred", bar: { changing: "#10" } });
+  });
+});
+
 test("over drafts, the change asked for and his words on it are brought in sight", async () => {
   const w = await coreWindow(10);
   w.engine.replies = [{ drafts: [draft("Search"), draft("Menus")] }];

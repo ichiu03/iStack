@@ -1364,6 +1364,10 @@ process calls the engine.
   File it, the chat isn't the panel on show any more, or Alfred asks about one. A and S wait a second
   then. The bar stops naming them at the next press on a ticket, too. After a change to a ticket the chat
   stays open (`e2e/alfred.spec.ts` closes it by hand).
+- A and S do nothing under an open chat, so it doesn't stay open once a request is over. A cancel closes
+  it as the words go back, and the bar says "Cancelled." for 10 seconds; a pick of a ticket (a card, a
+  group's heading, J and K) closes one whose request is filed or cancelled. It stays while it says that
+  part of a cancelled request is on GitHub, or while a question about a ticket is about to follow.
 - Words are given back: Cancel, the chip's x, Undo and Try again put what the user typed for that
   request (not the choices pressed) in the bar, above what is there; while the bar asks about another
   ticket, they wait with what was set aside. Not when part of the request is filed. Two exceptions,

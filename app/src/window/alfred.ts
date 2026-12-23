@@ -76,6 +76,8 @@ export interface AlfredPart {
   leave(ticket: TicketKey): void;
   /** The ticket he asks about now, for what to change in it; null when he doesn't. */
   asks(): TicketKey | null;
+  /** The chat holds only a request that is filed or cancelled, and no question comes next. */
+  over(): boolean;
   /**
    * The user turned away from that question: it ends, and what they typed stays in the bar. With
    * `undo`, the ticket goes back to how it was, too.
@@ -183,12 +185,12 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     if (all.filed <= told.filed && (!all.ended || told.ended)) return;
     told = all;
     const first = firstNew(state);
-    if (first !== null) sayFiled();
+    if (first !== null) sayEnded();
     host.filed(first);
   }
 
-  /** The bar says for a while which tickets are new, as the chat that says it closes. */
-  function sayFiled(): void {
+  /** The bar says for a while how the request ended, as the chat that says it closes. */
+  function sayEnded(): void {
     now.news = true;
     clearTimeout(newsFor);
     newsFor = setTimeout(() => {
@@ -327,9 +329,27 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     const changing = phase === "thinking" && drafts.length > 0 && { changing: true };
     if (!(await write("cancel", () => bridge.alfredCancel({ request, ...changing })))) return;
     if (changing) keptUntil = Date.now() + UNREAD_MS;
-    giveBack(state);
+    gaveUp(state);
     dropped(state);
   }
+
+  /**
+   * After a cancel the words go back, and the chat closes, as A and S do nothing under it; not while it
+   * says what is on GitHub already, or his next question is about to take its place.
+   */
+  function gaveUp(was: AlfredState): void {
+    giveBack(was);
+    if (now.state?.phase !== "cancelled" || onGitHub(now.state) || asksSoon()) return;
+    sayEnded();
+    host.showPanel(false);
+  }
+
+  /** He asks about the ticket that waits as soon as he is free. */
+  const asksSoon = () => now.next !== null && !now.text.trim();
+
+  const over = () =>
+    (now.state?.phase === "filed" || now.state?.phase === "cancelled") &&
+    !(now.pending || now.revising || now.trouble || asksSoon());
 
   /**
    * The words the user typed for what they cancelled go back in the bar, above what is there; not
@@ -348,9 +368,9 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   }
 
   /** The user cancelled this request; a ticket it was to change, and didn't, goes back as it was. */
-  function dropped({ revises, filed }: AlfredState): void {
-    const touched = filed.length > 0 || now.state?.error;
-    if (revises && !touched && now.state?.phase === "cancelled") host.putBack?.(revises);
+  function dropped({ revises }: AlfredState): void {
+    if (revises && now.state?.phase === "cancelled" && !onGitHub(now.state))
+      host.putBack?.(revises);
   }
 
   /**
@@ -364,7 +384,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
       const { request } = now.state;
       if (!(await write("cancel", () => bridge.alfredCancel({ request })))) break;
     }
-    giveBack(was);
+    gaveUp(was);
     host.changed();
   }
 
@@ -541,6 +561,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     revise: (ticket, number) => revise({ ticket, number }),
     leave,
     asks: () => now.revising?.ticket ?? null,
+    over,
     leaveQuestion,
     restore(words) {
       now.text = [words, now.text].filter((text) => text.trim()).join(" ");
@@ -559,7 +580,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
 /** Their buttons often go once pressed, and the next key would press another: the caret goes back. */
 const THEN_TYPE: Intent["do"][] = ["send", "answer", "file", "cancelAlfred", "leaveChange"];
 
-/** How long the bar says which tickets were filed. */
+/** How long the bar says how a request ended. */
 const NEWS_MS = 10_000;
 
 /** How long File it waits when other drafts took the place of the ones on screen. */
@@ -606,6 +627,9 @@ function holdReading(on: boolean): void {
 /** What a cancel took out of the conversation: all of it, or a change to drafts that stay as they were. */
 const cutFrom = (was: AlfredState, now: AlfredState | null) =>
   now?.phase === "cancelled" ? was.messages : was.messages.slice(now?.messages.length);
+
+/** Some of a request is on GitHub, or may be. */
+const onGitHub = ({ filed, error }: AlfredState) => filed.length > 0 || error !== null;
 
 /** The first of the new tickets in a request that has ended with all of them filed. */
 const firstNew = ({ phase, revises, filed }: AlfredState): number | null =>

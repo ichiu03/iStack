@@ -93,6 +93,8 @@ test("Cancel takes his half-written words away", async ({ open }) => {
   await expect(s.by(IDS.message)).toHaveCount(2, SOON);
   await s.by(IDS.cancel).click();
   await expect(s.by(IDS.alfredStatus)).toContainText("Cancelled", SOON);
+  await expect(s.by(IDS.panel)).toHaveCount(0);
+  await s.by(IDS.openAlfred).click();
   await expect(s.by(IDS.message)).toHaveText([/Search is slow/]);
   await expect(s.page.locator("[aria-busy]")).toHaveCount(0);
 });

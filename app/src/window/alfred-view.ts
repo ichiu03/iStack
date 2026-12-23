@@ -35,7 +35,7 @@ export interface Now {
   hint: string | null;
   /** These drafts have only just taken the place of others: File it waits. */
   unread: boolean;
-  /** He has just filed new tickets: the bar says which. */
+  /** He has just filed new tickets, or the user cancelled: the bar says so. */
   news: boolean;
 }
 
@@ -84,9 +84,11 @@ export function barView(now: Now): BarView {
     canSend: canSend(now),
     dictate: { label: "Dictate", hint: now.hint },
     changing: changing(now),
-    filed: now.news && now.state ? { text: done(now.state), numbers: now.state.filed } : null,
+    filed: now.news && now.state ? news(now.state) : null,
   };
 }
+
+const news = (state: AlfredState) => ({ text: standing(state) ?? "", numbers: state.filed });
 
 /** The ticket the user's words go to: one just sent back, or the one his request is about. */
 function changing({ revising, state }: Now): string | null {
