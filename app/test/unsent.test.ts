@@ -1,5 +1,14 @@
 // The words typed to Alfred and not sent, kept in a file beside the settings.
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -21,4 +30,23 @@ test("they come back as they were, from beside the settings, for the user alone 
   keepUnsent(file, "");
   expect(existsSync(file)).toBe(false);
   keepUnsent(file, ""); // none to take away
+});
+
+test("a file others could read is theirs alone after the next word", () => {
+  const file = join(dir, "unsent-words");
+  writeFileSync(file, "old", { mode: 0o644 });
+  chmodSync(file, 0o644);
+  keepUnsent(file, "new");
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  expect(readdirSync(dir)).toEqual(["unsent-words"]); // nothing half-written is left
+});
+
+test("a file that can't be read as words is set aside, not written over", () => {
+  const file = join(dir, "unsent-words");
+  const bytes = Buffer.from([0x68, 0x69, 0xff, 0xfe]);
+  writeFileSync(file, bytes);
+  expect(readUnsent(file)).toBe("");
+  keepUnsent(file, "a");
+  expect(readFileSync(`${file}.unread`)).toEqual(bytes);
+  expect(readUnsent(file)).toBe("a");
 });
