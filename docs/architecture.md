@@ -1369,15 +1369,20 @@ process calls the engine.
   it as the words go back, and the bar says "Cancelled." for 10 seconds; a pick of a ticket (a card, a
   group's heading, J and K) closes one whose request is filed or cancelled. It stays while it says that
   part of a cancelled request is on GitHub, or while a question about a ticket is about to follow.
+- Words go only to the ticket they were typed for (`app/src/window/bar-words.ts`). While the bar's words
+  go to a ticket, any others are set aside, so Enter can't send them there. They are back in the bar,
+  before anything typed since, once the change is over: filed, cancelled or left; when another ticket is
+  asked about at once, after that one. Words typed for a ticket and left in the bar unchanged are still
+  there when it is asked about again.
 - Words are given back: Cancel, the chip's x, Undo and Try again put what the user typed for that
   request (not the choices pressed) in the bar, above what is there; while the bar asks about another
-  ticket, they wait with what was set aside. Not when part of the request is filed. Two exceptions,
-  which `app/test/alfred.test.ts` (C12) holds: Cancel on the question drops what was typed since when
-  something was set aside before it, and what was set aside is back as soon as the change is sent.
+  ticket, they wait with what was set aside. Not when part of the request is filed. One
+  exception: Cancel on the question drops what was typed since when something was set aside before it.
 - What isn't sent is kept in `unsent-words` beside the settings file (`app/src/unsent.ts`, mode 0600,
   swapped in whole) and comes back when the app opens; one that can't be read is set aside as
-  `unsent-words.unread`. Not in `localStorage`, as every build and test of the app shares one Electron
-  profile.
+  `unsent-words.unread`. While Alfred is at a change the file marks which words are for that ticket, so
+  after a restart the others still stay out of it. Not in `localStorage`, as every build and test of the
+  app shares one Electron profile.
 - Drafts open at the first one, under what Alfred says of them. While he changes them the chat goes to
   the change asked for, then to his words as they come.
 - The field is a `<textarea>` that grows to six lines by `field-sizing`, but only while the bar has the

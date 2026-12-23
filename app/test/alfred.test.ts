@@ -405,7 +405,7 @@ test("C12: Send back asks what to change in that ticket, then revises it on a ye
   expect(fake.sent("alfredRevise")).toEqual([{ ...TICKET, text: "Ten seconds, not five" }]);
   expect(fake.sent("alfredSend")).toEqual([]);
   expect(shown.alfred.status).toBe("Alfred is working on #12…");
-  expect(shown.bar.text).toBe("Something else"); // what was half typed is back
+  expect(shown.bar.text).toBe(""); // what was half typed stays away from #12
   await step();
   expect(shown.alfred.fileLabel).toBe("Update #12");
   await press({ do: "file" });
@@ -480,7 +480,7 @@ test("C12: when the answer to a change is lost, the request it started takes ove
     ...{ phase: "drafted", drafts: [{ title: "Changed" }], canFile: true, error: null },
     status: null, // #12 isn't asked about again
   });
-  expect(shown.bar.text).toBe("Something else");
+  expect(shown.bar.text).toBe("");
 });
 
 test("C12: a change found to have arrived doesn't drop another ticket sent back since", async () => {
@@ -541,7 +541,7 @@ test("C12: text set aside is kept when the user types on while the change is sen
   await say("Ten seconds");
   await press({ do: "type", text: "Ten seconds please" });
   await sending.release();
-  expect(shown.bar.text).toBe("Half typed request please");
+  expect(shown.bar.text).toBe("please");
 });
 
 test("a second ticket sent back waits while the first change is half typed", async () => {

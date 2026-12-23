@@ -43,6 +43,8 @@ export interface Now {
 export interface Sent {
   /** The bar's text. */
   typed: string;
+  /** The ticket the bar's words went to; null for a new request. */
+  to: number | null;
   /** The ticket it was a change to. */
   revising: Revising | null;
   /** Where he stood before it. */
@@ -94,6 +96,12 @@ const news = (state: AlfredState) => ({ text: standing(state) ?? "", numbers: st
 function changing({ revising, state }: Now): string | null {
   if (revising) return revising.number;
   return state?.revises && cancellable(state) ? `#${state.revises.number}` : null;
+}
+
+/** That ticket's number, until the change to it is over: while it is filed, too, as that can fail. */
+export function wordsGoTo({ revising, state }: Now): number | null {
+  if (revising) return revising.ticket.number;
+  return state?.revises && (active(state) || cancellable(state)) ? state.revises.number : null;
 }
 
 function placeholder({ state, revising, next }: Now): string {

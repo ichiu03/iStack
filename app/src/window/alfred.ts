@@ -29,7 +29,9 @@ import {
   type Sent,
   troubleWith,
   whatChanged,
+  wordsGoTo,
 } from "./alfred-view.ts";
+import { barWords } from "./bar-words.ts";
 import { type AlfredView, type BarView, IDS, type Intent } from "./view.ts";
 
 /** What this part needs of `window.istack`. */
@@ -100,6 +102,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   const host: AlfredHost = {
     ...window,
     changed() {
+      words.goTo(wordsGoTo(now), !active(now.state) && asksSoon());
       window.changed();
       const speaking = Boolean(now.state?.speaking);
       if (speaking || held) holdReading(speaking);
@@ -110,10 +113,9 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     ...{ text: "", state: null, pending: null, cancelling: false, revising: null, next: null },
     ...{ trouble: null, away: null, hint: null, unread: false, news: false },
   };
+  const words = barWords(now);
   /** What the user was last shown. */
   let seen: AlfredState | null = null;
-  /** The bar's text from before it asked about a ticket that was sent back. */
-  let aside = "";
   /** The choices pressed in answer: the engine's messages have them as the user's own words. */
   const chosen = new Set<string>();
   /** A message whose answer never came: the engine may have taken it. */
@@ -160,20 +162,17 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     if (next.phase === "failed") host.showPanel(true);
   }
 
-  /** The engine has the message: it leaves the bar, or what was set aside from the bar since. */
-  function took({ typed, revising }: Sent): void {
+  /** The engine has the message: its words are no longer unsent, and its question is answered. */
+  function took({ typed, to, revising }: Sent): void {
     lost = null;
-    const asked = now.revising?.ticket.number;
-    const same = asked === revising?.ticket.number;
-    if (asked && !same) aside = rest(aside, typed);
-    else now.text = rest(now.text, typed);
-    if (asked && same) stopRevising();
+    words.sent(typed, to);
+    if (now.revising?.ticket.number === revising?.ticket.number) now.revising = null;
   }
 
   /** A request under way is shown before any question about a ticket, which then waits its turn. */
   function giveWay(revising: Revising, next: AlfredState): void {
     if (next.revises?.number !== revising.ticket.number) now.next = revising;
-    stopRevising();
+    now.revising = null;
   }
 
   /** Tells the core once of each lot of tickets filed, a failure part-way included. */
@@ -259,7 +258,8 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   async function send(): Promise<void> {
     clearTimeout(unheard);
     now.hint = null;
-    const message: Sent = { typed: now.text, revising: now.revising, before: now.state };
+    const { text: typed, revising, state: before } = now;
+    const message: Sent = { typed, to: words.sending(), revising, before };
     const again = lost?.typed === message.typed;
     const sent = await deliver(() => post(message));
     if (again && !lost) now.trouble = null; // refused, as it had arrived the first time
@@ -361,10 +361,9 @@ export function alfredPart(window: AlfredHost): AlfredPart {
       .filter((one) => one.from === "user" && !chosen.has(one.text))
       .map((one) => one.text);
     if (!typed.length) return;
-    const above = (text: string) => [...typed, text].filter((one) => one.trim()).join("\n");
     // A question about a ticket has the bar, or needs it first; what is set aside comes back after it.
-    if (now.revising || (now.next && !now.text.trim())) aside = above(aside);
-    else now.text = above(now.text);
+    const toBar = !now.revising && (active(now.state) || !asksSoon());
+    words.giveBack(typed.join("\n"), was.revises?.number ?? null, toBar);
   }
 
   /** The user cancelled this request; a ticket it was to change, and didn't, goes back as it was. */
@@ -393,7 +392,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
    * nothing else is to take their place there.
    */
   function backOut(): void {
-    if (!now.trouble && (aside.trim() || now.next)) now.text = "";
+    if (!now.trouble && (now.next || words.toKeep(false) !== now.text)) now.text = "";
     leaveAsWas();
   }
 
@@ -407,7 +406,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   /** Stops asking about a ticket, and closes the panel unless a request that can go on is in it. */
   function dropQuestion(): void {
     now.trouble = null;
-    stopRevising();
+    now.revising = null;
     if (!cancellable(now.state)) host.showPanel(false);
   }
 
@@ -432,34 +431,24 @@ export function alfredPart(window: AlfredHost): AlfredPart {
 
   function leave({ number }: TicketKey): void {
     if (now.next?.ticket.number === number) now.next = null;
-    if (!now.revising && !now.next) stopRevising(); // brings back what was set aside for it
     if (now.revising?.ticket.number === number) dropQuestion();
     // His change to it would be refused, and after a failure so would anything else typed next.
     if (!now.pending && now.state?.revises?.number === number) drop();
     host.changed();
   }
 
-  /** Asks what to change in a ticket, keeping what was in the bar for afterwards. */
+  /** Asks what to change in a ticket. */
   function startRevising(revising: Revising): void {
-    if (!now.revising) aside = unsent();
-    Object.assign(now, { revising, next: null, text: "", trouble: null });
+    Object.assign(now, { revising, next: null, trouble: null });
     host.showPanel(true);
   }
 
-  /** Everything typed and not sent: what is set aside, then what is in the bar. */
-  const unsent = () => [aside, now.text].filter((text) => text.trim()).join(" ");
-
   function keepWords(): void {
-    if (unsent() === kept) return;
-    kept = unsent();
+    // A question isn't asked again after a restart, but a change Alfred is at goes on.
+    const unsent = words.toKeep(!now.revising && wordsGoTo(now) !== null);
+    if (unsent === kept) return;
+    kept = unsent;
     host.keepUnsent?.(kept);
-  }
-
-  /** Brings back what was set aside, before anything typed since. */
-  function stopRevising(): void {
-    now.revising = null;
-    now.text = unsent();
-    aside = "";
   }
 
   /** Asks about the ticket that waits, once Alfred is free and the user isn't typing to him. */
@@ -563,8 +552,8 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     asks: () => now.revising?.ticket ?? null,
     over,
     leaveQuestion,
-    restore(words) {
-      now.text = [words, now.text].filter((text) => text.trim()).join(" ");
+    restore(unsent) {
+      words.restore(unsent);
       host.changed();
     },
     async poll() {
@@ -600,12 +589,6 @@ function about(seen: AlfredState | null): Omit<AlfredSend, "text"> {
   if (!seen?.request || !cancellable(seen)) return {};
   const { request, phase, question } = seen;
   return phase === "asking" && question ? { request, question: question.id } : { request };
-}
-
-/** What the user typed on after sending `sent`, "" if nothing; all of it if they changed that. */
-function rest(text: string, sent: string): string {
-  const more = text.slice(sent.trimEnd().length);
-  return text.startsWith(sent.trimEnd()) && !/^\S/.test(more) ? more.trimStart() : text;
 }
 
 /** What the core has been told once it knows of everything filed in `state`. */

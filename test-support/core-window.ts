@@ -88,10 +88,15 @@ export const coreWindow = (...numbers: number[]) => openWith("", ...numbers);
 
 /** The same, with `unsent` words kept from the last time. */
 export async function openWith(unsent: string, ...numbers: number[]) {
-  vi.useFakeTimers();
   const engine = new SmallEngine();
   engine.unsentWords = unsent;
   for (const number of numbers) engine.tickets.set(number, "awaiting_approval");
+  return openOn(engine);
+}
+
+/** A window on `engine`: one that another window was on is that window opened again. */
+export async function openOn(engine: SmallEngine) {
+  vi.useFakeTimers();
   const heard: Record<string, (event: object) => void> = {};
   const listen = (name: string, listener: (event: object) => void) => {
     heard[name] = listener;
