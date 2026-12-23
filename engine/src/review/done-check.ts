@@ -20,6 +20,7 @@ import {
   testChanges,
 } from "./markdown.ts";
 import { BLOCK, plain } from "./plain.ts";
+import { changedWords } from "./prose.ts";
 import type { ReviewResult } from "./verdict.ts";
 
 export { plain } from "./plain.ts";
@@ -295,7 +296,10 @@ export function doneCheck(
   ];
   return {
     repo,
-    pr: { number: facts.number, title: plain(facts.title), head, link: link.pr(facts.number) },
+    pr: {
+      ...{ number: facts.number, title: plain(facts.title), head, link: link.pr(facts.number) },
+      changed: changedWords(facts.body),
+    },
     ticket: facts.ticket && {
       number: facts.ticket.number,
       title: plain(facts.ticket.title),

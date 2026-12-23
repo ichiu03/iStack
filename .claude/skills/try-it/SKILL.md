@@ -47,7 +47,8 @@ ISTACK_NO_FOCUS=1 node engine/src/try/cli.ts --pr <n> --notes <file.json> --debu
 
 This runs the pull request's code on this Mac, so it takes only the user's own pull requests, never
 a fork's. Do every step yourself through that port, and fix any note that wasn't true. Look at the
-page it names too. Then close the window, which deletes the copy.
+page it names too. Then close the window through that port, which deletes the copy: with
+`ISTACK_NO_FOCUS=1` it is never on the Mac's screen, so nobody else can. Pictures of it still work.
 
 If you can't run it (no Mac, or a heavy job is running), add `--page-only`, and say under
 `unproven` that nobody tried the steps.

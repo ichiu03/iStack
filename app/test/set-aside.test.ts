@@ -2,7 +2,7 @@
 // that is over, and are never lost or there twice.
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { draft } from "../../test-support/alfred-bridge-fake.ts";
-import { closeCore, coreWindow, openOn, openWith, wait } from "../../test-support/core-window.ts";
+import { closeCore, coreWindow, openWith, wait, windowOn } from "../../test-support/core-window.ts";
 import { join } from "../src/window/bar-words.ts";
 import { unpack } from "../src/window/kept-words.ts";
 
@@ -70,7 +70,7 @@ async function leftUnheard() {
 /** Closes the window and opens it again on the same engine. */
 async function reopened({ engine }: Window) {
   closeCore();
-  return openOn(engine);
+  return windowOn(engine);
 }
 
 describe("words set aside at Send back", () => {
@@ -579,7 +579,7 @@ describe("over a restart", () => {
     closeCore();
     await w.engine.alfredFile({ request, version });
     await w.engine.step();
-    const again = await openOn(w.engine);
+    const again = await windowOn(w.engine);
     atBar(again, "Before. Also blue", null);
     expect(again.engine.unsentWords).toBe("Before. Also blue");
   });

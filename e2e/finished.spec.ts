@@ -50,14 +50,19 @@ for (const look of LOOKS) {
     await expect(said).toHaveText("Its checks and its review passed when iStack last looked.");
 
     const world = greenWorld(REPO);
-    const title = "Open the README with what the app does";
-    world.pr = { ...world.pr, number: 132, title, closes: [`${REPO}#32`] };
-    world.issues = [{ number: 32, title: "Say what the app does", body: BODY }];
+    const title = "Say what the app does"; // as its ticket's, so only the description says more
+    const why =
+      "Closes #32.\n\n```text\nREADME\n```\n\nThe **README** opens with <b>what</b> the [app](https://example.test) does.";
+    const body = world.pr.body.replace("Closes #7.", why);
+    world.pr = { ...world.pr, number: 132, title, body, closes: [`${REPO}#32`] };
+    world.issues = [{ number: 32, title, body: BODY }];
     await s.proof(world);
     await s.by(IDS.openSettings).click();
     await s.by(IDS.sync).click(); // GitHub is back: what couldn't be read is read again by itself
     await s.page.keyboard.press("Escape");
-    await expect(said).toContainText(`${title}. Its `, { timeout: 20_000 });
+    const words = "The README opens with what the app does. Its ";
+    await expect(said).toContainText(words, { timeout: 20_000 });
+    await expect(said.locator("*")).toHaveCount(0); // text alone
     await expect(said).toBeInViewport({ ratio: 0.99 });
     await expect(s.action("openPr")).toBeInViewport({ ratio: 0.99 });
     expect(await misfits(s.page)).toEqual(FITS);

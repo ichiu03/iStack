@@ -322,7 +322,17 @@ export interface Gate {
  */
 export interface EvidencePage {
   repo: string;
-  pr: { number: number; title: string; head: string; link: string };
+  pr: {
+    number: number;
+    title: string;
+    head: string;
+    link: string;
+    /**
+     * What the PR's own description says it changed: its first sentence or two, without markup or
+     * addresses. Null when it doesn't say, or not briefly.
+     */
+    changed: string | null;
+  };
   ticket: { number: number; title: string; goal: string; link: string } | null;
   /** Ready for the user. Flags still go with it; reasons say why it isn't. */
   done: boolean;

@@ -94,24 +94,31 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
       const seen = box && element.checkVisibility({ visibilityProperty: true });
       return seen && shows(element, box) ? box : null;
     };
-    /** The line of text in a field, which is in its middle: not its edge, nor the room around it. */
-    const lineIn = (input: HTMLInputElement) => {
+    type Field = HTMLInputElement | HTMLTextAreaElement;
+    /** The text in a field, not its edge nor the room around it: an <input>'s one line is in its middle. */
+    const textIn = (input: Field) => {
       const { x, y, width, height } = input.getBoundingClientRect();
       const css = getComputedStyle(input);
       const px = (...values: string[]) =>
         values.reduce((sum, one) => sum + Number.parseFloat(one), 0);
       const left = px(css.borderLeftWidth, css.paddingLeft);
       const inner = width - left - px(css.borderRightWidth, css.paddingRight);
-      const tall = Math.min(height, px(css.fontSize) * 1.2);
-      return new DOMRect(x + left, y + (height - tall) / 2, inner, tall);
+      if (input instanceof HTMLInputElement) {
+        const tall = Math.min(height, px(css.fontSize) * 1.2);
+        return new DOMRect(x + left, y + (height - tall) / 2, inner, tall);
+      }
+      const top = px(css.borderTopWidth, css.paddingTop);
+      const lines = height - top - px(css.borderBottomWidth, css.paddingBottom);
+      return new DOMRect(x + left, y + top, inner, lines);
     };
     /** What a field that can be used holds, or its placeholder: neither is a text node. */
-    const field = (input: HTMLInputElement) => {
-      const box = uncut(input, lineIn(input));
+    const field = (input: Field) => {
+      const box = uncut(input, textIn(input));
       if (input.disabled || !shows(input, box)) return [];
       const [what, part] = input.value ? ["text", null] : ["placeholder", "::placeholder"];
       const { color } = getComputedStyle(input, part);
-      return [{ what: `INPUT ${what}`, ratio: Number(measure(input, box, color).toFixed(2)) }];
+      const ratio = Number(measure(input, box, color).toFixed(2));
+      return [{ what: `${input.tagName} ${what}`, ratio }];
     };
     const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const all: { what: string; ratio: number }[] = [];
@@ -123,6 +130,7 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
       const what = `${element.tagName}.${element.getAttribute("class")} "${textContent?.slice(0, 40)}"`;
       all.push({ what, ratio: Number(measure(element, box).toFixed(2)) });
     }
-    return [...all, ...[...document.querySelectorAll("input")].flatMap(field)];
+    const fields = [...document.querySelectorAll<Field>("input, textarea")];
+    return [...all, ...fields.flatMap(field)];
   }, behind.toString("base64"));
 }

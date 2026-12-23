@@ -9,9 +9,9 @@
 import type { CriterionEvidence, EvidencePage, Gate } from "../api.ts";
 import { NO_VERDICT } from "../review/done-check.ts";
 import { plain } from "../review/plain.ts";
+import { CHANGED, prose } from "../review/prose.ts";
 import type { Notes } from "./notes.ts";
 import type { Picture, Pictures } from "./pictures.ts";
-import { prose } from "./prose.ts";
 import type { TryPull } from "./pull.ts";
 
 export interface PageFacts {
@@ -88,7 +88,7 @@ function pictureSection({ pictures, missing }: Pictures): string {
 
 /** What the pull request says it changed, when the notes don't say. */
 const ownChange = ({ notes, body }: PageFacts) =>
-  notes.changed.length > 0 ? [] : prose(body, ["## Summary", "## What and why"]).slice(0, 4);
+  notes.changed.length > 0 ? [] : prose(body, CHANGED).slice(0, 4);
 
 function changedSection(facts: PageFacts): string {
   if (facts.notes.changed.length > 0) return paragraphs(facts.notes.changed);

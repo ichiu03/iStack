@@ -66,10 +66,14 @@ function waiting(ticket: BoardTicket): Said {
   const line = modelLine(ticket) ?? "Needs your yes";
   const actions: TicketAction[] = ["approve", "sendBack"];
   if (!last) return said(line, { actions });
-  const mark = triedMark(last);
-  const because = last.outcome === "stopped" ? tried(last) : `${mark}. ${tried(last)}`;
-  const tone = last.outcome === "stopped" ? "normal" : "problem";
-  return said(line, { actions, tag: mark, tone, because, hasLog: true, mainLabel: "Try again" });
+  const tag = triedMark(last);
+  const calm = last.outcome === "stopped"; // the user's own doing, which `tried` says too
+  const because = calm ? tried(last) : `${tag}. ${tried(last)}`;
+  const tone = calm ? "normal" : "problem";
+  return said(line, {
+    ...{ actions, tag, tone, because, calm },
+    ...{ hasLog: true, mainLabel: "Try again" },
+  });
 }
 
 const undoable = ({ sentBack }: State, ticket: BoardTicket, now: number) =>

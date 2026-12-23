@@ -81,9 +81,12 @@ for (const look of LOOKS) {
       await expect(s.by(IDS.ticket)).toBeVisible();
       await expectShown(s, LONG, "a ticket");
       await s.shoot("repo-long");
-      for (const id of [IDS.openSettings, IDS.openResults, IDS.openReport]) {
-        await s.by(id).click();
-        await expect(s.by(IDS.panel)).toBeVisible();
+      for (const [id, answer] of [
+        [IDS.openSettings, "You merge each pull request"],
+        [IDS.openResults, "Nothing recorded"],
+        [IDS.openReport, "3 wait for you"],
+      ] as const) {
+        await s.openPanel(id, answer);
         await expectShown(s, LONG, id);
         await s.shoot(`repo-${id}`);
         await s.page.keyboard.press("Escape");

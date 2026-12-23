@@ -82,8 +82,11 @@ export interface IstackBridge extends AlfredBridge {
   log(key: TicketKey): Promise<string>;
   /** The words typed to Alfred and not sent when the app last ran; "" for none. */
   unsent(): Promise<string>;
-  /** Keeps them on this Mac for the next time (unsent.ts). */
+  /** Keeps them on this Mac for the next time (kept.ts). */
   keepUnsent(text: string): Promise<void>;
+  /** The ticket the user last turned to, as "owner/name#7"; "" for none. */
+  lastTicket(): Promise<string>;
+  keepTicket(id: string): Promise<void>;
 }
 
 /** IPC channels between preload and main, one per bridge method but for the ticket decisions. */
@@ -115,4 +118,6 @@ export type Channel =
   | "alfred:write"
   | "alfred:dictate"
   | "unsent:get"
-  | "unsent:keep";
+  | "unsent:keep"
+  | "ticket:last"
+  | "ticket:keep";
