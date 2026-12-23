@@ -1170,7 +1170,7 @@
 /* Which tickets were just filed, over the bar; a number leads to its ticket. */
 [data-look="kitchen"] .k-filed {
   position: absolute;
-  left: 12px;
+  right: 12px; /* clear of the ticket's buttons */
   bottom: calc(100% + 11px);
   width: max-content;
   max-width: 400px;
@@ -1187,6 +1187,10 @@
   font-weight: 700;
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+[data-look="kitchen"] .k-bar:has(.k-hint) .k-filed {
+  right: auto;
+  left: 12px;
 }
 /* Which ticket the words go to, and a way out of it. */
 [data-look="kitchen"] .k-changing {

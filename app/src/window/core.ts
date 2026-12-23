@@ -109,6 +109,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     if (!ticket || !until) return;
     if (Date.now() < until && !alfred.asks()) {
       select(idOf(ticket));
+      reveal(SELECTED);
       swapped = Date.now();
     }
     state.arriving = null;
