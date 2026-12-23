@@ -1,0 +1,138 @@
+// The window's core with no page: its bridge is a small engine over FakeAlfred, a test reads the last
+// View and presses through `act`, and what the core gives focus to is kept. The test mocks the looks
+// and the renderer with drawn.ts.
+import { vi } from "vitest";
+import type { IstackBridge } from "../app/src/bridge.ts";
+import { startCore } from "../app/src/window/core.ts";
+import type { Intent, TicketAction } from "../app/src/window/view.ts";
+import type { TicketKey, TicketState } from "../engine/src/api.ts";
+import { FakeAlfred } from "./alfred-bridge-fake.ts";
+import { page } from "./drawn.ts";
+
+export const REPO = "octo/demo";
+export const idOf = (number: number) => `${REPO}#${number}`;
+
+const WAITS: TicketState[] = ["awaiting_approval", "needs_user"];
+
+class SmallEngine extends FakeAlfred {
+  tickets = new Map<number, TicketState>();
+  /** The writes on tickets, as "requeue #10". */
+  writes: string[] = [];
+  /** Why it refuses to put a ticket back; null when it doesn't. */
+  refuses: string | null = null;
+  /** What the app keeps of the words not sent. */
+  unsentWords = "";
+  unsent = async () => this.unsentWords;
+  keepUnsent = async (text: string) => {
+    this.unsentWords = text;
+  };
+  /** Why GitHub can't be checked. */
+  offline: string | null = null;
+
+  stateOf = async ({ number }: TicketKey) => this.tickets.get(number);
+
+  async board() {
+    const tickets = [...this.tickets]
+      .filter(([, state]) => state !== "new")
+      .sort(([a], [b]) => a - b)
+      .map(([number, state]) => ({
+        ...{ repo: REPO, number, state, title: `T${number}`, github: "open", updated_at: "" },
+        category: WAITS.includes(state) ? "needs_yes" : "working",
+        ...{ reason: null, model: null, start: null, run: null, pr: null, route: null },
+        waiting: { version: "v", why: "" },
+        brief: { goal: null, reasoning: null, done: [], text: null },
+      }));
+    return { repo: REPO, tickets, shipped: 0, choices: [], reviews: { state: "on", why: null } };
+  }
+
+  #to = (verb: string, state: TicketState) => async (key: TicketKey) => {
+    this.writes.push(`${verb} #${key.number}`);
+    if (verb === "requeue" && this.refuses) {
+      throw new Error(`Engine answered 409: {"error":"${this.refuses}"}`);
+    }
+    this.tickets.set(key.number, state);
+  };
+  approve = this.#to("approve", "approved");
+  sendBack = this.#to("sendBack", "needs_user");
+  requeue = this.#to("requeue", "new");
+
+  async sync() {
+    if (this.offline)
+      throw new Error(`Engine answered 502: ${JSON.stringify({ error: this.offline })}`);
+    for (const [number, state] of this.tickets)
+      if (state === "new") this.tickets.set(number, "awaiting_approval");
+  }
+
+  /** The settings, which these tests have no use for. */
+  settings = {
+    connection: async () => ({ ok: true, url: "" }),
+    ...{ getLook: async () => ({ look: "midnight" }), getSettings: async () => ({ voice: "off" }) },
+    ...{ getAgents: async () => [], getEffort: async () => ({ effort: "low" }) },
+    ...{ getAutoMerge: async () => ({ auto_merge: "off", held: null }) },
+    ...{ getNames: async () => ({ names: [] }), catchUp: async () => ({ report: null }) },
+    log: async () => "",
+  };
+}
+
+/** Lets the core get on with it for `ms`. */
+export const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+/** A window on `numbers`, each waiting for a yes, once GitHub has been checked. */
+export const coreWindow = (...numbers: number[]) => openWith("", ...numbers);
+
+/** The same, with `unsent` words kept from the last time. */
+export async function openWith(unsent: string, ...numbers: number[]) {
+  vi.useFakeTimers();
+  const engine = new SmallEngine();
+  engine.unsentWords = unsent;
+  for (const number of numbers) engine.tickets.set(number, "awaiting_approval");
+  const heard: Record<string, (event: object) => void> = {};
+  const listen = (name: string, listener: (event: object) => void) => {
+    heard[name] = listener;
+  };
+  const on = { focused: "", revealed: [] as string[] };
+  const querySelector = (selector: string) => ({
+    ...{ matches: () => false, focus: () => Object.assign(on, { focused: selector }) },
+    scrollIntoView: () => on.revealed.push(selector),
+  });
+  vi.stubGlobal("Element", class {});
+  const body = {};
+  vi.stubGlobal("document", {
+    ...{ documentElement: { dataset: {} }, body },
+    ...{ querySelector, addEventListener: listen },
+    get activeElement() {
+      return on.focused ? {} : body;
+    },
+  });
+  const bridge = Object.assign(engine, engine.settings) as unknown as IstackBridge;
+  startCore({ addEventListener: () => {} } as unknown as Element, bridge);
+  await wait(2_000);
+  const press = async (...intents: Intent[]) => {
+    for (const intent of intents) page.act(intent);
+    await wait();
+  };
+  return {
+    ...{ engine, on, press },
+    view: () => page.view,
+    does: (action: TicketAction) => press({ do: "ticket", action }),
+    select: (number: number) => press({ do: "select", ticket: idOf(number) }),
+    say: (text: string) => press({ do: "type", text }, { do: "send" }),
+    /** Alfred finishes what he is at, and the window reads it. */
+    async step() {
+      await engine.step();
+      await wait(1_000);
+    },
+    async key(key: string) {
+      heard.keydown?.({ key, target: null });
+      await wait();
+    },
+    has: (id: string) => on.focused.includes(id),
+  };
+}
+
+/** After each test. */
+export function closeCore(): void {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+}

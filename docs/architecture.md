@@ -1319,6 +1319,30 @@ process calls the engine.
   rules go in the system prompt as text, and the script is written out before bash runs it. A new
   rules file goes in `RULE_FILES` and in electron-builder's `files`.
 
+### Alfred in the window
+- `app/src/window/alfred.ts` holds the bar and the chat, `alfred-view.ts` what they show, and
+  `app/src/looks/alfred-parts.ts` the markup the looks share: the field, the "Changing #12" chip and
+  the buttons to filed tickets.
+- Send back stops the ticket at once, then asks what to change in it. While words in the bar go to a
+  ticket (that question, or a request that `revises` one) the chip names it, with the chat open or not.
+- The question ends when the user cancels, closes the chat, presses the chip's x or selects another
+  ticket. Send back is then undone by itself, by the same requeue as Undo; a refusal shows, and the
+  ticket stays stopped with its own buttons. Two exceptions: Escape ends the question but leaves the
+  ticket stopped with its Undo (`e2e/tickets.spec.ts` holds it to that), and a change whose answer
+  was lost isn't undone, as Alfred may be at it.
+- After Send, a choice, File it, Cancel and the chip's x the caret goes back to the field: the pressed
+  button is often gone, and the next key would press another.
+- When new tickets are filed the chat closes, the bar names them for 10 seconds, and the first is
+  selected once the board has it, unless that takes over 30 seconds, the user selected another
+  meanwhile, or Alfred asks about one. A and S wait a second then. After a change to a ticket the chat
+  stays open (`e2e/alfred.spec.ts` closes it by hand).
+- Words are given back: Cancel puts what the user typed for that request (not the choices pressed) in
+  the bar if it is empty. What isn't sent is kept in `unsent-words` beside the settings file
+  (`app/src/unsent.ts`, mode 0600) and comes back when the app opens; not in `localStorage`, as every
+  build and test of the app shares one Electron profile.
+- The field is a `<textarea>` that grows to six lines by `field-sizing`. The core sets `--bar-more`,
+  how much taller the bar is than with one line, and the panels over it move up by that.
+
 ## Invariants and boundaries
 - Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the
   attempt's branch; opened by the engine's login or the vendor's app, never with a token the

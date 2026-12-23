@@ -35,6 +35,8 @@ export interface Now {
   hint: string | null;
   /** These drafts have only just taken the place of others: File it waits. */
   unread: boolean;
+  /** He has just filed new tickets: the bar says which. */
+  news: boolean;
 }
 
 /** A message from the bar, as it was sent. */
@@ -81,7 +83,15 @@ export function barView(now: Now): BarView {
     busy: now.pending === "send" || now.pending === "file" || working(now),
     canSend: canSend(now),
     dictate: { label: "Dictate", hint: now.hint },
+    changing: changing(now),
+    filed: now.news && now.state ? { text: done(now.state), numbers: now.state.filed } : null,
   };
+}
+
+/** The ticket the user's words go to: one just sent back, or the one his request is about. */
+function changing({ revising, state }: Now): string | null {
+  if (revising) return revising.number;
+  return state?.revises && cancellable(state) ? `#${state.revises.number}` : null;
 }
 
 function placeholder({ state, revising, next }: Now): string {
@@ -110,6 +120,7 @@ export function alfredView(now: Now): AlfredView {
     publicNote: publicNote(state),
     canFile: canFile(now),
     canCancel: canCancel(now),
+    filed: state?.filed ?? [],
   };
   if (revising) {
     // His own question, asked here: the engine hears of the change once the user has said it.

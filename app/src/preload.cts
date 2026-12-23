@@ -45,6 +45,8 @@ const bridge: IstackBridge = {
   alfredFile: (file) => invoke("alfred:write", "alfredFile", file),
   alfredCancel: (cancel) => invoke("alfred:write", "alfredCancel", cancel),
   dictate: () => invoke("alfred:dictate"),
+  unsent: () => invoke("unsent:get"),
+  keepUnsent: (text) => invoke("unsent:keep", text),
 };
 
 contextBridge.exposeInMainWorld("istack", bridge);

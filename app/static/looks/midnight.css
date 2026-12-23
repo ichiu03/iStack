@@ -58,7 +58,7 @@
 [data-look="midnight"] :where(ul) {
   list-style: none;
 }
-[data-look="midnight"] :where(button, input) {
+[data-look="midnight"] :where(button, input, textarea) {
   font: inherit;
   color: inherit;
   border: 0;
@@ -961,8 +961,8 @@
 [data-look="midnight"] .sheet {
   position: absolute;
   z-index: 5;
-  bottom: 108px;
-  max-height: calc(100vh - 132px);
+  bottom: calc(108px + var(--bar-more, 0px));
+  max-height: calc(100vh - 132px - var(--bar-more, 0px));
   padding: 18px 0 0;
   border-radius: 28px;
   display: flex;
@@ -980,7 +980,11 @@
 [data-look="midnight"] .sheet.alfred {
   left: calc(50% - 380px);
   width: 760px;
-  max-height: calc(88.5vh - 108px); /* it stops under the name of the repository */
+  max-height: calc(
+    88.5vh -
+    108px -
+    var(--bar-more, 0px)
+  ); /* it stops under the name of the repository */
 }
 [data-look="midnight"] .sheet-top {
   flex: none;
@@ -1004,6 +1008,9 @@
 }
 [data-look="midnight"] .sheet-body:has(+ .sheet-foot) {
   padding-bottom: 8px;
+}
+[data-look="midnight"] .draft {
+  scroll-margin-top: 6px;
 }
 [data-look="midnight"] .tail {
   display: flex;
@@ -1211,11 +1218,11 @@
   left: calc(50% - 380px);
   bottom: 28px;
   width: 760px;
-  height: 64px;
-  padding: 0 10px;
-  border-radius: 999px;
+  min-height: 64px;
+  padding: 8px 10px;
+  border-radius: 32px;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 6px;
   background: linear-gradient(180deg, #233245, #17212e);
   box-shadow:
@@ -1227,23 +1234,79 @@
 [data-look="midnight"] .bar:focus-within {
   outline: 1px solid rgb(191 221 247 / 0.5);
 }
-[data-look="midnight"] .bar:has(input:focus-visible) {
+[data-look="midnight"] .bar:has(textarea:focus-visible) {
   outline: 2px solid var(--lit);
 }
-[data-look="midnight"] .bar input {
+[data-look="midnight"] .bar textarea {
   flex: 1;
   min-width: 0;
-  height: 48px;
-  padding: 0 10px 0 20px;
+  max-height: 168px; /* six lines */
+  padding: 12px 10px 12px 20px;
   font-size: 17px;
+  line-height: 24px;
+  field-sizing: content;
+  resize: none;
+  scrollbar-width: thin;
+  scrollbar-color: #4b6178 transparent;
   color: #f7fbff;
   outline: none;
 }
-[data-look="midnight"] .bar input::placeholder {
+[data-look="midnight"] .bar textarea::placeholder {
   color: #a3b2c2;
   opacity: 1;
 }
+/* Which tickets were just filed, over the bar; a number leads to its ticket. */
+[data-look="midnight"] .filed-news {
+  position: absolute;
+  left: 12px;
+  bottom: calc(100% + 11px);
+  width: max-content;
+  max-width: 400px;
+  padding: 8px 16px;
+  border-radius: 14px;
+  background: #22384a;
+  color: #eaf4fd;
+  font-size: 15px;
+  line-height: 20px;
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.5);
+}
+[data-look="midnight"] .to-ticket {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* Which ticket the words go to, and a way out of it. */
+[data-look="midnight"] .bar .changing {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  margin: 0 0 6px 4px;
+  padding-left: 14px;
+  border-radius: 999px;
+  background: #e8c793;
+  color: #221a0c;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+[data-look="midnight"] .bar .changing button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 36px;
+  border-radius: 999px;
+}
+[data-look="midnight"] .bar .changing button:hover {
+  background: rgb(34 26 12 / 0.16);
+}
+[data-look="midnight"] .bar .changing svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2;
+}
 [data-look="midnight"] .bar .soft {
+  margin-bottom: 2px;
   min-height: 44px;
   font-size: 17px;
   background-color: transparent;
@@ -1298,7 +1361,7 @@
   position: absolute;
   left: 30px;
   right: 30px;
-  top: 66px;
+  top: calc(100% + 2px);
   font-size: 13px;
   line-height: 20px;
   text-align: right;

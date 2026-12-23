@@ -73,7 +73,7 @@
   --shelf: calc(262px + (100% - 800px) * 0.3);
   --right: calc(43% + 28px);
   --floor: 168px;
-  --over-bar: 102px;
+  --over-bar: calc(102px + var(--bar-more, 0px));
   --slip: "Kitchen Slip", "Avenir Next Condensed", "Arial Narrow", sans-serif;
   zoom: clamp(0.86, min(100vh / 800px, 100vw / 1222px), 2);
   position: fixed;
@@ -102,7 +102,7 @@
 [data-look="kitchen"] :where(.k-room :is(p, h1, li, dd, dt, button)) {
   overflow-wrap: anywhere;
 }
-[data-look="kitchen"] :where(.k-room :is(button, input)) {
+[data-look="kitchen"] :where(.k-room :is(button, input, textarea)) {
   margin: 0;
   border: 0;
   font: inherit;
@@ -1118,14 +1118,14 @@
   bottom: 24px;
   left: 50%;
   width: 760px;
-  height: 66px;
+  min-height: 66px;
   margin-left: -380px;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
-  padding: 0 9px 0 8px;
+  padding: 6px 9px 6px 8px;
   border: 3px solid transparent;
-  border-radius: 999px;
+  border-radius: 33px;
   background:
     linear-gradient(#fffefa, #fbf6ea) padding-box,
     linear-gradient(200deg, #fff, #aab5b2 60%, #eef3f1) border-box #fbf6ea;
@@ -1133,22 +1133,28 @@
     -6px 18px 30px rgb(0 14 10 / 0.6),
     0 3px 6px rgb(0 14 10 / 0.4);
 }
-[data-look="kitchen"] .k-bar:has(input:focus-visible) {
+[data-look="kitchen"] .k-bar:has(textarea:focus-visible) {
   outline: 3px solid #ffd65a;
   outline-offset: 3px;
 }
-[data-look="kitchen"] .k-bar input {
+[data-look="kitchen"] .k-bar textarea {
   flex: 1;
   min-width: 0;
-  height: 48px;
-  padding: 0 6px;
+  max-height: 168px; /* six lines */
+  padding: 12px 6px;
   background: transparent;
   font-size: 18px;
+  line-height: 24px;
+  field-sizing: content;
+  resize: none;
 }
-[data-look="kitchen"] .k-bar input:focus {
+[data-look="kitchen"] .k-bar > :is(button, .k-face) {
+  margin-bottom: 1px;
+}
+[data-look="kitchen"] .k-bar textarea:focus {
   outline: none;
 }
-[data-look="kitchen"] .k-bar input::placeholder {
+[data-look="kitchen"] .k-bar textarea::placeholder {
   color: #645c55;
   opacity: 1;
 }
@@ -1173,6 +1179,63 @@
 }
 [data-look="kitchen"] .k-alfred-button:hover {
   background: #ffc659;
+}
+/* Which tickets were just filed, over the bar; a number leads to its ticket. */
+[data-look="kitchen"] .k-filed {
+  position: absolute;
+  right: 12px; /* clear of the ticket's buttons */
+  bottom: calc(100% + 11px);
+  width: max-content;
+  max-width: 400px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  background: #1c1512;
+  color: #fffaf0;
+  font-size: 16px;
+  line-height: 22px;
+}
+[data-look="kitchen"] .to-ticket {
+  padding: 0 2px;
+  background: transparent;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+[data-look="kitchen"] .k-bar:has(.k-hint) .k-filed {
+  right: auto;
+  left: 12px;
+}
+/* Which ticket the words go to, and a way out of it. */
+[data-look="kitchen"] .k-changing {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  margin-bottom: 6px;
+  padding-left: 14px;
+  border-radius: 18px;
+  background: #221a15;
+  color: #ffcf4d;
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+[data-look="kitchen"] .k-changing button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 36px;
+  padding: 0;
+  border-radius: 18px;
+  background: transparent;
+  color: inherit;
+}
+[data-look="kitchen"] .k-changing > :last-child:hover {
+  background: #46382e;
+}
+[data-look="kitchen"] .k-changing svg {
+  width: 16px;
+  height: 16px;
 }
 [data-look="kitchen"] .k-send {
   flex: none;
@@ -1225,7 +1288,7 @@
 
 /* The panels over it all. They make room for the dictation hint, which hangs over the bar. */
 [data-look="kitchen"] .k-room:has(.k-hint) {
-  --over-bar: 178px;
+  --over-bar: calc(178px + var(--bar-more, 0px));
 }
 [data-look="kitchen"] .k-panel {
   position: absolute;

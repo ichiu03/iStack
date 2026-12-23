@@ -11,6 +11,7 @@ import {
   type Panel,
   type View,
 } from "../window/view.ts";
+import { changing, field, filedNews } from "./alfred-parts.ts";
 import { groupHeading } from "./group-parts.ts";
 import { dial, icon, light } from "./midnight-art.ts";
 import { page, sheet } from "./midnight-panels.ts";
@@ -156,13 +157,10 @@ const bar = (all: View, act: Act): VNode => {
         h("span", { class: "dot", "aria-hidden": "true" }),
         "Alfred",
       ),
-    h("input", {
-      ...{ key: "input", "data-testid": IDS.input, type: "text", autocomplete: "off" },
-      ...{ "aria-label": "Tell Alfred what you want", placeholder: view.placeholder },
+    changing(all, act, "changing", icon("close")),
+    field(all, act, {
+      "aria-label": "Tell Alfred what you want",
       "aria-describedby": view.dictate.hint === null ? null : "midnight-dictate-hint",
-      value: view.text,
-      oninput: (event: Event) =>
-        act({ do: "type", text: (event.currentTarget as HTMLInputElement).value }),
     }),
     h(
       "button",
@@ -190,6 +188,7 @@ const bar = (all: View, act: Act): VNode => {
       },
       icon("sliders"),
     ),
+    filedNews(all, act, "filed-news"),
     view.dictate.hint !== null &&
       h(
         "p",

@@ -11,7 +11,7 @@ const thinking: AlfredState = {
 const shown = (state: AlfredState, over: Partial<Now> = {}) =>
   alfredView({
     ...{ text: "", state, pending: null, cancelling: false, revising: null, next: null },
-    ...{ trouble: null, away: null, hint: null, unread: false },
+    ...{ trouble: null, away: null, hint: null, unread: false, news: false },
     ...over,
   }).messages;
 

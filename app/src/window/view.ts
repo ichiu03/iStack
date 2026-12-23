@@ -57,7 +57,11 @@ export type Intent =
   | { do: "dictate" }
   | { do: "answer"; choice: string }
   | { do: "file" }
-  | { do: "cancelAlfred" };
+  | { do: "cancelAlfred" }
+  /** The chip's x: what is typed next is no longer about the ticket it names. */
+  | { do: "leaveChange" }
+  /** Leaves the chat for a ticket he filed. */
+  | { do: "showFiled"; number: number };
 
 /** What the core does for each intent. */
 export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
@@ -197,6 +201,10 @@ export interface BarView {
   canSend: boolean;
   /** Its button's accessible name, and what to press instead when a button can't start dictation. */
   dictate: { label: string; hint: string | null };
+  /** "#12": the ticket that what is typed now goes to change; null or left out for none. */
+  changing?: string | null;
+  /** The new tickets, for a while after the chat has closed on them; null or left out for none. */
+  filed?: { text: string; numbers: number[] } | null;
 }
 
 export interface AlfredView {
@@ -214,6 +222,8 @@ export interface AlfredView {
   /** "This repo is public: anyone can read these tickets."; null when it isn't. */
   publicNote: string | null;
   canCancel: boolean;
+  /** The tickets he filed or changed: their numbers in `status` are buttons to them. */
+  filed?: number[];
 }
 
 export interface DraftView {
@@ -385,11 +395,18 @@ export const IDS = {
   panel: "panel",
   panelClose: "panel-close",
   logText: "log-text",
-  /** The bar: a <form> whose submit sends; the input is a one-line <input>. */
+  /**
+   * The bar: a <form> whose submit sends. Its input is a <textarea> in which Enter sends; it grows with
+   * its text to six lines, and the panels over the bar make room by `--bar-more` (core-focus.ts).
+   */
   bar: "bar",
   input: "bar-input",
   dictate: "bar-dictate",
   dictateHint: "bar-dictate-hint",
+  /** In the bar, always in sight while what is typed goes to a ticket: "Changing #12". */
+  changing: "bar-changing",
+  /** On it: a button that leaves that ticket. */
+  leaveChange: "bar-changing-leave",
   /** Beside the microphone; `aria-expanded`. */
   openSettings: "bar-settings",
   send: "bar-send",
@@ -402,7 +419,10 @@ export const IDS = {
   /** Reopens Alfred's panel; shown whenever his phase isn't "idle". */
   openAlfred: "open-alfred",
   message: "alfred-message",
+  /** In the panel; and by the bar, with the panel closed, while the bar has `filed`. */
   alfredStatus: "alfred-status",
+  /** In it, with `data-id`: a button to a ticket he filed. */
+  filedTicket: "alfred-filed-ticket",
   answer: "alfred-choice",
   draft: "alfred-draft",
   alfredError: "alfred-error",

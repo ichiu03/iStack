@@ -170,13 +170,15 @@ function statusOf({ status, board, sync }: State): View["status"] {
 export function buildView(state: State, part: ReturnType<AlfredPart["view"]>, now: number): View {
   const ticket = selectedTicket(state);
   const title = ticket ? `#${ticket.number} log` : "Log";
+  const open = state.panel === "alfred";
   return {
     repo: state.board?.repo, // the last board stays when a later read fails
     ...{ look: state.look, status: statusOf(state), notice: noticeOf(state)?.notice ?? null },
     groups: groups(state, now),
     ticket: ticket && ticketView(ticket, state, now),
     panel: state.panel,
-    ...part,
+    // An open chat says itself what was filed.
+    ...{ alfred: part.alfred, bar: open ? { ...part.bar, filed: null } : part.bar },
     ...{ results: resultsView(state), settings: settingsView(state, now) },
     report: reportPanelView(state),
     log: state.panel === "log" ? { title, text: state.log } : null,

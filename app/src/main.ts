@@ -26,6 +26,7 @@ import { isIssueUrl } from "./issue-link.ts";
 import { launchMode } from "./launch-mode.ts";
 import { logPaths, readRunLog } from "./run-log.ts";
 import { sessionEnd } from "./session-end.ts";
+import { keepUnsent, readUnsent, unsentPath } from "./unsent.ts";
 
 // Built to dist/app/src/main.js; the repo root is three folders up.
 const root = resolve(import.meta.dirname, "../../..");
@@ -149,6 +150,9 @@ handle("alfred:get", async () => engine.getAlfred(await url()));
 handle("alfred:write", async (write: engine.AlfredWrite, body: object) =>
   engine.writeAlfred(await url(), write, body),
 );
+const unsentFile = unsentPath(process.env);
+handle("unsent:get", async () => readUnsent(unsentFile));
+handle("unsent:keep", async (text: string) => keepUnsent(unsentFile, text));
 // macOS only: what its own Edit menu's Start Dictation sends to the focused field. macOS doesn't say
 // whether dictation started, so true means only that it was asked to.
 ipcMain.handle("alfred:dictate" satisfies Channel, ({ sender }) => {
