@@ -11,6 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { HOME_SECRETS } from "../conductor/claude-worker.ts";
 import { ghPath } from "../gh.ts";
+import { reviewerRules } from "../work-skills.ts";
 import { type AdapterAnswer, type Reviewer, ReviewFailure, type ReviewInput } from "./port.ts";
 import { REVIEWER_OUTPUT_SCHEMA, type Schema } from "./result.ts";
 
@@ -160,6 +161,8 @@ export function systemPrompt(input: ReviewInput): string {
     "for it) or not-judged, with the proof it rests on (a CI step, a test file and name) and why.",
     "file is a path relative to the repo root; line is a line at the PR's head. Use null for both",
     "when a finding has no one place. summary: at most three lines.",
+    "",
+    reviewerRules(input.ticket?.risk ?? null),
     "",
     "These are the repo's rules, from its default branch:",
     quoted("review-md", input.rules.review),
