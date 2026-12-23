@@ -39,17 +39,24 @@ input {
 }
 
 /* A ticket's chip stands beside a few words, and over longer ones, which then have the bar's width. */
-[data-testid="bar"]:has(> [data-over]) {
+:root:not([data-short-bar]) [data-testid="bar"]:has(> [data-over]) {
   flex-wrap: wrap;
   row-gap: 0;
 }
-[data-testid="bar"] > [data-over] {
+:root:not([data-short-bar]) [data-testid="bar"] > [data-over] {
   order: -2;
 }
-[data-testid="bar"]:has(> [data-over])::before {
+:root:not([data-short-bar]) [data-testid="bar"]:has(> [data-over])::before {
   content: "";
   order: -1;
   flex: 0 0 100%;
+}
+/* Without the keyboard the bar is one line tall, and shows how its words begin. */
+[data-short-bar] [data-testid="bar"] [data-testid="bar-input"] {
+  overflow: hidden;
+  field-sizing: fixed;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* A hint that wrapped would make an empty bar two lines tall. */
 [data-testid="input"]::placeholder {

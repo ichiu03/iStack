@@ -56,19 +56,64 @@ export const reveal = (selector: string): void =>
 export const toTop = (selector: string): void =>
   document.querySelector(selector)?.scrollIntoView({ block: "start" });
 
+/** The mouse button is down. */
+let pressing = false;
+/** Where the field was scrolled to when the bar became one line tall, and its caret then. */
+let left = { caret: 0, top: 0 };
+
 /**
- * Tells the styles how much taller the bar is than with one line, as `--bar-more`: what lies over the
- * bar moves up by that. Set from script, which the window's CSP allows, unlike a style attribute.
+ * The bar is as tall as its words only with the keyboard in it, else one line (`data-short-bar`), so it
+ * covers nothing the user turns to. That waits while the mouse button is down: what the user presses
+ * must not move before the click.
  */
-export function measureBar(): void {
+function shorten(bar: HTMLElement): void {
+  const page = document.documentElement;
+  const field = bar.querySelector<HTMLTextAreaElement>(byTestId(IDS.input));
+  const short = !bar.contains(document.activeElement);
+  if (pressing || !field || short === page.hasAttribute("data-short-bar")) return;
+  if (short) left = { caret: field.selectionStart, top: field.scrollTop };
+  page.toggleAttribute("data-short-bar", short);
+  if (!short && field.selectionStart === left.caret) field.scrollTop = left.top;
+}
+
+/**
+ * Fits the bar to its words, and tells the styles how much taller it is than with one line, as
+ * `--bar-more`: what lies over or beside the bar ends that much higher. Set from script, which the
+ * window's CSP allows, unlike a style attribute.
+ */
+export function fitBar(): void {
   const bar = document.querySelector<HTMLElement>(byTestId(IDS.bar));
+  if (!bar?.offsetHeight) return;
+  shorten(bar);
   const { style } = document.documentElement;
-  if (!bar?.offsetHeight || !style) return;
   const more = bar.offsetHeight - Number.parseFloat(getComputedStyle(bar).minHeight);
   style.setProperty("--bar-more", `${Math.max(0, more || 0)}px`);
 }
 
+/** Refits the bar as the keyboard comes and goes, and once a press has had its click. */
+function watchBar(): void {
+  const released = () =>
+    setTimeout(() => {
+      pressing = false;
+      fitBar();
+    });
+  document.addEventListener("focusin", fitBar);
+  document.addEventListener("focusout", ({ relatedTarget }) => relatedTarget || fitBar());
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      pressing = true;
+    },
+    true,
+  );
+  document.addEventListener("pointerup", released, true);
+  document.addEventListener("pointercancel", released, true);
+  // A menu or another window may take the release.
+  document.addEventListener("pointermove", ({ buttons }) => pressing && !buttons && released());
+}
+
 export function keepFocus(): Focus {
+  watchBar();
   let wanted: string | null = null;
   let near: string[] = [];
   document.addEventListener("focusin", (event) => {

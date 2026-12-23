@@ -7,10 +7,10 @@ import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
 import {
   byTestId,
+  fitBar,
   keepFocus,
   LAST_SAID,
   listenForKeys,
-  measureBar,
   OPENER,
   reveal,
   SELECTED,
@@ -92,7 +92,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     // Alfred's part takes its view as what the user now sees, so it is asked for only here.
     const view: View = buildView(state, alfred.view(), Date.now());
     render(root, looks[state.look].render(view, act));
-    measureBar();
+    fitBar();
     openOnDrafts(view);
     focus.restore();
   }

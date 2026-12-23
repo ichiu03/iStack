@@ -347,7 +347,7 @@
   left: calc(var(--rim) + 14.5vh);
   right: 40px;
   top: 0;
-  bottom: var(--bar);
+  bottom: calc(var(--bar) + var(--bar-more, 0px)); /* its buttons stay clear of a tall bar */
   max-width: 85vh;
   display: flex;
   flex-direction: column;

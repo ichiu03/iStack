@@ -3,7 +3,7 @@
 // hand. The same fake Alfred as alfred.spec.ts; pictures go to ISTACK_PROOF_DIR when it is set.
 import { writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
+import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import { alfredWorld, draft } from "../test-support/alfred-bridge-fake.ts";
 import { engineEntry, launchApp } from "./build.ts";
 import { FITS, legible, misfits } from "./checks.ts";
@@ -16,11 +16,12 @@ test.afterEach(async () => {
   ends = [];
 });
 
-/** The app in `look` at its smallest, on the tickets of window.ts. */
+/** The app in `look` at its smallest, on the tickets of window.ts or on `issues`. */
 async function start(
   look: string,
+  issues = [...TICKETS],
 ): Promise<{ world: World; page: Page; app: ElectronApplication }> {
-  const world = await alfredWorld([...TICKETS], `look=${look}\n`, engineEntry);
+  const world = await alfredWorld(issues, `look=${look}\n`, engineEntry);
   ends.push(() => world.close());
   return { world, ...(await openOn(world)) };
 }
@@ -194,5 +195,172 @@ for (const look of LOOKS) {
     await expect(settings).toContainText("Couldn't check GitHub: ");
     await expect(settings.getByText("Couldn't check GitHub: ")).toBeInViewport({ ratio: 0.9 });
     await picture(again.page, look, "github-down");
+  });
+}
+
+/** #21 with more text than its page has room for, so its buttons stand low and its foot scrolls. */
+const FULL = TICKETS.map((one) =>
+  one.number === 21
+    ? {
+        ...one,
+        body: one.body?.replace("### Why\n", `### Why\n${"People ask what it does. ".repeat(60)}`),
+      }
+    : one,
+);
+
+/**
+ * Presses with the real mouse in the middle of `button`, which nothing may cover. It must not move
+ * between the press and the release, however the page changes as the bar loses the keyboard.
+ */
+async function press(page: Page, button: Locator): Promise<void> {
+  const middle = async () => {
+    const box = await button.boundingBox();
+    if (!box) throw new Error("It isn't on screen");
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  await expect(button).toBeEnabled();
+  await button.evaluate((one) => one.scrollIntoView({ block: "nearest" }));
+  const { x, y } = await middle();
+  const onTop = await button.evaluate(
+    (one, at) => one.contains(document.elementFromPoint(at.x, at.y)),
+    { x, y },
+  );
+  expect(onTop, "covered").toBe(true);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.evaluate(
+    () => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))),
+  );
+  const now = await middle();
+  expect(Math.hypot(now.x - x, now.y - y)).toBeLessThan(5); // a pressed button may sink a little
+  await page.mouse.up();
+}
+
+for (const look of LOOKS) {
+  /** The app at 1280 by 720, where the tall bar once covered the buttons. */
+  async function wide() {
+    const { page, app, world } = await start(look, FULL);
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 720),
+    );
+    const by = (id: string, more = "") => page.locator(`[data-testid="${id}"]${more}`);
+    const input = by(IDS.input);
+    await by(IDS.card, `[data-ticket$="#21"]`).click();
+    const tall = async () => Math.round((await by(IDS.bar).boundingBox())?.height ?? 0);
+    const one = await tall();
+    return {
+      ...{ world, page, app, by, input, tall, one },
+      action: (name: string) => by(IDS.action, `[data-action="${name}"]`),
+      /** The user clicks on the page's empty corner: the bar is one line tall, and has all its words. */
+      async turnAway(words: string) {
+        await page.mouse.click(4, 716);
+        await expect.poll(tall).toBe(one);
+        await expect(input).toHaveValue(words);
+      },
+    };
+  }
+  const WORDS = DUMP.slice(0, 9).join(" ");
+
+  test(`${look}: with six lines in the bar, the ticket's buttons can be pressed`, async () => {
+    const { page, by, input, tall, one, action, turnAway } = await wide();
+    for (const away of [false, true]) {
+      const type = async () => {
+        await input.fill(WORDS);
+        expect(await tall()).toBeGreaterThan(one + 80);
+        if (away) await turnAway(WORDS);
+      };
+      await type();
+      await press(page, action("approve"));
+      await expect(by(IDS.note)).toContainText("Approved");
+      await expect.poll(tall).toBe(one);
+      await expect(input).toHaveValue(WORDS);
+      await press(page, action("undo"));
+      await expect(action("approve")).toBeEnabled({ timeout: 10_000 });
+
+      await type();
+      await press(page, action("sendBack"));
+      await expect(by(IDS.changing)).toContainText("Changing #21");
+      await expect(input).toHaveValue(""); // set aside
+      await press(page, by(IDS.leaveChange));
+      await expect(input).toHaveValue(WORDS);
+      await expect(action("approve")).toBeEnabled({ timeout: 10_000 });
+    }
+
+    await press(page, by(IDS.why));
+    for (const effort of ["high", "low"]) {
+      await input.click();
+      await expect.poll(tall).toBeGreaterThan(one + 80);
+      const button = by(IDS.effort, `[data-id="${effort}"]`);
+      await press(page, button);
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+    }
+  });
+
+  test(`${look}: a bar left with six lines is one line tall, and what is pressed in it lands`, async () => {
+    const { world, page, app, by, input, tall, one, action, turnAway } = await wide();
+    await input.fill(WORDS);
+    await input.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(9, 9));
+    await turnAway(WORDS);
+    await snap(page, look, "short-bar");
+    expect(await misfits(page)).toEqual({ ...FITS, page: [1280, 720] });
+    await legible(page, "short-bar");
+    await page.evaluate(
+      (id) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)?.focus(),
+      IDS.input,
+    );
+    await expect.poll(tall).toBeGreaterThan(one + 80);
+    await page.keyboard.type("!"); // the caret is where it was
+    const changed = `${WORDS.slice(0, 9)}!${WORDS.slice(9)}`;
+    await expect(input).toHaveValue(changed);
+
+    await turnAway(changed);
+    await press(page, input);
+    await expect.poll(tall).toBeGreaterThan(one + 80);
+    const picked = await input.evaluate((field: HTMLTextAreaElement) => [
+      field.selectionStart === field.selectionEnd,
+      field.scrollTop,
+    ]);
+    expect(picked).toEqual([true, 0]);
+
+    // The microphone's button, with what it asks of the Mac only written down.
+    const safe = await app.evaluate(({ Menu }) => {
+      const asked: string[] = [];
+      const ask = (what: string) => void asked.push(what);
+      Object.assign(globalThis, { asked });
+      Object.assign(Menu, { sendActionToFirstResponder: ask });
+      return Menu.sendActionToFirstResponder === ask;
+    });
+    expect(safe).toBe(true); // else a press would start real dictation
+    const asked = () => app.evaluate(() => (globalThis as unknown as { asked: string[] }).asked);
+    await press(page, by(IDS.dictate));
+    await expect.poll(asked).toHaveLength(1);
+    expect(await tall()).toBeGreaterThan(one + 80);
+    await turnAway(changed);
+    await press(page, by(IDS.dictate));
+    await expect.poll(asked).toHaveLength(2);
+    await expect(input).toBeFocused();
+    await expect.poll(tall).toBeGreaterThan(one + 80);
+
+    // The chip, on a line of its own over long words, stands beside them in the short bar.
+    await action("sendBack").click();
+    await expect(by(IDS.changing)).toBeVisible();
+    await input.fill(WORDS);
+    await turnAway(WORDS);
+    await snap(page, look, "short-bar-changing");
+    await press(page, by(IDS.leaveChange));
+    await expect(by(IDS.changing)).toHaveCount(0);
+    await expect(action("approve")).toBeEnabled({ timeout: 10_000 });
+
+    await input.fill(WORDS);
+    await turnAway(WORDS);
+    world.alfred.replies = [{ ask: "Which list?" }];
+    await press(page, by(IDS.send));
+    await expect(input).toHaveValue("");
+    expect(world.alfred.sent("alfredSend")).toEqual([{ text: WORDS }]);
+    await input.fill(WORDS);
+    await expect(by(IDS.alfredStatus).or(by(IDS.message)).last()).toBeVisible();
+    await expect(by(IDS.send)).toBeEnabled({ timeout: 10_000 });
+    await press(page, by(IDS.send)); // from the tall one
+    await expect.poll(() => world.alfred.sent("alfredSend")).toHaveLength(2);
   });
 }

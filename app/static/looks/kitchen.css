@@ -748,7 +748,12 @@
   top: 54px;
   left: 0;
   width: 43%;
-  max-height: calc(100% - 54px - 98px);
+  max-height: calc(
+    100% -
+    54px -
+    98px -
+    var(--bar-more, 0px)
+  ); /* its buttons stay clear of the bar */
   display: flex;
   flex-direction: column;
   filter: drop-shadow(-10px 16px 14px rgb(0 18 14 / 0.55));

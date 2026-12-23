@@ -675,6 +675,7 @@
   flex-direction: column;
   margin-right: 10px;
   padding: 2px 26px var(--bar-more, 0px) 36px; /* a tall bar lies over it: scrolled clear of that */
+  scroll-padding-bottom: calc(var(--bar-more, 0px) + 20px);
   overflow: hidden auto;
 }
 /* Text that goes on below fades out; at its end, this is the space under it. */

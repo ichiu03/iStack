@@ -1379,10 +1379,14 @@ process calls the engine.
   profile.
 - Drafts open at the first one, under what Alfred says of them. While he changes them the chat goes to
   the change asked for, then to his words as they come.
-- The field is a `<textarea>` that grows to six lines by `field-sizing`. The core sets `--bar-more`,
-  how much taller the bar is than with one line, and the panels over it move up by that. Arcade's
-  ticket and report, which the bar lies over, get that much more room at their end. The chip stands on
-  a line of its own over long words (`data-over`).
+- The field is a `<textarea>` that grows to six lines by `field-sizing`, but only while the bar has the
+  keyboard: else it is one line that shows how the words begin (`fitBar` in `core-focus.ts`,
+  `data-short-bar`), so it covers no button. The bar doesn't change while the mouse button is down, so
+  what the user presses stays under the pointer until its click.
+- The core sets `--bar-more`, how much taller the bar is than with one line: the panels over it, and
+  Kitchen's and Midnight's ticket, end that much higher. Arcade's ticket and report, which the bar lies
+  over, get that much more room at their end. The chip stands on a line of its own over long words
+  (`data-over`) in a tall bar.
 
 ## Invariants and boundaries
 - Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the
