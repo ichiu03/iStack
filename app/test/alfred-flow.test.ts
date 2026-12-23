@@ -344,6 +344,33 @@ describe("Cancel gives the user's words back", () => {
     expect(w.view().bar).toMatchObject({ text: "Smaller", changing: null });
   });
 
+  test.each([
+    ["Cancel", "cancelAlfred"],
+    ["the chip's x", "leaveChange"],
+  ] as const)("once, with %s on a ticket he is changing, and never again", async (_, leave) => {
+    const w = await coreWindow(10);
+    await w.does("sendBack");
+    await w.say("Use euros please");
+    await w.press({ do: leave });
+    await wait(1_000);
+    expect(w.view().bar.text).toBe("Use euros please");
+    await w.press({ do: "type", text: "" });
+    await w.key("Escape");
+
+    await w.does("sendBack");
+    await w.press({ do: leave }); // with nothing typed
+    await wait(1_000);
+    expect(w.view().bar).toMatchObject({ text: "", changing: null });
+
+    await w.does("sendBack");
+    await w.key("Escape");
+    await wait(7_000);
+    await w.does("tryAgain");
+    await wait(1_000);
+    expect(w.engine.tickets.get(10)).toBe("awaiting_approval");
+    expect(w.view().bar.text).toBe("");
+  });
+
   test("a change to the drafts comes back alone, as they stay", async () => {
     const w = await changing();
     await w.press({ do: "cancelAlfred" });

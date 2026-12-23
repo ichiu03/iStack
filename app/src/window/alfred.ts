@@ -355,15 +355,16 @@ export function alfredPart(window: AlfredHost): AlfredPart {
 
   /**
    * Cancels the request under way, and gives its words back: the first time only a change to its
-   * drafts, if he is at one.
+   * drafts, if he is at one. Nothing for a request that has ended: its words are given back already.
    */
   async function drop(): Promise<void> {
     const was = now.state;
+    if (!was || !cancellable(was)) return;
     for (let left = 2; left > 0 && now.state?.request && cancellable(now.state); left--) {
       const { request } = now.state;
       if (!(await write("cancel", () => bridge.alfredCancel({ request })))) break;
     }
-    if (was) giveBack(was);
+    giveBack(was);
     host.changed();
   }
 
