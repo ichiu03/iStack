@@ -87,9 +87,18 @@ function words(block: string): string {
   return plain(whole, READ).replace(/\s+/g, " ").trim();
 }
 
+/**
+ * "#7" or "owner/repo#7". Its number is taken whole and the next one needs a separator, so that a
+ * run of digits can be read in one way only: a hostile description would otherwise hang the engine.
+ */
+const REF = String.raw`[\w./-]{0,100}#\d{1,9}(?!\d)`;
+
 /** "Closes #7.", with which many a description begins: it says nothing of the change. */
-const CLOSES =
-  /(?<=^|[.!?]\s)(?:[Cc]lose[sd]?|[Ff]ix(?:e[sd])?|[Rr]esolve[sd]?):? (?:[\w./-]{0,100}#\d{1,9}(?:,? and |, )?)+(?:\.|$|(?=\s\p{Lu}))/gu;
+const CLOSES = new RegExp(
+  String.raw`(?<=^|[.!?]\s)(?:[Cc]lose[sd]?|[Ff]ix(?:e[sd])?|[Rr]esolve[sd]?):? ` +
+    String.raw`${REF}(?:(?:,? and |, )${REF})*(?:\.|$|(?=\s\p{Lu}))`,
+  "gu",
+);
 
 /** Where one sentence ends and another starts, which may be with a small letter, as "iStack" does. */
 const BETWEEN = /(?<=[.!?…]["')\]]{0,2})(?<!\b(?:e\.g|i\.e|etc|vs)\.)\s+/iu;

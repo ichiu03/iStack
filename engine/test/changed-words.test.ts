@@ -78,4 +78,18 @@ describe("what a pull request says it changed", () => {
       await why(one.trim().repeat(60_000 / one.length));
     } // in time for the test to end
   });
+
+  it("isn't held up by ticket numbers run together", async () => {
+    // Nine are enough: were each split every way there is, this would take far longer than a test
+    // may, and more of them would never end.
+    const run = "#111111111".repeat(9);
+    expect(await why(`Closes ${run} x`)).toBe(`Closes ${run} x.`);
+  });
+
+  it("leaves out each ticket it closes, however they are listed", async () => {
+    for (const refs of ["#7, #8 and a/b#9", "#7, #8, and #9", "my-org/my.repo#7 and #8"]) {
+      expect(await why(`Closes ${refs}. Adds a bar.`)).toBe("Adds a bar.");
+      expect(await why(`Closes ${refs}\nThe bar grows.`)).toBe("The bar grows.");
+    }
+  });
 });
