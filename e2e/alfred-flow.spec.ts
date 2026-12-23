@@ -443,7 +443,7 @@ for (const look of LOOKS) {
         return pen.measureText(field.placeholder).width - room;
       });
     await action("sendBack").click();
-    await expect(by(IDS.changing)).toBeVisible();
+    await expect(by(IDS.changing)).toContainText("Changing #21");
     await expect(input).toHaveAttribute("placeholder", "What should change?");
     expect(await tall()).toBe(one);
     expect(await hint()).toBeLessThanOrEqual(0);
