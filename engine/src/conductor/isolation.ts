@@ -298,7 +298,11 @@ async function pinnedPnpm(dir: string): Promise<string> {
 }
 
 /** The run's temp folder: the folders runEnv names, an empty npm config, and `bin/pnpm`. */
-export async function makeTemp(attempt: Attempt, dir: string, identity: string): Promise<string> {
+export async function makeTemp(
+  attempt: Pick<Attempt, "log" | "session">,
+  dir: string,
+  identity: string,
+): Promise<string> {
   const tmp = runTemp(attempt.log);
   for (const name of ["", ...RUN_TEMP_DIRS, "bin"]) {
     await mkdir(join(tmp, name), { recursive: true, mode: 0o700 });
