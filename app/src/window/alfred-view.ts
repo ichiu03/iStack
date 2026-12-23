@@ -1,6 +1,7 @@
 // What the bar and Alfred's panel show and say, worked out from where he stands. No state and no
 // engine calls: those are alfred.ts's.
 import type { AlfredPhase, AlfredState, TicketKey } from "../../../engine/src/api.ts";
+import type { Piece } from "./bar-words.ts";
 import type { AlfredView, BarView } from "./view.ts";
 
 /** A ticket the user sent back, whose change they are asked for. */
@@ -43,12 +44,22 @@ export interface Now {
 export interface Sent {
   /** The bar's text. */
   typed: string;
-  /** The ticket the bar's words went to; null for a new request. */
-  to: number | null;
-  /** The ticket it was a change to. */
-  revising: Revising | null;
-  /** Where he stood before it. */
-  before: AlfredState | null;
+  /** That text, in the pieces the bar has it in. */
+  pieces: Piece[];
+  /** The ticket it was the first word on what to change in. */
+  ticket: number | null;
+  /** The request he was on before it, and how many messages of the user's he had. */
+  before: { request: string | null; said: number };
+}
+
+/** What the user cancelled, for as long as its words may have to be given back. */
+export interface Stopped extends Pick<AlfredState, "messages" | "revises"> {
+  /** The request the engine was told to cancel. */
+  asked: string;
+  /** Whether the ticket it was to change goes back as it was, too. */
+  undoes: boolean;
+  /** The choices the user pressed in answer, which are no words of theirs. */
+  chosen: string[];
 }
 
 /** What to press when the button may not have started the Mac's dictation. */
@@ -66,6 +77,10 @@ export const active = (state: AlfredState | null) => state !== null && ACTIVE.in
 
 export const cancellable = (state: AlfredState | null) =>
   state !== null && CANCELLABLE.includes(state.phase);
+
+/** He is changing drafts he has: a cancel leaves those. */
+export const redrafting = ({ phase, drafts }: AlfredState) =>
+  phase === "thinking" && drafts.length > 0;
 
 /** Whether the user's text can go to him now. */
 export const canSend = (now: Now) =>
@@ -93,16 +108,23 @@ export function barView(now: Now): BarView {
 const news = (state: AlfredState) => ({ text: standing(state) ?? "", numbers: state.filed });
 
 /** The ticket the user's words go to: one just sent back, or the one his request is about. */
-function changing({ revising, state }: Now): string | null {
-  if (revising) return revising.number;
-  return state?.revises && cancellable(state) ? `#${state.revises.number}` : null;
+function changing(now: Now): string | null {
+  const number = typedFor(now);
+  return number === null ? null : `#${number}`;
 }
 
-/** That ticket's number, until the change to it is over: while it is filed, too, as that can fail. */
-export function wordsGoTo({ revising, state }: Now): number | null {
+/** That ticket's number: what is typed now is for it. */
+export function typedFor({ revising, state }: Now): number | null {
   if (revising) return revising.ticket.number;
-  return state?.revises && (active(state) || cancellable(state)) ? state.revises.number : null;
+  return state?.revises && cancellable(state) ? state.revises.number : null;
 }
+
+/**
+ * The ticket whose change isn't over: while it is filed too, as that can fail and his next words go
+ * to it again. What is typed then is for a new request, as the bar says.
+ */
+export const beingChanged = (now: Now): number | null =>
+  typedFor(now) ?? (now.state?.phase === "filing" ? (now.state.revises?.number ?? null) : null);
 
 function placeholder({ state, revising, next }: Now): string {
   if (revising) return asks(revising);
@@ -320,15 +342,50 @@ export const replaced = (saw: AlfredState | null, now: AlfredState | null) =>
   saw?.phase === "drafted" && now?.phase === "drafted" && moved(saw, now);
 
 /** Whether `now` shows that a message whose answer was lost had arrived. */
-export function heard(now: AlfredState, { typed, revising, before }: Sent): boolean {
-  const started = now.request !== null && now.request !== (before?.request ?? null);
-  if (started && revising && now.revises?.number === revising.ticket.number) return true;
+export function heard(now: AlfredState, { typed, before }: Sent): boolean {
+  const started = now.request !== null && now.request !== before.request;
   const said = fromUser(now);
-  return (started || said.length > fromUser(before).length) && said.at(-1)?.text === typed.trim();
+  return (started || said.length > before.said) && reads(said.at(-1)?.text ?? "", typed);
 }
 
-const fromUser = (state: AlfredState | null) =>
+/** Whether the engine's `text` is what was `typed`: it has no control characters, and may be cut. */
+function reads(text: string, typed: string): boolean {
+  const [has, sent] = [text, typed].map((one) => one.replace(/\p{Cc}/gu, " ").trim());
+  if (!has || !sent) return false;
+  return has === sent || (has.endsWith("…") && sent.startsWith(has.slice(0, -1)));
+}
+
+export const fromUser = (state: AlfredState | null) =>
   (state?.messages ?? []).filter((one) => one.from === "user");
+
+/** Whether `now` shows that the cancel was taken: its messages are no longer what he is on. */
+export const undone = ({ asked, messages }: Stopped, now: AlfredState): boolean =>
+  (now.phase === "cancelled" && now.request === asked) || !startsWith(now.messages, messages);
+
+/**
+ * What is still to be settled of that cancel, given where he stands `now`: nothing once it is `sure`,
+ * or the request has ended. Drafts can be back as they were while the user cancelled those, too.
+ */
+export function unsettled(was: Stopped, now: AlfredState, sure: boolean): Stopped | null {
+  const goesOn = now.request === was.asked && cancellable(now);
+  return goesOn && !sure ? { ...was, messages: now.messages } : null;
+}
+
+const startsWith = (all: AlfredState["messages"], first: AlfredState["messages"]) =>
+  JSON.stringify(all.slice(0, first.length)) === JSON.stringify(first);
+
+/**
+ * What a cancel took out of the conversation: all of it, or a change to drafts that stay as they were.
+ * The engine may have had one message more than `was` shows, or have dropped a change before this.
+ */
+export function cutFrom(was: Stopped, now: AlfredState): AlfredState["messages"] {
+  if (now.phase !== "cancelled" || now.request !== was.asked) {
+    return startsWith(was.messages, now.messages)
+      ? was.messages.slice(now.messages.length)
+      : was.messages;
+  }
+  return now.messages.length > was.messages.length ? now.messages : was.messages;
+}
 
 /** What is different `now` from what the user saw; null when nothing is. */
 export function whatChanged(saw: AlfredState | null, now: AlfredState): string | null {

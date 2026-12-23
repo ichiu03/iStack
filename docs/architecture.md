@@ -1369,21 +1369,24 @@ process calls the engine.
   it as the words go back, and the bar says "Cancelled." for 10 seconds; a pick of a ticket (a card, a
   group's heading, J and K) closes one whose request is filed or cancelled. It stays while it says that
   part of a cancelled request is on GitHub, or while a question about a ticket is about to follow.
-- Words go only to the ticket they were typed for (`app/src/window/bar-words.ts`). While the bar's words
-  go to a ticket, any others are set aside, so Enter can't send them there. They are back in the bar,
-  before anything typed since, once the change is over: filed, cancelled or left; when another ticket is
-  asked about at once, after that one. Words typed for a ticket and left in the bar unchanged are still
-  there when it is asked about again.
+- Send back sets aside everything unsent in the bar (`app/src/window/bar-words.ts`), whichever ticket it
+  was typed for, so Enter can't send it into that ticket. It is back in the bar, before anything typed
+  since, once the change is over: filed, cancelled or left; when another ticket is asked about at once,
+  after that one. What is typed while the change is filed is for a new request, as the bar shows no chip
+  then, and is set aside too if the filing fails.
 - Words are given back: Cancel, the chip's x, Undo and Try again put what the user typed for that
   request (not the choices pressed) in the bar, above what is there; while the bar asks about another
   ticket, they wait with what was set aside. Not when part of the request is filed. Cancel on the
   question keeps what was typed since, as the x does. `app/test/set-aside.test.ts` tries random moves
   and checks that no word is lost, there twice or sent to a ticket it wasn't typed for.
+- A send or cancel whose answer is lost, or cut off by a restart, is settled by what the engine says
+  next: a message it has leaves the bar (`heard`), and a request it cancelled gives its words back
+  (`undone`, both in `app/src/window/alfred-view.ts`).
 - What isn't sent is kept in `unsent-words` beside the settings file (`app/src/unsent.ts`, mode 0600,
   swapped in whole) and comes back when the app opens; one that can't be read is set aside as
-  `unsent-words.unread`. While Alfred is at a change the file marks which words are for that ticket, so
-  after a restart the others still stay out of it. Not in `localStorage`, as every build and test of the
-  app shares one Electron profile.
+  `unsent-words.unread`. It is plain text, or JSON (`app/src/window/kept-words.ts`) while a change goes on
+  with words typed for it, or a send or cancel has no answer yet, so that is settled after a restart.
+  Not in `localStorage`, as every build and test of the app shares one Electron profile.
 - Drafts open at the first one, under what Alfred says of them. While he changes them the chat goes to
   the change asked for, then to his words as they come.
 - The field is a `<textarea>` that grows to six lines by `field-sizing`, but only while the bar has the

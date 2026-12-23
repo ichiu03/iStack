@@ -3,6 +3,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { draft } from "../../test-support/alfred-bridge-fake.ts";
 import { closeCore, coreWindow, openOn, openWith, wait } from "../../test-support/core-window.ts";
+import { join } from "../src/window/bar-words.ts";
+import { unpack } from "../src/window/kept-words.ts";
 
 vi.mock(
   "../src/window/h.ts",
@@ -39,14 +41,30 @@ async function changing(...replies: Window["engine"]["replies"]) {
   return w;
 }
 
-/** The answer to the next change is lost, though Alfred `takes` it or not. */
-function loseChange({ engine }: Window, takes = true) {
-  const real = engine.alfredRevise.bind(engine);
-  engine.alfredRevise = async (change) => {
-    engine.alfredRevise = real;
-    if (takes) await real(change);
+type Route = "alfredSend" | "alfredRevise" | "alfredCancel";
+
+/** The answer to the next `route` is lost, though Alfred `takes` it or not; or is still to come. */
+function lose({ engine }: Window, route: Route, how: "takes" | "misses" | "is slow" = "takes") {
+  const real = engine[route].bind(engine) as (body: object) => Promise<unknown>;
+  const once = async (body: object) => {
+    Object.assign(engine, { [route]: real });
+    if (how !== "misses") await real(body);
+    if (how === "is slow") await new Promise(() => {});
     throw new Error("fetch failed");
   };
+  Object.assign(engine, { [route]: once });
+}
+
+const loseChange = (w: Window) => lose(w, "alfredRevise");
+
+/** "Smaller" went to #10, its answer was lost and its question left, before the next read. */
+async function leftUnheard() {
+  const w = await sentBack();
+  loseChange(w);
+  await w.say("Smaller");
+  await cancel(w);
+  expect(w.view().bar.text).toBe("Before. Smaller");
+  return w;
 }
 
 /** Closes the window and opens it again on the same engine. */
@@ -240,11 +258,7 @@ describe("when the answer to a change is lost", () => {
     ["", "Before. Smaller"],
     [" more", "Before. more Smaller"],
   ])("a question left then, with '%s' typed on, has nothing twice", async (more, back) => {
-    const w = await sentBack();
-    loseChange(w);
-    await w.say("Smaller");
-    await cancel(w);
-    expect(w.view().bar.text).toBe("Before. Smaller");
+    const w = await leftUnheard();
     await type(w, `Before. Smaller${more}`);
     await wait(1_000);
     atBar(w, "", "#10");
@@ -266,7 +280,7 @@ describe("when the answer to a change is lost", () => {
 
   test("a change that never arrived is still there to send", async () => {
     const w = await sentBack();
-    loseChange(w, false);
+    lose(w, "alfredRevise", "misses");
     await w.say("Smaller");
     await wait(2_000);
     atBar(w, "Smaller", "#10");
@@ -277,11 +291,7 @@ describe("when the answer to a change is lost", () => {
   test("an answer that arrived is given back by a Cancel pressed before that shows", async () => {
     const w = await changing({ ask: "How small?" });
     await w.step();
-    const real = w.engine.alfredSend.bind(w.engine);
-    w.engine.alfredSend = async (send) => {
-      await real(send);
-      throw new Error("fetch failed");
-    };
+    lose(w, "alfredSend");
     await w.say("Half");
     await cancel(w);
     expect(w.view().alfred.phase).toBe("cancelled");
@@ -293,32 +303,253 @@ describe("words typed for a ticket and left in the bar", () => {
   test.each([
     ["Escape", (w: Window) => w.key("Escape"), "change"],
     ["Cancel", cancel, "sendBack"],
-  ] as const)("with %s, are there when it is asked about again", async (_, end, again) => {
+  ] as const)("with %s, are set aside when it is asked about again", async (_, end, again) => {
     const w = await sentBack();
     await type(w, "Since.");
     await end(w);
     await wait(7_000);
     expect(w.view().bar.text).toBe("Before. Since.");
     await w.does(again);
-    atBar(w, "Since.", "#10");
-    await w.press({ do: "send" });
-    expect(w.engine.sent("alfredRevise")).toMatchObject([{ number: 10, text: "Since." }]);
+    atBar(w, "", "#10");
+    await w.say("Smaller");
+    atBar(w, "", "#10");
+    await cancel(w);
+    atBar(w, "Before. Since. Smaller", null);
   });
 
-  test("are set aside when another ticket is asked about, or once they were changed", async () => {
-    const w = await sentBack();
-    await type(w, "Since.");
+  test("and those of a cancelled change are set aside at the next Send back too", async () => {
+    const w = await changing();
     await cancel(w);
-    await w.select(11);
+    await wait(7_000);
     await w.does("sendBack");
-    atBar(w, "", "#11");
+    atBar(w, "", "#10");
+    const again = await reopened(w);
+    atBar(again, "Before. Smaller", null);
+  });
+
+  test("stay out of it once that question is left, too", async () => {
+    const w = await changing({ fail: "No network." });
+    await w.step();
+    await type(w, "for ten");
+    await w.does("change"); // from the start
+    atBar(w, "", "#10");
+    await w.key("Escape");
+    atBar(w, "", "#10"); // what failed goes on
     await cancel(w);
-    await type(w, "Before. Since. And a new thought");
+    atBar(w, "Before. for ten Smaller", null);
+  });
+});
+
+describe("typed while the change is filed", () => {
+  async function filing() {
+    const w = await changing(smaller());
+    await w.step();
+    await type(w, "Also blue");
+    await w.press({ do: "file" });
+    atBar(w, "Also blue", null);
+    await type(w, "Also blue Dark mode");
+    return w;
+  }
+
+  test("is for a new request: the next Send back on that ticket sets it aside", async () => {
+    const w = await filing();
+    await w.step();
+    atBar(w, "Before. Also blue Dark mode", null);
+    w.engine.tickets.set(10, "awaiting_approval");
+    await wait(7_000);
     await w.select(10);
     await w.does("sendBack");
     atBar(w, "", "#10");
+  });
+
+  test("is set aside when GitHub refuses, and what was typed for the ticket is not", async () => {
+    const w = await filing();
+    w.engine.refuse.add("Smaller");
+    await w.step();
+    atBar(w, "Also blue", "#10");
+    await w.press({ do: "send" });
+    expect(w.engine.sent("alfredSend")).toMatchObject([{ text: "Also blue" }]);
+    await wait(1_000);
+    await leave(w);
+    atBar(w, "Before. Dark mode Smaller\nAlso blue", null);
+  });
+});
+
+describe("when the answer to a cancel is lost", () => {
+  test.each([
+    ["Cancel", cancel],
+    ["the chip's x", leave],
+    ["Undo", (w: Window) => w.does("undo")],
+  ])("with %s, the words are back once it shows that he took it", async (_, end) => {
+    const w = await changing();
+    lose(w, "alfredCancel");
+    await end(w);
+    await wait(2_000);
+    expect(w.engine.state.phase).toBe("cancelled");
+    atBar(w, "Before. Smaller", null);
+    expect(w.engine.unsentWords).toBe("Before. Smaller");
+    await wait(5_000);
+    expect(w.engine.tickets.get(10)).toBe("awaiting_approval");
+  });
+
+  test("so are a new request's", async () => {
+    const w = await coreWindow(10);
+    await w.say("Smaller");
+    lose(w, "alfredCancel");
     await cancel(w);
-    expect(w.view().bar.text).toBe("Before. Since. And a new thought");
+    await cancel(w); // refused, as it was cancelled the first time
+    atBar(w, "Smaller", null);
+    await wait(2_000);
+    atBar(w, "Smaller", null);
+  });
+
+  test("so is what was said to change the drafts, and then the rest", async () => {
+    const w = await changing(smaller());
+    await w.step();
+    await w.say("Bluer");
+    lose(w, "alfredCancel");
+    await cancel(w);
+    await wait(2_000);
+    atBar(w, "Bluer", "#10");
+    lose(w, "alfredCancel");
+    await cancel(w);
+    await wait(2_000);
+    atBar(w, "Before. Smaller\nBluer", null);
+  });
+
+  test("so is all of it when the x's second cancel is the one lost", async () => {
+    const w = await changing(smaller());
+    await w.step();
+    await w.say("Bluer");
+    const real = w.engine.alfredCancel.bind(w.engine);
+    w.engine.alfredCancel = async (body) => {
+      w.engine.alfredCancel = real;
+      lose(w, "alfredCancel");
+      return real(body);
+    };
+    await leave(w);
+    await wait(2_000);
+    expect(w.engine.state.phase).toBe("cancelled");
+    atBar(w, "Before. Smaller\nBluer", null);
+  });
+
+  test("a cancel he never got gives nothing back, and the change goes on", async () => {
+    const w = await changing(smaller());
+    lose(w, "alfredCancel", "misses");
+    await cancel(w);
+    await w.step();
+    atBar(w, "", "#10");
+    await w.press({ do: "file" });
+    await w.step();
+    atBar(w, "Before.", null);
+    expect(w.engine.unsentWords).toBe("Before.");
+    await cancel(w);
+    await w.say("Another");
+    await wait(2_000);
+    expect(w.engine.unsentWords).toBe("");
+  });
+
+  test("they don't go into the change to another ticket sent since", async () => {
+    const w = await changing({ fail: "No network." });
+    await w.step();
+    await w.select(11);
+    lose(w, "alfredCancel");
+    await cancel(w);
+    await w.does("sendBack");
+    await w.say("Greener");
+    await wait(2_000);
+    atBar(w, "", "#11");
+    await cancel(w);
+    for (const words of ["Before.", "Smaller", "Greener"])
+      expect(w.view().bar.text.split(words)).toHaveLength(2);
+  });
+
+  test("a window opened again before the answer gives them back once", async () => {
+    const w = await changing();
+    lose(w, "alfredCancel", "is slow");
+    await cancel(w);
+    const again = await reopened(w);
+    atBar(again, "Smaller\nBefore.", null);
+    expect(again.engine.unsentWords).toBe("Smaller\nBefore.");
+    atBar(await reopened(again), "Smaller\nBefore.", null);
+  });
+});
+
+describe("a change whose answer was lost is not there twice", () => {
+  test("when Send is pressed again before the next read", async () => {
+    const w = await leftUnheard();
+    await w.press({ do: "send" });
+    atBar(w, "", "#10");
+    expect(w.engine.unsentWords).toBe("Before.");
+  });
+
+  test("nor when that second send is lost too", async () => {
+    const w = await leftUnheard();
+    lose(w, "alfredSend", "misses");
+    await w.press({ do: "send" });
+    await wait(1_000);
+    atBar(w, "", "#10");
+    expect(w.engine.unsentWords).toBe("Before.");
+  });
+
+  test("when the user types on and sends another ticket back", async () => {
+    const w = await leftUnheard();
+    await type(w, "Before. Smaller Later.");
+    await w.select(11);
+    await w.does("sendBack");
+    await wait(1_000);
+    atBar(w, "", "#10");
+    expect(w.engine.unsentWords).toBe("Before. Later.");
+  });
+
+  test("and one that never arrived isn't taken for the next one that did", async () => {
+    const w = await sentBack();
+    lose(w, "alfredRevise", "misses");
+    await w.say("Smaller");
+    await cancel(w);
+    await w.does("change");
+    loseChange(w);
+    await w.say("Bluer");
+    await wait(1_000);
+    atBar(w, "", "#10");
+    expect(w.engine.unsentWords).toBe("Before. Smaller");
+  });
+
+  test("nor a request with a tab in it, which the engine makes a space", async () => {
+    const w = await coreWindow(10);
+    lose(w, "alfredSend");
+    await w.say("Much\tsmaller");
+    const [said] = w.engine.state.messages;
+    const messages = said ? [{ ...said, text: "Much smaller" }] : [];
+    w.engine.state = { ...w.engine.state, messages };
+    await wait(1_000);
+    atBar(w, "", null);
+  });
+
+  test.each(["takes", "is slow"] as const)("over a restart, when the engine %s", async (how) => {
+    const w = await sentBack();
+    lose(w, "alfredRevise", how);
+    await w.say("Smaller");
+    const again = await reopened(w);
+    atBar(again, "", "#10");
+    expect(again.engine.unsentWords).toBe("Before.");
+  });
+
+  test("nor is a new request, over a restart", async () => {
+    const w = await coreWindow(10);
+    lose(w, "alfredSend", "is slow");
+    await w.say("Smaller");
+    atBar(await reopened(w), "", null);
+    expect(w.engine.unsentWords).toBe("");
+  });
+
+  test("but one that never arrived is back after a restart, as plain words", async () => {
+    const w = await sentBack();
+    lose(w, "alfredRevise", "misses");
+    await w.say("Smaller");
+    const again = await reopened(w);
+    atBar(again, "Before. Smaller", null);
+    expect(again.engine.unsentWords).toBe("Before. Smaller");
   });
 });
 
@@ -367,6 +598,26 @@ describe("over a restart", () => {
     expect(again.engine.unsentWords).toBe("Before.");
   });
 
+  test.each([
+    "one\u001ftwo\u001fthree",
+    ' {"is":"istack-unsent-words"}\n',
+    '{"a":1}',
+    "null",
+    "[1]",
+  ])("%j comes back whole, in the bar and set aside", async (odd) => {
+    const w = await coreWindow(10);
+    await type(w, odd);
+    const again = await reopened(w);
+    atBar(again, odd, null);
+    await again.does("sendBack");
+    again.engine.replies = [smaller()];
+    await again.say("Smaller");
+    await type(again, odd);
+    const third = await reopened(again);
+    atBar(third, odd, "#10");
+    expect(unpack(third.engine.unsentWords).pieces.map((one) => one.text)).toEqual([odd, odd]);
+  });
+
   test("a question's words, with nothing under way, are all in the bar", async () => {
     const w = await openWith("Before. Since.", 10);
     atBar(w, "Before. Since.", null);
@@ -385,10 +636,23 @@ function chances(seed: number) {
 /** The words in `text`, each of which this test types once only. */
 const wordsIn = (text: string) => text.match(/w\d+/g) ?? [];
 
-/** What the user, Alfred and the network can do next. */
+const LOST: Route[] = ["alfredSend", "alfredRevise", "alfredRevise", "alfredCancel"];
+
+/** The app is closed before the answer to `press` comes, and opened again. */
+async function closedDuring(w: Window, route: Route, press: (w: Window) => unknown) {
+  const { engine } = w;
+  const real = engine[route];
+  lose(w, route, "is slow");
+  await press(w);
+  Object.assign(engine, { [route]: real }); // when nothing was sent
+  return reopened(w);
+}
+const send = (w: Window) => w.press({ do: "send" });
+
+/** What the user, Alfred and the network can do next; an opened window takes the place of the last. */
 const MOVES: ((w: Window, chance: (n: number) => number) => unknown)[] = [
-  (w) => w.press({ do: "send" }),
-  (w) => w.press({ do: "send" }),
+  send,
+  send,
   cancel,
   leave,
   (w) => w.press({ do: "file" }),
@@ -400,23 +664,33 @@ const MOVES: ((w: Window, chance: (n: number) => number) => unknown)[] = [
   (w) => w.does("change"),
   (w) => w.does("undo"),
   (w) => w.does("tryAgain"),
-  (w) => loseChange(w),
-  (w) => loseChange(w, false),
-  (w) => w.step(),
+  (w, chance) => lose(w, LOST[chance(4)] ?? "alfredSend"),
+  (w, chance) => lose(w, LOST[chance(4)] ?? "alfredSend", "misses"),
+  (w) => w.engine.refuse.add("One"),
+  (w) => w.engine.step(),
   (w, chance) => {
     const number = w.engine.state.revises?.number ?? null;
     const replies = [{ ask: "Which?" }, { fail: "No." }, { drafts: [draft("One", { number })] }];
     w.engine.replies = replies.slice(chance(3)).slice(0, 1);
-    return w.step();
+    return w.engine.step();
   },
+  reopened,
+  (w) => closedDuring(w, "alfredCancel", cancel),
+  (w) => closedDuring(w, w.view().bar.changing ? "alfredRevise" : "alfredSend", send),
 ];
 
-/** Follows each word from the key press on, and checks after every move that it is where it should be. */
+const isWindow = (made: unknown): made is Window =>
+  typeof made === "object" && made !== null && "engine" in made;
+
+const keptBy = ({ engine }: Window) => join(unpack(engine.unsentWords).pieces);
+
+/** Follows each word from the key press on, and checks that it is where it should be. */
 class Ledger {
-  /** The ticket on the chip when each word was typed. */
+  /** The ticket on the chip when each word was typed; none once that ticket is asked about anew. */
   typedFor = new Map<string, string | null | undefined>();
   /** The words of requests that are over: another request takes their place. */
   #spent = new Set<string>();
+  #asked = "";
 
   type(w: Window) {
     const word = `w${this.typedFor.size}`;
@@ -424,17 +698,38 @@ class Ledger {
     return type(w, `${w.view().bar.text} ${word}`.trim());
   }
 
+  /** After every move, however soon the next one comes. */
+  note(w: Window): void {
+    const { state } = w.engine;
+    if (["filed", "failed"].includes(state.phase)) this.#over(w);
+    this.#askedAnew(w);
+    if (state.revises && state.phase !== "cancelled")
+      this.#onlyFor(`#${state.revises.number}`, saidIn(w), JSON.stringify(state));
+  }
+
+  #over(w: Window): void {
+    for (const word of saidIn(w)) this.#spent.add(word);
+  }
+
+  /** Nothing typed before a question about a ticket is for that ticket. */
+  #askedAnew(w: Window): void {
+    const { id = "" } = w.view().alfred.messages[0] ?? {};
+    const asked = id.startsWith("revise:") ? id : "";
+    if (asked && asked !== this.#asked)
+      for (const word of wordsIn(keptBy(w))) this.typedFor.set(word, null);
+    this.#asked = asked;
+  }
+
+  /** Once the window has read where he stands. */
   check(w: Window, trail: string): void {
     const { state, unsentWords } = w.engine;
     const { bar } = w.view();
     const at = `${trail}: "${unsentWords}" ${state.phase}`;
-    const said = state.messages.flatMap(({ from, text }) => (from === "user" ? wordsIn(text) : []));
     const givenBack = state.phase === "cancelled" && !state.filed.length;
-    this.#onePlace(wordsIn(unsentWords), givenBack ? [] : said, at);
-    if (OVER.includes(state.phase) && !givenBack) for (const word of said) this.#spent.add(word);
+    if (state.phase === "cancelled" && !givenBack) this.#over(w);
+    this.#onePlace(wordsIn(keptBy(w)), givenBack ? [] : saidIn(w), at);
     // With no ticket at the bar, nothing is hidden.
-    if (!bar.changing && state.phase !== "filing") expect(bar.text, at).toBe(unsentWords);
-    if (state.revises) this.#onlyFor(`#${state.revises.number}`, said, at);
+    if (!bar.changing && state.phase !== "filing") expect(bar.text, at).toBe(keptBy(w));
   }
 
   #onePlace(kept: string[], said: string[], at: string): void {
@@ -451,9 +746,12 @@ class Ledger {
     expect(others, `sent to ${ticket}, ${at}`).toEqual([]);
   }
 }
-const OVER = ["filed", "failed", "cancelled"];
 
-test.each(Array.from({ length: 60 }, (_, i) => i + 1))(
+/** The words of the request he is on, or was last. */
+const saidIn = ({ engine }: Window) =>
+  engine.state.messages.flatMap(({ from, text }) => (from === "user" ? wordsIn(text) : []));
+
+test.each(Array.from({ length: 100 }, (_, i) => i + 1))(
   "whatever happens, each word is in one place, and in no ticket it wasn't typed for (%i)",
   async (seed) => {
     const chance = chances(seed * 7_919);
@@ -463,10 +761,12 @@ test.each(Array.from({ length: 60 }, (_, i) => i + 1))(
     for (let turn = 0; turn < 60; turn++) {
       const move = chance(MOVES.length + 8);
       trail.push(move);
-      if (move === MOVES.length) w = await reopened(w);
-      else if (move > MOVES.length) await ledger.type(w);
-      else await MOVES[move]?.(w, chance);
+      const made = move < MOVES.length ? await MOVES[move]?.(w, chance) : await ledger.type(w);
+      if (isWindow(made)) w = made;
+      ledger.note(w);
+      if (chance(2)) continue; // the next move comes before the next read
       await wait(1_000);
+      ledger.note(w);
       ledger.check(w, trail.join(" "));
     }
   },
