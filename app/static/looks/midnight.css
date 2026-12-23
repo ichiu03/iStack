@@ -995,6 +995,9 @@
 [data-look="midnight"] .sheet-body:has(+ .sheet-foot) {
   padding-bottom: 8px;
 }
+[data-look="midnight"] .draft {
+  scroll-margin-top: 6px;
+}
 [data-look="midnight"] .tail {
   display: flex;
   flex-direction: column-reverse;

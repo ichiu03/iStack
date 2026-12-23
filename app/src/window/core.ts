@@ -14,6 +14,7 @@ import {
   reveal,
   SELECTED,
   type Shortcut,
+  toTop,
 } from "./core-focus.ts";
 import { plainLog } from "./core-names.ts";
 import { reportPart } from "./core-report.ts";
@@ -84,7 +85,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const view: View = buildView(state, alfred.view(), Date.now());
     render(root, looks[state.look].render(view, act));
     measureBar();
+    openOnDrafts(view);
     focus.restore();
+  }
+
+  let drafts = "";
+  /** New drafts in the chat start at the first, after however long a talk; then the user scrolls. */
+  function openOnDrafts({ panel, alfred: { drafts: all } }: View): void {
+    const shown = panel === "alfred" && all.length ? JSON.stringify(all) : "";
+    if (shown && shown !== drafts) toTop(byTestId(IDS.draft));
+    drafts = shown;
   }
 
   // --- Reading

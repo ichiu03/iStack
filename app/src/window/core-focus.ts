@@ -50,6 +50,10 @@ export interface Focus {
 export const reveal = (selector: string): void =>
   document.querySelector(selector)?.scrollIntoView({ block: "nearest", inline: "nearest" });
 
+/** Scrolls what `selector` finds to the top of its scroller, however much came before it. */
+export const toTop = (selector: string): void =>
+  document.querySelector(selector)?.scrollIntoView({ block: "start" });
+
 /**
  * Tells the styles how much taller the bar is than with one line, as `--bar-more`: what lies over the
  * bar moves up by that. Set from script, which the window's CSP allows, unlike a style attribute.
