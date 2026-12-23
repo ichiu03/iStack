@@ -26,12 +26,24 @@ function checked({ run }: BoardTicket, page: EvidencePage | null): string | null
   return short ? `Its review passed, but ${short}.` : `${PASSED}.`;
 }
 
-/** Null unless the ticket is ready to check. The pull request's title is what its run says it did. */
+const bare = (title: string) => title.trim().replace(/\.$/, "");
+
+/**
+ * What its run says it did: the pull request's title, unless the ticket or the description says the
+ * same, and what the description says changed.
+ */
+function did({ title: asked }: BoardTicket, page: EvidencePage | null): string[] {
+  const title = bare(page?.pr?.title ?? "");
+  const changed = page?.pr?.changed ?? "";
+  const known =
+    !title || title === bare(asked) || changed.toLowerCase().includes(title.toLowerCase());
+  return [known ? "" : `${title}.`, changed];
+}
+
+/** Null unless the ticket is ready to check. */
 export function finished(ticket: BoardTicket, state: State): string | null {
   if (ticket.category !== "ready") return null;
   const page = proofOf(state, ticket)?.page ?? null;
-  const title = page?.pr?.title.trim().replace(/\.$/, "");
-  const did = title && title !== ticket.title ? `${title}.` : null;
-  const words = [did, checked(ticket, page)].filter((one) => one !== null).join(" ");
+  const words = [...did(ticket, page), checked(ticket, page)].filter(Boolean).join(" ");
   return words ? plainText(state, words) : null;
 }

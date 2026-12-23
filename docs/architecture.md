@@ -54,12 +54,13 @@ process calls the engine.
   from gh and git), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
   below. Done check: `done-check.ts` (the rules, pure), `plain.ts` (makes PR and reviewer text plain),
   `facts.ts` (reads the PR, ticket, CI, guard and proof comment through gh), `markdown.ts` (the
-  ticket's goal, reasoning and done criteria, and the PR body's proof rows), `verdict.ts` (reads a review verdict
+  ticket's goal, reasoning and done criteria, and the PR body's proof rows), `prose.ts` (the body's own
+  words as plain sentences, also for `engine/src/try/`), `verdict.ts` (reads a review verdict
   through `result.ts`'s schema), `done-cli.ts`. It imports `ci/proof-comment.ts`'s constants and
   run filter, so both read CI the same way.
 - `engine/src/try/`: `node engine/src/try/cli.ts --pr <n>`, one command to try a pull request.
   `pull.ts` (which ones it takes), `app.ts` (the copy, its environment, opening and deleting it),
-  `page.ts`, `prose.ts`, `pictures.ts` and `notes.ts` (the page). See "Trying a pull request" below.
+  `page.ts`, `pictures.ts` and `notes.ts` (the page). See "Trying a pull request" below.
 - `engine/src/alfred/`: Alfred, the intake agent, for the app. `alfred.ts` (`Alfred`: his requests,
   limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
@@ -202,8 +203,12 @@ process calls the engine.
     Ready to check comes first while it has tickets (`shownOrder` in `core-view.ts`); J and K follow
     what is on screen, and what opens by itself is still the first that needs a yes. A group's heading
     is a button to its first ticket (`looks/group-parts.ts`), or plain text while it has none.
-  - A ticket that is ready to check says what was done (`core-finished.ts`): its PR's title, and
-    whether its checks and review passed or what isn't proven, from the proof page the window reads.
+  - A ticket that is ready to check says what was done (`core-finished.ts`): its PR's title unless it
+    is the ticket's, what the PR's description says changed, and whether its checks and review passed
+    or what isn't proven, from the proof page the window reads. The description's words are its first
+    sentence or two of "Summary" or "What and why" (`changedWords` in `engine/src/review/prose.ts`):
+    the engine sends text only, no markup or address, and none when even the first is over 300
+    characters.
   - The look: `GET`/`PUT /settings/look`.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
