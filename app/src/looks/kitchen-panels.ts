@@ -15,7 +15,7 @@ import {
   type SettingsView,
   type View,
 } from "../window/view.ts";
-import { changing } from "./alfred-parts.ts";
+import { changing, filedNews, withTickets } from "./alfred-parts.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
@@ -65,6 +65,7 @@ export function drawBar(view: View, act: Act): VNode {
       },
       icon("settings"),
     ),
+    filedNews(view, act, "k-filed"),
     dictate.hint !== null &&
       h("p", { "data-testid": IDS.dictateHint, class: "k-hint" }, dictate.hint),
   );
@@ -169,12 +170,15 @@ function drawMessage({ id, from, text }: AlfredView["messages"][number]): VNode 
 function drawAnswers(alfred: AlfredView, act: Act): VNode {
   const { phase, status, error, choices: answers, canFile, fileLabel, publicNote } = alfred;
   // Every one has a key: a refresh must never turn a focused Cancel into "File it".
-  const line = (testid: string, text: string | null, more: Props) =>
+  const line = (testid: string, text: Child, more: Props) =>
     text !== null && h("p", { key: testid, "data-testid": testid, ...more }, text);
   return h(
     "div",
     { key: "answers", class: "k-answers", "data-phase": phase },
-    line(IDS.alfredStatus, status, { class: "k-alfred-status", role: "status" }),
+    line(IDS.alfredStatus, status && withTickets(status, alfred.filed ?? [], act), {
+      class: "k-alfred-status",
+      role: "status",
+    }),
     line(IDS.alfredError, error, { class: "k-error", role: "alert" }),
     line(IDS.publicNote, publicNote, { class: "k-public" }),
     answers.map((choice) =>

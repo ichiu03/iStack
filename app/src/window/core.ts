@@ -52,6 +52,8 @@ const SENT_BACK_MS = 6_000;
 const PROOF_MS = 60_000;
 /** How long A and S wait when another ticket took the place of the one on show. */
 const UNREAD_MS = 1_000;
+/** A new ticket that takes longer to come doesn't take the place of the one on show any more. */
+const ARRIVING_MS = 30_000;
 /** After this many failed reads in a row, the engine isn't coming back by itself. */
 const STOPPED_AFTER = 5;
 
@@ -66,7 +68,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       else if (state.panel === "alfred") showPanel(null);
       else dropChat();
     },
-    filed: () => sync(),
+    filed: (first) => {
+      if (first !== null) leaveFor(first);
+      sync();
+    },
     putBack: (ticket) => putBack(idOf(ticket)),
   });
 
@@ -94,6 +99,28 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     if (was) noteSwap(was, left === "gone");
     // From the first check of GitHub on, the ticket on show stays when others come before it.
     if (left === "gone" || state.sync.at || state.sync.error) pin();
+    arrive();
+  }
+
+  /** Shows the ticket just filed once the board has it, unless Alfred asks about another. */
+  function arrive(): void {
+    const { number, until } = state.arriving ?? {};
+    const ticket = state.board?.tickets.find((one) => one.number === number);
+    if (!ticket || !until) return;
+    if (Date.now() < until && !alfred.asks()) {
+      select(idOf(ticket));
+      swapped = Date.now();
+    }
+    state.arriving = null;
+  }
+
+  /** Closes the chat, and shows the ticket filed as `number`, now or as soon as the board has it. */
+  function leaveFor(number: number): void {
+    Object.assign(back, OPENER); // the bar: what the chat was opened for is done
+    if (state.panel === "alfred") showPanel(null);
+    else dropChat();
+    state.arriving = { number, until: Date.now() + ARRIVING_MS };
+    arrive();
   }
 
   /** Holds A and S when another ticket took the place of `was`, and says so when that is gone. */
@@ -316,7 +343,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const asked = alfred.asks();
     if (asked && idOf(asked) !== id) alfred.leaveQuestion(true);
     if (id !== state.selected) Object.assign(state, { whyOpen: false, log: "Loading…" });
-    state.selected = id;
+    Object.assign(state, { selected: id, arriving: null });
     swapped = 0;
     draw();
     const ticket = selectedTicket(state);
@@ -520,6 +547,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       select(ticket);
       back.report = SELECTED;
       showPanel(null);
+    },
+    showFiled: ({ number }) => {
+      leaveFor(number);
+      focus.to(SELECTED);
     },
     openLink: ({ link }) => window.open(link), // main opens only what it knows the engine gave
     resumeReviews,

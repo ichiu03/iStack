@@ -1368,6 +1368,25 @@
   color: #56547a;
   opacity: 1;
 }
+/* Which tickets were just filed, over the bar; a number leads to its ticket. */
+[data-look="arcade"] .arc-filed {
+  position: absolute;
+  left: 12px;
+  bottom: calc(100% + 11px);
+  width: max-content;
+  max-width: 400px;
+  padding: 5px 14px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: var(--paper);
+  font-size: 15px;
+  line-height: 21px;
+}
+[data-look="arcade"] .to-ticket {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 /* Which ticket the words go to, and a way out of it. */
 [data-look="arcade"] .arc-changing {
   flex: none;

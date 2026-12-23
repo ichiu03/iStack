@@ -52,8 +52,11 @@ export interface AlfredHost {
   changed(): void;
   /** Opens or closes Alfred's panel; one that waits under another panel goes too. */
   showPanel(open: boolean): void;
-  /** Tickets were filed or changed: the core syncs, so they appear on their own. */
-  filed(): void;
+  /**
+   * Tickets were filed or changed: the core syncs, so they appear on their own. `first` is the first
+   * of the new ones once he is done: the core leaves the chat for it. Null for any other.
+   */
+  filed(first: number | null): void;
   /** Nothing came of sending this ticket back: the core puts it back as it was. */
   putBack?(ticket: TicketKey): void;
 }
@@ -89,7 +92,7 @@ export function alfredPart(host: AlfredHost): AlfredPart {
   const { bridge } = host;
   const now: Now = {
     ...{ text: "", state: null, pending: null, cancelling: false, revising: null, next: null },
-    ...{ trouble: null, away: null, hint: null, unread: false },
+    ...{ trouble: null, away: null, hint: null, unread: false, news: false },
   };
   /** What the user was last shown. */
   let seen: AlfredState | null = null;
@@ -102,6 +105,7 @@ export function alfredPart(host: AlfredHost): AlfredPart {
   /** A second press of Cancel, meant for the change it stopped, must not drop the drafts too. */
   let keptUntil = 0;
   let unreadFor: ReturnType<typeof setTimeout> | undefined;
+  let newsFor: ReturnType<typeof setTimeout> | undefined;
   /** Counts the writes, so a read can tell that one began after it. */
   let writes = 0;
   let reading: Promise<void> | null = null;
@@ -160,7 +164,19 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     const all = toldOf(state);
     if (all.filed <= told.filed && (!all.ended || told.ended)) return;
     told = all;
-    host.filed();
+    const first = firstNew(state);
+    if (first !== null) sayFiled();
+    host.filed(first);
+  }
+
+  /** The bar says for a while which tickets are new, as the chat that says it closes. */
+  function sayFiled(): void {
+    now.news = true;
+    clearTimeout(newsFor);
+    newsFor = setTimeout(() => {
+      now.news = false;
+      host.changed();
+    }, NEWS_MS);
   }
 
   /** Reads where he stands, unless a write overtakes it. */
@@ -192,6 +208,7 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     writes += 1;
     now.pending = kind;
     now.trouble = null;
+    now.news = false;
     const saw = seen;
     host.changed();
     try {
@@ -484,6 +501,9 @@ export function alfredPart(host: AlfredHost): AlfredPart {
 /** Their buttons often go once pressed, and the next key would press another: the caret goes back. */
 const THEN_TYPE: Intent["do"][] = ["send", "answer", "file", "cancelAlfred", "leaveChange"];
 
+/** How long the bar says which tickets were filed. */
+const NEWS_MS = 10_000;
+
 /** How long File it waits when other drafts took the place of the ones on screen. */
 const UNREAD_MS = 1000;
 
@@ -513,6 +533,10 @@ function rest(text: string, sent: string): string {
 const toldOf = ({ request, phase, filed }: AlfredState) => ({
   ...{ request, filed: filed.length, ended: phase === "filed" },
 });
+
+/** The first of the new tickets in a request that has ended with all of them filed. */
+const firstNew = ({ phase, revises, filed }: AlfredState): number | null =>
+  phase === "filed" && !revises ? (filed[0] ?? null) : null;
 
 /** What the user types or dictates goes to the focused field; a press on a button took focus there. */
 function focusBar(): void {

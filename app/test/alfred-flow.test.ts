@@ -162,3 +162,76 @@ describe("after a press, the caret is back in the bar's field", () => {
     }
   });
 });
+
+describe("once his tickets are filed", () => {
+  /** Alfred files `titles` on a window whose tickets are #10 and #11. */
+  async function filed(...titles: string[]) {
+    const w = await coreWindow(10, 11);
+    await w.select(11);
+    let next = 20;
+    w.engine.write = async () => {
+      w.engine.tickets.set(next, "new"); // on GitHub, for the next check to bring
+      return next++;
+    };
+    w.engine.replies = [{ drafts: titles.map((title) => draft(title)) }];
+    await w.say("Make search and menus fast");
+    await w.step();
+    await w.press({ do: "file" });
+    return w;
+  }
+
+  test("the chat closes, the first new one is on show, and the bar says which", async () => {
+    const w = await filed("Fast search", "Fast menus");
+    expect(w.view().panel).toBe("alfred"); // until he is done
+    w.engine.offline = "no network"; // GitHub's check comes later
+    await w.step();
+    expect(w.view().panel).toBeNull();
+    expect(bar(w)).toBe(true);
+    const news = { text: "2 tickets filed: #20, #21", numbers: [20, 21] };
+    expect(w.view().bar.filed).toEqual(news);
+    expect(w.view().ticket?.id).toBe(idOf(11)); // the board hasn't it yet
+    w.engine.offline = null;
+    await w.press({ do: "syncNow" });
+    expect(w.view().ticket?.id).toBe(idOf(20));
+    await w.key("a"); // meant for the one that was on show
+    expect(w.engine.writes).toEqual([]);
+
+    await w.press({ do: "panel", panel: "alfred" });
+    expect(w.view().bar.filed).toBeNull(); // the chat says it
+    expect(w.view().alfred).toMatchObject({ status: news.text, filed: [20, 21] });
+    await w.press({ do: "showFiled", number: 21 });
+    expect([w.view().panel, w.view().ticket?.id]).toEqual([null, idOf(21)]);
+    expect(w.has(IDS.card)).toBe(true);
+    await wait(12_000);
+    expect(w.view().bar.filed).toBeNull();
+  });
+
+  test("a ticket the user has turned to since stays on show", async () => {
+    const w = await filed("Fast search");
+    w.engine.offline = "no network";
+    await w.step();
+    await w.select(10);
+    w.engine.offline = null;
+    await w.press({ do: "syncNow" });
+    expect(w.view().ticket?.id).toBe(idOf(10));
+  });
+
+  test("a failure part-way keeps the chat and its drafts open", async () => {
+    const w = await filed("Fast search", "Fast menus");
+    w.engine.refuse.add("Fast menus");
+    await w.step();
+    expect(w.view().panel).toBe("alfred");
+    expect(w.view().alfred).toMatchObject({ filed: [20], canFile: true });
+    expect(w.view().ticket?.id).toBe(idOf(11));
+  });
+
+  test("a ticket that waits to be asked about comes next, and isn't covered by the new one", async () => {
+    const w = await filed("Fast search");
+    await w.does("sendBack");
+    expect(w.view().bar.changing).toBeNull();
+    await w.step();
+    await wait(1_000);
+    expect(w.view()).toMatchObject({ panel: "alfred", bar: { changing: "#11" } });
+    expect(w.view().ticket?.id).toBe(idOf(11));
+  });
+});

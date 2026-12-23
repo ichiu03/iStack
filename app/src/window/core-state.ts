@@ -60,6 +60,8 @@ export interface State {
   board: Board | null;
   /** The ticket the user chose, by `idOf`; the view falls back to the first when it is gone. */
   selected: string | null;
+  /** A ticket just filed: it is shown when the board first has it, unless that takes too long. */
+  arriving: { number: number; until: number } | null;
   panel: Panel | null;
   /** Alfred's chat was open when another panel took its place: it shows again when that is closed. */
   chatUnder: boolean;
@@ -94,7 +96,7 @@ export interface State {
 
 export const firstState = (): State => ({
   ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false },
-  chatUnder: false,
+  ...{ chatUnder: false, arriving: null },
   status: { state: "connecting", text: "Connecting to the engine…" },
   ...{
     held: new Map(),

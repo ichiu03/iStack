@@ -10,7 +10,7 @@ import {
   type Panel,
   type View,
 } from "../window/view.ts";
-import { changing } from "./alfred-parts.ts";
+import { changing, filedNews } from "./alfred-parts.ts";
 import { dial, icon, light } from "./midnight-art.ts";
 import { page, sheet } from "./midnight-panels.ts";
 import { button } from "./midnight-parts.ts";
@@ -189,6 +189,7 @@ const bar = (all: View, act: Act): VNode => {
       },
       icon("sliders"),
     ),
+    filedNews(all, act, "filed-news"),
     view.dictate.hint !== null &&
       h(
         "p",

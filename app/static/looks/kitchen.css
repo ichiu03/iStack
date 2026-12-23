@@ -1167,6 +1167,27 @@
 [data-look="kitchen"] .k-alfred-button:hover {
   background: #ffc659;
 }
+/* Which tickets were just filed, over the bar; a number leads to its ticket. */
+[data-look="kitchen"] .k-filed {
+  position: absolute;
+  left: 12px;
+  bottom: calc(100% + 11px);
+  width: max-content;
+  max-width: 400px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  background: #1c1512;
+  color: #fffaf0;
+  font-size: 16px;
+  line-height: 22px;
+}
+[data-look="kitchen"] .to-ticket {
+  padding: 0 2px;
+  background: transparent;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 /* Which ticket the words go to, and a way out of it. */
 [data-look="kitchen"] .k-changing {
   flex: none;

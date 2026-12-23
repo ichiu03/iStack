@@ -57,7 +57,9 @@ export type Intent =
   | { do: "file" }
   | { do: "cancelAlfred" }
   /** The chip's x: what is typed next is no longer about the ticket it names. */
-  | { do: "leaveChange" };
+  | { do: "leaveChange" }
+  /** Leaves the chat for a ticket he filed. */
+  | { do: "showFiled"; number: number };
 
 /** What the core does for each intent. */
 export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
@@ -193,6 +195,8 @@ export interface BarView {
   dictate: { label: string; hint: string | null };
   /** "#12": the ticket that what is typed now goes to change; null or left out for none. */
   changing?: string | null;
+  /** The new tickets, for a while after the chat has closed on them; null or left out for none. */
+  filed?: { text: string; numbers: number[] } | null;
 }
 
 export interface AlfredView {
@@ -210,6 +214,8 @@ export interface AlfredView {
   /** "This repo is public: anyone can read these tickets."; null when it isn't. */
   publicNote: string | null;
   canCancel: boolean;
+  /** The tickets he filed or changed: their numbers in `status` are buttons to them. */
+  filed?: number[];
 }
 
 export interface DraftView {
@@ -398,7 +404,10 @@ export const IDS = {
   /** Reopens Alfred's panel; shown whenever his phase isn't "idle". */
   openAlfred: "open-alfred",
   message: "alfred-message",
+  /** In the panel; and by the bar, with the panel closed, while the bar has `filed`. */
   alfredStatus: "alfred-status",
+  /** In it, with `data-id`: a button to a ticket he filed. */
+  filedTicket: "alfred-filed-ticket",
   answer: "alfred-choice",
   draft: "alfred-draft",
   alfredError: "alfred-error",
