@@ -235,3 +235,11 @@ describe("once his tickets are filed", () => {
     expect(w.view().ticket?.id).toBe(idOf(11));
   });
 });
+
+test("Check GitHub now says beside its button what came of it", async () => {
+  const w = await coreWindow(10);
+  expect(w.view().settings.synced).toBe("Checked GitHub just now");
+  w.engine.offline = "no network";
+  await w.press({ do: "syncNow" });
+  expect(w.view().settings.synced).toBe("Couldn't check GitHub: no network");
+});

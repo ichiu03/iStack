@@ -67,6 +67,7 @@ function ago(ms: number): string {
 
 function synced({ sync }: State, now: number): string {
   if (sync.running) return "Checking GitHub…";
+  if (sync.error) return `Couldn't check GitHub: ${sync.error}`;
   return sync.at === null ? "Not checked yet" : `Checked GitHub ${ago(now - sync.at)}`;
 }
 
