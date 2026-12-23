@@ -118,14 +118,14 @@ function why(ticket: BoardTicket, state: State): WhyView | null {
 
 function ticketView(ticket: BoardTicket, state: State, now: number): TicketView {
   const said = stand(ticket, state, now);
-  const { because, latest, note, spent = null, hasLog = false } = said;
+  const { because, calm = false, latest, note, spent = null, hasLog = false } = said;
   const { goal, reasoning, text } = ticket.brief; // the engine gives `text` when a section is missing
   return {
     ...{ id: idOf(ticket), number: `#${ticket.number}`, title: ticket.title },
     ...{ category: ticket.category, where: LABELS[ticket.category], goal, reasoning },
     ...{ done: doneRows(ticket, state), text },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
-    ...{ because, latest, note, model: modelLine(ticket), why: why(ticket, state) },
+    ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     ...{ spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
   };
 }

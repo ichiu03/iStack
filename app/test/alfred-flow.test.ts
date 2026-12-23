@@ -495,9 +495,11 @@ describe("a ticket the user sent back and left", () => {
   test("offers to put it back or to say what to change, and is no failure", async () => {
     const w = await coreWindow(10);
     await w.does("sendBack");
+    expect(w.view().ticket?.calm).toBe(true);
     await w.key("Escape");
     await wait(7_000);
     const { ticket, groups } = w.view();
+    expect(ticket?.calm).toBe(true);
     expect(ticket?.because).toBe("You sent this back. Put it back, or say what to change.");
     expect(ticket?.actions.map((one) => one.label)).toEqual(["Put it back", "Say what to change"]);
     expect(groups[0]?.cards[0]).toMatchObject({ tag: "Sent back", tone: "normal" });

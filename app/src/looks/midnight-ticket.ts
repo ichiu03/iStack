@@ -148,8 +148,8 @@ const top = (ticket: TicketView, act: Act): Child[] => [
   ticket.because !== null &&
     h(
       "div",
-      { class: "because" },
-      icon("stop"),
+      { class: ticket.calm ? "because calm" : "because" },
+      !ticket.calm && icon("stop"),
       h("p", { "data-testid": IDS.because }, ticket.because),
       ticket.hasLog && fullLog(act),
     ),

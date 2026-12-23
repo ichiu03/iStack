@@ -287,8 +287,8 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
       ticket.because &&
         h(
           "div",
-          { class: "arc-because" },
-          mark("bang"),
+          { class: ticket.calm ? "arc-because arc-calm" : "arc-because" },
+          !ticket.calm && mark("bang"),
           h("p", { "data-testid": IDS.because }, ticket.because),
           ticket.hasLog && fullLog(act),
         ),

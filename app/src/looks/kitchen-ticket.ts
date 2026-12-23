@@ -71,7 +71,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     because !== null &&
       h(
         "div",
-        { key: "because", class: "k-because" },
+        { key: "because", class: ticket.calm ? "k-because k-calm" : "k-because" },
         h("p", { "data-testid": IDS.because }, because),
         ticket.hasLog && openLog(act),
       ),

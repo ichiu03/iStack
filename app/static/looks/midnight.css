@@ -476,8 +476,8 @@
   color: var(--hue);
 }
 
-/* While it works, that is only what it waits for. */
-[data-look="midnight"] [data-category="working"] .because {
+/* While it works, that is only what it waits for; and what the user did themselves is no problem. */
+[data-look="midnight"] :is([data-category="working"] .because, .calm) {
   background: #1f3044;
   color: var(--ink);
 }

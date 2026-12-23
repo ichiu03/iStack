@@ -862,7 +862,7 @@
   color: #4d1207;
   font-weight: 600;
 }
-[data-look="kitchen"] [data-category="working"] .k-because {
+[data-look="kitchen"] :is([data-category="working"] .k-because, .k-calm) {
   border-color: #ffb52e;
   background: #fff0cd;
   color: #3d2800;

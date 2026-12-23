@@ -151,6 +151,16 @@ describe.each(LOOKS)("%s", (look) => {
     expect(drawn("waiting", { because: "Too big." }).by(IDS.openLog)).toEqual([]);
   });
 
+  it("says calmly why, without the mark of a problem, when it is the user's own doing", () => {
+    const box = (calm: boolean) => {
+      const { all, by } = drawn("waiting", { because: "You sent this back.", calm });
+      return all.find(({ children }) => children.includes(by(IDS.because)[0] ?? ""));
+    };
+    expect(box(false)?.props.class).not.toContain("calm");
+    expect(box(true)?.props.class).toContain("calm");
+    expect(box(true)?.children).toHaveLength(1); // the words alone
+  });
+
   it("shows time and money so far, and Stop", () => {
     const stop = { action: "stop", label: "Stop", main: false, key: null };
     const { by, press } = drawn("working", { spent: "4 min, $0.80 so far", actions: [stop] });

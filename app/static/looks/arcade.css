@@ -707,6 +707,9 @@
 [data-look="arcade"] .arc-finished {
   background: #dff5cd;
 }
+[data-look="arcade"] .arc-calm {
+  background: #e3f1ff;
+}
 [data-look="arcade"] .arc-because .arc-button {
   margin: -2px 0 -2px auto;
 }

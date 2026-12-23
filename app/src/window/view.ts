@@ -142,6 +142,8 @@ export interface TicketView {
   finished?: string | null;
   /** Why it stopped, or what it waits for; null otherwise. */
   because: string | null;
+  /** `because` is the user's own doing, so it is said as a note, not as a problem. */
+  calm?: boolean;
   /** "Opus 5.5, low effort"; null when no model is chosen. */
   model: string | null;
   why: WhyView | null;

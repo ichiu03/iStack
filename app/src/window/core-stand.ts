@@ -13,7 +13,7 @@ import { idOf, proofOf, type State } from "./core-state.ts";
 import type { ActionButton, Card, TicketAction, TicketView } from "./view.ts";
 
 type Said = Pick<Card, "line" | "tag" | "tone"> &
-  Pick<TicketView, "because" | "latest" | "note" | "spent" | "hasLog"> & {
+  Pick<TicketView, "because" | "calm" | "latest" | "note" | "spent" | "hasLog"> & {
     actions: TicketAction[];
     /** What the first button says instead of its own label. */
     mainLabel?: string;
@@ -81,6 +81,7 @@ function sentBack(ticket: BoardTicket, state: State, now: number): Said {
   return said("Sent back", {
     ...{ tag: "Sent back", note: undo ? "Sent back." : null },
     because: undo ? ticket.reason : "You sent this back. Put it back, or say what to change.",
+    calm: true,
     actions: [undo ? "undo" : "tryAgain", "change", ...openPr(ticket)],
     ...(!undo && { mainLabel: "Put it back" }),
   });

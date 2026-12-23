@@ -1355,8 +1355,9 @@ process calls the engine.
   ticket stays stopped with its own buttons. Two exceptions: Escape ends the question but leaves the
   ticket stopped with its Undo (`e2e/tickets.spec.ts` holds it to that), and a change whose answer
   was lost isn't undone, as Alfred may be at it.
-- A ticket sent back and left isn't marked as a problem: once the Undo time is over it offers "Put it
-  back" (the `tryAgain` action, which undoes the Send back) and "Say what to change" (`change`).
+- A ticket sent back and left isn't marked as a problem, in the list or on its page (`calm`): once the
+  Undo time is over it offers "Put it back" (the `tryAgain` action, which undoes the Send back) and
+  "Say what to change" (`change`).
 - After Send, a choice, File it, Cancel and the chip's x the caret goes back to the field: the pressed
   button is often gone, and the next key would press another.
 - When new tickets are filed the chat closes, the bar names them for 10 seconds, and the first is
