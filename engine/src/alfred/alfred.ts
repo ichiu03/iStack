@@ -361,7 +361,8 @@ export class Alfred {
       if (current?.id !== id) throw new Refusal(409, "that isn't Alfred's current request");
       const { phase } = current;
       const changing = phase === "thinking" && current.drafts.length > 0;
-      if (body.changing === true && !changing) return { was: null, now: current };
+      // Too late: he is done with it, and what came of it keeps its folder.
+      if (body.changing === true && !changing) return { was: null, now: null };
       if (!CANCELLABLE.includes(phase)) {
         throw new Refusal(409, `it is too late to cancel: ${phase}`);
       }
@@ -370,8 +371,8 @@ export class Alfred {
       return { was: current.work, now };
     });
     if (was) this.#running.get(was)?.abort.abort();
-    else if (now.dir) await this.#remove(now.id, now.dir);
-    if (now.work) this.#begin(now, FILING_MS, (signal) => this.#tidy(now, signal));
+    else if (now?.dir) await this.#remove(now.id, now.dir);
+    if (now?.work) this.#begin(now, FILING_MS, (signal) => this.#tidy(now, signal));
     return this.state();
   }
 
@@ -411,8 +412,8 @@ export class Alfred {
       if (!made) return null;
       const owner = { owner_pid: pid, owner_started: started };
       // The files kept while he waited for this answer are his again.
-      const kept = made.id === current?.id && current.copy ? current : { dir, copy: null };
-      const place = { dir: kept.dir, copy: kept.copy };
+      const kept = made.id === current?.id && current.copy && current.dir;
+      const place = kept ? { dir: kept, copy: current.copy } : { dir, copy: null };
       const claimed = { ...made, ...owner, ...ENDED, work: randomUUID(), ...place };
       store.putAlfredRequest(claimed, this.#now().toISOString());
       return claimed;
