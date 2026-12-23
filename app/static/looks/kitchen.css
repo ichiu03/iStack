@@ -209,6 +209,30 @@
   color: #1f2a27;
   text-shadow: 0 1px 0 rgb(255 255 255 / 0.8);
 }
+/* The repository, stamped in the rail beside the name. */
+[data-look="kitchen"] .k-repo {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  background: none;
+  color: #1f2a27;
+  font-size: 16px;
+  line-height: 28px;
+  font-weight: 600;
+  text-shadow: 0 1px 0 rgb(255 255 255 / 0.6);
+  text-decoration: underline 1px;
+  text-underline-offset: 3px;
+}
+[data-look="kitchen"] .k-repo span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-look="kitchen"] .k-repo:hover {
+  text-decoration-thickness: 2px;
+}
 [data-look="kitchen"] .k-clip {
   display: -webkit-box;
   overflow: hidden;
@@ -223,6 +247,12 @@
   font-size: 15px;
   line-height: 17px;
   font-weight: 600;
+}
+/* A long name gives way to the engine's state, which has two lines at most. */
+[data-look="kitchen"] .k-repo + .k-status {
+  flex: 1 1 0;
+  min-width: 170px;
+  max-width: max-content;
 }
 [data-look="kitchen"] .k-status[data-state="lost"] {
   background: #8d1d0c;

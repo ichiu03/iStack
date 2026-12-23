@@ -33,6 +33,7 @@
 [data-look="arcade"].arc,
 [data-look="arcade"] .arc {
   --s: 1;
+  --top: 24px;
   --head: 48px;
   --ground: calc(var(--head) + 192px * var(--s));
   --plate: 56px;
@@ -54,7 +55,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  padding-bottom: var(--bar-room);
+  padding: var(--top) 0 var(--bar-room);
   background: #55c1f7;
   color: var(--ink);
   font: 400 16px / 23px var(--plain);
@@ -85,22 +86,55 @@
   outline: 4px solid #2b5fd0;
   outline-offset: 2px;
 }
-[data-look="arcade"] .arc-hidden {
+/* The top strip, as a game keeps its score: the app's name and the repository. */
+[data-look="arcade"] .arc-top {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--top);
+  padding: 0 32px;
+  background: var(--ink);
+  color: #fff;
+}
+[data-look="arcade"] .arc-top h1 {
+  flex: none;
+  color: var(--gold);
+  font: 600 17px / 20px var(--pixel);
+}
+[data-look="arcade"] .arc-repo {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 24px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+[data-look="arcade"] .arc-repo span {
   overflow: hidden;
-  clip-path: inset(50%);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-look="arcade"] .arc-repo:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+[data-look="arcade"] .arc-repo:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -1px;
 }
 [data-look="arcade"] .arc-sky {
   position: absolute;
-  inset: 0 0 auto;
+  inset: var(--top) 0 auto;
   height: var(--ground);
   background: url("arcade/sky.svg") 50% 100% / calc(1280px * var(--s)) auto repeat-x;
 }
 [data-look="arcade"] .arc-wall {
   position: absolute;
-  inset: calc(var(--ground) - 2px) 0 0;
+  inset: calc(var(--top) + var(--ground) - 2px) 0 0;
   border-top: 4px solid var(--ink);
   background:
     repeating-linear-gradient(90deg, #2f9a34 0 16px, transparent 16px 24px) 0 8px / 100% 8px
@@ -927,7 +961,7 @@
 }
 [data-look="arcade"] .arc-panel-settings {
   width: 400px;
-  max-height: calc(100% - var(--bar-room) - 12px);
+  max-height: calc(100% - var(--top) - var(--bar-room) - 12px);
   margin-left: calc(var(--bar) / 2 - 400px);
   padding: 6px 0 14px;
   flex-direction: column;
@@ -1598,6 +1632,7 @@
 @media (min-height: 790px) {
   [data-look="arcade"].arc,
   [data-look="arcade"] .arc {
+    --top: 28px;
     --head: 56px;
     --bar-room: 100px;
   }

@@ -459,6 +459,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       const ticket = selectedTicket(state);
       if (ticket) window.open(`https://github.com/${ticket.repo}/issues/${ticket.number}`);
     },
+    openRepo: () => {
+      if (state.board) window.open(`https://github.com/${state.board.repo}`);
+    },
     notice: () => {
       const shown = noticeOf(state);
       if (shown) return NOTICES[shown.kind]();
