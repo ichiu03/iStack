@@ -42,9 +42,11 @@ passes if the only thing stopping the reader is that dependency.
 
 **Facts are yours, decisions are the user's.** Read the repo, `docs/vision.md`, `docs/plans/`,
 `AGENTS.md` and `CLAUDE.md` before asking anything. Never ask what a file can answer. Before you
-offer something as a choice, search the code for it; if it exists, say so instead. Ask only for
-choices that are the user's: taste, priorities, real tradeoffs, and what "done" means to them.
-Everything else becomes a stated assumption in the ticket, which the user can correct at review.
+offer something as a choice or draft it, search the code and the settings in `.istack/` for it; if it
+exists, say so instead. A setting that nothing reads yet counts: name it, with any condition its
+comment sets, and build on it rather than beside it. Ask only for choices that are the user's: taste,
+priorities, real tradeoffs, and what "done" means to them. Everything else becomes a stated
+assumption in the ticket, which the user can correct at review.
 
 **Reframe first, always.** Before any other question about the request, say it back sharper, in a few
 plain sentences:
