@@ -313,7 +313,7 @@ process calls the engine.
   with Needs you as a siding; each card keeps its own controls, so the inspector holds no
   buttons (two buttons with one name would break the e2e locators). Keys: J/K move the
   selection, A and S click the selected card's Approve or Send back, Z undoes the last approve
-  (un-approve), send back (requeue, then sync) or un-approve (approve at the queue's version);
+  (un-approve), send back (requeue with `undo`, then sync) or un-approve (approve at the queue's version);
   none act while focus is in a field, Settings, Evidence or the Ledger.
 - Runs: the approval view's Run button (`POST /conductor/dispatch`), its Running and In review
   lists with each run's log (`GET /conductor/runs`, polled every 2 s while a run goes),
@@ -656,6 +656,8 @@ process calls the engine.
   ticket has one with an agent; a `needs_user` one has only the reason; `new` has none.
   `labels` (migration 4, never in the API) holds the ticket's type, risk, size and complexity as
   they were when the route was decided (`json_object`), so a route pass can tell they changed.
+- `sent_back` (made when missing, like `agent_names`): the route, labels included, a ticket had when the
+  user last sent it back, for undoing that.
 - `attempts` (migration 5), one per run, keyed by `(repo, number, attempt)`: agent, model,
   effort, `minutes` and `usd_budget` (the soft budget), branch, worktree, log, session (Claude
   Code's session id), pid, `owner_pid` and `owner_started` (the engine that started it),
@@ -738,7 +740,10 @@ process calls the engine.
     withdrawn the same way. `running` and `in_review` tickets keep their state.
   - Requeue (`requeue`, `POST /conductor/requeue`): the only way from `needs_user` back to `new`,
     dropping the route and setting the ticket's attempts uncounted. The app's Requeue button calls it, then syncs and routes. Sync never
-    changes `state`, so relabelling alone doesn't requeue.
+    changes `state`, so relabelling alone doesn't requeue. With `undo: true` it undoes a Send back
+    instead (`undoSendBack`): straight back to `awaiting_approval` with the route kept in `sent_back`,
+    its effort and its counted attempts as they were. The window does that for every ticket the board
+    marks `sent_back`, so one that failed before still says so.
 - Approval (`approval.ts`): `GET /conductor/queue` lists the repo's `awaiting_approval`,
   `approved` and `needs_user` tickets with their routes, and the `choices` a ticket may be
   reassigned to: each model of each agent that can take work (on, with an adapter). Each waiting
@@ -756,7 +761,8 @@ process calls the engine.
     moves an `approved` ticket back to `awaiting_approval`, route unchanged, any start of it cancelled. Reassign takes an agent and a model key, refused (400) unless it is
     one of the choices; effort is low, medium or high only. Both keep the state and append to the
     reason ("reassigned by the user to claude-code/hard_design", "effort high, set by the user").
-    Send back moves to `needs_user` with the reason "sent back by the user; it was: …".
+    Send back moves to `needs_user` with the reason "sent back by the user; it was: …". The report
+    lists such a ticket under what waits, never under "Stopped or failed".
   - An approved ticket waits in `approved` until the user presses Run, unless its approval asked to
     start the work (`start: true`; see "Runs", Starts).
 - States (`TICKET_STATES` in `api.ts`, moves in `TRANSITIONS`; phase 1 only creates `new`):
@@ -780,6 +786,7 @@ process calls the engine.
   | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
   | `running` | `needs_user` | a run that ended without a PR, the user's Stop included, when no agent can take the retry (4) |
   | `in_review` | `merged` | the review watch saw its PR merged, or the engine merged it itself |
+  | `needs_user` | `awaiting_approval` | the user's Send back is undone, its route as it was |
   | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
 
   - `merged` is final. On engine restart, an orphaned `running` ticket goes back for approval;
@@ -1344,22 +1351,34 @@ process calls the engine.
 - Send back stops the ticket at once, then asks what to change in it. While words in the bar go to a
   ticket (that question, or a request that `revises` one) the chip names it, with the chat open or not.
 - The question ends when the user cancels, closes the chat, presses the chip's x or selects another
-  ticket. Send back is then undone by itself, by the same requeue as Undo; a refusal shows, and the
+  ticket. Send back is then undone by itself, as by Undo (requeue with `undo`); a refusal shows, and the
   ticket stays stopped with its own buttons. Two exceptions: Escape ends the question but leaves the
   ticket stopped with its Undo (`e2e/tickets.spec.ts` holds it to that), and a change whose answer
   was lost isn't undone, as Alfred may be at it.
+- A ticket sent back and left isn't marked as a problem: once the Undo time is over it offers "Put it
+  back" (the `tryAgain` action, which undoes the Send back) and "Say what to change" (`change`).
 - After Send, a choice, File it, Cancel and the chip's x the caret goes back to the field: the pressed
   button is often gone, and the next key would press another.
 - When new tickets are filed the chat closes, the bar names them for 10 seconds, and the first is
-  selected once the board has it, unless that takes over 30 seconds, the user selected another
-  meanwhile, or Alfred asks about one. A and S wait a second then. After a change to a ticket the chat
+  selected once the board has it, unless that takes over 30 seconds, the user selected a ticket since
+  File it, the chat isn't the panel on show any more, or Alfred asks about one. A and S wait a second
+  then. The bar stops naming them at the next press on a ticket, too. After a change to a ticket the chat
   stays open (`e2e/alfred.spec.ts` closes it by hand).
-- Words are given back: Cancel puts what the user typed for that request (not the choices pressed) in
-  the bar if it is empty. What isn't sent is kept in `unsent-words` beside the settings file
-  (`app/src/unsent.ts`, mode 0600) and comes back when the app opens; not in `localStorage`, as every
-  build and test of the app shares one Electron profile.
+- Words are given back: Cancel, the chip's x, Undo and Try again put what the user typed for that
+  request (not the choices pressed) in the bar, above what is there; while the bar asks about another
+  ticket, they wait with what was set aside. Not when part of the request is filed. Two exceptions,
+  which `app/test/alfred.test.ts` (C12) holds: Cancel on the question drops what was typed since when
+  something was set aside before it, and what was set aside is back as soon as the change is sent.
+- What isn't sent is kept in `unsent-words` beside the settings file (`app/src/unsent.ts`, mode 0600,
+  swapped in whole) and comes back when the app opens; one that can't be read is set aside as
+  `unsent-words.unread`. Not in `localStorage`, as every build and test of the app shares one Electron
+  profile.
+- Drafts open at the first one, under what Alfred says of them. While he changes them the chat goes to
+  the change asked for, then to his words as they come.
 - The field is a `<textarea>` that grows to six lines by `field-sizing`. The core sets `--bar-more`,
-  how much taller the bar is than with one line, and the panels over it move up by that.
+  how much taller the bar is than with one line, and the panels over it move up by that. Arcade's
+  ticket and report, which the bar lies over, get that much more room at their end. The chip stands on
+  a line of its own over long words (`data-over`).
 
 ## Invariants and boundaries
 - Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the
