@@ -78,7 +78,7 @@
   zoom: clamp(0.86, min(100vh / 800px, 100vw / 1222px), 2);
   position: fixed;
   inset: 0;
-  overflow: hidden;
+  overflow: clip; /* not hidden: bringing something in sight would slide the room */
   background: #0f5244;
   color: #221a15;
   font:
