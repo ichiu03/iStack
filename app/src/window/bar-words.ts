@@ -52,6 +52,11 @@ export function barWords(bar: { text: string }) {
       aside = words.filter((one) => !stays(one));
       put(words.filter(stays));
     },
+    /** Empties the bar for the question that comes next. */
+    setAside(): void {
+      aside = all();
+      put([]);
+    },
     /** The bar's text is being sent: one piece from now on. The answer says whom it goes to. */
     sending(): number | null {
       made = [];

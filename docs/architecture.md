@@ -1376,8 +1376,9 @@ process calls the engine.
   there when it is asked about again.
 - Words are given back: Cancel, the chip's x, Undo and Try again put what the user typed for that
   request (not the choices pressed) in the bar, above what is there; while the bar asks about another
-  ticket, they wait with what was set aside. Not when part of the request is filed. One
-  exception: Cancel on the question drops what was typed since when something was set aside before it.
+  ticket, they wait with what was set aside. Not when part of the request is filed. Cancel on the
+  question keeps what was typed since, as the x does. `app/test/set-aside.test.ts` tries random moves
+  and checks that no word is lost, there twice or sent to a ticket it wasn't typed for.
 - What isn't sent is kept in `unsent-words` beside the settings file (`app/src/unsent.ts`, mode 0600,
   swapped in whole) and comes back when the app opens; one that can't be read is set aside as
   `unsent-words.unread`. While Alfred is at a change the file marks which words are for that ticket, so

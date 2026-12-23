@@ -421,12 +421,12 @@ test("C12: the user can back out, and then sends a request as before", async () 
   expect(fake.calls).toEqual([]);
   expect(showPanel).toHaveBeenLastCalledWith(false);
   expect(shown.bar).toMatchObject({
-    text: "Something else",
+    text: "Something else Ten sec",
     placeholder: "Tell Alfred what you want",
   });
   expect(shown.alfred).toMatchObject({ phase: "idle", messages: [], canCancel: false });
   await press({ do: "send" });
-  expect(fake.sent("alfredSend")).toEqual([{ text: "Something else" }]);
+  expect(fake.sent("alfredSend")).toEqual([{ text: "Something else Ten sec" }]);
 });
 
 test("C12: a refused change stays in the bar, still about that ticket", async () => {

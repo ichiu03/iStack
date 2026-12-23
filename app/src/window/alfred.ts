@@ -388,11 +388,11 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   }
 
   /**
-   * Leaves the ticket that was sent back. The user's words stay in the bar if he refused them, or if
-   * nothing else is to take their place there.
+   * Leaves the ticket that was sent back. The user's words stay in the bar, but make room for the
+   * question that comes next unless he refused them.
    */
   function backOut(): void {
-    if (!now.trouble && (now.next || words.toKeep(false) !== now.text)) now.text = "";
+    if (!now.trouble && now.next) words.setAside();
     leaveAsWas();
   }
 

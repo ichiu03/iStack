@@ -141,6 +141,80 @@ describe("words set aside at Send back", () => {
   });
 });
 
+describe("Cancel on the question", () => {
+  test.each([
+    ["Cancel", cancel],
+    ["the chip's x", leave],
+    ["another ticket", (w: Window) => w.select(11)],
+  ])("%s keeps what was typed since, after what was set aside", async (_, end) => {
+    const w = await sentBack();
+    await type(w, "Since.");
+    await end(w);
+    atBar(w, "Before. Since.", null);
+    expect(w.engine.unsentWords).toBe("Before. Since.");
+  });
+
+  /** #10's question has the bar, with "Since." typed, when #11 turns out to be sent back too. */
+  async function elevenWaits() {
+    const w = await coreWindow(10, 11);
+    await type(w, "Before.");
+    await w.select(11);
+    const real = w.engine.sendBack;
+    let answer = () => {};
+    w.engine.sendBack = async (key) => {
+      await new Promise<void>((done) => {
+        answer = done;
+      });
+      await real(key);
+    };
+    await w.does("sendBack"); // slow to be answered
+    w.engine.sendBack = real;
+    await w.select(10);
+    await wait(1_000);
+    await w.does("sendBack");
+    await type(w, "Since.");
+    answer();
+    await wait();
+    atBar(w, "Since.", "#10");
+    return w;
+  }
+
+  test("keeps it for later when another ticket is asked about next", async () => {
+    const w = await elevenWaits();
+    await cancel(w);
+    await wait(1_000);
+    atBar(w, "", "#11");
+    expect(w.engine.unsentWords).toBe("Before. Since.");
+    await cancel(w);
+    atBar(w, "Before. Since.", null);
+  });
+
+  test("shows it all once the user types on before that question", async () => {
+    const w = await elevenWaits();
+    await cancel(w);
+    atBar(w, "", null);
+    await type(w, "Now.");
+    atBar(w, "Before. Since. Now.", null);
+  });
+
+  test("over a failed change to another ticket, no words of one go to the other", async () => {
+    const w = await changing({ fail: "No network." });
+    await w.step();
+    await type(w, "for ten");
+    await w.select(11);
+    await w.does("sendBack");
+    atBar(w, "", "#11");
+    await type(w, "for eleven");
+    await cancel(w);
+    atBar(w, "for ten", "#10");
+    expect(w.engine.unsentWords).toContain("for eleven");
+    await cancel(w);
+    expect(w.view().bar.changing).toBeNull();
+    for (const words of ["Before.", "Smaller", "for ten", "for eleven"])
+      expect(w.view().bar.text.split(words)).toHaveLength(2);
+  });
+});
+
 test("a question that gives way to a new request leaves all its words in sight", async () => {
   const w = await sentBack();
   await w.engine.alfredSend({ text: "From elsewhere" });
@@ -160,6 +234,22 @@ describe("when the answer to a change is lost", () => {
     atBar(w, "please", "#10");
     await cancel(w);
     expect(w.view().bar.text).toBe("Before. Smaller\nplease");
+  });
+
+  test.each([
+    ["", "Before. Smaller"],
+    [" more", "Before. more Smaller"],
+  ])("a question left then, with '%s' typed on, has nothing twice", async (more, back) => {
+    const w = await sentBack();
+    loseChange(w);
+    await w.say("Smaller");
+    await cancel(w);
+    expect(w.view().bar.text).toBe("Before. Smaller");
+    await type(w, `Before. Smaller${more}`);
+    await wait(1_000);
+    atBar(w, "", "#10");
+    await cancel(w);
+    expect(w.view().bar.text).toBe(back);
   });
 
   test("words set aside that begin like the change stay whole", async () => {
@@ -182,6 +272,39 @@ describe("when the answer to a change is lost", () => {
     atBar(w, "Smaller", "#10");
     await cancel(w);
     atBar(w, "Before. Smaller", null);
+  });
+});
+
+describe("words typed for a ticket and left in the bar", () => {
+  test.each([
+    ["Escape", (w: Window) => w.key("Escape"), "change"],
+    ["Cancel", cancel, "sendBack"],
+  ] as const)("with %s, are there when it is asked about again", async (_, end, again) => {
+    const w = await sentBack();
+    await type(w, "Since.");
+    await end(w);
+    await wait(7_000);
+    expect(w.view().bar.text).toBe("Before. Since.");
+    await w.does(again);
+    atBar(w, "Since.", "#10");
+    await w.press({ do: "send" });
+    expect(w.engine.sent("alfredRevise")).toMatchObject([{ number: 10, text: "Since." }]);
+  });
+
+  test("are set aside when another ticket is asked about, or once they were changed", async () => {
+    const w = await sentBack();
+    await type(w, "Since.");
+    await cancel(w);
+    await w.select(11);
+    await w.does("sendBack");
+    atBar(w, "", "#11");
+    await cancel(w);
+    await type(w, "Before. Since. And a new thought");
+    await w.select(10);
+    await w.does("sendBack");
+    atBar(w, "", "#10");
+    await cancel(w);
+    expect(w.view().bar.text).toBe("Before. Since. And a new thought");
   });
 });
 
@@ -235,3 +358,102 @@ describe("over a restart", () => {
     atBar(w, "Before. Since.", null);
   });
 });
+
+/** A repeatable stream of numbers below `n`. */
+function chances(seed: number) {
+  let at = seed;
+  return (n: number) => {
+    at = (at * 48_271) % 2_147_483_647;
+    return at % n;
+  };
+}
+
+/** The words in `text`, each of which this test types once only. */
+const wordsIn = (text: string) => text.match(/w\d+/g) ?? [];
+
+/** What the user, Alfred and the network can do next. */
+const MOVES: ((w: Window, chance: (n: number) => number) => unknown)[] = [
+  (w) => w.press({ do: "send" }),
+  (w) => w.press({ do: "send" }),
+  cancel,
+  leave,
+  (w) => w.press({ do: "file" }),
+  (w) => w.key("Escape"),
+  (w) => w.select(10),
+  (w) => w.select(11),
+  (w) => w.does("sendBack"),
+  (w) => w.does("sendBack"),
+  (w) => w.does("change"),
+  (w) => w.does("undo"),
+  (w) => w.does("tryAgain"),
+  (w) => loseChange(w),
+  (w) => loseChange(w, false),
+  (w) => w.step(),
+  (w, chance) => {
+    const number = w.engine.state.revises?.number ?? null;
+    const replies = [{ ask: "Which?" }, { fail: "No." }, { drafts: [draft("One", { number })] }];
+    w.engine.replies = replies.slice(chance(3)).slice(0, 1);
+    return w.step();
+  },
+];
+
+/** Follows each word from the key press on, and checks after every move that it is where it should be. */
+class Ledger {
+  /** The ticket on the chip when each word was typed. */
+  typedFor = new Map<string, string | null | undefined>();
+  /** The words of requests that are over: another request takes their place. */
+  #spent = new Set<string>();
+
+  type(w: Window) {
+    const word = `w${this.typedFor.size}`;
+    this.typedFor.set(word, w.view().bar.changing);
+    return type(w, `${w.view().bar.text} ${word}`.trim());
+  }
+
+  check(w: Window, trail: string): void {
+    const { state, unsentWords } = w.engine;
+    const { bar } = w.view();
+    const at = `${trail}: "${unsentWords}" ${state.phase}`;
+    const said = state.messages.flatMap(({ from, text }) => (from === "user" ? wordsIn(text) : []));
+    const givenBack = state.phase === "cancelled" && !state.filed.length;
+    this.#onePlace(wordsIn(unsentWords), givenBack ? [] : said, at);
+    if (OVER.includes(state.phase) && !givenBack) for (const word of said) this.#spent.add(word);
+    // With no ticket at the bar, nothing is hidden.
+    if (!bar.changing && state.phase !== "filing") expect(bar.text, at).toBe(unsentWords);
+    if (state.revises) this.#onlyFor(`#${state.revises.number}`, said, at);
+  }
+
+  #onePlace(kept: string[], said: string[], at: string): void {
+    const found = [...kept, ...said];
+    expect(new Set(found).size, `twice, ${at}`).toBe(found.length);
+    const lost = [...this.typedFor.keys()].filter(
+      (word) => !found.includes(word) && !this.#spent.has(word),
+    );
+    expect(lost, `lost, ${at}`).toEqual([]);
+  }
+
+  #onlyFor(ticket: string, said: string[], at: string): void {
+    const others = said.filter((word) => this.typedFor.get(word) !== ticket);
+    expect(others, `sent to ${ticket}, ${at}`).toEqual([]);
+  }
+}
+const OVER = ["filed", "failed", "cancelled"];
+
+test.each(Array.from({ length: 60 }, (_, i) => i + 1))(
+  "whatever happens, each word is in one place, and in no ticket it wasn't typed for (%i)",
+  async (seed) => {
+    const chance = chances(seed * 7_919);
+    const ledger = new Ledger();
+    const trail: number[] = [];
+    let w = await coreWindow(10, 11);
+    for (let turn = 0; turn < 60; turn++) {
+      const move = chance(MOVES.length + 8);
+      trail.push(move);
+      if (move === MOVES.length) w = await reopened(w);
+      else if (move > MOVES.length) await ledger.type(w);
+      else await MOVES[move]?.(w, chance);
+      await wait(1_000);
+      ledger.check(w, trail.join(" "));
+    }
+  },
+);
