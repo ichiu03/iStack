@@ -1102,7 +1102,8 @@ process calls the engine.
   of its own, in a place of its own (`folder`, `tempDir`; "Benchmark runs"). Defaults
   `claude-fable-5-2`, effort high. Its system prompt has it judge Spec and Standards apart, each
   finding's title starting with its axis, and check the blast radius unless the ticket's risk is
-  `low` (`reviewerRules`, `work-skills.ts`); benchmark reviews get the same prompt.
+  `low` (`reviewerRules`, `work-skills.ts`); a safety fact it can't show is a major finding, so
+  `verdictByRule` turns a ship into a fix. Benchmark reviews get the same prompt.
   `--add-dir` alone would load the clone's `.claude/skills`, commands and agents;
   `--disable-slash-commands` and the missing Skill and Agent tools stop that, and its CLAUDE.md
   loads only with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, which the environment drops.
