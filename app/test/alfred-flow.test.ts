@@ -2,7 +2,7 @@
 // user can see that it is, and the next step is at hand.
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { draft } from "../../test-support/alfred-bridge-fake.ts";
-import { closeCore, coreWindow, idOf, wait } from "../../test-support/core-window.ts";
+import { closeCore, coreWindow, idOf, openWith, wait } from "../../test-support/core-window.ts";
 import { IDS, type Intent } from "../src/window/view.ts";
 
 vi.mock("../src/looks/index.ts", async () => (await import("../../test-support/drawn.ts")).drawn);
@@ -233,6 +233,93 @@ describe("once his tickets are filed", () => {
     await wait(1_000);
     expect(w.view()).toMatchObject({ panel: "alfred", bar: { changing: "#11" } });
     expect(w.view().ticket?.id).toBe(idOf(11));
+  });
+});
+
+describe("Cancel gives the user's words back", () => {
+  const DUMP = "Search is slow. I wait for each letter, on every list.";
+
+  test("all they typed in that request, without the choices they pressed", async () => {
+    const w = await coreWindow(10);
+    w.engine.replies = [
+      { ask: "Which?", choices: ["In a list"] },
+      { ask: "How fast?" },
+      { drafts: [draft("Search")] },
+    ];
+    await w.say(DUMP);
+    await w.step();
+    await w.press({ do: "answer", choice: "In a list" });
+    await w.step();
+    await w.say("100 ms");
+    await w.step();
+    await w.press({ do: "cancelAlfred" });
+    expect(w.view().alfred.phase).toBe("cancelled");
+    expect(w.view().bar.text).toBe(`${DUMP}\n100 ms`);
+  });
+
+  test("not in place of what is in the bar already", async () => {
+    const w = await coreWindow(10);
+    await w.say(DUMP);
+    await w.press({ do: "type", text: "Something newer" }, { do: "cancelAlfred" });
+    expect(w.view().bar.text).toBe("Something newer");
+  });
+
+  test("a change to the drafts comes back alone, as they stay", async () => {
+    const w = await coreWindow(10);
+    w.engine.replies = [{ drafts: [draft("Search")] }];
+    await w.say(DUMP);
+    await w.step();
+    await w.say("Smaller");
+    await w.press({ do: "cancelAlfred" });
+    expect(w.view().alfred.phase).toBe("drafted");
+    expect(w.view().bar.text).toBe("Smaller");
+  });
+
+  test("a change he had just finished isn't given back: the drafts have it", async () => {
+    const w = await coreWindow(10);
+    w.engine.replies = [{ drafts: [draft("Search")] }, { drafts: [draft("Faster search")] }];
+    await w.say(DUMP);
+    await w.step();
+    await w.say("Smaller");
+    await w.engine.step(); // the window hasn't read it yet
+    await w.press({ do: "cancelAlfred" });
+    expect(w.view().alfred.drafts[0]?.title).toBe("Faster search");
+    expect(w.view().bar.text).toBe("");
+  });
+
+  test("after the question about a ticket that waited for him to be free", async () => {
+    const w = await coreWindow(10);
+    await w.say(DUMP);
+    await w.does("sendBack");
+    await w.press({ do: "cancelAlfred" });
+    await wait(1_000);
+    expect(w.view().bar).toMatchObject({ text: "", changing: "#10" });
+    await w.key("Escape");
+    expect(w.view().bar).toMatchObject({ text: DUMP, changing: null });
+  });
+});
+
+describe("words not sent yet", () => {
+  test("are kept as they change, a question's and those from before it, and come back", async () => {
+    const w = await coreWindow(10);
+    await w.press({ do: "type", text: "Before." });
+    expect(w.engine.unsentWords).toBe("Before.");
+    await w.does("sendBack");
+    await w.press({ do: "type", text: "Since." });
+    expect(w.engine.unsentWords).toBe("Before. Since.");
+    closeCore();
+    const again = await openWith("Before. Since.", 10);
+    expect(again.view().bar.text).toBe("Before. Since.");
+    await again.press({ do: "send" });
+    expect(again.engine.unsentWords).toBe("");
+  });
+});
+
+describe("as the window opens", () => {
+  test("the caret is in the bar when there are no tickets, and nowhere when there are", async () => {
+    expect(bar(await coreWindow())).toBe(true);
+    closeCore();
+    expect((await coreWindow(10)).on.focused).toBe("");
   });
 });
 

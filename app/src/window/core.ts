@@ -59,6 +59,12 @@ const ARRIVING_MS = 30_000;
 /** After this many failed reads in a row, the engine isn't coming back by itself. */
 const STOPPED_AFTER = 5;
 
+/** Does what the user needn't hear of when it fails. */
+const quietly = (run: () => Promise<void>): Promise<void> =>
+  Promise.resolve()
+    .then(run)
+    .catch(() => {});
+
 export function startCore(root: Element, bridge: IstackBridge): void {
   const state: State = firstState();
   const focus = keepFocus();
@@ -75,6 +81,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       sync();
     },
     putBack: (ticket) => putBack(idOf(ticket)),
+    keepUnsent: (text) => quietly(() => bridge.keepUnsent(text)),
   });
 
   const report = reportPart({ state, bridge, changed: () => draw() });
@@ -647,9 +654,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     setTimeout(poll, POLL_MS);
   }
 
+  /** With no tickets, all there is to do is tell Alfred something: the caret waits in his bar. */
+  function invite(): void {
+    const idle = document.activeElement === document.body && !state.panel;
+    if (idle && !state.board?.tickets.length) focus.to(byTestId(IDS.input));
+  }
+
   async function start(): Promise<void> {
     root.addEventListener("click", dropSecondClick, true);
     draw();
+    quietly(async () => alfred.restore(await bridge.unsent()));
     const connection = await bridge.connection();
     if (!connection.ok) {
       const why = connection.error.replace(/[.\s]+$/, "");
@@ -666,7 +680,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     );
     report.read();
     await poll();
-    sync();
+    sync().then(invite);
     setInterval(sync, SYNC_MS);
   }
 

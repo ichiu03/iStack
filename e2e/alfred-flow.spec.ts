@@ -27,6 +27,10 @@ async function start(
   const tickets = TITLES.map((title, i) => issue(21 + i, DOCS_TICKET, { title }));
   const world = await alfredWorld(tickets, `look=${look}\n`, engineEntry);
   ends.push(() => world.close());
+  return { world, ...(await openOn(world)) };
+}
+
+async function openOn(world: World): Promise<{ page: Page; app: ElectronApplication }> {
   const app = await launchApp({ ...world.env, ISTACK_NO_FOCUS: "1" });
   ends.push(() => app.close());
   const page = await app.firstWindow();
@@ -35,8 +39,24 @@ async function start(
   );
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(page.locator(`[data-ticket$="#23"]`).first()).toBeVisible({ timeout: 20_000 });
-  return { world, page, app };
+  return { page, app };
 }
+
+/** Keeps a picture, then checks that all fits and reads; the checks may scroll what they measure. */
+async function picture(page: Page, look: string, name: string): Promise<void> {
+  const file = `${look}-${name}.png`;
+  const proof = process.env.ISTACK_PROOF_DIR;
+  await page.screenshot({
+    path: proof ? join(resolve(proof), file) : test.info().outputPath(file),
+  });
+  expect(await misfits(page), name).toEqual(FITS);
+  await legible(page, name);
+}
+
+const DUMP = Array.from(
+  { length: 14 },
+  (_, i) => `Thought ${i + 1}: search is slow on my longest list, and I wait for every letter.`,
+);
 
 for (const look of LOOKS) {
   test(`${look}: a ticket left alone after Send back, then a request up to its ticket`, async () => {
@@ -46,22 +66,12 @@ for (const look of LOOKS) {
     const action = (name: string) => by(IDS.action, `[data-action="${name}"]`);
     const shown = (n: number) =>
       expect(by(IDS.ticket)).toHaveAttribute("data-ticket", `${world.repo}#${n}`);
-    const picture = async (name: string) => {
-      expect(await misfits(page), name).toEqual(FITS);
-      await legible(page, name);
-      const file = `${look}-${name}.png`;
-      const proof = process.env.ISTACK_PROOF_DIR;
-      await page.screenshot({
-        path: proof ? join(resolve(proof), file) : test.info().outputPath(file),
-      });
-    };
-
     await by(IDS.card, `[data-ticket$="#21"]`).click();
     await action("sendBack").click();
     await expect(by(IDS.changing)).toContainText("Changing #21");
     await page.keyboard.type("add a dark theme");
     await expect(by(IDS.changing)).toBeInViewport({ ratio: 1 });
-    await picture("changing");
+    await picture(page, look, "changing");
     await by(IDS.leaveChange).click();
     await expect(by(IDS.changing)).toHaveCount(0);
     await expect(by(IDS.panel)).toHaveCount(0);
@@ -90,10 +100,65 @@ for (const look of LOOKS) {
     await expect(input).toHaveValue("also at night");
     await shown(24);
     await expect(by(IDS.card, `[data-ticket$="#24"]`)).toBeInViewport({ ratio: 0.9 });
-    await picture("filed");
+    await picture(page, look, "filed");
     await by(IDS.openAlfred).click();
     await by(IDS.filedTicket, `[data-id="25"]`).click();
     await expect(by(IDS.panel)).toHaveCount(0);
     await shown(25);
+  });
+
+  test(`${look}: a long brain dump can be read before it is sent, and is never lost`, async () => {
+    const { world, page, app } = await start(look);
+    const by = (id: string, more = "") => page.locator(`[data-testid="${id}"]${more}`);
+    const input = by(IDS.input);
+    const tall = async () => (await input.boundingBox())?.height ?? 0;
+
+    const one = await tall();
+    await input.click();
+    await page.keyboard.type("Two things.");
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.type("Search first.");
+    await expect(input).toHaveValue("Two things.\nSearch first.");
+    const two = await tall();
+    expect(two).toBeGreaterThan(one + 15);
+    await input.fill(DUMP.join(" "));
+    const six = await tall();
+    expect(six).toBeGreaterThan(two + 60);
+    expect(six).toBeLessThan(200);
+    const scrolls = () => input.evaluate((field) => field.scrollHeight > field.clientHeight + 20);
+    expect(await scrolls()).toBe(true);
+    await picture(page, look, "long-words");
+
+    world.alfred.replies = [
+      { ask: "Which list?", choices: ["The longest"] },
+      { drafts: [draft("Fast search"), draft("Fast menus")] },
+      { drafts: [draft("Fast search, all lists")] },
+    ];
+    await page.keyboard.press("Enter");
+    await expect(input).toHaveValue("");
+    expect(await tall()).toBeCloseTo(one, 0);
+    // The panel makes room for the words, so what the user can press stays in sight.
+    await input.fill(DUMP.join(" "));
+    await expect(by(IDS.answer)).toHaveCount(1);
+    const covered = async (id: string) => {
+      const [bar, button] = [await by(IDS.bar).boundingBox(), await by(id).first().boundingBox()];
+      return (button?.y ?? 0) + (button?.height ?? 0) > (bar?.y ?? 0);
+    };
+    await expect.poll(() => covered(IDS.answer)).toBe(false);
+    expect(await covered(IDS.cancel)).toBe(false);
+    await picture(page, look, "long-answer");
+
+    await page.keyboard.press("Enter");
+    await expect(by(IDS.draft)).toHaveCount(2);
+    await expect(by(IDS.draft).first().locator("h2, h3").first()).toBeInViewport({ ratio: 1 });
+    await picture(page, look, "drafts");
+
+    await by(IDS.cancel).click();
+    await expect(input).toHaveValue([DUMP.join(" "), DUMP.join(" ")].join("\n"));
+    await input.fill("Kept over a restart.\nBoth lines.");
+    await app.close();
+    const again = await openOn(world);
+    const field = again.page.getByTestId(IDS.input);
+    await expect(field).toHaveValue("Kept over a restart.\nBoth lines.");
   });
 }

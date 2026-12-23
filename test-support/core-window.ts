@@ -20,6 +20,12 @@ class SmallEngine extends FakeAlfred {
   writes: string[] = [];
   /** Why it refuses to put a ticket back; null when it doesn't. */
   refuses: string | null = null;
+  /** What the app keeps of the words not sent. */
+  unsentWords = "";
+  unsent = async () => this.unsentWords;
+  keepUnsent = async (text: string) => {
+    this.unsentWords = text;
+  };
   /** Why GitHub can't be checked. */
   offline: string | null = null;
 
@@ -71,9 +77,13 @@ class SmallEngine extends FakeAlfred {
 export const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
 /** A window on `numbers`, each waiting for a yes, once GitHub has been checked. */
-export async function coreWindow(...numbers: number[]) {
+export const coreWindow = (...numbers: number[]) => openWith("", ...numbers);
+
+/** The same, with `unsent` words kept from the last time. */
+export async function openWith(unsent: string, ...numbers: number[]) {
   vi.useFakeTimers();
   const engine = new SmallEngine();
+  engine.unsentWords = unsent;
   for (const number of numbers) engine.tickets.set(number, "awaiting_approval");
   const heard: Record<string, (event: object) => void> = {};
   const listen = (name: string, listener: (event: object) => void) => {
@@ -85,9 +95,13 @@ export async function coreWindow(...numbers: number[]) {
     scrollIntoView: () => on.revealed.push(selector),
   });
   vi.stubGlobal("Element", class {});
+  const body = {};
   vi.stubGlobal("document", {
-    ...{ documentElement: { dataset: {} }, body: {}, activeElement: null },
+    ...{ documentElement: { dataset: {} }, body },
     ...{ querySelector, addEventListener: listen },
+    get activeElement() {
+      return on.focused ? {} : body;
+    },
   });
   const bridge = Object.assign(engine, engine.settings) as unknown as IstackBridge;
   startCore({ addEventListener: () => {} } as unknown as Element, bridge);
