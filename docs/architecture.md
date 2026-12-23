@@ -180,8 +180,8 @@ process calls the engine.
     (`pnpm ledger mark` does), so the two counts can differ until it is marked.
   - `last_try` (`conductor/last-try.ts`): how the last counted run of a ticket that waits for the
     user ended, when it left no PR: its outcome, how many runs failed, one plain sentence on why,
-    what it cost and its log. The window marks the ticket ("Failed once", "You stopped it") and its
-    Approve reads "Try again". It has one too when it came to the user as its run ended: its runs
+    what it cost and its log. The window marks the ticket ("Failed once", "You stopped it"), says
+    a stop as a note and any other end as a problem (`calm`), and its Approve reads "Try again". It has one too when it came to the user as its run ended: its runs
     failed too often, or nothing can take the retry (no agent it may go to is on, its labels make it
     too big or leave it no size by now, or no rule matches). `reason` is plain then (`plainReason`):
     "It failed twice, so it came back to you.", "No agent can take it now.", "It is too big for one
