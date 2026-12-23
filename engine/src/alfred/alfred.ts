@@ -496,11 +496,7 @@ export class Alfred {
   #afford(store: TicketStore, { id, ms }: AlfredRequest, cap: number): number {
     const { usd, ms: most } = this.#limits;
     const left = usd - store.alfredSpend(id).charged;
-    if (left < LEAST_USD || ms >= most) {
-      const limit = `${dollars(usd)} or ${minutes(most)}`;
-      const why = `Alfred has used up what one request may take (${limit})`;
-      throw new Refusal(409, `${why}: file what there is, or cancel and start a new one`);
-    }
+    if (left < LEAST_USD || ms >= most) throw new Refusal(409, this.#usedUp());
     const spent = store.spentSince(dayStart(this.#now()));
     if (spent + left > cap) {
       const today = `${dollars(spent)} of today's ${dollars(cap)} limit is spent`;
@@ -509,9 +505,15 @@ export class Alfred {
     return left;
   }
 
+  #usedUp(): string {
+    const limit = `${dollars(this.#limits.usd)} or ${minutes(this.#limits.ms)}`;
+    const why = `Alfred has used up what one request may take (${limit})`;
+    return `${why}: file what there is, or cancel and start a new one`;
+  }
+
   /** Whether a request with `left` dollars and no drafts yet has used up its share for questions. */
   #limitNear({ ms, drafts }: AlfredRequest, left: number): boolean {
-    if (drafts.length > 0) return false; // it can't end without any, so he may ask about a change
+    if (drafts.length > 0) return false; // it keeps those, so he may ask about a change
     const { usd, ms: most } = this.#limits;
     return ms >= most * ASKING_SHARE || usd - left >= usd * ASKING_SHARE;
   }
@@ -759,6 +761,11 @@ export class Alfred {
     const { public_repo, base, risk } = request;
     if ("question" in answer) {
       const { text } = answer.question;
+      const spent = this.#withStore((store) => store.alfredSpend(request.id).charged);
+      // Too little is left to answer him, and drafts can't be filed while he asks: they come back.
+      if (request.drafts.length > 0 && this.#limits.usd - spent < LEAST_USD) {
+        return { ...failed(request, this.#usedUp()), messages: say(text), public_repo };
+      }
       const question = { id: randomUUID(), ...answer.question };
       return { phase: "asking", messages: say(text), question, public_repo };
     }
