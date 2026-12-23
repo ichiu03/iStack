@@ -157,6 +157,7 @@ export function buildView(state: State, part: ReturnType<AlfredPart["view"]>, no
   const ticket = selectedTicket(state);
   const title = ticket ? `#${ticket.number} log` : "Log";
   return {
+    repo: state.board?.repo, // the last board stays when a later read fails
     ...{ look: state.look, status: statusOf(state), notice: noticeOf(state)?.notice ?? null },
     groups: groups(state, now),
     ticket: ticket && ticketView(ticket, state, now),

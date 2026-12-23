@@ -1265,7 +1265,8 @@ process calls the engine.
   and no new windows; it reaches the engine only through `window.istack` and the main process.
   The exceptions open in the user's browser: a link to a GitHub issue
   (`https://github.com/<owner>/<name>/issues/<n>`, exactly, by `isIssueUrl` in
-  `app/src/issue-link.ts`), and a pull request of the last board or catch-up
+  `app/src/issue-link.ts`), the page of the last board's repo (exactly, by `isRepoPage` in
+  `app/src/evidence-links.ts`), and a pull request of the last board or catch-up
   report the main process relayed. It builds those links itself, from the board's repo and their PR
   numbers (`pullLinks` and `reportLinks` in `app/src/evidence-links.ts`, each checked by
   `isRepoLink`), never from a link or text it was given.

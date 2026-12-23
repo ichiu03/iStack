@@ -26,6 +26,8 @@ export type Intent =
   | { do: "openLog" }
   /** Opens the selected ticket's issue on GitHub. */
   | { do: "openIssue" }
+  /** Opens the repository's page on GitHub. */
+  | { do: "openRepo" }
   | { do: "notice" }
   | { do: "resultsWindow"; window: ReportWindow }
   | { do: "setLook"; look: Look }
@@ -65,6 +67,8 @@ export type TicketAction =
 
 export interface View {
   look: Look;
+  /** The repository iStack works on, "owner/name"; left out until the board has been read. */
+  repo?: string;
   /** One line when the engine isn't simply connected, or GitHub's first check may still bring tickets. */
   status: { state: "connecting" | "lost"; text: string } | null;
   /** One thing the user should know, with at most one button (`{do: "notice"}`), e.g. Resume. */
@@ -327,6 +331,8 @@ export interface ReportButton {
 export const IDS = {
   /** The look's outermost element. */
   window: "window",
+  /** A button with the repository's full name, always in sight; none while the view has no `repo`. */
+  repo: "repo",
   status: "status",
   notice: "notice",
   noticeAction: "notice-action",

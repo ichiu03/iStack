@@ -139,9 +139,11 @@
   height: 11.5vh;
   width: calc(var(--rim) - 20px);
   padding-bottom: 1vh;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
   align-items: center;
-  gap: 16px;
+  column-gap: 14px;
 }
 [data-look="midnight"] .brand h1 {
   font-size: 18px;
@@ -149,8 +151,34 @@
   letter-spacing: -0.01em;
   color: #eaf2fa;
 }
+/* The repository: as quiet as a ticket's number, and cut short before it reaches the rim. */
+[data-look="midnight"] .repo {
+  justify-self: start;
+  max-width: 100%;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--quiet);
+}
+[data-look="midnight"] .repo:hover {
+  color: var(--ink);
+}
+[data-look="midnight"] .repo span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-look="midnight"] .repo svg {
+  width: 15px;
+  height: 15px;
+}
+[data-look="midnight"] .repo + p {
+  grid-column: 1 / -1;
+}
 [data-look="midnight"] .brand p {
-  flex: 1;
   font-size: 14px;
   line-height: 18px;
   color: var(--quiet);
@@ -942,6 +970,7 @@
 [data-look="midnight"] .sheet.alfred {
   left: calc(50% - 380px);
   width: 760px;
+  max-height: calc(88.5vh - 108px); /* it stops under the name of the repository */
 }
 [data-look="midnight"] .sheet-top {
   flex: none;

@@ -1,20 +1,29 @@
 // The links the window may open in the user's browser besides a ticket's issue (issue-link.ts): the
-// pull requests of the board and the catch-up report the engine last gave, and only if each is one of
-// the repo's GitHub pages. The main process keeps them and opens nothing else, so the window can't add a link.
+// repo's own page, and the pull requests of the board and the catch-up report the engine last gave,
+// each only if it is one of the repo's GitHub pages. The main process keeps them and opens nothing
+// else, so the window can't add a link.
 import type { Board, CatchUp } from "../../engine/src/api.ts";
 
 const PAGE =
   /^(?:issues\/[1-9][0-9]*|pull\/[1-9][0-9]*(?:#issuecomment-[1-9][0-9]*)?|actions\/runs\/[1-9][0-9]*(?:\/job\/[1-9][0-9]*(?:#step:[1-9][0-9]*:1)?|\/artifacts\/[1-9][0-9]*)?|blob\/[0-9a-f]{40}(?:\/[A-Za-z0-9%._~-]+)+)$/;
 
+/** A repo as the board names it: "owner/name". */
+const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+
+/** The URL parser reads it back unchanged, which also refuses dot segments, encoded or not. */
+const isPlain = (url: string) => URL.canParse(url) && new URL(url).href === url;
+
+/** `url` is the front page of `repo` on GitHub, and nothing under or beside it. */
+export const isRepoPage = (url: string, repo: string): boolean =>
+  REPO.test(repo) && url === `https://github.com/${repo}` && isPlain(url);
+
 /** `url` is a page of `repo` on GitHub of a kind the engine builds, written exactly as it builds it. */
 export function isRepoLink(url: string, repo: string): boolean {
-  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) return false;
+  if (!REPO.test(repo)) return false;
   const site = `https://github.com/${repo}/`;
   if (!url.startsWith(site)) return false;
   const rest = url.slice(site.length);
-  if (!PAGE.test(rest)) return false;
-  // The URL parser must read it back unchanged, which also refuses dot segments, encoded or not.
-  return URL.canParse(url) && new URL(url).href === url;
+  return PAGE.test(rest) && isPlain(url);
 }
 
 /** The pull requests of `tickets`, each link built here and passing `isRepoLink`. */

@@ -21,7 +21,7 @@ import {
 } from "../../engine/src/api.ts";
 import type { Channel, ConnectionState, NamedSwitch } from "./bridge.ts";
 import * as engine from "./engine-client.ts";
-import { pullLinks, reportLinks } from "./evidence-links.ts";
+import { isRepoPage, pullLinks, reportLinks } from "./evidence-links.ts";
 import { isIssueUrl } from "./issue-link.ts";
 import { launchMode } from "./launch-mode.ts";
 import { logPaths, readRunLog } from "./run-log.ts";
@@ -160,7 +160,10 @@ ipcMain.handle("alfred:dictate" satisfies Channel, ({ sender }) => {
 
 /** The pages the window may open in the user's browser, and nothing else. */
 const opens = (target: string) =>
-  isIssueUrl(target) || pulls.has(target) || reportLinks(repo, report).includes(target);
+  isIssueUrl(target) ||
+  isRepoPage(target, repo) ||
+  pulls.has(target) ||
+  reportLinks(repo, report).includes(target);
 
 const mode = launchMode(process.env, process.platform);
 if (mode.accessory) app.setActivationPolicy("accessory");
@@ -190,7 +193,7 @@ app.whenReady().then(() => {
   });
   // The window shows one local page: no navigating away, no new windows.
   window.webContents.on("will-navigate", (event) => event.preventDefault());
-  // The window itself opens nothing; a ticket's GitHub issue or pull request goes to the browser.
+  // The window itself opens nothing; the repo's page, a ticket's issue or a pull request goes to the browser.
   window.webContents.setWindowOpenHandler(({ url: target }) => {
     if (opens(target)) {
       shell.openExternal(target).catch((error: Error) => {
