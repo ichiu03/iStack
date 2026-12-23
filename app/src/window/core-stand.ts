@@ -75,12 +75,18 @@ function waiting(ticket: BoardTicket): Said {
 const undoable = ({ sentBack }: State, ticket: BoardTicket, now: number) =>
   sentBack?.id === idOf(ticket) && now < sentBack.until;
 
+const SENT_BACK = "You sent this back.";
+
+/** Why the ticket is where it is, in words for the user: the engine's name them as someone else. */
+export const reasonOf = ({ sent_back, reason }: BoardTicket): string | null =>
+  sent_back ? SENT_BACK : reason;
+
 /** The user's own doing, so nothing is wrong: they say what to change, or have it back as it was. */
 function sentBack(ticket: BoardTicket, state: State, now: number): Said {
   const undo = undoable(state, ticket, now);
   return said("Sent back", {
     ...{ tag: "Sent back", note: undo ? "Sent back." : null },
-    because: undo ? ticket.reason : "You sent this back. Put it back, or say what to change.",
+    because: undo ? SENT_BACK : `${SENT_BACK} Put it back, or say what to change.`,
     calm: true,
     actions: [undo ? "undo" : "tryAgain", "change", ...openPr(ticket)],
     ...(!undo && { mainLabel: "Put it back" }),
@@ -95,7 +101,7 @@ function stopped(ticket: BoardTicket, state: State, now: number): Said {
   const review: TicketAction[] =
     ticket.pr && state.board?.reviews.state !== "off" ? ["reviewAgain"] : [];
   const last = ticket.last_try;
-  const reason = plainText(state, ticket.reason ?? "It needs you.");
+  const reason = plainText(state, reasonOf(ticket) ?? "It needs you.");
   const why = last ? `${reason} ${tried(last)}` : reason;
   return said("Stopped", {
     ...{ tag: "Stopped", tone: "problem", note: undo ? "Sent back." : null },
