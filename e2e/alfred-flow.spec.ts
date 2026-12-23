@@ -1,7 +1,8 @@
 // One talk with Alfred by hand, in every look: a ticket sent back and left alone, then a new request
 // up to its ticket. Nothing typed is lost, no ticket is changed by accident, and each next step is at
 // hand. The same fake Alfred as alfred.spec.ts; pictures go to ISTACK_PROOF_DIR when it is set.
-import { join, resolve } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { IDS } from "../app/src/window/view.ts";
 import { LOOKS } from "../engine/src/api.ts";
@@ -160,5 +161,15 @@ for (const look of LOOKS) {
     const again = await openOn(world);
     const field = again.page.getByTestId(IDS.input);
     await expect(field).toHaveValue("Kept over a restart.\nBoth lines.");
+
+    // GitHub stops answering: the settings say so beside the button that asks it.
+    const { ISTACK_SETTINGS = "" } = world.env as Record<string, string>;
+    await writeFile(join(dirname(ISTACK_SETTINGS), "world.json"), "not json");
+    await again.page.getByTestId(IDS.openSettings).click();
+    await again.page.getByTestId(IDS.sync).click();
+    const settings = again.page.getByTestId(IDS.panel);
+    await expect(settings).toContainText("Couldn't check GitHub: ");
+    await expect(settings.getByText("Couldn't check GitHub: ")).toBeInViewport({ ratio: 0.9 });
+    await picture(again.page, look, "github-down");
   });
 }
