@@ -14,32 +14,34 @@ export const CAPS = { say: 1500, question: 1000, choice: 120, title: 200, body: 
 const CHOICES = { least: 2, most: 4 };
 
 const text = (maxLength: number): Schema => ({ type: "string", maxLength });
-const object = (properties: Record<string, Schema>): Schema => ({
-  type: "object",
-  properties,
-  required: Object.keys(properties),
-  additionalProperties: false,
-});
+const object = (
+  properties: Record<string, Schema>,
+  required = Object.keys(properties),
+): Schema => ({ type: "object", properties, required, additionalProperties: false });
 
-export const ANSWER_SCHEMA: Schema = object({
-  say: text(CAPS.say),
-  question: {
-    ...object({
-      text: text(CAPS.question),
-      choices: { type: "array", maxItems: CHOICES.most, items: text(CAPS.choice) },
-    }),
-    type: ["object", "null"],
+/** With drafts he may leave the question out: were it required, he would write them all again. */
+export const ANSWER_SCHEMA: Schema = object(
+  {
+    say: text(CAPS.say),
+    question: {
+      ...object({
+        text: text(CAPS.question),
+        choices: { type: "array", maxItems: CHOICES.most, items: text(CAPS.choice) },
+      }),
+      type: ["object", "null"],
+    },
+    drafts: {
+      type: "array",
+      maxItems: CAPS.drafts,
+      items: object({ title: text(CAPS.title), body: text(CAPS.body) }),
+    },
   },
-  drafts: {
-    type: "array",
-    maxItems: CAPS.drafts,
-    items: object({ title: text(CAPS.title), body: text(CAPS.body) }),
-  },
-});
+  ["say", "drafts"],
+);
 
 interface RawAnswer {
   say: string;
-  question: { text: string; choices: string[] } | null;
+  question?: { text: string; choices: string[] } | null;
   drafts: Draft[];
 }
 
@@ -111,13 +113,14 @@ export function readAnswer(answer: unknown, terms: AnswerTerms): Answer {
   const errors = schemaErrors(ANSWER_SCHEMA, answer, "answer");
   if (errors.length) return { problem: errors.slice(0, 3).join("; ") };
   const raw = answer as RawAnswer;
-  if ((raw.question === null) === (raw.drafts.length === 0)) {
+  const question = raw.question ?? null;
+  if ((question === null) === (raw.drafts.length === 0)) {
     return { problem: "answer with one question or with drafts, not both and not neither" };
   }
-  if (!raw.question) return drafted(raw, terms);
-  const asked = clean(raw.question.text, CAPS.question, terms.folders, true);
+  if (!question) return drafted(raw, terms);
+  const asked = clean(question.text, CAPS.question, terms.folders, true);
   if (!asked) return { problem: "the question has no text" };
-  const offered = raw.question.choices.map((one) => clean(one, CAPS.choice, terms.folders));
+  const offered = question.choices.map((one) => clean(one, CAPS.choice, terms.folders));
   const choices = terms.voice ? [] : [...new Set(offered.filter(Boolean))];
   const enough = choices.length >= CHOICES.least;
   if (!terms.voice && !enough && !terms.last) {
