@@ -273,6 +273,20 @@ describe("when the answer to a change is lost", () => {
     await cancel(w);
     atBar(w, "Before. Smaller", null);
   });
+
+  test("an answer that arrived is given back by a Cancel pressed before that shows", async () => {
+    const w = await changing({ ask: "How small?" });
+    await w.step();
+    const real = w.engine.alfredSend.bind(w.engine);
+    w.engine.alfredSend = async (send) => {
+      await real(send);
+      throw new Error("fetch failed");
+    };
+    await w.say("Half");
+    await cancel(w);
+    expect(w.view().alfred.phase).toBe("cancelled");
+    expect(w.view().bar.text).toBe("Before. Smaller\nHalf");
+  });
 });
 
 describe("words typed for a ticket and left in the bar", () => {

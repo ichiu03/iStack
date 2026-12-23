@@ -607,9 +607,14 @@ function holdReading(on: boolean): void {
   else talk?.removeAttribute("aria-busy");
 }
 
-/** What a cancel took out of the conversation: all of it, or a change to drafts that stay as they were. */
-const cutFrom = (was: AlfredState, now: AlfredState | null) =>
-  now?.phase === "cancelled" ? was.messages : was.messages.slice(now?.messages.length);
+/**
+ * What a cancel took out of the conversation: all of it, or a change to drafts that stay as they were.
+ * The engine may have had one message more than `was` shows, or have dropped a change before this.
+ */
+function cutFrom(was: AlfredState, now: AlfredState | null): AlfredState["messages"] {
+  if (now?.phase !== "cancelled") return was.messages.slice(now?.messages.length);
+  return now.messages.length > was.messages.length ? now.messages : was.messages;
+}
 
 /** Some of a request is on GitHub, or may be. */
 const onGitHub = ({ filed, error }: AlfredState) => filed.length > 0 || error !== null;
