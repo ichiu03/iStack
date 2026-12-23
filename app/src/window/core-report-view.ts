@@ -9,6 +9,7 @@ import type {
   CatchUpWaiting,
   TicketState,
 } from "../../../engine/src/api.ts";
+import { plainProof } from "./core-names.ts";
 import { idOf, type State } from "./core-state.ts";
 import type {
   ReportButton,
@@ -128,7 +129,7 @@ function proof({ done, review, notes }: CatchUpMerged): ReportProof {
       const names = found.map((one) => one.name).join(", ");
       const proved = status === "proven";
       const by = names ? `Proved by ${names}` : "Proved";
-      return { id, text, proved, proof: proved ? by : `Not proven: ${why}` };
+      return { id, text, proved, proof: proved ? by : `Not proven: ${plainProof(why)}` };
     }),
     review: [review.summary, ...review.findings.map((one) => `${one.severity}: ${one.title}`)],
     notes,

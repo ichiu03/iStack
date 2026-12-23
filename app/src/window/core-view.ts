@@ -8,7 +8,7 @@ import type {
 } from "../../../engine/src/api.ts";
 import type { AlfredPart } from "./alfred.ts";
 import { finished } from "./core-finished.ts";
-import { modelLine, plainText } from "./core-names.ts";
+import { modelLine, plainProof, plainText } from "./core-names.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { hasNews, reportPanelView } from "./core-report-view.ts";
 import { buttons, stand } from "./core-stand.ts";
@@ -72,7 +72,8 @@ function groups(state: State, now: number): Group[] {
 /** What the PR's proof says of one criterion; anything not proven says so. */
 function verdict(found: CriterionEvidence | undefined): NonNullable<DoneRow["proof"]> {
   if (!found) return { state: "unproven", text: "Not proven: nothing names it as proven" };
-  if (found.status !== "proven") return { state: "unproven", text: `Not proven: ${found.why}` };
+  if (found.status !== "proven")
+    return { state: "unproven", text: `Not proven: ${plainProof(found.why)}` };
   const names = found.proof.map((one) => one.name).join(", ");
   return { state: "proved", text: names ? `Proved by ${names}` : "Proved" };
 }
@@ -80,7 +81,7 @@ function verdict(found: CriterionEvidence | undefined): NonNullable<DoneRow["pro
 function proofRow(read: ProofRead | null, id: string): DoneRow["proof"] {
   if (read?.page) return verdict(read.page.criteria.find((one) => one.id === id));
   if (read?.state === "failed")
-    return { state: "unproven", text: "Not proven: its proof couldn't be read" };
+    return { state: "unproven", text: "Not proven yet: iStack couldn't check it" };
   return { state: "loading", text: "Looking for proof…" };
 }
 

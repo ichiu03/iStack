@@ -37,6 +37,14 @@ it("while gh fails on the pull request", FLOW, async () => {
   expect(working).toMatchObject([{ doing: `Its PR's review waits: ${UNREACHED}.` }]);
 });
 
+it.each([
+  "Unexpected end of JSON input",
+  "Unexpected token '<', \"<html>\" is not valid JSON",
+  "the review of PR #7 didn't complete: Unexpected end of JSON input",
+])("when GitHub's answer can't be read: %s", (said) => {
+  expect(reviewWords(said)).toMatch(/^(?:the review .*: )?GitHub's answer couldn't be read$/);
+});
+
 it("when it hit its own limit, on the ticket that comes to the user", FLOW, async () => {
   ({ w } = await openedWorld([fails("claude ended error_max_budget_usd", true)]));
   await w.review();

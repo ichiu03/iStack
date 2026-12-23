@@ -68,6 +68,11 @@ describe("a ticket that is ready to check", () => {
     );
   });
 
+  it("doesn't say all passed over an item that isn't proven, done or not", () => {
+    const criteria = PAGE.criteria.map((one, i) => (i ? one : { ...one, status: "unproven" }));
+    expect(says({ done: true, criteria })).toContain("Its review passed, but 1 of 2 parts");
+  });
+
   it("says nothing of a review that nobody did, nor its own title twice", () => {
     expect(says({}, {}, null)).toBe("Open on the list you left.");
     expect(says({ pr: { ...PAGE.pr, title: "Remember the list" } }, {}, null)).toBeNull();

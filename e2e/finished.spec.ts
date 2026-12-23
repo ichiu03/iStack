@@ -54,7 +54,9 @@ for (const look of LOOKS) {
     world.pr = { ...world.pr, number: 132, title, closes: [`${REPO}#32`] };
     world.issues = [{ number: 32, title: "Say what the app does", body: BODY }];
     await s.proof(world);
-    await s.by(IDS.noticeAction).click();
+    await s.by(IDS.openSettings).click();
+    await s.by(IDS.sync).click(); // GitHub is back: what couldn't be read is read again by itself
+    await s.page.keyboard.press("Escape");
     await expect(said).toContainText(`${title}. Its `, { timeout: 20_000 });
     await expect(said).toBeInViewport({ ratio: 0.99 });
     await expect(s.action("openPr")).toBeInViewport({ ratio: 0.99 });

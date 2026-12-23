@@ -10,13 +10,12 @@ const NO_VERDICT = "no review verdict yet";
 
 /** What `page` is short of, though the review passed; null when nothing is. */
 function gap({ done, criteria, reasons }: EvidencePage): string | null {
-  if (done) return null;
   const open = criteria.filter((one) => one.status !== "proven").length;
   if (open) {
     const of = `${open} of ${criteria.length} parts of the definition of done`;
     return `${of} ${open === 1 ? "isn't" : "aren't"} proven`;
   }
-  return reasons.filter((reason) => reason !== NO_VERDICT).join("; ") || null;
+  return done ? null : reasons.filter((reason) => reason !== NO_VERDICT).join("; ") || null;
 }
 
 /** How a reviewed ticket was checked; what nobody has reviewed says so by itself (`flags`). */

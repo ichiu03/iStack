@@ -27,6 +27,7 @@ import {
   type ProofRead,
   problem,
   proofKey,
+  proofOf,
   REOPEN,
   refusal,
   type State,
@@ -212,6 +213,12 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     }
   }
 
+  /** GitHub answers: proof it couldn't give before is read again. */
+  function proofAgain(): void {
+    const ticket = selectedTicket(state);
+    if (ticket && proofOf(state, ticket)?.state === "failed") readProof(true);
+  }
+
   async function readLog(): Promise<void> {
     const ticket = selectedTicket(state);
     if (state.panel !== "log" || !ticket) return;
@@ -270,6 +277,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       if (!state.sync.error) {
         state.sync.at = Date.now();
         for (const one of waiting) one.checked = true;
+        proofAgain();
       }
       state.sync.running = syncAgain;
       await refresh();

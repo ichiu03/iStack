@@ -43,3 +43,10 @@ export function modelLine({ run, model, route }: BoardTicket): string | null {
   const effort = run?.attempt.effort ?? route?.effort;
   return name && effort ? `${name}, ${effort} effort` : name;
 }
+
+/** What the done check says when a proof row leads nowhere, for one who hasn't seen that row. */
+const NO_PROOF_NAMED = "its row names no test file, CI step or screenshot";
+
+/** Why an item of the definition of done isn't proven. */
+export const plainProof = (why: string): string =>
+  why === NO_PROOF_NAMED ? "the agent didn't say which test or picture shows this" : why;

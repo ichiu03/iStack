@@ -16,6 +16,10 @@ const MEANS: [RegExp, string][] = [
   [/^claude ended error_max_budget_usd\b/, "the review cost more than it may"],
   [/^claude ended error_max_turns\b/, "the review took more steps than it may"],
   [/^claude ended error_max_structured_output/, "the reviewer gave no answer iStack can read"],
+  [
+    /^Unexpected (?:end of JSON input|token\b|non-whitespace\b)/,
+    "GitHub's answer couldn't be read",
+  ],
   [/^spawn gh\b/, "GitHub's command, gh, isn't on this Mac"],
   [/^spawn /, "Claude Code couldn't be started: is it installed on this Mac?"],
   [SIGNED_OUT, "Claude Code isn't signed in on this Mac: run claude in a terminal and sign in"],
@@ -29,7 +33,7 @@ const meaning = (said: string): string =>
 
 /** A tool's own words, after the engine's (reviews.ts, verdict.ts); never those a review found. */
 const RAW =
-  /^((?:the review of PR #\d+ didn't complete: )?(?:it failed \d+ times after the reviewer ran: )?)(?:the review failed: )?((?:claude (?:ended|exited) \w|spawn \w|Command failed: ).*)$/s;
+  /^((?:the review of PR #\d+ didn't complete: )?(?:it failed \d+ times after the reviewer ran: )?)(?:the review failed: )?((?:claude (?:ended|exited) \w|spawn \w|Unexpected \w|Command failed: ).*)$/s;
 
 /** What the engine keeps on a review, or on a ticket its review sent to the user, for the user. */
 export const reviewWords = (text: string): string =>
