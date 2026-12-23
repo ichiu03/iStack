@@ -363,4 +363,12 @@ for (const look of LOOKS) {
     await press(page, by(IDS.send)); // from the tall one
     await expect.poll(() => world.alfred.sent("alfredSend")).toHaveLength(2);
   });
+
+  test(`${look}: every hint in an empty bar is on one line, beside the chip too`, async () => {
+    const { by, input, tall, one, action } = await wide();
+    await action("sendBack").click();
+    await expect(by(IDS.changing)).toBeVisible();
+    await expect(input).toHaveAttribute("placeholder", "What should change in #21?");
+    expect(await tall()).toBe(one);
+  });
 }

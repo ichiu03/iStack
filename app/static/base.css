@@ -59,7 +59,7 @@ input {
   white-space: nowrap;
 }
 /* A hint that wrapped would make an empty bar two lines tall. */
-[data-testid="input"]::placeholder {
+[data-testid="bar-input"]::placeholder {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
