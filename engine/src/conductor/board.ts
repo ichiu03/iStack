@@ -23,6 +23,7 @@ import { BLOCK, plain } from "../review/plain.ts";
 import { agentChoices, prOf, waitingOn } from "./approval.ts";
 import { lastTry, plainReason } from "./last-try.ts";
 import type { AgentWork } from "./name-rows.ts";
+import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
 import { reviewsState, reviewView } from "./verdict.ts";
@@ -108,7 +109,8 @@ async function boardRun(
   if (state !== "running" && state !== "in_review") return null;
   const view = await runView(store, ticket);
   if (!view) return null;
-  const { attempt, log_tail, review, review_wait } = view;
+  const { attempt, log_tail, review } = view;
+  const review_wait = view.review_wait && reviewWords(view.review_wait);
   const ci = state === "in_review" && reviews === "off" ? store.ciResult(repo, number) : null;
   return { attempt, log_tail, review, review_wait, model: modelName(attempt.model), ci };
 }
@@ -179,12 +181,13 @@ export async function readBoard(
   const reviews = await reviewsState(store, repo, registryFile);
   const reading = { store, input, reviews: reviews.state, now };
   const shown = all.filter((ticket) => ticket.state !== "merged" || last.has(ticket));
+  const paused = reviews.state === "paused" && reviews.why;
   const tickets = await Promise.all(shown.map((ticket) => boardTicket(ticket, reading)));
   return {
     repo,
     tickets: tickets.flat(),
     shipped: merged.length,
     choices: agentChoices(input).map((one) => ({ ...one, name: modelName(one.id) })),
-    reviews,
+    reviews: { ...reviews, why: paused ? reviewWords(paused) : reviews.why },
   };
 }

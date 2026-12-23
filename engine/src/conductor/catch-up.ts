@@ -41,6 +41,7 @@ import {
   waitsForLabel,
   withdrawn,
 } from "./merges.ts";
+import { noPaths } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import type { TicketStore } from "./store.ts";
@@ -62,10 +63,6 @@ const NO_SETTINGS =
   "The project's settings (agents.yaml) couldn't be read, so its daily limit isn't shown.";
 const NOT_READ = "GitHub couldn't be read in time, so some of this is as iStack last saw it.";
 
-/** A web link, which is kept, or an absolute path on this Mac or from the home folder. */
-const LINK_OR_PATH =
-  /(https?:\/\/[^\s"'`]+)|(?<![\w.~-])(?:file:\/\/)?(?:~|\/+(?:Users|home|private|var|tmp|opt|usr|etc|Library|Applications|Volumes))\/[^\s"'`;,)]+/g;
-
 /** The agent and model a text may name besides the registry's, which they may have left. */
 type Named = Parameters<typeof plainNames>[1];
 
@@ -80,7 +77,7 @@ function told(text: string, input: RoutingInput, of?: Named): string {
   if (findSecret(text)) return text;
   const home = text.replaceAll(homedir(), "~");
   const named = plainNames(home, of ?? { agent: null, model: null, reason: "" }, input);
-  return plain(named, BLOCK).replace(LINK_OR_PATH, (_, link) => link ?? "a local file");
+  return noPaths(plain(named, BLOCK));
 }
 
 /** Any text for the user: nothing that looks like a secret, nor this Mac's home folder. */

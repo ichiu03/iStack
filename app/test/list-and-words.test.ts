@@ -32,6 +32,8 @@ let states: [number, TicketState][];
 let look: View["look"];
 /** The bridge's calls that find no engine. */
 let failing: Set<string>;
+/** What those get. */
+let answered: Error;
 /** What has focus, by the selector the core asked for. */
 let focused = "";
 
@@ -60,7 +62,7 @@ const engine = () => {
   });
   return new Proxy(new FakeAlfred(), {
     get: (alfred, name: string) => {
-      if (failing.has(name)) return () => Promise.reject(UNANSWERED);
+      if (failing.has(name)) return () => Promise.reject(answered);
       if (name === "board") return async () => board();
       if (name in answers) return async () => answers[name];
       return Reflect.get(alfred, name) ?? (async () => ({}));
@@ -79,6 +81,7 @@ beforeEach(() => {
   states = [[1, "awaiting_approval"]];
   look = "midnight";
   failing = new Set();
+  answered = UNANSWERED;
   const none = { matches: () => false, closest: () => null, scrollIntoView: () => {} };
   const querySelector = (selector: string) => ({
     ...none,
@@ -108,6 +111,20 @@ describe("when the engine doesn't answer, the window says so in words", () => {
     failing.add("sendBack");
     await press({ do: "ticket", action: "sendBack" });
     expect(view().notice?.text).toBe(`Couldn't send back #1: ${GONE}`);
+  });
+
+  it.each([
+    "octo/demo#1 is needs_user; only an awaiting_approval ticket can be decided",
+    "octo/demo#1 is running; only a needs_user ticket goes back to new",
+  ])("about one that has moved on, with none of the engine's names for that: %s", async (said) => {
+    await open();
+    failing.add("sendBack");
+    const body = JSON.stringify({ error: `ticket ${said}` });
+    answered = new Error(`Error invoking remote method 'x:y': Error: Engine answered 409: ${body}`);
+    await press({ do: "ticket", action: "sendBack" });
+    expect(view().notice?.text).toBe(
+      "Couldn't send back #1: it has moved on since you last saw it. Look again.",
+    );
   });
 
   it("about a finished ticket's proof", async () => {

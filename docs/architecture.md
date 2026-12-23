@@ -181,15 +181,23 @@ process calls the engine.
     user ended, when it left no PR: its outcome, how many runs failed, one plain sentence on why,
     what it cost and its log. The window marks the ticket ("Failed once", "You stopped it") and its
     Approve reads "Try again". It has one too when it came to the user as its run ended: its runs
-    failed too often, or no agent can take the retry. `reason` is plain then (`plainReason`): "It
-    failed twice, so it came back to you.", "No agent can take it now."; the stored one is as it was,
-    and so is the `reason` of a retry that waits for a yes, which the window never shows.
+    failed too often, or nothing can take the retry (no agent it may go to is on, its labels make it
+    too big or leave it no size by now, or no rule matches). `reason` is plain then (`plainReason`):
+    "It failed twice, so it came back to you.", "No agent can take it now.", "It is too big for one
+    run now: split it." The `reason` of a retry that an agent takes, which the window shows as why
+    this model once it is approved, is "Another try: " and the route's facts, without how the run
+    before ended. The stored reasons are as they were.
     The sentences are made from the reasons `judge` (`run.ts`) writes (`plainWhy`), so a new one there
     needs its sentence. A denied action is given as why only of a run that ended by itself without
     asking for its PR; one that crashed "ended with an error".
   - Errors reach the window as sentences: a gh command that failed goes through `errorWords`
     (`gh-words.ts`) in the 500 answer and on a start that is retried, and an engine that doesn't
-    answer through the window's `whyNot`. The raw text is in the engine's log.
+    answer through the window's `whyNot`. The raw text is in the engine's log. What the reviewer, gh or
+    git said of a review that waits, didn't complete or paused them all is put in words as the board
+    is read (`reviewWords`, `conductor/review-words.ts`); the store and `GET /conductor/runs` keep it.
+    A refusal that names a ticket's state (`onTicket`) reads "it has moved on" in the window, and a
+    running ticket's line is "Finishing up" once the engine logs how it closes the run (`CLOSING`,
+    `core-stand.ts`): a new closing line there needs its pattern.
   - Order: Needs your yes, Working, Ready to check, Shipped. Midnight's groups are one list, so there
     Ready to check comes first while it has tickets (`shownOrder` in `core-view.ts`); J and K follow
     what is on screen, and what opens by itself is still the first that needs a yes. A group's heading

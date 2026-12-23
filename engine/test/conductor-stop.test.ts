@@ -6,6 +6,7 @@ import { issue } from "../../test-support/github-fake.ts";
 import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
 import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
 import { type Attempt, ROUTES, UNDO_MS } from "../src/api.ts";
+import { plainReason } from "../src/conductor/last-try.ts";
 
 const REPO = "owner/repo";
 
@@ -19,6 +20,18 @@ afterEach(() => w.close());
 const RAW =
   "couldn't open its PR: Command failed: gh pr create --body-file /Users/someone/runs/x.pr-body.md";
 const NO_AGENT = "No agent can take it now.";
+
+/** Changes #7's labels on GitHub, as the engine learns at its next look. */
+const relabel = async (labels: string[]) => {
+  w.github.issues.splice(0, 1, issue(7, labels));
+  await w.sync();
+};
+const UNSIZED = DOCS_TICKET.filter((label) => !label.startsWith("size:"));
+const TOO_BIG: [string, string[], string] = [
+  "it is too big by now",
+  [...UNSIZED, "size:L"],
+  "It is too big for one run now: split it.",
+];
 
 const agentOff = async () => {
   const off = await w.send("PUT", `${ROUTES.agents}/claude-code`, { enabled: false });
@@ -71,6 +84,18 @@ describe("the user's Stop", () => {
     const { body } = await w.post(ROUTES.catchUp);
     expect(body.report.stopped).toMatchObject([{ number: 7, why: `${NO_AGENT} You stopped it.` }]);
     expect(body.report.failed).toEqual([]);
+  });
+
+  it.each([
+    TOO_BIG,
+    ["it lost its size", UNSIZED, "It has no size label now: give it one on GitHub."],
+  ])("says what is to be done when the ticket can't run again as %s", async (_, labels, reason) => {
+    await start(7);
+    await relabel(labels);
+    expect(await stop(7)).toMatchObject({ status: 200, body: { state: "needs_user" } });
+    expect(await w.shown(7)).toMatchObject({ reason, last_try: { why: "You stopped it." } });
+    const { body } = await w.post(ROUTES.catchUp);
+    expect(body.report.stopped).toMatchObject([{ number: 7, why: `${reason} You stopped it.` }]);
   });
 
   it("takes a second press, and is refused once nothing runs", async () => {
@@ -143,6 +168,14 @@ describe("a ticket whose last run failed", () => {
       "What it wrote holds something that looks like a password or a key.",
     ],
     [RAW, "Its work couldn't be handed in on GitHub."],
+    [
+      "couldn't open its PR: it asked for a PR but committed nothing",
+      "It ended without handing in any work.",
+    ],
+    [
+      "couldn't push to PR #107: it asked for a PR but committed nothing; denied: Bash ls /",
+      "It ended without handing in any work.",
+    ],
     ["Command failed: gh issue view 854 --json body", "It ended with an error."],
   ])("says why in a sentence, not in the run's own words: %s", async (reason, why) => {
     await start(7);
@@ -167,6 +200,44 @@ describe("a ticket whose last run failed", () => {
     const { body } = await w.post(ROUTES.catchUp);
     expect(body.report.stopped).toMatchObject([{ number: 7, why: `${NO_AGENT} ${why}` }]);
     expect(JSON.stringify(body)).not.toMatch(/Command failed|pr-body|\/Users/);
+  });
+
+  it("says that it is too big by now, and none of the run's own words", async () => {
+    const [, labels, reason] = TOO_BIG;
+    await start(7);
+    await relabel(labels);
+    await w.end(7, RAW);
+    const why = "Its work couldn't be handed in on GitHub.";
+    expect(await w.shown(7)).toMatchObject({ state: "needs_user", reason, last_try: { why } });
+  });
+
+  it("says so when no rule matches it by now", () => {
+    // The repo's own rules end with one that matches any ticket, so no run here gets to this.
+    const reason = `retry after attempt 1 failed: ${RAW}; no routing rule matches`;
+    expect(plainReason({ agent: null, reason })).toBe("No routing rule says who takes it now.");
+  });
+
+  it("is another try from the next yes on, by the same rule, with none of the run's own words", async () => {
+    // The run's own words may look like the engine's on the route: only the last of those count.
+    const raw = `${RAW}; size S → /Users/someone; no routing rule matches`;
+    await start(7);
+    await w.end(7, raw);
+    const reasons: Record<string, string | null> = {};
+    const note = async () => {
+      const { state, reason } = await w.shown(7);
+      reasons[state] = reason;
+    };
+    expect((await w.approve(7)).status).toBe(200);
+    await note();
+    w.pass(UNDO_MS);
+    await w.poll();
+    await note();
+    await w.end(7);
+    await note();
+    const again = expect.stringMatching(
+      /^Another try: type docs, size S → Sol \(rule small-mechanical-to-cheap\); (?!.*(?:Command failed|\/Users|attempt))/,
+    );
+    expect(reasons).toEqual({ approved: again, running: again, in_review: again });
   });
 
   it("comes back to the user after the last one it may have, until they try again", async () => {

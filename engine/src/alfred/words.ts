@@ -1,5 +1,6 @@
 // What goes wrong with Alfred, in words for the user: fixed sentences, never a tool's own output,
 // which can hold a path or a secret. The engine's log gets that.
+import { AT_LIMIT, SIGNED_OUT } from "../claude-words.ts";
 import { Refusal } from "../conductor/store.ts";
 import { plain } from "../review/plain.ts";
 import { ReviewFailure } from "../review/port.ts";
@@ -35,13 +36,10 @@ export async function orSay<T>(words: string, work: Promise<T>): Promise<T> {
 const CLAUDE: [RegExp, string][] = [
   [/error_max_budget/, "Alfred reached his dollar limit for one request and stopped."],
   [
-    /\/login|log ?in|logged out|authenticat|oauth/i,
+    SIGNED_OUT,
     "Claude Code isn't signed in on this Mac. Run claude in a terminal, sign in, and try again.",
   ],
-  [
-    /usage limit|hit your|limit reached|rate limit/i,
-    "Your Claude plan's limit is reached for now. Try again once it resets.",
-  ],
+  [AT_LIMIT, "Your Claude plan's limit is reached for now. Try again once it resets."],
 ];
 
 /** Why claude gave no answer. */
