@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { draft } from "../../test-support/alfred-bridge-fake.ts";
 import { closeCore, coreWindow, idOf, wait } from "../../test-support/core-window.ts";
+import { IDS, type Intent } from "../src/window/view.ts";
 
 vi.mock("../src/looks/index.ts", async () => (await import("../../test-support/drawn.ts")).drawn);
 vi.mock(
@@ -131,5 +132,33 @@ describe("Send back undone before anything was said", () => {
     expect(w.engine.writes).toEqual(["sendBack #10"]);
     await wait(1_000);
     expect(w.view().alfred.status).toContain("working on #10");
+  });
+});
+
+const bar = (w: Window) => w.on.focused.includes(`"${IDS.input}"`);
+
+describe("after a press, the caret is back in the bar's field", () => {
+  /** Presses `intent` as a click would: its button has focus. */
+  async function pressed(w: Window, intent: Intent) {
+    w.on.focused = "the button";
+    await w.press(intent);
+    expect(bar(w), intent.do).toBe(true);
+  }
+
+  test("a choice, Send, File it, Cancel and the chip's x", async () => {
+    const w = await coreWindow(10);
+    w.engine.replies = [{ ask: "Which?", choices: ["In a list"] }, { drafts: [draft("Search")] }];
+    await w.press({ do: "type", text: "Search is slow" });
+    await pressed(w, { do: "send" });
+    await w.step();
+    await pressed(w, { do: "answer", choice: "In a list" });
+    await w.step();
+    await pressed(w, { do: "file" });
+    await w.step();
+    for (const leave of ["cancelAlfred", "leaveChange"] as const) {
+      await wait(1_000);
+      await w.does("sendBack");
+      await pressed(w, { do: leave });
+    }
   });
 });

@@ -464,6 +464,7 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     handle(intent) {
       const run = handler(intent);
       run?.();
+      if (THEN_TYPE.includes(intent.do)) focusBar();
       return run !== null;
     },
     revise: (ticket, number) => revise({ ticket, number }),
@@ -479,6 +480,9 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     },
   };
 }
+
+/** Their buttons often go once pressed, and the next key would press another: the caret goes back. */
+const THEN_TYPE: Intent["do"][] = ["send", "answer", "file", "cancelAlfred", "leaveChange"];
 
 /** How long File it waits when other drafts took the place of the ones on screen. */
 const UNREAD_MS = 1000;
@@ -510,7 +514,7 @@ const toldOf = ({ request, phase, filed }: AlfredState) => ({
   ...{ request, filed: filed.length, ended: phase === "filed" },
 });
 
-/** Dictation types into the focused field; a key press on its button took the focus there. */
+/** What the user types or dictates goes to the focused field; a press on a button took focus there. */
 function focusBar(): void {
   if (typeof document === "undefined") return;
   document.querySelector<HTMLElement>(`[data-testid="${IDS.input}"]`)?.focus();
