@@ -239,6 +239,16 @@ describe("once his tickets are filed", () => {
 describe("Cancel gives the user's words back", () => {
   const DUMP = "Search is slow. I wait for each letter, on every list.";
 
+  /** Alfred has drafted from DUMP, and is changing the draft to be smaller. */
+  async function changing() {
+    const w = await coreWindow(10);
+    w.engine.replies = [{ drafts: [draft("Search")] }];
+    await w.say(DUMP);
+    await w.step();
+    await w.say("Smaller");
+    return w;
+  }
+
   test("all they typed in that request, without the choices they pressed", async () => {
     const w = await coreWindow(10);
     w.engine.replies = [
@@ -257,19 +267,39 @@ describe("Cancel gives the user's words back", () => {
     expect(w.view().bar.text).toBe(`${DUMP}\n100 ms`);
   });
 
-  test("not in place of what is in the bar already", async () => {
+  test("above what is in the bar already, on their own line", async () => {
+    const w = await changing();
+    await w.press({ do: "type", text: "Newer" }, { do: "cancelAlfred" });
+    expect(w.view().alfred.phase).toBe("drafted");
+    expect(w.view().bar.text).toBe("Smaller\nNewer");
+    await wait(1_000);
+    await w.press({ do: "cancelAlfred" }, { do: "type", text: "ok" });
+    expect(w.view().alfred.phase).toBe("cancelled");
+    expect(w.view().bar.text).toBe(`${DUMP}\nok`);
+  });
+
+  test.each([
+    ["Undo", (w: Window) => w.does("undo")],
+    ["Z", (w: Window) => w.key("z")],
+    [
+      "Try again",
+      async (w: Window) => {
+        await wait(7_000);
+        await w.does("tryAgain");
+      },
+    ],
+  ])("%s on a ticket he is changing", async (_, press) => {
     const w = await coreWindow(10);
-    await w.say(DUMP);
-    await w.press({ do: "type", text: "Something newer" }, { do: "cancelAlfred" });
-    expect(w.view().bar.text).toBe("Something newer");
+    await w.does("sendBack");
+    await w.say("Smaller");
+    await press(w);
+    await wait(1_000);
+    expect(w.engine.tickets.get(10)).toBe("awaiting_approval");
+    expect(w.view().bar).toMatchObject({ text: "Smaller", changing: null });
   });
 
   test("a change to the drafts comes back alone, as they stay", async () => {
-    const w = await coreWindow(10);
-    w.engine.replies = [{ drafts: [draft("Search")] }];
-    await w.say(DUMP);
-    await w.step();
-    await w.say("Smaller");
+    const w = await changing();
     await w.press({ do: "cancelAlfred" });
     expect(w.view().alfred.phase).toBe("drafted");
     expect(w.view().bar.text).toBe("Smaller");

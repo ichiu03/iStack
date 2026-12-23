@@ -331,16 +331,20 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     dropped(state);
   }
 
-  /** The words the user typed for what they cancelled go back in the bar, if it is empty. */
+  /**
+   * The words the user typed for what they cancelled go back in the bar, above what is there; not
+   * those of a request that is filed in part, which would ask for that part again.
+   */
   function giveBack(was: AlfredState): void {
-    if (now.text.trim()) return;
-    const text = cutFrom(was, now.state)
+    if (now.state?.phase === "cancelled" && now.state.filed.length) return;
+    const typed = cutFrom(was, now.state)
       .filter((one) => one.from === "user" && !chosen.has(one.text))
-      .map((one) => one.text)
-      .join("\n");
-    // A question that waits its turn needs the bar first; what is set aside comes back after it.
-    if (now.next) aside = text;
-    else now.text = text;
+      .map((one) => one.text);
+    if (!typed.length) return;
+    const above = (text: string) => [...typed, text].filter((one) => one.trim()).join("\n");
+    // A question about a ticket has the bar, or needs it first; what is set aside comes back after it.
+    if (now.revising || (now.next && !now.text.trim())) aside = above(aside);
+    else now.text = above(now.text);
   }
 
   /** The user cancelled this request; a ticket it was to change, and didn't, goes back as it was. */
@@ -349,12 +353,17 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     if (revises && !touched && now.state?.phase === "cancelled") host.putBack?.(revises);
   }
 
-  /** Cancels the request under way: the first time only a change to its drafts, if he is at one. */
+  /**
+   * Cancels the request under way, and gives its words back: the first time only a change to its
+   * drafts, if he is at one.
+   */
   async function drop(): Promise<void> {
+    const was = now.state;
     for (let left = 2; left > 0 && now.state?.request && cancellable(now.state); left--) {
       const { request } = now.state;
       if (!(await write("cancel", () => bridge.alfredCancel({ request })))) break;
     }
+    if (was) giveBack(was);
     host.changed();
   }
 
@@ -396,7 +405,6 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     const was = now.state;
     if (!was?.revises) return;
     await drop();
-    giveBack(was);
     dropped(was);
     host.changed();
   }
