@@ -58,8 +58,8 @@ process calls the engine.
 - `engine/src/alfred/`: Alfred, the intake agent, for the app. `alfred.ts` (`Alfred`: his requests,
   limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
-  `/alfred` skill's files), `leftovers.ts` (what a killed engine left), `words.ts` (failures in plain
-  words). See "Alfred" below.
+  `/alfred` skill's files), `leftovers.ts` (what a killed engine left), `speaking.ts` (his words
+  while he writes them), `words.ts` (failures in plain words). See "Alfred" below.
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`) and its overall numbers (`results`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -107,7 +107,7 @@ process calls the engine.
   behaviours per attempt), and `fake-attacks.ts` what a hostile one does to its clone and outbox;
   `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
   `alfred-world.ts` is Alfred's: an engine with him, his fake `claude` (`alfred-claude-cli.ts`) and a
-  GitHub in a file (`alfred-gh-cli.ts`).
+  GitHub in a file (`alfred-gh-cli.ts`); `alfred-writer.ts` is a `claude` that writes when the test says so.
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
   PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
   `bench-*.ts`, `fake-bench-claude.ts` and `fake-bench-reviewer.ts` are the benchmark's fakes and
@@ -1211,7 +1211,18 @@ process calls the engine.
 - He runs as the reviewer does (`askClaude`, `reviewArgs`: Read, Glob and Grep only; same settings
   and denials), with `ANSWER_SCHEMA`, from an empty folder, with a copy of the default branch
   (`copyBranch`) added; the environment is the worker's allowlist (`workerEnv`). The conversation,
-  his drafts and an issue's text go on stdin as JSON.
+  his drafts and an issue's text go on stdin as JSON. Each message is a new claude process with no
+  session: resuming one keeps transcripts under `~/.claude` and counts its cost from the start.
+- His words show while he writes them (`AlfredState.speaking`, `speaking.ts`): `askClaude` with `heard`
+  has claude stream, and the window shows the one line he says before he reads, then his question or
+  `say`. Never a draft: the answer is read only from its start up to those. The word being written is
+  held back and the secret scan runs over the rest each time, so no part of a token shows. They are
+  only in this engine's memory, by the piece of work, so they go with it: cancel, failure, a second
+  try, a restart. The window marks the talk `aria-busy` meanwhile, so a screen reader reads the end.
+- While his question waits, his temp folder keeps the repo's files (`copy` in the row: their commit),
+  so the next answer doesn't fetch them again unless the default branch moved (`tipOf`). They go when
+  he drafts, fails or is cancelled, when the engine stops, after half an hour, or at the next
+  engine's start.
 - Limits (`LIMITS`): 10 minutes of his work and $3 over the whole request, questions and changes
   included. Each run gets the dollars left as `--max-budget-usd`. A run is charged its whole budget
   until it says what it cost, and keeps that when it is killed. A request that would pass the daily

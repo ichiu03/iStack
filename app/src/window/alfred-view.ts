@@ -193,15 +193,20 @@ function partly(filed: number[], left: number): string {
   return `Filed so far: ${list(filed)}.${rest}`;
 }
 
-/** The conversation, ending with the open question if the engine's messages don't. */
+/**
+ * The conversation, ending with the open question if the engine's messages don't, or with what he is
+ * saying now. That is an element of its own, so what he said in the end is new to a screen reader.
+ */
 function messages(state: AlfredState | null): AlfredView["messages"] {
   if (!state) return [];
-  const { phase, question } = state;
+  const { phase, question, speaking } = state;
   const said = state.messages.map(({ from, text }) => ({ from, text }));
   const last = said.at(-1);
   const asked = last?.from === "alfred" && last.text.includes(question?.text ?? "");
   if (phase === "asking" && question && !asked) said.push({ from: "alfred", text: question.text });
-  return said.map((one, i) => ({ id: `${state.request}:${i}`, ...one }));
+  const shown = said.map((one, i) => ({ id: `${state.request}:${i}`, ...one }));
+  if (!speaking) return shown;
+  return [...shown, { id: `${state.request}:speaking`, from: "alfred", text: speaking }];
 }
 
 const drafts = (state: AlfredState | null): AlfredView["drafts"] =>

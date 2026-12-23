@@ -3,7 +3,7 @@
 // that name in its arguments (claude, git and the script all have it) is one of his.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { realpath, rm } from "node:fs/promises";
+import { readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -20,6 +20,12 @@ export async function newFolder(): Promise<string> {
 /** Removes a folder of his; retried, as something just killed may still be writing there. */
 export const removeFolder = (dir: string) =>
   rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+
+/** Removes everything in a folder of his but `name`. */
+export async function keepOnly(dir: string, name: string): Promise<void> {
+  const others = (await readdir(dir)).filter((one) => one !== name);
+  await Promise.all(others.map((one) => removeFolder(join(dir, one))));
+}
 
 /** Stops every process that has `dir` in its arguments, with all it started, then removes `dir`. */
 export async function clearFolder(dir: string): Promise<void> {

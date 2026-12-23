@@ -70,6 +70,11 @@ export interface RequestData {
   pid_started: string | null;
   /** The private temp folder of its work, until it is removed: the next engine removes one left. */
   dir: string | null;
+  /**
+   * The commit whose files `dir` keeps while his question waits, for his next answer; null when it
+   * keeps none, and missing in a row from before this.
+   */
+  copy?: string | null;
 }
 
 export interface AlfredRequest extends RequestData {

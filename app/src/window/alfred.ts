@@ -76,8 +76,18 @@ export interface AlfredPart {
  * while a write is out, and a read that began before a write is dropped. A write names the
  * request, question and version the user was last shown, so the engine refuses one that is stale.
  */
-export function alfredPart(host: AlfredHost): AlfredPart {
-  const { bridge } = host;
+export function alfredPart(window: AlfredHost): AlfredPart {
+  const { bridge } = window;
+  let held = false;
+  const host: AlfredHost = {
+    ...window,
+    changed() {
+      window.changed();
+      const speaking = Boolean(now.state?.speaking);
+      if (speaking || held) holdReading(speaking);
+      held = speaking;
+    },
+  };
   const now: Now = {
     ...{ text: "", state: null, pending: null, cancelling: false, revising: null, next: null },
     ...{ trouble: null, away: null, hint: null, unread: false },
@@ -457,6 +467,17 @@ function rest(text: string, sent: string): string {
 const toldOf = ({ request, phase, filed }: AlfredState) => ({
   ...{ request, filed: filed.length, ended: phase === "filed" },
 });
+
+/**
+ * While he is still writing, a screen reader waits for the end instead of reading each piece out.
+ * Set in the same turn as the redraw, so it holds from the first piece and lets the last one through.
+ */
+function holdReading(on: boolean): void {
+  if (typeof document === "undefined") return;
+  const talk = document.querySelector(`[data-testid="${IDS.message}"]`)?.closest("[aria-live]");
+  if (on) talk?.setAttribute("aria-busy", "true");
+  else talk?.removeAttribute("aria-busy");
+}
 
 /** Dictation types into the focused field, and pressing its button took the focus. */
 function focusBar(): void {
