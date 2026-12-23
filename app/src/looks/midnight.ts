@@ -14,6 +14,7 @@ import { dial, icon, light } from "./midnight-art.ts";
 import { page, sheet } from "./midnight-panels.ts";
 import { button } from "./midnight-parts.ts";
 import { ticketPage } from "./midnight-ticket.ts";
+import { repoName } from "./repo-name.ts";
 import { openReport } from "./report-parts.ts";
 
 /** One line of the list and its notch on the rim; the light finds the notch that is `lit`. */
@@ -210,6 +211,7 @@ export const midnight: LookModule = {
         "header",
         { class: "brand" },
         h("h1", null, "iStack"),
+        repoName(view, act, "repo", icon("away")),
         view.status &&
           h(
             "p",

@@ -17,6 +17,7 @@ import {
 } from "../window/view.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
+import { repoName } from "./repo-name.ts";
 
 export const arcade: LookModule = {
   id: "arcade",
@@ -26,7 +27,12 @@ export const arcade: LookModule = {
       { class: "arc", "data-look": "arcade", "data-testid": IDS.window },
       h("div", { class: "arc-sky", "aria-hidden": "true" }),
       h("div", { class: "arc-wall", "aria-hidden": "true" }),
-      h("h1", { class: "arc-hidden" }, "iStack"),
+      h(
+        "header",
+        { class: "arc-top" },
+        h("h1", null, "iStack"),
+        repoName(view, act, "arc-repo", icon("away")),
+      ),
       street(view, act),
       alerts(view, act),
       h(

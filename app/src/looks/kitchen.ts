@@ -9,6 +9,7 @@ import { IDS } from "../window/view.ts";
 import { drawBar, drawPanel } from "./kitchen-panels.ts";
 import { art, button } from "./kitchen-parts.ts";
 import { drawTicket } from "./kitchen-ticket.ts";
+import { repoName } from "./repo-name.ts";
 
 export const kitchen: LookModule = {
   id: "kitchen",
@@ -34,12 +35,14 @@ export const kitchen: LookModule = {
 };
 
 /** The top rail's own things: the name, how the engine is, and one notice. */
-function drawRail({ status, notice }: View, act: Act): Child[] {
+function drawRail(view: View, act: Act): Child[] {
+  const { status, notice } = view;
   return [
     h(
       "header",
       { key: "header", class: "k-sign" },
       h("span", { class: "k-name" }, "iStack"),
+      repoName(view, act, "k-repo"),
       status &&
         h(
           "p",

@@ -49,7 +49,7 @@ export interface PrFacts {
   /** Every file at the head, read only when a row names a test; null otherwise. */
   files: string[] | null;
   /** The `e2e-results` artifact's files, read only when a row names a screenshot. */
-  screenshots: { artifactId: number; files: string[] } | { error: string } | null;
+  screenshots: Shots | { error: string } | null;
 }
 
 interface PullView {
@@ -105,9 +105,26 @@ async function unzippedBytes(dir: string, files: string[]) {
   return total;
 }
 
-/** The files in CI's `e2e-results` artifact on that run, downloaded to a temp folder and deleted. */
-async function screenshots(gh: Gh, get: ReturnType<typeof api>, runId: number) {
-  const { artifacts } = await get<{
+/** CI's `e2e-results` artifact: its id, and its files as paths in it. */
+export interface Shots {
+  artifactId: number;
+  files: string[];
+}
+
+/**
+ * CI's `e2e-results` artifact on that run of `repo`, downloaded to a temp folder that `read` gets
+ * with its files, and that is deleted after; or why it couldn't be had.
+ */
+export async function withScreenshots<T>(
+  gh: Gh,
+  repo: string,
+  runId: number,
+  read: (shots: Shots, dir: string) => T | Promise<T>,
+): Promise<T | { error: string }> {
+  const { artifacts } = await api(
+    gh,
+    repo,
+  )<{
     artifacts: { id: number; name: string; expired: boolean; size_in_bytes: number }[];
   }>(`actions/runs/${runId}/artifacts?name=${E2E_ARTIFACT}&per_page=100`);
   const artifact = artifacts.find((one) => one.name === E2E_ARTIFACT && !one.expired);
@@ -117,7 +134,7 @@ async function screenshots(gh: Gh, get: ReturnType<typeof api>, runId: number) {
   }
   const dir = await mkdtemp(join(tmpdir(), "istack-done-check-"));
   try {
-    await gh(["run", "download", String(runId), "-n", E2E_ARTIFACT, "-D", dir]);
+    await forRepo(gh, repo)(["run", "download", String(runId), "-n", E2E_ARTIFACT, "-D", dir]);
     const files = (await readdir(dir, { recursive: true })).map((file) => file.replace(/\\/g, "/"));
     if (
       files.length > MAX_UNZIPPED_FILES ||
@@ -127,7 +144,7 @@ async function screenshots(gh: Gh, get: ReturnType<typeof api>, runId: number) {
         error: `the ${E2E_ARTIFACT} artifact unzips to more than ${MAX_UNZIPPED_BYTES / 2 ** 20} MB`,
       };
     }
-    return { artifactId: artifact.id, files };
+    return await read({ artifactId: artifact.id, files }, dir);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -168,7 +185,7 @@ export async function readFacts(
   ]);
   const [jobs, shots] = await Promise.all([
     run ? get<{ jobs: Job[] }>(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`) : null,
-    run && named("screenshots") ? screenshots(cli, get, run.id) : null,
+    run && named("screenshots") ? withScreenshots(gh, repo, run.id, (shots) => shots) : null,
   ]);
   return {
     repo,

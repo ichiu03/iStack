@@ -64,6 +64,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     showPanel: (open) => {
       if (open) showPanel("alfred");
       else if (state.panel === "alfred") showPanel(null);
+      else dropChat();
     },
     filed: () => sync(),
   });
@@ -321,17 +322,31 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   function showPanel(panel: Panel | null): void {
     const was = state.panel;
+    const covers = panel !== null && panel !== "alfred";
+    state.chatUnder = covers && (was === "alfred" || state.chatUnder);
     state.panel = panel;
     draw();
     if (panel) opened(panel);
     else if (was) closed(was);
   }
 
+  /** The user closes the panel on show: Alfred's chat comes back if it was open under it. */
+  function leavePanel(): void {
+    const covering = state.chatUnder ? state.panel : null;
+    showPanel(covering && "alfred");
+    if (covering) focus.to(back[covering]);
+  }
+
+  /** The chat under the panel on show has nothing left to come back for. */
+  function dropChat(): void {
+    state.chatUnder = false;
+    back.alfred = OPENER.alfred;
+  }
+
   function opened(panel: Panel): void {
     OPENED[panel]();
     if (panel === "alfred") return; // focus stays: it opens while the user types to him
     focus.to(byTestId(IDS.panelClose));
-    Object.assign(back, OPENER);
   }
 
   function closed(panel: Panel): void {
@@ -438,7 +453,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   const handlers: Handlers = {
     select: ({ ticket }) => select(ticket),
-    panel: ({ panel }) => showPanel(panel === state.panel ? null : panel),
+    panel: ({ panel }) =>
+      panel === null || panel === state.panel ? leavePanel() : showPanel(panel),
     ticket: ({ action }) => doAction(action),
     toggleWhy: () => {
       pin();
@@ -458,6 +474,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     openIssue: () => {
       const ticket = selectedTicket(state);
       if (ticket) window.open(`https://github.com/${ticket.repo}/issues/${ticket.number}`);
+    },
+    openRepo: () => {
+      if (state.board) window.open(`https://github.com/${state.board.repo}`);
     },
     notice: () => {
       const shown = noticeOf(state);
@@ -576,7 +595,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     await loadSettings();
     listenForKeys(
       (key) => KEYS[key](),
-      () => state.panel && showPanel(null),
+      () => state.panel && leavePanel(),
     );
     report.read();
     await poll();

@@ -32,6 +32,10 @@ function nearTo(element: Element): string[] {
   return [...(entry ? [`${entry} button`] : []), byTestId(IDS.panelClose)];
 }
 
+/** The microphone's button takes no focus from the mouse, so the caret stays where the words will go. */
+const onMicrophone = ({ target }: Event) =>
+  (target as Element).closest(byTestId(IDS.dictate)) !== null;
+
 export interface Focus {
   /**
    * Puts focus back where it was, if the redraw lost it. If that is gone, it stays in its panel while
@@ -54,8 +58,11 @@ export function keepFocus(): Focus {
     near = nearTo(event.target as Element);
   });
   // A click on nothing in particular lets go of focus on purpose.
-  document.addEventListener("pointerdown", () => {
-    wanted = null;
+  document.addEventListener("pointerdown", (event) => {
+    if (!onMicrophone(event)) wanted = null;
+  });
+  document.addEventListener("mousedown", (event) => {
+    if (onMicrophone(event)) event.preventDefault();
   });
   const focus = (selector: string) =>
     document.querySelector<HTMLElement>(selector)?.focus() ?? undefined;

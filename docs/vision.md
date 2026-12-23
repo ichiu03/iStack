@@ -18,7 +18,7 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
   elegant (no duplicated functions or needless helpers).
 
 ## Goals
-- **Alfred:** triages each request (skip, a few questions, or a full grilling), runs a readiness
+- **Alfred:** reframes every request, then grills until no decision is open, runs a readiness
   checklist (goal, why, testable definition of done, scope, budget, blockers), checks it against this
   vision, and emits a ticket.
 - **Tickets:** one fixed, vendor-neutral schema with type, goal, why, acceptance criteria tied to
@@ -88,4 +88,10 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
 - 2026-12-17: Codex waits until I have a Codex subscription; Claude Code is the only worker for now.
 - 2026-12-21: The app is one page with three looks the user can switch between (Arcade, Kitchen,
   Midnight), and Alfred is in its bar. This replaces the stations layout.
+- 2026-12-22: Alfred always reframes a request first, then grills until nothing is open, because most
+  requests are a brain dump. A small, clear one gets one confirming question at most.
+- 2026-12-22: Every layer works by the right skill. Published ones, credited, before our own.
+- 2026-12-22: iStack may merge by itself what passed every check and the review, when that is
+  switched on, up to medium risk. A report then says what was missed, on request or at the end.
+- 2026-12-22: Talking to Alfred is a voice call with a `/alfred` session; the app's bar is for typing.
 - Research behind these: `reports/iStack software factory landscape.md`.

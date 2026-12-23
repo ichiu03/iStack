@@ -45,6 +45,8 @@ export interface CopyRequest {
   /** An empty folder for the copy; it gets `clone/` and `diff.patch`. */
   dir: string;
   env: NodeJS.ProcessEnv;
+  /** Stops it, with whatever git is running. */
+  signal?: AbortSignal;
 }
 
 const BRANCH = /^(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/;

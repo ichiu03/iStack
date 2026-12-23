@@ -44,6 +44,8 @@ process calls the engine.
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
+- `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
+  brief and the reviewer's system prompt carry, as both run with skills off.
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
@@ -55,6 +57,9 @@ process calls the engine.
   ticket's goal, reasoning and done criteria, and the PR body's proof rows), `verdict.ts` (reads a review verdict
   through `result.ts`'s schema), `done-cli.ts`. It imports `ci/proof-comment.ts`'s constants and
   run filter, so both read CI the same way.
+- `engine/src/try/`: `node engine/src/try/cli.ts --pr <n>`, one command to try a pull request.
+  `pull.ts` (which ones it takes), `app.ts` (the copy, its environment, opening and deleting it),
+  `page.ts`, `prose.ts`, `pictures.ts` and `notes.ts` (the page). See "Trying a pull request" below.
 - `engine/src/alfred/`: Alfred, the intake agent, for the app. `alfred.ts` (`Alfred`: his requests,
   limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
@@ -108,6 +113,8 @@ process calls the engine.
   `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
   `alfred-world.ts` is Alfred's: an engine with him, his fake `claude` (`alfred-claude-cli.ts`) and a
   GitHub in a file (`alfred-gh-cli.ts`).
+  `practice.ts` opens a built version on sample data, for trying it by hand, with that version's
+  own fakes.
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
   PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
   `bench-*.ts`, `fake-bench-claude.ts` and `fake-bench-reviewer.ts` are the benchmark's fakes and
@@ -115,6 +122,9 @@ process calls the engine.
   `fake-anthropic.ts` stands in for the model's API, so a test can drive the real `claude`
   (`real-claude.ts`); `bench-probe.ts` is what runs inside the sandboxes to test them, and
   `bench-host-check.ts` is `run.sh check`.
+- `.claude/skills/verify-istack/`: runs the real app on the tests' fakes and drives it by command, for
+  agents and QA passes. `features/` maps what a user can do; each run's evidence is in `.verify/`
+  (not committed). Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
 - `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
   artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
   test-change guard),
@@ -845,6 +855,9 @@ process calls the engine.
   After every run (and for each run a restarted engine takes over) the engine deletes the
   incoming ref, the clone and both temp folders by path, the clone only under `work/`.
   Branches are left for the user to remove.
+- PR bodies: the brief (`BUILDER_RULES`) asks for the template's sections plus `## Evidence`, a before
+  and after. It has its own heading so the output it quotes never lands in the proof rows the done
+  check reads.
 - Fix runs: a ticket whose last review asked for fixes is approved and run like any other, but
   continues its PR. The attempt keeps the PR's branch and has `fix_pr`; the claim needs GitHub to
   show the PR open at the commit reviewed. `isolatedClone` clones that branch from the mirror, and
@@ -1095,7 +1108,10 @@ process calls the engine.
   --no-session-persistence`, run in a fresh review folder (`ticket.md`, `pr.md`, `diff.patch`,
   `ci.json`, `transcript.txt`) with the brief on stdin; a benchmark review has a folder and brief
   of its own, in a place of its own (`folder`, `tempDir`; "Benchmark runs"). Defaults
-  `claude-fable-5-2`, effort high.
+  `claude-fable-5-2`, effort high. Its system prompt has it judge Spec and Standards apart, each
+  finding's title starting with its axis, and check the blast radius unless the ticket's risk is
+  `low` (`reviewerRules`, `work-skills.ts`); a safety fact it can't show is a major finding, so
+  `verdictByRule` turns a ship into a fix. Benchmark reviews get the same prompt.
   `--add-dir` alone would load the clone's `.claude/skills`, commands and agents;
   `--disable-slash-commands` and the missing Skill and Agent tools stop that, and its CLAUDE.md
   loads only with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, which the environment drops.
@@ -1111,6 +1127,26 @@ process calls the engine.
   that the diff changes or that are files in the PR's copy (`linkablePaths`); others are shown
   unlinked. The criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
 - Proof: `docs/proof/reviewer-core/`.
+
+## Trying a pull request
+- `node engine/src/try/cli.ts --pr <n> [--page-only] [--notes <file.json>] [--debug-port <port>]`
+  opens that pull request's version of the app on sample data, and one page about it. It only reads
+  GitHub. `.claude/skills/try-it/SKILL.md` is how an agent hands work over with it.
+- Refused before anything is fetched: a fork's PR, or one the user's own gh login didn't open.
+- The copy (`app.ts`) is the reviewer's (`copyPr`) at exactly the head gh reported, in a temp folder.
+  Packages come from the conductor's `preinstall` (lockfile only, no scripts); then Electron's own
+  download script runs, the one `pnpm-workspace.yaml` allows. Closing the window, Ctrl-C (or
+  SIGTERM, SIGHUP), a failure, or not opening in 2 minutes ends every step's process group (SIGTERM,
+  then SIGKILL after 10 s), then deletes the folder. The page stays in a temp folder of its own.
+- It is no sandbox: the code runs as the user and could read their files. It gets an allowlisted
+  environment (`copyEnv`: no login or token, HOME in the temp folder, git limited to local folders),
+  and the pretend gh and claude first on PATH. The command says so before it runs anything.
+- The page (`page.ts`) shows the done check's evidence, without a review verdict. Its call asks for
+  the user's approval first when changed tests wait for it. What the PR says of itself is marked as
+  unchecked. PR text, file names and notes are escaped; its Content-Security-Policy allows no script
+  and no network, so up to 4 of CI's screenshots are inside it. What is missing (pictures, steps,
+  criteria) it says.
+- Proof: `docs/proof/try-it/`.
 
 ## Merging by itself
 - `GET`/`PUT /settings/auto-merge` (`auto_merge` in the settings file, off by default). While it is on,
@@ -1191,6 +1227,10 @@ process calls the engine.
 ## Alfred
 - In a terminal he is the `/alfred` skill; in the app, `Alfred` (`engine/src/alfred/alfred.ts`), by
   the same files in `.claude/skills/alfred/`. `prompt.ts` holds only what differs in the app.
+- Both reframe every request, then grill one question at a time until no decision is open
+  (`SKILL.md`, adapted from two MIT skills credited there). In the app the reframe opens the first
+  question's text, so it shares that text's cap (`CAPS.question`). A change to drafts or to a filed
+  ticket gets no reframe, only the questions it opens.
 - One request at a time per repo: `thinking` to `asking` or `drafted`, to `filing`, to `filed`, or
   `cancelled` or `failed`. Each write is one store transaction that gives the request a new piece of
   work (`work`, an id) and answers at once; the work changes the request only while it still has that
@@ -1213,7 +1253,8 @@ process calls the engine.
   (`copyBranch`) added; the environment is the worker's allowlist (`workerEnv`). The conversation,
   his drafts and an issue's text go on stdin as JSON.
 - Limits (`LIMITS`): 10 minutes of his work and $3 over the whole request, questions and changes
-  included. Each run gets the dollars left as `--max-budget-usd`. A run is charged its whole budget
+  included. Once half of either is used (`ASKING_SHARE`), the brief tells him to draft with stated
+  assumptions instead of asking. Each run gets the dollars left as `--max-budget-usd`. A run is charged its whole budget
   until it says what it cost, and keeps that when it is killed. A request that would pass the daily
   cap is refused (409). He has no ledger row.
 - His answer: schema, then `readAnswer` (one question or drafts; choices by voice mode; plain text
@@ -1265,7 +1306,8 @@ process calls the engine.
   and no new windows; it reaches the engine only through `window.istack` and the main process.
   The exceptions open in the user's browser: a link to a GitHub issue
   (`https://github.com/<owner>/<name>/issues/<n>`, exactly, by `isIssueUrl` in
-  `app/src/issue-link.ts`), and a pull request of the last board or catch-up
+  `app/src/issue-link.ts`), the page of the last board's repo (exactly, by `isRepoPage` in
+  `app/src/evidence-links.ts`), and a pull request of the last board or catch-up
   report the main process relayed. It builds those links itself, from the board's repo and their PR
   numbers (`pullLinks` and `reportLinks` in `app/src/evidence-links.ts`, each checked by
   `isRepoLink`), never from a link or text it was given.

@@ -1,7 +1,8 @@
-// The worker's brief: its ticket, `AGENTS.md`, and what this run allows, in one prompt. A worker
-// gets these and nothing else (Layer 4).
+// The worker's brief: its ticket, `AGENTS.md`, what this run allows and how to work
+// (work-skills.ts), in one prompt. A worker gets these and nothing else (Layer 4).
 import type { Attempt } from "../api.ts";
 import { plain } from "../review/plain.ts";
+import { BUILDER_RULES } from "../work-skills.ts";
 import { prFiles } from "./claude-worker.ts";
 import type { Fix } from "./worker.ts";
 
@@ -104,6 +105,7 @@ ${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
 - If the ticket is broken, unclear or impossible, don't guess: write no PR files, and explain why
   in your final message. The conductor reports it to the user.
 
+${BUILDER_RULES}
 ${fix ? fixSection(fix) : ""}## The ticket
 ${body.trim() || "(the issue has no body)"}
 
