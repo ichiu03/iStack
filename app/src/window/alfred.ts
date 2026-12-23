@@ -147,7 +147,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   let writes = 0;
   let reading: Promise<void> | null = null;
   let dictating = false;
-  /** Runs out, and the hint shows, when no words have come since the microphone was pressed. */
+  /** Runs, up to the hint, while no words have come since the microphone was pressed. */
   let unheard: ReturnType<typeof setTimeout> | undefined;
   /** The request whose tickets the core was last told of, and how many. */
   let told = { request: null as string | null, filed: 0, ended: false };
@@ -212,9 +212,14 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     host.filed(first, onlyChanged(state));
   }
 
-  /** It was a change to a ticket, and the user neither types nor is asked about another next. */
+  /**
+   * It was a change to a ticket, and the user neither types nor dictates, nor is asked about another
+   * next. What is dictated goes to the field with focus, and its first words take a while.
+   */
   const onlyChanged = ({ revises }: AlfredState) =>
-    revises !== null && now.next === null && !now.text.trim();
+    revises !== null &&
+    now.next === null &&
+    !(now.text.trim() || dictating || unheard !== undefined);
 
   /** The bar says for a while how the request ended, as the chat that says it closes. */
   function sayEnded(): void {
@@ -285,8 +290,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
 
   /** Sends the bar's text. */
   async function send(): Promise<void> {
-    clearTimeout(unheard);
-    now.hint = null;
+    dropHint();
     const { text: typed, revising, state } = now;
     const before = { request: state?.request ?? null, said: fromUser(state).length };
     const ticket = revising?.ticket ?? null;
@@ -540,8 +544,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     if (dictating) return;
     dictating = true;
     focusBar();
-    clearTimeout(unheard);
-    now.hint = null;
+    dropHint();
     const before = now.text;
     const asked = await drawn()
       .then((ready) => ready && bridge.dictate())
@@ -553,15 +556,22 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     host.changed();
   }
 
+  /** The hint goes, and one that is due doesn't come. */
+  function dropHint(): void {
+    clearTimeout(unheard);
+    unheard = undefined;
+    now.hint = null;
+  }
+
   function showHint(): void {
+    unheard = undefined;
     now.hint = DICTATE_HINT;
     host.changed();
   }
 
   function type(text: string): void {
     now.text = text;
-    now.hint = null;
-    clearTimeout(unheard);
+    dropHint();
     host.changed();
   }
 

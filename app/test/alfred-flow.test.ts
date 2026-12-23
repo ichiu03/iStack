@@ -453,6 +453,40 @@ describe("once a change to a ticket is on GitHub", () => {
     expect(w.view().bar.text).toBe("Also a d");
   });
 
+  test("and while they dictate, before the first words come", async () => {
+    const w = await updating();
+    await w.press({ do: "dictate" });
+    await w.step();
+    expect(w.view().panel).toBeNull();
+    expect(bar(w)).toBe(true);
+    await w.press({ do: "type", text: "Add a dark theme" });
+    expect(w.view().bar.text).toBe("Add a dark theme");
+    closeCore();
+
+    const early = await updating();
+    const asked = Promise.withResolvers<boolean>();
+    early.engine.dictate = () => asked.promise; // the Mac hasn't answered yet
+    await early.press({ do: "dictate" });
+    await early.step();
+    expect([early.view().panel, bar(early)]).toEqual([null, true]);
+  });
+
+  test("but not for a microphone that brought no words, or whose words are sent or gone", async () => {
+    const silent = await updating();
+    await silent.press({ do: "dictate" });
+    await wait(4_000);
+    expect(silent.view().bar.dictate.hint).not.toBeNull();
+    await silent.step();
+    expect(onCard(silent)).toBe(true);
+    closeCore();
+
+    const cleared = await updating();
+    await cleared.press({ do: "dictate" }); // the Mac answers
+    await cleared.press({ do: "type", text: "Add" }, { do: "type", text: "" });
+    await cleared.step();
+    expect(onCard(cleared)).toBe(true);
+  });
+
   test("and for the question about another ticket that comes next", async () => {
     const w = await updating();
     await w.select(11);
