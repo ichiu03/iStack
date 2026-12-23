@@ -164,7 +164,9 @@ export function noticeOf(state: State): {
 
 /** The engine's status; else, until the first check of GitHub ends, that an empty board may be early. */
 function statusOf({ status, board, sync }: State): View["status"] {
-  if (status || !board || board.tickets.length || sync.at !== null || sync.error) return status;
+  if (status || !board || sync.at !== null || sync.error) return status;
+  // Saved tickets show at once, but until GitHub answers, "nothing waits for you" is only a guess.
+  if (board.tickets.some((one) => one.category === "needs_yes")) return null;
   return { state: "connecting", text: "Checking GitHub for tickets…" };
 }
 

@@ -282,6 +282,13 @@ describe("the status", () => {
     expect(status(stateOf([ticket(1, "awaiting_approval")]), { running: true })).toBeNull();
   });
 
+  it("says so too while saved tickets show but none waits for the user yet", () => {
+    const saved = stateOf([ticket(1, "merged"), ticket(2, "running")]);
+    expect(status(saved, { running: true })?.text).toBe("Checking GitHub for tickets…");
+    expect(status(saved, { at: NOW, running: true })).toBeNull();
+    expect(status(saved, { error: "offline" })).toBeNull();
+  });
+
   it("is the engine's own while there is one", () => {
     const lost = { state: "lost" as const, text: "Can't reach the engine." };
     expect(status({ ...stateOf([]), status: lost }, { running: true })).toBe(lost);
