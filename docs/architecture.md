@@ -1307,8 +1307,8 @@ process calls the engine.
   he drafts, fails or is cancelled, when the engine stops, after half an hour, or at the next
   engine's start.
 - Limits (`LIMITS`): 10 minutes of his work and $3 over the whole request, questions and changes
-  included. Once half of either is used (`ASKING_SHARE`), the brief tells him to draft with stated
-  assumptions instead of asking. Each run gets the dollars left as `--max-budget-usd`. A run is charged its whole budget
+  included. Once half of either is used (`ASKING_SHARE`) and there are no drafts yet, the brief tells
+  him to draft with stated assumptions instead of asking. Each run gets the dollars left as `--max-budget-usd`. A run is charged its whole budget
   until it says what it cost, and keeps that when it is killed. A request that would pass the daily
   cap is refused (409). He has no ledger row.
 - His answer: schema, then `readAnswer` (one question or drafts; choices by voice mode; plain text
