@@ -415,6 +415,7 @@ test("C12: Send back asks what to change in that ticket, then revises it on a ye
   await press({ do: "file" });
   await step();
   expect(shown.alfred.status).toBe("#12 is updated on GitHub.");
+  expect(shown.bar.text).toBe("Something else"); // what was half typed is back
   expect(filed).toHaveBeenCalledTimes(1);
 });
 
@@ -485,6 +486,9 @@ test("C12: when the answer to a change is lost, the request it started takes ove
     status: null, // #12 isn't asked about again
   });
   expect(shown.bar.text).toBe("");
+  await press({ do: "file" });
+  await step();
+  expect(shown.bar.text).toBe("Something else");
 });
 
 test("C12: a change found to have arrived doesn't drop another ticket sent back since", async () => {
@@ -546,6 +550,9 @@ test("C12: text set aside is kept when the user types on while the change is sen
   await press({ do: "type", text: "Ten seconds please" });
   await sending.release();
   expect(shown.bar.text).toBe("please");
+  await press({ do: "cancelAlfred" });
+  await part.poll();
+  expect(shown.bar.text).toBe("Half typed request Ten seconds\nplease"); // Cancel gives all back
 });
 
 test("a second ticket sent back waits while the first change is half typed", async () => {
