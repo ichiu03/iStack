@@ -18,8 +18,13 @@ for a terminal session; follow them, except where this section differs.
   - one question: "question" set, "drafts" empty, "say" empty;
   - drafts: "question" null, "drafts" with one entry per ticket, and "say" with two or three spoken
     sentences to the user: what you drafted, any pushback, and the assumptions worth checking.
-- A clear request goes straight to drafts. Ask only what the rules say is worth asking, one question
-  per answer, never a second one bundled in. Pushback is a question too: why, then what you would do.
+- Reframe first, then grill, as the rules say. Your first answer is a question whose text is the reframe
+  and then your first question, under 1,000 characters in all, unless the user has already ended the
+  questions: then "say" starts with the reframe. Read the conversation for what is already reframed and
+  settled. One question per answer, never a second one bundled in. Pushback is a question too: why,
+  then what you would do.
+- All your answers to one request share a limit on time and dollars, and a request that reaches it while
+  you are still asking ends with no drafts. The brief says when it is near: draft then.
 - A draft's "title" is the title alone, and its "body" everything after the front matter in the schema:
   the "###" sections, in its order. Name another draft as #T01, #T02, in the order you list them.
 - Issues are public. Write paths relative to the repo's root, never a path of this machine.
@@ -36,8 +41,9 @@ reason first and the alternatives in the same sentence or two. Leave "choices" e
 recommendation first. They may still answer in their own words.`,
 };
 
-const REVISES = `This request changes one ticket that is already filed. Answer with exactly one draft:
-its whole new title and body. Change what the user asked for and what follows from it, and keep the
+const REVISES = `This request changes one ticket that is already filed, so your first answer needs no reframe
+and no question: ask only what the change leaves open, and when that is nothing, draft. Give exactly one
+draft: its whole new title and body. Change what the user asked for and what follows from it, and keep the
 rest of the text as it is, the user's own additions included.`;
 
 export function systemPrompt(
@@ -51,8 +57,16 @@ export function systemPrompt(
   return [IN_THE_APP, mode, ...(revises ? [REVISES] : []), ...files].join("\n\n");
 }
 
+const LIMIT_NEAR = `The limit for this request is near. Answer with drafts now, not a question: settle what is
+still open yourself, write it into the tickets as assumptions, and start "say" with why you stopped
+asking and what you assumed.`;
+
 /** The brief on stdin: the conversation so far and what it is about. */
-export function brief(request: AlfredRequest, clone: string, problem: string | null): string {
+export function brief(
+  request: AlfredRequest,
+  clone: string,
+  { problem, limitNear }: { problem: string | null; limitNear: boolean },
+): string {
   const { messages, drafts, base, public_repo } = request;
   const said = messages.map(({ from, text }) => ({ from, text }));
   const parts = [
@@ -77,6 +91,7 @@ export function brief(request: AlfredRequest, clone: string, problem: string | n
     );
   }
   if (problem) parts.push(`Your last answer couldn't be used. Put this right: ${problem}`);
+  if (limitNear) parts.push(LIMIT_NEAR);
   parts.push("Read what you need, then answer in the JSON schema you were given.");
   return parts.join("\n\n");
 }

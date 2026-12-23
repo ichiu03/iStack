@@ -54,6 +54,8 @@ export const ALFRED_MODEL = "claude-opus-5-5";
 export const ALFRED_EFFORT = "medium";
 /** What one request may take, over all its questions and drafts: his own time, and dollars. */
 export const LIMITS = { ms: 10 * 60_000, usd: 3 };
+/** The share of either limit after which he drafts instead of asking, so what is left covers the drafts. */
+const ASKING_SHARE = 0.5;
 /** Fewer dollars than this left are too little for another answer. */
 const LEAST_USD = 0.05;
 /** The longest one press of File it may take. */
@@ -478,6 +480,12 @@ export class Alfred {
     return left;
   }
 
+  /** Whether a request with `left` dollars has used up its share for questions. */
+  #limitNear({ ms }: AlfredRequest, left: number): boolean {
+    const { usd, ms: most } = this.#limits;
+    return ms >= most * ASKING_SHARE || usd - left >= usd * ASKING_SHARE;
+  }
+
   /** Does `work` in the request's private temp folder, removed after, with its processes noted. */
   async #inTemp<T>(
     request: AlfredRequest,
@@ -627,7 +635,7 @@ export class Alfred {
         ...{ command, cwd, clone, usd, engineFiles, signal, started, schema: ANSWER_SCHEMA },
         ...{ model: ALFRED_MODEL, effort: ALFRED_EFFORT, env: workerEnv(env) },
         ...{ system: systemPrompt(rules, { voice, revises }) },
-        stdin: brief(request, clone, problem),
+        stdin: brief(request, clone, { problem, limitNear: this.#limitNear(request, usd) }),
       });
       cost = answer.costUsd;
       return answer.raw;

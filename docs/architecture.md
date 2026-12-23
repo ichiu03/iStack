@@ -1191,6 +1191,10 @@ process calls the engine.
 ## Alfred
 - In a terminal he is the `/alfred` skill; in the app, `Alfred` (`engine/src/alfred/alfred.ts`), by
   the same files in `.claude/skills/alfred/`. `prompt.ts` holds only what differs in the app.
+- Both reframe every request, then grill one question at a time until no decision is open
+  (`SKILL.md`, adapted from two MIT skills credited there). In the app the reframe opens the first
+  question's text, so it shares that text's cap (`CAPS.question`). A change to drafts or to a filed
+  ticket gets no reframe, only the questions it opens.
 - One request at a time per repo: `thinking` to `asking` or `drafted`, to `filing`, to `filed`, or
   `cancelled` or `failed`. Each write is one store transaction that gives the request a new piece of
   work (`work`, an id) and answers at once; the work changes the request only while it still has that
@@ -1213,7 +1217,8 @@ process calls the engine.
   (`copyBranch`) added; the environment is the worker's allowlist (`workerEnv`). The conversation,
   his drafts and an issue's text go on stdin as JSON.
 - Limits (`LIMITS`): 10 minutes of his work and $3 over the whole request, questions and changes
-  included. Each run gets the dollars left as `--max-budget-usd`. A run is charged its whole budget
+  included. Once half of either is used (`ASKING_SHARE`), the brief tells him to draft with stated
+  assumptions instead of asking. Each run gets the dollars left as `--max-budget-usd`. A run is charged its whole budget
   until it says what it cost, and keeps that when it is killed. A request that would pass the daily
   cap is refused (409). He has no ledger row.
 - His answer: schema, then `readAnswer` (one question or drafts; choices by voice mode; plain text
