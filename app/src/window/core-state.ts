@@ -60,7 +60,7 @@ export interface State {
   board: Board | null;
   /** The ticket the user chose, by `idOf`; the view falls back to the first when it is gone. */
   selected: string | null;
-  /** A ticket just filed: it is shown when the board first has it, unless that takes too long. */
+  /** A ticket just filed or changed: shown when the board first has it, unless that takes too long. */
   arriving: { number: number; until: number } | null;
   panel: Panel | null;
   /** Alfred's chat was open when another panel took its place: it shows again when that is closed. */

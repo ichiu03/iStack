@@ -132,11 +132,12 @@ for (const look of LOOKS) {
       await s.by(IDS.input).fill("Half typed");
       await s.select(22);
       await s.action("sendBack").click();
-      await expect(s.by(IDS.because)).toContainText("sent back by the user");
+      await expect(s.by(IDS.because)).toHaveText("You sent this back.");
       await expect(s.by(IDS.note)).toContainText("Sent back.");
       expect(s.stored(22)?.state).toBe("needs_user");
       await expect(s.panel("alfred")).toBeVisible(); // he asks what to change
-      await expect(s.by(IDS.input)).toHaveAttribute("placeholder", "What should change in #22?");
+      await expect(s.by(IDS.input)).toHaveAttribute("placeholder", "What should change?");
+      await expect(s.by(IDS.changing)).toContainText("Changing #22");
       await s.page.keyboard.press("Escape");
       await s.action("undo").click();
       await expect(s.action("approve")).toBeEnabled();

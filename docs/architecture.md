@@ -54,12 +54,13 @@ process calls the engine.
   from gh and git), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
   below. Done check: `done-check.ts` (the rules, pure), `plain.ts` (makes PR and reviewer text plain),
   `facts.ts` (reads the PR, ticket, CI, guard and proof comment through gh), `markdown.ts` (the
-  ticket's goal, reasoning and done criteria, and the PR body's proof rows), `verdict.ts` (reads a review verdict
+  ticket's goal, reasoning and done criteria, and the PR body's proof rows), `prose.ts` (the body's own
+  words as plain sentences, also for `engine/src/try/`), `verdict.ts` (reads a review verdict
   through `result.ts`'s schema), `done-cli.ts`. It imports `ci/proof-comment.ts`'s constants and
   run filter, so both read CI the same way.
 - `engine/src/try/`: `node engine/src/try/cli.ts --pr <n>`, one command to try a pull request.
   `pull.ts` (which ones it takes), `app.ts` (the copy, its environment, opening and deleting it),
-  `page.ts`, `prose.ts`, `pictures.ts` and `notes.ts` (the page). See "Trying a pull request" below.
+  `page.ts`, `pictures.ts` and `notes.ts` (the page). See "Trying a pull request" below.
 - `engine/src/alfred/`: Alfred, the intake agent, for the app. `alfred.ts` (`Alfred`: his requests,
   limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
@@ -145,7 +146,10 @@ process calls the engine.
 
 ## Features
 - Quiet launch (`ISTACK_NO_FOCUS=1`, for tests and agents): `app/src/launch-mode.ts`, applied in
-  `app/src/main.ts`.
+  `app/src/main.ts`. On a Mac its window is never put on screen, so it can't cover the user's work,
+  catch their mouse or take their keyboard, on any display or Space; it still draws, and Playwright
+  or a debug port drives it as usual. Close it through those, or end its process. On Linux it is
+  shown without focus.
 - Engine connection status: `app/src/engine-client.ts` (`ensureEngine`), `app/src/renderer.ts`.
 - Voice-mode toggle: `app/static/index.html`, `app/src/renderer.ts`, `engine/src/server.ts`
   (`GET`/`PUT /settings`), `engine/src/settings.ts`. Same file and `voice=on|off` line as Alfred's
@@ -179,8 +183,8 @@ process calls the engine.
     (`pnpm ledger mark` does), so the two counts can differ until it is marked.
   - `last_try` (`conductor/last-try.ts`): how the last counted run of a ticket that waits for the
     user ended, when it left no PR: its outcome, how many runs failed, one plain sentence on why,
-    what it cost and its log. The window marks the ticket ("Failed once", "You stopped it") and its
-    Approve reads "Try again". It has one too when it came to the user as its run ended: its runs
+    what it cost and its log. The window marks the ticket ("Failed once", "You stopped it"), says
+    a stop as a note and any other end as a problem (`calm`), and its Approve reads "Try again". It has one too when it came to the user as its run ended: its runs
     failed too often, or nothing can take the retry (no agent it may go to is on, its labels make it
     too big or leave it no size by now, or no rule matches). `reason` is plain then (`plainReason`):
     "It failed twice, so it came back to you.", "No agent can take it now.", "It is too big for one
@@ -202,8 +206,17 @@ process calls the engine.
     Ready to check comes first while it has tickets (`shownOrder` in `core-view.ts`); J and K follow
     what is on screen, and what opens by itself is still the first that needs a yes. A group's heading
     is a button to its first ticket (`looks/group-parts.ts`), or plain text while it has none.
-  - A ticket that is ready to check says what was done (`core-finished.ts`): its PR's title, and
-    whether its checks and review passed or what isn't proven, from the proof page the window reads.
+  - The app opens on the ticket Alfred is at a change to, else the last one the user picked or did
+    something with (`last-ticket` beside the settings file, `app/src/kept.ts`), else as above
+    (`takePlace` in `core.ts`). One that was only on show by itself isn't kept.
+  - A ticket that is ready to check says what was done (`core-finished.ts`): its PR's title unless it
+    is the ticket's, what the PR's description says changed, and whether its checks and review passed
+    or what isn't proven, from the proof page the window reads. The description's words are its first
+    sentence or two of "Summary" or "What and why" (`changedWords` in `engine/src/review/prose.ts`):
+    the engine sends text only, no markup or address, and none when even the first is over 300
+    characters. How it was checked goes by the proof page, or, without one, by the notes the done
+    check last left on the review. The catch-up report says it in the same words (`checked` in each):
+    the window can't run `api.ts`, which needs Node, so `finished-and-report.test.ts` holds them equal.
   - The look: `GET`/`PUT /settings/look`.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
@@ -1352,6 +1365,8 @@ process calls the engine.
   the buttons to filed tickets.
 - Send back stops the ticket at once, then asks what to change in it. While words in the bar go to a
   ticket (that question, or a request that `revises` one) the chip names it, with the chat open or not.
+  Beside it the hint has room for about 20 characters (`besideChip` in `alfred-view.ts`), so it
+  leaves the ticket's number to the chip.
 - The question ends when the user cancels, closes the chat, presses the chip's x or selects another
   ticket. Send back is then undone by itself, as by Undo (requeue with `undo`); a refusal shows, and the
   ticket stays stopped with its own buttons. Two exceptions: Escape ends the question but leaves the
@@ -1359,29 +1374,43 @@ process calls the engine.
   was lost isn't undone, as Alfred may be at it.
 - A ticket sent back and left isn't marked as a problem, in the list or on its page (`calm`): once the
   Undo time is over it offers "Put it back" (the `tryAgain` action, which undoes the Send back) and
-  "Say what to change" (`change`).
+  "Say what to change" (`change`). The ticket says "You sent this back." (`reasonOf` in `core-stand.ts`)
+  where the engine's reason has "by the user".
 - After Send, a choice, File it, Cancel and the chip's x the caret goes back to the field: the pressed
   button is often gone, and the next key would press another.
 - When new tickets are filed the chat closes, the bar names them for 10 seconds, and the first is
   selected once the board has it, unless that takes over 30 seconds, the user selected a ticket since
   File it, the chat isn't the panel on show any more, or Alfred asks about one. A and S wait a second
-  then. The bar stops naming them at the next press on a ticket, too. After a change to a ticket the chat
-  stays open (`e2e/alfred.spec.ts` closes it by hand).
+  then. The bar stops naming them at the next press on a ticket, too. A change to a ticket ends the same
+  way, on that ticket, but the keyboard goes to its card, as in the bar A and S are letters. The user
+  may start typing right then, so J, K, A, S and Z do nothing until no key was pressed for a second. The
+  keyboard stays in the bar while that has words in it, while the user dictates (from a press on the
+  microphone until the hint, if no words come), or when Alfred asks about another ticket next.
 - A and S do nothing under an open chat, so it doesn't stay open once a request is over. A cancel closes
   it as the words go back, and the bar says "Cancelled." for 10 seconds; a pick of a ticket (a card, a
   group's heading, J and K) closes one whose request is filed or cancelled. It stays while it says that
   part of a cancelled request is on GitHub, or while a question about a ticket is about to follow.
+- Send back sets aside everything unsent in the bar (`app/src/window/bar-words.ts`), whichever ticket it
+  was typed for, so Enter can't send it into that ticket. It is back in the bar, before anything typed
+  since, once the change is over: filed, cancelled or left; when another ticket is asked about at once,
+  after that one. What is typed while the change is filed is for a new request, as the bar shows no chip
+  then, and is set aside too if the filing fails.
 - Words are given back: Cancel, the chip's x, Undo and Try again put what the user typed for that
   request (not the choices pressed) in the bar, above what is there; while the bar asks about another
-  ticket, they wait with what was set aside. Not when part of the request is filed. Two exceptions,
-  which `app/test/alfred.test.ts` (C12) holds: Cancel on the question drops what was typed since when
-  something was set aside before it, and what was set aside is back as soon as the change is sent.
-- What isn't sent is kept in `unsent-words` beside the settings file (`app/src/unsent.ts`, mode 0600,
+  ticket, they wait with what was set aside. Not when part of the request is filed. Cancel on the
+  question keeps what was typed since, as the x does. `app/test/set-aside.test.ts` tries random moves
+  and checks that no word is lost, there twice or sent to a ticket it wasn't typed for.
+- A send or cancel whose answer is lost, or cut off by a restart, is settled by what the engine says
+  next: a message it has leaves the bar (`heard`), and a request it cancelled gives its words back
+  (`undone`, both in `app/src/window/alfred-view.ts`).
+- What isn't sent is kept in `unsent-words` beside the settings file (`app/src/kept.ts`, mode 0600,
   swapped in whole) and comes back when the app opens; one that can't be read is set aside as
-  `unsent-words.unread`. Not in `localStorage`, as every build and test of the app shares one Electron
-  profile.
+  `unsent-words.unread`. It is plain text, or JSON (`app/src/window/kept-words.ts`) while a change goes on
+  with words typed for it, or a send or cancel has no answer yet, so that is settled after a restart.
+  Not in `localStorage`, as every build and test of the app shares one Electron profile.
 - Drafts open at the first one, under what Alfred says of them. While he changes them the chat goes to
-  the change asked for, then to his words as they come.
+  the change asked for, then to his words as they come. In every look his words and the drafts are one
+  scroller, and what he is doing or what went wrong stays in sight under it.
 - The field is a `<textarea>` that grows to six lines by `field-sizing`, but only while the bar has the
   keyboard: else it is one line that shows how the words begin (`fitBar` in `core-focus.ts`,
   `data-short-bar`), so it covers no button. The bar doesn't change while the mouse button is down, so

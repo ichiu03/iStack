@@ -25,9 +25,9 @@ for the name `launch.ts` prints.
 2. Open: `node V/launch.ts [arcade|kitchen|midnight]` (midnight if you don't say).
 
 It prints the run's name, its evidence folder and `ready` after about 7 seconds: the window is open,
-the engine is up and the sample tickets are on show. The window appears without taking the user's
-focus. A run nobody uses for an hour closes itself. If it doesn't open, it prints why and the cleanup
-command to run.
+the engine is up and the sample tickets are on show. On a Mac the window is never on
+the user's screen; `shot` shows it to you. A run nobody uses for an hour closes itself. If it
+doesn't open, it prints why and the cleanup command to run.
 
 The samples are in [features/README.md](features/README.md).
 

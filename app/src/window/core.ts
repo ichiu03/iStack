@@ -5,6 +5,7 @@ import type { Board, BoardTicket, Effort, Look, Voice } from "../../../engine/sr
 import type { IstackBridge } from "../bridge.ts";
 import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
+import { active, cancellable } from "./alfred-view.ts";
 import {
   byTestId,
   fitBar,
@@ -56,6 +57,8 @@ const SENT_BACK_MS = 6_000;
 const PROOF_MS = 60_000;
 /** How long A and S wait when another ticket took the place of the one on show. */
 const UNREAD_MS = 1_000;
+/** How long no key may be pressed, once the keyboard was taken out of the bar, before one is a shortcut. */
+const PAUSE_MS = 1_000;
 /** A new ticket that takes longer to come doesn't take the place of the one on show any more. */
 const ARRIVING_MS = 30_000;
 /** After this many failed reads in a row, the engine isn't coming back by itself. */
@@ -77,8 +80,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       if (open) showPanel("alfred");
       else closeChat();
     },
-    filed: (first) => {
-      if (first !== null) leaveChat(first);
+    filed: (first, toTicket) => {
+      if (first !== null) leaveChat(first, toTicket);
       sync();
     },
     putBack: (ticket) => putBack(idOf(ticket)),
@@ -116,7 +119,29 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** When another ticket took the place of the one the user had on show. */
   let swapped = 0;
 
+  /** The tickets to open on, the best first: the first the board has. */
+  let openOn: string[] = [];
+
+  /** The one Alfred is at a change to, then the one the user last turned to. */
+  async function findPlace(): Promise<void> {
+    const [now, last] = await Promise.all([
+      bridge.alfred().catch(() => null),
+      bridge.lastTicket().catch(() => ""),
+    ]);
+    const changing = (active(now) || cancellable(now)) && now?.revises;
+    openOn = [...(changing ? [idOf(changing)] : []), last];
+  }
+
+  /** On the first board. */
+  function takePlace(board: Board): void {
+    if (!state.board) state.selected = openOn.find((id) => hasTicket(board, id)) ?? null;
+  }
+
+  /** The user turned to this ticket, so the app opens on it the next time. */
+  const turnedTo = (id: string) => quietly(() => bridge.keepTicket(id));
+
   function keepBoard(board: Board, read: number): void {
+    takePlace(board);
     const was = selectedTicket(state);
     if (was && !hasTicket(board, idOf(was))) pin(was);
     const left = takeBoard(state, board, read);
@@ -128,7 +153,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     arrive();
   }
 
-  /** Shows the ticket just filed once the board has it, unless Alfred asks about another. */
+  /** Shows the ticket just filed or changed once the board has it, unless Alfred asks about another. */
   function arrive(): void {
     const { number, until } = state.arriving ?? {};
     const ticket = state.board?.tickets.find((one) => one.number === number);
@@ -141,18 +166,41 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     state.arriving = null;
   }
 
+  /**
+   * Until when J, K, A, S and Z do nothing: the keyboard went from the bar to a ticket by itself, and
+   * the user may be typing. Picking a ticket doesn't end it, as a space typed on a card does that.
+   */
+  let keysHeld = 0;
+  const holdKeys = () => {
+    keysHeld = Date.now() + PAUSE_MS;
+  };
+
+  /** Whether a key pressed now is held; then the time starts again, so none in a sentence gets through. */
+  function heldKey(): boolean {
+    const held = Date.now() < keysHeld;
+    if (held) holdKeys();
+    return held;
+  }
+
   /** The user has turned to a ticket since they pressed File it. */
   let turned = false;
 
-  /** Closes the chat once its tickets are filed, for the first of them unless the user has moved on. */
-  function leaveChat(number: number): void {
+  /**
+   * Closes the chat once its tickets are filed or changed, for the first of them unless the user has
+   * moved on. With `toTicket` the keyboard goes to the one on show, so A and S are keys, not letters,
+   * once the user has stopped typing.
+   */
+  function leaveChat(number: number, toTicket: boolean): void {
     const on = state.panel === "alfred";
     if (on) back.alfred = OPENER.alfred; // the bar: what the chat was opened for is done
     closeChat();
     if (on && !turned) show(number);
+    if (!on || !toTicket) return;
+    focus.to(SELECTED);
+    holdKeys();
   }
 
-  /** Shows the ticket filed as `number`, now or as soon as the board has it. */
+  /** Shows ticket `number`, just filed or changed, now or as soon as the board has it. */
   function show(number: number): void {
     state.arriving = { number, until: Date.now() + ARRIVING_MS };
     arrive();
@@ -379,13 +427,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     if (!ticket || state.busy.has(idOf(ticket)) || !offers(ticket, action)) return;
     const decides = action === "approve" || action === "sendBack";
     if (decides && Date.now() - swapped < UNREAD_MS) return;
+    turnedTo(idOf(ticket));
     actions[action](ticket);
   }
 
   /** On the ticket on show, a change to its route. */
   function change(verb: string, run: (ticket: BoardTicket) => Promise<unknown>) {
     const ticket = selectedTicket(state);
-    return ticket && write(ticket, verb, () => run(ticket));
+    if (!ticket) return;
+    turnedTo(idOf(ticket));
+    return write(ticket, verb, () => run(ticket));
   }
 
   function select(id: string): void {
@@ -396,6 +447,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     Object.assign(state, { selected: id, arriving: null });
     swapped = 0;
     turned = true;
+    turnedTo(id);
     draw();
     if (left) focus.to(SELECTED); // the chat that closed gave it to the ticket before
     const ticket = selectedTicket(state);
@@ -734,9 +786,12 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     listenForKeys(
       (key) => KEYS[key](),
       () => state.panel && leavePanel(false),
+      heldKey,
     );
     report.read();
+    await quietly(findPlace);
     await poll();
+    if (state.selected) reveal(SELECTED);
     sync().then(invite);
     setInterval(sync, SYNC_MS);
   }

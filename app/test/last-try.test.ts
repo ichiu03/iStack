@@ -67,6 +67,15 @@ describe("a ticket whose last run ended without a pull request", () => {
     expect(page?.because?.split(tag)).toHaveLength(2); // said once
   });
 
+  it("says a stop as a note, for it was the user's own doing, and a failure as a problem", () => {
+    const waits = (more: object) =>
+      shown("awaiting_approval", { last_try: { ...FAILED, ...more } }).page;
+    const stopped = waits({ outcome: "stopped", failures: 0, why: "You stopped it." });
+    expect(stopped).toMatchObject({ calm: true, because: "You stopped it. It cost $0.80." });
+    for (const outcome of ["failed", "killed", "orphaned", "unstarted"])
+      expect(waits({ outcome })?.calm).toBe(false);
+  });
+
   it("says so too once it has failed too often", () => {
     const reason = "It failed twice, so it came back to you.";
     const { page } = shown("needs_user", { reason, last_try: { ...FAILED, failures: 2 } });

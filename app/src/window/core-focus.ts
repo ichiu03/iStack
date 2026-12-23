@@ -156,13 +156,20 @@ function typing(target: EventTarget | null): boolean {
 
 export type Shortcut = "j" | "k" | "a" | "s" | "z";
 
-/** Calls `press` for J, K, A, S and Z, and `leave` for Escape anywhere. */
-export function listenForKeys(press: (key: Shortcut) => void, leave: () => void): void {
+/**
+ * Calls `press` for J, K, A, S and Z, and `leave` for Escape anywhere. Every other key pressed outside
+ * a field is first put to `held`, which says whether it is to do nothing.
+ */
+export function listenForKeys(
+  press: (key: Shortcut) => void,
+  leave: () => void,
+  held: () => boolean,
+): void {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") return leave();
+    if (typing(event.target) || held()) return;
     const key = event.key.toLowerCase();
-    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || typing(event.target))
-      return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
     if (/^[jkasz]$/.test(key)) press(key as Shortcut);
   });
 }

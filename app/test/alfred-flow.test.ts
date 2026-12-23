@@ -1,7 +1,7 @@
 // Talking to Alfred in the window: what is typed is never lost, a ticket is changed only while the
 // user can see that it is, and the next step is at hand.
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { draft } from "../../test-support/alfred-bridge-fake.ts";
+import { draft, type Reply } from "../../test-support/alfred-bridge-fake.ts";
 import { closeCore, coreWindow, idOf, openWith, wait } from "../../test-support/core-window.ts";
 import { IDS, type Intent } from "../src/window/view.ts";
 
@@ -21,7 +21,7 @@ describe("a question about a ticket sent back", () => {
     await w.does("sendBack");
     expect(w.view().bar).toMatchObject({
       changing: "#10",
-      placeholder: "What should change in #10?",
+      placeholder: "What should change?",
     });
     return w;
   }
@@ -64,6 +64,33 @@ describe("a question about a ticket sent back", () => {
     await w.step();
     expect(w.view().alfred.fileLabel).toBe("Update #10");
     expect(w.view().bar.changing).toBe("#10"); // the chat is closed, but words still go to it
+  });
+
+  test("has a hint that fits beside the chip, whatever Alfred is at", async () => {
+    const w = await sentBack();
+    const hints = [w.view().bar.placeholder];
+    const next = async (reply?: Reply) => {
+      if (reply) w.engine.replies = [reply];
+      await (reply ? w.step() : w.say("Smaller"));
+      expect(w.view().bar).toMatchObject({ changing: "#10", text: "" });
+      hints.push(w.view().bar.placeholder);
+    };
+    await next();
+    await next({ ask: "Which?", choices: ["In a list"] });
+    await w.press({ do: "answer", choice: "In a list" });
+    await next({ fail: "No network." });
+    await next();
+    await next({ ask: "How small?" });
+    await w.select(11);
+    await w.does("sendBack"); // it is next
+    hints.push(w.view().bar.placeholder);
+    await next();
+    await next({ drafts: [draft("Smaller", { number: 10 })] });
+    expect(hints).toEqual([
+      ...["What should change?", "Anything else?", "Or type an answer", "Try again, or cancel"],
+      ...["Anything else?", "Type your answer", "Answer this first", "Anything else?"],
+      "Say what to change",
+    ]);
   });
 
   test("Cancel with an old chat behind it closes the chat", async () => {
@@ -288,6 +315,193 @@ describe("once his tickets are filed", () => {
     await wait(1_000);
     expect(w.view()).toMatchObject({ panel: "alfred", bar: { changing: "#11" } });
     expect(w.view().ticket?.id).toBe(idOf(11));
+  });
+});
+
+describe("once a change to a ticket is on GitHub", () => {
+  /** #10 was sent back, and Alfred is updating it, `first` something else. */
+  async function updating(first = async (_: Window) => {}) {
+    const w = await coreWindow(9, 10, 11);
+    await w.select(10);
+    await w.does("sendBack");
+    w.engine.write = async () => {
+      w.engine.tickets.set(10, "awaiting_approval"); // the engine routes it before he is done
+      return 10;
+    };
+    w.engine.replies = [{ drafts: [draft("Smaller", { number: 10 })] }];
+    await w.say("Smaller");
+    await w.step();
+    await first(w);
+    await w.press({ do: "file" });
+    expect(w.view().panel).toBe("alfred"); // until he is done
+    return w;
+  }
+  const onCard = (w: Window) => w.on.focused.includes(`"${IDS.card}"`);
+
+  /** He finishes, and at that moment the user, whose caret was in the bar, types `words`. */
+  async function typesAsItEnds(w: Window, words: string) {
+    await w.engine.step();
+    for (let ms = 0; ms < 2_000 && w.view().panel; ms += 10) await wait(10);
+    expect(onCard(w)).toBe(true);
+    for (const key of words) {
+      await w.key(key);
+      // The browser takes a space on a card for a click on it.
+      if (key === " ") await w.press({ do: "select", ticket: w.view().ticket?.id ?? "" });
+      await wait(120);
+    }
+  }
+
+  test.each([
+    ["words with a K and an A in them", "make a", 10],
+    ["a letter that is a key by itself", "add", 10],
+    ["a sentence that takes longer than a second", "add a setting so that jazz asks", 10],
+    ["words, on a ticket they picked meanwhile", "add", 11],
+    ["a sentence, on a ticket they picked meanwhile", "add a setting so that jazz asks", 11],
+  ])("typing as he finishes presses no key: %s", async (_, words, on) => {
+    const w = await updating();
+    if (on !== 10) await w.select(on);
+    await typesAsItEnds(w, words);
+    expect(w.engine.writes).toEqual(["sendBack #10"]);
+    expect([w.view().panel, w.view().ticket?.id]).toEqual([null, idOf(on)]);
+    await wait(1_000);
+    await w.key("a"); // a second after the last letter, it is a key
+    expect(w.engine.writes).toEqual(["sendBack #10", `approve #${on}`]);
+  });
+
+  test("J and K move again a second after he finishes, and Escape works at once", async () => {
+    const w = await updating();
+    await typesAsItEnds(w, "j");
+    expect(w.view().ticket?.id).toBe(idOf(10));
+    await w.press({ do: "panel", panel: "settings" });
+    await w.key("Escape");
+    expect(w.view().panel).toBeNull();
+    await wait(1_000);
+    await w.key("j");
+    expect(w.view().ticket?.id).toBe(idOf(11));
+  });
+
+  test("the chat closes on the ticket, the bar says so, and A and S work", async () => {
+    for (const [key, write] of [
+      ["a", "approve #10"],
+      ["s", "sendBack #10"],
+    ] as const) {
+      const w = await updating();
+      await w.step();
+      expect([w.view().panel, w.view().ticket?.id]).toEqual([null, idOf(10)]);
+      expect(w.view().bar.filed).toEqual({ text: "#10 is updated on GitHub.", numbers: [10] });
+      expect(onCard(w)).toBe(true); // in the bar, A would be a letter
+      await wait(1_000);
+      await w.key(key);
+      expect(w.engine.writes).toEqual(["sendBack #10", write]);
+      expect(w.view().bar.filed).toBeNull();
+      closeCore();
+    }
+  });
+
+  test("the bar stops saying it after a few seconds", async () => {
+    const w = await updating();
+    await w.step();
+    await wait(5_000);
+    expect(w.view().bar.filed).not.toBeNull();
+    await wait(6_000);
+    expect(w.view().bar.filed).toBeNull();
+  });
+
+  test("a ticket the user had on show before Update makes way for it", async () => {
+    const w = await updating((before) => before.select(11));
+    await w.step();
+    expect(w.view().ticket?.id).toBe(idOf(10));
+    await w.key("a"); // meant for the one that was on show
+    expect(w.engine.writes).toEqual(["sendBack #10"]);
+  });
+
+  test("a ticket the user picked while he updates stays, and A works on it", async () => {
+    const w = await updating();
+    await w.select(11);
+    await w.step();
+    expect([w.view().panel, w.view().ticket?.id]).toEqual([null, idOf(11)]);
+    expect(w.view().bar.filed?.numbers).toEqual([10]);
+    expect(onCard(w)).toBe(true);
+    await wait(1_000); // the keyboard came from the bar, so what is typed first isn't a key
+    await w.key("a");
+    expect(w.engine.writes).toEqual(["sendBack #10", "approve #11"]);
+  });
+
+  test("a panel the user turned to stays, and so does a chat they closed", async () => {
+    const w = await updating();
+    await w.press({ do: "panel", panel: "settings" });
+    await w.step();
+    expect(w.view().panel).toBe("settings");
+    await w.key("Escape");
+    expect(w.view().panel).toBeNull();
+    closeCore();
+
+    const left = await updating();
+    await left.key("Escape");
+    left.on.focused = "elsewhere";
+    await left.step();
+    expect([left.view().panel, left.on.focused]).toEqual([null, "elsewhere"]);
+    expect(left.view().bar.filed?.numbers).toEqual([10]);
+  });
+
+  test("the caret stays in the bar while the user types there, so no letter is taken for A", async () => {
+    const w = await updating();
+    await w.press({ do: "type", text: "Also a d" });
+    await w.step();
+    expect(w.view().panel).toBeNull();
+    expect(bar(w)).toBe(true);
+    expect(w.view().bar.text).toBe("Also a d");
+  });
+
+  test("and while they dictate, before the first words come", async () => {
+    const w = await updating();
+    await w.press({ do: "dictate" });
+    await w.step();
+    expect(w.view().panel).toBeNull();
+    expect(bar(w)).toBe(true);
+    await w.press({ do: "type", text: "Add a dark theme" });
+    expect(w.view().bar.text).toBe("Add a dark theme");
+    closeCore();
+
+    const early = await updating();
+    const asked = Promise.withResolvers<boolean>();
+    early.engine.dictate = () => asked.promise; // the Mac hasn't answered yet
+    await early.press({ do: "dictate" });
+    await early.step();
+    expect([early.view().panel, bar(early)]).toEqual([null, true]);
+  });
+
+  test("but not for a microphone that brought no words, or whose words are sent or gone", async () => {
+    const silent = await updating();
+    await silent.press({ do: "dictate" });
+    await wait(4_000);
+    expect(silent.view().bar.dictate.hint).not.toBeNull();
+    await silent.step();
+    expect(onCard(silent)).toBe(true);
+    closeCore();
+
+    const cleared = await updating();
+    await cleared.press({ do: "dictate" }); // the Mac answers
+    await cleared.press({ do: "type", text: "Add" }, { do: "type", text: "" });
+    await cleared.step();
+    expect(onCard(cleared)).toBe(true);
+  });
+
+  test("and for the question about another ticket that comes next", async () => {
+    const w = await updating();
+    await w.select(11);
+    await w.does("sendBack");
+    await w.press({ do: "type", text: "" }); // the caret is in the bar
+    await w.step();
+    expect(w.view()).toMatchObject({ panel: "alfred", bar: { changing: "#11" } });
+    expect(bar(w)).toBe(true);
+  });
+
+  test("a failed update keeps the chat open, to try again", async () => {
+    const w = await updating();
+    w.engine.refuse.add("Smaller");
+    await w.step();
+    expect(w.view()).toMatchObject({ panel: "alfred", alfred: { canFile: true } });
   });
 });
 

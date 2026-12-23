@@ -84,9 +84,11 @@ for (const look of LOOKS) {
       await s.select(21);
       await s.by(IDS.why).click();
       await legible(s.page, "why");
-      for (const id of [IDS.openSettings, IDS.openResults]) {
-        await s.by(id).click();
-        await expect(s.by(IDS.panel)).toBeVisible();
+      for (const [id, answer] of [
+        [IDS.openSettings, "You merge each pull request"],
+        [IDS.openResults, "Nothing recorded"],
+      ] as const) {
+        await s.openPanel(id, answer);
         await legible(s.page, id);
         await s.page.keyboard.press("Escape");
       }

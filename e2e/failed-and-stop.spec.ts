@@ -22,6 +22,9 @@ async function approve(s: Shown) {
   await expect(s.by(IDS.note)).toContainText("Approved");
 }
 
+/** The box that says why the ticket waits. */
+const box = (s: Shown) => s.by(IDS.because).locator("..");
+
 async function readable(s: Shown, where: string) {
   expect(await misfits(s.page), where).toEqual(FITS);
   await legible(s.page, where);
@@ -41,6 +44,7 @@ for (const look of LOOKS) {
       await expect(s.by(IDS.because)).toHaveText(
         /^Failed once\. It tried something it isn't allowed to do\. It cost \$0\.0\d\.$/,
       );
+      await expect(box(s)).not.toHaveClass(/calm/);
       await expect(s.action("approve")).toContainText("Try again");
       await expect(s.by(IDS.openLog)).toBeInViewport({ ratio: 0.99 });
       await readable(s, "failed");
@@ -71,6 +75,7 @@ for (const look of LOOKS) {
       await s.page.keyboard.press("Enter");
       await expect(s.cardIn("needs_yes", 21)).toContainText("You stopped it", { timeout: 30_000 });
       await expect(s.by(IDS.because)).toHaveText(/^You stopped it\. It cost \$0\.\d\d\.$/);
+      await expect(box(s)).toHaveClass(/calm/); // their own doing: no alarm
       await expect(s.action("approve")).toContainText("Try again");
       expect(pids.map(isAlive)).toEqual([false, false]);
       expect(attempts(s)).toMatchObject([{ outcome: "stopped", pr: null }]);

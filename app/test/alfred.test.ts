@@ -396,7 +396,11 @@ test("C12: Send back asks what to change in that ticket, then revises it on a ye
   await press({ do: "type", text: "Something else" });
   part.revise(TICKET, "#12");
   expect(showPanel).toHaveBeenLastCalledWith(true);
-  expect(shown.bar).toMatchObject({ text: "", placeholder: "What should change in #12?" });
+  expect(shown.bar).toMatchObject({
+    text: "",
+    changing: "#12",
+    placeholder: "What should change?",
+  });
   expect(texts()).toEqual(["alfred: What should change in #12?"]);
   expect(shown.alfred).toMatchObject({ phase: "asking", canCancel: true, canFile: false });
 
@@ -405,12 +409,13 @@ test("C12: Send back asks what to change in that ticket, then revises it on a ye
   expect(fake.sent("alfredRevise")).toEqual([{ ...TICKET, text: "Ten seconds, not five" }]);
   expect(fake.sent("alfredSend")).toEqual([]);
   expect(shown.alfred.status).toBe("Alfred is working on #12…");
-  expect(shown.bar.text).toBe("Something else"); // what was half typed is back
+  expect(shown.bar.text).toBe(""); // what was half typed stays away from #12
   await step();
   expect(shown.alfred.fileLabel).toBe("Update #12");
   await press({ do: "file" });
   await step();
   expect(shown.alfred.status).toBe("#12 is updated on GitHub.");
+  expect(shown.bar.text).toBe("Something else"); // what was half typed is back
   expect(filed).toHaveBeenCalledTimes(1);
 });
 
@@ -421,12 +426,12 @@ test("C12: the user can back out, and then sends a request as before", async () 
   expect(fake.calls).toEqual([]);
   expect(showPanel).toHaveBeenLastCalledWith(false);
   expect(shown.bar).toMatchObject({
-    text: "Something else",
+    text: "Something else Ten sec",
     placeholder: "Tell Alfred what you want",
   });
   expect(shown.alfred).toMatchObject({ phase: "idle", messages: [], canCancel: false });
   await press({ do: "send" });
-  expect(fake.sent("alfredSend")).toEqual([{ text: "Something else" }]);
+  expect(fake.sent("alfredSend")).toEqual([{ text: "Something else Ten sec" }]);
 });
 
 test("C12: a refused change stays in the bar, still about that ticket", async () => {
@@ -435,8 +440,8 @@ test("C12: a refused change stays in the bar, still about that ticket", async ()
   await say("Ten seconds");
   expect(shown.alfred.error).toBe("#12 is running already. Your message wasn't sent.");
   expect(shown.bar).toMatchObject({
-    text: "Ten seconds",
-    placeholder: "What should change in #12?",
+    ...{ text: "Ten seconds", changing: "#12" },
+    placeholder: "What should change?",
   });
   part.revise(TICKET, "#12"); // pressed again: nothing typed is lost
   expect(shown.bar.text).toBe("Ten seconds");
@@ -480,6 +485,9 @@ test("C12: when the answer to a change is lost, the request it started takes ove
     ...{ phase: "drafted", drafts: [{ title: "Changed" }], canFile: true, error: null },
     status: null, // #12 isn't asked about again
   });
+  expect(shown.bar.text).toBe("");
+  await press({ do: "file" });
+  await step();
   expect(shown.bar.text).toBe("Something else");
 });
 
@@ -520,7 +528,7 @@ test("C12: a request found under way is shown, and the ticket sent back waits", 
   expect(shown.alfred.status).toBe("Next: what to change in #12.");
   await press({ do: "cancelAlfred" });
   await part.poll();
-  expect(shown.bar.placeholder).toBe("What should change in #12?");
+  expect(shown.bar).toMatchObject({ changing: "#12", placeholder: "What should change?" });
 });
 
 test("C12: a change refused because he is on another request shows that request", async () => {
@@ -541,17 +549,28 @@ test("C12: text set aside is kept when the user types on while the change is sen
   await say("Ten seconds");
   await press({ do: "type", text: "Ten seconds please" });
   await sending.release();
-  expect(shown.bar.text).toBe("Half typed request please");
+  expect(shown.bar.text).toBe("please");
+  await press({ do: "cancelAlfred" });
+  await part.poll();
+  expect(shown.bar.text).toBe("Half typed request Ten seconds\nplease"); // Cancel gives all back
 });
 
 test("a second ticket sent back waits while the first change is half typed", async () => {
   part.revise(TICKET, "#12");
   await press({ do: "type", text: "Ten sec" });
   part.revise({ ...TICKET, number: 20 }, "#20");
-  expect(shown.bar).toMatchObject({ text: "Ten sec", placeholder: "What should change in #12?" });
+  expect(shown.bar).toMatchObject({
+    text: "Ten sec",
+    changing: "#12",
+    placeholder: "What should change?",
+  });
   await press({ do: "cancelAlfred" });
   await part.poll();
-  expect(shown.bar).toMatchObject({ text: "", placeholder: "What should change in #20?" });
+  expect(shown.bar).toMatchObject({
+    text: "",
+    changing: "#20",
+    placeholder: "What should change?",
+  });
 });
 
 test.each([
@@ -630,7 +649,7 @@ test("a ticket no longer sent back stops his work on it, but not a question abou
   await settle();
   expect(fake.state.phase).toBe("cancelled");
   expect(shown.bar.text).toBe("long words about twelve");
-  expect(shown.bar.placeholder).toContain("#12");
+  expect(shown.bar.changing).toBe("#12");
 });
 
 test("a request that failed before this window opened is shown, since the next words carry on", async () => {
@@ -917,7 +936,11 @@ test("C12: after a change to a ticket failed, trying again still changes that ti
   ];
   await say("Make it smaller");
   await step();
-  expect(shown.bar).toMatchObject({ text: "", placeholder: "Try #12 again, or cancel" });
+  expect(shown.bar).toMatchObject({
+    text: "",
+    changing: "#12",
+    placeholder: "Try again, or cancel",
+  });
   await say("Make it smaller");
   await step();
   expect(shown.alfred).toMatchObject({ phase: "drafted", fileLabel: "Update #12" });

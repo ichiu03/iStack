@@ -91,6 +91,16 @@ export class Shown {
     await expect(this.by(IDS.ticket)).toHaveAttribute("data-ticket", `${REPO}#${n}`);
   }
 
+  /**
+   * Opens a panel by its button and waits for `answer`, words the engine answers it with. They come
+   * after the panel; amid a contrast check, they would be measured on a picture taken before them.
+   */
+  async openPanel(button: string, answer: string): Promise<void> {
+    await this.by(button).click();
+    await expect(this.by(IDS.panel)).toBeVisible();
+    await expect(this.by(IDS.panel)).toContainText(answer, { timeout: 40_000 }); // as a report's may
+  }
+
   /** What GitHub's issues are from now on; the window sees it at its next check. */
   issues = (...issues: fakes.RunIssue[]) => writeWorld(this.file("world.json"), ...issues);
   proof = (world: PrWorld) => writeFile(this.file("proof.json"), JSON.stringify(world));
@@ -117,7 +127,7 @@ export class Shown {
       BrowserWindow.getAllWindows()[0]?.setContentSize(1100, 720);
     });
     await expect(this.by(IDS.window)).toHaveAttribute("data-look", look);
-    await expect(this.by(IDS.status)).toHaveCount(0);
+    await expect(this.by(IDS.status)).toHaveCount(0, { timeout: 20_000 }); // the engine starts
   }
 
   /** A write straight to the engine, as another client would make it. */

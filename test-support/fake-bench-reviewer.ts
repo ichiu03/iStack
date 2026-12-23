@@ -32,6 +32,17 @@ function files(dir: string): Record<string, string> {
   );
 }
 
+const plan = JSON.parse(readFileSync(env.FAKE_BENCH_PLAN ?? "", "utf8")) as {
+  review?: string[];
+};
+const [behaviour = "ship", spent = "0.25"] = (plan.review?.[0] ?? "ship").split(":");
+
+// Before the review is recorded: a test stops the run once it reads one there.
+if (behaviour === "orphan") {
+  const holder = ["-e", "setInterval(() => {}, 1000)", env.FAKE_BENCH_MARK ?? ""];
+  spawn(process.execPath, holder, { detached: true, stdio: ["ignore", "inherit", "inherit"] });
+}
+
 appendFileSync(
   env.FAKE_BENCH_REVIEWS ?? "",
   `${JSON.stringify({
@@ -47,10 +58,6 @@ appendFileSync(
   })}\n`,
 );
 
-const plan = JSON.parse(readFileSync(env.FAKE_BENCH_PLAN ?? "", "utf8")) as {
-  review?: string[];
-};
-const [behaviour = "ship", spent = "0.25"] = (plan.review?.[0] ?? "ship").split(":");
 const usd = Number(spent);
 const model = flag("--model");
 const criteria = [...stdin.matchAll(/^(C\d+)\. /gm)].map(([, id]) => ({
@@ -70,10 +77,6 @@ const ended = (fields: object) =>
   );
 
 if (behaviour === "hang" || behaviour === "orphan") {
-  if (behaviour === "orphan") {
-    const holder = ["-e", "setInterval(() => {}, 1000)", env.FAKE_BENCH_MARK ?? ""];
-    spawn(process.execPath, holder, { detached: true, stdio: ["ignore", "inherit", "inherit"] });
-  }
   setInterval(() => {}, 1000);
 } else if (behaviour === "fail") {
   ended({ subtype: "error_during_execution", is_error: true, result: "the API failed" });

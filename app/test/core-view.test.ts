@@ -113,6 +113,19 @@ describe("what a ticket says and offers", () => {
     expect(said(ticket(1, "approved")).actions).toEqual(["run", "undo"]);
   });
 
+  it("tells the user of their own Send back as theirs, while Undo is offered and after", () => {
+    const reason = "It was sent back by the user."; // the engine's words
+    const back = ticket(1, "needs_user", { sent_back: true, reason });
+    const undoable = stateOf([back]);
+    undoable.sentBack = { id: `${REPO}#1`, until: NOW + 1 };
+    const { ticket: shown } = view(undoable);
+    expect(shown?.actions[0]?.action).toBe("undo");
+    expect([shown?.because, shown?.why?.text]).toEqual(Array(2).fill("You sent this back."));
+    expect(said(back).ticket?.because).toMatch(/^You sent this back\. Put it back/);
+    const closed = said({ ...back, github: "closed" }).ticket?.because;
+    expect(closed).toBe("You sent this back. Its issue is no longer open for work on GitHub.");
+  });
+
   it("offers a stopped ticket Try again only while its issue is open, and a review only with a PR", () => {
     expect(said(ticket(1, "needs_user")).actions).toEqual(["tryAgain"]);
     const closed = said(ticket(1, "needs_user", { github: "closed", pr: 5 }));
@@ -267,6 +280,13 @@ describe("the status", () => {
     expect(status(empty, { at: NOW, running: true })).toBeNull();
     expect(status(empty, { error: "offline" })).toBeNull();
     expect(status(stateOf([ticket(1, "awaiting_approval")]), { running: true })).toBeNull();
+  });
+
+  it("says so too while saved tickets show but none waits for the user yet", () => {
+    const saved = stateOf([ticket(1, "merged"), ticket(2, "running")]);
+    expect(status(saved, { running: true })?.text).toBe("Checking GitHub for tickets…");
+    expect(status(saved, { at: NOW, running: true })).toBeNull();
+    expect(status(saved, { error: "offline" })).toBeNull();
   });
 
   it("is the engine's own while there is one", () => {

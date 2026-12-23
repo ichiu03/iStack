@@ -21,7 +21,8 @@ async function start(
   look: string,
   issues = [...TICKETS],
 ): Promise<{ world: World; page: Page; app: ElectronApplication }> {
-  const world = await alfredWorld(issues, `look=${look}\n`, engineEntry);
+  // A copy: filing changes the fake GitHub's issues in place, and every spec shares TICKETS.
+  const world = await alfredWorld(structuredClone(issues), `look=${look}\n`, engineEntry);
   ends.push(() => world.close());
   return { world, ...(await openOn(world)) };
 }
@@ -45,6 +46,15 @@ async function snap(page: Page, look: string, name: string): Promise<void> {
     path: proof ? join(resolve(proof), file) : test.info().outputPath(file),
   });
 }
+
+/** How many boxes in the open panel have more in them than they show, with a scrollbar for it. */
+const scrollers = (page: Page) =>
+  page.getByTestId(IDS.panel).evaluate((panel) => {
+    const all = [...panel.querySelectorAll("*")].filter(
+      (one) => one.scrollHeight > one.clientHeight + 1,
+    );
+    return all.filter((one) => /auto|scroll/.test(getComputedStyle(one).overflowY)).length;
+  });
 
 /** Keeps a picture, then checks that all fits and reads; the checks may scroll what they measure. */
 async function picture(page: Page, look: string, name: string): Promise<void> {
@@ -107,6 +117,7 @@ for (const look of LOOKS) {
     await expect(input).toHaveValue("also at night");
     await expect(by(IDS.draft)).toHaveCount(2);
     await expect(by(IDS.file)).toHaveText("File all 2");
+    expect(await scrollers(page)).toBe(1); // one over the other looks like two lists
     expect(world.alfred.sent("alfredRevise")).toEqual([]);
 
     await by(IDS.file).click();
@@ -121,6 +132,60 @@ for (const look of LOOKS) {
     await by(IDS.filedTicket, `[data-id="25"]`).click();
     await expect(by(IDS.panel)).toHaveCount(0);
     await shown(25);
+  });
+
+  test(`${look}: words left before Send back stay out of that ticket, and come back after it`, async () => {
+    const { world, page, app } = await start(look);
+    const on =
+      (at: Page) =>
+      (id: string, more = "") =>
+        at.locator(`[data-testid="${id}"]${more}`);
+    const by = on(page);
+    const input = by(IDS.input);
+    const action = (name: string) => by(IDS.action, `[data-action="${name}"]`);
+    const sendBack = async (words: string) => {
+      await input.fill(words);
+      await expect(action("approve")).toBeEnabled({ timeout: 10_000 });
+      await action("sendBack").click();
+      await expect(by(IDS.changing)).toContainText("Changing #21");
+      await expect(input).toHaveValue("");
+    };
+    await by(IDS.card, `[data-ticket$="#21"]`).click();
+
+    // Cancel on the question keeps what was typed since, and what was there before.
+    await sendBack("Before.");
+    await page.keyboard.type("Since.");
+    await by(IDS.cancel).click();
+    await expect(by(IDS.changing)).toHaveCount(0);
+    await expect(input).toHaveValue("Before. Since.");
+    await snap(page, look, "cancel-keeps");
+
+    // While Alfred is at the change, Enter has nothing to send but words for it.
+    world.alfred.replies = [{ ask: "How small?" }, { drafts: [draft("Smaller", { number: 21 })] }];
+    await sendBack("For later.");
+    await page.keyboard.type("Smaller");
+    await page.keyboard.press("Enter");
+    await expect(by(IDS.message).last()).toContainText("How small?");
+    await expect(input).toHaveValue("");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Half");
+    await page.keyboard.press("Enter");
+    await expect(by(IDS.file)).toHaveText("Update #21");
+    await expect(by(IDS.changing)).toContainText("Changing #21");
+    await expect(input).toHaveValue("");
+    await snap(page, look, "set-aside");
+
+    // Nor after a restart; once the change is on GitHub, they are back.
+    await app.close();
+    const again = on((await openOn(world)).page);
+    await expect(again(IDS.changing)).toContainText("Changing #21");
+    await expect(again(IDS.input)).toHaveValue("");
+    await again(IDS.file).click();
+    await expect(again(IDS.alfredStatus).last()).toContainText("#21 is updated on GitHub.");
+    await expect(again(IDS.input)).toHaveValue("For later.");
+    await expect(again(IDS.changing)).toHaveCount(0);
+    expect(world.alfred.sent("alfredRevise")).toMatchObject([{ number: 21, text: "Smaller" }]);
+    expect(world.alfred.sent("alfredSend")).toMatchObject([{ text: "Half" }]);
   });
 
   test(`${look}: a long brain dump can be read before it is sent, and is never lost`, async () => {
@@ -367,9 +432,21 @@ for (const look of LOOKS) {
 
   test(`${look}: every hint in an empty bar is on one line, beside the chip too`, async () => {
     const { by, input, tall, one, action } = await wide();
+    /** How many pixels of the hint are cut off; the field itself doesn't say. */
+    const hint = () =>
+      input.evaluate((field: HTMLTextAreaElement) => {
+        const { font, paddingLeft, paddingRight } = getComputedStyle(field);
+        const pen = document.createElement("canvas").getContext("2d");
+        if (!pen) throw new Error("no canvas to measure on");
+        pen.font = font;
+        const room =
+          field.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight);
+        return pen.measureText(field.placeholder).width - room;
+      });
     await action("sendBack").click();
-    await expect(by(IDS.changing)).toBeVisible();
-    await expect(input).toHaveAttribute("placeholder", "What should change in #21?");
+    await expect(by(IDS.changing)).toContainText("Changing #21");
+    await expect(input).toHaveAttribute("placeholder", "What should change?");
     expect(await tall()).toBe(one);
+    expect(await hint()).toBeLessThanOrEqual(0);
   });
 }

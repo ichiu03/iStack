@@ -11,7 +11,7 @@ import { finished } from "./core-finished.ts";
 import { modelLine, plainProof, plainText } from "./core-names.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { hasNews, reportPanelView } from "./core-report-view.ts";
-import { buttons, stand } from "./core-stand.ts";
+import { buttons, reasonOf, stand } from "./core-stand.ts";
 import { idOf, type ProofRead, proofOf, type State } from "./core-state.ts";
 import { agentsOn, atWork } from "./core-tags.ts";
 import type { Card, DoneRow, Group, TicketView, View, WhyView } from "./view.ts";
@@ -97,12 +97,12 @@ function doneRows(ticket: BoardTicket, state: State): DoneRow[] {
 /** Why this model, and what else it could be while the ticket still waits for a yes. */
 function why(ticket: BoardTicket, state: State): WhyView | null {
   const { board, whyOpen } = state;
-  const { route, waiting, reason, model } = ticket;
+  const { route, waiting, model } = ticket;
   if (!route || !model) return null;
   const choices = board?.choices ?? [];
   return {
     open: whyOpen,
-    text: plainText(state, waiting?.why ?? reason ?? ""),
+    text: plainText(state, waiting?.why ?? reasonOf(ticket) ?? ""),
     choices: !waiting
       ? []
       : choices.map(({ agent, model: key, id, name }) => ({
@@ -164,7 +164,9 @@ export function noticeOf(state: State): {
 
 /** The engine's status; else, until the first check of GitHub ends, that an empty board may be early. */
 function statusOf({ status, board, sync }: State): View["status"] {
-  if (status || !board || board.tickets.length || sync.at !== null || sync.error) return status;
+  if (status || !board || sync.at !== null || sync.error) return status;
+  // Saved tickets show at once, but until GitHub answers, "nothing waits for you" is only a guess.
+  if (board.tickets.some((one) => one.category === "needs_yes")) return null;
   return { state: "connecting", text: "Checking GitHub for tickets…" };
 }
 

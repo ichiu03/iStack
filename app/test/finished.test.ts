@@ -78,6 +78,19 @@ describe("a ticket that is ready to check", () => {
     expect(says({ pr: { ...PAGE.pr, title: "Remember the list" } }, {}, null)).toBeNull();
   });
 
+  it("says what changed in the pull request's own words, after a title that isn't the ticket's", () => {
+    const changed = "The app opens on the list you left.";
+    const own = (title: string) => says({ pr: { ...PAGE.pr, title, changed } });
+    const passed = "Its checks and its review passed.";
+    expect(own("Remember the list")).toBe(`${changed} ${passed}`);
+    expect(own("Remember the list.")).toBe(`${changed} ${passed}`);
+    expect(own("Keep it.")).toBe(`Keep it. ${changed} ${passed}`);
+    expect(own("Open on the list you left")).toBe(
+      `Open on the list you left. ${changed} ${passed}`,
+    );
+    expect(own("the app opens on the list you left")).toBe(`${changed} ${passed}`); // said once
+  });
+
   it("says it only then", () => {
     expect(says({}, { category: "working" })).toBeNull();
   });
