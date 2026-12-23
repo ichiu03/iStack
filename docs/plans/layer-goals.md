@@ -24,11 +24,12 @@ may become several.
 
 **Why:** The user won't write tickets by hand. Alfred pushes back when the user is wrong. Vague
 tickets are where factories break, and agents rarely ask questions unprompted (complete specs merged
-89% vs 60% for weak ones). Being grilled keeps the user sharp on what is being built. Interviewing
-only pays on vague or multi-file work, so Alfred triages rather than always grilling.
+89% vs 60% for weak ones). Being grilled keeps the user sharp on what is being built. Most
+requests are a brain dump, so Alfred always reframes the request, then grills until nothing is open;
+how much he asks follows what is open (the user, 2026-12-22).
 
-**Done when:** the user talks to Alfred about a real iStack feature and Alfred (1) skips questions
-when the request is already clear, (2) pushes back at least once when the user is wrong, (3) files
+**Done when:** the user talks to Alfred about a real iStack feature and Alfred (1) reframes
+it, and asks at most one confirming question when it is already clear, (2) pushes back at least once when the user is wrong, (3) files
 tickets that pass all 13 readiness checklist items, and (4) an agent can start on those tickets
 without asking the user anything.
 

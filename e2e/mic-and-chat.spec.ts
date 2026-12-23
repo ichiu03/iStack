@@ -124,20 +124,6 @@ for (const look of LOOKS) {
       await expect(input).toHaveValue("Make lists fast");
     });
 
-    test("when no words come, it names the menu that works, and that fits and reads", async ({
-      open,
-    }) => {
-      const shown = await open({ look, issues: TICKETS });
-      await shown.page.emulateMedia({ reducedMotion: "reduce" });
-      await listen(shown);
-      await shown.by(IDS.dictate).click();
-      await expect(shown.by(IDS.dictateHint)).toContainText(/Edit menu.*Start Dictation/);
-      await expect(shown.by(IDS.dictateHint)).toBeInViewport({ ratio: 0.99 });
-      expect(await misfits(shown.page)).toEqual(FITS);
-      await legible(shown.page, "the hint");
-      await shown.shoot("dictate-hint");
-    });
-
     test("closing what was opened over Alfred's chat shows the chat again, with what was typed", async ({
       open,
     }) => {

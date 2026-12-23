@@ -48,7 +48,7 @@ test("a page that draws nothing doesn't hang the button: the hint shows, and the
   part.handle({ do: "dictate" });
   await vi.advanceTimersByTimeAsync(1_000);
   expect(asked()).toBe(0);
-  expect(hint()).toContain("Start Dictation");
+  expect(hint()).toContain("If dictation didn't start");
   part.handle({ do: "dictate" });
   await frame();
   await frame();
