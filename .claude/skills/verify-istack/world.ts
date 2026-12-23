@@ -83,24 +83,29 @@ function readyPull(repo: string) {
 /** A ticket whose PR iStack merged by itself, with what it went by, for "What you missed". */
 function seedMerged(store: TicketStore, dir: string, repo: string, number: number, title: string) {
   seedReady(repo, number, HEAD, title)(store, dir);
-  const at = SEEDED_AT.toISOString();
+  const [next_at, claimed_at] = [SEEDED_AT.toISOString(), SEEDED_AT.toISOString()];
+  const done = [
+    { id: "C1", text: "The date shows", status: "proven" as const, why: "", proof: [] },
+  ];
+  const review = { verdict: "ship" as const, summary: "Small and clear.", findings: [] };
   store.putMerge({
-    ...{ repo, number, pr: number + 100, head: HEAD, state: "merged", why: null, tries: 0 },
-    ...{ next_at: at, claimed_at: at },
-    proof: {
-      done: [{ id: "C1", text: "The date shows", status: "proven", why: "", proof: [] }],
-      review: { verdict: "ship", summary: "Small and clear.", findings: [] },
-      notes: [],
-    },
+    ...{ state: "merged", why: null, tries: 0, next_at, claimed_at },
+    ...{ repo, number, pr: number + 100, head: HEAD, proof: { done, review, notes: [] } },
   });
   store.setState(repo, number, "merged", SEEDED_AT);
 }
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+/** Shipped pull requests: its number, its cost, the user's review minutes, and how many days ago. */
+const SHIPPED = [
+  [1, 0.8, 3, 40],
+  [2, 3.1, 9, 10],
+  [4, 1.4, 5, 1],
+] as const;
 const LEDGER = [
-  attemptRow({ pr: 1, ticket: 1, usd: 0.8, review_minutes: 3, ended_at: daysAgo(40) }),
-  attemptRow({ pr: 2, ticket: 2, usd: 3.1, review_minutes: 9, ended_at: daysAgo(10) }),
-  attemptRow({ pr: 4, ticket: 4, usd: 1.4, review_minutes: 5, ended_at: daysAgo(1) }),
+  ...SHIPPED.map(([pr, usd, review_minutes, days]) =>
+    attemptRow({ pr, ticket: pr, usd, review_minutes, ended_at: daysAgo(days) }),
+  ),
   { v: 1, kind: "outcome", recorded_at: daysAgo(0.5), pr: 4, outcome: "reverted" },
 ];
 
