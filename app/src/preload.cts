@@ -34,6 +34,7 @@ const bridge: IstackBridge = {
   sendBack: (key) => invoke("conductor:decide", "conductorSendBack", key),
   requeue: (key) => invoke("conductor:decide", "conductorRequeue", key),
   reviewAgain: (key) => invoke("conductor:decide", "conductorReviewAgain", key),
+  stop: (key) => invoke("conductor:decide", "conductorStop", key),
   dispatch: (key) => invoke("conductor:decide", "conductorDispatch", key),
   resumeReviews: () => invoke("conductor:resume"),
   evidence: (pr) => invoke("evidence:get", pr),

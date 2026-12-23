@@ -71,6 +71,8 @@ export interface IstackBridge extends AlfredBridge {
   reviewAgain(key: TicketKey): Promise<RoutedTicket>;
   /** Starts a worker on an approved ticket that has no start of its own. */
   dispatch(key: TicketKey): Promise<void>;
+  /** Stops the run going on a ticket; answers once that has ended, which can take a while. */
+  stop(key: TicketKey): Promise<RoutedTicket>;
   /** Ends a pause of automatic reviews. */
   resumeReviews(): Promise<ReviewsState>;
   /** The done check on PR `pr` of the engine's repo. */

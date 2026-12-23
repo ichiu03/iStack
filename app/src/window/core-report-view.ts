@@ -103,9 +103,10 @@ function waiting(state: State, one: CatchUpWaiting, id: string): ReportEntry {
   if (now && now !== WAITS_IN[wants]) return entry(state, one, id, { why: SINCE[now] });
   if (wants === "resume") return paused(state, one, id);
   // The engine's reason there is why it would go to that model, which its ticket tells.
-  const why = wants === "yes" ? "It is ready to start and needs your yes." : one.why;
+  const why = wants === "yes" && !one.again ? "It is ready to start and needs your yes." : one.why;
   const notes = not_merged === null ? one.notes : [...one.notes, not_merged];
-  return entry(state, one, id, { todo: merging ? null : TODO[wants], why, notes });
+  const todo = one.again ? "Try again, or send it back." : TODO[wants];
+  return entry(state, one, id, { todo: merging ? null : todo, why, notes });
 }
 
 /** A ticket whose review waits until the user resumes them. */

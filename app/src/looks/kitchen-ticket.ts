@@ -68,12 +68,18 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
       h("h1", { "data-testid": IDS.ticketTitle }, title),
     ),
     drawCooks(ticket),
-    because !== null && h("p", { "data-testid": IDS.because, class: "k-because" }, because),
+    because !== null &&
+      h(
+        "div",
+        { key: "because", class: "k-because" },
+        h("p", { "data-testid": IDS.because }, because),
+        ticket.hasLog && openLog(act),
+      ),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),
     text !== null && h("p", { "data-testid": IDS.text, class: "k-text" }, text),
-    drawLatest(ticket.latest, act),
+    drawLatest(ticket, act),
     drawModel(ticket, act),
   ];
 }
@@ -122,13 +128,21 @@ function drawBox(state: string): VNode {
   );
 }
 
-function drawLatest(latest: string | null, act: Act): Child {
+const openLog = (act: Act): VNode =>
+  button(IDS.openLog, "Open the log", () => act({ do: "openLog" }), { class: "k-soft" });
+
+function drawLatest({ latest, spent }: TicketView, act: Act): Child {
   if (latest === null) return null;
   return h(
     "div",
     { key: "latest", class: "k-latest" },
-    h("p", null, h("strong", null, "Now: "), h("span", { "data-testid": IDS.latest }, latest)),
-    button(IDS.openLog, "Open the log", () => act({ do: "openLog" }), { class: "k-soft" }),
+    h(
+      "div",
+      null,
+      h("p", null, h("strong", null, "Now: "), h("span", { "data-testid": IDS.latest }, latest)),
+      spent && h("p", { "data-testid": IDS.spent, class: "k-spent" }, spent),
+    ),
+    openLog(act),
   );
 }
 

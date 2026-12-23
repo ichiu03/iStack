@@ -1,0 +1,143 @@
+// The user's Stop on a run (ROUTES.conductorStop), and what the board says of a ticket whose last run
+// opened no pull request. The worker here is held until a test ends it; the e2e tests stop a real
+// process (e2e/failed-and-stop.spec.ts).
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { issue } from "../../test-support/github-fake.ts";
+import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
+import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
+import { type Attempt, ROUTES, UNDO_MS } from "../src/api.ts";
+
+const REPO = "owner/repo";
+
+let w: StartsWorld;
+beforeEach(async () => {
+  w = await startsWorld(issue(7, DOCS_TICKET), issue(8, DOCS_TICKET));
+});
+afterEach(() => w.close());
+
+const stop = (number: number, repo = REPO) => w.post(ROUTES.conductorStop, { repo, number });
+
+async function start(number: number) {
+  expect((await w.approve(number)).status).toBe(200);
+  w.pass(UNDO_MS);
+  await w.poll();
+  expect(w.state(number)).toBe("running");
+}
+
+describe("the user's Stop", () => {
+  it("ends the run, keeps its cost, pushes nothing and gives the ticket back", async () => {
+    await start(7);
+    const stopped = await stop(7);
+    expect(stopped).toMatchObject({ status: 200, body: { state: "awaiting_approval" } });
+    expect(w.attempts(7)).toMatchObject([
+      { outcome: "stopped", reason: "you stopped it", pr: null, usd: 1 },
+    ]);
+    const shown = await w.shown(7);
+    expect(shown.last_try).toMatchObject({ outcome: "stopped", failures: 0, usd: 1 });
+    expect(shown.last_try?.why).toBe("You stopped it.");
+  });
+
+  it("doesn't start again by itself, and never counts as a failure", async () => {
+    for (let n = 1; n <= 3; n++) {
+      await start(7);
+      await stop(7);
+      w.pass(3_600_000);
+      await w.poll();
+      expect(w.runs).toHaveLength(n);
+    }
+    expect(w.state(7)).toBe("awaiting_approval"); // two failures would have sent it to the user
+    expect(w.inStore((store) => store.failedAttempts(REPO, 7))).toBe(0);
+    expect((await w.shown(7)).route?.effort).toBe("low"); // nor is it retried at high effort
+  });
+
+  it("takes a second press, and is refused once nothing runs", async () => {
+    await start(7);
+    const both = await Promise.all([stop(7), stop(7)]);
+    expect(both.map(({ status, body }) => [status, body.state])).toEqual([
+      [200, "awaiting_approval"],
+      [200, "awaiting_approval"],
+    ]);
+    expect(w.attempts(7)).toHaveLength(1);
+    expect(await stop(7)).toMatchObject({ status: 409 });
+    expect(await stop(99)).toMatchObject({ status: 404 });
+    expect(await stop(7, "other/repo")).toMatchObject({ status: 400 });
+  });
+
+  it("just before the worker starts means it never does", async () => {
+    w.inStore((store) => store.approveBody(REPO, 7));
+    const { runner } = w;
+    // Claimed, as a launch leaves it, and handed to `start` in the same turn as the stop.
+    await start(8);
+    const attempt = { ...w.attempts(8)[0], number: 7, attempt: 1 } as Attempt;
+    w.inStore((store) => {
+      const { pid, ended_at, outcome, reason, pr, usd, ...fresh } = attempt;
+      store.startAttempt(fresh);
+      store.setState(REPO, 7, "approved", new Date());
+      store.setState(REPO, 7, "running", new Date());
+    });
+    const stopping = runner.stopRun({ repo: REPO, number: 7 });
+    const ticket = w.inStore((store) => store.routedTicket(REPO, 7));
+    if (!ticket) throw new Error("no #7");
+    await runner.start(attempt, ticket, "");
+    expect(await stopping).toBe(true);
+    expect(w.runs.map(({ context }) => context.attempt.number)).toEqual([8]);
+    expect(w.attempts(7)).toMatchObject([{ outcome: "stopped", pr: null }]);
+    expect(w.state(7)).toBe("awaiting_approval");
+  });
+
+  it("while the run hands in its work lets that end, and says so by where the ticket is", async () => {
+    await start(7);
+    let stopping: ReturnType<typeof stop> | undefined;
+    // GitHub is asked to show the pull request only once the run has handed it in.
+    w.github.before = async (args) => {
+      if (args[0] !== "pr" || stopping) return;
+      stopping = stop(7);
+      await new Promise((done) => setTimeout(done, 50));
+    };
+    await w.end(7);
+    expect(stopping).toBeDefined();
+    expect(await stopping).toMatchObject({ status: 200, body: { state: "in_review" } });
+    expect(w.attempts(7)).toMatchObject([{ outcome: "pr", pr: 107 }]);
+  });
+});
+
+describe("a ticket whose last run failed", () => {
+  it.each([
+    ["it ended without asking for a PR", "It ended without handing in any work."],
+    ["exited with 1; denied: Bash(gh pr view)", "It tried something it isn't allowed to do."],
+    ["Command failed: gh issue view 854 --json body", "It ended with an error."],
+  ])("says why in a sentence, not in the run's own words: %s", async (reason, why) => {
+    await start(7);
+    await w.end(7, reason);
+    const { last_try, state } = await w.shown(7);
+    expect(state).toBe("awaiting_approval");
+    expect(last_try).toMatchObject({ outcome: "failed", failures: 1, why, usd: 1 });
+    expect(last_try?.log).toBe(w.attempts(7)[0]?.log);
+  });
+
+  it("comes back to the user after the last one it may have, until they try again", async () => {
+    for (const _ of [1, 2]) {
+      await start(7);
+      await w.end(7, "it crashed");
+    }
+    expect(await w.shown(7)).toMatchObject({
+      ...{ state: "needs_user", reason: "It failed twice, so it came back to you." },
+      last_try: { failures: 2, why: "It ended with an error." },
+    });
+    await w.post(ROUTES.conductorRequeue, { repo: REPO, number: 7 });
+    await w.sync();
+    expect(await w.shown(7)).not.toHaveProperty("last_try");
+  });
+
+  it("is said to have failed in the report of what the user missed", async () => {
+    await start(7);
+    await w.end(7, "it crashed");
+    const { body } = await w.post(ROUTES.catchUp);
+    const waits = body.report.waiting.find((one: { number: number }) => one.number === 7);
+    expect(waits).toMatchObject({ for: "yes", again: true, why: "It ended with an error." });
+  });
+
+  it("is one that waits for its first yes before that, and says nothing of a run", async () => {
+    expect(await w.shown(7)).not.toHaveProperty("last_try");
+  });
+});

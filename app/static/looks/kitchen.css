@@ -816,6 +816,10 @@
   line-height: 22px;
 }
 [data-look="kitchen"] .k-because {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin-top: 10px;
   padding: 9px 14px;
   border-left: 6px solid #cf3520;
@@ -912,6 +916,9 @@
 }
 [data-look="kitchen"] .k-latest {
   flex-wrap: nowrap;
+}
+[data-look="kitchen"] .k-spent {
+  color: #5b4d43;
 }
 [data-look="kitchen"] .k-model > strong {
   font-weight: 800;

@@ -21,6 +21,7 @@ import { tail } from "../lines.ts";
 import { ticketBrief } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { agentChoices, prOf, waitingOn } from "./approval.ts";
+import { lastTry, plainReason } from "./last-try.ts";
 import type { AgentWork } from "./name-rows.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
@@ -151,11 +152,12 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     category,
     brief: ticketBrief(bodyOf(store, ticket)),
     model: route?.model ? modelName(route.model) : null,
-    reason: route && named(route.reason),
+    reason: route && named(plainReason(route.reason)),
     waiting: waiting && { ...waiting, why: named(waiting.why) },
     start: startView(store, ticket, now),
     run,
     pr: prOf(store, ticket),
+    ...lastTry(store, ticket),
     ...agentsOf(store, ticket),
   };
   return [shown];

@@ -573,6 +573,9 @@
   align-items: center;
   gap: 14px;
 }
+[data-look="arcade"] .arc-now .arc-spent {
+  font-weight: 400;
+}
 [data-look="arcade"] .arc-now p {
   display: -webkit-box;
   max-width: 320px;
@@ -665,6 +668,9 @@
   border: 3px solid var(--ink);
   background: #fff0b8;
   font-weight: 500;
+}
+[data-look="arcade"] .arc-because .arc-button {
+  margin: -2px 0 -2px auto;
 }
 [data-look="arcade"] .arc-because .arc-mark {
   width: 21px;

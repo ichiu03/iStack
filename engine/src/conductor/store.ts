@@ -134,7 +134,8 @@ export const MIGRATIONS = [
 
 /**
  * The outcomes that count as a failed attempt. Not `orphaned` (the engine stopped, not the run)
- * nor `unstarted` (claude never ran).
+ * nor `unstarted` (claude never ran)
+ * nor `stopped` (the user did).
  */
 export const FAILURES: readonly RunOutcome[] = ["failed", "killed"];
 
@@ -258,6 +259,8 @@ export interface TicketStore
   clearRoute(repo: string, number: number): void;
   /** The ticket's attempts, first to last. */
   attempts(repo: string, number: number): Attempt[];
+  /** The ticket's last attempt since it was last requeued. */
+  lastAttempt(repo: string, number: number): Attempt | undefined;
   /** Every attempt that hasn't ended, in any repo. */
   openAttempts(): Attempt[];
   /** Records a run as started (`running`). */
@@ -404,6 +407,9 @@ export function openStore(file: string): TicketStore {
   const dropRoute = db.prepare(`DELETE FROM routes ${key}`);
   const attemptKey = `${key} AND attempt = :attempt`;
   const ticketAttempts = db.prepare(`SELECT * FROM attempts ${key} ORDER BY attempt`);
+  const newest = db.prepare(
+    `SELECT * FROM attempts ${key} AND counted = 1 ORDER BY attempt DESC LIMIT 1`,
+  );
   const open = db.prepare("SELECT * FROM attempts WHERE ended_at IS NULL ORDER BY repo, number");
   const addAttempt = db.prepare(
     `INSERT INTO attempts (repo, number, attempt, agent, model, effort, minutes, usd_budget, branch,
@@ -518,6 +524,7 @@ export function openStore(file: string): TicketStore {
       Boolean((stale.get({ repo, number }) as { stale: number } | undefined)?.stale),
     clearRoute: (repo, number) => dropRoute.run({ repo, number }),
     attempts: attemptsOf,
+    lastAttempt: (repo, number) => asAttempts(newest.all({ repo, number }))[0],
     openAttempts: () => asAttempts(open.all()),
     startAttempt: (attempt) => addAttempt.run(pick(attempt, NEW_ATTEMPT)),
     setAttemptPid: (at, value) => pid.run({ ...keyOf(at), pid: value }),

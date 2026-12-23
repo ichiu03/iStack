@@ -61,7 +61,7 @@ export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K 
 export type Panel = "alfred" | "results" | "settings" | "log" | "report";
 
 export type TicketAction =
-  "approve" | "sendBack" | "undo" | "run" | "tryAgain" | "reviewAgain" | "openPr";
+  "approve" | "sendBack" | "undo" | "run" | "stop" | "tryAgain" | "reviewAgain" | "openPr";
 
 export interface View {
   look: Look;
@@ -129,6 +129,10 @@ export interface TicketView {
   agents: AgentView[];
   /** The latest log line while it works; null otherwise. The full log is `openLog`. */
   latest: string | null;
+  /** While it works: "4 min, $0.80 so far". */
+  spent?: string | null;
+  /** Its last run is over but has a log to read: `openLog` stands beside `because`. */
+  hasLog?: boolean;
   /** Its buttons in order, the main one first; empty while there is nothing to press. */
   actions: ActionButton[];
   /** What just happened ("Approved. Starts in 6 seconds."), shown beside its Undo action. */
@@ -357,6 +361,8 @@ export const IDS = {
   /** One per agent, with `data-id`, its role; its label, then its name. */
   ticketAgent: "ticket-agent",
   latest: "ticket-latest",
+  /** Beside `latest`: the time and money so far. */
+  spent: "ticket-spent",
   openLog: "open-log",
   openIssue: "open-issue",
   /** One per action, with `data-action`. */

@@ -272,6 +272,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       else await tryAgain(ticket);
     },
     run: (ticket) => write(ticket, "start", () => bridge.dispatch(ticket)),
+    stop: (ticket) => write(ticket, "stop", () => bridge.stop(ticket)),
     tryAgain,
     reviewAgain: (ticket) => write(ticket, "review", () => bridge.reviewAgain(ticket)),
     openPr: ({ repo, pr }) => window.open(`https://github.com/${repo}/pull/${pr}`),

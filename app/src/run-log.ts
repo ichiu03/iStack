@@ -14,9 +14,10 @@ export const logPaths = (
   { tickets }: Pick<Board, "tickets">,
   before = new Map<string, string>(),
 ): Map<string, string> => {
-  const now = tickets.flatMap((one) =>
-    one.run ? [[keyOf(one), one.run.attempt.log] as const] : [],
-  );
+  const now = tickets.flatMap((one) => {
+    const log = one.run?.attempt.log ?? one.last_try?.log;
+    return log ? [[keyOf(one), log] as const] : [];
+  });
   return new Map([...before, ...now]);
 };
 

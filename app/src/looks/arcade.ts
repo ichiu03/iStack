@@ -269,7 +269,13 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
       "div",
       { class: "arc-body", tabindex: "0", role: "group", "aria-label": "Ticket text" },
       ticket.because &&
-        h("p", { class: "arc-because", "data-testid": IDS.because }, mark("bang"), ticket.because),
+        h(
+          "div",
+          { class: "arc-because" },
+          mark("bang"),
+          h("p", { "data-testid": IDS.because }, ticket.because),
+          ticket.hasLog && fullLog(act),
+        ),
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
       sections(ticket),
       ticket.model || ticket.why ? footer(ticket, act) : null,
@@ -315,6 +321,17 @@ function heading(ticket: TicketView, act: Act): VNode {
   );
 }
 
+const fullLog = (act: Act): VNode =>
+  h(
+    "button",
+    {
+      ...press(act, { do: "openLog" }),
+      class: "arc-button arc-small",
+      "data-testid": IDS.openLog,
+    },
+    "Full log",
+  );
+
 function controls(ticket: TicketView, act: Act): VNode {
   return h(
     "div",
@@ -323,16 +340,13 @@ function controls(ticket: TicketView, act: Act): VNode {
       h(
         "div",
         { class: "arc-now" },
-        h("p", { "data-testid": IDS.latest, title: ticket.latest }, `Now: ${ticket.latest}`),
         h(
-          "button",
-          {
-            ...press(act, { do: "openLog" }),
-            class: "arc-button arc-small",
-            "data-testid": IDS.openLog,
-          },
-          "Full log",
+          "div",
+          null,
+          h("p", { "data-testid": IDS.latest, title: ticket.latest }, `Now: ${ticket.latest}`),
+          ticket.spent && h("p", { class: "arc-spent", "data-testid": IDS.spent }, ticket.spent),
         ),
+        fullLog(act),
       ),
     ticket.note &&
       h("p", { class: "arc-note", role: "status", "data-testid": IDS.note }, ticket.note),
