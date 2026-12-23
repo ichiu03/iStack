@@ -152,7 +152,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     category,
     brief: ticketBrief(bodyOf(store, ticket)),
     model: route?.model ? modelName(route.model) : null,
-    reason: route && named(plainReason(route.reason)),
+    reason: route && named(plainReason(route)),
     waiting: waiting && { ...waiting, why: named(waiting.why) },
     start: startView(store, ticket, now),
     run,

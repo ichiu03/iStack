@@ -30,6 +30,7 @@ import { plainNames, readBoard } from "./board.ts";
 import type { Made } from "./catch-up-rows.ts";
 import { dayStart } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
+import { plainWhy } from "./last-try.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
@@ -181,9 +182,14 @@ function ended({ store, tickets, since, until }: Reading) {
   return runs.sort((a, b) => a.at.localeCompare(b.at));
 }
 
-/** Why a run failed; its ticket's route, which may be gone or another by now, only adds names. */
+/**
+ * Why a run failed, as the board says it; `told` for a reason the engine doesn't write itself. Its
+ * ticket's route, which may be gone or another by now, only adds names.
+ */
 function whyFailed(run: Attempt, { route }: RoutedTicket, input: RoutingInput): string {
   const { agent, model, reason } = run;
+  const plainly = plainWhy(reason);
+  if (plainly) return plainly;
   const why = reason ?? "it ended without saying why";
   return told(why, input, { agent, model, reason: route?.reason ?? "" });
 }

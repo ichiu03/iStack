@@ -75,6 +75,14 @@ describe("a ticket whose last run ended without a pull request", () => {
     expect(shown("needs_user", { reason: "too big" }).page?.hasLog).toBe(false);
   });
 
+  it("says that the user stopped it, and offers another try, when no agent can take it", () => {
+    const last_try = { ...FAILED, outcome: "stopped", failures: 0, why: "You stopped it." };
+    const { page } = shown("needs_user", { reason: "No agent can take it now.", last_try });
+    expect(page?.because).toBe("No agent can take it now. You stopped it. It cost $0.80.");
+    expect(page?.hasLog).toBe(true);
+    expect(page?.actions).toMatchObject([{ action: "tryAgain", label: "Try again" }]);
+  });
+
   it("keeps its log readable, also after the app was opened anew", () => {
     const paths = logPaths({ tickets: [ticket("awaiting_approval", { last_try: FAILED })] });
     expect([...paths]).toEqual([["octo/demo#9", "/runs/9.log"]]);

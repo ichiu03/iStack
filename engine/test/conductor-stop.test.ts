@@ -15,6 +15,16 @@ beforeEach(async () => {
 });
 afterEach(() => w.close());
 
+/** What a run says of itself when its PR can't be opened: a command, with a path of this Mac. */
+const RAW =
+  "couldn't open its PR: Command failed: gh pr create --body-file /Users/someone/runs/x.pr-body.md";
+const NO_AGENT = "No agent can take it now.";
+
+const agentOff = async () => {
+  const off = await w.send("PUT", `${ROUTES.agents}/claude-code`, { enabled: false });
+  expect(off.status).toBe(200);
+};
+
 const stop = (number: number, repo = REPO) => w.post(ROUTES.conductorStop, { repo, number });
 
 async function start(number: number) {
@@ -48,6 +58,19 @@ describe("the user's Stop", () => {
     expect(w.state(7)).toBe("awaiting_approval"); // two failures would have sent it to the user
     expect(w.inStore((store) => store.failedAttempts(REPO, 7))).toBe(0);
     expect((await w.shown(7)).route?.effort).toBe("low"); // nor is it retried at high effort
+  });
+
+  it("is still said to be the user's when no agent can take the ticket again", async () => {
+    await start(7);
+    await agentOff();
+    expect(await stop(7)).toMatchObject({ status: 200, body: { state: "needs_user" } });
+    expect(await w.shown(7)).toMatchObject({
+      reason: NO_AGENT,
+      last_try: { outcome: "stopped", failures: 0, why: "You stopped it.", usd: 1 },
+    });
+    const { body } = await w.post(ROUTES.catchUp);
+    expect(body.report.stopped).toMatchObject([{ number: 7, why: `${NO_AGENT} You stopped it.` }]);
+    expect(body.report.failed).toEqual([]);
   });
 
   it("takes a second press, and is refused once nothing runs", async () => {
@@ -104,7 +127,22 @@ describe("the user's Stop", () => {
 describe("a ticket whose last run failed", () => {
   it.each([
     ["it ended without asking for a PR", "It ended without handing in any work."],
-    ["exited with 1; denied: Bash(gh pr view)", "It tried something it isn't allowed to do."],
+    [
+      "it ended without asking for a PR; denied: Bash gh pr view",
+      "It tried something it isn't allowed to do.",
+    ],
+    // One denied `ls` isn't why a run crashed.
+    ["claude exited with 1; denied: Bash ls /", "It ended with an error."],
+    ["the run ended in an error (success); denied: Bash ls /", "It ended with an error."],
+    [
+      "couldn't check its PR #107 for secrets: Command failed: gh pr diff 107",
+      "Its pull request is open, but iStack couldn't check it for passwords and keys.",
+    ],
+    [
+      "its PR #107 holds what looks like a secret: a GitHub token",
+      "What it wrote holds something that looks like a password or a key.",
+    ],
+    [RAW, "Its work couldn't be handed in on GitHub."],
     ["Command failed: gh issue view 854 --json body", "It ended with an error."],
   ])("says why in a sentence, not in the run's own words: %s", async (reason, why) => {
     await start(7);
@@ -113,6 +151,22 @@ describe("a ticket whose last run failed", () => {
     expect(state).toBe("awaiting_approval");
     expect(last_try).toMatchObject({ outcome: "failed", failures: 1, why, usd: 1 });
     expect(last_try?.log).toBe(w.attempts(7)[0]?.log);
+    const { body } = await w.post(ROUTES.catchUp);
+    expect(body.report.failed).toMatchObject([{ number: 7, why: `Opus 5.5: ${why}` }]);
+  });
+
+  it("says so, and none of the run's own words, when no agent can take it again", async () => {
+    await start(7);
+    await agentOff();
+    await w.end(7, RAW);
+    const { state, reason, last_try } = await w.shown(7);
+    expect({ state, reason }).toEqual({ state: "needs_user", reason: NO_AGENT });
+    const why = "Its work couldn't be handed in on GitHub.";
+    expect(last_try).toMatchObject({ outcome: "failed", failures: 1, why, usd: 1 });
+    expect(last_try?.log).toBe(w.attempts(7)[0]?.log);
+    const { body } = await w.post(ROUTES.catchUp);
+    expect(body.report.stopped).toMatchObject([{ number: 7, why: `${NO_AGENT} ${why}` }]);
+    expect(JSON.stringify(body)).not.toMatch(/Command failed|pr-body|\/Users/);
   });
 
   it("comes back to the user after the last one it may have, until they try again", async () => {
