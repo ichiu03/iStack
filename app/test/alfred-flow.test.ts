@@ -78,6 +78,19 @@ describe("a question about a ticket sent back", () => {
 
 type Window = Awaited<ReturnType<typeof coreWindow>>;
 
+/** Cancel, and the chip's x. */
+const LEAVES = ["cancelAlfred", "leaveChange"] as const;
+
+/** #10 was sent back, and the change Alfred was at, "Smaller", is left with `leave`. */
+async function leftChange(leave: (typeof LEAVES)[number]) {
+  const w = await coreWindow(10);
+  await w.does("sendBack");
+  await w.say("Smaller");
+  await w.press({ do: leave });
+  await wait(1_000);
+  return w;
+}
+
 describe("Send back undone before anything was said", () => {
   test.each([
     ["Cancel", (w: Window) => w.press({ do: "cancelAlfred" })],
@@ -96,12 +109,8 @@ describe("Send back undone before anything was said", () => {
   });
 
   test("a change Alfred was at, once cancelled, leaves the ticket as it was too", async () => {
-    for (const leave of ["cancelAlfred", "leaveChange"] as const) {
-      const w = await coreWindow(10);
-      await w.does("sendBack");
-      await w.say("Smaller");
-      await w.press({ do: leave });
-      await wait(1_000);
+    for (const leave of LEAVES) {
+      const w = await leftChange(leave);
       expect(w.engine.tickets.get(10)).toBe("awaiting_approval");
       expect(w.view().bar.changing).toBeNull();
       closeCore();
@@ -155,7 +164,7 @@ describe("after a press, the caret is back in the bar's field", () => {
     await w.step();
     await pressed(w, { do: "file" });
     await w.step();
-    for (const leave of ["cancelAlfred", "leaveChange"] as const) {
+    for (const leave of LEAVES) {
       await wait(1_000);
       await w.does("sendBack");
       await pressed(w, { do: leave });
@@ -344,16 +353,9 @@ describe("Cancel gives the user's words back", () => {
     expect(w.view().bar).toMatchObject({ text: "Smaller", changing: null });
   });
 
-  test.each([
-    ["Cancel", "cancelAlfred"],
-    ["the chip's x", "leaveChange"],
-  ] as const)("once, with %s on a ticket he is changing, and never again", async (_, leave) => {
-    const w = await coreWindow(10);
-    await w.does("sendBack");
-    await w.say("Use euros please");
-    await w.press({ do: leave });
-    await wait(1_000);
-    expect(w.view().bar.text).toBe("Use euros please");
+  test.each(LEAVES)("once, with %s on a ticket he is changing, and never again", async (leave) => {
+    const w = await leftChange(leave);
+    expect(w.view().bar.text).toBe("Smaller");
     await w.press({ do: "type", text: "" });
     await w.key("Escape");
 
@@ -403,22 +405,18 @@ describe("Cancel gives the user's words back", () => {
 });
 
 describe("a request that is over", () => {
-  test.each([
-    ["Cancel", "cancelAlfred"],
-    ["the chip's x", "leaveChange"],
-  ] as const)("%s closes the chat, says so by the bar, and lets A and S work", async (_, leave) => {
-    const w = await coreWindow(10);
-    await w.does("sendBack");
-    await w.say("Smaller");
-    await w.press({ do: leave });
-    await wait(1_000);
-    expect(w.view()).toMatchObject({ panel: null, bar: { text: "Smaller", changing: null } });
-    expect(w.view().bar.filed).toEqual({ text: "Cancelled.", numbers: [] });
-    expect(bar(w)).toBe(true); // not the ticket Send back was pressed on
-    await w.key("a");
-    expect(w.engine.writes.at(-1)).toBe("approve #10");
-    expect(w.view().bar.filed).toBeNull();
-  });
+  test.each(LEAVES)(
+    "%s closes the chat, says so by the bar, and lets A and S work",
+    async (leave) => {
+      const w = await leftChange(leave);
+      expect(w.view()).toMatchObject({ panel: null, bar: { text: "Smaller", changing: null } });
+      expect(w.view().bar.filed).toEqual({ text: "Cancelled.", numbers: [] });
+      expect(bar(w)).toBe(true); // not the ticket Send back was pressed on
+      await w.key("a");
+      expect(w.engine.writes.at(-1)).toBe("approve #10");
+      expect(w.view().bar.filed).toBeNull();
+    },
+  );
 
   test("Cancel leaves another panel open, and the chat doesn't come back under it", async () => {
     const w = await coreWindow(10);
@@ -432,12 +430,12 @@ describe("a request that is over", () => {
   test("the chat stays for drafts that are left, and for what is on GitHub already", async () => {
     const w = await coreWindow(10);
     w.engine.replies = [{ drafts: [draft("Search"), draft("Menus")] }];
-    await w.say("Search and menus are slow");
+    w.engine.refuse.add("Menus");
+    await w.say("Both are slow");
     await w.step();
     await w.say("Smaller");
     await w.press({ do: "cancelAlfred" });
     expect([w.view().panel, w.view().alfred.phase]).toEqual(["alfred", "drafted"]);
-    w.engine.refuse.add("Menus");
     await w.press({ do: "file" });
     await w.step();
     await w.press({ do: "cancelAlfred" });
