@@ -57,6 +57,9 @@ process calls the engine.
   ticket's goal, reasoning and done criteria, and the PR body's proof rows), `verdict.ts` (reads a review verdict
   through `result.ts`'s schema), `done-cli.ts`. It imports `ci/proof-comment.ts`'s constants and
   run filter, so both read CI the same way.
+- `engine/src/try/`: `node engine/src/try/cli.ts --pr <n>`, one command to try a pull request.
+  `pull.ts` (which ones it takes), `app.ts` (the copy, its environment, opening and deleting it),
+  `page.ts`, `prose.ts`, `pictures.ts` and `notes.ts` (the page). See "Trying a pull request" below.
 - `engine/src/alfred/`: Alfred, the intake agent, for the app. `alfred.ts` (`Alfred`: his requests,
   limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
@@ -110,6 +113,8 @@ process calls the engine.
   `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
   `alfred-world.ts` is Alfred's: an engine with him, his fake `claude` (`alfred-claude-cli.ts`) and a
   GitHub in a file (`alfred-gh-cli.ts`).
+  `practice.ts` opens a built version on sample data, for trying it by hand, with that version's
+  own fakes.
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
   PATH for the app's engine in e2e tests (`fakeGhBin`, run through `github-fake-cli.ts`).
   `bench-*.ts`, `fake-bench-claude.ts` and `fake-bench-reviewer.ts` are the benchmark's fakes and
@@ -1122,6 +1127,26 @@ process calls the engine.
   that the diff changes or that are files in the PR's copy (`linkablePaths`); others are shown
   unlinked. The criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
 - Proof: `docs/proof/reviewer-core/`.
+
+## Trying a pull request
+- `node engine/src/try/cli.ts --pr <n> [--page-only] [--notes <file.json>] [--debug-port <port>]`
+  opens that pull request's version of the app on sample data, and one page about it. It only reads
+  GitHub. `.claude/skills/try-it/SKILL.md` is how an agent hands work over with it.
+- Refused before anything is fetched: a fork's PR, or one the user's own gh login didn't open.
+- The copy (`app.ts`) is the reviewer's (`copyPr`) at exactly the head gh reported, in a temp folder.
+  Packages come from the conductor's `preinstall` (lockfile only, no scripts); then Electron's own
+  download script runs, the one `pnpm-workspace.yaml` allows. Closing the window, Ctrl-C (or
+  SIGTERM, SIGHUP), a failure, or not opening in 2 minutes ends every step's process group (SIGTERM,
+  then SIGKILL after 10 s), then deletes the folder. The page stays in a temp folder of its own.
+- It is no sandbox: the code runs as the user and could read their files. It gets an allowlisted
+  environment (`copyEnv`: no login or token, HOME in the temp folder, git limited to local folders),
+  and the pretend gh and claude first on PATH. The command says so before it runs anything.
+- The page (`page.ts`) shows the done check's evidence, without a review verdict. Its call asks for
+  the user's approval first when changed tests wait for it. What the PR says of itself is marked as
+  unchecked. PR text, file names and notes are escaped; its Content-Security-Policy allows no script
+  and no network, so up to 4 of CI's screenshots are inside it. What is missing (pictures, steps,
+  criteria) it says.
+- Proof: `docs/proof/try-it/`.
 
 ## Merging by itself
 - `GET`/`PUT /settings/auto-merge` (`auto_merge` in the settings file, off by default). While it is on,
