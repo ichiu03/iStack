@@ -1191,6 +1191,9 @@ process calls the engine.
 ## Alfred
 - In a terminal he is the `/alfred` skill; in the app, `Alfred` (`engine/src/alfred/alfred.ts`), by
   the same files in `.claude/skills/alfred/`. `prompt.ts` holds only what differs in the app.
+- Both reframe every request, then grill one question at a time until no decision is open
+  (`SKILL.md`, adapted from two MIT skills credited there). In the app the reframe opens the first
+  question's text, so it shares that text's cap (`CAPS.question`).
 - One request at a time per repo: `thinking` to `asking` or `drafted`, to `filing`, to `filed`, or
   `cancelled` or `failed`. Each write is one store transaction that gives the request a new piece of
   work (`work`, an id) and answers at once; the work changes the request only while it still has that

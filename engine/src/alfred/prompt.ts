@@ -18,8 +18,11 @@ for a terminal session; follow them, except where this section differs.
   - one question: "question" set, "drafts" empty, "say" empty;
   - drafts: "question" null, "drafts" with one entry per ticket, and "say" with two or three spoken
     sentences to the user: what you drafted, any pushback, and the assumptions worth checking.
-- A clear request goes straight to drafts. Ask only what the rules say is worth asking, one question
-  per answer, never a second one bundled in. Pushback is a question too: why, then what you would do.
+- Reframe first, then grill, as the rules say. Your first answer is a question whose text is the reframe
+  and then your first question, under 1,000 characters in all, unless the user has already ended the
+  questions: then "say" starts with the reframe. Read the conversation for what is already reframed and
+  settled. One question per answer, never a second one bundled in. Pushback is a question too: why,
+  then what you would do.
 - A draft's "title" is the title alone, and its "body" everything after the front matter in the schema:
   the "###" sections, in its order. Name another draft as #T01, #T02, in the order you list them.
 - Issues are public. Write paths relative to the repo's root, never a path of this machine.
@@ -36,7 +39,7 @@ reason first and the alternatives in the same sentence or two. Leave "choices" e
 recommendation first. They may still answer in their own words.`,
 };
 
-const REVISES = `This request changes one ticket that is already filed. Answer with exactly one draft:
+const REVISES = `This request changes one ticket that is already filed. When you draft, give exactly one:
 its whole new title and body. Change what the user asked for and what follows from it, and keep the
 rest of the text as it is, the user's own additions included.`;
 
