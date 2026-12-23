@@ -1154,7 +1154,7 @@
 [data-look="arcade"] .arc-panel-alfred > .arc-close {
   margin: -8px -12px 0 -12px;
 }
-/* Bottom up, so the newest line shows first; the drafts below it keep their own scroll. */
+/* Bottom up, so the newest line shows first; with drafts, top down, all of it in one scroller. */
 [data-look="arcade"] .arc-talk {
   flex: 0 1 auto;
   min-height: 60px;
@@ -1163,10 +1163,10 @@
   margin: 0 -6px -6px;
   overflow: hidden auto;
 }
-[data-look="arcade"] .arc-talk:not(:last-child):has(+ .arc-drafts) {
-  flex-shrink: 0;
-  min-height: 0;
-  max-height: 90px;
+[data-look="arcade"] .arc-talk:has(.arc-draft) {
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
 }
 [data-look="arcade"] .arc-lines {
   display: flex;
@@ -1176,6 +1176,9 @@
   padding: 0 6px 6px; /* room for the answers' focus ring */
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+[data-look="arcade"] .arc-talk .arc-lines:not(:last-child) {
+  padding-bottom: 0;
 }
 [data-look="arcade"] .arc-asked {
   color: var(--soft-ink);
@@ -1201,14 +1204,6 @@
   font-size: 15px;
   font-weight: 600;
   line-height: 18px;
-}
-[data-look="arcade"] .arc-drafts {
-  flex: 0 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  overflow: hidden auto;
 }
 [data-look="arcade"] .arc-draft {
   flex: none;

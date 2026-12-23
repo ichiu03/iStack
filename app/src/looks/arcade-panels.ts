@@ -281,6 +281,7 @@ const switchRow = (
   );
 
 function alfred(view: AlfredView, act: Act): VNode {
+  const under = view.drafts.length > 0 && (view.status || view.error);
   return dialog(
     "alfred",
     "Alfred",
@@ -289,12 +290,21 @@ function alfred(view: AlfredView, act: Act): VNode {
       { class: "arc-frame" },
       alfredFace(view.phase === "thinking" ? "arc-portrait arc-bob" : "arc-portrait"),
     ),
-    h("div", { class: "arc-chat" }, talk(view, act), drafts(view), alfredFoot(view, act)),
+    h(
+      "div",
+      { class: "arc-chat" },
+      talk(view, act),
+      // Under the drafts, which would push it out of sight.
+      under && h("div", { key: "news", class: "arc-lines" }, news(view, act)),
+      alfredFoot(view, act),
+    ),
     closeButton(act, "Close Alfred"),
   );
 }
 
-function talk({ messages, status, error, choices, filed = [] }: AlfredView, act: Act): VNode {
+/** What was said, then the drafts: one scroller. */
+function talk(view: AlfredView, act: Act): VNode {
+  const { messages, status, choices, drafts } = view;
   return h(
     "div",
     { class: "arc-talk" },
@@ -316,23 +326,7 @@ function talk({ messages, status, error, choices, filed = [] }: AlfredView, act:
           from === "user" ? `You: ${text}` : text,
         ),
       ),
-      status &&
-        h(
-          "p",
-          {
-            key: "status",
-            class: "arc-said",
-            role: "status",
-            "data-testid": IDS.alfredStatus,
-          },
-          withTickets(status, filed, act),
-        ),
-      error &&
-        h(
-          "p",
-          { key: "error", class: "arc-error", role: "alert", "data-testid": IDS.alfredError },
-          error,
-        ),
+      !drafts.length && news(view, act),
       choices.length > 0 &&
         h(
           "div",
@@ -351,11 +345,25 @@ function talk({ messages, status, error, choices, filed = [] }: AlfredView, act:
           ),
         ),
     ),
+    drafts.map(draftCard),
   );
 }
 
-const drafts = ({ drafts }: AlfredView): VNode | null =>
-  drafts.length ? h("div", { class: "arc-drafts" }, drafts.map(draftCard)) : null;
+/** What he is doing, and what went wrong. */
+const news = ({ status, error, filed = [] }: AlfredView, act: Act): Child[] => [
+  status &&
+    h(
+      "p",
+      { key: "status", class: "arc-said", role: "status", "data-testid": IDS.alfredStatus },
+      withTickets(status, filed, act),
+    ),
+  error &&
+    h(
+      "p",
+      { key: "error", class: "arc-error", role: "alert", "data-testid": IDS.alfredError },
+      error,
+    ),
+];
 
 const draftCard = ({ id, title, goal, reasoning, done }: DraftView): VNode =>
   h(

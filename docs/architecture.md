@@ -1386,7 +1386,8 @@ process calls the engine.
   `unsent-words.unread`. Not in `localStorage`, as every build and test of the app shares one Electron
   profile.
 - Drafts open at the first one, under what Alfred says of them. While he changes them the chat goes to
-  the change asked for, then to his words as they come.
+  the change asked for, then to his words as they come. In every look his words and the drafts are one
+  scroller, and what he is doing or what went wrong stays in sight under it.
 - The field is a `<textarea>` that grows to six lines by `field-sizing`, but only while the bar has the
   keyboard: else it is one line that shows how the words begin (`fitBar` in `core-focus.ts`,
   `data-short-bar`), so it covers no button. The bar doesn't change while the mouse button is down, so

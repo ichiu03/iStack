@@ -46,6 +46,15 @@ async function snap(page: Page, look: string, name: string): Promise<void> {
   });
 }
 
+/** How many boxes in the open panel have more in them than they show, with a scrollbar for it. */
+const scrollers = (page: Page) =>
+  page.getByTestId(IDS.panel).evaluate((panel) => {
+    const all = [...panel.querySelectorAll("*")].filter(
+      (one) => one.scrollHeight > one.clientHeight + 1,
+    );
+    return all.filter((one) => /auto|scroll/.test(getComputedStyle(one).overflowY)).length;
+  });
+
 /** Keeps a picture, then checks that all fits and reads; the checks may scroll what they measure. */
 async function picture(page: Page, look: string, name: string): Promise<void> {
   await snap(page, look, name);
@@ -107,6 +116,7 @@ for (const look of LOOKS) {
     await expect(input).toHaveValue("also at night");
     await expect(by(IDS.draft)).toHaveCount(2);
     await expect(by(IDS.file)).toHaveText("File all 2");
+    expect(await scrollers(page)).toBe(1); // one over the other looks like two lists
     expect(world.alfred.sent("alfredRevise")).toEqual([]);
 
     await by(IDS.file).click();
