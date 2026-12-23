@@ -1,6 +1,7 @@
 // Arcade: a pixel-game street where every ticket is a robot. It waits at the gate for a yes, works in
 // the factory, stands in the castle to be checked, and ends as a coin in the vault. The board below
 // holds the one the user picked. Its panels are in arcade-panels.ts.
+
 import type { Category, Effort } from "../../../engine/src/api.ts";
 import { h, type VNode } from "../window/h.ts";
 import {
@@ -17,6 +18,7 @@ import {
 } from "../window/view.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
+import { groupHeading } from "./group-parts.ts";
 
 export const arcade: LookModule = {
   id: "arcade",
@@ -118,9 +120,10 @@ function building(group: Group, lit: boolean, view: View, act: Act): VNode {
       "data-testid": IDS.group,
       "data-category": group.category,
     },
-    h(
-      "h2",
-      { class: lit ? "arc-sign arc-lit" : "arc-sign" },
+    groupHeading(
+      group,
+      lit ? "arc-sign arc-lit" : "arc-sign",
+      act,
       group.label,
       h("span", { class: "arc-count", "data-testid": IDS.groupCount }, group.count),
     ),

@@ -174,6 +174,10 @@ process calls the engine.
   - Errors reach the window as sentences: a gh command that failed goes through `errorWords`
     (`gh-words.ts`) in the 500 answer and on a start that is retried, and an engine that doesn't
     answer through the window's `whyNot`. The raw text is in the engine's log.
+  - Order: Needs your yes, Working, Ready to check, Shipped. Midnight's groups are one list, so there
+    Ready to check comes first while it has tickets (`shownOrder` in `core-view.ts`); J and K follow
+    what is on screen, and what opens by itself is still the first that needs a yes. A group's heading
+    is a button to its first ticket (`looks/group-parts.ts`), or plain text while it has none.
   - The look: `GET`/`PUT /settings/look`.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked

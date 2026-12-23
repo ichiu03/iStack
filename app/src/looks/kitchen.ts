@@ -2,10 +2,12 @@
 // yes, on the stove they are being worked on, at the pass they are ready to check, and on the
 // spike they have shipped. Markup only; its CSS is app/static/looks/kitchen.css, and its art and
 // fonts are in app/static/looks/kitchen/.
+
 import type { Category } from "../../../engine/src/api.ts";
 import { type Child, h, type VNode } from "../window/h.ts";
 import type { Act, Card, Group, LookModule, Panel, View } from "../window/view.ts";
 import { IDS } from "../window/view.ts";
+import { groupHeading } from "./group-parts.ts";
 import { drawBar, drawPanel } from "./kitchen-panels.ts";
 import { art, button } from "./kitchen-parts.ts";
 import { drawTicket } from "./kitchen-ticket.ts";
@@ -97,9 +99,10 @@ function drawGroup(group: Group, view: View, act: Act): VNode {
       ...{ "data-testid": IDS.group, "data-category": category, "data-busy": cards.length > 0 },
       inert: BOARDS.has(view.panel), // or Tab would walk through what the board hides
     },
-    h(
-      "h2",
-      { class: "k-plate" },
+    groupHeading(
+      group,
+      "k-plate",
+      act,
       label,
       h("span", { "data-testid": IDS.groupCount, class: "k-count" }, count),
     ),

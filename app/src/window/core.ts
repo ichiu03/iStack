@@ -439,6 +439,11 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   const handlers: Handlers = {
     select: ({ ticket }) => select(ticket),
+    openGroup: ({ category }) => {
+      const first = listed(state).find((one) => one.category === category);
+      if (first) select(idOf(first));
+      focus.to(SELECTED);
+    },
     panel: ({ panel }) => showPanel(panel === state.panel ? null : panel),
     ticket: ({ action }) => doAction(action),
     toggleWhy: () => {
@@ -490,7 +495,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   function move(by: 1 | -1): void {
-    const all = listed(state.board).map(idOf);
+    const all = listed(state).map(idOf);
     const ticket = selectedTicket(state);
     const next = ticket && all[all.indexOf(idOf(ticket)) + by];
     if (!next) return;
@@ -501,7 +506,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** Undoes the ticket on show, else the last approve or send back, wherever the user is since. */
   function undoLast(): void {
     if (!offers(selectedTicket(state), "undo")) {
-      const last = listed(state.board).find((one) => idOf(one) === state.last);
+      const last = listed(state).find((one) => idOf(one) === state.last);
       if (!last || !offers(last, "undo")) {
         state.last = null;
         return;

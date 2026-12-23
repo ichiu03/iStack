@@ -1,10 +1,11 @@
-// The window's core on a fake engine: what it says when the engine can't answer.
+// The window's core on a fake engine: what it says when the engine can't answer, and
+// the order of its tickets, on screen and under J and K.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type TicketState, ticketCategory } from "../../engine/src/api.ts";
 import { FakeAlfred } from "../../test-support/alfred-bridge-fake.ts";
 import type { IstackBridge } from "../src/bridge.ts";
 import { startCore } from "../src/window/core.ts";
-import type { Intent, View } from "../src/window/view.ts";
+import { IDS, type Intent, type View } from "../src/window/view.ts";
 
 const seen = vi.hoisted(() => ({ view: null as unknown, act: null as unknown }));
 vi.mock("../src/looks/index.ts", () => {
@@ -31,7 +32,8 @@ let states: [number, TicketState][];
 let look: View["look"];
 /** The bridge's calls that find no engine. */
 let failing: Set<string>;
-let keyed: (event: object) => void;
+/** What has focus, by the selector the core asked for. */
+let focused = "";
 
 function ticketOf([number, state]: [number, TicketState]) {
   const review = { verdict: "ship", done: true, notes: [], head: "abc", round: 1 };
@@ -77,15 +79,16 @@ beforeEach(() => {
   states = [[1, "awaiting_approval"]];
   look = "midnight";
   failing = new Set();
-  const element = { matches: () => false, scrollIntoView: () => {}, focus: () => {} };
-  vi.stubGlobal("Element", class {});
-  vi.stubGlobal("document", {
-    ...{ documentElement: { dataset: {} }, body: {}, activeElement: null },
-    querySelector: () => element,
-    addEventListener: (name: string, heard: typeof keyed) => {
-      if (name === "keydown") keyed = heard;
+  const none = { matches: () => false, closest: () => null, scrollIntoView: () => {} };
+  const querySelector = (selector: string) => ({
+    ...none,
+    focus() {
+      focused = selector;
     },
   });
+  const page = { documentElement: { dataset: {} }, body: {}, activeElement: null, querySelector };
+  vi.stubGlobal("document", Object.assign(new EventTarget(), none, page));
+  vi.stubGlobal("Element", class {});
 });
 afterEach(() => {
   vi.clearAllTimers();
@@ -120,5 +123,63 @@ describe("when the engine doesn't answer, the window says so in words", () => {
     failing.add("results");
     await press({ do: "panel", panel: "results" });
     expect(view().results.empty).toBe(`Couldn't read them: ${GONE}`);
+  });
+});
+
+describe("the order of the tickets", () => {
+  const MIXED: typeof states = [
+    [1, "awaiting_approval"],
+    [2, "awaiting_approval"],
+    [3, "approved"],
+    [4, "in_review"],
+    [5, "in_review"],
+  ];
+  const shown = () => view().groups.flatMap(({ cards }) => cards.map((card) => card.number));
+  /** The tickets that J, pressed from the top, goes through. */
+  async function walked() {
+    const [top] = view().groups.flatMap(({ cards }) => cards);
+    await press({ do: "select", ticket: top?.id ?? "" });
+    const seen = [view().ticket?.number];
+    for (const _ of MIXED.slice(1)) {
+      document.dispatchEvent(Object.assign(new Event("keydown"), { key: "j" }));
+      await settle();
+      seen.push(view().ticket?.number);
+    }
+    return seen;
+  }
+
+  it("puts finished work first where the groups are one list, and J goes the same way", async () => {
+    states = MIXED;
+    await open();
+    expect(view().groups.map(({ category }) => category)).toEqual([
+      ...["ready", "needs_yes", "working", "shipped"],
+    ]);
+    expect(shown()).toEqual(["#4", "#5", "#1", "#2", "#3"]);
+    expect(view().ticket?.number).toBe("#1"); // what waits for a yes is still what opens
+    expect(await walked()).toEqual(shown());
+  });
+
+  it("starts with what waits for a yes while nothing is finished", async () => {
+    states = MIXED.slice(0, 3);
+    await open();
+    expect(view().groups[0]?.category).toBe("needs_yes");
+  });
+
+  it.each(["kitchen", "arcade"] as const)("keeps every group in its place in %s", async (one) => {
+    states = MIXED;
+    look = one; // it shows all four groups at once
+    await open();
+    expect(shown()).toEqual(["#1", "#2", "#3", "#4", "#5"]);
+    expect(await walked()).toEqual(shown());
+  });
+
+  it("goes to a group's first ticket from its heading", async () => {
+    states = MIXED;
+    await open();
+    await press({ do: "openGroup", category: "ready" });
+    expect(view().ticket?.number).toBe("#4");
+    expect(focused).toContain(IDS.card);
+    await press({ do: "openGroup", category: "shipped" }); // nothing there
+    expect(view().ticket?.number).toBe("#4");
   });
 });

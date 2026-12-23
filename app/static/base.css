@@ -18,6 +18,26 @@ input {
   font: inherit;
 }
 
+/* A group's heading that goes to its first ticket: looks like the heading, and answers the pointer. */
+.jump {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.jump:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

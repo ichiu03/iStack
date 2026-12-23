@@ -26,24 +26,36 @@ const CATEGORIES = Object.keys(LABELS) as Category[];
 
 const lastFirst = (a: BoardTicket, b: BoardTicket) => b.updated_at.localeCompare(a.updated_at);
 
-/** Every ticket in the order the window lists it: by category, then number; the last shipped first. */
-export function listed(board: Board | null): BoardTicket[] {
-  return CATEGORIES.flatMap((category) => {
+/** By category, then number; the last shipped first. */
+function inOrder(board: Board | null, categories: Category[]): BoardTicket[] {
+  return categories.flatMap((category) => {
     const tickets = board?.tickets.filter((one) => one.category === category) ?? [];
     return category === "shipped" ? tickets.sort(lastFirst) : tickets;
   });
 }
 
-/** The ticket on show: the user's choice, or the first when they made none or it is gone. */
+/**
+ * The categories as they are on screen. Midnight's are one list, where finished work would end up
+ * under everything that waits, so it goes first. The other looks show all four at once.
+ */
+function shownOrder({ board, look }: State): Category[] {
+  const done = look === "midnight" && board?.tickets.some((one) => one.category === "ready");
+  return done ? ["ready", ...CATEGORIES.filter((one) => one !== "ready")] : CATEGORIES;
+}
+
+/** Every ticket in the order the window lists it. */
+export const listed = (state: State): BoardTicket[] => inOrder(state.board, shownOrder(state));
+
+/** The ticket on show: the user's choice, or the one to say yes to first when it is none or gone. */
 export function selectedTicket({ board, selected }: State): BoardTicket | null {
-  const all = listed(board);
+  const all = inOrder(board, CATEGORIES);
   return all.find((one) => idOf(one) === selected) ?? all[0] ?? null;
 }
 
 function groups(state: State, now: number): Group[] {
-  const tickets = listed(state.board);
+  const tickets = listed(state);
   const on = selectedTicket(state);
-  return CATEGORIES.map((category) => {
+  return shownOrder(state).map((category) => {
     const cards = tickets
       .filter((one) => one.category === category)
       .map((one): Card => {

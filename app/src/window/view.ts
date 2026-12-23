@@ -16,6 +16,8 @@ export type Act = (intent: Intent) => void;
 
 export type Intent =
   | { do: "select"; ticket: string }
+  /** Goes to a group's first ticket. */
+  | { do: "openGroup"; category: Category }
   /** Opens a panel, or closes it when it is the open one; null closes any. */
   | { do: "panel"; panel: Panel | null }
   /** On the selected ticket: one of its `actions`. */
@@ -336,6 +338,7 @@ export const IDS = {
   noticeAction: "notice-action",
   /** One per group, with `data-category`; holds its label, `groupCount` and its cards. */
   group: "group",
+  groupJump: "group-jump",
   groupCount: "group-count",
   /** A button, one per card, with `data-ticket` (Card.id) and `aria-current="true"` when selected. */
   card: "card",
