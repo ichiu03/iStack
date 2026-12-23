@@ -136,7 +136,7 @@ for (const look of LOOKS) {
       await expect(s.by(IDS.note)).toContainText("Sent back.");
       expect(s.stored(22)?.state).toBe("needs_user");
       await expect(s.panel("alfred")).toBeVisible(); // he asks what to change
-      await expect(s.by(IDS.input)).toHaveAttribute("placeholder", "What should change in #22?");
+      await expect(s.by(IDS.input)).toHaveAttribute("placeholder", "What should change?");
       await s.page.keyboard.press("Escape");
       await s.action("undo").click();
       await expect(s.action("approve")).toBeEnabled();

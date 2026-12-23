@@ -212,7 +212,7 @@ test("Undo of a ticket sent back gives the bar back, and the next text is a new 
   await open(10);
   await press({ do: "type", text: "Half typed" });
   await does("sendBack");
-  expect(view.bar.placeholder).toBe("What should change in #10?");
+  expect(view.bar).toMatchObject({ changing: "#10", placeholder: "What should change?" });
   await key("Escape");
   await key("z");
   expect(engine.states.get(10)).toBe("awaiting_approval");
@@ -229,7 +229,7 @@ test("Try again drops the question too, unless the engine refuses it", async () 
   engine.states.set(10, "running");
   await does("tryAgain");
   expect(view.notice?.text).toContain("Couldn't try again #10");
-  expect(view.bar.placeholder).toBe("What should change in #10?");
+  expect(view.bar).toMatchObject({ changing: "#10", placeholder: "What should change?" });
   engine.states.set(10, "needs_user");
   await wait(1_000);
   await does("tryAgain");

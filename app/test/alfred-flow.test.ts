@@ -1,7 +1,7 @@
 // Talking to Alfred in the window: what is typed is never lost, a ticket is changed only while the
 // user can see that it is, and the next step is at hand.
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { draft } from "../../test-support/alfred-bridge-fake.ts";
+import { draft, type Reply } from "../../test-support/alfred-bridge-fake.ts";
 import { closeCore, coreWindow, idOf, openWith, wait } from "../../test-support/core-window.ts";
 import { IDS, type Intent } from "../src/window/view.ts";
 
@@ -21,7 +21,7 @@ describe("a question about a ticket sent back", () => {
     await w.does("sendBack");
     expect(w.view().bar).toMatchObject({
       changing: "#10",
-      placeholder: "What should change in #10?",
+      placeholder: "What should change?",
     });
     return w;
   }
@@ -64,6 +64,33 @@ describe("a question about a ticket sent back", () => {
     await w.step();
     expect(w.view().alfred.fileLabel).toBe("Update #10");
     expect(w.view().bar.changing).toBe("#10"); // the chat is closed, but words still go to it
+  });
+
+  test("has a hint that fits beside the chip, whatever Alfred is at", async () => {
+    const w = await sentBack();
+    const hints = [w.view().bar.placeholder];
+    const next = async (reply?: Reply) => {
+      if (reply) w.engine.replies = [reply];
+      await (reply ? w.step() : w.say("Smaller"));
+      expect(w.view().bar).toMatchObject({ changing: "#10", text: "" });
+      hints.push(w.view().bar.placeholder);
+    };
+    await next();
+    await next({ ask: "Which?", choices: ["In a list"] });
+    await w.press({ do: "answer", choice: "In a list" });
+    await next({ fail: "No network." });
+    await next();
+    await next({ ask: "How small?" });
+    await w.select(11);
+    await w.does("sendBack"); // it is next
+    hints.push(w.view().bar.placeholder);
+    await next();
+    await next({ drafts: [draft("Smaller", { number: 10 })] });
+    expect(hints).toEqual([
+      ...["What should change?", "Anything else?", "Or type an answer", "Try again, or cancel"],
+      ...["Anything else?", "Type your answer", "Answer this first", "Anything else?"],
+      "Say what to change",
+    ]);
   });
 
   test("Cancel with an old chat behind it closes the chat", async () => {

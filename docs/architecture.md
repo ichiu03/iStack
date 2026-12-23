@@ -1352,6 +1352,8 @@ process calls the engine.
   the buttons to filed tickets.
 - Send back stops the ticket at once, then asks what to change in it. While words in the bar go to a
   ticket (that question, or a request that `revises` one) the chip names it, with the chat open or not.
+  Beside it the hint has room for about 20 characters (`besideChip` in `alfred-view.ts`), so it
+  leaves the ticket's number to the chip.
 - The question ends when the user cancels, closes the chat, presses the chip's x or selects another
   ticket. Send back is then undone by itself, as by Undo (requeue with `undo`); a refusal shows, and the
   ticket stays stopped with its own buttons. Two exceptions: Escape ends the question but leaves the

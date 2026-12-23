@@ -126,8 +126,9 @@ export function typedFor({ revising, state }: Now): number | null {
 export const beingChanged = (now: Now): number | null =>
   typedFor(now) ?? (now.state?.phase === "filing" ? (now.state.revises?.number ?? null) : null);
 
-function placeholder({ state, revising, next }: Now): string {
-  if (revising) return asks(revising);
+function placeholder(now: Now): string {
+  const { state, next } = now;
+  if (typedFor(now) !== null) return besideChip(now);
   switch (state?.phase) {
     case "asking":
       if (next) return `Answer this first; ${next.number} is next`;
@@ -136,11 +137,25 @@ function placeholder({ state, revising, next }: Now): string {
       if (next) return `Change these drafts, or file them; ${next.number} is next`;
       return "Say what to change, or file it";
     case "failed":
-      return state.revises
-        ? `Try #${state.revises.number} again, or cancel`
-        : "Try again, or cancel";
+      return "Try again, or cancel";
     default:
       return "Tell Alfred what you want";
+  }
+}
+
+/** Short, as the chip leaves little room; the chip names the ticket, and the chat the one that is next. */
+function besideChip({ state, revising, next }: Now): string {
+  if (revising) return "What should change?";
+  switch (state?.phase) {
+    case "asking":
+      if (next) return "Answer this first";
+      return state.question?.choices.length ? "Or type an answer" : "Type your answer";
+    case "drafted":
+      return "Say what to change";
+    case "failed":
+      return "Try again, or cancel";
+    default:
+      return "Anything else?";
   }
 }
 

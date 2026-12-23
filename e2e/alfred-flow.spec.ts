@@ -421,9 +421,21 @@ for (const look of LOOKS) {
 
   test(`${look}: every hint in an empty bar is on one line, beside the chip too`, async () => {
     const { by, input, tall, one, action } = await wide();
+    /** How many pixels of the hint are cut off; the field itself doesn't say. */
+    const hint = () =>
+      input.evaluate((field: HTMLTextAreaElement) => {
+        const { font, paddingLeft, paddingRight } = getComputedStyle(field);
+        const pen = document.createElement("canvas").getContext("2d");
+        if (!pen) throw new Error("no canvas to measure on");
+        pen.font = font;
+        const room =
+          field.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight);
+        return pen.measureText(field.placeholder).width - room;
+      });
     await action("sendBack").click();
     await expect(by(IDS.changing)).toBeVisible();
-    await expect(input).toHaveAttribute("placeholder", "What should change in #21?");
+    await expect(input).toHaveAttribute("placeholder", "What should change?");
     expect(await tall()).toBe(one);
+    expect(await hint()).toBeLessThanOrEqual(0);
   });
 }
