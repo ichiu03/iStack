@@ -54,6 +54,8 @@ export interface AlfredHost {
   showPanel(open: boolean): void;
   /** Tickets were filed or changed: the core syncs, so they appear on their own. */
   filed(): void;
+  /** Nothing came of sending this ticket back: the core puts it back as it was. */
+  putBack?(ticket: TicketKey): void;
 }
 
 export interface AlfredPart {
@@ -69,8 +71,11 @@ export interface AlfredPart {
   leave(ticket: TicketKey): void;
   /** The ticket he asks about now, for what to change in it; null when he doesn't. */
   asks(): TicketKey | null;
-  /** The user turned away from that question: it ends, and what they typed stays in the bar. */
-  leaveQuestion(): void;
+  /**
+   * The user turned away from that question: it ends, and what they typed stays in the bar. With
+   * `undo`, the ticket goes back to how it was, too.
+   */
+  leaveQuestion(undo: boolean): void;
   /** The core's poll: called every time it reads the board. */
   poll(): Promise<void>;
 }
@@ -280,14 +285,19 @@ export function alfredPart(host: AlfredHost): AlfredPart {
 
   /** Leaves the question about a ticket, else cancels the request `state` is about. */
   async function stop(state: AlfredState | null): Promise<void> {
-    if (now.revising) {
-      backOut();
-    } else if (state?.request && cancellable(state)) {
-      const { request, phase, drafts } = state;
-      const changing = phase === "thinking" && drafts.length > 0 && { changing: true };
-      const kept = await write("cancel", () => bridge.alfredCancel({ request, ...changing }));
-      if (changing && kept) keptUntil = Date.now() + UNREAD_MS;
-    }
+    if (now.revising) return backOut();
+    if (!state?.request || !cancellable(state)) return;
+    const { request, phase, drafts } = state;
+    const changing = phase === "thinking" && drafts.length > 0 && { changing: true };
+    if (!(await write("cancel", () => bridge.alfredCancel({ request, ...changing })))) return;
+    if (changing) keptUntil = Date.now() + UNREAD_MS;
+    dropped(state);
+  }
+
+  /** The user cancelled this request; a ticket it was to change, and didn't, goes back as it was. */
+  function dropped({ revises, filed }: AlfredState): void {
+    const touched = filed.length > 0 || now.state?.error;
+    if (revises && !touched && now.state?.phase === "cancelled") host.putBack?.(revises);
   }
 
   /** Cancels the request under way: the first time only a change to its drafts, if he is at one. */
@@ -305,7 +315,14 @@ export function alfredPart(host: AlfredHost): AlfredPart {
    */
   function backOut(): void {
     if (!now.trouble && (aside.trim() || now.next)) now.text = "";
+    leaveAsWas();
+  }
+
+  /** Drops the question, and Send back with it, unless he may have the change already. */
+  function leaveAsWas(): void {
+    const ticket = now.revising?.ticket;
     dropQuestion();
+    if (ticket && lost?.revising?.ticket.number !== ticket.number) host.putBack?.(ticket);
   }
 
   /** Stops asking about a ticket, and closes the panel unless a request that can go on is in it. */
@@ -316,17 +333,22 @@ export function alfredPart(host: AlfredHost): AlfredPart {
   }
 
   /** Ends the question about a ticket, unless its answer is on its way. */
-  function leaveQuestion(): void {
+  function leaveQuestion(undo: boolean): void {
     if (!now.revising || now.pending) return;
-    dropQuestion();
+    if (undo) leaveAsWas();
+    else dropQuestion();
     host.changed();
   }
 
   /** Leaves the ticket the chip names: the question about it, or his request for it. */
   async function leaveChange(): Promise<void> {
     if (now.pending) return cancel();
-    if (now.revising) leaveQuestion();
-    else if (now.state?.revises) await drop();
+    if (now.revising) return leaveQuestion(true);
+    const was = now.state;
+    if (!was?.revises) return;
+    await drop();
+    dropped(was);
+    host.changed();
   }
 
   function leave({ number }: TicketKey): void {

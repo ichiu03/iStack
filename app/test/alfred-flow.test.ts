@@ -2,7 +2,7 @@
 // user can see that it is, and the next step is at hand.
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { draft } from "../../test-support/alfred-bridge-fake.ts";
-import { closeCore, coreWindow, idOf } from "../../test-support/core-window.ts";
+import { closeCore, coreWindow, idOf, wait } from "../../test-support/core-window.ts";
 
 vi.mock("../src/looks/index.ts", async () => (await import("../../test-support/drawn.ts")).drawn);
 vi.mock(
@@ -76,3 +76,60 @@ describe("a question about a ticket sent back", () => {
 });
 
 type Window = Awaited<ReturnType<typeof coreWindow>>;
+
+describe("Send back undone before anything was said", () => {
+  test.each([
+    ["Cancel", (w: Window) => w.press({ do: "cancelAlfred" })],
+    ["the chip's x", (w: Window) => w.press({ do: "leaveChange" })],
+    ["the chat's close button", (w: Window) => w.press({ do: "panel", panel: null })],
+    ["another ticket", (w: Window) => w.select(11)],
+  ])("%s leaves the ticket as it was", async (how, leave) => {
+    const w = await coreWindow(10, 11);
+    await w.does("sendBack");
+    await leave(w);
+    await wait(1_000);
+    expect(w.engine.writes).toEqual(["sendBack #10", "requeue #10"]);
+    expect(w.engine.tickets.get(10)).toBe("awaiting_approval");
+    expect(w.view().ticket?.id).toBe(idOf(how === "another ticket" ? 11 : 10));
+    expect(w.view().ticket?.actions.map((one) => one.action)).toEqual(["approve", "sendBack"]);
+  });
+
+  test("a change Alfred was at, once cancelled, leaves the ticket as it was too", async () => {
+    for (const leave of ["cancelAlfred", "leaveChange"] as const) {
+      const w = await coreWindow(10);
+      await w.does("sendBack");
+      await w.say("Smaller");
+      await w.press({ do: leave });
+      await wait(1_000);
+      expect(w.engine.tickets.get(10)).toBe("awaiting_approval");
+      expect(w.view().bar.changing).toBeNull();
+      closeCore();
+    }
+  });
+
+  test("when the engine refuses, it says so, and the ticket shows as it really is", async () => {
+    const w = await coreWindow(10);
+    await w.does("sendBack");
+    w.engine.refuses = "it is being changed";
+    await w.press({ do: "cancelAlfred" });
+    await wait(7_000);
+    expect(w.view().notice?.text).toContain("#10: it is being changed");
+    expect(w.view().ticket?.actions.map((one) => one.action)).toEqual(["tryAgain"]);
+    expect(w.view().bar.changing).toBeNull();
+  });
+
+  test("not when the answer to the change was lost, as Alfred may be at it", async () => {
+    const w = await coreWindow(10);
+    await w.does("sendBack");
+    const take = w.engine.alfredRevise.bind(w.engine);
+    w.engine.alfredRevise = async (change) => {
+      await take(change);
+      throw new Error("fetch failed");
+    };
+    await w.press({ do: "type", text: "Smaller" }, { do: "send" });
+    await w.press({ do: "cancelAlfred" });
+    expect(w.engine.writes).toEqual(["sendBack #10"]);
+    await wait(1_000);
+    expect(w.view().alfred.status).toContain("working on #10");
+  });
+});

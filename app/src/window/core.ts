@@ -67,6 +67,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       else dropChat();
     },
     filed: () => sync(),
+    putBack: (ticket) => putBack(idOf(ticket)),
   });
 
   const report = reportPart({ state, bridge, changed: () => draw() });
@@ -248,6 +249,21 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     });
   };
 
+  /**
+   * Undoes Send back by itself, as nothing came of it, if the board still has the ticket stopped. The
+   * ticket on show stays; a refusal shows as one of Try again's does.
+   */
+  function putBack(id: string): void {
+    const ticket = state.board?.tickets.find((one) => idOf(one) === id);
+    if (!ticket || !(offers(ticket, "undo") || offers(ticket, "tryAgain"))) return;
+    const on = state.selected;
+    if (state.last === id) state.last = null;
+    tryAgain(ticket);
+    if (!on || on === id) return;
+    state.selected = on;
+    draw();
+  }
+
   const actions: Record<TicketAction, (ticket: BoardTicket) => unknown> = {
     async approve(ticket) {
       const { version = "" } = ticket.waiting ?? {};
@@ -298,7 +314,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   function select(id: string): void {
     const asked = alfred.asks();
-    if (asked && idOf(asked) !== id) alfred.leaveQuestion();
+    if (asked && idOf(asked) !== id) alfred.leaveQuestion(true);
     if (id !== state.selected) Object.assign(state, { whyOpen: false, log: "Loading…" });
     state.selected = id;
     swapped = 0;
@@ -332,9 +348,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     else if (was) closed(was);
   }
 
-  /** The user closes the panel on show: Alfred's chat comes back if it was open under it. */
-  function leavePanel(): void {
-    if (state.panel === "alfred") alfred.leaveQuestion();
+  /**
+   * The user closes the panel on show: Alfred's chat comes back if it was open under it. Closing the
+   * chat ends his question about a ticket; by its button (`undo`) that undoes Send back as well, while
+   * after Escape the ticket keeps its own Undo.
+   */
+  function leavePanel(undo: boolean): void {
+    if (state.panel === "alfred") alfred.leaveQuestion(undo);
     const covering = state.chatUnder ? state.panel : null;
     showPanel(covering && "alfred");
     if (covering) focus.to(back[covering]);
@@ -457,7 +477,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   const handlers: Handlers = {
     select: ({ ticket }) => select(ticket),
     panel: ({ panel }) =>
-      panel === null || panel === state.panel ? leavePanel() : showPanel(panel),
+      panel === null || panel === state.panel ? leavePanel(true) : showPanel(panel),
     ticket: ({ action }) => doAction(action),
     toggleWhy: () => {
       pin();
@@ -598,7 +618,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     await loadSettings();
     listenForKeys(
       (key) => KEYS[key](),
-      () => state.panel && leavePanel(),
+      () => state.panel && leavePanel(false),
     );
     report.read();
     await poll();
