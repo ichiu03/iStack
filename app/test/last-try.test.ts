@@ -133,7 +133,7 @@ describe("a run that is going", () => {
 
   it("says that it is stopping, with its button off", () => {
     const { page } = shown("running", run("2026-12-22T11:55:30Z"), true);
-    expect(page).toMatchObject({ note: "Stopping…", busy: true });
+    expect(page).toMatchObject({ actions: [{ label: "Stopping…" }], note: null, busy: true });
   });
 });
 

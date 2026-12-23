@@ -15,7 +15,7 @@ import type { ActionButton, Card, TicketAction, TicketView } from "./view.ts";
 type Said = Pick<Card, "line" | "tag" | "tone"> &
   Pick<TicketView, "because" | "latest" | "note" | "spent" | "hasLog"> & {
     actions: TicketAction[];
-    /** What the main button says instead of its own label. */
+    /** What the first button says instead of its own label. */
     mainLabel?: string;
   };
 
@@ -34,9 +34,10 @@ const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
 /** The buttons for `actions`, the first being the main one. */
 export const buttons = ({ actions, mainLabel }: Said): ActionButton[] =>
   actions.map((action, i) => {
-    const main = i === 0 && action !== "stop"; // nothing to invite the user to
+    const first = i === 0;
+    const main = first && action !== "stop"; // nothing to invite the user to
     const { label, key } = BUTTONS[action];
-    return { action, label: (main && mainLabel) || label, key, main };
+    return { action, label: (first && mainLabel) || label, key, main };
   });
 
 const said = (line: string, more: Partial<Said> = {}): Said => ({
@@ -157,9 +158,15 @@ function spentSoFar(run: BoardRun | null, now: number): string | null {
 function running(ticket: BoardTicket, state: State, now: number): Said {
   const { run } = ticket;
   const latest = latestLine(state, run);
-  const note = state.busy.has(idOf(ticket)) ? "Stopping…" : null; // the one write there is on it
+  const stopping = state.busy.has(idOf(ticket)); // the one write there is on it
   const spent = spentSoFar(run, now);
-  return said(latest, { tone: "live", latest, note, spent, actions: ["stop"] });
+  return said(latest, {
+    tone: "live",
+    latest,
+    spent,
+    actions: ["stop"],
+    ...(stopping && { mainLabel: "Stopping…" }),
+  });
 }
 
 const REVIEWS: Record<ReviewsState["state"], string> = {
