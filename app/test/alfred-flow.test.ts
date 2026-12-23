@@ -318,6 +318,115 @@ describe("once his tickets are filed", () => {
   });
 });
 
+describe("once a change to a ticket is on GitHub", () => {
+  /** #10 was sent back, and Alfred is updating it, `first` something else. */
+  async function updating(first = async (_: Window) => {}) {
+    const w = await coreWindow(10, 11);
+    await w.does("sendBack");
+    w.engine.write = async () => {
+      w.engine.tickets.set(10, "awaiting_approval"); // the engine routes it before he is done
+      return 10;
+    };
+    w.engine.replies = [{ drafts: [draft("Smaller", { number: 10 })] }];
+    await w.say("Smaller");
+    await w.step();
+    await first(w);
+    await w.press({ do: "file" });
+    expect(w.view().panel).toBe("alfred"); // until he is done
+    return w;
+  }
+  const onCard = (w: Window) => w.on.focused.includes(`"${IDS.card}"`);
+
+  test("the chat closes on the ticket, the bar says so, and A and S work", async () => {
+    for (const [key, write] of [
+      ["a", "approve #10"],
+      ["s", "sendBack #10"],
+    ] as const) {
+      const w = await updating();
+      await w.step();
+      expect([w.view().panel, w.view().ticket?.id]).toEqual([null, idOf(10)]);
+      expect(w.view().bar.filed).toEqual({ text: "#10 is updated on GitHub.", numbers: [10] });
+      expect(onCard(w)).toBe(true); // in the bar, A would be a letter
+      await wait(1_000);
+      await w.key(key);
+      expect(w.engine.writes).toEqual(["sendBack #10", write]);
+      expect(w.view().bar.filed).toBeNull();
+      closeCore();
+    }
+  });
+
+  test("the bar stops saying it after a few seconds", async () => {
+    const w = await updating();
+    await w.step();
+    await wait(5_000);
+    expect(w.view().bar.filed).not.toBeNull();
+    await wait(6_000);
+    expect(w.view().bar.filed).toBeNull();
+  });
+
+  test("a ticket the user had on show before Update makes way for it", async () => {
+    const w = await updating((before) => before.select(11));
+    await w.step();
+    expect(w.view().ticket?.id).toBe(idOf(10));
+    await w.key("a"); // meant for the one that was on show
+    expect(w.engine.writes).toEqual(["sendBack #10"]);
+  });
+
+  test("a ticket the user picked while he updates stays, and A works on it", async () => {
+    const w = await updating();
+    await w.select(11);
+    await w.step();
+    expect([w.view().panel, w.view().ticket?.id]).toEqual([null, idOf(11)]);
+    expect(w.view().bar.filed?.numbers).toEqual([10]);
+    expect(onCard(w)).toBe(true);
+    await w.key("a");
+    expect(w.engine.writes).toEqual(["sendBack #10", "approve #11"]);
+  });
+
+  test("a panel the user turned to stays, and so does a chat they closed", async () => {
+    const w = await updating();
+    await w.press({ do: "panel", panel: "settings" });
+    await w.step();
+    expect(w.view().panel).toBe("settings");
+    await w.key("Escape");
+    expect(w.view().panel).toBeNull();
+    closeCore();
+
+    const left = await updating();
+    await left.key("Escape");
+    left.on.focused = "elsewhere";
+    await left.step();
+    expect([left.view().panel, left.on.focused]).toEqual([null, "elsewhere"]);
+    expect(left.view().bar.filed?.numbers).toEqual([10]);
+  });
+
+  test("the caret stays in the bar while the user types there, so no letter is taken for A", async () => {
+    const w = await updating();
+    await w.press({ do: "type", text: "Also a d" });
+    await w.step();
+    expect(w.view().panel).toBeNull();
+    expect(bar(w)).toBe(true);
+    expect(w.view().bar.text).toBe("Also a d");
+  });
+
+  test("and for the question about another ticket that comes next", async () => {
+    const w = await updating();
+    await w.select(11);
+    await w.does("sendBack");
+    await w.press({ do: "type", text: "" }); // the caret is in the bar
+    await w.step();
+    expect(w.view()).toMatchObject({ panel: "alfred", bar: { changing: "#11" } });
+    expect(bar(w)).toBe(true);
+  });
+
+  test("a failed update keeps the chat open, to try again", async () => {
+    const w = await updating();
+    w.engine.refuse.add("Smaller");
+    await w.step();
+    expect(w.view()).toMatchObject({ panel: "alfred", alfred: { canFile: true } });
+  });
+});
+
 describe("Cancel gives the user's words back", () => {
   const DUMP = "Search is slow. I wait for each letter, on every list.";
 

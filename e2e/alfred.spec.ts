@@ -191,11 +191,17 @@ for (const look of LOOKS) {
     await page.getByTestId(IDS.file).click();
     await expect(status(page)).toContainText("#21 is updated");
     expect(world.issues).toHaveLength(1);
-    await page.getByTestId(IDS.panelClose).click();
+    await expect(page.getByTestId(IDS.panel)).toHaveCount(0);
     await expect(needsYes(page, 21)).toContainText("Fix typos in all the docs", {
       timeout: 20_000,
     });
-    await needsYes(page, 21).click();
     await expect(page.getByTestId(IDS.goal)).toContainText(goal);
+    await expect(needsYes(page, 21)).toBeFocused();
+    // A waits a second after a ticket comes on show, so it may take more than one press.
+    const approved = page.getByTestId(IDS.note).filter({ hasText: "Approved" });
+    await expect(async () => {
+      await page.keyboard.press("a");
+      await expect(approved).toBeVisible({ timeout: 500 });
+    }).toPass({ timeout: 10_000 });
   });
 }

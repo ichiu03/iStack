@@ -77,8 +77,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       if (open) showPanel("alfred");
       else closeChat();
     },
-    filed: (first) => {
-      if (first !== null) leaveChat(first);
+    filed: (first, toTicket) => {
+      if (first !== null) leaveChat(first, toTicket);
       sync();
     },
     putBack: (ticket) => putBack(idOf(ticket)),
@@ -128,7 +128,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     arrive();
   }
 
-  /** Shows the ticket just filed once the board has it, unless Alfred asks about another. */
+  /** Shows the ticket just filed or changed once the board has it, unless Alfred asks about another. */
   function arrive(): void {
     const { number, until } = state.arriving ?? {};
     const ticket = state.board?.tickets.find((one) => one.number === number);
@@ -144,15 +144,19 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** The user has turned to a ticket since they pressed File it. */
   let turned = false;
 
-  /** Closes the chat once its tickets are filed, for the first of them unless the user has moved on. */
-  function leaveChat(number: number): void {
+  /**
+   * Closes the chat once its tickets are filed or changed, for the first of them unless the user has
+   * moved on. With `toTicket` the keyboard goes to the one on show, so A and S are keys, not letters.
+   */
+  function leaveChat(number: number, toTicket: boolean): void {
     const on = state.panel === "alfred";
     if (on) back.alfred = OPENER.alfred; // the bar: what the chat was opened for is done
     closeChat();
     if (on && !turned) show(number);
+    if (on && toTicket) focus.to(SELECTED);
   }
 
-  /** Shows the ticket filed as `number`, now or as soon as the board has it. */
+  /** Shows ticket `number`, just filed or changed, now or as soon as the board has it. */
   function show(number: number): void {
     state.arriving = { number, until: Date.now() + ARRIVING_MS };
     arrive();

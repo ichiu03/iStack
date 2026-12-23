@@ -214,8 +214,8 @@ export interface BarView {
   /** "#12": the ticket that what is typed now goes to change; null or left out for none. */
   changing?: string | null;
   /**
-   * For a while after the chat closed by itself: the new tickets, or that the request is cancelled.
-   * Null or left out for none.
+   * For a while after the chat closed by itself: the new tickets, the one that is updated, or that the
+   * request is cancelled. Null or left out for none.
    */
   filed?: { text: string; numbers: number[] } | null;
 }

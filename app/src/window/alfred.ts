@@ -63,10 +63,11 @@ export interface AlfredHost {
   /** Opens or closes Alfred's panel; one that waits under another panel goes too. */
   showPanel(open: boolean): void;
   /**
-   * Tickets were filed or changed: the core syncs, so they appear on their own. `first` is the first
-   * of the new ones once he is done: the core leaves the chat for it. Null for any other.
+   * Tickets were filed or changed: the core syncs, so they appear on their own. Once he is done,
+   * `first` is the changed one, or the first of the new ones: the core leaves the chat for it. With
+   * `toTicket` the keyboard goes there too, as the user has nothing more to say.
    */
-  filed(first: number | null): void;
+  filed(first: number | null, toTicket: boolean): void;
   /** Nothing came of sending this ticket back: the core puts it back as it was. */
   putBack?(ticket: TicketKey): void;
   /** The words not sent yet have changed: the core keeps them for the next time the app opens. */
@@ -206,10 +207,14 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     const all = toldOf(state);
     if (all.filed <= told.filed && (!all.ended || told.ended)) return;
     told = all;
-    const first = firstNew(state);
+    const first = landed(state);
     if (first !== null) sayEnded();
-    host.filed(first);
+    host.filed(first, onlyChanged(state));
   }
+
+  /** It was a change to a ticket, and the user neither types nor is asked about another next. */
+  const onlyChanged = ({ revises }: AlfredState) =>
+    revises !== null && now.next === null && !now.text.trim();
 
   /** The bar says for a while how the request ended, as the chat that says it closes. */
   function sayEnded(): void {
@@ -682,9 +687,9 @@ function holdReading(on: boolean): void {
 /** Some of a request is on GitHub, or may be. */
 const onGitHub = ({ filed, error }: AlfredState) => filed.length > 0 || error !== null;
 
-/** The first of the new tickets in a request that has ended with all of them filed. */
-const firstNew = ({ phase, revises, filed }: AlfredState): number | null =>
-  phase === "filed" && !revises ? (filed[0] ?? null) : null;
+/** The changed ticket, or the first new one, of a request that has ended with all on GitHub. */
+const landed = ({ phase, filed }: AlfredState): number | null =>
+  phase === "filed" ? (filed[0] ?? null) : null;
 
 /** What the user types or dictates goes to the focused field; a press on a button took focus there. */
 function focusBar(): void {
