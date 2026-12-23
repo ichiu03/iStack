@@ -328,6 +328,7 @@ for (const look of LOOKS) {
       const ask = (what: string) => void asked.push(what);
       Object.assign(globalThis, { asked });
       Object.assign(Menu, { sendActionToFirstResponder: ask });
+      Object.defineProperty(process, "platform", { value: "darwin" }); // CI is Linux
       return Menu.sendActionToFirstResponder === ask;
     });
     expect(safe).toBe(true); // else a press would start real dictation
