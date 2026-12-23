@@ -20,7 +20,7 @@ import {
 import { tail } from "../lines.ts";
 import { ticketBrief } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
-import { agentChoices, prOf, waitingOn } from "./approval.ts";
+import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
 import { lastTry, plainReason } from "./last-try.ts";
 import type { AgentWork } from "./name-rows.ts";
 import { reviewWords } from "./review-words.ts";
@@ -160,6 +160,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     run,
     pr: prOf(store, ticket),
     ...lastTry(store, ticket),
+    ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),
   };
   return [shown];

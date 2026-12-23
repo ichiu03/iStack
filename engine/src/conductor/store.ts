@@ -26,6 +26,7 @@ import {
   type ReviewStore,
   reviewStore,
 } from "./review-rows.ts";
+import { SENT_BACK_TABLE, type SentBackStore, sentBackStore } from "./sent-back-rows.ts";
 import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
 
 /** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
@@ -36,7 +37,7 @@ export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
   running: ["in_review", "awaiting_approval", "needs_user"],
   in_review: ["merged", "awaiting_approval", "needs_user"],
   merged: [],
-  needs_user: ["new", "in_review"],
+  needs_user: ["new", "awaiting_approval", "in_review"],
 };
 
 /** The ticket's GitHub facts: everything sync writes. State and timestamps are the store's. */
@@ -232,6 +233,7 @@ export interface PendingFix {
 export interface TicketStore
   extends ReviewStore,
     StartStore,
+    SentBackStore,
     AlfredStore,
     NameStore,
     MergeStore,
@@ -369,6 +371,7 @@ function connect(file: string): DatabaseSync {
     migrate(db, file);
     db.exec(ALFRED_TABLES);
     db.exec(NAMES_TABLE);
+    db.exec(SENT_BACK_TABLE);
     return db;
   } catch (error) {
     db.close();
@@ -481,6 +484,7 @@ export function openStore(file: string): TicketStore {
   return {
     ...reviews,
     ...starts,
+    ...sentBackStore(db),
     ...mergeStore(db),
     ...catchUps,
     ...alfredStore(db),

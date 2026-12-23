@@ -30,6 +30,7 @@ import {
   reassign,
   sendBack,
   unapprove,
+  undoSendBack,
 } from "./conductor/approval.ts";
 import { readBoard, runView } from "./conductor/board.ts";
 import { makeCatchUp } from "./conductor/catch-up.ts";
@@ -538,8 +539,10 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.ledgerResults}`]: ledgerView(results),
   [`POST ${ROUTES.conductorSync}`]: postSync,
   [`POST ${ROUTES.conductorRoute}`]: postRoute,
-  [`POST ${ROUTES.conductorRequeue}`]: decision(async (store, { repo, number }) =>
-    requeue(store, repo, number, new Date()),
+  [`POST ${ROUTES.conductorRequeue}`]: decision(async (store, key, { undo }) =>
+    undo === true
+      ? undoSendBack(store, key, new Date())
+      : requeue(store, key.repo, key.number, new Date()),
   ),
   [`GET ${ROUTES.conductorQueue}`]: getQueue,
   [`GET ${ROUTES.conductorBoard}`]: getBoard,

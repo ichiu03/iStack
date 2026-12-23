@@ -578,6 +578,8 @@ export interface BoardTicket extends RoutedTicket {
   run: BoardRun | null;
   /** While it waits for the user after a run that opened no pull request; else left out. */
   last_try?: LastTry;
+  /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
+  sent_back?: true;
   /** The PR its runs opened, if any. */
   pr: number | null;
   /**
@@ -859,7 +861,9 @@ export interface AlfredCancel {
  *   On others:
  *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`, its
  *     start cancelled
- *   - POST conductorRequeue {repo, number}: a `needs_user` ticket back to `new`, for routing again
+ *   - POST conductorRequeue {repo, number, undo?}: a `needs_user` ticket back to `new`, for routing
+ *     again, its failures forgotten. `undo: true` undoes a Send back instead: straight back to
+ *     `awaiting_approval`, its route and failures as they were; 409 when the user didn't send it back
  *   - POST conductorDispatch {repo, number}: starts a worker on an `approved` ticket, answering
  *     its Attempt once the run has started. 409 when the agent is at its concurrency, the day's
  *     spend has reached `daily_cap_usd`, or the ticket no longer fits its route (issue not open,

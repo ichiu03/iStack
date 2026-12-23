@@ -148,12 +148,12 @@ function shipped({ store, board, tickets, since, until }: Reading) {
   return { merged, shipped: byUser };
 }
 
-/** The tickets sent to the user in the period that are still with them. */
+/** The tickets that stopped and came to the user in the period and are still with them. */
 function stopped({ store, input, board, since, until }: Reading): CatchUpStopped[] {
   const moves = store.moves(board.repo, since, until).filter((one) => one.state === "needs_user");
   return board.tickets.flatMap((ticket) => {
     const at = moves.findLast((one) => one.number === ticket.number)?.at;
-    if (ticket.state !== "needs_user" || !at) return [];
+    if (ticket.state !== "needs_user" || ticket.sent_back || !at) return [];
     return [{ ...about(store, ticket), at, why: whyStopped(store, ticket, input) }];
   });
 }

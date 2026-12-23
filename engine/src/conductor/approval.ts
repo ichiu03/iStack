@@ -189,9 +189,10 @@ export const changeEffort = (store: TicketStore, key: TicketKey, effort: Effort)
     });
   });
 
-/** Sends a waiting ticket to the user, keeping what its route was in the reason. */
+/** Sends a waiting ticket to the user, keeping its route, for `undoSendBack`, and that one's reason. */
 export const sendBack = (store: TicketStore, key: TicketKey, now: Date) =>
   waiting(store, key, ({ route }) => {
+    store.keepRoute(key.repo, key.number);
     store.setRoute(key.repo, key.number, {
       agent: null,
       model: null,
@@ -202,4 +203,24 @@ export const sendBack = (store: TicketStore, key: TicketKey, now: Date) =>
       routed_at: now.toISOString(),
     });
     store.setState(key.repo, key.number, "needs_user", now);
+  });
+
+/** Whether the ticket is with the user because they sent it back, and not since a run or a route. */
+export const isSentBack = ({ state, route }: Pick<RoutedTicket, "state" | "route">) =>
+  state === "needs_user" && /^sent back by the user\b/.test(route?.reason ?? "");
+
+/**
+ * Puts a ticket the user sent back in the queue as it was: its route, what they chose on it, and its
+ * runs so far, still counted. One whose labels changed since is routed anew by the next route pass, as
+ * is one sent back before routes were kept. Refuses (409) a ticket the user didn't send back.
+ */
+export const undoSendBack = (store: TicketStore, key: TicketKey, now: Date) =>
+  onTicket(store, key, "needs_user", "only a needs_user ticket is put back", (ticket) => {
+    const { repo, number } = key;
+    if (!isSentBack(ticket)) {
+      throw new Refusal(409, `ticket ${repo}#${number} has no Send back to undo`);
+    }
+    const kept = store.bringRouteBack(repo, number);
+    if (!kept) store.clearRoute(repo, number);
+    store.setState(repo, number, kept ? "awaiting_approval" : "new", now);
   });

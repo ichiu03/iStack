@@ -69,7 +69,15 @@ export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K 
 export type Panel = "alfred" | "results" | "settings" | "log" | "report";
 
 export type TicketAction =
-  "approve" | "sendBack" | "undo" | "run" | "stop" | "tryAgain" | "reviewAgain" | "openPr";
+  | "approve"
+  | "sendBack"
+  | "undo"
+  | "run"
+  | "stop"
+  | "tryAgain"
+  | "change"
+  | "reviewAgain"
+  | "openPr";
 
 export interface View {
   look: Look;

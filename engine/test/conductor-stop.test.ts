@@ -254,6 +254,42 @@ describe("a ticket whose last run failed", () => {
     expect(await w.shown(7)).not.toHaveProperty("last_try");
   });
 
+  it.each([
+    ["failed", () => w.end(7, "it crashed")],
+    ["was stopped", () => stop(7)],
+  ])("that %s is as it was once Send back is undone", async (_, ends) => {
+    await start(7);
+    await ends();
+    await w.post(ROUTES.conductorEffort, { repo: REPO, number: 7, effort: "medium" });
+    const kept = async () => {
+      const { state, route, last_try, waiting } = await w.shown(7);
+      return { state, route, last_try, version: waiting?.version };
+    };
+    const before = await kept();
+    expect(before.last_try).toBeDefined();
+    const key = { repo: REPO, number: 7 };
+    await w.post(ROUTES.conductorSendBack, key);
+    expect(await w.shown(7)).toMatchObject({ state: "needs_user", sent_back: true });
+    const { body } = await w.post(ROUTES.catchUp);
+    expect(body.report.stopped).toEqual([]); // the user did it: nothing went wrong
+    const undone = await w.post(ROUTES.conductorRequeue, { ...key, undo: true });
+    expect(undone).toMatchObject({ status: 200, body: { state: "awaiting_approval" } });
+    await w.sync();
+    expect(await kept()).toEqual(before);
+  });
+
+  it("is routed anew when its labels changed before Send back was undone", async () => {
+    const key = { repo: REPO, number: 7 };
+    await w.post(ROUTES.conductorEffort, { ...key, effort: "high" });
+    await w.post(ROUTES.conductorSendBack, key);
+    await relabel([...UNSIZED, "size:M"]);
+    await w.post(ROUTES.conductorRequeue, { ...key, undo: true });
+    await w.sync();
+    const { state, route } = await w.shown(7);
+    expect(state).toBe("awaiting_approval");
+    expect(route?.reason).not.toContain("set by the user");
+  });
+
   it("is said to have failed in the report of what the user missed", async () => {
     await start(7);
     await w.end(7, "it crashed");

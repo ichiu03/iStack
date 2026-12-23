@@ -26,6 +26,7 @@ const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
   run: { label: "Start work", key: null },
   stop: { label: "Stop", key: null },
   tryAgain: { label: "Try again", key: null },
+  change: { label: "Say what to change", key: null },
   reviewAgain: { label: "Review again", key: null },
   openPr: { label: "Open pull request", key: null },
 };
@@ -70,8 +71,23 @@ function waiting(ticket: BoardTicket): Said {
   return said(line, { actions, tag: mark, tone, because, hasLog: true, mainLabel: "Try again" });
 }
 
+const undoable = ({ sentBack }: State, ticket: BoardTicket, now: number) =>
+  sentBack?.id === idOf(ticket) && now < sentBack.until;
+
+/** The user's own doing, so nothing is wrong: they say what to change, or have it back as it was. */
+function sentBack(ticket: BoardTicket, state: State, now: number): Said {
+  const undo = undoable(state, ticket, now);
+  return said("Sent back", {
+    ...{ tag: "Sent back", note: undo ? "Sent back." : null },
+    because: undo ? ticket.reason : "You sent this back. Put it back, or say what to change.",
+    actions: [undo ? "undo" : "tryAgain", "change", ...openPr(ticket)],
+    ...(!undo && { mainLabel: "Put it back" }),
+  });
+}
+
 function stopped(ticket: BoardTicket, state: State, now: number): Said {
-  const undo = state.sentBack?.id === idOf(ticket) && now < state.sentBack.until;
+  if (ticket.sent_back && ticket.github === "open") return sentBack(ticket, state, now);
+  const undo = undoable(state, ticket, now);
   const gone = ticket.github !== "open";
   const again: TicketAction[] = gone ? [] : ["tryAgain"];
   const review: TicketAction[] =

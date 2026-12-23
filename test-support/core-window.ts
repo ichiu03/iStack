@@ -41,6 +41,7 @@ class SmallEngine extends FakeAlfred {
         ...{ reason: null, model: null, start: null, run: null, pr: null, route: null },
         waiting: { version: "v", why: "" },
         brief: { goal: null, reasoning: null, done: [], text: null },
+        ...(state === "needs_user" && { sent_back: true }),
       }));
     return { repo: REPO, tickets, shipped: 0, choices: [], reviews: { state: "on", why: null } };
   }
@@ -54,7 +55,12 @@ class SmallEngine extends FakeAlfred {
   };
   approve = this.#to("approve", "approved");
   sendBack = this.#to("sendBack", "needs_user");
-  requeue = this.#to("requeue", "new");
+  /** The tickets put back as they were before Send back, not routed anew. */
+  undone: number[] = [];
+  requeue = async (key: TicketKey, undo?: boolean) => {
+    await this.#to("requeue", "new")(key);
+    if (undo) this.undone.push(key.number);
+  };
 
   async sync() {
     if (this.offline)
@@ -92,7 +98,11 @@ export async function openWith(unsent: string, ...numbers: number[]) {
   };
   const on = { focused: "", revealed: [] as string[] };
   const querySelector = (selector: string) => ({
-    ...{ matches: () => false, focus: () => Object.assign(on, { focused: selector }) },
+    ...{
+      matches: () => false,
+      closest: () => null,
+      focus: () => Object.assign(on, { focused: selector }),
+    },
     scrollIntoView: () => on.revealed.push(selector),
   });
   vi.stubGlobal("Element", class {});

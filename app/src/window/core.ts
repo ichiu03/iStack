@@ -278,19 +278,20 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     return !failed;
   }
 
+  /** Has it routed anew, or as it was if the user sent it back. */
   const tryAgain = async (ticket: BoardTicket) => {
     const id = idOf(ticket);
     const requeue = async () => {
       const held = { ticket, after: Number.POSITIVE_INFINITY, lost: false, checked: false };
       state.held.set(id, held);
-      await bridge.requeue(ticket).catch((error) => {
+      await bridge.requeue(ticket, ticket.sent_back).catch((error) => {
         state.held.delete(id);
         throw error;
       });
       held.after = reads;
       alfred.leave(ticket);
     };
-    await write(ticket, "try again", async () => {
+    await write(ticket, ticket.sent_back ? "put back" : "try again", async () => {
       if (!state.held.has(id)) await requeue(); // else it was, and only GitHub's check failed
       await sync(); // which routes it; a failure shows as one of GitHub's
     });
@@ -311,6 +312,15 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     draw();
   }
 
+  /** Alfred asks what to change in a ticket the user sent back. */
+  function askChange({ repo, number }: BoardTicket): void {
+    const asked = alfred.revise({ repo, number }, `#${number}`);
+    draw();
+    // While he is on something else, what is typed goes to that: the bar isn't the place yet.
+    focus.to(asked ? byTestId(IDS.input) : SELECTED);
+    back.alfred = SELECTED; // Send back is gone, and from its ticket Z undoes it
+  }
+
   const actions: Record<TicketAction, (ticket: BoardTicket) => unknown> = {
     async approve(ticket) {
       const { version = "" } = ticket.waiting ?? {};
@@ -322,13 +332,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       if (!(await write(ticket, "send back", () => bridge.sendBack(ticket)))) return;
       state.last = idOf(ticket);
       state.sentBack = { id: idOf(ticket), until: Date.now() + SENT_BACK_MS };
-      const { repo, number } = ticket;
-      const asked = alfred.revise({ repo, number }, `#${number}`);
-      draw();
-      // While he is on something else, what is typed goes to that: the bar isn't the place yet.
-      focus.to(asked ? byTestId(IDS.input) : SELECTED);
-      back.alfred = SELECTED; // Send back is gone, and from its ticket Z undoes it
+      askChange(ticket);
     },
+    change: askChange,
     async undo(ticket) {
       if (state.last === idOf(ticket)) state.last = null;
       if (state.panel === "alfred") showPanel(null); // it was asking what to change

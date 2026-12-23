@@ -32,7 +32,8 @@ const bridge: IstackBridge = {
     invoke("conductor:decide", "conductorReassign", key, { agent, model }),
   setTicketEffort: (key, effort) => invoke("conductor:decide", "conductorEffort", key, { effort }),
   sendBack: (key) => invoke("conductor:decide", "conductorSendBack", key),
-  requeue: (key) => invoke("conductor:decide", "conductorRequeue", key),
+  requeue: (key, undo) =>
+    invoke("conductor:decide", "conductorRequeue", key, undo ? { undo: true } : {}),
   reviewAgain: (key) => invoke("conductor:decide", "conductorReviewAgain", key),
   stop: (key) => invoke("conductor:decide", "conductorStop", key),
   dispatch: (key) => invoke("conductor:decide", "conductorDispatch", key),

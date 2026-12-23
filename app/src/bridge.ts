@@ -66,7 +66,8 @@ export interface IstackBridge extends AlfredBridge {
   reassign(key: TicketKey, agent: string, model: string): Promise<RoutedTicket>;
   setTicketEffort(key: TicketKey, effort: Effort): Promise<RoutedTicket>;
   sendBack(key: TicketKey): Promise<RoutedTicket>;
-  requeue(key: TicketKey): Promise<RoutedTicket>;
+  /** With `undo`, a ticket the user sent back is as it was before; else it is routed anew. */
+  requeue(key: TicketKey, undo?: boolean): Promise<RoutedTicket>;
   /** Sends a stopped ticket back for another AI review of its open PR. */
   reviewAgain(key: TicketKey): Promise<RoutedTicket>;
   /** Starts a worker on an approved ticket that has no start of its own. */

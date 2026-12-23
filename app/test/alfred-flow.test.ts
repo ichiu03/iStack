@@ -115,7 +115,7 @@ describe("Send back undone before anything was said", () => {
     await w.press({ do: "cancelAlfred" });
     await wait(7_000);
     expect(w.view().notice?.text).toContain("#10: it is being changed");
-    expect(w.view().ticket?.actions.map((one) => one.action)).toEqual(["tryAgain"]);
+    expect(w.view().ticket?.actions.map((one) => one.action)).toEqual(["tryAgain", "change"]);
     expect(w.view().bar.changing).toBeNull();
   });
 
