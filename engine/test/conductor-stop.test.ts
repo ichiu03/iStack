@@ -1,6 +1,7 @@
 // The user's Stop on a run (ROUTES.conductorStop), and what the board says of a ticket whose last run
 // opened no pull request. The worker here is held until a test ends it; the e2e tests stop a real
 // process (e2e/failed-and-stop.spec.ts).
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { issue } from "../../test-support/github-fake.ts";
 import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
@@ -288,6 +289,40 @@ describe("a ticket whose last run failed", () => {
     const { state, route } = await w.shown(7);
     expect(state).toBe("awaiting_approval");
     expect(route?.reason).not.toContain("set by the user");
+  });
+
+  it("is routed anew when Send back is undone and no route was kept for it", async () => {
+    const key = { repo: REPO, number: 7 };
+    const { route: first } = await w.shown(7);
+    await w.post(ROUTES.conductorEffort, { ...key, effort: "high" });
+    await w.post(ROUTES.conductorSendBack, key);
+    const db = new DatabaseSync(w.file("conductor.db"));
+    const { changes } = db.prepare("DELETE FROM sent_back WHERE number = 7").run();
+    db.close();
+    expect(Number(changes)).toBe(1);
+    const undone = await w.post(ROUTES.conductorRequeue, { ...key, undo: true });
+    expect(undone).toMatchObject({ status: 200, body: { state: "new", route: null } });
+    await w.sync();
+    const { state, route } = await w.shown(7);
+    expect(state).toBe("awaiting_approval");
+    expect(route).toMatchObject({ effort: first?.effort, reason: first?.reason });
+  });
+
+  it("has no Send back to undo when it came back by itself, though it was sent back before", async () => {
+    const key = { repo: REPO, number: 7 };
+    await w.post(ROUTES.conductorSendBack, key);
+    await w.post(ROUTES.conductorRequeue, { ...key, undo: true }); // leaves the route it kept
+    for (const _ of [1, 2]) {
+      await start(7);
+      await w.end(7, "it crashed");
+    }
+    const stored = () =>
+      w.inStore((store) => [store.ticket(REPO, 7), store.failedAttempts(REPO, 7)] as const);
+    const before = stored();
+    expect(before).toMatchObject([{ state: "needs_user" }, 2]);
+    const refused = await w.post(ROUTES.conductorRequeue, { ...key, undo: true });
+    expect(refused.status).toBe(409);
+    expect(stored()).toEqual(before);
   });
 
   it("is said to have failed in the report of what the user missed", async () => {
