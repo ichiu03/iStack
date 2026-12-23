@@ -255,12 +255,32 @@ function ciWord({ run }: BoardTicket, live: Readiness | undefined): string {
   return state === "failure" ? "CI failed" : "CI hasn't finished";
 }
 
+/** The done check's flag on a done criterion, as a review's notes keep it. */
+const UNPROVEN_NOTE = /^C\d+ is (?:unproven|inconclusive|unmet): /;
+
+/**
+ * How a PR that passed was checked: by what GitHub shows, else by the notes the done check last left.
+ * The ticket in the window says the same (`checked` in app/src/window/core-finished.ts).
+ */
+function checked({ run, brief }: BoardTicket, live: Readiness | undefined): string {
+  const last = live ? "" : " when iStack last looked";
+  const open = live
+    ? live.page.criteria.filter((one) => one.status !== "proven")
+    : (run?.review?.notes ?? []).filter((note) => UNPROVEN_NOTE.test(note));
+  if (!open.length) return `Its checks and its review passed${last}.`;
+  const all = (live?.page.criteria ?? brief.done).length;
+  const what = all > 1 ? `${open.length} of ${all} parts of the definition` : "its definition";
+  const verb = `${live ? "is" : "was"}n't`;
+  const verbs = `${live ? "are" : "were"}n't`;
+  return `Its review passed, but ${what} of done ${open.length > 1 ? verbs : verb} proven${last}.`;
+}
+
 /** Why a finished PR is the user's to look at. */
 function whyCheck({ store }: Reading, ticket: BoardTicket, live: Readiness | undefined): string {
   const { repo, number, run } = ticket;
   // While reviews are on, CI's result isn't kept, and only the done check finishes a PR.
   if (live ? live.page.done : run?.review?.done || !run?.ci) {
-    return `Its checks and its review passed${live ? "" : " when iStack last looked"}.`;
+    return checked(ticket, live);
   }
   const review = store.latestReview(repo, number);
   const head = live?.page.pr.head ?? run?.ci?.head;

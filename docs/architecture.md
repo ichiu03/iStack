@@ -208,7 +208,9 @@ process calls the engine.
     or what isn't proven, from the proof page the window reads. The description's words are its first
     sentence or two of "Summary" or "What and why" (`changedWords` in `engine/src/review/prose.ts`):
     the engine sends text only, no markup or address, and none when even the first is over 300
-    characters.
+    characters. How it was checked goes by the proof page, or, without one, by the notes the done
+    check last left on the review. The catch-up report says it in the same words (`checked` in each):
+    the window can't run `api.ts`, which needs Node, so `finished-and-report.test.ts` holds them equal.
   - The look: `GET`/`PUT /settings/look`.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
