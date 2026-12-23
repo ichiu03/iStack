@@ -21,7 +21,8 @@ async function start(
   look: string,
   issues = [...TICKETS],
 ): Promise<{ world: World; page: Page; app: ElectronApplication }> {
-  const world = await alfredWorld(issues, `look=${look}\n`, engineEntry);
+  // A copy: filing changes the fake GitHub's issues in place, and every spec shares TICKETS.
+  const world = await alfredWorld(structuredClone(issues), `look=${look}\n`, engineEntry);
   ends.push(() => world.close());
   return { world, ...(await openOn(world)) };
 }
