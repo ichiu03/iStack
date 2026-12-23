@@ -1,6 +1,6 @@
 // Finished work is easy to find among many tickets, in every look, at 1100×720.
 import { issue } from "../test-support/github-fake.ts";
-import { HEAD } from "../test-support/pr-fake.ts";
+import { greenWorld, HEAD } from "../test-support/pr-fake.ts";
 import { seedReady } from "../test-support/window-seed.ts";
 import { DOCS_TICKET } from "../test-support/worker-fake.ts";
 import { FITS, legible, misfits } from "./checks.ts";
@@ -38,5 +38,28 @@ for (const look of LOOKS) {
     await expect(s.group("working").locator(s.by(IDS.groupJump))).toHaveCount(0); // it is empty
     expect(await misfits(s.page)).toEqual(FITS);
     await legible(s.page, "many");
+  });
+
+  test(`${look}: a finished ticket says what was done and how it was checked`, async ({ open }) => {
+    const seed = seedReady(REPO, 32, HEAD, "Say what the app does");
+    const s = await open({ look, issues: [{ ...issue(32, DOCS_TICKET), body: BODY }], seed });
+    await s.page.emulateMedia({ reducedMotion: "reduce" });
+    await s.select(32);
+    const said = s.by(IDS.finished);
+    await expect(s.by(IDS.notice)).toContainText("Couldn't read the proof of #32");
+    await expect(said).toHaveText("Its checks and its review passed when iStack last looked.");
+
+    const world = greenWorld(REPO);
+    const title = "Open the README with what the app does";
+    world.pr = { ...world.pr, number: 132, title, closes: [`${REPO}#32`] };
+    world.issues = [{ number: 32, title: "Say what the app does", body: BODY }];
+    await s.proof(world);
+    await s.by(IDS.noticeAction).click();
+    await expect(said).toContainText(`${title}. Its `, { timeout: 20_000 });
+    await expect(said).toBeInViewport({ ratio: 0.99 });
+    await expect(s.action("openPr")).toBeInViewport({ ratio: 0.99 });
+    expect(await misfits(s.page)).toEqual(FITS);
+    await legible(s.page, "finished");
+    await s.shoot("finished");
   });
 }

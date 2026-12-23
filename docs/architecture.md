@@ -178,6 +178,8 @@ process calls the engine.
     Ready to check comes first while it has tickets (`shownOrder` in `core-view.ts`); J and K follow
     what is on screen, and what opens by itself is still the first that needs a yes. A group's heading
     is a button to its first ticket (`looks/group-parts.ts`), or plain text while it has none.
+  - A ticket that is ready to check says what was done (`core-finished.ts`): its PR's title, and
+    whether its checks and review passed or what isn't proven, from the proof page the window reads.
   - The look: `GET`/`PUT /settings/look`.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked

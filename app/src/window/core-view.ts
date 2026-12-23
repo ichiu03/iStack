@@ -7,6 +7,7 @@ import type {
   DoneItem,
 } from "../../../engine/src/api.ts";
 import type { AlfredPart } from "./alfred.ts";
+import { finished } from "./core-finished.ts";
 import { modelLine, plainText } from "./core-names.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { hasNews, reportPanelView } from "./core-report-view.ts";
@@ -122,7 +123,7 @@ function ticketView(ticket: BoardTicket, state: State, now: number): TicketView 
     ...{ id: idOf(ticket), number: `#${ticket.number}`, title: ticket.title },
     ...{ category: ticket.category, where: LABELS[ticket.category], goal, reasoning },
     ...{ done: doneRows(ticket, state), text },
-    agents: agentsOn(ticket),
+    ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
     ...{ because, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     ...{ spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
   };

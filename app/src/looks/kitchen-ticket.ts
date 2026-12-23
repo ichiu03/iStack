@@ -75,6 +75,8 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
         h("p", { "data-testid": IDS.because }, because),
         ticket.hasLog && openLog(act),
       ),
+    ticket.finished &&
+      part("What was done", h("p", { "data-testid": IDS.finished }, ticket.finished)),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),

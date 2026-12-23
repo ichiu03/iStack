@@ -271,6 +271,13 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
     h(
       "div",
       { class: "arc-body", tabindex: "0", role: "group", "aria-label": "Ticket text" },
+      ticket.finished &&
+        h(
+          "div",
+          { class: "arc-because arc-finished" },
+          h("h3", null, "What was done"),
+          h("p", { "data-testid": IDS.finished }, ticket.finished),
+        ),
       ticket.because &&
         h(
           "div",

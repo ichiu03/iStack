@@ -167,6 +167,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       "div",
       { class: "scroll" },
       ...top(ticket, act),
+      written("What was done", IDS.finished, ticket.finished ?? null),
       ticket.goal !== null &&
         part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),
       written("Reasoning", IDS.reasoning, ticket.reasoning),

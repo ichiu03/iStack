@@ -122,6 +122,8 @@ export interface TicketView {
   done: DoneRow[];
   /** The issue's own text, whenever any of the three sections is missing; else null. */
   text: string | null;
+  /** On finished work: what was done, and how far its checks, review and proof got. */
+  finished?: string | null;
   /** Why it stopped, or what it waits for; null otherwise. */
   because: string | null;
   /** "Opus 5.5, low effort"; null when no model is chosen. */
@@ -353,6 +355,7 @@ export const IDS = {
   /** One per done item, with `data-proof`: the proof's state, or "none". */
   done: "ticket-done",
   text: "ticket-text",
+  finished: "ticket-finished",
   because: "ticket-because",
   model: "ticket-model",
   /** A button with `aria-expanded`; `whyText`, `choice` and `effort` exist only while it is open. */
