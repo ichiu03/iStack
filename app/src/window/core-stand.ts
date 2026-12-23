@@ -113,13 +113,18 @@ function approved({ start }: BoardTicket, _state: State, now: number): Said {
 
 /** What the engine logs before the worker says anything, and what it logs for itself later. */
 const OPENING = /^(?:pre-install:|run \S+: claude in|started:)/;
-const INTERNAL = /^(?:stderr:|snapshot:)/;
+const INTERNAL = /^(?:stderr:|snapshot:|stdin:|can't (?:count this message|price this run):)/;
+/** What it logs once the worker is done or stopped (run.ts, claude-adapter.ts): commands and paths. */
+const CLOSING =
+  /^(?:couldn't (?:open its PR|(?:push to|check its|update) PR #\d+|remove its clone)\b|its PR #\d+ holds |PR #\d+ .*so nothing was pushed$|(?:opened its|pushed its fixes to) PR\b|killed \d+ process|stopping: (?:you stopped it|past its|the engine)|ended(?:: \w+(?: \(|$)| elsewhere$)|ledger: \$|no ledger row: )/;
 
 /** The last thing the worker's log says, without its time; a tool call given JSON is only named. */
 function latestLine(state: State, run: BoardRun | null): string {
   const lines = (run?.log_tail ?? [])
     .map((one) => one.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z?\s+/, ""))
     .filter((one) => one.trim() && !OPENING.test(one));
+  // Also when it isn't the last line: gh's own words may fill the ones after it.
+  if (lines.some((one) => CLOSING.test(one))) return "Finishing up";
   const line = lines.findLast((one) => !INTERNAL.test(one));
   if (!line) return lines.length ? "Working" : "Getting started";
   return plainText(state, line.replace(/^> (\S+) \{["}].*$/, "Using $1"));

@@ -179,6 +179,11 @@ export const refusal = (error: unknown): string | null =>
 
 export const REOPEN = "Quit and reopen iStack.";
 
+/** How the engine refuses what a ticket's state no longer allows (`onTicket`): with that state's name. */
+const MOVED_ON = /^ticket \S+ is \w+; only an? \w+ ticket /;
+
 /** Why the engine didn't do what the user asked: its own words, or that it is gone and what to do. */
-export const whyNot = (error: unknown): string =>
-  refusal(error) ?? `the engine isn't answering. ${REOPEN}`;
+export function whyNot(error: unknown): string {
+  const why = refusal(error) ?? `the engine isn't answering. ${REOPEN}`;
+  return MOVED_ON.test(why) ? "it has moved on since you last saw it. Look again." : why;
+}

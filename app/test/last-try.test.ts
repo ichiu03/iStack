@@ -75,6 +75,14 @@ describe("a ticket whose last run ended without a pull request", () => {
     expect(shown("needs_user", { reason: "too big" }).page?.hasLog).toBe(false);
   });
 
+  it("says that the user stopped it, and offers another try, when no agent can take it", () => {
+    const last_try = { ...FAILED, outcome: "stopped", failures: 0, why: "You stopped it." };
+    const { page } = shown("needs_user", { reason: "No agent can take it now.", last_try });
+    expect(page?.because).toBe("No agent can take it now. You stopped it. It cost $0.80.");
+    expect(page?.hasLog).toBe(true);
+    expect(page?.actions).toMatchObject([{ action: "tryAgain", label: "Try again" }]);
+  });
+
   it("keeps its log readable, also after the app was opened anew", () => {
     const paths = logPaths({ tickets: [ticket("awaiting_approval", { last_try: FAILED })] });
     expect([...paths]).toEqual([["octo/demo#9", "/runs/9.log"]]);
@@ -82,8 +90,8 @@ describe("a ticket whose last run ended without a pull request", () => {
 });
 
 describe("a run that is going", () => {
-  const run = (started_at: string) => ({
-    run: { attempt: { started_at, usd: 0.8, model: "m" }, log_tail: [] },
+  const run = (started_at: string, log_tail: string[] = []) => ({
+    run: { attempt: { started_at, usd: 0.8, model: "m" }, log_tail },
   });
 
   it("says how long and how much so far, and can be stopped", () => {
@@ -93,6 +101,34 @@ describe("a run that is going", () => {
     expect(page?.note).toBeNull();
     const young = shown("running", run("2026-12-22T11:59:30Z"));
     expect(young.page?.spent).toBe("Under a minute, $0.80 so far");
+  });
+
+  it.each([
+    [
+      "couldn't open its PR: Command failed: gh pr create --body-file /Users/someone/x.pr-body.md",
+      "error connecting to api.github.com", // the rest of what gh said
+    ],
+    ["couldn't push to PR #107: Command failed: git push /Users/someone/mirrors/x"],
+    ["couldn't check its PR #107 for secrets: Command failed: gh pr diff 107"],
+    ["its PR #107 holds what looks like a secret: a GitHub token"],
+    ["pushed its fixes to PR #107", "couldn't update PR #107's body: Command failed: gh pr edit"],
+    ["PR #107 was closed while it ran, so nothing was pushed"],
+    ["opened its PR: Explain it", "couldn't remove its clone: EPERM /Users/someone/clones/x"],
+    ["stopping: past its dollar budget, $15.10 > $10 × 1.5"],
+    ["no ledger row: ENOENT /Users/someone/x", "ended: failed (it broke)"],
+    ["ledger: $0.80, claude-opus-5-5"],
+    ["ended elsewhere"],
+  ])("is finishing up once the engine closes it, in none of its log's words: %s", (...lines) => {
+    const { page, card } = shown("running", run("", ["Reading the code.", ...lines]));
+    expect([page?.latest, card?.line]).toEqual(["Finishing up", "Finishing up"]);
+  });
+
+  it.each([
+    "couldn't find the page, so I look further",
+    "stopping: the dev server",
+    "ended the loop early",
+  ])("still shows what the worker says: %s", (line) => {
+    expect(shown("running", run("", [line])).page?.latest).toBe(line);
   });
 
   it("says that it is stopping, with its button off", () => {

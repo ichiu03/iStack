@@ -180,10 +180,24 @@ process calls the engine.
   - `last_try` (`conductor/last-try.ts`): how the last counted run of a ticket that waits for the
     user ended, when it left no PR: its outcome, how many runs failed, one plain sentence on why,
     what it cost and its log. The window marks the ticket ("Failed once", "You stopped it") and its
-    Approve reads "Try again"; `reason` is plain too (`plainReason`), and the stored one is as it was.
+    Approve reads "Try again". It has one too when it came to the user as its run ended: its runs
+    failed too often, or nothing can take the retry (no agent it may go to is on, its labels make it
+    too big or leave it no size by now, or no rule matches). `reason` is plain then (`plainReason`):
+    "It failed twice, so it came back to you.", "No agent can take it now.", "It is too big for one
+    run now: split it." The `reason` of a retry that an agent takes, which the window shows as why
+    this model once it is approved, is "Another try: " and the route's facts, without how the run
+    before ended. The stored reasons are as they were.
+    The sentences are made from the reasons `judge` (`run.ts`) writes (`plainWhy`), so a new one there
+    needs its sentence. A denied action is given as why only of a run that ended by itself without
+    asking for its PR; one that crashed "ended with an error".
   - Errors reach the window as sentences: a gh command that failed goes through `errorWords`
     (`gh-words.ts`) in the 500 answer and on a start that is retried, and an engine that doesn't
-    answer through the window's `whyNot`. The raw text is in the engine's log.
+    answer through the window's `whyNot`. The raw text is in the engine's log. What the reviewer, gh or
+    git said of a review that waits, didn't complete or paused them all is put in words as the board
+    is read (`reviewWords`, `conductor/review-words.ts`); the store and `GET /conductor/runs` keep it.
+    A refusal that names a ticket's state (`onTicket`) reads "it has moved on" in the window, and a
+    running ticket's line is "Finishing up" once the engine logs how it closes the run (`CLOSING`,
+    `core-stand.ts`): a new closing line there needs its pattern.
   - Order: Needs your yes, Working, Ready to check, Shipped. Midnight's groups are one list, so there
     Ready to check comes first while it has tickets (`shownOrder` in `core-view.ts`); J and K follow
     what is on screen, and what opens by itself is still the first that needs a yes. A group's heading
@@ -764,6 +778,7 @@ process calls the engine.
   | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, at high effort after a failed or killed run (4) |
   | `running` | `awaiting_approval` | the user's Stop (4) |
   | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
+  | `running` | `needs_user` | a run that ended without a PR, the user's Stop included, when no agent can take the retry (4) |
   | `in_review` | `merged` | the review watch saw its PR merged, or the engine merged it itself |
   | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
 
@@ -975,7 +990,8 @@ process calls the engine.
   SIGTERM, then SIGKILL after 10 s.
 - The user's Stop (`POST /conductor/stop`, `RunConductor.stopRun`) ends a run the same way, and
   answers once its end is recorded: outcome `stopped`, which isn't a failure, with what it cost.
-  Nothing is pushed and the ticket waits for a yes again. A run already handing in its PR is let
+  Nothing is pushed and the ticket waits for a yes again, or goes to `needs_user` when no agent can
+  take it. A run already handing in its PR is let
   finish, and a second Stop waits for the same end. 409 when nothing runs, or another engine's does.
 - End: the engine claims the attempt's end in the store first (so only one engine writes its
   ledger row), then the ledger row, then moves the ticket only if it is still `running` (the
@@ -1239,7 +1255,9 @@ process calls the engine.
   review's notes and the `merges` row, and `stale` says so. It is made without `agents.yaml` too.
 - While reviews are paused, a PR that needs one waits for the user (`for: "resume"`).
 - All its text goes through `scrub`: nothing shaped like a secret, nor this Mac's home folder. What iStack
-  or a run said also goes through `told`: no local path, raw gh error, or agent or model id. Text from
+  or a run said also goes through `told`: no local path, raw gh error, or agent or model id. A failed
+  run's reason is the board's sentence (`plainWhy`); only one the engine doesn't write itself, such as
+  another adapter's, is told in its own words, and not if it holds a failed command or a denied action. Text from
   GitHub, such as a title, keeps its paths: it is public. The routes' errors are plain too (`plainly`).
 
 ## Alfred
