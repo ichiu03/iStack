@@ -1124,14 +1124,17 @@ process calls the engine.
 - Refused before anything is fetched: a fork's PR, or one the user's own gh login didn't open.
 - The copy (`app.ts`) is the reviewer's (`copyPr`) at exactly the head gh reported, in a temp folder.
   Packages come from the conductor's `preinstall` (lockfile only, no scripts); then Electron's own
-  download script runs, the one `pnpm-workspace.yaml` allows. Closing the window, Ctrl-C or a failure
-  ends everything it started, then deletes the folder. The page stays in a temp folder of its own.
+  download script runs, the one `pnpm-workspace.yaml` allows. Closing the window, Ctrl-C (or
+  SIGTERM, SIGHUP), a failure, or not opening in 2 minutes ends every step's process group (SIGTERM,
+  then SIGKILL after 10 s), then deletes the folder. The page stays in a temp folder of its own.
 - It is no sandbox: the code runs as the user and could read their files. It gets an allowlisted
   environment (`copyEnv`: no login or token, HOME in the temp folder, git limited to local folders),
   and the pretend gh and claude first on PATH. The command says so before it runs anything.
-- The page (`page.ts`) shows the done check's evidence, without a review verdict. PR text, file
-  names and notes are escaped; its Content-Security-Policy allows no script and no network, so up to 4
-  of CI's screenshots are inside it. What is missing (pictures, steps, criteria) it says.
+- The page (`page.ts`) shows the done check's evidence, without a review verdict. Its call asks for
+  the user's approval first when changed tests wait for it. What the PR says of itself is marked as
+  unchecked. PR text, file names and notes are escaped; its Content-Security-Policy allows no script
+  and no network, so up to 4 of CI's screenshots are inside it. What is missing (pictures, steps,
+  criteria) it says.
 - Proof: `docs/proof/try-it/`.
 
 ## Merging by itself

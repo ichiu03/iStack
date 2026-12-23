@@ -86,11 +86,15 @@ function pictureSection({ pictures, missing }: Pictures): string {
   return `${figure(first)}\n${more}\n<p class="soft">${source}</p>`;
 }
 
-function changedSection({ notes, body }: PageFacts): string {
-  if (notes.changed.length > 0) return paragraphs(notes.changed);
-  const own = prose(body, ["## Summary", "## What and why"]).slice(0, 4);
+/** What the pull request says it changed, when the notes don't say. */
+const ownChange = ({ notes, body }: PageFacts) =>
+  notes.changed.length > 0 ? [] : prose(body, ["## Summary", "## What and why"]).slice(0, 4);
+
+function changedSection(facts: PageFacts): string {
+  if (facts.notes.changed.length > 0) return paragraphs(facts.notes.changed);
+  const own = ownChange(facts);
   return own.length > 0
-    ? paragraphs(own)
+    ? `<p>The pull request says this. This page didn't check it:</p>${list(own)}`
     : "<p>The pull request doesn't say in plain words what changed.</p>";
 }
 
@@ -146,6 +150,15 @@ const CI: Record<Gate["state"], string> = {
   missing: "GitHub's checks haven't run on this version.",
 };
 
+/** The check for changed tests, when it hasn't passed: GitHub reports it apart from the others. */
+const GUARD: Record<Gate["state"], string> = {
+  success: "",
+  "needs-label": " Its check for changed tests hasn't got your approval.",
+  failure: " Its check for changed tests failed.",
+  pending: " Its check for changed tests is still running.",
+  missing: " Its check for changed tests hasn't run.",
+};
+
 /** What the pull request says of its own proof. */
 const ownProof = (body: string) => prose(body, ["## Evidence", "## Done criteria and proof"]);
 /** A line of it that says something is still open. */
@@ -153,7 +166,7 @@ const UNSURE =
   /\bnot (?:yet )?(?:proven|tried|checked|tested|verified|explained)\b|\bunproven\b|\binconclusive\b/i;
 
 function proofSection({ evidence, body }: PageFacts): string {
-  const checks = `<p>${CI[evidence.ci.state]}</p>`;
+  const checks = `<p>${CI[evidence.ci.state]}${GUARD[evidence.guard.state]}</p>`;
   if (evidence.criteria.length > 0) {
     return `${checks}<ul class="proof">${evidence.criteria.map(criterion).join("\n")}</ul>`;
   }
@@ -173,7 +186,9 @@ const whyNone = ({ ticket, reasons }: EvidencePage) =>
     : (reasons.find((one) => one.startsWith("the PR closes")) ?? "it has no ticket");
 
 /** Everything open: the notes', the done check's, and what the pull request itself says is. */
-function openPoints({ notes, evidence, body }: PageFacts): string[] {
+function openPoints(facts: PageFacts): string[] {
+  const { notes, evidence, body } = facts;
+  const change = ownChange(facts).length > 0;
   const own = ownProof(body)
     .filter((line) => evidence.criteria.length === 0 && UNSURE.test(line))
     .map((line) => `The pull request says: ${line}`);
@@ -186,6 +201,7 @@ function openPoints({ notes, evidence, body }: PageFacts): string[] {
   );
   return [
     ...notes.unproven,
+    ...(change ? ["“What changed” is the pull request's own word for it."] : []),
     ...own,
     ...criteria,
     ...checks,
@@ -204,10 +220,15 @@ function call({ pull, evidence }: PageFacts): [question: string, pick: string] {
   const blocked =
     evidence.reasons.some((one) => one !== NO_VERDICT) ||
     evidence.criteria.some((one) => one.status !== "proven");
+  const asks = evidence.guard.state === "needs-label";
+  const question = asks
+    ? "Approve its changes to existing tests and merge it, or send it back?"
+    : "Merge this, or send it back?";
+  if (blocked) return [question, "Don't merge yet: see “Not proven” above."];
   return [
-    "Merge this, or send it back?",
-    blocked
-      ? "Don't merge yet: see “Not proven” above."
+    question,
+    asks
+      ? "Look at the test changes first. Only if you approve them, try the steps above, and merge if they hold."
       : "Try the steps above, and merge if they hold.",
   ];
 }

@@ -3,7 +3,7 @@
 // user has to decide. `--page-only` makes just the page and runs none of the pull request's code.
 // Only reads GitHub. See docs/architecture.md, "Trying a pull request".
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs, promisify } from "node:util";
@@ -12,7 +12,7 @@ import { type Gh, runGh } from "../gh.ts";
 import { readRepo, registryPath } from "../registry.ts";
 import { doneCheck } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
-import { appCopy, type Copy, type Opened, openApp } from "./app.ts";
+import { appCopy, openApp } from "./app.ts";
 import { type Notes, readNotes } from "./notes.ts";
 import { renderPage } from "./page.ts";
 import { readPictures } from "./pictures.ts";
@@ -31,6 +31,8 @@ export interface TryDeps {
   url?: string;
   /** What opens the app, when it isn't `test-support/practice.ts`. */
   practice?: string;
+  /** How long the app may take to open, when it isn't two minutes. */
+  openMs?: number;
 }
 
 /** The user's browser, unless this launch may not take their focus. */
@@ -79,14 +81,7 @@ async function makePage(gh: Gh, repo: string, pull: TryPull, notes: Notes): Prom
   return file;
 }
 
-/** Opens the app, says why if it can't, with the last lines it printed. */
-async function open(copy: Copy, dir: string, port: string | undefined, practice?: string) {
-  const log = join(dir, "app.log");
-  return openApp(copy, log, port, practice).catch(async (error: Error) => {
-    const said = (await readFile(log, "utf8")).trim().split("\n").slice(-8).join("\n");
-    throw new Error(`${error.message}\n${said}`);
-  });
-}
+const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /** Runs the pull request's version until its window closes or this command is stopped. */
 async function tryApp(
@@ -96,23 +91,30 @@ async function tryApp(
   page: string,
   port: string | undefined,
 ): Promise<void> {
-  const { gh, env, say, url, practice } = deps;
+  const { gh, env, say, url, practice, openMs } = deps;
   const stopping = new AbortController();
   const { signal } = stopping;
-  const stop = () => stopping.abort(new Error("Stopped."));
-  for (const name of ["SIGINT", "SIGTERM"] as const) process.on(name, stop);
+  const stop = () => {
+    if (signal.aborted) return;
+    say("Stopping, and deleting the copy (this can take 20 seconds) …");
+    stopping.abort(new Error("Stopped. The copy is deleted."));
+  };
+  for (const name of STOPS) process.on(name, stop);
   const dir = await mkdtemp(join(tmpdir(), "try-"));
   const copy = appCopy({ gh, repo, pull, url, env, dir, signal, say });
   try {
-    const app: Opened = await open(await copy.make(), dir, port, practice);
-    signal.addEventListener("abort", app.stop);
-    if (signal.aborted) app.stop();
-    await deps.show(page);
-    say("The sample app is open. Close its window when you're done, and its copy is deleted.");
+    const app = await openApp(await copy.make(), signal, { port, practice, openMs });
+    // Its app is open either way, so a browser that won't start doesn't end it.
+    await deps.show(page).catch(() => say(`The page didn't open by itself. Open ${page}`));
+    if (!signal.aborted) {
+      say("The sample app is open. Close its window when you're done, and its copy is deleted.");
+    }
     await app.closed;
+  } catch (error) {
+    throw signal.aborted ? signal.reason : error;
   } finally {
     await copy.clean();
-    for (const name of ["SIGINT", "SIGTERM"] as const) process.off(name, stop);
+    for (const name of STOPS) process.off(name, stop);
   }
 }
 

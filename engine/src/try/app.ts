@@ -3,15 +3,14 @@
 // pretend GitHub, Claude and Alfred of its own `test-support/`. An agent wrote that code and
 // nothing here is a sandbox, so what limits it is what it is given: an environment built from a
 // short list of names (`copyEnv`), with a home folder of its own and no login.
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync, openSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { setTimeout } from "node:timers/promises";
-import { promisify } from "node:util";
+import { setTimeout as sleep } from "node:timers/promises";
 import { preinstall, preinstallEnv } from "../conductor/claude-adapter.ts";
 import { claudeTemp, runEnv } from "../conductor/claude-worker.ts";
 import { makeTemp } from "../conductor/isolation.ts";
@@ -23,6 +22,7 @@ import type { TryPull } from "./pull.ts";
 /** Opens the copy's app on sample data; from this checkout, so a pull request can't change it. */
 export const PRACTICE = join(import.meta.dirname, "../../../test-support/practice.ts");
 const STEP_MS = 10 * 60_000;
+const OPEN_MS = 2 * 60_000;
 
 export interface CopyRequest {
   gh: Gh;
@@ -33,6 +33,7 @@ export interface CopyRequest {
   env: NodeJS.ProcessEnv;
   /** An empty folder everything goes in. */
   dir: string;
+  /** Stops whatever is running for it. */
   signal: AbortSignal;
   say: (line: string) => void;
 }
@@ -42,6 +43,23 @@ export interface Copy {
   root: string;
   /** What its code runs with. */
   env: NodeJS.ProcessEnv;
+  /** The file its programs print to. */
+  log: string;
+}
+
+export interface OpenOptions {
+  /** A port the window can be driven through. */
+  port?: string;
+  /** What opens the app, when it isn't PRACTICE. */
+  practice?: string;
+  /** How long it may take to open. */
+  openMs?: number;
+}
+
+/** An app opened by `openApp`. */
+export interface Opened {
+  /** Settles once its window has closed, or it was stopped, and what it started has gone. */
+  closed: Promise<unknown>;
 }
 
 /**
@@ -56,16 +74,66 @@ export function copyEnv(env: NodeJS.ProcessEnv, tmp: string, root: string, sessi
   };
 }
 
+/** A signal to a process group; false once nothing is left of it. */
+function signalGroup(child: ChildProcess, name: NodeJS.Signals | 0): boolean {
+  try {
+    return child.pid !== undefined && process.kill(-child.pid, name);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ends a program and everything in its process group, and waits until it has gone, so nothing still
+ * writes in the folder about to be deleted: SIGTERM, then after 10 s SIGKILL.
+ */
+async function endGroup(child: ChildProcess): Promise<void> {
+  for (const name of ["SIGTERM", "SIGKILL"] as const) {
+    signalGroup(child, name);
+    for (let waited = 0; waited < 100 && signalGroup(child, 0); waited++) await sleep(100);
+  }
+}
+
+/**
+ * Starts a program of the copy in a process group of its own, printing to the copy's log. `signal`
+ * ends the group. `ended` settles with its exit code once all of the group has gone.
+ */
+function start(command: string[], copy: Copy, signal: AbortSignal, more: "ipc"[] = []) {
+  signal.throwIfAborted();
+  const [file = "", ...args] = command;
+  const out = openSync(copy.log, "a");
+  const child = spawn(file, args, {
+    ...{ cwd: copy.root, env: copy.env, detached: true, stdio: ["ignore", out, out, ...more] },
+  });
+  closeSync(out);
+  const end = () => void endGroup(child);
+  signal.addEventListener("abort", end, { once: true });
+  const ended = once(child, "exit")
+    .then(async ([code]) => {
+      await endGroup(child);
+      return code as number | null;
+    })
+    .finally(() => signal.removeEventListener("abort", end));
+  return { child, ended };
+}
+
+/** `signal`, which also aborts, saying `why`, once `ms` have passed; unless `clear` comes first. */
+function within(signal: AbortSignal, ms: number, why: string) {
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(new Error(why)), ms).unref();
+  return { signal: AbortSignal.any([signal, late.signal]), clear: () => clearTimeout(timer) };
+}
+
+/** The last lines the copy's programs printed. */
+const lastLines = async ({ log }: Copy) =>
+  (await readFile(log, "utf8")).trim().split("\n").slice(-8).join("\n");
+
 /** Runs one step in the copy; a failure says which, with the last lines it printed. */
 async function step(what: string, command: string[], copy: Copy, signal: AbortSignal) {
-  const [file = "", ...args] = command;
-  const options = { cwd: copy.root, env: copy.env, signal, timeout: STEP_MS, maxBuffer: 2 ** 26 };
-  await promisify(execFile)(file, args, options).catch(
-    (error: Error & { stdout?: string; stderr?: string }) => {
-      const said = `${error.stdout ?? ""}\n${error.stderr ?? ""}`.trim().split("\n").slice(-5);
-      throw new Error(`${what} failed: ${said.join("\n") || error.message}`);
-    },
-  );
+  const limit = within(signal, STEP_MS, `${what} took over ${STEP_MS / 60_000} minutes.`);
+  const code = await start(command, copy, limit.signal).ended.finally(limit.clear);
+  limit.signal.throwIfAborted();
+  if (code !== 0) throw new Error(`${what} failed: ${await lastLines(copy)}`);
 }
 
 /** The commit's files with their packages, no script of theirs run but Electron's own download. */
@@ -85,15 +153,15 @@ export function appCopy({ gh, repo, pull, url, env, dir, signal, say }: CopyRequ
   return {
     async make(): Promise<Copy> {
       say(`Copying commit ${pull.head} …`);
-      const branch = (await gh(["api", `repos/${repo}`, "--jq", ".default_branch"])).trim();
+      const branch = (await gh(["api", `repos/${repo}`, "--jq", ".default_branch"], signal)).trim();
       const { clone: root } = await copyPr({
         ...{ url: url ?? `https://github.com/${repo}.git`, pr: pull.number, head: pull.head },
         // Its base branch may be gone once it's merged, and only its files matter here.
-        ...{ baseRef: branch, defaultBranch: branch, dir, env },
+        ...{ baseRef: branch, defaultBranch: branch, dir, env, signal },
       });
       signal.throwIfAborted();
       const tmp = await makeTemp({ log: join(dir, "a.log"), session }, root, "");
-      const copy = { root, env: copyEnv(env, tmp, root, session) };
+      const copy = { root, env: copyEnv(env, tmp, root, session), log: join(dir, "app.log") };
       say("Installing its packages from the lockfile (a few minutes) …");
       await install(copy, tmp, signal);
       say("Building it …");
@@ -108,53 +176,25 @@ export function appCopy({ gh, repo, pull, url, env, dir, signal, say }: CopyRequ
   };
 }
 
-/** An app opened by `openApp`. */
-export interface Opened {
-  /** Settles once its window has closed and what it started has stopped. */
-  closed: Promise<unknown>;
-  stop: () => void;
-}
-
-/** A signal to a process group; false once nothing is left of it. */
-function signalGroup(child: ChildProcess, name: NodeJS.Signals | 0): boolean {
-  try {
-    return child.pid !== undefined && process.kill(-child.pid, name);
-  } catch {
-    return false;
-  }
-}
-
 /**
- * Ends everything the practice started and waits until it has gone, so nothing still writes in the
- * folder about to be deleted: SIGTERM, then after 10 s SIGKILL.
+ * Opens the copy with sample data; resolves once its window is on its way up. `signal` ends it, open
+ * or not, and so does taking over `openMs` to open.
  */
-async function endGroup(child: ChildProcess): Promise<void> {
-  signalGroup(child, "SIGTERM");
-  for (let waited = 0; waited < 100 && signalGroup(child, 0); waited++) await setTimeout(100);
-  signalGroup(child, "SIGKILL");
-}
-
-/** Opens the copy with sample data; resolves once its window is on its way up. */
 export async function openApp(
   copy: Copy,
-  log: string,
-  port: string | undefined,
-  practice = PRACTICE,
+  signal: AbortSignal,
+  { port, practice = PRACTICE, openMs = OPEN_MS }: OpenOptions,
 ): Promise<Opened> {
-  const out = openSync(log, "a");
   const debug = port === undefined ? [] : [`--remote-debugging-port=${port}`];
-  const child = spawn(process.execPath, [practice, copy.root, TRY_LOOK, ...debug], {
-    ...{ cwd: copy.root, env: copy.env, detached: true, stdio: ["ignore", out, out, "ipc"] },
-  });
-  closeSync(out);
-  const closed = once(child, "exit").then(async ([code]) => {
-    await endGroup(child);
-    return code as number | null;
-  });
-  const early = closed.then((code) => {
-    throw new Error(`The sample app stopped before it opened (${code}).`);
+  const command = [process.execPath, practice, copy.root, TRY_LOOK, ...debug];
+  const limit = within(signal, openMs, `The sample app didn't open in ${openMs / 1000} seconds.`);
+  const { child, ended } = start(command, copy, limit.signal, ["ipc"]);
+  const early = ended.then(async (code) => {
+    const { aborted, reason } = limit.signal;
+    const why = aborted ? reason.message : `The sample app stopped before it opened (${code}).`;
+    throw new Error(`${why}\n${await lastLines(copy)}`);
   });
   early.catch(() => {}); // after it opened, its end is no error
-  await Promise.race([once(child, "message"), early]);
-  return { closed, stop: () => void signalGroup(child, "SIGTERM") };
+  await Promise.race([once(child, "message"), early]).finally(limit.clear);
+  return { closed: ended };
 }

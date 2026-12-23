@@ -3,9 +3,10 @@
 // a browser, or anything on the network.
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { greenWorld, HEAD, type PrWorld, prFakeGh } from "../../test-support/pr-fake.ts";
 import { originWithPr } from "../../test-support/review-fixtures.ts";
 import type { Gh } from "../src/gh.ts";
@@ -153,6 +154,40 @@ describe("the page", () => {
     expect(page).toContain("Don&#39;t merge yet");
   });
 
+  it("asks for the user's approval of changed tests before it suggests merging", async () => {
+    const world = openWorld((one) => {
+      const guard = one.statuses[0];
+      if (!guard) throw new Error("no guard status to change");
+      guard.state = "failure";
+      guard.description =
+        "1 existing test was deleted. If you agree, add the tests-approved label to pass this check.";
+    });
+    const { page } = await run(world);
+    const call = page.slice(page.indexOf("Your call:"));
+    expect(call).toContain("Approve its changes to existing tests and merge it, or send it back?");
+    expect(call).toContain("Look at the test changes first.");
+    expect(page).toContain("check for changed tests hasn't got your approval");
+    // An agent's own pick can't hide it.
+    const file = join(dir, "notes.json");
+    await writeFile(file, JSON.stringify({ pick: "Merge it." }));
+    const noted = (await run(world, ["--page-only", "--notes", file])).page;
+    expect(noted.match(/approve its changes to existing tests/gi)).toHaveLength(2);
+  });
+
+  it("gives the pull request's account of the change as its own words, unchecked", async () => {
+    const claim = "Search no longer loses results and is ten times faster.";
+    const world = openWorld((one) => {
+      one.pr.body = `Closes #7.\n\n## What and why\n${claim}\n`;
+    });
+    const { page } = await run(world);
+    const under = (heading: string) => page.slice(page.indexOf(`<h2>${heading}</h2>`));
+    expect(under("What changed")).toMatch(
+      /^<h2>What changed<\/h2>\s*<p>The pull request says this\. This page didn't check it:<\/p>/,
+    );
+    expect(under("What changed")).toContain(claim);
+    expect(under("Not proven")).toContain("“What changed” is the pull request&#39;s own word");
+  });
+
   it.each([
     ["CI kept no pictures", { artifact: null }, "uploaded no e2e-results"],
     ["CI hasn't run", { runs: [] }, "haven't run on this version"],
@@ -193,8 +228,11 @@ describe("the page", () => {
   });
 });
 
-/** A fake npm (pnpm is run through it) and practice; each adds what it was given to `log`. */
-async function fakeTools(log: string, app: string) {
+/**
+ * A fake npm (pnpm is run through it) and practice; each adds what it was given to `log`. `build`
+ * is what the build does.
+ */
+async function fakeTools(log: string, app: string, build: string) {
   const bin = join(dir, "bin");
   await mkdir(bin);
   const record = (name: string) =>
@@ -205,6 +243,7 @@ ${record("npm")}
 const { mkdirSync, writeFileSync } = require("node:fs");
 mkdirSync("node_modules/electron", { recursive: true });
 writeFileSync("node_modules/electron/install.js", ${electron});
+if (process.argv.at(-1) === "build") { ${build} }
 `;
   await writeFile(join(bin, "npm"), npm, { mode: 0o755 });
   const practice = join(dir, "practice.cjs");
@@ -222,7 +261,11 @@ interface Step {
 
 describe("opening the app", { timeout: 60_000 }, () => {
   /** A repository with PR #7, and the command run on it with secrets around it. */
-  async function open(head?: string, app = 'process.send("open");') {
+  async function open(
+    head?: string,
+    app = 'process.send("open");',
+    { build = "", ...more }: Partial<TryDeps> & { build?: string } = {},
+  ) {
     const files = {
       "version.txt": "the pull request's",
       "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
@@ -234,9 +277,9 @@ describe("opening the app", { timeout: 60_000 }, () => {
     });
     const log = join(dir, "steps.jsonl");
     await writeFile(log, "");
-    const { practice, path } = await fakeTools(log, app);
+    const { practice, path } = await fakeTools(log, app, build);
     const env = { ...SECRETS, PATH: path, LANG: "en_US.UTF-8", ISTACK_DB: "/real/conductor.db" };
-    const ran = await run(world, [], { url: origin.url, env, practice });
+    const ran = await run(world, [], { url: origin.url, env, practice, ...more });
     const lines = (await readFile(log, "utf8")).split("\n").filter(Boolean);
     return { ...ran, origin, steps: lines.map((line) => JSON.parse(line) as Step) };
   }
@@ -283,6 +326,77 @@ describe("opening the app", { timeout: 60_000 }, () => {
     const left = Number(await readFile(pid, "utf8"));
     expect(() => process.kill(left, 0)).toThrow("ESRCH");
     expect(existsSync(steps[0]?.cwd ?? "/")).toBe(false);
+  });
+
+  describe("when it is stopped", () => {
+    /** Code that notes its process's id in a file and never ends, whatever it is asked. */
+    const stubborn = (file: string) =>
+      `process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);
+       require("node:fs").writeFileSync(${JSON.stringify(file)}, String(process.pid));`;
+    const gone = (pid: string) => expect(() => process.kill(Number(pid), 0)).toThrow("ESRCH");
+    let pid = "";
+    beforeEach(() => {
+      pid = join(dir, "pid");
+    });
+    /** Presses Ctrl-C twice, as people do, once `pid` is there. */
+    const ctrlC = async () => {
+      await vi.waitFor(async () => expect(await readFile(pid, "utf8")).not.toBe(""), 30_000);
+      process.emit("SIGINT", "SIGINT");
+      process.emit("SIGINT", "SIGINT");
+    };
+
+    it("ends an app that never opens", async () => {
+      const [{ end, steps, shown, said }] = await Promise.all([
+        open(undefined, stubborn(pid)),
+        ctrlC(),
+      ]);
+      expect(String(end)).toContain("Stopped. The copy is deleted.");
+      expect(said.filter((line) => line.startsWith("Stopping"))).toHaveLength(1);
+      expect(shown).toEqual([]);
+      gone(await readFile(pid, "utf8"));
+      expect(existsSync(steps[0]?.cwd ?? "/")).toBe(false);
+    });
+
+    it("ends an open app that ignores being asked to", async () => {
+      const app = `${stubborn(pid)} process.send("open");`;
+      const show = async () => void process.emit("SIGTERM", "SIGTERM");
+      const { end, steps } = await open(undefined, app, { show });
+      expect(String(end)).toContain("The copy is deleted");
+      gone(await readFile(pid, "utf8"));
+      expect(existsSync(steps[0]?.cwd ?? "/")).toBe(false);
+    });
+
+    it("ends what the build started", async () => {
+      const child = JSON.stringify(stubborn(pid));
+      const build = `require("node:child_process").spawn(process.execPath, ["-e", ${child}], { stdio: "ignore" });`;
+      const [{ end, steps }] = await Promise.all([open(undefined, "", { build }), ctrlC()]);
+      expect(String(end)).toContain("Stopped.");
+      expect(steps.map((one) => one.step)).toEqual(["npm", "electron", "npm"]);
+      gone(await readFile(pid, "utf8"));
+    });
+
+    it("ends a fetch that hangs", async () => {
+      const silent = createServer(() => process.emit("SIGINT", "SIGINT"));
+      await new Promise<void>((done) => silent.listen(0, "127.0.0.1", done));
+      const { port } = silent.address() as AddressInfo;
+      const { end, steps } = await open(undefined, "", { url: `https://127.0.0.1:${port}/x.git` });
+      silent.close();
+      expect(String(end)).toContain("Stopped.");
+      expect(steps).toEqual([]);
+    });
+  });
+
+  it("gives up on an app that takes too long to open", async () => {
+    const { end, steps } = await open(undefined, "setInterval(() => {}, 1000);", { openMs: 500 });
+    expect(String(end)).toContain("didn't open in 0.5 seconds");
+    expect(existsSync(steps[0]?.cwd ?? "/")).toBe(false);
+  });
+
+  it("keeps the app open when the page can't be shown, and says where it is", async () => {
+    const show = () => Promise.reject(new Error("no browser"));
+    const { end, said } = await open(undefined, undefined, { show });
+    expect(said.join("\n")).toMatch(/The page didn't open by itself\. Open .*pr-7\.html/);
+    expect(String(end)).toContain("Closed.");
   });
 
   it("runs nothing when the branch isn't at the commit GitHub said", async () => {
