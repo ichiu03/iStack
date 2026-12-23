@@ -3,6 +3,7 @@
 import type {
   BoardRun,
   BoardTicket,
+  LastTry,
   ReviewsState,
   StartView,
   TicketState,
@@ -12,21 +13,30 @@ import { idOf, proofOf, type State } from "./core-state.ts";
 import type { ActionButton, Card, TicketAction, TicketView } from "./view.ts";
 
 type Said = Pick<Card, "line" | "tag" | "tone"> &
-  Pick<TicketView, "because" | "latest" | "note"> & { actions: TicketAction[] };
+  Pick<TicketView, "because" | "latest" | "note" | "spent" | "hasLog"> & {
+    actions: TicketAction[];
+    /** What the main button says instead of its own label. */
+    mainLabel?: string;
+  };
 
 const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
   approve: { label: "Approve", key: "A" },
   sendBack: { label: "Send back", key: "S" },
   undo: { label: "Undo", key: "Z" },
   run: { label: "Start work", key: null },
+  stop: { label: "Stop", key: null },
   tryAgain: { label: "Try again", key: null },
   reviewAgain: { label: "Review again", key: null },
   openPr: { label: "Open pull request", key: null },
 };
 
 /** The buttons for `actions`, the first being the main one. */
-export const buttons = (actions: TicketAction[]): ActionButton[] =>
-  actions.map((action, i) => ({ action, ...BUTTONS[action], main: i === 0 }));
+export const buttons = ({ actions, mainLabel }: Said): ActionButton[] =>
+  actions.map((action, i) => {
+    const main = i === 0 && action !== "stop"; // nothing to invite the user to
+    const { label, key } = BUTTONS[action];
+    return { action, label: (main && mainLabel) || label, key, main };
+  });
 
 const said = (line: string, more: Partial<Said> = {}): Said => ({
   ...{ line, tag: null, tone: "normal" as const, because: null, latest: null, note: null },
@@ -35,8 +45,30 @@ const said = (line: string, more: Partial<Said> = {}): Said => ({
 
 const openPr = ({ pr }: BoardTicket): TicketAction[] => (pr ? ["openPr"] : []);
 
-const waiting = (ticket: BoardTicket) =>
-  said(modelLine(ticket) ?? "Needs your yes", { actions: ["approve", "sendBack"] });
+const TIMES = ["", "Failed once", "Failed twice"];
+
+/** The mark of a ticket whose last run opened no pull request. */
+function triedMark({ outcome, failures }: LastTry): string {
+  if (outcome === "stopped") return "You stopped it";
+  if (outcome === "orphaned" || outcome === "unstarted") return "Didn't finish";
+  return TIMES[failures] ?? `Failed ${failures} times`;
+}
+
+const dollars = (usd: number) => `$${usd.toFixed(2)}`;
+
+/** Why the last run ended, and what it cost. */
+const tried = ({ why, usd }: LastTry) => `${why} It cost ${dollars(usd)}.`;
+
+function waiting(ticket: BoardTicket): Said {
+  const { last_try: last } = ticket;
+  const line = modelLine(ticket) ?? "Needs your yes";
+  const actions: TicketAction[] = ["approve", "sendBack"];
+  if (!last) return said(line, { actions });
+  const mark = triedMark(last);
+  const because = last.outcome === "stopped" ? tried(last) : `${mark}. ${tried(last)}`;
+  const tone = last.outcome === "stopped" ? "normal" : "problem";
+  return said(line, { actions, tag: mark, tone, because, hasLog: true, mainLabel: "Try again" });
+}
 
 function stopped(ticket: BoardTicket, state: State, now: number): Said {
   const undo = state.sentBack?.id === idOf(ticket) && now < state.sentBack.until;
@@ -44,11 +76,14 @@ function stopped(ticket: BoardTicket, state: State, now: number): Said {
   const again: TicketAction[] = gone ? [] : ["tryAgain"];
   const review: TicketAction[] =
     ticket.pr && state.board?.reviews.state !== "off" ? ["reviewAgain"] : [];
-  const why = plainText(state, ticket.reason ?? "It needs you.");
+  const last = ticket.last_try;
+  const reason = plainText(state, ticket.reason ?? "It needs you.");
+  const why = last ? `${reason} ${tried(last)}` : reason;
   return said("Stopped", {
     ...{ tag: "Stopped", tone: "problem", note: undo ? "Sent back." : null },
     because: gone ? `${why} Its issue is no longer open for work on GitHub.` : why,
     actions: [...(undo ? (["undo"] as const) : again), ...review, ...openPr(ticket)],
+    hasLog: last !== undefined,
   });
 }
 
@@ -90,9 +125,20 @@ function latestLine(state: State, run: BoardRun | null): string {
   return plainText(state, line.replace(/^> (\S+) \{["}].*$/, "Using $1"));
 }
 
-function running({ run }: BoardTicket, state: State): Said {
+/** "4 min, $0.80 so far"; null when the engine doesn't say when it started. */
+function spentSoFar(run: BoardRun | null, now: number): string | null {
+  const minutes = Math.floor((now - Date.parse(run?.attempt.started_at ?? "")) / 60_000);
+  if (!run || Number.isNaN(minutes)) return null;
+  const time = minutes < 1 ? "Under a minute" : `${minutes} min`;
+  return `${time}, ${dollars(run.attempt.usd)} so far`;
+}
+
+function running(ticket: BoardTicket, state: State, now: number): Said {
+  const { run } = ticket;
   const latest = latestLine(state, run);
-  return said(latest, { tone: "live", latest });
+  const note = state.busy.has(idOf(ticket)) ? "Stopping…" : null; // the one write there is on it
+  const spent = spentSoFar(run, now);
+  return said(latest, { tone: "live", latest, note, spent, actions: ["stop"] });
 }
 
 const REVIEWS: Record<ReviewsState["state"], string> = {

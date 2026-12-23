@@ -361,13 +361,13 @@ class ClaudeRun implements WorkerRun {
     const id = `${attempt.repo}#${attempt.number}/${attempt.attempt}`;
     this.#context.log(`run ${id}: claude in ${clone.dir} on ${attempt.branch} from ${clone.base}`);
     const child = spawn("claude", args, { cwd: clone.dir, env, detached: true });
+    this.#child = child; // at once, so a stop while it starts finds it
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
       child.once("error", reject);
     });
     child.stdin?.on("error", (error) => this.#context.log(`stdin: ${error.message}`));
     child.stdin?.end(brief);
-    this.#child = child;
     return { ended: this.#watch(child) };
   }
 

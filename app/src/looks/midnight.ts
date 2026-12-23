@@ -1,5 +1,6 @@
 // The midnight look: markup only. Its CSS is app/static/looks/midnight.css. Every ticket is a notch
 // on the rim of a dial, and a light on the rim points at the selected one.
+
 import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
@@ -10,6 +11,7 @@ import {
   type Panel,
   type View,
 } from "../window/view.ts";
+import { groupHeading } from "./group-parts.ts";
 import { dial, icon, light } from "./midnight-art.ts";
 import { page, sheet } from "./midnight-panels.ts";
 import { button } from "./midnight-parts.ts";
@@ -77,9 +79,10 @@ const group = (one: Group, view: View, act: Act): VNode =>
       ...{ key: one.category, class: "group", "aria-label": one.label },
       ...{ "data-testid": IDS.group, "data-category": one.category },
     },
-    h(
-      "h2",
-      { class: "head" },
+    groupHeading(
+      one,
+      "head",
+      act,
       h("span", { class: "count", "data-testid": IDS.groupCount }, one.count),
       h("span", null, one.label),
     ),

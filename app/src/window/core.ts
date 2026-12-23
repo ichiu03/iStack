@@ -144,7 +144,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     try {
       keep({ state: "read", page: await bridge.evidence(ticket.pr) });
     } catch (error) {
-      keep({ state: "failed", error: problem(error) });
+      keep({ state: "failed", error: whyNot(error) });
     }
   }
 
@@ -178,7 +178,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     keep({});
     await bridge.results(window).then(
       (read) => keep({ read }),
-      (error) => keep({ error: problem(error) }),
+      (error) => keep({ error: whyNot(error) }),
     );
   }
 
@@ -202,7 +202,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       state.sync.running = true;
       draw();
       const waiting = [...state.held.values()].filter((one) => one.after <= reads);
-      state.sync.error = await bridge.sync().then(() => null, problem);
+      state.sync.error = await bridge.sync().then(() => null, whyNot);
       if (!state.sync.error) {
         state.sync.at = Date.now();
         for (const one of waiting) one.checked = true;
@@ -222,7 +222,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     pin(ticket);
     state.failed = null;
     draw();
-    const failed = await run().then(() => null, problem);
+    const failed = await run().then(() => null, whyNot);
     if (failed) state.failed = `Couldn't ${verb} #${ticket.number}: ${failed}`;
     else state.report.left = null; // the report they left for it no longer says how things stand
     state.busy.delete(id);
@@ -273,6 +273,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       else await tryAgain(ticket);
     },
     run: (ticket) => write(ticket, "start", () => bridge.dispatch(ticket)),
+    stop: (ticket) => write(ticket, "stop", () => bridge.stop(ticket)),
     tryAgain,
     reviewAgain: (ticket) => write(ticket, "review", () => bridge.reviewAgain(ticket)),
     openPr: ({ repo, pr }) => window.open(`https://github.com/${repo}/pull/${pr}`),
@@ -453,6 +454,11 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   const handlers: Handlers = {
     select: ({ ticket }) => select(ticket),
+    openGroup: ({ category }) => {
+      const first = listed(state).find((one) => one.category === category);
+      if (first) select(idOf(first));
+      focus.to(SELECTED);
+    },
     panel: ({ panel }) =>
       panel === null || panel === state.panel ? leavePanel() : showPanel(panel),
     ticket: ({ action }) => doAction(action),
@@ -508,7 +514,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   function move(by: 1 | -1): void {
-    const all = listed(state.board).map(idOf);
+    const all = listed(state).map(idOf);
     const ticket = selectedTicket(state);
     const next = ticket && all[all.indexOf(idOf(ticket)) + by];
     if (!next) return;
@@ -519,7 +525,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** Undoes the ticket on show, else the last approve or send back, wherever the user is since. */
   function undoLast(): void {
     if (!offers(selectedTicket(state), "undo")) {
-      const last = listed(state.board).find((one) => idOf(one) === state.last);
+      const last = listed(state).find((one) => idOf(one) === state.last);
       if (!last || !offers(last, "undo")) {
         state.last = null;
         return;

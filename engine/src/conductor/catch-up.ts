@@ -163,7 +163,8 @@ function stopped({ store, input, board, since, until }: Reading): CatchUpStopped
 /** Why a ticket was sent to the user, which dropped its route: its last run still names its agent. */
 function whyStopped(store: TicketStore, ticket: BoardTicket, input: RoutingInput): string {
   const { agent = null, model = null } = store.attempts(ticket.repo, ticket.number).at(-1) ?? {};
-  const why = ticket.reason ?? "it was sent to you, with no reason kept";
+  const reason = ticket.reason ?? "it was sent to you, with no reason kept";
+  const why = [reason, ticket.last_try?.why].filter(Boolean).join(" ");
   return told(why, input, { agent, model, reason: ticket.route?.reason ?? "" });
 }
 
@@ -298,6 +299,12 @@ function held({ board, live }: Reading, { number, state, run }: BoardTicket): bo
 const pausedWhy = ({ board, input }: Reading) =>
   told(board.reviews.why ?? "no reason was kept", input);
 
+/** Why a ticket waits for a yes: how its last run ended, else why it would go to that model. */
+function whyYes({ last_try, waiting }: BoardTicket, input: RoutingInput) {
+  if (last_try) return { why: last_try.why, again: true };
+  return { why: told(waiting?.why ?? "It waits for your yes.", input) };
+}
+
 function waiting(reading: Reading): CatchUpWaiting[] {
   const { store, input, board, live } = reading;
   return board.tickets.flatMap((ticket): CatchUpWaiting[] => {
@@ -311,8 +318,7 @@ function waiting(reading: Reading): CatchUpWaiting[] {
     if (ticket.state === "needs_user") {
       return [{ ...entry, for: "stopped", why: whyStopped(store, ticket, input) }];
     }
-    const why = told(ticket.waiting?.why ?? "It waits for your yes.", input);
-    return [{ ...entry, for: "yes", why }];
+    return [{ ...entry, for: "yes", ...whyYes(ticket, input) }];
   });
 }
 

@@ -177,6 +177,19 @@ process calls the engine.
     (`results` in `ledger/report.ts`) gives the numbers behind the report's Overall row, which the
     report formats, so they can't differ. A merge moves the ticket but doesn't mark the ledger
     (`pnpm ledger mark` does), so the two counts can differ until it is marked.
+  - `last_try` (`conductor/last-try.ts`): how the last counted run of a ticket that waits for the
+    user ended, when it left no PR: its outcome, how many runs failed, one plain sentence on why,
+    what it cost and its log. The window marks the ticket ("Failed once", "You stopped it") and its
+    Approve reads "Try again"; `reason` is plain too (`plainReason`), and the stored one is as it was.
+  - Errors reach the window as sentences: a gh command that failed goes through `errorWords`
+    (`gh-words.ts`) in the 500 answer and on a start that is retried, and an engine that doesn't
+    answer through the window's `whyNot`. The raw text is in the engine's log.
+  - Order: Needs your yes, Working, Ready to check, Shipped. Midnight's groups are one list, so there
+    Ready to check comes first while it has tickets (`shownOrder` in `core-view.ts`); J and K follow
+    what is on screen, and what opens by itself is still the first that needs a yes. A group's heading
+    is a button to its first ticket (`looks/group-parts.ts`), or plain text while it has none.
+  - A ticket that is ready to check says what was done (`core-finished.ts`): its PR's title, and
+    whether its checks and review passed or what isn't proven, from the proof page the window reads.
   - The look: `GET`/`PUT /settings/look`.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
@@ -281,7 +294,7 @@ process calls the engine.
 - Approval view: `app/static/index.html`, `app/src/approvals.ts`, `app/src/inspector.ts`,
   `engine/src/server.ts`
   (`GET /conductor/queue`; `POST /conductor/approve`, `/unapprove`, `/reassign`, `/effort`,
-  `/send-back`, `/requeue`, `/review-again`), `engine/src/conductor/approval.ts`. Sync runs sync then route.
+  `/send-back`, `/requeue`, `/review-again`, `/stop`), `engine/src/conductor/approval.ts`. Sync runs sync then route.
   Tickets show as cards along the line's stations (Needs a yes, Approved, Running, In review)
   with Needs you as a siding; each card keeps its own controls, so the inspector holds no
   buttons (two buttons with one name would break the e2e locators). Keys: J/K move the
@@ -633,7 +646,7 @@ process calls the engine.
   effort, `minutes` and `usd_budget` (the soft budget), branch, worktree, log, session (Claude
   Code's session id), pid, `owner_pid` and `owner_started` (the engine that started it),
   `started_at`, `ended_at`, `outcome` (`running`, `pr`, `failed`, `killed`, `orphaned`,
-  `unstarted` or `superseded`), `fix_pr` (migration 6: the PR a fix run continues), `reason`, `pr`, `usd` (live while it runs, then final), and `counted` (0 once the
+  `unstarted`, `stopped` or `superseded`), `fix_pr` (migration 6: the PR a fix run continues), `reason`, `pr`, `usd` (live while it runs, then final), and `counted` (0 once the
   ticket is requeued, so its failures start again from zero).
 - `bodies` (migration 5), one per ticket: its issue body's sha256 `hash` and `excerpt` as last
   synced, and the hash the user `approved`. Migration 6 adds `text` and `approved_text`, the bodies
@@ -749,12 +762,13 @@ process calls the engine.
   | `awaiting_approval` | `in_review` | the PR it would fix merged or got commits its review never saw, or CI, whose failure asked for the fix, now passes |
   | `needs_user` | `in_review` | the user's Review again, while its PR is open; or its PR merged (then `merged`, in one transaction) |
   | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, at high effort after a failed or killed run (4) |
+  | `running` | `awaiting_approval` | the user's Stop (4) |
   | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
   | `in_review` | `merged` | the review watch saw its PR merged, or the engine merged it itself |
   | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
 
   - `merged` is final. On engine restart, an orphaned `running` ticket goes back for approval;
-    an orphaned or unstarted run doesn't count toward `max_failed_attempts`.
+    an orphaned, unstarted or stopped run doesn't count toward `max_failed_attempts`.
   - `approved` → `needs_user` (through `awaiting_approval`, in one transaction): Run on an issue
     filed by someone other than the repo's owner or gh's login (4).
   - `github` is separate from `state`, and sync never changes `state`. Routing acts on it: a `new`
@@ -959,6 +973,10 @@ process calls the engine.
   claude's whole process tree by parent pid first (Claude Code starts each Bash command in a
   process group of its own, so the group alone misses them), sends each process and group
   SIGTERM, then SIGKILL after 10 s.
+- The user's Stop (`POST /conductor/stop`, `RunConductor.stopRun`) ends a run the same way, and
+  answers once its end is recorded: outcome `stopped`, which isn't a failure, with what it cost.
+  Nothing is pushed and the ticket waits for a yes again. A run already handing in its PR is let
+  finish, and a second Stop waits for the same end. 409 when nothing runs, or another engine's does.
 - End: the engine claims the attempt's end in the store first (so only one engine writes its
   ledger row), then the ledger row, then moves the ticket only if it is still `running` (the
   user may have moved it). It asks `gh pr list --head <branch> --state all` and takes only a PR
@@ -967,7 +985,7 @@ process calls the engine.
   `pr` is its outcome after a clean exit. Otherwise the outcome is `failed` (non-zero exit, an
   error result, no PR asked for, or the PR couldn't be opened), `killed`, `orphaned` or
   `unstarted` (it couldn't start: GitHub unreachable, no `claude`), its reason naming any denied
-  action. Only `failed` and `killed` count toward `max_failed_attempts`. The ticket reroutes to
+  action; `stopped` by the user comes before all of these. Only `failed` and `killed` count toward `max_failed_attempts`. The ticket reroutes to
   `awaiting_approval` for the user to approve again, at effort high only after a counted
   failure; the attempt that reaches `max_failed_attempts` sends it to `needs_user` with no
   agent, and the engine labels the issue `status:needs-user` (`gh issue edit --add-label`; a

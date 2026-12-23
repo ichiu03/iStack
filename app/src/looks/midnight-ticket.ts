@@ -84,9 +84,12 @@ const action = (one: ActionButton, ticket: TicketView, act: Act): VNode =>
     one.key && h("kbd", { "aria-hidden": "true" }, one.key),
   );
 
+const fullLog = (act: Act): VNode =>
+  button(IDS.openLog, "soft small", () => act({ do: "openLog" }), { key: "log" }, "Full log");
+
 /** Under the text and never scrolled away: what is happening, and what to press. */
 const foot = (ticket: TicketView, act: Act): Child => {
-  const { note, latest, actions } = ticket;
+  const { note, latest, spent, actions } = ticket;
   if (note === null && latest === null && !actions.length) return null;
   return h(
     "footer",
@@ -98,7 +101,8 @@ const foot = (ticket: TicketView, act: Act): Child => {
         icon("spin"),
         h("span", { "data-testid": IDS.latest }, latest),
       ),
-      button(IDS.openLog, "soft small", () => act({ do: "openLog" }), { key: "log" }, "Full log"),
+      spent && h("p", { key: "spent", "data-testid": IDS.spent, class: "spent" }, spent),
+      fullLog(act),
     ],
     note !== null &&
       h(
@@ -147,6 +151,7 @@ const top = (ticket: TicketView, act: Act): Child[] => [
       { class: "because" },
       icon("stop"),
       h("p", { "data-testid": IDS.because }, ticket.because),
+      ticket.hasLog && fullLog(act),
     ),
 ];
 
@@ -162,6 +167,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       "div",
       { class: "scroll" },
       ...top(ticket, act),
+      written("What was done", IDS.finished, ticket.finished ?? null),
       ticket.goal !== null &&
         part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),
       written("Reasoning", IDS.reasoning, ticket.reasoning),

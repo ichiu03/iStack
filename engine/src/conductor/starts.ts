@@ -3,6 +3,7 @@
 // only memory, so a restarted engine carries on where the last one stopped, and the claim checks
 // its row inside its own transaction, so one approval never starts two runs. See
 // docs/architecture.md, "Starts".
+import { errorWords } from "../gh-words.ts";
 import { readRunLimits } from "../registry.ts";
 import { plain } from "../review/plain.ts";
 import { type Limit, limitReached, misfit } from "./dispatch.ts";
@@ -104,7 +105,8 @@ export class Starts {
       });
     } catch (error) {
       this.#later.set(start.id, now + RETRY_MS);
-      this.#waits(store, start, { wait: "retrying", why: plain((error as Error).message) });
+      const why = errorWords(plain((error as Error).message), "iStack keeps trying.");
+      this.#waits(store, start, { wait: "retrying", why });
     }
   }
 

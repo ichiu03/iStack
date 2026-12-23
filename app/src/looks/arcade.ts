@@ -1,6 +1,7 @@
 // Arcade: a pixel-game street where every ticket is a robot. It waits at the gate for a yes, works in
 // the factory, stands in the castle to be checked, and ends as a coin in the vault. The board below
 // holds the one the user picked. Its panels are in arcade-panels.ts.
+
 import type { Category, Effort } from "../../../engine/src/api.ts";
 import { h, type VNode } from "../window/h.ts";
 import {
@@ -17,6 +18,7 @@ import {
 } from "../window/view.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
+import { groupHeading } from "./group-parts.ts";
 import { repoName } from "./repo-name.ts";
 
 export const arcade: LookModule = {
@@ -124,9 +126,10 @@ function building(group: Group, lit: boolean, view: View, act: Act): VNode {
       "data-testid": IDS.group,
       "data-category": group.category,
     },
-    h(
-      "h2",
-      { class: lit ? "arc-sign arc-lit" : "arc-sign" },
+    groupHeading(
+      group,
+      lit ? "arc-sign arc-lit" : "arc-sign",
+      act,
       group.label,
       h("span", { class: "arc-count", "data-testid": IDS.groupCount }, group.count),
     ),
@@ -274,8 +277,21 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
     h(
       "div",
       { class: "arc-body", tabindex: "0", role: "group", "aria-label": "Ticket text" },
+      ticket.finished &&
+        h(
+          "div",
+          { class: "arc-because arc-finished" },
+          h("h3", null, "What was done"),
+          h("p", { "data-testid": IDS.finished }, ticket.finished),
+        ),
       ticket.because &&
-        h("p", { class: "arc-because", "data-testid": IDS.because }, mark("bang"), ticket.because),
+        h(
+          "div",
+          { class: "arc-because" },
+          mark("bang"),
+          h("p", { "data-testid": IDS.because }, ticket.because),
+          ticket.hasLog && fullLog(act),
+        ),
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
       sections(ticket),
       ticket.model || ticket.why ? footer(ticket, act) : null,
@@ -321,6 +337,17 @@ function heading(ticket: TicketView, act: Act): VNode {
   );
 }
 
+const fullLog = (act: Act): VNode =>
+  h(
+    "button",
+    {
+      ...press(act, { do: "openLog" }),
+      class: "arc-button arc-small",
+      "data-testid": IDS.openLog,
+    },
+    "Full log",
+  );
+
 function controls(ticket: TicketView, act: Act): VNode {
   return h(
     "div",
@@ -329,16 +356,13 @@ function controls(ticket: TicketView, act: Act): VNode {
       h(
         "div",
         { class: "arc-now" },
-        h("p", { "data-testid": IDS.latest, title: ticket.latest }, `Now: ${ticket.latest}`),
         h(
-          "button",
-          {
-            ...press(act, { do: "openLog" }),
-            class: "arc-button arc-small",
-            "data-testid": IDS.openLog,
-          },
-          "Full log",
+          "div",
+          null,
+          h("p", { "data-testid": IDS.latest, title: ticket.latest }, `Now: ${ticket.latest}`),
+          ticket.spent && h("p", { class: "arc-spent", "data-testid": IDS.spent }, ticket.spent),
         ),
+        fullLog(act),
       ),
     ticket.note &&
       h("p", { class: "arc-note", role: "status", "data-testid": IDS.note }, ticket.note),

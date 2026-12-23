@@ -642,6 +642,11 @@
   padding: 0 18px;
   font-size: var(--small);
 }
+[data-look="midnight"] .because .small {
+  flex: none;
+  align-self: center;
+  margin: -6px -8px -6px auto;
+}
 [data-look="midnight"] .round {
   flex: none;
   width: 44px;
@@ -716,6 +721,11 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+}
+[data-look="midnight"] .spent {
+  color: var(--body);
+  font-size: var(--small);
+  font-variant-numeric: tabular-nums;
 }
 
 [data-look="midnight"] .nothing {

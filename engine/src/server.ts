@@ -41,7 +41,7 @@ import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
 import type { Gh } from "./gh.ts";
-import { inWords } from "./gh-words.ts";
+import { errorWords, inWords } from "./gh-words.ts";
 import { readLedger } from "./ledger/ledger.ts";
 import { buildReport, results } from "./ledger/report.ts";
 import { cleanNames, faultOf } from "./names.ts";
@@ -372,6 +372,18 @@ const postDispatch = decision(async (store, key, _body, options) => {
   return store.attempts(key.repo, key.number).at(-1);
 });
 
+/** The user's Stop: answers once the run's end is recorded, with the ticket as that left it. */
+const postStop = decision(async (store, key, _body, { dispatch }) => {
+  const { repo, number } = key;
+  const state = store.ticket(repo, number)?.state;
+  if (!state) throw new Refusal(404, `no ticket ${repo}#${number}`);
+  if (state !== "running") throw new Refusal(409, "no work is going on it now");
+  if (!(await dispatch?.runner.stopRun(key))) {
+    throw new Refusal(409, "another copy of iStack is working on it, or it is just ending");
+  }
+  return store.routedTicket(repo, number);
+});
+
 async function getRuns(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   await withStore(options.ticketsFile, async (store) => {
     const shown = store
@@ -543,6 +555,7 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorDispatch}`]: postDispatch,
   [`POST ${ROUTES.conductorReviewAgain}`]: postReviewAgain,
   [`POST ${ROUTES.conductorResumeReviews}`]: postResumeReviews,
+  [`POST ${ROUTES.conductorStop}`]: postStop,
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
   [`POST ${ROUTES.evidence}`]: postEvidence,
   [`GET ${ROUTES.alfred}`]: async (_req, res, { alfred }) =>
@@ -570,7 +583,9 @@ async function route(req: IncomingMessage, res: ServerResponse, options: EngineO
 /** Starts the engine on 127.0.0.1 only; resolves once it is listening. */
 export async function startEngine(options: EngineOptions): Promise<Server> {
   const server = createServer((req, res) => {
-    route(req, res, options).catch((error: Error) => send(res, 500, { error: error.message }));
+    route(req, res, options).catch((error: Error) =>
+      send(res, 500, { error: errorWords(error.message) }),
+    );
   });
   server.listen(options.port, HOST);
   await once(server, "listening");

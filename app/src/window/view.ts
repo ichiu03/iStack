@@ -16,6 +16,8 @@ export type Act = (intent: Intent) => void;
 
 export type Intent =
   | { do: "select"; ticket: string }
+  /** Goes to a group's first ticket. */
+  | { do: "openGroup"; category: Category }
   /** Opens a panel, or closes it when it is the open one; null closes any. */
   | { do: "panel"; panel: Panel | null }
   /** On the selected ticket: one of its `actions`. */
@@ -63,7 +65,7 @@ export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K 
 export type Panel = "alfred" | "results" | "settings" | "log" | "report";
 
 export type TicketAction =
-  "approve" | "sendBack" | "undo" | "run" | "tryAgain" | "reviewAgain" | "openPr";
+  "approve" | "sendBack" | "undo" | "run" | "stop" | "tryAgain" | "reviewAgain" | "openPr";
 
 export interface View {
   look: Look;
@@ -124,6 +126,8 @@ export interface TicketView {
   done: DoneRow[];
   /** The issue's own text, whenever any of the three sections is missing; else null. */
   text: string | null;
+  /** On finished work: what was done, and how far its checks, review and proof got. */
+  finished?: string | null;
   /** Why it stopped, or what it waits for; null otherwise. */
   because: string | null;
   /** "Opus 5.5, low effort"; null when no model is chosen. */
@@ -133,6 +137,10 @@ export interface TicketView {
   agents: AgentView[];
   /** The latest log line while it works; null otherwise. The full log is `openLog`. */
   latest: string | null;
+  /** While it works: "4 min, $0.80 so far". */
+  spent?: string | null;
+  /** Its last run is over but has a log to read: `openLog` stands beside `because`. */
+  hasLog?: boolean;
   /** Its buttons in order, the main one first; empty while there is nothing to press. */
   actions: ActionButton[];
   /** What just happened ("Approved. Starts in 6 seconds."), shown beside its Undo action. */
@@ -338,6 +346,7 @@ export const IDS = {
   noticeAction: "notice-action",
   /** One per group, with `data-category`; holds its label, `groupCount` and its cards. */
   group: "group",
+  groupJump: "group-jump",
   groupCount: "group-count",
   /** A button, one per card, with `data-ticket` (Card.id) and `aria-current="true"` when selected. */
   card: "card",
@@ -352,6 +361,7 @@ export const IDS = {
   /** One per done item, with `data-proof`: the proof's state, or "none". */
   done: "ticket-done",
   text: "ticket-text",
+  finished: "ticket-finished",
   because: "ticket-because",
   model: "ticket-model",
   /** A button with `aria-expanded`; `whyText`, `choice` and `effort` exist only while it is open. */
@@ -363,6 +373,8 @@ export const IDS = {
   /** One per agent, with `data-id`, its role; its label, then its name. */
   ticketAgent: "ticket-agent",
   latest: "ticket-latest",
+  /** Beside `latest`: the time and money so far. */
+  spent: "ticket-spent",
   openLog: "open-log",
   openIssue: "open-issue",
   /** One per action, with `data-action`. */
