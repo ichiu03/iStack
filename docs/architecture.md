@@ -44,6 +44,8 @@ process calls the engine.
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
+- `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
+  brief and the reviewer's system prompt carry, as both run with skills off.
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
@@ -845,6 +847,9 @@ process calls the engine.
   After every run (and for each run a restarted engine takes over) the engine deletes the
   incoming ref, the clone and both temp folders by path, the clone only under `work/`.
   Branches are left for the user to remove.
+- PR bodies: the brief (`BUILDER_RULES`) asks for the template's sections plus `## Evidence`, a before
+  and after. It has its own heading so the output it quotes never lands in the proof rows the done
+  check reads.
 - Fix runs: a ticket whose last review asked for fixes is approved and run like any other, but
   continues its PR. The attempt keeps the PR's branch and has `fix_pr`; the claim needs GitHub to
   show the PR open at the commit reviewed. `isolatedClone` clones that branch from the mirror, and
@@ -1095,7 +1100,9 @@ process calls the engine.
   --no-session-persistence`, run in a fresh review folder (`ticket.md`, `pr.md`, `diff.patch`,
   `ci.json`, `transcript.txt`) with the brief on stdin; a benchmark review has a folder and brief
   of its own, in a place of its own (`folder`, `tempDir`; "Benchmark runs"). Defaults
-  `claude-fable-5-2`, effort high.
+  `claude-fable-5-2`, effort high. Its system prompt has it judge Spec and Standards apart, each
+  finding's title starting with its axis, and check the blast radius unless the ticket's risk is
+  `low` (`reviewerRules`, `work-skills.ts`); benchmark reviews get the same prompt.
   `--add-dir` alone would load the clone's `.claude/skills`, commands and agents;
   `--disable-slash-commands` and the missing Skill and Agent tools stop that, and its CLAUDE.md
   loads only with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, which the environment drops.
