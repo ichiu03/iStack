@@ -1,6 +1,3 @@
-// The microphone and the way back to Alfred's chat, in every look. No test here starts the Mac's
-// dictation: what would ask for it only writes that down.
-import { FITS, legible, misfits } from "./checks.ts";
 import { expect, IDS, LOOKS, type Shown, TICKETS, test } from "./window.ts";
 
 /** What the page tells of itself, in the order main hears it, dictation asked for included. */
