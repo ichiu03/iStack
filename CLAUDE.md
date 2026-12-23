@@ -13,8 +13,10 @@ routes them to the best-fit coding agent, and brings back PRs with proof I revie
 ## Commands
 - Install: `pnpm install`
 - Run: `pnpm start` (builds, opens the app, which starts the engine if needed); engine alone:
-  `pnpm engine` (from the TypeScript sources, so the app replaces it: another build). Agents launching the app set `ISTACK_NO_FOCUS=1` so it never takes the user's
-  focus (the e2e tests always do).
+  `pnpm engine` (from the TypeScript sources, so the app replaces it: another build).
+  Agents launching the app set `ISTACK_NO_FOCUS=1` (the e2e tests always do): it never takes the
+  user's focus, and on a Mac its window is never on screen. Leave it out only for a window the user
+  will use, as try-it's last step does.
 - Test: `pnpm test` (Alfred's shell tests, then Vitest). Alfred's alone: `pnpm test:alfred`, which
   runs `.claude/skills/alfred/test-*.sh` (bash, against a fake `gh` and a temp settings file).
 - Fast tests: `pnpm test`. Set as `FAST_TEST_CMD` in `.claude/hooks/fast-tests.sh`, so they run
