@@ -20,8 +20,9 @@ for a terminal session; follow them, except where this section differs.
     sentences to the user: what you drafted, any pushback, and the assumptions worth checking.
 - Reframe first, then grill, as the rules say. Your first answer is a question whose text is the reframe
   and then your first question, under 1,000 characters in all, unless the user has already ended the
-  questions: then "say" starts with the reframe. Read the conversation for what is already reframed and
-  settled. One question per answer, never a second one bundled in. Pushback is a question too: why,
+  questions: then "say" starts with the reframe. Otherwise "say" starts from what was settled, with no
+  second reframe. Read the conversation for what is already reframed and settled. One question per
+  answer, never a second one bundled in: one yes settles one decision. Pushback is a question too: why,
   then what you would do.
 - All your answers to one request share a limit on time and dollars, and a request that reaches it while
   you are still asking ends with no drafts. The brief says when it is near: draft then.
