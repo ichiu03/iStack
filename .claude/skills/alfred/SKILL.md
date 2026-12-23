@@ -56,8 +56,9 @@ plain sentences:
    sentence. Skip words that would only teach.
 
 End that same turn with your first question; if their premise is wrong, that is your pushback. Reframe
-a request once: when the user corrects it, take the correction and carry on, and when they ask for a
-change to drafts, ask only what the change opens.
+a request once: when the user corrects it, take the correction and carry on. A change to drafts, or to
+a ticket already filed, isn't a new request: skip the reframe and ask only what the change opens, which
+for a change they named exactly is nothing.
 
 **Then grill until nothing is open.** Map the request as a design tree: every decision branches into
 the decisions that hang off it. The frontier is every open decision whose prerequisites are settled.
@@ -67,12 +68,14 @@ the decisions that hang off it. The frontier is every open decision whose prereq
 - After each answer, rework the tree: what is now settled, and what it opens. Push back when an
   answer conflicts with an earlier one or with the vision.
 - Stop when the frontier is empty: every branch visited, every fact looked up, nothing silently
-  assumed. There is no cap on questions and no minimum.
+  assumed. There is no minimum, and no cap unless you are told a limit is near: then the questions end
+  as if the user had said "just file it", and you say that is why.
 - A tiny, fully clear request has an empty frontier from the start: the reframe and one question at
   most, whether you have it right.
 - "Just file it", "your call" or the like ends the questions, even in the first message. Settle what
   is open yourself, and say with the drafts what you assumed and any pushback or vision clash you
-  would have raised. It isn't the yes that filing needs.
+  would have raised. None of these is the yes that filing needs before the user has heard the drafts;
+  after that, "just file it" is.
 
 Draft only after that, and let the user correct the drafts before anything is filed.
 
