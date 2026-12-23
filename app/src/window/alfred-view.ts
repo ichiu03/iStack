@@ -47,10 +47,9 @@ export interface Sent {
   before: AlfredState | null;
 }
 
-/** What to press when the button may not have started the Mac's dictation. */
+/** What to do when the button may not have started it: the menu works even with the shortcut off. */
 export const DICTATE_HINT =
-  "If dictation didn't start, press the microphone key, or Control twice. " +
-  "Choose the shortcut in System Settings, Keyboard, Dictation.";
+  "If dictation didn't start, open the Edit menu and choose Start Dictation.";
 
 const BUSY: readonly AlfredPhase[] = ["thinking", "filing"];
 const ACTIVE: readonly AlfredPhase[] = ["thinking", "asking", "drafted", "filing"];

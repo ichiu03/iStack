@@ -61,6 +61,8 @@ export interface State {
   /** The ticket the user chose, by `idOf`; the view falls back to the first when it is gone. */
   selected: string | null;
   panel: Panel | null;
+  /** Alfred's chat was open when another panel took its place: it shows again when that is closed. */
+  chatUnder: boolean;
   whyOpen: boolean;
   /** By `idOf`. */
   held: Map<string, Held>;
@@ -92,6 +94,7 @@ export interface State {
 
 export const firstState = (): State => ({
   ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false },
+  chatUnder: false,
   status: { state: "connecting", text: "Connecting to the engine…" },
   ...{
     held: new Map(),

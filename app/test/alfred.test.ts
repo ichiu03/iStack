@@ -1007,7 +1007,7 @@ test("C14: a button that can't start dictation says what to press, until the use
   expect(shown.bar.dictate).toEqual({ label: "Dictate", hint: null });
   fake.dictation = false;
   await press({ do: "dictate" });
-  expect(shown.bar.dictate.hint).toMatch(/microphone key, or Control twice.*Keyboard, Dictation/);
+  expect(shown.bar.dictate.hint).toMatch(/Edit menu.*Start Dictation/);
   await press({ do: "type", text: "Make" });
   expect(shown.bar.dictate.hint).toBeNull();
   failOnce("dictate", new Error("no such channel"));
@@ -1025,7 +1025,7 @@ test("C14: when no words come after the microphone is pressed, the shortcut show
     await dictate(3_000);
     expect(shown.bar.dictate.hint).toBeNull();
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(shown.bar.dictate.hint).toMatch(/^If dictation didn't start, press the microphone key/);
+    expect(shown.bar.dictate.hint).toMatch(/^If dictation didn't start, open the Edit menu/);
 
     await dictate(1_000); // pressed again: it has its time again
     expect(shown.bar.dictate.hint).toBeNull();

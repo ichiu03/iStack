@@ -50,7 +50,7 @@ export interface AlfredHost {
   bridge: AlfredBridge;
   /** Something of this part's changed: the core draws again. */
   changed(): void;
-  /** Opens or closes Alfred's panel. */
+  /** Opens or closes Alfred's panel; one that waits under another panel goes too. */
   showPanel(open: boolean): void;
   /** Tickets were filed or changed: the core syncs, so they appear on their own. */
   filed(): void;
@@ -97,7 +97,7 @@ export function alfredPart(host: AlfredHost): AlfredPart {
   let writes = 0;
   let reading: Promise<void> | null = null;
   let dictating = false;
-  /** Runs out when no words have come since the user pressed the microphone. */
+  /** Runs out, and the hint shows, when no words have come since the microphone was pressed. */
   let unheard: ReturnType<typeof setTimeout> | undefined;
   /** The request whose tickets the core was last told of, and how many. */
   let told = { request: null as string | null, filed: 0, ended: false };
@@ -354,7 +354,9 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     clearTimeout(unheard);
     now.hint = null;
     const before = now.text;
-    const asked = await bridge.dictate().catch(() => false);
+    const asked = await drawn()
+      .then((ready) => ready && bridge.dictate())
+      .catch(() => false);
     dictating = false;
     // Words that come before the Mac's answer show it started.
     if (!asked) showHint();
@@ -434,8 +436,11 @@ export function alfredPart(host: AlfredHost): AlfredPart {
 /** How long File it waits when other drafts took the place of the ones on screen. */
 const UNREAD_MS = 1000;
 
-/** How long after the microphone is pressed, with no words yet, the shortcut shows instead. */
+/** How long after the microphone is pressed, with no words yet, the hint shows. */
 const UNHEARD_MS = 3500;
+
+/** A window that draws nothing for this long after the microphone is pressed is out of sight. */
+const NO_FRAMES_MS = 1000;
 
 /** The engine keeps a request only while it runs. */
 const DROPPED = "Alfred lost this request when the engine restarted. Please ask again.";
@@ -458,8 +463,22 @@ const toldOf = ({ request, phase, filed }: AlfredState) => ({
   ...{ request, filed: filed.length, ended: phase === "filed" },
 });
 
-/** Dictation types into the focused field, and pressing its button took the focus. */
+/** Dictation types into the focused field; a key press on its button took the focus there. */
 function focusBar(): void {
   if (typeof document === "undefined") return;
   document.querySelector<HTMLElement>(`[data-testid="${IDS.input}"]`)?.focus();
+}
+
+/**
+ * Waits until the browser process knows which field has focus; false when the page doesn't draw.
+ * macOS starts dictation only if that process, which it asks, has a text field to type in. Chromium
+ * tells it as the page draws its next frame, not at focus(). The first callback runs in that frame,
+ * and the second a frame later, when the news, which travels apart from our own request, is there.
+ */
+function drawn(): Promise<boolean> {
+  if (typeof requestAnimationFrame === "undefined") return Promise.resolve(true);
+  return new Promise((done) => {
+    setTimeout(done, NO_FRAMES_MS, false);
+    requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
+  });
 }
