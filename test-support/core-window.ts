@@ -26,6 +26,12 @@ class SmallEngine extends FakeAlfred {
   keepUnsent = async (text: string) => {
     this.unsentWords = text;
   };
+  /** What the app keeps of the ticket the user last turned to. */
+  ticket = "";
+  lastTicket = async () => this.ticket;
+  keepTicket = async (id: string) => {
+    this.ticket = id;
+  };
   /** Why GitHub can't be checked. */
   offline: string | null = null;
 
@@ -88,10 +94,15 @@ export const coreWindow = (...numbers: number[]) => openWith("", ...numbers);
 
 /** The same, with `unsent` words kept from the last time. */
 export async function openWith(unsent: string, ...numbers: number[]) {
-  vi.useFakeTimers();
   const engine = new SmallEngine();
   engine.unsentWords = unsent;
   for (const number of numbers) engine.tickets.set(number, "awaiting_approval");
+  return windowOn(engine);
+}
+
+/** A window on `engine`: the first, or another after `closeCore`, as a restart gives. */
+export async function windowOn(engine: SmallEngine) {
+  vi.useFakeTimers();
   const heard: Record<string, (event: object) => void> = {};
   const listen = (name: string, listener: (event: object) => void) => {
     heard[name] = listener;

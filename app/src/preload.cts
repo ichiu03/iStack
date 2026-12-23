@@ -48,6 +48,8 @@ const bridge: IstackBridge = {
   dictate: () => invoke("alfred:dictate"),
   unsent: () => invoke("unsent:get"),
   keepUnsent: (text) => invoke("unsent:keep", text),
+  lastTicket: () => invoke("ticket:last"),
+  keepTicket: (id) => invoke("ticket:keep", id),
 };
 
 contextBridge.exposeInMainWorld("istack", bridge);

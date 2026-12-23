@@ -203,6 +203,9 @@ process calls the engine.
     Ready to check comes first while it has tickets (`shownOrder` in `core-view.ts`); J and K follow
     what is on screen, and what opens by itself is still the first that needs a yes. A group's heading
     is a button to its first ticket (`looks/group-parts.ts`), or plain text while it has none.
+  - The app opens on the ticket Alfred is at a change to, else the last one the user picked or did
+    something with (`last-ticket` beside the settings file, `app/src/kept.ts`), else as above
+    (`takePlace` in `core.ts`). One that was only on show by itself isn't kept.
   - A ticket that is ready to check says what was done (`core-finished.ts`): its PR's title unless it
     is the ticket's, what the PR's description says changed, and whether its checks and review passed
     or what isn't proven, from the proof page the window reads. The description's words are its first
@@ -1381,7 +1384,7 @@ process calls the engine.
   ticket, they wait with what was set aside. Not when part of the request is filed. Two exceptions,
   which `app/test/alfred.test.ts` (C12) holds: Cancel on the question drops what was typed since when
   something was set aside before it, and what was set aside is back as soon as the change is sent.
-- What isn't sent is kept in `unsent-words` beside the settings file (`app/src/unsent.ts`, mode 0600,
+- What isn't sent is kept in `unsent-words` beside the settings file (`app/src/kept.ts`, mode 0600,
   swapped in whole) and comes back when the app opens; one that can't be read is set aside as
   `unsent-words.unread`. Not in `localStorage`, as every build and test of the app shares one Electron
   profile.

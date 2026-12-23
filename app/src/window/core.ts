@@ -5,6 +5,7 @@ import type { Board, BoardTicket, Effort, Look, Voice } from "../../../engine/sr
 import type { IstackBridge } from "../bridge.ts";
 import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
+import { active, cancellable } from "./alfred-view.ts";
 import {
   byTestId,
   fitBar,
@@ -116,7 +117,29 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** When another ticket took the place of the one the user had on show. */
   let swapped = 0;
 
+  /** The tickets to open on, the best first: the first the board has. */
+  let openOn: string[] = [];
+
+  /** The one Alfred is at a change to, then the one the user last turned to. */
+  async function findPlace(): Promise<void> {
+    const [now, last] = await Promise.all([
+      bridge.alfred().catch(() => null),
+      bridge.lastTicket().catch(() => ""),
+    ]);
+    const changing = (active(now) || cancellable(now)) && now?.revises;
+    openOn = [...(changing ? [idOf(changing)] : []), last];
+  }
+
+  /** On the first board. */
+  function takePlace(board: Board): void {
+    if (!state.board) state.selected = openOn.find((id) => hasTicket(board, id)) ?? null;
+  }
+
+  /** The user turned to this ticket, so the app opens on it the next time. */
+  const turnedTo = (id: string) => quietly(() => bridge.keepTicket(id));
+
   function keepBoard(board: Board, read: number): void {
+    takePlace(board);
     const was = selectedTicket(state);
     if (was && !hasTicket(board, idOf(was))) pin(was);
     const left = takeBoard(state, board, read);
@@ -379,13 +402,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     if (!ticket || state.busy.has(idOf(ticket)) || !offers(ticket, action)) return;
     const decides = action === "approve" || action === "sendBack";
     if (decides && Date.now() - swapped < UNREAD_MS) return;
+    turnedTo(idOf(ticket));
     actions[action](ticket);
   }
 
   /** On the ticket on show, a change to its route. */
   function change(verb: string, run: (ticket: BoardTicket) => Promise<unknown>) {
     const ticket = selectedTicket(state);
-    return ticket && write(ticket, verb, () => run(ticket));
+    if (!ticket) return;
+    turnedTo(idOf(ticket));
+    return write(ticket, verb, () => run(ticket));
   }
 
   function select(id: string): void {
@@ -396,6 +422,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     Object.assign(state, { selected: id, arriving: null });
     swapped = 0;
     turned = true;
+    turnedTo(id);
     draw();
     if (left) focus.to(SELECTED); // the chat that closed gave it to the ticket before
     const ticket = selectedTicket(state);
@@ -736,7 +763,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       () => state.panel && leavePanel(false),
     );
     report.read();
+    await quietly(findPlace);
     await poll();
+    if (state.selected) reveal(SELECTED);
     sync().then(invite);
     setInterval(sync, SYNC_MS);
   }

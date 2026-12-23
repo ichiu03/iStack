@@ -23,10 +23,10 @@ import type { Channel, ConnectionState, NamedSwitch } from "./bridge.ts";
 import * as engine from "./engine-client.ts";
 import { isRepoPage, pullLinks, reportLinks } from "./evidence-links.ts";
 import { isIssueUrl } from "./issue-link.ts";
+import { keep, keptPath, readKept } from "./kept.ts";
 import { launchMode } from "./launch-mode.ts";
 import { logPaths, readRunLog } from "./run-log.ts";
 import { sessionEnd } from "./session-end.ts";
-import { keepUnsent, readUnsent, unsentPath } from "./unsent.ts";
 
 // Built to dist/app/src/main.js; the repo root is three folders up.
 const root = resolve(import.meta.dirname, "../../..");
@@ -150,9 +150,12 @@ handle("alfred:get", async () => engine.getAlfred(await url()));
 handle("alfred:write", async (write: engine.AlfredWrite, body: object) =>
   engine.writeAlfred(await url(), write, body),
 );
-const unsentFile = unsentPath(process.env);
-handle("unsent:get", async () => readUnsent(unsentFile));
-handle("unsent:keep", async (text: string) => keepUnsent(unsentFile, text));
+const unsentFile = keptPath(process.env, "unsent-words");
+handle("unsent:get", async () => readKept(unsentFile));
+handle("unsent:keep", async (text: string) => keep(unsentFile, text));
+const ticketFile = keptPath(process.env, "last-ticket");
+handle("ticket:last", async () => readKept(ticketFile));
+handle("ticket:keep", async (id: string) => keep(ticketFile, id));
 // macOS only: what its own Edit menu's Start Dictation sends to the focused field. macOS doesn't say
 // whether dictation started, so true means only that it was asked to.
 ipcMain.handle("alfred:dictate" satisfies Channel, ({ sender }) => {
