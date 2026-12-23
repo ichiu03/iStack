@@ -10,6 +10,7 @@ import { closeSync, existsSync, openSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { preinstall, preinstallEnv } from "../conductor/claude-adapter.ts";
 import { claudeTemp, runEnv } from "../conductor/claude-worker.ts";
@@ -110,21 +111,27 @@ export function appCopy({ gh, repo, pull, url, env, dir, signal, say }: CopyRequ
 /** An app opened by `openApp`. */
 export interface Opened {
   /** Settles once its window has closed and what it started has stopped. */
-  closed: Promise<void>;
+  closed: Promise<unknown>;
   stop: () => void;
 }
 
-/** SIGTERM, then after 10 s SIGKILL, to the practice's whole process group. */
-function stopGroup(child: ChildProcess): void {
-  const signal = (name: NodeJS.Signals) => {
-    try {
-      if (child.pid) process.kill(-child.pid, name);
-    } catch {
-      // already gone
-    }
-  };
-  signal("SIGTERM");
-  setTimeout(() => signal("SIGKILL"), 10_000).unref();
+/** A signal to a process group; false once nothing is left of it. */
+function signalGroup(child: ChildProcess, name: NodeJS.Signals | 0): boolean {
+  try {
+    return child.pid !== undefined && process.kill(-child.pid, name);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ends everything the practice started and waits until it has gone, so nothing still writes in the
+ * folder about to be deleted: SIGTERM, then after 10 s SIGKILL.
+ */
+async function endGroup(child: ChildProcess): Promise<void> {
+  signalGroup(child, "SIGTERM");
+  for (let waited = 0; waited < 100 && signalGroup(child, 0); waited++) await setTimeout(100);
+  signalGroup(child, "SIGKILL");
 }
 
 /** Opens the copy with sample data; resolves once its window is on its way up. */
@@ -140,11 +147,14 @@ export async function openApp(
     ...{ cwd: copy.root, env: copy.env, detached: true, stdio: ["ignore", out, out, "ipc"] },
   });
   closeSync(out);
-  const exited = once(child, "exit");
-  const early = exited.then(([code]) => {
+  const closed = once(child, "exit").then(async ([code]) => {
+    await endGroup(child);
+    return code as number | null;
+  });
+  const early = closed.then((code) => {
     throw new Error(`The sample app stopped before it opened (${code}).`);
   });
+  early.catch(() => {}); // after it opened, its end is no error
   await Promise.race([once(child, "message"), early]);
-  early.catch(() => {});
-  return { closed: exited.then(() => stopGroup(child)), stop: () => stopGroup(child) };
+  return { closed, stop: () => void signalGroup(child, "SIGTERM") };
 }

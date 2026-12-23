@@ -20,7 +20,9 @@ const { alfredWorld, draft }: typeof import("./alfred-bridge-fake.ts") = await l
   "test-support/alfred-bridge-fake.ts",
 );
 const { REGISTRY }: typeof import("./worker-fake.ts") = await load("test-support/worker-fake.ts");
-const { issue }: typeof import("./github-fake.ts") = await load("test-support/github-fake.ts");
+const { issue, writeWorld }: typeof import("./github-fake.ts") = await load(
+  "test-support/github-fake.ts",
+);
 const { greenWorld, HEAD }: typeof import("./pr-fake.ts") = await load("test-support/pr-fake.ts");
 const { windowGhBin }: typeof import("./window-gh-cli.ts") = await load(
   "test-support/window-gh-cli.ts",
@@ -65,10 +67,9 @@ const tickets = [
     "The file is unreadable on its own. Check: a unit test",
     "Old files still open. Check: a unit test",
   ]),
-  issue(7, ["status:triage", "type:feature", "risk:low", "complexity:low", "size:S"], {
-    title: "Remember the last open list",
-  }),
 ];
+
+const READY = "Remember the last open list";
 
 /** The version's registry with automatic reviews off: there is no pretend reviewer. */
 async function sampleRegistry(): Promise<string> {
@@ -92,9 +93,13 @@ await writeFile(file("proof.json"), JSON.stringify(greenWorld(repo)));
 const github = { issues: file("world.json"), prs: file("prs.json"), proof: file("proof.json") };
 await windowGhBin(file("bin"), github, repo);
 const store = openStore(env.ISTACK_DB ?? "");
-seedReady(repo, 7, HEAD, "Remember the last open list")(store, dir);
+seedReady(repo, 7, HEAD, READY)(store, dir);
 seedShipped(repo, 3, "Show the date on each item")(store, dir);
 store.close();
+// On GitHub only now: the engine would have routed it as new, and it is ready to check.
+const labels = ["status:triage", "type:feature", "risk:low", "complexity:low", "size:S"];
+tickets.push(issue(7, labels, { title: READY }));
+await writeWorld(github.issues, ...tickets);
 
 const sentence = (text: string) => {
   const one = text

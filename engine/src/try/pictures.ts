@@ -29,12 +29,16 @@ const baseName = (path: string) => path.split("/").at(-1) ?? path;
 const viewName = (path: string) =>
   LOOKS.reduce((name, look) => name.replace(`${look}-`, ""), baseName(path));
 
+const inLook = (file: string) => (file.includes(TRY_LOOK) ? 0 : 1);
+/** Pictures in TRY_LOOK first, so of the same view in each look, that one is found. */
+const byLook = (files: string[]) =>
+  files.toSorted((a, b) => inLook(a) - inLook(b) || a.localeCompare(b));
+
 /** One picture per view, in TRY_LOOK where there is one; those the PR names come first. */
 function chosen(files: string[], prBody: string): string[] {
-  const inLook = (file: string) => (file.includes(TRY_LOOK) ? 0 : 1);
   const named = (file: string) => (prBody.includes(baseName(file)) ? 0 : 1);
   const views = new Map<string, string>();
-  for (const file of files.toSorted((a, b) => inLook(a) - inLook(b) || a.localeCompare(b))) {
+  for (const file of files) {
     if (!views.has(viewName(file))) views.set(viewName(file), file);
   }
   return [...views.values()].sort((a, b) => named(a) - named(b));
@@ -64,7 +68,7 @@ export async function readPictures(gh: Gh, facts: PrFacts, notes: Notes): Promis
   const read = await withScreenshots(gh, facts.repo, facts.run.id, async ({ files }, dir) => {
     const pngs = files.filter((file) => /\.png$/i.test(file));
     const pictures: Picture[] = [];
-    for (const { file, shows } of wanted(pngs, facts.body, notes)) {
+    for (const { file, shows } of wanted(byLook(pngs), facts.body, notes)) {
       if (pictures.length === MOST_PICTURES) break;
       const png = await readPng(join(dir, file));
       if (png) pictures.push({ file, shows, png });

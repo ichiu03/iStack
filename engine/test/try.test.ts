@@ -9,8 +9,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { greenWorld, HEAD, type PrWorld, prFakeGh } from "../../test-support/pr-fake.ts";
 import { originWithPr } from "../../test-support/review-fixtures.ts";
 import type { Gh } from "../src/gh.ts";
+import { readFacts } from "../src/review/facts.ts";
 import { main, type TryDeps } from "../src/try/cli.ts";
-import { parseNotes } from "../src/try/notes.ts";
+import { NO_NOTES, parseNotes } from "../src/try/notes.ts";
+import { readPictures } from "../src/try/pictures.ts";
 
 const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("the picture")]);
 const SECRETS = {
@@ -125,6 +127,20 @@ describe("the page", () => {
     expect(() => parseNotes(four)).toThrow("3 is the most");
   });
 
+  it("shows each view once, in the look the sample app opens in", async () => {
+    const world = openWorld((one) => {
+      one.pr.body = "Closes #7.";
+      const files = ["a/arcade-list.png", "b/midnight-list.png", "arcade-x/asked.png"];
+      one.artifact = { id: 77, files: [...files, "midnight-x/asked.png", "a/notes.txt"] };
+    });
+    const pictures = [{ file: "asked.png", shows: "He asks" }];
+    const facts = await readFacts(github(world), world.repo, world.pr.number);
+    const names = async (notes: typeof NO_NOTES) =>
+      (await readPictures(github(world), facts, notes)).pictures.map((one) => one.file);
+    expect(await names(NO_NOTES)).toEqual(["b/midnight-list.png", "midnight-x/asked.png"]);
+    expect(await names({ ...NO_NOTES, pictures })).toEqual(["midnight-x/asked.png"]);
+  });
+
   it("says a criterion without proof has none, and advises against merging on a red check", async () => {
     const world = openWorld((one) => {
       one.pr.body = "Closes #7.\n\n## Done criteria and proof\n- C1 It answers: trust me.\n";
@@ -178,7 +194,7 @@ describe("the page", () => {
 });
 
 /** A fake npm (pnpm is run through it) and practice; each adds what it was given to `log`. */
-async function fakeTools(log: string) {
+async function fakeTools(log: string, app: string) {
   const bin = join(dir, "bin");
   await mkdir(bin);
   const record = (name: string) =>
@@ -192,7 +208,7 @@ writeFileSync("node_modules/electron/install.js", ${electron});
 `;
   await writeFile(join(bin, "npm"), npm, { mode: 0o755 });
   const practice = join(dir, "practice.cjs");
-  await writeFile(practice, `${record("practice")}\nprocess.send("open");\n`);
+  await writeFile(practice, `${record("practice")}\n${app}\n`);
   return { practice, path: `${bin}:${process.env.PATH}` };
 }
 
@@ -205,8 +221,8 @@ interface Step {
 }
 
 describe("opening the app", { timeout: 60_000 }, () => {
-  /** A repository whose PR #7 is `mine`, and the command run on it with secrets around it. */
-  async function open(head?: string) {
+  /** A repository with PR #7, and the command run on it with secrets around it. */
+  async function open(head?: string, app = 'process.send("open");') {
     const files = {
       "version.txt": "the pull request's",
       "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
@@ -218,7 +234,7 @@ describe("opening the app", { timeout: 60_000 }, () => {
     });
     const log = join(dir, "steps.jsonl");
     await writeFile(log, "");
-    const { practice, path } = await fakeTools(log);
+    const { practice, path } = await fakeTools(log, app);
     const env = { ...SECRETS, PATH: path, LANG: "en_US.UTF-8", ISTACK_DB: "/real/conductor.db" };
     const ran = await run(world, [], { url: origin.url, env, practice });
     const lines = (await readFile(log, "utf8")).split("\n").filter(Boolean);
@@ -250,6 +266,23 @@ describe("opening the app", { timeout: 60_000 }, () => {
       expect(env.HOME).not.toBe(process.env.HOME);
       expect(env.GIT_ALLOW_PROTOCOL).toMatch(/^(?:file|https)$/);
     }
+  });
+
+  it("ends what the app started, and deletes the copy, when the app can't open", async () => {
+    const pid = join(dir, "pid");
+    const { end, steps, shown } = await open(
+      undefined,
+      `const left = require("node:child_process").spawn("sleep", ["60"]);
+       require("node:fs").writeFileSync(${JSON.stringify(pid)}, String(left.pid));
+       console.error("no sample data here");
+       process.exit(3);`,
+    );
+    expect(String(end)).toContain("stopped before it opened (3)");
+    expect(String(end)).toContain("no sample data here");
+    expect(shown).toEqual([]);
+    const left = Number(await readFile(pid, "utf8"));
+    expect(() => process.kill(left, 0)).toThrow("ESRCH");
+    expect(existsSync(steps[0]?.cwd ?? "/")).toBe(false);
   });
 
   it("runs nothing when the branch isn't at the commit GitHub said", async () => {

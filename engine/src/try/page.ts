@@ -58,14 +58,14 @@ export const text = (value: string, max = 600): string =>
   plain(value, max).replace(/[&<>"'`]/g, (char) => `&#${char.charCodeAt(0)};`);
 
 const paragraphs = (all: string[]) => all.map((one) => `<p>${text(one)}</p>`).join("\n");
+const capital = (one: string) => one.charAt(0).toUpperCase() + one.slice(1);
 const list = (all: string[]) =>
-  all.length === 0 ? "" : `<ul>${all.map((one) => `<li>${text(one)}</li>`).join("\n")}</ul>`;
+  `<ul>${all.map((one) => `<li>${text(capital(one))}</li>`).join("\n")}</ul>`;
 
 /** "midnight-long-drafts.png" as "Long drafts": all a file name says of what it shows. */
 function named(file: string): string {
   const name = (file.split("/").at(-1) ?? file).replace(/\.png$/i, "");
-  const words = name.replace(/^(?:arcade|kitchen|midnight)-/, "").replace(/[-_]+/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return capital(name.replace(/^(?:arcade|kitchen|midnight)-/, "").replace(/[-_]+/g, " "));
 }
 
 function figure({ file, shows, png }: Picture): string {
@@ -146,12 +146,20 @@ const CI: Record<Gate["state"], string> = {
   missing: "GitHub's checks haven't run on this version.",
 };
 
+/** What the pull request says of its own proof. */
+const ownProof = (body: string) => prose(body, ["## Evidence", "## Done criteria and proof"]);
+/** A line of it that says something is still open. */
+const UNSURE =
+  /\bnot (?:yet )?(?:proven|tried|checked|tested|verified|explained)\b|\bunproven\b|\binconclusive\b/i;
+
 function proofSection({ evidence, body }: PageFacts): string {
   const checks = `<p>${CI[evidence.ci.state]}</p>`;
   if (evidence.criteria.length > 0) {
     return `${checks}<ul class="proof">${evidence.criteria.map(criterion).join("\n")}</ul>`;
   }
-  const own = prose(body, ["## Evidence", "## Done criteria and proof"]).slice(0, 6);
+  const own = ownProof(body)
+    .filter((line) => !UNSURE.test(line))
+    .slice(0, 6);
   const claims = own.length
     ? `<p>The pull request says this about its own proof. This page didn't check it:</p>${list(own)}`
     : "<p>The pull request gives no proof of its own.</p>";
@@ -164,20 +172,17 @@ const whyNone = ({ ticket, reasons }: EvidencePage) =>
     ? `ticket #${ticket.number} lists none`
     : (reasons.find((one) => one.startsWith("the PR closes")) ?? "it has no ticket");
 
-const UNSURE =
-  /\bnot (?:yet )?(?:proven|tried|checked|tested|verified|explained)\b|\bunproven\b|\binconclusive\b/i;
-
 /** Everything open: the notes', the done check's, and what the pull request itself says is. */
 function openPoints({ notes, evidence, body }: PageFacts): string[] {
-  const own = prose(body, ["## Evidence", "## Done criteria and proof"])
+  const own = ownProof(body)
     .filter((line) => evidence.criteria.length === 0 && UNSURE.test(line))
     .map((line) => `The pull request says: ${line}`);
   const criteria = evidence.criteria
     .filter((one) => one.status !== "proven")
     .map((one) => `${one.text}: ${one.why}`);
-  // The done check's own lines about a criterion name only its number.
+  // Its lines about a criterion name only the number, and the proof section says it has no ticket.
   const checks = [...evidence.reasons, ...evidence.flags].filter(
-    (one) => one !== NO_VERDICT && !/^C\d+ is /.test(one),
+    (one) => one !== NO_VERDICT && !/^(?:C\d+ is|the PR closes no) /.test(one),
   );
   return [
     ...notes.unproven,
@@ -191,10 +196,10 @@ function openPoints({ notes, evidence, body }: PageFacts): string[] {
 /** The user's one call, and the pick when the notes give none. */
 function call({ pull, evidence }: PageFacts): [question: string, pick: string] {
   if (pull.state === "MERGED") {
-    return ["This is already merged. Keep it, or undo it?", "Keep it, unless a step above fails."];
+    return ["Keep this, or undo it? It's already merged.", "Keep it, unless a step above fails."];
   }
   if (pull.state !== "OPEN") {
-    return ["This was closed without merging. Leave it closed, or reopen it?", "Leave it closed."];
+    return ["Leave this closed, or reopen it? It was never merged.", "Leave it closed."];
   }
   const blocked =
     evidence.reasons.some((one) => one !== NO_VERDICT) ||
