@@ -55,7 +55,9 @@ export type Intent =
   | { do: "dictate" }
   | { do: "answer"; choice: string }
   | { do: "file" }
-  | { do: "cancelAlfred" };
+  | { do: "cancelAlfred" }
+  /** The chip's x: what is typed next is no longer about the ticket it names. */
+  | { do: "leaveChange" };
 
 /** What the core does for each intent. */
 export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
@@ -189,6 +191,8 @@ export interface BarView {
   canSend: boolean;
   /** Its button's accessible name, and what to press instead when a button can't start dictation. */
   dictate: { label: string; hint: string | null };
+  /** "#12": the ticket that what is typed now goes to change; null or left out for none. */
+  changing?: string | null;
 }
 
 export interface AlfredView {
@@ -378,6 +382,10 @@ export const IDS = {
   input: "bar-input",
   dictate: "bar-dictate",
   dictateHint: "bar-dictate-hint",
+  /** In the bar, always in sight while what is typed goes to a ticket: "Changing #12". */
+  changing: "bar-changing",
+  /** On it: a button that leaves that ticket. */
+  leaveChange: "bar-changing-leave",
   /** Beside the microphone; `aria-expanded`. */
   openSettings: "bar-settings",
   send: "bar-send",

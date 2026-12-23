@@ -1167,6 +1167,37 @@
 [data-look="kitchen"] .k-alfred-button:hover {
   background: #ffc659;
 }
+/* Which ticket the words go to, and a way out of it. */
+[data-look="kitchen"] .k-changing {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding-left: 14px;
+  border-radius: 18px;
+  background: #221a15;
+  color: #ffcf4d;
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+[data-look="kitchen"] .k-changing button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 36px;
+  padding: 0;
+  border-radius: 18px;
+  background: transparent;
+  color: inherit;
+}
+[data-look="kitchen"] .k-changing button:hover {
+  background: #46382e;
+}
+[data-look="kitchen"] .k-changing svg {
+  width: 16px;
+  height: 16px;
+}
 [data-look="kitchen"] .k-send {
   flex: none;
   height: 46px;

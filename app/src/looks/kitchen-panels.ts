@@ -15,6 +15,7 @@ import {
   type SettingsView,
   type View,
 } from "../window/view.ts";
+import { changing } from "./alfred-parts.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
@@ -32,6 +33,7 @@ export function drawBar(view: View, act: Act): VNode {
       },
     },
     alfred.phase === "idle" ? art("k-face") : drawAlfredButton(panel, act),
+    changing(view, act, "k-changing", icon("close")),
     h("input", {
       ...{ key: "input", type: "text", autocomplete: "off", "data-testid": IDS.input },
       ...{ placeholder, "aria-label": placeholder, value: text },

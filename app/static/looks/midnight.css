@@ -1233,6 +1233,36 @@
   color: #a3b2c2;
   opacity: 1;
 }
+/* Which ticket the words go to, and a way out of it. */
+[data-look="midnight"] .bar .changing {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  margin-left: 4px;
+  padding-left: 14px;
+  border-radius: 999px;
+  background: #e8c793;
+  color: #221a0c;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+[data-look="midnight"] .bar .changing button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 36px;
+  border-radius: 999px;
+}
+[data-look="midnight"] .bar .changing button:hover {
+  background: rgb(34 26 12 / 0.16);
+}
+[data-look="midnight"] .bar .changing .icon {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2;
+}
 [data-look="midnight"] .bar .soft {
   min-height: 44px;
   font-size: 17px;

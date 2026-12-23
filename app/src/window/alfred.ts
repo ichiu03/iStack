@@ -58,7 +58,7 @@ export interface AlfredHost {
 
 export interface AlfredPart {
   view(): { bar: BarView; alfred: AlfredView };
-  /** Handles type, send, dictate, answer, file and cancelAlfred; false for any other intent. */
+  /** Handles type, send, dictate, answer, file, cancelAlfred and leaveChange; false for any other. */
   handle(intent: Intent): boolean;
   /**
    * The user pressed Send back on a ticket: the bar asks what to change in it, once he is free.
@@ -67,6 +67,10 @@ export interface AlfredPart {
   revise(ticket: TicketKey, number: string): boolean;
   /** The ticket is no longer sent back: whatever he asks or would change about it is dropped. */
   leave(ticket: TicketKey): void;
+  /** The ticket he asks about now, for what to change in it; null when he doesn't. */
+  asks(): TicketKey | null;
+  /** The user turned away from that question: it ends, and what they typed stays in the bar. */
+  leaveQuestion(): void;
   /** The core's poll: called every time it reads the board. */
   poll(): Promise<void>;
 }
@@ -295,17 +299,34 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     host.changed();
   }
 
-  /** Leaves the ticket that was sent back as it is. Words he refused stay in the bar. */
+  /**
+   * Leaves the ticket that was sent back. The user's words stay in the bar if he refused them, or if
+   * nothing else is to take their place there.
+   */
   function backOut(): void {
-    if (!now.trouble) now.text = "";
+    if (!now.trouble && (aside.trim() || now.next)) now.text = "";
     dropQuestion();
   }
 
-  /** Stops asking about a ticket, and closes the panel when that was all it held. */
+  /** Stops asking about a ticket, and closes the panel unless a request that can go on is in it. */
   function dropQuestion(): void {
     now.trouble = null;
     stopRevising();
-    if (now.state === null || now.state.phase === "idle") host.showPanel(false);
+    if (!cancellable(now.state)) host.showPanel(false);
+  }
+
+  /** Ends the question about a ticket, unless its answer is on its way. */
+  function leaveQuestion(): void {
+    if (!now.revising || now.pending) return;
+    dropQuestion();
+    host.changed();
+  }
+
+  /** Leaves the ticket the chip names: the question about it, or his request for it. */
+  async function leaveChange(): Promise<void> {
+    if (now.pending) return cancel();
+    if (now.revising) leaveQuestion();
+    else if (now.state?.revises) await drop();
   }
 
   function leave({ number }: TicketKey): void {
@@ -403,6 +424,8 @@ export function alfredPart(host: AlfredHost): AlfredPart {
         return file;
       case "cancelAlfred":
         return cancel;
+      case "leaveChange":
+        return leaveChange;
       case "dictate":
         return dictate;
       default:
@@ -423,6 +446,8 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     },
     revise: (ticket, number) => revise({ ticket, number }),
     leave,
+    asks: () => now.revising?.ticket ?? null,
+    leaveQuestion,
     async poll() {
       if (now.pending) return;
       reading ??= read().finally(() => {

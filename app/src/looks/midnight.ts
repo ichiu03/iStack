@@ -10,6 +10,7 @@ import {
   type Panel,
   type View,
 } from "../window/view.ts";
+import { changing } from "./alfred-parts.ts";
 import { dial, icon, light } from "./midnight-art.ts";
 import { page, sheet } from "./midnight-panels.ts";
 import { button } from "./midnight-parts.ts";
@@ -153,6 +154,7 @@ const bar = (all: View, act: Act): VNode => {
         h("span", { class: "dot", "aria-hidden": "true" }),
         "Alfred",
       ),
+    changing(all, act, "changing", icon("close")),
     h("input", {
       ...{ key: "input", "data-testid": IDS.input, type: "text", autocomplete: "off" },
       ...{ "aria-label": "Tell Alfred what you want", placeholder: view.placeholder },

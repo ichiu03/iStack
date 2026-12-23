@@ -16,6 +16,7 @@ import {
   type SettingsView,
   type View,
 } from "../window/view.ts";
+import { changing } from "./alfred-parts.ts";
 import { alfredFace, box, icon } from "./arcade-art.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
@@ -440,6 +441,7 @@ export function bar(all: View, act: Act): VNode {
           phase === "thinking" || phase === "filing" ? "arc-head-shot arc-bob" : "arc-head-shot",
         ),
       ),
+    changing(all, act, "arc-changing", icon("close")),
     h("input", {
       key: "input",
       type: "text",

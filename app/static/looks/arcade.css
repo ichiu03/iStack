@@ -1368,6 +1368,31 @@
   color: #56547a;
   opacity: 1;
 }
+/* Which ticket the words go to, and a way out of it. */
+[data-look="arcade"] .arc-changing {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 34px;
+  padding-left: 13px;
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  background: var(--gold);
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+[data-look="arcade"] .arc-changing button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 28px;
+  border-radius: 999px;
+}
+[data-look="arcade"] .arc-changing svg {
+  width: 14px;
+  height: 14px;
+}
 [data-look="arcade"] .arc-dictate-hint {
   max-width: 190px;
   color: var(--soft-ink);

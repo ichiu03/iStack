@@ -297,6 +297,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   function select(id: string): void {
+    const asked = alfred.asks();
+    if (asked && idOf(asked) !== id) alfred.leaveQuestion();
     if (id !== state.selected) Object.assign(state, { whyOpen: false, log: "Loading…" });
     state.selected = id;
     swapped = 0;
@@ -332,6 +334,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   /** The user closes the panel on show: Alfred's chat comes back if it was open under it. */
   function leavePanel(): void {
+    if (state.panel === "alfred") alfred.leaveQuestion();
     const covering = state.chatUnder ? state.panel : null;
     showPanel(covering && "alfred");
     if (covering) focus.to(back[covering]);
