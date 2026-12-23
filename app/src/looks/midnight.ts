@@ -1,5 +1,6 @@
 // The midnight look: markup only. Its CSS is app/static/looks/midnight.css. Every ticket is a notch
 // on the rim of a dial, and a light on the rim points at the selected one.
+
 import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
@@ -10,6 +11,8 @@ import {
   type Panel,
   type View,
 } from "../window/view.ts";
+import { changing, field, filedNews } from "./alfred-parts.ts";
+import { groupHeading } from "./group-parts.ts";
 import { dial, icon, light } from "./midnight-art.ts";
 import { page, sheet } from "./midnight-panels.ts";
 import { button } from "./midnight-parts.ts";
@@ -77,9 +80,10 @@ const group = (one: Group, view: View, act: Act): VNode =>
       ...{ key: one.category, class: "group", "aria-label": one.label },
       ...{ "data-testid": IDS.group, "data-category": one.category },
     },
-    h(
-      "h2",
-      { class: "head" },
+    groupHeading(
+      one,
+      "head",
+      act,
       h("span", { class: "count", "data-testid": IDS.groupCount }, one.count),
       h("span", null, one.label),
     ),
@@ -153,13 +157,10 @@ const bar = (all: View, act: Act): VNode => {
         h("span", { class: "dot", "aria-hidden": "true" }),
         "Alfred",
       ),
-    h("input", {
-      ...{ key: "input", "data-testid": IDS.input, type: "text", autocomplete: "off" },
-      ...{ "aria-label": "Tell Alfred what you want", placeholder: view.placeholder },
+    changing(all, act, "changing", icon("close")),
+    field(all, act, {
+      "aria-label": "Tell Alfred what you want",
       "aria-describedby": view.dictate.hint === null ? null : "midnight-dictate-hint",
-      value: view.text,
-      oninput: (event: Event) =>
-        act({ do: "type", text: (event.currentTarget as HTMLInputElement).value }),
     }),
     h(
       "button",
@@ -187,6 +188,7 @@ const bar = (all: View, act: Act): VNode => {
       },
       icon("sliders"),
     ),
+    filedNews(all, act, "filed-news"),
     view.dictate.hint !== null &&
       h(
         "p",

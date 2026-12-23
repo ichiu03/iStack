@@ -7,7 +7,8 @@ import type {
   DoneItem,
 } from "../../../engine/src/api.ts";
 import type { AlfredPart } from "./alfred.ts";
-import { modelLine, plainText } from "./core-names.ts";
+import { finished } from "./core-finished.ts";
+import { modelLine, plainProof, plainText } from "./core-names.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { hasNews, reportPanelView } from "./core-report-view.ts";
 import { buttons, stand } from "./core-stand.ts";
@@ -26,24 +27,36 @@ const CATEGORIES = Object.keys(LABELS) as Category[];
 
 const lastFirst = (a: BoardTicket, b: BoardTicket) => b.updated_at.localeCompare(a.updated_at);
 
-/** Every ticket in the order the window lists it: by category, then number; the last shipped first. */
-export function listed(board: Board | null): BoardTicket[] {
-  return CATEGORIES.flatMap((category) => {
+/** By category, then number; the last shipped first. */
+function inOrder(board: Board | null, categories: Category[]): BoardTicket[] {
+  return categories.flatMap((category) => {
     const tickets = board?.tickets.filter((one) => one.category === category) ?? [];
     return category === "shipped" ? tickets.sort(lastFirst) : tickets;
   });
 }
 
-/** The ticket on show: the user's choice, or the first when they made none or it is gone. */
+/**
+ * The categories as they are on screen. Midnight's are one list, where finished work would end up
+ * under everything that waits, so it goes first. The other looks show all four at once.
+ */
+function shownOrder({ board, look }: State): Category[] {
+  const done = look === "midnight" && board?.tickets.some((one) => one.category === "ready");
+  return done ? ["ready", ...CATEGORIES.filter((one) => one !== "ready")] : CATEGORIES;
+}
+
+/** Every ticket in the order the window lists it. */
+export const listed = (state: State): BoardTicket[] => inOrder(state.board, shownOrder(state));
+
+/** The ticket on show: the user's choice, or the one to say yes to first when it is none or gone. */
 export function selectedTicket({ board, selected }: State): BoardTicket | null {
-  const all = listed(board);
+  const all = inOrder(board, CATEGORIES);
   return all.find((one) => idOf(one) === selected) ?? all[0] ?? null;
 }
 
 function groups(state: State, now: number): Group[] {
-  const tickets = listed(state.board);
+  const tickets = listed(state);
   const on = selectedTicket(state);
-  return CATEGORIES.map((category) => {
+  return shownOrder(state).map((category) => {
     const cards = tickets
       .filter((one) => one.category === category)
       .map((one): Card => {
@@ -59,7 +72,8 @@ function groups(state: State, now: number): Group[] {
 /** What the PR's proof says of one criterion; anything not proven says so. */
 function verdict(found: CriterionEvidence | undefined): NonNullable<DoneRow["proof"]> {
   if (!found) return { state: "unproven", text: "Not proven: nothing names it as proven" };
-  if (found.status !== "proven") return { state: "unproven", text: `Not proven: ${found.why}` };
+  if (found.status !== "proven")
+    return { state: "unproven", text: `Not proven: ${plainProof(found.why)}` };
   const names = found.proof.map((one) => one.name).join(", ");
   return { state: "proved", text: names ? `Proved by ${names}` : "Proved" };
 }
@@ -67,7 +81,7 @@ function verdict(found: CriterionEvidence | undefined): NonNullable<DoneRow["pro
 function proofRow(read: ProofRead | null, id: string): DoneRow["proof"] {
   if (read?.page) return verdict(read.page.criteria.find((one) => one.id === id));
   if (read?.state === "failed")
-    return { state: "unproven", text: "Not proven: its proof couldn't be read" };
+    return { state: "unproven", text: "Not proven yet: iStack couldn't check it" };
   return { state: "loading", text: "Looking for proof…" };
 }
 
@@ -103,15 +117,16 @@ function why(ticket: BoardTicket, state: State): WhyView | null {
 }
 
 function ticketView(ticket: BoardTicket, state: State, now: number): TicketView {
-  const { because, latest, note, actions } = stand(ticket, state, now);
+  const said = stand(ticket, state, now);
+  const { because, calm = false, latest, note, spent = null, hasLog = false } = said;
   const { goal, reasoning, text } = ticket.brief; // the engine gives `text` when a section is missing
   return {
     ...{ id: idOf(ticket), number: `#${ticket.number}`, title: ticket.title },
     ...{ category: ticket.category, where: LABELS[ticket.category], goal, reasoning },
     ...{ done: doneRows(ticket, state), text },
-    agents: agentsOn(ticket),
-    ...{ because, latest, note, model: modelLine(ticket), why: why(ticket, state) },
-    ...{ actions: buttons(actions), busy: state.busy.has(idOf(ticket)) },
+    ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
+    ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
+    ...{ spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
   };
 }
 
@@ -156,13 +171,15 @@ function statusOf({ status, board, sync }: State): View["status"] {
 export function buildView(state: State, part: ReturnType<AlfredPart["view"]>, now: number): View {
   const ticket = selectedTicket(state);
   const title = ticket ? `#${ticket.number} log` : "Log";
+  const open = state.panel === "alfred";
   return {
     repo: state.board?.repo, // the last board stays when a later read fails
     ...{ look: state.look, status: statusOf(state), notice: noticeOf(state)?.notice ?? null },
     groups: groups(state, now),
     ticket: ticket && ticketView(ticket, state, now),
     panel: state.panel,
-    ...part,
+    // An open chat says itself what was filed.
+    ...{ alfred: part.alfred, bar: open ? { ...part.bar, filed: null } : part.bar },
     ...{ results: resultsView(state), settings: settingsView(state, now) },
     report: reportPanelView(state),
     log: state.panel === "log" ? { title, text: state.log } : null,

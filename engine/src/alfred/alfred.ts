@@ -5,6 +5,7 @@
 // holds where a request stands, so the window and the next engine read the same. See
 // docs/architecture.md, "Alfred".
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AlfredState, TicketKey } from "../api.ts";
@@ -19,7 +20,7 @@ import { fetchIssue, UNRESOLVABLE } from "../conductor/sync.ts";
 import { forRepo, type Gh, ghPath } from "../gh.ts";
 import { readRunLimits } from "../registry.ts";
 import { askClaude } from "../review/claude.ts";
-import { copyBranch } from "../review/clone.ts";
+import { copyBranch, tipOf } from "../review/clone.ts";
 import { ReviewFailure } from "../review/port.ts";
 import { readVoice } from "../settings.ts";
 import {
@@ -44,10 +45,11 @@ import {
   writeChange,
   written,
 } from "./filing.ts";
-import { clearFolder, newFolder, removeFolder } from "./leftovers.ts";
+import { clearFolder, keepOnly, newFolder, removeFolder } from "./leftovers.ts";
 import { brief, systemPrompt } from "./prompt.ts";
 import type { AlfredRequest, Base, Draft, Labels } from "./rows.ts";
 import { readRules } from "./rules.ts";
+import { listener } from "./speaking.ts";
 import { claudeFailure, dollars, log, orSay, Shown, scriptFailure, wordsOf } from "./words.ts";
 
 export const ALFRED_MODEL = "claude-opus-5-5";
@@ -62,6 +64,8 @@ const LEAST_USD = 0.05;
 const FILING_MS = 5 * 60_000;
 /** The longest message the user may send. */
 const MOST_TEXT = 20_000;
+/** How long the repo's files are kept for the answer to his question. */
+const KEPT_MS = 30 * 60_000;
 /** An answer that fails the checks goes back to him once. */
 const TRIES = 2;
 
@@ -105,7 +109,7 @@ type Running = { abort: AbortController; from: number; end: Promise<void> };
 type Hands = Pick<FilingRun, "gh" | "signal">;
 
 /** What a request keeps of its work once that has ended. */
-const ENDED = { work: null, pid: null, pid_started: null };
+const ENDED = { work: null, pid: null, pid_started: null, copy: null };
 
 const ACTIVE: readonly Phase[] = ["thinking", "asking", "drafted", "filing"];
 const CANCELLABLE: readonly Phase[] = ["thinking", "asking", "drafted", "failed"];
@@ -159,6 +163,10 @@ export class Alfred {
   readonly #running = new Map<string, Running>();
   /** Work that ended when the store couldn't be written, and how: written once it can be. */
   readonly #unsettled = new Map<string, (request: AlfredRequest) => Outcome>();
+  /** What he is saying in the work under way, by its id: only here, never in the store. */
+  readonly #speaking = new Map<string, string>();
+  /** The folder this engine keeps for the answer to his question, and what ends that. */
+  #kept: { dir: string; timer: NodeJS.Timeout } | null = null;
   #stopping = false;
 
   constructor(deps: AlfredDeps) {
@@ -181,7 +189,9 @@ export class Alfred {
   state(): AlfredState {
     return this.#withStore((store) => {
       const request = store.alfredRequest(this.#deps.repo);
-      return request ? view(request, store.alfredSpend(request.id).usd) : IDLE;
+      if (!request) return IDLE;
+      const speaking = this.#speaking.get(request.work ?? "");
+      return view(request, store.alfredSpend(request.id).usd, speaking);
     });
   }
 
@@ -199,7 +209,7 @@ export class Alfred {
   async start(): Promise<void> {
     try {
       const left = this.#withStore((store) => store.alfredRequest(this.#deps.repo));
-      if (!left || (!left.work && !left.dir) || this.#running.has(left.work ?? "")) return;
+      if (!left || this.#minds(left)) return;
       const how = this.#unsettled.get(left.work ?? "");
       if (left.work && how) {
         this.#settle(left.work, how);
@@ -208,6 +218,11 @@ export class Alfred {
     } catch (error) {
       log(error); // as for runs left open: never a reason for the engine not to start
     }
+  }
+
+  /** Whether nothing of a request is left over: no work and no folder, or this engine has them. */
+  #minds({ work, dir }: AlfredRequest): boolean {
+    return work ? this.#running.has(work) : !dir || dir === this.#kept?.dir;
   }
 
   /** Stops what is left of a request whose engine is gone, and ends its work. */
@@ -228,6 +243,7 @@ export class Alfred {
     this.#stopping = true;
     for (const { abort } of this.#running.values()) abort.abort();
     await this.idle();
+    if (this.#kept) await this.#drop(this.#kept.dir).catch(log);
   }
 
   /** Resolves once nothing is under way. */
@@ -347,7 +363,8 @@ export class Alfred {
       if (current?.id !== id) throw new Refusal(409, "that isn't Alfred's current request");
       const { phase } = current;
       const changing = phase === "thinking" && current.drafts.length > 0;
-      if (body.changing === true && !changing) return { was: null, now: current };
+      // Too late: he is done with it, and what came of it keeps its folder.
+      if (body.changing === true && !changing) return { was: null, now: null };
       if (!CANCELLABLE.includes(phase)) {
         throw new Refusal(409, `it is too late to cancel: ${phase}`);
       }
@@ -356,7 +373,8 @@ export class Alfred {
       return { was: current.work, now };
     });
     if (was) this.#running.get(was)?.abort.abort();
-    if (now.work) this.#begin(now, FILING_MS, (signal) => this.#tidy(now, signal));
+    else if (now?.dir) await this.#remove(now.id, now.dir);
+    if (now?.work) this.#begin(now, FILING_MS, (signal) => this.#tidy(now, signal));
     return this.state();
   }
 
@@ -395,7 +413,10 @@ export class Alfred {
       const made = next(store, current);
       if (!made) return null;
       const owner = { owner_pid: pid, owner_started: started };
-      const claimed = { ...made, ...owner, ...ENDED, work: randomUUID(), dir };
+      // The files kept while he waited for this answer are his again.
+      const kept = made.id === current?.id && current.copy && current.dir;
+      const place = kept ? { dir: kept, copy: current.copy } : { dir, copy: null };
+      const claimed = { ...made, ...owner, ...ENDED, work: randomUUID(), ...place };
       store.putAlfredRequest(claimed, this.#now().toISOString());
       return claimed;
     });
@@ -432,13 +453,21 @@ export class Alfred {
         this.#unsettled.delete(work);
       })
       .catch(log)
+      .then(() => this.#ended(work))
+      .catch(log)
       .finally(() => this.#running.delete(work));
     this.#running.set(work, { abort, from, end });
   }
 
+  /** Lets go of what a piece of work had here, and of files kept for an answer nobody will give. */
+  async #ended(work: string): Promise<void> {
+    this.#speaking.delete(work);
+    if (this.#kept && !this.#waits(this.#kept.dir)) await this.#drop(this.#kept.dir);
+  }
+
   /** Ends a piece of work as `how` says, unless the request has moved on without it (cancelled). */
   #settle(work: string, how: (request: AlfredRequest) => Outcome): void {
-    this.#update(work, (request) => ({ ...how(request), ...ENDED }));
+    this.#update(work, (request) => ({ ...ENDED, ...how(request) }));
   }
 
   /** Changes the request while `work` is still its work. */
@@ -486,25 +515,70 @@ export class Alfred {
     return ms >= most * ASKING_SHARE || usd - left >= usd * ASKING_SHARE;
   }
 
-  /** Does `work` in the request's private temp folder, removed after, with its processes noted. */
-  async #inTemp<T>(
+  /**
+   * Does `work` in the request's private temp folder, with its processes noted. The folder is
+   * removed after, unless the outcome keeps its `copy`.
+   */
+  async #inTemp(
     request: AlfredRequest,
     signal: AbortSignal,
-    work: (run: FilingRun) => Promise<T>,
-  ): Promise<T> {
+    work: (run: FilingRun) => Promise<Outcome>,
+  ): Promise<Outcome> {
     const dir = request.dir as string;
     const { started, noted } = this.#tracker(request.work as string);
     const { env, rulesDir } = this.#deps;
     const gh: Gh = (args, stop) => this.#deps.gh(args, stop, started);
-    await mkdir(dir, { mode: 0o700 });
+    let keep = false;
+    await mkdir(dir, { mode: 0o700, recursive: Boolean(request.copy) });
     try {
       const rules = await readRules(rulesDir);
-      return await work({ dir, rules, gh, env, signal, started });
+      const outcome = await work({ dir, rules, gh, env, signal, started });
+      keep = Boolean(outcome.copy);
+      return outcome;
     } finally {
       await noted();
-      await removeFolder(dir);
-      this.#gone(request.id, dir);
+      if (!keep) await this.#remove(request.id, dir);
     }
+  }
+
+  /** Keeps only the repo's files of `dir` for his next answer, for a while; whether it could. */
+  async #keep(dir: string): Promise<boolean> {
+    try {
+      await keepOnly(dir, "clone");
+    } catch (error) {
+      log(error);
+      return false;
+    }
+    clearTimeout(this.#kept?.timer);
+    const timer = setTimeout(() => this.#drop(dir).catch(log), KEPT_MS);
+    this.#kept = { dir, timer: timer.unref() };
+    return true;
+  }
+
+  /** Whether the request keeps `dir` for an answer. */
+  #waits(dir: string): boolean {
+    const now = this.#withStore((store) => store.alfredRequest(this.#deps.repo));
+    return now?.dir === dir && Boolean(now.copy);
+  }
+
+  /** Removes a folder kept for an answer, unless he is at work in it again. */
+  async #drop(dir: string): Promise<void> {
+    if (this.#kept?.dir === dir) {
+      clearTimeout(this.#kept.timer);
+      this.#kept = null;
+    }
+    const id = this.#transact((store, current) => {
+      if (current?.dir !== dir) return "";
+      if (current.work) return null;
+      store.putAlfredRequest({ ...current, copy: null }, this.#now().toISOString());
+      return current.id;
+    });
+    if (id !== null) await this.#remove(id, dir);
+  }
+
+  async #remove(id: string, dir: string): Promise<void> {
+    await removeFolder(dir);
+    this.#gone(id, dir);
   }
 
   /** Notes that a request's temp folder is removed; when it can't, a later engine looks in vain. */
@@ -522,32 +596,44 @@ export class Alfred {
   /** One answer from Alfred, checked: a question, or drafts the script would file. */
   #think(asked: AlfredRequest, signal: AbortSignal): Promise<Outcome> {
     return this.#inTemp(asked, signal, async (run) => {
-      const { request, clone } = await this.#read(asked, run);
+      const { request, clone, commit } = await this.#read(asked, run);
       const voice = (await readVoice(this.#deps.settingsFile)) === "on";
       const terms = { voice, revises: asked.revises !== null, folders: foldersOf(run.dir, clone) };
       const answer = await this.#answer(request, clone, terms, run);
-      return this.#said(request, answer);
+      const said = this.#said(request, answer);
+      const keep = said.phase === "asking" && !signal.aborted && (await this.#keep(run.dir));
+      return { ...said, copy: keep ? commit : null };
     });
   }
 
   /** What GitHub has now: the repo's default branch as files, and the ticket to change. */
   async #read(asked: AlfredRequest, run: FilingRun) {
-    const { dir, gh, signal } = run;
-    const { repo, env, url = `https://github.com/${repo}.git` } = this.#deps;
+    const { gh, signal } = run;
     const unread =
       "Alfred couldn't read the repo from GitHub. Is this Mac online, and gh signed in?";
-    const about = (await orSay(
-      unread,
-      gh(["api", `repos/${repo}`], signal).then((text) => JSON.parse(text)),
-    )) as { default_branch: string; private: boolean };
+    const reading = [
+      gh(["api", `repos/${this.#deps.repo}`], signal).then((text) => JSON.parse(text)),
+      this.#copy(asked.copy ?? null, run),
+    ] as const;
+    await Promise.allSettled(reading); // neither may still be at work once the folder goes
+    const [about, { clone, commit }] = await orSay(unread, Promise.all(reading));
     if (asked.tries > 0) await this.#noneFiled(asked, run);
     const base = asked.revises === null ? null : await this.#readBase(asked.revises, run);
-    // For a private repo git asks gh for its login, which a Finder-launched app's PATH doesn't have.
-    const gitEnv = { ...env, PATH: ghPath(env.PATH) };
-    const place = { url, dir, env: gitEnv, signal, branch: about.default_branch };
-    const clone = await orSay(unread, copyBranch(place));
     const risk = await readFile(join(clone, ".istack", "risk.yaml"), "utf8").catch(() => null);
-    return { request: { ...asked, base, risk, public_repo: !about.private }, clone };
+    const now = { ...asked, base, risk, public_repo: !about.private };
+    return { request: now, clone, commit };
+  }
+
+  /** The default branch as files: those the folder has of commit `had`, unless it has moved on. */
+  async #copy(had: string | null, { dir, signal }: FilingRun) {
+    const { repo, env, url = `https://github.com/${repo}.git` } = this.#deps;
+    // For a private repo git asks gh for its login, which a Finder-launched app's PATH doesn't have.
+    const place = { url, dir, env: { ...env, PATH: ghPath(env.PATH) }, signal };
+    const { branch, commit } = await tipOf(place);
+    const clone = join(dir, "clone");
+    if (had === commit && existsSync(clone)) return { clone, commit };
+    await removeFolder(clone);
+    return { clone: await copyBranch({ ...place, branch }), commit };
   }
 
   /** Turns down a change to drafts of which a filing that failed left one on GitHub after all. */
@@ -615,10 +701,12 @@ export class Alfred {
   async #ask(
     request: AlfredRequest,
     clone: string,
-    { voice, revises }: Omit<AnswerTerms, "last">,
+    { voice, revises, folders }: Omit<AnswerTerms, "last">,
     problem: string | null,
     { dir, rules, signal, started }: FilingRun,
   ): Promise<unknown> {
+    const work = request.work as string;
+    this.#speaking.delete(work); // what he said in an answer that couldn't be used
     const cap = await this.#cap();
     const cwd = join(dir, "desk"); // empty: nothing there loads as instructions
     await mkdir(cwd, { recursive: true, mode: 0o700 });
@@ -636,10 +724,12 @@ export class Alfred {
         ...{ model: ALFRED_MODEL, effort: ALFRED_EFFORT, env: workerEnv(env) },
         ...{ system: systemPrompt(rules, { voice, revises }) },
         stdin: brief(request, clone, { problem, limitNear: this.#limitNear(request, usd) }),
+        heard: listener(folders, (words) => this.#speaking.set(work, words)),
       });
       cost = answer.costUsd;
       return answer.raw;
     } catch (error) {
+      this.#speaking.delete(work);
       if (error instanceof ReviewFailure) cost = error.costUsd;
       throw signal.aborted ? error : claudeFailure(error);
     } finally {
@@ -855,11 +945,12 @@ export const IDLE: AlfredState = {
   ...{ version: null, filed: [], error: null, usd: 0, public_repo: true },
 };
 
-function view(request: AlfredRequest, usd: number): AlfredState {
+function view(request: AlfredRequest, usd: number, speaking: string | undefined): AlfredState {
   const { id, repo, phase, revises, messages, question, drafts, filed, error } = request;
   const shown: Draft[] = DRAFTS_SHOWN.includes(phase) ? drafts : [];
   return {
     ...{ phase, request: id, messages, error, usd, public_repo: request.public_repo },
+    ...(speaking && { speaking }),
     revises: revises === null ? null : { repo, number: revises },
     question: phase === "asking" ? question : null,
     drafts: shown.map((_, index) => shownDraft(request, index)),

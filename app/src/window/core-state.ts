@@ -60,6 +60,8 @@ export interface State {
   board: Board | null;
   /** The ticket the user chose, by `idOf`; the view falls back to the first when it is gone. */
   selected: string | null;
+  /** A ticket just filed: it is shown when the board first has it, unless that takes too long. */
+  arriving: { number: number; until: number } | null;
   panel: Panel | null;
   /** Alfred's chat was open when another panel took its place: it shows again when that is closed. */
   chatUnder: boolean;
@@ -94,7 +96,7 @@ export interface State {
 
 export const firstState = (): State => ({
   ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false },
-  chatUnder: false,
+  ...{ chatUnder: false, arriving: null },
   status: { state: "connecting", text: "Connecting to the engine…" },
   ...{
     held: new Map(),
@@ -177,6 +179,11 @@ export const refusal = (error: unknown): string | null =>
 
 export const REOPEN = "Quit and reopen iStack.";
 
+/** How the engine refuses what a ticket's state no longer allows (`onTicket`): with that state's name. */
+const MOVED_ON = /^ticket \S+ is \w+; only an? \w+ ticket /;
+
 /** Why the engine didn't do what the user asked: its own words, or that it is gone and what to do. */
-export const whyNot = (error: unknown): string =>
-  refusal(error) ?? `the engine isn't answering. ${REOPEN}`;
+export function whyNot(error: unknown): string {
+  const why = refusal(error) ?? `the engine isn't answering. ${REOPEN}`;
+  return MOVED_ON.test(why) ? "it has moved on since you last saw it. Look again." : why;
+}

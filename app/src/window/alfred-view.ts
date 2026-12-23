@@ -35,6 +35,8 @@ export interface Now {
   hint: string | null;
   /** These drafts have only just taken the place of others: File it waits. */
   unread: boolean;
+  /** He has just filed new tickets, or the user cancelled: the bar says so. */
+  news: boolean;
 }
 
 /** A message from the bar, as it was sent. */
@@ -81,7 +83,17 @@ export function barView(now: Now): BarView {
     busy: now.pending === "send" || now.pending === "file" || working(now),
     canSend: canSend(now),
     dictate: { label: "Dictate", hint: now.hint },
+    changing: changing(now),
+    filed: now.news && now.state ? news(now.state) : null,
   };
+}
+
+const news = (state: AlfredState) => ({ text: standing(state) ?? "", numbers: state.filed });
+
+/** The ticket the user's words go to: one just sent back, or the one his request is about. */
+function changing({ revising, state }: Now): string | null {
+  if (revising) return revising.number;
+  return state?.revises && cancellable(state) ? `#${state.revises.number}` : null;
 }
 
 function placeholder({ state, revising, next }: Now): string {
@@ -110,6 +122,7 @@ export function alfredView(now: Now): AlfredView {
     publicNote: publicNote(state),
     canFile: canFile(now),
     canCancel: canCancel(now),
+    filed: state?.filed ?? [],
   };
   if (revising) {
     // His own question, asked here: the engine hears of the change once the user has said it.
@@ -193,15 +206,20 @@ function partly(filed: number[], left: number): string {
   return `Filed so far: ${list(filed)}.${rest}`;
 }
 
-/** The conversation, ending with the open question if the engine's messages don't. */
+/**
+ * The conversation, ending with the open question if the engine's messages don't, or with what he is
+ * saying now. That is an element of its own, so what he said in the end is new to a screen reader.
+ */
 function messages(state: AlfredState | null): AlfredView["messages"] {
   if (!state) return [];
-  const { phase, question } = state;
+  const { phase, question, speaking } = state;
   const said = state.messages.map(({ from, text }) => ({ from, text }));
   const last = said.at(-1);
   const asked = last?.from === "alfred" && last.text.includes(question?.text ?? "");
   if (phase === "asking" && question && !asked) said.push({ from: "alfred", text: question.text });
-  return said.map((one, i) => ({ id: `${state.request}:${i}`, ...one }));
+  const shown = said.map((one, i) => ({ id: `${state.request}:${i}`, ...one }));
+  if (!speaking) return shown;
+  return [...shown, { id: `${state.request}:speaking`, from: "alfred", text: speaking }];
 }
 
 const drafts = (state: AlfredState | null): AlfredView["drafts"] =>

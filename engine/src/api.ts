@@ -356,7 +356,7 @@ export interface EvidencePage {
  * (it ended without one, or with an error); `killed` (past its hard time or dollar budget);
  * `orphaned` (the engine stopped or restarted mid-run); `unstarted` (claude never ran: no
  * clone, no `claude`); `superseded` (a fix run whose PR was merged, closed or pushed to while it
- * ran, so nothing of it was pushed). Only `failed` and `killed` count toward `max_failed_attempts`.
+ * ran, so nothing of it was pushed); `stopped` (by the user). Only `failed` and `killed` count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = [
   "running",
@@ -366,8 +366,25 @@ export const RUN_OUTCOMES = [
   "orphaned",
   "unstarted",
   "superseded",
+  "stopped",
 ] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
+
+/**
+ * How a ticket's last run ended when it ended without a pull request, for the user to try again or
+ * change the ticket. Runs from before they last put it through routing again don't count.
+ */
+export interface LastTry {
+  /** `failed` and `killed` count as failed runs; `stopped` is the user's own stop. */
+  outcome: RunOutcome;
+  /** Its failed runs so far. */
+  failures: number;
+  /** One plain sentence; the log has the run's own words. */
+  why: string;
+  usd: number;
+  /** The run's log file, as Attempt has it. */
+  log: string;
+}
 
 /** One run of a worker on a ticket: an attempt. Times are ISO strings. */
 export interface Attempt {
@@ -559,6 +576,10 @@ export interface BoardTicket extends RoutedTicket {
   /** While `approved`: its start; null when approving it didn't ask for one (conductorDispatch does). */
   start: StartView | null;
   run: BoardRun | null;
+  /** While it waits for the user after a run that opened no pull request; else left out. */
+  last_try?: LastTry;
+  /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
+  sent_back?: true;
   /** The PR its runs opened, if any. */
   pr: number | null;
   /**
@@ -638,6 +659,8 @@ export interface CatchUpStopped extends CatchUpTicket {
 export interface CatchUpWaiting extends CatchUpTicket {
   for: "yes" | "stopped" | "check" | "label" | "resume";
   why: string;
+  /** For `yes`: its last run ended without a pull request, and `why` says how. */
+  again?: boolean;
   /** For `check` and `label`: what the done check found wanting or flagged; else empty. */
   notes: string[];
   /** For `check` and `label`: why the engine hasn't merged it; else null. */
@@ -738,6 +761,12 @@ export interface AlfredState {
   revises: TicketKey | null;
   /** The conversation so far, oldest first. Plain, length-capped text. */
   messages: AlfredMessage[];
+  /**
+   * What he is saying while he is still `thinking`, as far as it is written: plain text that isn't
+   * in `messages` yet, changes as he writes and is gone once he answers, fails or is stopped. Never
+   * a draft's text. Left out when there is none.
+   */
+  speaking?: string;
   /** Set while `asking`. */
   question: AlfredQuestion | null;
   /** From `drafted` on; they stay while he changes them, with `version` null until he is done. */
@@ -832,13 +861,20 @@ export interface AlfredCancel {
  *   On others:
  *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`, its
  *     start cancelled
- *   - POST conductorRequeue {repo, number}: a `needs_user` ticket back to `new`, for routing again
+ *   - POST conductorRequeue {repo, number, undo?}: a `needs_user` ticket back to `new`, for routing
+ *     again, its failures forgotten. `undo: true` undoes a Send back instead: straight back to
+ *     `awaiting_approval`, its route and failures as they were; 409 when the user didn't send it back
  *   - POST conductorDispatch {repo, number}: starts a worker on an `approved` ticket, answering
  *     its Attempt once the run has started. 409 when the agent is at its concurrency, the day's
  *     spend has reached `daily_cap_usd`, or the ticket no longer fits its route (issue not open,
  *     agent off, labels changed, no budget), which also sends it back to `awaiting_approval`
  *     with the reason, or to `in_review` when the PR it was to fix merged or got new commits;
  *     503 when this engine runs no workers, or has the sandbox off
+ *   - POST conductorStop {repo, number}: ends the run of a `running` ticket, as `stopped`, and answers
+ *     once that is recorded: the ticket is back in `awaiting_approval`, its cost so far kept, nothing
+ *     pushed, no failure counted, and nothing starts it again but another approval. A second one waits
+ *     for the same end. A run already handing in its work ends as it would have. 409 when no run is
+ *     going, or another engine has it
  *   - POST conductorReviewAgain {repo, number}: a `needs_user` ticket back to `in_review`, its
  *     earlier reviews no longer counted; 409 unless its PR is open and reviews are on
  * - POST conductorResumeReviews {}: ReviewsState. Ends a pause of automatic reviews
@@ -889,6 +925,7 @@ export const ROUTES = {
   conductorSendBack: "/conductor/send-back",
   conductorUnapprove: "/conductor/unapprove",
   conductorDispatch: "/conductor/dispatch",
+  conductorStop: "/conductor/stop",
   conductorRuns: "/conductor/runs",
   evidence: "/evidence",
   alfred: "/alfred",

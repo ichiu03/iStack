@@ -63,8 +63,8 @@ process calls the engine.
 - `engine/src/alfred/`: Alfred, the intake agent, for the app. `alfred.ts` (`Alfred`: his requests,
   limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
-  `/alfred` skill's files), `leftovers.ts` (what a killed engine left), `words.ts` (failures in plain
-  words). See "Alfred" below.
+  `/alfred` skill's files), `leftovers.ts` (what a killed engine left), `speaking.ts` (his words
+  while he writes them), `words.ts` (failures in plain words). See "Alfred" below.
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`) and its overall numbers (`results`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -112,7 +112,7 @@ process calls the engine.
   behaviours per attempt), and `fake-attacks.ts` what a hostile one does to its clone and outbox;
   `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
   `alfred-world.ts` is Alfred's: an engine with him, his fake `claude` (`alfred-claude-cli.ts`) and a
-  GitHub in a file (`alfred-gh-cli.ts`).
+  GitHub in a file (`alfred-gh-cli.ts`); `alfred-writer.ts` is a `claude` that writes when the test says so.
   `practice.ts` opens a built version on sample data, for trying it by hand, with that version's
   own fakes.
   `test-support/github-fake.ts`: the fake GitHub, in process (`fakeGh`) or as a `gh` command on
@@ -177,6 +177,33 @@ process calls the engine.
     (`results` in `ledger/report.ts`) gives the numbers behind the report's Overall row, which the
     report formats, so they can't differ. A merge moves the ticket but doesn't mark the ledger
     (`pnpm ledger mark` does), so the two counts can differ until it is marked.
+  - `last_try` (`conductor/last-try.ts`): how the last counted run of a ticket that waits for the
+    user ended, when it left no PR: its outcome, how many runs failed, one plain sentence on why,
+    what it cost and its log. The window marks the ticket ("Failed once", "You stopped it") and its
+    Approve reads "Try again". It has one too when it came to the user as its run ended: its runs
+    failed too often, or nothing can take the retry (no agent it may go to is on, its labels make it
+    too big or leave it no size by now, or no rule matches). `reason` is plain then (`plainReason`):
+    "It failed twice, so it came back to you.", "No agent can take it now.", "It is too big for one
+    run now: split it." The `reason` of a retry that an agent takes, which the window shows as why
+    this model once it is approved, is "Another try: " and the route's facts, without how the run
+    before ended. The stored reasons are as they were.
+    The sentences are made from the reasons `judge` (`run.ts`) writes (`plainWhy`), so a new one there
+    needs its sentence. A denied action is given as why only of a run that ended by itself without
+    asking for its PR; one that crashed "ended with an error".
+  - Errors reach the window as sentences: a gh command that failed goes through `errorWords`
+    (`gh-words.ts`) in the 500 answer and on a start that is retried, and an engine that doesn't
+    answer through the window's `whyNot`. The raw text is in the engine's log. What the reviewer, gh or
+    git said of a review that waits, didn't complete or paused them all is put in words as the board
+    is read (`reviewWords`, `conductor/review-words.ts`); the store and `GET /conductor/runs` keep it.
+    A refusal that names a ticket's state (`onTicket`) reads "it has moved on" in the window, and a
+    running ticket's line is "Finishing up" once the engine logs how it closes the run (`CLOSING`,
+    `core-stand.ts`): a new closing line there needs its pattern.
+  - Order: Needs your yes, Working, Ready to check, Shipped. Midnight's groups are one list, so there
+    Ready to check comes first while it has tickets (`shownOrder` in `core-view.ts`); J and K follow
+    what is on screen, and what opens by itself is still the first that needs a yes. A group's heading
+    is a button to its first ticket (`looks/group-parts.ts`), or plain text while it has none.
+  - A ticket that is ready to check says what was done (`core-finished.ts`): its PR's title, and
+    whether its checks and review passed or what isn't proven, from the proof page the window reads.
   - The look: `GET`/`PUT /settings/look`.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
@@ -281,12 +308,12 @@ process calls the engine.
 - Approval view: `app/static/index.html`, `app/src/approvals.ts`, `app/src/inspector.ts`,
   `engine/src/server.ts`
   (`GET /conductor/queue`; `POST /conductor/approve`, `/unapprove`, `/reassign`, `/effort`,
-  `/send-back`, `/requeue`, `/review-again`), `engine/src/conductor/approval.ts`. Sync runs sync then route.
+  `/send-back`, `/requeue`, `/review-again`, `/stop`), `engine/src/conductor/approval.ts`. Sync runs sync then route.
   Tickets show as cards along the line's stations (Needs a yes, Approved, Running, In review)
   with Needs you as a siding; each card keeps its own controls, so the inspector holds no
   buttons (two buttons with one name would break the e2e locators). Keys: J/K move the
   selection, A and S click the selected card's Approve or Send back, Z undoes the last approve
-  (un-approve), send back (requeue, then sync) or un-approve (approve at the queue's version);
+  (un-approve), send back (requeue with `undo`, then sync) or un-approve (approve at the queue's version);
   none act while focus is in a field, Settings, Evidence or the Ledger.
 - Runs: the approval view's Run button (`POST /conductor/dispatch`), its Running and In review
   lists with each run's log (`GET /conductor/runs`, polled every 2 s while a run goes),
@@ -629,11 +656,13 @@ process calls the engine.
   ticket has one with an agent; a `needs_user` one has only the reason; `new` has none.
   `labels` (migration 4, never in the API) holds the ticket's type, risk, size and complexity as
   they were when the route was decided (`json_object`), so a route pass can tell they changed.
+- `sent_back` (made when missing, like `agent_names`): the route, labels included, a ticket had when the
+  user last sent it back, for undoing that.
 - `attempts` (migration 5), one per run, keyed by `(repo, number, attempt)`: agent, model,
   effort, `minutes` and `usd_budget` (the soft budget), branch, worktree, log, session (Claude
   Code's session id), pid, `owner_pid` and `owner_started` (the engine that started it),
   `started_at`, `ended_at`, `outcome` (`running`, `pr`, `failed`, `killed`, `orphaned`,
-  `unstarted` or `superseded`), `fix_pr` (migration 6: the PR a fix run continues), `reason`, `pr`, `usd` (live while it runs, then final), and `counted` (0 once the
+  `unstarted`, `stopped` or `superseded`), `fix_pr` (migration 6: the PR a fix run continues), `reason`, `pr`, `usd` (live while it runs, then final), and `counted` (0 once the
   ticket is requeued, so its failures start again from zero).
 - `bodies` (migration 5), one per ticket: its issue body's sha256 `hash` and `excerpt` as last
   synced, and the hash the user `approved`. Migration 6 adds `text` and `approved_text`, the bodies
@@ -711,7 +740,10 @@ process calls the engine.
     withdrawn the same way. `running` and `in_review` tickets keep their state.
   - Requeue (`requeue`, `POST /conductor/requeue`): the only way from `needs_user` back to `new`,
     dropping the route and setting the ticket's attempts uncounted. The app's Requeue button calls it, then syncs and routes. Sync never
-    changes `state`, so relabelling alone doesn't requeue.
+    changes `state`, so relabelling alone doesn't requeue. With `undo: true` it undoes a Send back
+    instead (`undoSendBack`): straight back to `awaiting_approval` with the route kept in `sent_back`,
+    its effort and its counted attempts as they were. The window does that for every ticket the board
+    marks `sent_back`, so one that failed before still says so.
 - Approval (`approval.ts`): `GET /conductor/queue` lists the repo's `awaiting_approval`,
   `approved` and `needs_user` tickets with their routes, and the `choices` a ticket may be
   reassigned to: each model of each agent that can take work (on, with an adapter). Each waiting
@@ -729,7 +761,8 @@ process calls the engine.
     moves an `approved` ticket back to `awaiting_approval`, route unchanged, any start of it cancelled. Reassign takes an agent and a model key, refused (400) unless it is
     one of the choices; effort is low, medium or high only. Both keep the state and append to the
     reason ("reassigned by the user to claude-code/hard_design", "effort high, set by the user").
-    Send back moves to `needs_user` with the reason "sent back by the user; it was: …".
+    Send back moves to `needs_user` with the reason "sent back by the user; it was: …". The report
+    lists such a ticket under what waits, never under "Stopped or failed".
   - An approved ticket waits in `approved` until the user presses Run, unless its approval asked to
     start the work (`start: true`; see "Runs", Starts).
 - States (`TICKET_STATES` in `api.ts`, moves in `TRANSITIONS`; phase 1 only creates `new`):
@@ -749,12 +782,15 @@ process calls the engine.
   | `awaiting_approval` | `in_review` | the PR it would fix merged or got commits its review never saw, or CI, whose failure asked for the fix, now passes |
   | `needs_user` | `in_review` | the user's Review again, while its PR is open; or its PR merged (then `merged`, in one transaction) |
   | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, at high effort after a failed or killed run (4) |
+  | `running` | `awaiting_approval` | the user's Stop (4) |
   | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
+  | `running` | `needs_user` | a run that ended without a PR, the user's Stop included, when no agent can take the retry (4) |
   | `in_review` | `merged` | the review watch saw its PR merged, or the engine merged it itself |
+  | `needs_user` | `awaiting_approval` | the user's Send back is undone, its route as it was |
   | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
 
   - `merged` is final. On engine restart, an orphaned `running` ticket goes back for approval;
-    an orphaned or unstarted run doesn't count toward `max_failed_attempts`.
+    an orphaned, unstarted or stopped run doesn't count toward `max_failed_attempts`.
   - `approved` → `needs_user` (through `awaiting_approval`, in one transaction): Run on an issue
     filed by someone other than the repo's owner or gh's login (4).
   - `github` is separate from `state`, and sync never changes `state`. Routing acts on it: a `new`
@@ -959,6 +995,11 @@ process calls the engine.
   claude's whole process tree by parent pid first (Claude Code starts each Bash command in a
   process group of its own, so the group alone misses them), sends each process and group
   SIGTERM, then SIGKILL after 10 s.
+- The user's Stop (`POST /conductor/stop`, `RunConductor.stopRun`) ends a run the same way, and
+  answers once its end is recorded: outcome `stopped`, which isn't a failure, with what it cost.
+  Nothing is pushed and the ticket waits for a yes again, or goes to `needs_user` when no agent can
+  take it. A run already handing in its PR is let
+  finish, and a second Stop waits for the same end. 409 when nothing runs, or another engine's does.
 - End: the engine claims the attempt's end in the store first (so only one engine writes its
   ledger row), then the ledger row, then moves the ticket only if it is still `running` (the
   user may have moved it). It asks `gh pr list --head <branch> --state all` and takes only a PR
@@ -967,7 +1008,7 @@ process calls the engine.
   `pr` is its outcome after a clean exit. Otherwise the outcome is `failed` (non-zero exit, an
   error result, no PR asked for, or the PR couldn't be opened), `killed`, `orphaned` or
   `unstarted` (it couldn't start: GitHub unreachable, no `claude`), its reason naming any denied
-  action. Only `failed` and `killed` count toward `max_failed_attempts`. The ticket reroutes to
+  action; `stopped` by the user comes before all of these. Only `failed` and `killed` count toward `max_failed_attempts`. The ticket reroutes to
   `awaiting_approval` for the user to approve again, at effort high only after a counted
   failure; the attempt that reaches `max_failed_attempts` sends it to `needs_user` with no
   agent, and the engine labels the issue `status:needs-user` (`gh issue edit --add-label`; a
@@ -1221,7 +1262,9 @@ process calls the engine.
   review's notes and the `merges` row, and `stale` says so. It is made without `agents.yaml` too.
 - While reviews are paused, a PR that needs one waits for the user (`for: "resume"`).
 - All its text goes through `scrub`: nothing shaped like a secret, nor this Mac's home folder. What iStack
-  or a run said also goes through `told`: no local path, raw gh error, or agent or model id. Text from
+  or a run said also goes through `told`: no local path, raw gh error, or agent or model id. A failed
+  run's reason is the board's sentence (`plainWhy`); only one the engine doesn't write itself, such as
+  another adapter's, is told in its own words, and not if it holds a failed command or a denied action. Text from
   GitHub, such as a title, keeps its paths: it is public. The routes' errors are plain too (`plainly`).
 
 ## Alfred
@@ -1251,7 +1294,18 @@ process calls the engine.
 - He runs as the reviewer does (`askClaude`, `reviewArgs`: Read, Glob and Grep only; same settings
   and denials), with `ANSWER_SCHEMA`, from an empty folder, with a copy of the default branch
   (`copyBranch`) added; the environment is the worker's allowlist (`workerEnv`). The conversation,
-  his drafts and an issue's text go on stdin as JSON.
+  his drafts and an issue's text go on stdin as JSON. Each message is a new claude process with no
+  session: resuming one keeps transcripts under `~/.claude` and counts its cost from the start.
+- His words show while he writes them (`AlfredState.speaking`, `speaking.ts`): `askClaude` with `heard`
+  has claude stream, and the window shows the one line he says before he reads, then his question or
+  `say`. Never a draft: the answer is read only from its start up to those. The word being written is
+  held back and the secret scan runs over the rest each time, so no part of a token shows. They are
+  only in this engine's memory, by the piece of work, so they go with it: cancel, failure, a second
+  try, a restart. The window marks the talk `aria-busy` meanwhile, so a screen reader reads the end.
+- While his question waits, his temp folder keeps the repo's files (`copy` in the row: their commit),
+  so the next answer doesn't fetch them again unless the default branch moved (`tipOf`). They go when
+  he drafts, fails or is cancelled, when the engine stops, after half an hour, or at the next
+  engine's start.
 - Limits (`LIMITS`): 10 minutes of his work and $3 over the whole request, questions and changes
   included. Once half of either is used (`ASKING_SHARE`), the brief tells him to draft with stated
   assumptions instead of asking. Each run gets the dollars left as `--max-budget-usd`. A run is charged its whole budget
@@ -1289,6 +1343,51 @@ process calls the engine.
 - The packaged app: his rules are inside `app.asar`, where only the engine's `node:fs` can read. The
   rules go in the system prompt as text, and the script is written out before bash runs it. A new
   rules file goes in `RULE_FILES` and in electron-builder's `files`.
+
+### Alfred in the window
+- `app/src/window/alfred.ts` holds the bar and the chat, `alfred-view.ts` what they show, and
+  `app/src/looks/alfred-parts.ts` the markup the looks share: the field, the "Changing #12" chip and
+  the buttons to filed tickets.
+- Send back stops the ticket at once, then asks what to change in it. While words in the bar go to a
+  ticket (that question, or a request that `revises` one) the chip names it, with the chat open or not.
+- The question ends when the user cancels, closes the chat, presses the chip's x or selects another
+  ticket. Send back is then undone by itself, as by Undo (requeue with `undo`); a refusal shows, and the
+  ticket stays stopped with its own buttons. Two exceptions: Escape ends the question but leaves the
+  ticket stopped with its Undo (`e2e/tickets.spec.ts` holds it to that), and a change whose answer
+  was lost isn't undone, as Alfred may be at it.
+- A ticket sent back and left isn't marked as a problem, in the list or on its page (`calm`): once the
+  Undo time is over it offers "Put it back" (the `tryAgain` action, which undoes the Send back) and
+  "Say what to change" (`change`).
+- After Send, a choice, File it, Cancel and the chip's x the caret goes back to the field: the pressed
+  button is often gone, and the next key would press another.
+- When new tickets are filed the chat closes, the bar names them for 10 seconds, and the first is
+  selected once the board has it, unless that takes over 30 seconds, the user selected a ticket since
+  File it, the chat isn't the panel on show any more, or Alfred asks about one. A and S wait a second
+  then. The bar stops naming them at the next press on a ticket, too. After a change to a ticket the chat
+  stays open (`e2e/alfred.spec.ts` closes it by hand).
+- A and S do nothing under an open chat, so it doesn't stay open once a request is over. A cancel closes
+  it as the words go back, and the bar says "Cancelled." for 10 seconds; a pick of a ticket (a card, a
+  group's heading, J and K) closes one whose request is filed or cancelled. It stays while it says that
+  part of a cancelled request is on GitHub, or while a question about a ticket is about to follow.
+- Words are given back: Cancel, the chip's x, Undo and Try again put what the user typed for that
+  request (not the choices pressed) in the bar, above what is there; while the bar asks about another
+  ticket, they wait with what was set aside. Not when part of the request is filed. Two exceptions,
+  which `app/test/alfred.test.ts` (C12) holds: Cancel on the question drops what was typed since when
+  something was set aside before it, and what was set aside is back as soon as the change is sent.
+- What isn't sent is kept in `unsent-words` beside the settings file (`app/src/unsent.ts`, mode 0600,
+  swapped in whole) and comes back when the app opens; one that can't be read is set aside as
+  `unsent-words.unread`. Not in `localStorage`, as every build and test of the app shares one Electron
+  profile.
+- Drafts open at the first one, under what Alfred says of them. While he changes them the chat goes to
+  the change asked for, then to his words as they come.
+- The field is a `<textarea>` that grows to six lines by `field-sizing`, but only while the bar has the
+  keyboard: else it is one line that shows how the words begin (`fitBar` in `core-focus.ts`,
+  `data-short-bar`), so it covers no button. The bar doesn't change while the mouse button is down, so
+  what the user presses stays under the pointer until its click.
+- The core sets `--bar-more`, how much taller the bar is than with one line: the panels over it, and
+  Kitchen's and Midnight's ticket, end that much higher. Arcade's ticket and report, which the bar lies
+  over, get that much more room at their end. The chip stands on a line of its own over long words
+  (`data-over`) in a tall bar.
 
 ## Invariants and boundaries
 - Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the

@@ -66,17 +66,24 @@ export interface IstackBridge extends AlfredBridge {
   reassign(key: TicketKey, agent: string, model: string): Promise<RoutedTicket>;
   setTicketEffort(key: TicketKey, effort: Effort): Promise<RoutedTicket>;
   sendBack(key: TicketKey): Promise<RoutedTicket>;
-  requeue(key: TicketKey): Promise<RoutedTicket>;
+  /** With `undo`, a ticket the user sent back is as it was before; else it is routed anew. */
+  requeue(key: TicketKey, undo?: boolean): Promise<RoutedTicket>;
   /** Sends a stopped ticket back for another AI review of its open PR. */
   reviewAgain(key: TicketKey): Promise<RoutedTicket>;
   /** Starts a worker on an approved ticket that has no start of its own. */
   dispatch(key: TicketKey): Promise<void>;
+  /** Stops the run going on a ticket; answers once that has ended, which can take a while. */
+  stop(key: TicketKey): Promise<RoutedTicket>;
   /** Ends a pause of automatic reviews. */
   resumeReviews(): Promise<ReviewsState>;
   /** The done check on PR `pr` of the engine's repo. */
   evidence(pr: number): Promise<EvidencePage>;
   /** The end of the log of the ticket's last run, as the last board read has it. */
   log(key: TicketKey): Promise<string>;
+  /** The words typed to Alfred and not sent when the app last ran; "" for none. */
+  unsent(): Promise<string>;
+  /** Keeps them on this Mac for the next time (unsent.ts). */
+  keepUnsent(text: string): Promise<void>;
 }
 
 /** IPC channels between preload and main, one per bridge method but for the ticket decisions. */
@@ -106,4 +113,6 @@ export type Channel =
   | "evidence:get"
   | "alfred:get"
   | "alfred:write"
-  | "alfred:dictate";
+  | "alfred:dictate"
+  | "unsent:get"
+  | "unsent:keep";

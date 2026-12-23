@@ -18,6 +18,53 @@ input {
   font: inherit;
 }
 
+/* A group's heading that goes to its first ticket: looks like the heading, and answers the pointer. */
+.jump {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.jump:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
+/* A ticket's chip stands beside a few words, and over longer ones, which then have the bar's width. */
+:root:not([data-short-bar]) [data-testid="bar"]:has(> [data-over]) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+:root:not([data-short-bar]) [data-testid="bar"] > [data-over] {
+  order: -2;
+}
+:root:not([data-short-bar]) [data-testid="bar"]:has(> [data-over])::before {
+  content: "";
+  order: -1;
+  flex: 0 0 100%;
+}
+/* Without the keyboard the bar is one line tall, and shows how its words begin. */
+[data-short-bar] [data-testid="bar"] [data-testid="bar-input"] {
+  overflow: hidden;
+  field-sizing: fixed;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A hint that wrapped would make an empty bar two lines tall. */
+[data-testid="bar-input"]::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

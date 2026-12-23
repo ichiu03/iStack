@@ -12,6 +12,7 @@ import {
   type SettingsView,
   type View,
 } from "../window/view.ts";
+import { withTickets } from "./alfred-parts.ts";
 import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
 import { nameForm } from "./name-form.ts";
@@ -240,13 +241,13 @@ const talk = ({ messages }: AlfredView): VNode[] => {
 };
 
 /** What he is doing, and what went wrong. */
-const news = ({ phase, status, error }: AlfredView): Child[] => [
+const news = ({ phase, status, error, filed = [] }: AlfredView, act: Act): Child[] => [
   status !== null &&
     h(
       "div",
       { key: "status", class: "alfred-status" },
       (phase === "thinking" || phase === "filing") && icon("spin"),
-      h("p", { "data-testid": IDS.alfredStatus }, status),
+      h("p", { "data-testid": IDS.alfredStatus }, withTickets(status, filed, act)),
     ),
   error !== null &&
     h("p", { key: "error", "data-testid": IDS.alfredError, class: "wrong", role: "alert" }, error),
@@ -288,7 +289,7 @@ const alfred = (view: AlfredView, act: Act): VNode => {
         { class: "talk" },
         talk(view),
         view.drafts.map(draft),
-        !view.drafts.length && news(view),
+        !view.drafts.length && news(view, act),
         view.choices.length > 0 &&
           h(
             "div",
@@ -307,7 +308,7 @@ const alfred = (view: AlfredView, act: Act): VNode => {
     ),
     // Long drafts would push it out of sight, so it stays under them.
     view.drafts.length > 0 &&
-      h("div", { key: "news", class: "news", "aria-live": "polite" }, news(view)),
+      h("div", { key: "news", class: "news", "aria-live": "polite" }, news(view, act)),
     alfredFoot(view, act),
   );
 };

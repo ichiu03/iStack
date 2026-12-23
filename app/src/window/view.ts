@@ -16,6 +16,8 @@ export type Act = (intent: Intent) => void;
 
 export type Intent =
   | { do: "select"; ticket: string }
+  /** Goes to a group's first ticket. */
+  | { do: "openGroup"; category: Category }
   /** Opens a panel, or closes it when it is the open one; null closes any. */
   | { do: "panel"; panel: Panel | null }
   /** On the selected ticket: one of its `actions`. */
@@ -55,7 +57,11 @@ export type Intent =
   | { do: "dictate" }
   | { do: "answer"; choice: string }
   | { do: "file" }
-  | { do: "cancelAlfred" };
+  | { do: "cancelAlfred" }
+  /** The chip's x: what is typed next is no longer about the ticket it names. */
+  | { do: "leaveChange" }
+  /** Leaves the chat for a ticket he filed. */
+  | { do: "showFiled"; number: number };
 
 /** What the core does for each intent. */
 export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
@@ -63,7 +69,15 @@ export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K 
 export type Panel = "alfred" | "results" | "settings" | "log" | "report";
 
 export type TicketAction =
-  "approve" | "sendBack" | "undo" | "run" | "tryAgain" | "reviewAgain" | "openPr";
+  | "approve"
+  | "sendBack"
+  | "undo"
+  | "run"
+  | "stop"
+  | "tryAgain"
+  | "change"
+  | "reviewAgain"
+  | "openPr";
 
 export interface View {
   look: Look;
@@ -124,8 +138,12 @@ export interface TicketView {
   done: DoneRow[];
   /** The issue's own text, whenever any of the three sections is missing; else null. */
   text: string | null;
+  /** On finished work: what was done, and how far its checks, review and proof got. */
+  finished?: string | null;
   /** Why it stopped, or what it waits for; null otherwise. */
   because: string | null;
+  /** `because` is the user's own doing, so it is said as a note, not as a problem. */
+  calm?: boolean;
   /** "Opus 5.5, low effort"; null when no model is chosen. */
   model: string | null;
   why: WhyView | null;
@@ -133,6 +151,10 @@ export interface TicketView {
   agents: AgentView[];
   /** The latest log line while it works; null otherwise. The full log is `openLog`. */
   latest: string | null;
+  /** While it works: "4 min, $0.80 so far". */
+  spent?: string | null;
+  /** Its last run is over but has a log to read: `openLog` stands beside `because`. */
+  hasLog?: boolean;
   /** Its buttons in order, the main one first; empty while there is nothing to press. */
   actions: ActionButton[];
   /** What just happened ("Approved. Starts in 6 seconds."), shown beside its Undo action. */
@@ -189,6 +211,13 @@ export interface BarView {
   canSend: boolean;
   /** Its button's accessible name, and what to press instead when a button can't start dictation. */
   dictate: { label: string; hint: string | null };
+  /** "#12": the ticket that what is typed now goes to change; null or left out for none. */
+  changing?: string | null;
+  /**
+   * For a while after the chat closed by itself: the new tickets, or that the request is cancelled.
+   * Null or left out for none.
+   */
+  filed?: { text: string; numbers: number[] } | null;
 }
 
 export interface AlfredView {
@@ -206,6 +235,8 @@ export interface AlfredView {
   /** "This repo is public: anyone can read these tickets."; null when it isn't. */
   publicNote: string | null;
   canCancel: boolean;
+  /** The tickets he filed or changed: their numbers in `status` are buttons to them. */
+  filed?: number[];
 }
 
 export interface DraftView {
@@ -338,6 +369,7 @@ export const IDS = {
   noticeAction: "notice-action",
   /** One per group, with `data-category`; holds its label, `groupCount` and its cards. */
   group: "group",
+  groupJump: "group-jump",
   groupCount: "group-count",
   /** A button, one per card, with `data-ticket` (Card.id) and `aria-current="true"` when selected. */
   card: "card",
@@ -352,6 +384,7 @@ export const IDS = {
   /** One per done item, with `data-proof`: the proof's state, or "none". */
   done: "ticket-done",
   text: "ticket-text",
+  finished: "ticket-finished",
   because: "ticket-because",
   model: "ticket-model",
   /** A button with `aria-expanded`; `whyText`, `choice` and `effort` exist only while it is open. */
@@ -363,6 +396,8 @@ export const IDS = {
   /** One per agent, with `data-id`, its role; its label, then its name. */
   ticketAgent: "ticket-agent",
   latest: "ticket-latest",
+  /** Beside `latest`: the time and money so far. */
+  spent: "ticket-spent",
   openLog: "open-log",
   openIssue: "open-issue",
   /** One per action, with `data-action`. */
@@ -373,11 +408,18 @@ export const IDS = {
   panel: "panel",
   panelClose: "panel-close",
   logText: "log-text",
-  /** The bar: a <form> whose submit sends; the input is a one-line <input>. */
+  /**
+   * The bar: a <form> whose submit sends. Its input is a <textarea> in which Enter sends; it grows with
+   * its text to six lines, and the panels over the bar make room by `--bar-more` (core-focus.ts).
+   */
   bar: "bar",
   input: "bar-input",
   dictate: "bar-dictate",
   dictateHint: "bar-dictate-hint",
+  /** In the bar, always in sight while what is typed goes to a ticket: "Changing #12". */
+  changing: "bar-changing",
+  /** On it: a button that leaves that ticket. */
+  leaveChange: "bar-changing-leave",
   /** Beside the microphone; `aria-expanded`. */
   openSettings: "bar-settings",
   send: "bar-send",
@@ -390,7 +432,10 @@ export const IDS = {
   /** Reopens Alfred's panel; shown whenever his phase isn't "idle". */
   openAlfred: "open-alfred",
   message: "alfred-message",
+  /** In the panel; and by the bar, with the panel closed, while the bar has `filed`. */
   alfredStatus: "alfred-status",
+  /** In it, with `data-id`: a button to a ticket he filed. */
+  filedTicket: "alfred-filed-ticket",
   answer: "alfred-choice",
   draft: "alfred-draft",
   alfredError: "alfred-error",

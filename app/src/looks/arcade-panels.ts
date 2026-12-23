@@ -16,6 +16,7 @@ import {
   type SettingsView,
   type View,
 } from "../window/view.ts";
+import { changing, field, filedNews, withTickets } from "./alfred-parts.ts";
 import { alfredFace, box, icon } from "./arcade-art.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
@@ -293,7 +294,7 @@ function alfred(view: AlfredView, act: Act): VNode {
   );
 }
 
-function talk({ messages, status, error, choices }: AlfredView, act: Act): VNode {
+function talk({ messages, status, error, choices, filed = [] }: AlfredView, act: Act): VNode {
   return h(
     "div",
     { class: "arc-talk" },
@@ -324,7 +325,7 @@ function talk({ messages, status, error, choices }: AlfredView, act: Act): VNode
             role: "status",
             "data-testid": IDS.alfredStatus,
           },
-          status,
+          withTickets(status, filed, act),
         ),
       error &&
         h(
@@ -440,18 +441,12 @@ export function bar(all: View, act: Act): VNode {
           phase === "thinking" || phase === "filing" ? "arc-head-shot arc-bob" : "arc-head-shot",
         ),
       ),
-    h("input", {
-      key: "input",
-      type: "text",
+    changing(all, act, "arc-changing", icon("close")),
+    filedNews(all, act, "arc-filed"),
+    field(all, act, {
       class: "arc-input",
-      value: view.text,
-      placeholder: view.placeholder,
-      autocomplete: "off",
       "aria-label": "Message to Alfred",
       "aria-describedby": hint ? "arc-dictate-hint" : null,
-      "data-testid": IDS.input,
-      oninput: (event: Event) =>
-        act({ do: "type", text: (event.target as HTMLInputElement).value }),
     }),
     hint &&
       h(

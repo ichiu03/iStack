@@ -5,8 +5,8 @@
 import { createWriteStream, type WriteStream } from "node:fs";
 import { chmod, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import type { Attempt, RoutedTicket, RunOutcome } from "../api.ts";
+import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
+import type { Attempt, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { type AttemptRow, appendLine, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
@@ -77,6 +77,9 @@ const TIMING = {
 /** How often gh is asked for a run's PR to scan before the run fails for want of it. */
 const SCAN_TRIES = 3;
 
+/** How a run ends that was stopped: past its budget, with its engine, or by the user. */
+type StopOutcome = Extract<RunOutcome, "killed" | "orphaned" | "stopped">;
+
 /** What the supervisor learns about a run while it goes. */
 interface Live {
   attempt: Attempt;
@@ -89,7 +92,11 @@ interface Live {
   /** `hard_multiplier` when the run started. */
   hard: number;
   /** Why the supervisor stopped it, if it did. */
-  stopped?: { outcome: Extract<RunOutcome, "killed" | "orphaned">; why: string };
+  stopped?: { outcome: StopOutcome; why: string };
+  /** Its work is being handed in: too late for the user to stop it. */
+  handingIn?: boolean;
+  /** Settles once its end is recorded. */
+  over: PromiseWithResolvers<void>;
   /** Why the engine couldn't open the PR the run asked for. */
   prError?: string;
   /** The review it answers, for a fix run. */
@@ -210,7 +217,8 @@ export class Runner {
   }
 
   #newLive(attempt: Attempt, title: string): Live {
-    return { attempt, title, usd: 0, hard: 1, started: Date.now() };
+    const over = Promise.withResolvers<void>();
+    return { attempt, title, usd: 0, hard: 1, started: Date.now(), over };
   }
 
   /** Opens the run's log, private to the user. */
@@ -343,11 +351,28 @@ export class Runner {
    * as Claude Code's pre-install, and never starts its agent), or, before it has one, by noting it
    * for `start` to see. Resolves once the stop is sent.
    */
-  async stop(live: Live, outcome: "killed" | "orphaned", why: string): Promise<void> {
+  async stop(live: Live, outcome: StopOutcome, why: string): Promise<void> {
     if (live.stopped) return;
     live.stopped = { outcome, why };
     this.#write(live, `stopping: ${why}`);
     await live.work?.stop();
+  }
+
+  /**
+   * The user's stop of a ticket's run: resolves once its end is recorded. False when this engine has
+   * no run going on it. A run already handing in its work is left to end by itself.
+   */
+  async stopRun({ repo, number }: TicketKey): Promise<boolean> {
+    const going = () =>
+      [...this.live.values()].find(
+        ({ attempt }) => attempt.repo === repo && attempt.number === number,
+      );
+    // One claimed a moment ago is about to be handed to `start`: before the event loop's next turn.
+    const live = going() ?? (await nextTurn(undefined).then(going));
+    if (!live) return false;
+    if (!live.handingIn) await this.stop(live, "stopped", "you stopped it");
+    await live.over.promise;
+    return true;
   }
 
   /** Stops every run, as the engine shuts down: each is recorded `orphaned` as it ends. */
@@ -382,7 +407,16 @@ export class Runner {
    * Records how the run ended, then moves the ticket on. The attempt's end is claimed first, in
    * the store, so of two engines ending the same attempt only one writes its ledger row.
    */
-  async #end(live: Live, exit: Exit) {
+  async #end(live: Live, exit: Exit): Promise<void> {
+    try {
+      await this.#record(live, exit);
+    } finally {
+      this.live.delete(id(live.attempt));
+      live.over.resolve();
+    }
+  }
+
+  async #record(live: Live, exit: Exit): Promise<void> {
     const { attempt, work } = live;
     await work?.settle();
     const outcome = exit.unstarted || !work ? { denied: [] } : work.outcome();
@@ -401,7 +435,6 @@ export class Runner {
     const said = verdict.reason ? ` (${verdict.reason})` : "";
     this.#write(live, claimed ? `ended: ${verdict.outcome}${said}` : "ended elsewhere");
     await new Promise((resolve) => (live.log ? live.log.end(resolve) : resolve(null)));
-    this.live.delete(id(attempt));
   }
 
   /**
@@ -413,6 +446,7 @@ export class Runner {
   async #pr(live: Live, exit: Exit, outcome: WorkerOutcome): Promise<number | null> {
     if (exit.unstarted || !live.work) return null;
     let pr: number | null;
+    live.handingIn = true;
     try {
       pr = await live.work.pr(!live.stopped && !outcome.failure);
     } catch (error) {
@@ -573,6 +607,7 @@ function judge(live: Live, exit: Exit, outcome: WorkerOutcome, pr: number | null
   const { denied: actions } = outcome;
   const denied = actions.length ? `denied: ${actions.join("; ")}` : "";
   const why = (main: string) => [main, denied].filter(Boolean).join("; ") || null;
+  if (live.stopped?.outcome === "stopped") return { ...live.stopped, reason: live.stopped.why };
   if (exit.unstarted) return { outcome: "unstarted", reason: why(exit.unstarted) };
   if (live.stopped) return { outcome: live.stopped.outcome, reason: why(live.stopped.why) };
   if (outcome.failure) return { outcome: "failed", reason: why(outcome.failure) };

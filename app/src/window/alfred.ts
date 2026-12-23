@@ -52,13 +52,20 @@ export interface AlfredHost {
   changed(): void;
   /** Opens or closes Alfred's panel; one that waits under another panel goes too. */
   showPanel(open: boolean): void;
-  /** Tickets were filed or changed: the core syncs, so they appear on their own. */
-  filed(): void;
+  /**
+   * Tickets were filed or changed: the core syncs, so they appear on their own. `first` is the first
+   * of the new ones once he is done: the core leaves the chat for it. Null for any other.
+   */
+  filed(first: number | null): void;
+  /** Nothing came of sending this ticket back: the core puts it back as it was. */
+  putBack?(ticket: TicketKey): void;
+  /** The words not sent yet have changed: the core keeps them for the next time the app opens. */
+  keepUnsent?(text: string): void;
 }
 
 export interface AlfredPart {
   view(): { bar: BarView; alfred: AlfredView };
-  /** Handles type, send, dictate, answer, file and cancelAlfred; false for any other intent. */
+  /** Handles type, send, dictate, answer, file, cancelAlfred and leaveChange; false for any other. */
   handle(intent: Intent): boolean;
   /**
    * The user pressed Send back on a ticket: the bar asks what to change in it, once he is free.
@@ -67,6 +74,17 @@ export interface AlfredPart {
   revise(ticket: TicketKey, number: string): boolean;
   /** The ticket is no longer sent back: whatever he asks or would change about it is dropped. */
   leave(ticket: TicketKey): void;
+  /** The ticket he asks about now, for what to change in it; null when he doesn't. */
+  asks(): TicketKey | null;
+  /** The chat holds only a request that is filed or cancelled, and no question comes next. */
+  over(): boolean;
+  /**
+   * The user turned away from that question: it ends, and what they typed stays in the bar. With
+   * `undo`, the ticket goes back to how it was, too.
+   */
+  leaveQuestion(undo: boolean): void;
+  /** Puts back the words that weren't sent when the app last ran. */
+  restore(unsent: string): void;
   /** The core's poll: called every time it reads the board. */
   poll(): Promise<void>;
 }
@@ -76,16 +94,28 @@ export interface AlfredPart {
  * while a write is out, and a read that began before a write is dropped. A write names the
  * request, question and version the user was last shown, so the engine refuses one that is stale.
  */
-export function alfredPart(host: AlfredHost): AlfredPart {
-  const { bridge } = host;
+export function alfredPart(window: AlfredHost): AlfredPart {
+  const { bridge } = window;
+  let held = false;
+  const host: AlfredHost = {
+    ...window,
+    changed() {
+      window.changed();
+      const speaking = Boolean(now.state?.speaking);
+      if (speaking || held) holdReading(speaking);
+      held = speaking;
+    },
+  };
   const now: Now = {
     ...{ text: "", state: null, pending: null, cancelling: false, revising: null, next: null },
-    ...{ trouble: null, away: null, hint: null, unread: false },
+    ...{ trouble: null, away: null, hint: null, unread: false, news: false },
   };
   /** What the user was last shown. */
   let seen: AlfredState | null = null;
   /** The bar's text from before it asked about a ticket that was sent back. */
   let aside = "";
+  /** The choices pressed in answer: the engine's messages have them as the user's own words. */
+  const chosen = new Set<string>();
   /** A message whose answer never came: the engine may have taken it. */
   let lost: Sent | null = null;
   /** The request on screen when Cancel was pressed while a send was on its way. */
@@ -93,6 +123,9 @@ export function alfredPart(host: AlfredHost): AlfredPart {
   /** A second press of Cancel, meant for the change it stopped, must not drop the drafts too. */
   let keptUntil = 0;
   let unreadFor: ReturnType<typeof setTimeout> | undefined;
+  let newsFor: ReturnType<typeof setTimeout> | undefined;
+  /** The words not sent yet, as last given to be kept. */
+  let kept = "";
   /** Counts the writes, so a read can tell that one began after it. */
   let writes = 0;
   let reading: Promise<void> | null = null;
@@ -151,7 +184,19 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     const all = toldOf(state);
     if (all.filed <= told.filed && (!all.ended || told.ended)) return;
     told = all;
-    host.filed();
+    const first = firstNew(state);
+    if (first !== null) sayEnded();
+    host.filed(first);
+  }
+
+  /** The bar says for a while how the request ended, as the chat that says it closes. */
+  function sayEnded(): void {
+    now.news = true;
+    clearTimeout(newsFor);
+    newsFor = setTimeout(() => {
+      now.news = false;
+      host.changed();
+    }, NEWS_MS);
   }
 
   /** Reads where he stands, unless a write overtakes it. */
@@ -183,6 +228,7 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     writes += 1;
     now.pending = kind;
     now.trouble = null;
+    now.news = false;
     const saw = seen;
     host.changed();
     try {
@@ -240,6 +286,7 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     if (now.pending || now.revising || now.state?.phase !== "asking") return;
     if (!seen?.question?.choices.includes(choice)) return;
     const message = { text: choice, ...about(seen) };
+    chosen.add(choice);
     await settle(await deliver(() => bridge.alfredSend(message)));
   }
 
@@ -276,40 +323,116 @@ export function alfredPart(host: AlfredHost): AlfredPart {
 
   /** Leaves the question about a ticket, else cancels the request `state` is about. */
   async function stop(state: AlfredState | null): Promise<void> {
-    if (now.revising) {
-      backOut();
-    } else if (state?.request && cancellable(state)) {
-      const { request, phase, drafts } = state;
-      const changing = phase === "thinking" && drafts.length > 0 && { changing: true };
-      const kept = await write("cancel", () => bridge.alfredCancel({ request, ...changing }));
-      if (changing && kept) keptUntil = Date.now() + UNREAD_MS;
-    }
+    if (now.revising) return backOut();
+    if (!state?.request || !cancellable(state)) return;
+    const { request, phase, drafts } = state;
+    const changing = phase === "thinking" && drafts.length > 0 && { changing: true };
+    if (!(await write("cancel", () => bridge.alfredCancel({ request, ...changing })))) return;
+    if (changing) keptUntil = Date.now() + UNREAD_MS;
+    gaveUp(state);
+    dropped(state);
   }
 
-  /** Cancels the request under way: the first time only a change to its drafts, if he is at one. */
+  /**
+   * After a cancel the words go back, and the chat closes, as A and S do nothing under it; not while it
+   * says what is on GitHub already, or his next question is about to take its place.
+   */
+  function gaveUp(was: AlfredState): void {
+    giveBack(was);
+    if (now.state?.phase !== "cancelled" || onGitHub(now.state) || asksSoon()) return;
+    sayEnded();
+    host.showPanel(false);
+  }
+
+  /** He asks about the ticket that waits as soon as he is free. */
+  const asksSoon = () => now.next !== null && !now.text.trim();
+
+  const over = () =>
+    (now.state?.phase === "filed" || now.state?.phase === "cancelled") &&
+    !(now.pending || now.revising || now.trouble || asksSoon());
+
+  /**
+   * The words the user typed for what they cancelled go back in the bar, above what is there; not
+   * those of a request that is filed in part, which would ask for that part again.
+   */
+  function giveBack(was: AlfredState): void {
+    if (now.state?.phase === "cancelled" && now.state.filed.length) return;
+    const typed = cutFrom(was, now.state)
+      .filter((one) => one.from === "user" && !chosen.has(one.text))
+      .map((one) => one.text);
+    if (!typed.length) return;
+    const above = (text: string) => [...typed, text].filter((one) => one.trim()).join("\n");
+    // A question about a ticket has the bar, or needs it first; what is set aside comes back after it.
+    if (now.revising || (now.next && !now.text.trim())) aside = above(aside);
+    else now.text = above(now.text);
+  }
+
+  /** The user cancelled this request; a ticket it was to change, and didn't, goes back as it was. */
+  function dropped({ revises }: AlfredState): void {
+    if (revises && now.state?.phase === "cancelled" && !onGitHub(now.state))
+      host.putBack?.(revises);
+  }
+
+  /**
+   * Cancels the request under way, and gives its words back: the first time only a change to its
+   * drafts, if he is at one. Nothing for a request that has ended: its words are given back already.
+   */
   async function drop(): Promise<void> {
+    const was = now.state;
+    if (!was || !cancellable(was)) return;
     for (let left = 2; left > 0 && now.state?.request && cancellable(now.state); left--) {
       const { request } = now.state;
       if (!(await write("cancel", () => bridge.alfredCancel({ request })))) break;
     }
+    gaveUp(was);
     host.changed();
   }
 
-  /** Leaves the ticket that was sent back as it is. Words he refused stay in the bar. */
+  /**
+   * Leaves the ticket that was sent back. The user's words stay in the bar if he refused them, or if
+   * nothing else is to take their place there.
+   */
   function backOut(): void {
-    if (!now.trouble) now.text = "";
-    dropQuestion();
+    if (!now.trouble && (aside.trim() || now.next)) now.text = "";
+    leaveAsWas();
   }
 
-  /** Stops asking about a ticket, and closes the panel when that was all it held. */
+  /** Drops the question, and Send back with it, unless he may have the change already. */
+  function leaveAsWas(): void {
+    const ticket = now.revising?.ticket;
+    dropQuestion();
+    if (ticket && lost?.revising?.ticket.number !== ticket.number) host.putBack?.(ticket);
+  }
+
+  /** Stops asking about a ticket, and closes the panel unless a request that can go on is in it. */
   function dropQuestion(): void {
     now.trouble = null;
     stopRevising();
-    if (now.state === null || now.state.phase === "idle") host.showPanel(false);
+    if (!cancellable(now.state)) host.showPanel(false);
+  }
+
+  /** Ends the question about a ticket, unless its answer is on its way. */
+  function leaveQuestion(undo: boolean): void {
+    if (!now.revising || now.pending) return;
+    if (undo) leaveAsWas();
+    else dropQuestion();
+    host.changed();
+  }
+
+  /** Leaves the ticket the chip names: the question about it, or his request for it. */
+  async function leaveChange(): Promise<void> {
+    if (now.pending) return cancel();
+    if (now.revising) return leaveQuestion(true);
+    const was = now.state;
+    if (!was?.revises) return;
+    await drop();
+    dropped(was);
+    host.changed();
   }
 
   function leave({ number }: TicketKey): void {
     if (now.next?.ticket.number === number) now.next = null;
+    if (!now.revising && !now.next) stopRevising(); // brings back what was set aside for it
     if (now.revising?.ticket.number === number) dropQuestion();
     // His change to it would be refused, and after a failure so would anything else typed next.
     if (!now.pending && now.state?.revises?.number === number) drop();
@@ -318,15 +441,24 @@ export function alfredPart(host: AlfredHost): AlfredPart {
 
   /** Asks what to change in a ticket, keeping what was in the bar for afterwards. */
   function startRevising(revising: Revising): void {
-    if (!now.revising) aside = now.text;
+    if (!now.revising) aside = unsent();
     Object.assign(now, { revising, next: null, text: "", trouble: null });
     host.showPanel(true);
+  }
+
+  /** Everything typed and not sent: what is set aside, then what is in the bar. */
+  const unsent = () => [aside, now.text].filter((text) => text.trim()).join(" ");
+
+  function keepWords(): void {
+    if (unsent() === kept) return;
+    kept = unsent();
+    host.keepUnsent?.(kept);
   }
 
   /** Brings back what was set aside, before anything typed since. */
   function stopRevising(): void {
     now.revising = null;
-    now.text = [aside, now.text].filter((text) => text.trim()).join(" ");
+    now.text = unsent();
     aside = "";
   }
 
@@ -403,6 +535,8 @@ export function alfredPart(host: AlfredHost): AlfredPart {
         return file;
       case "cancelAlfred":
         return cancel;
+      case "leaveChange":
+        return leaveChange;
       case "dictate":
         return dictate;
       default:
@@ -414,15 +548,25 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     view() {
       if (replaced(seen, now.state)) holdFile();
       seen = now.state;
+      keepWords();
       return { bar: barView(now), alfred: alfredView(now) };
     },
     handle(intent) {
+      if (intent.do === "ticket") now.news = false; // it would lie over what they now look at
       const run = handler(intent);
       run?.();
+      if (THEN_TYPE.includes(intent.do)) focusBar();
       return run !== null;
     },
     revise: (ticket, number) => revise({ ticket, number }),
     leave,
+    asks: () => now.revising?.ticket ?? null,
+    over,
+    leaveQuestion,
+    restore(words) {
+      now.text = [words, now.text].filter((text) => text.trim()).join(" ");
+      host.changed();
+    },
     async poll() {
       if (now.pending) return;
       reading ??= read().finally(() => {
@@ -432,6 +576,12 @@ export function alfredPart(host: AlfredHost): AlfredPart {
     },
   };
 }
+
+/** Their buttons often go once pressed, and the next key would press another: the caret goes back. */
+const THEN_TYPE: Intent["do"][] = ["send", "answer", "file", "cancelAlfred", "leaveChange"];
+
+/** How long the bar says how a request ended. */
+const NEWS_MS = 10_000;
 
 /** How long File it waits when other drafts took the place of the ones on screen. */
 const UNREAD_MS = 1000;
@@ -463,7 +613,29 @@ const toldOf = ({ request, phase, filed }: AlfredState) => ({
   ...{ request, filed: filed.length, ended: phase === "filed" },
 });
 
-/** Dictation types into the focused field; a key press on its button took the focus there. */
+/**
+ * While he is still writing, a screen reader waits for the end instead of reading each piece out.
+ * Set in the same turn as the redraw, so it holds from the first piece and lets the last one through.
+ */
+function holdReading(on: boolean): void {
+  if (typeof document === "undefined") return;
+  const talk = document.querySelector(`[data-testid="${IDS.message}"]`)?.closest("[aria-live]");
+  if (on) talk?.setAttribute("aria-busy", "true");
+  else talk?.removeAttribute("aria-busy");
+}
+
+/** What a cancel took out of the conversation: all of it, or a change to drafts that stay as they were. */
+const cutFrom = (was: AlfredState, now: AlfredState | null) =>
+  now?.phase === "cancelled" ? was.messages : was.messages.slice(now?.messages.length);
+
+/** Some of a request is on GitHub, or may be. */
+const onGitHub = ({ filed, error }: AlfredState) => filed.length > 0 || error !== null;
+
+/** The first of the new tickets in a request that has ended with all of them filed. */
+const firstNew = ({ phase, revises, filed }: AlfredState): number | null =>
+  phase === "filed" && !revises ? (filed[0] ?? null) : null;
+
+/** What the user types or dictates goes to the focused field; a press on a button took focus there. */
 function focusBar(): void {
   if (typeof document === "undefined") return;
   document.querySelector<HTMLElement>(`[data-testid="${IDS.input}"]`)?.focus();

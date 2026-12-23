@@ -7,12 +7,15 @@ import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
 import {
   byTestId,
+  fitBar,
   keepFocus,
+  LAST_SAID,
   listenForKeys,
   OPENER,
   reveal,
   SELECTED,
   type Shortcut,
+  toTop,
 } from "./core-focus.ts";
 import { plainLog } from "./core-names.ts";
 import { reportPart } from "./core-report.ts";
@@ -24,6 +27,7 @@ import {
   type ProofRead,
   problem,
   proofKey,
+  proofOf,
   REOPEN,
   refusal,
   type State,
@@ -52,8 +56,16 @@ const SENT_BACK_MS = 6_000;
 const PROOF_MS = 60_000;
 /** How long A and S wait when another ticket took the place of the one on show. */
 const UNREAD_MS = 1_000;
+/** A new ticket that takes longer to come doesn't take the place of the one on show any more. */
+const ARRIVING_MS = 30_000;
 /** After this many failed reads in a row, the engine isn't coming back by itself. */
 const STOPPED_AFTER = 5;
+
+/** Does what the user needn't hear of when it fails. */
+const quietly = (run: () => Promise<void>): Promise<void> =>
+  Promise.resolve()
+    .then(run)
+    .catch(() => {});
 
 export function startCore(root: Element, bridge: IstackBridge): void {
   const state: State = firstState();
@@ -63,10 +75,14 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     changed: () => draw(),
     showPanel: (open) => {
       if (open) showPanel("alfred");
-      else if (state.panel === "alfred") showPanel(null);
-      else dropChat();
+      else closeChat();
     },
-    filed: () => sync(),
+    filed: (first) => {
+      if (first !== null) leaveChat(first);
+      sync();
+    },
+    putBack: (ticket) => putBack(idOf(ticket)),
+    keepUnsent: (text) => quietly(() => bridge.keepUnsent(text)),
   });
 
   const report = reportPart({ state, bridge, changed: () => draw() });
@@ -76,7 +92,23 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     // Alfred's part takes its view as what the user now sees, so it is asked for only here.
     const view: View = buildView(state, alfred.view(), Date.now());
     render(root, looks[state.look].render(view, act));
+    fitBar();
+    openOnDrafts(view);
     focus.restore();
+  }
+
+  let drafts = "";
+  /**
+   * New drafts in the chat start at the first, under what he says of them, after however long a talk;
+   * while he changes them, the change asked for and his words are in sight. Then the user scrolls.
+   */
+  function openOnDrafts({ panel, alfred: { phase, drafts: all, messages } }: View): void {
+    const shown = panel === "alfred" && all.length ? JSON.stringify([all, messages.length]) : "";
+    if (shown && shown !== drafts) {
+      toTop(byTestId(IDS.draft));
+      if (phase === "thinking" || messages.at(-1)?.from === "alfred") toTop(LAST_SAID);
+    }
+    drafts = shown;
   }
 
   // --- Reading
@@ -93,6 +125,37 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     if (was) noteSwap(was, left === "gone");
     // From the first check of GitHub on, the ticket on show stays when others come before it.
     if (left === "gone" || state.sync.at || state.sync.error) pin();
+    arrive();
+  }
+
+  /** Shows the ticket just filed once the board has it, unless Alfred asks about another. */
+  function arrive(): void {
+    const { number, until } = state.arriving ?? {};
+    const ticket = state.board?.tickets.find((one) => one.number === number);
+    if (!ticket || !until) return;
+    if (Date.now() < until && !alfred.asks()) {
+      select(idOf(ticket));
+      reveal(SELECTED);
+      swapped = Date.now();
+    }
+    state.arriving = null;
+  }
+
+  /** The user has turned to a ticket since they pressed File it. */
+  let turned = false;
+
+  /** Closes the chat once its tickets are filed, for the first of them unless the user has moved on. */
+  function leaveChat(number: number): void {
+    const on = state.panel === "alfred";
+    if (on) back.alfred = OPENER.alfred; // the bar: what the chat was opened for is done
+    closeChat();
+    if (on && !turned) show(number);
+  }
+
+  /** Shows the ticket filed as `number`, now or as soon as the board has it. */
+  function show(number: number): void {
+    state.arriving = { number, until: Date.now() + ARRIVING_MS };
+    arrive();
   }
 
   /** Holds A and S when another ticket took the place of `was`, and says so when that is gone. */
@@ -144,8 +207,14 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     try {
       keep({ state: "read", page: await bridge.evidence(ticket.pr) });
     } catch (error) {
-      keep({ state: "failed", error: problem(error) });
+      keep({ state: "failed", error: whyNot(error) });
     }
+  }
+
+  /** GitHub answers: proof it couldn't give before is read again. */
+  function proofAgain(): void {
+    const ticket = selectedTicket(state);
+    if (ticket && proofOf(state, ticket)?.state === "failed") readProof(true);
   }
 
   async function readLog(): Promise<void> {
@@ -178,7 +247,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     keep({});
     await bridge.results(window).then(
       (read) => keep({ read }),
-      (error) => keep({ error: problem(error) }),
+      (error) => keep({ error: whyNot(error) }),
     );
   }
 
@@ -202,10 +271,11 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       state.sync.running = true;
       draw();
       const waiting = [...state.held.values()].filter((one) => one.after <= reads);
-      state.sync.error = await bridge.sync().then(() => null, problem);
+      state.sync.error = await bridge.sync().then(() => null, whyNot);
       if (!state.sync.error) {
         state.sync.at = Date.now();
         for (const one of waiting) one.checked = true;
+        proofAgain();
       }
       state.sync.running = syncAgain;
       await refresh();
@@ -222,7 +292,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     pin(ticket);
     state.failed = null;
     draw();
-    const failed = await run().then(() => null, problem);
+    const failed = await run().then(() => null, whyNot);
     if (failed) state.failed = `Couldn't ${verb} #${ticket.number}: ${failed}`;
     else state.report.left = null; // the report they left for it no longer says how things stand
     state.busy.delete(id);
@@ -230,23 +300,48 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     return !failed;
   }
 
+  /** Has it routed anew, or as it was if the user sent it back. */
   const tryAgain = async (ticket: BoardTicket) => {
     const id = idOf(ticket);
     const requeue = async () => {
       const held = { ticket, after: Number.POSITIVE_INFINITY, lost: false, checked: false };
       state.held.set(id, held);
-      await bridge.requeue(ticket).catch((error) => {
+      await bridge.requeue(ticket, ticket.sent_back).catch((error) => {
         state.held.delete(id);
         throw error;
       });
       held.after = reads;
       alfred.leave(ticket);
     };
-    await write(ticket, "try again", async () => {
+    await write(ticket, ticket.sent_back ? "put back" : "try again", async () => {
       if (!state.held.has(id)) await requeue(); // else it was, and only GitHub's check failed
       await sync(); // which routes it; a failure shows as one of GitHub's
     });
   };
+
+  /**
+   * Undoes Send back by itself, as nothing came of it, if the board still has the ticket stopped. The
+   * ticket on show stays; a refusal shows as one of Try again's does.
+   */
+  function putBack(id: string): void {
+    const ticket = state.board?.tickets.find((one) => idOf(one) === id);
+    if (!ticket || !(offers(ticket, "undo") || offers(ticket, "tryAgain"))) return;
+    const on = state.selected;
+    if (state.last === id) state.last = null;
+    tryAgain(ticket);
+    if (!on || on === id) return;
+    state.selected = on;
+    draw();
+  }
+
+  /** Alfred asks what to change in a ticket the user sent back. */
+  function askChange({ repo, number }: BoardTicket): void {
+    const asked = alfred.revise({ repo, number }, `#${number}`);
+    draw();
+    // While he is on something else, what is typed goes to that: the bar isn't the place yet.
+    focus.to(asked ? byTestId(IDS.input) : SELECTED);
+    back.alfred = SELECTED; // Send back is gone, and from its ticket Z undoes it
+  }
 
   const actions: Record<TicketAction, (ticket: BoardTicket) => unknown> = {
     async approve(ticket) {
@@ -259,13 +354,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       if (!(await write(ticket, "send back", () => bridge.sendBack(ticket)))) return;
       state.last = idOf(ticket);
       state.sentBack = { id: idOf(ticket), until: Date.now() + SENT_BACK_MS };
-      const { repo, number } = ticket;
-      const asked = alfred.revise({ repo, number }, `#${number}`);
-      draw();
-      // While he is on something else, what is typed goes to that: the bar isn't the place yet.
-      focus.to(asked ? byTestId(IDS.input) : SELECTED);
-      back.alfred = SELECTED; // Send back is gone, and from its ticket Z undoes it
+      askChange(ticket);
     },
+    change: askChange,
     async undo(ticket) {
       if (state.last === idOf(ticket)) state.last = null;
       if (state.panel === "alfred") showPanel(null); // it was asking what to change
@@ -273,6 +364,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       else await tryAgain(ticket);
     },
     run: (ticket) => write(ticket, "start", () => bridge.dispatch(ticket)),
+    stop: (ticket) => write(ticket, "stop", () => bridge.stop(ticket)),
     tryAgain,
     reviewAgain: (ticket) => write(ticket, "review", () => bridge.reviewAgain(ticket)),
     openPr: ({ repo, pr }) => window.open(`https://github.com/${repo}/pull/${pr}`),
@@ -297,14 +389,28 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   function select(id: string): void {
+    const asked = alfred.asks();
+    const left = asked !== null && idOf(asked) !== id;
+    if (left) alfred.leaveQuestion(true);
     if (id !== state.selected) Object.assign(state, { whyOpen: false, log: "Loading…" });
-    state.selected = id;
+    Object.assign(state, { selected: id, arriving: null });
     swapped = 0;
+    turned = true;
     draw();
+    if (left) focus.to(SELECTED); // the chat that closed gave it to the ticket before
     const ticket = selectedTicket(state);
     const read = ticket && state.proofs.get(proofKey(ticket) ?? "");
     readProof(!!read && Date.now() - read.at > PROOF_MS);
     readLog();
+  }
+
+  /** The user picks a ticket: a chat with nothing left to do in it makes way, so A and S work. */
+  function pick(id: string): void {
+    const over = alfred.over();
+    const covered = over && state.panel === "alfred";
+    if (over) closeChat();
+    select(id);
+    if (covered) focus.to(SELECTED); // the chat that closed gave it to the bar
   }
 
   // --- Panels and settings
@@ -330,11 +436,22 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     else if (was) closed(was);
   }
 
-  /** The user closes the panel on show: Alfred's chat comes back if it was open under it. */
-  function leavePanel(): void {
+  /**
+   * The user closes the panel on show: Alfred's chat comes back if it was open under it. Closing the
+   * chat ends his question about a ticket; by its button (`undo`) that undoes Send back as well, while
+   * after Escape the ticket keeps its own Undo.
+   */
+  function leavePanel(undo: boolean): void {
+    if (state.panel === "alfred") alfred.leaveQuestion(undo);
     const covering = state.chatUnder ? state.panel : null;
     showPanel(covering && "alfred");
     if (covering) focus.to(back[covering]);
+  }
+
+  /** Closes the chat, on show or under another panel. */
+  function closeChat(): void {
+    if (state.panel === "alfred") showPanel(null);
+    else dropChat();
   }
 
   /** The chat under the panel on show has nothing left to come back for. */
@@ -452,9 +569,14 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   // --- Intents and keys
 
   const handlers: Handlers = {
-    select: ({ ticket }) => select(ticket),
+    select: ({ ticket }) => pick(ticket),
+    openGroup: ({ category }) => {
+      const first = listed(state).find((one) => one.category === category);
+      if (first) pick(idOf(first));
+      focus.to(SELECTED);
+    },
     panel: ({ panel }) =>
-      panel === null || panel === state.panel ? leavePanel() : showPanel(panel),
+      panel === null || panel === state.panel ? leavePanel(true) : showPanel(panel),
     ticket: ({ action }) => doAction(action),
     toggleWhy: () => {
       pin();
@@ -498,28 +620,37 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       back.report = SELECTED;
       showPanel(null);
     },
+    showFiled: ({ number }) => {
+      showPanel(null);
+      dropChat();
+      show(number);
+      focus.to(SELECTED);
+    },
     openLink: ({ link }) => window.open(link), // main opens only what it knows the engine gave
     resumeReviews,
   };
 
   function act(intent: Intent): void {
+    if (intent.do === "file") turned = false;
+    // They give the caret back to the bar, so a chat they close must too.
+    if (intent.do === "cancelAlfred" || intent.do === "leaveChange") back.alfred = OPENER.alfred;
     if (alfred.handle(intent)) return;
     (handlers[intent.do] as ((intent: Intent) => unknown) | undefined)?.(intent);
   }
 
   function move(by: 1 | -1): void {
-    const all = listed(state.board).map(idOf);
+    const all = listed(state).map(idOf);
     const ticket = selectedTicket(state);
     const next = ticket && all[all.indexOf(idOf(ticket)) + by];
     if (!next) return;
-    select(next);
+    pick(next);
     focus.to(SELECTED);
   }
 
   /** Undoes the ticket on show, else the last approve or send back, wherever the user is since. */
   function undoLast(): void {
     if (!offers(selectedTicket(state), "undo")) {
-      const last = listed(state.board).find((one) => idOf(one) === state.last);
+      const last = listed(state).find((one) => idOf(one) === state.last);
       if (!last || !offers(last, "undo")) {
         state.last = null;
         return;
@@ -531,7 +662,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   // A yes needs the ticket in sight: with a panel open, A and S do nothing.
   const unlessHidden = (action: TicketAction) => () => {
-    if (!state.panel) doAction(action);
+    if (!state.panel) act({ do: "ticket", action });
   };
   const KEYS: Record<Shortcut, () => void> = {
     ...{ j: () => move(1), k: () => move(-1), z: undoLast },
@@ -580,9 +711,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     setTimeout(poll, POLL_MS);
   }
 
+  /** With no tickets, all there is to do is tell Alfred something: the caret waits in his bar. */
+  function invite(): void {
+    const idle = document.activeElement === document.body && !state.panel;
+    if (idle && !state.board?.tickets.length) focus.to(byTestId(IDS.input));
+  }
+
   async function start(): Promise<void> {
     root.addEventListener("click", dropSecondClick, true);
     draw();
+    quietly(async () => alfred.restore(await bridge.unsent()));
     const connection = await bridge.connection();
     if (!connection.ok) {
       const why = connection.error.replace(/[.\s]+$/, "");
@@ -595,11 +733,11 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     await loadSettings();
     listenForKeys(
       (key) => KEYS[key](),
-      () => state.panel && leavePanel(),
+      () => state.panel && leavePanel(false),
     );
     report.read();
     await poll();
-    sync();
+    sync().then(invite);
     setInterval(sync, SYNC_MS);
   }
 

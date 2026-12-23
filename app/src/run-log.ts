@@ -14,9 +14,10 @@ export const logPaths = (
   { tickets }: Pick<Board, "tickets">,
   before = new Map<string, string>(),
 ): Map<string, string> => {
-  const now = tickets.flatMap((one) =>
-    one.run ? [[keyOf(one), one.run.attempt.log] as const] : [],
-  );
+  const now = tickets.flatMap((one) => {
+    const log = one.run?.attempt.log ?? one.last_try?.log;
+    return log ? [[keyOf(one), log] as const] : [];
+  });
   return new Map([...before, ...now]);
 };
 
@@ -24,7 +25,9 @@ export const logPaths = (
 export async function readRunLog(paths: Map<string, string>, key: TicketKey): Promise<string> {
   const path = paths.get(keyOf(key));
   if (!path) throw new Error("This ticket has no log to show.");
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch((error) => {
+    throw error.code === "ENOENT" ? new Error("It is no longer on this Mac.") : error;
+  });
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new Error("Its log isn't a file.");
