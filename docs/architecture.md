@@ -146,7 +146,10 @@ process calls the engine.
 
 ## Features
 - Quiet launch (`ISTACK_NO_FOCUS=1`, for tests and agents): `app/src/launch-mode.ts`, applied in
-  `app/src/main.ts`.
+  `app/src/main.ts`. On a Mac its window is never put on screen, so it can't cover the user's work,
+  catch their mouse or take their keyboard, on any display or Space; it still draws, and Playwright
+  or a debug port drives it as usual. Close it through those, or end its process. On Linux it is
+  shown without focus.
 - Engine connection status: `app/src/engine-client.ts` (`ensureEngine`), `app/src/renderer.ts`.
 - Voice-mode toggle: `app/static/index.html`, `app/src/renderer.ts`, `engine/src/server.ts`
   (`GET`/`PUT /settings`), `engine/src/settings.ts`. Same file and `voice=on|off` line as Alfred's

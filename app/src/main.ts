@@ -196,6 +196,7 @@ app.whenReady().then(() => {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      ...(mode.accessory && { backgroundThrottling: false }), // out of sight, it draws all the same
     },
   });
   // The window shows one local page: no navigating away, no new windows.
@@ -209,7 +210,11 @@ app.whenReady().then(() => {
     }
     return { action: "deny" };
   });
-  if (!mode.takeFocus) window.once("ready-to-show", () => window.showInactive());
+  // On a Mac a quiet window is never shown: a see-through one still takes the user's keyboard as
+  // soon as something focuses it. Elsewhere it is shown behind theirs.
+  if (!mode.takeFocus && !mode.accessory) {
+    window.once("ready-to-show", () => window.showInactive());
+  }
   window.loadFile(join(root, "app/static/index.html"));
 });
 
