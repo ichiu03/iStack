@@ -15,14 +15,14 @@ import {
   type SettingsView,
   type View,
 } from "../window/view.ts";
-import { changing, filedNews, withTickets } from "./alfred-parts.ts";
+import { changing, field, filedNews, withTickets } from "./alfred-parts.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
 
 export function drawBar(view: View, act: Act): VNode {
   const { bar, alfred, panel } = view;
-  const { text, placeholder, busy, canSend, dictate } = bar;
+  const { placeholder, busy, canSend, dictate } = bar;
   return h(
     "form",
     {
@@ -34,12 +34,7 @@ export function drawBar(view: View, act: Act): VNode {
     },
     alfred.phase === "idle" ? art("k-face") : drawAlfredButton(panel, act),
     changing(view, act, "k-changing", icon("close")),
-    h("input", {
-      ...{ key: "input", type: "text", autocomplete: "off", "data-testid": IDS.input },
-      ...{ placeholder, "aria-label": placeholder, value: text },
-      oninput: (event: Event) =>
-        act({ do: "type", text: (event.target as HTMLInputElement).value }),
-    }),
+    field(view, act, { "aria-label": placeholder }),
     h(
       "button",
       { type: "submit", class: "k-send", "data-testid": IDS.send, disabled: busy || !canSend },

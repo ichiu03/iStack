@@ -383,7 +383,10 @@ export const IDS = {
   panel: "panel",
   panelClose: "panel-close",
   logText: "log-text",
-  /** The bar: a <form> whose submit sends; the input is a one-line <input>. */
+  /**
+   * The bar: a <form> whose submit sends. Its input is a <textarea> in which Enter sends; it grows with
+   * its text to six lines, and the panels over the bar make room by `--bar-more` (core-focus.ts).
+   */
   bar: "bar",
   input: "bar-input",
   dictate: "bar-dictate",

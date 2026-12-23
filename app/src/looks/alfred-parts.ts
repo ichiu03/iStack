@@ -1,6 +1,21 @@
 // What the looks share of Alfred's bar and chat, but for its classes and icons. Markup only.
-import { type Child, h } from "../window/h.ts";
+import { type Child, h, type Props, type VNode } from "../window/h.ts";
 import { type Act, IDS, type View } from "../window/view.ts";
+
+/** The bar's field: Enter sends, and Shift and Enter starts a new line. */
+export const field = ({ bar: { text, placeholder } }: View, act: Act, more: Props): VNode =>
+  h("textarea", {
+    ...{ key: "input", rows: 1, autocomplete: "off", "data-testid": IDS.input },
+    ...{ placeholder, value: text, ...more },
+    oninput: (event: Event) =>
+      act({ do: "type", text: (event.currentTarget as HTMLTextAreaElement).value }),
+    onkeydown: (event: KeyboardEvent) => {
+      // While the user picks from an input method's list, Enter is that list's.
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      act({ do: "send" });
+    },
+  });
 
 /** In the bar while what is typed goes to a ticket: which one, and a button to leave it. */
 export function changing({ bar }: View, act: Act, look: string, close: Child): Child {

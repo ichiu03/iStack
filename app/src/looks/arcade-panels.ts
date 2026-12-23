@@ -16,7 +16,7 @@ import {
   type SettingsView,
   type View,
 } from "../window/view.ts";
-import { changing, filedNews, withTickets } from "./alfred-parts.ts";
+import { changing, field, filedNews, withTickets } from "./alfred-parts.ts";
 import { alfredFace, box, icon } from "./arcade-art.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
@@ -443,18 +443,10 @@ export function bar(all: View, act: Act): VNode {
       ),
     changing(all, act, "arc-changing", icon("close")),
     filedNews(all, act, "arc-filed"),
-    h("input", {
-      key: "input",
-      type: "text",
+    field(all, act, {
       class: "arc-input",
-      value: view.text,
-      placeholder: view.placeholder,
-      autocomplete: "off",
       "aria-label": "Message to Alfred",
       "aria-describedby": hint ? "arc-dictate-hint" : null,
-      "data-testid": IDS.input,
-      oninput: (event: Event) =>
-        act({ do: "type", text: (event.target as HTMLInputElement).value }),
     }),
     hint &&
       h(
