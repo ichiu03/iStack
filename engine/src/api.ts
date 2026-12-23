@@ -759,6 +759,12 @@ export interface AlfredState {
   revises: TicketKey | null;
   /** The conversation so far, oldest first. Plain, length-capped text. */
   messages: AlfredMessage[];
+  /**
+   * What he is saying while he is still `thinking`, as far as it is written: plain text that isn't
+   * in `messages` yet, changes as he writes and is gone once he answers, fails or is stopped. Never
+   * a draft's text. Left out when there is none.
+   */
+  speaking?: string;
   /** Set while `asking`. */
   question: AlfredQuestion | null;
   /** From `drafted` on; they stay while he changes them, with `version` null until he is done. */

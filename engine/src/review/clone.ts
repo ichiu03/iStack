@@ -76,6 +76,16 @@ async function fetchInto({ url, dir, env: from, signal }: CopyPlace, refs: strin
   return { clone, git, keepFiles };
 }
 
+const TIP = /^ref: refs\/heads\/(\S+)\tHEAD\n([0-9a-f]{40,64})\tHEAD$/m;
+
+/** The repo's default branch and its newest commit; asked from `dir`, an existing folder. */
+export async function tipOf({ url, dir, env, signal }: CopyPlace) {
+  const args = ["-C", dir, ...SAFE, "ls-remote", "--symref", url, "HEAD"];
+  const [, branch, commit] = TIP.exec(await runGit(args, hardened(env), 120_000, signal)) ?? [];
+  if (!branch || !commit) throw new Error("the repo has no default branch");
+  return { branch, commit };
+}
+
 /** A copy of `branch` alone, as data (no git folder), in `dir`/clone; `signal` stops it. */
 export async function copyBranch(place: CopyPlace & { branch: string }): Promise<string> {
   checkBranch(place.branch);

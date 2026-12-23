@@ -252,6 +252,24 @@ export interface GroupRun {
   signal: AbortSignal;
   /** Gets its pid; when it throws, the group is killed and the run fails with that. */
   started?: (pid: number) => void;
+  /** Gets each line of stdout as it comes; only those it answers true for are kept. */
+  line?: (line: string) => boolean;
+}
+
+/** Gathers stdout from its chunks: all of it, or with `line` only the lines that takes. */
+function gather(line: GroupRun["line"]): (chunk: string) => string {
+  let kept = "";
+  let rest = "";
+  return (chunk) => {
+    if (!line) {
+      kept += chunk;
+      return kept;
+    }
+    const lines = `${rest}${chunk}`.split("\n");
+    rest = lines.pop() ?? "";
+    for (const one of lines) if (line(one)) kept += `${one}\n`;
+    return kept + rest;
+  };
 }
 
 /**
@@ -260,7 +278,7 @@ export interface GroupRun {
  * and a command-line run from exiting). What it leaves in its group as it ends is killed too. One
  * that never starts cost nothing; one killed, or that ends without a result, can't say what it cost.
  */
-export function runGroup({ command, args, cwd, env, stdin, signal, started }: GroupRun) {
+export function runGroup({ command, args, cwd, env, stdin, signal, started, line }: GroupRun) {
   return new Promise<string>((resolve, reject) => {
     const child = spawn(command, args, {
       cwd,
@@ -270,6 +288,8 @@ export function runGroup({ command, args, cwd, env, stdin, signal, started }: Gr
     });
     let out = "";
     let err = "";
+    const gathered = gather(line);
+    if (line) child.stdout.setEncoding("utf8"); // a letter can be split between two chunks
     const killGroup = () => {
       try {
         process.kill(-(child.pid as number), "SIGKILL");
@@ -284,7 +304,7 @@ export function runGroup({ command, args, cwd, env, stdin, signal, started }: Gr
     };
     signal.addEventListener("abort", kill, { once: true });
     child.stdout.on("data", (chunk) => {
-      out += chunk;
+      out = gathered(String(chunk));
       if (out.length > 16 * 1024 * 1024) kill();
     });
     child.stderr.on("data", (chunk) => {
@@ -318,14 +338,47 @@ export function runGroup({ command, args, cwd, env, stdin, signal, started }: Gr
 }
 
 /** One headless question to claude (reviewArgs): from `cwd`, with the brief on stdin. */
-export interface Ask extends ReviewRun, Omit<GroupRun, "command" | "args"> {
+export interface Ask extends ReviewRun, Omit<GroupRun, "command" | "args" | "line"> {
   command?: string;
+  /** Has claude answer as it writes, and gets each event of that; without it, only the result. */
+  heard?: (event: StreamEvent) => void;
+}
+
+/** What claude is writing, as the API streams it (`--include-partial-messages`): the parts read here. */
+export interface StreamEvent {
+  type?: string;
+  content_block?: { type?: string; name?: string };
+  delta?: { type?: string; text?: string; partial_json?: string };
 }
 
 /** Asks claude, answering what its result says (readClaudeResult). */
-export async function askClaude({ command = "claude", ...ask }: Ask): Promise<AdapterAnswer> {
-  const stdout = await runGroup({ ...ask, command, args: reviewArgs(ask) });
-  return readClaudeResult(stdout, ask.model);
+export async function askClaude({
+  command = "claude",
+  heard,
+  ...ask
+}: Ask): Promise<AdapterAnswer> {
+  const args = reviewArgs(ask);
+  if (!heard) return readClaudeResult(await runGroup({ ...ask, command, args }), ask.model);
+  args[args.indexOf("--output-format") + 1] = "stream-json";
+  args.push("--verbose", "--include-partial-messages");
+  const out = await runGroup({ ...ask, command, args, line: (line) => isResult(line, heard) });
+  const result = out
+    .trim()
+    .split("\n")
+    .findLast((line) => isResult(line));
+  if (!result) throw new Error("claude ended without a result");
+  return readClaudeResult(result, ask.model);
+}
+
+/** Whether a line of claude's stream is its result; a line of what it writes goes to `heard`. */
+function isResult(line: string, heard?: (event: StreamEvent) => void): boolean {
+  try {
+    const { type, event } = JSON.parse(line) as { type?: string; event?: StreamEvent };
+    if (type === "stream_event" && event) heard?.(event);
+    return type === "result";
+  } catch {
+    return false;
+  }
 }
 
 export interface ClaudeOptions {
