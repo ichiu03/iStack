@@ -38,6 +38,26 @@ input {
   text-underline-offset: 4px;
 }
 
+/* A ticket's chip stands beside a few words, and over longer ones, which then have the bar's width. */
+[data-testid="bar"]:has(> [data-over]) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+[data-testid="bar"] > [data-over] {
+  order: -2;
+}
+[data-testid="bar"]:has(> [data-over])::before {
+  content: "";
+  order: -1;
+  flex: 0 0 100%;
+}
+/* A hint that wrapped would make an empty bar two lines tall. */
+[data-testid="input"]::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

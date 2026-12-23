@@ -674,7 +674,7 @@
   display: flex;
   flex-direction: column;
   margin-right: 10px;
-  padding: 2px 26px 0 36px;
+  padding: 2px 26px var(--bar-more, 0px) 36px; /* a tall bar lies over it: scrolled clear of that */
   overflow: hidden auto;
 }
 /* Text that goes on below fades out; at its end, this is the space under it. */
@@ -903,7 +903,7 @@
   overflow: hidden auto;
 }
 [data-look="arcade"] .arc-stage .arc-panel-body {
-  padding: 8px 36px 12px;
+  padding: 8px 36px calc(12px + var(--bar-more, 0px));
 }
 [data-look="arcade"] .arc-figures {
   display: grid;
@@ -1258,7 +1258,7 @@
   margin-right: 26px;
 }
 [data-look="arcade"] .arc-report .report-list {
-  padding: 3px 26px 8px 3px;
+  padding: 3px 26px calc(8px + var(--bar-more, 0px)) 3px;
 }
 [data-look="arcade"] .arc-report .arc-button {
   justify-content: center;

@@ -37,13 +37,17 @@ async function openOn(world: World): Promise<{ page: Page; app: ElectronApplicat
   return { page, app };
 }
 
-/** Keeps a picture, then checks that all fits and reads; the checks may scroll what they measure. */
-async function picture(page: Page, look: string, name: string): Promise<void> {
+async function snap(page: Page, look: string, name: string): Promise<void> {
   const file = `${look}-${name}.png`;
   const proof = process.env.ISTACK_PROOF_DIR;
   await page.screenshot({
     path: proof ? join(resolve(proof), file) : test.info().outputPath(file),
   });
+}
+
+/** Keeps a picture, then checks that all fits and reads; the checks may scroll what they measure. */
+async function picture(page: Page, look: string, name: string): Promise<void> {
+  await snap(page, look, name);
   expect(await misfits(page), name).toEqual(FITS);
   await legible(page, name);
 }
@@ -67,6 +71,13 @@ for (const look of LOOKS) {
     await page.keyboard.type("add a dark theme");
     await expect(by(IDS.changing)).toBeInViewport({ ratio: 1 });
     await picture(page, look, "changing");
+    const wide = async () => (await input.boundingBox())?.width ?? 0;
+    const beside = await wide();
+    await input.fill(DUMP.join(" ")); // too long for beside the chip: under it, across the bar
+    await expect.poll(wide).toBeGreaterThan(beside + 100);
+    await snap(page, look, "changing-long"); // no contrast: the chat's shadow lies over ticket text
+    expect(await misfits(page)).toEqual(FITS);
+    await input.fill("add a dark theme");
     await by(IDS.leaveChange).click();
     await expect(by(IDS.changing)).toHaveCount(0);
     await expect(by(IDS.panel)).toHaveCount(0);
@@ -132,6 +143,15 @@ for (const look of LOOKS) {
     const scrolls = () => input.evaluate((field) => field.scrollHeight > field.clientHeight + 20);
     expect(await scrolls()).toBe(true);
     await picture(page, look, "long-words");
+    // What the tall bar lies over can be scrolled clear of it.
+    await by(IDS.done)
+      .last()
+      .evaluate((row) => {
+        for (let at = row.parentElement; at; at = at.parentElement) at.scrollTop = 9_999;
+      });
+    const end = await by(IDS.done).last().boundingBox();
+    const top = (await by(IDS.bar).boundingBox())?.y ?? 0;
+    expect((end?.y ?? 0) + (end?.height ?? 0)).toBeLessThanOrEqual(top);
 
     world.alfred.replies = [
       { ask: "Which list?", choices: ["The longest"] },

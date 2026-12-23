@@ -17,14 +17,20 @@ export const field = ({ bar: { text, placeholder } }: View, act: Act, more: Prop
     },
   });
 
+/** How many characters fit on a line beside the chip, in the look with the least room for them. */
+const BESIDE_CHIP = 20;
+
 /** In the bar while what is typed goes to a ticket: which one, and a button to leave it. */
 export function changing({ bar }: View, act: Act, look: string, close: Child): Child {
-  const { changing: number } = bar;
+  const { changing: number, text } = bar;
   if (!number) return null;
   const leave = `Stop changing ${number}`;
   return h(
     "span",
-    { key: "changing", class: look, "data-testid": IDS.changing },
+    {
+      ...{ key: "changing", class: look, "data-testid": IDS.changing },
+      "data-over": text.length > BESIDE_CHIP || text.includes("\n") ? "" : null,
+    },
     h("span", null, `Changing ${number}`),
     h(
       "button",
