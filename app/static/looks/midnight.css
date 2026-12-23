@@ -970,7 +970,11 @@
 [data-look="midnight"] .sheet.alfred {
   left: calc(50% - 380px);
   width: 760px;
-  max-height: calc(88.5vh - 108px - var(--bar-more, 0px)); /* it stops under the name of the repository */
+  max-height: calc(
+    88.5vh -
+    108px -
+    var(--bar-more, 0px)
+  ); /* it stops under the name of the repository */
 }
 [data-look="midnight"] .sheet-top {
   flex: none;
@@ -1286,7 +1290,7 @@
 [data-look="midnight"] .bar .changing button:hover {
   background: rgb(34 26 12 / 0.16);
 }
-[data-look="midnight"] .bar .changing .icon {
+[data-look="midnight"] .bar .changing svg {
   width: 18px;
   height: 18px;
   stroke-width: 2;

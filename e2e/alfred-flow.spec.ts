@@ -4,13 +4,10 @@
 import { writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
-import { IDS } from "../app/src/window/view.ts";
-import { LOOKS } from "../engine/src/api.ts";
 import { alfredWorld, draft } from "../test-support/alfred-bridge-fake.ts";
-import { issue } from "../test-support/github-fake.ts";
-import { DOCS_TICKET } from "../test-support/worker-fake.ts";
 import { engineEntry, launchApp } from "./build.ts";
 import { FITS, legible, misfits } from "./checks.ts";
+import { IDS, LOOKS, TICKETS } from "./window.ts";
 
 type World = Awaited<ReturnType<typeof alfredWorld>>;
 let ends: (() => Promise<unknown>)[] = [];
@@ -19,14 +16,11 @@ test.afterEach(async () => {
   ends = [];
 });
 
-const TITLES = ["Fix a typo in the README", "Say what the app does", "Show the total"];
-
-/** The app in `look` at its smallest, with #21 and on waiting for a yes. */
+/** The app in `look` at its smallest, on the tickets of window.ts. */
 async function start(
   look: string,
 ): Promise<{ world: World; page: Page; app: ElectronApplication }> {
-  const tickets = TITLES.map((title, i) => issue(21 + i, DOCS_TICKET, { title }));
-  const world = await alfredWorld(tickets, `look=${look}\n`, engineEntry);
+  const world = await alfredWorld([...TICKETS], `look=${look}\n`, engineEntry);
   ends.push(() => world.close());
   return { world, ...(await openOn(world)) };
 }
@@ -80,6 +74,15 @@ for (const look of LOOKS) {
     await shown(21);
     await page.keyboard.type(", please"); // the caret is back in the bar
     await expect(input).toHaveValue("add a dark theme, please");
+
+    await action("sendBack").click();
+    await expect(by(IDS.changing)).toBeVisible();
+    await by(IDS.card, `[data-ticket$="#22"]`).click();
+    await expect(by(IDS.changing)).toHaveCount(0);
+    await shown(22);
+    await expect(by(IDS.card, `[data-ticket$="#22"]`)).toBeFocused();
+    await expect(input).toHaveValue("add a dark theme, please");
+    await input.click();
 
     const long = draft("Dark theme", { reasoning: "People asked for it. ".repeat(60) });
     world.alfred.replies = [

@@ -361,11 +361,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   function select(id: string): void {
     const asked = alfred.asks();
-    if (asked && idOf(asked) !== id) alfred.leaveQuestion(true);
+    const left = asked !== null && idOf(asked) !== id;
+    if (left) alfred.leaveQuestion(true);
     if (id !== state.selected) Object.assign(state, { whyOpen: false, log: "Loading…" });
     Object.assign(state, { selected: id, arriving: null });
     swapped = 0;
     draw();
+    if (left) focus.to(SELECTED); // the chat that closed gave it to the ticket before
     const ticket = selectedTicket(state);
     const read = ticket && state.proofs.get(proofKey(ticket) ?? "");
     readProof(!!read && Date.now() - read.at > PROOF_MS);

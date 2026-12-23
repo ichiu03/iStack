@@ -1223,7 +1223,7 @@
   background: transparent;
   color: inherit;
 }
-[data-look="kitchen"] .k-changing button:hover {
+[data-look="kitchen"] .k-changing > :last-child:hover {
   background: #46382e;
 }
 [data-look="kitchen"] .k-changing svg {
