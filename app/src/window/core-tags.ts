@@ -7,13 +7,17 @@ import { type AgentView, type Handlers, IDS, type NamesView } from "./view.ts";
 
 const DID = { builder: "built", reviewer: "reviewed" } as const;
 
+/** Its agent has planned it, or is at that, and has built nothing: the user hasn't okayed a plan. */
+const hasOnlyPlan = ({ plan }: BoardTicket) => plan !== undefined && plan.step !== "okayed";
+
 /** Everyone named who builds or reviews the ticket, or did. */
 export const agentsOn = (ticket: BoardTicket): AgentView[] =>
   (["builder", "reviewer"] as const).flatMap((role) => {
     const agent = ticket[role];
     if (!agent) return [];
-    const [first = "", ...rest] = DID[role];
-    const did = agent.working ? `Being ${DID[role]}` : `${first.toUpperCase()}${rest.join("")}`;
+    const doing = role === "builder" && hasOnlyPlan(ticket) ? "planned" : DID[role];
+    const [first = "", ...rest] = doing;
+    const did = agent.working ? `Being ${doing}` : `${first.toUpperCase()}${rest.join("")}`;
     return [{ role, label: `${did} by`, ...agent }];
   });
 

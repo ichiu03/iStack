@@ -252,6 +252,8 @@ export const DECISIONS = [
   "conductorUnapprove",
   "conductorReassign",
   "conductorEffort",
+  "conductorPlanChange",
+  "conductorTaste",
   "conductorSendBack",
   "conductorRequeue",
   "conductorDispatch",
@@ -260,7 +262,7 @@ export const DECISIONS = [
 ] as const;
 export type Decision = (typeof DECISIONS)[number];
 
-/** One decision on a ticket, with its extra fields (agent and model, effort, or version). */
+/** One decision on a ticket, with its extra fields (agent and model, effort, version, or what to change). */
 export function decide(url: string, decision: Decision, key: TicketKey, extra: object = {}) {
   if (!DECISIONS.includes(decision)) throw new Error(`no decision "${decision}"`);
   return call<RoutedTicket>(url, ROUTES[decision], { ...key, ...extra }, "POST");

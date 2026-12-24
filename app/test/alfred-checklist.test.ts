@@ -137,6 +137,35 @@ test("ticks he had before the answer was lost aren't sent again", async () => {
   expect(answers()).toHaveLength(1);
 });
 
+test("ticks changed after an answer was lost aren't taken for the ones he has", async () => {
+  await asked(WHERE, SEARCH);
+  await press(tick("In a list"));
+  const heard = fake.alfredSend.bind(fake);
+  const lost = new Error("fetch failed"); // he has it, but his answer never comes
+  vi.spyOn(fake, "alfredSend").mockImplementationOnce((said) =>
+    heard(said).then(() => Promise.reject(lost)),
+  );
+  await press(SEND);
+  expect(shown.alfred.error).toContain("may not have arrived");
+  await press(tick("Across lists"), SEND);
+  expect(shown.alfred.error).toContain("wasn't sent");
+  expect(fake.state.messages.at(-1)?.ticked).toEqual(["In a list"]);
+});
+
+test("Enter on a box with nothing to send leaves the focus there", async () => {
+  await asked();
+  const focus = vi.fn();
+  vi.stubGlobal("document", { querySelector: () => ({ focus, closest: () => null }) });
+  try {
+    await press(SEND);
+    expect(focus).not.toHaveBeenCalled();
+    await press(tick("In a list"), SEND);
+    expect(focus).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test("an answer to a question that has changed is refused, the new one shown with nothing ticked", async () => {
   await asked();
   await press(tick("Across lists"), type("and fast"));

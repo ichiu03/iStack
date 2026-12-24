@@ -88,7 +88,7 @@ const env: Record<string, string> = world.env;
 const dir = dirname(env.ISTACK_DB ?? "");
 const file = (name: string) => join(dir, name);
 
-const plan = { 901: ["pr"], 902: ["pr"], 903: ["fail", "pr"], 904: ["denied", "pr"] };
+const plan = { 901: ["taste-pr"], 902: ["pr"], 903: ["fail", "pr"], 904: ["pr", "denied", "pr"] };
 await writeFile(file("plan.json"), JSON.stringify(plan));
 /** What the ready ticket's pull request gives to look at: a check from before and after. */
 const EVIDENCE = `
@@ -110,6 +110,7 @@ Object.assign(proof.pr, { number: 107, body: `${proof.pr.body}${EVIDENCE}`, file
 await writeFile(file("proof.json"), JSON.stringify(proof));
 const github = { issues: file("world.json"), prs: file("prs.json"), proof: file("proof.json") };
 await windowGhBin(file("bin"), github, repo);
+await writeFile(`${github.prs}.view`, ""); // so a pick can change the first one's pull request
 const store = openStore(env.ISTACK_DB ?? "");
 seedReady(repo, 7, HEAD, READY)(store, dir);
 seedShipped(repo, 3, "Show the date on each item")(store, dir);

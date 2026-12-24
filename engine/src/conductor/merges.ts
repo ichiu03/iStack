@@ -27,6 +27,7 @@ import { type ChangedFile, type ChangeRisk, changeRisk, MOST_FILES } from "./ris
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
 import { fetchIssue, TRIAGE_LABEL } from "./sync.ts";
+import { missedPick } from "./taste.ts";
 import { reviewsState } from "./verdict.ts";
 import { watch } from "./watch.ts";
 
@@ -123,6 +124,9 @@ function unreviewed(review: Review | null, head: string, base: string): string |
   return review.base === base ? null : `no finished review has passed it as a change to ${base}`;
 }
 
+/** Why a PR isn't merged with an answer that the user turned down. */
+export const MISSED = "the answer you picked couldn't be made, so pick again or keep it as it is";
+
 /** Whether a reason a PR wasn't merged is that it waits for the label. */
 export const waitsForLabel = (why: string) => why.endsWith(FOR_LABEL);
 
@@ -212,6 +216,7 @@ export async function readiness(
   const branch = store.attempts(repo, number).find((one) => one.pr === pr)?.branch;
   const agreed = store.approvedBody(repo, number)?.text;
   const earlier = earlierThan(store, ticket, pr);
+  const missed = missedPick(store, ticket);
   const page = await evidence(store, gh, repo, pr);
   const filesOf = (of: number) => listed<ChangedFile>(gh, `repos/${repo}/pulls/${of}/files`);
   const [named, files, { facts, body }] = await Promise.all([
@@ -240,6 +245,7 @@ export async function readiness(
     [view.headRefOid !== page.pr.head, "new commits arrived while it was checked"],
     withdrawn(stored) ?? withdrawn(facts.github),
     unreviewed(shipped, view.headRefOid, base),
+    [missed, MISSED],
     [files.length >= MOST_FILES, "it changes more files than GitHub lists, so it waits for you"],
     waits,
     conflicts(view),
@@ -346,8 +352,9 @@ interface Ready {
 /**
  * Claims a PR's merge in one write transaction, so two engines never both ask GitHub: its ticket is
  * open and still in review with that PR, whose head a finished review shipped as a change to `base`,
- * reviews aren't paused, no merge of it was ever asked for that GitHub hasn't answered, and none of
- * another PR since its verdict was compared with that branch. So they go in one at a time.
+ * reviews aren't paused, no pick of the user's is left unmade, no merge of it was ever asked for that
+ * GitHub hasn't answered, and none of another PR since its verdict was compared with that branch. So they
+ * go in one at a time.
  */
 function claim(
   store: TicketStore,
@@ -359,7 +366,7 @@ function claim(
   const holds = () => {
     const ticket = store.ticket(repo, number);
     const inReview = ticket?.state === "in_review" && ticket.github === "open";
-    if (!inReview || prOf(store, of) !== pr) return false;
+    if (!inReview || prOf(store, of) !== pr || missedPick(store, of)) return false;
     const judged = unreviewed(shipReview(store, of, pr), head, base) === null;
     return judged && store.reviewPause(repo) === undefined;
   };
