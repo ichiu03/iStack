@@ -285,6 +285,16 @@ function gateProblems(ci: Gate, guard: Gate, comment: EvidencePage["proofComment
   return problems;
 }
 
+/** The reasons that nothing will change by itself, once CI has finished. */
+const STAYS =
+  /^(?:C\d+ is \w+: |CI hasn't passed on the head: run \d+ concluded |test-guard hasn't passed on the head \(failure\)|the PR closes |ticket #\d+ has no done criteria|what makes it safe is unproven: |the review verdict doesn't fit )/;
+/** CI may still make any of it pass. */
+const CI_GOES_ON = /^CI hasn't passed on the head: (?:CI hasn't run on |run \d+ is )/;
+
+/** Of the reasons `doneCheck` gives, those that keep a PR from being done until someone acts on it. */
+export const staysUndone = (reasons: string[]): string[] =>
+  reasons.some((one) => CI_GOES_ON.test(one)) ? [] : reasons.filter((one) => STAYS.test(one));
+
 /** The done check on these facts, with the review verdict (or why it didn't parse) if there is one. */
 export function doneCheck(
   facts: PrFacts,

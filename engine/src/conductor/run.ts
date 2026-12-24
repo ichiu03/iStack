@@ -8,7 +8,7 @@ import { chmod, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import { rowOf } from "../alfred/correction-rows.ts";
-import type { Attempt, PlanWords, RoutedTicket, RunOutcome, Ticket, TicketKey } from "../api.ts";
+import type { Attempt, PlanWords, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { type AttemptRow, appendRow, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
@@ -16,6 +16,7 @@ import { type RunLimits, readRunLimits } from "../registry.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, readPlan } from "./agent-words.ts";
+import { isOver } from "./clashes.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
 import { cloudBeside, forgetOthers } from "./cloud-kept.ts";
 import { endStray } from "./cloud-strays.ts";
@@ -1130,11 +1131,6 @@ const STOPS: [RegExp, string][] = [
     "the login on GitHub's machines has to be renewed first",
   ],
 ];
-
-/** Whether nothing more is to be done on a ticket. */
-const isOver = ({ state, github }: Ticket) =>
-  state === "merged" ||
-  (github !== "open" && !["approved", "running", "in_review"].includes(state));
 
 /** How the ticket's tries went, for the run that is its last look; undefined for any other. */
 function lookFor(store: TicketStore, attempt: Attempt): Live["look"] {

@@ -28,6 +28,7 @@ import {
 } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import { readCostKinds } from "../registry.ts";
+import { staysUndone } from "../review/done-check.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
 import { type BoardTickets, clockTime, plainNames, readBoard } from "./board.ts";
@@ -702,18 +703,12 @@ function toUnclash(reading: Reading, ticket: BoardTicket, clash: InItsWay): Catc
   return { ...entry, first, recommended: closeFirst(clash) };
 }
 
-/** What the done check says that nothing will change by itself (review/done-check.ts), once CI has finished. */
-const STAYS =
-  /^(?:C\d+ is \w+: |CI hasn't passed on the head: run \d+ concluded |test-guard hasn't passed on the head \(failure\)|the PR closes |ticket #\d+ has no done criteria|what makes it safe is unproven: |the review verdict doesn't fit )/;
-/** CI may still make any of it pass. */
-const CI_GOES_ON = /^CI hasn't passed on the head: (?:CI hasn't run on |run \d+ is )/;
-
 /** Why a PR whose review passed will never be done by itself: what isn't proven; empty when it may be. */
 function unprovenOf({ state, run }: BoardTicket, live?: Readiness): string[] {
   const { review } = run ?? {};
   if (state !== "in_review" || review?.verdict !== "ship" || review.done) return [];
   const all = live?.page.reasons ?? review.notes;
-  return all.some((one) => CI_GOES_ON.test(one)) ? [] : all.filter((one) => STAYS.test(one));
+  return staysUndone(all);
 }
 
 /** A PR whose review passed, with something nothing will prove by itself. */

@@ -1835,8 +1835,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   it. The review watch reads the description at each poll too, before a fix run can rewrite it.
 - Clashes (`conductor/clashes.ts`) are between the PRs iStack's runs opened, by the files each changed.
   While an open PR with a lower number shares a file with it, whatever that PR's ticket waits for, a PR
-  waits, as long as that ticket's issue is open (`earlierThan`). One whose issue is closed or no longer
-  iStack's is nobody's work, so a PR that shares a file with it waits for the user to close or merge that
+  waits, as long as that ticket is worked on: its issue is open, or its run or review goes on though it
+  was closed (`earlierThan`, `isOver`). Any other is nobody's work, so a PR that shares a file with it waits for the user to close or merge that
   one (`leftBefore`, `Clash.left`). With none in its way, GitHub is always asked what the base has gained that its head lacks, as
   the user merges by hand too. If that touches one of its files, iStack asks GitHub to update its branch
   (`update-branch`, only at the head it looked at, under the settings lock like a merge). The new head

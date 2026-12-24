@@ -8,7 +8,14 @@ import { seedInReview } from "../../test-support/review-seed.ts";
 import { answer, PR, switchReviews, TICKET } from "../../test-support/review-world.ts";
 import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
 import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
-import { type Board, type CatchUp, ROUTES, type Ticket, UNDO_MS } from "../src/api.ts";
+import {
+  type Board,
+  type CatchUp,
+  ROUTES,
+  type Ticket,
+  type TicketState,
+  UNDO_MS,
+} from "../src/api.ts";
 
 const FLOW = { timeout: 60_000 };
 const HOUR = 60 * MINUTE;
@@ -109,7 +116,7 @@ describe("a pull request that clashes before its first review", FLOW, () => {
 describe("a pull request that gets a conflict after its review", FLOW, () => {
   const CLASH = {
     ...{ number: TICKET, for: "clash", press: "open_pr", pr: PR },
-    what: "It is finished, but it clashes with other work, so it can't be merged.",
+    what: "It is built, but it clashes with other work, so it can't be merged.",
     recommended: { pick: "Update its branch on GitHub.", why: expect.stringMatching(/conflicts/) },
   };
 
@@ -144,7 +151,10 @@ describe("a pull request that gets a conflict after its review", FLOW, () => {
 
 describe("an older pull request nobody works on any more", FLOW, () => {
   /** #7 finished behind #105, of ticket #5, whose issue isn't open any more and which was put away. */
-  async function behind(github: "closed" | "unlabelled" = "closed") {
+  async function behind(
+    github: "closed" | "unlabelled" = "closed",
+    states: readonly TicketState[] = ["needs_user", "new"],
+  ) {
     const m = await merging();
     const older = { state: "OPEN", files: ["shared.md"] };
     const files = (names: string[]) => names.map((filename) => ({ filename, status: "modified" }));
@@ -162,8 +172,7 @@ describe("an older pull request nobody works on any more", FLOW, () => {
         ...facts
       } = store.ticket(FAKE_REPO, 5) as Ticket;
       store.upsert({ ...facts, github }, m.now());
-      for (const state of ["needs_user", "new"] as const)
-        store.setState(FAKE_REPO, 5, state, m.now());
+      for (const state of states) store.setState(FAKE_REPO, 5, state, m.now());
     });
     await m.w.review();
     return { m, older };
@@ -194,6 +203,31 @@ describe("an older pull request nobody works on any more", FLOW, () => {
       expect(m.asked()).toEqual([]);
     },
   );
+
+  it.each<[string, TicketState[]]>([
+    ["in review", []],
+    ["running", ["awaiting_approval", "approved", "running"]],
+  ])(
+    "isn't one whose ticket is still %s, though its issue is closed: it goes on",
+    async (_, states) => {
+      const { m } = await behind("closed", states);
+      for (const merges of ["off", "on"] as const) {
+        await m.set(merges);
+        await m.merges.poll();
+        const { waiting } = await settled(m);
+        expect(waiting.filter((one) => one.first)).toEqual([]);
+      }
+      const shown = (await page(m)).tickets.find((one) => one.number === TICKET);
+      expect(shown?.run?.merge_wait).toContain("so it waits for that one to merge");
+      expect(m.asked()).toEqual([]);
+    },
+  );
+
+  it("is what to settle first, before the later one's own conflicts", async () => {
+    const { m } = await behind();
+    m.w.github.pr.mergeable = "CONFLICTING";
+    expect((await settled(m)).waiting).toMatchObject([{ for: "clash", first: { pr: 105 } }]);
+  });
 
   it.each([
     ["it is closed", { state: "CLOSED" }],
@@ -251,7 +285,7 @@ describe("a pull request whose review passed but whose done check didn't", FLOW,
     expect(before.waiting).toEqual([]);
     expect(before.report.working).toMatchObject([{ number: TICKET }]);
     m.w.github.ci = "green";
-    m.pass(11 * MINUTE);
+    m.pass(6 * MINUTE); // sooner than an unread report is made anew anyway
     await m.w.review();
     expect((await m.catchUp("session_end")).waiting).toMatchObject([{ for: "unproven" }]);
   });
