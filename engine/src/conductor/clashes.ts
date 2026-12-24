@@ -1,7 +1,7 @@
 // Clashes between iStack's own open PRs, by the files each really changed: of two that changed the
 // same file, the one opened later waits for the first, and is then checked again with its changes.
 // See docs/architecture.md, "Merging by itself".
-import type { TicketKey } from "../api.ts";
+import type { Ticket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
@@ -40,12 +40,20 @@ export interface Earlier {
   number: number;
 }
 
-/** The PRs opened before `pr` whose tickets haven't merged and are open work, or aren't; first to last. */
+/**
+ * Whether nothing more is to be done on a ticket: one that is merged may still come back (undo.ts), and work
+ * that goes on isn't stopped by its issue being closed.
+ */
+export const isOver = (store: TicketStore, { repo, number, state, github }: Ticket) =>
+  (state === "merged" && !store.mayComeBack({ repo, number })) ||
+  (github !== "open" && !["approved", "running", "in_review", "merged"].includes(state));
+
+/** The PRs opened before `pr` whose tickets haven't merged and are still worked on, or aren't; first to last. */
 function before(store: TicketStore, { repo, number }: TicketKey, pr: number, open: boolean) {
   return store
     .tickets()
     .filter((one) => one.repo === repo && one.number !== number && one.state !== "merged")
-    .filter((one) => (one.github === "open") === open)
+    .filter((one) => isOver(store, one) !== open)
     .map((one): Earlier => ({ pr: prOf(store, one) ?? pr, number: one.number }))
     .filter((one) => one.pr < pr)
     .sort((a, b) => a.pr - b.pr);
@@ -55,7 +63,7 @@ function before(store: TicketStore, { repo, number }: TicketKey, pr: number, ope
 export const earlierThan = (store: TicketStore, ticket: TicketKey, pr: number) =>
   before(store, ticket, pr, true);
 
-/** Those nobody works on any more, as their issues are closed, gone or no longer iStack's: only the user ends them. */
+/** Those nobody works on any more (`isOver`), their issues closed, gone or no longer iStack's: only the user ends them. */
 export const leftBefore = (store: TicketStore, ticket: TicketKey, pr: number) =>
   before(store, ticket, pr, false);
 

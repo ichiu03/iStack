@@ -375,6 +375,12 @@ export function labelPick(one_way: string | null): CatchUpPick {
   return none(final ? `${judge}, and ${final}.` : `${judge}: iStack can't.`);
 }
 
+/** The pick for what is wrong with main and only the user can end. */
+export const mainPick = (broken: boolean): CatchUpPick =>
+  broken
+    ? pick("Do this first.", "Whatever goes in meanwhile goes into a main that fails its checks.")
+    : none("Only you can end that, and nothing else waits for it.");
+
 /** Whether what a ticket waits for is the user's okay to its plan (plan.ts). */
 export const planWaits = ({ last_try, plan }: BoardTicket) => !last_try && plan?.step === "waits";
 
@@ -415,7 +421,13 @@ const PRESS: [RegExp, Press][] = [
 ];
 
 /** What to press on the page for what is recommended of one that waits. */
-export function pressFor({ for: wants, recommended: { pick } }: CatchUpWaiting): Press | null {
+export function pressFor({
+  for: wants,
+  what,
+  recommended: { pick },
+}: CatchUpWaiting): Press | null {
+  if (wants === "main")
+    return / turn (?:that|merging by itself) on/.test(what) ? "settings" : "open_pr";
   if (wants === "resume") return "resume"; // whatever is to be done before it
   return PRESS.find(([start]) => start.test(pick ?? ""))?.[1] ?? null;
 }
@@ -447,11 +459,12 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   limit_undo: "Raise or switch off the daily limit in the settings, or undo your yes.",
   limit_again: "Raise or switch off the daily limit in the settings, or stop it.",
   sent_back: "Say what to change, or put it back in line.",
+  main: "Do what that asks for on GitHub.",
 };
 
 /** The same for a ticket of that status on GitHub: one that isn't open work can't be gone on with. */
 export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
-  if (github === "open" || what === "check" || what === "label") return TODO[what];
+  if (github === "open" || ["check", "label", "main"].includes(what)) return TODO[what];
   const reopen = REOPEN[github];
   return reopen ? `Leave it, or ${reopen} to go on with it.` : "Leave it.";
 }
@@ -477,12 +490,13 @@ export const WHAT: Record<
   label: "It is finished, but it changes existing tests, which only you may approve.",
   resume: "It is built, but its review waits until you resume automatic reviews.",
   clash: "It is built, but it clashes with other work, so nothing checks it.",
-  clash_late: "It is finished, but it clashes with other work, so it can't be merged.",
-  clash_left: "It is finished, but another pull request that is still open changes the same files.",
+  clash_late: "It is built, but it clashes with other work, so it can't be merged.",
+  clash_left: "It is built, but another pull request that is still open changes the same files.",
   unproven: "Its review passed, but not all of it is proven, and nothing will prove it by itself.",
   limit: "You said yes to it, but it can never start under the daily limit.",
   limit_review: "It is built, but its review can never start under the daily limit.",
   sent_back: "You sent it back, and it waits for you to say what to change.",
+  main: "Main waits for you since it was merged.",
 };
 
 /**
@@ -492,15 +506,16 @@ export const WHAT: Record<
  */
 const URGENT: Record<CatchUpWaiting["for"], number> = {
   ...{
-    resume: 0,
-    check: 1,
-    label: 1,
-    unproven: 1,
-    stopped: 2,
-    clash: 2,
-    limit: 2,
-    yes: 4,
-    sent_back: 5,
+    main: 0,
+    resume: 1,
+    check: 2,
+    label: 2,
+    unproven: 2,
+    stopped: 3,
+    clash: 3,
+    limit: 3,
+    yes: 5,
+    sent_back: 6,
   },
 };
 const RISK = ["high", "medium", "low"];
@@ -508,7 +523,7 @@ const RISK = ["high", "medium", "low"];
 const riskRank = ({ risk }: CatchUpWaiting) => RISK.indexOf(risk ?? "high");
 
 const rank = (one: CatchUpWaiting) =>
-  one.for === "yes" && (one.again || one.pr !== null) ? 3 : URGENT[one.for];
+  one.for === "yes" && (one.again || one.pr !== null) ? 4 : URGENT[one.for];
 
 /** Most urgent first; of two as urgent, the riskier, then the one that has waited longest. */
 export const byUrgency = (all: CatchUpWaiting[]): CatchUpWaiting[] =>

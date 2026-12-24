@@ -84,6 +84,8 @@ export class ReviewGithub {
   readonly ciOf = new Map<string, Ci>();
   /** What the reviews and the conductor wrote; CI's own proof comment is made per head. */
   readonly comments: Comment[] = [];
+  /** test-guard's status, as the review watch reads it. */
+  guard = { state: "success", description: "No existing tests or checks changed." };
   readonly calls: string[][] = [];
   /** The labels on the PR, and who put each on, as its events say. */
   labels: { name: string; by: string }[] = [];
@@ -243,10 +245,7 @@ export class ReviewGithub {
       return { truncated: false, tree: files.map((file) => ({ type: "blob", path: file })) };
     }
     if (path === `commits/${sha}/status`) {
-      const description = "No existing tests or checks changed.";
-      return {
-        statuses: [{ context: "test-guard", state: "success", description, target_url: "" }],
-      };
+      return { statuses: [{ context: "test-guard", target_url: "", ...this.guard }] };
     }
     const lists: Record<string, () => unknown[]> = {
       [`issues/${PR}/comments`]: () => [

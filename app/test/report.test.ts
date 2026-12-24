@@ -461,3 +461,18 @@ it("one from before the night is still shown when a new one can't be made", asyn
   expect(shown()).toBe("unread");
   expect(reportPanelView(state).error).toMatch(/^Couldn't make a new report/);
 });
+
+it("has what is wrong with main stay until it is over, wherever the ticket it is about has got to", () => {
+  const all = report("main", { waiting: [waits(1, "main", { pr: 201 })] });
+  const seen = (now: TicketState, main?: object) => {
+    const state = stateOf(all, "on", now);
+    Object.assign(state.board ?? {}, { main });
+    const [entry] = reportPanelView(state).report?.groups[0]?.entries ?? [];
+    return [entry?.what, entry?.todo, entry?.why];
+  };
+  const broken = { broken: true, says: "Pull request #101 broke main." };
+  const still = ["What 1.", "You can: Do 1.", "Why 1"];
+  expect(seen("merged", broken)).toEqual(still);
+  expect(seen("approved", broken)).toEqual(still);
+  expect(seen("merged")).toEqual([null, null, "That is over: nothing is wrong with main now."]);
+});

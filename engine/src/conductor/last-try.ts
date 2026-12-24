@@ -18,6 +18,7 @@ import { PLANNED } from "./plan.ts";
 import { reviewWords } from "./review-words.ts";
 import type { PendingFix, TicketStore } from "./store.ts";
 import { queuedTastes } from "./taste.ts";
+import { undoneFor, undoneWords } from "./undo-words.ts";
 import { fixesAsked } from "./verdict.ts";
 import type { Saved } from "./worker.ts";
 
@@ -243,13 +244,15 @@ export function triesOf(store: TicketStore, { repo, number }: TicketKey): string
     attempt: run.attempt,
     how: ended(run) as string,
   }));
-  const isNew = ({ attempt }: { attempt: number }) =>
-    !failed.some((one) => one.attempt === attempt);
   const sentBack = store
     .fixesAskedOf(repo, number)
-    .filter(isNew)
     .map(({ attempt, result }) => ({ attempt, how: askedFor(result, prOf(attempt)) }));
-  const all = [...failed, ...sentBack].sort((a, b) => a.attempt - b.attempt);
+  const broke = store
+    .brokeMain({ repo, number })
+    .map(({ attempt, pr }) => ({ attempt, how: undoneWords({ pr }) }));
+  // One try a run, said by the last thing that went wrong with it.
+  const byRun = new Map([...sentBack, ...failed, ...broke].map((one) => [one.attempt, one]));
+  const all = [...byRun.values()].sort((a, b) => a.attempt - b.attempt);
   return all.map(({ how }) => how);
 }
 
@@ -263,6 +266,8 @@ function sentBack(store: TicketStore, ticket: TicketKey, fix: PendingFix): strin
 /** Why the ticket's next run, or the one going on, isn't its first: how the `runs` before it went. */
 function whyAgain(store: TicketStore, { repo, number }: TicketKey, runs: Attempt[]): string {
   const last = runs.findLast((run) => run.ended_at !== null && run.outcome !== "looked");
+  const undone = undoneFor(store, { repo, number });
+  if (undone && last?.pr === undone.pr) return undoneWords(undone);
   const fix = store.pendingFix(repo, number);
   const judged = fix && store.latestReview(repo, number)?.attempt;
   const since = last && last.attempt !== judged ? wentHow(store, last) : "";

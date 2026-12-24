@@ -202,3 +202,32 @@ describe.each(LOOKS)("in %s", (look) => {
     expect(heard(3_000)).toEqual(heard(6_000));
   });
 });
+
+describe("a broken main that only the user can end", () => {
+  const what = "Pull request #109 broke main: add the tests-approved label to pull request #140.";
+  const main: Partial<BoardWaiting> = { for: "main", what, pr: 140, press: "open_pr" };
+  const merged = ticket("merged", { category: "shipped", pr: 109 });
+
+  it("is under Needs you, by the merged ticket it is about, with the undo to open", () => {
+    const { page, card } = shown(merged, main);
+    expect(page).toMatchObject({ category: "needs_yes", because: what });
+    expect(card).toMatchObject({ line: "Main needs you", tone: "problem" });
+    expect(buttons(page)?.[0]).toBe("[Open pull request]");
+    expect(buttons(shown(merged, { ...main, press: "settings" }).page)?.[0]).toBe(
+      "[Open settings]",
+    );
+    expect(shown(merged, null).card?.line).toBe("Shipped");
+  });
+
+  it("doesn't move or hide the ticket once that is back at work", () => {
+    const back = ticket("approved", { category: "working", pr: 109 });
+    expect(shown(back, main).page).toMatchObject({
+      category: "working",
+      because: expect.not.stringContaining("main"),
+    });
+    const lists = { waiting: [waits(back, main), waits(back, { press: "change" })], ready: [] };
+    const again = viewOf([ticket("awaiting_approval", { pr: 109 })], lists).ticket;
+    expect(again?.category).toBe("needs_yes");
+    expect(buttons(again)).toContain("[Send back]");
+  });
+});

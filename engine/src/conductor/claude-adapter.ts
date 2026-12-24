@@ -441,7 +441,7 @@ export class ClaudeRun implements WorkerRun {
     seen: { dir: string; log: string },
     found: Pick<BriefInput, "scripts" | "packages" | "fix" | "saved">,
   ): Promise<{ news?: News; brief: (told?: News) => Promise<string> }> {
-    const { attempt, deps, hard, title, body, okayed, left } = this.context;
+    const { attempt, deps, hard, title, body, undone, okayed, left } = this.context;
     const playbooks = playbooksDir(seen.log);
     const tools = toolEnv(deps.env);
     const { fix } = found;
@@ -450,7 +450,7 @@ export class ClaudeRun implements WorkerRun {
     const touched = [title, body, ...files].join("\n");
     const input: BriefInput = {
       ...{ attempt: { ...attempt, log: seen.log }, title, body, hardMultiplier: hard, ...found },
-      ...{ okayed, left },
+      ...{ okayed, left, undone },
       agents: await defaultRules(clone, tools),
       mistakes: mistakesSection(
         await readMistakes(clone, tools),
