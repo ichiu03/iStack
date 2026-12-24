@@ -1,0 +1,611 @@
+// Where the fresh agent works (fresh-agent.ts), behind one small interface, `CheckPlace`, so a GitHub
+// job (cloud-run.yml) can take its two steps later. This one is the engine's own machine: a folder of
+// its own under the engine's home, and headless Claude Code in the same confinement as a worker
+// (conductor/claude-worker.ts). The PR's code runs there with no login: the engine gives it an
+// allowlisted environment, and the sandbox hides the home folder, the engine's files and claude's
+// login, and lets it reach only the npm registry.
+//
+// The room, `<checksDir>/<pid>-<start of the session>/`. Short on purpose: Claude Code's sandbox makes
+// sockets in the temp folder in it, and with too long a path every command is refused.
+//   plan/     the first step's working folder: the ticket, and nothing of the change
+//   work/     the second's: `before/` and `after/`, the two versions, with their packages, which
+//             nothing that runs there can write (check-packages.ts)
+//   run.given/ what it is handed, which its shell can't write: the change's data, its own checks and
+//             what runs each of them alone (check-alone.ts)
+//   run.out/  its scratch folder; in it `own/`, for the programs it writes as it goes, which only its
+//             file tools can write, so nothing the change's code does can alter them
+//   run.tmp/  its temp folder, caches and package store
+//   owner     when the engine that made it started (dropLeft)
+import { randomUUID } from "node:crypto";
+import { constants, existsSync } from "node:fs";
+import { cp, mkdir, readdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import {
+  descendants,
+  preinstall,
+  preinstallEnv,
+  signal as signalAll,
+  sweep,
+} from "../conductor/claude-adapter.ts";
+import {
+  claudeArgs,
+  claudeTemp,
+  HOME_SECRETS,
+  outbox,
+  parseEvent,
+  runEnv,
+  runTemp,
+  type Sandbox,
+  sandboxFor,
+  workerScripts,
+} from "../conductor/claude-worker.ts";
+import { dropTree, goneName } from "../conductor/drop-tree.ts";
+import { makeTemp, packageJson, readUntrusted } from "../conductor/isolation.ts";
+import { ownerRuns, processStart } from "../conductor/run.ts";
+import { ALONE, ALONE_CODE } from "./check-alone.ts";
+import { CHECK_SCHEMA, type CheckPlan, PLAN_SCHEMA } from "./check-answer.ts";
+import { type LockedPackages, lockPackages } from "./check-packages.ts";
+import { ALL_PACKAGES, type Ran, type Version } from "./check-proof.ts";
+import { quotable } from "./ci-log.ts";
+import {
+  askClaude,
+  DENIED_TOOLS,
+  type GroupRun,
+  readClaudeResult,
+  runGroup,
+  ticketText,
+  writeReviewFolder,
+} from "./claude.ts";
+import { codeIn, isProgram } from "./own-checks.ts";
+import type { AdapterAnswer, ReviewInput } from "./port.ts";
+
+/** One step's question. */
+export interface Step {
+  system: string;
+  brief: string;
+  usd: number;
+}
+
+/** What the second step answered, with what it really did, as Claude Code recorded it. */
+export interface Checked {
+  answer: AdapterAnswer;
+  ran: Ran[];
+  /** The two versions' own files that aren't as they were given any more. */
+  changed: string[];
+}
+
+export interface CheckPlace {
+  /** The folders its briefs name: the old version, what the second step is handed, its scratch. */
+  readonly before: string;
+  readonly given: string;
+  readonly scratch: string;
+  /** Why nothing can be run here, or null: the packages the old version lists couldn't be installed. */
+  readonly stuck: string | null;
+  /** The first step: the ticket and the old version, and nothing of the change. */
+  plan(step: Step): Promise<AdapterAnswer>;
+  /** Brings in the change, and the plan's files; answers what of the packages is there, in words. */
+  bring(files: CheckPlan["files"]): Promise<string>;
+  /** The second step: runs both versions. */
+  check(step: Step): Promise<Checked>;
+  /** Every program the second step wrote, or typed into the shell: the agent's own check code. */
+  readonly wrote: string[];
+  close(): Promise<void>;
+}
+
+export interface PlaceOptions {
+  /** Where rooms are made: the engine's own home, which no worker can read. */
+  checksDir: string;
+  model: string;
+  effort: string;
+  command: string;
+  env: NodeJS.ProcessEnv;
+  /** The engine's state files, denied to the agent and all it runs. */
+  engineFiles: string[];
+  /** The sandbox as this machine can enforce it (bench/container.ts's linuxSandbox). */
+  confine?: (sandbox: Sandbox, work: string) => Sandbox;
+}
+
+export type OpenPlace = (
+  input: ReviewInput,
+  started?: (pid: number) => void,
+) => Promise<CheckPlace>;
+
+/** A copy of a folder whose links lead to its own files, not to those it was copied from. */
+const WITH_LINKS = { recursive: true, verbatimSymlinks: true };
+/** A room's name, with the start of its session's id, which is all claudeTemp goes by. */
+const ROOM = /^((\d+)-([0-9a-f]{8}))(?:\.gone)?$/;
+/** The file in a room that says when its engine started: a pid alone may be another program's by now. */
+const OWNER = "owner";
+
+/**
+ * Removes a folder the change's code may have written (dropTree); whether it went. Never throws: one
+ * that can't go is said and left, for the next engine to try again, so it costs neither the review's
+ * answer nor any other's.
+ */
+const drop = (dir: string) =>
+  dropTree(dir).then(
+    () => true,
+    ({ message }: Error) => {
+      console.error(`checks: couldn't remove ${dir}, and went on without: ${message}`);
+      return false;
+    },
+  );
+
+/** Removes a room and its temp folder. That first: only the room's name leads to it at the next start. */
+async function dropRoom(room: string, session: string): Promise<void> {
+  if (await drop(claudeTemp(session))) await drop(room);
+}
+
+/** Whether the engine that made a room still runs. With no word yet of when it started, its pid says. */
+async function isKept(room: string, pid: string): Promise<boolean> {
+  const owner_started = await readFile(join(room, OWNER), "utf8").catch(() => "");
+  return ownerRuns({ owner_pid: Number(pid), owner_started });
+}
+
+/**
+ * Stops what still runs in the rooms of engines that are gone, and removes them: as an engine starts,
+ * whether it reviews or not (main.ts), and as a room is opened.
+ */
+export async function dropLeft(checksDir: string): Promise<void> {
+  for (const name of await readdir(checksDir).catch(() => [])) {
+    const [, room, pid, session = ""] = ROOM.exec(name) ?? [];
+    if (!room || !pid || (await isKept(join(checksDir, name), pid))) continue;
+    const dir = join(checksDir, room);
+    await sweep([dir, claudeTemp(session)].flatMap((one) => [one, goneName(one)]));
+    await dropRoom(dir, session);
+  }
+}
+
+/**
+ * The first step's settings: it reads its working folders and nothing else of the machine, so not
+ * the change either, wherever that is.
+ */
+const planSettings = (engineFiles: string[]) =>
+  JSON.stringify({
+    permissions: {
+      deny: [
+        ...DENIED_TOOLS,
+        "Skill",
+        ...HOME_SECRETS.flatMap((name) => [`Read(~/${name})`, `Read(~/${name}/**)`]),
+        ...engineFiles.map((file) => `Read(/${file})`),
+      ],
+      blockReadsOutsideWorkingDirectories: true,
+      disableBypassPermissionsMode: "disable",
+    },
+    disableAutoMode: "disable",
+    sandbox: {
+      ...{ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false },
+      network: { allowedDomains: [] },
+    },
+  });
+
+interface Block {
+  type?: string;
+  id?: string;
+  name?: string;
+  input?: { command?: unknown; file_path?: unknown; content?: unknown; new_string?: unknown };
+  tool_use_id?: string;
+  is_error?: boolean;
+  content?: unknown;
+}
+
+/** What Claude Code tells of a command's answer beside it. */
+type Answered = { backgroundTaskId?: string };
+
+const textOf = (content: unknown): string =>
+  Array.isArray(content)
+    ? content.map((part: { text?: string }) => part.text ?? "").join("\n")
+    : String(content ?? "");
+
+/**
+ * The exit code a command's answer says, or null where it never ended by itself: stopped at its time or
+ * by a signal, cancelled, never started (126, 127) or an error of the tool's own.
+ */
+function exitCode(output: string, isError = false): number | null {
+  if (!isError) return 0;
+  const [, said, past] = /^Exit code (\d+)(\s+Command timed out)?/.exec(output) ?? [];
+  const code = Number(said ?? 0);
+  const ended = code > 0 && code !== 126 && code !== 127 && !(code > 128 && code <= 192);
+  return ended && !past ? code : null;
+}
+
+/** Reads the second step's stream: each shell command with its answer, and each program it wrote. */
+class Heard {
+  readonly #asked = new Map<string, Ran>();
+  readonly #wrote: string[];
+  readonly #refused = new Set<string>();
+
+  constructor(wrote: string[]) {
+    this.#wrote = wrote;
+  }
+
+  /** The commands that ran; one refused never did. */
+  get ran(): Ran[] {
+    return [...this.#asked].flatMap(([id, one]) => (this.#refused.has(id) ? [] : [one]));
+  }
+
+  /** Takes in a line; whether it is the result. */
+  readonly line = (line: string): boolean => {
+    const event = parseEvent(line);
+    if (event?.type === "result") {
+      const denied = (event.permission_denials ?? []) as { tool_use_id?: string }[];
+      for (const { tool_use_id = "" } of denied) this.#refused.add(tool_use_id);
+      return true;
+    }
+    const { tool_use_result: how } = (event ?? {}) as { tool_use_result?: Answered };
+    const blocks = event?.message?.content;
+    if (Array.isArray(blocks)) for (const block of blocks as Block[]) this.#block(block, how);
+    return false;
+  };
+
+  #block(block: Block, how: Answered | undefined): void {
+    if (block.type === "tool_use") this.#use(block);
+    const asked =
+      block.type === "tool_result" ? this.#asked.get(block.tool_use_id ?? "") : undefined;
+    if (!asked) return;
+    const output = textOf(block.content);
+    // One left to run in the background, were it let (#env), is answered at once as if it had ended well.
+    const code = how?.backgroundTaskId === undefined ? exitCode(output, block.is_error) : null;
+    Object.assign(asked, { output, code });
+  }
+
+  #use({ id = "", input = {} }: Block): void {
+    const { command, file_path, content, new_string } = input;
+    const written = isProgram(String(file_path)) ? [content, new_string] : [];
+    for (const text of written) if (typeof text === "string") this.#wrote.push(text);
+    if (typeof command !== "string") return;
+    this.#asked.set(id, { command, output: "", code: null });
+    this.#wrote.push(...codeIn(command));
+  }
+}
+
+/**
+ * The files under `given` that `now` lacks or holds changed. Files only `now` has are builds. The
+ * change's code has run in `now` and may have put anything there: a pipe, a link, a file with no end.
+ */
+async function changedFiles(given: string, now: string): Promise<string[]> {
+  const files = (await readdir(given, { recursive: true, withFileTypes: true })).filter((one) =>
+    one.isFile(),
+  );
+  const changed: string[] = [];
+  for (const { parentPath, name } of files) {
+    const path = join(parentPath, name).slice(given.length + 1);
+    const was = await readFile(join(given, path));
+    const is = await readUntrusted(join(now, path), was.length).catch(() => null);
+    if (!is?.equals(was)) changed.push(path);
+  }
+  return changed;
+}
+
+/** A package, or a program, that a run says it can't find. */
+const NOT_FOUND =
+  /Cannot find (?:package|module) '((?:@[\w.-]+\/)?\w[\w.-]*)|(?:^|[\s:])([\w.-]+): (?:command )?not found/g;
+
+/** The packages a version asks for itself, by name: its package.json as it was given. */
+async function listed(dir: string): Promise<Set<string>> {
+  const json = await readFile(join(dir, "package.json"), "utf8").catch(() => "{}");
+  const own = await Promise.resolve(json)
+    .then(JSON.parse)
+    .catch(() => ({}));
+  const groups = ["dependencies", "devDependencies", "optionalDependencies"];
+  return new Set(groups.flatMap((group) => Object.keys(own?.[group] ?? {})));
+}
+
+/** The scripts a version has for `pnpm`; none when its package.json isn't one that says. */
+async function scriptsOf(dir: string): Promise<string[]> {
+  const scripts = await packageJson(dir).then(
+    (json) => json?.scripts,
+    () => null,
+  );
+  const names = scripts && typeof scripts === "object" ? Object.keys(scripts) : [];
+  return names.filter((name) => /^[\w:.-]+$/.test(name));
+}
+
+/** The engine's own machine as the place; see the top of this file. */
+export const onThisMachine =
+  (options: PlaceOptions): OpenPlace =>
+  async (input, started) => {
+    const { checksDir } = options;
+    await mkdir(checksDir, { recursive: true, mode: 0o700 });
+    await dropLeft(checksDir);
+    const session = randomUUID();
+    // Its real path, as programs there print it.
+    const real = { ...options, checksDir: await realpath(checksDir) };
+    const room = new Room(real, input, session, started);
+    try {
+      await room.open();
+      return room;
+    } catch (error) {
+      await room.close();
+      throw error;
+    }
+  };
+
+class Room implements CheckPlace {
+  readonly wrote: string[] = [];
+  readonly #options: PlaceOptions;
+  readonly #input: ReviewInput;
+  readonly #session: string;
+  readonly #started: ((pid: number) => void) | undefined;
+  readonly #dir: string;
+  /** Names the worker's folders beside it (outbox, runTemp); nothing is ever written to it. */
+  readonly #log: string;
+  readonly given: string;
+  readonly before: string;
+  readonly scratch: string;
+  readonly #after: string;
+  #packages?: LockedPackages;
+  /** The versions with no packages at all. */
+  #bare: Version[] = [];
+  stuck: string | null = null;
+  /** Why neither version has its packages, or null when the old one does. */
+  #noPackages: string | null = null;
+
+  constructor(
+    options: PlaceOptions,
+    input: ReviewInput,
+    session: string,
+    started?: (pid: number) => void,
+  ) {
+    this.#options = options;
+    this.#input = input;
+    this.#session = session;
+    this.#started = started;
+    this.#dir = join(options.checksDir, `${process.pid}-${session.slice(0, 8)}`);
+    this.#log = join(this.#dir, "run.log");
+    this.scratch = outbox(this.#log);
+    this.given = join(this.#dir, "run.given");
+    this.before = join(this.#dir, "work", "before");
+    this.#after = join(this.#dir, "work", "after");
+  }
+
+  get #work(): string {
+    return join(this.#dir, "work");
+  }
+
+  /** For the programs the second step writes. */
+  get #own(): string {
+    return join(this.scratch, "own");
+  }
+
+  /** For what its checks picture, which outlives them (check-alone.ts). */
+  get #pictures(): string {
+    return join(this.scratch, "pictures");
+  }
+
+  get #tmp(): string {
+    return runTemp(this.#log);
+  }
+
+  /**
+   * claude's environment, as a worker's. Each version is its own pnpm workspace, so none is named. No
+   * command runs in the background: its end is never in the record, and once it ends Claude Code takes
+   * another turn, whose result has no answer in it (seen with 2.1.358).
+   */
+  get #env(): NodeJS.ProcessEnv {
+    const { pnpm_config_workspace_dir: _, ...env } = runEnv(
+      this.#options.env,
+      this.#tmp,
+      this.#work,
+      this.#session,
+    );
+    return {
+      ...{ ...env, ISTACK_NO_FOCUS: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
+      PICTURES: this.#pictures,
+    };
+  }
+
+  async open(): Promise<void> {
+    const { before } = this.#input.pr;
+    if (!before) throw new Error("the fresh agent needs a copy of the version before the PR");
+    const plan = join(this.#dir, "plan");
+    await mkdir(this.#dir, { mode: 0o700 });
+    const owner = join(this.#dir, OWNER);
+    // Whole at once: another engine may be looking (dropLeft).
+    await writeFile(`${owner}.new`, (await processStart(process.pid)) ?? "");
+    await rename(`${owner}.new`, owner);
+    for (const dir of [plan, this.#work, this.scratch, this.#own, this.#pictures])
+      await mkdir(dir, { mode: 0o700 });
+    await cp(before, this.before, WITH_LINKS);
+    await writeFile(join(this.#dir, "plan", "ticket.md"), ticketText(this.#input));
+    await makeTemp({ log: this.#log, session: this.#session }, this.before, "");
+    // Before a step is paid for.
+    this.#noPackages = await this.#install();
+  }
+
+  async plan({ system, brief, usd }: Step): Promise<AdapterAnswer> {
+    const { model, effort, command, engineFiles } = this.#options;
+    return this.#stoppable((run) =>
+      askClaude({
+        ...{ clone: this.before, model, effort, usd, system, engineFiles, command, ...run },
+        ...{ schema: PLAN_SCHEMA, settings: planSettings(engineFiles) },
+        ...{ cwd: join(this.#dir, "plan"), env: this.#env, stdin: brief },
+      }),
+    );
+  }
+
+  async bring(files: CheckPlan["files"]): Promise<string> {
+    const { clone } = this.#input.pr;
+    if (!clone) throw new Error("the fresh agent needs a copy of the PR");
+    await cp(clone, this.#after, WITH_LINKS);
+    const checks = join(this.given, "checks");
+    await mkdir(checks, { recursive: true, mode: 0o700 });
+    // Not the builder's own account of the work: this agent judges only what it can run.
+    await writeReviewFolder(this.given, { ...this.#input, transcript: null });
+    for (const { name, text } of files) await writeFile(join(checks, name), text, { mode: 0o400 });
+    await writeFile(join(this.given, ALONE), ALONE_CODE, { mode: 0o400 });
+    const said = this.#noPackages ?? (await this.#share());
+    // Before that puts an empty folder where a version has none.
+    const versions: Version[] = ["before", "after"];
+    this.#bare = versions.filter((one) => !existsSync(join(this.#work, one, "node_modules")));
+    const { before = "" } = this.#input.pr;
+    this.#packages = await lockPackages(this.#work, { before, after: clone });
+    return said;
+  }
+
+  /**
+   * Installs the old version's packages, as a worker's run gets them; null, or why there are none. A
+   * failure is this ticket's alone: what needs them is unproven, and the user hears why.
+   */
+  async #install(): Promise<string | null> {
+    const { unsafePackages } = this.#input.pr;
+    if (unsafePackages !== null) {
+      return `Neither version has its packages: the PR's base isn't trusted to install from (${unsafePackages ?? "unknown"}).`;
+    }
+    const { signal } = this.#input;
+    const modules = join(this.before, "node_modules");
+    try {
+      const said = await preinstall({ dir: this.before, tmp: this.#tmp }, this.#env, signal);
+      if (!existsSync(modules)) return `Neither version has packages installed: ${said}`;
+      const electron = join(modules, "electron/install.js");
+      if (existsSync(electron)) await this.#electron(electron, signal);
+      return null;
+    } catch (error) {
+      signal.throwIfAborted();
+      // What came before it failed isn't what the version asks for.
+      await drop(modules);
+      const [last = ""] = (error as Error).message.trim().split("\n").slice(-1);
+      const why = `Neither version has packages installed: ${quotable(last)}`;
+      if ((await listed(this.before)).size) this.stuck = why;
+      return why;
+    }
+  }
+
+  /** Electron's own download, the one install script allowed; it checks what it downloads. */
+  async #electron(script: string, signal: AbortSignal): Promise<void> {
+    const cache = join(homedir(), "Library/Caches/electron");
+    const env = {
+      ...preinstallEnv(this.#env, this.#tmp),
+      ...(process.platform === "darwin" && { electron_config_cache: cache }),
+      ...(process.versions.electron && { ELECTRON_RUN_AS_NODE: "1" }),
+    };
+    const run = { command: process.execPath, args: [script], cwd: this.before, env, stdin: "" };
+    await runGroup({ ...run, signal });
+  }
+
+  /** Gives the new version the same packages, when its lockfile asks for the same. */
+  async #share(): Promise<string> {
+    const lock = (dir: string) => readFile(join(dir, "pnpm-lock.yaml"), "utf8").catch(() => null);
+    const [before, after] = await Promise.all([lock(this.before), lock(this.#after)]);
+    const modules = join(this.#after, "node_modules");
+    if (before === null || before !== after || existsSync(modules)) {
+      return "Only the old version has its packages: the change brings others, which can't be installed here.";
+    }
+    const how = { ...WITH_LINKS, mode: constants.COPYFILE_FICLONE };
+    await cp(join(this.before, "node_modules"), modules, how);
+    return "Both versions have their packages installed.";
+  }
+
+  async check({ system, brief, usd }: Step): Promise<Checked> {
+    const { model, effort, command, engineFiles, confine } = this.#options;
+    const heard = new Heard(this.wrote);
+    const run = { model, effort: effort as never, session: this.#session, log: this.#log };
+    const { allowWrite = [], denyWrite = [] } = this.#packages ?? {};
+    const own = [this.given, this.#own, ...denyWrite];
+    const worker = sandboxFor(this.#work, this.#tmp, engineFiles, own);
+    const sandbox = { ...worker, allowWrite: [...worker.allowWrite, ...allowWrite] };
+    const args = [
+      ...claudeArgs(run, usd, await this.#scripts(), confine?.(sandbox, this.#work) ?? sandbox, {
+        web: false,
+        agents: false,
+        playbooks: this.given,
+      }),
+      ...["--json-schema", JSON.stringify(CHECK_SCHEMA), "--append-system-prompt", system],
+      ...["--disable-slash-commands", "--no-session-persistence"],
+    ];
+    const out = await this.#stoppable((how) =>
+      runGroup({
+        ...{ command, args, cwd: this.#work, env: this.#env, stdin: brief, ...how },
+        line: heard.line,
+      }),
+    );
+    const result = out.trim().split("\n").at(-1);
+    if (!result) throw new Error("the fresh agent ended without an answer");
+    const answer = readClaudeResult(result, model);
+    const ran: Ran[] = [];
+    for (const one of heard.ran) ran.push({ ...one, ...(await this.#lacks(one)) });
+    return { answer, ran, changed: await this.#changed() };
+  }
+
+  /** What `pnpm` may run in either version, as claudeArgs' rules want it: with the version named. */
+  async #scripts(): Promise<string[]> {
+    const all: string[] = [];
+    for (const version of ["before", "after"]) {
+      const names = await scriptsOf(join(this.#work, version));
+      all.push(...workerScripts(names).map((name) => `--dir ${version} ${name}`));
+    }
+    return all;
+  }
+
+  /** A version's own copy of the pull request's, which nothing has run in. */
+  #asGiven(version: Version): string {
+    const { before = "", clone } = this.#input.pr;
+    return version === "after" ? (clone ?? "") : before;
+  }
+
+  /**
+   * What a failed run lacked that the engine didn't bring: a package its version lists and it says it
+   * can't find; on a version with none of those it lists, all of them, as it needn't say so.
+   */
+  async #lacks({ command, output, code }: Ran): Promise<Pick<Ran, "lacks">> {
+    if (code === 0) return {};
+    const version: Version = /\bafter\b/.test(command) ? "after" : "before";
+    const asked = await listed(this.#asGiven(version));
+    const modules = join(this.#work, version, "node_modules");
+    for (const [, named, program] of output.matchAll(NOT_FOUND)) {
+      const lacks = named ?? program ?? "";
+      if (asked.has(lacks) && !existsSync(join(modules, lacks))) return { lacks };
+    }
+    return asked.size && this.#bare.includes(version) ? { lacks: ALL_PACKAGES } : {};
+  }
+
+  async #changed(): Promise<string[]> {
+    const [old, now] = await Promise.all([
+      changedFiles(this.#asGiven("before"), this.before),
+      changedFiles(this.#asGiven("after"), this.#after),
+    ]);
+    const added = (await this.#packages?.added()) ?? [];
+    return [
+      ...added,
+      ...old.map((path) => `before/${path}`),
+      ...now.map((path) => `after/${path}`),
+    ];
+  }
+
+  /**
+   * Runs claude so that a stop reaches all it started: its commands are in process groups of their
+   * own, which nothing can find once it is dead, so they are listed first.
+   */
+  async #stoppable<T>(work: (run: Pick<GroupRun, "signal" | "started">) => Promise<T>) {
+    const { signal } = this.#input;
+    signal.throwIfAborted();
+    const abort = new AbortController();
+    let pid = 0;
+    let ending: Promise<void> | undefined;
+    const end = async () => {
+      const tree = pid ? await descendants(pid) : [];
+      abort.abort();
+      signalAll(tree, "SIGKILL", tree);
+    };
+    const stop = () => {
+      ending = end();
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    const started = (its: number) => {
+      pid = its;
+      this.#started?.(its);
+    };
+    try {
+      return await work({ signal: abort.signal, started });
+    } finally {
+      signal.removeEventListener("abort", stop);
+      await ending;
+      await sweep([this.#dir, claudeTemp(this.#session)]);
+    }
+  }
+
+  async close(): Promise<void> {
+    await dropRoom(this.#dir, this.#session);
+  }
+}

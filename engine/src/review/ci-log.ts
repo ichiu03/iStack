@@ -104,12 +104,14 @@ function withoutSecrets(lines: string[]): string[] {
   return kept;
 }
 
+export const withoutColour = (text: string) => text.replace(COLOUR, "");
+
 /** A log's lines as text: no times, colours or other control characters. */
 const textLines = (log: string) =>
   log
     .replace(/\r\n?/g, "\n")
     .split("\n")
-    .map((line) => plain(line.replace(TIME, "").replace(COLOUR, ""), Number.POSITIVE_INFINITY));
+    .map((line) => plain(withoutColour(line.replace(TIME, "")), Number.POSITIVE_INFINITY));
 
 /** What each step that logged an error printed, up to its last one; the whole log if none did. */
 function failedSteps(lines: string[]): string[][] {
@@ -142,6 +144,10 @@ function ending(lines: string[], most: number): string[] {
   }
   return kept.reverse();
 }
+
+/** Output of someone else's code, every line of it safe to quote where anyone may read it. */
+export const quotable = (text: string): string =>
+  withoutSecrets(textLines(text)).map(safe).join("\n");
 
 /** What the failed steps in a job's log printed: made safe to quote, and cut to their endings. */
 export function failureOutput(log: string): string {

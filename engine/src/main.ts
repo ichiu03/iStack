@@ -12,11 +12,13 @@ import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
 import { Starts } from "./conductor/starts.ts";
 import { storePath } from "./conductor/store.ts";
+import { Undos } from "./conductor/undo.ts";
 import { runGh } from "./gh.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
 import { loadPrices } from "./ledger/prices.ts";
 import { Problems } from "./problems/problems.ts";
 import { readRepo, registryPath } from "./registry.ts";
+import { dropLeft } from "./review/check-place.ts";
 import { reviewers } from "./review/reviewers.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
 import { Tries } from "./try/runner.ts";
@@ -33,6 +35,10 @@ const engineFiles = [
   ...[conversationsBeside(ticketsFile), cloudBeside(ticketsFile)],
 ];
 
+/** The engine's home (`~/.istack`), and in it where the fresh agent works (review/check-place.ts). */
+const home = dirname(ticketsFile);
+const checksDir = join(home, "checks");
+
 /**
  * What runs workers. Beside the ticket store (`~/.istack`): `mirrors/` (the engine's own mirror
  * of each repo, from GitHub), `work/` (each run's private clone) and `runs/` (logs). The engine
@@ -40,7 +46,6 @@ const engineFiles = [
  * instead of GitHub.
  */
 function dispatch(gh: EngineOptions["gh"]): NonNullable<EngineOptions["dispatch"]> {
-  const home = dirname(ticketsFile);
   const remoteUrl = process.env.ISTACK_REMOTE_URL;
   const isolation = {
     mirrorsDir: join(home, "mirrors"),
@@ -113,15 +118,25 @@ try {
   const reviews = new Reviews({
     runner: runs.runner,
     repo,
-    reviewers: reviewers({ engineFiles }),
+    reviewers: reviewers({
+      engineFiles: [...engineFiles, ...["mirrors", "work", "runs"].map((name) => join(home, name))],
+      checksDir,
+    }),
   });
   reviews.start();
+  // Likewise, whether it reviews or not: what the fresh agent of an engine that died left behind.
+  void dropLeft(checksDir).catch((error: Error) =>
+    console.error(`istack engine: the checks' folder: ${error.message}`),
+  );
   // Likewise: starts the work of approvals that asked for it, those left by the last engine too.
   const starts = new Starts({ ...runs, repo });
   starts.start();
   // Likewise: merges by itself what passed everything, while the user's setting is on.
   const merges = new Merges({ runner: runs.runner, repo });
   merges.start();
+  // Likewise: watches what those merges do to the default branch, and undoes one that breaks it.
+  const undos = new Undos({ runner: runs.runner, repo });
+  undos.start();
   // Likewise: settles what a stopped engine left Alfred doing.
   void alfred.start();
   // Likewise: makes drafts of what agents report.
@@ -156,6 +171,7 @@ try {
       const ended = Promise.all([
         starts.stop(),
         merges.stop(),
+        undos.stop(),
         runs.runner.shutdown(20_000),
         reviews.stop(),
         alfred.stop(),
