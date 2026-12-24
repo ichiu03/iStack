@@ -253,11 +253,15 @@ process calls the engine.
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/`, `.claude/skills/verify-istack/` and, in
   `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`,
-  `secrets.ts`, `cloud-job.ts`, `cloud-seal.ts` and `cloud-result.ts`), listed as
+  `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS` (workflows,
   `.github/actions/`, `.gitignore`, Biome config, `.claude/settings*.json`, `.node-version`,
-  `REVIEW.md`), which could fake or switch off a check, and a path that differs only in case from a
-  protected one, which would take its place on a Mac's disk.
+  `REVIEW.md`, pnpm's `pnpm-workspace.yaml`, `.npmrc` and `.pnpmfile.cjs`, any script in `ci/` outside
+  `ci/test/`, and anything under a `node_modules/`, which a script beside it would load first), which
+  could fake or switch off a check, and a path that would take a protected one's place on a Mac's
+  disk: one that differs only in case, or any that isn't plain ASCII (a long s is an s there).
+  - Known gap: `pnpm-lock.yaml` isn't protected, since ordinary updates touch it, though a changed one
+    could bring in another build of Vitest. A change to it is the reviewer's to look at.
   - The conductor's `run.ts` isn't protected, though it calls the limits: too many tickets touch it,
     so nearly every one would need the label. A change there that skips a limit is the reviewer's to
     catch.
@@ -292,23 +296,36 @@ process calls the engine.
     didn't hold, what it tests isn't there yet, the file can't load, an error, or time ran out. Only the
     new tests run, alike on every copy; an e2e test gets 15 seconds on the old one, or three times what
     it took on the PR's own code. A file whose run breaks or never ends spoils only its own result.
+    A run counts only when its tool ended by itself and the results carry a key that the reporter took
+    out of the environment before any test loaded (`results.ts`).
+  - A test no check of which failed on the old code (it crashed there or ran out of time) could be
+    checking nothing, so it also runs in a copy that can be broken, below, where a check in it must
+    notice. This leaves out a file that can't load there: that counts as failing, and the report says
+    its tests of older code weren't compared.
   - When the PR's title says refactor, or a ticket it closes does or has `type:refactor`
     (`says-refactor.ts`, the one step with a token, before the PR's packages are installed), a new
     test must pass on the old code instead, then fail in a copy that can be broken: every answer,
-    condition and step gets a switch (`breaks.ts`), and the breaks each test reaches are turned on one
-    at a time (`broken-copy.ts`), up to 25. Only a check that notices counts; a crash doesn't.
+    condition, step and written-out exported constant gets a switch (`breaks.ts`), and the breaks each
+    test reaches are turned on one at a time (`broken-copy.ts`), up to 25. Only a check that notices counts; a crash doesn't.
   - Skipped, focused with `.only`, without an assertion, failing on the PR's own code, sharing its full
     name with another test in its file, or run by neither Vitest nor Playwright: it proves nothing, and
     the check fails. A test skipped only on CI's Linux counts as skipped.
   - Results: proved (exit 0), failed (1) or inconclusive (2, red too: never a pass). Shell tests are
     inconclusive when added, since it can't judge them.
-  - APART (exit 0) is for a test the old code can't be asked about, though nothing is wrong with it. It
-    is listed by itself and never counted as proved, so the reviewer looks at it. There are two kinds: a
-    new row of a table built from a list in the code (`it.each(LOOKS)`), when the old list gave the same
-    call other rows; and, in a refactor, a test of a module or export that is new (`new-code.ts`), which
-    must still fail in the copy that can be broken.
-  - Known gaps: a new file that can't load on the old code hides what its tests check (the report
-    counts them), and a test written to fail there on purpose isn't caught. Both are for the reviewer.
+  - APART (exit 0) says what wasn't shown of a test nothing is known to be wrong with. It is listed by
+    itself and never counted as proved, so the reviewer looks at it:
+    - A new row of a table built from a list in the code (`it.each(LOOKS)`), when the same call gave
+      both copies another row alike, which was there before or ran on the old code. The new row must
+      fail in the copy that can be broken.
+    - In a refactor, a test of a module or export that is new (`new-code.ts`), when its run on the old
+      code failed only for want of it, with no check failing. It too must fail in that copy.
+    - A test that only crashed on the old code, when there was no time to break its code, it runs none
+      of the code (it reads a new workflow, say), or it opens the whole app, which reaches far more
+      code than there are tries for.
+  - Known gaps, for the reviewer: a new file that can't load on the old code hides what its tests check
+    (the report counts them). A test written to tell the copies apart and fail on purpose isn't caught.
+    The tests run as the same user as the check, so one that attacks the check's own processes or files
+    can't be fully stopped.
 - Attempt ledger: `engine/src/ledger/`, see below.
 - Golden set and its validation: `bench/golden/`, `engine/src/bench/`. Validation spends no model
   tokens: per case, a throwaway repo under the temp folder holding only the base and fix commits
