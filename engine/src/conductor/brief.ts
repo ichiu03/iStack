@@ -10,6 +10,7 @@ import { NEEDS_YES } from "./handed-in.ts";
 import { SAVED_TAG } from "./isolation.ts";
 import { testsRule } from "./named-tests.ts";
 import type { Undone } from "./undo-words.ts";
+import { proofRule } from "./wanted-proof.ts";
 import type { Fix, Left, Picked, ReviewFix, SavedWork } from "./worker.ts";
 
 export interface BriefInput {
@@ -260,7 +261,7 @@ ${packages ? `- Packages: ${packages} \`pnpm install\` can't run in your sandbox
   \`cat\`.
 ${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
 ${testsRule(body)}
-- No AI attribution anywhere: no Co-Authored-By trailer, no "Generated with" line.
+${proofRule(body)}- No AI attribution anywhere: no Co-Authored-By trailer, no "Generated with" line.
 - A small gap in the ticket, whose answer can be undone later: decide, and note it in the PR body.
 - If the ticket is wrong, impossible, or too unclear to build, don't guess. With the Write tool, say
   why in \`${said.problem}\`, so the user can fix the ticket, and ask for no PR. The user reads

@@ -214,6 +214,7 @@ export function ticketText(input: ReviewInput): string {
     `\n## Why\n${ticket.why}`,
     `\n## Scope\n${ticket.scope}`,
     ...(ticket.decisions ? [`\n## Decisions already made\n${ticket.decisions}`] : []),
+    ...(ticket.wanted ? [`\n## Proof the user wants to see\n${ticket.wanted}`] : []),
     "\n## Done criteria",
     ...ticket.criteria.map(({ id, text }) => `${id}. ${text}`),
   ].join("\n");

@@ -294,17 +294,17 @@ describe("before filing", () => {
     expect(await titles()).toEqual([]);
   });
 
-  it("what the script would refuse goes back to Alfred: here, a ticket with no size", async () => {
-    const unsized = ticketBody().replace("### Size\nS", "");
+  it("what the script would refuse goes back to Alfred: here, a ticket with no risk", async () => {
+    const unrated = ticketBody().replace("### Risk\nlow", "");
     a = await alfredWorld([
-      { answer: { ...drafts("One"), drafts: [{ title: "One", body: unsized }] } },
+      { answer: { ...drafts("One"), drafts: [{ title: "One", body: unrated }] } },
       { answer: drafts("One") },
     ]);
     const now = await a.say("a thing");
     expect(now).toMatchObject({ phase: "drafted", error: null });
     const [, again] = await a.claudeCalls();
     expect(again?.stdin).toContain(
-      "Put this right: drafts/01-ticket.md: section '### Size' is missing or empty",
+      "Put this right: drafts/01-ticket.md: section '### Risk' is missing or empty",
     );
     expect(await a.count("issue")).toBe(0);
   });

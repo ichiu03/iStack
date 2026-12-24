@@ -27,6 +27,7 @@ import { repoName } from "./repo-name.ts";
 import { toRough } from "./rough-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
+import { WANTED, wantedPart } from "./wanted-part.ts";
 
 export const arcade: LookModule = {
   id: "arcade",
@@ -411,8 +412,8 @@ const action = (button: ActionButton, busy: boolean, act: Act): VNode =>
     button.key && h("kbd", { class: "arc-key", "aria-hidden": "true" }, button.key),
   );
 
-function sections({ goal, reasoning, done }: TicketView): VNode | null {
-  if (!goal && !reasoning && !done.length) return null;
+function sections({ goal, reasoning, wanted, done }: TicketView): VNode | null {
+  if (!goal && !reasoning && !wanted && !done.length) return null;
   return h(
     "div",
     { class: "arc-sections" },
@@ -420,6 +421,7 @@ function sections({ goal, reasoning, done }: TicketView): VNode | null {
     reasoning &&
       section("Reasoning", "arc-reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && section("Definition of done", "arc-done", h("ul", null, done.map(doneRow))),
+    wanted && section(WANTED, "arc-tests", wantedPart(wanted)),
   );
 }
 

@@ -196,13 +196,17 @@ function changed(draft: Draft, base: Base): string {
   return `Changes: ${all.join(", ") || "the order of its parts"}`;
 }
 
+/** What only tickets from before 2026-12-24 are labelled with. */
+const OLD: (keyof Labels)[] = ["size", "complexity"];
+
 /** What decides how the ticket is run, as the engine reads it: a line each, what changes with what it was. */
 export function facts({ draft, base, repo }: Pick<Problem, "draft" | "base" | "repo">): string[] {
   if (!draft) return [];
   const [now, before] = [labels(draft, base), base?.labels];
-  const label = Object.entries(PREFIXES).map(([key, name]) => {
+  const label = Object.entries(PREFIXES).flatMap(([key, name]) => {
     const one = key as keyof Labels;
-    return `${name}: ${was(now[one] ?? "none", before ? (before[one] ?? "none") : null)}`;
+    if (OLD.includes(one) && !now[one] && !before?.[one]) return [];
+    return [`${name}: ${was(now[one] ?? "none", before ? (before[one] ?? "none") : null)}`];
   });
   const body = base?.body ?? "";
   return [

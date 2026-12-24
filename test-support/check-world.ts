@@ -76,8 +76,8 @@ export interface CheckedPr {
   files?: Record<string, string>;
   body?: string;
   risk?: string;
-  /** What else its ticket says, by its title or its `type:` label. */
-  ticket?: { title?: string; type?: string };
+  /** What else its ticket says, by its title, its `type:` label or its whole text. */
+  ticket?: { title?: string; type?: string; body?: string };
   signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
   /** The engine's home, in the test's own folder. */

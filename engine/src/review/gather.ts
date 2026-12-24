@@ -5,6 +5,7 @@
 import { forRepo, type Gh, labelValue } from "../gh.ts";
 import { withOutput } from "./ci-log.ts";
 import { copyPr } from "./clone.ts";
+import { saidUnder } from "./markdown.ts";
 import type { CiJob, CiResult, Criterion, ReviewInput, ReviewTicket } from "./port.ts";
 
 /** The CI workflow, by path: a PR could add another workflow named "CI". */
@@ -87,8 +88,9 @@ export function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
     ...facts,
     goal: parts.get("Goal") ?? "",
     why: parts.get("Why") ?? "",
-    scope: parts.get("Scope") ?? "",
-    decisions: parts.get("Decisions already made"),
+    scope: parts.get("Scope") ?? parts.get("Limits") ?? "",
+    decisions: parts.get("Decisions already made") ?? parts.get("Already known"),
+    wanted: saidUnder(body, "Proof wanted") ?? undefined,
     criteria: parseCriteria(parts.get("Done criteria") ?? ""),
   };
 }

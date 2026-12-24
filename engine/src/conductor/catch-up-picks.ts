@@ -207,10 +207,7 @@ const STOPPED: [RegExp, CatchUpPick][] = [
   ],
   [
     /no size: too big: split it$/,
-    pick(
-      "Give it a size label on GitHub, then try again.",
-      "Without one iStack can't set its limits.",
-    ),
+    pick("Try again.", "It had no size, which tickets no longer need."),
   ],
   [
     /→ no agent available$/,

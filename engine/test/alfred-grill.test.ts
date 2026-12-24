@@ -39,8 +39,9 @@ it("he is told to let the user finish, reframe, grill until nothing is open, the
     "**When they type (voice off), a checklist**",
     "On a big choice, one that is costly to undo or shapes the whole job, ask for their view first",
     "Stop when the frontier is empty",
+    "**Ask what proof they want to see,** with your suggestion",
     "**Five kinds of job skip the grilling:**",
-    "**One change per ticket:**",
+    "**One ticket for each result that could ship by itself.**",
     "Every answer goes on the ticket,",
     "Never say how to build it, unless the user decided that",
     "turns a job or a ticket down, take it out too and delete its draft file",
@@ -63,6 +64,7 @@ it("five kinds of job skip the grilling, each still needs the user's go, and a s
   for (const said of [
     ...["wording and typos", "a clear bug", "a tweak to what the user is viewing"],
     ...["a research question", "a repeat of a past job", "it still needs their go"],
+    "Say it back, with the proof you suggest",
     "A small new feature doesn't skip",
   ]) {
     expect(rule).toContain(said);

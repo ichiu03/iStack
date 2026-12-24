@@ -71,8 +71,8 @@ const REVISES = `This request changes one ticket that is already filed, so your 
 and no question: ask only what the change leaves open, and when that is nothing, draft. Give exactly one
 draft: its whole new title and body. Change what the user asked for and what follows from it, and keep the
 rest of the text as it is, the user's own additions included. Its "type" is what its label says, unless
-the change makes it another kind of job. A ticket in an older format, with more
-sections than the schema, keeps them.`;
+the change makes it another kind of job. A ticket in an older format, with other
+sections than the schema's, keeps them.`;
 
 const LOGS = `This repo logs its mistakes in \`${MISTAKES_FILE}\`, and one that is made twice earns a check.
 The user corrects a mistake when they send a ticket back, change your drafts or say "log this". With

@@ -83,6 +83,8 @@ export interface CheckAnswer {
   findings: CheckFinding[];
   planted: Planted[];
   safety?: SafetyFact & { shown?: Shown };
+  /** Where the ticket says what proof the user wants: whether that kind was handed in, or what was. */
+  proof?: { status: "as asked" | "other"; why: string };
   summary: ReviewerOutput["summary"];
 }
 
@@ -151,9 +153,10 @@ export const CHECK_SCHEMA = object(
       },
       ["shown"],
     ),
+    proof: object({ status: { type: "string", enum: ["as asked", "other"] }, why: text(300) }),
     summary: SUMMARY,
   },
-  ["safety"],
+  ["safety", "proof"],
 );
 
 const repeated = (ids: string[]) => ids.find((id, at) => ids.indexOf(id) !== at);
@@ -178,5 +181,9 @@ export const planProblem = (raw: unknown) =>
     ...files.map(({ name }) => name.toLowerCase()),
   ]) ?? planGap(raw as CheckPlan);
 
-export const answerProblem = (raw: unknown) =>
-  problem(CHECK_SCHEMA, raw, ({ criteria }: CheckAnswer) => criteria.map(({ id }) => id));
+/** `wanted`: the ticket says what proof the user wants, so the answer must say whether it is there. */
+export const answerProblem = (raw: unknown, wanted: boolean) =>
+  problem(CHECK_SCHEMA, raw, ({ criteria }: CheckAnswer) => criteria.map(({ id }) => id)) ??
+  (wanted && !(raw as CheckAnswer).proof
+    ? "answer doesn't say whether the proof the user wants was handed in"
+    : null);

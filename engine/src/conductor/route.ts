@@ -107,15 +107,15 @@ function effortFor(ticket: Labels, harder: boolean, last: Effort = "low"): [Effo
   const from = EFFORTS.indexOf(last) > EFFORTS.indexOf(own) ? last : own;
   if (harder) {
     const next = EFFORTS[EFFORTS.indexOf(from) + 1];
-    return next ? [next, `retry, one step up from ${from}`] : [from, "retry, already high"];
+    return next ? [next, ` (retry, one step up from ${from})`] : [from, " (retry, already high)"];
   }
-  if (from !== own) return [from, "as hard as its last run"];
-  return [own, rated(ticket) ? `complexity ${own}` : "no complexity set"];
+  if (from !== own) return [from, " (as hard as its last run)"];
+  return [own, rated(ticket) ? ` (complexity ${own})` : ""];
 }
 
-/** The budget for a size, from the table's own keys only: `size:constructor` finds nothing. */
-const budgetFor = (table: RoutingTable, size: string | null) =>
-  size && Object.hasOwn(table.budgets, size) ? table.budgets[size] : undefined;
+/** The budget for a size, from the table's own keys only: `size:constructor` finds nothing. None is an M. */
+const budgetFor = ({ budgets }: RoutingTable, size: string | null) =>
+  Object.hasOwn(budgets, size ?? "M") ? budgets[size ?? "M"] : undefined;
 
 const userDecision = (reason: string): Decision => ({
   state: "needs_user",
@@ -160,7 +160,7 @@ export function decideRoute(
     reason += `; fallback ${fallback.agent}/${fallback.model}`;
   }
   const [effort, why] = effortFor(ticket, harder, last);
-  reason += `; effort ${effort} (${why}); budget ${budget.minutes} min, $${budget.usd}`;
+  reason += `; effort ${effort}${why}; budget ${budget.minutes} min, $${budget.usd}`;
   const model = table.models[pick.agent]?.[pick.model] ?? null;
   return {
     state: "awaiting_approval",

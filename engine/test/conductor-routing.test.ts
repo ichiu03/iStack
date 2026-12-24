@@ -116,7 +116,7 @@ describe("fallbacks", () => {
     expect(route).toMatchObject({ agent: "claude-code", model: OPUS, effort: "medium" });
     expect(route.reason).toBe(
       "type docs, size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet" +
-        " → fallback claude-code/default; effort medium (no complexity set); budget 45 min, $10",
+        " → fallback claude-code/default; effort medium; budget 45 min, $10",
     );
   });
 
@@ -279,8 +279,8 @@ describe("effort", () => {
     ["low", false, "low", "low (complexity low)"],
     ["medium", false, "medium", "medium (complexity medium)"],
     ["high", false, "high", "high (complexity high)"],
-    [null, false, "medium", "medium (no complexity set)"],
-    ["huge", false, "medium", "medium (no complexity set)"],
+    [null, false, "medium", "medium"],
+    ["huge", false, "medium", "medium"],
     ["low", true, "medium", "medium (retry, one step up from low)"],
     ["medium", true, "high", "high (retry, one step up from medium)"],
     ["high", true, "high", "high (retry, already high)"],
@@ -326,7 +326,6 @@ describe("too big", () => {
   it.each([
     ["L", "size L: too big: split it"],
     ["XL", "size XL: too big: split it"],
-    [null, "no size: too big: split it"],
     ["constructor", "size constructor: too big: split it"],
     ["toString", "size toString: too big: split it"],
   ])("sends size %s to the user", async (size, reason) => {

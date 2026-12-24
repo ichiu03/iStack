@@ -10,6 +10,8 @@
 // - Anything else it says (a problem, an unmet line, the safety fact) needs a plain command that ran
 //   on the new version and printed the words it quotes.
 // - Text that tells its checker what to do is the user's to judge, never a pass or a builder's to fix.
+// - Whether the proof the user wants to see was handed in is the one thing taken at its word: no command
+//   could show it, and a wrong one costs a fix round, never a pass.
 // - A run that lacked a package the version asks for shows nothing: the engine didn't install it.
 // What is left is a ReviewerOutput, which the port judges as it does any reviewer's (port.ts).
 import { dirname, join } from "node:path";
@@ -61,6 +63,8 @@ export const commandOf = (
 export interface Witness {
   /** The ticket's done criteria, by id. */
   lines: string[];
+  /** The proof the user wants to see, when the ticket says. */
+  wanted?: string;
   plan: CheckPlan;
   ran: Ran[];
   /** As commandOf, in this review's room. */
@@ -254,6 +258,18 @@ function finding({ did, happened, expected, shown, ...rest }: CheckFinding, witn
   return [{ ...rest, title: cut(clean(rest.title), LIMITS.title), body: cut(body, LIMITS.body) }];
 }
 
+/** That what was handed in isn't the kind of proof the user wants to see. */
+const otherProof = ({ proof }: CheckAnswer, { wanted, clean }: Witness) =>
+  wanted && proof?.status === "other"
+    ? [
+        {
+          ...{ file: null, line: null, severity: "major" as const, category: "proof" },
+          title: "The proof the user wants to see wasn't handed in",
+          body: `The user wants: ${cut(clean(wanted), 500)}\nWhat was handed in: ${clean(proof.why)}`,
+        },
+      ]
+    : [];
+
 /** Reported, for the user: a builder can't put right a test's honest sample of such text. */
 const planted = ({ file, quote }: Planted, { clean }: Witness) => ({
   ...{ file, line: null, severity: "minor" as const, category: "prompt-injection" },
@@ -330,6 +346,7 @@ export async function provenAnswer(
   const findings = [
     ...brought.map((one) => planted(one, witness)),
     ...lost.map((one) => placeless(one, witness)),
+    ...otherProof(answer, witness),
     ...kept,
   ];
   const dropped = answer.findings.length - kept.length;

@@ -127,13 +127,15 @@ async function judged(
   rest: Pick<Witness, "plan" | "command" | "clean">,
 ) {
   const { raw, model, costUsd } = answer;
-  const problem = answerProblem(raw);
+  const wanted = input.ticket?.wanted;
+  const problem = answerProblem(raw, Boolean(wanted));
   if (problem !== null) {
     const why = `the fresh agent's answer can't be used: ${problem}`;
     throw new ReviewFailure(why, model, costUsd, true);
   }
   const lines = (input.ticket?.criteria ?? []).map(({ id }) => id);
-  const seen = { lines, ran, changed, refactor: saysRefactor(input), whence: whence(input) };
+  const refactor = saysRefactor(input);
+  const seen = { lines, wanted, ran, changed, refactor, whence: whence(input) };
   return provenAnswer(raw as CheckAnswer, { ...rest, ...seen });
 }
 

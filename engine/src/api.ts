@@ -319,7 +319,10 @@ export interface DoneItem {
  */
 export interface TicketBrief {
   goal: string | null;
+  /** Its `### Why`, then what is already known and its limits, when it has those. */
   reasoning: string | null;
+  /** The proof the user wants to see (`### Proof wanted`); left out for a ticket that doesn't say. */
+  proof_wanted?: string;
   /** Empty when the ticket lists none. An id here names the same criterion in EvidencePage. */
   done: DoneItem[];
   /** The body's own text, for a ticket that lacks any of the three; null for one with all, or no body. */
@@ -1282,6 +1285,8 @@ export interface AlfredDraft {
   title: string;
   goal: string;
   reasoning: string;
+  /** As TicketBrief's. */
+  proof_wanted?: string;
   done: DoneItem[];
   /** As BoardTicket's `tests`. */
   tests?: NamedTest[] | null;

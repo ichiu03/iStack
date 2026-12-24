@@ -244,7 +244,9 @@ process calls the engine.
     page" below. In review is ready once the done check passes or, with reviews off, once CI has
     finished on the PR's head, passed or not. A `new` ticket is in none and isn't sent.
   - `brief` (`ticketBrief` in `review/markdown.ts`): the issue's `### Goal`, `### Why` and
-    `### Done criteria`, plain and length capped, with its own text when it lacks one. From
+    `### Done criteria`, plain and length capped, with its own text when it lacks one. What stands under
+    `### Already known` and `### Limits` follows the why; `### Proof wanted` is a part of its own, "Proof
+    you want" in every look and on Alfred's drafts (`looks/wanted-part.ts`). From
     `approved` on it is the body the user approved. Criteria have the same ids as the evidence.
   - Names (`modelName`, `plainName` in `api.ts`) are made from the id, so a new model needs no
     table. `why` and `reason` have every `agent/model` and id replaced; `route` and `run.attempt`
@@ -259,7 +261,7 @@ process calls the engine.
     what it cost and its log. The window marks the ticket ("Failed once", "You stopped it"), says
     a stop as a note and any other end as a problem (`calm`), and its Approve reads "Try again". It has one too when it came to the user as its run ended: its runs
     failed too often, or nothing can take the retry (no agent it may go to is on, its labels make it
-    too big or leave it no size by now, or no rule matches). `reason` is plain then (`plainReason`):
+    too big by now, or no rule matches). `reason` is plain then (`plainReason`):
     "It failed twice, so it came back to you.", "No agent can take it now.", "It is too big for one
     run now: split it." The `reason` of a retry that an agent takes, which the window shows as why
     this model once it is approved, is "Another try: " and the route's facts, without how the run
@@ -441,10 +443,13 @@ process calls the engine.
 - Benchmark runs (both arms on the golden set): `engine/src/bench/`, see "Benchmark runs" below.
 - Benchmark scoring and blinded review timer: `engine/src/bench/`, see "Benchmark results" below.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
-  `.claude/skills/alfred/ticket-schema.md` (same sections; the engine finds Goal, Why, Done criteria and
-  the label sections by name). Labels: `risk:`, `complexity:`, `size:` (derived from those sections by
-  `file-drafts.sh`), `type:` and `status:triage`. Tickets from before 2026-12-24 have more sections,
-  which still work. A ticket that can't be undone has a line `**Door:** one-way: <what>` under Risk
+  `.claude/skills/alfred/ticket-schema.md` (same sections; the engine finds Goal, Why, Done criteria,
+  Proof wanted, Already known, Limits and Risk by name). Labels: `risk:` (from its section, by
+  `file-drafts.sh`), `type:` and `status:triage`. Tickets from before 2026-12-24 have other sections,
+  Size and Complexity among them, with a label for each: they still open, change, run and show.
+  `### Proof wanted` is the kind of proof the user asked for. It reaches the worker's brief
+  (`conductor/wanted-proof.ts`) and the fresh agent ("What counts" under "Reviewer"); a ticket without
+  it has neither told anything of it. A ticket that can't be undone has a line `**Door:** one-way: <what>` under Risk
   reason, and no other ticket has it. One that changes existing tests names each there too, in a line
   ``**Changes tests:** `path`: why; `path`: why``; `file-drafts.sh` refuses a path that isn't a file on
   the default branch, asking GitHub (`namedTests` in `conductor/named-tests.ts` reads the same line, and
@@ -915,8 +920,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   (gh's limit as called) makes it fail rather than miss issues. Each gh call times out after 60 s.
 - Routing (`routeTickets`, `decideRoute` in `route.ts`) takes the repo's `new` tickets whose
   `github` is `open`, in one transaction; routing again changes nothing.
-  - Size first: a size with no entry in `budgets` (L, larger, or no `size:` label) goes to
-    `needs_user`, "too big: split it".
+  - Size first: a size with no entry in `budgets` (L or larger) goes to
+    `needs_user`, "too big: split it". A ticket with no `size:` label, as new ones are, runs as an M.
   - Then the first rule under `routing:` whose `match` fits (each named label equals one of its
     values; `{}` fits any ticket) gives agent and model. An agent that can't take work sends the
     ticket to the rule's fallback: switched off in settings (`agent.<name>=off`), off in the
@@ -938,7 +943,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - The reason says it all in one line: the labels the rule matched, the rule and its pick, why
     an agent was passed over, the fallback if it can take work, the effort and why, and the budget.
     E.g. "any ticket → claude-code/default (rule default); effort low (complexity low); budget 45
-    min, $10".
+    min, $10". With no `complexity:` label it says "effort medium" alone.
   - The approval queue adds `why` to each waiting ticket (`explainRoute`): in plain words, what
     the rule matched the ticket as, the pick and the rule, the agent's strength (its
     `strengths:`), the fallback if it can take work, and why each other agent got nothing. E.g. "A
@@ -994,7 +999,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | From | To | When (phase) |
   |---|---|---|
   | `new` | `awaiting_approval` | routed (2) |
-  | `new` | `needs_user` | too big to route (size L, larger or none), or no agent available (2) |
+  | `new` | `needs_user` | too big to route (size L or larger), or no agent available (2) |
   | `awaiting_approval` | `approved` | the user approves; reassigning agent or effort keeps the state (3) |
   | `awaiting_approval` | `needs_user` | the user sends it back, or a route pass after its labels changed finds it too big or with no agent (3) |
   | `awaiting_approval` | `new` | withdrawn: its issue closed, lost its label or is gone (2) |
@@ -1864,7 +1869,9 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
     package its version's own `package.json` lists, and the engine didn't install, shows nothing: the line
     waits for the user. On a version that got none of the packages it lists, every failed run shows nothing,
     whatever it printed: it needn't say what it lacked. One
-    major problem shown is a `fix`, whatever it answered. FAIL with nothing
+    major problem shown is a `fix`, whatever it answered. One thing is taken at its word: on a ticket with
+    `### Proof wanted` it must say whether the PR shows or names that kind of proof (`proof`), and another
+    kind is a major finding, so a `fix`. FAIL with nothing
     shown is a `block`. If either version's own files changed while it ran, nothing counts as met;
     they are read as a worker's files are (`readUntrusted`: no links, pipes or devices, no more bytes than
     before). The engine doesn't run the checks itself: it has no sandbox of its own to run them in, only

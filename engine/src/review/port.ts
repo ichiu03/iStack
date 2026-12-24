@@ -63,6 +63,8 @@ export interface ReviewTicket {
   scope: string;
   /** What the user already decided, so the reviewer doesn't ask for it to be otherwise; often none. */
   decisions?: string;
+  /** The proof the user wants to see; left out for a ticket that doesn't say. */
+  wanted?: string;
   /** Its `type:` label, where whoever asks knows it. */
   type?: string | null;
   risk: string | null;

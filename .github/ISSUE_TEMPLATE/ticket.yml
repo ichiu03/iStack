@@ -1,13 +1,13 @@
 name: Ticket
-description: One change, in iStack's short ticket format. Usually filed by Alfred.
+description: One result that could ship by itself, in iStack's short ticket format. Usually filed by Alfred.
 labels: ["status:triage"]
 body:
   - type: markdown
     attributes:
       value: |
         State outcomes, not methods. The agent gets this ticket plus `AGENTS.md`, nothing else.
-        Alfred files bodies with the same `###` sections, and labels are derived from Risk, Complexity and Size.
-        By hand, set those labels yourself, and a `type:` label, which picks the agent's playbook.
+        Alfred files bodies with the same `###` sections, and the `risk:` label is derived from Risk.
+        By hand, set that label yourself, and a `type:` label, which picks the agent's playbook.
   - type: textarea
     id: goal
     attributes:
@@ -19,7 +19,7 @@ body:
     id: why
     attributes:
       label: Why
-      description: What it is for, with links the agent needs. When there are any, also what your own words for things mean, what is out of scope, what you decided and what is a guess.
+      description: What it is for, with links the agent needs.
     validations:
       required: true
   - type: textarea
@@ -31,6 +31,23 @@ body:
         - [ ] <observable outcome>. Check: <command, test or real run the agent can do from its own branch>
     validations:
       required: true
+  - type: textarea
+    id: proof
+    attributes:
+      label: Proof wanted
+      description: What you want to see once it is done, and of what. A video of the flow, the real output, a number before and after, or a page to click through.
+    validations:
+      required: true
+  - type: textarea
+    id: known
+    attributes:
+      label: Already known
+      description: What you know that the agent would have to find out, what your own words for things mean, what you decided (on how to build it too) and what is a guess.
+  - type: textarea
+    id: limits
+    attributes:
+      label: Limits
+      description: Only real ones. What to leave alone, and what must stay as it is.
   - type: dropdown
     id: risk
     attributes:
@@ -52,21 +69,5 @@ body:
       label: Depends on
       description: 'What has to merge first, as issue numbers, or none. "needs the Mac: <what for>" when only the Mac will do.'
       value: none
-    validations:
-      required: true
-  - type: dropdown
-    id: size
-    attributes:
-      label: Size
-      description: S is under an hour of human work, M is a few hours. Anything bigger gets split.
-      options: [S, M]
-    validations:
-      required: true
-  - type: dropdown
-    id: complexity
-    attributes:
-      label: Complexity
-      description: "Low: the ticket settles the result, and what is left is mechanical. Medium: the approach is clear, but several parts or cases have to come out right together. High: the agent has to design something the ticket leaves open."
-      options: [low, medium, high]
     validations:
       required: true

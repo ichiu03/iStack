@@ -166,15 +166,30 @@ export const plainCriterion = ({ id, text, check }: Criterion): Criterion => ({
   check: check === null ? null : plain(check),
 });
 
+/** What a ticket says under `### <name>`; null for nothing, as GitHub's form or a person puts it. */
+export function saidUnder(issueBody: string, name: string): string | null {
+  const said = (section(issueBody, `### ${name}`) ?? []).join("\n").trim();
+  return /^(?:none\.?|_No response_)?$/i.test(said) ? null : said;
+}
+
 /** What a ticket is for, from its issue's body (null when it was never kept); see TicketBrief. */
 export function ticketBrief(issueBody: string | null): TicketBrief {
   const body = issueBody ?? "";
   const goal = plain(parseGoal(body), BLOCK) || null;
   const why = (section(body, "### Why") ?? []).join("\n").trim();
-  const reasoning = plain(why, BLOCK, true) || null;
+  const more = ["Already known", "Limits"].flatMap((name) => {
+    const said = saidUnder(body, name);
+    return said === null ? [] : [`${name}:\n${plain(said, BLOCK, true)}`];
+  });
+  const reasoning = [plain(why, BLOCK, true), ...more].filter(Boolean).join("\n\n") || null;
+  const wanted = saidUnder(body, "Proof wanted");
   const done = parseCriteria(body).map(plainCriterion);
-  const whole = goal && reasoning && done.length > 0;
-  return { goal, reasoning, done, text: whole ? null : plain(body.trim(), BLOCK, true) || null };
+  const whole = goal && why && done.length > 0;
+  return {
+    ...{ goal, reasoning, done },
+    ...(wanted !== null && { proof_wanted: plain(wanted, BLOCK, true) }),
+    text: whole ? null : plain(body.trim(), BLOCK, true) || null,
+  };
 }
 
 /** The PR body's "Done criteria and proof" section as rows, by the first layout that gives any. */
