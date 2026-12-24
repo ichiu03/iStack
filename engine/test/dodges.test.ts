@@ -257,14 +257,19 @@ describe("who hears of a dodge", FLOW, () => {
 
   it("the user does: on the ticket and in the catch-up while it is put right, and still once it is", async () => {
     const [K1] = PLAN.checks;
-    const plan = { ...PLAN, checks: K1 ? [K1] : [] };
+    // Where every check reads them, or they would wait for the user's label.
+    const [CODE, TEST] = ["app/greet.mts", "app/test/greet.test.ts"];
+    const there = (text: string) => text.replace("greet.mjs", CODE);
+    const own = PLAN.files.map((one) => ({ ...one, text: there(one.text) }));
+    const plan = { checks: K1 ? [K1] : [], files: own };
     const [C1] = PASS.criteria;
     const answer = { ...PASS, criteria: C1 ? [C1] : [] };
     const files: Record<string, string> = {
-      "greet.mjs": GREETS,
-      "greet.test.mjs": skips("it.skip("),
+      [CODE]: GREETS,
+      [TEST]: skips("it.skip("),
     };
-    m = await freshAgentWorld({ plan, acts: [...both("K1"), { run: ADA }], answer }, {}, { files });
+    const acts = [...both("K1"), { run: there(ADA) }];
+    m = await freshAgentWorld({ plan, acts, answer }, {}, { files });
     const { w } = m;
     await w.review();
     expect(w.github.comments[0]?.body).toContain("### iStack review: FAIL");
@@ -274,7 +279,7 @@ describe("who hears of a dodge", FLOW, () => {
     const told = await m.catchUp();
     expect(told.sent_back).toMatchObject([{ why: expect.stringContaining(what) }]);
 
-    w.files["greet.test.mjs"] = skips("it(");
+    w.files[TEST] = skips("it(");
     await w.run();
     await w.review();
     m.pass(10 * MINUTE);

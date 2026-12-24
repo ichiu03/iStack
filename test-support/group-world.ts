@@ -14,7 +14,12 @@ export const PLAIN = [{ filename: "page-1.md", status: "added" }];
 export const changed = (lines: number, ...names: string[]) => ({
   status: "ahead",
   files: names.map((filename) => ({
-    ...{ filename, status: "modified", changes: lines, patch: "@@ -1 +1 @@\n-a\n+b" },
+    ...{
+      filename,
+      status: "modified",
+      changes: lines,
+      patch: `@@ -0,0 +1 @@${"\n+a".repeat(lines)}`,
+    },
   })),
 });
 
