@@ -6,7 +6,7 @@ import { deserialize } from "node:v8";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../test-support/ledger-fixtures.ts";
 import { withSwitches } from "../new-tests/breaks.ts";
-import { parseChangedLines, parseChanges } from "../new-tests/copies.ts";
+import { onlyTests, parseChangedLines, parseChanges } from "../new-tests/copies.ts";
 import {
   RESULTS_VARIABLE,
   readResults,
@@ -18,10 +18,10 @@ import { limitOf } from "../new-tests/runs.ts";
 import { closes, saysRefactor } from "../new-tests/says-refactor.ts";
 import { focusedLines } from "../new-tests/syntax.ts";
 import {
+  cantLoad,
+  failsThere,
   newRow,
-  noCheckFailed,
   onBrokenCode,
-  onOldCode,
   overall,
   passesThere,
   report,
@@ -48,6 +48,23 @@ describe("what a PR changes", () => {
   });
 });
 
+describe("a PR that changes nothing the tests run", () => {
+  const change = (path: string) => ({ old: path, now: path });
+  it.each([
+    [["e2e/a.spec.ts", "test-support/b.ts", "docs/c.md", "README.md"], true],
+    [["engine/test/a.test.ts", "engine/src/a.ts"], false],
+    [["engine/test/a.test.ts", "vendor/pstack/skills/a/SKILL.md"], false],
+    [["engine/test/a.test.ts", "AGENTS.md"], false],
+    [["engine/test/a.test.ts", "package.json"], false],
+  ])("is only tests and docs: %j is %s", (paths, only) => {
+    expect(onlyTests(paths.map(change))).toBe(only);
+  });
+
+  it("isn't one that turned code into a test", () => {
+    expect(onlyTests([{ old: "engine/src/a.ts", now: "engine/test/a.ts" }])).toBe(false);
+  });
+});
+
 describe("a test file's focus", () => {
   it.each([
     ["it.only", 'it("a", f);\nit.only("b", f);', [2]],
@@ -69,7 +86,7 @@ describe("places to break code", () => {
       "}",
       "const same = (n: number) => n;",
       "return_();",
-      "export const LOOKS = ['a'] as const, made = make();",
+      "export const LOOKS = ['a'] as const, made = make(), f = () => {};",
       "const inner = 5;",
     ].join("\n");
     expect(
@@ -80,6 +97,7 @@ describe("places to break code", () => {
       [3, "an answer made wrong"],
       [5, "an answer made wrong"],
       [6, "a step left out"],
+      [7, "a constant made wrong"],
       [7, "a constant made wrong"],
     ]);
   });
@@ -162,8 +180,11 @@ describe("the words", () => {
 
   it("lets nothing of the PR's start a line, which would make it a workflow command", () => {
     const loadError = "Cannot find module 'x'\r::error::sneaked\n::warning::too";
-    const old = { file: "a.test.ts", loadError, tests: [] };
-    const verdict = { file: "a\n::error::file", test: "b\n::error::name", ...onOldCode(old, "b") };
+    const verdict = {
+      file: "a\n::error::file",
+      test: "b\n::error::name",
+      ...onBrokenCode(null, cantLoad(loadError)),
+    };
     const whole = { ...verdict, test: null, why: "It didn't build: a\n::error::b\r::error::c" };
     const lines = report([verdict, whole], scope).split(/[\r\n]/);
     expect(lines.filter((line) => line.trim().startsWith("::"))).toEqual([]);
@@ -197,10 +218,18 @@ describe("the words", () => {
   ])(
     "says what isn't shown of a test that only crashed on the old code: %s",
     (_what, change, app, code, result) => {
-      const found = onBrokenCode({ ...tries, ...change }, noCheckFailed(crash, app, code));
+      const found = onBrokenCode({ ...tries, ...change }, failsThere(crash, app, code));
       expect(found.result).toBe(result);
     },
   );
+
+  it("never holds it against a test that its file can't load on the old code", () => {
+    const all: (Tries | null)[] = [tries, { ...tries, tried: 0 }, { ...tries, crashed: 1 }, null];
+    const found = all.map((one) => onBrokenCode(one, cantLoad("Cannot find module 'x'")).result);
+    expect(found).toEqual(["apart", "apart", "apart", "apart"]);
+    const noticed = onBrokenCode({ ...tries, noticed: "a.ts:1" }, cantLoad("no"));
+    expect(noticed.result).toBe("proved");
+  });
 
   it("never proves a new row, however it goes", () => {
     const said = (change: Partial<Tries>) => onBrokenCode({ ...tries, ...change }, newRow(false));

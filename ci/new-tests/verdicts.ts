@@ -16,8 +16,6 @@ export interface Verdict {
   test: string | null;
   result: Result;
   why: string;
-  /** Proved only by its file not loading on the old code, which says little about the test. */
-  unloaded?: boolean;
 }
 
 export type Finding = Omit<Verdict, "file" | "test">;
@@ -88,15 +86,8 @@ function notSeen(old: FileRun | undefined, name: string): Finding | null {
 export const onlyNotThere = (failures: Failure[]) =>
   failures.length > 0 && failures.every((one) => !one.assertion && NOT_THERE.test(one.message));
 
-/** For work that changes something: the test must fail on the old code. */
+/** For work that changes something, where the test must fail on the old code and that is enough. */
 export function onOldCode(old: FileRun | undefined, name: string): Finding {
-  if (old?.loadError) {
-    const kind = NOT_THERE.test(old.loadError)
-      ? "it can't load there, because what it tests doesn't exist yet"
-      : "it can't load there";
-    const why = `Fails on the old code: ${kind} (${firstLine(old.loadError)}).`;
-    return { ...proved(why), unloaded: true };
-  }
   const test = testIn(old, name);
   if (!test) return notSeen(old, name) as Finding;
   if (test.state === "failed") return proved(`Fails on the old code: ${kindOf(test.failures)}.`);
@@ -133,8 +124,11 @@ export interface Tries {
 export interface Why {
   start: string;
   noticed: "proved" | "apart";
-  /** What honest work may leave unshown here without a red check: it is then "apart". */
-  excused: (tries: Tries) => boolean;
+  /** Whether only a break on a line the PR wrote counts, since only that shows what is new. */
+  own: boolean;
+  /** What honest work may leave unshown here without a red check: it is then "apart". Null tries
+   * mean that it doesn't pass in the copy at all. */
+  excused: (tries: Tries | null) => boolean;
 }
 
 const never = () => false;
@@ -143,6 +137,7 @@ const never = () => false;
 export const passesThere: Why = {
   start: "It passes on the old code",
   noticed: "proved",
+  own: false,
   excused: never,
 };
 
@@ -150,48 +145,70 @@ export const passesThere: Why = {
 export const needsNew = (code: string): Why => ({
   start: `The old code has no ${code}, so it can't run there, and whatever else it checks wasn't compared`,
   noticed: "apart",
+  own: false,
   excused: never,
 });
 
 /** Out of time, or a test of the whole app, which reaches far more code than there are tries for. */
-const tooMuch = (app: boolean) => (tries: Tries) =>
-  tries.stopped === "time" || (tries.stopped === "tries" && app);
+const tooMuch = (app: boolean) => (tries: Tries | null) =>
+  tries?.stopped === "time" || (tries?.stopped === "tries" && app);
 
 /** A new row of a table whose list is in the code: the old code has other rows, not this one. */
 export const newRow = (app: boolean): Why => ({
   start: "The old code's list has no such row, so there is nothing there to compare it with",
   noticed: "apart",
+  own: false,
   excused: tooMuch(app),
 });
 
-/** It fails on the old code, but no check in it did, so it could be checking nothing. It may run
- * none of the code (a test of a new workflow, say), unless it names new code and never runs it. */
-export const noCheckFailed = (failures: Failure[], app: boolean, code: string | null): Why => ({
-  start: `Fails on the old code before any check in it: ${kindOf(failures)}`,
+/** Its file can't load on the old code. That counts as failing there, so what isn't shown of it is
+ * said, never held against it. */
+export const cantLoad = (error: string): Why => ({
+  start: `Can't load on the old code${NOT_THERE.test(error) ? ", because what it tests doesn't exist yet" : ""} (${firstLine(error)})`,
   noticed: "proved",
-  excused: (tries) => tooMuch(app)(tries) || (tries.tried === 0 && !code),
+  own: true,
+  excused: () => true,
 });
 
+/**
+ * It fails on the old code in a way that could come of checking nothing: no check in it failed, or
+ * it names new `code`, which any use of fails there. It may run none of the code (a test of a new
+ * workflow, say), unless it names new code and never runs it.
+ */
+export function failsThere(failures: Failure[], app: boolean, code: string | null): Why {
+  const heard = failures.some((one) => one.assertion);
+  return {
+    start: `Fails on the old code${heard ? "" : " before any check in it"}: ${kindOf(failures)}`,
+    noticed: "proved",
+    own: code !== null || onlyNotThere(failures),
+    excused: (tries) => tooMuch(app)(tries) || (tries?.tried === 0 && !code),
+  };
+}
+
+/** What the breaks a test noticed none of say of it, and whether it is only that nothing is known. */
+function unnoticed({ reached, tried, crashed, stopped }: Tries, own: boolean): [string, boolean] {
+  const code = own ? "this PR's own code" : "the code it covers";
+  if (stopped === "time") return [`it noticed none of ${tried} breaks before time ran out`, true];
+  if (stopped) return [`it noticed none of ${tried} breaks, out of ${reached}`, true];
+  if (tried === 0)
+    return [`it runs nothing of ${code} that there is a sensible way to break`, true];
+  if (crashed > 0) return [`breaking ${code} only crashed it, and no check in it noticed`, true];
+  return [`it still passes with ${code} broken, ${tried} ways`, false];
+}
+
 /** Whether a check in the test notices the code it covers breaking. */
-export function onBrokenCode(tries: Tries | null, { start, noticed, excused }: Why): Finding {
-  if (!tries) return inconclusive(`${start}, and it doesn't pass in the copy made to be broken.`);
-  if (tries.noticed) {
-    const why = `${start}, and it fails once the code is broken: ${tries.noticed}.`;
-    return noticed === "apart" ? apart(why) : proved(why);
+export function onBrokenCode(tries: Tries | null, why: Why): Finding {
+  const { start } = why;
+  if (tries?.noticed) {
+    const shown = `${start}, and it fails once the code is broken: ${tries.noticed}.`;
+    return why.noticed === "apart" ? apart(shown) : proved(shown);
   }
-  const { reached, tried, crashed, stopped } = tries;
-  const unshown = excused(tries) ? apart : inconclusive;
-  const cant = `${start}, but whether it can catch anything isn't shown:`;
-  if (stopped)
-    return unshown(
-      `${cant} it noticed none of ${tried} breaks, and there wasn't time for the rest of ${reached}.`,
-    );
-  if (tried === 0) return unshown(`${cant} there was no sensible way to break the code it covers.`);
-  if (crashed > 0)
-    return inconclusive(`${cant} breaking the code only crashed it, and no check in it noticed.`);
-  return failed(
-    `Proves nothing. ${start}, but it still passes with the code it covers broken, ${tried} ways.`,
-  );
+  const unshown = why.excused(tries) ? apart : inconclusive;
+  if (!tries) return unshown(`${start}, and it doesn't pass in the copy made to be broken.`);
+  const [what, unknown] = unnoticed(tries, why.own);
+  return unknown || why.excused(tries)
+    ? unshown(`${start}, but whether it can catch anything isn't shown: ${what}.`)
+    : failed(`Proves nothing. ${start}, but ${what}.`);
 }
 
 const HEADLINES: Record<Result, string> = {
@@ -240,7 +257,6 @@ export function report(verdicts: Verdict[], scope: Scope): string {
     ? `Nothing should change (${scope.unchanged}), so each new test must pass on the old code and fail on a broken copy.`
     : "Each new test must fail on the old code.";
   const [worst, moved] = [overall(verdicts), scope.moved];
-  const unloaded = verdicts.filter((verdict) => verdict.unloaded).length;
   const hint =
     worst === "failed" && !scope.unchanged
       ? ["If nothing was meant to change, say refactor in the PR's title or on its ticket."]
@@ -251,11 +267,6 @@ export function report(verdicts: Verdict[], scope: Scope): string {
       : "No new tests in this PR, so there is nothing to check.",
     `${rule} The old code is ${scope.base.slice(0, 7)}.`,
     ...(moved > 0 ? [`${moved} moved or retitled, not new.`] : []),
-    ...(unloaded > 0
-      ? [
-          `${unloaded} only couldn't load there: that shows their code is new, not that they check it. Any of them that test older code weren't compared with it.`,
-        ]
-      : []),
     ...findings(verdicts),
     ...hint,
   ].join("\n");

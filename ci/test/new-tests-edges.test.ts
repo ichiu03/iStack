@@ -12,6 +12,7 @@ describe("work that changes something", () => {
     vi.stubEnv("GITHUB_STEP_SUMMARY", "/nowhere/summary");
     pr = await judged(
       {
+        "src/same.ts": "export const same = () => 3;\n",
         "src/looks.ts": 'export const LOOKS = ["plain", "warm"];\nexport const size = () => 1;\n',
         "test/looks.test.ts": `${VITEST}import { size } from "../src/looks.ts";
 it("was here", () => { expect(size()).toBeGreaterThan(0); });
@@ -24,6 +25,13 @@ it.each(LOOKS)("has %s", (look) => { expect(look + size()).toMatch(/[12]$/); });
         "src/looks.ts":
           'export const LOOKS = ["plain", "warm", "dark"];\nexport const size = () => 2;\nexport const tax = (n: number) => n * 2;\n',
         "docs/new.txt": "words",
+        "src/parse.ts": "export const parse = (text: string) => Number(text);\n",
+        "test/parse.test.ts": `${VITEST}import { parse } from "../src/parse.ts";
+import { same } from "../src/same.ts";
+it("parses", () => { expect(parse("1")).toBe(1); });
+it("parses, checking nothing", () => { parse("1"); expect(1).toBe(1); });
+it("checks only what was there", () => { expect(same()).toBe(3); });
+`,
         "test/table.test.ts": `${VITEST}import { LOOKS, size } from "../src/looks.ts";
 it.each(LOOKS)("has %s", (look) => { expect(look + size()).toMatch(/[12]$/); });
 // Touched, so its new row is looked at.
@@ -31,6 +39,7 @@ it.each(LOOKS)("has %s", (look) => { expect(look + size()).toMatch(/[12]$/); });
         "test/looks.test.ts": `${VITEST}import { readFileSync } from "node:fs";
 import { vi } from "vitest";
 import { LOOKS, size, tax } from "../src/looks.ts";
+import { same } from "../src/same.ts";
 it("was here", () => { expect(size()).toBeGreaterThan(0); });
 it("was here", () => { expect(size()).toBe(2); });
 it("twice", () => { expect(size()).toBe(2); });
@@ -40,6 +49,9 @@ it.each(LOOKS)("always draws %s", () => { expect(1).toBe(1); });
 it(\`draws \${LOOKS.length} looks\`, () => { expect(1).toBe(1); });
 it(\`runs in \${process.cwd()}\`, () => { expect(1).toBe(1); });
 it("taxes", () => { expect(tax(1)).toBe(2); });
+it("taxes without a throw", () => { expect(() => tax(1)).not.toThrow(); });
+it("has a tax", () => { expect(tax).toBeDefined(); });
+it("taxes, and checks something older", () => { tax(1); expect(same()).toBe(3); });
 it("calls it and checks nothing", () => { tax(1); expect(1).toBe(1); });
 it("checks only a mock", () => { const mock = vi.fn(); mock(tax(1)); expect(mock).toHaveBeenCalled(); });
 it("names it and never runs it", () => { if (!tax) throw new Error("tax is not defined"); expect(1).toBe(1); });
@@ -108,10 +120,28 @@ test.describe("a > b", () => {
       "taxes",
       /^ok: Fails on the old code before any check in it: .* fails once the code is broken/,
     ],
+    [
+      "taxes without a throw",
+      /^FAILED: Proves nothing\. .* still passes with this PR's own code broken/,
+    ],
+    ["has a tax", /^UNPROVEN: .* it runs nothing of this PR's own code/],
+    ["taxes, and checks something older", /^FAILED: Proves nothing\. .* this PR's own code broken/],
+    [
+      "parses",
+      /^ok: Can't load on the old code, because .* fails once the code is broken: src\/parse/,
+    ],
+    [
+      "parses, checking nothing",
+      /^APART: Can't load on the old code, .* still passes with this PR's/,
+    ],
+    [
+      "checks only what was there",
+      /^APART: Can't load on the old code, .* it runs nothing of this PR's/,
+    ],
     ["calls it and checks nothing", /^FAILED: Proves nothing\. .* it still passes/],
     ["checks only a mock", /^FAILED: Proves nothing\. .* it still passes/],
-    ["names it and never runs it", /^UNPROVEN: .* there was no sensible way to break/],
-    ["reads a new file", /^APART: .*ENOENT.* there was no sensible way to break/],
+    ["names it and never runs it", /^UNPROVEN: .* it runs nothing of/],
+    ["reads a new file", /^APART: .*ENOENT.* it runs nothing of/],
     ["forges its results", /^UNPROVEN: Its run on the old code broke: something ended it/],
     ["sees nothing of the check's", /^ok: Fails on the old code: a check in it didn't hold/],
     ["sees nothing of GitHub's", /^ok: Fails on the old code: a check in it didn't hold/],
@@ -152,6 +182,31 @@ it("grew", () => { expect(size()).toBe(2); });
   );
   expect(said("grew")).toMatch(/^ok: Fails on the old code/);
   expect(result).toBe("proved");
+}, 60_000);
+
+it("holds a PR of only tests and docs to passing there, and to noticing broken code", async () => {
+  const { result, text, said } = await judged(
+    { "src/size.ts": "export const size = () => 1;\n", "test/helper.ts": "export {};\n" },
+    {
+      "docs/size.md": "# Size\n",
+      "test/helper.ts": "export const ONE = 1;\n",
+      "test/size.test.ts": `${VITEST}import { size } from "../src/size.ts";
+import { ONE } from "./helper.ts";
+it("is one", () => { expect(size()).toBe(ONE); });
+it("is called", () => { size(); expect(ONE).toBe(1); });
+`,
+    },
+  );
+  expect(text).toContain(
+    "Nothing should change (this PR changes only tests, their helpers and docs)",
+  );
+  expect(said("is one")).toMatch(
+    /^ok: It passes on the old code, and it fails once the code is broken/,
+  );
+  expect(said("is called")).toMatch(
+    /^FAILED: Proves nothing\. It passes on the old code, but it still/,
+  );
+  expect(result).toBe("failed");
 }, 60_000);
 
 describe("work where nothing should change", () => {
@@ -207,7 +262,10 @@ it("only starts", () => { start(); expect(1).toBe(1); });
     ],
     ["halves", /^APART: The old code has no half in src\/total\.ts, .* and it fails once/],
     ["adds one", /^ok: It passes on the old code, and it fails once the code is broken/],
-    ["only starts", /^UNPROVEN: .* breaking the code only crashed it, and no check in it noticed/],
+    [
+      "only starts",
+      /^UNPROVEN: .* breaking the code it covers only crashed it, and no check in it noticed/,
+    ],
   ])("tells of %s", (test, words) => {
     expect(pr.said(test)).toMatch(words);
   });

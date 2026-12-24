@@ -51,11 +51,13 @@ Run all four before you push; CI runs the same ones.
   linked files may exist only on main). Mark those inconclusive and say what step would prove them;
   agents tripped on both in Alfred's first runs.
 - Each new test must be seen failing before the change. CI's new-tests check runs it on the old code
-  to see. When the PR's title or its ticket says refactor, new tests must instead pass on the old
-  code and fail once the code they cover is broken. A test that is skipped, focused with `.only` or
+  to see. When the PR's title or its ticket says refactor, or the PR changes only tests, their
+  helpers and docs, new tests must instead pass on the old code and fail once the code they cover
+  is broken. A test that is skipped, focused with `.only` or
   has no assertion proves nothing and fails the check; so does one that shares its full name with
-  another in its file. When no check in a test fails on the old code (it only crashes or waits there),
-  a check in it must fail once the code it covers is broken. One it can't judge fails too
+  another in its file. When a test only crashes on the old code, or names code that
+  is new, a check in it must also fail once the lines the PR wrote are broken. One it can't judge
+  fails too
   (inconclusive is not a pass). Try it on your commits with `node ci/new-tests/run.ts <base>`.
 - A change may not edit the checks that judge it. Editing or deleting an existing test needs the
   user's approval: CI's test-change guard fails until the user adds the `tests-approved` label.
@@ -63,11 +65,12 @@ Run all four before you push; CI runs the same ones.
   itself, and the rules you work under: this file, `REVIEW.md`, `.istack/` `agents.yaml`,
   `risk.yaml` and `prices.yaml`, the code that applies them (`engine/src/registry.ts` and the
   conductor's `dispatch.ts`, `merges.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`, `secrets.ts`
-  and `isolation.ts`, and every `cloud-*.ts`), the reviewer (`engine/src/review/`) and the
-  `verify-istack` skill, and pnpm's settings (`pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs`). So
-  does adding a script to `ci/` outside `ci/test/`, anything under a `node_modules/`, a path that
-  isn't plain ASCII, or one that differs from a protected one only in case. Approval covers the commit the user labelled; changing those files
-  afterwards removes it.
+  and `isolation.ts`, and every `cloud-*.ts`) and the reviewer (`engine/src/review/`). Adding any of
+  these needs it as well: `CLAUDE.md`, `.mcp.json`, anything in `.claude/`; ignore files and Biome or
+  TypeScript settings, in any folder; pnpm's settings (`pnpm-workspace.yaml`, `.npmrc`,
+  `.pnpmfile.cjs`); a script in `ci/` outside `ci/test/`; anything under a `node_modules/`; a path that
+  isn't plain ASCII, or differs from a protected one only in case. Approval covers the commit the
+  user labelled; changing those files afterwards removes it.
 - Never add or remove a PR's labels, `tests-approved` above all: only the user does. You act with
   the user's `gh` login, so GitHub can't stop you; this rule does. If a test or the ticket looks
   wrong, stop and report.

@@ -1,23 +1,24 @@
 // The new-tests check: the agent that wrote a change says its tests prove it, and this finds out.
 // It runs each test a PR adds against the old code, where it must fail; for work where nothing should
-// change it must pass there instead. One no check of which failed there must also fail once the code
-// it covers is broken. A test that can't
-// fail (skipped, focused with .only, no assertion) proves nothing. AGENTS.md has the rule.
+// change it must pass there instead. One that could have failed there for checking nothing must also
+// fail once the PR's code is broken. A test that can't fail (skipped, focused with .only, no
+// assertion) proves nothing. AGENTS.md has the rule.
 //
 // It runs the PR's code, so it lives in its own read-only workflow, never in the test-change guard.
-import { BrokenCopy, type OneTest } from "./broken-copy.ts";
-import { type Change, Copies, canRun, isTestFile } from "./copies.ts";
+import { BrokenCopy, type Group } from "./broken-copy.ts";
+import { type Change, Copies, canRun, isTestFile, onlyTests } from "./copies.ts";
 import { newCode } from "./new-code.ts";
-import type { FileRun, TestRun } from "./results.ts";
+import type { Failure, FileRun, TestRun } from "./results.ts";
 import { build, listTests, needsApp, runTests } from "./runs.ts";
 import { focusedLines, lineOf, type TestCall, testCalls } from "./syntax.ts";
 import {
+  cantLoad,
   type Finding,
+  failsThere,
   inconclusive,
   mustPassOnOld,
   needsNew,
   newRow,
-  noCheckFailed,
   onBrokenCode,
   onlyNotThere,
   onOldCode,
@@ -108,9 +109,10 @@ class Check {
   #has: FileRun[] = [];
 
   constructor(ask: Ask) {
-    this.#unchanged = ask.unchanged;
     this.#copies = new Copies(ask.repo, ask.scratch, ask.base, ask.head);
     this.#changes = this.#copies.changes();
+    const testsOnly = "this PR changes only tests, their helpers and docs";
+    this.#unchanged = ask.unchanged ?? (onlyTests(this.#changes) ? testsOnly : null);
     this.#touched = this.#changes.flatMap(({ old, now }) =>
       now && isTestFile(now) ? [{ file: now, old, source: this.#copies.read("head", now) }] : [],
     );
@@ -230,15 +232,20 @@ class Check {
 
   /** What the test's run on the old code shows, or why it has to run on broken code too. */
   #onOld(one: NewTest, run: FileRun | undefined): Finding | Why {
-    const { name } = one.test;
-    const failures = testIn(run, name)?.failures ?? [];
-    if (!this.#unchanged) {
-      const crashed = failures.length > 0 && !failures.some((failure) => failure.assertion);
-      return crashed
-        ? noCheckFailed(failures, needsApp([one]), this.#newCodeIn(one))
-        : onOldCode(run, name);
-    }
-    const problem = mustPassOnOld(run, name);
+    const failures = testIn(run, one.test.name)?.failures ?? [];
+    if (this.#unchanged) return this.#asBefore(one, run, failures);
+    if (run?.loadError) return cantLoad(run.loadError);
+    if (failures.length === 0) return onOldCode(run, one.test.name);
+    const code = this.#newCodeIn(one);
+    const heard = failures.some((failure) => failure.assertion);
+    return heard && !code
+      ? onOldCode(run, one.test.name)
+      : failsThere(failures, needsApp([one]), code);
+  }
+
+  /** The same for work where nothing should change. */
+  #asBefore(one: NewTest, run: FileRun | undefined, failures: Failure[]): Finding | Why {
+    const problem = mustPassOnOld(run, one.test.name);
     if (!problem) return passesThere;
     // Only for want of the new code: a check that failed there is a change, whatever else it names.
     if (run?.loadError) return this.#excuse([...this.#newCode(one).values()][0], problem);
@@ -272,10 +279,16 @@ class Check {
   async #breakCode(tests: Doubted[]): Promise<void> {
     const broken = new BrokenCopy(this.#copies);
     if (needsApp(tests.map(({ one }) => one)) && !(await this.#built([broken.dir]))) return;
-    for (const { one, why } of tests) {
-      const { file, test } = one;
-      const ask: OneTest = { file, tests: [test], testMs: patience([test]), name: test.name };
-      this.#say(file, test.name, onBrokenCode(await broken.try(ask), why));
+    const groups = Object.values(
+      Object.groupBy(tests, ({ one, why }) => JSON.stringify([one.file, why.own])),
+    ) as Doubted[][];
+    for (const [i, group] of groups.entries()) {
+      const runs = group.map(({ one }) => one.test);
+      const [{ one, why }] = group;
+      const ask: Group = { file: one.file, tests: runs, testMs: patience(runs), own: why.own };
+      const tries = await broken.try(ask, groups.length - i);
+      for (const { one, why } of group)
+        this.#say(one.file, one.test.name, onBrokenCode(tries.get(one.test.name) ?? null, why));
     }
   }
 }

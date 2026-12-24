@@ -36,14 +36,7 @@ interface Place {
   at: Node;
 }
 
-const PLAIN = /^(Literal|TemplateLiteral|ArrayExpression|ObjectExpression)$/;
-const TYPED = /^TS(As|Satisfies)Expression$/;
-
-/** A constant's value, less `as const` and the like, when it is written out. */
-const written = (value: Node): boolean =>
-  TYPED.test(value.type) ? written(value.expression as Node) : PLAIN.test(value.type);
-
-/** The constants a module exports with their values written out: tables, lists, limits. */
+/** The constants a module exports: tables, lists, limits. A function's own code is broken instead. */
 function constants(node: Node): Place[] {
   const { kind, declarations = [] } = (node.declaration ?? {}) as {
     kind?: string;
@@ -51,7 +44,8 @@ function constants(node: Node): Place[] {
   };
   if (node.type !== "ExportNamedDeclaration" || kind !== "const") return [];
   const values = declarations.map((one) => one.init as Node);
-  return values.filter(written).map((at) => ({ what: WRONG_VALUE, at }));
+  const isCode = ({ type }: Node) => /Function|Class/.test(type);
+  return values.filter((value) => !isCode(value)).map((at) => ({ what: WRONG_VALUE, at }));
 }
 
 /** How to break `node`, if it can be. */

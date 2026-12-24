@@ -29,6 +29,15 @@ const matches = (patterns: RegExp[], path: string) => patterns.some((p) => p.tes
 export const isTestSide = (path: string) => matches(TEST_SIDE, path);
 /** Tests Vitest or Playwright could run, not a shell script. */
 export const canRun = (path: string) => TEST.test(path);
+/** What the tests don't run. Skills and agents' rules are text too, but the code reads those. */
+const DOCS = /^(docs|reports|research_notes)\/|(^|\/)README\.md$/;
+
+/** Whether a PR changes nothing but tests, their helpers and docs, so nothing they test can change. */
+export const onlyTests = (changes: Change[]) =>
+  changes
+    .flatMap(({ old, now }) => [old, now])
+    .every((path) => path === null || isTestSide(path) || DOCS.test(path));
+
 export const isTestFile = (path: string) => matches(TEST_FILE, path);
 
 /** A file the PR changes: its path on each side, null where it isn't there. */

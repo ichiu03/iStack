@@ -250,16 +250,17 @@ process calls the engine.
   names can't slip past; names print JSON-quoted). A PR that modifies, renames or deletes a
   protected file fails until the user approves it with the `tests-approved` label. Protected:
   tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
-  (test, lint and type config, `package.json`, `REVIEW.md`, the fast-test hook, `ci/`), and the rules
+  (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
-  `engine/src/registry.ts`, `engine/src/review/`, `.claude/skills/verify-istack/` and, in
+  `engine/src/registry.ts`, `engine/src/review/` and, in
   `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`,
   `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
-  `PROTECTED` in the script. Added files pass, except those in `ALWAYS` (workflows,
-  `.github/actions/`, `.gitignore`, Biome config, `.claude/settings*.json`, `.node-version`,
-  `REVIEW.md`, pnpm's `pnpm-workspace.yaml`, `.npmrc` and `.pnpmfile.cjs`, any script in `ci/` outside
-  `ci/test/`, and anything under a `node_modules/`, which a script beside it would load first), which
-  could fake or switch off a check, and a path that would take a protected one's place on a Mac's
+  `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
+  off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
+  `.ignore`, Biome config and `tsconfig*.json`, in any folder, since the nearest one counts;
+  `REVIEW.md`, `CLAUDE.md`, `.mcp.json` and `.claude/`; pnpm's `pnpm-workspace.yaml`, `.npmrc` and `.pnpmfile.cjs`, any script in `ci/` outside
+  `ci/test/`, and anything under a `node_modules/`, which a script beside it would load first), and
+  a path that would take a protected one's place on a Mac's
   disk: one that differs only in case, or any that isn't plain ASCII (a long s is an s there).
   - Known gap: `pnpm-lock.yaml` isn't protected, since ordinary updates touch it, though a changed one
     could bring in another build of Vitest. A change to it is the reviewer's to look at.
@@ -299,15 +300,19 @@ process calls the engine.
     it took on the PR's own code. A file whose run breaks or never ends spoils only its own result.
     A run counts only when its tool ended by itself and the results carry a key that the reporter took
     out of the environment before any test loaded (`results.ts`).
-  - A test no check of which failed on the old code (it crashed there or ran out of time) could be
-    checking nothing, so it also runs in a copy that can be broken, below, where a check in it must
-    notice. This leaves out a file that can't load there: that counts as failing, and the report says
-    its tests of older code weren't compared.
-  - When the PR's title says refactor, or a ticket it closes does or has `type:refactor`
-    (`says-refactor.ts`, the one step with a token, before the PR's packages are installed), a new
-    test must pass on the old code instead, then fail in a copy that can be broken: every answer,
-    condition, step and written-out exported constant gets a switch (`breaks.ts`), and the breaks each
-    test reaches are turned on one at a time (`broken-copy.ts`), up to 25. Only a check that notices counts; a crash doesn't.
+  - Three kinds of failure there could come from checking nothing: no check failed (it crashed or ran
+    out of time), the test names code that is new, or its file can't load. Those tests also run in a
+    copy that can be broken, below, where a check in them must notice. For new code, only breaks on
+    lines the PR wrote count, so a test can't call the new code and check something older. Not
+    noticing is red, except for a file that can't load: honest tests in such files (#118's) go
+    unnoticed too, and not loading counts as failing, so those are only listed as APART.
+  - When the PR's title says refactor, a ticket it closes does or has `type:refactor`
+    (`says-refactor.ts`, the one step with a token, before the PR's packages are installed), or the PR
+    changes only tests, their helpers and docs (`onlyTests`), a new test must pass on the old code instead, then fail in a copy that can be broken: every answer,
+    condition, step and exported constant gets a switch (`breaks.ts`). The breaks a file's tests reach
+    are turned on one at a time, first for all of them together, then for each test that noticed none,
+    up to 25 each and 15 minutes in all (`broken-copy.ts`). Only a check that notices counts; a crash
+    doesn't.
   - Skipped, focused with `.only`, without an assertion, failing on the PR's own code, sharing its full
     name with another test in its file, or run by neither Vitest nor Playwright: it proves nothing, and
     the check fails. A test skipped only on CI's Linux counts as skipped.
@@ -320,13 +325,15 @@ process calls the engine.
       fail in the copy that can be broken.
     - In a refactor, a test of a module or export that is new (`new-code.ts`), when its run on the old
       code failed only for want of it, with no check failing. It too must fail in that copy.
-    - A test that only crashed on the old code, when there was no time to break its code, it runs none
-      of the code (it reads a new workflow, say), or it opens the whole app, which reaches far more
-      code than there are tries for.
-  - Known gaps, for the reviewer: a new file that can't load on the old code hides what its tests check
-    (the report counts them). A test written to tell the copies apart and fail on purpose isn't caught.
-    The tests run as the same user as the check, so one that attacks the check's own processes or files
-    can't be fully stopped.
+    - A test that failed on the old code, when there was no time to break its code, it names nothing
+      new and runs none of the code (it reads a new workflow, say), or it opens the whole app, which
+      reaches far more code than there are tries for.
+    - A test whose file can't load on the old code, when it noticed no break.
+  - Known limits, for the reviewer: a PR with no tests; a test written to tell the copies apart; one
+    that only reads source text for a new word; a PR called a refactor that isn't; tests left
+    uncompared when time runs out; inline silencers (`biome-ignore`, `@ts-nocheck`, `jscpd:ignore`);
+    `pnpm-lock.yaml` and `run.ts`, above; and attacks on the check's own processes and files, since the
+    tests run as the same user.
 - Attempt ledger: `engine/src/ledger/`, see below.
 - Golden set and its validation: `bench/golden/`, `engine/src/bench/`. Validation spends no model
   tokens: per case, a throwaway repo under the temp folder holding only the base and fix commits

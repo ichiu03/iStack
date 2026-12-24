@@ -82,7 +82,7 @@ test("shows nothing", () => { label(1); });
     ["is slow there", /^ok: Fails on the old code before any check in it: it ran out of time/],
     [
       "parses",
-      /^ok: Fails on the old code: it can't load there, because what it tests doesn't exist/,
+      /^ok: Can't load on the old code, because what it tests doesn't exist yet .* fails once/,
     ],
   ])("passes %s, and says how it failed there", (test, words) => {
     expect(pr.said(test)).toMatch(words);
@@ -154,7 +154,10 @@ test("shows cheap", () => { expect(label(1)).toBe("cheap"); });
       /^FAILED: Nothing should change here, so it must pass on the old code, but it fails/,
     ],
     ["is new", /^FAILED: Nothing should change here, .* it fails there: a check in it didn't hold/],
-    ["reads a symbol", /^UNPROVEN: .*there was no sensible way to break the code it covers\./],
+    [
+      "reads a symbol",
+      /^UNPROVEN: .*it runs nothing of the code it covers that there is a sensible way to break\./,
+    ],
   ])("doesn't pass %s", (test, words) => {
     expect(pr.said(test)).toMatch(words);
   });
