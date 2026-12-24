@@ -6,6 +6,7 @@ import { afterEach, expect, it } from "vitest";
 import { type AlfredWorld, alfredWorld, REPO } from "../../test-support/alfred-world.ts";
 import { TYPES } from "../src/alfred/answer.ts";
 import { rulesPath } from "../src/alfred/rules.ts";
+import { namedTests } from "../src/conductor/named-tests.ts";
 import { playbookSection } from "../src/conductor/playbooks.ts";
 import { cantBeUndone } from "../src/conductor/risk.ts";
 import { ticketLabels } from "../src/gh.ts";
@@ -69,6 +70,41 @@ it("its type is a label that picks the playbook, one of the schema's, and he mus
   expect(label).toBe("type:research");
   const { type } = ticketLabels((filed?.labels ?? []).map((name) => ({ name })));
   expect(await playbookSection(type, "/pstack")).toContain("# Investigation");
+});
+
+it("a ticket names the existing tests it changes, and one that isn't there is refused", async () => {
+  const form = await readFile(join(root, ".github/ISSUE_TEMPLATE/ticket.yml"), "utf8");
+  const schema = await readFile(join(skill, "ticket-schema.md"), "utf8");
+  expect(schema).toContain("\n**Changes tests:** `<path from the repo's root>`: <why");
+  expect(form).toContain('"**Changes tests:** `<path>`: <why>');
+  const usual = await readFile(join(import.meta.dirname, "fixtures/ticket-short.md"), "utf8");
+  expect(usual).not.toMatch(/changes tests/i);
+  const answer = (path: string) => {
+    const line = `Can be undone.\n**Changes tests:** \`${path}\`: the title ends with a number`;
+    const body = usual.replace("Can be undone.", line);
+    return {
+      answer: {
+        ...{ say: "One ticket.", question: null },
+        drafts: [{ title: "Count in the title", type: "feature", body }],
+      },
+    };
+  };
+  const there = "e2e/title.spec.ts";
+  a = await alfredWorld([answer("e2e/titel.spec.ts"), answer(there)], { files: [there] });
+  expect(await a.say("count in the title")).toMatchObject({ phase: "drafted" });
+  const [first, second] = await a.claudeCalls();
+  expect(second?.stdin).toContain("isn't on the default branch: e2e/titel.spec.ts");
+  expect(first?.args.join("\n")).toContain(
+    "each existing test it\n    changes and why, then any pushback",
+  );
+  await a.fileIt();
+  const [filed] = (await a.github()).issues;
+  expect(namedTests(filed?.body)).toEqual([there]);
+
+  await a.answer([answer(there)]);
+  await a.setGithub({ refuse: "api repos/{owner}/{repo}/contents" });
+  const failed = await a.say("count in the title");
+  expect(failed.error).toBe("Alfred couldn't read the repo's files from GitHub. Try again.");
 });
 
 it("a ticket that can't be undone is filed with the one-way line, and no other ticket has it", async () => {

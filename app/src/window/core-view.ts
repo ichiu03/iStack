@@ -17,6 +17,7 @@ import { results, seeView } from "./core-see.ts";
 import { buttons, reasonOf, stand, waitsFor } from "./core-stand.ts";
 import { idOf, isFinished, type ProofRead, proofOf, type State } from "./core-state.ts";
 import { agentsOn, atWork } from "./core-tags.ts";
+import { testsView } from "./named-tests.ts";
 import type { Card, DoneRow, Group, TicketView, View, WhyView } from "./view.ts";
 
 /** What each part is called; finished work has two. */
@@ -105,7 +106,7 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
   return {
     ...{ id: idOf(ticket), number: `#${ticket.number}`, title: ticket.title },
     ...{ category, where: LABELS[category], goal, reasoning, advice: advice(ticket, state) },
-    ...{ done: doneRows(ticket, state), text },
+    ...{ done: doneRows(ticket, state), ...testsView(ticket), text },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
     see: seeView(ticket, state),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },

@@ -827,7 +827,7 @@ export class Alfred {
     }
   }
 
-  /** What the script would turn the drafts down for, or null; it only reads the repo's labels. */
+  /** What the script would turn the drafts down for, or null; it only reads the repo's labels and files. */
   async #dryRun(request: AlfredRequest, folders: string[], run: FilingRun) {
     try {
       await runScript(request, run, null);
@@ -835,9 +835,11 @@ export class Alfred {
     } catch (error) {
       run.signal.throwIfAborted();
       const why = clean((error as Error).message, 500, folders).replace(/^bash exited \d+: /, "");
-      if (!why.includes("gh label list failed")) return why;
+      const failed = /gh (label list|api) failed/.exec(why)?.[1];
+      if (!failed) return why;
       log(error);
-      throw new Shown("Alfred couldn't read the repo's labels from GitHub. Try again.");
+      const what = failed === "api" ? "files" : "labels";
+      throw new Shown(`Alfred couldn't read the repo's ${what} from GitHub. Try again.`);
     }
   }
 

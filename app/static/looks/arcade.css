@@ -765,6 +765,25 @@
 [data-look="arcade"] .arc-done h3 {
   color: #1c7426;
 }
+[data-look="arcade"] .arc-tests h3 {
+  color: #7a3d00;
+}
+[data-look="arcade"] .arc-body > .arc-tests {
+  margin-bottom: 14px;
+}
+[data-look="arcade"] :is(.tests, .tests-warning) {
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .tests li {
+  margin-bottom: 3px;
+}
+[data-look="arcade"] .tests strong {
+  font-weight: 700;
+}
+[data-look="arcade"] .tests-warning {
+  color: #b3261c;
+  font-weight: 700;
+}
 [data-look="arcade"] .arc-item {
   display: flex;
   gap: 10px;
@@ -1253,7 +1272,7 @@
   overflow-wrap: anywhere;
 }
 [data-look="arcade"] .arc-draft h2,
-[data-look="arcade"] .arc-draft .arc-done {
+[data-look="arcade"] .arc-draft :is(.arc-done, .arc-tests) {
   grid-column: 1 / -1;
 }
 [data-look="arcade"] .arc-draft h2 {
