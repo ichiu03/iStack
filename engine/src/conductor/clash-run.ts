@@ -16,6 +16,7 @@ import {
   type Unsettled,
 } from "./isolation.ts";
 import type { TicketStore } from "./store.ts";
+import { queuedTastes } from "./taste.ts";
 
 /** The tag the newest base has in the clone of a run that settles a clash. */
 export const NEWEST_TAG = "newest-base";
@@ -138,6 +139,7 @@ type State = "approved" | "running";
 /** Whether the ticket's next run, or the one going on, settles a clash of its PR. */
 export function settles(store: TicketStore, { repo, number }: TicketKey): boolean {
   if (store.lastLook(repo, number)) return false; // it changes nothing
+  if (queuedTastes(store, { repo, number }).length) return false; // the user's pick goes first
   return store.pendingFix(repo, number)?.review.adapter === CLASH;
 }
 

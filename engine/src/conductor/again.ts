@@ -4,7 +4,7 @@
 // on calls `nextTry` inside its own write transaction, so a next try is queued once or not at all.
 // See docs/architecture.md, "One agent per ticket".
 import { randomUUID } from "node:crypto";
-import type { Attempt, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
+import type { Attempt, Route, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { CLASH } from "../review/result.ts";
 import { decideRoute, type RoutingInput, toUser } from "./route.ts";
 import { CRASHED, type TicketStore } from "./store.ts";
@@ -154,10 +154,17 @@ function lastLookOrUser(
   return !looks;
 }
 
-/** The terms of the run before, which the yes was for: the same agent, model and budget. */
-const sameTerms = (last: Attempt) => ({
-  ...{ agent: last.agent, model: last.model, minutes: last.minutes, usd: last.usd_budget },
-});
+/**
+ * The terms of the run before, which the yes was for: the same agent, model and budget. A run that only
+ * planned had a budget of its own, so the ticket's is still its route's.
+ */
+function sameTerms(store: TicketStore, { route }: RoutedTicket, last: Attempt) {
+  const { agent, model, minutes, usd_budget: usd } = last;
+  const planned = store.isPlanRun(last) && route;
+  return { agent, model, ...(planned ? pickBudget(planned) : { minutes, usd }) };
+}
+
+const pickBudget = ({ minutes, usd }: Route) => ({ minutes, usd });
 
 /**
  * Moves on a ticket whose try came to nothing yet, still `running` or `in_review`: the same agent
@@ -176,7 +183,12 @@ export function nextTry(store: TicketStore, ticket: RoutedTicket, next: Next): b
   const { route, state } = decideRoute(ticket, input, tries > 0, last?.effort);
   const goes = !waits && last !== undefined && state === "awaiting_approval";
   const reason = `${before}${what}; ${route.reason}`;
-  const terms = { ...route, ...(goes && sameTerms(last)), reason, routed_at: now.toISOString() };
+  const terms = {
+    ...route,
+    ...(goes && sameTerms(store, ticket, last)),
+    reason,
+    routed_at: now.toISOString(),
+  };
   store.setRoute(repo, number, terms);
   if (goes) {
     queue(store, ticket, last, now);
@@ -185,6 +197,23 @@ export function nextTry(store: TicketStore, ticket: RoutedTicket, next: Next): b
   store.setState(repo, number, state, now);
   if (waits) store.setYesWaits(ticket, waits);
   return false;
+}
+
+/**
+ * Queues the same run once more when the last one was only cut short, and the yes still covers it. Answers
+ * whether it did: for a run that is none of its ticket's tries.
+ */
+export function goesOn(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  input: RoutingInput,
+  now: Date,
+): boolean {
+  const run = lastOf(store, ticket) as Attempt;
+  if (!wasCutShort(store, run) || run.outcome === "superseded") return false;
+  if (noYes(store, ticket, input) ?? cutShortTooOften(store, ticket)) return false;
+  queue(store, ticket, run, now);
+  return true;
 }
 
 /**

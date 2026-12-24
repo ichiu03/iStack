@@ -3,7 +3,7 @@
 // the ticket goes next; an adapter owns everything about its agent, isolation included: Claude
 // Code's adapter (claude-adapter.ts) makes a private clone, an agent with its own VM makes none.
 // See docs/architecture.md, "Runs".
-import type { Attempt, CloudState } from "../api.ts";
+import type { Attempt, CloudState, PlanWords } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import type { Tokens } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
@@ -12,14 +12,32 @@ import type { ReviewResult } from "../review/result.ts";
 import type { PrClash } from "./clash-run.ts";
 import type { IsolationPlaces } from "./isolation.ts";
 
-/** The review a fix run answers (attempt.fix_pr): its PR, and what the reviewer found at `head`. */
-export interface Fix {
-  pr: number;
+/**
+ * What a fix run (attempt.fix_pr) changes its PR for: what a review found, or the answers the user picked to
+ * its questions of taste, on whatever its branch holds.
+ */
+export type Fix = { pr: number } & (ReviewFix | { picks: Picked[] });
+
+export interface ReviewFix {
   /** The PR's head the review judged, and the commit the run must start from. */
   head: string;
   review: ReviewResult;
   /** What clashes as its run starts, for one that settles a clash (its adapter says so). */
   clash?: PrClash;
+}
+
+/** Another answer the user picked to a question of taste, all in the agent's own words. */
+export interface Picked {
+  question: string;
+  now: string;
+  wanted: string;
+}
+
+/** A question of taste on the ticket's work, with the answer it has now, which may be the user's. */
+export interface Left {
+  question: string;
+  answer: string;
+  theirs: boolean;
 }
 
 /**
@@ -70,6 +88,22 @@ export interface Resume {
   file: string;
   /** The log of the run it is from, to find what the engine noted of that run beside it. */
   log: string;
+  /** That run only planned, so it was never told how to build. */
+  planned: boolean;
+}
+
+/** What a run that only plans is to change in the ticket's last plan, as the user said it. */
+export interface PlanAgain {
+  words: PlanWords;
+  asked: string | null;
+}
+
+/** What a run that only plans handed in. */
+export interface Planned {
+  /** Its plan as it wrote it; null when it wrote none. */
+  text: string | null;
+  /** Whether it committed changes all the same; null when that can't be told. */
+  committed: boolean | null;
 }
 
 /** What the engine gives a run's adapter, besides the attempt. */
@@ -87,6 +121,8 @@ export interface WorkerContext {
   fix?: Fix;
   /** The work an earlier try of the ticket left without handing it in, for this one to use. */
   saved?: SavedWork;
+  /** The questions of taste already left on what the ticket's PR holds: none is to be left again. */
+  left?: Left[];
   /**
    * The conversation to go on with, told only what is new. An agent that can't takes the whole brief
    * instead, and the log says so.
@@ -104,6 +140,13 @@ export interface WorkerContext {
    * its answer is `looked`. How each try went, oldest first.
    */
   look?: { tries: string[] };
+  /**
+   * The run only plans, for the user to okay: read-only, nothing of it is pushed or saved, and its answer
+   * is `planned`. `before` is the plan it is to change, if there is one.
+   */
+  plan?: { before?: PlanAgain };
+  /** The plan the user okayed, which the run builds. */
+  okayed?: PlanWords;
   /** The agent's process is another one now, with this id. */
   moved?(pid: number): void;
   /** Appends lines to the run's log. */
@@ -156,6 +199,8 @@ export interface Said {
   problem: string | null;
   /** Other problems it spotted (readDrafts). */
   drafts: string | null;
+  /** Questions of taste it answered itself (readTastes). */
+  taste?: string | null;
 }
 
 /** What a run's usage was, for its ledger row. */
@@ -247,6 +292,8 @@ export interface WorkerRun {
   save?(): Promise<Saved | null>;
   /** What a last look found, in the agent's words; null when it said nothing. */
   looked?(): Promise<string | null>;
+  /** What a run that only plans handed in. Absent when its agent can't plan. */
+  planned?(): Promise<Planned>;
   /**
    * The file its conversation is in, once it has said something new, to keep for the ticket's next run;
    * null when it hasn't. Absent when its agent can't go on with one.

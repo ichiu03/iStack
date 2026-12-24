@@ -8,8 +8,10 @@ import { readDailyLimit } from "../settings.ts";
 import { changedSinceYes, isAgain } from "./again.ts";
 import { settledFirst, settles } from "./clash-run.ts";
 import { fullUsd } from "./cloud-kept.ts";
+import { nextBudget, planStep } from "./plan.ts";
 import { macNeed, type RoutingInput, toUser } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
+import { changeOf, queuedTastes } from "./taste.ts";
 import { judgeWaits } from "./waits.ts";
 
 /** Where runs go: private clones under `workDir` (isolation.ts), logs under `runsDir`. */
@@ -185,13 +187,14 @@ export function limitReached(
   { limits, cloud }: Pick<ClaimInput, "limits" | "cloud">,
   now: Date,
 ): Limit | null {
-  const { agent, usd } = ticket.route as Route;
+  const { agent } = ticket.route as Route;
+  const { usd } = nextBudget(store, ticket, limits.hard_multiplier);
   const there = inCloud(store, ticket, cloud);
   const slots = there ? cloud.at_once : (limits.concurrency[agent as string] ?? 1);
   if (store.runningIn(there ? "cloud" : "mac", agent as string) >= slots) {
     return { slots, cloud: there };
   }
-  return moneyLimit(store, (usd as number) * limits.hard_multiplier, limits, now);
+  return moneyLimit(store, usd * limits.hard_multiplier, limits, now);
 }
 
 /** What is said of a run or a review whose most dollars are more than the daily limit. */
@@ -238,19 +241,22 @@ export async function dailyLimitSetting(
   return { daily_limit, limit_usd, today_usd: spent, held_usd: held, cost };
 }
 
-/** The ticket's next attempt: its own number, branch, clone, log and session. */
+/**
+ * The ticket's next attempt: its own number, branch, clone, log, session and budget.
+ */
 function nextAttempt(
   store: TicketStore,
   ticket: RoutedTicket,
-  { places, owner }: ClaimInput,
+  { places, owner, limits }: ClaimInput,
   now: Date,
 ) {
   const { repo, number } = ticket;
   const route = ticket.route as NonNullable<RoutedTicket["route"]>;
   const agent = route.agent as string;
   const attempt = (store.attempts(repo, number).at(-1)?.attempt ?? 0) + 1;
-  const fix = store.pendingFix(repo, number);
+  const fix = changeOf(store, ticket);
   const slug = `issue-${number}-${attempt}`;
+  const { minutes, usd } = nextBudget(store, ticket, limits.hard_multiplier);
   const made: NewAttempt = {
     repo,
     number,
@@ -258,8 +264,8 @@ function nextAttempt(
     agent,
     model: route.model as string,
     effort: route.effort as NonNullable<typeof route.effort>,
-    minutes: route.minutes as number,
-    usd_budget: route.usd as number,
+    minutes,
+    usd_budget: usd,
     // AGENTS.md's branch convention; the ledger joins on it. A fix run works on its PR's branch.
     branch: fix?.branch ?? `istack/${number}/${agent}/${attempt}`,
     fix_pr: fix?.pr ?? null,
@@ -289,6 +295,22 @@ interface Moved {
   withdraw?: string;
 }
 
+/** Why a PR can't be changed to what the user picked: while it is open, it can at any commit (launch.ts). */
+const picksMoved = (pr?: FixedPr | null): Moved | undefined =>
+  pr?.state === "OPEN"
+    ? undefined
+    : { back: `its PR is ${pr?.state.toLowerCase() ?? "gone"}`, to: "in_review" };
+
+/** Whether what asked for a fix of an open PR is gone on the same commit: CI's failure, or a clash. */
+function nothingToFix(pr: FixedPr, name: string): Moved | undefined {
+  if (!pr.ciPassed && !pr.unclashed) return undefined;
+  const now = pr.unclashed ? `${name} no longer clashes` : `CI passes on ${name} now`;
+  return {
+    ...{ back: `${now}, so there is nothing to fix`, to: "in_review" },
+    withdraw: pr.headRefOid,
+  };
+}
+
 /**
  * Why an approved fix can't run on its PR, and where its ticket goes, or undefined when it can: in
  * review again when the PR merged, has commits the review never saw, or CI passes or its clash is gone
@@ -299,6 +321,8 @@ function fixMoved(
   { repo, number }: TicketKey,
   pr?: FixedPr | null,
 ): Moved | undefined {
+  const picks = queuedTastes(store, { repo, number }).length > 0;
+  if (picks) return picksMoved(pr);
   const fix = store.pendingFix(repo, number);
   if (!fix) return undefined;
   const name = `PR #${fix.pr}`;
@@ -306,11 +330,7 @@ function fixMoved(
     const back = `${name} is closed, so there is nothing to fix; send the ticket back and requeue it for a new run`;
     return { back, to: "awaiting_approval" };
   }
-  if (pr?.state === "OPEN" && pr.headRefOid === fix.head) {
-    if (!pr.ciPassed && !pr.unclashed) return undefined;
-    const now = pr.unclashed ? `${name} no longer clashes` : `CI passes on ${name} now`;
-    return { back: `${now}, so there is nothing to fix`, to: "in_review", withdraw: fix.head };
-  }
+  if (pr?.state === "OPEN" && pr.headRefOid === fix.head) return nothingToFix(pr, name);
   const back = pr?.state === "MERGED" ? `${name} is merged` : `${name} changed since its review`;
   return { back, to: "in_review" };
 }
@@ -372,7 +392,7 @@ function waitAgain(store: TicketStore, ticket: RoutedTicket, why: string, now: D
   if (look) return giveToUser(store, ticket, look.why, now);
   const again = isAgain(store, ticket);
   sendBack(store, ticket, why, now);
-  if (again) store.setYesWaits(ticket, why);
+  if (again || queuedTastes(store, ticket).length) store.setYesWaits(ticket, why);
   return { back: why, to: "awaiting_approval" };
 }
 
@@ -382,6 +402,7 @@ function putBack(store: TicketStore, ticket: RoutedTicket, moved: Moved, now: Da
   // It asked for a fix of nothing: not a round, and the commit still needs its review.
   if (withdraw) store.withdrawReview({ repo: ticket.repo, number: ticket.number, head: withdraw });
   if (to !== "in_review") return waitAgain(store, ticket, back, now);
+  store.missTastes(ticket, null);
   backToReview(store, ticket, now);
   return { back, to };
 }
@@ -405,6 +426,9 @@ function keptBack(
   const why =
     misfit(store, ticket, run) ?? (isAgain(store, ticket) ? stopsAgain(store, ticket, run) : null);
   if (why) return waitAgain(store, ticket, why, now);
+  if (planStep(store, ticket) === "okay") {
+    return waitAgain(store, ticket, "its plan waits for your okay", now);
+  }
   const waits = judgeWaits(store, ticket);
   if (waits) return (waits.stuck ? giveToUser : hold)(store, ticket, waits.why, now);
   const turn = waitsItsTurn(store, ticket);
@@ -415,6 +439,29 @@ function keptBack(
 export const waitsItsTurn = (store: TicketStore, ticket: TicketKey): string | null =>
   settles(store, ticket) ? settledFirst(store, ticket, ["running"]) : null;
 
+/** The run whose agent goes on under the name it had: the last try's, or the one's that planned or built the work. */
+function sameAgent(store: TicketStore, ticket: RoutedTicket): Attempt | undefined {
+  const last = store.attempts(ticket.repo, ticket.number).at(-1);
+  const same = isAgain(store, ticket) || queuedTastes(store, ticket).length > 0;
+  return last && (same || store.isPlanRun(last)) ? last : undefined;
+}
+
+/** Records an attempt that starts: its row, what it is for, where it goes and its agent's name. */
+function noteRun(store: TicketStore, ticket: RoutedTicket, next: NewAttempt, run: ClaimInput) {
+  const plans = planStep(store, ticket) === "plan";
+  const before = sameAgent(store, ticket);
+  store.startAttempt(next);
+  if (plans) store.startPlan(next);
+  if (queuedTastes(store, ticket).length) store.noteTasteRun(next);
+  if (inCloud(store, ticket, run.cloud)) {
+    store.startCloudRun(next);
+    // From here on, so that two starts at once see each other's.
+    store.setAttemptUsd(next, Number(fullUsd(next.usd_budget, run.limits.hard_multiplier)));
+  }
+  store.nameAgent(next, run.names ?? [], before);
+  store.claimLastLook(next);
+}
+
 /**
  * Moves an approved ticket to `running` and records its attempt, in one `BEGIN IMMEDIATE`
  * transaction that re-reads it first. An issue filed by someone the conductor doesn't trust goes
@@ -422,7 +469,9 @@ export const waitsItsTurn = (store: TicketStore, ticket: TicketKey): string | nu
  * agent off, labels changed, no budget) goes back to `awaiting_approval`; both with the reason. One
  * whose run would fix a PR that has moved on (fixMoved) goes back to `in_review`. One that waits for
  * tickets that haven't merged (waits.ts), or for another's clash to be settled, stays `approved`, with a
- * start queued if it had none, or goes to the user when it could never start.
+ * start queued if it had none, or goes to the user when it could never start. The run of a high-risk
+ * ticket with no okayed plan only plans (plan.ts), which its attempt's row in `plans` says from this
+ * moment on.
  * Refuses (`Refusal`, nothing written) a ticket in another state or whose queued start (`run.start`)
  * is gone, an agent at its concurrency where the run would go (inCloud), and a run whose most dollars
  * don't fit in the daily limit.
@@ -440,17 +489,7 @@ export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, no
       return;
     }
     checkLimits(store, ticket, run, now);
-    const next = nextAttempt(store, ticket, run, now);
-    // The same agent goes on under the name it had.
-    const before = isAgain(store, ticket) ? store.attempts(repo, number).at(-1) : undefined;
-    store.startAttempt(next);
-    if (inCloud(store, ticket, run.cloud)) {
-      store.startCloudRun(next);
-      // From here on, so that two starts at once see each other's.
-      store.setAttemptUsd(next, Number(fullUsd(next.usd_budget, run.limits.hard_multiplier)));
-    }
-    store.nameAgent(next, run.names ?? [], before);
-    store.claimLastLook(next);
+    noteRun(store, ticket, nextAttempt(store, ticket, run, now), run);
     store.setState(repo, number, "running", now);
     claim = { attempt: store.attempts(repo, number).at(-1) as Attempt };
   });

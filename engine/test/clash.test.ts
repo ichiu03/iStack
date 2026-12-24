@@ -3,7 +3,7 @@
 // starts no run, and one the user has commits on waits for them.
 import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { ends } from "../../test-support/cant-do-world.ts";
+import { ends, KEY } from "../../test-support/cant-do-world.ts";
 import {
   CHANGES,
   type ClashWorld,
@@ -16,6 +16,9 @@ import {
 } from "../../test-support/clash-world.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { switchReviews } from "../../test-support/review-world.ts";
+import { TASTE_FILE } from "../../test-support/taste-file.ts";
+import { settles } from "../src/conductor/clash-run.ts";
+import { pickTaste } from "../src/conductor/taste.ts";
 
 let w: ClashWorld;
 afterEach(() => w?.close());
@@ -171,6 +174,48 @@ describe("the clash of a finished PR", { timeout: 60_000 }, () => {
     expect(await again()).toEqual(["awaiting_approval", expect.stringMatching(why)]);
     await w.looks(2);
     expect(w.runs(7)).toHaveLength(1);
+  });
+
+  it("is settled on the user's yes with no plan first, and still merges only by the user", async () => {
+    const act = `mkdir -p engine/src && echo x > engine/src/settings.ts\n${CHANGES}`;
+    w = await clashWorld({ "7/1": act, "7/2": SETTLES }, [7]);
+    await w.finish(7);
+    await w.push(SHARED, someones("someone"), "Say it better (#55)");
+    await w.look();
+    expect(w.read((store) => store.raisedRisk(FAKE_REPO, 7))).toMatch(/settings\.ts/);
+    await w.finish(7); // says yes
+    expect(w.runs(7)).toEqual([
+      ["pr", null],
+      ["pr", 107],
+    ]);
+    await w.looks(3);
+    expect([w.state(7), w.runs(7).length]).toEqual(["in_review", 2]);
+  });
+
+  it("comes after an answer the user picked, which is no clash", async () => {
+    const asks = `cat > "$box/taste.json" <<'EOF'\n${TASTE_FILE}\nEOF\n${CHANGES}`;
+    const picked = `echo picked > picked.md\n${LEAVES_IT}`;
+    w = await clashWorld({ "7/1": asks, "7/2": SETTLES, "7/3": picked, "7/4": SETTLES }, [7]);
+    await w.finish(7);
+    await w.push(SHARED, someones("someone"), "Say it better (#55)");
+    await w.look();
+    expect(w.read((store) => settles(store, KEY))).toBe(true);
+    await w.starts.poll();
+    await w.starts.idle();
+    await w.runner.idle();
+    expect([w.state(7), w.runs(7).length]).toEqual(["in_review", 2]);
+    w.read((store) => {
+      pickTaste(store, KEY, { attempt: 1, place: 0, choice: 1 }, w.clock.now);
+      expect(settles(store, KEY)).toBe(false);
+    });
+    await w.push(SHARED, someones("someone else"), "Say it another way (#56)");
+    await w.look();
+    expect(w.brief(7, 3)).toMatch(/The change this run makes/);
+    expect(w.brief(7, 3)).not.toMatch(/The clash this run settles/);
+    await w.looks(3);
+    expect(w.brief(7, 4)).toMatch(/The clash this run settles/);
+    expect(w.state(7)).toBe("merged");
+    expect(w.onMain("picked.md")).toBe("picked");
   });
 
   it("waits for the user when the PR became theirs to settle just before the run", async () => {

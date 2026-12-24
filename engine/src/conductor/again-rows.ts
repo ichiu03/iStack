@@ -17,6 +17,17 @@ export const AGAIN_TABLES = `CREATE TABLE IF NOT EXISTS yeses (
     PRIMARY KEY (repo, number),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS yeses_before_picks (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    labels TEXT NOT NULL,
+    after INTEGER NOT NULL,
+    waits TEXT,
+    waited TEXT,
+    PRIMARY KEY (repo, number),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS last_looks (
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
@@ -74,6 +85,10 @@ export interface AgainStore {
    * no longer did is kept beside it (`waited`), for undoYes.
    */
   keepYes(key: TicketKey): void;
+  /** The same for a pick of another answer, which is a yes to that alone: the one before it is kept aside. */
+  keepPickYes(key: TicketKey): void;
+  /** Takes a pick's yes back: the one before it stands again, unless the user has said yes since. */
+  undoPickYes(key: TicketKey): void;
   yes(repo: string, number: number): Yes | undefined;
   dropYes(key: TicketKey): void;
   /** Takes back a yes no run has used: what the ticket waited for before it, if anything, stands again. */
@@ -93,8 +108,8 @@ export interface AgainStore {
   keepOwnCommit(key: TicketKey, sha: string, attempt: number | null): void;
   /** Whether iStack put this commit on the ticket's PR: any other is someone else's. */
   isOwnCommit(key: TicketKey, sha: string): boolean;
-  /** Whether a commit of the run's is noted. */
-  hasPushed(run: AttemptOf): boolean;
+  /** Whether a commit of the run's is noted; or this very one. */
+  hasPushed(run: AttemptOf, sha?: string): boolean;
   /** Notes that iStack had GitHub bring the PR's branch up to date on top of this commit of its own. */
   setUpdated(key: TicketKey, sha: string): void;
   /** Those commits. */
@@ -116,6 +131,14 @@ export function againStore(db: DatabaseSync): AgainStore {
         (SELECT waits FROM yeses ${key})
       FROM tickets ${key}`,
   );
+  const whole = "repo, number, title, labels, after, waits, waited";
+  const setAside = db.prepare(
+    `INSERT INTO yeses_before_picks (${whole}) SELECT ${whole} FROM yeses ${key}`,
+  );
+  const bringBack = db.prepare(
+    `INSERT INTO yeses (${whole}) SELECT ${whole} FROM yeses_before_picks ${key}`,
+  );
+  const dropAside = db.prepare(`DELETE FROM yeses_before_picks ${key}`);
   const yes = db.prepare(
     `SELECT yeses.title = tickets.title AND yeses.labels = ${LABELS} AS same, after, waits
       FROM yeses JOIN tickets USING (repo, number) ${key}`,
@@ -142,7 +165,7 @@ export function againStore(db: DatabaseSync): AgainStore {
   const commit = `${key} AND sha = :sha`;
   const oneOwn = db.prepare(`SELECT 1 FROM own_commits ${commit}`);
   const updated = db.prepare(`SELECT sha FROM own_commits ${key} AND updated = 1`);
-  const pushed = db.prepare(`SELECT 1 FROM own_commits ${run}`);
+  const pushed = db.prepare(`SELECT 1 FROM own_commits ${run} AND sha = coalesce(:sha, sha)`);
   const update = db.prepare(`UPDATE own_commits SET updated = 1 ${commit}`);
   const leave = db.prepare("INSERT OR IGNORE INTO left_conversations VALUES (:repo, :number)");
   const unleave = db.prepare(`DELETE FROM left_conversations ${key}`);
@@ -150,7 +173,20 @@ export function againStore(db: DatabaseSync): AgainStore {
   const only = ({ repo, number }: TicketKey) => ({ repo, number });
   const runKey = ({ repo, number, attempt }: AttemptOf) => ({ repo, number, attempt });
   return {
-    keepYes: (of) => keep.run(only(of)),
+    keepYes(of) {
+      dropAside.run(only(of));
+      keep.run(only(of));
+    },
+    keepPickYes(of) {
+      dropAside.run(only(of));
+      setAside.run(only(of));
+      keep.run(only(of));
+    },
+    undoPickYes(of) {
+      dropYes.run(only(of));
+      bringBack.run(only(of));
+      dropAside.run(only(of));
+    },
     yes(repo, number) {
       const row = yes.get({ repo, number }) as (Yes & { same: unknown }) | undefined;
       return row && { ...row, same: Boolean(row.same) };
@@ -171,7 +207,7 @@ export function againStore(db: DatabaseSync): AgainStore {
     },
     keepOwnCommit: (of, sha, attempt) => own.run({ ...only(of), sha, attempt }),
     isOwnCommit: (of, sha) => oneOwn.get({ ...only(of), sha }) !== undefined,
-    hasPushed: (of) => pushed.get(runKey(of)) !== undefined,
+    hasPushed: (of, sha) => pushed.get({ ...runKey(of), sha: sha ?? null }) !== undefined,
     setUpdated: (of, sha) => update.run({ ...only(of), sha }),
     updatedCommits: (of) => (updated.all(only(of)) as { sha: string }[]).map(({ sha }) => sha),
     setLeft: (of, is) => (is ? leave : unleave).run(only(of)),

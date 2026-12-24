@@ -11,7 +11,7 @@ import { SAID_ALL } from "./last-words.ts";
 /** The built-in tools the worker has at all; every other tool is absent, not just denied. */
 const TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Agent"];
 const WEB = ["WebSearch", "WebFetch"];
-/** Those a last look has: `Write` only for its outbox. */
+/** Those a run that only looks has: `Write` only for its outbox. */
 const LOOK_TOOLS = ["Read", "Write", "Glob", "Grep", "Bash"];
 
 /**
@@ -19,8 +19,9 @@ const LOOK_TOOLS = ["Read", "Write", "Glob", "Grep", "Bash"];
  * `--effort`, so Claude Code's default applies (`effort` false). The conductor uses neither.
  * `playbooks` is the run's copy of pstack (playbooksDir), which the conductor gives: its file tools
  * may read it, never write it. Its shell needs sandboxFor's `readOnly` for that too. `resume` is the
- * file of the conversation to go on with, as a copy under the run's own session. `look` is for the last
- * look: nothing but its outbox to write with any tool, and its clone needs sandboxFor's `readOnly`.
+ * file of the conversation to go on with, as a copy under the run's own session. `look` is for a run that
+ * only looks, the last look or one that plans: nothing but its outbox to write with any tool, and its
+ * clone needs sandboxFor's `readOnly`.
  */
 export interface WorkerOptions {
   web?: boolean;
@@ -178,13 +179,16 @@ export const prFiles = (log: string) => ({
   title: `${outbox(log)}/pr-title.txt`,
   body: `${outbox(log)}/pr-body.md`,
 });
-/** What else it may hand in there: why its ticket can't be done, and other problems it spotted. */
+/** What else it may hand in there: why its ticket can't be done, other problems, and questions of taste. */
 export const saidFiles = (log: string) => ({
   problem: `${outbox(log)}/ticket-problem.md`,
   drafts: `${outbox(log)}/drafts.md`,
+  taste: `${outbox(log)}/taste.json`,
 });
 /** Where a last look says what it found. */
 export const lookFile = (log: string) => `${outbox(log)}/last-look.md`;
+/** Where a run that only plans writes its plan. */
+export const planFile = (log: string) => `${outbox(log)}/plan.md`;
 /**
  * What the engine notes beside a run's log as it starts: the default branch's commit and the ticket's
  * text then (a hash), to tell a later run what changed since.
@@ -224,7 +228,7 @@ const runsScripts = (scripts: string[]) => [
   "Bash(node *)",
 ];
 
-/** What a last look may do: read, run the project's scripts and files, and write in its outbox. */
+/** What a run that only looks may do: read, run the project's scripts and files, and write in its outbox. */
 const lookTools = (scripts: string[], outboxDir: string) => [
   `Write(/${outboxDir}/**)`,
   ...runsScripts(scripts),
