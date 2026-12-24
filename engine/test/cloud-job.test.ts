@@ -83,6 +83,7 @@ async function job(event: object, vars: Record<string, string> = {}, openFiles =
         CLOUD_JOB_REPO: join(dir, "seed"),
         CLOUD_JOB_OUT: join(dir, "out"),
         CLOUD_JOB_SAVE_MS: "200",
+        ISTACK_CLAUDE_TEMP: process.env.ISTACK_CLAUDE_TEMP, // this test run's place, as claudeTemp here says
         ...vars,
       },
     },
