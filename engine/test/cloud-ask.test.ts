@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
-import { offFile, unlistedFile } from "../../test-support/cloud-github.ts";
+import { logFile, offFile, unlistedFile } from "../../test-support/cloud-github.ts";
 import {
   CLOUD_TIMING,
   type CloudWorld,
@@ -91,12 +91,21 @@ describe("a start GitHub may have taken", () => {
     async () => {
       world = await cloudWorld({ plan: ["pr", "pr"] });
       loseFirst();
+      const newer = () => {
+        const file = logFile(world.hub, 1002);
+        return existsSync(file) ? readFileSync(file, "utf8") : "";
+      };
+      const itself = "An older run has the same request, so this one ends.";
       world.faults.before = async (args) => {
         if (isAsk(args) && world.runs().length) list();
+        // The engine's stop doesn't get through before the job has looked for itself.
+        const stops = args.some((arg) => arg.endsWith("/1002/cancel"));
+        if (stops && !newer().includes(itself)) throw ghFails("gh: Bad Gateway (HTTP 502)");
       };
       await world.approve();
       await world.go();
       expect(asks()).toBe(2);
+      expect(newer()).toContain(itself);
       expect(world.runs()).toHaveLength(2);
       expect(await world.calls()).toHaveLength(1);
       expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 30 }]);
