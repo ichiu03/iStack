@@ -1,12 +1,12 @@
 // The daily money limit: a run sets its whole budget aside as it starts, so runs that start at once can't
 // pass the limit between them; the user may switch the limit off; and what it holds up says so. In
 // startsWorld the limit is $200, and a run of these tickets may cost $15: $10 × `hard_multiplier`.
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { issue } from "../../test-support/github-fake.ts";
 import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
-import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
+import { DOCS_TICKET, REGISTRY } from "../../test-support/worker-fake.ts";
 import { type Board, type DailyLimitSetting, ROUTES, UNDO_MS } from "../src/api.ts";
 import { moneyWords } from "../src/conductor/dispatch.ts";
 import { claimReview } from "../src/conductor/verdict.ts";
@@ -65,6 +65,21 @@ describe("with the limit on, a run sets its whole budget aside as it starts", ()
     w.pass(UNDO_MS);
     await Promise.all([w.poll(), w.poll(w.newEngine().starts)]);
     expect(startedRuns()).toHaveLength(2);
+  });
+
+  it("so of ten medium tickets, which may cost $37.50 each, five start at once and not ten", async () => {
+    await w.close();
+    const medium = DOCS_TICKET.map((label) => (label === "size:S" ? "size:M" : label));
+    const numbers = Array.from({ length: 10 }, (_, i) => 11 + i);
+    w = await startsWorld(...numbers.map((number) => issue(number, medium)));
+    const registryFile = w.file("agents.yaml");
+    const registry = await readFile(REGISTRY, "utf8");
+    await writeFile(registryFile, registry.replace("concurrency: 2", "concurrency: 10")); // Claude Code's
+    Object.assign(w.runner.deps, { registryFile });
+    await start(...numbers);
+    expect(startedRuns()).toHaveLength(5);
+    const states = await Promise.all(numbers.map(async (n) => (await w.shown(n)).start?.state));
+    expect(states.filter((state) => state === "daily_limit")).toHaveLength(5);
   });
 
   it("starts those that fit to the dollar, and the day is then full", async () => {
