@@ -540,3 +540,10 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
   cloud running on (it is off), a run that falls back to the Mac can build a high-risk fix without a yes, or leave
   a ticket "running" for good; and a fix whose risk GitHub couldn't tell starts without a plan. Seven smaller points
   go with them in a follow-up branch.
+- 2026-12-24: In: plan first and questions of taste (#142: 5.4, 5.5). Their fixes, and those of corrections (9.4), what always
+  asks (8.7), what Alfred writes down (4.4) and the tests' temp folders, are in #147, in review.
+- 2026-12-24: New: a pull request that clashes with newer work is settled by its own agent (#146). Two attackers got half-settled
+  files past it and found that an old password-like text on main blocks it; being fixed.
+- 2026-12-24: Started: the group for risky tickets (7.5), planted fake passes (7.4) and the verification skill (6.7), the
+  real app in an agent's run with the builder's proof and bugs shown first (0.5, 6.1, 6.4), and rough versions
+  (4.7). Left to start: 8.1, once 8.2 and the fresh agent are in. 0.2 and 3.7 need you.
