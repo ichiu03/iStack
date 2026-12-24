@@ -22,6 +22,12 @@ it.each(FILES)("needs the user's yes to change %s, and is high risk", async (pat
 
 it("looks at every autopilot file there is", () => {
   expect(all).toEqual([
-    ...["autopilot-rows.ts", "autopilot-watch.ts", "autopilot-work.ts", "autopilot.ts"],
+    ...[
+      "autopilot-rows.ts",
+      "autopilot-watch.ts",
+      "autopilot-words.ts",
+      "autopilot-work.ts",
+      "autopilot.ts",
+    ],
   ]);
 });

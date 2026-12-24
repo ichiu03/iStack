@@ -36,7 +36,7 @@ it("says what it would do, and does it once the user said so in their own words"
   expect((await script("--on", version, "don’t turn autopilot on")).code).toBe(1);
   expect((await w.view()).on).toBeNull();
 
-  const words = `Yes, I’m going to bed; "sleep" $HOME`;
+  const words = `Yes, I’m going to bed; "good night"!`;
   const on = await script("--on", version, words);
   expect(on).toMatchObject({ code: 0, said: expect.stringMatching(/^Autopilot is on\. .*#7/) });
   expect(on.said).toContain("Your Mac stays awake until the work ends");

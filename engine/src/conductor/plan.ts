@@ -112,9 +112,14 @@ function viewStep(
   const plans = going ? store.isPlanRun(going) : planStep(store, ticket) === "plan";
   if (plans) return { step: "plans", ...(!planWaits(store, ticket) && { skips: true as const }) };
   if (plan?.okayed) return { step: "okayed" };
-  const builds = going ? plan?.same && plan.asked === null : planStep(store, ticket) === "build";
-  return builds ? { step: "okayed", skips: true } : { step: "waits" };
+  const builds = going ? plan !== undefined : planStep(store, ticket) === "build";
+  if (builds) return { step: "okayed", skips: true };
+  return { step: "waits", ...(plan && wasBuilt(store, plan, ticket) && { skips: true as const }) };
 }
+
+/** Whether a run has built a plan, or tried to: without the user's okay, when it has none. */
+const wasBuilt = (store: TicketStore, plan: Plan, { repo, number }: TicketKey): boolean =>
+  store.attempts(repo, number).some((run) => run.attempt > plan.attempt && !store.isPlanRun(run));
 
 /** The plan a run that isn't for planning builds, and whether the user never read it. */
 export function builtPlan(plan: Plan | undefined): BuiltPlan | undefined {

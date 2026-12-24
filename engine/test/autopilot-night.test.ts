@@ -309,6 +309,19 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
     expect(await m.lastReport()).toMatchObject({ waiting: [{ number: TICKET, for: "label" }] });
   });
 
+  it("keeps no wrong reason when autopilot goes off as a pull request is looked at", async () => {
+    await reviewed();
+    await m.turnOn();
+    let off = false;
+    m.github.before = async () => {
+      if (!off) off = (await m.turnOff()).status === 200;
+    };
+    m.pass(60_000);
+    await m.merges.poll();
+    expect(off).toBe(true);
+    expect(m.row()?.why ?? "").not.toContain("changed on GitHub");
+  });
+
   it("ends when finished work waits for the user to settle an answer they picked", async () => {
     await reviewed();
     m.w.inStore((store) => {

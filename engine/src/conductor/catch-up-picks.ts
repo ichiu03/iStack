@@ -361,8 +361,9 @@ export function labelPick(one_way: string | null): CatchUpPick {
   return none(final ? `${judge}, and ${final}.` : `${judge}: iStack can't.`);
 }
 
-/** Whether what a ticket waits for is the user's okay to its plan (plan.ts). */
-export const planWaits = ({ last_try, plan }: BoardTicket) => !last_try && plan?.step === "waits";
+/** Whether what a ticket waits for is the user's okay to its plan (plan.ts), of which nothing is built yet. */
+export const planWaits = ({ last_try, plan }: BoardTicket) =>
+  !last_try && plan?.step === "waits" && !plan.skips;
 
 /** Whether an answer the user picked on finished work went so (TasteView). */
 export const hasPick = ({ taste }: BoardTicket, how: TasteView["went"]): boolean =>

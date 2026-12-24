@@ -552,7 +552,7 @@ export interface PlanView {
    * next run, or the one going on, builds.
    */
   step: "plans" | "waits" | "okayed";
-  /** Autopilot covers it, so its plan is built, or is to be, without the user's okay; else left out. */
+  /** Its plan is built, or is to be, or was, without the user's okay: autopilot was on; else left out. */
   skips?: true;
   /** Its last plan, unless the ticket has changed since. */
   words: PlanWords | null;

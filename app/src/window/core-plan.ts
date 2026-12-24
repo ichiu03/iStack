@@ -37,6 +37,7 @@ const SKIPS: Record<PlanView["step"], string> = {
   ...WHERE,
   plans: "Autopilot is on, so it is built without waiting for your okay to the plan.",
   okayed: "Autopilot went on with this plan without waiting for your okay.",
+  waits: "Autopilot went on with this plan without your okay. Your yes okays it, and goes on.",
 };
 
 /** What iStack says of it, a line each: why there is one, what became of it, and what it waits for. */

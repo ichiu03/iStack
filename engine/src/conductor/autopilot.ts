@@ -101,42 +101,6 @@ export function offerNow(store: TicketStore, repo: string): AutopilotOffer | nul
   return { version, tickets, says: sentence(tickets, "covers") };
 }
 
-/** Going to bed, in the user's words and of themselves: "I'm off to bed", never "the kids are". */
-const BED =
-  /(?:^|[.,;:!]\s*|\b(?:i(?:['\u2019]ve)? (?:(?:really|just|now) )?(?:have to|need to|got to|gotta)|i['\u2019]?m|i am|i['\u2019]ll|i will|we['\u2019]re|it['\u2019]?s|ok|okay|alright|right|well|so|now|just|and|then|yes|yeah)\s+)(?:(?:just|now|really|finally|about|gonna|going|to|be|time to)\s+){0,3}?(?:(?:go(?:ing)?|head(?:ing|ed)?|off|time)\s+(?:(?:off|up|back|straight)\s+)?(?:to|for)\s+(?:bed|sleep)\b|bed\s?time\b|(?:turning in|calling it a night|hitting the (?:hay|sack))\b)|\bgood\s?night\b/i;
-const NAMED = /\bauto[-\s]?pilot\b/i;
-/** Asking for it: its name alone, in "I hate autopilot" or "explain autopilot", does not. */
-const WANTED =
-  /\b(?:turn|switch|put|start|use|enable|activate|engage|go ahead (?:with|and))\b.{0,40}\bauto[-\s]?pilot\b|\b(?:yes|ok|okay|sure)\W+(?:please\W+)?auto[-\s]?pilot\b|\bauto[-\s]?pilot\W+(?:on|please|yes)\b/i;
-/** Any no, any later and any question: those words are asked about again, which costs one answer. */
-const MAY_BE_NO =
-  /\b(?:no|nope|nah|not|never|none|cannot|without|stop|cancel|end|disabled?|kill|pause|refuse|leave|skip|avoid|hold|wait|hate|bad|maybe|perhaps|might|instead|except|unless|until|if|when|before|after|later|soon|tomorrow|in an? (?:\w+ )?(?:minutes?|hours?|bit|while)|how|why|explain|tell|recommend|wonder|(?<!\bi['\u2019]?m )off(?!\s+to\s+(?:bed|sleep)))\b|n['\u2019]t\b|\b(?:dont|cant|wont)\b|^\W*(?:what|should|is|does|do|did|are)\b/i;
-/** A goodbye, not a later. */
-const GOODBYE = /\b(?:see you|talk to you) (?:tomorrow|later|in the morning)\b/gi;
-/** A request put as a question is still one. */
-const ASKS = /^\W*(?:(?:and|so|ok|okay|now|then|alfred)\W+)*(?:can|could|would|will) you\b/i;
-const MOST_WORDS = 300;
-
-/** What the user said on a call, if that asks for autopilot; else why it can't count as their yes. */
-export function readWords(said: string): { words: string; bed: boolean } {
-  const words = plain(said, said.length).trim();
-  const bed = BED.test(words);
-  if (!bed && !NAMED.test(words)) {
-    throw new Refusal(
-      400,
-      "autopilot turns on only when the user names it or says they're going to bed, and those words do neither",
-    );
-  }
-  const asks = words.includes("?") && !ASKS.test(words);
-  if (asks || !(bed || WANTED.test(words)) || MAY_BE_NO.test(words.replace(GOODBYE, ""))) {
-    throw new Refusal(
-      400,
-      "those words may ask, say no or say later: ask the user, and give the words of their plain yes",
-    );
-  }
-  return { words: plain(words, MOST_WORDS), bed };
-}
-
 /**
  * Turns autopilot on for the tickets of the offer the user said yes to, in place of any that is on. A
  * ticket approved with no start of its own gets one, and each PR is looked at anew. Answers whether they

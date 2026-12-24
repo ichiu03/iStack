@@ -54,7 +54,7 @@ export const quotedPlan = (words: PlanWords) => {
 };
 
 const OKAYED = "so the user read a plan for it and okayed it";
-const UNREAD = "and goes on overnight by a plan the user hasn't read";
+const UNREAD = "and goes on by a plan the user hasn't okayed";
 
 const buildThis = (words: BuiltPlan) => `## The plan you build
 This ticket is high risk, ${words.unread ? UNREAD : OKAYED}. Build that plan, and prove it the

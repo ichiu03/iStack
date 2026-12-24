@@ -29,6 +29,15 @@ describe.each(LOOKS)("a plan on autopilot, in %s", (look) => {
     expect(page).not.toContain("You see the plan before any work starts");
   });
 
+  it("says of one built without an okay, and stopped, what a yes does now", () => {
+    const plan: PlanView = { step: "waits", skips: true, words: WORDS, asked: null };
+    const { text } = drawnTicket(look, NOW, "awaiting_approval", { plan });
+    expect(text(IDS.planSays).join(" ")).toBe(
+      "This is high risk. Autopilot went on with this plan without your okay. Your yes okays it, and goes on.",
+    );
+    expect(text(IDS.card).join(" ")).not.toContain("Plan ready");
+  });
+
   it.each<[TicketState, object]>([
     ["approved", { start }],
     ["running", going],

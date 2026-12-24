@@ -436,6 +436,7 @@ export class Merges {
       const now = await readiness(store, gh, candidate, candidate.pr, this.#deps.riskFile);
       const { base, covered, autopilot } = now;
       const mine = covered || (await this.#may(candidate)) === "setting";
+      if (!mine && !now.edited) return; // autopilot went off meanwhile
       const why = mine ? now.why : EDITED;
       const proof = proofOf(store, candidate, now);
       if (why === null) return await this.#merge(candidate, { base, proof, covered, autopilot });

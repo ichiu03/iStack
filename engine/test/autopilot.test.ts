@@ -168,6 +168,7 @@ describe("what autopilot covers", FLOW, () => {
     ["Time to go to bed", true],
     ["I'm really going to bed", true],
     ["I have to go to bed", true],
+    ["Okay Alfred, I'm going to bed now. Go ahead and turn on autopilot.", true],
   ])("turns on by the user's words %j", async (words, bed) => {
     await w.approve(7);
     expect(await w.turnOn({ words })).toMatchObject({ status: 200, body: { on: { words, bed } } });
@@ -201,6 +202,19 @@ describe("what autopilot covers", FLOW, () => {
     "maybe turn on autopilot",
     "I hate autopilot",
     "autopilot sounds scary",
+    "yes autopilot is scary",
+    "turn on autopilot, but only for the docs one",
+    "turn autopilot on for #7 only",
+    "I'm going to bed, keep #8 for me",
+    "I'm going to bed, ask me first",
+    "turn down autopilot",
+    "once #7 is merged turn on autopilot",
+    "turn on autopilot next week",
+    "I'm going to bed in ten minutes",
+    "put autopilot in the backlog",
+    "it's bedtime for the kids",
+    "ok go to sleep",
+    "I'm going to bed?",
     "autopilot is a bad idea",
     "turn autopilot on in an hour",
     "turn autopilot on tomorrow",
@@ -233,7 +247,7 @@ describe("what autopilot covers", FLOW, () => {
     const made = db
       .prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND sql LIKE '%autopilot%'")
       .all() as { name: string }[];
-    expect(made).toHaveLength(5);
+    expect(made).toHaveLength(6);
     db.exec(made.map(({ name }) => `DROP TRIGGER ${name};`).join(""));
     db.exec("DROP TABLE autopilot_tickets; DROP TABLE autopilots");
     db.close();

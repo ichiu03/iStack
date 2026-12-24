@@ -6,7 +6,11 @@ import { type OwnedWorld, ownedWorld } from "../../test-support/autopilot-world.
 import type { Act } from "../../test-support/fake-resuming-claude.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { PLAN_FILE } from "../../test-support/plan-file.ts";
+import { REGISTRY } from "../../test-support/worker-fake.ts";
+import { nextTry } from "../src/conductor/again.ts";
 import { autopilotView, turnOff } from "../src/conductor/autopilot.ts";
+import { planWaits } from "../src/conductor/catch-up-picks.ts";
+import { routingInput } from "../src/conductor/route.ts";
 
 describe("a high-risk ticket's plan on autopilot", { timeout: 60_000 }, () => {
   let w: OwnedWorld;
@@ -20,6 +24,23 @@ describe("a high-risk ticket's plan on autopilot", { timeout: 60_000 }, () => {
   const outcomes = () => w.attempts().map(({ outcome }) => outcome);
   const plan = async () => (await w.shown()).plan;
   const off = () => w.read((store) => turnOff(store, FAKE_REPO, "user", w.clock.now));
+  const rename = async (title: string) => {
+    w.github.issue = { ...w.github.issue, title };
+    await w.sync();
+  };
+  /** The next run to its end, with `act` done once as it runs; its plan as shown right after that. */
+  async function asItRuns(act: () => Promise<void>) {
+    let shown: Awaited<ReturnType<typeof plan>>;
+    w.runner.deps.gh = async (args) => {
+      if (w.state() === "running" && !shown) {
+        await act();
+        shown = await plan();
+      }
+      return w.github.gh(args);
+    };
+    await w.go();
+    return shown;
+  }
   const on = () =>
     w.read((store) =>
       autopilotView(store, FAKE_REPO, { auto_merge: "off", held: null }, () => null),
@@ -41,7 +62,7 @@ describe("a high-risk ticket's plan on autopilot", { timeout: 60_000 }, () => {
     expect(await w.shown()).toMatchObject({ state: "in_review", builder: { name: planner } });
     expect(outcomes()).toEqual(["planned", "pr"]);
     const build = (await w.calls())[1];
-    expect(build?.brief).toContain("goes on overnight by a plan the user hasn't read");
+    expect(build?.brief).toContain("goes on by a plan the user hasn't okayed");
     expect(build?.brief).toContain(PLAN_FILE.split("\n")[2]);
     expect(build?.brief).not.toContain("okayed it");
     expect(on()?.tickets).toMatchObject([{ number: 7, over: null, waits: "high risk" }]);
@@ -76,13 +97,7 @@ describe("a high-risk ticket's plan on autopilot", { timeout: 60_000 }, () => {
   it("still goes on once its build has begun, and is never said to be okayed", async () => {
     await covered("high", "plans", "pr");
     await w.go();
-    const shown: unknown[] = [];
-    w.runner.deps.gh = async (args) => {
-      if (w.state() === "running" && off()) shown.push(await plan());
-      return w.github.gh(args);
-    };
-    await w.go();
-    expect(shown).toMatchObject([{ step: "okayed", skips: true }]);
+    expect(await asItRuns(async () => void off())).toMatchObject({ step: "okayed", skips: true });
     expect(outcomes()).toEqual(["planned", "pr"]);
   });
 
@@ -94,6 +109,71 @@ describe("a high-risk ticket's plan on autopilot", { timeout: 60_000 }, () => {
     await w.go(2);
     expect(outcomes()).toEqual(["planned", "failed"]);
     expect(await w.shown()).toMatchObject({ state: "awaiting_approval", plan: { step: "waits" } });
+  });
+
+  it("is built after one yes when its builds were cut short too often", async () => {
+    await covered("high", "plans", "crashes", "crashes", "crashes", "crashes", "pr");
+    for (let i = 0; i < 12 && w.state() !== "awaiting_approval"; i++) {
+      w.pass(6 * 3_600_000);
+      await w.go();
+    }
+    expect(on()?.tickets).toMatchObject([{ over: "It needs your yes again" }]);
+    expect(await plan()).toMatchObject({ step: "waits", skips: true });
+    await w.approve();
+    await w.go();
+    expect(outcomes().at(-1)).toBe("pr");
+  });
+
+  it("is still said to be built when the ticket is changed meanwhile", async () => {
+    await covered("high", "plans", "pr");
+    await w.go();
+    expect(await asItRuns(() => rename("Another title"))).toMatchObject({
+      ...{ step: "okayed", skips: true },
+    });
+  });
+
+  it("isn't said to have nothing built when its open pull request waits for a yes to a fix", async () => {
+    await covered("high", "plans", "pr");
+    await w.go(2);
+    off();
+    const input = await routingInput(REGISTRY, w.file("settings"), w.runner.agents);
+    const held = "it is high risk, so it waits for you";
+    w.read((store) => {
+      const ticket = store.routedTicket(FAKE_REPO, 7);
+      if (!ticket) throw new Error("no #7");
+      const next = { what: "its review asked for fixes", most: 2, input, held, now: w.clock.now };
+      store.transaction(() => nextTry(store, ticket, next));
+    });
+    const ticket = await w.shown();
+    expect(ticket).toMatchObject({
+      ...{ state: "awaiting_approval", plan: { step: "waits", skips: true } },
+    });
+    expect(planWaits(ticket)).toBe(false); // so the catch-up recommends the fix, not the plan
+  });
+
+  it("isn't said to be built for what was built before it", async () => {
+    await covered("low", "nothing", "plans");
+    await w.go();
+    w.read((store) => store.raiseRisk({ repo: FAKE_REPO, number: 7 }, "it changes the sign-in"));
+    await w.go();
+    off();
+    expect(outcomes()).toEqual(["failed", "planned"]);
+    expect(await plan()).not.toHaveProperty("skips");
+  });
+
+  it("isn't said to be built when only another plan was tried after it", async () => {
+    await covered("high", "plans", "nothing");
+    await w.go();
+    off();
+    await w.go(); // which gives it back to the user
+    const { title } = w.github.issue;
+    await rename("Another title");
+    await w.approve();
+    await w.go();
+    expect(outcomes()).toEqual(["planned", "unplanned"]);
+    await rename(title);
+    expect((await plan())?.step).toBe("waits");
+    expect(await plan()).not.toHaveProperty("skips");
   });
 
   it("is made for a ticket that turned out riskier than its label, and built too", async () => {

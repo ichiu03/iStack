@@ -151,7 +151,7 @@ function waiting(ticket: BoardTicket): Said {
   const held = newYes(ticket);
   const ended = last && lastEnded(last);
   const why = [ended?.because, held].filter(Boolean).join(" ") || null;
-  if (ticket.plan?.step === "waits") {
+  if (ticket.plan?.step === "waits" && !ticket.plan.skips) {
     const okay = { tag: "Plan ready", actions, mainLabel: "Okay the plan" };
     const log = last && { hasLog: true, calm: ended?.calm };
     return said("Its plan waits for your okay", { ...okay, because: why, ...log });

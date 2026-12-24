@@ -40,8 +40,9 @@ import {
   unapprove,
   undoSendBack,
 } from "./conductor/approval.ts";
-import { autopilotView, readWords, turnOff, turnOn } from "./conductor/autopilot.ts";
+import { autopilotView, turnOff, turnOn } from "./conductor/autopilot.ts";
 import type { AutopilotWatch } from "./conductor/autopilot-watch.ts";
+import { readWords } from "./conductor/autopilot-words.ts";
 import { runView } from "./conductor/board.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { runDecisions } from "./conductor/decision-log.ts";

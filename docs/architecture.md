@@ -1866,7 +1866,7 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   open and still reads as the user approved it. The list is written once (`autopilots` and
   `autopilot_tickets`, made when missing, `autopilot-rows.ts`) with each ticket's title, labels and the
   hash of the approved text, and only gets shorter. SQL triggers end a ticket's cover for good when its yes
-  is dropped, taken back or said anew, or its title, labels or text change, or its issue closes: so no
+  is dropped, taken back, needed again or said anew, or its title, labels or text change, or its issue closes: so no
   code path can leave that out, nor an older engine on the same store. A restart or a second engine reads
   the same rows. One is on per repo; turning it on again replaces it with a new list, and a user in bed
   stays in bed.
@@ -1874,9 +1874,10 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   merges without the user, what still waits), and a `version`, a hash of those tickets as they read.
   `POST /autopilot/on` needs that version, so it is refused (409) once the tickets are others. With it comes
   the button pressed in the window (`bed` or not), or the `words` the user said on a call, which must
-  ask for autopilot or say that they're going to bed, and hold no word that may say no, later or ask
-  (`readWords`): a yes refused by mistake costs one more question, a no taken for a yes costs a merge. The
-  words are kept and shown. An approved ticket nothing would start is queued.
+  be, part by part, one of a short list of whole phrases that ask for autopilot or say that they're going
+  to bed, or a word such as "okay" beside them (`readWords`, `autopilot-words.ts`). Anything else in them,
+  such as a limit ("only #7"), a later or a question, is asked about again: a yes refused by mistake costs
+  one more question, a no taken for a yes costs a merge. The words are kept and shown. An approved ticket nothing would start is queued.
 - **Who can reach that.** The two routes are the only code that turns it on. Nothing in a ticket, an issue, a
   pull request or an agent's answer is ever read for it. A worker's sandbox can't reach the engine's port,
   nor can a pull request being tried; a reviewer and iStack's Alfred have no shell; a web page is stopped
