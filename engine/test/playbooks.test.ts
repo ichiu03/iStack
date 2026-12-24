@@ -8,6 +8,7 @@ import * as runs from "../../test-support/worker-fake.ts";
 import type { Attempt } from "../src/api.ts";
 import { claudeCode } from "../src/conductor/claude-adapter.ts";
 import { PSTACK, readVendored } from "../src/conductor/playbooks.ts";
+import { readTool } from "../src/conductor/prove-tool.ts";
 import type { WorkerContext } from "../src/conductor/worker.ts";
 import type { Gh } from "../src/gh.ts";
 
@@ -234,7 +235,9 @@ describe("a run's own copy", () => {
     await (await run.start()).ended;
 
     const { files } = await readVendored();
-    expect(await filesIn(copy)).toEqual(Object.keys(files).sort());
+    // With what proves a change to a web app (prove-tool.ts), as this repo has no tool for that.
+    const tool = (await readTool()).map(([path]) => path);
+    expect(await filesIn(copy)).toEqual([...Object.keys(files), ...tool].sort());
     for (const path of Object.keys(files)) {
       const [ours, theirs] = [join(copy, path), join(PSTACK, path)];
       expect((await readFile(ours)).equals(await readFile(theirs)), path).toBe(true);

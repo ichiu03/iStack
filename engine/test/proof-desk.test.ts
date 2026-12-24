@@ -354,8 +354,8 @@ describe("a web app, in a repo with no tool of its own", SLOW, () => {
     ]);
     expect(places.own).toEqual([join(dir, "runs/issue-7-1.desk/in/room")]);
     const rules = lockProfile(places).split("\n");
-    expect(rules).toContain(`(allow network-outbound (remote ip "localhost:${places.only}"))`);
-    expect(rules).toContain(`(allow network-bind (local ip "localhost:${places.only}"))`);
+    for (const rule of ["outbound (require-not (remote", "bind (require-not (local"])
+      expect(rules).toContain(`(deny network-${rule} ip "localhost:${places.only}")))`);
     expect(rules.join()).not.toContain('"localhost:*"');
   });
 

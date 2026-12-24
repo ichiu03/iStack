@@ -11,12 +11,21 @@ jobs:
       matrix:
         os: [macos-26, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      - run: node test-support/shown/bind-mac.mjs
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm vitest run engine/test/lock-port.test.ts engine/test/try-lock.test.ts
+      - run: node node_modules/electron/install.js
+      - run: npm install --global --prefix "$RUNNER_TEMP/claude" --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.354
+      - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/web-mac-proof.ts "$RUNNER_TEMP/shown/web"
+      - run: pnpm build
+        if: always()
+      - run: pnpm exec playwright test --trace off e2e/prove-web.spec.ts
+        if: always()
