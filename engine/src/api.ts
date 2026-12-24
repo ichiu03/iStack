@@ -704,15 +704,17 @@ export interface Board {
 export const SHIPPED_SHOWN = 50;
 
 /*
- * The catch-up report: what happened since the user last read one, and where the project stands. Made
- * only when asked for or as a session ends, never after a PR, from the engine's own records and
- * GitHub: no model is asked. Text in it is plain and length capped, with models named in words and
- * no local paths; show it only as text. The engine builds every link.
+ * The catch-up: first what waits on the user, then what happened since they last read one. Made only
+ * when asked for, as a session ends, or by the engine itself as a night's run ends; never after a PR.
+ * It comes from the engine's own records and GitHub: no model is asked. No ticket is in it twice, in
+ * one list or across them. Text in it is plain and length capped, with models named in words and no
+ * local paths; show it only as text. The engine builds every link.
  */
 
-/** Why a report was made: the user asked, or the app is quitting. */
+/** Why a report was made, as the window may ask: by the user, or because the app is quitting. */
 export const CATCH_UP_REASONS = ["requested", "session_end"] as const;
-export type CatchUpReason = (typeof CATCH_UP_REASONS)[number];
+/** `night_end` is the engine's own: a night's run ended, with or without a window open. */
+export type CatchUpReason = (typeof CATCH_UP_REASONS)[number] | "night_end";
 
 /** The ticket an entry is about, and the PR its runs opened, if any. */
 export interface CatchUpTicket {
@@ -743,31 +745,68 @@ export interface CatchUpShipped extends CatchUpTicket {
   at: string;
 }
 
-/** A ticket sent to the user since, and still with them; or a run that failed since. */
-export interface CatchUpStopped extends CatchUpTicket {
-  at: string;
+/**
+ * What iStack would do about something that waits, by plain rules (catch-up-picks.ts), and why. With
+ * no good basis `pick` is null, and `why` says what is missing or that it is the user's own call.
+ */
+export interface CatchUpPick {
+  /** An order, such as "Merge it." */
+  pick: string | null;
   why: string;
 }
 
 /**
  * What waits for the user now: their `yes` to start, a look at why it `stopped`, a finished PR to
- * `check`, the `tests-approved` `label`, which only they may add, or a press of Resume reviews
- * (`resume`): automatic reviews are paused, so its PR isn't reviewed.
+ * `check`, the `tests-approved` `label`, which only they may add, a press of Resume reviews
+ * (`resume`): automatic reviews are paused, so its PR isn't reviewed; or what to change in a ticket
+ * they `sent_back`. A PR iStack is about to merge isn't here but in `ready`.
  */
 export interface CatchUpWaiting extends CatchUpTicket {
-  for: "yes" | "stopped" | "check" | "label" | "resume";
-  why: string;
+  for: "yes" | "stopped" | "check" | "label" | "resume" | "sent_back";
+  /** What it is, in one sentence. */
+  what: string;
+  /** The first sentence of the ticket's goal; null when it has none. */
+  goal: string | null;
+  /** Everything the user can do about it. */
+  todo: string;
+  recommended: CatchUpPick;
+  /** Its `risk:` label; for a finished PR the higher of that and what its changed files make it. */
+  risk: string | null;
+  /** When it came to the user; null when that isn't kept, as for a PR that became ready. */
+  at: string | null;
+  /** What there is to say of it besides; null when `what` says it all. */
+  why: string | null;
+  /** The last words of the agent whose run ended without a pull request, if it left any. */
+  said: string | null;
+  /** What the review that sent it to the user said of it, in the reviewer's own words; else null. */
+  reviewer_said: string | null;
   /** For `yes`: its last run ended without a pull request, and `why` says how. */
   again?: boolean;
   /** For `check` and `label`: what the done check found wanting or flagged; else empty. */
   notes: string[];
   /** For `check` and `label`: why the engine hasn't merged it; else null. */
   not_merged: string | null;
-  /**
-   * There is nothing for the user to do: the engine is about to merge it, has asked GitHub to, or
-   * will once a PR that changes the same files has merged and it has been checked again.
-   */
-  merging: boolean;
+}
+
+/** A PR that passed everything, which iStack merges by itself: to try, with nothing to decide. */
+export interface CatchUpReady extends CatchUpTicket {
+  /** As CatchUpWaiting has it. */
+  risk: string | null;
+  why: string;
+  /** Where its merge is. */
+  next: string;
+}
+
+/** What went wrong with a ticket since, though nothing of it waits for the user now. */
+export interface CatchUpSetback extends CatchUpTicket {
+  at: string;
+  why: string;
+  /** As CatchUpWaiting has it. */
+  said: string | null;
+  /** For one its review sent back, as CatchUpWaiting has it. */
+  reviewer_said: string | null;
+  /** Where it is now, in plain words. */
+  doing: string;
 }
 
 export interface CatchUpWorking extends CatchUpTicket {
@@ -775,6 +814,19 @@ export interface CatchUpWorking extends CatchUpTicket {
   model: string | null;
   /** Where it is, in plain words. */
   doing: string;
+}
+
+/** What each dollar is: use of a plan already paid for, a real charge, or iStack can't tell. */
+export type PaidBy = "plan" | "money" | "unknown";
+
+/** Dollars (API list-price equivalent) of runs and reviews: in the period, and today. */
+export interface CatchUpSpent {
+  usd: number;
+  /** The same dollars, by what they are. */
+  by: Record<PaidBy, number>;
+  today_usd: number;
+  /** Null while the user has it off, and when it can't be read. */
+  daily_limit_usd: number | null;
 }
 
 export interface CatchUp {
@@ -786,17 +838,19 @@ export interface CatchUp {
   seen: boolean;
   /** Nothing happened in that period; `summary` says so. What waits now is listed all the same. */
   empty: boolean;
-  /** One line. */
+  /** One line, what waits for the user first. */
   summary: string;
+  /** Most urgent first. */
+  waiting: CatchUpWaiting[];
   merged: CatchUpMerged[];
   shipped: CatchUpShipped[];
-  stopped: CatchUpStopped[];
-  failed: CatchUpStopped[];
-  waiting: CatchUpWaiting[];
+  ready: CatchUpReady[];
+  /** A run of it failed. */
+  stuck: CatchUpSetback[];
+  /** Its review or CI sent its PR back for fixes. */
+  sent_back: CatchUpSetback[];
   working: CatchUpWorking[];
-  /** Dollars (API list-price equivalent) of runs and reviews: in the period, and today. The limit is
-   * null while the user has it off, and when it can't be read. */
-  spent: { usd: number; today_usd: number; daily_limit_usd: number | null };
+  spent: CatchUpSpent;
   auto_merge: AutoMergeSetting;
   /**
    * What couldn't be read, in plain words: GitHub, or not in time, so some of this is as the engine
@@ -806,8 +860,14 @@ export interface CatchUp {
 }
 
 export interface CatchUpAnswer {
-  /** The last report made; null when none ever was. */
+  /** The last report made; null when none ever was, or only by an iStack too old to read. */
   report: CatchUp | null;
+  /**
+   * The user hasn't seen it, and a new one may say more: something has happened since it was made, it
+   * was made without all it needed (`stale`), or it is some minutes old, as GitHub isn't asked here.
+   * Only GET says so.
+   */
+  behind?: true;
 }
 
 /*
@@ -949,8 +1009,8 @@ export interface AlfredCancel {
  * - GET dailyLimit: DailyLimitSetting. PUT dailyLimit {daily_limit: "on" | "off"}: DailyLimitSetting.
  *   Off, what today has cost holds nothing up; each ticket's own budget still does. What waits at the
  *   limit starts by itself once it is off
- * - GET catchUp: CatchUpAnswer, the last report made, also after a restart. POST catchUp {reason?}:
- *   CatchUpAnswer. Makes one, `requested` unless `session_end`, which waits less long for GitHub.
+ * - GET catchUp: CatchUpAnswer, the last report made, also after a restart, and whether it is
+ *   `behind`. POST catchUp {reason?}: CatchUpAnswer. Makes one, `requested` unless `session_end`, which waits less long for GitHub.
  *   As a session ends, one the user hasn't seen stays, and is answered, if nothing happened since.
  *   Until a report is seen, the next one covers its period too
  * - POST catchUpSeen {id}: CatchUpAnswer. The user has seen that report; 404 for an unknown one
