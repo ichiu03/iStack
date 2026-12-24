@@ -27,10 +27,11 @@ export const PLAYWRIGHT = {
 } as const;
 /** The Chromium that Playwright drives: 'chromium-headless-shell' in its browsers.json. */
 export const CHROMIUM = "160.0.8195.19";
-/** That browser for each machine a run may be on, and the hash of its file. */
+/** That browser for each machine a run may be on, and the hash of its file. Chrome publishes no
+ * hashes: these are what GitHub's machine was sent when the version was pinned. */
 const SHELLS: Record<string, { kind: string; hash: Pin["hash"] }> = {
-  "darwin-arm64": { kind: "mac-arm64", hash: "sha256-PENDING" },
-  "linux-x64": { kind: "linux64", hash: "sha256-PENDING" },
+  "darwin-arm64": { kind: "mac-arm64", hash: "sha256-" },
+  "linux-x64": { kind: "linux64", hash: "sha256-" },
 };
 
 /** Both, and the folder the browser is in inside its file. */

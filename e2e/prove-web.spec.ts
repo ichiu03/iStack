@@ -21,7 +21,7 @@ import { evidenceDir, showsFix, takeShown } from "../engine/src/conductor/eviden
 import { placeTool, toolProgram } from "../engine/src/conductor/prove-tool.ts";
 import { both, checkWorld, PLAN, script } from "../test-support/check-world.ts";
 import { gitIn } from "../test-support/run-clone.ts";
-import { browserIn, playwrightCore, webRepo } from "../test-support/web-world.ts";
+import { browserIn, playwrightCore, TEST_DB, webRepo } from "../test-support/web-world.ts";
 
 let dir: string;
 let repo: string;
@@ -30,7 +30,13 @@ test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "istack-web-test-"));
   repo = webRepo(dir);
   await placeTool(dir); // a copy, as a run has it: outside this repo and its packages
-  env = { ...process.env, PROVE_BROWSER: await browserIn(dir), SANDBOX_RUNTIME: "1", TMPDIR: dir };
+  env = {
+    ...process.env,
+    ISTACK_DB: TEST_DB,
+    PROVE_BROWSER: await browserIn(dir),
+    SANDBOX_RUNTIME: "1",
+    TMPDIR: dir,
+  };
 });
 
 /** Runs the tool on the sample app; `steps` go in a file it is given, outside the repo. */
@@ -283,6 +289,9 @@ test("a fresh agent opens the app of either version itself, and passes what it s
 
 test("with no browser, it blames no change for that and passes none", async () => {
   delete env.PROVE_BROWSER;
+  // On a Mac the engine gets one itself: here it can keep none, as on a full disk.
+  writeFileSync(join(dir, "file"), "");
+  env.ISTACK_DB = join(dir, "file/conductor.db");
   const { result } = await reviewed();
   for (const { status, why } of result.criteria)
     expect([status, why]).toEqual(["unproven", expect.stringContaining("shows nothing")]);

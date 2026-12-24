@@ -58,17 +58,6 @@ jobs:
           path: ${{ runner.temp }}/shown
           if-no-files-found: ignore
 
-  # For now: the hashes to pin.
-  hashes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: |
-          for kind in mac-arm64 linux64; do
-            curl -sSfLo "$kind.zip" -w "%{url_effective}\n" "https://cdn.playwright.dev/builds/cft/160.0.8195.19/$kind/chrome-headless-shell-$kind.zip"
-            ls -l "$kind.zip"; sha256sum "$kind.zip"
-          done
-
   # Playwright's headless browser behind the same lock (test-support/shown/browser-mac.ts).
   browser:
     strategy:

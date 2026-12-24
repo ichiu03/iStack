@@ -16,10 +16,13 @@ export function playwrightCore(): string {
   return dirname(inner.resolve("playwright-core/package.json"));
 }
 
+/** A ticket store of the tests' own, for an engine that keeps the browser beside it. */
+export const TEST_DB = join(tmpdir(), "test-browser", "conductor.db");
+
 /** A folder as the engine makes one (conductor/browser.ts); in `dir`, when it is made of the one that is named. */
 export async function browserIn(dir: string): Promise<string> {
   const program = process.env.ISTACK_TEST_BROWSER;
-  if (!program) return getBrowser({ ISTACK_DB: join(tmpdir(), "test-browser", "conductor.db") });
+  if (!program) return getBrowser({ ISTACK_DB: TEST_DB });
   const to = join(dir, "browser");
   mkdirSync(join(to, "browser"), { recursive: true });
   symlinkSync(playwrightCore(), join(to, "playwright-core"));
