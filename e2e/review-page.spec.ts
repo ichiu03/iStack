@@ -153,6 +153,7 @@ for (const look of LOOKS) {
       "2 of the 3 changes you approved were later fixed or undone: #101 (undone), #102 (fixed by #40).",
     );
     await expect(s.by(IDS.figure)).toHaveCount(3);
+    await expect(s.by(IDS.approvals)).toBeInViewport({ ratio: 1 }); // without a scroll
     expect(await misfits(s.page)).toEqual(FITS);
     await legible(s.page, "the results");
     await s.shoot("review-results");

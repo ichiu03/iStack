@@ -1019,7 +1019,7 @@
   line-height: 20px;
 }
 [data-look="arcade"] .arc-approvals {
-  margin-top: 14px;
+  grid-column: 1 / -1;
   font-weight: 500;
 }
 [data-look="arcade"] .arc-results-empty {
