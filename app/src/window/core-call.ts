@@ -4,6 +4,7 @@
 import type { CallAnswer, CallIntake, CallsView } from "../../../engine/src/api.ts";
 import type { IstackBridge } from "../bridge.ts";
 import { ago } from "./core-panels.ts";
+import type { ProblemsPart } from "./core-problems.ts";
 import { refusal, whyNot } from "./core-state.ts";
 import type { CallIntakeView, CallQuestionView, CallView, Handlers } from "./view.ts";
 
@@ -22,13 +23,25 @@ interface Typing extends CallAnswer {
 
 export interface CallDeps {
   bridge: Pick<IstackBridge, "calls" | "answerCall">;
+  /** The drafts of what agents reported, which show with it. */
+  problems?: Pick<ProblemsPart, "view">;
   changed(): void;
 }
+
+type Reported = ReturnType<ProblemsPart["view"]>;
+const NONE: Reported = { reported: [], waiting: [] };
 
 type Asked = Omit<CallAnswer, "answer">;
 const idOf = ({ intake, job, question }: Asked) => JSON.stringify([intake, job, question]);
 
 const some = (n: number, what: string) => (n ? [`${n} ${what}${n === 1 ? "" : "s"}`] : []);
+
+/** What the card is called and says it has; `summary`: what the calls left, null for nothing. */
+function headOf(summary: string | null, { waiting }: Reported) {
+  const waits = some(waiting.length, "problem").join();
+  if (summary === null) return { name: "From your agents", summary: waits || "Filed" };
+  return { name: "Your call", summary: waits ? `${summary}, ${waits} from agents` : summary };
+}
 
 function summaryOf({ intakes }: CallsView, unsent: number, error: string | null): string {
   const jobs = intakes.flatMap((one) => one.jobs);
@@ -95,7 +108,7 @@ function withTyped({ intakes }: CallsView, typing: Map<string, Typing>, was: Cal
   return [...intakes, ...gone.map((one) => ({ ...one, jobs: [], answered: [], drafts: [] }))];
 }
 
-export function callPart({ bridge, changed }: CallDeps) {
+export function callPart({ bridge, problems, changed }: CallDeps) {
   let calls: CallsView = { intakes: [], passed: [] };
   let error: string | null = null;
   const typing = new Map<string, Typing>();
@@ -109,11 +122,11 @@ export function callPart({ bridge, changed }: CallDeps) {
   /** As it was last drawn, which is what the user folds or unfolds. */
   let open = false;
 
+  /** What can be fresh: what each call saved, and each draft that waits. */
+  let all: Reported["waiting"] = [];
   const isOpen = (now: number) =>
     unfolded ||
-    calls.intakes.some(
-      ({ id, saved_at }) => !folded.has(id) && now - Date.parse(saved_at) < FRESH_MS,
-    ) ||
+    all.some(({ id, at }) => !folded.has(id) && now - Date.parse(at) < FRESH_MS) ||
     [...typing.values()].some(({ intake }) => !folded.has(intake));
 
   /**
@@ -121,21 +134,29 @@ export function callPart({ bridge, changed }: CallDeps) {
    * new one goes under them, so that no save moves their field away.
    */
   function onShow(): CallIntake[] {
-    const all = withTyped(calls, typing, [...seen.values()]);
-    if (!typing.size) return all;
+    const shown = withTyped(calls, typing, [...seen.values()]);
+    if (!typing.size) return shown;
     const place = new Map(order.map((id, i) => [id, i]));
     const placeOf = ({ id }: CallIntake) => place.get(id) ?? order.length;
-    return all.toSorted((a, b) => placeOf(a) - placeOf(b));
+    return shown.toSorted((a, b) => placeOf(a) - placeOf(b));
   }
 
-  function view(now: number): CallView | null {
+  function view(
+    now: number,
+    ticketOf: (number: number) => string | null = () => null,
+  ): CallView | null {
     const intakes = onShow();
     order = intakes.map(({ id }) => id);
     const { passed } = calls;
-    if (!intakes.length && !passed.length && !error) return null;
+    const drafts = problems?.view(ticketOf) ?? NONE;
+    const { reported, waiting } = drafts;
+    const left = intakes.length > 0 || passed.length > 0 || error !== null;
+    if (!left && !reported.length) return null;
+    all = [...calls.intakes.map(({ id, saved_at }) => ({ id, at: saved_at })), ...waiting];
     open = isOpen(now);
     return {
-      ...{ open, summary: summaryOf(calls, typing.size, error), error, passed },
+      ...{ open, ...headOf(left ? summaryOf(calls, typing.size, error) : null, drafts) },
+      ...{ error, passed, reported },
       intakes: intakes.map((one) => {
         const isHere = calls.intakes.some(({ id }) => id === one.id);
         return intakeView(one, isHere, typing, now);
@@ -201,7 +222,12 @@ export function callPart({ bridge, changed }: CallDeps) {
 
   function fold(): void {
     unfolded = !open;
-    folded = new Set(open ? onShow().map(({ id }) => id) : []);
+    folded = new Set(open ? [...onShow(), ...all].map(({ id }) => id) : []);
+    changed();
+  }
+
+  function unfold(): void {
+    unfolded = true;
     changed();
   }
 
@@ -211,5 +237,5 @@ export function callPart({ bridge, changed }: CallDeps) {
     sendCallAnswer: ({ id }) => send(id),
   } satisfies Handlers;
 
-  return { view, poll, handlers };
+  return { view, poll, unfold, handlers };
 }

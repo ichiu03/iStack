@@ -368,16 +368,17 @@ function doorAt(line: string, next = ""): { said: string; answers: string[] } {
 }
 
 /**
- * Whether a ticket or PR says its change can't be undone. It only errs to yes: any line with the word
- * "door" that also says one-way or irreversible, wherever in it, and any answer to `Door:` that isn't
- * plainly two-way. Only `two-way, not one-way` may name both.
+ * What a ticket or PR says of its change that can't be undone, by the lines that say it. It only errs to
+ * yes: any line with the word "door" that also says one-way or irreversible, wherever in it, and any
+ * answer to `Door:` that isn't plainly two-way. Only `two-way, not one-way` may name both.
  */
-function saysOneWay(text: string | null | undefined): boolean {
+export function saysOneWay(text: string | null | undefined): string[] {
   const lines = unwrapped((text ?? "").replace(/[*_`~]/g, "").replace(ONLY_TWO_WAY, "two-way"));
-  return lines.some((line, at) => {
-    if (!/\bdoor\b/i.test(line)) return false;
+  return lines.flatMap((line, at) => {
+    if (!/\bdoor\b/i.test(line)) return [];
     const { said, answers } = doorAt(line, lines[at + 1]);
-    return FINAL_DOOR.test(said) || answers.some((one) => !TWO_WAY.test(one));
+    const final = FINAL_DOOR.test(said) || answers.some((one) => !TWO_WAY.test(one));
+    return final ? [said.trim()] : [];
   });
 }
 
@@ -404,8 +405,8 @@ export function cantBeUndone(
   const kept = store.oneWay(repo, pr);
   if (kept) return kept;
   const why =
-    (tickets.some(saysOneWay) && "its ticket says so") ||
-    (saysOneWay(body) && "its pull request says so") ||
+    (tickets.some((text) => saysOneWay(text).length) && "its ticket says so") ||
+    (saysOneWay(body).length && "its pull request says so") ||
     files.map(finalAct).find(Boolean) ||
     null;
   if (why) store.setOneWay(repo, pr, why);
