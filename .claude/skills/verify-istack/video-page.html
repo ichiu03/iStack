@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A video of pictures</title>
+<script>
+// Draws each picture with its words under it, and encodes that (video.ts asks, and writes the file).
+const BAR = 34;
+/** One that stands alone at least this often: a WebM counts at most 32 s from the last. */
+const KEY_MS = 5000;
+const canvas = document.createElement("canvas");
+const pen = canvas.getContext("2d", { willReadFrequently: true });
+const read = async (jpeg) =>
+  createImageBitmap(await (await fetch(`data:image/jpeg;base64,${jpeg}`)).blob());
+let made = [];
+let lastKey = Number.NEGATIVE_INFINITY;
+let broke;
+const encoder = new VideoEncoder({
+  output(chunk) {
+    const data = new Uint8Array(chunk.byteLength);
+    chunk.copyTo(data);
+    made.push({ at: Math.round(chunk.timestamp / 1000), key: chunk.type === "key", data: data.toBase64() });
+  },
+  error(error) {
+    broke = error;
+  },
+});
+function done() {
+  if (broke) throw broke;
+  const all = made;
+  made = [];
+  return all;
+}
+window.film = {
+  async begin(jpeg) {
+    const { width, height } = await read(jpeg);
+    canvas.width = width & ~1;
+    canvas.height = (height & ~1) + BAR;
+    const size = { width: canvas.width, height: canvas.height };
+    encoder.configure({ codec: "vp8", ...size, bitrate: 1_200_000, latencyMode: "quality" });
+    return size;
+  },
+  async add(frames) {
+    for (const { at, jpeg, words, spot } of frames) {
+      const picture = await read(jpeg);
+      const high = canvas.height - BAR;
+      pen.fillStyle = "#111";
+      pen.fillRect(0, 0, canvas.width, canvas.height);
+      const scale = Math.min(canvas.width / picture.width, high / picture.height);
+      pen.drawImage(picture, 0, 0, picture.width * scale, picture.height * scale);
+      if (spot) {
+        pen.strokeStyle = "#ff3b6b";
+        pen.lineWidth = 4;
+        pen.beginPath();
+        pen.arc(spot.x * canvas.width, spot.y * high, 16, 0, 2 * Math.PI);
+        pen.stroke();
+      }
+      pen.fillStyle = "#fff";
+      pen.font = "17px system-ui, sans-serif";
+      pen.fillText(words, 12, canvas.height - 11, canvas.width - 24);
+      const keyFrame = at - lastKey >= KEY_MS;
+      if (keyFrame) lastKey = at;
+      const frame = new VideoFrame(canvas, { timestamp: at * 1000 });
+      encoder.encode(frame, { keyFrame });
+      frame.close();
+      picture.close();
+    }
+    return done();
+  },
+  async end() {
+    await encoder.flush();
+    return done();
+  },
+};
+</script>

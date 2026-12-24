@@ -28,10 +28,11 @@ say otherwise.
 - **One big PR for each ticket, made of small ones (7, 10).** The ticket has a branch. A small PR goes into it once
   CI passes and a pstack verifier that didn't write it says yes. The big one goes to `main`. Each small PR is
   pushed when done, work is saved every few minutes, and the next try goes on from there.
-- **I approve once for each ticket, on the big PR (8).** A trivial change skips pstack and goes straight through
-  when CI passes. The agent says what is trivial; anything on the high-risk list still comes to me. My reading:
-  with autopilot off only trivial work merges by itself, autopilot stays as built, and a high-risk plan still waits
-  for my okay (layer 3) until I say it needn't.
+- **Low and medium risk merge by themselves once proven (8).** High risk waits for me, once for each ticket, on
+  the big PR. Risk comes from the files the big PR really changed. A trivial change skips pstack, not the checks,
+  and goes straight through when CI passes. The agent says what is trivial; anything on the high-risk list still
+  comes to me. Autopilot stays as built. My reading: a high-risk plan still waits for my okay (layer 3) until I say
+  it needn't.
 - **Questions (9).** A real product question pauses that piece and comes to me through Alfred, and the rest goes
   on. Technical choices are the agent's. My reading: on autopilot it picks an answer and shows it, as built.
 - **One review page for each ticket (11).** What was built, a way to try it, proof for each check, the risky parts.
@@ -213,7 +214,7 @@ controls what judges it:
 
 ## Layer 6: merging and approvals (answered 2026-12-23)
 From my earlier ticks: only risky merges need my yes, so low and medium-risk work merges by itself once
-the fresh agent passes it. *(Changed 2026-12-24, see the top.)*
+the fresh agent passes it. *(Said again 2026-12-24, for the big PR.)*
 
 My call for when autopilot is on: high-risk work merges too, once the group of fresh
 agents passes it. Two things still ask me: anything that can't be undone, such as deleting data, and

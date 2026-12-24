@@ -68,6 +68,7 @@ import { newKeys } from "./cloud-seal.ts";
 import { onlyWords } from "./cloud-words.ts";
 import { MOST_BYTES } from "./conversations.ts";
 import { decisionsFile } from "./decision-log.ts";
+import { evidenceDir } from "./evidence.ts";
 import {
   type Clone,
   git,
@@ -491,6 +492,7 @@ class CloudRun extends ClaudeRun {
     for (const [file, text] of files) {
       if (typeof text === "string") await writePrivate(box, file, asHere(text, clone.dir));
     }
+    await this.#takeEvidence(result.evidence, clone);
     const old = result.resumed && resume ? await messageIds(resume.file).catch(() => null) : null;
     await this.goOnWith(old ?? undefined);
     resumed?.(result.resumed === true);
@@ -503,6 +505,18 @@ class CloudRun extends ClaudeRun {
     // Last, so all it said is here though its commits aren't taken.
     const taking = takeIn(clone, attempt, result, toolEnv(deps.env));
     await taking.catch((error) => this.#refuses(error));
+  }
+
+  /** Puts what it showed where a local agent's is; the engine reads it from there (takeShown). */
+  async #takeEvidence(evidence: OpenedResult["evidence"], clone: Clone): Promise<void> {
+    const dir = evidenceDir(this.context.attempt.log);
+    for (const [path, content] of Object.entries(evidence?.files ?? {})) {
+      const bytes = Buffer.from(content, "base64");
+      const isText = /\.(?:json|txt)$/.test(path);
+      const here = isText ? asHere(bytes.toString(), clone.dir) : bytes;
+      await writePrivate(dir, join(dir, path), here);
+    }
+    if (evidence?.note) this.context.log(evidence.note);
   }
 
   /**
