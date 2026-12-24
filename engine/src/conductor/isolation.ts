@@ -163,6 +163,27 @@ async function refreshMirror(mirror: string, url: string, env: NodeJS.ProcessEnv
   return branch;
 }
 
+/** The repo's mirror and default branch, as GitHub has them now, for what the engine does itself. */
+export async function freshMirror(places: IsolationPlaces, repo: string, env: NodeJS.ProcessEnv) {
+  const mirror = mirrorOf(places, repo);
+  const branch = await refreshMirror(mirror, (places.remote ?? github)(repo), env);
+  return { mirror, branch };
+}
+
+/**
+ * Pushes a commit of the engine's own from the mirror to `branch` on GitHub: never forced, so it only
+ * makes the branch or moves it forward.
+ */
+export async function pushOwn(
+  mirror: string,
+  tip: string,
+  branch: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const push = ["push", "--quiet", "--no-verify", "origin", `${tip}:refs/heads/${branch}`];
+  await git(["-C", mirror, ...SAFE, ...CREDENTIALS, ...push], hardened(env), 300_000);
+}
+
 /** A run's private clone, as the engine made it: what harvest checks before it trusts it. */
 export interface Clone {
   mirror: string;
@@ -467,7 +488,7 @@ export const savedRef = ({ number, attempt }: TicketKey & { attempt: number }) =
 /** The tag an earlier try's saved work has in a run's clone. */
 export const SAVED_TAG = "saved-work";
 
-/** Who the commit of a run's uncommitted work is by. */
+/** Who the commits the engine makes itself are by: a run's uncommitted work, and an undo. */
 export const SAVER = Object.fromEntries(
   ["AUTHOR", "COMMITTER"].flatMap((who) => [
     [`GIT_${who}_NAME`, "iStack"],

@@ -34,6 +34,7 @@ import { secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
 import { afterTaste, keepLeft, leftOf, picksOf, queuedTastes, readTastes } from "./taste.ts";
 import type { Asked } from "./taste-rows.ts";
+import { undoneFor } from "./undo-words.ts";
 import {
   type CloudPlaces,
   type Fix,
@@ -349,6 +350,7 @@ export class Runner {
       pushing: (commit) =>
         this.#withStore((s) => s.keepOwnCommit(attempt, commit, attempt.attempt)),
       look: live.look,
+      undone: this.#withStore((s) => undoneFor(s, attempt)),
       plan: live.plan,
       okayed: live.okayed,
       moved: (pid) => this.#withStore((s) => s.setAttemptPid(keyOf(attempt), pid)),
@@ -519,9 +521,11 @@ export class Runner {
   async dropConversations(): Promise<void> {
     const kept = await this.conversations.tickets();
     for (const ticket of kept) {
-      const now = this.#withStore((store) => store.ticket(ticket.repo, ticket.number));
-      const stale = this.#isLeft(ticket) && now?.state !== "running";
-      if (!now || isOver(now) || stale) await this.#dropConversation(ticket);
+      const over = this.#withStore((store) => {
+        const now = store.ticket(ticket.repo, ticket.number);
+        return !now || isOver(store, now) || (now.state !== "running" && this.#isLeft(ticket));
+      });
+      if (over) await this.#dropConversation(ticket);
     }
     const there = new Set(kept.map(ticketId));
     this.#withStore((store) => {

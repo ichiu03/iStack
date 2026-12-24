@@ -40,17 +40,20 @@ export interface Earlier {
   number: number;
 }
 
-/** Whether nothing more is to be done on a ticket: work that goes on isn't stopped by its issue being closed. */
-export const isOver = ({ state, github }: Pick<Ticket, "state" | "github">) =>
-  state === "merged" ||
-  (github !== "open" && !["approved", "running", "in_review"].includes(state));
+/**
+ * Whether nothing more is to be done on a ticket: one that is merged may still come back (undo.ts), and work
+ * that goes on isn't stopped by its issue being closed.
+ */
+export const isOver = (store: TicketStore, { repo, number, state, github }: Ticket) =>
+  (state === "merged" && !store.mayComeBack({ repo, number })) ||
+  (github !== "open" && !["approved", "running", "in_review", "merged"].includes(state));
 
 /** The PRs opened before `pr` whose tickets haven't merged and are still worked on, or aren't; first to last. */
 function before(store: TicketStore, { repo, number }: TicketKey, pr: number, open: boolean) {
   return store
     .tickets()
     .filter((one) => one.repo === repo && one.number !== number && one.state !== "merged")
-    .filter((one) => isOver(one) !== open)
+    .filter((one) => isOver(store, one) !== open)
     .map((one): Earlier => ({ pr: prOf(store, one) ?? pr, number: one.number }))
     .filter((one) => one.pr < pr)
     .sort((a, b) => a.pr - b.pr);

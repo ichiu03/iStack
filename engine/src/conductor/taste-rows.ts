@@ -77,6 +77,8 @@ export interface TasteStore {
   missTastes(key: TicketKey, why: string | null): void;
   /** Takes them back: one that is another go at a pick that couldn't be made leaves that as it was. */
   undoTastes(key: TicketKey): void;
+  /** Has every pick on the ticket's pull request `pr` stand as its answer, made or not: that work is done again. */
+  keepPicks(key: TicketKey & { pr: number }): void;
   /** Lets go of every pick that isn't made, as if nothing had been picked. */
   dropTastes(key: TicketKey): void;
   /** Notes a run as one that makes the user's picks. */
@@ -106,6 +108,10 @@ export function tasteStore(db: DatabaseSync): TasteStore {
   );
   const none = "picked = NULL, went = NULL, missed = NULL, why = NULL";
   const made = db.prepare(`UPDATE tastes SET current = picked, ${none} WHERE ${queued}`);
+  const stand = db.prepare(
+    `UPDATE tastes SET current = picked, ${none} WHERE ${ticket} AND picked IS NOT NULL AND attempt IN
+      (SELECT attempt FROM attempts WHERE ${ticket} AND pr = :pr)`,
+  );
   const miss = db.prepare(
     `UPDATE tastes SET went = 'missed', missed = picked, why = :why WHERE ${queued}`,
   );
@@ -140,6 +146,7 @@ export function tasteStore(db: DatabaseSync): TasteStore {
     madeTastes: (key) => made.run(only(key)),
     missTastes: (key, why) => miss.run({ ...only(key), why }),
     undoTastes: (key) => undo.run(only(key)),
+    keepPicks: ({ pr, ...key }) => stand.run({ ...only(key), pr }),
     dropTastes: (key) => drop.run(only(key)),
     noteTasteRun: ({ attempt, ...key }) => note.run({ ...only(key), attempt }),
     isTasteRun: ({ attempt, ...key }) => noted.get({ ...only(key), attempt }) !== undefined,
