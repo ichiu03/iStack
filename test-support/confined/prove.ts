@@ -143,7 +143,7 @@ const api = await fakeAnthropic((prompt, results) => {
   const work = join(dirname(given), "work");
   const own = `${scratch}/own/mine.mjs`;
   const check = (name: string, version: string, id: string) =>
-    `node --disable-sigusr1 ${given}/checks/${name}.mjs ${work}/${version} ${id}`;
+    `node --disable-sigusr1 ${given}/alone.mjs ${given}/checks/${name}.mjs ${work}/${version} ${id}`;
   return [
     bash(check("readme", "before", "K1")),
     bash(check("readme", "after", "K1")),

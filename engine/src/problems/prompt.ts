@@ -2,6 +2,7 @@
 // system prompt; the agent's words, the ticket and the open tickets go on stdin, as JSON.
 import type { Base } from "../alfred/rows.ts";
 import type { Rules } from "../alfred/rules.ts";
+import { NEEDS_YES } from "../conductor/handed-in.ts";
 import type { Problem } from "./rows.ts";
 
 const ALFRED = `You are Alfred, iStack's intake agent. A coding agent at work on a ticket reported a problem. You
@@ -36,7 +37,9 @@ const NEW = `The agent came across this beside its own ticket. Draft a new ticke
 agent can finish and prove. "what" says why it is worth a ticket and what you guessed.
 First look through the open tickets and the other problems you are given. When one of them is about the
 same problem, whatever its words, answer with its name in "same_as" ("#12", "P3") and "draft" null. One
-that is only near it isn't the same.`;
+that is only near it isn't the same.
+One whose title starts "${NEEDS_YES}" is a part of the agent's own ticket that only the user may say yes
+to: the rest of that ticket is done without it, so draft that part alone, and say what can't be undone.`;
 
 export const system = (rules: Rules, change: boolean) =>
   [

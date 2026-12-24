@@ -39,7 +39,7 @@ export const ADA = "node after/greet.mjs Ada";
 
 /** The engine's command for a check, as the pretend claude is told it (fake-checker.ts). */
 export const checkRun = (id: string, version: "before" | "after", file = "greets.mjs") =>
-  `node --disable-sigusr1 $GIVEN/checks/${file} $WORK/${version} ${id}`;
+  `node --disable-sigusr1 $GIVEN/alone.mjs $GIVEN/checks/${file} $WORK/${version} ${id}`;
 /** Runs a check on both versions. */
 export const both = (id: string, file?: string) => [
   { run: checkRun(id, "before", file) },

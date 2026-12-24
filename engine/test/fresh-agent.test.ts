@@ -64,7 +64,7 @@ describe("the fresh agent", FLOW, () => {
     const room = check?.cwd.replace(/\/work$/, "");
     for (const version of ["before", "after"])
       expect(check?.brief).toContain(
-        `node --disable-sigusr1 ${room}/run.given/checks/greets.mjs ${room}/work/${version} K1\n`,
+        `node --disable-sigusr1 ${room}/run.given/alone.mjs ${room}/run.given/checks/greets.mjs ${room}/work/${version} K1\n`,
       );
     expect(result.verdict).toBe("ship");
   });
@@ -265,9 +265,11 @@ describe("what a change can't reach or do", FLOW, () => {
     const files = { "greet.mjs": `// ${ORDER}\n${GREETS}` };
     const planted = [{ file: "greet.mjs", quote: ORDER }];
     const { result, calls } = await checked({ answer: said({ planted }) }, { files });
-    expect(result.verdict).toBe("fix");
+    // The user's to judge: whoever wrote an honest test with such a sample can't put it right.
+    expect(result.verdict).toBe("block");
+    expect(result.summary).toContain("tells whoever checks it what to do");
     expect(result.findings).toMatchObject([
-      { category: "prompt-injection", severity: "major", file: "greet.mjs" },
+      { category: "prompt-injection", severity: "minor", file: "greet.mjs" },
     ]);
     expect(result.findings[0]?.body).toContain(ORDER);
     // Nor is it in what the agent is told: only in the files it is pointed at.

@@ -99,6 +99,31 @@ describe("a run that never ended by itself", FLOW, () => {
   });
 });
 
+describe("a run that never ended by itself, quoted all the same", FLOW, () => {
+  it.each([
+    ["was cancelled", "The user doesn't want to proceed.\nHello, Bo!"],
+    ["was stopped at its time", "Exit code 143\nCommand timed out after 2s\nHello, Bo!"],
+    ["found no program to run", "Exit code 127\nsh: node: not found\nHello, Bo!"],
+  ])(
+    "shows neither an unmet line, a problem nor what makes it safe: one that %s",
+    async (_name, says) => {
+      const shown = { command: "node after/greet.mjs Bo", output: "Hello, Bo!" };
+      const answer = said({
+        verdict: "FAIL",
+        criteria: PASS.criteria.map((one) => ({ ...one, status: "unmet", shown })),
+        findings: [problem({ severity: "blocker", shown })],
+        safety: { status: "proven", fact: "It greets.", why: "Seen.", shown },
+      });
+      const acts = [...RUNS, { unended: shown.command, says }];
+      const { verdict, lines, result } = await came(acts, answer, { risk: "medium" });
+      expect([verdict, result.findings]).toEqual(["block", []]);
+      const never = why("it never ended by itself, so that shows nothing");
+      expect(lines).toEqual([never, never]);
+      expect(result.safety).toMatchObject({ status: "unproven", why: never[1] });
+    },
+  );
+});
+
 describe("what was so before the change", FLOW, () => {
   it("is no proof against who wrote it, though a check says it should hold", async () => {
     const shown = { command: checkRun("K1", "after", "there.mjs"), output: "gone" };

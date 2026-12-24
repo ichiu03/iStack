@@ -4,7 +4,6 @@
 // undone, or clash with a PR opened before it. It asks GitHub once: the merge is written
 // down (`merges`, merge-rows.ts) before gh is, and after that only what GitHub then shows of the PR
 // settles it, whichever engine looks. See docs/architecture.md, "Merging by itself".
-import { APPROVAL_LABEL } from "../../../ci/test-guard.ts";
 import type {
   AutoMergeSetting,
   EvidencePage,
@@ -20,11 +19,11 @@ import { prOf } from "./approval.ts";
 import { clashOf, earlierThan } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import type { MergeRow } from "./merge-rows.ts";
-import { listed, testsWhy } from "./okayed-tests.ts";
-import { FOR_LABEL, guarded, LABEL_WHY, risky, undoable } from "./pr-waits.ts";
+import { listed } from "./okayed-tests.ts";
+import { type AlwaysAsks, alwaysAsks, FOR_LABEL, guarded, risky } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr, unproven } from "./reviews.ts";
-import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk, MOST_FILES } from "./risk.ts";
+import { type ChangedFile, type ChangeRisk, changeRisk, MOST_FILES } from "./risk.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
 import { fetchIssue, TRIAGE_LABEL } from "./sync.ts";
@@ -127,20 +126,19 @@ function unreviewed(review: Review | null, head: string, base: string): string |
 /** Whether a reason a PR wasn't merged is that it waits for the label. */
 export const waitsForLabel = (why: string) => why.endsWith(FOR_LABEL);
 
-export interface Readiness {
+export interface Readiness extends Pick<AlwaysAsks, "label" | "label_why" | "one_way"> {
   page: EvidencePage;
   /** The default branch, which it has to go into. */
   base: string;
   /** The PR's state on GitHub: OPEN, MERGED or CLOSED. */
   state: string;
-  /** It waits for the user's `tests-approved` label. */
-  label: boolean;
-  /** Why it does, or would. */
-  label_why: string;
   /** By its files and its ticket's label. */
   risk: ChangeRisk;
-  /** Why it can't be undone (`cantBeUndone`), or null. */
-  one_way: string | null;
+  /**
+   * Why it waits for the user whatever the switches say (`alwaysAsks`), or null. Autopilot may merge
+   * only a PR this is null for, and whose `why` is null or no more than its risk (`risky`).
+   */
+  always: string | null;
   /** What `why` says is that it has to be checked again, with its base's newest changes. */
   recheck: boolean;
   /** Why it isn't merged by itself as it stands, in plain words; null when it could be. */
@@ -185,18 +183,15 @@ export async function readiness(
     fetchIssue(forRepo(gh, repo), repo, number),
   ]);
   const base = named.trim();
-  const { changes, needs, person } = await guarded(gh, repo, pr, base, files);
+  const tests = await guarded(gh, repo, pr, base, files);
   const risk = await changeRisk(facts.risk, files, riskFile);
   const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, earlier, filesOf);
   const view = await viewMerge(gh, repo, pr);
-  const approved = person && view.labels.some(({ name }) => name === APPROVAL_LABEL);
-  const label = page.guard.state === "needs-label" || (needs && !approved);
-  const label_why = needs ? `${testsWhy(changes, agreed)}, ${FOR_LABEL}` : LABEL_WHY;
-  const one_way = cantBeUndone(
-    store,
-    { repo, pr },
-    { tickets: [agreed, body], body: view.body, files },
-  );
+  const asks = alwaysAsks(store, {
+    ...{ repo, pr, tests, labels: view.labels, guard: page.guard.state === "needs-label" },
+    ...{ agreed, now: body, body: view.body, files },
+  });
+  const { label, label_why, one_way } = asks;
   const why = first([
     [view.state !== "OPEN", `it is ${view.state.toLowerCase()} on GitHub`],
     [view.isDraft, "it is a draft"],
@@ -217,9 +212,9 @@ export async function readiness(
     [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
   ]);
   return {
-    ...{ page, base, state: view.state, label, label_why, risk, one_way },
+    ...{ page, base, state: view.state, label, label_why, risk, one_way, always: asks.why },
     recheck: why !== null && why === clash.recheck,
-    why: why ?? blocked(view) ?? undoable(one_way) ?? risky(risk),
+    why: why ?? blocked(view) ?? asks.final ?? risky(risk),
   };
 }
 

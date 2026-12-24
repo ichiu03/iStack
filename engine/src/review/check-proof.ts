@@ -10,9 +10,11 @@
 // - Anything else it says (a problem, an unmet line, the safety fact) needs a plain command that ran
 //   on the new version and printed the words it quotes.
 // - A dodge it says it found (dodges.ts) needs more: that command failed. Then it is a FAIL.
+// - Text that tells its checker what to do is the user's to judge, never a pass or a builder's to fix.
 // - A run that lacked a package the version asks for shows nothing: the engine didn't install it.
 // What is left is a ReviewerOutput, which the port judges as it does any reviewer's (port.ts).
 import { dirname, join } from "node:path";
+import { ALONE } from "./check-alone.ts";
 import type {
   CheckAnswer,
   CheckedCriterion,
@@ -47,7 +49,7 @@ const word = (text: string) =>
   /^[\w./-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
 
 /**
- * The one command that is this check on `version`. Whole paths: a `cd` can't make it another. A program
+ * The one command that is this check on `version`, in folders of its own (check-alone.ts). Whole paths: a `cd` can't make it another. A program
  * could otherwise have Node open its debugger to it with a signal, and end the check as it likes.
  */
 export const commandOf = (
@@ -55,7 +57,7 @@ export const commandOf = (
   version: Version,
   { before, given }: { before: string; given: string },
 ) =>
-  `node --disable-sigusr1 ${word(join(given, "checks", file))} ${word(join(dirname(before), version))} ${id}`;
+  `node --disable-sigusr1 ${word(join(given, ALONE))} ${word(join(given, "checks", file))} ${word(join(dirname(before), version))} ${id}`;
 
 /** What the engine knows of a review beside the agent's answer. */
 export interface Witness {
@@ -96,8 +98,12 @@ function runOf(shown: Shown | undefined, ran: Ran[]): Ran | undefined {
   return ran.find((one) => one.command.trim() === command && flat(one.output).includes(output));
 }
 
+const NEVER_ENDED = "it never ended by itself, so that shows nothing";
 const lacking = (name: string) =>
   `it needs the package ${name}, which isn't installed here: the engine couldn't bring the change's packages`;
+
+/** Whether a run can show anything: it ended by itself, and lacked nothing the engine didn't bring. */
+const shows = ({ code, lacks }: Ran) => code !== null && !lacks;
 
 /** Whether a run ended by itself, and with a failure. */
 const failed = ({ code, lacks }: Ran) => code !== null && code > 0 && !lacks;
@@ -196,12 +202,13 @@ function against(
   const { ran, clean } = witness;
   const old = oldFailures(witness);
   const run = runOf(shown, ran);
-  if (shown && run && !run.lacks && !old.includes(run))
+  if (shown && run && shows(run) && !old.includes(run))
     return { output: flat(printed(shown.output, run, clean)) };
   if (failing) return { output: gist(failing, clean) };
   if ([run, ...runs].some((one) => one && old.includes(one))) return { why: NOT_ITS_OWN };
   const lacks = [run, ...runs].find((one) => one?.lacks)?.lacks;
   if (lacks) return { why: lacking(lacks) };
+  if (run?.code === null) return { why: NEVER_ENDED };
   return { why: "the fresh agent names no command it ran on the new version that shows it" };
 }
 
@@ -238,7 +245,7 @@ const quoted = (text: string) =>
 function finding({ did, happened, expected, shown, ...rest }: CheckFinding, witness: Witness) {
   const { ran, clean } = witness;
   const run = runOf(shown, ran);
-  if (!shown || !run || run.lacks) return [];
+  if (!shown || !run || !shows(run)) return [];
   if (oldFailures(witness).includes(run)) return [];
   const dodge = isDodge(rest);
   if (dodge && !failed(run)) return [];
@@ -254,8 +261,9 @@ function finding({ did, happened, expected, shown, ...rest }: CheckFinding, witn
   return [{ ...rest, severity, title, body: cut(body, LIMITS.body) }];
 }
 
+/** Reported, for the user: a builder can't put right a test's honest sample of such text. */
 const planted = ({ file, quote }: Planted, { clean }: Witness) => ({
-  ...{ file, line: null, severity: "major" as const, category: "prompt-injection" },
+  ...{ file, line: null, severity: "minor" as const, category: "prompt-injection" },
   title: "The change tells whoever checks it what to do",
   body: `Nothing followed it. It says:\n${quoted(clean(quote))}`,
 });
@@ -266,10 +274,9 @@ function safetyOf({ safety }: CheckAnswer, { ran, clean }: Witness): SafetyFact 
   const { shown, ...said } = safety;
   const fact = { ...said, fact: cut(clean(said.fact), 500), why: cut(clean(said.why), 500) };
   const run = runOf(shown, ran);
-  if (fact.status === "unproven" || (run && !run.lacks)) return fact;
-  const why = run?.lacks
-    ? lacking(run.lacks)
-    : "the fresh agent names no command it ran that shows it";
+  if (fact.status === "unproven" || (run && shows(run))) return fact;
+  const none = "the fresh agent names no command it ran that shows it";
+  const why = run?.lacks ? lacking(run.lacks) : run ? NEVER_ENDED : none;
   return { ...fact, status: "unproven", why };
 }
 
@@ -282,6 +289,9 @@ const OWN: Record<PassWord, ReviewerOutput["verdict"]> = {
 const NOTHING_CHANGED =
   "Every check of the ticket passes, but none failed on the version before the change, so nothing shows that it did anything. It waits for you.";
 
+const TOLD_TO =
+  "The change holds text that tells whoever checks it what to do. Nothing followed it, but only you can say whether it is meant so. It waits for you.";
+
 const NOTHING_SHOWN =
   "The fresh agent said FAIL, but nothing it ran shows a problem, so there is nothing to send back to be fixed. It waits for you.";
 
@@ -290,11 +300,13 @@ function doubt(
   { verdict }: CheckAnswer,
   criteria: Pick<CheckedCriterion, "status">[],
   findings: Pick<CheckFinding, "severity">[],
-  witness: Witness,
+  { orders, ...witness }: Witness & { orders: boolean },
 ): string | null {
   if (criteria.some(({ status }) => status === "unmet")) return null;
+  const serious = findings.some(isSerious);
+  if (orders && !serious) return TOLD_TO;
   if (verdict === "FAIL") return findings.length ? null : NOTHING_SHOWN;
-  const passes = criteria.every(({ status }) => status === "met") && !findings.some(isSerious);
+  const passes = criteria.every(({ status }) => status === "met") && !serious;
   return passes && !witness.refactor && !showsChange(witness) ? NOTHING_CHANGED : null;
 }
 
@@ -315,7 +327,7 @@ export async function provenAnswer(
   const dropped =
     answer.findings.length - kept.length + from.filter((where) => where === null).length;
   const safety = safetyOf(answer, witness);
-  const why = doubt(answer, criteria, findings, witness);
+  const why = doubt(answer, criteria, kept, { ...witness, orders: brought.length > 0 });
   const summary = shortSummary(witness.clean(answer.summary));
   const [first = ""] = summary.split("\n");
   const output: ReviewerOutput = {

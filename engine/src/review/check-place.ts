@@ -10,7 +10,8 @@
 //   plan/     the first step's working folder: the ticket, and nothing of the change
 //   work/     the second's: `before/` and `after/`, the two versions, with their packages, which
 //             nothing that runs there can write (check-packages.ts)
-//   run.given/ what it is handed, which its shell can't write: the change's data and its own checks
+//   run.given/ what it is handed, which its shell can't write: the change's data, its own checks and
+//             what runs each of them alone (check-alone.ts)
 //   run.out/  its scratch folder; in it `own/`, for the programs it writes as it goes, which only its
 //             file tools can write, so nothing the change's code does can alter them
 //   run.tmp/  its temp folder, caches and package store
@@ -42,9 +43,11 @@ import {
 import { dropTree, goneName } from "../conductor/drop-tree.ts";
 import { makeTemp, packageJson, readUntrusted } from "../conductor/isolation.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
+import { ALONE, ALONE_CODE } from "./check-alone.ts";
 import { CHECK_SCHEMA, type CheckPlan, PLAN_SCHEMA } from "./check-answer.ts";
 import { type LockedPackages, lockPackages } from "./check-packages.ts";
 import type { Ran, Version } from "./check-proof.ts";
+import { quotable } from "./ci-log.ts";
 import {
   askClaude,
   DENIED_TOOLS,
@@ -114,14 +117,23 @@ const ROOM = /^((\d+)-([0-9a-f]{8}))(?:\.gone)?$/;
 const OWNER = "owner";
 
 /**
- * Removes a folder the change's code may have written (dropTree). Never throws: one that can't go is
- * said and left, for the next engine to try again, so it costs neither the review's answer nor any
- * other's.
+ * Removes a folder the change's code may have written (dropTree); whether it went. Never throws: one
+ * that can't go is said and left, for the next engine to try again, so it costs neither the review's
+ * answer nor any other's.
  */
 const drop = (dir: string) =>
-  dropTree(dir).catch(({ message }: Error) =>
-    console.error(`checks: couldn't remove ${dir}, and went on without: ${message}`),
+  dropTree(dir).then(
+    () => true,
+    ({ message }: Error) => {
+      console.error(`checks: couldn't remove ${dir}, and went on without: ${message}`);
+      return false;
+    },
   );
+
+/** Removes a room and its temp folder. That first: only the room's name leads to it at the next start. */
+async function dropRoom(room: string, session: string): Promise<void> {
+  if (await drop(claudeTemp(session))) await drop(room);
+}
 
 /** Whether the engine that made a room still runs. With no word yet of when it started, its pid says. */
 async function isKept(room: string, pid: string): Promise<boolean> {
@@ -137,9 +149,9 @@ export async function dropLeft(checksDir: string): Promise<void> {
   for (const name of await readdir(checksDir).catch(() => [])) {
     const [, room, pid, session = ""] = ROOM.exec(name) ?? [];
     if (!room || !pid || (await isKept(join(checksDir, name), pid))) continue;
-    const left = [join(checksDir, room), claudeTemp(session)];
-    await sweep(left.flatMap((dir) => [dir, goneName(dir)]));
-    for (const dir of left) await drop(dir);
+    const dir = join(checksDir, room);
+    await sweep([dir, claudeTemp(session)].flatMap((one) => [one, goneName(one)]));
+    await dropRoom(dir, session);
   }
 }
 
@@ -266,7 +278,7 @@ async function changedFiles(given: string, now: string): Promise<string[]> {
 
 /** A package, or a program, that a run says it can't find. */
 const NOT_FOUND =
-  /Cannot find (?:package|module) '((?:@[\w.-]+\/)?\w[\w.-]*)|(?:^|[\s:])([\w.-]+): (?:command )?not found/g;
+  /Cannot find (?:package|module) '((?:@[\w.-]+\/)?\w[\w.-]*)|(?:^|[\s:])([\w.-]+): (?:command )?not found|\bCommand "([\w.-]+)" not found/g;
 
 /** The packages a version asks for itself, by name: its package.json as it was given. */
 async function listed(dir: string): Promise<Set<string>> {
@@ -322,6 +334,8 @@ class Room implements CheckPlace {
   readonly scratch: string;
   readonly #after: string;
   #packages?: LockedPackages;
+  /** Why neither version has its packages, or null when the old one does. */
+  #noPackages: string | null = null;
 
   constructor(
     options: PlaceOptions,
@@ -350,6 +364,11 @@ class Room implements CheckPlace {
     return join(this.scratch, "own");
   }
 
+  /** For what its checks picture, which outlives them (check-alone.ts). */
+  get #pictures(): string {
+    return join(this.scratch, "pictures");
+  }
+
   get #tmp(): string {
     return runTemp(this.#log);
   }
@@ -366,7 +385,10 @@ class Room implements CheckPlace {
       this.#work,
       this.#session,
     );
-    return { ...env, ISTACK_NO_FOCUS: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" };
+    return {
+      ...{ ...env, ISTACK_NO_FOCUS: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
+      PICTURES: this.#pictures,
+    };
   }
 
   async open(): Promise<void> {
@@ -378,11 +400,13 @@ class Room implements CheckPlace {
     // Whole at once: another engine may be looking (dropLeft).
     await writeFile(`${owner}.new`, (await processStart(process.pid)) ?? "");
     await rename(`${owner}.new`, owner);
-    for (const dir of [plan, this.#work, this.scratch, this.#own])
+    for (const dir of [plan, this.#work, this.scratch, this.#own, this.#pictures])
       await mkdir(dir, { mode: 0o700 });
     await cp(before, this.before, WITH_LINKS);
     await writeFile(join(this.#dir, "plan", "ticket.md"), ticketText(this.#input));
     await makeTemp({ log: this.#log, session: this.#session }, this.before, "");
+    // Before a step is paid for.
+    this.#noPackages = await this.#install();
   }
 
   async plan({ system, brief, usd }: Step): Promise<AdapterAnswer> {
@@ -399,33 +423,43 @@ class Room implements CheckPlace {
   async bring(files: CheckPlan["files"]): Promise<string> {
     const { clone } = this.#input.pr;
     if (!clone) throw new Error("the fresh agent needs a copy of the PR");
-    const packages = await this.#install();
     await cp(clone, this.#after, WITH_LINKS);
     const checks = join(this.given, "checks");
     await mkdir(checks, { recursive: true, mode: 0o700 });
     // Not the builder's own account of the work: this agent judges only what it can run.
     await writeReviewFolder(this.given, { ...this.#input, transcript: null });
     for (const { name, text } of files) await writeFile(join(checks, name), text, { mode: 0o400 });
-    const said = packages ?? (await this.#share());
+    await writeFile(join(this.given, ALONE), ALONE_CODE, { mode: 0o400 });
+    const said = this.#noPackages ?? (await this.#share());
     const { before = "" } = this.#input.pr;
     this.#packages = await lockPackages(this.#work, { before, after: clone });
     return said;
   }
 
-  /** Installs the old version's packages, as a worker's run gets them; null, or why there are none. */
+  /**
+   * Installs the old version's packages, as a worker's run gets them; null, or why there are none. A
+   * failure is this ticket's alone: what needs them is unproven, and the user hears why.
+   */
   async #install(): Promise<string | null> {
     const { unsafePackages } = this.#input.pr;
     if (unsafePackages !== null) {
       return `Neither version has its packages: the PR's base isn't trusted to install from (${unsafePackages ?? "unknown"}).`;
     }
     const { signal } = this.#input;
-    const place = { dir: this.before, tmp: this.#tmp };
-    const said = await preinstall(place, this.#env, signal);
-    if (!existsSync(join(this.before, "node_modules")))
-      return `Neither version has packages installed: ${said}`;
-    const electron = join(this.before, "node_modules/electron/install.js");
-    if (existsSync(electron)) await this.#electron(electron, signal);
-    return null;
+    const modules = join(this.before, "node_modules");
+    try {
+      const said = await preinstall({ dir: this.before, tmp: this.#tmp }, this.#env, signal);
+      if (!existsSync(modules)) return `Neither version has packages installed: ${said}`;
+      const electron = join(modules, "electron/install.js");
+      if (existsSync(electron)) await this.#electron(electron, signal);
+      return null;
+    } catch (error) {
+      signal.throwIfAborted();
+      // What came before it failed isn't what the version asks for.
+      await drop(modules);
+      const [why = ""] = (error as Error).message.trim().split("\n").slice(-1);
+      return `Neither version has packages installed: ${quotable(why)}`;
+    }
   }
 
   /** Electron's own download, the one install script allowed; it checks what it downloads. */
@@ -494,19 +528,31 @@ class Room implements CheckPlace {
     return all;
   }
 
-  /** The package a failed run can't find, when its version lists it and it was never installed. */
+  /**
+   * The package a failed run can't find, or the program of one, when its version lists it and it was
+   * never installed. A program needn't have its package's name: `tsc` is typescript's.
+   */
   async #lacks({ command, output, code }: Ran): Promise<Pick<Ran, "lacks">> {
     if (code === 0) return {};
     const version: Version = /\bafter\b/.test(command) ? "after" : "before";
     const { before, clone } = this.#input.pr;
-    const from = version === "after" ? clone : before;
-    const asked = await listed(from ?? "");
-    for (const [, named, program] of output.matchAll(NOT_FOUND)) {
-      const lacks = named ?? program ?? "";
-      if (existsSync(join(this.#work, version, "node_modules", lacks))) continue;
-      if (asked.has(lacks)) return { lacks };
+    const asked = await listed((version === "after" ? clone : before) ?? "");
+    const has = (one: Version, ...path: string[]) =>
+      existsSync(join(this.#work, one, "node_modules", ...path));
+    const isLacking = (name: string, isProgram: boolean) => {
+      if (has(version, name) || (isProgram && has(version, ".bin", name))) return false;
+      return asked.has(name) || (isProgram && asked.size > 0 && this.#mayBring(name, has));
+    };
+    for (const [, named, program, ran] of output.matchAll(NOT_FOUND)) {
+      const lacks = named ?? program ?? ran ?? "";
+      if (isLacking(lacks, named === undefined)) return { lacks };
     }
     return {};
+  }
+
+  /** Whether a program may come with the packages that aren't there: the old version's bring it, or none came. */
+  #mayBring(program: string, has: (version: Version, ...path: string[]) => boolean): boolean {
+    return this.#noPackages !== null || has("before", ".bin", program);
   }
 
   async #changed(): Promise<string[]> {
@@ -556,7 +602,6 @@ class Room implements CheckPlace {
   }
 
   async close(): Promise<void> {
-    await drop(claudeTemp(this.#session));
-    await drop(this.#dir);
+    await dropRoom(this.#dir, this.#session);
   }
 }
