@@ -57,7 +57,7 @@ async function askGitHub(source: CatchUpSource, { tickets }: BoardTickets): Prom
         now(),
       );
       if (!due.length) return;
-      const { live } = await look(store, source, ROUND_MS, due);
+      const { live } = await look(store, { ...source, now }, ROUND_MS, due);
       seen.keep(
         due,
         live,

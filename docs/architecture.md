@@ -60,9 +60,10 @@ process calls the engine.
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
-  user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file, and whose clash is settled first),
-  `clash-run.ts` (what a PR clashes on or settled, and the merge its agent ends),
-  `clash-turns.ts` (whose clash is settled next),
+  user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file, whose clash is settled first, and what is done about one that
+  has to be checked again), `clash-run.ts` (what a PR clashes on or settled, and the merge its agent ends),
+  `clash-turns.ts` (whose clash is settled next), `latest.ts` (whether a PR's verdict still stands on the newest code), `affects.ts`
+  (the rules for that), `retest-rows.ts` (its `retests` table),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `page.ts` and `live-reads.ts` (the main page's lists, and what GitHub last showed of each PR),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
@@ -324,7 +325,7 @@ process calls the engine.
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/` and, in
-  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`,
+  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `latest.ts`, `affects.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`,
   `risk.ts`, `verdict.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
@@ -1569,7 +1570,15 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   first: a PR waits while one opened before it, whose ticket iStack still works on, clashes too or changes the same files (`clashWaits`). A
   ticket sent back to the user holds up nobody, so a younger PR may be settled while an older one waits for
   them; that one is settled on top of it later. Nor does one whose run only the daily limit holds back
-  (`lacksRoom`). A finished PR that waits for them to merge it does, if it changes the same files.
+  (`lacksRoom`). A finished PR that waits for them to merge it does, if it changes the same files, and so does
+  one nobody works on any more (`leftBefore`): the work would be redone, so the ticket says to close or merge
+  that one first.
+- Not while main fails its checks since a merge ("When main breaks"), or nobody could look (`mainFirst`): none
+  is taken on, and one taken on starts no run. What is undone there may change what clashes. One settled
+  before is merged only by the same rules as any PR. The undo's own PR belongs to no ticket's work, so no
+  agent is ever given its clash: it is exact, or it waits for the user.
+- What it settled is a new run's work, so the count of checks against the newest code (3) starts again. What
+  its review left unproven isn't the user's while it clashes.
 - The run: what clashes is read again as it starts. The engine puts the newest base in the clone as the tag
   `newest-base` and begins the merge there (`startMerge`), so the agent finds git's markers in the files that clash, the rest merged,
   and a brief that names each file and the PRs that changed it. Its commit ends the merge. On GitHub's machine the job
@@ -1589,7 +1598,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - After the push, CI and the review run on the new head. The reviewer is told which files the PR settled a
   clash in (`clashesSettled`: the merges the PR holds, tried again), to look for others' work undone: a side
   dropped whole shows in the diff only as a change taken back.
-- With reviews off or paused it is the user's: the catch-up and the page ask them to settle its conflicts.
+- With reviews off or paused it is the user's: the catch-up and the page ask them to settle its conflicts. They
+  do once its agent couldn't, too, and then to ask for another review (`clash_stuck`).
 - Tries: the clash itself is others' doing and no failed try; a run that doesn't settle it is one of the
   two. After those comes the last look, then the user. More than `MOST_CUT_SHORT` (3) clashes and cut-short runs since
   one yes also come to the user.
@@ -2016,15 +2026,44 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - Clashes (`conductor/clashes.ts`) are between the PRs iStack's runs opened, by the files each changed.
   While an open PR with a lower number shares a file with it, whatever that PR's ticket waits for, a PR
   waits, as long as that ticket is worked on: its issue is open, or its run or review goes on though it
-  was closed (`earlierThan`, `isOver`). Any other is nobody's work, so a PR that shares a file with it waits for the user to close or merge that
-  one (`leftBefore`, `Clash.left`). With none in its way, GitHub is always asked what the base has gained that its head lacks, as
-  the user merges by hand too. If that touches one of its files, iStack asks GitHub to update its branch
-  (`update-branch`, only at the head it looked at, under the settings lock like a merge). The new head
-  drops the review, so CI, the review and the done check all pass again on both changes before it merges.
+  was closed (`earlierThan`, `isOver`). Any other is nobody's work, so a PR that shares a file with it waits
+  for the user to close or merge that one (`leftBefore`, `Clash.left`). With none in its way, it is checked
+  against the newest code, as below.
 - The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
   the reviewed head) while merging by itself is on; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
   label the PR needs. One GitHub can't merge is its agent's to settle, while reviews are on ("Settling a clash").
+- **Checked against the newest code**, last of all before a merge: `stillStands` (`conductor/latest.ts`) is the
+  one function that says whether what was found of a head still stands on the default branch's newest
+  commit. GitHub is always asked what that branch has that the head lacks, as the user merges by hand too.
+  When it lacks nothing, it stands. Else git in the engine's mirror says what each side changed since they
+  parted, and `affects` (`conductor/affects.ts`) judges it by plain rules, with no model.
+  - It could affect the change when both changed a file; when either changed one that reaches everything
+    (anything at the repo's top but text, packages and lockfiles, `tsconfig`, `*.config.*`, `.github/`,
+    `ci/`, or a test helper that was there before); or when a file one changed uses one the other changed,
+    directly or through files nobody changed.
+  - What a file uses is read from the names in its text, comments left out, so it errs to yes: a file of the
+    same name in another folder counts. What it can't read counts as yes too: a language it doesn't know, a
+    link, another repo, an `import()` of a name only known as it runs.
+  - Not looked for: a file neither changed that uses one from each side.
+  - Then iStack asks GitHub to update the branch (`update-branch`, only at the head it looked at, under the
+    settings lock like a merge). The new head drops the review, so CI, the review and the done check all
+    pass again on both changes before it merges. A check that fails goes to the ticket's own agent as any
+    does, on a branch that has the newest code. A branch with conflicts can't be updated: it waits.
+  - It is checked again before what it leaves unproven sends it to the user (`leftToUser`): the newest code
+    may settle that.
+  - Each is kept (`retests`, one row per head) with why. A merge's `notes` in the report say each one, or
+    that it wasn't checked again, how many files the branch gained and up to which commit.
+  - No endless round: a run's work is checked again at most 3 times, then it waits for the user. From the
+    second on it goes before all others (`goesFirst`) for 2 hours, so quick merges can't keep it out,
+    unless only the user can merge it or it waits for another itself. One with conflicts, or behind a PR
+    nobody works on, holds up no other either.
+  - A PR behind one nobody works on isn't checked again while it waits: only once the user has ended that
+    one, and only if what they merged could affect it.
+- One at a time: the claim refuses a merge when any other PR's was asked for since this one was compared
+  (`mergingSince`), whichever engine asked, and nothing is looked at while GitHub hasn't said what became
+  of one. So the second of two that passed is always compared with the first one's code in. Left over: a
+  push or a merge by hand in the second between the look and the merge.
 - So nothing is merged while automatic reviews are off or paused, nor while the default branch fails its
   checks since something the engine merged ("When main breaks"). The setting's answer says so (`held`).
 - The command is `gh pr merge <n> --merge --match-head-commit <head> -R <repo>`: never `--admin` or

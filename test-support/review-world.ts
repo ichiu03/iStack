@@ -4,9 +4,9 @@
 // Reviews over them. Any gh call it doesn't know throws, so a label, status, review or merge fails.
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   type ApprovalQueue,
   type Board,
@@ -119,28 +119,34 @@ export class ReviewGithub {
     return this.#head;
   }
 
+  /** Commits a tree on `parents`, as someone does on GitHub: a branch's new head. */
+  #commit(branch: string, title: string, tree: string, ...parents: string[]): void {
+    const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    const from = parents.flatMap((one) => ["-p", one]);
+    const made = this.git(...who, "commit-tree", tree, "-m", title, ...from);
+    this.git("update-ref", `refs/heads/${branch}`, made);
+  }
+
+  /** `main` gains `files` (null for one it loses), as when someone merges them. */
+  gain(files: Record<string, string | null>): void {
+    const env = { ...process.env, GIT_INDEX_FILE: join(this.origin, "gaining") };
+    const git = (args: string[], input?: string) =>
+      execFileSync("git", ["-C", this.origin, ...args], { encoding: "utf8", env, input }).trim();
+    git(["read-tree", "main"]);
+    for (const [name, text] of Object.entries(files)) {
+      const blob = text === null ? "0".repeat(40) : git(["hash-object", "-w", "--stdin"], text);
+      const mode = text === null ? "0" : "100644";
+      git(["update-index", "--add", "--cacheinfo", `${mode},${blob},${name}`]);
+    }
+    this.#commit("main", "What someone merged", git(["write-tree"]), this.git("rev-parse", "main"));
+  }
+
   /** Brings the PR's branch up to date as GitHub does when asked: a merge of `main`, once it has `files`. */
   update(files: Record<string, string> = {}): string {
-    const env = { ...process.env, GIT_INDEX_FILE: join(this.origin, "updating") };
-    const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
-    const git = (args: string[], input?: string) =>
-      execFileSync("git", ["-C", this.origin, ...who, ...args], {
-        ...{ encoding: "utf8", env, input },
-      }).trim();
-    const commit = (branch: string, title: string, ...parents: string[]) => {
-      git(["read-tree", parents[0] as string]);
-      for (const [name, text] of Object.entries(files)) {
-        const blob = git(["hash-object", "-w", "--stdin"], text);
-        git(["update-index", "--add", "--cacheinfo", `100644,${blob},${name}`]);
-      }
-      const from = parents.flatMap((one) => ["-p", one]);
-      const made = git(["commit-tree", git(["write-tree"]), "-m", title, ...from]);
-      git(["update-ref", `refs/heads/${branch}`, made]);
-      return made;
-    };
-    const [main, before] = [this.git("rev-parse", "refs/heads/main"), this.head];
-    const theirs = Object.keys(files).length ? commit("main", "What someone merged", main) : main;
-    commit(this.branch, "Merge branch 'main'", before, theirs);
+    if (Object.keys(files).length) this.gain(files);
+    const [ours, main] = [this.head, this.git("rev-parse", "main")];
+    const tree = this.git("merge-tree", "--write-tree", ours, main);
+    this.#commit(this.branch, "Merge branch 'main'", tree, ours, main);
     return this.head;
   }
 
@@ -424,7 +430,10 @@ export async function reviewWorld(options: WorldOptions = {}) {
     git("fetch", "-q", "--prune", "origin");
     const there = git("branch", "-r", "--list", `origin/${BRANCH}`) !== "";
     git("checkout", "-q", "-B", "author", there ? `origin/${BRANCH}` : "origin/main");
-    for (const [name, text] of Object.entries(files)) await writeFile(join(work, name), text);
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(dirname(join(work, name)), { recursive: true });
+      await writeFile(join(work, name), text);
+    }
     git("add", ".");
     git("commit", "-qm", "a change");
     git("push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`);

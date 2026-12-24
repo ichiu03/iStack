@@ -217,9 +217,7 @@ describe("the clash of a finished PR", { timeout: 60_000 }, () => {
     await w.push(SHARED, someones("someone"), "Say it better (#55)");
     await w.look();
     expect(w.read((store) => settles(store, KEY))).toBe(true);
-    await w.starts.poll();
-    await w.starts.idle();
-    await w.runner.idle();
+    await w.run();
     expect([w.state(7), w.runs(7).length]).toEqual(["in_review", 2]);
     w.read((store) => {
       pickTaste(store, KEY, { attempt: 1, place: 0, choice: 1 }, w.clock.now);
@@ -243,6 +241,26 @@ describe("the clash of a finished PR", { timeout: 60_000 }, () => {
     await w.look();
     expect(await again()).toEqual(["awaiting_approval", expect.stringMatching(/can't be undone/)]);
     expect(w.runs(7)).toHaveLength(1);
+  });
+
+  it("has the checks on the newest main counted anew once it is settled", async () => {
+    const before = await clashing({ "7/2": SETTLES });
+    w.read((store) => {
+      const at = w.clock.now.toISOString();
+      const kept = { repo: FAKE_REPO, number: 7, pr: 107, attempt: 1, theirs: false, at };
+      const heads = [before, "1".repeat(40), "2".repeat(40)];
+      for (const head of heads) store.keepRetest({ ...kept, head, tip: before, why: "more" });
+    });
+    await w.look();
+    await w.run();
+    expect(w.runs(7)).toHaveLength(2);
+    await w.push("setup.js", "// reaches everything\n", "Set it up (#56)");
+    await w.look();
+    expect(w.github.calls.filter((args) => args.join(" ").includes("/update-branch"))).toHaveLength(
+      1,
+    );
+    await w.looks(2);
+    expect(w.state(7)).toBe("merged");
   });
 
   it("starts no run until GitHub has worked out whether it is still there", async () => {
@@ -361,9 +379,7 @@ describe("a clash while main is broken", { timeout: 60_000 }, () => {
   it("isn't merged when main broke after it was settled", async () => {
     await clashing({ "7/2": SETTLES });
     await w.look();
-    await w.starts.poll();
-    await w.starts.idle();
-    await w.runner.idle();
+    await w.run();
     expect(w.runs(7)).toHaveLength(2);
     breaks();
     await w.looks(3);
@@ -489,6 +505,16 @@ describe("PRs that would redo each other's work", { timeout: 60_000 }, () => {
     w.github.of(7).pr.state = "CLOSED";
     await w.looks(3);
     expect(w.state(8)).toBe("merged");
+  });
+
+  it("don't wait for one that waits for the user's yes", async () => {
+    const risky = `mkdir -p engine/src && echo x > engine/src/settings.ts\n${CHANGES}`;
+    w = await clashWorld({ "7/1": risky, "7/2": SETTLES, "8/2": SETTLES });
+    await w.finish(7, 8);
+    await w.push(SHARED, someones("someone"), "Say it better (#55)");
+    await w.looks(4);
+    expect([w.state(7), w.runs(7).length]).toEqual(["awaiting_approval", 1]);
+    expect([w.state(8), w.runs(8).length]).toEqual(["in_review", 2]);
   });
 
   it("don't wait for one that the daily limit holds back", async () => {

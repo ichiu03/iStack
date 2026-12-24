@@ -26,6 +26,7 @@ import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
 import { ONE_WAYS_TABLE, type OneWayStore, oneWayStore } from "./one-way-rows.ts";
 import { PLAN_TABLES, type PlanStore, planStore } from "./plan-rows.ts";
+import { RETESTS_TABLE, type RetestStore, retestStore } from "./retest-rows.ts";
 import {
   CI_TABLE,
   REVIEW_BASE,
@@ -266,6 +267,7 @@ export interface TicketStore
     NameStore,
     MergeStore,
     OneWayStore,
+    RetestStore,
     DecisionStore,
     CatchUpStore,
     UndoStore,
@@ -425,6 +427,7 @@ function connect(file: string): DatabaseSync {
     db.exec(AWAITED_TABLE);
     db.exec(KEPT_TABLES);
     db.exec(ONE_WAYS_TABLE);
+    db.exec(RETESTS_TABLE);
     db.exec(UNDO_TABLES);
     db.exec(AGAIN_TABLES);
     db.exec(PLAN_TABLES);
@@ -557,6 +560,7 @@ export function openStore(file: string): TicketStore {
     ...waitStore(db),
     ...sentBackStore(db),
     ...oneWayStore(db),
+    ...retestStore(db),
     ...mergeStore(db),
     ...undos,
     ...catchUps,

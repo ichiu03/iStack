@@ -138,7 +138,7 @@ const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][]
   [/^issues\/\d+\/comments/, (world) => [world.comments]],
   // What the PR changes, and that its base has gained nothing since (conductor/clashes.ts).
   [/^pulls\/\d+\/files/, () => [[{ filename: "README.md", status: "modified", patch: "+ x" }]]],
-  [/^compare\/\w+\.\.\.main$/, () => ({ files: [] })],
+  [/^compare\/\w+\.\.\.main$/, () => ({ ahead_by: 0, merge_base_commit: { sha: "b".repeat(40) } })],
   [
     /^git\/trees\/\w+\?recursive=1$/,
     (world) => ({ tree: world.files.map((path) => ({ path, type: "blob" })), truncated: false }),

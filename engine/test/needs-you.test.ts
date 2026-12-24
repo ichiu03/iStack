@@ -158,10 +158,10 @@ describe("a pull request that gets a conflict after its review", FLOW, () => {
 describe("one whose agent settles it, as reviews are on", FLOW, () => {
   const agents = expect.stringMatching(/^It clashes with .*: its agent settles that next/);
 
-  it.each(["off", "on"] as const)("is nothing for the user, with merging %s", async (merges) => {
+  it.each(["off", "on"] as const)("is nothing for the user, with merging %s", async (switched) => {
     const m = await merging();
     await m.w.review();
-    await m.set(merges);
+    await m.set(switched);
     m.w.github.pr.mergeable = "CONFLICTING";
     await m.merges.poll();
     m.pass(11 * MINUTE);
@@ -335,6 +335,19 @@ describe("a pull request whose review passed but whose done check didn't", FLOW,
       expect(after.waiting[0]?.why).toContain("C1 is unproven");
     },
   );
+
+  it("isn't the user's yet while it clashes, which its agent settles first", async () => {
+    const m = await unproven({ merges: "on" });
+    guardSays(m, FINE);
+    m.w.github.pr.mergeable = "CONFLICTING";
+    m.pass(11 * MINUTE);
+    await m.merges.poll();
+    expect(m.state()).toBe("in_review");
+    m.w.github.pr.mergeable = "MERGEABLE";
+    m.pass(11 * MINUTE);
+    await m.merges.poll();
+    expect(m.state()).toBe("needs_user");
+  });
 
   it("goes on while its checks still run, and an unread report is made anew once they don't", async () => {
     const m = await unproven({ ci: "pending" });

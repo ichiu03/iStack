@@ -68,6 +68,7 @@ import {
   workWords,
 } from "./last-try.ts";
 import { firstSentences, lastWords } from "./last-words.ts";
+import type { CodePlace } from "./latest.ts";
 import { type LiveReads, liveReads } from "./live-reads.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
@@ -97,6 +98,8 @@ export interface CatchUpDeps {
   registryFile: string;
   settingsFile: string;
   now: () => Date;
+  /** Where the engine has the repo's git objects. */
+  place?: CodePlace;
   /** How long to wait for GitHub in all; GITHUB_MS by default. */
   githubMs?: number;
   /** Where what GitHub showed is kept, for the page to go by too. */
@@ -979,7 +982,7 @@ function reviewedOn(store: TicketStore, { repo, number, state }: RoutedTicket): 
  */
 export async function look(
   store: TicketStore,
-  { repo, gh }: Pick<CatchUpDeps, "repo" | "gh">,
+  { repo, gh, place, now }: Pick<CatchUpDeps, "repo" | "gh" | "place" | "now">,
   ms: number,
   all: TicketKey[] = finishedOn(store, repo),
 ) {
@@ -996,8 +999,8 @@ export async function look(
   for (const { number } of all) {
     if (late) break;
     const pr = prOf(store, { repo, number }) as number;
-    const now = await inTime(readiness(store, gh, { repo, number }, pr), up);
-    if (now) live.set(number, now);
+    const read = await inTime(readiness(store, gh, { repo, number }, pr, { place, now }), up);
+    if (read) live.set(number, read);
   }
   clearTimeout(timer);
   return { live, stale: live.size < all.length ? NOT_READ : null };
@@ -1257,6 +1260,7 @@ export interface CatchUpSource {
   settingsFile: string;
   gh: Gh;
   now?: () => Date;
+  place?: CodePlace;
   /** The agents this engine can run; all it has an adapter for, if not said. */
   agents?: readonly string[];
 }

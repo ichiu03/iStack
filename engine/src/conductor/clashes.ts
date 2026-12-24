@@ -1,5 +1,6 @@
 // Clashes between iStack's own open PRs, by the files each really changed: of two that changed the
-// same file, the one opened later waits for the first, and is then checked again with its changes.
+// same file, the one opened later waits for the first, and is then checked again with its changes
+// (latest.ts), so they go in one at a time.
 // See docs/architecture.md, "Merging by itself".
 import type { Ticket, TicketKey, TicketState } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
@@ -10,9 +11,6 @@ import { lacksRoom } from "./clash-turns.ts";
 import { listed } from "./okayed-tests.ts";
 import { type ChangedFile, MOST_FILES, pathsOf } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
-
-/** How many files GitHub lists of what one branch has that another doesn't. */
-const MOST_COMPARED = 300;
 
 const FIRST = "so it waits for that one to merge";
 const AGAIN = "so iStack updates its branch and checks it again";
@@ -30,6 +28,55 @@ const LEFT = "though nobody works on it any more, so close or merge it first";
 const LEFT_OPEN = new RegExp(
   `^PR #(\\d+) \\(ticket #(\\d+)\\) is still open and changes (.+), ${LEFT}$`,
 );
+
+/** How often a run's work is checked again by itself, however often the default branch moves. */
+const MOST_RETESTS = 3;
+/** From this many on it goes before all others, so that merges can't keep it from going in. */
+const RETESTS_TO_GO_FIRST = 2;
+/** For how long it does, so that one whose check never ends holds nothing up for good. */
+const FIRST_MS = 2 * 60 * 60_000;
+
+/** Why a PR whose verdict no longer stands isn't merged, and whether iStack has it checked again itself. */
+export interface Recheck {
+  why: string;
+  again: boolean;
+}
+
+/** What to do about a PR at `head`, since `base` gained what could affect it (`moved`). */
+export function recheckOf(
+  store: TicketStore,
+  { repo, pr, head, attempt }: { repo: string; pr: number; head: string; attempt: number },
+  { base, moved }: { base: string; moved: string },
+): Recheck {
+  const what = `since it was checked, ${base} gained ${moved}`;
+  const had = store.retests(repo, pr).filter((one) => one.attempt === attempt);
+  // One GitHub was asked for and hasn't made yet is asked for again: it is no new round.
+  if (had.length < MOST_RETESTS || had.some((one) => one.head === head))
+    return { why: `${what}, ${AGAIN}`, again: true };
+  const why = `${what}, and iStack has checked it again ${MOST_RETESTS} times already. Update its branch on GitHub to have it checked once more, so it waits for you`;
+  return { why, again: false };
+}
+
+/**
+ * Whether a PR isn't merged, by `why`, for something that another going in first won't help: one it waits
+ * for itself, which would wait for it in turn, or what only the user can end.
+ */
+const isHeld = (why: string) =>
+  why.includes(FIRST) || why === CONFLICTS || leftOpenBy(why) !== null;
+
+/** Why another PR goes in before this one: `main` kept moving under it. Null when none does. */
+export function goesFirst(store: TicketStore, repo: string, pr: number, now: Date): string | null {
+  const since = new Date(now.getTime() - FIRST_MS).toISOString();
+  const first = store.lastRetests(repo, since).find((one) => {
+    const times = store.retests(repo, one.pr).filter(({ attempt }) => attempt === one.attempt);
+    if (one.theirs || times.length < RETESTS_TO_GO_FIRST) return false;
+    const ticket = store.ticket(repo, one.number);
+    const goes = ticket?.state === "in_review" && ticket.github === "open";
+    return goes && !isHeld(store.merge(repo, one.pr)?.why ?? "");
+  });
+  if (!first || first.pr === pr) return null;
+  return `PR #${first.pr} (ticket #${first.number}) had to be checked again more than once because others went in before it, ${FIRST}`;
+}
 
 /** The PR that a finished one waits for though nobody works on it, by why it isn't merged; or null. */
 export function leftOpenBy(why: string | null) {
@@ -76,14 +123,11 @@ function shared(files: ChangedFile[], others: ChangedFile[]): string | null {
   return files.flatMap(pathsOf).find((path) => theirs.has(path)) ?? null;
 }
 
-/**
- * What `files` share with the list `others`, in words, or null: a list as long as GitHub gives (`most`)
- * may leave some out, so it counts as sharing.
- */
-function common(files: ChangedFile[], others: ChangedFile[], most: number): string | null {
+/** What `files` share with the list `others`, in words, or null: a full list may leave some out. */
+function common(files: ChangedFile[], others: ChangedFile[]): string | null {
   const path = shared(files, others);
   if (path !== null) return `${plain(path, 120)} too`;
-  return others.length >= most ? "more files than GitHub lists" : null;
+  return others.length >= MOST_FILES ? "more files than GitHub lists" : null;
 }
 
 export interface Clash {
@@ -91,16 +135,12 @@ export interface Clash {
   waits: string | null;
   /** Which PR that nobody works on any more is in its way, in plain words; null when none. */
   left: string | null;
-  /** Why it has to be checked again before it merges, in plain words; null when it doesn't. */
-  recheck: string | null;
 }
 
 /** A PR to look for clashes of. */
 interface Mine {
   repo: string;
   files: ChangedFile[];
-  head: string;
-  base: string;
 }
 
 type FilesOf = (pr: number) => Promise<ChangedFile[]>;
@@ -108,7 +148,7 @@ type FilesOf = (pr: number) => Promise<ChangedFile[]>;
 /** The first of `others` that is open on GitHub now and shares files with a PR, and which; or null. */
 async function inTheWay(
   gh: Gh,
-  { repo, files }: Files,
+  { repo, files }: Mine,
   others: Earlier[],
   filesOf: FilesOf,
 ): Promise<(Earlier & { what: string }) | null> {
@@ -116,15 +156,15 @@ async function inTheWay(
     const view = await forRepo(gh, repo)(["pr", "view", String(pr), "--json", "state"]);
     const { state } = JSON.parse(view) as { state: string };
     if (state === "MERGED" || state === "CLOSED") continue;
-    const what = common(files, await filesOf(pr), MOST_FILES);
+    const what = common(files, await filesOf(pr));
     if (what !== null) return { pr, number, what };
   }
   return null;
 }
 
 /**
- * Reads, from GitHub now, what clashes with a PR; `filesOf` lists a PR's files. With none in its way,
- * always also what its base gained: the user merges by hand too, which no ticket here may know of.
+ * Which PR opened before this one, and still open, changes a file it does, read from GitHub now, and
+ * whether anyone still works on that one. `filesOf` lists a PR's files.
  */
 export async function clashOf(
   gh: Gh,
@@ -132,19 +172,6 @@ export async function clashOf(
   { earlier, left }: { earlier: Earlier[]; left: Earlier[] },
   filesOf: FilesOf,
 ): Promise<Clash> {
-  const { waits, left: stays } = await standing(gh, mine, { earlier, left }, filesOf);
-  return { waits, left: stays, recheck: waits || stays ? null : await behind(gh, mine) };
-}
-
-type Files = Pick<Mine, "repo" | "files">;
-
-/** Which of the PRs opened before one is still open and changes the same files, in plain words. */
-async function standing(
-  gh: Gh,
-  mine: Files,
-  { earlier, left }: { earlier: Earlier[]; left: Earlier[] },
-  filesOf: FilesOf,
-): Promise<Pick<Clash, "waits" | "left">> {
   const named = (one: Earlier) => `PR #${one.pr} (ticket #${one.number})`;
   const first = await inTheWay(gh, mine, earlier, filesOf);
   if (first) {
@@ -152,8 +179,11 @@ async function standing(
     return { waits, left: null };
   }
   const stays = await inTheWay(gh, mine, left, filesOf);
-  const says = stays && `${named(stays)} is still open and changes ${stays.what}, ${LEFT}`;
-  return { waits: null, left: says };
+  if (!stays) return { waits: null, left: null };
+  return {
+    waits: null,
+    left: `${named(stays)} is still open and changes ${stays.what}, ${LEFT}`,
+  };
 }
 
 /** Where iStack still works on a ticket's PR by itself, so that it won't hold others up for long. */
@@ -190,16 +220,6 @@ export async function clashWaits(
   if (!earlier.length && !left.length) return null;
   const filesOf = (of: number) => listed<ChangedFile>(gh, `repos/${repo}/pulls/${of}/files`);
   const others = { earlier, left };
-  const by = await standing(gh, { repo, files: await filesOf(pr) }, others, filesOf);
+  const by = await clashOf(gh, { repo, files: await filesOf(pr) }, others, filesOf);
   return by.waits ?? by.left;
-}
-
-/** Why a PR's checks don't count for its base as it is now: that gained changes to the same files. */
-async function behind(gh: Gh, { repo, files, head, base }: Mine): Promise<string | null> {
-  const gained = JSON.parse(await gh(["api", `repos/${repo}/compare/${head}...${base}`])) as {
-    files?: ChangedFile[];
-  };
-  if (!gained.files) throw new Error(`GitHub didn't say what ${base} gained`);
-  const what = common(files, gained.files, MOST_COMPARED);
-  return what && `since it was checked, ${base} gained changes to ${what}, ${AGAIN}`;
 }

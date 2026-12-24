@@ -129,8 +129,9 @@ class ClashGithub {
 
   /** `main` against a commit, as GitHub compares them. */
   #compare(from: string) {
-    const names = this.#git("diff", "--name-only", `${from}...main`).split("\n").filter(Boolean);
-    return JSON.stringify({ files: names.map((filename) => ({ filename, status: "modified" })) });
+    const ahead_by = Number(this.#git("rev-list", "--count", `${from}..main`));
+    const merge_base_commit = { sha: this.#git("merge-base", from, "main") };
+    return JSON.stringify({ ahead_by, merge_base_commit });
   }
 
   readonly gh: Gh = async (args) => {
@@ -145,6 +146,7 @@ class ClashGithub {
     }
     const compared = /\/compare\/([0-9a-f]{40})\.\.\.main$/.exec(args.at(-1) ?? "")?.[1];
     if (compared) return this.#compare(compared);
+    if (args[1]?.endsWith("/commits/main")) return this.#git("rev-parse", "main");
     if (args.some((arg) => arg.endsWith("/update-branch"))) {
       const made = this.#commit("Merge branch 'main'", pr.head, pr.head, "main");
       this.#git("update-ref", `refs/heads/${pr.branch}`, made);
@@ -247,26 +249,28 @@ esac
       approve(store, key(number), version, routing, clock.now, true);
     });
 
-  /** One look of each watch in turn, a while later, and all that starts to its end. */
-  const look = async () => {
-    clock.now = new Date(clock.now.getTime() + 11 * 60_000);
+  /** The runs that may start now, to their end. */
+  const run = async () => {
     await starts.poll();
     await starts.idle();
     await runner.idle();
+  };
+  /** One look of each watch in turn, a while later, and all that starts to its end. */
+  const look = async () => {
+    clock.now = new Date(clock.now.getTime() + 11 * 60_000);
+    await run();
     await reviews.poll();
     await reviews.idle();
     await merges.poll();
   };
   return {
-    ...{ w, file, github, push, runner, starts, reviews, merges, read, clock, look },
+    ...{ w, file, github, push, runner, starts, reviews, merges, read, clock, run, look },
     seen: always.seen,
     /** The user's yes to each ticket, and its first run to its end: its PR is open. */
     async finish(...numbers: number[]) {
       for (const number of numbers) yes(number);
       clock.now = new Date(clock.now.getTime() + 60_000);
-      await starts.poll();
-      await starts.idle();
-      await runner.idle();
+      await run();
     },
     async looks(times: number) {
       for (let i = 0; i < times; i++) await look();
