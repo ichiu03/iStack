@@ -5,11 +5,11 @@
 // it asked for opened by the engine. A stop reaches its whole process tree: Claude Code starts
 // its Bash commands in process groups of their own. See docs/architecture.md, "Runs".
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { forRepo } from "../gh.ts";
+import { forRepo, ticketLabels } from "../gh.ts";
 import { claudeCodeReader, type Entry, findTranscript, Totals } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
 import { buildBrief } from "./brief.ts";
@@ -21,6 +21,7 @@ import {
   logLines,
   outbox,
   parseEvent,
+  playbooksDir,
   prFiles,
   runEnv,
   runTemp,
@@ -44,6 +45,7 @@ import {
   serial,
   unsafeToInstall,
 } from "./isolation.ts";
+import { placePlaybooks, playbookSection } from "./playbooks.ts";
 import { findSecret } from "./secrets.ts";
 import {
   type Fix,
@@ -304,7 +306,7 @@ async function isWorker(pid: number, session: string): Promise<boolean> {
 class ClaudeRun implements WorkerRun {
   readonly #context: WorkerContext;
   #child?: ChildProcess;
-  /** Stops its pre-install; aborted by stop(), after which claude never starts. */
+  /** Stops its pre-install and the question of its ticket's type; aborted by stop(), after which claude never starts. */
   readonly #install = new AbortController();
   #clone?: Clone;
   /** The process tree a stop signalled, for the SIGKILL that follows. */
@@ -324,8 +326,8 @@ class ClaudeRun implements WorkerRun {
   }
 
   /**
-   * Its private clone (isolatedClone), brief and outbox, then claude in the clone, sandboxed
-   * (sandboxFor), with its own temp folder (runEnv).
+   * Its private clone (isolatedClone), copy of the playbooks, brief and outbox, then claude in the
+   * clone, sandboxed (sandboxFor), with its own temp folder (runEnv).
    */
   async start(): Promise<{ ended: Promise<void> }> {
     const { attempt, deps, hard, title, body } = this.#context;
@@ -343,6 +345,8 @@ class ClaudeRun implements WorkerRun {
         );
     this.#context.log(`pre-install: ${packages}`);
     const agents = await defaultRules(clone, tools);
+    const playbooks = playbooksDir(attempt.log);
+    await placePlaybooks(playbooks);
     const brief = buildBrief({
       attempt,
       title,
@@ -351,12 +355,13 @@ class ClaudeRun implements WorkerRun {
       hardMultiplier: hard,
       scripts,
       packages,
+      playbook: await playbookSection(await this.#ticketType(), playbooks),
       fix,
     });
     await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief, { mode: 0o600 });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
-    const sandbox = sandboxFor(clone.dir, clone.tmp, this.#context.engineFiles);
-    const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox);
+    const sandbox = sandboxFor(clone.dir, clone.tmp, this.#context.engineFiles, [playbooks]);
+    const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox, { playbooks });
     if (this.#install.signal.aborted) throw new Error("stopped before claude started");
     const id = `${attempt.repo}#${attempt.number}/${attempt.attempt}`;
     this.#context.log(`run ${id}: claude in ${clone.dir} on ${attempt.branch} from ${clone.base}`);
@@ -381,6 +386,23 @@ class ClaudeRun implements WorkerRun {
     const gh = forRepo(deps.gh, attempt.repo);
     const view = JSON.parse(await gh(["pr", "view", String(fix.pr), "--json", "body"]));
     return { ...fix, body: (view as { body: string }).body };
+  }
+
+  /**
+   * The ticket's `type:` label as GitHub has it now; null when it has none or GitHub can't say: the
+   * run goes on without a playbook. A stop ends the call, and then claude never starts.
+   */
+  async #ticketType(): Promise<string | null> {
+    const { attempt, deps, log } = this.#context;
+    const gh = forRepo(deps.gh, attempt.repo);
+    try {
+      const view = ["issue", "view", String(attempt.number), "--json", "labels"];
+      const issue = await gh(view, this.#install.signal);
+      return ticketLabels(JSON.parse(issue).labels).type;
+    } catch (error) {
+      log(`no playbook: couldn't read the ticket's type: ${message(error).split("\n")[0]}`);
+      return null;
+    }
   }
 
   #watch(child: ChildProcess): Promise<void> {
@@ -598,9 +620,12 @@ class ClaudeRun implements WorkerRun {
     return pr;
   }
 
-  discard(): Promise<string | null> {
+  async discard(): Promise<string | null> {
     const { attempt, deps } = this.#context;
-    return discard(deps.isolation, attempt, toolEnv(deps.env));
+    const left = await discard(deps.isolation, attempt, toolEnv(deps.env));
+    const copy = rm(playbooksDir(attempt.log), { recursive: true, force: true });
+    const kept = await copy.then(() => null, message);
+    return left ?? kept;
   }
 
   /** From its transcript, priced; none when there is no transcript or no usage. */
