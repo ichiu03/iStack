@@ -7,6 +7,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { CiFinished, TicketKey } from "../api.ts";
 import type { ReviewResult, Verdict } from "../review/result.ts";
+import { SINCE_PICK } from "./taste-rows.ts";
 
 /**
  * Migration 6: reviews and what holds them up, fix runs (`fix_pr`), and the issue body's text, as
@@ -174,7 +175,7 @@ export interface ReviewStore {
   staleReviews(key: ReviewKey, marked: boolean): void;
   /**
    * The ticket's runs whose PR got a `fix` verdict since it was last requeued or sent back for another
-   * review; but for its clashes, and verdicts on a commit that isn't iStack's (isOwnCommit).
+   * review, or changed to the user's pick (SINCE_PICK); but for its clashes, and verdicts on a commit that isn't iStack's (isOwnCommit).
    */
   fixRounds(repo: string, number: number): number;
   /** Those runs, oldest first, each with the last such verdict on it. */
@@ -304,9 +305,10 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const asked = `FROM reviews WHERE ${ticket} AND verdict = 'fix' AND counted = 1
     AND EXISTS (SELECT 1 FROM own_commits AS own WHERE own.repo = reviews.repo
       AND own.number = reviews.number AND own.sha = reviews.head)`;
-  const fixes = db.prepare(`SELECT count(DISTINCT attempt) AS n ${asked} AND NOT ${passed}`);
+  const sentBack = `${asked} AND NOT ${passed} AND ${SINCE_PICK}`;
+  const fixes = db.prepare(`SELECT count(DISTINCT attempt) AS n ${sentBack}`);
   const askedOf = db.prepare(
-    `SELECT attempt, result, max(rowid) AS last ${asked} AND NOT ${passed} GROUP BY attempt
+    `SELECT attempt, result, max(rowid) AS last ${sentBack} GROUP BY attempt
       ORDER BY attempt`,
   );
   const clashes = db.prepare(`SELECT attempt ${asked} AND ${passed} ORDER BY rowid`);

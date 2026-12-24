@@ -5,7 +5,7 @@
 import { readFile } from "node:fs/promises";
 import { changedLines } from "./diff.ts";
 import { rowProblem, runs } from "./done-check.ts";
-import { proofRefs, readProof } from "./markdown.ts";
+import { leftForYes, proofRefs, readProof } from "./markdown.ts";
 import { LINE, plain } from "./plain.ts";
 import {
   type CriterionResult,
@@ -293,13 +293,25 @@ function namesProof(row: string, { jobs }: CiResult): boolean {
   return tests.length > 0 || screenshots.length > 0 || spans.some(inCi);
 }
 
+/** The criteria whose part the PR leaves for the user's yes, by its own rows: never by the reviewer's word. */
+function forYes({ ticket, pr, proof }: ReviewInput): Set<string> {
+  if (isBenchmark(proof.ci)) return new Set();
+  const { claims } = readProof(ticket?.criteria ?? [], pr.body);
+  return new Set([...claims].filter(([, row]) => leftForYes(row)).map(([id]) => id));
+}
+
 /**
  * The adapter's criteria lined up with the ticket's: one per ticket criterion, in its order; a
  * criterion the adapter left out is `not-judged`, and one the ticket doesn't have is dropped. One the
  * PR's own rows can't prove (no row, no proof named, or a doubt in it: the done check's `rowProblem`)
- * is unproven, whatever the adapter made of it, unless it is `unmet`.
+ * is unproven, whatever the adapter made of it, unless it is `unmet`. One left for the user's yes is
+ * unproven even then: no fix can do it.
  */
-function lineUpCriteria({ ticket, pr, proof }: ReviewInput, given: CriterionResult[]) {
+function lineUpCriteria(
+  { ticket, pr, proof }: ReviewInput,
+  given: CriterionResult[],
+  left: ReadonlySet<string>,
+) {
   const byId = new Map(given.map((one) => [one.id, one]));
   const criteria = ticket?.criteria ?? [];
   const { claims, problem: section } = readProof(criteria, pr.body);
@@ -307,8 +319,8 @@ function lineUpCriteria({ ticket, pr, proof }: ReviewInput, given: CriterionResu
     const one = byId.get(id) ?? {
       ...{ id, status: "not-judged", proof: "", why: "the reviewer gave none" },
     };
-    const settled = one.status === "unmet" || one.status === "unproven";
-    if (settled || isBenchmark(proof.ci)) return one;
+    if (left.has(id)) return { ...one, status: "unproven", why: "the PR leaves it for your yes" };
+    if (["unmet", "unproven"].includes(one.status) || isBenchmark(proof.ci)) return one;
     const row = claims.get(id) ?? null;
     const problem = rowProblem(row, row !== null && namesProof(row, proof.ci), section);
     return problem ? { ...one, status: "unproven", why: problem.why } : one;
@@ -351,11 +363,14 @@ function judge(
   const output = answer.raw as ReviewerOutput;
   const findings = markInDiff(output.findings, diff);
   const safety = safetyFact(input, output);
-  const criteria = lineUpCriteria(input, output.criteria);
+  const left = forYes(input);
+  const criteria = lineUpCriteria(input, output.criteria, left);
   const counted = isBenchmark(input.proof.ci)
     ? criteria.filter((one) => one.status !== "unproven")
     : criteria;
-  const verdict = verdictByRule(output.verdict, findings, counted, safety);
+  // Never a way to ship: such a criterion is unproven, so what is left out here is the user's to read.
+  const toFix = findings.filter(({ criterion }) => !criterion || !left.has(criterion));
+  const verdict = verdictByRule(output.verdict, toFix, counted, safety);
   const held = verdict === "block" && output.verdict !== "block";
   const summary = held
     ? shortSummary(`${notProven(counted, safety)}\n${output.summary}`)
