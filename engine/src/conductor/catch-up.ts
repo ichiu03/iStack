@@ -133,14 +133,18 @@ function proofOf(store: TicketStore, repo: string, pr: number | null, at: string
   return row.state === "merged" || soon ? row.proof : null;
 }
 
-/** The tickets merged in the period: by the engine, with what it went by, and by the user. */
+/**
+ * The tickets merged in the period: by the engine, with what it went by, and by the user. One whose
+ * merge was undone since isn't, nor twice when it was merged again.
+ */
 function shipped({ store, board, tickets, since, until }: Reading) {
   const merged: CatchUpMerged[] = [];
   const byUser: CatchUpShipped[] = [];
   const moves = store.moves(board.repo, since, until).filter((one) => one.state === "merged");
+  const last = new Map(moves.map(({ number, at }) => [number, at]));
   for (const { number, at } of moves) {
     const ticket = tickets.find((one) => one.number === number);
-    if (!ticket) continue;
+    if (ticket?.state !== "merged" || last.get(number) !== at) continue;
     const entry = { ...about(store, ticket), at };
     const proof = proofOf(store, board.repo, entry.pr, at);
     if (proof) merged.push({ ...entry, risk: ticket.risk, ...proof });

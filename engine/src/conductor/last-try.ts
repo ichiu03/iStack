@@ -14,6 +14,7 @@ import type { ReviewResult } from "../review/result.ts";
 import { isAgain, lastClashed } from "./again.ts";
 import { reviewWords } from "./review-words.ts";
 import type { PendingFix, TicketStore } from "./store.ts";
+import { undoneFor, undoneWords } from "./undo-words.ts";
 import { fixesAsked } from "./verdict.ts";
 import type { Saved } from "./worker.ts";
 
@@ -152,7 +153,12 @@ export function triesOf(store: TicketStore, { repo, number }: TicketKey): string
     attempt,
     how: askedFor(result, prOf(attempt)),
   }));
-  const all = [...failed, ...sentBack].sort((a, b) => a.attempt - b.attempt);
+  const undone = store.undoneMerges({ repo, number }).filter((one) => one.counted);
+  const broke = undone.map((one) => ({
+    attempt: runs.findLast((run) => run.pr === one.pr)?.attempt ?? 0,
+    how: undoneWords(one),
+  }));
+  const all = [...failed, ...sentBack, ...broke].sort((a, b) => a.attempt - b.attempt);
   return all.map(({ how }) => how);
 }
 
@@ -166,6 +172,8 @@ function sentBack(store: TicketStore, ticket: TicketKey, fix: PendingFix): strin
 /** Why the ticket's next run, or the one going on, isn't its first: how the `runs` before it went. */
 function whyAgain(store: TicketStore, { repo, number }: TicketKey, runs: Attempt[]): string {
   const last = runs.findLast((run) => run.ended_at !== null && run.outcome !== "looked");
+  const undone = undoneFor(store, { repo, number });
+  if (undone && last?.pr === undone.pr) return undoneWords(undone);
   const fix = store.pendingFix(repo, number);
   const judged = fix && store.latestReview(repo, number)?.attempt;
   const since = last && last.attempt !== judged ? wentHow(store, last) : "";

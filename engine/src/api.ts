@@ -40,7 +40,8 @@ export interface AutoMergeSetting {
   auto_merge: Voice;
   /**
    * Why nothing is merged by itself even while it is on, in plain words: automatic reviews are off
-   * or paused, and only what a review passed is ever merged. Null while they are on.
+   * or paused, and only what a review passed is ever merged; or the default branch fails its checks
+   * since something the engine merged. Null while neither is so.
    */
   held: string | null;
 }
@@ -650,6 +651,14 @@ export interface BoardTicket extends RoutedTicket {
   reviewer?: AgentTag;
 }
 
+/** What became of the default branch after something the engine merged, while that isn't simply fine. */
+export interface MainView {
+  /** It fails its checks, so nothing else is merged by itself; false when the engine can't tell. */
+  broken: boolean;
+  /** Which pull request, what is being done and what it waits for, in plain words. */
+  says: string;
+}
+
 /** Everything the one-page window shows of the conductor's repo, read at once. */
 export interface Board {
   repo: string;
@@ -660,6 +669,8 @@ export interface Board {
   /** The agents and models a ticket may be reassigned to, each with its model in plain words. */
   choices: (AgentChoice & { name: string })[];
   reviews: ReviewsState;
+  /** Left out while there is nothing to say. */
+  main?: MainView;
 }
 
 export const SHIPPED_SHOWN = 50;

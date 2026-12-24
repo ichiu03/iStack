@@ -10,6 +10,7 @@ import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
 import { Starts } from "./conductor/starts.ts";
 import { storePath } from "./conductor/store.ts";
+import { Undos } from "./conductor/undo.ts";
 import { runGh } from "./gh.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
 import { loadPrices } from "./ledger/prices.ts";
@@ -111,6 +112,9 @@ try {
   // Likewise: merges by itself what passed everything, while the user's setting is on.
   const merges = new Merges({ runner: runs.runner, repo });
   merges.start();
+  // Likewise: watches what those merges do to the default branch, and undoes one that breaks it.
+  const undos = new Undos({ runner: runs.runner, repo });
+  undos.start();
   // Likewise: settles what a stopped engine left Alfred doing.
   void alfred.start();
   if (left.length) {
@@ -143,6 +147,7 @@ try {
       const ended = Promise.all([
         starts.stop(),
         merges.stop(),
+        undos.stop(),
         runs.runner.shutdown(20_000),
         reviews.stop(),
         alfred.stop(),

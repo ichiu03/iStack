@@ -31,6 +31,7 @@ import {
 } from "./review-rows.ts";
 import { SENT_BACK_TABLE, type SentBackStore, sentBackStore } from "./sent-back-rows.ts";
 import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
+import { UNDO_TABLES, type UndoStore, undoStore } from "./undo-rows.ts";
 import { AWAITED_TABLE, type WaitStore, waitStore } from "./wait-rows.ts";
 
 /** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
@@ -40,7 +41,7 @@ export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
   approved: ["running", "awaiting_approval"],
   running: ["in_review", "awaiting_approval", "approved", "needs_user"],
   in_review: ["merged", "awaiting_approval", "approved", "needs_user"],
-  merged: [],
+  merged: ["approved", "awaiting_approval", "needs_user"],
   needs_user: ["new", "awaiting_approval", "in_review"],
 };
 
@@ -254,6 +255,7 @@ export interface TicketStore
     MergeStore,
     OneWayStore,
     CatchUpStore,
+    UndoStore,
     KeptStore,
     AgainStore {
   /** Every ticket, by repo, then number. */
@@ -302,7 +304,7 @@ export interface TicketStore
   failedAttempts(repo: string, number: number): number;
   /**
    * Its failed tries since then, of which `max_failed_attempts` are the most: those, and the runs whose
-   * PR its checks or its review sent back.
+   * PR its checks or its review sent back, or that broke the default branch once merged.
    */
   failedTries(repo: string, number: number): number;
   /** The runs `failedAttempts` counts, oldest first. */
@@ -401,6 +403,7 @@ function connect(file: string): DatabaseSync {
     db.exec(AWAITED_TABLE);
     db.exec(KEPT_TABLES);
     db.exec(ONE_WAYS_TABLE);
+    db.exec(UNDO_TABLES);
     db.exec(AGAIN_TABLES);
     return db;
   } catch (error) {
@@ -485,6 +488,7 @@ export function openStore(file: string): TicketStore {
   const starts = startStore(db);
   const catchUps = catchUpStore(db);
   const agains = againStore(db);
+  const undos = undoStore(db);
   /** An attempts row as an Attempt: without its `counted` flag. */
   const asAttempts = (rows: unknown[]) =>
     rows.map((row) => {
@@ -518,6 +522,7 @@ export function openStore(file: string): TicketStore {
     ...sentBackStore(db),
     ...oneWayStore(db),
     ...mergeStore(db),
+    ...undos,
     ...catchUps,
     ...alfredStore(db),
     ...nameStore(db),
@@ -541,7 +546,9 @@ export function openStore(file: string): TicketStore {
       starts.dropStart({ repo, number });
       reviews.setCiResult({ repo, number }, null);
       if (to !== "running") agains.dropLastLook({ repo, number });
-      if (USERS.includes(to)) agains.dropYes({ repo, number });
+      // One the engine merged may yet come back (undo.ts), and goes on by the yes it had.
+      const over = USERS.includes(to) && !(to === "merged" && undos.mayComeBack({ repo, number }));
+      if (over) agains.dropYes({ repo, number });
       const at = now.toISOString();
       catchUps.noteMove({ repo, number, state: to, at });
       move.run({ repo, number, to, now: at });
@@ -575,10 +582,13 @@ export function openStore(file: string): TicketStore {
     spentSince: (since) => (spent.get({ since }) as { usd: number }).usd,
     failedAttempts: (repo, number) => failed.all({ repo, number }).length,
     failedTries: (repo, number) =>
-      failed.all({ repo, number }).length + reviews.fixRounds(repo, number),
+      failed.all({ repo, number }).length +
+      reviews.fixRounds(repo, number) +
+      undos.undoneMerges({ repo, number }).filter((one) => one.counted).length,
     failedRuns: (repo, number) => asAttempts(failed.all({ repo, number })),
     forgetFailures(repo, number) {
       forget.run({ repo, number });
+      undos.forgetUndone({ repo, number });
       reviews.forgetReviews(repo, number);
     },
     setBody: (repo, number, body) => putBody.run({ repo, number, body, ...bodyFacts(body) }),

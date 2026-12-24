@@ -9,6 +9,7 @@ import type { Tokens } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import type { ReviewResult } from "../review/result.ts";
 import type { IsolationPlaces } from "./isolation.ts";
+import type { Undone } from "./undo-words.ts";
 
 /** The review a fix run answers (attempt.fix_pr): its PR, and what the reviewer found at `head`. */
 export interface Fix {
@@ -68,6 +69,8 @@ export interface WorkerContext {
    * its answer is `looked`. How each try went, oldest first.
    */
   look?: { tries: string[] };
+  /** The merge of an earlier run's PR that broke the default branch and was undone: this run redoes it. */
+  undone?: Undone;
   /** The agent's process is another one now, with this id. */
   moved?(pid: number): void;
   /** Appends lines to the run's log. */

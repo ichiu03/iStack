@@ -363,7 +363,7 @@ class ClaudeRun implements WorkerRun {
    * Claude Code refuses it, claude starts afresh with the whole brief.
    */
   async start(): Promise<{ ended: Promise<void> }> {
-    const { attempt, deps, hard, title, body } = this.#context;
+    const { attempt, deps, hard, title, body, undone } = this.#context;
     const tools = toolEnv(deps.env);
     const clone = await isolatedClone(deps.isolation, attempt, tools);
     this.#clone = clone;
@@ -382,7 +382,8 @@ class ClaudeRun implements WorkerRun {
     const playbooks = playbooksDir(attempt.log);
     await placePlaybooks(playbooks);
     const input: BriefInput = {
-      ...{ attempt, title, body, agents, scripts, packages, fix, saved, hardMultiplier: hard },
+      ...{ attempt, title, body, agents, scripts, packages, fix, saved, undone },
+      hardMultiplier: hard,
       playbook: await playbookSection(await this.#ticketType(), playbooks),
     };
     const news = await this.#news(clone, playbooks);
