@@ -163,9 +163,9 @@ process calls the engine.
   (`GET`/`PUT /settings`), `engine/src/settings.ts`. Same file and `voice=on|off` line as Alfred's
   `voice-mode.sh`: `~/.istack/settings`, or `ISTACK_SETTINGS`; `engine/test/alfred-interop.test.ts`
   keeps the two in step, and `engine/test/settings-lock-mkdir.test.ts` checks their shared lock.
-- Agent switches and default effort: `app/static/index.html`, `app/src/renderer.ts`,
-  `engine/src/server.ts` (`GET /settings/agents`, `PUT /settings/agents/<name>`,
-  `GET`/`PUT /settings/effort`), `engine/src/settings.ts`, `engine/src/registry.ts`, and
+- Agent switches: `app/static/index.html`, `app/src/renderer.ts`,
+  `engine/src/server.ts` (`GET /settings/agents`, `PUT /settings/agents/<name>`),
+  `engine/src/settings.ts`, `engine/src/registry.ts`, and
   conductor routing (`engine/src/conductor/route.ts`), which obeys them.
 - Ledger panel: `app/src/renderer.ts`, `engine/src/server.ts` (`GET /ledger/report?window=`),
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
@@ -597,11 +597,9 @@ process calls the engine.
 
 ## Settings file
 `~/.istack/settings`, or `ISTACK_SETTINGS`: one `key=value` per line, shared with Alfred's
-`voice-mode.sh`. Every writer replaces only its own key's line and keeps the rest.
+`voice-mode.sh`. Every writer replaces only its own key's line and keeps the rest,
+even a line nothing reads now, like the `effort=` an older version saved.
 - `voice=on|off`: Alfred's voice mode. Missing or other values read as unset.
-- `effort=low|medium|high`: the usual effort, never higher. Missing or other values read as
-  medium. The engine refuses to write anything else (400). Routing doesn't read it: a ticket's
-  complexity sets its effort.
 - `look=arcade|kitchen|midnight`: how the one-page window looks. Missing or other values read as
   midnight; the engine refuses to write anything else (400).
 - `auto_merge=on|off`: whether the engine merges by itself. Only a valid `on` turns it on; the
@@ -738,7 +736,7 @@ process calls the engine.
   - Claude does every ticket for now (the user, 2026-12-23): the repo's one rule sends any ticket
     to `claude-code`. Codex and Devin stay registered but off, and get no work.
   - Effort (`effortFor`): the ticket's complexity, low, medium or high; medium with no
-    `complexity:` label. Risk, type, size and the settings' `effort=` don't change it; the user can,
+    `complexity:` label. Risk, type and size don't change it; the user can,
     at approval. A ticket coming back after a run never gets less than that run used (`last`), so a
     raise by the user holds, and gets one step more, up to high, after a counted failure (see
     "Runs", End) or a `fix` verdict (`harder`).
