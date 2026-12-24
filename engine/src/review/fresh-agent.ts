@@ -1,0 +1,217 @@
+// The final check: a fresh agent that runs the change (docs/plans/istack-plus-pstack.md, layer 5). It
+// works in two steps, each a claude of its own, so their order is real: the first gets the ticket and
+// the old version and writes its checks; only then does the second get the change, with both versions
+// to run them on (check-place.ts). The engine then drops whatever no command it ran shows
+// (check-proof.ts) and every trace of its check code (own-checks.ts). It takes over from the reader
+// (claude.ts): the same port, budget and setting (`review.adapter: claude`).
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { ALONE } from "./check-alone.ts";
+import { answerProblem, type CheckAnswer, type CheckPlan, planProblem } from "./check-answer.ts";
+import { type Checked, type CheckPlace, type OpenPlace, onThisMachine } from "./check-place.ts";
+import { commandOf, provenAnswer, type Witness } from "./check-proof.ts";
+import { checkBrief, checkSystem, planBrief, planSystem } from "./check-words.ts";
+import { quotable } from "./ci-log.ts";
+import { type ClaudeOptions, REVIEW_EFFORT, REVIEW_MODEL } from "./claude.ts";
+import { safePath } from "./comment.ts";
+import { hidden, isProgram, withoutEncoded } from "./own-checks.ts";
+import {
+  type AdapterAnswer,
+  type Reviewer,
+  ReviewFailure,
+  type ReviewInput,
+  shortSummary,
+} from "./port.ts";
+import type { ReviewerOutput } from "./result.ts";
+
+/** The most of a review's dollars its first step may take. */
+const PLAN_SHARE = 0.25;
+
+const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+const times = (text: string, words: string) => (words ? flat(text).split(words).length - 1 : 0);
+
+/** A file of a version, by its path there; "" when there is none. */
+const textIn = async (version: string | null | undefined, path: string) =>
+  version && safePath(path) ? readFile(join(version, path), "utf8").catch(() => "") : "";
+
+/** Where a quote is: in what the change (or its pull request's text) brought, or there before it. */
+const whence =
+  ({ pr }: ReviewInput): Witness["whence"] =>
+  async ({ file, quote }) => {
+    const words = flat(quote);
+    if (file === null) return times(`${pr.title}\n${pr.body}`, words) ? "change" : null;
+    const now = times(await textIn(pr.clone, file), words);
+    if (!now) return null;
+    const old = movedFrom(await readFile(pr.diff, "utf8"), file);
+    return now > times(await textIn(pr.before, old), words) ? "change" : "before";
+  };
+
+/** The path `file` had before the change, by git's diff. */
+function movedFrom(diff: string, file: string): string {
+  const to = `\nrename to ${file}\n`;
+  const [before = "", ...rest] = `${diff}\n`.split(to);
+  return rest.length ? (/\nrename from (.*)$/.exec(before)?.[1] ?? file) : file;
+}
+
+/** `text` with `as` for each file named in `folder`. */
+function withoutFiles(text: string, folder: string, as: string): string {
+  const [start = "", ...rest] = text.split(folder);
+  return start + rest.map((after) => as + after.replace(/^[\w./%-]+/, "")).join("");
+}
+
+/**
+ * What anything it says goes through before it leaves here, for a pull request anyone may read: none
+ * of its check code, also not encoded, nor where that was, and no secret or home folder its runs printed. Given the
+ * whole of a text, before it is cut or quoted: half a line of code, or a key without its last line,
+ * may not be known for what it is.
+ */
+function outgoing({ before, given, scratch, wrote }: CheckPlace, code: string[]) {
+  const hide = hidden([...code, ...wrote]);
+  const work = dirname(before);
+  // Also as Node prints them in a stack trace, with a space as %20.
+  const both = (folder: string) => [folder, pathToFileURL(folder).pathname];
+  const files = [
+    ...both(`${given}/checks/`).map((folder) => [folder, "(its own check)"]),
+    ...both(`${scratch}/`).map((folder) => [folder, "(a script of its own)"]),
+  ];
+  // What runs a check alone is no part of what was run: the check is.
+  const alone = both(join(given, ALONE)).flatMap((path) => [`'${path}' `, `${path} `]);
+  const folders = [
+    ...both(`${work}/`).map((folder) => [folder, ""]),
+    ...both(dirname(work)).map((folder) => [folder, "(its folder)"]),
+  ];
+  return (text: string) => {
+    const named = files.reduce(
+      (all, [folder = "", as = ""]) => withoutFiles(all, folder, as),
+      alone.reduce((all, path) => all.replaceAll(path, ""), hide(text)),
+    );
+    const placed = folders.reduce((all, [from = "", as = ""]) => all.replaceAll(from, as), named);
+    return quotable(withoutEncoded(placed));
+  };
+}
+
+/**
+ * A step's own failure as the whole review's: with what both steps cost, null once one didn't say, and
+ * with none of the check code in its words.
+ */
+function failed(error: unknown, spent: number | null, hide: (text: string) => string): Error {
+  const why = hide((error as Error).message);
+  if (!(error instanceof ReviewFailure)) return new Error(why, { cause: error });
+  const { model, costUsd, ofThisReview } = error;
+  return new ReviewFailure(why, model, plus(spent, costUsd), ofThisReview);
+}
+
+const plus = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+
+/** What the first step wrote; one that can't be used ends the review, never as a pass. */
+function planOf({ raw, model, costUsd }: AdapterAnswer): CheckPlan {
+  const problem = planProblem(raw);
+  if (problem === null) return raw as CheckPlan;
+  throw new ReviewFailure(
+    `the fresh agent's checks can't be used: ${problem}`,
+    model,
+    costUsd,
+    true,
+  );
+}
+
+/** Whether the ticket asks for a refactor, by its title or its label: as CI's own check of new tests. */
+const saysRefactor = ({ ticket }: ReviewInput) =>
+  /\brefactor/i.test(ticket?.title ?? "") || ticket?.type === "refactor";
+
+/** The second step's answer, with only what its runs show; one that doesn't fit throws. */
+async function judged(
+  input: ReviewInput,
+  { answer, ran, changed }: Checked,
+  rest: Pick<Witness, "plan" | "command" | "clean">,
+) {
+  const { raw, model, costUsd } = answer;
+  const problem = answerProblem(raw);
+  if (problem !== null) {
+    const why = `the fresh agent's answer can't be used: ${problem}`;
+    throw new ReviewFailure(why, model, costUsd, true);
+  }
+  const lines = (input.ticket?.criteria ?? []).map(({ id }) => id);
+  const seen = { lines, ran, changed, refactor: saysRefactor(input), whence: whence(input) };
+  return provenAnswer(raw as CheckAnswer, { ...rest, ...seen });
+}
+
+async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<AdapterAnswer> {
+  const { usd } = input.budget;
+  let code: string[] = [];
+  let spent: number | null = 0;
+  const hide = (text: string) => outgoing(place, code)(text);
+  try {
+    const planned = await place.plan({
+      ...{ system: planSystem(input), brief: planBrief(place.before), usd: usd * PLAN_SHARE },
+    });
+    const plan = planOf(planned);
+    code = plan.files.flatMap(({ name, text }) => (isProgram(name) ? [text] : []));
+    spent = planned.costUsd;
+    const packages = await place.bring(plan.files);
+    const checked = await place.check({
+      ...{ system: checkSystem(input), brief: checkBrief(input, plan, { ...place, packages }) },
+      usd: usd - (spent ?? usd * PLAN_SHARE),
+    });
+    const command: Witness["command"] = (check, version) => commandOf(check, version, place);
+    const clean = outgoing(place, code);
+    const { output, ran } = await judged(input, checked, { plan, command, clean });
+    const { model, costUsd } = checked.answer;
+    return { raw: output, model, costUsd: plus(spent, costUsd), ran };
+  } catch (error) {
+    throw failed(error, spent, hide);
+  }
+}
+
+/** The answer where nothing can be run: every line is unproven, and no step was paid for. */
+function unchecked({ ticket }: ReviewInput, why: string): AdapterAnswer {
+  const line = { status: "unproven" as const, proof: "", why };
+  const safety = { status: "unproven" as const, fact: "none given", why };
+  const raw: ReviewerOutput = {
+    ...{ verdict: "block", findings: [] },
+    criteria: (ticket?.criteria ?? []).map(({ id }) => ({ id, ...line })),
+    ...(ticket?.risk !== "low" && { safety }),
+    summary: shortSummary(
+      `Nothing was run, and nothing was spent. ${why}\nIt waits for you: Review again tries once more.`,
+    ),
+  };
+  return { raw, model: null, costUsd: 0, ran: { commands: 0, dropped: 0 } };
+}
+
+export interface FreshAgentOptions extends Pick<ClaudeOptions, "model" | "effort" | "command"> {
+  env?: NodeJS.ProcessEnv;
+  engineFiles?: string[];
+  /** Where its rooms are made (check-place.ts): the engine's own home. */
+  checksDir: string;
+  /** Where it works; this machine by default. */
+  place?: OpenPlace;
+}
+
+export function freshAgent({ place, ...options }: FreshAgentOptions): Reviewer {
+  const open =
+    place ??
+    onThisMachine({
+      ...{ model: REVIEW_MODEL, effort: REVIEW_EFFORT, command: "claude", env: process.env },
+      ...{ engineFiles: [], ...given(options), checksDir: options.checksDir },
+    });
+  return {
+    name: "fresh-agent",
+    replaces: "claude",
+    review: async (input, started) => {
+      // No model has run yet, so whatever stops it costs nothing; running out of time is this review's alone.
+      const room = await open(input, started).catch((error: Error) => {
+        throw new ReviewFailure(error.message, null, 0, input.signal.aborted);
+      });
+      try {
+        return room.stuck === null ? await bothSteps(input, room) : unchecked(input, room.stuck);
+      } finally {
+        await room.close();
+      }
+    },
+  };
+}
+
+/** The options that are set: one given as undefined, as by a command line, takes the default. */
+const given = <T extends object>(options: T) =>
+  Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));

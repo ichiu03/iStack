@@ -291,9 +291,22 @@ const STAYS =
 /** CI may still make any of it pass. */
 const CI_GOES_ON = /^CI hasn't passed on the head: (?:CI hasn't run on |run \d+ is )/;
 
-/** Of the reasons `doneCheck` gives, those that keep a PR from being done until someone acts on it. */
+/**
+ * Of the reasons `doneCheck` gives, those that keep a PR from being done until someone acts on it. While a
+ * check on GitHub is among them its ticket stays in review, as running it again may settle it; the rest is
+ * `leftToUser`'s.
+ */
 export const staysUndone = (reasons: string[]): string[] =>
   reasons.some((one) => CI_GOES_ON.test(one)) ? [] : reasons.filter((one) => STAYS.test(one));
+
+/**
+ * Why a PR the done check doesn't call done is the user's, or null when that may still pass by itself:
+ * CI, `test-guard` and CI's proof comment are all in for the head, so what is left against it is
+ * something nobody proved, and only a person can settle that.
+ */
+export function leftToUser({ done, reasons, ci, guard, proofComment: comment }: EvidencePage) {
+  return done || gateProblems(ci, guard, comment).length ? null : reasons.join("; ");
+}
 
 /** The done check on these facts, with the review verdict (or why it didn't parse) if there is one. */
 export function doneCheck(

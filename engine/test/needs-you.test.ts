@@ -246,47 +246,66 @@ describe("an older pull request nobody works on any more", FLOW, () => {
 
 describe("a pull request whose review passed but whose done check didn't", FLOW, () => {
   const UNPROVEN = "- C1: `engine/test/nowhere.test.ts` shows it.";
-  const unproven = async (ci: "green" | "pending" = "green", merges = "off") => {
+  const FINE = { state: "success", description: "Fine." };
+  /** #7 passed its review, with a criterion nothing proves and a check that failed. */
+  async function unproven({ ci = "green", merges = "off" } = {}) {
     const m = await merging();
-    const { pr } = m.w.github;
-    pr.body = pr.body.replace(/^- C1.*$/m, UNPROVEN);
-    expect(pr.body).toContain(UNPROVEN);
+    const { github } = m.w;
+    github.pr.body = github.pr.body.replace(/^- C1.*$/m, UNPROVEN);
+    expect(github.pr.body).toContain(UNPROVEN);
+    guardSays(m, { state: "failure", description: "HTTP 500" });
     await m.w.review();
-    await m.set(merges);
+    await m.set(merges as "off" | "on");
     if (ci !== "green") {
-      m.w.github.ci = ci;
-      m.pass(11 * MINUTE);
-      await m.w.review(); // the done check looks again
+      github.ci = ci as "pending";
+      await looksAgain(m);
     }
     return m;
-  };
+  }
+  function guardSays(m: MergeWorld, guard: typeof FINE) {
+    m.github.guard = guard;
+    m.w.github.guard = guard;
+  }
+  /** The done check looks again. */
+  async function looksAgain(m: MergeWorld) {
+    m.pass(6 * MINUTE); // sooner than an unread report is made anew anyway
+    await m.w.review();
+  }
 
   it.each(["off", "on"])(
-    "needs the user when nothing will prove it, with merging %s",
+    "needs the user while a check that failed keeps it from being done, with merging %s",
     async (merges) => {
-      const m = await unproven("green", merges);
+      const m = await unproven({ merges });
       const { waiting, report } = await settled(m);
       expect(waiting).toMatchObject([
         {
           ...{ number: TICKET, for: "unproven", press: "open_pr", pr: PR },
           recommended: { pick: "Look at what isn't proven first." },
-          why: "Its review passed, but it isn't ready: C1 is unproven: engine/test/nowhere.test.ts: not in the head commit.",
+          why: "Its review passed, but it isn't ready: test-guard hasn't passed on the head (failure): HTTP 500; C1 is unproven: engine/test/nowhere.test.ts: not in the head commit.",
         },
       ]);
       expect(report.working).toEqual([]);
       m.offline(); // the done check's own words are kept
       expect((await m.catchUp()).waiting).toMatchObject([{ for: "unproven" }]);
+      m.online();
+      // The check passes when run again: what nobody proved is the user's for good.
+      guardSays(m, FINE);
+      await looksAgain(m);
+      expect(m.state()).toBe("needs_user");
+      const after = await settled(m);
+      expect(after.waiting).toMatchObject([{ number: TICKET, for: "stopped" }]);
+      expect(after.waiting[0]?.why).toContain("C1 is unproven");
     },
   );
 
   it("goes on while its checks still run, and an unread report is made anew once they don't", async () => {
-    const m = await unproven("pending");
+    const m = await unproven({ ci: "pending" });
     const before = await settled(m);
     expect(before.waiting).toEqual([]);
     expect(before.report.working).toMatchObject([{ number: TICKET }]);
     m.w.github.ci = "green";
-    m.pass(6 * MINUTE); // sooner than an unread report is made anew anyway
-    await m.w.review();
+    await looksAgain(m);
+    expect(m.state()).toBe("in_review");
     expect((await m.catchUp("session_end")).waiting).toMatchObject([{ for: "unproven" }]);
   });
 });

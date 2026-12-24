@@ -12,6 +12,7 @@ import type {
   TicketKey,
 } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
+import { leftToUser } from "../review/done-check.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
@@ -21,7 +22,7 @@ import type { MergeRow } from "./merge-rows.ts";
 import { listed } from "./okayed-tests.ts";
 import { type AlwaysAsks, alwaysAsks, FOR_LABEL, guarded, risky } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
-import { evidence, settlePr } from "./reviews.ts";
+import { evidence, settlePr, unproven } from "./reviews.ts";
 import { type ChangedFile, type ChangeRisk, changeRisk, MOST_FILES } from "./risk.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
@@ -425,6 +426,12 @@ export class Merges extends Watch<MergesDeps> {
       const proof = proofOf(store, candidate, now);
       if (why === null) return await this.#merge(candidate, { base, proof });
       this.#waits(candidate, why, why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS);
+      const open = now.state === "OPEN" && now.page.pr.head === candidate.head;
+      const left = open ? leftToUser(now.page) : null;
+      if (left !== null) {
+        const at = this.deps.runner.now();
+        return store.transaction(() => unproven(store, candidate, left, at));
+      }
       if (recheck) await this.#refresh(candidate);
     } catch (error) {
       this.#say(id(candidate), (error as Error).message);

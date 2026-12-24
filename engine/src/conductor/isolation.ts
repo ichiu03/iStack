@@ -10,6 +10,7 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
 import { claudeTemp, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
 import { checkPaths } from "./commit-paths.ts";
+import { dropTree } from "./drop-tree.ts";
 import { findSecret, isSecretFile } from "./secrets.ts";
 import type { Saved } from "./worker.ts";
 
@@ -303,7 +304,12 @@ const PACKAGE_FILE = /^(package\.(json5?|yaml)|pnpm-[^/]*|\.npmrc|\.pnpmfile\.[^
 export async function unsafeToInstall(clone: Clone, env: NodeJS.ProcessEnv) {
   const range = `refs/heads/${clone.defaultBranch}...${clone.base}`;
   const diff = ["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", range];
-  const fields = (await git(["-C", clone.mirror, ...SAFE, ...diff], hardened(env))).split("\0");
+  return unsafePackages(await git(["-C", clone.mirror, ...SAFE, ...diff], hardened(env)));
+}
+
+/** The same of a `git diff --raw -z` since the default branch. */
+export function unsafePackages(raw: string): string | null {
+  const fields = raw.split("\0");
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [, mode] = (fields[i] as string).split(" ");
     const path = fields[i + 1] as string;
@@ -364,20 +370,25 @@ export async function packageJson(dir: string) {
 const shellWord = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
 /**
- * `bin/pnpm` of a run's temp folder: npm fetches the one the repo pins (`packageManager`), else the
- * current one, and runs it where the caller is. npm itself is run in `npm`, a folder of the engine's
- * with nothing in it, because it obeys the `.npmrc` of the folder it runs in (`script-shell` names a
- * program to run) and finds programs in its `node_modules/.bin`: there, both would be the repo's.
+ * `bin/pnpm` of a run's temp folder: npm fetches the one the repo pins (`packageManager`, which may say
+ * anything), else the current one, and runs it where the caller is. npm itself is run in `npm`, a folder
+ * of the engine's with nothing in it, because it obeys the `.npmrc` of the folder it runs in
+ * (`script-shell` names a program to run) and finds programs in its `node_modules/.bin`: there, both
+ * would be the repo's. With ISTACK_KEEP_PNPM, which the engine's pre-install sets before an agent
+ * starts, it leaves that pnpm in `npm`, which the sandbox keeps as it is (RUN_TEMP_DENIED): the one in
+ * npm's cache any program there could have changed.
  */
-export function pnpmProgram(
-  { packageManager = "" }: { packageManager?: string },
-  npm: string,
-): string {
-  const pinned = packageManager.replace(/\+.*$/, "");
+export function pnpmProgram(json: { packageManager?: string } | null, npm: string): string {
+  const pinned = String(json?.packageManager ?? "").replace(/\+.*$/, "");
   const wanted = /^pnpm@[0-9][\w.-]*$/.test(pinned) ? pinned : "pnpm";
   return `#!/bin/sh
 here=$PWD
+own=${shellWord(join(npm, "node_modules", ".bin", "pnpm"))}
 cd ${shellWord(npm)} || exit 1
+if [ -n "$ISTACK_KEEP_PNPM" ] && [ ! -x "$own" ]; then
+  npm install --no-save --no-package-lock --no-audit --no-fund --loglevel=error ${wanted} >/dev/null || exit 1
+fi
+[ -x "$own" ] && cd "$here" && exec "$own" "$@"
 exec npm exec --yes --package=${wanted} -- sh -c 'cd "$0" && exec pnpm "$@"' "$here" "$@"
 `;
 }
@@ -400,7 +411,7 @@ export async function makeTemp(
   await writeFile(join(tmp, "npmrc"), "", { mode: 0o600 });
   await writeFile(join(tmp, "gitconfig"), identity, { mode: 0o600 });
   await writeFile(join(tmp, "npm", "package.json"), "{}"); // npm looks no further up than this
-  const pnpm = pnpmProgram(await packageJson(dir), join(tmp, "npm"));
+  const pnpm = pnpmProgram(await packageJson(dir).catch(() => null), join(tmp, "npm"));
   await writeFile(join(tmp, "bin", "pnpm"), pnpm, { mode: 0o755 });
   return tmp;
 }
@@ -788,19 +799,22 @@ async function removeRunFiles(places: IsolationPlaces, attempt: Attempt): Promis
   if (!inside || inside.startsWith("..") || isAbsolute(inside)) {
     throw new Error(`its clone ${attempt.worktree} isn't in ${places.workDir}`);
   }
-  await rm(attempt.worktree, { recursive: true, force: true });
-  await rm(runTemp(attempt.log), { recursive: true, force: true });
-  await rm(claudeTemp(attempt.session), { recursive: true, force: true });
+  for (const dir of [attempt.worktree, runTemp(attempt.log), claudeTemp(attempt.session)])
+    await dropTree(dir);
 }
 
 /** The most the engine reads of the PR the worker asks for. */
 export const PR_LIMITS = { title: 1024, body: 64 * 1024 };
 
+/** readUntrusted, as text. */
+export const readOutboxFile = async (path: string, limit: number): Promise<string | null> =>
+  (await readUntrusted(path, limit))?.toString("utf8") ?? null;
+
 /**
  * A file the worker could have written, read without trusting it: never through a symlink, only
  * a regular file with no other link to it, at most `limit` bytes. Null when there is none.
  */
-export async function readOutboxFile(path: string, limit: number): Promise<string | null> {
+export async function readUntrusted(path: string, limit: number): Promise<Buffer | null> {
   const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
   const file = await open(path, flags).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
@@ -815,7 +829,7 @@ export async function readOutboxFile(path: string, limit: number): Promise<strin
     if (info.size > limit) throw new Error(`${basename(path)} is over ${limit} bytes`);
     const { buffer, bytesRead } = await file.read(Buffer.alloc(limit + 1), 0, limit + 1, 0);
     if (bytesRead > limit) throw new Error(`${basename(path)} is over ${limit} bytes`);
-    return buffer.toString("utf8", 0, bytesRead);
+    return buffer.subarray(0, bytesRead);
   } finally {
     await file.close();
   }

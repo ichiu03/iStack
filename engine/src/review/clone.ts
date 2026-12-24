@@ -9,7 +9,12 @@
 // git itself and its base environment are the conductor's (`conductor/isolation.ts`).
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { hardened as isolated, NO_MAINTENANCE, git as runGit } from "../conductor/isolation.ts";
+import {
+  hardened as isolated,
+  NO_MAINTENANCE,
+  git as runGit,
+  unsafePackages,
+} from "../conductor/isolation.ts";
 
 const SAFE = [
   ...NO_MAINTENANCE,
@@ -30,6 +35,10 @@ export interface PrCopy {
   diff: string;
   /** Where the PR's branch left its base branch (the diff's left side). */
   mergeBase: string;
+  /** With `both`: the merge base's files, like `clone`. */
+  before?: string;
+  /** With `both`: why the packages `before` names mustn't be installed outside a sandbox, or null. */
+  unsafePackages?: string | null;
   rules: { review: string | null; agents: string | null };
 }
 
@@ -45,6 +54,8 @@ export interface CopyRequest {
   /** An empty folder for the copy; it gets `clone/` and `diff.patch`. */
   dir: string;
   env: NodeJS.ProcessEnv;
+  /** Also copies the version before the PR, to `dir`/before. */
+  both?: boolean;
   /** Stops it, with whatever git is running. */
   signal?: AbortSignal;
 }
@@ -76,6 +87,20 @@ async function fetchInto({ url, dir, env: from, signal }: CopyPlace, refs: strin
   return { clone, git, keepFiles };
 }
 
+/** The files of `mergeBase` in `dir`/before, and whether its packages are the default branch's own. */
+async function oldVersion(
+  git: (args: string[]) => Promise<string>,
+  dir: string,
+  mergeBase: string,
+  rules: string,
+) {
+  const before = join(dir, "before");
+  await git(["worktree", "add", "--quiet", "--detach", before, mergeBase]);
+  await rm(join(before, ".git"), { force: true });
+  const since = ["--raw", "-z", "--no-renames", "--no-ext-diff", `${rules}...${mergeBase}`];
+  return { before, unsafePackages: unsafePackages(await git(["diff", ...since])) };
+}
+
 const TIP = /^ref: refs\/heads\/(\S+)\tHEAD\n([0-9a-f]{40,64})\tHEAD$/m;
 
 /** The repo's default branch and its newest commit; asked from `dir`, an existing folder. */
@@ -97,7 +122,7 @@ export async function copyBranch(place: CopyPlace & { branch: string }): Promise
 
 /** Fetches, reads and checks out the PR as PrCopy describes. */
 export async function copyPr(request: CopyRequest): Promise<PrCopy> {
-  const { pr, baseRef, defaultBranch, head, dir } = request;
+  const { pr, baseRef, defaultBranch, head, dir, both } = request;
   for (const branch of [baseRef, defaultBranch]) checkBranch(branch);
   const { clone, git, keepFiles } = await fetchInto(request, [
     `+refs/pull/${pr}/head:refs/istack/head`,
@@ -114,6 +139,7 @@ export async function copyPr(request: CopyRequest): Promise<PrCopy> {
   const rules = (await git(["rev-parse", "--verify", "refs/istack/rules^{commit}"])).trim();
   const rule = (name: string) => git(["show", `${rules}:${name}`]).catch(() => null);
   const read = { review: await rule("REVIEW.md"), agents: await rule("AGENTS.md") };
+  const old = both ? await oldVersion(git, dir, mergeBase, rules) : {};
   await keepFiles(head);
-  return { clone, diff, mergeBase, rules: read };
+  return { clone, diff, mergeBase, rules: read, ...old };
 }
