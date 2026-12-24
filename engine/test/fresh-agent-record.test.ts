@@ -4,26 +4,28 @@
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
+import type { CheckedPr } from "../../test-support/check-world.ts";
+import * as greeting from "../../test-support/check-world.ts";
+import type { Act } from "../../test-support/fake-checker.ts";
+import type { CheckPlan } from "../src/review/check-answer.ts";
+import { isShowable } from "../src/review/own-checks.ts";
+
+const {
   ADA,
   both,
   CHECK_CODE,
-  type CheckedPr,
   checked,
   checkRun,
   checkWorld,
   GREETS,
   PASS,
   PLAN,
+  problem,
   RUNS,
+  said,
   script,
-} from "../../test-support/check-world.ts";
-import type { Act } from "../../test-support/fake-checker.ts";
-import type { CheckAnswer, CheckFinding, CheckPlan } from "../src/review/check-answer.ts";
-import { isShowable } from "../src/review/own-checks.ts";
-
+} = greeting;
 const FLOW = { timeout: 60_000 };
-const said = (over: Partial<CheckAnswer>): CheckAnswer => ({ ...PASS, ...over });
 const UNMET = said({
   verdict: "FAIL",
   criteria: PASS.criteria.map((one) => ({ ...one, status: "unmet" as const })),
@@ -95,11 +97,6 @@ describe("a run that never ended by itself", FLOW, () => {
     expect(verdict).toBe("block");
     expect(lines[0]).toEqual(why("names no command it ran"));
   });
-});
-
-const problem = (over: Partial<CheckFinding>): CheckFinding => ({
-  ...{ file: "greet.mjs", line: 1, severity: "major", title: "It is wrong", category: "wrong" },
-  ...{ did: "Ran it.", happened: "It went wrong.", expected: "It greets.", ...over },
 });
 
 describe("what was so before the change", FLOW, () => {

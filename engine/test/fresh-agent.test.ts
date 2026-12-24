@@ -14,6 +14,7 @@ import {
   PASS,
   PLAN,
   RUNS,
+  said,
   script,
 } from "../../test-support/check-world.ts";
 import type { CheckAnswer, CheckFinding } from "../src/review/check-answer.ts";
@@ -32,7 +33,6 @@ const shouts = (over: Partial<CheckFinding> = {}): CheckFinding => ({
   ...over,
 });
 const BLANK = { run: 'node after/greet.mjs " "' };
-const said = (over: Partial<CheckAnswer>): CheckAnswer => ({ ...PASS, ...over });
 
 /** PASS with its first criterion changed. */
 const first = (over: Partial<CheckAnswer["criteria"][number]>) =>

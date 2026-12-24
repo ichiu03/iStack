@@ -18,19 +18,20 @@ import {
   GREETS,
   PASS,
   PLAN,
+  problem,
   RUNS,
+  said,
   script,
 } from "../../test-support/check-world.ts";
 import type { Act } from "../../test-support/fake-checker.ts";
 import { liveFiles } from "../src/bench/run-command.ts";
-import type { CheckAnswer, CheckFinding, PlannedCheck } from "../src/review/check-answer.ts";
+import type { CheckAnswer, PlannedCheck } from "../src/review/check-answer.ts";
 import { renderReview } from "../src/review/comment.ts";
 import { hidden } from "../src/review/own-checks.ts";
 import type { ReviewResult } from "../src/review/result.ts";
 
 const FLOW = { timeout: 60_000 };
 const comment = (result: ReviewResult) => renderReview(result, "owner/repo", 42, new Set());
-const said = (over: Partial<CheckAnswer>): CheckAnswer => ({ ...PASS, ...over });
 
 /** What each line of the ticket came to, after `acts` and an answer that all of it is met. */
 async function lines(acts: Act[], answer: CheckAnswer = PASS, given: CheckedPr = {}) {
@@ -192,11 +193,6 @@ describe("text that tells it what to do", FLOW, () => {
     await writeFile(diff, `${moved}rename from OLD.md\nrename to README.md\n`);
     expect((await w.review()).findings).toEqual([]);
   });
-});
-
-const problem = (over: Partial<CheckFinding>): CheckFinding => ({
-  ...{ file: "greet.mjs", line: 1, severity: "major", title: "It is wrong", category: "wrong" },
-  ...{ did: "Ran it.", happened: "It went wrong.", expected: "It greets.", ...over },
 });
 
 describe("what it says where the builder reads it", FLOW, () => {

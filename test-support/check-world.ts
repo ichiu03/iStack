@@ -3,7 +3,7 @@
 import { mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CheckAnswer, CheckPlan } from "../engine/src/review/check-answer.ts";
+import type { CheckAnswer, CheckFinding, CheckPlan } from "../engine/src/review/check-answer.ts";
 import { freshAgent } from "../engine/src/review/fresh-agent.ts";
 import { gatherInput } from "../engine/src/review/gather.ts";
 import { runReview } from "../engine/src/review/port.ts";
@@ -55,6 +55,14 @@ export const PASS: CheckAnswer = {
   ],
   ...{ findings: [], planted: [], summary: "Both greetings work." },
 };
+
+/** That answer, but for `over`. */
+export const said = (over: Partial<CheckAnswer>): CheckAnswer => ({ ...PASS, ...over });
+/** A problem it says it found, but for `over`. */
+export const problem = (over: Partial<CheckFinding>): CheckFinding => ({
+  ...{ file: "greet.mjs", line: 1, severity: "major", title: "It is wrong", category: "wrong" },
+  ...{ did: "Ran it.", happened: "It went wrong.", expected: "It greets.", ...over },
+});
 
 /** The commands that show it, and one more a user would give. */
 export const RUNS = [...both("K1"), ...both("K2"), { run: ADA }];

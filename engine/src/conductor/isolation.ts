@@ -358,15 +358,16 @@ const shellWord = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
  * `bin/pnpm` of a temp folder: npm fetches `pinned` and runs it where the caller is. npm itself is
  * run in `npm`, a folder of the engine's with nothing in it, because it obeys the `.npmrc` of the
  * folder it runs in (`script-shell` names a program to run) and finds programs in its
- * `node_modules/.bin`: there, both would be the repo's. The engine's own first use of it, before the
- * agent starts, leaves that pnpm in `npm`, which the sandbox keeps as it is (RUN_TEMP_DENIED): the one
- * in npm's cache any program there could have changed.
+ * `node_modules/.bin`: there, both would be the repo's. With
+ * ISTACK_KEEP_PNPM, which the engine's pre-install sets before an agent starts, it leaves that pnpm in
+ * `npm`, which the sandbox keeps as it is (RUN_TEMP_DENIED): the one in npm's cache any program there
+ * could have changed.
  */
 const pnpmScript = (npm: string, pinned: string) => `#!/bin/sh
 here=$PWD
 own=${shellWord(join(npm, "node_modules", ".bin", "pnpm"))}
 cd ${shellWord(npm)} || exit 1
-if [ ! -x "$own" ] && (: > .writable) 2>/dev/null; then
+if [ -n "$ISTACK_KEEP_PNPM" ] && [ ! -x "$own" ]; then
   npm install --no-save --no-package-lock --no-audit --no-fund --loglevel=error ${pinned} >/dev/null || exit 1
 fi
 [ -x "$own" ] && cd "$here" && exec "$own" "$@"

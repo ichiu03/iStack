@@ -791,6 +791,8 @@ describe("the worker's sandbox", () => {
           ...["config", "commondir", "config.worktree", "hooks", "info", "shallow"],
           ...["objects/info/alternates", "objects/info/http-alternates"],
         ].map((name) => `/w/issue-7-1/.git/${name}`),
+        // What it is given in its temp folder to run on: programs, and what they are told by.
+        ...["bin", "npm", "npmrc", "gitconfig", "config/pnpm"].map((n) => `/r/issue-7-1.tmp/${n}`),
         ...engine,
         ...SHARED_TEMP,
       ],

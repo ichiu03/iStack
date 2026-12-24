@@ -349,11 +349,12 @@ const signal_ = (pid: number | undefined) => {
  * (preinstallEnv) from the worker's `env`, with the store in the run's temp folder `tmp`. npm and
  * pnpm are the engine's choice, not a file's in `dir` (makeTemp, preinstallEnv), and on a Mac they
  * run behind the lock of a tried pull request (try/lock.ts), since pnpm still reads the settings in
- * `dir`: they can change `dir` and `tmp` alone, or what `lock` says for a tried pull request. `signal`
+ * `dir`: they can change `dir` and `tmp` alone, or what `lock` says for a tried pull request. Unless
+ * `keep` is false, that pnpm stays in `tmp`, for an agent whose sandbox can't change it there. `signal`
  * stops it. Answers what it did, in words; throws why it couldn't.
  */
 export async function preinstall(
-  { dir, tmp, lock }: { dir: string; tmp: string; lock?: LockPlaces },
+  { dir, tmp, lock, keep = true }: { dir: string; tmp: string; lock?: LockPlaces; keep?: boolean },
   env: NodeJS.ProcessEnv,
   signal?: AbortSignal,
 ): Promise<string> {
@@ -367,7 +368,9 @@ export async function preinstall(
   const install = [join(tmp, "bin", "pnpm"), "install", ...flags];
   // npm is found on the PATH it runs with, so the lock is told that one.
   const own = { env: { ...process.env, PATH: env.PATH }, own: [dir, tmp] };
-  await runIn(dir, locked(install, lock ?? own), preinstallEnv(env, tmp), signal);
+  const kept = keep ? { ISTACK_KEEP_PNPM: "1" } : {};
+  const all = { ...preinstallEnv(env, tmp), ...kept };
+  await runIn(dir, locked(install, lock ?? own), all, signal);
   return "the engine installed the packages from pnpm-lock.yaml before you started (no scripts, no pnpmfile).";
 }
 
