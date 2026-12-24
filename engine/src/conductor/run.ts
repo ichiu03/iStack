@@ -134,8 +134,6 @@ interface Live {
   hard: number;
   /** Its agent was started, so it may have cost something. */
   worked: boolean;
-  /** Its copy's path was cleared for it by this engine, so what is there is its own. */
-  cleared?: boolean;
   /** Why the supervisor stopped it, if it did. */
   stopped?: { outcome: StopOutcome; why: string };
   /** It goes on without this engine: nothing of it is recorded here. */
@@ -491,7 +489,6 @@ export class Runner {
     // Before there is any work, whose clone could be deleted: its path may hold someone's.
     const older = await makeRoom(this.deps.isolation, live.attempt, toolEnv(this.deps.env));
     if (older) this.#write(live, older);
-    live.cleared = true;
   }
 
   /**
@@ -629,7 +626,7 @@ export class Runner {
     const { attempt } = live;
     const { repo, number } = attempt;
     this.#write(live, `runs on the Mac instead: ${why}`);
-    await this.#clear(live, { unstarted: why });
+    await this.#clear(live);
     const now = this.now();
     const stopped = this.#withStore((store) =>
       store.transaction(() => {
@@ -777,7 +774,7 @@ export class Runner {
     const picked = await this.#picksMade(live, pr);
     const saved = verdict.outcome === "pr" ? null : await this.#save(live);
     await this.#keepConversation(live);
-    const holds = await this.#clear(live, exit);
+    const holds = await this.#clear(live);
     const cost = await this.#cost(live, outcome);
     const ended_at = this.now().toISOString();
     const end = { ...verdict, pr, usd: cost.usd, ended_at };
@@ -871,12 +868,9 @@ export class Runner {
    * Removes what an ended run leaves on this machine, but its copy only when that holds nothing that is
    * nowhere else. Answers what it holds, for the user to decide on.
    */
-  async #clear(live: Live, { unstarted }: Exit): Promise<Held | null> {
-    const { worked, cleared, work } = live;
-    // Nobody was ever told of the copy of a run that this engine only just began, and that never started.
-    const isNew = unstarted !== undefined && cleared === true && !worked;
-    const held = isNew ? null : await this.#clearCopy(live);
-    const left = await work?.discard(!isNew);
+  async #clear(live: Live): Promise<Held | null> {
+    const held = await this.#clearCopy(live);
+    const left = await live.work?.discard(true);
     if (left) this.#write(live, `couldn't remove its clone: ${left}`);
     return held;
   }

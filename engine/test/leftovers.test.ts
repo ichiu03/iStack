@@ -4,7 +4,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, rm, utimes, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import {
   type CleanupWorld,
   cleanupWorld,
   HOLDS,
+  LATER,
   REFUSED,
 } from "../../test-support/cleanup-world.ts";
 import { ghUnused } from "../../test-support/github-fake.ts";
@@ -135,6 +136,31 @@ describe("looking for leftovers", RUNS, () => {
     );
   });
 
+  it("lists an old try-it copy, which said nothing of whose it was, and it needs a yes", async () => {
+    const [mine, tried] = [join(w.temp, "try-mine12"), join(w.temp, "try-abc123")];
+    await old(mine); // someone else's, of such a name
+    await old(join(tried, "clone"));
+    await writeFile(join(tried, "app.log"), "x\n");
+    expect(names(await find())).toEqual([]); // it may be in use
+    await old(tried);
+    const found = await find();
+    expect(names(found)).toEqual([
+      [
+        "An old copy to try a pull request in",
+        "unsaved",
+        "what you may have changed in it by hand",
+      ],
+    ]);
+    await clean(found);
+    expect(existsSync(tried)).toBe(true);
+    await writeFile(join(tried, "clone/file.txt"), "changed\n");
+    await clean(found, found); // not what was shown any more
+    expect(existsSync(tried)).toBe(true);
+    const now = await find();
+    await clean(now, now);
+    expect([existsSync(tried), existsSync(mine)]).toEqual([false, true]);
+  });
+
   it("lists nothing of Alfred's rough versions, and cleaning up leaves them", async () => {
     await w.twoRuns();
     const roughs = await w.roughs();
@@ -181,6 +207,17 @@ describe("looking for leftovers", RUNS, () => {
     await online();
     expect(await clean([], item ? [item] : [])).toMatchObject({ deleted: 0 });
     expect(existsSync(w.copyOf())).toBe(true);
+  });
+
+  it("says of one it couldn't check what a yes to it covers unseen", async () => {
+    await x.run(REFUSED);
+    await w.offline();
+    const notes = join(w.copyOf(), "notes");
+    await mkdir(notes);
+    await chmod(notes, 0o300);
+    const shut = `1 folder iStack can't open (notes; ${LATER})`;
+    expect(names(await find())).toEqual([[COPY, "unknown", shut]]);
+    await chmod(notes, 0o700);
   });
 
   it("takes a yes to one it couldn't check only for what was in it then", async () => {

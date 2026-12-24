@@ -62,7 +62,8 @@ const sizeOf = (items: LeftoverItem[]) => sizeText(items.reduce((sum, { kb }) =>
 const NOTES: Record<LeftoverItem["state"], (item: LeftoverItem) => string | null> = {
   clean: () => null,
   unsaved: ({ holds }) => `Not on GitHub: ${holds}. It stays unless you tick it.`,
-  unknown: () => "iStack couldn't check what is in it. It stays unless you tick it.",
+  unknown: ({ holds }) =>
+    `iStack couldn't check what is in it${holds ? `. It has ${holds}` : ""}. It stays unless you tick it.`,
   kept: ({ holds }) =>
     `You chose to keep it${holds ? `. Not on GitHub: ${holds}` : ""}. It stays unless you tick it.`,
 };

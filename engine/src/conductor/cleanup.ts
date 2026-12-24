@@ -34,6 +34,8 @@ const POLL_MS = 30_000;
 const AGAIN_MS = 60 * 60_000;
 /** How long after a copy that couldn't be checked, such as while GitHub can't be reached. */
 const RECHECK_MS = 10 * 60_000;
+/** One that can't be checked for this long is told of on its ticket. */
+const UNCHECKED_MS = 24 * 60 * 60_000;
 /** An issue closed this long ago isn't one closed by mistake, or for a moment. */
 export const CLOSED_MS = 24 * 60 * 60_000;
 /** A check's throwaway repo this old is no longer used. */
@@ -91,8 +93,8 @@ export class Cleanups {
   readonly #stop = new AbortController();
   /** When a ticket, or a try-it copy, is due again after a delete failed, and the answers as they were then. */
   readonly #later = new Map<string, { at: number; answers: string[] }>();
-  /** When a copy that couldn't be checked is due again. */
-  readonly #unchecked = new Map<string, number>();
+  /** When a copy that couldn't be checked is due again, and since when it can't be. */
+  readonly #unchecked = new Map<string, { again: number; since: number }>();
   /** What was looked at again since its ticket was over: what it holds may be on GitHub by now. */
   readonly #again = new Set<string>();
   /** When GitHub last said that a closed issue isn't closed for good, or couldn't be asked. */
@@ -358,8 +360,8 @@ export class Cleanups {
     if (!attempt || !this.#isDue(path, kept, over)) return;
     const alone = !!kept || this.#savedGoes(attempt, over);
     const { runner } = this.#deps;
-    const held = await this.#look(path, () => runner.holds(attempt, alone));
     if (over) this.#again.add(path);
+    const held = await this.#look(path, () => runner.holds(attempt, alone));
     if (held === undefined) return;
     if (held && !isGivenUp(kept, held)) {
       this.#store((store) => store.askAboutCopy(attempt, held));
@@ -381,21 +383,26 @@ export class Cleanups {
 
   /** Whether to look at something now: not at what the user keeps, nor again and again at what they were asked about. */
   #isDue(name: string, kept: KeptWork | undefined, over: boolean): boolean {
-    if ((this.#unchecked.get(name) ?? 0) > this.#now) return false;
+    if ((this.#unchecked.get(name)?.again ?? 0) > this.#now) return false;
     if (kept?.choice === "keep") return false;
     return !kept || kept.choice === "delete" || (over && !this.#again.has(name));
   }
 
-  /** What `work` finds that is nowhere else; undefined when that can't be told now. */
+  /** What `work` finds that is nowhere else; undefined when that can't be told now, and after a day it throws. */
   async #look(name: string, work: () => Promise<Held | null>): Promise<Held | null | undefined> {
+    const said = `the check of ${name}`;
     try {
+      const held = await work();
       this.#unchecked.delete(name);
-      return await work();
+      this.#said.delete(said);
+      return held;
     } catch (error) {
-      this.#unchecked.set(name, this.#now + RECHECK_MS);
-      console.error(
-        `istack engine: couldn't check ${name}, so it stays: ${(error as Error).message}`,
-      );
+      const why = `couldn't check ${name}, so it stays: ${(error as Error).message}`;
+      const { since = this.#now } = this.#unchecked.get(name) ?? {};
+      this.#unchecked.set(name, { again: this.#now + RECHECK_MS, since });
+      if (!this.#said.has(said)) console.error(`istack engine: ${why}`);
+      this.#said.set(said, why);
+      if (this.#now - since >= UNCHECKED_MS) throw new Error(`for a day iStack ${why}`);
       return undefined;
     }
   }

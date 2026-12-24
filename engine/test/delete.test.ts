@@ -17,7 +17,7 @@ import {
 } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { lock } from "../../test-support/lock.ts";
@@ -291,6 +291,28 @@ describe("what else could be reached from a copy", () => {
     }
   });
 
+  it("is left alone when the folder the child is in is moved there, with files of the same names", async () => {
+    const copy = await copyAt(join(own, "issue-7-1"));
+    // Whichever way the rest of the copy is gone through, one of these comes after src.
+    const names = ["0.txt", "z.txt"];
+    for (const folder of [copy, theirs])
+      for (const name of names) await writeFile(join(folder, name), folder);
+    const move = `import fs, { renameSync } from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const { unlinkSync } = fs;
+      fs.unlinkSync = (path) => {
+        unlinkSync(path);
+        if (path === "a.ts") renameSync(...${JSON.stringify([join(copy, "src"), join(theirs, "src")])});
+      };
+      syncBuiltinESMExports();`;
+    const child = join(import.meta.dirname, "../src/conductor/delete-child.ts");
+    const first = `data:text/javascript,${encodeURIComponent(move)}`;
+    const ran = promisify(execFile)(process.execPath, ["--import", first, child, own, "issue-7-1"]);
+    await expect(ran).rejects.toThrow("issue-7-1/src: it changed while it was being deleted");
+    expect(await readdir(theirs)).toEqual(["0.txt", "mine.txt", "src", "z.txt"]);
+    for (const name of names) expect(await readFile(join(theirs, name), "utf8")).toBe(theirs);
+  });
+
   it("is left alone by a real program that keeps swapping it, and the copy goes", {
     timeout: 30_000,
   }, async () => {
@@ -336,7 +358,46 @@ describe("what else could be reached from a copy", () => {
   });
 });
 
+/** Has a program do as on a Mac on which a folder can't get another name before this tool freed it. */
+const keptBy = (code: string, tool: string) => `import child from "node:child_process";
+  import fs from "node:fs/promises";
+  import { syncBuiltinESMExports } from "node:module";
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  const { rename } = fs;
+  const { execFile } = child;
+  let kept = true;
+  fs.rename = (from, to) =>
+    kept ? Promise.reject(Object.assign(new Error("${code}: no, x"), { code: "${code}" })) : rename(from, to);
+  child.execFile = (file, args, ...more) => {
+    if (!file.startsWith("/")  || file === process.execPath) return execFile(file, args, ...more);
+    console.log([file, ...args].join(" "));
+    if (file === "${tool}") kept = false;
+    more.at(-1)(null, "");
+  };
+  syncBuiltinESMExports();`;
+
 describe("a delete", () => {
+  it.each([
+    ["EPERM", "/usr/bin/chflags"],
+    ["EACCES", "/bin/chmod"],
+  ])(
+    "on a Mac frees the folder itself, which can't get another name (%s, by %s)",
+    async (code, tool) => {
+      const copy = await copyAt(join(own, "issue-7-1"));
+      const file = join(import.meta.dirname, "../src/conductor/delete.ts");
+      const run = `const { remove } = await import(${JSON.stringify(file)});
+      await remove(${JSON.stringify(copy)}, { in: ${JSON.stringify(own)} });`;
+      const first = `data:text/javascript,${encodeURIComponent(keptBy(code, tool))}`;
+      const args = ["--import", first, "--input-type=module", "-e", run];
+      const { stdout } = await promisify(execFile)(process.execPath, args);
+      expect(stdout.trim().split("\n")).toEqual([
+        `/usr/bin/chflags -h nouchg,nouappnd ${copy}`,
+        `/bin/chmod -N ${copy}`,
+      ]);
+      expect(await readdir(own)).toEqual([]);
+    },
+  );
+
   it("deletes a folder of iStack's with all it holds, and says nothing of one that is gone", async () => {
     const copy = await copyAt(join(own, "o", "r", "issue-7-1"));
     await remove(copy, { in: own });
@@ -384,6 +445,19 @@ describe("a delete", () => {
 
 describe("a copy that is looked at once more before it goes", () => {
   const copied = () => copyAt(join(own, "issue-7-1"));
+
+  it("has one such name, also when it had another", async () => {
+    const [id, other] = [`.kept-${"0".repeat(36)}`, /^issue-7-1\.kept-[0-9a-f-]{36}$/];
+    const copy = await copyAt(join(own, `issue-7-1${id}`));
+    let looked = "";
+    const still = async (at: string) => {
+      looked = basename(at);
+      return false;
+    };
+    expect(await removeIf(copy, { in: own }, still)).toBe(false);
+    expect(looked).toMatch(other);
+    expect([looked === basename(copy), await readdir(own)]).toEqual([false, [basename(copy)]]);
+  });
 
   it("goes when it is what it was, looked at under a name nothing deletes by itself", async () => {
     const copy = await copied();

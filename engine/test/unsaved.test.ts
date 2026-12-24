@@ -1,13 +1,15 @@
 // What a run's copy holds that is nowhere else (unsaved.ts), on real git: a copy is only deleted when
 // this finds nothing, so it is tried with every way work can be left in one, and with what an agent
 // could do to its git folder to hide work or to have the engine run something.
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { LATER } from "../../test-support/cleanup-world.ts";
+import { deepFolders } from "../../test-support/deep.ts";
 import { commitFiles, gitIn, type RunClone, runClone } from "../../test-support/run-clone.ts";
 import { withoutMentions } from "../src/conductor/commit-words.ts";
+import { removeAll } from "../src/conductor/delete.ts";
 import { harvest, pushIncoming, saveWork } from "../src/conductor/isolation.ts";
 import { makeRoom, unsavedIn, unsavedInMirror } from "../src/conductor/unsaved.ts";
 
@@ -34,6 +36,10 @@ const onGithub = (commit: string, ref: string) =>
   gitIn(run.origin, "fetch", "-q", run.clone.dir, `+${commit}:${ref}`);
 const put = (name: string, text = "new\n") => writeFile(join(run.clone.dir, name), text);
 const git = (...args: string[]) => gitIn(run.clone.dir, ...args);
+
+/** What a question says of a work tree made from the copy. */
+const needs = (at: string) =>
+  `1 work tree that stops working without it (${at.replace(run.dir, realpathSync(run.dir))})`;
 
 /** Pushes the run's branch, as the engine does. */
 async function push() {
@@ -124,7 +130,51 @@ describe("a copy", HEAVY, () => {
     git("worktree", "add", "-q", "--detach", join(run.dir, "beside"));
     await commitFiles(join(run.dir, "beside"), [["b.md", "b\n"]]);
     gitIn(join(run.dir, "beside"), "reset", "-q", "--hard", "HEAD~1");
+    expect(await look()).toBe(`2 commits and ${needs(join(run.dir, "beside"))}`);
+    // It was deleted, and git still keeps the log of what was there.
+    await rm(join(run.dir, "beside"), { recursive: true });
     expect(await look()).toBe("2 commits");
+  });
+
+  it("holds the git folder of a work tree made from it, wherever that is, and what only that has", async () => {
+    const beside = join(run.dir, "beside");
+    git("worktree", "add", "-q", "--detach", beside);
+    expect(await look()).toBe(needs(beside));
+    await writeFile(join(beside, "staged.md"), "staged\n");
+    gitIn(beside, "add", "staged.md");
+    await rm(join(beside, "staged.md"));
+    const staged = `1 changed or new file (staged.md) and ${needs(beside)}`;
+    expect(await look()).toBe(staged);
+    const before = await print();
+    await writeFile(join(beside, "staged.md"), "other\n");
+    gitIn(beside, "add", "staged.md");
+    expect([await look(), (await print()) === before]).toEqual([staged, false]);
+    gitIn(beside, "commit", "-qm", "On no branch");
+    await rm(join(run.clone.dir, ".git/worktrees/beside/logs"), { recursive: true });
+    expect(await look()).toBe(`1 commit and ${needs(beside)}`);
+    await rm(beside, { recursive: true });
+    expect(await look()).toBe("1 commit"); // which only its HEAD names
+    git("worktree", "prune");
+    expect(await look()).toBeNull();
+  });
+
+  it("holds a work tree in it once, by the same print when it was given another name", async () => {
+    git("worktree", "add", "-q", "--detach", join(run.clone.dir, "node_modules/one"));
+    git("worktree", "add", "-q", "--detach", join(run.clone.dir, "trees/two"));
+    const what = "2 work trees that stop working without it (node_modules/one, trees/two)";
+    const before = await print();
+    expect(await look()).toBe(what);
+    const at = (worktree: string) => {
+      const attempt = { ...run.attempt, worktree };
+      return unsavedIn({ places: places(), attempt, env: process.env, prs: [PR], saved: false });
+    };
+    // Where /tmp is a link, as on a Mac, git says where they really are.
+    await symlink(join(run.dir, "work"), join(run.dir, "linked"));
+    expect(await at(join(run.dir, "linked", "run"))).toEqual({ what, print: before });
+    const aside = join(run.dir, "work", "aside");
+    await rename(run.clone.dir, aside);
+    expect(await at(aside)).toEqual({ what, print: before });
+    await rename(aside, run.clone.dir);
   });
 
   it("holds changed, deleted, staged and new files, but none that is made again", async () => {
@@ -248,6 +298,45 @@ describe("a copy", HEAVY, () => {
     },
   );
 
+  it("holds a folder whose path is too long to look into, which git passes over", async () => {
+    await deepFolders(run.clone.dir, 45, 120);
+    const said = await look();
+    await removeAll(join(run.clone.dir, "d".repeat(120)), { in: run.clone.dir }); // rm can't
+    expect(said).toMatch(/^1 folder iStack can't open \(d+…; deleting it also deletes/);
+  });
+
+  it.skipIf(process.platform === "darwin")(
+    "is kept when git couldn't look into a folder that iStack can't even name",
+    async () => {
+      const [folder, odd] = ["a", "caf\xe9"].map((name) =>
+        Buffer.from(join(run.clone.dir, name), "latin1"),
+      ) as [Buffer, Buffer];
+      await mkdir(folder);
+      await deepFolders(String(folder), 45, 120);
+      await rename(folder, odd);
+      const said = await look();
+      await rename(odd, folder);
+      await removeAll(String(folder), { in: run.clone.dir });
+      expect(said).toBe("work iStack can't list, because git can't read all of it");
+    },
+  );
+
+  it("holds nothing for an ignore list that git won't read, as it is a link", async () => {
+    await writeFile(join(run.clone.dir, "rules"), "*.log\n");
+    await symlink("rules", join(run.clone.dir, ".gitignore"));
+    git("add", ".");
+    git("commit", "-qm", "Rules");
+    await push();
+    expect(await look()).toBeNull();
+    await put("a.log");
+    expect(await look()).toBe("1 changed or new file (a.log)");
+  });
+
+  it("holds a file called as packages are", async () => {
+    await put("node_modules", "mine\n");
+    expect(await look()).toBe("1 changed or new file (node_modules)");
+  });
+
   it("holds a tag GitHub doesn't have, for its message or for the file it is on", async () => {
     git("tag", "just-a-name");
     expect(await look()).toBeNull(); // as a branch is
@@ -270,6 +359,10 @@ describe("a copy", HEAVY, () => {
     await commitFiles(beside, [["b.md", "b\n"]]);
     git("fetch", "-q", beside, "HEAD");
     expect(await look()).toBe("1 commit");
+    // A tag's message, on a commit GitHub has.
+    gitIn(beside, "tag", "-am", "What I found out", "found", run.clone.base);
+    git("fetch", "-q", "--no-tags", beside, "refs/tags/found");
+    expect(await look()).toBe("1 tag");
   });
 
   it("holds the changes an unfinished rebase or merge set aside, and is asked about for itself", async () => {
@@ -285,13 +378,17 @@ describe("a copy", HEAVY, () => {
       const stops = 'sequence.editor=f() { echo break >"$1"; }; f';
       gitIn(dir, "-c", stops, "rebase", "-q", "-i", "--autostash", "HEAD~1");
       expect(gitIn(dir, "status", "--porcelain")).toBe("");
-      expect(await look()).toBe(`${stashes} and an unfinished rebase`);
+      const tree = needs(beside);
+      expect(await look()).toBe(`${stashes}, an unfinished rebase and ${tree}`);
     }
     git("rebase", "--abort");
     gitIn(beside, "rebase", "--abort");
     for (const dir of [run.clone.dir, beside]) gitIn(dir, "checkout", "-q", "a.md");
     git("reflog", "expire", "--expire=now", "--all");
+    git("worktree", "remove", beside);
     expect(await look()).toBeNull();
+    git("bisect", "start");
+    expect(await look()).toBe("an unfinished bisect");
   });
 
   it("is asked about while a merge, a revert or a cherry-pick in it isn't finished", async () => {
@@ -419,6 +516,103 @@ describe("a copy", HEAVY, () => {
 describe("a copy an agent tampered with", HEAVY, () => {
   const inGit = (name: string) => join(run.clone.dir, ".git", name);
   const odd = (why: string) => `work iStack can't list, because ${why}`;
+  const theirs = (path: string) => odd(`its git folder holds what git didn't put there (${path})`);
+
+  it("is kept for anything in its git folder that git didn't put there", async () => {
+    git("init", "-q", "--bare", inGit("moved"));
+    expect(await look()).toBe(theirs(".git/moved"));
+    const before = await print();
+    await writeFile(inGit("moved/notes"), "x\n");
+    expect(await print()).not.toBe(before);
+    await rm(inGit("moved"), { recursive: true });
+    for (const path of [
+      ...["notes.md", "hooks/pre-commit", "info/plan.md", "objects/work.md", "worktrees/plan.md"],
+      ...["refs/plan.md", "refs/heads/plan.md", "HEAD.lock", "refs/heads/mine.lock"],
+    ]) {
+      await mkdir(dirname(inGit(path)), { recursive: true });
+      await writeFile(inGit(path), "mine\n");
+      expect(await look()).toBe(theirs(`.git/${path}`));
+      await rm(inGit(path));
+    }
+    await writeFile(inGit("logs/plan.md"), "mine\n");
+    expect(await look()).toBe(odd("its history was changed"));
+    await rm(inGit("logs/plan.md"));
+    expect(await look()).toBeNull();
+  });
+
+  it("is kept for a work tree made in its git folder, and one beside it is named too", async () => {
+    git("worktree", "add", "-q", "-b", "wt", inGit("my-tree"));
+    expect(await look()).toBe(`${theirs(".git/my-tree")}, and ${needs(".git/my-tree")}`);
+    git("worktree", "remove", inGit("my-tree"));
+    git("branch", "-qD", "wt");
+    const beside = join(run.dir, "beside");
+    git("worktree", "add", "-q", "--detach", beside);
+    git("config", "user.name", "Me");
+    expect(await look()).toBe(`${odd("its git settings were changed")}, and ${needs(beside)}`);
+  });
+
+  it("holds nothing with all that git itself puts there", async () => {
+    await commitFiles(run.clone.dir, [
+      ["a.md", "a\n"],
+      ["b.md", "b\n"],
+    ]);
+    git("commit", "-q", "--amend", "-m", "Both");
+    git("tag", "one");
+    for (const name of ["b", "c"]) git("branch", name);
+    await push();
+    onGithub(git("rev-parse", "HEAD@{1}"), "refs/heads/amended");
+    git("notes", "add", "-m", "x");
+    onGithub("refs/notes/commits", "refs/heads/notes");
+    git("fetch", "-q", run.origin, "HEAD");
+    git("switch", "-q", "b");
+    git("merge", "-q", "--no-ff", "-m", "Merge", "HEAD~1");
+    git("rebase", "-q", "--force-rebase", "HEAD~1");
+    git("reset", "-q", "--hard", "c");
+    git("commit-graph", "write", "--reachable");
+    git("gc", "-q");
+    git("multi-pack-index", "write");
+    git("worktree", "add", "-q", join(run.dir, "beside"), "c");
+    await rm(join(run.dir, "beside"), { recursive: true });
+    git("log", "-g", "--format=%H", "b")
+      .split("\n")
+      .forEach((one, i) => {
+        onGithub(one, `refs/heads/was-${i}`);
+      });
+    expect(await look()).toBeNull();
+  });
+
+  it("is told apart as one that can't be opened, itself or its git folder", async () => {
+    await chmod(inGit(""), 0);
+    const shut = `1 folder iStack can't open (.git; ${LATER})`;
+    expect(await look()).toBe(`${odd("its git folder can't be opened")}, and ${shut}`);
+    await chmod(inGit(""), 0o700);
+    await chmod(run.clone.dir, 0);
+    expect(await look()).toBe(`${odd("it can't be opened")}, and ${LATER}`);
+    await chmod(run.clone.dir, 0o700);
+    expect(await look()).toBeNull();
+  });
+
+  it("says that a yes to one it can't list covers a folder it can't open", async () => {
+    await mkdir(join(run.clone.dir, "notes"));
+    await put("notes/plan.md");
+    git("config", "user.name", "Me");
+    await chmod(join(run.clone.dir, "notes"), 0o300);
+    const shut = `1 folder iStack can't open (notes; ${LATER})`;
+    expect(await look()).toBe(`${odd("its git settings were changed")}, and ${shut}`);
+    await chmod(join(run.clone.dir, "notes"), 0o700);
+  });
+
+  it("is kept when one of its refs is on a commit that can't be read", async () => {
+    const tip = await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
+    git("branch", "mine");
+    git("reset", "-q", "--hard", "HEAD~1");
+    git("reflog", "expire", "--expire=now", "--all");
+    await rm(inGit("ORIG_HEAD"));
+    expect(await look()).toBe("1 commit");
+    const object = inGit(`objects/${tip.slice(0, 2)}/${tip.slice(2)}`);
+    await rm(object);
+    expect(await look()).toBe(odd("its commits can't be read"));
+  });
 
   it("runs nothing of its own, and is kept", async () => {
     const ran = join(run.dir, "ran");
@@ -456,16 +650,15 @@ describe("a copy an agent tampered with", HEAVY, () => {
   it("is kept when git may not read all of its git folder, and would say nothing of it", async () => {
     await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
     const object = git("rev-parse", "HEAD");
+    const shut = `, and 1 folder iStack can't open (.git/logs; ${LATER})`;
     const parts = [
-      ["logs", 0o700],
-      [`objects/${object.slice(0, 2)}/${object.slice(2)}`, 0o400],
+      ["logs", 0o700, shut],
+      [`objects/${object.slice(0, 2)}/${object.slice(2)}`, 0o400, ""],
     ] as const;
     git("reset", "-q", "--hard", "HEAD~");
-    for (const [name, mode] of parts) {
+    for (const [name, mode, more] of parts) {
       await chmod(join(run.clone.dir, ".git", name), 0);
-      expect(await look()).toBe(
-        "work iStack can't list, because not all of its git folder can be read",
-      );
+      expect(await look()).toBe(`${odd("not all of its git folder can be read")}${more}`);
       await chmod(join(run.clone.dir, ".git", name), mode);
     }
     expect(await look()).toBe("1 commit");
@@ -598,6 +791,17 @@ describe("what is at a new run's path", HEAVY, () => {
         await lose(".git/logs");
       },
     ],
+    [
+      "a commit that only a pack has",
+      async () => {
+        const mine = git("commit-tree", "-m", "Mine", "HEAD^{tree}");
+        git("repack", "-qadk");
+        expect(git("cat-file", "-t", mine)).toBe("commit");
+        await writeFile(join(run.clone.dir, ".git/config"), "");
+        await lose(".git/HEAD");
+      },
+    ],
+    ["a hook", () => put(".git/hooks/pre-push", "mine\n")],
     ["a git folder not all of which can be read", () => chmod(join(run.clone.dir, ".git/refs"), 0)],
     [
       "a link for a git folder",

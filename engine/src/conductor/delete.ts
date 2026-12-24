@@ -42,7 +42,8 @@ export const nameOf = (name: string) => GONE.exec(name)?.[1] ?? name;
  * is its name before. Nothing deletes one unasked, so an engine that is stopped meanwhile loses nothing.
  */
 export const ASIDE = /^(.+)\.kept-[0-9a-f-]{36}$/;
-export const asideOf = (path: string) => `${path}.kept-${randomUUID()}`;
+/** Such a name for what is at `path`: another one, and never two, for what has one already. */
+export const asideOf = (path: string) => `${ASIDE.exec(path)?.[1] ?? path}.kept-${randomUUID()}`;
 
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 const orNull = (error: unknown) => {
@@ -88,11 +89,20 @@ const reason = ({ message }: Error) => /^\w+: ([^,]+),/.exec(message)?.[1] ?? me
 
 const failed = (path: string, why: string) => new Error(`couldn't delete ${path}: ${why}`);
 
-/** Gives a folder another name; on a Mac, a flag on the folder itself can keep it from that. */
+/** What on a Mac takes off a folder the flags and the access list that keep it from another name. */
+const FREES = [
+  ["/usr/bin/chflags", "-h", "nouchg,nouappnd"],
+  // With `-h` it leaves a folder's list as it is. So never on a link: no agent can put one here (isolation.ts).
+  ["/bin/chmod", "-N"],
+] as const;
+
+/** Gives a folder another name; on a Mac, a flag or an access list on the folder itself can keep it from that. */
 const renamed = (from: string, to: string) =>
   rename(from, to).catch(async (error) => {
-    if (process.platform !== "darwin" || error.code !== "EPERM") throw error;
-    await promisify(execFile)("/usr/bin/chflags", ["-h", "nouchg,nouappnd", from]).catch(() => {});
+    if (process.platform !== "darwin" || !["EPERM", "EACCES"].includes(error.code)) throw error;
+    if (!(await isFolder(from))) throw error;
+    for (const [tool, ...args] of FREES)
+      await promisify(execFile)(tool, [...args, from]).catch(() => {});
     await rename(from, to);
   });
 

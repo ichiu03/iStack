@@ -41,7 +41,7 @@ process calls the engine.
   part on it), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
   made safe to show), `delete.ts` with its child `delete-child.ts` (the one way a copy, or any folder agents' code wrote in, is deleted),
-  `unsaved.ts` with `fingerprint.ts` (what a copy holds that isn't on GitHub), `cleanup.ts` (`Cleanups`: the watch that deletes what a finished ticket left),
+  `unsaved.ts` with `git-folder.ts` and `fingerprint.ts` (what a copy holds that isn't on GitHub; what is in its git folder that git didn't put there), `cleanup.ts` (`Cleanups`: the watch that deletes what a finished ticket left),
   `traces.ts` (where its runs' things are), `cleanup-rows.ts` (its `left_copies`, `left_saved` and
   `cleanup_failures` tables), `leftovers.ts` ("Clean up old leftovers"), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
   part on the two pstack skills every run follows), `public-text.ts` (a PR's text made public),
@@ -1674,12 +1674,23 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
     message, or is on a file), unless GitHub has that very tag. The mirror's branches count for nothing, as
     one may have been deleted on GitHub since. A commit whose message the engine reworded before it pushed it
     (`withoutMentions`) is known by the id that gives it (`madeAgain`).
+  - A copy goes unasked only when all of it was read and each part is known to be harmless. An error, a name
+    nobody knows or a part that wasn't looked at counts as something. That holds for its git folder too
+    (`git-folder.ts`): with any file there that git doesn't make (a hook that isn't a sample, a work tree, a
+    repository or notes put in `.git`, a `.lock`), or a line in a ref or a log that isn't git's, it can't be
+    listed, and is asked about as a whole. So is one of which git says that it passed over something iStack
+    hasn't found shut itself (`#checkPassedOver`). Known limits: an object that nothing in the copy names (a
+    stash that was dropped, a file staged and then staged anew) goes unasked, as git too takes it for thrown
+    away; so does what is in `.git/info/exclude`, in `COMMIT_EDITMSG` and in a sample hook.
+  - a work tree made from it (`git worktree add`) that is still there, wherever it is: without the copy it is
+    no repository any more. The question says where. Of one that is gone, what only its git folder has counts:
+    its commits and what was staged.
   - a changed, staged, deleted or new file, and an ignored one, unless its folder or name is one that an
     install, a build or a test run makes again (`MADE_AGAIN`).
-  - a folder that can't be read and entered, outside `node_modules`: git passes over it with a warning that
+  - a folder that can't be read and entered, or whose path is too long for the system, outside `node_modules`: git passes over it with a warning that
     nobody sees (`shutBelow`). It is held by its name, mode and time of change, as what is in it can't be
     told: a yes to deleting it also covers what changes further inside it after that, and the question says
-    so. With something shut in its git folder, the copy as a whole can't be checked, and is kept.
+    so, also when the copy as a whole can't be listed. With something shut in its git folder, that can't be.
   - another repository inside it, outside `node_modules`, whatever that holds; also a submodule's folder with
     anything in it, of which git says nothing, and what git keeps of one in `.git/modules`, which stays there
     with its commits when the submodule is taken out.
@@ -1688,9 +1699,11 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   - As a run ends, work saved in the mirror counts as kept; once that goes too, it doesn't. The clone is read
     through a throwaway repo, with none of its config, hooks or filters. What can't be read counts as work,
     but for a clone its engine was killed while making (`isHalfMade`): one with no file in it yet, in which no
-    agent began, and nothing in its git folder that a clone doesn't begin with, such as a commit by hand. One
+    agent began, and nothing in its git folder that a clone doesn't begin with: every object in it is the
+    mirror's. One
     killed as its files were being written is kept. When GitHub can't be reached, the clone stays, unasked,
-    for ten minutes.
+    and is looked at again every ten minutes. The log says so once, and after a day its ticket does (an engine
+    that starts anew counts from then).
   - A cloud run's agent worked elsewhere: the engine moves the clone's branch on (`takeIn`) and never its
     files. They are compared with the commit the clone was made at, which its index still is, so what is in
     its commits isn't called changed.
@@ -1699,7 +1712,7 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   `print`, a hash of the commits' ids and of each file's path, size and content. A yes is only to that:
   another print is refused (409), and a clone that changed after the yes is asked about again. Right before
   any copy is deleted it gets another name (`<name>.kept-<uuid>`) and is looked at once more there
-  (`removeIf`): with anything new in it, it gets its name back and stays. An engine killed in that moment
+  (`removeIf`): with anything new in it, it gets its name back and stays. No other look moves a copy. An engine killed in that moment
   leaves it under that name, which nothing deletes unasked. One that is kept is never asked about again. The
   question is asked once, not at each look.
 - A ticket whose issue closed while it waited is `new` again and off the board, but not while something is
@@ -1723,12 +1736,14 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   loses its flags and access lists, and so does the folder it is in, and it is tried once more: never through
   a link, never the folder that what is deleted is in, and never a file with a second name (a hard link),
   which may be the user's. That one stays, and the delete is told as failed. The tests play those two tools;
-  no test sets a real flag or access list.
+  no test sets a real flag or access list. What the folder that goes has itself is taken off before it gets
+  another name. Lists further inside (`deny list` on a folder, one on a file at mode 000) were seen to stay on
+  a real Mac: `chmod -h -N` leaves them, and without `-h` it could follow a link. The delete is then told as failed.
 - A new run never deletes what is at its clone's path unchecked (`makeRoom`, before there is any work that
   could delete it, on the Mac or in the cloud): what holds something, or can't be checked, is moved to
   `<name>.kept-<uuid>`, the run's log says so, and only "Clean up old leftovers" lists it. A cloud run's copy
-  goes through the same check as the run moves to the Mac, and as an engine drops a run it couldn't take up;
-  only a copy that this very start made, and no agent worked in, goes unchecked. An engine that takes a cloud
+  goes through the same check as the run moves to the Mac, and as an engine drops a run it couldn't take up.
+  So does one of a run that never started: somebody may have saved a file in it meanwhile. An engine that takes a cloud
   run over makes its clone anew the same way, but while GitHub can't be asked it waits and moves nothing.
 - What a run showed ("Proof on the real app") is neither listed as a leftover nor deleted by the watch while a
   run or a ticket's page may need it:
@@ -1769,7 +1784,12 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   since the list stays. It has nothing of Alfred's: rough versions (`~/.istack/rough`), asks for them
   (`rough-asked/`) and the folders he works in are neither listed nor deleted, by this or the watch. It has
   nothing of an open run, of a run another store may know that is newer than a day, or outside iStack's
-  folders. A Mac's simulators are listed (`xcrun simctl`), never deleted.
+  folders. Try-it copies of before they said whose they are (`try-` and six letters, with `clone` and
+  `app.log` in them) are listed after a day and need a tick.
+- Two stores in one folder share `work/` and `runs/`, where a copy and a log are called by ticket and try
+  alone. So with two iStacks on one repo and their databases in one folder, the watch of one can take what a
+  live run of the other has there. Give each its own folder (`ISTACK_DB`).
+- A Mac's simulators are listed (`xcrun simctl`), never deleted.
 
 ## Proof on the real app
 Before it hands in, a run shows that its work works: on iStack's own window with sample data, or, with nothing

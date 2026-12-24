@@ -4,7 +4,17 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -191,6 +201,7 @@ describe("a ticket whose PR has merged", RUNS, () => {
     await w.waitingProofs(1);
     const desk = w.logOf().replace(/log$/, "desk");
     await mkdir(join(desk, "in/room"), { recursive: true });
+    await writeFile(join(desk, "in/mark"), ""); // as the app's opener does first
     vi.mocked(endLeft).mockResolvedValueOnce("Something of it still runs");
     await look();
     expect([existsSync(desk), failure()]).toEqual([true, "Something of it still runs"]);
@@ -417,6 +428,21 @@ describe("a ticket whose issue is closed", RUNS, () => {
     expect(saved()).toBe(true);
     expect(x.read((store) => store.savedBy({ ...KEY, attempt: 1 }))).toBeDefined();
   });
+
+  it("keeps the saved work the user gave up for a run that starts as that is looked at", async () => {
+    closed();
+    await look();
+    expect(answer("delete")).toBe(true);
+    const { savedOnly } = x.runner;
+    vi.spyOn(x.runner, "savedOnly").mockImplementationOnce(async (ticket) => {
+      const held = await savedOnly.call(x.runner, ticket);
+      setGithub("open");
+      return held;
+    });
+    await look();
+    expect([saved(), vi.mocked(x.runner.savedOnly).mock.calls.length]).toEqual([true, 1]);
+    expect(x.read((store) => store.savedBy({ ...KEY, attempt: 1 }))).toBeDefined();
+  });
 });
 
 describe("a copy that holds something nowhere else", RUNS, () => {
@@ -451,6 +477,17 @@ describe("a copy that holds something nowhere else", RUNS, () => {
     await newCleanups().look();
     expect(existsSync(w.copyOf())).toBe(true); // also once it holds nothing
     expect(w.answer("delete")).toBe(false);
+  });
+
+  it("is never moved by a look while its question is open, also once the ticket is over", async () => {
+    // Giving anything in a folder another name changes when the folder was last changed.
+    const moved = async () => (await stat(dirname(w.copyOf()), { bigint: true })).mtimeNs;
+    const before = await moved();
+    await look();
+    merged7();
+    await look();
+    await newCleanups().look();
+    expect([w.kept().length, await moved()]).toEqual([1, before]);
   });
 
   it("goes when the user gives it up", async () => {
@@ -659,6 +696,30 @@ describe("a copy an ended run left", RUNS, () => {
     expect(existsSync(w.copyOf())).toBe(true);
     expect(w.kept()).toEqual([]);
     expect(logged.mock.calls.join()).toMatch(/couldn't check .*issue-7-1, so it stays/);
+  });
+
+  it("that can't be checked is said once, and on its ticket after a day", async () => {
+    await w.twoRuns();
+    await w.cleanCopy();
+    const online = await w.offline();
+    const cleanups = newCleanups();
+    let at = Date.now();
+    vi.spyOn(x.runner, "now").mockImplementation(() => new Date(at));
+    const said = () =>
+      logged.mock.calls.filter(([text]: string[]) => /couldn't check/.test(text)).length;
+    for (const hours of [0, 1, 22]) {
+      at += hours * 60 * 60_000;
+      await cleanups.look();
+      expect([said(), failure()]).toEqual([1, undefined]);
+    }
+    at += 60 * 60_000;
+    await cleanups.look();
+    const why = /^for a day iStack couldn't check .*issue-7-1, so it stays: /;
+    expect([said(), failure()]).toEqual([1, expect.stringMatching(why)]);
+    await online();
+    at += 60 * 60_000 + 1;
+    await cleanups.look();
+    expect([existsSync(w.copyOf()), failure()]).toEqual([false, undefined]);
   });
 
   it("goes as a link when an agent put one in its place, and what that names stays", async () => {

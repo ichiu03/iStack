@@ -9,9 +9,12 @@ import { expect, IDS, LOOKS, REPO, type Shown, TICKETS, test } from "./window.ts
 /** The engine looks after itself this often, so what the user gave up goes within that. */
 const WITHIN = { timeout: 45_000 };
 
-const copyOf = (s: Shown, attempt: number) =>
-  s.store((store) => store.attempts(REPO, 21).find((run) => run.attempt === attempt))?.worktree ??
-  "";
+/** Where the copy of a try is; the try has to have begun. */
+function copyOf(s: Shown, attempt: number): string {
+  const run = s.store((store) => store.attempts(REPO, 21).find((one) => one.attempt === attempt));
+  if (!run) throw new Error(`try ${attempt} hasn't begun`);
+  return run.worktree;
+}
 const question = (s: Shown, attempt: number) => s.option(IDS.copy, String(attempt));
 const say = (s: Shown, attempt: number, choice: string) =>
   question(s, attempt).locator(s.option(IDS.copyChoice, choice)).click();
@@ -39,10 +42,12 @@ for (const look of LOOKS) {
         },
       );
       await expect(s.cardIn("needs_yes", 21)).toBeVisible(WITHIN);
+      // Try 1 asks as soon as it ends, before try 2 has begun and has a copy at all.
+      const second = "the copy that try 2 worked in holds";
+      await expect(question(s, 2)).toContainText(second, WITHIN);
       const [kept, given] = [copyOf(s, 1), copyOf(s, 2)];
       expect([existsSync(kept), existsSync(given)]).toEqual([true, true]);
       await question(s, 2).scrollIntoViewIfNeeded();
-      await expect(question(s, 2)).toContainText("the copy that try 2 worked in holds");
       await readable(s, "copy-asked");
 
       await say(s, 1, "keep");

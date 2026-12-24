@@ -15,8 +15,8 @@ import { deadTries, removeTry } from "../try/owner.ts";
 import { nameOf, type Place, remove, removeIf, type Still } from "./delete.ts";
 import type { Runner } from "./run.ts";
 import { inStore } from "./store.ts";
-import { type CopyFound, copiesIn } from "./traces.ts";
-import { type Held, printOfAll } from "./unsaved.ts";
+import { type CopyFound, copiesIn, isThere } from "./traces.ts";
+import { type Held, printOfAll, unseenIn } from "./unsaved.ts";
 
 export interface LeftoversDeps {
   /** Its store, folders and gh say what there is. */
@@ -32,6 +32,11 @@ export const OLD_MS = 24 * 60 * 60_000;
 
 /** Temp folders of reviews and checks, as `mkdtemp` names them. Never the pages of a try, which stay. */
 const TEMP = /^istack-(?:review|reviewer|done-check)-\w{6}$/;
+/** Try-it copies of before they said whose they are (try/owner.ts), as `mkdtemp` named them, */
+const OLD_TRY = /^try-\w{6}$/;
+/** and what one always had, which no other folder of that name has. */
+const OF_TRY = ["clone", "app.log"];
+
 /** Something of iStack's that may be deleted, and how. */
 interface Candidate {
   path: string;
@@ -131,6 +136,25 @@ class Scan {
     return found;
   }
 
+  /** Try-it copies of an iStack before this one. Nobody can say what became of them, so each needs a yes. */
+  async #oldTries(): Promise<Candidate[]> {
+    const place = { in: this.#temp, named: OLD_TRY };
+    const found: Candidate[] = [];
+    for (const path of await matching(place)) {
+      const its = await Promise.all(OF_TRY.map((name) => isThere(join(path, name))));
+      if (!its.every(Boolean) || !(await this.#isOver(undefined, path))) continue;
+      found.push({
+        ...{ path, what: "An old copy to try a pull request in" },
+        holds: async (at) => ({
+          what: "what you may have changed in it by hand",
+          print: await printOfAll(at),
+        }),
+        delete: (still) => removeIf(path, place, still),
+      });
+    }
+    return found;
+  }
+
   async candidates(): Promise<Candidate[]> {
     const copies = await copiesIn(this.#places);
     const temp = this.#temp;
@@ -145,6 +169,7 @@ class Scan {
       ...(await Promise.all(copies.map((copy) => this.#copy(copy)))).flat(),
       ...(await this.#reviewTemps()),
       ...tries,
+      ...(await this.#oldTries()),
     ];
   }
 }
@@ -163,7 +188,8 @@ async function lookAt({ holds }: Candidate, at: string) {
     const held = (await holds?.(at)) ?? null;
     return { state: held ? ("unsaved" as const) : ("clean" as const), held };
   } catch {
-    return { state: "unknown" as const, held: null, print: await printOfAll(at) };
+    const [what, print] = [await unseenIn(at), await printOfAll(at)];
+    return { state: "unknown" as const, held: what === null ? null : { what, print }, print };
   }
 }
 

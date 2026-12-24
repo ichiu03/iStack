@@ -71,17 +71,22 @@ export async function git(
   env: NodeJS.ProcessEnv,
   timeoutMs = 120_000,
   signal?: AbortSignal,
+  heard?: (said: string) => void,
 ) {
-  return (await gitBytes(args, env, timeoutMs, undefined, signal)).toString("utf8");
+  return (await gitBytes(args, env, timeoutMs, undefined, signal, heard)).toString("utf8");
 }
 
-/** As git, with `input` on its stdin, answering stdout's bytes. `signal` kills its process group. */
+/**
+ * As git, with `input` on its stdin, answering stdout's bytes. `signal` kills its process group. `heard`
+ * gets what a git that succeeded said beside its answer, such as what it couldn't read and passed over.
+ */
 export function gitBytes(
   args: string[],
   env: NodeJS.ProcessEnv,
   timeoutMs = 120_000,
   input?: string | Buffer,
   signal?: AbortSignal,
+  heard?: (said: string) => void,
 ): Promise<Buffer> {
   signal?.throwIfAborted();
   const what = args.find((arg) => /^[a-z][a-z-]*$/.test(arg) && arg !== "-C") ?? "git";
@@ -111,7 +116,7 @@ export function gitBytes(
       else out.push(chunk);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      err = `${err}${chunk}`.slice(-4000);
+      err = `${err}${chunk}`.slice(heard ? -1024 * 1024 : -4000);
     });
     child.once("error", reject);
     child.once("close", (code) => {
@@ -119,8 +124,10 @@ export function gitBytes(
       signal?.removeEventListener("abort", kill);
       const lines = err.split("\n").filter((line) => line.trim() && !line.startsWith("hint:"));
       const last = lines.slice(-3).join(" / ");
-      if (code === 0) resolve(Buffer.concat(out));
-      else reject(new Error(`git ${what} failed${last ? `: ${last}` : ""}`));
+      if (code === 0) {
+        heard?.(err);
+        resolve(Buffer.concat(out));
+      } else reject(new Error(`git ${what} failed${last ? `: ${last}` : ""}`));
     });
   });
 }
@@ -340,7 +347,10 @@ async function findAll(dir: string, test: string[]): Promise<string[]> {
       out += chunk;
     });
     find.once("error", reject);
-    find.once("close", () => resolve(out));
+    // It fails for a folder it may not open, too, and has found the rest then.
+    find.once("close", (_, signal) =>
+      signal ? reject(new Error(`find was stopped (${signal})`)) : resolve(out),
+    );
   });
   const paths = found.split("\0").filter(Boolean);
   return paths.map((path) => relative(dir, path));
@@ -510,6 +520,7 @@ export async function fetchFrom(
   refspecs: string[],
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
+  heard?: (said: string) => void,
 ): Promise<void> {
   const safe = hardened(env);
   const fetch = ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
@@ -517,7 +528,7 @@ export async function fetchFrom(
   const pack = `--upload-pack=${await gitUploadPack(safe)} --strict --timeout=60`;
   const checked = ["-c", "transfer.fsckObjects=true"];
   const args = ["-C", mirror, ...SAFE, ...checked, ...fetch, ...quiet, pack];
-  await git([...args, gitDir, ...refspecs], safe, timeoutMs);
+  await git([...args, gitDir, ...refspecs], safe, timeoutMs, undefined, heard);
 }
 
 /** The ref a run's saved work stands on in the mirror (saveWork). */

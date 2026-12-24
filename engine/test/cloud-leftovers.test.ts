@@ -147,6 +147,12 @@ describe("the copy of a run in the cloud", SLOW, () => {
   );
 
   const mine = (name: string) => readFileSync(join(dirname(copyOf()), name, "by-hand.md"), "utf8");
+  /** The first try's copy, moved out of the second's way, is all that is left, with what was put in it. */
+  function keptAside() {
+    const [aside = "", ...more] = copies();
+    expect([aside, more]).toEqual([expect.stringMatching(/^issue-7-1\.kept-/), []]);
+    expect(mine(aside)).toBe("mine\n");
+  }
 
   it.each(TOUCHES)(
     "is kept with %s someone put in it when its job can't open what it was sent and the run moves to the Mac",
@@ -163,9 +169,7 @@ describe("the copy of a run in the cloud", SLOW, () => {
       expect(readFileSync(join(copy, "by-hand.md"), "utf8")).toBe("mine\n");
       await world.go();
       expect(world.attempts()).toMatchObject([{ outcome: "pr" }]);
-      const [aside = "", ...more] = copies();
-      expect([aside, more]).toEqual([expect.stringMatching(/^issue-7-1\.kept-/), []]);
-      expect(mine(aside)).toBe("mine\n");
+      keptAside();
     },
   );
 
@@ -188,6 +192,23 @@ describe("the copy of a run in the cloud", SLOW, () => {
       expect(all).toEqual(["issue-7-1", expect.stringMatching(/^issue-7-1\.kept-/)]);
       for (const name of all)
         expect(readFileSync(join(dirname(copy), name, "by-hand.md"), "utf8")).toBe("mine\n");
+    },
+  );
+
+  it.each(TOUCHES)(
+    "is kept with %s someone put in it while GitHub was asked to start it, and turned that down",
+    async (_, commands) => {
+      world = await cloudWorld({ plan: ["pr"] });
+      const copy = world.file(`work/${KEY.repo}/issue-7-1`);
+      world.faults.before = async (args) => {
+        if (!isAsk(args)) return;
+        touch(copy, commands);
+        throw ghFails("gh: Not Found (HTTP 404)");
+      };
+      await world.approve();
+      await world.go(2);
+      expect([world.runs().length, world.attempts()]).toMatchObject([0, [{ outcome: "pr" }]]);
+      keptAside();
     },
   );
 
