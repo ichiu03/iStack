@@ -295,11 +295,14 @@ export interface TicketStore
   /** Runs of `agent` that haven't ended. */
   runningCount(agent: string): number;
   /**
-   * Dollars of the attempts, reviews and Alfred's runs started at or after `since` (ISO): a running
-   * attempt's so far, and a running review's or Alfred's whole budget, as for one whose cost was
-   * never learned.
+   * Dollars of the attempts, reviews and Alfred's runs started at or after `since` (ISO), as the daily
+   * limit counts them: whatever still runs at its whole budget, an attempt's being `hard` times the
+   * one its brief states, or what it has spent when that is more. A review or a run of Alfred's whose
+   * cost was never learned stays at its budget.
    */
-  spentSince(since: string): number;
+  spentSince(since: string, hard?: number): number;
+  /** The part of `spentSince` that isn't spent: only set aside for what still runs. */
+  heldSince(since: string, hard?: number): number;
   /** The ticket's failed attempts since it was last requeued. */
   failedAttempts(repo: string, number: number): number;
   /**
@@ -462,11 +465,16 @@ export function openStore(file: string): TicketStore {
   const running = db.prepare(
     "SELECT count(*) AS n FROM attempts WHERE ended_at IS NULL AND agent = :agent",
   );
-  const spent = db.prepare(
-    `SELECT coalesce(sum(usd), 0) AS usd FROM (SELECT usd, started_at FROM attempts
-      UNION ALL SELECT usd, started_at FROM reviews
-      UNION ALL SELECT usd, started_at FROM alfred_runs) WHERE started_at >= :since`,
+  const left = "max(usd_budget * :hard - usd, 0)";
+  const day = db.prepare(
+    `SELECT coalesce(sum(spent), 0) AS spent, coalesce(sum(held), 0) AS held FROM (
+      SELECT usd AS spent, iif(ended_at IS NULL, ${left}, 0) AS held, started_at FROM attempts
+      UNION ALL SELECT usd - charge, charge, started_at FROM reviews
+      UNION ALL SELECT iif(ended_at IS NULL, 0, usd), iif(ended_at IS NULL, usd, 0), started_at
+        FROM alfred_runs) WHERE started_at >= :since`,
   );
+  const daySince = (since: string, hard = 1) =>
+    day.get({ since, hard }) as { spent: number; held: number };
   const failed = db.prepare(
     `SELECT * FROM attempts ${key} AND counted = 1 AND ${FAILED} ORDER BY attempt`,
   );
@@ -579,7 +587,11 @@ export function openStore(file: string): TicketStore {
     endAttempt: (at, how) =>
       Number(end.run({ ...keyOf(at), ...pick(how, ATTEMPT_END) }).changes) === 1,
     runningCount: (agent) => count(running.get({ agent })),
-    spentSince: (since) => (spent.get({ since }) as { usd: number }).usd,
+    spentSince(since, hard) {
+      const { spent, held } = daySince(since, hard);
+      return spent + held;
+    },
+    heldSince: (since, hard) => daySince(since, hard).held,
     failedAttempts: (repo, number) => failed.all({ repo, number }).length,
     failedTries: (repo, number) =>
       failed.all({ repo, number }).length +

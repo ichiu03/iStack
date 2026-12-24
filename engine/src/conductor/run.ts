@@ -34,6 +34,7 @@ import {
   type WorkerContext,
   type WorkerOutcome,
   type WorkerRun,
+  type WorkerUsage,
 } from "./worker.ts";
 import { WORKERS } from "./workers.ts";
 
@@ -103,6 +104,8 @@ interface Live {
   usd: number;
   /** `hard_multiplier` when the run started. */
   hard: number;
+  /** Its agent was started, so it may have cost something. */
+  worked: boolean;
   /** Why the supervisor stopped it, if it did. */
   stopped?: { outcome: StopOutcome; why: string };
   /** Its work is being handed in: too late for the user to stop it. */
@@ -253,7 +256,8 @@ export class Runner {
 
   #newLive(attempt: Attempt, title: string): Live {
     const over = Promise.withResolvers<void>();
-    return { attempt, title, usd: 0, hard: 1, started: Date.now(), over, drafts: [] };
+    const started = Date.now();
+    return { attempt, title, usd: 0, hard: 1, worked: false, started, over, drafts: [] };
   }
 
   /** Opens the run's log, private to the user. */
@@ -342,6 +346,7 @@ export class Runner {
       if (!live.stopped) {
         const work = this.#work(live, body);
         ({ ended } = await work.start());
+        live.worked = true;
         const { pid } = work;
         if (pid) this.#withStore((store) => store.setAttemptPid(keyOf(attempt), pid));
       }
@@ -514,7 +519,8 @@ export class Runner {
 
   /**
    * Records how the run ended, then moves the ticket on. The attempt's end is claimed first, in
-   * the store, so of two engines ending the same attempt only one writes its ledger row.
+   * the store, so of two engines ending the same attempt only one writes its ledger row. What it
+   * cost is written in that same step: until then all it set aside counts toward the daily limit.
    */
   async #end(live: Live, exit: Exit): Promise<void> {
     try {
@@ -536,8 +542,9 @@ export class Runner {
     await this.#keepConversation(live);
     const left = (await work?.discard()) ?? null;
     if (left) this.#write(live, `couldn't remove its clone: ${left}`);
+    const cost = await this.#cost(live, outcome);
     const ended_at = this.now().toISOString();
-    const end = { ...verdict, pr, usd: live.usd, ended_at };
+    const end = { ...verdict, pr, usd: cost.usd, ended_at };
     const claimed = this.#withStore((store) =>
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
@@ -547,8 +554,7 @@ export class Runner {
       }),
     );
     if (claimed) {
-      const usd = await this.#ledger(live, pr);
-      this.#withStore((store) => store.setAttemptUsd(keyOf(attempt), usd));
+      if (cost.used) await this.#ledger(live, pr, cost.used);
       await this.#settle(attempt, end);
     }
     const said = verdict.reason ? ` (${verdict.reason})` : "";
@@ -664,14 +670,33 @@ export class Runner {
   }
 
   /**
-   * Appends the run's ledger row, priced from the usage its adapter reports, and answers its
-   * dollars. A run with no usage (it never got going) gets no row, as `pnpm ledger record` does.
+   * What the run cost: its usage, priced. When that can't be learned (no transcript, or a model with
+   * no price) it gets no ledger row, as with `pnpm ledger record`, and costs what its agent says, else
+   * all it set aside: an unknown cost never makes room under the daily limit. One whose agent never
+   * started cost nothing.
    */
-  async #ledger(live: Live, pr: number | null): Promise<number> {
-    const { attempt } = live;
+  async #cost(live: Live, said: WorkerOutcome): Promise<{ usd: number; used?: WorkerUsage }> {
     try {
       if (!live.work) throw new Error("it never got as far as a worker");
       const used = await live.work.usage();
+      return { usd: used.usd, used };
+    } catch (error) {
+      const why = `no ledger row: ${message(error)}`;
+      if (!live.worked) {
+        this.#write(live, why);
+        return { usd: 0 };
+      }
+      const usd = said.usd ?? Math.max(live.attempt.usd_budget * live.hard, live.usd);
+      const what = said.usd === undefined ? "all it set aside" : "what its agent says it cost";
+      this.#write(live, `${why}; it counts at $${usd.toFixed(2)}, ${what}`);
+      return { usd };
+    }
+  }
+
+  /** Appends the run's ledger row, priced from the usage its adapter reports. */
+  async #ledger(live: Live, pr: number | null, used: WorkerUsage): Promise<void> {
+    const { attempt } = live;
+    try {
       const ticket = this.#withStore((store) => store.ticket(attempt.repo, attempt.number));
       const ended = this.now();
       const row: AttemptRow = {
@@ -697,10 +722,8 @@ export class Runner {
       };
       await appendLine(this.deps.ledgerFile, row);
       this.#write(live, `ledger: $${row.usd.toFixed(2)}, ${row.models.join(", ")}`);
-      return row.usd;
     } catch (error) {
       this.#write(live, `no ledger row: ${message(error)}`);
-      return live.usd;
     }
   }
 
@@ -752,15 +775,7 @@ export class Runner {
     for (const attempt of (noted ?? open).filter(still)) {
       if (await ownerRuns(attempt)) continue;
       taken += 1;
-      const earlier = await this.#earlier(attempt);
-      const live: Live = {
-        ...this.#newLive(attempt, ""),
-        usd: attempt.usd,
-        started: Date.parse(attempt.started_at),
-        stopped: { outcome: "orphaned", why: "the engine stopped or restarted mid-run" },
-        look: this.#withStore((store) => lookFor(store, attempt)),
-        resume: typeof earlier === "string" ? undefined : earlier,
-      };
+      const live = await this.#takenOver(attempt);
       const work = this.#work(live, "", true);
       await work.recover();
       await this.#openLog(live);
@@ -771,6 +786,25 @@ export class Runner {
       await this.#settle(attempt, attempt);
     }
     return taken;
+  }
+
+  /** An attempt of an engine that is gone as this one ends it. */
+  async #takenOver(attempt: Attempt): Promise<Live> {
+    const earlier = await this.#earlier(attempt);
+    const hard = await readRunLimits(this.deps.registryFile).then(
+      (limits) => limits.hard_multiplier,
+      () => 1, // its worker is stopped all the same
+    );
+    return {
+      ...this.#newLive(attempt, ""),
+      usd: attempt.usd,
+      hard,
+      worked: attempt.pid !== null || attempt.usd > 0,
+      started: Date.parse(attempt.started_at),
+      stopped: { outcome: "orphaned", why: "the engine stopped or restarted mid-run" },
+      look: this.#withStore((store) => lookFor(store, attempt)),
+      resume: typeof earlier === "string" ? undefined : earlier,
+    };
   }
 
   /** Every attempt the store has as not yet ended. */

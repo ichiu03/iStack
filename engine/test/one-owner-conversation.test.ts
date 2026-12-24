@@ -24,6 +24,8 @@ afterEach(async () => {
   await w.close();
 });
 
+const FLOW = { timeout: 60_000 };
+
 const flagOf = (args: string[], name: string) => args[args.indexOf(name) + 1];
 /** The settings' sandbox rules a call was given. */
 const sandboxOf = (args: string[]) =>
@@ -133,6 +135,16 @@ describe("what a run that goes on costs", { timeout: 60_000 }, () => {
     const limit = ({ args = [] as string[] } = {}) => flagOf(args, "--max-budget-usd");
     expect(limit(second)).toBe(limit((await w.calls())[0]));
     expect(w.attempts()[1]?.outcome).toBe("stopped"); // by the user, not by a limit the first one used up
+  });
+});
+
+describe("what a run that goes on costs when its own usage can't be read", FLOW, () => {
+  it("is what was set aside for it, not the whole conversation's cost", async () => {
+    await start("nothing", "limit");
+    await w.go(2);
+    const [, second] = w.attempts();
+    expect(second?.outcome).toBe("outside");
+    expect(second?.usd).toBe((second?.usd_budget ?? 0) * 1.5); // `hard_multiplier`
   });
 });
 

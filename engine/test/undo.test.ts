@@ -50,6 +50,14 @@ describe("who broke it", FLOW, () => {
     expect(await u.held()).toMatch(/^Pull request #107 broke main\. .* merges nothing else/);
   });
 
+  it("is the merge too when what failed is a job its check gathers, whose output is kept", async () => {
+    u = await undoWorld();
+    await u.merge107("part failure");
+    await u.look();
+    expect(u.row()?.state).toBe("broke");
+    expect(u.row()?.broke).toContain('The check "windows (2)" failed, at "Run pnpm e2e"');
+  });
+
   it("is nobody when it passes: the ticket stays merged and nothing is said", async () => {
     u = await undoWorld();
     await u.merge107("success");
@@ -75,6 +83,9 @@ describe("who broke it", FLOW, () => {
   it.each<[Check, string]>([
     ["cancelled", '"check" was cancelled'],
     ["timed_out", '"check" ran out of time'],
+    // GitHub says "failure" of the check that gathers the others.
+    ["part cancelled", '"windows (2)" was cancelled'],
+    ["part timed_out", '"windows (2)" ran out of time'],
   ])("isn't known when its check was %s: it says so and blames nothing", async (check, why) => {
     u = await undoWorld();
     await u.merge107(check);
@@ -90,7 +101,7 @@ describe("who broke it", FLOW, () => {
     nothingUndone();
   });
 
-  it.each<Check>(["cancelled", "timed_out"])(
+  it.each<Check>(["cancelled", "timed_out", "part cancelled"])(
     "isn't known when the check on the commit before it was %s",
     async (check) => {
       u = await undoWorld();

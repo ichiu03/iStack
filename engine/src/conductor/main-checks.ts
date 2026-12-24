@@ -14,7 +14,7 @@ export interface Checks {
   state: "green" | "red" | "pending" | "none" | "unknown";
   /** For `red` and `unknown`: which check, and how it ended, in plain words. */
   why: string;
-  /** The jobs that failed. */
+  /** For `red`: every job that failed in those runs. */
   failed: CiJob[];
 }
 
@@ -43,19 +43,35 @@ const PASSED: readonly (string | null)[] = ["success", "neutral", "skipped"];
 
 const named = (jobs: Job[]) => jobs.map(({ name }) => `"${plain(name, 80)}"`).join(", ");
 
-/** What the required checks among `jobs` came to; `running` while a run may still bring more. */
-function judged(jobs: Job[], running: boolean): Checks {
-  const failed = jobs.filter((job) => job.conclusion === "failure");
-  if (failed.length) return { state: "red", why: `${named(failed)} failed`, failed };
+const didFail = (job: Job) => job.conclusion === "failure";
+const wasCut = ({ conclusion }: Job) => conclusion !== null && conclusion in ENDED;
+
+/**
+ * One run's jobs that count: its required checks, or what one stands for when it failed. `check` in
+ * ci.yml only gathers other jobs, and also fails when one of those was cut short, which says nothing of
+ * the code: then that job counts in its place, unless another really failed.
+ */
+function counting(jobs: Job[], required: Set<string>): Job[] {
+  const checks = jobs.filter((job) => required.has(job.name));
+  const others = jobs.filter((job) => !required.has(job.name));
+  if (!checks.some(didFail) || others.some(didFail)) return checks;
+  const cut = others.filter(wasCut);
+  return cut.length ? [...checks.filter((job) => !didFail(job)), ...cut] : checks;
+}
+
+/** What the jobs that count came to; `running` while a run may still bring more. */
+function judged(jobs: Job[], running: boolean): Omit<Checks, "failed"> {
+  const failed = jobs.filter(didFail);
+  if (failed.length) return { state: "red", why: `${named(failed)} failed` };
   if (running || jobs.some((job) => job.status !== "completed"))
-    return { state: "pending", why: "", failed };
+    return { state: "pending", why: "" };
   const odd = jobs.find((job) => !PASSED.includes(job.conclusion));
   if (odd) {
     const how = ENDED[odd.conclusion ?? ""] ?? "ended without an answer";
-    return { state: "unknown", why: `${named([odd])} ${how}`, failed };
+    return { state: "unknown", why: `${named([odd])} ${how}` };
   }
-  if (jobs.length) return { state: "green", why: "", failed };
-  return { state: "unknown", why: "none of the checks GitHub requires ran on it", failed };
+  if (jobs.length) return { state: "green", why: "" };
+  return { state: "unknown", why: "none of the checks GitHub requires ran on it" };
 }
 
 /**
@@ -96,11 +112,13 @@ export async function checksOn(
       get<{ jobs: Job[] }>(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`),
     ),
   );
-  const jobs = lists.flatMap((list) => list.jobs).filter((job) => required.has(job.name));
-  return judged(
-    jobs,
-    runs.some((run) => run.status !== "completed"),
-  );
+  const jobs = lists.map((list) => list.jobs);
+  const counted = jobs.flatMap((list) => counting(list, required));
+  const running = runs.some((run) => run.status !== "completed");
+  const checks = judged(counted, running);
+  // Every job that failed beside it, since a check that only gathers others prints nothing of use.
+  const failed = checks.state === "red" ? jobs.flat().filter(didFail) : [];
+  return { ...checks, failed };
 }
 
 /** What the failed checks printed, made safe to quote, for whoever does the work again. */

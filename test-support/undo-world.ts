@@ -15,8 +15,13 @@ import { MINUTE, mergeWorld, NEEDS_LABEL } from "./merge-world.ts";
 import { seedInReview } from "./review-seed.ts";
 import { answer, PR, TICKET, type WorldOptions } from "./review-world.ts";
 
-/** What a required check came to on a commit: a job's conclusion, or that it runs, or never started. */
-export type Check = "success" | "failure" | "cancelled" | "timed_out" | "running" | "none";
+/**
+ * What a required check came to on a commit: a job's conclusion, or that it runs, or never started. Or
+ * it failed for one of the jobs it gathers, as `check` does in ci.yml: which was cut short, or failed.
+ */
+export type Check =
+  | ("success" | "failure" | "cancelled" | "timed_out" | "running" | "none")
+  | ("part cancelled" | "part timed_out" | "part failure");
 
 interface UndoPull {
   number: number;
@@ -32,6 +37,21 @@ interface UndoPull {
 const API = `repos/${FAKE_REPO}/`;
 const BY = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
 const flag = (args: string[], name: string) => args[args.indexOf(name) + 1] ?? "";
+
+/** The jobs of a run whose required check came to `check`. */
+function jobsAt(id: number, check: Check) {
+  const part = /^part (\w+)$/.exec(check)?.[1];
+  const conclusion = check === "running" ? null : part ? "failure" : check;
+  // Not a required check: what it comes to counts only for why a required one failed.
+  const other = { status: "completed", conclusion: part ?? "failure" };
+  return [
+    {
+      ...{ id: id + 1, name: "check", status: conclusion ? "completed" : "in_progress" },
+      ...{ conclusion, steps: [{ number: 1, name: "Run pnpm test", conclusion }] },
+    },
+    { id: id + 2, name: "windows (2)", ...other, steps: [{ ...other, name: "Run pnpm e2e" }] },
+  ];
+}
 
 export async function undoWorld(options: WorldOptions & { answers?: unknown[] } = {}) {
   const m = await mergeWorld(options.answers ?? [answer("ship"), answer("ship")], options);
@@ -129,14 +149,7 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     const sha = all.find((one) => Number.parseInt(one.slice(0, 7), 16) === id) as string;
     const undo = github.pulls.some((pull) => headOf(pull) === sha);
     const check = checkOf(sha, undo ? "pull_request" : "push");
-    const conclusion = check === "running" ? null : check;
-    const status = conclusion ? "completed" : "in_progress";
-    const steps = [{ number: 1, name: "Run pnpm test", conclusion }];
-    return [
-      { id: id + 1, name: "check", status, conclusion, steps },
-      // Not a required check: what it comes to counts for nothing.
-      { id: id + 2, name: "nightly", status: "completed", conclusion: "failure", steps: [] },
-    ];
+    return jobsAt(id, check);
   };
   const guardOf = (pull: UndoPull) => {
     const files = git("diff", "--name-status", "-z", "-M", `main...${headOf(pull)}`);

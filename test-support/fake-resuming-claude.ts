@@ -88,7 +88,7 @@ function run() {
   if (failure) {
     process.exitCode = 1;
     if ("said" in failure) process.stderr.write(failure.said as string);
-    else result({ is_error: true, ...failure });
+    else result({ is_error: true, total_cost_usd: 1000 * said, ...failure }); // nothing of its own
     return;
   }
   const usage = { input_tokens: 1000, output_tokens: OUTPUT, cache_read_input_tokens: 0 };

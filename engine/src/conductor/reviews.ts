@@ -23,6 +23,7 @@ import type { Reviewer } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { readNames } from "../settings.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
+import { startLimits } from "./dispatch.ts";
 import { prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
@@ -57,7 +58,7 @@ const MOST_FAILURES = 2;
 /** How often one commit's review may be cut short by its engine stopping. */
 const MOST_STOPS = 3;
 /** A review that runs no reviewer, for CI red: it costs nothing, so no cap holds it. */
-const FREE: ClaimTerms = { usd: 0, cap: null };
+const FREE: ClaimTerms = { usd: 0, cap: null, hard: 1 };
 
 /** A ticket the watch looks at: in review, waiting on a fix of its PR, or sent to the user. */
 interface Watched {
@@ -508,8 +509,7 @@ export class Reviews {
     const ci = green ? "green" : "red";
     const asked = green ? this.#toAsk(settings.adapter) : { reviewer: NONE, trial: false };
     if (!asked || this.#running.size >= settings.concurrency) return;
-    const [limits, owner, context, { names }] = await Promise.all([
-      readRunLimits(registryFile),
+    const [owner, context, { names }] = await Promise.all([
       this.#deps.runner.owner(),
       this.#verdictContext(),
       readNames(this.#deps.runner.deps.settingsFile),
@@ -525,7 +525,8 @@ export class Reviews {
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
     const { usd } = reviewBudget(settings, size);
-    const terms = { usd, cap: limits.daily_cap_usd, unpaused: !asked.trial, names };
+    const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
+    const terms = { usd, cap, hard, unpaused: !asked.trial, names };
     this.#claim({ ...watched, ...asked, ci, review, settings, context }, green ? terms : FREE);
   }
 
@@ -535,8 +536,13 @@ export class Reviews {
     if (this.#stop.signal.aborted) return;
     const claim = this.#withStore((s) => claimReview(s, review, terms, this.#now()));
     if (claim === "capped") {
+      const { usd, cap } = terms;
+      const never = cap !== null && usd > cap;
+      const when = never
+        ? "can't start while the limit is on"
+        : "starts when there is room, or tomorrow";
       throw new Error(
-        `its $${terms.usd} budget would pass today's limit: the daily cap is $${terms.cap}`,
+        `its $${usd} budget would pass today's money limit: the daily cap is $${cap}; it ${when}`,
       );
     }
     if (claim !== "claimed") return;

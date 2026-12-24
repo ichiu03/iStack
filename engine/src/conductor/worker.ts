@@ -142,6 +142,8 @@ export interface WorkerOutcome {
   cause?: "outside" | "budget" | "crash";
   /** Each action it was denied, once, in words. */
   denied: string[];
+  /** The dollars the agent itself says it cost, for when its usage can't be read or priced. */
+  usd?: number;
 }
 
 /** One run of an agent, from start (or takeover) to its PR and cleanup. */

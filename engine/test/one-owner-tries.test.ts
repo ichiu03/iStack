@@ -16,11 +16,12 @@ const REPO = "owner/repo";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const seven = { repo: REPO, number: 7 };
+const ISSUES = [7, 8, 9].map((number) => issue(number, DOCS_TICKET));
 
 describe("a try that failed", () => {
   let w: StartsWorld;
   beforeEach(async () => {
-    w = await startsWorld(...[7, 8, 9].map((number) => issue(number, DOCS_TICKET)));
+    w = await startsWorld(...ISSUES);
   });
   afterEach(() => w.close());
 

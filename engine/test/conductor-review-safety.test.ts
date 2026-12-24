@@ -161,7 +161,7 @@ describe("what a review costs", FLOW, () => {
     for (const number of [21, 22]) seedInReview(store, FAKE_REPO, w.dir, number, "One");
     const claim = (number: number, cap: number) => {
       const review = seededReview(FAKE_REPO, number, "a".repeat(40));
-      return claimReview(store, review, { usd: 5, cap }, SEEDED_AT);
+      return claimReview(store, review, { usd: 5, cap, hard: 1 }, SEEDED_AT);
     };
     expect(claim(21, 8)).toBe("claimed"); // $2 of runs, then this one's $5
     expect(claim(22, 8)).toBe("capped");
@@ -170,9 +170,9 @@ describe("what a review costs", FLOW, () => {
   });
 
   it("waits, saying so, when its budget would pass the cap", async () => {
-    const seen = await inReview([answer("ship")], {
-      registry: (text) => text.replace("daily_cap_usd: 200", "daily_cap_usd: 6"),
-    });
+    const seen = await inReview([answer("ship")]);
+    // Lowered only now: a cap of $6 has no room for the run itself.
+    await editRegistry("daily_cap_usd: 200", "daily_cap_usd: 6");
     await reviewTimes(1);
     expect(seen).toHaveLength(0);
     expect(await waitShown()).toContain("daily cap is $6");

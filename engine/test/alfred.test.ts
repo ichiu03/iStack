@@ -209,7 +209,8 @@ describe("his cost", () => {
 
   it("at the day's limit he says so and isn't run", async () => {
     a = await alfredWorld([{ answer: drafts("One") }]);
-    a.store((store) => store.startAlfredRun("earlier", 198, new Date().toISOString()));
+    const now = new Date().toISOString();
+    a.store((store) => store.endAlfredRun(store.startAlfredRun("earlier", 198, now), 198, now));
     const refused = await a.call(ROUTES.alfredSend, { text: "a thing" });
     expect(refused).toEqual({
       status: 409,

@@ -45,7 +45,7 @@ const relabel = (risk: string) => {
 };
 
 const WORKFLOW = ".github/workflows/new.yml";
-/** The user's label, so that only the risk holds a workflow back. */
+/** The user's label, so that only the risk can hold a locked file back. */
 const approveTests = () => {
   const label = { name: "tests-approved" };
   m.github.view.labels = [label];
@@ -77,6 +77,7 @@ describe("a change's real files", FLOW, () => {
 
   it("let a low ticket's PR through as medium, and the report says it was raised", async () => {
     await ready();
+    approveTests();
     m.github.files = [{ filename: "AGENTS.md", status: "modified" }];
     expect(await look()).toBeNull();
     expect(m.state()).toBe("merged");
