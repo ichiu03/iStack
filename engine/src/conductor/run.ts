@@ -735,8 +735,8 @@ function nextState(
     toUser(store, ticket, reason, now);
     return true;
   }
-  // High effort after a failure that counts (failedAttempts).
-  const decision = decideRoute(ticket, input, failures > 0);
+  // Harder after a failure that counts (failedAttempts).
+  const decision = decideRoute(ticket, input, failures > 0, attempt.effort);
   const reason = `retry after ${what}; ${decision.route.reason}`;
   store.setRoute(repo, number, { ...decision.route, reason, routed_at });
   store.setState(repo, number, decision.state, now);

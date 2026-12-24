@@ -876,7 +876,7 @@ export interface AlfredCancel {
  * - POST conductorSync {}: SyncResult. Pulls open `status:triage` issues through `gh` into the
  *   ticket store; 500 saying in plain words why gh failed (gh-words.ts), leaving the store unchanged
  * - POST conductorRoute {}: RouteResult. Routes the repo's `new` tickets whose issue is open, by
- *   `.istack/agents.yaml` and the user's switches and default effort
+ *   `.istack/agents.yaml` and the user's switches, its effort by its complexity
  * - GET conductorQueue: ApprovalQueue, for the repo the conductor works on
  * - GET conductorBoard: Board, what the one-page window shows of that repo
  * - The user's decisions on one ticket, each {repo, number, ...}: RoutedTicket. Each reads and

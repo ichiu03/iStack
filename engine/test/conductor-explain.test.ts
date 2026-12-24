@@ -1,7 +1,8 @@
 // The approval reason in plain words (explainRoute): why this agent and model and not the others,
-// by the repo's own registry.
+// by a table with several rules, and by the repo's own.
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { manyRules } from "../../test-support/many-rules.ts";
 import type { Ticket } from "../src/api.ts";
 import { approvalQueue } from "../src/conductor/approval.ts";
 import { decideRoute, explainRoute, type RoutingInput } from "../src/conductor/route.ts";
@@ -20,8 +21,7 @@ const labels = (type: string, risk: string, size: string): Labels => ({
 });
 
 async function input(unavailable: Record<string, string>): Promise<RoutingInput> {
-  const table = await readRoutingTable(REGISTRY);
-  return { table, unavailable: new Map(Object.entries(unavailable)), effort: "medium" };
+  return { table: manyRules(), unavailable: new Map(Object.entries(unavailable)) };
 }
 
 /** The ticket routed as decideRoute routes it, then explained. */
@@ -31,6 +31,17 @@ function explained(ticket: Labels, routing: RoutingInput): string {
 }
 
 describe("explainRoute", () => {
+  it("says why Claude has a ticket by the repo's own rule, and offers no agent that is off", async () => {
+    const table = await readRoutingTable(REGISTRY);
+    const off = { codex: "codex is off in the registry", devin: DEVIN_OFF };
+    const routing = { ...(await input(off)), table };
+    expect(explained(labels("migration", "high", "M"), routing)).toBe(
+      "A migration ticket → claude-code/default (claude-opus-5-5), by rule default; migration is" +
+        " one of claude-code's strengths. Not codex: codex is off in the registry." +
+        " Not devin: devin is off in the registry.",
+    );
+  });
+
   it("names the rule, the agent's strength, the fallback and why not the others", async () => {
     const routing = await input({ devin: DEVIN_OFF });
     expect(explained(labels("docs", "low", "S"), routing)).toBe(

@@ -74,7 +74,7 @@ const NOT_TAKEN: [RegExp, string][] = [
 ];
 
 /** What `decideRoute` wrote at the end of a retry's reason, after the run's own words. */
-const ROUTED = /^.*; ((?:any ticket|(?:type|risk|size) [^;→]*) → .*)$/s;
+const ROUTED = /^.*; ((?:any ticket|(?:type|risk|size|complexity) [^;→]*) → .*)$/s;
 
 /** Why a ticket whose run ended goes to its agent again, or to the user when nothing can take it. */
 function retryReason({ agent, reason }: Pick<Route, "agent" | "reason">): string {
