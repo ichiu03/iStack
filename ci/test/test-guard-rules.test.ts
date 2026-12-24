@@ -28,6 +28,9 @@ describe("the test-change guard on the rules agents work under", () => {
     "engine/src/review/verdict.ts",
     ".claude/skills/verify-istack/SKILL.md",
     ".claude/skills/verify-istack/features/proof.md",
+    ".claude/skills/try-it/SKILL.md",
+    ".mcp.json",
+    "CLAUDE.md",
     ".npmrc",
     ".pnpmfile.cjs",
     "pnpm-workspace.yaml",
@@ -44,7 +47,7 @@ describe("the test-change guard on the rules agents work under", () => {
       "engine/src/conductor/merges-view.ts",
       "engine/src/reviews.ts",
       "pnpm-lock.yaml",
-      ".claude/skills/try-it/SKILL.md",
+      "docs/.claude/notes.md",
     ];
     // One that is protected, so this can't pass by protecting nothing.
     expect([...beside, "AGENTS.md"].flatMap((path) => changed(["M", path]))).toEqual(["AGENTS.md"]);
@@ -62,14 +65,29 @@ describe("the test-change guard on the rules agents work under", () => {
     "ci/test/node_modules/vitest/index.js",
     "engine/node_modules",
     "ci/new-tests/results.js",
+    ".ignore",
+    "engine/.ignore",
+    ".biome.json",
+    "engine/src/.biome.jsonc",
+    "e2e/tsconfig.json",
+    "engine/jsconfig.json",
+    "CLAUDE.md",
+    "engine/CLAUDE.md",
+    "CLAUDE.local.md",
+    ".mcp.json",
+    ".claude/agents/helper.md",
+    ".claude/skills/new/SKILL.md",
     "ci/package.json",
     ".npmrc",
     ".pnpmfile.cjs",
     "pnpm-workspace.yaml",
-  ])("needs the user's yes to add %s, which could stand in for a check", (path) => {
-    expect(changed(["A", path])).toEqual([path]);
-    expect(changed(["C100", "docs/notes.md", path])).toEqual(["docs/notes.md"]);
-  });
+  ])(
+    "needs the user's yes to add %s, which could stand in for a check or steer an agent",
+    (path) => {
+      expect(changed(["A", path])).toEqual([path]);
+      expect(changed(["C100", "docs/notes.md", path])).toEqual(["docs/notes.md"]);
+    },
+  );
 
   it("lets new tests and their helpers into ci/test, and new code elsewhere", () => {
     const added = ["ci/test/new.test.ts", "ci/test/helper.ts", "engine/src/new.ts", "ci/x.ts"];

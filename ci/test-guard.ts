@@ -30,14 +30,18 @@ export const TRIGGER_WORKFLOW = ".github/workflows/test-guard-trigger.yml";
 
 const APPROVAL = /^<!-- test-guard approved ([0-9a-f]{40}) -->/;
 
-/** Workflows, actions, ignore rules, tool settings, packages committed as files (a script in `ci/`
- * would load those first) and any new script in `ci/` could fake or switch off a check, and every
- * later review follows the review rules, so even adding one needs approval. */
+/** Workflows, actions, ignore rules, lint and type settings (in any folder: the nearest one counts),
+ * packages committed as files (a script in `ci/` would load those first) and any new script in `ci/`
+ * could fake or switch off a check, and every later agent follows the review rules, `CLAUDE.md`,
+ * `.mcp.json` and what is in `.claude/`, so even adding one needs approval. */
 const ALWAYS = [
   /^\.github\/(workflows|actions)\//,
-  /(^|\/)\.gitignore$/,
-  /(^|\/)biome\.jsonc?$/,
-  /^\.claude\/settings(\.local)?\.json$/,
+  /(^|\/)\.(git)?ignore$/,
+  /(^|\/)\.?biome\.jsonc?$/,
+  /(^|\/)(ts|js)config[^/]*\.json$/,
+  /^\.claude\//,
+  /(^|\/)CLAUDE(\.local)?\.md$/,
+  /(^|\/)\.mcp\.json$/,
   /^\.node-version$/,
   /^REVIEW\.md$/,
   /(^|\/)node_modules(\/|$)/,
@@ -63,15 +67,13 @@ const PROTECTED = [
   /(^|\/)test-[^/]*\.sh$/,
   /^test-support\//,
   /^(vitest|playwright)\.config\.ts$/,
-  /^(\.jscpd\.json|tsconfig[^/]*\.json|package\.json)$/,
-  /^\.claude\/hooks\/fast-tests\.sh$/,
+  /^(\.jscpd\.json|package\.json)$/,
   /^ci\//,
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
   /^engine\/src\/registry\.ts$/,
   /^engine\/src\/conductor\/(claude-worker|cloud-[^/]*|dispatch|isolation|merges|risk|secrets|verdict)\.ts$/,
   /^engine\/src\/review\//,
-  /^\.claude\/skills\/verify-istack\//,
   ...ALWAYS,
 ];
 
