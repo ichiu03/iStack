@@ -548,3 +548,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
   real app in an agent's run with the builder's proof and bugs shown first (0.5, 6.1, 6.4), and rough versions
   (4.7). Left to start: 8.1, once 8.2 and the fresh agent are in. 0.2, 3.7 and 0.4's
   second machine need you.
+- 2026-12-24: In: what Alfred writes down (4.4), the fixes of #142 that had to come before #130 leaves draft, those of
+  corrections and what always asks, and one temp folder per test run (#147). 40 of 63 pieces are in.
+- 2026-12-24: The fresh agent's fourth look (#135) found one more false pass: both versions shared the folder a check runs
+  in. Being fixed. The redesign of loosened and switched-off checks (#143) is with two attackers.
