@@ -57,8 +57,6 @@ export interface RequestData {
   filed: Record<string, number>;
   /** How often filing was started: after the first, GitHub is asked what is there already. */
   tries: number;
-  /** The default branch's `.istack/risk.yaml` as he read it, or null. */
-  risk: string | null;
   error: string | null;
   public_repo: boolean;
   /** How long he has worked on it, in milliseconds. */

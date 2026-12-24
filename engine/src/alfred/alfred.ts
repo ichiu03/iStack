@@ -6,7 +6,7 @@
 // docs/architecture.md, "Alfred".
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AlfredState, TicketKey } from "../api.ts";
 import { workerEnv } from "../conductor/claude-worker.ts";
@@ -307,7 +307,6 @@ export class Alfred {
         base: null,
         filed: {},
         tries: 0,
-        risk: null,
         error: null,
       },
       // Public until GitHub says otherwise: the safer thing to tell the user.
@@ -622,8 +621,7 @@ export class Alfred {
     const [about, { clone, commit }] = await orSay(unread, Promise.all(reading));
     if (asked.tries > 0) await this.#noneFiled(asked, run);
     const base = asked.revises === null ? null : await this.#readBase(asked.revises, run);
-    const risk = await readFile(join(clone, ".istack", "risk.yaml"), "utf8").catch(() => null);
-    const now = { ...asked, base, risk, public_repo: !about.private };
+    const now = { ...asked, base, public_repo: !about.private };
     return { request: now, clone, commit };
   }
 
@@ -758,7 +756,7 @@ export class Alfred {
   #said(request: AlfredRequest, answer: Exclude<Answer, { problem: string }>): Outcome {
     const at = this.#now().toISOString();
     const say = (text: string) => [...request.messages, { from: "alfred" as const, text, at }];
-    const { public_repo, base, risk } = request;
+    const { public_repo, base } = request;
     if ("question" in answer) {
       const { text } = answer.question;
       const spent = this.#withStore((store) => store.alfredSpend(request.id).charged);
@@ -774,7 +772,7 @@ export class Alfred {
     const messages = say(words || `I drafted ${count}.`);
     // The issue as read goes with the drafts made from it, never with older ones.
     const drafted = messages.length;
-    return { phase: "drafted", messages, drafts, drafted, base, risk, public_repo };
+    return { phase: "drafted", messages, drafts, drafted, base, public_repo };
   }
 
   /** Writes the drafts to GitHub, then syncs and routes what was written. */

@@ -6,6 +6,7 @@ import { afterEach, expect, it } from "vitest";
 import { type AlfredWorld, alfredWorld, question } from "../../test-support/alfred-world.ts";
 import { CAPS } from "../src/alfred/answer.ts";
 import { RULE_FILES, rulesPath } from "../src/alfred/rules.ts";
+import { writeVoice } from "../src/settings.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 const skill = rulesPath(import.meta.dirname);
@@ -24,22 +25,63 @@ async function told(): Promise<string> {
   return (args[args.indexOf("--append-system-prompt") + 1] ?? "").replace(/\s+/g, " ");
 }
 
-it("he is told to reframe every request, then grill until nothing is open, then draft", async () => {
+it("he is told to let the user finish, reframe, grill until nothing is open, then get a yes per ticket", async () => {
   const prompt = await told();
   const steps = [
     "Reframe first, then grill, as the rules say.",
+    "**Wait for the user's okay.**",
+    "**Open where you stopped.**",
+    "**Let a brain dump finish.** Then list the separate jobs",
     "**Reframe first, always.**",
     "What they didn't mention but should care about",
     "**Then grill until nothing is open.**",
-    "one question per turn",
+    "**On a call (voice on), one question per turn,**",
+    "**When they type (voice off), a checklist**",
+    "On a big choice, one that is costly to undo or shapes the whole job, ask for their view first",
     "Stop when the frontier is empty",
-    "Draft only after that",
+    "**Five kinds of job skip the grilling:**",
+    "**One change per ticket:**",
+    "Every answer goes on the ticket,",
+    "Never say how to build it, unless the user decided that",
+    "**One fresh reader, once.**",
+    "**One yes per ticket, never one for a batch.**",
   ];
   const at = steps.map((step) => prompt.indexOf(step));
   expect(at).not.toContain(-1);
   expect(at).toEqual([...at].sort((one, other) => one - other));
   // The reframe shares the first question's text, so he must be told the length that text may have.
   expect(prompt).toContain(`under ${CAPS.question.toLocaleString("en-US")} characters`);
+});
+
+it("five kinds of job skip the grilling, each still needs the user's go, and a small feature is none", async () => {
+  const prompt = await told();
+  const rule =
+    /\*\*Five kinds of job skip the grilling:\*\*.*?doesn't skip\./.exec(prompt)?.[0] ?? "";
+  for (const said of [
+    ...["wording and typos", "a clear bug", "a tweak to what the user is viewing"],
+    ...["a research question", "a repeat of a past job", "it still needs their go"],
+    "A small new feature doesn't skip",
+  ]) {
+    expect(rule).toContain(said);
+  }
+});
+
+it("what is off the ticket is gone from what he is told", async () => {
+  expect(await told()).not.toMatch(
+    /likely touched|\/13|13 items|Score:|cold read|Working setup|Decisions already made|### (Scope|Context|Readiness|Blockers|Type)|\| Points \||acceptance tests/i,
+  );
+});
+
+it("he asks one question on a call, and a checklist when the user types", async () => {
+  expect(await told()).toMatch(/Voice mode is off: the user types\..*one checklist/);
+  await a?.close();
+  a = await alfredWorld([{ answer: question("Which?") }]);
+  await writeVoice(a.file("settings"), "on");
+  await a.say("a thing");
+  const spoken = ((await a.claudeCalls())[0]?.args ?? []).join(" ").replace(/\s+/g, " ");
+  expect(spoken).toMatch(
+    /Voice mode is on:.*One question per answer, never a second one bundled in/,
+  );
 });
 
 it("nothing he is told still sends a clear request straight to drafts", async () => {

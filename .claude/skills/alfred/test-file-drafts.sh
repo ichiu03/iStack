@@ -83,26 +83,24 @@ check "draft without Complexity files nothing and names it" '[ $rc -ne 0 ] && [ 
 fresh; printf -- '---\ntitle: Hard\n---\n### Type\nfeature\n\n### Risk\nlow\n\n### Complexity\nhigh\n\n### Complexity reason\nA, B, D, E (5)\n\n### Size\nM\n' > "$t/d/01-a.md"
 out="$(FAKE_LABELS="type:feature risk:low complexity:high size:M status:triage" run "$t/log" "$t/d" --file)"
 check "draft with Complexity high is labelled complexity:high" 'grep -q "^CREATE #41 title=\[Hard\] labels=\[.* complexity:high .*\]" "$t/log"'
-# Risk path rules: a draft can't rate a path below what .istack/risk.yaml says.
-printf 'levels:\n  high:\n    areas: [x]\n    paths:\n      - ".github/workflows/**"\n  medium:\n    areas: [y]\n    paths:\n      - "AGENTS.md"\n  low:\n    paths: []\nreview_tier: {low: light}\n' > "$t/risk.yaml"
-rdraft() {  # rdraft <risk> <files line>
-  printf -- '---\ntitle: R\n---\n### Type\nfeature\n\n### Files likely touched\n%s\n\n### Risk\n%s\n\n### Complexity\nlow\n\n### Size\nS\n' "$2" "$1" > "$t/d/01-a.md"
+# The short format: no type, and nothing to check the risk against.
+short() {  # short <file> <title> <risk> <depends on>
+  printf -- '---\ntitle: %s\n---\n### Goal\nX.\n\n### Why\nY.\n\n### Done criteria\n- [ ] X. Check: `x`\n\n### Risk\n%s\n\n### Risk reason\nDocs. Can be undone.\n\n### Depends on\n%s\n\n### Size\nS\n\n### Complexity\nlow\n' "$2" "$3" "$4" > "$1"
 }
-rall="type:feature risk:low risk:medium risk:high complexity:low size:S status:triage"
-rrun() { ISTACK_RISK_FILE="$t/risk.yaml" FAKE_LABELS="$rall" run "$t/log" "$t/d" --file; }
-fresh; rdraft low '`.github/workflows/retro.yml`'
-out="$(rrun)"; rc=$?
-check "workflow path rated low files nothing and names the rule" '[ $rc -ne 0 ] && [ ! -s "$t/log" ] && grep -q "rates high" <<< "$out"'
-fresh; rdraft medium '`src/a.ts`, `.github/workflows/retro.yml`'
-out="$(rrun)"; rc=$?
-check "workflow path rated medium files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ]'
-fresh; rdraft high '`.github/workflows/retro.yml`'
-out="$(rrun)"; rc=$?
-check "workflow path rated high is filed" '[ $rc -eq 0 ] && grep -q "risk:high" "$t/log"'
-fresh; rdraft low '`AGENTS.md`'
-out="$(rrun)"; rc=$?
-check "medium path rated low files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ] && grep -q "rates medium" <<< "$out"'
-fresh; rdraft low '`docs/readme.md`'
-out="$(rrun)"; rc=$?
-check "path no rule covers keeps its stated risk" '[ $rc -eq 0 ] && grep -q "risk:low" "$t/log"'
+all="risk:low risk:high complexity:low size:S status:triage"
+fresh; short "$t/d/01-a.md" First high none
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d")"; rc=$?
+check "a dry run says risk is stated here, and checked against the finished change" '[ $rc -eq 0 ] && grep -q "^risk: .*not checked here.*the finished change" <<< "$out"'
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"; rc=$?
+check "a short ticket is filed with its labels, and none for a type" '[ $rc -eq 0 ] && grep -qF "CREATE #41 title=[First] labels=[ risk:high complexity:low size:S status:triage]" "$t/log"'
+
+fresh; short "$t/d/01-a.md" First low none; short "$t/d/02-b.md" Second low '#T01'; printf 'Not a draft yet: what about phones?\n' > "$t/d/03-c.md"
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file --only 01)"; rc=$?
+check "--only files the one ticket that has its yes, whatever state the others are in" '[ $rc -eq 0 ] && [ "$(grep -c "^CREATE" "$t/log")" = 1 ] && grep -qF "title=[First]" "$t/log"'
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file --only 02)"; rc=$?
+check "the next one names the issue of the one before" '[ $rc -eq 0 ] && [ "$(grep -c "^CREATE" "$t/log")" = 2 ] && tail -20 "$t/log" | grep -q "| #41$"'
+for bad in "--only" "--only x" "--only 09"; do
+  out="$(FAKE_LABELS="$all" run "$t/log2" "$t/d" --file $bad)"; rc=$?
+  check "'$bad' files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log2" ] && grep -Eq "needs a draft.s number|no draft 09" <<< "$out"'
+done
 exit $fail

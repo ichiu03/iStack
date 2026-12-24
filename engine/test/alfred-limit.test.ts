@@ -64,9 +64,9 @@ it("a change to a filed ticket is asked only what it leaves open, with no refram
   expect(prompt).toContain("A change to drafts, or to a ticket already filed, isn't a new request");
 });
 
-it('"just file it" is the yes to file once the user has heard the drafts, and not before', async () => {
+it('"just file it" is the yes to one ticket once the user has heard it, and not before', async () => {
   await a.say("a thing");
   expect(await told()).toContain(
-    'None of these is the yes that filing needs before the user has heard the drafts; after that, "just file it" is.',
+    "It isn't a yes to a ticket they haven't heard; once they have, it is, for that one ticket.",
   );
 });

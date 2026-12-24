@@ -71,15 +71,13 @@ export async function runScript(
   }
   const filed = Object.entries(file?.filed ?? {}).map(([at, number]) => `${at} ${number}\n`);
   await write("drafts/filed.txt", filed.join(""));
-  // Never the repo the script stands in, as it would look for by itself: here there is none.
-  if (request.risk !== null) await write("risk.yaml", request.risk);
   await runGroup({
     ...{ command: "bash", cwd: dir, stdin: "", signal, started },
     args: [await placeScript(rules, join(dir, "rules")), drafts, ...(file ? ["--file"] : [])],
     env: {
       ...env,
       ...{ PATH: ghPath(env.PATH), GH_REPO: request.repo, GH_PROMPT_DISABLED: "1" },
-      ...{ ISTACK_RISK_FILE: join(dir, "risk.yaml"), TMPDIR: dir },
+      TMPDIR: dir,
     },
   });
 }

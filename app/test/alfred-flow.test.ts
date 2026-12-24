@@ -14,6 +14,14 @@ afterEach(closeCore);
 
 const ASKS = "Tell Alfred what you want";
 
+/** The user's yes to each draft on show, one press each, the last of which files them. */
+async function yesToEach(w: Window): Promise<void> {
+  for (const _ of w.view().alfred.drafts) {
+    await wait(1_000); // the next one can be read first
+    await w.press({ do: "file" });
+  }
+}
+
 describe("a question about a ticket sent back", () => {
   /** #10 is sent back, and Alfred asks what to change in it. */
   async function sentBack() {
@@ -212,7 +220,7 @@ describe("once his tickets are filed", () => {
     w.engine.replies = [{ drafts: titles.map((title) => draft(title)) }];
     await w.say("Make search and menus fast");
     await w.step();
-    await w.press({ do: "file" });
+    await yesToEach(w);
     return w;
   }
 
@@ -650,7 +658,7 @@ describe("a request that is over", () => {
     await w.say("Smaller");
     await w.press({ do: "cancelAlfred" });
     expect([w.view().panel, w.view().alfred.phase]).toEqual(["alfred", "drafted"]);
-    await w.press({ do: "file" });
+    await yesToEach(w);
     await w.step();
     await w.press({ do: "cancelAlfred" });
     expect([w.view().panel, w.view().alfred.phase]).toEqual(["alfred", "cancelled"]);

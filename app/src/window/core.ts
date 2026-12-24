@@ -39,6 +39,7 @@ import { namesPart } from "./core-tags.ts";
 import { buildView, listed, noticeOf, selectedTicket } from "./core-view.ts";
 import { render } from "./h.ts";
 import {
+  type AlfredView,
   type Handlers,
   IDS,
   type Intent,
@@ -103,15 +104,22 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   let drafts = "";
   /**
    * New drafts in the chat start at the first, under what he says of them, after however long a talk;
-   * while he changes them, the change asked for and his words are in sight. Then the user scrolls.
+   * while he changes them, the change asked for and his words are in sight. A yes to one brings up
+   * the next. Then the user scrolls.
    */
-  function openOnDrafts({ panel, alfred: { phase, drafts: all, messages } }: View): void {
-    const shown = panel === "alfred" && all.length ? JSON.stringify([all, messages.length]) : "";
-    if (shown && shown !== drafts) {
-      toTop(byTestId(IDS.draft));
-      if (phase === "thinking" || messages.at(-1)?.from === "alfred") toTop(LAST_SAID);
-    }
+  function openOnDrafts({ panel, alfred }: View): void {
+    const { drafts: all, messages, yesFor } = alfred;
+    const open = panel === "alfred" && all.length > 0;
+    const shown = open ? JSON.stringify([all, messages.length, yesFor]) : "";
+    if (shown && shown !== drafts) toDraft(alfred);
     drafts = shown;
+  }
+
+  function toDraft({ phase, messages, yesFor }: AlfredView): void {
+    const at = yesFor || 0;
+    toTop(`:nth-child(${at + 1} of ${byTestId(IDS.draft)})`);
+    const hisWords = phase === "thinking" || messages.at(-1)?.from === "alfred";
+    if (hisWords && at === 0) toTop(LAST_SAID);
   }
 
   // --- Reading
