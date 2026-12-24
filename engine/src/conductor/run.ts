@@ -8,7 +8,7 @@ import { chmod, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import { rowOf } from "../alfred/correction-rows.ts";
-import type { Attempt, PlanWords, RoutedTicket, RunOutcome, Ticket, TicketKey } from "../api.ts";
+import type { Attempt, PlanWords, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { type AttemptRow, appendRow, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
@@ -18,6 +18,7 @@ import { forRun, namedIn } from "../rough/on-ticket.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, readPlan } from "./agent-words.ts";
+import { isOver } from "./clashes.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
 import { cloudBeside, forgetOthers } from "./cloud-kept.ts";
 import { endStray } from "./cloud-strays.ts";
@@ -35,6 +36,7 @@ import { secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
 import { afterTaste, keepLeft, leftOf, picksOf, queuedTastes, readTastes } from "./taste.ts";
 import type { Asked } from "./taste-rows.ts";
+import { undoneFor } from "./undo-words.ts";
 import {
   type CloudPlaces,
   type Fix,
@@ -350,6 +352,7 @@ export class Runner {
       pushing: (commit) =>
         this.#withStore((s) => s.keepOwnCommit(attempt, commit, attempt.attempt)),
       look: live.look,
+      undone: this.#withStore((s) => undoneFor(s, attempt)),
       plan: live.plan,
       okayed: live.okayed,
       moved: (pid) => this.#withStore((s) => s.setAttemptPid(keyOf(attempt), pid)),
@@ -527,9 +530,11 @@ export class Runner {
   async dropConversations(): Promise<void> {
     const kept = await this.conversations.tickets();
     for (const ticket of kept) {
-      const now = this.#withStore((store) => store.ticket(ticket.repo, ticket.number));
-      const stale = this.#isLeft(ticket) && now?.state !== "running";
-      if (!now || isOver(now) || stale) await this.#dropConversation(ticket);
+      const over = this.#withStore((store) => {
+        const now = store.ticket(ticket.repo, ticket.number);
+        return !now || isOver(store, now) || (now.state !== "running" && this.#isLeft(ticket));
+      });
+      if (over) await this.#dropConversation(ticket);
     }
     const there = new Set(kept.map(ticketId));
     this.#withStore((store) => {
@@ -1139,11 +1144,6 @@ const STOPS: [RegExp, string][] = [
     "the login on GitHub's machines has to be renewed first",
   ],
 ];
-
-/** Whether nothing more is to be done on a ticket. */
-const isOver = ({ state, github }: Ticket) =>
-  state === "merged" ||
-  (github !== "open" && !["approved", "running", "in_review"].includes(state));
 
 /** How the ticket's tries went, for the run that is its last look; undefined for any other. */
 function lookFor(store: TicketStore, attempt: Attempt): Live["look"] {
