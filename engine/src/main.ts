@@ -17,6 +17,7 @@ import { Problems } from "./problems/problems.ts";
 import { readRepo, registryPath } from "./registry.ts";
 import { reviewers } from "./review/reviewers.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
+import { Tries } from "./try/runner.ts";
 
 const port = enginePort(process.env);
 const settingsFile = settingsPath(process.env);
@@ -88,6 +89,7 @@ try {
   };
   const alfred = new Alfred(asAlfred);
   const problems = new Problems({ ...asAlfred, starts: runs.runner.deps.sandbox === true });
+  const tries = new Tries({ env: process.env });
   const server = await startEngine({
     port,
     settingsFile,
@@ -99,6 +101,7 @@ try {
     build: await buildId(import.meta.dirname),
     dispatch: runs,
     ...{ alfred, problems },
+    tries,
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   // Only once it holds the port, as for runs: reviews what comes into review from here on.
@@ -152,6 +155,7 @@ try {
         reviews.stop(),
         alfred.stop(),
         problems.stop(),
+        tries.close(),
       ]);
       const late = new Promise((done) => setTimeout(done, 20_000));
       await Promise.race([ended, late]).catch(() => false);

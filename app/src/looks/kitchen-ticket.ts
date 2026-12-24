@@ -14,6 +14,7 @@ import {
 import { decisionLine } from "./decision-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
+import { doneResults, SEE, seeBody } from "./see-parts.ts";
 
 export function drawTicket({ ticket, status }: View, act: Act): VNode {
   if (!ticket) {
@@ -81,6 +82,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     toDrafts(ticket, act, "k-soft to-drafts"),
     ticket.finished &&
       part("What was done", h("p", { "data-testid": IDS.finished }, ticket.finished)),
+    ticket.see && part(SEE, seeBody(ticket.see)),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),
@@ -108,7 +110,7 @@ function drawCooks({ agents }: TicketView): Child {
   );
 }
 
-function drawDone({ id, text, check, proof }: DoneRow): VNode {
+function drawDone({ id, text, check, proof, results }: DoneRow): VNode {
   const state = proof?.state ?? "none";
   return h(
     "li",
@@ -121,6 +123,7 @@ function drawDone({ id, text, check, proof }: DoneRow): VNode {
       check !== null && h("span", { class: "k-check" }, `Check: ${check}`),
     ),
     proof && h("span", { class: "k-proof" }, proof.text),
+    doneResults(id, results),
   );
 }
 

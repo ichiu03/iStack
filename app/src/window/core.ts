@@ -1,7 +1,7 @@
 // The window's core: it asks the engine, keeps what the user is in the middle of, and draws the
 // chosen look. Every change goes through the engine, and the board it answers next is what shows,
 // so a refused change shows the ticket as it really is. See view.ts for what a look gets.
-import type { Board, BoardTicket, Look, Voice } from "../../../engine/src/api.ts";
+import type { Board, BoardTicket, Look, TryState, Voice } from "../../../engine/src/api.ts";
 import type { IstackBridge } from "../bridge.ts";
 import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
@@ -268,6 +268,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     if (board !== null && typeof board === "object") keepBoard(board, read);
     else state.status = { state: "lost", text: unread(board) };
     draw();
+    proofAfterTry();
+  }
+
+  let tried: TryState["phase"] | undefined;
+  /** A pull request that wasn't opened may have changed since its proof was read: it is read again. */
+  function proofAfterTry(): void {
+    const now = state.board?.trying;
+    const failed = now?.phase === "failed" && tried !== "failed";
+    tried = now?.phase;
+    if (failed && selectedTicket(state)?.pr === now.pr) readProof(true);
   }
 
   /** What to say when the board can't be read: `why`, or null when the engine didn't answer. */
@@ -453,6 +463,12 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     stop: (ticket) => write(ticket, "stop", () => bridge.stop(ticket)),
     tryAgain,
     reviewAgain: (ticket) => write(ticket, "review", () => bridge.reviewAgain(ticket)),
+    tryIt(ticket) {
+      const { pr } = ticket;
+      const head = proofOf(state, ticket)?.page?.pr.head; // the version on show, and no other
+      if (pr && head) return write(ticket, "try", () => bridge.tryStart(pr, head));
+    },
+    closeTry: (ticket) => write(ticket, "close the sample app of", () => bridge.tryStop()),
     openPr: ({ repo, pr }) => window.open(`https://github.com/${repo}/pull/${pr}`),
   };
 

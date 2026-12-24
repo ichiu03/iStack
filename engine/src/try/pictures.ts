@@ -61,6 +61,29 @@ async function readPng(path: string): Promise<Buffer | null> {
   return bytes.subarray(0, PNG.length).equals(PNG) ? bytes : null;
 }
 
+/** What all the pictures of one page may come to, so it still goes to the window at once. */
+const MOST_ON_PAGE = 24 * 2 ** 20;
+
+/** The file of this name, wherever it is among `files`. */
+const fileOf = (files: string[], name: string) =>
+  files.find((one) => one === name) ?? files.find((one) => baseName(one) === baseName(name));
+
+/** Those of `names` that CI run `run` kept a picture of, each as a `data:` address. */
+export async function provenPictures(gh: Gh, repo: string, run: number, names: string[]) {
+  const found = new Map<string, string>();
+  await withScreenshots(gh, repo, run, async ({ files }, dir) => {
+    let left = MOST_ON_PAGE;
+    for (const name of names) {
+      const file = fileOf(files, name);
+      const png = file && (await readPng(join(dir, file)));
+      if (!png || png.length > left) continue;
+      left -= png.length;
+      found.set(name, `data:image/png;base64,${png.toString("base64")}`);
+    }
+  });
+  return found;
+}
+
 const none = (missing: string): Pictures => ({ pictures: [], missing });
 
 export async function readPictures(gh: Gh, facts: PrFacts, notes: Notes): Promise<Pictures> {

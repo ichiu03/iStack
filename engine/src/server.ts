@@ -65,6 +65,9 @@ import {
   writeNames,
   writeVoice,
 } from "./settings.ts";
+import { finishedPage } from "./try/finished.ts";
+import { COMMIT } from "./try/pull.ts";
+import type { Tries } from "./try/runner.ts";
 
 export interface EngineOptions {
   port: number;
@@ -87,6 +90,8 @@ export interface EngineOptions {
   alfred?: Alfred;
   /** The drafts of what agents reported; without them there are none, and their writes answer 503. */
   problems?: Problems;
+  /** What opens a PR's version to try; without it, that answers 503. */
+  tries?: Tries;
 }
 
 type Handler = (
@@ -267,13 +272,17 @@ const dailyLimit = (store: TicketStore, options: EngineOptions) =>
 
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const input = await routing(options);
-  const { ticketsFile, repo, registryFile } = options;
+  const { ticketsFile, repo, registryFile, tries } = options;
   await withStore(ticketsFile, async (store) => {
     const [board, daily_limit] = await Promise.all([
       readBoard(store, repo, input, registryFile, clock(options)),
       dailyLimit(store, options).catch(() => undefined),
     ]);
-    send(res, 200, { ...board, ...(daily_limit && { daily_limit }) } satisfies Board);
+    const more = {
+      ...(daily_limit && { daily_limit }),
+      ...(tries?.state && { trying: tries.state }),
+    };
+    send(res, 200, { ...board, ...more } satisfies Board);
   });
 }
 
@@ -428,20 +437,49 @@ async function getRuns(_req: IncomingMessage, res: ServerResponse, options: Engi
   });
 }
 
+/** The PR a write names, with the rest it says, or undefined once an error has been sent. */
+async function namedPr(req: IncomingMessage, res: ServerResponse) {
+  const body = await readJson(req, res);
+  if (!body) return undefined;
+  const { pr } = body;
+  if (typeof pr === "number" && Number.isSafeInteger(pr) && pr > 0) return { ...body, pr };
+  send(res, 400, { error: "pr must be a PR number" });
+}
+
 /**
  * The done check on `{pr}`, a PR of the engine's repo (evidence).
  * A POST with a JSON body, never a GET: it runs gh with the user's login, and a web page can send
  * a GET (an <img>) but not a JSON body (readJson) to 127.0.0.1.
  */
 async function postEvidence(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
-  const body = await readJson(req, res);
-  if (!body) return;
-  const { pr } = body;
-  if (typeof pr !== "number" || !Number.isSafeInteger(pr) || pr <= 0)
-    return send(res, 400, { error: "pr must be a PR number" });
-  await withStore(options.ticketsFile, async (store) => {
-    send(res, 200, await evidence(store, options.gh, options.repo, pr));
+  const named = await namedPr(req, res);
+  if (!named) return;
+  const { pr } = named;
+  const { ticketsFile, gh, repo } = options;
+  await withStore(ticketsFile, async (store) => {
+    const read = () => evidence(store, gh, repo, pr);
+    const shipped = store.ticketOfPr(repo, pr)?.state === "merged";
+    send(res, 200, await finishedPage({ ticketsFile, gh, repo, pr, shipped, read }));
   });
+}
+
+const NO_TRIES = "this engine can't open a pull request's version";
+
+async function postTryStart(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {
+  const named: { pr: number; head?: unknown } | undefined = await namedPr(req, res);
+  if (!named) return;
+  const { pr, head } = named;
+  if (typeof head !== "string" || !COMMIT.test(head)) {
+    return send(res, 400, { error: "head must be the commit the user looked at" });
+  }
+  if (!tries) return send(res, 503, { error: NO_TRIES });
+  await orRefuse(res, async () => send(res, 200, tries.start(pr, head)));
+}
+
+async function postTryStop(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {
+  if (!(await readJson(req, res))) return;
+  if (!tries) return send(res, 503, { error: NO_TRIES });
+  await orRefuse(res, async () => send(res, 200, tries.stop()));
 }
 
 // Merging by itself, and the catch-up report.
@@ -618,6 +656,8 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.draftEdit}`]: draftWrite((problems, body) => problems.edit(body)),
   [`POST ${ROUTES.draftDrop}`]: draftWrite((problems, body) => problems.drop(body)),
   [`POST ${ROUTES.draftRetry}`]: draftWrite((problems, body) => problems.retry(body)),
+  [`POST ${ROUTES.tryStart}`]: postTryStart,
+  [`POST ${ROUTES.tryStop}`]: postTryStop,
   [`GET ${ROUTES.alfred}`]: async (_req, res, { alfred }) =>
     alfredAnswer(res, async () => alfred?.look() ?? IDLE),
   [`POST ${ROUTES.alfredSend}`]: alfredWrite((alfred, body) => alfred.send(body)),

@@ -1881,3 +1881,25 @@
 [data-look="arcade"] .call-field::placeholder {
   color: #56547a;
 }
+[data-look="arcade"] .arc-see {
+  margin-bottom: 14px;
+}
+[data-look="arcade"] .arc-see h3 {
+  color: #6b2fa8;
+}
+[data-look="arcade"] :is(.see-soft, .see-results) {
+  color: var(--soft-ink);
+}
+[data-look="arcade"] .see-results {
+  font-size: 14px;
+  line-height: 18px;
+}
+[data-look="arcade"] .see-trying {
+  padding: 6px 12px;
+  border: 3px solid var(--ink);
+  background: #e3f1ff;
+  font-weight: 500;
+}
+[data-look="arcade"] .see-trying[data-tone="problem"] {
+  background: #fff0b8;
+}
