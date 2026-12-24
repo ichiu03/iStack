@@ -90,7 +90,7 @@ const loosened: TicketView = {
     rows: [
       {
         ...{ check: "the rule lint/complexity/noExcessiveCognitiveComplexity", file: "biome.json" },
-        ...{ before: "Before: “error”", after: "After: “off”" },
+        ...{ before: 'Before: "error"', after: 'After: "off"' },
       },
       {
         ...{ check: `the test “${LONG}”`, file: "engine/test/a-very-long-name-of-a-test.test.ts" },

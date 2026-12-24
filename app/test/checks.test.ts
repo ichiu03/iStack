@@ -19,7 +19,7 @@ import { IDS } from "../src/window/view.ts";
 
 const LINT = {
   ...{ check: "the rule noVar", file: "biome.json" },
-  ...{ before: "“error”", after: "“off”" },
+  ...{ before: '"error"', after: '"off"' },
 };
 const SKIP = {
   ...{ check: "the test “adds up”", file: "a.test.ts" },
@@ -42,7 +42,7 @@ describe("the checks a finished ticket's change loosens", () => {
       rows: [
         {
           ...{ check: "the rule noVar", file: "biome.json" },
-          ...{ before: "Before: “error”", after: "After: “off”" },
+          ...{ before: 'Before: "error"', after: 'After: "off"' },
         },
       ],
       says: "Its agent says why: “The rule is wrong here.”",
@@ -104,6 +104,9 @@ describe("a check that is switched off on GitHub", () => {
     const unread = { why: "GitHub couldn't be reached", since: AT };
     expect(told({ off: [], unread }, {}).notice?.text).toBe(
       `Nothing merges by itself: iStack couldn't read from GitHub whether its checks are on (GitHub couldn't be reached), since ${when(AT)}. Merging waits until it can.`,
+    );
+    expect(told({ off: [GUARD], unread }, {}).notice?.text).toBe(
+      `A check is switched off on GitHub: ${GUARD.what} (noticed ${when(AT)}). iStack couldn't read whether the others are on: GitHub couldn't be reached. Merging waits until it is back on.`,
     );
   });
 

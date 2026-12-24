@@ -173,6 +173,7 @@ function view(world: PrWorld, kind: string, number: number): unknown {
 
 /** `gh api <endpoint>`, refused unless the endpoint names the world's repo. */
 function answerApi(world: PrWorld, args: string[]): string {
+  if (args.includes(".default_branch")) return "main\n";
   const endpoint = args.at(-1) ?? "";
   const prefix = `repos/${world.repo}/`;
   if (!endpoint.startsWith(prefix)) throw new Error(`gh api on another repo: ${endpoint}`);

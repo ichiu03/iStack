@@ -85,6 +85,13 @@ export class Shown {
   panel = (name: string) => this.by(IDS.panel, `[data-panel="${name}"]`);
   option = (id: string, value: string) => this.by(id, `[data-id="${value}"]`);
 
+  /** Presses one of the settings' switches. */
+  async toggle(name: string): Promise<void> {
+    await this.by(IDS.openSettings).click();
+    await this.option(IDS.toggle, name).click();
+    await this.page.keyboard.press("Escape");
+  }
+
   /** Opens a ticket and waits until it is the one on show. */
   async select(n: number): Promise<void> {
     await this.card(n).click();

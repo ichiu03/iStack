@@ -47,7 +47,9 @@ process calls the engine.
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
-  (its `one_ways` table), `clashes.ts` (open PRs that changed the same file),
+  (its `one_ways` table), `loosening.ts` (the checks a change loosens, and the proof that takes),
+  `switched-off.ts` (checks switched off on GitHub) and `switched-off-rows.ts` (its `checks_off` table),
+  `clashes.ts` (open PRs that changed the same file),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
@@ -260,8 +262,8 @@ process calls the engine.
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/` and, in
-  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`,
-  `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`; and
+  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `loosening.ts`, `switched-off.ts`, `risk.ts`, `verdict.ts`,
+  `claude-worker.ts`, `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`; and
   `engine/src/try/lock.ts`, the sandbox a pull request is tried in on the user's Mac), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
@@ -342,7 +344,7 @@ process calls the engine.
     - A test whose file can't load on the old code, when it noticed no break.
   - Known limits, for the reviewer: a PR with no tests; a test written to tell the copies apart; one
     that only reads source text for a new word; a PR called a refactor that isn't; tests left
-    uncompared when time runs out; a new export reached by a second name (`const p = price`); inline silencers (`biome-ignore`, `@ts-nocheck`, `jscpd:ignore`);
+    uncompared when time runs out; a new export reached by a second name (`const p = price`);
     `pnpm-lock.yaml` and `run.ts`, above; and attacks on the check's own processes and files, since the
     tests run as the same user. And honest tests it can turn red, for a person to decide: in a PR of
     only tests or a refactor, integration tests that reach hundreds of breaks, of which it tries 25 each;
@@ -1468,6 +1470,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   plainly two-way. "Two-way, not one-way" and `BUILDER_RULES`' unmade choice don't count. The first
   reason found is kept per PR (`one_ways`, made when missing) and nothing takes it back: the user merges
   it. The review watch reads the description at each poll too, before a fix run can rewrite it.
+- A change that loosens a check waits whatever its risk and labels ("Loosened checks"), and nothing merges
+  while a check is switched off on GitHub ("Switched-off checks"); both are below.
 - Clashes (`conductor/clashes.ts`) are between the PRs iStack's runs opened, by the files each changed.
   While an open PR with a lower number shares a file with it, whatever that PR's ticket waits for, a PR
   waits. With none in its way, GitHub is always asked what the base has gained that its head lacks, as
@@ -1496,6 +1500,43 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - As with any merge, the ledger's row stays as it was (`pnpm ledger mark`).
 - The window's switch is "Merge by itself" in every look's settings, among `settings.toggles` (id
   `auto_merge`). Its line says who merges, or `held`, which is read again each time the settings open.
+
+## Loosened checks
+- `loosened` (`ci/loosened.ts`) says which checks a finished change makes looser, from the files GitHub
+  lists for the PR and their changed lines: a limit or threshold, a rule turned off, an ignore list that
+  grew, a skipped, deleted or weaker test, a new inline silencer (`biome-ignore`, `@ts-nocheck`,
+  `jscpd:ignore` and their like), a CI step that is gone or can't fail any more. What a check is comes from
+  the guard's own rule (`protectedChanges`); silencers are looked for in every file. Its parts are
+  `loosened-settings.ts`, `loosened-tests.ts` and `loosened-others.ts`, over `loosened-diff.ts`.
+- It errs to loosened: a changed limit it can't tell to be stricter counts, and so does a protected file
+  whose diff GitHub doesn't show.
+- Such a PR never merges by itself, at any risk and with `tests-approved` on it, without a
+  `LooseningProof`: a fresh agent's that the loosening is right and a second agent's sign-off, for exactly
+  those checks at that commit. `looseningProof` (`conductor/loosening.ts`) is the one place it comes from.
+  It has none yet, so every such PR waits for the user, who merges it by hand. The label stays the user's.
+- `POST /evidence` answers them as `loosened`: each check with what it was and is, and `says`, what the
+  PR's Test changes says of those files (else all of it). The window shows that under "Checks it loosens"
+  on a finished ticket (`app/src/window/core-checks.ts`, `looks/loosened-part.ts`), `says` in quotes as the
+  agent's words. The report has it in `notes`.
+- Known limits, for the reviewer: it reads changed lines, not what code does, so a check whose logic was
+  weakened, a strict test swapped for a trivial one with as many assertions, and fewer rows in an `it.each`
+  table go unnoticed.
+
+## Switched-off checks
+- While merging by itself is on, `switched-off.ts` asks GitHub every 5 minutes (each minute while something
+  is wrong), and again right before each merge, whether the checks are on. Off is: `check` or
+  `test-guard` required on the default branch by neither its rulesets nor its older protection; any
+  workflow disabled; `ci.yml` or one of the guard's two workflows gone; or a required check with no result
+  on the last three branches' newest commits pushed over an hour ago, whose runs have ended (one or two
+  when there are no more).
+- Then nothing merges by itself until GitHub says it is on again. iStack only reads: only the user
+  switches a check back on. `checks_off` keeps one row per repo, with when each was first noticed.
+- What can't be read holds every merge too, but is said to be unread, not off. It takes nothing back: a
+  check seen off stays so until GitHub answers.
+- The board has it as `checks_off`. The window tells it in its notice and beside "Merge by itself", and the
+  report as why a PR isn't merged.
+- Known limits: a check whose job was emptied but still reports passes here (the change that did it is a
+  loosened one), and one that stopped reporting shows only after new pull requests.
 
 ## Catch-up report
 - In the window it is "What you missed", behind its own button in the bar. Opening it shows an unread

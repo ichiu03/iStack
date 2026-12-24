@@ -39,7 +39,8 @@ function offWords({ off, unread }: ChecksOff): string {
   const named = off.slice(0, NAMED).map(({ what, since }) => `${what} (noticed ${when(since)})`);
   const more = off.length > NAMED ? `; and ${off.length - NAMED} more` : "";
   const [one, back] = off.length > 1 ? ["Checks are", "they are"] : ["A check is", "it is"];
-  return `${one} switched off on GitHub: ${named.join("; ")}${more}. Merging waits until ${back} back on.`;
+  const rest = unread ? ` iStack couldn't read whether the others are on: ${unread.why}.` : "";
+  return `${one} switched off on GitHub: ${named.join("; ")}${more}.${rest} Merging waits until ${back} back on.`;
 }
 
 /** What is switched off, while iStack may merge by itself; null while nothing is, as far as it knows. */

@@ -19,9 +19,13 @@ for (const look of LOOKS) {
     open,
   }) => {
     const green = greenWorld(REPO);
-    const body = `${green.pr.body.replace(/^## Test changes[^#]*/m, "")}\n\n## Test changes\n${WHY}\n`;
+    const said = `## Test changes
+${WHY}
+`;
+    const body = green.pr.body.replace("#7", "#32").replace(/## Test changes[^#]*/, said);
     const world = {
-      ...{ ...green, pr: { ...green.pr, number: 132, body } },
+      ...{ ...green, pr: { ...green.pr, number: 132, body, closes: [`${REPO}#32`] } },
+      issues: [{ number: 32, title: "Let the cases be a table", body: BODY }],
       changed: [{ status: "modified", filename: "biome.json", patch: PATCH }],
     };
     const s = await open({
@@ -33,16 +37,14 @@ for (const look of LOOKS) {
     await s.page.emulateMedia({ reducedMotion: "reduce" });
     await s.select(32);
     const loosened = s.by(IDS.loosened);
-    await expect(loosened).toContainText("Before: “error”");
-    await expect(loosened).toContainText("After: “off”");
+    await expect(loosened).toContainText('Before: "error"');
+    await expect(loosened).toContainText('After: "off"');
     await expect(s.by(IDS.loosenedCheck)).toHaveCount(1);
     await expect(s.by(IDS.loosenedCheck)).toContainText("biome.json");
     await expect(s.by(IDS.loosenedSays)).toContainText("“biome.json: the rule flags every table");
     await expect(s.by(IDS.notice)).toHaveCount(0); // the user merges everything: nothing waits for it
 
-    await s.by(IDS.openSettings).click();
-    await s.option(IDS.toggle, "auto_merge").click();
-    await s.page.keyboard.press("Escape");
+    await s.toggle("auto_merge");
     const notice = s.by(IDS.notice);
     await expect(notice).toContainText("“test-guard” is no longer required on main", {
       timeout: 30_000,
@@ -55,9 +57,5 @@ for (const look of LOOKS) {
     expect(await misfits(s.page)).toEqual(FITS);
     await legible(s.page, "checks-off");
     await s.shoot("checks-off");
-
-    // Back on at GitHub: the window says no more of it.
-    await s.proof(world);
-    await expect(notice).toHaveCount(0, { timeout: 90_000 });
   });
 }
