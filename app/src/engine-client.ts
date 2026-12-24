@@ -21,8 +21,10 @@ import {
   type ReviewsState,
   ROUTES,
   type RoutedTicket,
+  type RunDecisions,
   type Settings,
   type TicketKey,
+  type TryState,
   type Voice,
 } from "../../engine/src/api.ts";
 
@@ -209,6 +211,9 @@ export const getResults = (url: string, window: ReportWindow) =>
 
 export const getBoard = (url: string) => call<Board>(url, ROUTES.conductorBoard);
 
+export const getDecisions = (url: string, { number }: TicketKey) =>
+  call<RunDecisions[]>(url, `${ROUTES.conductorDecisions}?number=${encodeURIComponent(number)}`);
+
 export const resumeReviews = (url: string) =>
   call<ReviewsState>(url, ROUTES.conductorResumeReviews, {}, "POST");
 
@@ -248,6 +253,11 @@ export const cleanLeftovers = (url: string, ids: { shown: string[]; yes: string[
 /** The done check on one PR, as the engine reads it from GitHub. */
 export const getEvidence = (url: string, pr: number) =>
   call<EvidencePage>(url, ROUTES.evidence, { pr }, "POST");
+
+/** Opens that PR's own version, at the commit the user looked at, on sample data; and closes it. */
+export const startTry = (url: string, pr: number, head: string) =>
+  call<TryState>(url, ROUTES.tryStart, { pr, head }, "POST");
+export const stopTry = (url: string) => call<TryState>(url, ROUTES.tryStop, {}, "POST");
 
 export const getAlfred = (url: string) => call<AlfredState>(url, ROUTES.alfred);
 

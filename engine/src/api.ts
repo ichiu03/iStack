@@ -294,6 +294,8 @@ export interface Proof {
   /** What was checked, in words: "at the head; `Run pnpm test` passed". */
   note: string;
   link: string | null;
+  /** A screenshot itself, as a `data:` address, on a finished ticket's page (try/finished.ts). */
+  picture?: string;
 }
 
 /**
@@ -373,6 +375,52 @@ export interface EvidencePage {
     findings: number;
     adapter: string;
   } | null;
+  /** What the user can see of the PR; left out by the done check's own command. */
+  see?: ToSee;
+}
+
+/** One thing to click, and what should then happen. */
+export interface TryStep {
+  do: string;
+  see: string;
+}
+
+/** A command as the PR wrote it (null when it names none), and what it printed or came to. */
+export interface ShownRun {
+  command: string | null;
+  output: string;
+}
+
+/**
+ * How the user sees what a PR did, read from its own description, which nothing here checked, so it is
+ * always shown as the PR's words:
+ * - `app`: it changes the app, so its version opens on sample data (`tryStart`). `steps` are the
+ *   PR's own (`own`), or ones that only show that the app still works.
+ * - `command`: `runs` are the commands to type, each with what it should print.
+ * - `check`: nothing to look at, so `checks` are what the PR says ran, before the change and after
+ *   it. `confirmed`: CI ran that test on the PR's commit too, and it passed.
+ */
+export interface ToSee {
+  kind: "app" | "command" | "check";
+  steps: TryStep[];
+  own: boolean;
+  runs: ShownRun[];
+  checks: { before: ShownRun | null; after: ShownRun | null; confirmed: boolean }[];
+  /** What the PR doesn't give, in plain words; null when nothing is missing. */
+  missing: string | null;
+  /** For `app`: that pressing the button runs an agent's code here, and what that code can't reach. */
+  risk: string | null;
+}
+
+/**
+ * The PR's version being tried, or the last one that was: at most one at a time. `says` is what is
+ * going on in plain words; for `failed`, why it didn't open; for `left`, that it is closed, and what
+ * it started that couldn't be ended.
+ */
+export interface TryState {
+  pr: number;
+  phase: "preparing" | "open" | "stopping" | "closed" | "left" | "failed";
+  says: string;
 }
 
 /**
@@ -448,6 +496,31 @@ export interface LastLookView {
   tries: string[];
   /** What its agent says those tries took for granted, and what it found; null when it didn't say. */
   found: string | null;
+}
+
+/** One decision of a run, as its worker logged it: pstack's `show-me-your-work` columns. */
+export interface DecisionRow {
+  ts: string;
+  phase: string;
+  decision: string;
+  why: string;
+  evidence: string;
+  result: string;
+}
+
+/** A run's decision log. */
+export interface RunDecisions {
+  attempt: number;
+  /** None when no log was kept. */
+  rows: DecisionRow[];
+  /** Why there is none, or what is missing from it, in a sentence; else null. */
+  note: string | null;
+}
+
+/** Whether any of a ticket's runs left a decision log; if none, why the last one's has none. */
+export interface TicketDecisions {
+  kept: boolean;
+  note: string | null;
 }
 
 /** One run of a worker on a ticket: an attempt. Times are ISO strings. */
@@ -657,6 +730,8 @@ export interface BoardTicket extends RoutedTicket {
   yes_again?: string;
   /** While it is with the user because its tries are used up; else left out. */
   last_look?: LastLookView;
+  /** Whether a run of it that ended left a decision log (conductorDecisions); left out before one has. */
+  decisions?: TicketDecisions;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
   sent_back?: true;
   /** The PR its runs opened, if any. */
@@ -702,6 +777,8 @@ export interface Board {
   /** The agents and models a ticket may be reassigned to, each with its model in plain words. */
   choices: (AgentChoice & { name: string })[];
   reviews: ReviewsState;
+  /** Left out until a PR's version was tried since this engine started. */
+  trying?: TryState;
   /** As GET dailyLimit; left out while it can't be read. */
   daily_limit?: DailyLimitSetting;
   /** The tickets with a saved conversation that iStack should have deleted and couldn't; else left out. */
@@ -1113,12 +1190,20 @@ export interface CleanedLeftovers {
  *   - POST conductorReviewAgain {repo, number}: a `needs_user` ticket back to `in_review`, its
  *     earlier reviews no longer counted; 409 unless its PR is open and reviews are on
  * - POST conductorResumeReviews {}: ReviewsState. Ends a pause of automatic reviews
+ * - GET conductorDecisions ?number=<issue>: RunDecisions[], the decision logs of the ticket's runs, the
+ *   last run's first; 400 for a bad number
  * - GET conductorRuns: Runs, the running and in-review tickets with their log tails
  * - POST evidence {pr}: EvidencePage, Layer 6's done check on that PR of the engine's repo, read
  *   from GitHub through gh, with the conductor's stored verdict and the ticket body the user
  *   approved when one of its runs opened the PR; 400 for a bad number, 500 with gh's error when
  *   it fails. A POST with a JSON body so that no web page can make the engine run gh with the
- *   user's login (a GET could come from an <img>).
+ *   user's login (a GET could come from an <img>). A merged ticket's page is the one kept while it
+ *   was ready when GitHub no longer gives as much
+ * - POST tryStart {pr, head}: TryState. Runs `engine/src/try/cli.ts` on that PR of the engine's repo:
+ *   its version, built here, on sample data. `head` is the commit the user looked at; when the PR has
+ *   another by now, nothing runs and it is `failed`. 400 without a whole commit id, 409 while one is
+ *   being tried, 503 when this engine can't
+ * - POST tryStop {}: TryState. Closes the one being tried; its copy is deleted. 409 when there is none
  * - Alfred's. Each write answers AlfredState at once; 409 when it names a request,
  *   question or version that isn't the current one, or the phase doesn't allow it; 503 when this
  *   engine can't run him:
@@ -1154,6 +1239,7 @@ export const ROUTES = {
   conductorResumeReviews: "/conductor/resume-reviews",
   conductorQueue: "/conductor/queue",
   conductorBoard: "/conductor/board",
+  conductorDecisions: "/conductor/decisions",
   conductorApprove: "/conductor/approve",
   conductorReassign: "/conductor/reassign",
   conductorEffort: "/conductor/effort",
@@ -1165,6 +1251,8 @@ export const ROUTES = {
   leftovers: "/leftovers",
   conductorRuns: "/conductor/runs",
   evidence: "/evidence",
+  tryStart: "/try/start",
+  tryStop: "/try/stop",
   alfred: "/alfred",
   alfredSend: "/alfred/send",
   alfredRevise: "/alfred/revise",

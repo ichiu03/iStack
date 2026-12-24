@@ -15,6 +15,8 @@ import { afterLastLook, nextTry } from "./again.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { type Conversations, conversationsBeside, conversationsIn } from "./conversations.ts";
+import { takeDecisions } from "./decision-log.ts";
+import type { KeptLog } from "./decision-rows.ts";
 import type { Owner } from "./dispatch.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
@@ -22,7 +24,7 @@ import { plainWhy, triesOf } from "./last-try.ts";
 import { isOutside } from "./outside.ts";
 import { routingInput, toUser } from "./route.ts";
 import { secretInPr } from "./secrets.ts";
-import { keyOf, openStore, type TicketStore } from "./store.ts";
+import { type AttemptEnd, keyOf, openStore, type TicketStore } from "./store.ts";
 import { unsavedIn } from "./unsaved.ts";
 import {
   type Fix,
@@ -142,6 +144,25 @@ const ENGINE_STOPPED = { outcome: "orphaned", why: "the engine stopped" } as con
 /** Why a run never started, if it didn't. */
 interface Exit {
   unstarted?: string;
+}
+
+/** What is kept of a run once it has ended. */
+interface Kept {
+  decisions: KeptLog | null;
+  saved: Saved | null;
+  /** What its copy, which stays, holds. */
+  holds: string | null;
+}
+
+/** Notes that a run ended, with what is kept of it; false when that had been noted. */
+function noteEnd(store: TicketStore, live: Live, end: AttemptEnd, kept: Kept): boolean {
+  const { attempt, drafts } = live;
+  if (!store.endAttempt(keyOf(attempt), end)) return false;
+  store.keepSpotted(attempt, drafts);
+  if (kept.decisions) store.keepDecisions(keyOf(attempt), kept.decisions);
+  if (kept.saved) store.keepSaved(attempt, kept.saved);
+  if (kept.holds) store.askAboutCopy(attempt, kept.holds);
+  return true;
 }
 
 const id = (attempt: Attempt) => `${attempt.repo}#${attempt.number}/${attempt.attempt}`;
@@ -563,6 +584,7 @@ export class Runner {
     await work?.settle();
     const outcome = exit.unstarted || !work ? { denied: [] } : work.outcome();
     await this.#said(live);
+    const decisions = await this.#decisions(live, exit);
     const pr = await this.#pr(live, exit, outcome);
     const verdict = judge(live, exit, outcome, pr);
     const saved = verdict.outcome === "pr" ? null : await this.#save(live);
@@ -571,14 +593,9 @@ export class Runner {
     const cost = await this.#cost(live, outcome);
     const ended_at = this.now().toISOString();
     const end = { ...verdict, pr, usd: cost.usd, ended_at };
+    const kept = { decisions, saved, holds };
     const claimed = this.#withStore((store) =>
-      store.transaction(() => {
-        if (!store.endAttempt(keyOf(attempt), end)) return false;
-        store.keepSpotted(attempt, live.drafts);
-        if (saved) store.keepSaved(attempt, saved);
-        if (holds) store.askAboutCopy(attempt, holds);
-        return true;
-      }),
+      store.transaction(() => noteEnd(store, live, end, kept)),
     );
     if (claimed) {
       if (cost.used) await this.#ledger(live, pr, cost.used);
@@ -646,6 +663,14 @@ export class Runner {
     const left = await live.work?.discard(stays || what !== null);
     if (left) this.#write(live, `couldn't remove its clone: ${left}`);
     return what;
+  }
+
+  /** The decision log it left, however it ended, or why there is none; null when it never started. */
+  async #decisions(live: Live, exit: Exit): Promise<KeptLog | null> {
+    if (exit.unstarted || !live.work) return null;
+    const kept = await takeDecisions(live.attempt);
+    if (kept.log === null) this.#write(live, `no decision log: ${kept.note}`);
+    return kept;
   }
 
   /** Has its adapter save the work of a run that handed in no PR, before its clone goes. */

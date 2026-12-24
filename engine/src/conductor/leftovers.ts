@@ -168,9 +168,13 @@ class Scan {
 
   async candidates(): Promise<Candidate[]> {
     const copies = await copiesIn(this.#places);
-    const tries = (await deadTries(this.#now, this.#temp)).map((path) => ({
+    const temp = this.#temp;
+    const tries = (await deadTries(this.#now, temp)).map((path) => ({
       ...{ path, what: "A copy to try a pull request in" },
-      delete: () => removeTry(path, this.#temp),
+      async delete() {
+        const left = await removeTry(path, temp);
+        if (left) throw new Error(left);
+      },
     }));
     return [
       ...(await Promise.all(copies.map((copy) => this.#copy(copy)))).flat(),

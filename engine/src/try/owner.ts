@@ -1,6 +1,7 @@
 // Whose a try-it copy is: which command runs it, for the engine to delete the copy of one that died, such
-// as when the Mac was turned off (cleanup.ts). The pull request's code can write in its copy, so nothing
-// in there decides what is deleted: the copy's name does, which also names its Claude Code temp folder.
+// as when the Mac was turned off (cleanup.ts). Where there is no lock (lock.ts) the pull request's code can
+// write there too, so nothing in it decides what is deleted: the copy's name does, which also names its
+// Claude Code temp folder.
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +10,8 @@ import { claudeTemp } from "../conductor/claude-worker.ts";
 import { type Place, remove } from "../conductor/delete.ts";
 import { CLAUDE_TEMP, readOutboxFile } from "../conductor/isolation.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
+import { isThere } from "../conductor/traces.ts";
+import { endLeft } from "./left.ts";
 
 /** Where the copies are, and what they are called. */
 const TRIES = (temp: string): Place => ({
@@ -54,8 +57,18 @@ export async function deadTries(now: Date, temp = tmpdir()): Promise<string[]> {
   return all.filter((_, i) => !used[i]).map((name) => join(temp, name));
 }
 
-/** Deletes a try-it copy, with its Claude Code temp folder. */
-export async function removeTry(dir: string, temp = tmpdir()): Promise<void> {
+/** The file in a copy that what its code started is told by (left.ts); there before any of it runs. */
+export const markOf = (dir: string) => join(dir, "mark");
+
+/**
+ * Ends what a try-it copy left running, then deletes it with its Claude Code temp folder. Answers null, or
+ * in plain words what is still there: with one of its programs running nothing is deleted, since that
+ * could put a link to the user's files in the way.
+ */
+export async function removeTry(dir: string, temp = tmpdir()): Promise<string | null> {
+  const left = (await isThere(markOf(dir))) ? await endLeft(markOf(dir)) : null;
+  if (left) return `${left} Its copy is still in ${dir}.`;
   await remove(dir, TRIES(temp)); // which refuses a name that isn't a try's, before it is used
   await remove(claudeTemp(basename(dir).slice("try-".length)), CLAUDE_TEMP);
+  return null;
 }

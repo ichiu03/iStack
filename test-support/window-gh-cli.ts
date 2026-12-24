@@ -32,14 +32,22 @@ export async function windowGhBin(bin: string, files: GithubFiles, repo: string)
 /** Whether GitHub has a commit: of the runs' work, not of the PR the done check reads. */
 const IS_THERE = /\/commits\/[0-9a-f]{40}$/;
 
-/** The done check's own reads: the rest of GitHub's API, and a PR with the issues it closes. */
+/** What is read of the PR a finished ticket shows: its proof, what to see of it, and whose it is. */
+const PR_READS = [
+  "closingIssuesReferences",
+  "body,files",
+  "headRefOid,state,isCrossRepository,author",
+];
+
+/** The done check's own reads: the rest of GitHub's API, that PR, and whether it can merge. */
 const isProof = (args: string[]) =>
   (args[0] === "api" && args[1] !== "user" && !IS_THERE.test(args[1] ?? "")) ||
   args[0] === "run" ||
-  args.some((arg) => /closingIssuesReferences|mergeStateStatus/.test(arg));
+  args.some((arg) => arg.includes("mergeStateStatus") || PR_READS.some((one) => arg.endsWith(one)));
 
 async function answer(): Promise<string> {
   const [issues = "", prs = "", proof = "", repo = "", ...args] = process.argv.slice(2);
+  if (args.includes(".default_branch")) return "main\n";
   if (!isProof(args)) return answerGh(issues, prs, repo, args);
   return prFakeGh(() => JSON.parse(readFileSync(proof, "utf8")) as PrWorld)(args);
 }

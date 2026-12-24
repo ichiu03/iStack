@@ -154,11 +154,24 @@ function api(world: PrWorld, endpoint: string): unknown {
   throw new Error(`unexpected gh api endpoint: ${endpoint}`);
 }
 
+/** What every screenshot in the artifact shows: a blue bar over two lines, 240 by 135. */
+const PICTURE = Buffer.from(
+  [
+    "iVBORw0KGgoAAAANSUhEUgAAAPAAAACHCAIAAACnEEO8AAABT0lEQVR42u3bMQ0AIAxFQYw0CMAMshHDwMyECZbCJa",
+    "egeeNvaX3AM4oTIGgQNAgaBI2gQdAgaBA0CBpBg6BB0CBoEDSCBkGDoEHQIGgEDYIGQcOloOfa8AxBI2gQNAgaBI2g",
+    "QdAgaBA0CBpBg6BB0CBoEDSCBkGDoEHQIGgEDYIGQYOg4X7QEZW8BC1oQQsaQQsaQQsaQQta0IIWtKAFjaAFjaAFja",
+    "AFLWhBC1rQgkbQ1nYgaAQNggZBg6BB0AgaBA2CBkGDoBE0CBoEDYIGQSNoEDQkDNpb3rffe4IWNIIWNIIWtKAFLWhB",
+    "C1rQghY0ghY0gha0oAUtaEEjaEELGkELGms7BA2CBkGDoEHQCBoEDYIGQYOgETQIGgQNggZBI2gQNAgaBA2CRtAgaB",
+    "A0CBpBg6BB0CBoEDSCBkGDoEHQIGgEDYIGQYOgQdAIGhI6gP47xYu9DZ0AAAAASUVORK5CYII=",
+  ].join(""),
+  "base64",
+);
+
 async function download(world: PrWorld, args: string[]): Promise<string> {
   const dir = args[args.indexOf("-D") + 1] ?? "";
   for (const file of world.artifact?.files ?? []) {
     await mkdir(dirname(join(dir, file)), { recursive: true });
-    await writeFile(join(dir, file), "");
+    await writeFile(join(dir, file), file.endsWith(".png") ? PICTURE : "");
   }
   return "";
 }

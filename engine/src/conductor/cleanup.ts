@@ -79,7 +79,7 @@ interface Found extends TicketKey {
 export class Cleanups {
   readonly #deps: CleanupsDeps;
   readonly #stop = new AbortController();
-  /** When a ticket is due again after a delete failed, and the user's answers as they were then. */
+  /** When a ticket, or a try-it copy, is due again after a delete failed, and the answers as they were then. */
   readonly #later = new Map<string, { at: number; answers: string }>();
   /** When a copy that couldn't be checked is due again. */
   readonly #unchecked = new Map<string, number>();
@@ -141,9 +141,18 @@ export class Cleanups {
     await this.#part("try-it copies", async () => {
       const { temp = tmpdir() } = this.#deps;
       for (const dir of await deadTries(this.#deps.runner.now(), temp)) {
-        await this.#part(dir, () => removeTry(dir, temp));
+        await this.#part(dir, () => this.#try(dir, temp));
       }
     });
+  }
+
+  /** Deletes the copy of a try whose command is gone; one that can't go is tried again an hour later. */
+  async #try(dir: string, temp: string): Promise<void> {
+    if ((this.#later.get(dir)?.at ?? 0) > this.#now) return;
+    this.#later.set(dir, { at: this.#now + AGAIN_MS, answers: "" });
+    const left = await removeTry(dir, temp);
+    if (left) throw new Error(left);
+    this.#later.delete(dir);
   }
 
   /** What is on this Mac of each ticket, and the tickets the store still says something of. */

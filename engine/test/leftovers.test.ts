@@ -1,7 +1,8 @@
 // "Clean up old leftovers" (leftovers.ts) and the user's word on a copy, through the engine's own HTTP
 // routes, over real runs with real git: what is listed, that only what is clean goes without a yes to
 // it, that nothing goes that isn't iStack's or wasn't shown, and that a failure doesn't stop the rest.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
@@ -30,7 +31,11 @@ import { claudeTemp } from "../src/conductor/claude-worker.ts";
 import { Cleanups } from "../src/conductor/cleanup.ts";
 import { cleanLeftovers, findLeftovers, OLD_MS } from "../src/conductor/leftovers.ts";
 import { startEngine } from "../src/server.ts";
+import * as still from "../src/try/left.ts";
+import { locked } from "../src/try/lock.ts";
 import { newTry, removeTry } from "../src/try/owner.ts";
+
+vi.mock("../src/try/left.ts", { spy: true });
 
 const RUNS = { timeout: 60_000 };
 
@@ -44,13 +49,13 @@ beforeEach(async () => {
 afterEach(async () => {
   server?.close();
   server = undefined;
+  vi.restoreAllMocks();
   await x.close();
 });
 
 const deps = (simctl = async () => "{}") => ({
   runner: x.runner,
   temp: w.temp,
-  shared: w.temp,
   simctl,
 });
 const find = async () => (await findLeftovers(deps())).items;
@@ -231,6 +236,7 @@ describe("a copy to try a pull request in", RUNS, () => {
       vi.unstubAllEnvs();
     }
   }
+  const GONE = JSON.stringify({ pid: process.pid, started: "another time" });
   const owner = (dir: string, said: string) => writeFile(join(dir, "owner.json"), said);
   const look = () => new Cleanups({ runner: x.runner, temp: w.temp }).look();
 
@@ -238,10 +244,44 @@ describe("a copy to try a pull request in", RUNS, () => {
     const { dir, session } = await deadTry();
     await look();
     expect([await find(), existsSync(dir)]).toEqual([[], true]);
-    await owner(dir, JSON.stringify({ pid: process.pid, started: "another time" }));
+    await owner(dir, GONE);
     expect(names(await find())).toEqual([["A copy to try a pull request in", "clean", null]]);
     await look();
     expect([existsSync(dir), existsSync(claudeTemp(session))]).toEqual([false, false]);
+  });
+
+  it("has what its command left running ended first, as when that was killed", async () => {
+    const { dir } = await deadTry();
+    await writeFile(join(dir, "mark"), "");
+    const app = locked(["/bin/sleep", "60"], { env: {}, own: [dir], mark: join(dir, "mark") });
+    const [file = "", ...args] = app;
+    const child = spawn(file, args, { env: { HOME: dir }, stdio: "ignore" });
+    const ended = once(child, "exit");
+    await owner(dir, GONE);
+    await look();
+    expect(await ended).toEqual([null, "SIGKILL"]);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("stays while something it started can't be ended, and is tried again an hour later", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { dir } = await deadTry();
+    await writeFile(join(dir, "mark"), "");
+    await owner(dir, GONE);
+    const said = "what it started is still running and couldn't be ended: sleep (12).";
+    const end = vi.mocked(still.endLeft).mockClear().mockResolvedValue(said);
+    const cleanups = new Cleanups({ runner: x.runner, temp: w.temp });
+    await cleanups.look();
+    await cleanups.look();
+    expect([existsSync(dir), end.mock.calls.length]).toEqual([true, 1]);
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining(said));
+    const { failed, deleted } = await clean(await find());
+    expect([failed, deleted]).toEqual([[`${said} Its copy is still in ${dir}.`], 0]);
+    end.mockResolvedValue(null);
+    const later = Date.now() + 61 * 60_000;
+    vi.spyOn(x.runner, "now").mockReturnValue(new Date(later));
+    await cleanups.look();
+    expect(existsSync(dir)).toBe(false);
   });
 
   it("that doesn't say whose it is stays for an hour", async () => {

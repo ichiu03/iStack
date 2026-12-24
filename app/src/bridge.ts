@@ -18,8 +18,10 @@ import type {
   Results,
   ReviewsState,
   RoutedTicket,
+  RunDecisions,
   Settings,
   TicketKey,
+  TryState,
   Voice,
 } from "../../engine/src/api.ts";
 import type { EngineConnection } from "./engine-client.ts";
@@ -89,8 +91,14 @@ export interface IstackBridge extends AlfredBridge {
   resumeReviews(): Promise<ReviewsState>;
   /** The done check on PR `pr` of the engine's repo. */
   evidence(pr: number): Promise<EvidencePage>;
+  /** Opens PR `pr`'s own version, at commit `head`, on sample data; the board then says how far it is (`trying`). */
+  tryStart(pr: number, head: string): Promise<TryState>;
+  /** Closes it, and deletes its copy. */
+  tryStop(): Promise<TryState>;
   /** The end of the log of the ticket's last run, as the last board read has it. */
   log(key: TicketKey): Promise<string>;
+  /** The decision logs of the ticket's runs, the last run's first. */
+  decisions(key: TicketKey): Promise<RunDecisions[]>;
   /** The words typed to Alfred and not sent when the app last ran; "" for none. */
   unsent(): Promise<string>;
   /** Keeps them on this Mac for the next time (kept.ts). */
@@ -123,9 +131,12 @@ export type Channel =
   | "conductor:decide"
   | "conductor:resume"
   | "conductor:log"
+  | "conductor:decisions"
   | "evidence:get"
   | "leftovers:get"
   | "leftovers:clean"
+  | "try:start"
+  | "try:stop"
   | "alfred:get"
   | "alfred:write"
   | "alfred:dictate"

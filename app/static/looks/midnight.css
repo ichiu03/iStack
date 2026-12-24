@@ -1498,3 +1498,21 @@
     background: #1d2a3a;
   }
 }
+
+[data-look="midnight"] :is(.see-soft, .see-results) {
+  color: #92a3b4;
+}
+[data-look="midnight"] .see-results {
+  font-size: clamp(14px, 1.7vh, 16px);
+  line-height: 1.4;
+}
+[data-look="midnight"] .see-trying {
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #1f3044;
+  color: var(--ink);
+}
+[data-look="midnight"] .see-trying[data-tone="problem"] {
+  background: #2a2b37;
+  color: #f8ddd6;
+}
