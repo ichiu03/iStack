@@ -134,6 +134,20 @@ describe("the report of what the user missed", RUNS, () => {
     expect(await report()).toMatchObject({ waiting: [] });
   });
 
+  it("still says where the ticket is, unless it is only there for the question", async () => {
+    await x.run(REFUSED);
+    await onGithub(CLOSED);
+    const { id } = await report();
+    // What went wrong with it is no news from here on.
+    x.read((store) => store.seeCatchUp(KEY.repo, id, new Date().toISOString()));
+    const elsewhere = async () => (await report()).working.map(({ number }) => number);
+    expect(await elsewhere()).toEqual([]);
+    for (const state of ["awaiting_approval", "approved", "running"] as const)
+      x.read((store) => store.setState(KEY.repo, 7, state, new Date()));
+    expect(await elsewhere()).toEqual([7]);
+    expect((await report()).waiting).toMatchObject([{ number: 7, for: "copy" }]);
+  });
+
   it("says it with what else the ticket waits for", async () => {
     await x.run(REFUSED);
     x.read((store) => store.setState(KEY.repo, 7, "awaiting_approval", new Date()));

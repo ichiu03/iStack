@@ -26,7 +26,7 @@ import { join } from "node:path";
 const MOUNTED = 3;
 
 /** The owner's rights to a folder: with all three, what is in it can be listed and deleted. */
-const [READ, ENTER, RIGHTS] = [0o400n, 0o100n, 0o700n];
+const [ENTER, RIGHTS] = [0o100n, 0o700n];
 
 /** Ends the program: where it is isn't what it thought, so nothing more can be deleted safely. */
 class Stop extends Error {
@@ -93,7 +93,7 @@ class Walk {
 
   /** Gives its owner the rights to a folder that may not be entered, once that is the one looked at. */
   #open(name: string, it: BigIntStats): void {
-    if (it.mode & ENTER || !(it.mode & READ)) return;
+    if (it.mode & ENTER) return;
     const folder = openSync(
       name,
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,

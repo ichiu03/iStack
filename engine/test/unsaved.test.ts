@@ -286,6 +286,7 @@ describe("a copy", HEAVY, () => {
     expect(await away()).toBe("2 changed or new files (gone.md, mine.md)");
     // Put in the index by hand, it may be in no file any more.
     git("add", "mine.md");
+    expect(await away()).toBe("2 changed or new files (gone.md, mine.md)");
     await rm(join(run.clone.dir, "mine.md"));
     expect(await away()).toMatch(/mine\.md/);
   });

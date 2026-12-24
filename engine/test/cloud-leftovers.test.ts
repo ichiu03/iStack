@@ -88,6 +88,16 @@ describe("the copy of a run in the cloud", SLOW, () => {
     expect([copies(), world.kept()]).toEqual([[], []]);
   });
 
+  it("goes when the engine that takes the run over finds all its work on GitHub", async () => {
+    world = await cloudWorld({ plan: ["pr", "pr"] });
+    await world.approve();
+    expect(world.engineThat("killed", "before", "pr create")).toBe("SIGKILL");
+    expect(copies()).toEqual([basename(copyOf())]);
+    await world.recover();
+    expect(world.attempts()).toMatchObject([{ outcome: "pr" }]);
+    expect([copies(), await world.log(1)]).toEqual([[], expect.not.stringContaining("It is kept")]);
+  });
+
   it("is moved aside by the engine that takes the run over when someone put work in it", async () => {
     world = await cloudWorld({ plan: ["pr", "pr"] });
     await world.approve();
