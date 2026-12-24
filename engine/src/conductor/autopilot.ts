@@ -16,9 +16,11 @@ import type {
 import { plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
 import type { AutopilotEnd } from "./autopilot-rows.ts";
+import { groupPassed } from "./group.ts";
 import { namedTests } from "./named-tests.ts";
 import { needsOkay } from "./plan.ts";
-import { saysOneWay } from "./risk.ts";
+import { FOR_LABEL } from "./pr-waits.ts";
+import { isLevel, saysOneWay } from "./risk.ts";
 import { Refusal, type TicketStore } from "./store.ts";
 
 /** Whether autopilot merges the ticket's pull request, whatever merging by itself is set to. */
@@ -44,9 +46,21 @@ function foreseen(store: TicketStore, { repo, number, risk }: RoutedTicket): str
   const pr = prOf(store, { repo, number });
   if (saysOneWay(approved).length || (pr !== null && store.oneWay(repo, pr)))
     return "can't be undone";
-  if (namedTests(approved).length) return "changes existing tests";
-  const known = isHigh(store, { repo, number, risk }) || risk === "low" || risk === "medium";
-  return known ? null : "no risk label";
+  const said = pr === null ? undefined : store.merge(repo, pr);
+  const label =
+    said?.head === store.latestReview(repo, number)?.head && said?.why?.endsWith(FOR_LABEL);
+  if (label || namedTests(approved).length) return "changes existing tests";
+  if (!isLevel(risk)) return "no risk label";
+  return isHigh(store, { repo, number, risk }) && passedByOne(store, { repo, number }, pr)
+    ? "high risk, and only one fresh agent passed it"
+    : null;
+}
+
+/** Whether a check passed the pull request as it is without the whole group: no other is asked by itself. */
+function passedByOne(store: TicketStore, key: TicketKey, pr: number | null): boolean {
+  const last = store.latestReview(key.repo, key.number);
+  if (pr === null || last?.verdict !== "ship" || last.stale) return false;
+  return !groupPassed(store, key, { pr, head: last.head });
 }
 
 /** By its label, or by what a pull request of it changed. */

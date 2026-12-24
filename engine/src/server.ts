@@ -57,7 +57,7 @@ import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { draftedTaste, pickTaste } from "./conductor/taste.ts";
-import { mainStands, mainView } from "./conductor/undo-words.ts";
+import { heldAs, mainView } from "./conductor/undo-words.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
 import { ADAPTERS } from "./conductor/workers.ts";
 import type { Gh } from "./gh.ts";
@@ -296,10 +296,8 @@ const dailyLimit = (store: TicketStore, options: EngineOptions) =>
 async function viewAutopilot(store: TicketStore, options: EngineOptions): Promise<AutopilotView> {
   const { repo, autopilot } = options;
   const now = clock(options);
-  const { auto_merge, held } = await autoMergeSetting(store, repo, options, now);
-  // With merging by itself as it is set: a merge that broke main is undone only while that is on.
-  const main = held === null ? null : mainStands(store, repo, now, auto_merge === "on");
-  const setting = { auto_merge, held: main?.broken ? main.says : held };
+  const auto = await autoMergeSetting(store, repo, options, now);
+  const setting = { ...auto, held: heldAs(store, repo, auto, now) };
   return autopilotView(store, repo, setting, (bed) => autopilot?.mac(bed) ?? null);
 }
 

@@ -16,7 +16,8 @@ export const RISK_FILE = join(packageRoot(import.meta.dirname), ".istack", "risk
 const LEVELS = ["high", "medium", "low"] as const;
 export type RiskLevel = (typeof LEVELS)[number];
 
-const isLevel = (text: string | null): text is RiskLevel => LEVELS.some((level) => level === text);
+export const isLevel = (text: string | null): text is RiskLevel =>
+  LEVELS.some((level) => level === text);
 const higher = (a: RiskLevel, b: RiskLevel) => LEVELS.indexOf(a) < LEVELS.indexOf(b);
 
 /** How many of a PR's files GitHub lists at most. */

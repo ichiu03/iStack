@@ -87,7 +87,7 @@ import { type RoutingInput, routingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import { openStore, type TicketStore } from "./store.ts";
 import { isOpen, tasteView } from "./taste.ts";
-import { mainStands } from "./undo-words.ts";
+import { heldAs, mainStands } from "./undo-words.ts";
 import { fixesAsked } from "./verdict.ts";
 
 export interface CatchUpDeps {
@@ -1161,7 +1161,8 @@ export async function readAll(
   const now = deps.now();
   const until = now.toISOString();
   const board = await readBoard(store, repo, input, registryFile, now);
-  const auto = await autoMergeSetting(store, repo, deps, now);
+  const setting = await autoMergeSetting(store, repo, deps, now);
+  const auto = { ...setting, held: heldAs(store, repo, setting, now) };
   const limits = await startLimits(deps).catch(() => null);
   const words = await readWords(store, ours());
   return {

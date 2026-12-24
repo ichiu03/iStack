@@ -26,7 +26,7 @@ import { listed } from "./okayed-tests.ts";
 import { type AlwaysAsks, alwaysAsks, FOR_LABEL, guarded } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr, unproven } from "./reviews.ts";
-import { type ChangedFile, type ChangeRisk, changeRisk, MOST_FILES } from "./risk.ts";
+import { type ChangedFile, type ChangeRisk, changeRisk, isLevel, MOST_FILES } from "./risk.ts";
 import type { Runner } from "./run.ts";
 import { bodyFacts, openStore, type TicketStore } from "./store.ts";
 import { fetchIssue, TRIAGE_LABEL } from "./sync.ts";
@@ -237,7 +237,13 @@ export async function readiness(
   ]);
   const now = { ...facts, hash: bodyFacts(body).hash };
   const covered = store.coveredAs(ticket, now);
-  const { waits, autopilot } = riskWaits(store, { ...ticket, pr, head }, covered, risk);
+  // One without a risk label stays the user's, whatever its files say: nobody rated it.
+  const { waits, autopilot } = riskWaits(
+    store,
+    { ...ticket, pr, head },
+    covered && isLevel(facts.risk),
+    risk,
+  );
   return {
     conflicts: view.mergeable === "CONFLICTING",
     ...{ page, base, state: view.state, label, label_why, risk, one_way, always: asks.why },

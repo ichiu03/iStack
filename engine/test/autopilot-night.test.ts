@@ -247,6 +247,11 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
   const look = async () => {
     m.pass(5 * MINUTE);
     await m.merges.poll();
+    // Main passes its checks with whatever that merged (autopilot-main.test.ts has it fail).
+    m.w.inStore((store) => {
+      const merged = store.mainWatches(FAKE_REPO).filter((row) => row.state === "watching");
+      for (const row of merged) store.putWatch({ ...row, state: "fine" });
+    });
     await m.night.poll();
   };
 

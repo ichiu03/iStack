@@ -122,14 +122,19 @@ export function groupPassed(
 export const mayCost = ({ usd }: { usd: number }, group: Pick<Asked, "angles"> | null) =>
   usd * (group ? group.angles.length * ASKS : 1);
 
-/** The most the ticket's next review may cost, as far as the store knows who gets the group. */
-export function mostCost(
+/**
+ * What the ticket's next review may cost, as far as the store knows who gets the group: the `most`, and
+ * the `least` when a small fix since the whole group looked needs only one of them.
+ */
+export function nextCost(
   store: TicketStore,
   { repo, number, risk }: TicketKey & Pick<Ticket, "risk">,
   budget: { usd: number },
-): number {
+): { most: number; least: number } {
   const known = store.raisedRisk(repo, number) ?? store.contested(repo, number);
-  return mayCost(budget, risk === "high" || known !== null ? { angles: GROUP } : null);
+  const most = mayCost(budget, risk === "high" || known !== null ? { angles: GROUP } : null);
+  const again = store.judgedReviews(repo, number).some(isWhole);
+  return { most, least: again ? mayCost(budget, { angles: ["fix"] }) : most };
 }
 
 /** What a high-risk pull request that autopilot covers says besides, while the group hasn't passed it. */

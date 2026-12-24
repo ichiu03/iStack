@@ -49,11 +49,17 @@ export const SAFE: Parameters<typeof answer>[2] = {
   safety: { status: "proven", fact: "it adds one page", why: "seen" },
 };
 
+/** Autopilot's switch on a world whose ticket is in review. */
+export const switchOf = (m: MergeWorld) =>
+  controls(
+    async () => (await m.ask("GET", ROUTES.autopilot)).body as AutopilotView,
+    (path, body) => m.ask("POST", path, body),
+  );
+
 /** The ticket whose pull request is open, reviewed with `answers`. */
 export async function prWorld(...args: Parameters<typeof mergeWorld>) {
   const m: MergeWorld = await mergeWorld(...args);
-  const view = async () => (await m.ask("GET", ROUTES.autopilot)).body as AutopilotView;
-  return { ...m, ...controls(view, (path, body) => m.ask("POST", path, body)) };
+  return { ...m, ...switchOf(m) };
 }
 export type PrWorld = Awaited<ReturnType<typeof prWorld>>;
 

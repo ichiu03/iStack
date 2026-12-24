@@ -184,6 +184,7 @@ describe("what autopilot covers", FLOW, () => {
     ["alright, I’m heading off to bed", true],
     ["Good night! It's time for bed", true],
     ["could you turn autopilot on?", false],
+    ["would you please start autopilot?", false],
     ["yes please, autopilot", false],
     ["turn on autopilot, I'm off", false],
     ["Good night, see you tomorrow", true],
@@ -219,6 +220,9 @@ describe("what autopilot covers", FLOW, () => {
     "can you explain autopilot?",
     "could you tell me what autopilot does?",
     "would you recommend autopilot?",
+    "would you use autopilot?",
+    "will you use autopilot tonight?",
+    "can you go on autopilot",
     "skip autopilot",
     "hold on with autopilot",
     "maybe turn on autopilot",
@@ -357,13 +361,22 @@ describe("what autopilot merges", FLOW, () => {
     waiting();
   });
 
-  it("is no ticket without a risk label", async () => {
-    await ready({ risk: "none" });
-    expect((await m.view()).offer?.tickets).toMatchObject([{ waits: "no risk label" }]);
-    await turnOn();
-    expect(await look()).toMatch(/waits for you$/);
-    waiting();
-  });
+  it.each([
+    ["harmless", "page-1.md"],
+    ["risky", "engine/src/settings.ts"],
+  ])(
+    "is no ticket without a risk label, also when what it changes is %s",
+    async (_what, filename) => {
+      m = await prWorld(Array(3).fill(answer("ship", [], SAFE)), { risk: "none" });
+      Object.assign(m.w.runner.deps, { gh: m.gh });
+      m.github.files = [{ filename, status: "modified" }];
+      await m.w.review();
+      expect((await m.view()).offer?.tickets).toMatchObject([{ waits: "no risk label" }]);
+      await turnOn();
+      expect(await look()).toMatch(/waits for you$/);
+      waiting();
+    },
+  );
 
   it("is high-risk work that the whole group has passed", async () => {
     await ready({ risk: "high" });
@@ -390,6 +403,20 @@ describe("what autopilot merges", FLOW, () => {
     expect((await m.w.board()).tickets[0]?.run?.merge_wait).toBe(why);
     await m.night.poll();
     expect(await m.isOn()).toBe(false); // nothing is left but the user's
+  });
+
+  it("is said right in the offer, for what iStack knows of the pull request by then", async () => {
+    await ready();
+    const waits = async () => (await m.view()).offer?.tickets[0]?.waits;
+    expect(await waits()).toBeNull();
+    m.wantLabel();
+    await m.set("on");
+    await look();
+    expect(await waits()).toBe("changes existing tests");
+    m.w.inStore((store) => store.dropMerge(FAKE_REPO, m.row()?.pr ?? 0));
+    expect(await waits()).toBeNull();
+    m.w.inStore((store) => store.raiseRisk(m.w.key, "it changes the sign-in"));
+    expect(await waits()).toBe("high risk, and only one fresh agent passed it");
   });
 
   it("asks for the group's pass again as it claims the merge", async () => {

@@ -2087,12 +2087,14 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   only once the group of fresh agents has passed its very commit (`riskWaits` asks `groupPassed`, "The
   group"). While it hasn't, as when one fresh agent passed it before it was known to be high risk, the PR
   waits for the user and says why: one agent's pass never counts as the group's. A PR whose ticket has no risk
-  label waits too. The claim asks for the cover, and for high risk the group's pass, again in its own
+  label waits too, whatever its files are rated. The claim asks for the cover, and for high risk the group's pass, again in its own
   transaction, and Turn off waits for the settings lock, so once it has answered no merge starts. Turning
   "Merge by itself" off keeps an autopilot that is on from merging as well.
 - **When main breaks** after a merge, autopilot merges nothing more, as any merge ("When main breaks"). It waits
   while iStack undoes that, which it does only while merging by itself is on: autopilot is no yes to an undo.
-  Else that is the user's, and its finished work counts as over. A ticket whose merge was undone isn't covered any more.
+  Else that is the user's, and its finished work counts as over. A merge of the night is watched to its end
+  (`merged`, `autopilot-work.ts`): autopilot stays on until main passed with it or its undo is in, for the 3 hours
+  below at most. A ticket whose merge was undone isn't covered any more.
 - **What always waits**, autopilot or not, is what the one place that says it does: `alwaysAsks` (below).
 - **Plans.** A high-risk ticket's plan doesn't wait for the user while autopilot covers it ("High risk: a plan
   first"), which the offer's sentence says. One that waits already when autopilot is turned on isn't an

@@ -12,7 +12,7 @@ const FOR =
   "(?: (?:now|please|tonight|again|too|for (?:me|us|tonight|the night|these|those|them|all of (?:these|those|them)|the new ones?)))*";
 /** Asking for it by name. */
 const ASKED = whole(
-  `(?:(?:please|can you|could you|would you|will you|you can|let's|go ahead and|i want you to) )*(?:(?:turn|switch|put) (?:on ${PILOT}|${PILOT} (?:back )?on)|(?:start|use|enable|activate|engage|go ahead with|go on) ${PILOT}|${PILOT}(?: on)?)${FOR}`,
+  `(?:(?:please|(?:can|could|would|will) you(?= (?:please )*(?:turn|switch|put|start|enable|activate|engage) )|you can|let's|go ahead and|i want you to) )*(?:(?:turn|switch|put) (?:on ${PILOT}|${PILOT} (?:back )?on)|(?:start|use|enable|activate|engage|go ahead with|go on) ${PILOT}|${PILOT}(?: on)?)${FOR}`,
 );
 const WHO = "(?:i'?m|i am|we'?re|we are)";
 const JUST = "(?:(?:just|now|really|finally|actually|also) )*";

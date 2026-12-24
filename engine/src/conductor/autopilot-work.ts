@@ -9,10 +9,11 @@ import { judgeWaits } from "./waits.ts";
 
 /**
  * What a covered ticket is at. `works`: a run, a review or a start that is due. `outside`: it waits for
- * GitHub, CI or a network that is gone, which may never answer. `behind`: for another ticket. `tomorrow`:
+ * GitHub, CI or a network that is gone, which may never answer. `perhaps`: the same, and then today's money
+ * has room for its check only if that is of a small fix. `behind`: for another ticket. `tomorrow`:
  * the daily limit is reached. `theirs`: over, or nothing goes on until the user does something.
  */
-export type Standing = "works" | "outside" | "behind" | "tomorrow" | "theirs";
+export type Standing = "works" | "outside" | "perhaps" | "behind" | "tomorrow" | "theirs";
 
 /** What it goes by besides the store. */
 export interface WorkFacts {
@@ -21,16 +22,18 @@ export interface WorkFacts {
   cloud: limits.CloudRoom | undefined;
   /** Automatic reviews are on: with them off or paused no pull request goes on by itself. */
   reviews: boolean;
-  /** The most dollars the ticket's next review may cost. */
-  reviewUsd(ticket: RoutedTicket): number;
+  /** The most dollars the ticket's next review may cost, and the most if it is of a small fix. */
+  reviewUsd(ticket: RoutedTicket): { most: number; least: number };
   /** The default branch fails its checks, so nothing merges: until iStack has undone that, or the user has. */
   main: "outside" | "theirs" | null;
+  /** iStack undoes a merge that broke the default branch: merging by itself is on. */
+  undoes: boolean;
   /** iStack may merge covered pull requests. */
   merges: boolean;
   now: Date;
 }
 
-const GONE: readonly TicketState[] = ["new", "awaiting_approval", "needs_user", "merged"];
+const GONE: readonly TicketState[] = ["new", "awaiting_approval", "needs_user"];
 /** How merges.ts says that a pull request is the user's to merge. */
 const YOURS = /waits for (?:you|your tests-approved label)$/;
 const BEHIND = /\(ticket #(\d+)\) was opened first .*waits for that one to merge$/;
@@ -63,11 +66,23 @@ function inReview(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts): S
   const last = store.latestReview(repo, number);
   if (last?.verdict !== "ship" || last.stale) {
     // Its checks, then its review, which may have to wait for the next day's money.
-    const usd = facts.reviewUsd(ticket);
-    const limit = limits.moneyLimit(store, usd, facts.limits, facts.now);
-    return limit ? limited(limit) : "outside";
+    return checking(store, facts, facts.reviewUsd(ticket));
   }
   return merging(store, ticket, last.head, facts);
+}
+
+/** One whose check comes next: whether today's money has room for it, once its CI is done. */
+function checking(
+  store: TicketStore,
+  facts: WorkFacts,
+  { most, least }: { most: number; least: number },
+): Standing {
+  const over = (usd: number) => limits.moneyLimit(store, usd, facts.limits, facts.now);
+  const limit = over(most);
+  if (!limit) return "outside";
+  const held = limited(limit);
+  if (held === "works" || over(least)) return held;
+  return held === "tomorrow" ? "perhaps" : "outside";
 }
 
 /** A pull request that passed its review at `head`: iStack merges it, or it waits. */
@@ -114,8 +129,18 @@ export function progress(store: TicketStore, ticket: RoutedTicket, most: number)
   };
 }
 
+/** One that was merged: over once it is known what that did to the default branch, and that is undone. */
+export function merged(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts): Standing {
+  const { repo, number } = ticket;
+  const mine = store.mainWatches(repo).filter((row) => row.number === number);
+  const looks = mine.some(({ state }) => state === "watching");
+  const undoes = facts.undoes && mine.some(({ state }) => state === "broke" || state === "undone");
+  return facts.main !== "theirs" && (looks || undoes) ? "outside" : "theirs";
+}
+
 /** Where a ticket autopilot covers stands. */
 export function standing(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts): Standing {
+  if (ticket.state === "merged") return merged(store, ticket, facts);
   if (GONE.includes(ticket.state)) return "theirs";
   if (ticket.state === "running") return "works";
   return ticket.state === "approved"

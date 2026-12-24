@@ -6,21 +6,33 @@ import { readReviewSettings, reviewBudget } from "../registry.ts";
 import { readAutoMerge } from "../settings.ts";
 import { turnOff } from "./autopilot.ts";
 import type { Autopilot } from "./autopilot-rows.ts";
-import { type Got, progress, type Standing, standing, type WorkFacts } from "./autopilot-work.ts";
+import {
+  type Got,
+  merged,
+  progress,
+  type Standing,
+  standing,
+  type WorkFacts,
+} from "./autopilot-work.ts";
 import { Awake } from "./awake.ts";
 import { catchUp } from "./catch-up.ts";
 import { dayStart, startLimits } from "./dispatch.ts";
-import { mostCost } from "./group.ts";
+import { nextCost } from "./group.ts";
 import { reviewsHold } from "./merges.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
-import { mainHolds, mainStands } from "./undo-words.ts";
+import { mainHolds, mainStands, ON_GITHUB } from "./undo-words.ts";
 import { watch } from "./watch.ts";
 
 /** Whether the default branch holds every merge, and whose it is to end that; null while it doesn't. */
 function mainFor(store: TicketStore, repo: string, now: Date, undoes: boolean): WorkFacts["main"] {
   if (mainHolds(store, repo, now) === null) return null;
-  return mainStands(store, repo, now, undoes)?.yours ? "theirs" : "outside";
+  const stand = mainStands(store, repo, now, undoes);
+  if (!stand?.yours) return "outside";
+  // What GitHub has against an undo passes by itself as a rule, as a check that hasn't reported yet does.
+  const { state, stuck, why } = stand.row;
+  const github = undoes && state === "broke" && !stuck && why?.endsWith(ON_GITHUB);
+  return github ? "outside" : "theirs";
 }
 
 export interface AutopilotDeps {
@@ -54,6 +66,9 @@ function toMidnight(now: Date): number {
   const noon = new Date(new Date(dayStart(now)).getTime() + 36 * HOUR); // tomorrow, whatever the clocks do
   return Date.parse(dayStart(noon)) - now.getTime();
 }
+
+/** What a ticket may hang on for no longer than that. */
+const HANGS: readonly Standing[] = ["outside", "perhaps"];
 
 /** What the time between two looks counts for. */
 const stepOf = (ms: number) => Math.min(Math.max(ms, 0), MOST_STEP_MS);
@@ -169,15 +184,18 @@ export class AutopilotWatch {
     const facts = {
       ...{ limits, cloud, now, reviews: held === null },
       main: mainFor(store, repo, now, setting === "on"),
-      reviewUsd: (one: RoutedTicket) => mostCost(store, one, reviewBudget(review, one.size)),
+      reviewUsd: (one: RoutedTicket) => nextCost(store, one, reviewBudget(review, one.size)),
+      undoes: setting === "on",
       merges: on.merges || setting === "on",
     };
     const step = this.#step(on.id, now);
     const all = store.coveredBy(on.id).flatMap((one): Standing[] => {
-      const ticket = one.ended ? undefined : store.routedTicket(repo, one.number);
+      const ticket = store.routedTicket(repo, one.number);
       if (!ticket) return [];
+      // What its merge does to the default branch is still looked at once its issue, closed by it, ended it.
+      const now = one.ended ? merged(store, ticket, facts) : standing(store, ticket, facts);
       const got = progress(store, ticket, review.concurrency);
-      return [this.#hangs(one.number, standing(store, ticket, facts), got, step)];
+      return [this.#hangs(one.number, now, got, step)];
     });
     const goes = all.filter((one) => one !== "theirs");
     // Tickets that only wait for others wait for nothing once those are over.
@@ -199,16 +217,18 @@ export class AutopilotWatch {
   #hangs(number: number, now: Standing, { to, review, queued }: Got, step: number): Standing {
     const had = this.#hanging.get(number);
     const was = had?.to === to ? had : { ms: 0, last: null };
-    const hangs = now === "outside" || review !== null;
-    const ms = was.ms + (hangs && !queued ? step : 0);
+    const hangs = HANGS.includes(now) || review !== null;
+    const counts = hangs && !queued;
+    const ms = was.ms + Number(counts) * step;
     const over = hangs && ms >= MOST_HANGING_MS;
     const last = was.last ?? (over ? (review ?? "none") : null);
     this.#hanging.set(number, { to, ms, last });
-    return over && review !== last ? "theirs" : now;
+    if (!over || review === last) return now;
+    return now === "perhaps" ? "tomorrow" : "theirs";
   }
 
   #keepsAwake(left: Standing[]): boolean {
-    if (left.some((one) => one === "works" || one === "outside")) return true;
+    if (left.some((one) => one === "works" || HANGS.includes(one))) return true;
     return toMidnight(this.#deps.runner.now()) <= MOST_TO_MIDNIGHT_MS;
   }
 
