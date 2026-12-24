@@ -87,6 +87,9 @@ function judged(jobs: Job[], running: boolean): Omit<Checks, "failed"> {
   return { state: "unknown", why, todo: RUN_THEM };
 }
 
+const rulesOf = (get: Get, branch: string) =>
+  get<Rule[]>(`rules/branches/${encodeURIComponent(branch)}?per_page=100`);
+
 /**
  * The required checks of `branch` on `sha`, from the runs that `event` started there: GitHub also hangs
  * the runs of other PRs' workflows on the default branch's newest commit. A required check that never
@@ -95,9 +98,10 @@ function judged(jobs: Job[], running: boolean): Omit<Checks, "failed"> {
 export async function checksOn(
   get: Get,
   { sha, branch, event }: { sha: string; branch: string; event: Event },
+  asked: Promise<Rule[]> = rulesOf(get, branch),
 ): Promise<Checks> {
   const [rules, { workflow_runs }] = await Promise.all([
-    get<Rule[]>(`rules/branches/${encodeURIComponent(branch)}?per_page=100`),
+    asked,
     get<{ workflow_runs: Run[] }>(`actions/runs?head_sha=${sha}&event=${event}&per_page=100`),
   ]);
   const required = new Set(
@@ -178,7 +182,10 @@ const BEFORE = {
   none: { verdict: "waits", why: "none before" },
 } as const;
 
-/** Whether the merge commit `sha`, of `branch` itself, is what broke that branch. */
+/**
+ * Whether the merge commit `sha`, of `branch` itself, broke that branch when it went in. Whether that is still
+ * why it fails is `everSince`.
+ */
 export async function blame(
   get: Get,
   { sha, branch }: { sha: string; branch: string },
@@ -197,4 +204,59 @@ export async function blame(
   if (await hadPassed(get, merge, head.sha, branch))
     return { ...said, verdict: "spared", why: "same files passed" };
   return { ...said, verdict: "broke" };
+}
+
+/** How many commits since a merge are looked through: each takes three calls to GitHub, at every look. */
+const MOST_SINCE = 10;
+
+/**
+ * What the branch's checks came to on its commits since a merge that failed them. `failed`: on every one, so
+ * the branch has failed ever since. `passed`: on one at least, so something newer broke it. `unknown`:
+ * neither can be shown.
+ */
+export interface Since {
+  state: "failed" | "passed" | "unknown";
+  /** For `unknown`: why, in plain words. */
+  why: string;
+  /** For `unknown`: what the user can do about it, when that is known. */
+  todo?: string;
+  /** For `unknown`: it is known once the checks that still run end. */
+  settles?: true;
+}
+
+/** What a commit whose checks didn't fail or pass leaves open. */
+function leftOpen(sha: string, { state, why, todo }: Checks): Since {
+  const on = `on ${sha.slice(0, 7)}`;
+  if (state === "pending")
+    return { state: "unknown", why: `${on}, the checks haven't finished`, settles: true };
+  if (state === "none") return { state: "unknown", why: `${on}, no check ran` };
+  return { state: "unknown", why: `${on}, ${why}`, todo };
+}
+
+/**
+ * Whether the branch, now at `tip`, has failed its checks ever since `merge`, a commit of its own whose checks
+ * failed. That is asked of each commit the branch itself had since. Only then may the merge be undone for it: once
+ * they passed with the merge in, taking it out would leave in what broke the branch after that.
+ */
+export async function everSince(
+  get: Get,
+  { merge, tip, branch }: { merge: string; tip: string; branch: string },
+): Promise<Since> {
+  const rules = rulesOf(get, branch);
+  let open: Since | null = null;
+  let sha = tip;
+  for (let seen = 0; sha !== merge; seen++) {
+    if (seen === MOST_SINCE)
+      return { state: "unknown", why: `more than ${MOST_SINCE} commits came after it` };
+    const [checks, commit] = await Promise.all([
+      checksOn(get, { sha, branch, event: "push" }, rules),
+      get<Commit>(`commits/${sha}`),
+    ]);
+    if (checks.state === "green") return { state: "passed", why: "" };
+    if (checks.state !== "red") open ??= leftOpen(sha, checks);
+    const [before] = commit.parents;
+    if (!before) return { state: "unknown", why: "it isn't one of the branch's own commits" };
+    sha = before.sha;
+  }
+  return open ?? { state: "failed", why: "" };
 }

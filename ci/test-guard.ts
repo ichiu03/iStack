@@ -15,7 +15,7 @@
 // PR's head. The trigger runs the PR's own copy, so nothing from it is trusted beyond the run's
 // identity (workflow path, commit, repository); everything else is read live from the API, and the
 // PR's commits are only ever read as data (`git diff`, `diff-tree`, `rev-list`), never checked out or run.
-import { blame, checksOn, type Get } from "./broke-main.ts";
+import { blame, everSince, type Get } from "./broke-main.ts";
 import { undoneMerge } from "./exact-undo.ts";
 import {
   BOT,
@@ -329,8 +329,7 @@ async function undoOfBroken(
     const tip = git(["rev-parse", "--verify", `refs/remotes/origin/${branch}^{commit}`]).trim();
     const merge = await undoneMerge(git, tip, head.sha);
     if (!merge || (await blame(get, { sha: merge, branch })).verdict !== "broke") return null;
-    const now = await checksOn(get, { sha: tip, branch, event: "push" });
-    return now.state === "red" ? merge : null;
+    return (await everSince(get, { merge, tip, branch })).state === "failed" ? merge : null;
   } catch {
     return null;
   }

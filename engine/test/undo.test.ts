@@ -215,6 +215,92 @@ describe("while it is broken", FLOW, () => {
   });
 });
 
+describe("once main passed with the merge still in, and fails for something newer", FLOW, () => {
+  const NEWER =
+    "Main fails its checks for something newer than pull request #109, after which it had passed them, so repair main yourself.";
+  /** The merge stays, with its undo closed, and nothing else goes in until main passes. */
+  const stays = async () => {
+    u.github.onUndo = "success";
+    await u.settle();
+    expect([u.undo()?.state, u.state(9)]).toEqual(["CLOSED", "merged"]);
+    expect(u.files()).toMatchObject({ "nine.txt": "9", "newer.txt": "n" });
+    expect(u.writes()).toEqual(["pr create --base", "pr close 201"]);
+    expect(u.row(109)).toMatchObject({ state: "red", red: true });
+    expect(await u.held()).toContain(NEWER);
+    expect((await u.board()).main).toMatchObject({ broken: true });
+    u.onMain({ "newer.txt": "fixed" });
+    await u.settle();
+    expect([await u.held(), u.state(9), u.row(109)?.red]).toEqual([null, "merged", false]);
+  };
+
+  it("its undo is closed, when the repair's checks ended after the next commit was pushed", async () => {
+    await undoOpen();
+    const repair = u.onMain({ "fix.txt": "fixed" }, "running");
+    await u.look();
+    const newer = u.onMain({ "newer.txt": "n" }, "running");
+    await u.look();
+    u.github.main.set(repair, "success").set(newer, "failure");
+    await stays();
+  });
+
+  it("its undo is closed, when the Mac slept through the repair", async () => {
+    await undoOpen();
+    u.onMain({ "fix.txt": "fixed" });
+    u.onMain({ "newer.txt": "n" }, "failure");
+    u.pass(10 * 60 * MINUTE);
+    await stays();
+  });
+
+  it("no undo is made, when nobody had looked at main before that", async () => {
+    u = await undoWorld();
+    u.merged(9, { "nine.txt": "9" });
+    u.onMain({ "fix.txt": "fixed" });
+    u.onMain({ "newer.txt": "n" }, "failure");
+    await u.settle();
+    expect(await u.held()).toContain(NEWER);
+    expect(u.state(9)).toBe("merged");
+    nothingUndone();
+  });
+
+  it("its undo is closed once merging is on again, though main still fails", async () => {
+    await undoOpen();
+    await u.m.set("off");
+    u.onMain({ "fix.txt": "fixed" });
+    u.onMain({ "newer.txt": "n" }, "failure");
+    await u.settle();
+    expect(u.undo()?.state).toBe("OPEN");
+    await u.m.set("on");
+    await stays();
+  });
+
+  it("its ticket goes back when it was taken out by hand in between", async () => {
+    const commit = await undoOpen();
+    u.revertByHand(commit);
+    u.onMain({ "newer.txt": "n" }, "failure");
+    await u.settle();
+    expect(u.undo()?.state).toBe("CLOSED");
+    expect(u.row(109)).toMatchObject({ state: "returned", red: true });
+    expect(u.state(9)).not.toBe("merged");
+  });
+
+  it.each<[Check, string]>([
+    ["cancelled", '"check" was cancelled, so run its checks again on GitHub'],
+    ["none", "no check ran, so repair main yourself"],
+    ["running", "the checks haven't finished"],
+  ])("isn't known while a commit after it came to: %s; then its undo waits", async (came, why) => {
+    u = await undoWorld();
+    u.merged(9, { "nine.txt": "9" });
+    const between = u.onMain({ "between.txt": "b" }, came);
+    u.onMain({ "newer.txt": "n" }, "failure");
+    await u.settle();
+    nothingUndone();
+    expect((await u.board()).main?.says).toContain(`on ${between.slice(0, 7)}, ${why}`);
+    u.github.main.set(between, "failure"); // it failed all along
+    await u.settle();
+    expect(u.undo()?.state).toBe("MERGED");
+  });
+});
+
 describe("the undo", FLOW, () => {
   it("is a PR of its own, merged once its checks pass, and the ticket goes on", async () => {
     u = await undoWorld();

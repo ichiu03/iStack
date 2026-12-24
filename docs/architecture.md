@@ -315,11 +315,11 @@ process calls the engine.
   merge that broke the base branch. The guard works that out itself (`ci/exact-undo.ts`, the rule the engine
   uses too), from commits only: the PR's head has all of the base branch, so what GitHub merges is just that
   head's files (from an older commit it would keep some of what broke); the last commit of the base branch's
-  own to touch a file is a merge with two parents, every file it touched is on the base just as it left it,
+  own to touch a file is the one undone, every file it touched is on the base just as it left it,
   the PR gives each back exactly as it was before, and nothing else changes. That merge must also be what
   broke the branch by the engine's own rule (`blame` in `ci/broke-main.ts`, read from GitHub's runs; "When
-  main breaks"), and the branch's newest commit must still fail, so a merge that broke nothing can't have
-  its tests taken out this way. Nothing under `.github/` is ever exempt, and whatever can't be worked out
+  main breaks"), and the branch must have failed on every commit of its own since (`everSince`, there too), so
+  a merge that broke nothing, or was repaired, can't have its tests taken out this way. Nothing under `.github/` is ever exempt, and whatever can't be worked out
   needs the label.
   - Known gap: a status is as of when the guard ran, and nothing runs it again as `main` moves. An exact undo
     that passed while `main` was broken still shows a pass once `main` is repaired. iStack merges none that
@@ -1743,6 +1743,14 @@ even a line nothing reads now, like the `effort=` an older version saved.
   it within 10 minutes (a `[skip ci]` push), or they didn't finish in a day, nobody is blamed either.
   - Known limit: where others' work went in between, the files differ from the PR's, and one flaky failure
     can't be told from a real break. That undoes good work, whose ticket then goes back to its agent.
+- An undo is made, made again and merged only while main has failed ever since the merge (`everSince`, there
+  too): the required checks failed on each of the branch's own commits from the merge to the newest, read
+  from GitHub at every look. If they passed on one, as after a repair whose checks ended once more had been
+  pushed, or while the Mac slept, something newer is at fault: the merge stays, its undo is closed, its
+  ticket stays merged, and other merges stay held. A commit whose checks were cut short, still run or never
+  ran shows neither, and so do more than 10 commits: the undo waits, and the window says which.
+  - Known limit: a merge whose check failed for no reason of its own, with the change that really broke main as
+    the very next commit, looks just the same: every commit since failed.
 - `red` on a row holds every other merge (`mainHolds`, asked inside `claim`'s transaction), blamed or not,
   from the moment the merge's checks failed until the branch's newest commit passes, or those checks are run
   again before anyone was blamed. Merges made in

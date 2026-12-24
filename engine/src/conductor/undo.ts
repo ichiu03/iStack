@@ -14,6 +14,7 @@ import {
   type Checks,
   type Commit,
   checksOn,
+  everSince,
   RUN_THEM,
 } from "../../../ci/broke-main.ts";
 import { APPROVED } from "../../../ci/test-guard.ts";
@@ -51,7 +52,7 @@ import {
   undoBranch,
 } from "./undo-git.ts";
 import type { WatchRow } from "./undo-rows.ts";
-import { LABEL } from "./undo-words.ts";
+import { LABEL, REPAIRED } from "./undo-words.ts";
 import { Watch } from "./watch.ts";
 
 const POLL_MS = 5_000;
@@ -63,6 +64,8 @@ const MOST_MS = 24 * 60 * 60_000;
 const START_MS = 10 * 60_000;
 
 type Change = Partial<WatchRow>;
+/** The default branch's name, and its newest commit. */
+type Tip = { branch: string } & Commit;
 
 /** The undo's PR as GitHub lists it. */
 interface UndoPr {
@@ -230,7 +233,7 @@ export class Undos extends Watch<MergesDeps> {
   // --- Reading the default branch
 
   /** The default branch's name, and its newest commit. */
-  async #tip(): Promise<{ branch: string } & Commit> {
+  async #tip(): Promise<Tip> {
     const { repo } = this.deps;
     const branch = (await this.#gh(["api", `repos/${repo}`, "--jq", ".default_branch"])).trim();
     return { branch, ...(await this.#commit(branch)) };
@@ -314,7 +317,7 @@ export class Undos extends Watch<MergesDeps> {
     const checks = await this.#checks(tip.sha, tip.branch);
     if (checks.state === "green") return this.#passes(row);
     const stuck = this.#stuck(checks, tip);
-    return { stuck, ...(await this.#stillFails(row, undo, checks)) };
+    return { stuck, ...(await this.#stillFails(row, undo, checks.state, tip)) };
   }
 
   /** The branch passes again: somebody took the merge out, or repaired what it broke. */
@@ -325,13 +328,32 @@ export class Undos extends Watch<MergesDeps> {
     return this.#leave(row, { ...over, state: "red" });
   }
 
-  /** Goes on with the undo only while the newest commit fails too: a repair may just be under way. */
-  async #stillFails(row: WatchRow, undo: UndoPr | null, { state }: Checks): Promise<Change> {
+  /**
+   * Goes on with the undo only while the newest commit fails too, as a repair may just be under way, and every
+   * one since the merge did: else what fails now is something newer.
+   */
+  async #stillFails(row: WatchRow, undo: UndoPr | null, state: string, tip: Tip): Promise<Change> {
     const failed = state === "red";
     if (row.state === "returned")
       return { why: failed ? `main still fails its checks, ${YOURS}` : null };
-    if (row.state !== "broke") return {}; // not the engine's to undo
-    return failed ? this.#undo(row, undo) : { why: NEWER, undo_pr: undo?.number ?? null };
+    // Not the engine's to undo; but one it made before main was repaired may still be open.
+    if (row.state !== "broke") return leftOver(row) ? this.#leave(row, {}) : {};
+    return failed ? this.#ifEver(row, undo, tip) : { why: NEWER, undo_pr: undo?.number ?? null };
+  }
+
+  /** Goes on with the undo if main has failed ever since the merge, which is asked before each of its steps. */
+  async #ifEver(row: WatchRow, undo: UndoPr | null, tip: Tip): Promise<Change> {
+    const since = await everSince(this.#read, {
+      ...{ merge: row.merge_commit as string, tip: tip.sha, branch: tip.branch },
+    });
+    if (since.state === "failed") return this.#undo(row, undo);
+    if (await isOut(this.#place, mergeOf(row))) return this.#takenOut(row);
+    // Main had passed with the merge in, so the merge stays and only what came later can be at fault.
+    if (since.state === "passed") return this.#leave(row, { state: "red", why: REPAIRED });
+    const why = `nobody can tell whether main has failed ever since: ${since.why}`;
+    const todo = since.todo ? `so ${since.todo}` : YOURS;
+    const says = since.settles ? why : `${why}, ${todo}`;
+    return { undo_pr: undo?.number ?? null, why: says, next_at: this.#in(AGAIN_MS) };
   }
 
   /** Why the newest commit can't pass by itself, ending in what the user does about it; else null. */

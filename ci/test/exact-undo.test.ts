@@ -125,6 +125,11 @@ async function judged() {
   return { state: last?.state, says: last?.description };
 }
 const revert = (commit = merge) => git(["revert", "--no-edit", "-m", "1", commit]);
+/** Someone's own commit on the base branch, on which the checks came to `conclusion`. */
+function onMain(path: string, conclusion: string, event = "push") {
+  git(["checkout", "-q", "main"]);
+  runs.push({ sha: save({ [path]: "x\n" }), conclusion, event });
+}
 /** The base branch's checks fail on its newest commit as well. */
 const stillFails = () => runs.push({ sha: sha("main"), conclusion: "failure" });
 const passes = { state: "success", says: expect.stringContaining("no label needed") };
@@ -279,6 +284,42 @@ describe("the label is needed as ever", () => {
   it("when the very same files had passed on the merge's own pull request", async () => {
     runs.push({ sha: sha("main^2"), conclusion: "success", event: "pull_request" });
     revert();
+    expect(await judged()).toMatchObject(waits);
+  });
+
+  it.each<[string, string, string?]>([
+    ["passed", "success"],
+    ["was cancelled", "cancelled"],
+    ["never ran", "failure", "workflow_run"],
+  ])("when a check after the merge %s, and only then failed again", async (_, came, event) => {
+    onMain("docs/a.md", came, event);
+    onMain("b.ts", "failure"); // what broke the base branch now, for all anyone knows
+    git(["checkout", "-q", "-B", "undo"]);
+    revert();
+    expect(await judged()).toMatchObject(waits);
+  });
+
+  it("once more has gone in since than anyone looks through", async () => {
+    for (let i = 0; i < 10; i++) onMain(`docs/${i}.md`, "failure");
+    git(["checkout", "-q", "-B", "undo"]);
+    revert();
+    expect(await judged()).toMatchObject(passes);
+    onMain("docs/last.md", "failure");
+    git(["checkout", "-q", "-B", "undo"]);
+    revert();
+    expect(await judged()).toMatchObject(waits);
+  });
+
+  it("when what it undoes merged two pull requests at once", async () => {
+    for (const name of ["one", "two"]) {
+      git(["checkout", "-q", "-b", name, "main"]);
+      save({ [`${name}.test.ts`]: "x\n" });
+    }
+    git(["checkout", "-q", "main"]);
+    git(["merge", "-q", "--no-ff", "-m", "Merge", "one", "two"]);
+    runs = [{ sha: sha(), conclusion: "failure" }];
+    git(["checkout", "-q", "-B", "undo"]);
+    revert(sha());
     expect(await judged()).toMatchObject(waits);
   });
 

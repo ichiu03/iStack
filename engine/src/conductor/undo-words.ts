@@ -7,6 +7,8 @@ import type { WatchRow } from "./undo-rows.ts";
 
 /** Why an undo waits that only the user's yes to its changed tests holds up. */
 export const LABEL = "it takes back tests or checks, so it needs your tests-approved label";
+/** What is said of a merge since which main had passed its checks, before it failed them again. */
+export const REPAIRED = "main had passed its checks with it, so repair main yourself";
 const HOLDS = "iStack merges nothing else by itself until main passes again.";
 /** How long a merge that nobody could judge is still worth a word. */
 const TOLD_MS = 24 * 60 * 60_000;
@@ -37,6 +39,19 @@ function outWords({ pr, undo_pr, why, broke }: WatchRow, stuck: string | null): 
   return `${what}, and ${undid}${still || ". Main's checks on that haven't finished"}.`;
 }
 
+/** The same for one nobody blames, or that nobody can judge yet. */
+function failsWords({ pr, state, why, stuck }: WatchRow): string {
+  const repaired = why === REPAIRED;
+  const since = repaired
+    ? `Main fails its checks for something newer than ${pull(pr)}, after which it had passed them`
+    : `Main fails its checks since ${pull(pr)}`;
+  if (stuck) return `${since}, and can't pass by itself: ${stuck}.`;
+  if (repaired) return `${since}, so repair main yourself.`;
+  const said = why ? `: ${why}.` : ".";
+  if (state === "watching") return `${since}, which iStack is looking into${said}`;
+  return `${since}, but iStack doesn't blame it${said}`;
+}
+
 /** Where a merge after which the default branch failed its checks stands. */
 function redWords(row: WatchRow, on: boolean): string {
   const { pr, undo_pr, state, why } = row;
@@ -45,13 +60,9 @@ function redWords(row: WatchRow, on: boolean): string {
       return `Pull request #${pr} broke main: add the tests-approved label to ${pull(undo_pr)} to undo it.`;
     return `Pull request #${pr} broke main. ${undoing(row, on)}`;
   }
-  const stuck = row.stuck && `can't pass by itself: ${row.stuck}`;
-  if (state === "undone" || state === "returned") return outWords(row, stuck);
-  const since = `Main fails its checks since ${pull(pr)}`;
-  if (stuck) return `${since}, and ${stuck}.`;
-  const said = why ? `: ${why}.` : ".";
-  if (state === "watching") return `${since}, which iStack is looking into${said}`;
-  return `${since}, but iStack doesn't blame it${said}`;
+  if (state === "undone" || state === "returned")
+    return outWords(row, row.stuck && `can't pass by itself: ${row.stuck}`);
+  return failsWords(row);
 }
 
 /** The merges since which the default branch hasn't passed its checks, one iStack is undoing first. */

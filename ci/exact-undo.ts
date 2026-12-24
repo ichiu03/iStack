@@ -48,8 +48,8 @@ export async function isExactUndo(
 export const inGithub = (files: string[]) => files.some((file) => /^\.github(\/|$)/i.test(file));
 
 /**
- * The merge that `head` undoes exactly, or null: one the branch at `tip` made itself, with two parents.
- * Null too for an undo in `.github/`, and for a `head` that hasn't all of that branch.
+ * The commit that `head` undoes exactly, or null: one the branch at `tip` made itself. Whether that is a
+ * merge is for `blame` to say (`broke-main.ts`). Null too for an undo in `.github/`, and for a `head` that hasn't all of that branch.
  */
 export async function undoneMerge(git: Git, tip: string, head: string): Promise<string | null> {
   const files = await changedFiles(git, tip, head);
@@ -58,8 +58,5 @@ export async function undoneMerge(git: Git, tip: string, head: string): Promise<
   // The last commit of the branch's own to touch a file: only that one left it as it is on `tip`.
   const last = ["--literal-pathspecs", "rev-list", "-1", "--first-parent", tip];
   const merge = (await git([...last, "--", file])).trim();
-  // Asked for without the file: with one, git leaves out the parents that don't have it.
-  const [, ...parents] = (await git(["rev-list", "--parents", "-1", merge])).trim().split(" ");
-  if (parents.length !== 2) return null;
   return (await isExactUndo(git, { merge, tip, head })) ? merge : null;
 }
