@@ -301,6 +301,12 @@ export function lockfileRefusal(text: string): string | null {
 /** From the lockfile alone, running nothing of the project's or a package's. */
 export const INSTALL = ["install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
 
+/**
+ * Electron's own download, the one install script that is run: from the package the lockfile pins, and
+ * it checks what it gets. Without it a run's app can't be opened.
+ */
+export const ELECTRON = "node_modules/electron/install.js";
+
 /** Runs `command` in `dir` with `env` until it ends; `signal` kills it and everything it started. */
 function runIn(dir: string, command: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {

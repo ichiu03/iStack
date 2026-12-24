@@ -10,15 +10,14 @@
 // version of the tool: how a bug is shown on the old version by the steps that show it gone.
 //
 // Each proof is a folder of its name in $EVIDENCE (`.verify/evidence` without it), with its files and
-// `proof.json` (the type Proof), which the engine reads (engine/src/conductor/evidence.ts).
+// `proof.json` (the type Shown), which the engine reads (engine/src/conductor/evidence.ts).
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { LOOKS } from "../../../engine/src/api.ts";
-import { type Proof, PROOF_FILE, type ProofFile } from "../../../engine/src/conductor/evidence.ts";
+import { LOOKS, type Shown, type ShownFile } from "../../../engine/src/api.ts";
 import { freePort } from "../../../test-support/helpers.ts";
 import { assertPractice, commandsIn, isBuilt, ROOT, RUNS, type Run, said, stop } from "./run-files.ts";
 import { Film } from "./video.ts";
@@ -50,9 +49,6 @@ function onOldVersion(commit: string): never {
   execFileSync("git", ["-C", ROOT, "archive", "--output", tar, id]);
   execFileSync("tar", ["-xf", tar, "-C", files]);
   cpSync(import.meta.dirname, join(files, ".claude/skills/verify-istack"), { recursive: true });
-  // The tool's own words with the engine, which that version may not have yet.
-  const evidence = "engine/src/conductor/evidence.ts";
-  cpSync(join(ROOT, evidence), join(files, evidence));
   symlinkSync(join(ROOT, "node_modules"), join(files, "node_modules"));
   const same = what === "--run" ? [what, ...words] : [resolve(what), ...words];
   const { status } = spawnSync(
@@ -69,14 +65,14 @@ if (existsSync(folder)) stop(`There is a proof called ${name} already. Give this
 mkdirSync(folder, { recursive: true, mode: 0o700 });
 if (!process.env.EVIDENCE) await writeFile(join(RUNS, ".gitignore"), "*\n");
 
-const proof: Proof = {
+const proof: Shown = {
   ...{ v: 1, name, at: new Date().toISOString() },
   commit: process.env.PROVE_COMMIT ?? git("rev-parse", "HEAD"),
   // The proof's own folder isn't a change, wherever it is.
   changed: !process.env.PROVE_COMMIT && git("status", "--porcelain", "--", ".", ":!.verify") !== "",
   ...{ steps: [], ok: false, files: [] },
 };
-const add = (file: string, kind: ProofFile["kind"], says: string) =>
+const add = (file: string, kind: ShownFile["kind"], says: string) =>
   void proof.files.push({ file, kind, says });
 
 /** One command of the project's, and what it printed. */
@@ -169,7 +165,7 @@ try {
   proof.ok = false;
   console.error(error);
 }
-await writeFile(join(folder, PROOF_FILE), `${JSON.stringify(proof, null, 1)}\n`);
+await writeFile(join(folder, "proof.json"), `${JSON.stringify(proof, null, 1)}\n`);
 const kept = proof.files.map(({ file, kind }) => `${name}/${file} (${kind})`);
 console.log(`\n${proof.ok ? "It worked" : "It didn't work"}. Kept in ${folder}: ${kept.join(", ") || "nothing"}`);
 process.exit(proof.ok ? 0 : 1);

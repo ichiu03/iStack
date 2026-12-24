@@ -1,16 +1,3 @@
-export const PROOF_FILE = "proof.json";
-export interface ProofFile {
-  file: string;
-  kind: "video" | "picture" | "output";
-  says: string;
-}
-export interface Proof {
-  v: 1;
-  name: string;
-  at: string;
-  commit: string;
-  changed: boolean;
-  steps: { line: string; ok: boolean; answer: string }[];
-  ok: boolean;
-  files: ProofFile[];
-}
+import { outbox } from "./claude-worker.ts";
+/** Where a run's proofs go, a folder each; its commands have it as $EVIDENCE. */
+export const evidenceDir = (log: string) => `${outbox(log)}/evidence`;

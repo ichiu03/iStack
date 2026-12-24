@@ -27,7 +27,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { linuxSandbox } from "../bench/container.ts";
-import { INSTALL, lockfileRefusal, preinstallEnv } from "./claude-adapter.ts";
+import { ELECTRON, INSTALL, lockfileRefusal, preinstallEnv } from "./claude-adapter.ts";
 import {
   apiFailure,
   claudeArgs,
@@ -62,6 +62,7 @@ import { resultName, runTitle } from "./cloud-run.ts";
 import { type RunIdentity, seal } from "./cloud-seal.ts";
 import { MOST_BYTES } from "./conversations.ts";
 import { DECISIONS_LIMIT, decisionsFile } from "./decision-log.ts";
+import { evidenceDir } from "./evidence.ts";
 import {
   hardened,
   PR_LIMITS,
@@ -575,11 +576,21 @@ async function install(): Promise<string> {
     if (lockfile === null || lockfileRefusal(lockfile)) return ""; // its brief says so
     const vars = { ...preinstallEnv(agentVars(), temp), ISTACK_KEEP_PNPM: "1" };
     await run(repo, ["pnpm", ...INSTALL], { most: 16 * 1024 * 1024, ms: INSTALL_MS }, vars);
-    return "";
+    return await electron(vars);
   } catch (error) {
     const why = (error as Unread).message;
     return `\n## Packages\nInstalling the packages failed, so they aren't there: ${why}.\n`;
   }
+}
+
+/** Gets Electron, where the repo uses it: its sandbox can't. Answers what to tell the agent if not. */
+async function electron(vars: Vars): Promise<string> {
+  const get = 'if [ -f "$1" ]; then exec "$2" "$1"; fi';
+  const command = [TOOLS.sh, "-c", get, "sh", join(repo, ELECTRON), process.execPath];
+  return run(repo, command, { ms: INSTALL_MS }, vars).then(
+    () => "",
+    () => "\n## The app\nGetting Electron failed, so the app can't be opened in this run.\n",
+  );
 }
 
 /** The agent's own folders, the clone at the request's base, on its branch, and its program. */
@@ -633,7 +644,8 @@ function agentVars(): Vars {
     // Its other calls go straight to Anthropic, where the placeholder is no login.
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
-  return { ...runEnv(own, temp, repo, session), ...model, PATH: agentPath };
+  const more = { EVIDENCE: evidenceDir(log), PATH: agentPath };
+  return { ...runEnv(own, temp, repo, session), ...model, ...more };
 }
 
 /**
