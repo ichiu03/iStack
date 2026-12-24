@@ -52,6 +52,7 @@
       ".claude/skills/alfred/ticket-schema.md",
       ".claude/skills/alfred/readiness-checklist.md",
       ".claude/skills/alfred/file-drafts.sh",
+      "test-support/practice.ts",
       "vendor/pstack/**/*",
       "package.json"
     ],
