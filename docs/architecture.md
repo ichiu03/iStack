@@ -52,7 +52,9 @@ process calls the engine.
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `clashes.ts` (open PRs that changed the same file),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
-  `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
+  `plan.ts`, `plan-rows.ts` and `brief-plan.ts` (a high-risk ticket's plan: its rules, its table and its
+  brief), `taste.ts` and `taste-rows.ts` (questions of taste), `agent-words.ts` (what an agent wrote, as
+  the user may read it), `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
   brief and the reviewer's system prompt carry, as both run with skills off.
 - `vendor/pstack/`: an unedited copy of Lauren Tan's pstack (MIT, its `LICENSE` beside it): the 22
@@ -209,6 +211,9 @@ process calls the engine.
     before ended. The stored reasons are as they were.
   - `again`, `yes_again` and `last_look` (`last-try.ts`, `board.ts`): that the ticket goes on by itself,
     which try it is and why; why it didn't; and what its used-up tries came to. See "One agent per ticket".
+  - `plan` (`PlanView`, by `planView`) and `taste` (`TasteView`, by `tasteView`): what a high-risk ticket's
+    agent plans, and the questions of taste on finished work. See "High risk: a plan first" and "Questions
+    of taste". In the window: `core-plan.ts`, `core-taste.ts`, `looks/plan-parts.ts`, `looks/taste-parts.ts`.
     The sentences are made from the reasons `judge` (`run.ts`) writes (`plainWhy`), so a new one there
     needs its sentence. Only a `ticket_problem` shows the agent's own words, for they are what the user
     must answer: the window marks it "Ticket problem" and offers "Say what to change" in place of "Try
@@ -901,6 +906,10 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | `approved` | `awaiting_approval` | the user un-approves it (3), or rerouted before it starts, e.g. its agent was switched off (4) |
   | `running` | `in_review` | the run's branch has a PR, however it ended (4) |
   | `running`, `in_review` | `approved` | a run that ended without a PR, or a `fix` verdict: the next try, or the last look, by itself ("One agent per ticket") |
+  | `running` | `awaiting_approval` | a high-risk ticket's run handed in a plan, or none: it waits for the user ("High risk: a plan first") |
+  | `awaiting_approval` | `approved` | the user says what to change in its plan: the same agent plans again |
+  | `in_review` | `approved` | the user picks another answer to a question of taste; undone, back to `in_review` ("Questions of taste") |
+  | `running`, `approved` | `in_review` | the change to that answer is made, or can't be: the PR is as it was |
   | `in_review` | `awaiting_approval` | a `fix` verdict whose next try needs a new yes |
   | `in_review` | `needs_user` | the `fix` past `max_review_rounds`, `block` or `error`; its PR was closed unmerged, or holds a secret |
   | `awaiting_approval` | `in_review` | the PR it would fix merged or got commits its review never saw, or CI, whose failure asked for the fix, now passes |
@@ -1194,7 +1203,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
      "Closes #N" added if it lacks it, is written beside the log (`.pr-body.md`, 0600), then
      `gh pr create -R <repo> --head <branch> --title … --body-file …`. No labels.
 - What else a run may hand in there, as files the brief names (`saidFiles`), read like the PR's when it
-  ends, however it ended: `ticket-problem.md`, why the ticket is wrong, unclear or impossible, and
+  ends, however it ended: `plan.md` and `taste.json` ("High risk: a plan first", "Questions of taste"), `ticket-problem.md`, why the ticket is wrong, unclear or impossible, and
   `drafts.md`, other problems it spotted, one per `## ` heading (at most 50 are kept). Both are untrusted text:
   made plain, with no path of this Mac, and left out whole if they hold what looks like a secret
   (`handedText`). A run with a ticket problem opens no PR, even if it asked for one; its work is saved.
@@ -1323,6 +1332,45 @@ even a line nothing reads now, like the `effort=` an older version saved.
   (https://code.claude.com/docs/en/cli-reference).
 - Engines: any engine still running takes over what one that is gone left (`Runner.recover`, every 30 s from
   `Starts`): an open run, and a run whose end was recorded but whose ticket hadn't moved.
+
+## High risk: a plan first
+- A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,
+  noted by `prWaits` as a fix is judged). Its first run plans; it builds once the user okays that plan. Low and medium risk
+  start as ever. `planStep` (`plan.ts`) says what a ticket's next run may do, `plan`, `okay` or `build`, from
+  the store and inside the transaction that acts on it, so a restart or two engines agree.
+- The run that plans: it has a row in `plans` from its claim on, its brief (`brief-plan.ts`) asks
+  for `plan.md` in the outbox under three headings (what will change, what could break, how it will be
+  proven), and it has no `Edit`, no writing git, a `Write` only for its outbox and a clone its shell can't
+  write to, as a last look. Neither its adapter nor the Runner takes a PR from it. Commits it leaves all the
+  same are not pushed, saved or gone on from, and the ticket says that they were thrown away. After a
+  restart in the middle of a plan, whether it left any isn't known: none is pushed then either.
+- Its budget is a plan's (`PLAN`), or the ticket's where that is smaller, and counts toward the day like any
+  run's (`nextBudget`). Its outcome is `planned`, or `unplanned` when it handed in none; neither is a try.
+- The okay is the ticket's Approve: the route's version covers the plan (`planPart`), and its row in `plans`
+  keeps the ticket's title, text and labels as they were. Another plan, another text or a raised risk needs
+  another okay. A change the user asks for (`POST /conductor/plan-change`) queues the same agent, which goes on with
+  its conversation, plans again and shows it. After the okay the same agent builds, with the plan and the
+  user's own changes in its brief.
+- **Autopilot** (8.6) has one place to skip the wait: `afterPlan`, where a plan starts to wait.
+- What the agent wrote is shown as its own words (`agent-words.ts`): no markup, path of this Mac, login or
+  address, and nothing of a file that holds what looks like a secret.
+
+## Questions of taste
+- An agent that meets a question of looks or taste answers it itself, finishes, and hands in `taste.json`:
+  each question, its pick and the others (`readTastes`, at most `MOST_TASTE`; made plain as a plan is). They
+  are kept with the attempt (`tastes`) once its work is on a PR. Nothing reads them to decide anything: not
+  the review, the done check or merging.
+- `POST /conductor/taste` is the user's pick of another answer. GitHub is asked first whether the PR has
+  merged, as the store may not have heard.
+  - Open: the ticket goes to `approved`, its start queued with the time to undo, for the same agent to change
+    the same PR (`changeOf` gives a fix's or a pick's). More picks while it waits go with it. The ticket is
+    then not in review, so nothing merges until the change is made; it is reviewed anew after.
+  - Merged: nothing there changes. Alfred holds a draft of a new ticket (`tasteDraft`, no model call), filed
+    only on the user's yes; 409 while he is on another request.
+- A pick that can't be made (the run failed, was stopped, or the PR merged first) leaves the finished work
+  as it was, in review, and is marked `missed`; the user may pick again. It is no try and no fix round. One
+  that was only cut short goes on by itself, as any run.
+- On a high-risk ticket the change is planned first too.
 
 ## Reviewer
 - `pnpm review --pr <n> [--adapter fake|claude] [--post] [--model] [--effort] [--transcript]`
