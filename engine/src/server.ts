@@ -51,7 +51,7 @@ import { plantedSetting } from "./conductor/planted.ts";
 import { noteHead } from "./conductor/pr-waits.ts";
 import { evidenceShown, settlePr } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
-import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
+import { inStore, openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { checksOff } from "./conductor/switched-off.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { draftedTaste, pickTaste } from "./conductor/taste.ts";
@@ -64,6 +64,7 @@ import { readLedger } from "./ledger/ledger.ts";
 import { buildReport, results } from "./ledger/report.ts";
 import { cleanNames, faultOf } from "./names.ts";
 import type { Problems } from "./problems/problems.ts";
+import { pstackView } from "./pstack/in-use.ts";
 import { readRegistry } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
 import type { RoughSays } from "./rough/asked.ts";
@@ -296,10 +297,11 @@ const dailyLimit = (store: TicketStore, options: EngineOptions) =>
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const { ticketsFile, repo, tries } = options;
   await withStore(ticketsFile, async (store) => {
-    const [board, daily_limit, planted, auto] = await Promise.all([
+    const [board, daily_limit, planted, pstack, auto] = await Promise.all([
       readPage(catchUpSource(options)),
       dailyLimit(store, options).catch(() => undefined),
       plantedSetting(store, repo, options.settingsFile).catch(() => undefined),
+      pstackView(ticketsFile).catch(() => undefined),
       autoMergeSetting(store, repo, options, clock(options)),
     ]);
     const on = auto.auto_merge === "on";
@@ -310,6 +312,7 @@ async function getBoard(_req: IncomingMessage, res: ServerResponse, options: Eng
       ...(checks_off && { checks_off }),
       ...(daily_limit && { daily_limit }),
       ...(planted && { planted }),
+      ...(pstack && { pstack }),
       ...(tries?.state && { trying: tries.state }),
     };
     send(res, 200, { ...board, ...more } satisfies Board);
@@ -605,6 +608,22 @@ const postPlantedSeen: Handler = async (req, res, options) => {
   });
 };
 
+const getPstack: Handler = async (_req, res, { ticketsFile }) =>
+  send(res, 200, await pstackView(ticketsFile));
+
+const postPstackAnswer: Handler = async (req, res, options) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  const { id, use } = body;
+  if (!Number.isInteger(id) || typeof use !== "boolean")
+    return send(res, 400, { error: "say which one, by id, and whether to use it" });
+  const known = inStore(options.ticketsFile, (store) =>
+    store.answerUpdate(id as number, use ? "taken" : "left"),
+  );
+  if (!known) return send(res, 404, { error: "that version of pstack doesn't wait for you" });
+  await getPstack(req, res, options, new URL("http://engine"));
+};
+
 const postCatchUp: Handler = async (req, res, options) => {
   const body = await readJson(req, res);
   if (!body) return;
@@ -734,6 +753,8 @@ const HANDLERS: Record<string, Handler> = {
     "save that setting",
     putOneOf("planted", ["on", "off"], writePlanted, getPlanted),
   ),
+  [`GET ${ROUTES.pstack}`]: plainly("say which pstack is in use", getPstack),
+  [`POST ${ROUTES.pstackAnswer}`]: plainly("note that about pstack", postPstackAnswer),
   [`POST ${ROUTES.plantedSeen}`]: plainly("mark that as seen", postPlantedSeen),
   [`GET ${ROUTES.catchUp}`]: plainly("read its last report", getCatchUp),
   [`POST ${ROUTES.catchUp}`]: plainly("make a report", postCatchUp),

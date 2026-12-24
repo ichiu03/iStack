@@ -1,0 +1,108 @@
+// A newer pstack in tests (engine/src/pstack/): a pretend repo of Lauren Tan's in a temp folder, which starts
+// with the copy iStack ships, and an engine's look at it with a clock, a store and a judge of its own.
+import { execFileSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { PSTACK } from "../engine/src/conductor/playbooks.ts";
+import type { RunnerDeps } from "../engine/src/conductor/run.ts";
+import { inStore } from "../engine/src/conductor/store.ts";
+import { pstackInUse, pstackView } from "../engine/src/pstack/in-use.ts";
+import type { Judged, JudgeInput } from "../engine/src/pstack/judge.ts";
+import { Newest, type NewestDeps } from "../engine/src/pstack/newest.ts";
+import { REGISTRY } from "./worker-fake.ts";
+
+const BUILD = "harness/pstack/claude-code";
+export const ROUTER = "skills/poteto-mode/SKILL.md";
+export const MANIFEST = ".claude-plugin/plugin.json";
+
+const clean = (changed = "The agents write shorter replies"): Judged => ({
+  ...{ changed, odd: [], usd: 0.5 },
+});
+
+export async function pstackWorld(over: Partial<NewestDeps> = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "pstack-world-"));
+  const [repo, state] = [join(dir, "upstream"), join(dir, "state")];
+  const at = (path: string) => join(repo, BUILD, path);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+      cwd: repo,
+      encoding: "utf8",
+    }).trim();
+  await mkdir(state, { recursive: true });
+  await cp(PSTACK, join(repo, BUILD), { recursive: true });
+  await rm(at("vendored.json"));
+  git("init", "-q", "-b", "main");
+  const push = () => {
+    git("add", "-A");
+    git("commit", "-q", "-m", "x");
+  };
+  push();
+
+  const world = {
+    now: new Date("2026-12-24T12:00:00Z"),
+    /** What the next checks say; one that is an Error is thrown. */
+    says: [] as (Judged | Error)[],
+    /** What each check was given: git's words on what changed. */
+    asked: [] as string[],
+    /** How often it was tried whether Claude Code loads one, and what came of it. */
+    loads: null as string | null,
+  };
+  const storeFile = join(state, "conductor.db");
+  const settingsFile = join(state, "settings");
+  await writeFile(settingsFile, "");
+  const deps = {
+    ...{ storeFile, settingsFile, registryFile: REGISTRY, env: process.env },
+    now: () => world.now,
+  } as unknown as RunnerDeps;
+  const judges = async ({ diff }: JudgeInput) => {
+    world.asked.push(diff);
+    const said = world.says.shift() ?? clean();
+    if (said instanceof Error) throw said;
+    return said;
+  };
+  const newest = () =>
+    new Newest({
+      runner: { deps, owner: async () => ({ pid: process.pid, started: "" }) },
+      ...{ url: repo, engineFiles: [], judges, loads: async () => world.loads, ...over },
+    });
+  const engine = newest();
+  return {
+    ...{ dir, state, storeFile, settingsFile, world, newest, git },
+    /** Changes files of upstream's pstack (null: takes one away), as a commit of its own. */
+    async change(files: Record<string, string | null | ((was: string) => string)>) {
+      for (const [path, to] of Object.entries(files)) {
+        await mkdir(dirname(at(path)), { recursive: true });
+        if (to === null) await rm(at(path));
+        else {
+          const text = typeof to === "function" ? to(await readFile(at(path), "utf8")) : to;
+          await writeFile(at(path), text);
+        }
+      }
+      push();
+    },
+    /** One look, a day after the last. */
+    async nextDay(by = engine) {
+      world.now = new Date(world.now.getTime() + 24 * 3_600_000 + 1);
+      await by.poll();
+    },
+    /** One look, so many minutes after the last. */
+    async later(minutes: number) {
+      world.now = new Date(world.now.getTime() + minutes * 60_000);
+      await engine.poll();
+    },
+    /** The folder a run would work by now, and its router. */
+    using: async () => {
+      const from = await pstackInUse(storeFile);
+      return { from, router: await readFile(join(from, ROUTER), "utf8") };
+    },
+    view: () => pstackView(storeFile),
+    answer: (id: number, outcome: "taken" | "left") =>
+      inStore(storeFile, (store) => store.answerUpdate(id, outcome)),
+    /** What today has cost: spent, and set aside. */
+    today: (hard = 1) => {
+      const since = new Date(world.now.getTime() - 12 * 3_600_000).toISOString();
+      return inStore(storeFile, (store) => store.spentSince(since, hard));
+    },
+  };
+}

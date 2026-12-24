@@ -63,6 +63,26 @@ export interface PlantedMiss {
  * Whether the final check is now and then given a change that is wrong on purpose, to see if it is
  * caught. On unless a valid `off` is saved. It is never on GitHub, and nothing can merge it.
  */
+/** The pstack every run works by, and a newer one that waits for the user (pstack/newest.ts). */
+export interface PstackView {
+  version: string;
+  commit: string;
+  /** What was new in it, in the words of the agent that read it; null for the copy iStack ships. */
+  changed: string | null;
+  waiting: PstackWaiting | null;
+}
+
+export interface PstackWaiting {
+  id: number;
+  /** "" when it couldn't be read as far as that. */
+  version: string;
+  /** False when runs couldn't work by it: then there is nothing to choose. */
+  usable: boolean;
+  changed: string;
+  /** What is odd in it, or why runs couldn't work by it, each in a sentence. */
+  why: string[];
+}
+
 export interface PlantedSetting {
   planted: Voice;
   /** One for about this many changes checked: `planted_every` in the settings file. */
@@ -1060,6 +1080,8 @@ export interface Board {
   checks_off?: ChecksOff;
   /** As GET planted; left out while it can't be read. */
   planted?: PlantedSetting;
+  /** As GET pstack; left out while it can't be read. */
+  pstack?: PstackView;
   /** The tickets with a saved conversation that iStack should have deleted and couldn't; else left out. */
   left_conversations?: number[];
 }
@@ -1571,6 +1593,8 @@ export interface RoughView {
  * - GET planted: PlantedSetting. PUT planted {planted: "on" | "off"}: PlantedSetting. Off, one that is
  *   running is stopped at the engine's next look. POST plantedSeen {id}: PlantedSetting. The user has seen
  *   that miss; 404 for an unknown one
+ * - GET pstack: PstackView. POST pstackAnswer {id, use}: PstackView. The user's word on the one that waits: with
+ *   `use` runs work by it from the next one on, else it is left; 404 when that one doesn't wait, or can't be used
  * - GET catchUp: CatchUpAnswer, the last report made, also after a restart, and whether it is
  *   `behind`. POST catchUp {reason?}: CatchUpAnswer. Makes one, `requested` unless `session_end`, which waits less long for GitHub.
  *   As a session ends, one the user hasn't seen stays, and is answered, if nothing happened since.
@@ -1694,6 +1718,8 @@ export const ROUTES = {
   dailyLimit: "/settings/daily-limit",
   planted: "/settings/planted",
   plantedSeen: "/settings/planted/seen",
+  pstack: "/pstack",
+  pstackAnswer: "/pstack/answer",
   catchUp: "/catch-up",
   catchUpSeen: "/catch-up/seen",
   names: "/settings/names",

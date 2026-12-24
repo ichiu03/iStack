@@ -70,7 +70,14 @@ import {
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
-import { placePlaybooks, potetoMode, pstackReading, pstackSection } from "./playbooks.ts";
+import {
+  PSTACK,
+  placePlaybooks,
+  potetoMode,
+  pstackReading,
+  pstackSection,
+  readVendored,
+} from "./playbooks.ts";
 import { type ProofInput, proofAgain, proofSection } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
@@ -446,6 +453,7 @@ export class ClaudeRun implements WorkerRun {
   protected result?: StreamEvent;
   protected exit?: { code: number | null; signal: string | null };
   #priceError = false;
+  #pstack?: Promise<string>;
 
   constructor(context: WorkerContext) {
     this.context = context;
@@ -481,7 +489,7 @@ export class ClaudeRun implements WorkerRun {
     const app = unsafe ? "" : await getElectron(clone, env, this.install.signal);
     this.context.log(`pre-install: ${packages}${app}`);
     const playbooks = playbooksDir(attempt.log);
-    await placePlaybooks(playbooks);
+    await placePlaybooks(playbooks, await this.pstack());
     // Beside them, in the one folder it may read and never write, which goes with the run.
     const rough = await this.context.rough?.(join(playbooks, "rough"));
     const seen = { dir: clone.dir, log: attempt.log };
@@ -515,6 +523,17 @@ export class ClaudeRun implements WorkerRun {
     this.#desk = new Desk({ ...places, say: log });
     await this.#desk.open();
     return [answersDir(attempt.log)];
+  }
+
+  /** The folder of the pstack it works by, the same one for all of the run. */
+  protected pstack(): Promise<string> {
+    this.#pstack ??= (async () => {
+      const from = (await this.context.pstack?.()) ?? PSTACK;
+      const { version, commit } = await readVendored(from);
+      this.context.log(`works by pstack ${version} (${commit.slice(0, 8)})`);
+      return from;
+    })();
+    return this.#pstack;
   }
 
   /** Makes its private clone. */
@@ -573,7 +592,7 @@ export class ClaudeRun implements WorkerRun {
     };
     const news = await this.#news(clone, seen, playbooks, proof);
     const brief = async (told?: News) => {
-      const start = told ? "" : await potetoMode(playbooks); // a conversation has it already
+      const start = told ? "" : await potetoMode(playbooks, await this.pstack()); // a conversation has it already
       const text = [`${start}${this.#brief(input, told)}`, ...(rough ? [rough] : [])].join("\n");
       await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), text, { mode: 0o600 });
       return text;

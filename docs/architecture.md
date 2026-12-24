@@ -87,6 +87,10 @@ process calls the engine.
   skills. Left out: `poteto-mode/scripts/` (PR and worktree tools a worker can't run),
   `skills/statechart/` (it needs Bun and Lean) and the guide's pictures. `vendored.json` has the
   source, version, commit and each file's git blob id there.
+- `engine/src/pstack/`: always the newest pstack. `newest.ts` (`Newest`: the daily look), `copy.ts` (a version
+  got from GitHub, kept in a folder of its own, and what is wrong with it), `load.ts` (whether Claude Code
+  loads it), `judge.ts` (the fresh agent that reads what changed), `rows.ts` (the `pstack_updates` table) and
+  `in-use.ts` (which one runs work by, and what the user is told).
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
@@ -338,7 +342,7 @@ process calls the engine.
   tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
-  `engine/src/registry.ts`, `engine/src/review/` and, in
+  `engine/src/registry.ts`, `engine/src/review/`, `engine/src/pstack/` and, in
   `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `clashes.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
@@ -1696,6 +1700,32 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   (`startedAt`), so a first fix that failed is no bug shown, and one that never ran doesn't count. When there is no pair, `NOT_SHOWN` says so
   with the evidence, at the end of the PR's text (`withNote`), and in the attempt's and the ticket's reason. A bug that won't show when forced is a
   ticket that can't be done as asked (`ticket-problem.md`): no PR, and no try used up.
+
+## Always the newest pstack
+pstack's text steers every agent, so a run works by the newest version, but never by one nobody has looked at.
+- **When** (`Newest`): once a day, and as an engine starts. An hour later when GitHub couldn't be read or the day's money
+  limit has no room. An engine on a store of its own (`ISTACK_DB`: a test's, a sample's) looks only where
+  `ISTACK_PSTACK_URL` says.
+- **Getting it** (`copy.ts`): the newest commit of `cursor/plugins`, fetched to a bare copy in `~/.istack/pstack/`.
+  Only `harness/pstack/claude-code` counts, less what `vendor/pstack/` leaves out: nothing more happens while those files
+  are the ones in use. A run never gets anything from GitHub itself.
+- **Whether runs would work by it** (`wrongWith`, `loadWrong`), which asks no model: plain text files only, no
+  link, all the files iStack leads an agent to, the decision log's columns, and nothing Claude Code would run or load by
+  itself (hooks, servers, commands, more in the manifest or in an agent's file). Then Claude Code is started on it up to the
+  list of what it loaded, with no login and an address that leads nowhere. One that fails is `broken`: never used, and the
+  user is told why.
+- **What changed** (`judge.ts`): a fresh agent with only Read, Glob and Grep gets git's diff against the version in use and both
+  versions. It is asked for anything that would have an agent send something out, read logins, run code from
+  elsewhere, get around a limit or a check, hide something or claim a yes. At most $5 and 20 minutes, counted in the day's
+  limit. Characters nobody can see are found by iStack itself, whatever the agent says.
+- **Then:** a clean one is `taken`: the next run copies it (`pstackInUse`), and its log says which version it works by. One with
+  something odd is `waiting`: a card under "Needs you" with Use it and Keep the old one (`POST /pstack/answer`), and runs go on with
+  the one before. One the user left isn't asked about again; a later one is compared with the one in use.
+- Each is kept in `~/.istack/pstack/<git's id of it>/`, and is used only while every file still has the id it was checked with.
+  Otherwise, and until one is taken, runs work by `vendor/pstack/`. An iStack that ships another copy starts over.
+- Known gaps: the agent can miss something, and what it says is only its word: the run's sandbox and denials are what hold.
+  A run on GitHub's machines works by the copy iStack ships. Rough versions use the shipped prototype playbook. No real
+  model has judged an update yet.
 
 ## High risk: a plan first
 - A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,

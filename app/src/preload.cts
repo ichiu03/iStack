@@ -22,6 +22,7 @@ const bridge: IstackBridge = {
   setDailyLimit: (on) => invoke("daily-limit:set", on),
   setPlanted: (on) => invoke("planted:set", on),
   seePlanted: (id) => invoke("planted:seen", id),
+  answerPstack: (id, use) => invoke("pstack:answer", id, use),
   catchUp: () => invoke("catch-up:get"),
   makeCatchUp: () => invoke("catch-up:make"),
   seenCatchUp: (id) => invoke("catch-up:seen", id),

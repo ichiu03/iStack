@@ -12,6 +12,7 @@ import type { Attempt, PlanWords, RoutedTicket, RunOutcome, TicketKey } from "..
 import { forRepo, type Gh } from "../gh.ts";
 import { type AttemptRow, appendRow, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
+import { pstackHome, pstackInUse } from "../pstack/in-use.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
 import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
@@ -380,8 +381,10 @@ export class Runner {
           this.#withStore((s) => namedIn(s, attempt.repo, body)),
           dir,
         ),
+      pstack: () => pstackInUse(deps.storeFile),
       engineFiles: [
         deps.isolation.mirrorsDir,
+        pstackHome(deps.storeFile),
         ...[store, `${store}-wal`, `${store}-shm`],
         deps.ledgerFile,
         deps.settingsFile,

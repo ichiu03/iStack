@@ -38,7 +38,8 @@ export type Intent =
   | { do: "openIssue" }
   /** Opens the repository's page on GitHub. */
   | { do: "openRepo" }
-  | { do: "notice" }
+  /** The button of the notice; `other` for its second one. */
+  | { do: "notice"; other?: true }
   | { do: "resultsWindow"; window: ReportWindow }
   | { do: "setLook"; look: Look }
   | { do: "toggle"; id: string }
@@ -124,8 +125,16 @@ export interface View {
   repo?: string;
   /** One line when the engine isn't simply connected, or GitHub's first check may still bring tickets. */
   status: { state: "connecting" | "lost"; text: string } | null;
-  /** One thing the user should know, with at most one button (`{do: "notice"}`), e.g. Resume. */
-  notice: { text: string; tone: "info" | "error"; action: string | null } | null;
+  /**
+   * One thing the user should know, with a button (`{do: "notice"}`), e.g. Resume, or none; where there is a
+   * choice, `other` is a second one.
+   */
+  notice: {
+    text: string;
+    tone: "info" | "error";
+    action: string | null;
+    other?: string | null;
+  } | null;
   /** Always all four, in this order: needs_yes, working, ready, shipped. The last two are one part. */
   groups: Group[];
   /** Null when there are no tickets at all. */
@@ -682,6 +691,7 @@ export const IDS = {
   status: "status",
   notice: "notice",
   noticeAction: "notice-action",
+  noticeOther: "notice-other",
   /** One per group, with `data-category`; holds its label, `groupCount` and its cards. */
   group: "group",
   groupJump: "group-jump",

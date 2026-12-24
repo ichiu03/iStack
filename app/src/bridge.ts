@@ -18,6 +18,7 @@ import type {
   LookSetting,
   NamesSetting,
   PlantedSetting,
+  PstackView,
   ReportWindow,
   Results,
   ReviewsState,
@@ -62,6 +63,8 @@ export interface IstackBridge extends AlfredBridge {
   setPlanted(on: Voice): Promise<PlantedSetting>;
   /** The user has seen that the check passed mistake `id`. */
   seePlanted(id: number): Promise<PlantedSetting>;
+  /** The user's word on a newer pstack that waits for it: use it, or leave it. */
+  answerPstack(id: number, use: boolean): Promise<PstackView>;
   /** The last report of what the user missed. */
   catchUp(): Promise<CatchUpAnswer>;
   /** Makes a new one, which can take half a minute. The one as the app quits is main's to ask for. */
@@ -141,6 +144,7 @@ export type Channel =
   | "settings:get"
   | "planted:set"
   | "planted:seen"
+  | "pstack:answer"
   | "settings:voice"
   | "agents:get"
   | "agents:set"
