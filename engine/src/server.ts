@@ -22,6 +22,7 @@ import {
   type Settings,
   type TicketKey,
 } from "./api.ts";
+import { answerCall, readCalls } from "./calls/calls.ts";
 import {
   approvalQueue,
   approve,
@@ -549,6 +550,15 @@ function alfredWrite(write: AlfredWrite): Handler {
   };
 }
 
+const getCalls: Handler = async (_req, res, options) => send(res, 200, await readCalls(options));
+
+/** An answer typed in the window to a question a call left open. */
+const postCallAnswer: Handler = async (req, res, options) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  await orRefuse(res, async () => send(res, 200, await answerCall(options, body, clock(options))));
+};
+
 const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.health}`]: async (_req, res, options) => {
     send(res, 200, { name: ENGINE_NAME, pid: process.pid, build: options.build } satisfies Health);
@@ -615,6 +625,8 @@ const HANDLERS: Record<string, Handler> = {
   }),
   [`POST ${ROUTES.alfredFile}`]: alfredWrite((alfred, body) => alfred.file(body)),
   [`POST ${ROUTES.alfredCancel}`]: alfredWrite((alfred, body) => alfred.cancel(body)),
+  [`GET ${ROUTES.calls}`]: plainly("read what your calls saved", getCalls),
+  [`POST ${ROUTES.callAnswer}`]: plainly("save that answer", postCallAnswer),
 };
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {

@@ -1,0 +1,180 @@
+// What calls with Alfred have saved, on show by itself: read every second with the board, and the
+// answers the user types to its open questions. The engine keeps those for the call to read
+// (engine/src/calls), so nothing here talks to a call, or knows whether one is on.
+import type { CallAnswer, CallIntake, CallsView } from "../../../engine/src/api.ts";
+import type { IstackBridge } from "../bridge.ts";
+import { ago } from "./core-panels.ts";
+import { refusal, whyNot } from "./core-state.ts";
+import type { CallIntakeView, CallQuestionView, CallView, Handlers } from "./view.ts";
+
+/** What was saved longer ago than this comes up folded. */
+const FRESH_MS = 24 * 60 * 60_000;
+
+const MOVED = "Your call no longer asks this. Send it if it still counts.";
+
+/** What the user is typing to one question, which stays on show for it when the call drops it. */
+interface Typing extends CallAnswer {
+  sending: boolean;
+  error: string | null;
+}
+
+export interface CallDeps {
+  bridge: Pick<IstackBridge, "calls" | "answerCall">;
+  changed(): void;
+}
+
+type Asked = Omit<CallAnswer, "answer">;
+const idOf = ({ intake, job, question }: Asked) => JSON.stringify([intake, job, question]);
+
+const some = (n: number, what: string) => (n ? [`${n} ${what}${n === 1 ? "" : "s"}`] : []);
+
+function summaryOf({ intakes }: CallsView, error: string | null): string {
+  const jobs = intakes.flatMap((one) => one.jobs);
+  const open = jobs.flatMap((job) => job.questions).filter((one) => one.answer === null);
+  const drafts = intakes.flatMap((one) => one.drafts);
+  const all = [...some(open.length, "open question"), ...some(drafts.length, "draft")];
+  if (all.length) return all.join(", ");
+  if (jobs.length) return some(jobs.length, "job").join();
+  return error ? "Can't be read" : "Nothing to show";
+}
+
+/** One question as drawn; `gone`: the call doesn't ask it any more. */
+function questionView(asked: Asked, answer: string | null, typing?: Typing, gone = false) {
+  const view: CallQuestionView = {
+    ...{ id: idOf(asked), text: asked.question, answer },
+    ...{ typed: typing?.answer ?? "", sending: typing?.sending ?? false },
+    problem: typing?.error ?? (gone ? MOVED : null),
+  };
+  return view;
+}
+
+function intakeView(intake: CallIntake, typing: Map<string, Typing>, now: number): CallIntakeView {
+  const left = new Map([...typing].filter(([, one]) => one.intake === intake.id));
+  const jobs = intake.jobs.map(({ title, note, questions }) => ({
+    ...{ id: title, title, note },
+    questions: questions.map(({ text, answer }) => {
+      const asked = { intake: intake.id, job: title, question: text };
+      const typed = left.get(idOf(asked));
+      left.delete(idOf(asked));
+      return questionView(asked, answer, typed);
+    }),
+  }));
+  for (const one of left.values()) {
+    const row = questionView(one, null, one, true);
+    const job = jobs.find(({ title }) => title === one.job);
+    if (job) job.questions.push(row);
+    else jobs.push({ id: one.job, title: one.job, note: null, questions: [row] });
+  }
+  return {
+    ...{ id: intake.id, saved: `Saved ${ago(now - Date.parse(intake.saved_at))}`, jobs },
+    answered: intake.answered,
+    drafts: intake.drafts.map(({ number, ...rest }) => ({ id: number, ...rest })),
+  };
+}
+
+/** The folders on show, and one with nothing left but what the user is typing to it. */
+function withTyped({ intakes }: CallsView, typing: Map<string, Typing>, was: CallIntake[]) {
+  const ids = new Set([...typing.values()].map((one) => one.intake));
+  const gone = was.filter(({ id }) => ids.has(id) && !intakes.some((one) => one.id === id));
+  return [...intakes, ...gone.map((one) => ({ ...one, jobs: [], answered: [], drafts: [] }))];
+}
+
+export function callPart({ bridge, changed }: CallDeps) {
+  let calls: CallsView = { intakes: [], passed: [] };
+  let error: string | null = null;
+  const typing = new Map<string, Typing>();
+  /** Every folder seen, as it last was. */
+  const seen = new Map<string, CallIntake>();
+  /** The user unfolded it; else it is open while there is something fresh they haven't folded away. */
+  let unfolded = false;
+  let folded = new Set<string>();
+  /** As it was last drawn, which is what the user folds or unfolds. */
+  let open = false;
+
+  const isOpen = (now: number) =>
+    unfolded ||
+    calls.intakes.some(
+      ({ id, saved_at }) => !folded.has(id) && now - Date.parse(saved_at) < FRESH_MS,
+    );
+
+  function view(now: number): CallView | null {
+    const intakes = withTyped(calls, typing, [...seen.values()]);
+    const { passed } = calls;
+    if (!intakes.length && !passed.length && !error) return null;
+    open = isOpen(now);
+    return {
+      ...{ open, summary: summaryOf(calls, error), error, passed },
+      intakes: intakes.map((one) => intakeView(one, typing, now)),
+    };
+  }
+
+  let reads = 0;
+  /** An answer overtaken by a later read is dropped, so a sent answer's field doesn't come back. */
+  function keep(read: number, now: CallsView | null, why: string | null): void {
+    if (read !== reads) return;
+    const was = JSON.stringify([calls, error]);
+    if (now) calls = now;
+    for (const one of calls.intakes) seen.set(one.id, one);
+    error = why;
+    if (JSON.stringify([calls, error]) !== was) changed();
+  }
+
+  async function poll(): Promise<void> {
+    const read = ++reads;
+    try {
+      keep(read, await bridge.calls(), null);
+    } catch (failed) {
+      keep(read, null, refusal(failed)); // unanswered, the window's status says so
+    }
+  }
+
+  async function send(id: string): Promise<void> {
+    const one = typing.get(id);
+    if (!one?.answer.trim() || one.sending) return;
+    Object.assign(one, { sending: true, error: null });
+    changed();
+    const { intake, job, question, answer } = one;
+    try {
+      const now = await bridge.answerCall({ intake, job, question, answer });
+      typing.delete(id);
+      keep(++reads, now, null);
+    } catch (failed) {
+      Object.assign(one, { sending: false, error: `Not saved: ${whyNot(failed)}` });
+    }
+    changed();
+  }
+
+  /** The question `id` is asked by, as the engine gave it. */
+  function asked(id: string): Asked | undefined {
+    const all = calls.intakes.flatMap(({ id: intake, jobs }) =>
+      jobs.flatMap(({ title: job, questions }) =>
+        questions.map(({ text: question }) => ({ intake, job, question })),
+      ),
+    );
+    return all.find((one) => idOf(one) === id);
+  }
+
+  function type(id: string, text: string): void {
+    const was = typing.get(id);
+    const about = was ?? asked(id);
+    if (!about || was?.sending) return;
+    const { intake, job, question } = about;
+    if (text) typing.set(id, { intake, job, question, answer: text, sending: false, error: null });
+    else typing.delete(id);
+    changed();
+  }
+
+  function fold(): void {
+    unfolded = !open;
+    folded = new Set(open ? calls.intakes.map(({ id }) => id) : []);
+    changed();
+  }
+
+  const handlers = {
+    foldCall: fold,
+    typeCallAnswer: ({ id, text }) => type(id, text),
+    sendCallAnswer: ({ id }) => send(id),
+  } satisfies Handlers;
+
+  return { view, poll, handlers };
+}

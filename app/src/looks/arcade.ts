@@ -18,6 +18,7 @@ import {
 } from "../window/view.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
+import { callCard } from "./call-parts.ts";
 import { groupHeading } from "./group-parts.ts";
 import { repoName } from "./repo-name.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
@@ -44,7 +45,9 @@ export const arcade: LookModule = {
         h("div", { class: "arc-post arc-post-left", "aria-hidden": "true" }),
         view.ticket ? board(view.ticket, view.panel, act) : nothing(view),
         h("div", { class: "arc-post arc-post-right", "aria-hidden": "true" }),
-        view.panel && ON_BOARD.has(view.panel) ? panel(view, act) : null,
+        view.panel && ON_BOARD.has(view.panel)
+          ? panel(view, act)
+          : callCard(view.call, act, "arc-button arc-small"),
       ),
       view.panel && !ON_BOARD.has(view.panel) ? panel(view, act) : null,
       bar(view, act),

@@ -1,0 +1,200 @@
+// A call with Alfred on screen, in every look: what it saves shows by itself, and an answer typed here
+// reaches it. The call is the skill's own files and script in a temp copy of the repo.
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import { callIn, draftText } from "../test-support/call-fake.ts";
+import { issue } from "../test-support/github-fake.ts";
+import { HEAD } from "../test-support/pr-fake.ts";
+import { seedReady, seedShipped } from "../test-support/window-seed.ts";
+import { DOCS_TICKET } from "../test-support/worker-fake.ts";
+import { FITS, legible, misfits } from "./checks.ts";
+import { BODY, expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
+
+const THEME = "2026-12-24-theme";
+const FOLLOW = "Should it follow the Mac's setting? I'd say yes: the other apps do.";
+const OPEN = `## Dark theme\n- ${FOLLOW}\n- Which screens first?\n\n## Faster search\n- What feels slow?\n`;
+
+const TITLE =
+  "Let the weekly summary email leave out projects nobody has touched since the last one";
+const twelve = (from: number) => Array.from({ length: 12 }, (_, i) => from + i);
+/** Twelve tickets that need a yes, twelve to check and twelve shipped. */
+const CROWD: Pick<Setup, "issues" | "seed"> = {
+  issues: [100, 300]
+    .flatMap(twelve)
+    .map((n) => ({ ...issue(n, DOCS_TICKET, { title: TITLE }), body: BODY })),
+  seed(store, dir) {
+    for (const n of twelve(300)) seedReady(REPO, n, HEAD, TITLE)(store, dir);
+    for (const n of twelve(400)) seedShipped(REPO, n, TITLE)(store, dir);
+  },
+};
+
+const focused = (page: Page) =>
+  page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.testid ?? "none");
+
+for (const look of LOOKS) {
+  test.describe(look, () => {
+    /** A window on some tickets, and a call that hasn't saved anything yet. */
+    async function during(
+      open: (setup: { look: typeof look; issues: typeof TICKETS }) => Promise<Shown>,
+    ) {
+      const s = await open({ look, issues: TICKETS });
+      await s.page.emulateMedia({ reducedMotion: "reduce" });
+      const call = await callIn(REPO, s.file("settings"));
+      await call.typedAnswers();
+      await s.select(21);
+      return { s, call, field: s.by(IDS.callInput).first() };
+    }
+
+    test("a call shows by itself as it saves, and leaves the user where they are", async ({
+      open,
+    }) => {
+      const { s, call } = await during(open);
+      await expect(s.by(IDS.call)).toHaveCount(0);
+      await s.by(IDS.input).fill("Half a sen");
+      await call.save(THEME, { "open.md": OPEN });
+      await expect(s.by(IDS.callQuestion)).toHaveCount(3, { timeout: 5_000 });
+      await expect(s.by(IDS.callJob).first()).toContainText("Dark theme");
+      await call.save(THEME, {
+        "open.md": OPEN.replace("- Which screens first?\n", ""),
+        "01-dark.md": draftText(
+          "Add a <b>dark</b> theme [now](https://evil.example)",
+          "Every screen.",
+        ),
+        "02-words.md": "Not a draft\n",
+      });
+      await expect(s.by(IDS.callQuestion)).toHaveCount(2, { timeout: 5_000 });
+      await expect(s.by(IDS.callDraft)).toHaveText("Add a <b>dark</b> theme nowEvery screen.");
+      await expect(s.by(IDS.callYes)).toContainText("say yes to each on the call");
+      await expect(s.by(IDS.callPassed)).toContainText("02-words.md");
+      expect(await s.by(IDS.call).locator("a, b b").count()).toBe(0);
+      expect(await focused(s.page)).toBe(IDS.input);
+      await s.page.keyboard.type("tence");
+      await expect(s.by(IDS.input)).toHaveValue("Half a sentence");
+      await expect(s.action("approve")).toBeInViewport({ ratio: 0.99 });
+      await s.action("approve").click({ trial: true });
+      expect(await misfits(s.page)).toEqual(FITS);
+      await legible(s.page, "a call");
+      await s.shoot("call");
+    });
+
+    test("an answer typed here reaches the call, once, and its question goes", async ({ open }) => {
+      const { s, call, field } = await during(open);
+      await call.save(THEME, { "open.md": OPEN });
+      await field.fill("Yes, follow it");
+      await field.press("Enter");
+      await expect(s.by(IDS.callAnswer)).toContainText("You: Yes, follow it");
+      expect(await focused(s.page)).toBe(IDS.call);
+      await s.page.keyboard.type("as"); // the rest of a sentence says yes to nothing
+      await expect(s.action("approve")).toBeEnabled();
+      await legible(s.page, "answered");
+      await s.shoot("call-answered");
+
+      const printed = await call.typedAnswers();
+      expect(printed).toContain(`Question: ${FOLLOW}\n> Yes, follow it\n`);
+      const id = /^## (\w+)/m.exec(printed)?.[1] ?? "";
+      await call.save(THEME, { "open.md": OPEN.replace(`- ${FOLLOW}\n`, "") });
+      await call.typedAnswers("--taken", id);
+      await expect(s.by(IDS.callQuestion)).toHaveCount(2);
+      await expect(s.by(IDS.callAnswer)).toHaveCount(0);
+      expect(await call.typedAnswers()).toBe("no typed answers waiting\n");
+    });
+
+    test("what is being typed stays when the call moves on, and can still be sent", async ({
+      open,
+    }) => {
+      const { s, call, field } = await during(open);
+      await call.save(THEME, { "open.md": OPEN });
+      await field.fill("Only at ni");
+      await call.save(THEME, { "open.md": "## Faster search\n- What feels slow?\n" });
+      await expect(s.by(IDS.callProblem)).toContainText("no longer asks this");
+      const mine = s.by(IDS.callInput).last();
+      await expect(mine).toHaveValue("Only at ni");
+      await expect(mine).toBeFocused();
+      await s.page.keyboard.type("ght");
+      await s.page.keyboard.press("Enter");
+      await expect(s.by(IDS.callAnswer)).toContainText("Only at night");
+      const answers = await readFile(join(call.drafts, THEME, "answers.md"), "utf8");
+      expect(answers).toContain(`Question: ${FOLLOW}\n> Only at night\n`);
+    });
+
+    test("it folds away, stays so through later saves, and comes back for a new call", async ({
+      open,
+    }) => {
+      const { s, call } = await during(open);
+      await call.save(THEME, { "open.md": OPEN });
+      await expect(s.by(IDS.callFold)).toContainText("3 open questions");
+      await s.by(IDS.callFold).click();
+      await expect(s.by(IDS.callQuestion)).toHaveCount(0);
+      await call.save(THEME, { "open.md": "## Dark theme\n- Which screens first?\n" });
+      await expect(s.by(IDS.callFold)).toContainText("1 open question");
+      await expect(s.by(IDS.callQuestion)).toHaveCount(0);
+      expect(await misfits(s.page)).toEqual(FITS);
+      await legible(s.page, "folded");
+      await s.shoot("call-folded");
+      await call.save("2026-12-25-search", { "open.md": "## Faster search\n" });
+      await expect(s.by(IDS.callJob)).toHaveCount(2);
+    });
+
+    test("a full board stays within reach beside it", async ({ open }) => {
+      const s = await open({ look, ...CROWD });
+      await s.page.emulateMedia({ reducedMotion: "reduce" });
+      const call = await callIn(REPO, s.file("settings"));
+      await call.typedAnswers();
+      await call.save(THEME, { "open.md": OPEN });
+      await expect(s.by(IDS.callQuestion)).toHaveCount(3);
+      await expect(s.action("approve")).toBeInViewport({ ratio: 0.99 });
+      expect(await misfits(s.page)).toEqual(FITS);
+      await legible(s.page, "a full board");
+      await s.shoot("call-full-board");
+      for (const n of [111, 311, 411]) await s.card(n).click({ timeout: 5_000 });
+      await s.page.keyboard.press("k");
+      await expect(s.card(411)).not.toHaveAttribute("aria-current", "true");
+      const inSight = await s.by(IDS.card, '[aria-current="true"]').evaluate((card) => {
+        const { x, y, width, height } = card.getBoundingClientRect();
+        return card.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+      expect(inSight, "the card a key moves to").toBe(true);
+    });
+
+    test("a long call fits, scrolls, and covers no panel", async ({ open }) => {
+      const { s, call } = await during(open);
+      const long = "a very long word: ".repeat(30) + "x".repeat(300);
+      const questions = Array.from({ length: 20 }, (_, i) => `- ${i}: ${long}?\n`).join("");
+      await call.save(THEME, {
+        "open.md": `## ${long}\n${questions}`,
+        "01-a.md": draftText(long, long),
+      });
+      await expect(s.by(IDS.callQuestion)).toHaveCount(20);
+      expect(await misfits(s.page)).toEqual(FITS);
+      await s.by(IDS.callInput).last().fill("line\n".repeat(20));
+      expect(await misfits(s.page), "typed").toEqual(FITS);
+      await expect(s.by(IDS.callSend).last()).toBeInViewport();
+      for (const [button, panel] of [
+        [IDS.openSettings, "settings"],
+        [IDS.openResults, "results"],
+        [IDS.openReport, "report"],
+      ] as const) {
+        await s.by(button).click();
+        await expect(s.panel(panel)).toBeVisible();
+        expect(await misfits(s.page), panel).toEqual(FITS);
+        await s.by(IDS.panelClose).click({ trial: true });
+        await s.shoot(`call-${panel}`);
+        await s.page.keyboard.press("Escape");
+      }
+    });
+  });
+}
+
+test("an answer that can't be saved stays in its field, with why", async ({ open }) => {
+  const s = await open({ look: "midnight", issues: TICKETS });
+  const call = await callIn(REPO, s.file("settings"));
+  await call.typedAnswers();
+  await call.save(THEME, { "open.md": OPEN });
+  const field = s.by(IDS.callInput).first();
+  await field.fill("Yes");
+  await writeFile(join(call.drafts, THEME, "answers.md"), "x".repeat(262_100));
+  await field.press("Enter");
+  await expect(s.by(IDS.callProblem)).toContainText("Not saved: its answers.md is full");
+  await expect(field).toHaveValue("Yes");
+});

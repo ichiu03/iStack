@@ -27,8 +27,13 @@ export const OPENER: Record<Panel, string> = {
   report: byTestId(IDS.openReport),
 };
 
-/** Where in its open panel focus goes when the control is gone: what is left of its entry, or close. */
+/**
+ * Where focus goes when the control is gone: in its open panel, what is left of its entry, or close; in
+ * what the calls saved, that as a whole.
+ */
 function nearTo(element: Element): string[] {
+  // Never a card, where the rest of a sentence would press A or S, nor another question's field.
+  if (element.closest(byTestId(IDS.call))) return [byTestId(IDS.call), byTestId(IDS.input)];
   if (!element.closest(byTestId(IDS.panel))) return [];
   const entry = selectorOf(element.closest(byTestId(IDS.reportEntry)));
   return [...(entry ? [`${entry} button`] : []), byTestId(IDS.panelClose)];
@@ -149,9 +154,8 @@ export function keepFocus(): Focus {
 /** Whether a key pressed here is text or belongs to a control, never a shortcut. */
 function typing(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  return (
-    target.closest(`input, textarea, select, [contenteditable], ${byTestId(IDS.panel)}`) !== null
-  );
+  const kept = [byTestId(IDS.panel), byTestId(IDS.call)];
+  return target.closest(["input, textarea, select, [contenteditable]", ...kept].join()) !== null;
 }
 
 export type Shortcut = "j" | "k" | "a" | "s" | "z";
