@@ -279,8 +279,8 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     // The settings themselves are pinned in "the worker's sandbox"; here, the run's own paths.
     const db = file("conductor.db");
     const engine = [file("mirrors"), db, `${db}-wal`, `${db}-shm`, file("ledger.jsonl")];
-    engine.push(file("settings"), file("checks"), file("conversations"), file("evidence"));
-    engine.push(file("cloud"));
+    engine.push(file("settings"), file("checks"), file("proofs"));
+    engine.push(file("conversations"), file("evidence"), file("cloud"));
     const tmp = join(file("runs"), "owner", "repo", "issue-7-1.tmp");
     const readOnly = [join(file("runs"), "owner", "repo", "issue-7-1.playbooks")];
     const onMac = process.platform === "darwin"; // where the engine opens the app for it (proof-desk.ts)

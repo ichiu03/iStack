@@ -237,8 +237,10 @@ const runsScripts = (scripts: string[]) => [
   "Bash(node *)",
 ];
 
-/** What a run that only looks may do: read, run the project's scripts and files, and write in its outbox. */
+/** What a run that only looks may do: read, run the project's scripts and files, and write in its outbox,
+ * which takes both rules (allowedTools), though it has no Edit tool. */
 const lookTools = (scripts: string[], outboxDir: string) => [
+  `Edit(/${outboxDir}/**)`,
   `Write(/${outboxDir}/**)`,
   ...runsScripts(scripts),
   ...GIT_READS.map((command) => `Bash(git ${command} *)`),

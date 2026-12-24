@@ -315,6 +315,8 @@ export class ReviewGithub {
         ...this.comments,
       ],
       [`pulls/${this.#pr}/files`]: () => this.#changed(),
+      // Another ticket's, which a test puts at this one's commit.
+      [`pulls/${this.#pr + 1}/files`]: () => this.#changed(),
       [`issues/${this.#pr}/events`]: () =>
         this.labels.map(({ name, by }) => ({
           ...{ event: "labeled", label: { name }, actor: { type: by } },
