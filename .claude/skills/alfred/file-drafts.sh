@@ -25,9 +25,11 @@ while [ $# -gt 0 ]; do
 done
 [ -d "$dir" ] || { echo "no such folder: $dir" >&2; exit 1; }
 schema="$(cd "$(dirname "$0")" && pwd)/ticket-schema.md"
-sections="$(sed -n 's/^Label sections:[[:space:]]*//p' "$schema" | head -1)"
+# No pipe into a reader that stops early (grep -q, head): what writes to it then dies of the closed pipe,
+# and pipefail makes a match a failure.
+sections="$(sed -n '/^Label sections:/{s/^Label sections:[[:space:]]*//p;q;}' "$schema")"
 [ -n "$sections" ] || { echo "no 'Label sections:' line in $schema" >&2; exit 1; }
-fixed="$(sed -n 's/^Fixed labels:[[:space:]]*//p' "$schema" | head -1)"   # optional
+fixed="$(sed -n '/^Fixed labels:/{s/^Fixed labels:[[:space:]]*//p;q;}' "$schema")"   # optional
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/alfred.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 state="$dir/filed.txt"; touch "$state"
 drafts=("$dir"/[0-9]*.md)
@@ -41,7 +43,7 @@ subst() {  # body file -> stdout, #T<NN> replaced for every draft filed so far
 }
 
 named_tests() {  # body file -> the paths its "Changes tests" line names; fails when it can't be read
-  # The engine reads the same line (namedTests in engine/src/conductor/okayed-tests.ts).
+  # The engine reads the same line (namedTests in engine/src/conductor/named-tests.ts).
   perl -0777 -ne '
     s/<!--.*?(?:-->|\z)//gs; s/\r\n?/\n/g;
     my $said = () = /^\W*changes tests\W*:/gim;
@@ -90,7 +92,7 @@ for f in "${drafts[@]}"; do
        END { exit closed ? 0 : 1 }' "$f" || { echo "$f: needs front matter opened and closed by ---" >&2; exit 1; }
   awk 'NR==1 {fm=1; next} fm && $0=="---" {exit} fm {print}' "$f" > "$tmp/$nn.front"
   awk 'NR==1 {fm=1; next} fm && $0=="---" {fm=0; next} !fm {print}' "$f" > "$tmp/$nn.body"
-  title="$(sed -n 's/^title:[[:space:]]*//p' "$tmp/$nn.front" | head -1 | sed -E 's/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+  title="$(sed -n '/^title:/{s/^title:[[:space:]]*//p;q;}' "$tmp/$nn.front" | sed -E 's/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
   [ -n "$title" ] || { echo "$f: no title in front matter" >&2; exit 1; }
   printf '%s' "$title" > "$tmp/$nn.title"
   grep -q '[^[:space:]]' "$tmp/$nn.body" || { echo "$f: empty body" >&2; exit 1; }
@@ -121,7 +123,7 @@ echo "risk: as each ticket states it, not checked here. It is checked against th
 
 existing="$(gh label list --limit 500 --json name -q '.[].name')" || { echo "gh label list failed" >&2; exit 1; }
 missing="$(printf '%s' "$wanted" | sort -u | while read -r l; do
-  [ -n "$l" ] && ! printf '%s\n' "$existing" | grep -qxF "$l" && echo "$l"; done || true)"
+  [ -n "$l" ] && ! grep -qxF "$l" <<< "$existing" && echo "$l"; done || true)"
 if [ -n "$missing" ]; then
   if ! $create_labels; then
     echo "labels missing from the repo: $(echo $missing). Rerun with --create-labels once the user agrees." >&2; exit 1

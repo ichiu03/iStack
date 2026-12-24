@@ -5,7 +5,7 @@ import type { Attempt } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { BUILDER_RULES } from "../work-skills.ts";
 import { prFiles } from "./claude-worker.ts";
-import { testsRule } from "./okayed-tests.ts";
+import { testsRule } from "./named-tests.ts";
 import type { Fix } from "./worker.ts";
 
 export interface BriefInput {

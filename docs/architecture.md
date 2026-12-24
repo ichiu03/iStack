@@ -45,8 +45,8 @@ process calls the engine.
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
-  (its `one_ways` table), `okayed-tests.ts` (the existing tests the user okayed changing: read from
-  their ticket, told to the worker, compared with a finished PR), `clashes.ts` (open PRs that changed the same file),
+  (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
+  user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
@@ -285,7 +285,7 @@ process calls the engine.
   which still work. A ticket that can't be undone has a line `**Door:** one-way: <what>` under Risk
   reason, and no other ticket has it. One that changes existing tests names each there too, in a line
   ``**Changes tests:** `path`: why; `path`: why``; `file-drafts.sh` refuses a path that isn't a file on
-  the default branch, asking GitHub (`namedTests` in `conductor/okayed-tests.ts` reads the same line, and
+  the default branch, asking GitHub (`namedTests` in `conductor/named-tests.ts` reads the same line, and
   a test holds the two together). The type is only a label, from the draft's front matter; a
   `type:research` ticket's done criteria name the report that is its result.
 - CI proof comment (Layer 5): when CI finishes on a PR, `.github/workflows/proof.yml` runs

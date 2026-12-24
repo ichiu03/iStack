@@ -6,7 +6,7 @@ import { afterEach, expect, it } from "vitest";
 import { type AlfredWorld, alfredWorld, REPO } from "../../test-support/alfred-world.ts";
 import { TYPES } from "../src/alfred/answer.ts";
 import { rulesPath } from "../src/alfred/rules.ts";
-import { namedTests } from "../src/conductor/okayed-tests.ts";
+import { namedTests } from "../src/conductor/named-tests.ts";
 import { playbookSection } from "../src/conductor/playbooks.ts";
 import { cantBeUndone } from "../src/conductor/risk.ts";
 import { ticketLabels } from "../src/gh.ts";

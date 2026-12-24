@@ -1,6 +1,6 @@
 // The user's yes to a ticket covers the existing tests it names as changing, and no others: the line is
 // read as Alfred's script checks it, the worker is told it, and a finished PR is held to it, by the text
-// they approved (engine/src/conductor/okayed-tests.ts).
+// they approved (named-tests.ts and okayed-tests.ts in engine/src/conductor).
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +16,8 @@ import {
 import { TICKET, TICKET_BODY } from "../../test-support/review-world.ts";
 import type { Attempt } from "../src/api.ts";
 import { buildBrief } from "../src/conductor/brief.ts";
-import { guardedPaths, namedTests } from "../src/conductor/okayed-tests.ts";
+import { namedTests } from "../src/conductor/named-tests.ts";
+import { guardedPaths } from "../src/conductor/okayed-tests.ts";
 
 const A = "engine/test/a.test.ts";
 const B = "e2e/b.spec.ts";
