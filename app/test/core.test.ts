@@ -393,15 +393,17 @@ test("the second click of a double-click presses no ticket or notice button", as
 
 test("a double-click that began on autopilot's switch presses nothing that took its place", async () => {
   await open(10);
-  const click = (detail: number, id: string) => {
-    const stopPropagation = vi.fn();
-    const closest = (selector: string) => (selector.includes(`"${id}"`) ? {} : null);
-    clicked({ detail, target: { closest }, stopPropagation });
-    return stopPropagation.mock.calls.length;
-  };
+  /** Which of the clicks, each a button and how often it was pressed by now, are dropped. */
+  const dropped = (...clicks: [string, number][]) =>
+    clicks.map(([on, detail]) => {
+      let stopped = false;
+      const target = { closest: (all: string) => (all.includes(`"${on}"`) ? {} : null) };
+      clicked({ detail, target, stopPropagation: () => (stopped = true) });
+      return stopped;
+    });
   for (const id of [IDS.autopilotAction, IDS.autopilotOff]) {
-    expect([click(1, id), click(2, id), click(2, IDS.card)]).toEqual([0, 1, 1]);
-    expect([click(1, IDS.card), click(2, IDS.card)]).toEqual([0, 0]);
+    expect(dropped([id, 1], [id, 2], [IDS.card, 2])).toEqual([false, true, true]);
+    expect(dropped([IDS.card, 1], [IDS.card, 2])).toEqual([false, false]);
   }
 });
 

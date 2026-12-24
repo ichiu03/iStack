@@ -25,6 +25,7 @@ import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
+import { toRough } from "./rough-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
@@ -307,6 +308,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
       planPart(ticket.plan, act, "arc-button arc-small"),
       tastePart(ticket.taste, act, "arc-button arc-small"),
       toDrafts(ticket, act, "arc-button arc-small", "arc-button arc-main"),
+      ...toRough(ticket, act, "arc-button arc-small"),
       ticket.see && section(SEE, "arc-see", seeBody(ticket.see)),
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
       sections(ticket),

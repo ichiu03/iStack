@@ -17,6 +17,7 @@ import type {
 } from "../api.ts";
 import { PROBLEM_TABLE, type ProblemStore, problemStore } from "../problems/rows.ts";
 import type { ReviewResult } from "../review/result.ts";
+import { ROUGH_TABLE, type RoughStore, roughStore } from "../rough/rows.ts";
 import { AGAIN_TABLES, type AgainStore, againStore } from "./again-rows.ts";
 import { AUTOPILOT_TABLES, type AutopilotStore, autopilotStore } from "./autopilot-rows.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
@@ -273,6 +274,7 @@ export interface TicketStore
     UndoStore,
     KeptStore,
     ProblemStore,
+    RoughStore,
     AgainStore,
     AutopilotStore,
     PlanStore,
@@ -435,6 +437,7 @@ function connect(file: string): DatabaseSync {
     db.exec(TASTE_TABLES);
     db.exec(PROBLEM_TABLE);
     db.exec(AUTOPILOT_TABLES);
+    db.exec(ROUGH_TABLE);
     db.exec(CLOUD_TABLES);
     return db;
   } catch (error) {
@@ -571,6 +574,7 @@ export function openStore(file: string): TicketStore {
     ...keptStore(db),
     ...problemStore(db),
     ...autopilotStore(db),
+    ...roughStore(db),
     ...agains,
     ...planStore(db),
     ...tastes,

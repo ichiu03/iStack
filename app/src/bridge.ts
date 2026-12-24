@@ -21,6 +21,7 @@ import type {
   ReportWindow,
   Results,
   ReviewsState,
+  RoughView,
   RoutedTicket,
   RunDecisions,
   Settings,
@@ -80,6 +81,12 @@ export interface IstackBridge extends AlfredBridge {
   draftRetry(draft: { id: string }): Promise<AgentDrafts>;
   /** The user has seen that a ticket covers one already. */
   draftSeen(draft: { id: string }): Promise<AgentDrafts>;
+  /** The rough versions and measurements Alfred makes, until the user has seen what came of each. */
+  rough(): Promise<RoughView>;
+  /** They have seen it, or it is to end, or to be tried again. */
+  roughSay(says: "seen" | "stop" | "again", id: string): Promise<RoughView>;
+  /** Shows its page in the user's browser. */
+  roughOpen(id: string): Promise<void>;
   /** Everything the window shows of the conductor's repo. */
   board(): Promise<Board>;
   /** Syncs GitHub's triage issues and routes them. */
@@ -153,6 +160,9 @@ export type Channel =
   | "calls:answer"
   | "drafts:get"
   | "drafts:write"
+  | "rough:get"
+  | "rough:say"
+  | "rough:open"
   | "conductor:board"
   | "conductor:sync"
   | "conductor:decide"
