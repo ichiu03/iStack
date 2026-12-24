@@ -118,6 +118,29 @@ for (const look of LOOKS) {
       expect(answers).toContain(`Question: ${FOLLOW}\n> Only at night\n`);
     });
 
+    test("the field stays on show when its folder is done with, and where it is when another is saved", async ({
+      open,
+    }) => {
+      const { s, call, field } = await during(open);
+      await call.save(THEME, { "open.md": "## Dark theme\n- Which screens first?\n" });
+      await field.click();
+      await s.page.keyboard.type("Only the bo");
+      const mine = s.page.locator("textarea:focus"); // not the first one, which another's could be
+      await expect(mine).toHaveValue("Only the bo");
+      const before = await mine.boundingBox();
+      await call.save("2026-12-25-search", { "open.md": "## Faster search\n- What is slow?\n" });
+      await expect(s.by(IDS.callJob)).toHaveCount(2, { timeout: 5_000 });
+      expect(await mine.boundingBox()).toEqual(before);
+      await s.page.keyboard.type("ard");
+
+      await call.save("2026-12-25-search", { "open.md": "" });
+      await call.save(THEME, { "open.md": "" });
+      await expect(s.by(IDS.callProblem)).toContainText("no longer asks this");
+      await expect(s.by(IDS.callQuestion)).toHaveCount(1);
+      await s.page.keyboard.type(" first");
+      await expect(mine).toHaveValue("Only the board first");
+    });
+
     test("it folds away, stays so through later saves, and comes back for a new call", async ({
       open,
     }) => {

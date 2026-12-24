@@ -35,6 +35,8 @@ function summaryOf({ intakes }: CallsView, error: string | null): string {
   const all = [...some(open.length, "open question"), ...some(drafts.length, "draft")];
   if (all.length) return all.join(", ");
   if (jobs.length) return some(jobs.length, "job").join();
+  const answered = intakes.flatMap((one) => one.answered);
+  if (answered.length) return `${some(answered.length, "answer").join()} waiting`;
   return error ? "Can't be read" : "Nothing to show";
 }
 
@@ -88,6 +90,8 @@ export function callPart({ bridge, changed }: CallDeps) {
   /** The user unfolded it; else it is open while there is something fresh they haven't folded away. */
   let unfolded = false;
   let folded = new Set<string>();
+  /** The folders in the order they were last drawn in. */
+  let order: string[] = [];
   /** As it was last drawn, which is what the user folds or unfolds. */
   let open = false;
 
@@ -95,10 +99,24 @@ export function callPart({ bridge, changed }: CallDeps) {
     unfolded ||
     calls.intakes.some(
       ({ id, saved_at }) => !folded.has(id) && now - Date.parse(saved_at) < FRESH_MS,
-    );
+    ) ||
+    [...typing.values()].some(({ intake }) => !folded.has(intake));
+
+  /**
+   * The folders on show, the last saved first. While the user is typing each stays in its place, and a
+   * new one goes under them, so that no save moves their field away.
+   */
+  function onShow(): CallIntake[] {
+    const all = withTyped(calls, typing, [...seen.values()]);
+    if (!typing.size) return all;
+    const place = new Map(order.map((id, i) => [id, i]));
+    const placeOf = ({ id }: CallIntake) => place.get(id) ?? order.length;
+    return all.toSorted((a, b) => placeOf(a) - placeOf(b));
+  }
 
   function view(now: number): CallView | null {
-    const intakes = withTyped(calls, typing, [...seen.values()]);
+    const intakes = onShow();
+    order = intakes.map(({ id }) => id);
     const { passed } = calls;
     if (!intakes.length && !passed.length && !error) return null;
     open = isOpen(now);
@@ -166,7 +184,7 @@ export function callPart({ bridge, changed }: CallDeps) {
 
   function fold(): void {
     unfolded = !open;
-    folded = new Set(open ? calls.intakes.map(({ id }) => id) : []);
+    folded = new Set(open ? onShow().map(({ id }) => id) : []);
     changed();
   }
 

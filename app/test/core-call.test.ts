@@ -101,13 +101,46 @@ describe("what the calls saved", () => {
     });
   });
 
+  it("says that answers wait when nothing else is left", async () => {
+    const [intake] = calls().intakes;
+    const left = { jobs: [], drafts: [], answered: [{ question: "Which?", answer: "All" }] };
+    const one = part({ intakes: intake ? [{ ...intake, ...left }] : [], passed: [] });
+    await one.poll();
+    expect(one.view(NOW)).toMatchObject({ open: true, summary: "1 answer waiting" });
+  });
+
+  it("keeps each folder in its place while an answer is being typed, and then sorts them", async () => {
+    const saves = (...ids: string[]): CallsView => ({
+      ...{ intakes: ids.flatMap((id) => calls(null, id).intakes), passed: [] },
+    });
+    const one = part(saves("a", "b", "c"));
+    const reads = async (...ids: string[]) => {
+      one.engine.read = async () => saves(...ids);
+      await one.poll();
+      return one.view(NOW)?.intakes.map(({ id }) => id);
+    };
+    await one.poll();
+    const send = one.type("Al");
+    expect(await reads("new", "c", "b", "a")).toEqual(["a", "b", "c", "new"]);
+    expect(await reads("newer", "new", "c", "b")).toEqual(["a", "b", "c", "new", "newer"]);
+    expect(one.question()).toMatchObject({ typed: "Al" });
+    one.engine.answer = async () => saves("newer", "new", "c", "b");
+    await send();
+    expect(one.view(NOW)?.intakes.map(({ id }) => id)).toEqual(["newer", "new", "c", "b"]);
+  });
+
   it("keeps what is being typed when its whole folder is done with", async () => {
     const one = part(calls());
     await one.poll();
     one.type("Al");
     one.engine.read = async () => ({ intakes: [], passed: [] });
     await one.poll();
+    expect(one.view(NOW)?.open).toBe(true);
     expect(one.question()).toMatchObject({ text: "Which?", typed: "Al" });
+    one.handlers.foldCall();
+    expect(one.view(NOW)?.open).toBe(false);
+    one.handlers.foldCall();
+    expect(one.view(NOW)?.open).toBe(true);
     one.type("");
     expect(one.view(NOW)).toBeNull();
   });

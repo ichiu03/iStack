@@ -45,6 +45,31 @@ check "--taken needs an id" '[ $rc -eq 2 ]'
 git -c user.name=a -c user.email=a@b commit -q --allow-empty -m a; git worktree add -q "$t/tree"
 (cd "$t/tree" && ta >/dev/null)
 check "from a worktree it notes the copy that belongs to" '[ "$(cat "$note")" = "$repo" ]'
+theirs="$t/tree/.alfred/drafts/2026-12-26-tree"; mkdir -p "$theirs"
+answer eeeeeeee "Which tree?" "This one" > "$theirs/answers.md"
+out="$(cd "$t/tree" && ta)"
+check "a call in a worktree gets what was typed for the main copy, and says where that is" \
+  '[[ "$out" == *"In $one:"*"> Yes, print too"* ]] && [[ "$out" == *"In .alfred/drafts/2026-12-26-tree:"*"> This one"* ]]'
+check "a call in the main copy gets what was typed for a worktree" '[[ "$(ta)" == *"In $theirs:"*"> This one"* ]]'
+check "it lists the drafts folders of all of them, to look for unfinished work in" \
+  '[ "$(cd "$t/tree" && ta --folders)" = "$(printf "%s\n" "$one" "$two" .alfred/drafts/2026-12-26-tree)" ]'
+git worktree add -q "$t/linked"; ln -s "$repo/.alfred" "$t/linked/.alfred"
+check "a worktree that shares the drafts by a link has them once" \
+  '[ "$(cd "$t/linked" && ta | grep -c "Yes, print too")" = 1 ]'
+ta --taken eeeeeeee; rc=$?
+check "one typed for a worktree is taken there" \
+  '[ $rc -eq 0 ] && [ "$(cat "$theirs/taken.txt")" = eeeeeeee ] && [[ "$(ta)" != *eeeeeeee* ]]'
+# A full disk can cut an entry inside a letter. In a UTF-8 locale macOS's awk stops there.
+cut="$repo/.alfred/drafts/2026-12-22-cut"; mkdir "$cut"
+{ answer ffffffff "Which place?" "caf" | head -4; printf '> caf\303'; answer abababab "And then?" "Go on"; } > "$cut/answers.md"
+out="$(LC_ALL=en_US.UTF-8 ta)"; rc=$?
+check "an entry cut inside a letter keeps no other from the call" \
+  '[ $rc -eq 0 ] && [[ "$out" == *"> Go on"*"> Yes, print too"* ]] && [[ "$out" != *ffffffff* ]]'
+(export LC_ALL=en_US.UTF-8; ta --taken abababab) >/dev/null; rc=$?
+check "and one after it can be taken" '[ $rc -eq 0 ] && [ "$(cat "$cut/taken.txt")" = abababab ]'
+chmod 000 "$cut/answers.md"; out="$(ta)"; rc=$?; chmod 600 "$cut/answers.md"
+check "a file it may not read is named, and keeps no other from the call" \
+  '[ $rc -eq 0 ] && [[ "$out" == *"couldn'"'"'t read .alfred/drafts/2026-12-22-cut/answers.md"*"> Yes, print too"* ]]'
 rm "$note"; mkdir "$note"; out="$(ta)"; rc=$?
 check "a note it can't write doesn't stop the call, and says so" \
   '[ $rc -eq 0 ] && [[ "$out" == *"iStack can'"'"'t show this call"* ]] && [[ "$out" == *"> Yes, print too"* ]] && [ -z "$(ls "$note")" ]'
