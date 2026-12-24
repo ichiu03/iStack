@@ -2,7 +2,7 @@
 // first checked to be in the folder it must be in, after every link above it is followed; a link there is
 // removed as a link. A folder is then given another name (GONE), where no program that may write in it by
 // its path can, and a child process deletes it (delete-child.ts) without ever following a link or going
-// into another disk. See docs/architecture.md, "Cleaning up".
+// into another disk. What was looked at first can be looked at once more in between. See docs/architecture.md, "Cleaning up".
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, realpath, rename } from "node:fs/promises";
@@ -35,6 +35,13 @@ const MOUNTED = 3;
 export const GONE = /^(.+)\.gone-[0-9a-f-]{36}$/;
 /** The name something had before its delete began. */
 export const nameOf = (name: string) => GONE.exec(name)?.[1] ?? name;
+
+/**
+ * What a copy is called that was at a new run's path, or while it is looked at once more; the first group
+ * is its name before. Nothing deletes one unasked, so an engine that is stopped meanwhile loses nothing.
+ */
+export const ASIDE = /^(.+)\.kept-[0-9a-f-]{36}$/;
+export const asideOf = (path: string) => `${path}.kept-${randomUUID()}`;
 
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 const orNull = (error: unknown) => {
@@ -80,22 +87,34 @@ const reason = ({ message }: Error) => /^\w+: ([^,]+),/.exec(message)?.[1] ?? me
 
 const failed = (path: string, why: string) => new Error(`couldn't delete ${path}: ${why}`);
 
-/**
- * Gives a folder the name that says its delete has begun; answers its path then. Null when it is gone. A
- * file or a link keeps its name: it goes in one step.
- */
-async function begin(real: string, path: string): Promise<string | null> {
-  const there = await lstat(real).catch(orNull);
-  if (!there) return null;
-  if (!there.isDirectory() || GONE.test(basename(real))) return real;
-  const gone = `${real}.gone-${randomUUID()}`;
-  return rename(real, gone).then(
-    () => gone,
+/** Gives what is at `from` the name `to`, which it answers; null when it is gone. */
+const moved = (from: string, to: string, path: string): Promise<string | null> =>
+  rename(from, to).then(
+    () => to,
     (error) => {
       if (isMissing(error)) return null;
       throw failed(path, reason(error as Error));
     },
   );
+
+/** Says whether a folder that is about to be deleted, at its path of that moment, is still what it was. */
+export type Still = (at: string) => Promise<boolean>;
+
+/**
+ * Whether the folder at `real` is still what it was found to be, asked under a name nothing saves to by its
+ * path; answers that name, or null when it isn't, and then it has its own again. Should something be there
+ * by now, it keeps the other one (ASIDE).
+ */
+async function unchanged(real: string, still: Still, path: string): Promise<string | null> {
+  const aside = await moved(real, asideOf(real), path);
+  if (!aside) return real; // another engine has it
+  let same = false;
+  try {
+    same = await still(aside);
+  } finally {
+    if (!same) await rename(aside, real).catch(() => {});
+  }
+  return same ? aside : null;
 }
 
 type ChildError = Error & { code?: unknown; stderr?: string };
@@ -114,12 +133,31 @@ async function empty(gone: string): Promise<ChildError | null> {
 
 /** Deletes what is at `path`, if anything is, with all it holds. Throws why it couldn't. */
 export async function remove(path: string, place: Place): Promise<void> {
+  await removeIf(path, place);
+}
+
+/** The same, but a folder goes only if it is `still` what it was found to be: else it stays, and this is false. */
+export async function removeIf(path: string, place: Place, still?: Still): Promise<boolean> {
   const real = await ownPath(path, place);
-  const gone = real && (await begin(real, path));
-  if (!real || !gone) return;
+  const there = real && (await lstat(real).catch(orNull));
+  if (!real || !there) return true;
+  // A file or a link goes in one step, and half a folder is of no use to anyone.
+  if (!there.isDirectory() || GONE.test(basename(real))) {
+    await finish(real, null, path);
+    return true;
+  }
+  const from = still ? await unchanged(real, still, path) : real;
+  if (!from) return false;
+  const gone = await moved(from, `${real}.gone-${randomUUID()}`, path);
+  if (gone) await finish(gone, real, path);
+  return true;
+}
+
+/** Deletes what is at `gone`. When a disk mounted in it kept all of it there, it gets the name `real` back. */
+async function finish(gone: string, real: string | null, path: string): Promise<void> {
   const error = await empty(gone);
   if (!error) return;
-  if (error.code === MOUNTED) await rename(gone, real).catch(() => {}); // nothing went: it is whole
+  if (real && error.code === MOUNTED) await rename(gone, real).catch(() => {});
   throw failed(path, said(error));
 }
 

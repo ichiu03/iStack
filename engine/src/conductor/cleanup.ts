@@ -364,8 +364,9 @@ export class Cleanups {
       this.#store((store) => store.askAboutCopy(attempt, held));
       return;
     }
-    await remove(path, place);
-    this.#store((store) => store.dropCopy(attempt));
+    // What was saved in it since that look is a question at the next one.
+    if (await runner.removeCopy(attempt, held, alone))
+      this.#store((store) => store.dropCopy(attempt));
   }
 
   /** Whether the ticket's saved work goes in this look, so that a copy is all there is of it. */

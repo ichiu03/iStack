@@ -21,7 +21,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { lock } from "../../test-support/lock.ts";
-import { GONE, remove } from "../src/conductor/delete.ts";
+import { ASIDE, GONE, remove, removeIf } from "../src/conductor/delete.ts";
 
 let dir: string;
 let own: string;
@@ -70,10 +70,12 @@ describe("a delete that can't finish", () => {
 });
 
 describe("a folder that its owner has no right to change", () => {
+  afterEach(() => void execFileSync("chmod", ["-R", "u+rwX", dir]));
+
   /** Deletes a copy with folders of these rights; as root without what lets it pass over them. */
-  const deleted = (parent: string, name: string) => {
+  const deleted = (parent: string, name: string, ...first: string[]) => {
     const child = join(import.meta.dirname, "../src/conductor/delete-child.ts");
-    const run = [process.execPath, child, parent, name];
+    const run = [process.execPath, ...first, child, parent, name];
     const limits = ["--bounding-set", "-dac_override,-dac_read_search"];
     const [file = "", ...args] = process.getuid?.() === 0 ? ["setpriv", ...limits, ...run] : run;
     execFileSync(file, args, { stdio: "pipe" });
@@ -98,6 +100,56 @@ describe("a folder that its owner has no right to change", () => {
     expect([statSync(theirs).mode & 0o777, await mine()]).toEqual([0o500, "mine"]);
     chmodSync(theirs, 0o700);
   });
+
+  /** What is done with src as the child is about to go into it, or to open it to give it the rights. */
+  const swaps = {
+    "a link to a folder of the user's": 'rename("src", "moved"); symlinkSync(THEIRS, "src");',
+    "that folder itself":
+      'rename("src", "moved"); chmodSync(THEIRS, 0o700); rename(THEIRS, "src"); chmodSync("src", 0o500);',
+    "a link to where it was moved":
+      'chmodSync("src", 0o700); rename("src", MOVED); chmodSync(MOVED, MODE); symlinkSync(MOVED, "src");',
+  };
+  it.each([
+    ["chdir", "500", "a link to a folder of the user's", "theirs"],
+    ["chdir", "500", "that folder itself", "src"],
+    ["openSync", "400", "a link to a folder of the user's", "theirs"],
+    ["openSync", "400", "that folder itself", "src"],
+    ["openSync", "400", "a link to where it was moved", "moved"],
+  ] as const)(
+    "gets no rights when at %s it isn't that folder any more (mode %s): it is %s",
+    async (step, rights, swap, where) => {
+      const mode = Number.parseInt(rights, 8);
+      const copy = await copyAt(join(own, "issue-7-1"));
+      const moved = join(dirname(theirs), "moved");
+      chmodSync(join(copy, "src"), mode);
+      chmodSync(theirs, 0o500);
+      const code = `import fs from "node:fs";
+        import { syncBuiltinESMExports } from "node:module";
+        const { chmodSync, renameSync: rename, symlinkSync } = fs;
+        const [THEIRS, MOVED, MODE] = ${JSON.stringify([theirs, moved, mode])};
+        const from = "${step}" === "chdir" ? process : fs;
+        const real = from.${step};
+        let done = false;
+        from.${step} = (path, ...more) => {
+          if (path === "src" && !done) {
+            done = true;
+            ${swaps[swap]}
+          }
+          return real(path, ...more);
+        };
+        syncBuiltinESMExports();`;
+      const first = `data:text/javascript,${encodeURIComponent(code)}`;
+      try {
+        deleted(own, "issue-7-1", "--import", first); // a link it goes on from: it deletes that as a link
+      } catch (error) {
+        expect(String(error)).toMatch(/issue-7-1\/src: it changed while it was being deleted/);
+      }
+      const at = { theirs, moved, src: join(copy, "src") }[where];
+      expect(statSync(at).mode & 0o777).toBe(where === "moved" ? mode : 0o500);
+      chmodSync(at, 0o700);
+      expect(readdirSync(at)).toEqual([where === "moved" ? "a.ts" : "mine.txt"]);
+    },
+  );
 });
 
 /** Mounts a disk in a folder with one file on it, if this machine lets a test do that; answers what undoes it. */
@@ -232,6 +284,55 @@ describe("a delete", () => {
     const copy = await copyAt(join(own, "issue-7-1"));
     await remove(join(moved, "issue-7-1"), { in: moved });
     expect(existsSync(copy)).toBe(false);
+  });
+});
+
+describe("a copy that is looked at once more before it goes", () => {
+  const copied = () => copyAt(join(own, "issue-7-1"));
+
+  it("goes when it is what it was, looked at under a name nothing deletes by itself", async () => {
+    const copy = await copied();
+    const looked: string[] = [];
+    const gone = await removeIf(copy, { in: own }, async (at) => {
+      looked.push(ASIDE.exec(at)?.[1] ?? at);
+      return existsSync(join(at, "src/a.ts")) && !existsSync(copy);
+    });
+    expect([gone, looked, await readdir(own)]).toEqual([true, [copy], []]);
+  });
+
+  it("stays by its own name when it isn't, or when that can't be told", async () => {
+    const copy = await copied();
+    expect(await removeIf(copy, { in: own }, async () => false)).toBe(false);
+    const unsure = removeIf(copy, { in: own }, () => Promise.reject(new Error("offline")));
+    await expect(unsure).rejects.toThrow("offline");
+    expect([await readdir(own), await readdir(join(copy, "src"))]).toEqual([
+      ["issue-7-1"],
+      ["a.ts"],
+    ]);
+  });
+
+  it("stays by the other name when something came to its own meanwhile, and that stays too", async () => {
+    const copy = await copied();
+    const still = async () => {
+      await mkdir(copy);
+      await writeFile(join(copy, "new.md"), "new");
+      return false;
+    };
+    expect(await removeIf(copy, { in: own }, still)).toBe(false);
+    const [first, aside = ""] = (await readdir(own)).toSorted();
+    expect([first, ASIDE.exec(aside)?.[1]]).toEqual(["issue-7-1", "issue-7-1"]);
+    expect([await readdir(copy), await readdir(join(own, aside, "src"))]).toEqual([
+      ["new.md"],
+      ["a.ts"],
+    ]);
+  });
+
+  it("goes without a look when half of it had gone, or it is a link", async () => {
+    const half = await copyAt(join(own, `issue-7-1.gone-${"0".repeat(36)}`));
+    await symlink(theirs, join(own, "issue-7-2"));
+    for (const path of [half, join(own, "issue-7-2"), join(own, "issue-7-3")])
+      expect(await removeIf(path, { in: own }, async () => false)).toBe(true);
+    expect([await readdir(own), await mine()]).toEqual([[], "mine"]);
   });
 });
 

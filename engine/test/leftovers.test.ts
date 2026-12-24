@@ -155,6 +155,17 @@ describe("looking for leftovers", RUNS, () => {
     expect(existsSync(w.copyOf())).toBe(true);
   });
 
+  it("takes a yes to one it couldn't check only for what was in it then", async () => {
+    await x.run(REFUSED);
+    await w.offline();
+    const shown = await find();
+    await writeFile(join(w.copyOf(), "more.txt"), "more\n");
+    expect(await clean([], shown)).toMatchObject({ deleted: 0 });
+    expect(existsSync(join(w.copyOf(), "more.txt"))).toBe(true);
+    expect(await clean([], await find())).toMatchObject({ deleted: 1 });
+    expect(existsSync(w.copyOf())).toBe(false);
+  });
+
   it("checks the folder it would delete, not the one the store names", async () => {
     await x.run(REFUSED);
     await writeFile(join(w.copyOf(), "new.txt"), "new\n");
@@ -242,6 +253,20 @@ describe("cleaning them up", RUNS, () => {
     await writeFile(join(w.copyOf(), "more.txt"), "more\n");
     expect(await clean(shown, shown)).toMatchObject({ deleted: 0, now: { items: { length: 5 } } });
     expect(existsSync(join(w.copyOf(), "more.txt"))).toBe(true);
+  });
+
+  it("takes nothing that was saved in one as it was looked at", async () => {
+    await x.run(REFUSED);
+    const shown = await find();
+    const { holds } = x.runner;
+    vi.spyOn(x.runner, "holds").mockImplementationOnce(async (...args) => {
+      const held = await holds.apply(x.runner, args);
+      await writeFile(join(w.copyOf(), "more.txt"), "more\n");
+      return held;
+    });
+    expect(await clean([], shown)).toMatchObject({ deleted: 0, failed: [] });
+    expect(existsSync(join(w.copyOf(), "more.txt"))).toBe(true);
+    expect(w.kept()).toHaveLength(1);
   });
 
   it("takes only the ones it is told of", async () => {

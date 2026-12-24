@@ -8,7 +8,7 @@ import { lstat, mkdir, readdir, readFile, readlink, stat, writeFile } from "node
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isAlive } from "../../test-support/alive.ts";
 import { CONFIG_ATTACKS } from "../../test-support/fake-attacks.ts";
 import type { Behaviour } from "../../test-support/fake-claude.ts";
@@ -875,7 +875,10 @@ describe("the worker's sandbox", () => {
     const from = { PATH: "/usr/bin", HOME: "/h", CLAUDECODE: "1" };
     const base = workerEnv(from);
     expect(base.CLAUDECODE).toBeUndefined();
-    expect(runEnv(from, "/t", "/w/c", "0123456789ab")).toEqual({
+    vi.stubEnv("ISTACK_CLAUDE_TEMP", undefined); // which only a test run sets
+    const env = runEnv(from, "/t", "/w/c", "0123456789ab");
+    vi.unstubAllEnvs();
+    expect(env).toEqual({
       ...base,
       CLAUDE_CODE_TMPDIR: "/tmp/ist-01234567",
       PATH: `/t/bin:${base.PATH}`,

@@ -34,7 +34,7 @@ import { secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
 import { afterTaste, keepLeft, leftOf, picksOf, queuedTastes, readTastes } from "./taste.ts";
 import type { Asked } from "./taste-rows.ts";
-import { type Held, makeRoom, unsavedIn, unsavedInMirror } from "./unsaved.ts";
+import { type Held, makeRoom, removeHeld, unsavedIn, unsavedInMirror } from "./unsaved.ts";
 import {
   type CloudPlaces,
   type Fix,
@@ -124,6 +124,8 @@ interface Live {
   hard: number;
   /** Its agent was started, so it may have cost something. */
   worked: boolean;
+  /** Its copy's path was cleared for it by this engine, so what is there is its own. */
+  cleared?: boolean;
   /** Why the supervisor stopped it, if it did. */
   stopped?: { outcome: StopOutcome; why: string };
   /** It goes on without this engine: nothing of it is recorded here. */
@@ -462,6 +464,7 @@ export class Runner {
     // Before there is any work, whose clone could be deleted: its path may hold someone's.
     const older = await makeRoom(this.deps.isolation, live.attempt, toolEnv(this.deps.env));
     if (older) this.#write(live, older);
+    live.cleared = true;
   }
 
   /**
@@ -590,13 +593,14 @@ export class Runner {
   /**
    * GitHub clearly won't run it, or its job couldn't open what it was sent, and nothing has run: the claim is taken back, as if it had never been, and
    * the ticket goes on by itself on the Mac, once there is room there. It says so once: the ticket
-   * keeps why, and GitHub isn't asked again for it before the user's next yes.
+   * keeps why, and GitHub isn't asked again for it before the user's next yes. A copy that holds something
+   * stays, for the run on the Mac to move out of its way (makeRoom).
    */
   async #toMac(live: Live, why: string): Promise<void> {
     const { attempt } = live;
     const { repo, number } = attempt;
     this.#write(live, `runs on the Mac instead: ${why}`);
-    await live.work?.discard();
+    await this.#clear(live, { unstarted: why });
     const now = this.now();
     const stopped = this.#withStore((store) =>
       store.transaction(() => {
@@ -813,6 +817,13 @@ export class Runner {
     return unsavedIn({ ...check, saved: false });
   }
 
+  /** Deletes a run's copy, which `holds` found to hold just this; false when it holds something else by now, and stays. */
+  removeCopy(attempt: Attempt, held: Held | null, alone: boolean, begun = true): Promise<boolean> {
+    const place = { in: this.deps.isolation.workDir };
+    const now = (worktree: string) => this.holds({ ...attempt, worktree }, alone, begun);
+    return removeHeld(attempt.worktree, place, held, now);
+  }
+
   /** What of the work a ticket's tries saved in the mirror isn't on GitHub; throws as `holds` does. */
   savedOnly(ticket: TicketKey): Promise<Held | null> {
     return unsavedInMirror({ ...this.#check(ticket), attempt: ticket });
@@ -831,19 +842,30 @@ export class Runner {
    * nowhere else. Answers what it holds, for the user to decide on.
    */
   async #clear(live: Live, { unstarted }: Exit): Promise<Held | null> {
-    let held: Held | null = null;
-    let stays = false;
-    try {
-      if (!unstarted) held = await this.holds(live.attempt, false, live.worked);
-      if (held)
-        this.#write(live, `its copy stays, for it holds ${held.what}: ${live.attempt.worktree}`);
-    } catch (error) {
-      stays = true;
-      this.#write(live, `its copy stays, as iStack couldn't check it: ${message(error)}`);
-    }
-    const left = await live.work?.discard(stays || held !== null);
+    const { worked, cleared, work } = live;
+    // Nobody was ever told of the copy of a run that this engine only just began, and that never started.
+    const isNew = unstarted !== undefined && cleared === true && !worked;
+    const held = isNew ? null : await this.#clearCopy(live);
+    const left = await work?.discard(!isNew);
     if (left) this.#write(live, `couldn't remove its clone: ${left}`);
     return held;
+  }
+
+  /** Deletes its copy, unless it holds something, which is answered, or can't be checked. */
+  async #clearCopy(live: Live): Promise<Held | null> {
+    const { attempt, worked } = live;
+    const held = await this.holds(attempt, false, worked).catch((error) => {
+      this.#write(live, `its copy stays, as iStack couldn't check it: ${message(error)}`);
+      return undefined;
+    });
+    if (held) this.#write(live, `its copy stays, for it holds ${held.what}: ${attempt.worktree}`);
+    if (held !== null) return held ?? null;
+    const said = await this.removeCopy(attempt, null, false, worked).then(
+      (gone) => (gone ? null : "its copy stays, for something was only just saved in it"),
+      (error) => `couldn't remove its clone: ${message(error)}`,
+    );
+    if (said) this.#write(live, said);
+    return null;
   }
 
   /**

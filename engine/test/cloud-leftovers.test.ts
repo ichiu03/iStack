@@ -5,9 +5,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ASKS, KEY } from "../../test-support/cant-do-world.ts";
+import { keyFile } from "../../test-support/cloud-github.ts";
 import { type CloudWorld, cloudWorld, ghFails, isAsk } from "../../test-support/cloud-world.ts";
-import { filesUnder } from "../../test-support/one-owner-world.ts";
+import { filesUnder, sqlOn } from "../../test-support/one-owner-world.ts";
 import { Cleanups } from "../src/conductor/cleanup.ts";
+import { newKeys } from "../src/conductor/cloud-seal.ts";
 
 const SLOW = { timeout: 60_000 };
 let world: CloudWorld;
@@ -112,6 +114,55 @@ describe("the copy of a run in the cloud", SLOW, () => {
       "which holds 1 changed or new file (by-hand.md). It is kept",
     );
   });
+
+  const mine = (name: string) => readFileSync(join(dirname(copyOf()), name, "by-hand.md"), "utf8");
+
+  it("is kept with what someone put in it when its job can't open what it was sent and the run moves to the Mac", async () => {
+    world = await cloudWorld({ plan: ["pr"] });
+    writeFileSync(keyFile(world.hub), newKeys().privateKey);
+    const copy = world.file(`work/${KEY.repo}/issue-7-1`);
+    world.faults.before = async (args) => {
+      if (isAsk(args)) writeFileSync(join(copy, "by-hand.md"), "mine\n");
+    };
+    await world.approve();
+    await world.go();
+    expect(world.attempts()).toEqual([]); // its claim was taken back
+    expect(readFileSync(join(copy, "by-hand.md"), "utf8")).toBe("mine\n");
+    await world.go();
+    expect(world.attempts()).toMatchObject([{ outcome: "pr" }]);
+    const [aside = "", ...more] = copies();
+    expect([aside, more]).toEqual([expect.stringMatching(/^issue-7-1\.kept-/), []]);
+    expect(mine(aside)).toBe("mine\n");
+  });
+
+  it("goes when the run moves to the Mac and nobody put anything in it", async () => {
+    world = await cloudWorld({ plan: ["pr"] });
+    writeFileSync(keyFile(world.hub), newKeys().privateKey);
+    await world.approve();
+    await world.go();
+    expect(world.attempts()).toEqual([]);
+    expect(readdirSync(world.file(`work/${KEY.repo}`))).toEqual([]);
+  });
+
+  it.each([
+    ["counted", "0.01"],
+    ["not counted yet", "0"],
+  ])(
+    "is asked about when someone put work in it and the next engine can't read what was kept of the run (its cost %s)",
+    async (_, usd) => {
+      world = await cloudWorld({ plan: ["pr"] });
+      await world.approve();
+      expect(world.engineThat("killed", "after", "/dispatches")).toBe("SIGKILL");
+      sqlOn(world.file("conductor.db"), `UPDATE attempts SET usd = ${usd}`);
+      writeFileSync(join(copyOf(), "by-hand.md"), "mine\n");
+      writeFileSync(world.kept()[0] ?? "", "{");
+      await world.recover();
+      expect(world.attempts()).toMatchObject([{ outcome: "unstarted" }]);
+      expect(copies()).toEqual([basename(copyOf())]);
+      expect(mine(basename(copyOf()))).toBe("mine\n");
+      expect(kept()).toMatchObject([{ what: "1 changed or new file (by-hand.md)", choice: null }]);
+    },
+  );
 
   it("isn't in the way of older work at its path, also when the run ends up on the Mac", async () => {
     world = await cloudWorld({ plan: ["pr", "pr"] });

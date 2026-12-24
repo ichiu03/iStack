@@ -12,11 +12,11 @@ import { promisify } from "node:util";
 import type { Attempt, CleanedLeftovers, LeftoverItem, Leftovers, Simulator } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { deadTries, removeTry } from "../try/owner.ts";
-import { nameOf, type Place, remove } from "./delete.ts";
+import { nameOf, type Place, remove, removeIf, type Still } from "./delete.ts";
 import type { Runner } from "./run.ts";
 import { inStore } from "./store.ts";
 import { type CopyFound, copiesIn } from "./traces.ts";
-import type { Held } from "./unsaved.ts";
+import { type Held, printOfAll } from "./unsaved.ts";
 
 export interface LeftoversDeps {
   /** Its store, folders and gh say what there is. */
@@ -36,11 +36,12 @@ const TEMP = /^istack-(?:review|reviewer|done-check)-\w{6}$/;
 interface Candidate {
   path: string;
   what: string;
-  /** What it holds that is nowhere else, or null (Runner.holds); left out for what never does. */
-  holds?: () => Promise<Held | null>;
+  /** What it holds at this path that is nowhere else, or null (Runner.holds); left out for what never does. */
+  holds?: (at: string) => Promise<Held | null>;
   /** The user was asked about it, and keeps it. */
   kept?: boolean;
-  delete: () => Promise<void>;
+  /** Answers false when it stays, as it isn't `still` what the user was shown. */
+  delete: (still: Still) => Promise<unknown>;
 }
 
 const ofRun = ({ number, attempt }: { number: number; attempt: number }) =>
@@ -109,10 +110,10 @@ class Scan {
       {
         path,
         what: `${ofRun(run)}: ${aside ? "an older" : "its"} copy of the project`,
-        holds: () => runner.holds({ ...(known ?? (run as Attempt)), worktree: path }, true),
+        holds: (at) => runner.holds({ ...(known ?? (run as Attempt)), worktree: at }, true),
         kept: asked?.some((one) => one.attempt === run.attempt && one.choice === "keep") ?? false,
-        async delete() {
-          await remove(path, place);
+        async delete(still) {
+          if (!(await removeIf(path, place, still))) return false;
           if (its) inStore(storeFile, (store) => store.dropCopy(run));
         },
       },
@@ -156,22 +157,35 @@ async function sizeOf(path: string): Promise<number> {
   return Number.parseInt(stdout ?? "", 10) || 0;
 }
 
+/** What a look at one thing found, `at` its path of that moment: a print of all of it when that can't be told. */
+async function lookAt({ holds }: Candidate, at: string) {
+  try {
+    const held = (await holds?.(at)) ?? null;
+    return { state: held ? ("unsaved" as const) : ("clean" as const), held };
+  } catch {
+    return { state: "unknown" as const, held: null, print: await printOfAll(at) };
+  }
+}
+
 /**
- * One thing as the user sees it. Its id is of all that decides on it, so a yes to what was shown is no
+ * What there is to say of one thing. The id is of all that decides on it, so a yes to what was shown is no
  * yes to what it has become since.
  */
-async function itemOf({ path, what, holds, kept }: Candidate): Promise<LeftoverItem> {
-  const looked = await (holds?.() ?? Promise.resolve(null)).then(
-    (held) => ({ state: held ? ("unsaved" as const) : ("clean" as const), held }),
-    () => ({ state: "unknown" as const, held: null }),
-  );
-  const state = kept ? ("kept" as const) : looked.state;
+async function judged(one: Candidate, at = one.path) {
+  const looked = await lookAt(one, at);
+  const state = one.kept ? ("kept" as const) : looked.state;
   const id = createHash("sha256")
-    .update(JSON.stringify([path, state, looked]))
+    .update(JSON.stringify([one.path, state, looked]))
     .digest("hex")
     .slice(0, 16);
-  return { id, path, what, state, holds: looked.held?.what ?? null, kb: await sizeOf(path) };
+  return { id, state, holds: looked.held?.what ?? null };
 }
+
+/** One thing as the user sees it. */
+const itemOf = async (one: Candidate): Promise<LeftoverItem> => {
+  const { path, what } = one;
+  return { path, what, ...(await judged(one)), kb: await sizeOf(path) };
+};
 
 const realSimctl = async () => {
   if (process.platform !== "darwin") return "{}";
@@ -230,8 +244,8 @@ export async function cleanLeftovers(
     const may = item.state === "clean" ? shown.includes(item.id) : yes.includes(item.id);
     if (!may) continue;
     try {
-      await one.delete();
-      gone.push(item);
+      const went = await one.delete(async (at) => (await judged(one, at)).id === item.id);
+      if (went !== false) gone.push(item);
     } catch (error) {
       failed.push((error as Error).message);
     }

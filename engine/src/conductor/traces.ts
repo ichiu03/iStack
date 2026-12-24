@@ -5,7 +5,7 @@ import { lstat, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
 import { claudeTemp } from "./claude-worker.ts";
-import { GONE, nameOf, remove } from "./delete.ts";
+import { ASIDE, GONE, nameOf, remove } from "./delete.ts";
 import {
   CLAUDE_TEMP,
   git,
@@ -19,7 +19,6 @@ import {
   UNNAMED,
   unname,
 } from "./isolation.ts";
-import { ASIDE } from "./unsaved.ts";
 
 type RunKey = TicketKey & { attempt: number };
 

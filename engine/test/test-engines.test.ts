@@ -9,8 +9,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { freePort } from "../../test-support/helpers.ts";
 import { engineEnv, runWorld } from "../../test-support/worker-fake.ts";
+import { claudeTemps } from "../src/conductor/claude-worker.ts";
 
-/** Stands in for this machine's temp folder. */
+/** Stands in for this machine's temp folder; its Claude Code temp folders are those of the whole test run. */
 let outside: string;
 const claudes: string[] = [];
 let engine: ChildProcess | undefined;
@@ -38,7 +39,7 @@ async function plant(temp: string, claudeTemp: string): Promise<string[]> {
 }
 
 it("leave what is in the temp folders of this machine, and clean up only their own", async () => {
-  const theirs = await plant(outside, "/tmp");
+  const theirs = await plant(outside, claudeTemps());
   claudes.push(theirs[1] ?? "");
   const env = engineEnv(await runWorld(), await freePort());
   const own = await plant(env.TMPDIR as string, env.ISTACK_CLAUDE_TEMP as string);

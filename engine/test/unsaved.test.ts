@@ -1,8 +1,8 @@
 // What a run's copy holds that is nowhere else (unsaved.ts), on real git: a copy is only deleted when
 // this finds nothing, so it is tried with every way work can be left in one, and with what an agent
 // could do to its git folder to hide work or to have the engine run something.
-import { existsSync } from "node:fs";
-import { mkdir, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { chmod, mkdir, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { commitFiles, gitIn, type RunClone, runClone } from "../../test-support/run-clone.ts";
@@ -205,6 +205,56 @@ describe("a copy", HEAVY, () => {
     expect(await look()).toBe("2 other repositories (lib/one, two)");
   });
 
+  it.each(["300", "100", "400", "000"])(
+    "holds a folder nobody can look into, which git passes over (mode %s)",
+    async (rights) => {
+      const mode = Number.parseInt(rights, 8);
+      const [notes, packages] = [join(run.clone.dir, "docs/notes"), "node_modules/one"];
+      await mkdir(notes, { recursive: true });
+      await mkdir(join(run.clone.dir, packages), { recursive: true });
+      await put("docs/notes/plan.md");
+      await put("later.md");
+      const before = await print();
+      await rm(join(run.clone.dir, "later.md"));
+      await chmod(join(run.clone.dir, packages), mode); // an install makes it again
+      await chmod(notes, mode);
+      expect(await look()).toBe("1 folder iStack can't open (docs/notes)");
+      const seen = new Set([before, await print()]);
+      expect(seen.size).toBe(2);
+      await chmod(notes, 0o700);
+      await put("docs/notes/more.md");
+      await chmod(notes, mode);
+      expect(seen).not.toContain(await print()); // more in it than there was
+      await chmod(notes, 0o700);
+      expect(await look()).toBe("2 changed or new files (docs/notes/more.md, docs/notes/plan.md)");
+      await chmod(join(run.clone.dir, packages), 0o700);
+    },
+  );
+
+  it("holds a tag GitHub doesn't have, for its message or for the file it is on", async () => {
+    git("tag", "just-a-name");
+    expect(await look()).toBeNull(); // as a branch is
+    git("tag", "-am", "What I found out", "found");
+    await put("only.md", "in no commit\n");
+    git("tag", "a-file", git("hash-object", "-w", "only.md"));
+    await rm(join(run.clone.dir, "only.md"));
+    expect(await look()).toBe("2 tags");
+    const first = await print();
+    git("tag", "-fam", "What I found out since", "found");
+    expect(await look()).toBe("2 tags");
+    expect(await print()).not.toBe(first);
+    for (const tag of ["found", "a-file"]) onGithub(`refs/tags/${tag}`, `refs/tags/${tag}`);
+    expect(await look()).toBeNull();
+  });
+
+  it("holds commits that only a fetch brought in", async () => {
+    const beside = join(run.dir, "beside");
+    gitIn(run.dir, "clone", "-q", run.clone.dir, beside);
+    await commitFiles(beside, [["b.md", "b\n"]]);
+    git("fetch", "-q", beside, "HEAD");
+    expect(await look()).toBe("1 commit");
+  });
+
   it("holds the changes an unfinished rebase or merge set aside, and is asked about for itself", async () => {
     await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
     await push();
@@ -386,6 +436,24 @@ describe("a copy an agent tampered with", HEAVY, () => {
     expect(await look()).toBe(odd("its commits can't be read"));
   });
 
+  it("is kept when git may not read all of its git folder, and would say nothing of it", async () => {
+    await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
+    const object = git("rev-parse", "HEAD");
+    const parts = [
+      ["logs", 0o700],
+      [`objects/${object.slice(0, 2)}/${object.slice(2)}`, 0o400],
+    ] as const;
+    git("reset", "-q", "--hard", "HEAD~");
+    for (const [name, mode] of parts) {
+      await chmod(join(run.clone.dir, ".git", name), 0);
+      expect(await look()).toBe(
+        "work iStack can't list, because not all of its git folder can be read",
+      );
+      await chmod(join(run.clone.dir, ".git", name), mode);
+    }
+    expect(await look()).toBe("1 commit");
+  });
+
   it("in whose place is a link holds nothing: the link goes, what it names stays", async () => {
     await rm(run.clone.dir, { recursive: true });
     await symlink(run.machine, run.clone.dir);
@@ -443,6 +511,26 @@ describe("what is at a new run's path", HEAVY, () => {
     await rename(run.origin, `${run.origin}.away`);
     expect(await room()).toMatch(/holds what iStack couldn't check/);
     expect(await names()).toHaveLength(1);
+  });
+
+  it("is looked at once more under another name, and kept when something was saved in it since", async () => {
+    let looks = 0;
+    const work = join(run.dir, "work");
+    const remote = () => {
+      looks += 1;
+      // A file that was saved after the first look had listed them, and before the copy had another name.
+      if (looks === 2) writeFileSync(join(work, readdirSync(work)[0] ?? "", "late.md"), "mine\n");
+      return run.origin;
+    };
+    const said = await makeRoom(
+      { ...places(), remote, workDir: work },
+      { ...run.attempt, fix_pr: null },
+      process.env,
+    );
+    expect(said).toMatch(/holds something that was only just put in it\. It is kept: /);
+    const [kept = "", ...more] = await names();
+    expect([kept, more]).toEqual([expect.stringMatching(/^run\.kept-/), []]);
+    expect(existsSync(join(work, kept, "late.md"))).toBe(true);
   });
 
   it("stays where it is while iStack can't tell, for a run that is taken over and tried again", async () => {

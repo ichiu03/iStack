@@ -527,6 +527,18 @@ export async function fetchGithub(
   await git(args, hardened(env), 600_000);
 }
 
+/** The ids of the tags GitHub has now, each with that of what it is on. */
+export async function githubTags(
+  places: Pick<IsolationPlaces, "remote">,
+  repo: string,
+  env: NodeJS.ProcessEnv,
+): Promise<Set<string>> {
+  const url = (places.remote ?? github)(repo);
+  const args = [...SAFE, ...CREDENTIALS, "ls-remote", "--quiet", "--tags", url];
+  const said = await git(args, hardened(env));
+  return new Set(said.split("\n").map((line) => line.split("\t", 1)[0] ?? ""));
+}
+
 /** Makes a throwaway bare repo at `dir` that reads the mirror's objects and writes only its own. */
 export async function besideMirror(dir: string, mirror: string, env: NodeJS.ProcessEnv) {
   await git([...SAFE, "init", "--quiet", "--bare", "--template=", dir], hardened(env));

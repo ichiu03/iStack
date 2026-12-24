@@ -4,8 +4,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { chmod, mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ASKS, COMMITS, ends } from "../../test-support/cant-do-world.ts";
@@ -19,6 +20,7 @@ import {
 import { lock } from "../../test-support/lock.ts";
 import type { GithubStatus, Ticket } from "../src/api.ts";
 import { CLOSED_MS, Cleanups } from "../src/conductor/cleanup.ts";
+import { CLAUDE_TEMP } from "../src/conductor/isolation.ts";
 
 const RUNS = { timeout: 60_000 };
 let w: CleanupWorld;
@@ -33,6 +35,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   logged.mockRestore();
+  vi.unstubAllEnvs();
   await x.close();
 });
 
@@ -123,6 +126,18 @@ describe("a ticket whose PR has merged", RUNS, () => {
     w.merged();
     await look();
     expect([w.left(), readdirSync(real)]).toEqual([[], ["ist-01234567"]]);
+  });
+
+  it("leaves the Claude Code temp folders of other iStacks' runs, in this test run's own place for them", async () => {
+    const { in: temp } = CLAUDE_TEMP;
+    expect(relative(tmpdir(), temp)).toBe("claude"); // never this machine's
+    const other = join(temp, `ist-${randomUUID().slice(0, 8)}`);
+    await mkdir(other, { recursive: true });
+    await w.twoRuns();
+    await w.leaveMore();
+    w.merged();
+    await look();
+    expect([w.left(), existsSync(other)]).toEqual([[], true]);
   });
 
   it("takes nothing of another ticket's, or of the user's, with it", async () => {
@@ -391,6 +406,21 @@ describe("a copy that holds something nowhere else", RUNS, () => {
     expect(existsSync(w.copyOf())).toBe(false);
   });
 
+  it("is asked about again when a folder nobody can look into came after the yes", async () => {
+    w.answer("delete");
+    const notes = join(w.copyOf(), "notes");
+    await mkdir(notes);
+    await writeFile(join(notes, "plan.md"), "mine\n");
+    await chmod(notes, 0o300);
+    await look();
+    expect(await readFile(join(notes, "plan.md"), "utf8")).toBe("mine\n");
+    const what = "1 commit and 1 folder iStack can't open (notes)";
+    expect(w.kept()).toEqual([{ ...one, what }]);
+    w.answer("delete");
+    await look();
+    expect(gone()).toBe(true);
+  });
+
   it("isn't deleted for what the folder the store names holds: only its own counts", async () => {
     const [moved, db] = [x.file("moved"), new DatabaseSync(x.file("conductor.db"))];
     await w.cleanCopy(moved);
@@ -505,6 +535,49 @@ describe("a copy an ended run left", RUNS, () => {
     await w.cleanCopy();
     await look();
     expect(gone()).toBe(true);
+  });
+
+  it("is asked about when its run left a folder in it that nobody can look into", async () => {
+    const notes = "mkdir notes\necho plan > notes/plan.md\nchmod 300 notes\n";
+    expect((await x.run(`echo done > done.txt\n${COMMITS}${notes}${ASKS}${ends()}`)).outcome).toBe(
+      "pr",
+    );
+    expect(w.kept()).toMatchObject([{ what: "1 folder iStack can't open (notes)" }]);
+    expect(existsSync(join(w.copyOf(), "notes/plan.md"))).toBe(true);
+    await chmod(join(w.copyOf(), "notes"), 0o700);
+  });
+
+  /** Has a file saved in a copy right after a look at what it holds, before anything else is done with it. */
+  const savesLate = () => {
+    const { holds } = x.runner;
+    vi.spyOn(x.runner, "holds").mockImplementationOnce(async (...args) => {
+      const held = await holds.apply(x.runner, args);
+      await writeFile(join(w.copyOf(), "late.md"), "mine\n");
+      return held;
+    });
+  };
+  const late = () => readFile(join(w.copyOf(), "late.md"), "utf8");
+
+  it("stays, and is asked about, when a file was saved in it as it was looked at", async () => {
+    await w.twoRuns();
+    await w.cleanCopy();
+    savesLate();
+    await look();
+    expect([await late(), readdirSync(dirname(w.copyOf()))]).toEqual(["mine\n", ["issue-7-1"]]);
+    await look();
+    expect(w.kept()).toMatchObject([{ what: "1 changed or new file (late.md)" }]);
+    w.answer("delete");
+    await look();
+    expect(gone()).toBe(true);
+  });
+
+  it("stays when a file was saved in it as its run ended, and is asked about at the next look", async () => {
+    savesLate();
+    await x.run(`echo done > done.txt\n${COMMITS}${ASKS}${ends()}`);
+    expect(await late()).toBe("mine\n");
+    expect(await readFile(w.logOf(), "utf8")).toMatch(/copy stays, for something was only just/);
+    await look();
+    expect(w.kept()).toMatchObject([{ what: "1 changed or new file (late.md)" }]);
   });
 
   it("stays, unasked, while GitHub can't be asked", async () => {
