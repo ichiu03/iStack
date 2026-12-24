@@ -41,7 +41,7 @@ export interface CloudRequest {
   brief: string;
   /** How long the agent may work, in minutes, from when it starts: the job stops it there. */
   minutes?: string;
-  /** "yes" for a ticket's last look, which may change nothing (claude-worker.ts). */
+  /** "yes" for a run that may change nothing: a last look, or one that only plans (claude-worker.ts). */
   look?: string;
 }
 
@@ -72,10 +72,12 @@ export interface CloudResult {
   rest?: string;
   /** Why what it left uncommitted isn't all there, in the job's words. */
   restProblem?: string | null;
-  /** What it said besides its PR (saidFiles), and what a last look found (lookFile). */
+  /** What it said besides its PR (saidFiles), what a last look found (lookFile), and a plan (planFile). */
   ticketProblem?: string | null;
   drafts?: string | null;
+  taste?: string | null;
   looked?: string | null;
+  plan?: string | null;
   /** Its decision log (decisionsFile). */
   decisions?: string | null;
   /** Claude Code's own file of the conversation, to go on from (conversations.ts): gzip, in base64. */
@@ -201,7 +203,9 @@ const RESULT: Record<keyof CloudResult, Check> = {
   restProblem: optional(text(1024)),
   ticketProblem: optional(text(PR_LIMITS.body)),
   drafts: optional(text(PR_LIMITS.body)),
+  taste: optional(text(PR_LIMITS.body)),
   looked: optional(text(PR_LIMITS.body)),
+  plan: optional(text(PR_LIMITS.body)),
   decisions: optional(text(DECISIONS_LIMIT)),
   transcript: optional(base64(TRANSCRIPT_BYTES)),
   resumed: optional((value) => typeof value === "boolean"),
