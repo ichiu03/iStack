@@ -17,7 +17,14 @@ import { type ClaudeOptions, REVIEW_EFFORT, REVIEW_MODEL, ticketText } from "./c
 import { safePath } from "./comment.ts";
 import { skippedTests } from "./dodges.ts";
 import { hidden, isProgram, withoutEncoded, withoutTraces } from "./own-checks.ts";
-import { type AdapterAnswer, type Reviewer, ReviewFailure, type ReviewInput } from "./port.ts";
+import {
+  type AdapterAnswer,
+  type Reviewer,
+  ReviewFailure,
+  type ReviewInput,
+  shortSummary,
+} from "./port.ts";
+import type { ReviewerOutput } from "./result.ts";
 
 /** The most skipped tests a review names, so what else is wrong has room. */
 const MOST_SKIPPED = 20;
@@ -205,6 +212,21 @@ async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<Adapter
   }
 }
 
+/** The answer where nothing can be run: every line is unproven, and no step was paid for. */
+function unchecked({ ticket }: ReviewInput, why: string): AdapterAnswer {
+  const line = { status: "unproven" as const, proof: "", why };
+  const safety = { status: "unproven" as const, fact: "none given", why };
+  const raw: ReviewerOutput = {
+    ...{ verdict: "block", findings: [] },
+    criteria: (ticket?.criteria ?? []).map(({ id }) => ({ id, ...line })),
+    ...(ticket?.risk !== "low" && { safety }),
+    summary: shortSummary(
+      `Nothing was run, and nothing was spent. ${why}\nIt waits for you: Review again tries once more.`,
+    ),
+  };
+  return { raw, model: null, costUsd: 0, ran: { commands: 0, dropped: 0 } };
+}
+
 export interface FreshAgentOptions extends Pick<ClaudeOptions, "model" | "effort" | "command"> {
   env?: NodeJS.ProcessEnv;
   engineFiles?: string[];
@@ -225,9 +247,12 @@ export function freshAgent({ place, ...options }: FreshAgentOptions): Reviewer {
     name: "fresh-agent",
     replaces: "claude",
     review: async (input, started) => {
-      const room = await open(input, started);
+      // No model has run yet, so whatever stops it costs nothing; running out of time is this review's alone.
+      const room = await open(input, started).catch((error: Error) => {
+        throw new ReviewFailure(error.message, null, 0, input.signal.aborted);
+      });
       try {
-        return await bothSteps(input, room);
+        return room.stuck === null ? await bothSteps(input, room) : unchecked(input, room.stuck);
       } finally {
         await room.close();
       }

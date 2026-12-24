@@ -152,7 +152,8 @@ describe("a package that isn't there", FLOW, () => {
   it("is the change's to list, though a package of a package has it", async () => {
     const json = JSON.stringify({ dependencies: { "is-left-pad": "1.0.0" } });
     const lock = "packages:\n  left-pad@1.3.0:\n  is-left-pad@1.0.0:\n";
-    const files = { ...needs, "package.json": json, "pnpm-lock.yaml": lock };
+    const there = { "node_modules/is-left-pad/index.js": "" };
+    const files = { ...needs, "package.json": json, "pnpm-lock.yaml": lock, ...there };
     const { verdict, lines } = await came(RUNS, UNMET, { files });
     expect(verdict).toBe("fix");
     expect(lines[0]?.[0]).toBe("unmet");

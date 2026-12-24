@@ -162,7 +162,7 @@ describe("after a FAIL, with marks planted all through the check", FLOW, () => {
   it("a first step that ends early leaves none of a check it had begun in what is said of it", async () => {
     const w = await checkWorld(script());
     const place: OpenPlace = async () => ({
-      ...{ before: "/w/before", given: "/w/given", scratch: "/w/scratch", wrote: [] },
+      ...{ before: "/w/before", given: "/w/given", scratch: "/w/scratch", wrote: [], stuck: null },
       plan: async () => {
         const why = `claude ended error_max_budget_usd: ${check(STOPS)}`;
         throw new ReviewFailure(why, "fake-1", 0.5, true);
