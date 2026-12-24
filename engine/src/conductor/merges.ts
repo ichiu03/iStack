@@ -20,7 +20,8 @@ import { prOf } from "./approval.ts";
 import { clashOf, earlierThan } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import type { MergeRow } from "./merge-rows.ts";
-import { FOR_LABEL, GUARDED_WHY, guarded, LABEL_WHY, listed, risky, undoable } from "./pr-waits.ts";
+import { listed, testsWhy } from "./okayed-tests.ts";
+import { FOR_LABEL, guarded, LABEL_WHY, risky, undoable } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr, unproven } from "./reviews.ts";
 import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk, MOST_FILES } from "./risk.ts";
@@ -184,14 +185,13 @@ export async function readiness(
     fetchIssue(forRepo(gh, repo), repo, number),
   ]);
   const base = named.trim();
-  const { needs, person } = await guarded(gh, repo, pr, files);
+  const { changes, needs, person } = await guarded(gh, repo, pr, base, files);
   const risk = await changeRisk(facts.risk, files, riskFile);
   const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, earlier, filesOf);
   const view = await viewMerge(gh, repo, pr);
   const approved = person && view.labels.some(({ name }) => name === APPROVAL_LABEL);
-  const asks = page.guard.state === "needs-label";
-  const label = asks || (needs && !approved);
-  const label_why = asks ? LABEL_WHY : GUARDED_WHY;
+  const label = page.guard.state === "needs-label" || (needs && !approved);
+  const label_why = needs ? `${testsWhy(changes, agreed)}, ${FOR_LABEL}` : LABEL_WHY;
   const one_way = cantBeUndone(
     store,
     { repo, pr },
