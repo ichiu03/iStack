@@ -113,6 +113,8 @@ interface Live {
   handingIn?: boolean;
   /** Settles once its end is recorded. */
   over: PromiseWithResolvers<void>;
+  /** What looks like a secret in its PR, on GitHub already: told however the run ended. */
+  secret?: string;
   /** Why the engine couldn't open the PR the run asked for. */
   prError?: string;
   /** That was something outside the run, such as the network (Outside). */
@@ -565,7 +567,7 @@ export class Runner {
     await this.#said(live);
     const decisions = await this.#decisions(live, exit);
     const pr = await this.#pr(live, exit, outcome);
-    const verdict = judge(live, exit, outcome, pr);
+    const verdict = withSecret(live, judge(live, exit, outcome, pr));
     const saved = verdict.outcome === "pr" ? null : await this.#save(live);
     await this.#keepConversation(live);
     const left = (await work?.discard()) ?? null;
@@ -658,11 +660,14 @@ export class Runner {
       return this.#noPr(live, error);
     }
     if (pr !== null) await this.#notePushed(live, pr);
-    const problem = pr === null ? null : await this.#secretInPr(live, pr);
-    if (!problem) return pr;
-    live.prError = problem;
-    this.#write(live, live.prError);
-    return null;
+    // A fix pushed by an engine that is gone isn't this run's to hand in, but it is on GitHub.
+    const scanned = pr ?? this.#pushedFix(live);
+    return scanned === null || (await this.#isClean(live, scanned)) ? pr : null;
+  }
+
+  /** The PR a taken-over run may have pushed its fix to; null for any other run. */
+  #pushedFix({ attempt }: Live): number | null {
+    return this.#withStore((store) => store.hasPushed(attempt)) ? (attempt.fix_pr ?? null) : null;
   }
 
   /** Notes the PR's commit as the run's own, for an adapter that didn't say what it pushed. */
@@ -695,29 +700,32 @@ export class Runner {
   }
 
   /**
-   * Why the run's PR can't go to review: its diff or body, as GitHub has them, holds something
-   * secret-shaped (findSecret), or gh can't show them to scan; else null. Every adapter's PR gets
+   * Whether the run's PR can go to review; notes why when it can't: its diff or body, as GitHub has
+   * them, holds something secret-shaped (findSecret), or gh can't show them to scan. Every adapter's PR gets
    * this, whoever opened it; Claude Code's adapter also scans every object before it pushes. It
    * fails closed, after a few tries: an unscanned PR is never reviewed, and the review watch looks
    * every head over again itself (reviews.ts).
    */
-  async #secretInPr(live: Live, pr: number): Promise<string | null> {
+  async #isClean(live: Live, pr: number): Promise<boolean> {
     const gh = forRepo(this.deps.gh, live.attempt.repo);
     const { scanRetryMs = TIMING.scanRetryMs } = this.#timing;
-    let secret: string | null;
     for (let tries = 1; ; tries++) {
       try {
-        secret = await secretInPr(gh, pr);
-        break;
+        const secret = await secretInPr(gh, pr);
+        if (!secret) return true;
+        live.secret = `its PR #${pr} holds what looks like a secret: ${secret}`;
+        this.#write(live, live.secret);
+        return false;
       } catch (error) {
         if (tries >= SCAN_TRIES) {
           live.outside = isOutside(error);
-          return `couldn't check its PR #${pr} for secrets: ${message(error)}`;
+          live.prError = `couldn't check its PR #${pr} for secrets: ${message(error)}`;
+          this.#write(live, live.prError);
+          return false;
         }
         await sleep(scanRetryMs * tries);
       }
     }
-    return secret && `its PR #${pr} holds what looks like a secret: ${secret}`;
   }
 
   /**
@@ -874,7 +882,7 @@ const unsettled = (store: TicketStore): Attempt[] =>
 
 const ticketId = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 
-/** The engine's reason for a run whose PR, on GitHub already, holds a secret (#secretInPr). */
+/** How the engine's reason starts for a run whose PR, on GitHub already, holds a secret (withSecret). */
 const SECRET_IN_PR = /^its PR #\d+ holds what looks like a secret/;
 const SECRET_STOPS =
   "its pull request on GitHub holds something that looks like a password or a key, so replace that one and close the pull request first";
@@ -904,7 +912,9 @@ function savedFor(store: TicketStore, { repo, number }: TicketKey): SavedWork | 
 const CAUSED = { own: "failed", outside: "outside", budget: "killed", crash: "killed" } as const;
 
 /** How a run that ended well by itself, but has no PR, ended. */
-function noPr({ attempt, prError, outside, drafts }: Live, why: (main: string) => string | null) {
+function noPr(live: Live, why: (main: string) => string | null) {
+  const { attempt, secret, prError, outside, drafts } = live;
+  if (secret) return { outcome: CAUSED.own, reason: why("") };
   if (prError) return { outcome: CAUSED[outside ? "outside" : "own"], reason: why(prError) };
   const asked = attempt.fix_pr ? "its fixes to be pushed" : "a PR";
   const listed = drafts.length ? `, but listed ${problems(drafts.length)}` : "";
@@ -938,6 +948,17 @@ function judge(live: Live, exit: Exit, outcome: WorkerOutcome, pr: number | null
   }
   if (live.superseded) return { outcome: "superseded", reason: why(live.superseded) };
   return pr === null ? noPr(live, why) : { outcome: "pr", reason: why("") };
+}
+
+/**
+ * How a run ended, with the secret in its PR told first, however it ended: the reason is what the store
+ * keeps of it, so an engine that takes the ticket over knows too, and nothing goes on by itself
+ * (SECRET_IN_PR). What a worker says is wrong with its ticket stays first: that goes to the user anyway.
+ */
+function withSecret({ secret }: Live, { outcome, reason }: Verdict): Verdict {
+  if (!secret) return { outcome, reason };
+  const said = [secret, reason].filter(Boolean).join("; ");
+  return { outcome, reason: outcome === "ticket_problem" ? `${reason}\n\n${secret}` : said };
 }
 
 interface Context {
