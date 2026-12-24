@@ -2,7 +2,7 @@ name: Cloud machine
 description: >-
   Makes a GitHub machine ready for an agent (engine/src/conductor/cloud-job.ts): a user of its own,
   who can write nowhere that anyone else runs programs from, and a node that user can run but not
-  change, at /opt/istack/bin/node. Needs actions/setup-node first.
+  change, at /opt/istack/bin/node, with its npm, which fetches the repo's own pnpm. Needs actions/setup-node first.
 
 inputs:
   claude:
@@ -16,7 +16,12 @@ runs:
       shell: bash
       run: |
         sudo install -d -o root -g root -m 755 /opt/istack /opt/istack/bin
-        sudo install -o root -g root -m 755 "$(realpath "$(command -v node)")" /opt/istack/bin/node
+        node=$(realpath "$(command -v node)")
+        sudo install -o root -g root -m 755 "$node" /opt/istack/bin/node
+        sudo install -d -o root -g root -m 755 /opt/istack/lib /opt/istack/lib/node_modules
+        sudo cp -R "$(dirname "$node")/../lib/node_modules/npm" /opt/istack/lib/node_modules/npm
+        sudo chown -R root:root /opt/istack/lib/node_modules/npm
+        sudo ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/istack/bin/npm
 
     # The version the engine's flags were checked with (engine/src/conductor/claude-worker.ts).
     - name: Claude Code and its sandbox's programs

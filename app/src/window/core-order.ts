@@ -10,7 +10,7 @@ export const CATEGORIES: Category[] = ["needs_yes", "working", "ready", "shipped
 const ALONE_MS = 60_000;
 
 /** The part a ticket is in. */
-export function placeOf({ number, category }: BoardTicket, { waiting, ready }: Board): Category {
+export function partOf({ number, category }: BoardTicket, { waiting, ready }: Board): Category {
   const has = (all: { number: number }[]) => all.some((one) => one.number === number);
   if (has(waiting)) return "needs_yes";
   if (has(ready)) return "ready";
@@ -22,7 +22,7 @@ const lastFirst = (a: BoardTicket, b: BoardTicket) => b.updated_at.localeCompare
 
 /** One part's tickets as the engine has them now: by number, but for the two that have an order. */
 function inPart(board: Board, category: Category): BoardTicket[] {
-  const tickets = board.tickets.filter((one) => placeOf(one, board) === category);
+  const tickets = board.tickets.filter((one) => partOf(one, board) === category);
   if (category === "shipped") return tickets.sort(lastFirst);
   if (category !== "needs_yes") return tickets;
   const listed = board.waiting.flatMap((one) => tickets.find((t) => t.number === one.number) ?? []);

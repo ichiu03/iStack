@@ -4,6 +4,7 @@ import type { Ticket, TicketKey } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import { section } from "../review/markdown.ts";
 import { plain } from "../review/plain.ts";
+import { NEEDS_MAC } from "./needs-mac.ts";
 import type { TicketStore } from "./store.ts";
 import { fetchAwaited } from "./sync.ts";
 import type { Awaited, AwaitedStatus } from "./wait-rows.ts";
@@ -18,7 +19,12 @@ const REMARK = /\([^()]*\)/g;
 /** Words that make a remark an exception to the "none" before it. */
 const EXCEPTION = /\b(?:except|unless|until|but|besides|apart|only|after|before|first)\b/i;
 /** Goes on the same line, but names no ticket (docs/plans/istack-plus-pstack-build.md). */
-const NEEDS_MAC = /\bneeds (?:the|a|my|your|this) mac\b/gi;
+const ON_MAC = new RegExp(NEEDS_MAC, "gi");
+/** That with what for, "needs the Mac: Xcode", to the end of the sentence: no ticket, unless it names one. */
+const MAC_FOR = new RegExp(String.raw`${NEEDS_MAC}(?:[\s*]*[:(](?:\.(?!\s|$)|[^.;])*)?`, "gi");
+/** A word for an order or a ticket: with one, what the Mac is for may say what the ticket waits for too. */
+const WAITS =
+  /\b(?:once|after|when|whenever|until|till|unless|before|first|then|later|follow(?:s|ing)|wait(?:s|ing)?|depend(?:s|ing)?|block(?:s|ed)|merge[sd]?|land(?:s|ed)|done|finish(?:es|ed)|tickets?|issues?|pull requests?|PRs?)\b/i;
 const LINK =
   /https?:\/\/(?:www\.)?github\.com\/([\w.-]{1,100}\/[\w.-]{1,100})\/(?:issues|pull)\/(\d{1,9})(?!\w)[^\s)>\]]*/gi;
 const SHORT = /(?:(?<![\w./-])([\w.-]{1,100}\/[\w.-]{1,100}))?#(\d{1,9})(?!\w)/g;
@@ -55,10 +61,11 @@ function readSection(lines: string[], repo: string): Named {
       else numbers.push(Number(number));
       return "";
     };
-    const rest = line.replace(NEEDS_MAC, "").replace(LINK, take).replace(SHORT, take);
+    const rest = line.replace(ON_MAC, "").replace(LINK, take).replace(SHORT, take);
     if (elsewhere || [RANGE.test(line), OTHER_NAME.test(rest), BARE.test(rest)].includes(true))
       unread ??= line;
-    words += rest;
+    const forMac = (said: string) => (WAITS.test(said.replace(ON_MAC, "")) ? said : "");
+    words += line.replace(MAC_FOR, forMac).replace(LINK, "").replace(SHORT, "");
   }
   if (!numbers.length && /\w/.test(words)) unread ??= said.join(" ");
   return { numbers, unread: unread ?? null };

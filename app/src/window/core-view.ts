@@ -10,11 +10,11 @@ import type { AlfredPart } from "./alfred.ts";
 import { decisionsOf, decisionsView } from "./core-decisions.ts";
 import { finished } from "./core-finished.ts";
 import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts";
-import { CATEGORIES, ordered, placeOf, selectedTicket } from "./core-order.ts";
+import { CATEGORIES, ordered, partOf, selectedTicket } from "./core-order.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { adviceOf, hasNews, reportPanelView } from "./core-report-view.ts";
 import { results, seeView } from "./core-see.ts";
-import { buttons, reasonOf, stand, waitsFor } from "./core-stand.ts";
+import { buttons, placeOf, placeSaid, reasonOf, stand, waitsFor } from "./core-stand.ts";
 import { idOf, isFinished, type ProofRead, proofOf, type State } from "./core-state.ts";
 import { agentsOn, atWork } from "./core-tags.ts";
 import { testsView } from "./named-tests.ts";
@@ -33,7 +33,8 @@ function groups(state: State, now: number): Group[] {
     const cards = ordered(state, category).map((one): Card => {
       const { line, tag, tone } = stand(one, state, now);
       const names = { id: idOf(one), number: `#${one.number}`, title: one.title };
-      return { ...names, selected: one === on, line, tag, tone, agent: atWork(one) };
+      const at = { place: placeOf(one), agent: atWork(one) };
+      return { ...names, selected: one === on, line, tag, tone, ...at };
     });
     const count = category === "shipped" ? (state.board?.shipped ?? 0) : cards.length;
     const elsewhere = category === "ready" ? finishedWaits(state) : 0;
@@ -105,7 +106,7 @@ function advice(ticket: BoardTicket, state: State): TicketView["advice"] {
 
 function ticketView(ticket: BoardTicket, board: Board, state: State, now: number): TicketView {
   const said = stand(ticket, state, now);
-  const category = placeOf(ticket, board);
+  const category = partOf(ticket, board);
   const { because, calm = false, latest, note, still, spent = null, hasLog = false } = said;
   const { goal, reasoning, text } = ticket.brief; // the engine gives `text` when a section is missing
   return {
@@ -116,7 +117,8 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
     see: seeView(ticket, state),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     decisions: decisionsOf(ticket),
-    ...{ still, spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
+    ...{ still, spent, place: placeSaid(ticket), hasLog, actions: buttons(said) },
+    busy: state.busy.has(idOf(ticket)),
   };
 }
 

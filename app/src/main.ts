@@ -21,7 +21,7 @@ import {
 } from "../../engine/src/api.ts";
 import type { Channel, ConnectionState, NamedSwitch } from "./bridge.ts";
 import * as engine from "./engine-client.ts";
-import { isRepoPage, pullLinks, reportLinks } from "./evidence-links.ts";
+import { isRepoPage, pullLinks, reportLinks, runsLinks } from "./evidence-links.ts";
 import { isIssueUrl } from "./issue-link.ts";
 import { keep, keptPath, readKept } from "./kept.ts";
 import { launchMode } from "./launch-mode.ts";
@@ -105,6 +105,8 @@ handle("auto-merge:get", async () => keepAutoMerge(await engine.getAutoMerge(awa
 handle("auto-merge:set", async (on: Voice) =>
   keepAutoMerge(await engine.putAutoMerge(await url(), on)),
 );
+handle("cloud:get", async () => engine.getCloud(await url()));
+handle("cloud:set", async (on: Voice) => engine.putCloud(await url(), on));
 
 handle("daily-limit:set", async (on: Voice) => engine.putDailyLimit(await url(), on));
 
@@ -129,15 +131,15 @@ handle("drafts:write", async (write: engine.DraftWrite, body: object) =>
 );
 handle("ledger:results", async (window: ReportWindow) => engine.getResults(await url(), window));
 
-// What the last board the engine gave lets the window reach: its pull requests and its runs' logs,
+// What the last board the engine gave lets the window reach: its pages on GitHub and its runs' logs,
 // which stay readable once a run ends: that is when its log says why.
 let repo = "";
-let pulls = new Set<string>();
+let pages = new Set<string>();
 let logs = new Map<string, string>();
 handle("conductor:board", async () => {
   const board = await engine.getBoard(await url());
   repo = board.repo;
-  pulls = new Set(pullLinks(board));
+  pages = new Set([...pullLinks(board), ...runsLinks(board)]);
   logs = logPaths(board, logs);
   return board;
 });
@@ -181,7 +183,7 @@ ipcMain.handle("alfred:dictate" satisfies Channel, ({ sender }) => {
 const opens = (target: string) =>
   isIssueUrl(target) ||
   isRepoPage(target, repo) ||
-  pulls.has(target) ||
+  pages.has(target) ||
   reportLinks(repo, report).includes(target);
 
 const mode = launchMode(process.env, process.platform);
