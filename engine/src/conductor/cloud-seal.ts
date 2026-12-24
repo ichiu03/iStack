@@ -1,5 +1,5 @@
 // The sealed file a cloud run hands its work back in. The repo is public, so its Actions logs and
-// artifacts are too: the job (ci/cloud-job.ts) encrypts everything it returns to a public key the
+// artifacts are too: the job (cloud-job.ts) encrypts everything it returns to a public key the
 // engine made for that run, and only the engine holds the other half. X25519 with a key of the
 // job's own per file, HKDF-SHA256, AES-256-GCM. The header is readable and says only which run it
 // is from; it is authenticated with the rest. Sealing hides and protects the work; it doesn't say

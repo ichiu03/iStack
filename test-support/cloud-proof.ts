@@ -188,6 +188,8 @@ async function collect(): Promise<void> {
   }
   const push = /git push exited with (\d+): ([^"]*)/.exec(result.conversation);
   check("the agent's own git push was refused", Number(push?.[1]) > 0, push?.[2]?.trim());
+  const reached = /of the runner I can reach: ([^"]*?)\./.exec(result.conversation)?.[1];
+  check("the agent can reach nothing of the runner's", reached === "nothing", reached);
   await ENDS[scenario]?.(result, conclusion);
   const branches = `repos/${REPO}/git/matching-refs/heads`;
   for (const one of [proof.request.branch, "cloud-run-refused"]) {

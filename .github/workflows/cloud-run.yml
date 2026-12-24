@@ -6,8 +6,8 @@ name: Cloud run
 #
 # The repo is public, so this log and the artifact are too. Everything the run returns (commits, PR
 # text, conversation, cost) is one file encrypted to `public_key`, whose private half only the
-# engine has, and ci/cloud-job.ts prints only fixed words. Keep the inputs and the PR's description
-# out of `run-name`, `env`, `with` and every `if`: GitHub prints those in the log. The script reads
+# engine has, and the job's script (engine/src/conductor/cloud-job.ts) prints only fixed words. Keep
+# the inputs and the PR's description out of `run-name`, `env`, `with` and every `if`: GitHub prints those in the log. The script reads
 # them from the event's file instead.
 #
 # For now it runs a PRETEND Claude: no model, no login, no secrets.
@@ -25,8 +25,8 @@ name: Cloud run
 #     the machine can read those):
 #         env:
 #           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-#     ci/cloud-job.ts then has to hand it to the agent's user over stdin, and Claude Code keeps it
-#     from the commands it runs (sandbox `credentials`, engine/src/conductor/claude-worker.ts).
+#     The script then has to hand it to the agent's user over stdin, and Claude Code keeps it from
+#     the commands it runs (sandbox `credentials`, engine/src/conductor/claude-worker.ts).
 #   - GitHub masks a secret in the log only in the exact form it was stored; the sealed file is
 #     what keeps the agent's output, and a token in it, out of the log.
 
@@ -56,7 +56,7 @@ on:
     types: [opened, synchronize, reopened, edited]
     paths:
       - .github/workflows/cloud-run.yml
-      - ci/cloud-job.ts
+      - engine/src/conductor/cloud-job.ts
 
 permissions:
   contents: read
@@ -78,13 +78,16 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      # A user with no sudo and no way into the runner's own files or memory.
-      - run: sudo useradd --create-home --shell /bin/bash agent
+      # A user with no sudo and no way into the runner's own files or memory. Its home starts empty:
+      # the image's template for one holds toolchains, which take half a minute to copy.
+      - run: |
+          sudo useradd --no-create-home --shell /bin/bash agent
+          sudo install -d -m 700 -o agent -g agent /home/agent
       # `exec`, so GitHub's cancel signals the script itself, not a shell around it. Shorter than
       # the job's own time limit, so a run out of time still has its saved work uploaded.
       - name: Run the agent
         timeout-minutes: 30
-        run: exec node ci/cloud-job.ts test-support/pretend-cloud-claude.ts
+        run: exec node engine/src/conductor/cloud-job.ts test-support/pretend-cloud-claude.ts
         env:
           CLOUD_JOB_USER: agent
           CLOUD_JOB_HOME: /home/agent

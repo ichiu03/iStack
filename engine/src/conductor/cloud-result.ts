@@ -1,4 +1,4 @@
-// What crosses between the engine and a cloud run's job (ci/cloud-job.ts): the request that goes
+// What crosses between the engine and a cloud run's job (cloud-job.ts): the request that goes
 // in and the result that comes back sealed (cloud-seal.ts). Both sides read what they get here,
 // strictly: the job is given its request by whoever starts it, and the engine trusts nothing an
 // agent on another machine wrote.

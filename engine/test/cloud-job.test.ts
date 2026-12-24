@@ -1,5 +1,5 @@
-// The cloud run's job (ci/cloud-job.ts) run whole, here, with the pretend Claude and a local
-// repository: what it seals, that it prints none of it, and that a run stopped midway leaves its
+// The cloud run's job (engine/src/conductor/cloud-job.ts) run whole, here, with the pretend Claude
+// and a local repository: what it seals, that it prints none of it, and that a run stopped midway leaves its
 // work. What only GitHub's machine has (the agent's own user, the upload) is proven by a real run.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -7,13 +7,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import {
-  type CloudRequest,
-  readResult,
-  requestComment,
-} from "../../engine/src/conductor/cloud-result.ts";
-import { newKeys, open } from "../../engine/src/conductor/cloud-seal.ts";
 import { outputMark } from "../../test-support/pretend-cloud-claude.ts";
+import { type CloudRequest, readResult, requestComment } from "../src/conductor/cloud-result.ts";
+import { newKeys, open } from "../src/conductor/cloud-seal.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 const SLOW = 30_000;
@@ -61,18 +57,22 @@ async function job(event: object) {
   const eventFile = join(dir, "event.json");
   await writeFile(eventFile, JSON.stringify(event));
   const agent = join(root, "test-support", "pretend-cloud-claude.ts");
-  const child = spawn(process.execPath, [join(root, "ci", "cloud-job.ts"), agent], {
-    env: {
-      PATH: process.env.PATH,
-      GITHUB_EVENT_PATH: eventFile,
-      GITHUB_RUN_ID: "77",
-      GITHUB_RUN_ATTEMPT: "1",
-      CLOUD_JOB_HOME: join(dir, "home"),
-      CLOUD_JOB_REPO: join(dir, "seed"),
-      CLOUD_JOB_OUT: join(dir, "out"),
-      CLOUD_JOB_SAVE_MS: "200",
+  const child = spawn(
+    process.execPath,
+    [join(root, "engine", "src", "conductor", "cloud-job.ts"), agent],
+    {
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_EVENT_PATH: eventFile,
+        GITHUB_RUN_ID: "77",
+        GITHUB_RUN_ATTEMPT: "1",
+        CLOUD_JOB_HOME: join(dir, "home"),
+        CLOUD_JOB_REPO: join(dir, "seed"),
+        CLOUD_JOB_OUT: join(dir, "out"),
+        CLOUD_JOB_SAVE_MS: "200",
+      },
     },
-  });
+  );
   let printed = "";
   for (const stream of [child.stdout, child.stderr]) {
     stream.on("data", (chunk) => {

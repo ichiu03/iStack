@@ -1,6 +1,6 @@
 // The job of a cloud run (.github/workflows/cloud-run.yml), on a GitHub machine: clones the repo,
 // runs the agent on the request's branch, and seals its commits, PR text, conversation and cost to
-// the engine's public key (engine/src/conductor/cloud-seal.ts). The workflow uploads that one file.
+// the engine's public key (cloud-seal.ts). The workflow uploads that one file.
 //
 // The repo is public, so this prints only its own fixed words: never the brief, the branch, a line
 // of the agent's or an error's message, which could quote any of them. Those go in the sealed file.
@@ -20,10 +20,10 @@ import {
   type CloudResult,
   CONVERSATION_BYTES,
   requestIn,
-} from "../engine/src/conductor/cloud-result.ts";
-import { resultName } from "../engine/src/conductor/cloud-run.ts";
-import { seal } from "../engine/src/conductor/cloud-seal.ts";
-import { PR_LIMITS, PUSH_LIMITS } from "../engine/src/conductor/isolation.ts";
+} from "./cloud-result.ts";
+import { resultName } from "./cloud-run.ts";
+import { seal } from "./cloud-seal.ts";
+import { PR_LIMITS, PUSH_LIMITS } from "./isolation.ts";
 
 const { env } = process;
 const need = (name: string) => {
