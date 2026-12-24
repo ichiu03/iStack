@@ -60,7 +60,10 @@ process calls the engine.
   run filter, so both read CI the same way.
 - `engine/src/try/`: `node engine/src/try/cli.ts --pr <n>`, one command to try a pull request.
   `pull.ts` (which ones it takes), `app.ts` (the copy, its environment, opening and deleting it),
-  `page.ts`, `pictures.ts` and `notes.ts` (the page). See "Trying a pull request" below.
+  `lock.ts` (what its code is kept from), `page.ts`, `pictures.ts` and `notes.ts` (the page). For the
+  window: `runner.ts` (runs that command for the button), `see.ts` (what there is to see, from the
+  PR's description) and `finished.ts` (a finished ticket's page, and keeping it). See "Trying a pull
+  request" below.
 - `engine/src/alfred/`: Alfred, the intake agent, for the app. `alfred.ts` (`Alfred`: his requests,
   limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
@@ -141,7 +144,7 @@ process calls the engine.
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 - `out/`: `pnpm package` output, the packaged `iStack.app`. Not committed. electron-builder (config
   in `package.json` under `build`) puts `dist/`, `app/static/`, `package.json`, the `.istack/` files
-  the engine reads and Alfred's rules in the app's `app.asar`. The app finds its engine relative to its own `main.js`, so the packaged app spawns the
+  the engine reads, `test-support/practice.ts` (which opens a sample app) and Alfred's rules in the app's `app.asar`. The app finds its engine relative to its own `main.js`, so the packaged app spawns the
   engine from inside its bundle, through Electron's asar support; no path changes were needed.
 
 ## Features
@@ -217,6 +220,9 @@ process calls the engine.
     characters. How it was checked goes by the proof page, or, without one, by the notes the done
     check last left on the review. The catch-up report says it in the same words (`checked` in each):
     the window can't run `api.ts`, which needs Node, so `finished-and-report.test.ts` holds them equal.
+  - A ticket that is ready or shipped also has "See it for yourself" (`core-see.ts`, drawn for every
+    look by `looks/see-parts.ts`) and, under each done item, how it was checked and what came out:
+    "Trying a pull request" below.
   - The look: `GET`/`PUT /settings/look`.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
@@ -1192,14 +1198,40 @@ process calls the engine.
   download script runs, the one `pnpm-workspace.yaml` allows. Closing the window, Ctrl-C (or
   SIGTERM, SIGHUP), a failure, or not opening in 2 minutes ends every step's process group (SIGTERM,
   then SIGKILL after 10 s), then deletes the folder. The page stays in a temp folder of its own.
-- It is no sandbox: the code runs as the user and could read their files. It gets an allowlisted
-  environment (`copyEnv`: no login or token, HOME in the temp folder, git limited to local folders),
-  and the pretend gh and claude first on PATH. The command says so before it runs anything.
+- The code gets an allowlisted environment (`copyEnv`: no login or token, HOME in the temp folder, git
+  limited to local folders), and the pretend gh and claude first on PATH.
+- On a Mac, Electron's download, the build and the app also run under `sandbox-exec` (`lock.ts`): no
+  reading or writing of `~/.istack`, the settings, ledger, tickets and kept pages wherever the
+  environment puts them, or the places logins are kept (`HOME_SECRETS`); no writing outside the copy,
+  the Mac's temp folders and Electron's cache; not the running engine's port, the login's ssh agent,
+  Apple events or opening other apps. It is no wall around the rest: the code can still read the
+  user's other files and use the network, and elsewhere than on a Mac there is no lock. `lockWords`
+  is the one line that says which, shown by the button and by the command before it runs anything.
+  Chromium's own sandbox can't start inside another, so the sample app runs with `--no-sandbox`.
 - The page (`page.ts`) shows the done check's evidence, without a review verdict. Its call asks for
   the user's approval first when changed tests wait for it. What the PR says of itself is marked as
   unchecked. PR text, file names and notes are escaped; its Content-Security-Policy allows no script
   and no network, so up to 4 of CI's screenshots are inside it. What is missing (pictures, steps,
   criteria) it says.
+- The window's "Try it" button runs that same command: `POST /try/start {pr}` has the engine start it
+  (`Tries` in `runner.ts`), one at a time, and `POST /try/stop` ends it as Ctrl-C does. `trying` on
+  the board says how far it is, read from the lines the command prints (`OPENED` and `CLOSING` are
+  its own constants). A failure shows the command's own words. The engine stopping closes it too.
+- What there is to see (`see` in `POST /evidence`'s answer, `toSee`) comes from the PR body's
+  "Evidence" and "Done criteria and proof" sections, and says plainly when they give none:
+  - The PR changes a file under `app/`, its tests aside: the button, and up to 3 steps. A step is a
+    list item that starts with what to do ("Click", "Open", "Press", …), then "You should see …",
+    "Expect …" or "→ …".
+  - Else a block with a `$ command` line, or a code block whose words name the command, that isn't a
+    check: the command and what it prints.
+  - Else the check from "**Before:**" and from "**After:**", in a line or in the blocks under them.
+- A finished ticket's page is kept in `proofs/<owner>/<repo>/pr-<n>.json` beside the ticket store
+  each time it is read (`finished.ts`), since GitHub deletes a run's pictures after a while. Once the
+  ticket has shipped, the kept page is shown when GitHub can't be read or proves less of the same
+  commit. One that ships before the window ever showed it is read from GitHub, while GitHub has it.
+- The packaged app can't open a window for another program or run pnpm on its own Node, so there the
+  command uses the user's Node, found on PATH, and says how to install one when it is missing or too
+  old (`findNode`). `practice.ts` is copied out of `app.asar` first.
 - Proof: `docs/proof/try-it/`.
 
 ## Merging by itself

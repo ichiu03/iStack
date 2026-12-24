@@ -77,7 +77,10 @@ export type TicketAction =
   | "tryAgain"
   | "change"
   | "reviewAgain"
-  | "openPr";
+  | "openPr"
+  /** Opens its pull request's own version on sample data, and closes it. */
+  | "tryIt"
+  | "closeTry";
 
 export interface View {
   look: Look;
@@ -140,6 +143,8 @@ export interface TicketView {
   text: string | null;
   /** On finished work: what was done, and how far its checks, review and proof got. */
   finished?: string | null;
+  /** On finished work: how to see it for oneself; null or left out until that has been read. */
+  see?: SeeView | null;
   /** Why it stopped, or what it waits for; null otherwise. */
   because: string | null;
   /** `because` is the user's own doing, so it is said as a note, not as a problem. */
@@ -178,6 +183,28 @@ export interface DoneRow {
   check: string | null;
   /** Null until it is ready to check. `unproven` always says so in `text`. */
   proof: { state: "proved" | "unproven" | "loading"; text: string } | null;
+  /** On finished work: how it was checked and what came out, a line for each. */
+  results?: string[];
+}
+
+/** What to click, type or read to see what finished work does. All its text is text only. */
+export interface SeeView {
+  lead: string | null;
+  steps: { do: string; see: string }[];
+  /** Commands, each with what it should print. */
+  runs: RunView[];
+  checks: { before: RunView | null; after: RunView | null }[];
+  /** What the pull request doesn't say. */
+  missing: string | null;
+  /** What pressing Try it means, in one line; null when there is nothing to try. */
+  risk: string | null;
+  /** How far trying it is, or why it didn't open; null when nobody tried. */
+  trying: { text: string; tone: "normal" | "live" | "problem" } | null;
+}
+
+export interface RunView {
+  command: string | null;
+  output: string;
 }
 
 /** "Why this model": closed until the user opens it. */
@@ -385,6 +412,11 @@ export const IDS = {
   done: "ticket-done",
   text: "ticket-text",
   finished: "ticket-finished",
+  /** How to see finished work for oneself, and in it how far trying it is, with `data-tone`. */
+  see: "ticket-see",
+  trying: "ticket-trying",
+  /** With `data-id`, the done item's: how it was checked and what came out. */
+  doneResults: "ticket-done-results",
   because: "ticket-because",
   model: "ticket-model",
   /** A button with `aria-expanded`; `whyText`, `choice` and `effort` exist only while it is open. */

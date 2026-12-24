@@ -8,11 +8,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { runCli } from "../cli-run.ts";
+import { toolEnv } from "../conductor/claude-worker.ts";
 import { type Gh, runGh } from "../gh.ts";
 import { readRepo, registryPath } from "../registry.ts";
 import { doneCheck } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { appCopy, openApp } from "./app.ts";
+import { lockWords } from "./lock.ts";
 import { type Notes, readNotes } from "./notes.ts";
 import { renderPage } from "./page.ts";
 import { readPictures } from "./pictures.ts";
@@ -35,15 +37,23 @@ export interface TryDeps {
   openMs?: number;
 }
 
+/** Printed once the app is open, and as it is being closed early: the window reads them (runner.ts). */
+export const OPENED = "The sample app is open.";
+export const CLOSING = "Stopping, and deleting the copy";
+/** In the error a stopped one ends with. */
+export const DELETED = "The copy is deleted.";
+
 /** The user's browser, unless this launch may not take their focus. */
 async function show(file: string): Promise<void> {
   if (process.env.ISTACK_NO_FOCUS !== "1") await promisify(execFile)("open", [file]);
 }
 
+/** ISTACK_REGISTRY and ISTACK_REMOTE_URL, for tests, are the engine's (main.ts). */
 const realDeps = (): TryDeps => ({
   gh: runGh(),
-  repo: () => readRepo(registryPath(import.meta.dirname)),
-  env: process.env,
+  repo: () => readRepo(process.env.ISTACK_REGISTRY || registryPath(import.meta.dirname)),
+  ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
+  env: toolEnv(process.env),
   say: (line) => console.log(line),
   show,
 });
@@ -96,8 +106,8 @@ async function tryApp(
   const { signal } = stopping;
   const stop = () => {
     if (signal.aborted) return;
-    say("Stopping, and deleting the copy (this can take 20 seconds) …");
-    stopping.abort(new Error("Stopped. The copy is deleted."));
+    say(`${CLOSING} (this can take 20 seconds) …`);
+    stopping.abort(new Error(`Stopped. ${DELETED}`));
   };
   for (const name of STOPS) process.on(name, stop);
   const dir = await mkdtemp(join(tmpdir(), "try-"));
@@ -107,7 +117,7 @@ async function tryApp(
     // Its app is open either way, so a browser that won't start doesn't end it.
     await deps.show(page).catch(() => say(`The page didn't open by itself. Open ${page}`));
     if (!signal.aborted) {
-      say("The sample app is open. Close its window when you're done, and its copy is deleted.");
+      say(`${OPENED} Close its window when you're done, and its copy is deleted.`);
     }
     await app.closed;
   } catch (error) {
@@ -130,10 +140,7 @@ export async function main(argv: string[], deps: TryDeps = realDeps()): Promise<
     await deps.show(page);
     return "Made the page only. None of the pull request's code ran.";
   }
-  say(
-    "Heads up: this builds and runs code an agent wrote, on this Mac, as you. It gets sample data " +
-      "and none of your logins, but it isn't locked away from your files.",
-  );
+  say(`Heads up: ${lockWords()}`);
   await tryApp(deps, repo, pull, page, port);
   return `Closed. The copy is deleted; the page stays at ${page}`;
 }

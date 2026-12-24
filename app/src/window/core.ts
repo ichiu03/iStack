@@ -415,6 +415,11 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     stop: (ticket) => write(ticket, "stop", () => bridge.stop(ticket)),
     tryAgain,
     reviewAgain: (ticket) => write(ticket, "review", () => bridge.reviewAgain(ticket)),
+    tryIt(ticket) {
+      const { pr } = ticket;
+      if (pr) return write(ticket, "try", () => bridge.tryStart(pr));
+    },
+    closeTry: (ticket) => write(ticket, "close the sample app of", () => bridge.tryStop()),
     openPr: ({ repo, pr }) => window.open(`https://github.com/${repo}/pull/${pr}`),
   };
 

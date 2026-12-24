@@ -1848,3 +1848,30 @@
     transition: transform 0.15s ease;
   }
 }
+
+[data-look="kitchen"] :is(.see-soft, .see-results) {
+  color: #5b4d43;
+}
+[data-look="kitchen"] .k-done li:has(.see-results) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+[data-look="kitchen"] .k-done .see-results {
+  flex: 1 0 100%;
+  margin: 0;
+  padding-left: 44px;
+  font-size: 15px;
+  line-height: 19px;
+}
+[data-look="kitchen"] .see-trying {
+  padding: 6px 12px;
+  border-left: 6px solid #ffb52e;
+  background: #fff0cd;
+  color: #3d2800;
+  font-weight: 600;
+}
+[data-look="kitchen"] .see-trying[data-tone="problem"] {
+  border-color: #cf3520;
+  background: #fde3d8;
+  color: #4d1207;
+}

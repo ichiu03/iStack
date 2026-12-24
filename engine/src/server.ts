@@ -5,6 +5,7 @@ import { wordsOf } from "./alfred/words.ts";
 import {
   type AgentSwitches,
   type AlfredState,
+  type Board,
   CATCH_UP_REASONS,
   type CatchUpAnswer,
   type CatchUpReason,
@@ -61,6 +62,8 @@ import {
   writeNames,
   writeVoice,
 } from "./settings.ts";
+import { finishedPage } from "./try/finished.ts";
+import type { Tries } from "./try/runner.ts";
 
 export interface EngineOptions {
   port: number;
@@ -81,6 +84,8 @@ export interface EngineOptions {
   dispatch?: Workers;
   /** Alfred; without him, his writes answer 503. */
   alfred?: Alfred;
+  /** What opens a PR's version to try; without it, that answers 503. */
+  tries?: Tries;
 }
 
 type Handler = (
@@ -261,9 +266,10 @@ async function getQueue(_req: IncomingMessage, res: ServerResponse, options: Eng
 
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const input = await routing(options);
-  const { ticketsFile, repo, registryFile } = options;
+  const { ticketsFile, repo, registryFile, tries } = options;
   await withStore(ticketsFile, async (store) => {
-    send(res, 200, await readBoard(store, repo, input, registryFile, clock(options)));
+    const board = await readBoard(store, repo, input, registryFile, clock(options));
+    send(res, 200, { ...board, ...(tries?.state && { trying: tries.state }) } satisfies Board);
   });
 }
 
@@ -409,15 +415,39 @@ async function getRuns(_req: IncomingMessage, res: ServerResponse, options: Engi
  * A POST with a JSON body, never a GET: it runs gh with the user's login, and a web page can send
  * a GET (an <img>) but not a JSON body (readJson) to 127.0.0.1.
  */
-async function postEvidence(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+/** The PR a write names, or undefined once an error has been sent. */
+async function namedPr(req: IncomingMessage, res: ServerResponse): Promise<number | undefined> {
   const body = await readJson(req, res);
-  if (!body) return;
+  if (!body) return undefined;
   const { pr } = body;
-  if (typeof pr !== "number" || !Number.isSafeInteger(pr) || pr <= 0)
-    return send(res, 400, { error: "pr must be a PR number" });
-  await withStore(options.ticketsFile, async (store) => {
-    send(res, 200, await evidence(store, options.gh, options.repo, pr));
+  if (typeof pr === "number" && Number.isSafeInteger(pr) && pr > 0) return pr;
+  send(res, 400, { error: "pr must be a PR number" });
+}
+
+async function postEvidence(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  const pr = await namedPr(req, res);
+  if (!pr) return;
+  const { ticketsFile, gh, repo } = options;
+  await withStore(ticketsFile, async (store) => {
+    const read = () => evidence(store, gh, repo, pr);
+    const shipped = store.ticketOfPr(repo, pr)?.state === "merged";
+    send(res, 200, await finishedPage({ ticketsFile, gh, repo, pr, shipped, read }));
   });
+}
+
+const NO_TRIES = "this engine can't open a pull request's version";
+
+async function postTryStart(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {
+  const pr = await namedPr(req, res);
+  if (!pr) return;
+  if (!tries) return send(res, 503, { error: NO_TRIES });
+  await orRefuse(res, async () => send(res, 200, tries.start(pr)));
+}
+
+async function postTryStop(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {
+  if (!(await readJson(req, res))) return;
+  if (!tries) return send(res, 503, { error: NO_TRIES });
+  await orRefuse(res, async () => send(res, 200, tries.stop()));
 }
 
 // Merging by itself, and the catch-up report.
@@ -561,6 +591,8 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorStop}`]: postStop,
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
   [`POST ${ROUTES.evidence}`]: postEvidence,
+  [`POST ${ROUTES.tryStart}`]: postTryStart,
+  [`POST ${ROUTES.tryStop}`]: postTryStop,
   [`GET ${ROUTES.alfred}`]: async (_req, res, { alfred }) =>
     alfredAnswer(res, async () => alfred?.look() ?? IDLE),
   [`POST ${ROUTES.alfredSend}`]: alfredWrite((alfred, body) => alfred.send(body)),

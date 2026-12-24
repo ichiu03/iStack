@@ -1,26 +1,32 @@
 // A pull request's version of the app, run on this Mac with sample data: a private copy of exactly
 // one commit in a temp folder, its packages from the lockfile, its build, then the app over the
-// pretend GitHub, Claude and Alfred of its own `test-support/`. An agent wrote that code and
-// nothing here is a sandbox, so what limits it is what it is given: an environment built from a
-// short list of names (`copyEnv`), with a home folder of its own and no login.
-import { type ChildProcess, spawn } from "node:child_process";
+// pretend GitHub, Claude and Alfred of its own `test-support/`. An agent wrote that code, so it is
+// given an environment built from a short list of names (`copyEnv`), with a home folder of its own
+// and no login, and on a Mac each step that runs it is behind a lock (lock.ts).
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync, openSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import { preinstall, preinstallEnv } from "../conductor/claude-adapter.ts";
 import { claudeTemp, runEnv } from "../conductor/claude-worker.ts";
 import { makeTemp } from "../conductor/isolation.ts";
 import type { Gh } from "../gh.ts";
+import { packageRoot } from "../registry.ts";
 import { copyPr } from "../review/clone.ts";
+import { type LockPlaces, locked } from "./lock.ts";
 import { TRY_LOOK } from "./pictures.ts";
 import type { TryPull } from "./pull.ts";
 
-/** Opens the copy's app on sample data; from this checkout, so a pull request can't change it. */
-export const PRACTICE = join(import.meta.dirname, "../../../test-support/practice.ts");
+/**
+ * Opens the copy's app on sample data; from the iStack that runs this (the repo, or the packaged app),
+ * so a pull request can't change it.
+ */
+const PRACTICE = join(packageRoot(import.meta.dirname), "test-support/practice.ts");
 const STEP_MS = 10 * 60_000;
 const OPEN_MS = 2 * 60_000;
 
@@ -43,6 +49,10 @@ export interface Copy {
   root: string;
   /** What its code runs with. */
   env: NodeJS.ProcessEnv;
+  /** The node that runs its programs. */
+  node: string;
+  /** What its code is locked out of, and where it may write. */
+  lock: LockPlaces;
   /** The file its programs print to. */
   log: string;
 }
@@ -63,14 +73,42 @@ export interface Opened {
 }
 
 /**
+ * The node that runs the copy's programs: this one, unless this is the packaged app, whose own can't
+ * open a window for another program. Then it is the user's, which the pretend GitHub and Claude are
+ * run with too, and it must be as new as iStack needs.
+ */
+export async function findNode(
+  env: NodeJS.ProcessEnv,
+  packaged = "electron" in process.versions,
+): Promise<string> {
+  if (!packaged) return process.execPath;
+  const root = packageRoot(import.meta.dirname);
+  const { engines } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+  const least = Number(/\d+/.exec(engines.node)?.[0]);
+  const ask = ["-p", "process.execPath + ' ' + process.versions.node"];
+  const { stdout } = await promisify(execFile)("node", ask, { env }).catch(() => ({ stdout: "" }));
+  const [, node = "", version = "0"] = /^(.*) (\S+)\s*$/.exec(stdout) ?? [];
+  if (Number.parseInt(version, 10) >= least) return node;
+  const found = node ? `the one it found is ${version}` : "it found none";
+  throw new Error(
+    `This needs Node ${least} or newer on this Mac to build the pull request's version, and ${found}. ` +
+      "Install it with “brew install node”, then try again.",
+  );
+}
+
+/** What a window needs to find the screen where that isn't a Mac's. */
+const SCREEN = ["DISPLAY", "XAUTHORITY"];
+
+/**
  * The only environment the copy's code gets: the pre-install's (allowlisted names, HOME and every
  * cache in `tmp`, no Claude login), with git kept to local folders, so nothing reaches GitHub.
  */
 export function copyEnv(env: NodeJS.ProcessEnv, tmp: string, root: string, session: string) {
   const focus = env.ISTACK_NO_FOCUS === "1" ? { ISTACK_NO_FOCUS: "1" } : {};
+  const screen = SCREEN.flatMap((name) => (env[name] ? [[name, env[name]]] : []));
   return {
     ...preinstallEnv(runEnv(env, tmp, root, session), tmp),
-    ...{ GIT_ALLOW_PROTOCOL: "file", ...focus },
+    ...{ GIT_ALLOW_PROTOCOL: "file", ...focus, ...Object.fromEntries(screen) },
   };
 }
 
@@ -100,7 +138,7 @@ async function endGroup(child: ChildProcess): Promise<void> {
  */
 function start(command: string[], copy: Copy, signal: AbortSignal, more: "ipc"[] = []) {
   signal.throwIfAborted();
-  const [file = "", ...args] = command;
+  const [file = "", ...args] = locked(command, copy.lock);
   const out = openSync(copy.log, "a");
   const child = spawn(file, args, {
     ...{ cwd: copy.root, env: copy.env, detached: true, stdio: ["ignore", out, out, ...more] },
@@ -142,9 +180,15 @@ async function install(copy: Copy, tmp: string, signal: AbortSignal): Promise<vo
   const electron = join(copy.root, "node_modules/electron/install.js");
   if (!existsSync(electron)) throw new Error(`Its packages couldn't be installed: ${said}`);
   // The one install script pnpm-workspace.yaml allows. It checks what it downloads, and shares the
-  // Mac's cache of it, so a second try doesn't download it again.
-  const env = { ...copy.env, electron_config_cache: join(homedir(), "Library/Caches/electron") };
-  await step("Getting Electron", [process.execPath, electron], { ...copy, env }, signal);
+  // user's cache of it, so a second try doesn't download it again.
+  const mac = process.platform === "darwin";
+  const cache = join(homedir(), mac ? "Library/Caches/electron" : ".cache/electron");
+  if (mac) await mkdir(cache, { recursive: true }); // the lock lets it write there, not make it
+  const here = {
+    env: { ...copy.env, electron_config_cache: cache },
+    lock: { ...copy.lock, cache },
+  };
+  await step("Getting Electron", [copy.node, electron], { ...copy, ...here }, signal);
 }
 
 /** The pull request's commit, copied, installed and built in `dir`; `clean` removes all of it. */
@@ -152,6 +196,7 @@ export function appCopy({ gh, repo, pull, url, env, dir, signal, say }: CopyRequ
   const session = randomUUID();
   return {
     async make(): Promise<Copy> {
+      const node = await findNode(env);
       say(`Copying commit ${pull.head} …`);
       const branch = (await gh(["api", `repos/${repo}`, "--jq", ".default_branch"], signal)).trim();
       const { clone: root } = await copyPr({
@@ -161,7 +206,9 @@ export function appCopy({ gh, repo, pull, url, env, dir, signal, say }: CopyRequ
       });
       signal.throwIfAborted();
       const tmp = await makeTemp({ log: join(dir, "a.log"), session }, root, "");
-      const copy = { root, env: copyEnv(env, tmp, root, session), log: join(dir, "app.log") };
+      const lock = { env, dir, session };
+      const log = join(dir, "app.log");
+      const copy = { root, env: copyEnv(env, tmp, root, session), node, lock, log };
       say("Installing its packages from the lockfile (a few minutes) …");
       await install(copy, tmp, signal);
       say("Building it …");
@@ -176,6 +223,13 @@ export function appCopy({ gh, repo, pull, url, env, dir, signal, say }: CopyRequ
   };
 }
 
+/** PRACTICE beside the copy: in the packaged app it is inside an archive, which no other node reads. */
+async function practiceIn({ lock }: Copy): Promise<string> {
+  const file = join(lock.dir, "practice.mts");
+  await writeFile(file, await readFile(PRACTICE, "utf8"));
+  return file;
+}
+
 /**
  * Opens the copy with sample data; resolves once its window is on its way up. `signal` ends it, open
  * or not, and so does taking over `openMs` to open.
@@ -183,10 +237,12 @@ export function appCopy({ gh, repo, pull, url, env, dir, signal, say }: CopyRequ
 export async function openApp(
   copy: Copy,
   signal: AbortSignal,
-  { port, practice = PRACTICE, openMs = OPEN_MS }: OpenOptions,
+  { port, practice, openMs = OPEN_MS }: OpenOptions,
 ): Promise<Opened> {
   const debug = port === undefined ? [] : [`--remote-debugging-port=${port}`];
-  const command = [process.execPath, practice, copy.root, TRY_LOOK, ...debug];
+  const opener = practice ?? (await practiceIn(copy));
+  // Chromium's own sandbox can't start inside the lock, nor for every user of a Linux machine.
+  const command = [copy.node, opener, copy.root, TRY_LOOK, "--no-sandbox", ...debug];
   const limit = within(signal, openMs, `The sample app didn't open in ${openMs / 1000} seconds.`);
   const { child, ended } = start(command, copy, limit.signal, ["ipc"]);
   const early = ended.then(async (code) => {

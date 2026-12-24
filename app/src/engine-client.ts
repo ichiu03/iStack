@@ -22,6 +22,7 @@ import {
   type RoutedTicket,
   type Settings,
   type TicketKey,
+  type TryState,
   type Voice,
 } from "../../engine/src/api.ts";
 
@@ -242,6 +243,11 @@ export function decide(url: string, decision: Decision, key: TicketKey, extra: o
 /** The done check on one PR, as the engine reads it from GitHub. */
 export const getEvidence = (url: string, pr: number) =>
   call<EvidencePage>(url, ROUTES.evidence, { pr }, "POST");
+
+/** Opens that PR's own version on sample data, and closes it. */
+export const startTry = (url: string, pr: number) =>
+  call<TryState>(url, ROUTES.tryStart, { pr }, "POST");
+export const stopTry = (url: string) => call<TryState>(url, ROUTES.tryStop, {}, "POST");
 
 export const getAlfred = (url: string) => call<AlfredState>(url, ROUTES.alfred);
 
