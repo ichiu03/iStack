@@ -701,3 +701,7 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-24: #161 is in: every worker runs on the whole of pstack, and its helpers write code (10.12). 52 of 75. Its two runs on the newest
   macOS never got a machine; the same ones passed on the version before.
 - 2026-12-24: The review page (10.7) is up as #162. Playwright for every worker (10.8) starts: the two pieces it waited for are in.
+- 2026-12-24: The plan for Playwright in every worker (10.8) is approved: iStack brings Playwright and a small browser, starts the repo's own
+  app behind #152's lock, and films it. My changes: a worker may write a real Playwright script, run behind that same lock; a missing
+  browser never fails a run, its proof is inconclusive then. It found that on a Mac the fresh agent can't open any app today, and fixes
+  that. "Try it" for a web app follows as a second pull request of 10.8.
