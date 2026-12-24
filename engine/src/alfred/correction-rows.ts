@@ -40,7 +40,8 @@ export type KeptCorrection = Correction & { id: number };
 /** A correction as a row of the file. It claims no match and no check. */
 export function rowOf({ date, by, what, fix, files }: Correction): Row {
   const named = files.length ? ` In ${files.map((one) => `\`${one}\``).join(", ")}.` : "";
-  return { date, what: `${what}${named} ${FIX}${fix}`, by, check: "none yet" };
+  const said = /[.!?…]$/.test(what) ? what : `${what}.`;
+  return { date, what: `${said}${named} ${FIX}${fix}`, by, check: "none yet" };
 }
 
 export interface CorrectionStore {

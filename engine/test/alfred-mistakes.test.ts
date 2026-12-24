@@ -192,11 +192,11 @@ describe("a correction", () => {
 
   it("can be reworded or taken out before it is filed, for good", async () => {
     const w = await world([list(mistake({ what: "A third." }))]);
-    w.keep(kept("Dana's test sleeps."), kept("Another."));
+    w.keep(kept("Dana's test sleeps."), kept("Another"));
     await w.say("log this");
     const own = { files: [], ticket: 3, fix: "do it right" };
     const third = mistake({ entry: 3, what: "A third." });
-    const second = mistake({ ...own, entry: 2, what: "Another." });
+    const second = mistake({ ...own, entry: 2, what: "Another" });
     await w.answer([list(mistake({ ...own, entry: 1, what: "A test sleeps." }), second, third)]);
     const reworded = await w.more("it names Dana");
     const [logged, listed] = (await w.asked()).split('This request\'s "mistakes"');
@@ -204,8 +204,9 @@ describe("a correction", () => {
     expect(logged?.split("mistakes logged so far")[1]).not.toContain("Dana's test sleeps."); // once
     // Reworded, it is still the one made on #3, that day.
     expect(rowsIn(reworded.drafts[0]?.body)[0]).toBe(rowOfKept("A test sleeps."));
+    expect(rowsIn(reworded.drafts[0]?.body)[1]).toBe(rowOfKept("Another."));
     expect(rowsIn(reworded.drafts[0]?.body)).toHaveLength(3);
-    expect(w.kept().map(({ what }) => what)).toEqual(["A test sleeps.", "Another."]);
+    expect(w.kept().map(({ what }) => what)).toEqual(["A test sleeps.", "Another"]);
 
     await w.answer([list(mistake({ ...own, entry: 1, what: "A test sleeps." }))]);
     expect(rowsIn((await w.more("only the first")).drafts[0]?.body)).toHaveLength(1);
