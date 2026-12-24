@@ -272,8 +272,8 @@ class Check {
 
   /** The code the old one lacks that the test itself names, or null. */
   #newCodeIn(one: NewTest): string | null {
-    const words = one.call?.body.split(/[^\w$]+/) ?? [];
-    return [...this.#newCode(one)].find(([local]) => words.includes(local))?.[1] ?? null;
+    const words = wordsOf(one.call?.body ?? "");
+    return [...this.#newCode(one)].find(([local]) => words.includes(wordsOf(local)))?.[1] ?? null;
   }
 
   async #breakCode(tests: Doubted[]): Promise<void> {
@@ -292,6 +292,13 @@ class Check {
     }
   }
 }
+
+/** A text's words, each between spaces, so that `price.tax` is found where the two are side by side. */
+const wordsOf = (text: string) =>
+  ` ${text
+    .split(/[^\w$]+/)
+    .filter(Boolean)
+    .join(" ")} `;
 
 /** How long each of these tests may take on another copy, where what they wait for may never come. */
 const patience = (tests: TestRun[]) =>

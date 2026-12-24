@@ -26,6 +26,7 @@ describe("the test-change guard on the rules agents work under", () => {
     "engine/src/conductor/secrets.ts",
     "engine/src/conductor/verdict.ts",
     "engine/src/review/verdict.ts",
+    "engine/src/try/lock.ts",
     ".claude/skills/verify-istack/SKILL.md",
     ".claude/skills/verify-istack/features/proof.md",
     ".claude/skills/try-it/SKILL.md",
@@ -46,6 +47,7 @@ describe("the test-change guard on the rules agents work under", () => {
       "engine/src/conductor/run.ts",
       "engine/src/conductor/merges-view.ts",
       "engine/src/reviews.ts",
+      "engine/src/try/page.ts",
       "pnpm-lock.yaml",
       "docs/.claude/notes.md",
     ];

@@ -261,7 +261,8 @@ process calls the engine.
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/` and, in
   `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`,
-  `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
+  `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`; and
+  `engine/src/try/lock.ts`, the sandbox a pull request is tried in on the user's Mac), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
   `.ignore`, Biome config, `tsconfig*.json` and `jsconfig*.json`, in any folder, since the nearest one counts;
@@ -310,7 +311,8 @@ process calls the engine.
     A run counts only when its tool ended by itself and the results carry a key that the reporter took
     out of the environment before any test loaded (`results.ts`).
   - Three kinds of failure there could come from checking nothing: no check failed (it crashed or ran
-    out of time), the test names code that is new, or its file can't load. Those tests also run in a
+    out of time), the test names code that is new (also as `ns.name` of an `import * as`, or out of an
+    `import()`), or its file can't load. Those tests also run in a
     copy that can be broken, below, where a check in them must notice. For new code, only breaks on
     lines the PR wrote count, so a test can't call the new code and check something older. Not
     noticing is red, except for a file that can't load: honest tests in such files (#118's) go
@@ -340,7 +342,7 @@ process calls the engine.
     - A test whose file can't load on the old code, when it noticed no break.
   - Known limits, for the reviewer: a PR with no tests; a test written to tell the copies apart; one
     that only reads source text for a new word; a PR called a refactor that isn't; tests left
-    uncompared when time runs out; weak tests of a new export reached only through `import * as`; inline silencers (`biome-ignore`, `@ts-nocheck`, `jscpd:ignore`);
+    uncompared when time runs out; a new export reached by a second name (`const p = price`); inline silencers (`biome-ignore`, `@ts-nocheck`, `jscpd:ignore`);
     `pnpm-lock.yaml` and `run.ts`, above; and attacks on the check's own processes and files, since the
     tests run as the same user. And honest tests it can turn red, for a person to decide: in a PR of
     only tests or a refactor, integration tests that reach hundreds of breaks, of which it tries 25 each;

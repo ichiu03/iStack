@@ -66,8 +66,8 @@ Run all four before you push; CI runs the same ones.
   itself, and the rules you work under: this file, `REVIEW.md`, `.istack/` `agents.yaml`,
   `risk.yaml` and `prices.yaml`, the code that applies them (`engine/src/registry.ts` and the
   conductor's `dispatch.ts`, `merges.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`, `secrets.ts`
-  and `isolation.ts`, and every `cloud-*.ts`) and the reviewer (`engine/src/review/`). Adding any of
-  these needs it as well: `CLAUDE.md`, `.mcp.json`, anything in `.claude/`; ignore files and Biome or
+  and `isolation.ts`, and every `cloud-*.ts`), the reviewer (`engine/src/review/`) and the sandbox a
+  pull request is tried in (`engine/src/try/lock.ts`). Adding any of these needs it as well: `CLAUDE.md`, `.mcp.json`, anything in `.claude/`; ignore files and Biome or
   TypeScript settings, in any folder; pnpm's settings (`pnpm-workspace.yaml`, `.npmrc`,
   `.pnpmfile.cjs`); a script in `ci/` outside `ci/test/`; anything under a `node_modules/`; a path that
   isn't plain ASCII, or differs from a protected one only in case. Approval covers the commit the
