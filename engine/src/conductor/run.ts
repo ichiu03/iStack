@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { chmod, mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import { rowOf } from "../alfred/correction-rows.ts";
 import type { Attempt, PlanWords, RoutedTicket, RunOutcome, Ticket, TicketKey } from "../api.ts";
@@ -370,6 +370,7 @@ export class Runner {
         ...[store, `${store}-wal`, `${store}-shm`],
         deps.ledgerFile,
         deps.settingsFile,
+        join(dirname(store), "checks"), // the fresh agent's checks, which no builder may see
         this.conversations.folder,
         this.#cloudFolder,
       ],
