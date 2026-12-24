@@ -137,8 +137,9 @@ process calls the engine.
 - `.claude/skills/verify-istack/`: runs the real app on the tests' fakes and drives it by command, for
   agents and QA passes. `features/` maps what a user can do; each run's evidence is in `.verify/`
   (not committed). Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
-- `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
-  artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
+- `.github/`: `workflows/` (`ci.yml`: `code`, then the window tests shared by three machines, then the
+  required `check`, which passes only if all of them did and joins Playwright's output into the one
+  `e2e-results` artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
   test-change guard; `new-tests.yml`, the new-tests check),
   `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and `pull_request_template.md` (the
   seven-section PR body from Layer 5; CI, not the agent, supplies the proof table and screenshots,
@@ -288,6 +289,8 @@ process calls the engine.
   agent could run too. Pinning the ruleset's `test-guard` check to the GitHub Actions app as its
   source blocks that route; what's left is a workflow with `statuses: write`, which a same-repo PR
   could add (`ALWAYS` makes that a protected change, but the added workflow runs before review).
+  An engine run can't bring one: `checkIncoming` (`isolation.ts`) refuses work in which any commit
+  touches `.github/`, and tells the user to make that change themselves.
   If the guard later moves to a GitHub App, keep its key in an environment limited to `main`, not
   in a repo secret that any workflow could read.
 - New-tests check: shows that the tests a PR adds prove something. `.github/workflows/new-tests.yml`
@@ -388,7 +391,7 @@ process calls the engine.
     the criterion numbers they start with ("C2, C3: …"; later mentions don't count), else by
     order, if there are as many as the criteria. A row's proof: a named test file at the head
     whose CI step passed (`pnpm test` for `*.test.ts` and `test-*.sh`, `pnpm e2e` for
-    `*.spec.ts`; job-level until plan phase 4), a code span naming a CI job or step that passed,
+    `*.spec.ts`, which is `check`'s step for every part; job-level until plan phase 4), a code span naming a CI job or step that passed,
     or a screenshot in CI's `e2e-results` (downloaded with `gh run download` only then). Every
     named proof must check out. Words of doubt anywhere in a row (`doubt`: inconclusive,
     unproven, couldn't prove, not tested, a result of fail) keep its criterion from being proven, and
@@ -1508,9 +1511,11 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - Both let the user finish, reframe each job, then grill until none of the user's choices is open: one
   question at a time in voice mode, a checklist when they type (`SKILL.md`, adapted from two MIT skills
   credited there). Five kinds of job skip the grilling, never the user's go. In the app a checklist is
-  one question's text, with choices that answer all of it. The reframe opens the first question's text,
-  so it shares that text's cap (`CAPS.question`). A change to drafts or to a filed ticket gets no
-  reframe, only the questions it opens.
+  one question's text, with 2 to 4 choices. `kind` says how they are answered: `tick_all`, his default,
+  when more than one could be true (checkboxes, his `recommended` ones marked and never ticked), or
+  `pick_one` when they exclude each other (buttons that answer all of it). The reframe opens the first
+  question's text, so it shares that text's cap (`CAPS.question`). A change to drafts or to a filed
+  ticket gets no reframe, only the questions it opens.
 - In a terminal, unfinished drafts and their open questions (`open.md`) wait in `.alfred/drafts/`, and the
   next session opens by reading them. In the app the request itself waits in the store.
 - Each ticket takes its own yes. In a terminal `file-drafts.sh --file --only <NN>` files the one that has
@@ -1611,6 +1616,10 @@ even a line nothing reads now, like the `effort=` an older version saved.
   Undo time is over it offers "Put it back" (the `tryAgain` action, which undoes the Send back) and
   "Say what to change" (`change`). The ticket says "You sent this back." (`reasonOf` in `core-stand.ts`)
   where the engine's reason has "by the user".
+- Ticks (`ticks.ts`) go with the typed words as one answer, in the question's order, and he is told what
+  was left `unticked` too; either alone is an answer. The window keeps them by the question's id, so they
+  outlive a refresh or a change of look, but not a restart, a new question or a cancel. A question with
+  no `kind` (voice mode, or saved by an older version) takes one choice.
 - After Send, a choice, File it, Cancel and the chip's x the caret goes back to the field: the pressed
   button is often gone, and the next key would press another.
 - When new tickets are filed the chat closes, the bar names them for 10 seconds, and the first is

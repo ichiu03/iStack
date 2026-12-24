@@ -1,0 +1,68 @@
+name: Cloud machine
+description: >-
+  Makes a GitHub machine ready for an agent (engine/src/conductor/cloud-job.ts): a user of its own,
+  who can write nowhere that anyone else runs programs from, and a node that user can run but not
+  change, at /opt/istack/bin/node. Needs actions/setup-node first.
+
+inputs:
+  claude:
+    description: Also installs Claude Code, at /opt/istack/bin/claude, and what its sandbox needs
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Node, where only root can write
+      shell: bash
+      run: |
+        sudo install -d -o root -g root -m 755 /opt/istack /opt/istack/bin
+        sudo install -o root -g root -m 755 "$(realpath "$(command -v node)")" /opt/istack/bin/node
+
+    # The version the engine's flags were checked with (engine/src/conductor/claude-worker.ts).
+    - name: Claude Code and its sandbox's programs
+      if: inputs.claude == 'true'
+      shell: bash
+      run: |
+        sudo env "PATH=$PATH" npm install --global --prefix /opt/istack --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.347
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq bubblewrap socat ripgrep > /dev/null
+        # Ubuntu keeps user namespaces from programs with no profile, and its own profile for
+        # bubblewrap takes away what the sandbox needs inside one. This gives them to bubblewrap
+        # alone, not to every program (code.claude.com/docs/en/sandbox-troubleshooting).
+        own=/etc/apparmor.d/bwrap-userns-restrict
+        if [ -f "$own" ]; then sudo apparmor_parser -R "$own"; sudo rm "$own"; fi
+        sudo tee /etc/apparmor.d/bwrap > /dev/null <<'PROFILE'
+        abi <abi/4.0>,
+        include <tunables/global>
+
+        profile bwrap /usr/bin/bwrap flags=(unconfined) {
+          userns,
+
+          include if exists <local/bwrap>
+        }
+        PROFILE
+        sudo apparmor_parser -r /etc/apparmor.d/bwrap
+
+    # GitHub's image lets every user write in folders programs run from (/opt, /usr/local/bin,
+    # /usr/share, /usr/lib/jvm), the runner's first ones among them: an agent could leave its own
+    # `sudo` there for the runner to start.
+    - name: Take back what every user may write
+      shell: bash
+      run: sudo find /opt /usr ! -type l -perm -0002 -exec chmod o-w {} +
+
+    # Its home starts empty: the image's template for one holds toolchains.
+    - name: The agent's user
+      shell: bash
+      run: |
+        sudo useradd --no-create-home --shell /bin/bash agent
+        sudo install -d -m 700 -o agent -g agent /home/agent
+
+    # The image changes under us, so this looks rather than trusts the list above. A folder with the
+    # sticky bit is a shared temp folder: no one can replace another's file there.
+    - name: Refuse a machine where the agent could write anywhere else
+      shell: bash
+      run: |
+        found=$(sudo -u agent /usr/bin/find / \
+          \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp -o -path /var/tmp -o -path /home/agent \) -prune \
+          -o \( -type f -o -type d ! -perm -1000 \) -writable -print 2> /dev/null | head -20) || true
+        if [ -n "$found" ]; then echo "The agent's user could write here:"; echo "$found"; exit 1; fi
