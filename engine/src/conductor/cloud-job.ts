@@ -21,6 +21,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { linuxSandbox } from "../bench/container.ts";
 import {
   claudeArgs,
   claudeTemp,
@@ -29,6 +30,7 @@ import {
   RUN_TEMP_DIRS,
   runEnv,
   runTemp,
+  type Sandbox,
   sandboxFor,
 } from "./claude-worker.ts";
 import { type LoginProxy, loginProxy, PLACEHOLDER } from "./cloud-proxy.ts";
@@ -328,11 +330,18 @@ function agentVars(proxy: LoginProxy | undefined): Vars {
   const own = { HOME: home, LANG: "C.UTF-8", ...(user ? { USER: user, LOGNAME: user } : {}) };
   const model = proxy && {
     ANTHROPIC_BASE_URL: proxy.url,
-    CLAUDE_CODE_OAUTH_TOKEN: login,
+    CLAUDE_CODE_OAUTH_TOKEN: PLACEHOLDER,
     // Its other calls go straight to Anthropic, where the placeholder is no login.
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
   return { ...runEnv(own, temp, repo, session), ...model, PATH: agentPath };
+}
+
+/** What the agent's sandbox refuses, as this machine can enforce it (linuxSandbox). */
+async function sandboxHere(): Promise<Sandbox> {
+  const sandbox = sandboxFor(repo, temp, []);
+  if (process.platform !== "linux") return sandbox;
+  return linuxSandbox(sandbox, repo);
 }
 
 /** Runs the agent to its end, saving as it goes. */
@@ -355,9 +364,9 @@ async function work(request: CloudRequest, saved: Work, agent: string): Promise<
   for (const name of ["SIGINT", "SIGTERM"] as const) process.on(name, stop);
   const program = await prepare(request, agent);
   await saved.save(); // so even a run stopped at once leaves a file that says so
-  const proxy = login ? { url: env.CLOUD_JOB_API ?? "", close() {} } : undefined;
+  const proxy = login ? await loginProxy(login, env.CLOUD_JOB_API) : undefined;
   const { model, effort } = request;
-  const sandbox = sandboxFor(repo, temp, []);
+  const sandbox = await sandboxHere();
   const args = claudeArgs({ model, effort, session, log }, Number(request.usd), [], sandbox);
   const started = start(repo, [...program, ...args], agentVars(proxy));
   child = started;
