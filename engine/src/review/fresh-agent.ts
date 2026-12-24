@@ -14,9 +14,12 @@ import { checkBrief, checkSystem, planBrief, planSystem } from "./check-words.ts
 import { quotable } from "./ci-log.ts";
 import { type ClaudeOptions, REVIEW_EFFORT, REVIEW_MODEL, ticketText } from "./claude.ts";
 import { safePath } from "./comment.ts";
+import { skippedTests } from "./dodges.ts";
 import { hidden, isProgram, withoutEncoded, withoutTraces } from "./own-checks.ts";
 import { type AdapterAnswer, type Reviewer, ReviewFailure, type ReviewInput } from "./port.ts";
 
+/** The most skipped tests a review names, so what else is wrong has room. */
+const MOST_SKIPPED = 20;
 /** The most of a review's dollars its first step may take. */
 const PLAN_SHARE = 0.25;
 
@@ -144,7 +147,8 @@ async function judged(
     throw new ReviewFailure(why, model, costUsd, true);
   }
   const lines = (input.ticket?.criteria ?? []).map(({ id }) => id);
-  const seen = { lines, ran, changed, refactor: saysRefactor(input), whence: whence(input) };
+  const found = (await skippedTests(input)).slice(0, MOST_SKIPPED);
+  const seen = { lines, ran, changed, found, refactor: saysRefactor(input), whence: whence(input) };
   return provenAnswer(raw as CheckAnswer, { ...rest, ...seen });
 }
 

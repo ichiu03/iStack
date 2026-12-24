@@ -28,6 +28,6 @@ export async function freshAgentWorld(
   };
   const reviewers = [{ name: "fresh-agent", replaces: "claude", review }];
   world = await mergeWorld([], { ...options, reviewers });
-  await world.w.push(files);
+  if (Object.keys(files).length) await world.w.push(files);
   return world;
 }

@@ -3,6 +3,7 @@
 // See docs/architecture.md, "Reviewer".
 import type { ReviewsState, ReviewView, RoutedTicket, TicketKey } from "../api.ts";
 import { readReviewSettings } from "../registry.ts";
+import { dodgesIn } from "../review/dodges.ts";
 import { plain } from "../review/plain.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { lastClashed, nextTry, onOthers } from "./again.ts";
@@ -29,7 +30,17 @@ export function fixesAsked({ adapter, findings, criteria }: ReviewResult): strin
       "unmet criteria",
     ),
   ];
-  return `review asked for fixes: ${counts.join(", ") || "minor findings only"}`;
+  const asked = `review asked for fixes: ${counts.join(", ") || "minor findings only"}`;
+  const dodges = dodgesIn(findings);
+  return dodges.length ? `${asked}; it found a dodge: ${dodges.join("; ")}` : asked;
+}
+
+/** The dodges the ticket's PR was sent back for, in words: the user hears of them also once they are gone. */
+export function dodgesFound(store: TicketStore, { repo, number }: TicketKey): string[] {
+  const all = store.fixesAskedOf(repo, number).flatMap(({ result }) => dodgesIn(result.findings));
+  return [...new Set(all)].map(
+    (words) => `the fresh agent found a dodge on the way, and sent it back: ${words}`,
+  );
 }
 
 export interface VerdictContext {

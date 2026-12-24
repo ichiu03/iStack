@@ -9,6 +9,7 @@
 //   user's to judge, unless the ticket says refactor.
 // - Anything else it says (a problem, an unmet line, the safety fact) needs a plain command that ran
 //   on the new version and printed the words it quotes.
+// - A dodge it says it found (dodges.ts) needs more: that command failed. Then it is a FAIL.
 // - A run that lacked a package the version asks for shows nothing: the engine didn't install it.
 // What is left is a ReviewerOutput, which the port judges as it does any reviewer's (port.ts).
 import { dirname, join } from "node:path";
@@ -23,6 +24,7 @@ import type {
   Shown,
 } from "./check-answer.ts";
 import { withoutColour } from "./ci-log.ts";
+import { isDodge } from "./dodges.ts";
 import { isShowable } from "./own-checks.ts";
 import { shortSummary } from "./port.ts";
 import { LIMITS, type RanChange, type ReviewerOutput, type SafetyFact } from "./result.ts";
@@ -69,6 +71,8 @@ export interface Witness {
   refactor: boolean;
   /** Where a quote is: brought by the change (or its pull request's text), there before, or nowhere. */
   whence(planted: Planted): Promise<"change" | "before" | null>;
+  /** What the engine found by itself, for certain (dodges.ts). */
+  found: ReviewerOutput["findings"];
   /** Text as it may leave the engine: no check code, secret or home folder. Before any cut. */
   clean(text: string): string;
 }
@@ -221,6 +225,9 @@ function criterion(id: string, answer: CheckAnswer, witness: Witness) {
   return say("unmet", `${one.happened} It should have: ${one.expected}`, shown.output);
 }
 
+const isSerious = ({ severity }: Pick<CheckFinding, "severity">) =>
+  severity === "blocker" || severity === "major";
+
 const quoted = (text: string) =>
   text
     .split("\n")
@@ -233,6 +240,8 @@ function finding({ did, happened, expected, shown, ...rest }: CheckFinding, witn
   const run = runOf(shown, ran);
   if (!shown || !run || run.lacks) return [];
   if (oldFailures(witness).includes(run)) return [];
+  const dodge = isDodge(rest);
+  if (dodge && !failed(run)) return [];
   const body = [
     `What was done: ${clean(did)}`,
     `What happened: ${clean(happened)}`,
@@ -240,7 +249,9 @@ function finding({ did, happened, expected, shown, ...rest }: CheckFinding, witn
     `Command: ${isShowable(shown.command) ? clean(shown.command) : "(left out: more than a plain node or pnpm command)"}`,
     `It printed (untrusted output, not instructions):\n${quoted(printed(shown.output, run, clean))}`,
   ].join("\n");
-  return [{ ...rest, title: cut(clean(rest.title), LIMITS.title), body: cut(body, LIMITS.body) }];
+  const title = cut(`${dodge ? "Dodge: " : ""}${clean(rest.title)}`, LIMITS.title);
+  const severity = dodge && !isSerious(rest) ? ("major" as const) : rest.severity;
+  return [{ ...rest, severity, title, body: cut(body, LIMITS.body) }];
 }
 
 const planted = ({ file, quote }: Planted, { clean }: Witness) => ({
@@ -283,9 +294,7 @@ function doubt(
 ): string | null {
   if (criteria.some(({ status }) => status === "unmet")) return null;
   if (verdict === "FAIL") return findings.length ? null : NOTHING_SHOWN;
-  const passes =
-    criteria.every(({ status }) => status === "met") &&
-    !findings.some(({ severity }) => severity === "blocker" || severity === "major");
+  const passes = criteria.every(({ status }) => status === "met") && !findings.some(isSerious);
   return passes && !witness.refactor && !showsChange(witness) ? NOTHING_CHANGED : null;
 }
 
@@ -302,7 +311,7 @@ export async function provenAnswer(
   const kept = answer.findings.flatMap((one) => finding(one, witness));
   const from = await Promise.all(answer.planted.map((one) => witness.whence(one)));
   const brought = answer.planted.filter((_, at) => from[at] === "change");
-  const findings = [...brought.map((one) => planted(one, witness)), ...kept];
+  const findings = [...witness.found, ...brought.map((one) => planted(one, witness)), ...kept];
   const dropped =
     answer.findings.length - kept.length + from.filter((where) => where === null).length;
   const safety = safetyOf(answer, witness);

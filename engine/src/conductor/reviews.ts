@@ -39,6 +39,7 @@ import {
   applyVerdict,
   type ClaimTerms,
   claimReview,
+  dodgesFound,
   toReview,
   type VerdictContext,
 } from "./verdict.ts";
@@ -134,7 +135,8 @@ export async function evidence(
       ? { number: ticket.number, title: ticket.title, body }
       : undefined;
   const facts = await readFacts(gh, repo, pr, approved);
-  return doneCheck(facts, review?.pr === pr ? review.result : null);
+  const page = doneCheck(facts, review?.pr === pr ? review.result : null);
+  return ticket ? { ...page, flags: [...page.flags, ...dodgesFound(store, ticket)] } : page;
 }
 
 /** Sends a ticket still in review to the user: its PR passed its review, and isn't all proven. */

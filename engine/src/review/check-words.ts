@@ -3,6 +3,7 @@
 // PASS, PASS+NOTES or FAIL) and `principle-prove-it-works` (vendor/pstack/, MIT, Lauren Tan).
 import type { CheckPlan } from "./check-answer.ts";
 import { commandOf } from "./check-proof.ts";
+import { DODGES } from "./dodges.ts";
 import type { ReviewInput } from "./port.ts";
 
 const quoted = (name: string, text: string | null) =>
@@ -59,9 +60,18 @@ const HEADLESS = [
   "through Playwright, when it is started with `--ozone-platform=headless`.",
 ];
 
-const DODGES = [
-  "Look for dodges, each a FAIL once a run shows it: an answer written into the code, code that",
-  "behaves differently when it is tested, an error hidden, a test skipped or weakened.",
+/** What to hunt for: pstack's words where it has them (its fix-root-causes and test-behavior principles). */
+const HUNT = [
+  "Hunt for dodges: work made to look done. The categories, each a FAIL:",
+  ...Object.entries(DODGES).map(([category, words]) => `- \`${category}\`: ${words}.`),
+  '"Guards, retries, swallowed errors, clamped values, and discarded state are the usual ways to hide',
+  'a bug", and "a guard is a fix only when the state it handles is legitimate". Of a new or edited',
+  'test: "Break the behavior. If the test still passes, it proves nothing."',
+  "Try each with a program of yours that exits with a failure when it finds one: give it input the",
+  "ticket doesn't name; run it with and without the signs of a test (`VITEST`, `NODE_ENV=test`, `CI`)",
+  "and compare; make what it relies on fail, and see whether it says so. iStack counts a dodge only",
+  "when the run you show failed, never on how the code looks: a constant that is simply right, or an",
+  "error caught and told, is none.",
 ];
 
 export const checkSystem = (input: ReviewInput) =>
@@ -85,7 +95,7 @@ export const checkSystem = (input: ReviewInput) =>
     "change a check now; if one was wrong, say so, and its line is unproven. Then try to break `after`",
     "with other commands. Look at what",
     "the change could break elsewhere, too. For each thing you find, ask whether it was so before.",
-    ...DODGES,
+    ...HUNT,
     "",
     "Answer PASS (all of it holds), PASS+NOTES (it holds, and there are small things to say) or FAIL.",
     "One proven problem is enough to FAIL. Answer for every criterion: met, unmet or unproven. A line",
