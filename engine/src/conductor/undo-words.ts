@@ -5,6 +5,8 @@ import type { MainView, TicketKey } from "../api.ts";
 import type { TicketStore } from "./store.ts";
 import type { WatchRow } from "./undo-rows.ts";
 
+/** Why an undo waits that only the user's yes to its changed tests holds up. */
+export const LABEL = "it takes back tests or checks, so it needs your tests-approved label";
 const HOLDS = "iStack merges nothing else by itself until main passes again.";
 /** How long a merge that nobody could judge is still worth a word. */
 const TOLD_MS = 24 * 60 * 60_000;
@@ -24,6 +26,8 @@ function undoing({ undo_pr, why }: WatchRow): string {
 function redWords(row: WatchRow): string {
   const { pr, undo_pr, state, why } = row;
   const because = why ? `: ${why}` : "";
+  if (state === "broke" && undo_pr !== null && why === LABEL)
+    return `Pull request #${pr} broke main: add the tests-approved label to ${pull(undo_pr)} to undo it.`;
   if (state === "broke") return `Pull request #${pr} broke main. ${undoing(row)}`;
   if (state === "undone" || state === "returned") {
     const still = why ? `, but ${why}` : ". Main's checks on that haven't finished";

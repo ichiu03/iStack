@@ -1,8 +1,10 @@
 // What becomes of the ticket whose merge broke the default branch: the same agent goes on with it, told
 // what broke, within its tries; a second break is the user's. And one undo, never two, whatever engine
 // stops or runs beside another.
+
 import { rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { MARKER } from "../../test-support/fake-resuming-claude.ts";
@@ -29,16 +31,21 @@ const world = async () => {
   return u;
 };
 
+/** The ticket has one failed try, which is that its merge broke main. */
+const triedOnce = ({ w }: UndoWorld) => {
+  expect(w.inStore((store) => store.failedTries(FAKE_REPO, TICKET))).toBe(1);
+  expect(w.inStore((store) => triesOf(store, w.key))).toEqual([
+    "Its pull request #107 broke main once it was merged, so that was undone.",
+  ]);
+};
+
 describe("the ticket", FLOW, () => {
   it("goes on with its agent, told what broke, and its tries count the merge", async () => {
     const w = await world();
     const commit = await w.merge107();
     await w.settle();
     expect(w.state()).toBe("approved");
-    expect(w.w.inStore((store) => store.failedTries(FAKE_REPO, TICKET))).toBe(1);
-    expect(w.w.inStore((store) => triesOf(store, w.w.key))).toEqual([
-      "Its pull request #107 broke main once it was merged, so that was undone.",
-    ]);
+    triedOnce(w);
     const shown = (await w.board()).tickets.find((one) => one.number === TICKET);
     expect(shown?.again).toMatchObject({
       try: 2,
@@ -50,6 +57,17 @@ describe("the ticket", FLOW, () => {
     expect(w.w.runs[1]?.undone).toMatchObject({ pr: PR, undo: 201, commit });
     expect(w.w.runs[1]?.undone?.broke).toContain("expected 1 page, got 2");
     expect(w.w.runs[1]?.fix).toBeUndefined(); // new work on a new branch, not a fix of the old PR
+  });
+
+  it("has one failed try for a run, though what it made both failed and broke main", async () => {
+    const w = await world();
+    await w.merge107();
+    await w.settle();
+    const db = new DatabaseSync(w.w.file("conductor.db"));
+    db.prepare("UPDATE attempts SET outcome = 'failed', reason = 'its checks failed'").run();
+    db.close();
+    expect(w.w.inStore((store) => store.failedAttempts(FAKE_REPO, TICKET))).toBe(1);
+    triedOnce(w);
   });
 
   it("isn't told of as merged by iStack once that was undone", async () => {

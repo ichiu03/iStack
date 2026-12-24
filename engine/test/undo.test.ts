@@ -261,8 +261,8 @@ describe("the undo", FLOW, () => {
     // The guard is red, as on any PR that removes a test, and iStack leaves that to the user.
     expect(u.undo()?.state).toBe("OPEN");
     expect(u.writes()).toEqual(["pr create --base"]);
-    expect((await u.board()).main?.says).toContain(
-      "your tests-approved label is all it still needs",
+    expect((await u.board()).main?.says).toBe(
+      "Pull request #109 broke main: add the tests-approved label to pull request #201 to undo it. iStack merges nothing else by itself until main passes again.",
     );
     (u.undo() as { labelled: boolean }).labelled = true;
     await u.settle();

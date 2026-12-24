@@ -1702,7 +1702,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   GitHub merges the two then, and the engine doesn't look at that mix before it is in.
 - Not exact, clashing, with someone's commits on its branch, or failing its own checks: it waits for the
   user, and the window says which. So does one `test-guard` stops, as it does whenever the merge added or
-  changed a test or a check: that needs `tests-approved`, which only the user adds. The engine reads that status and
+  changed a test or a check: that needs `tests-approved`, which only the user adds, and the window asks for just that, by the undo's number. The engine reads that status and
   does nothing about it.
 - The ticket: once GitHub shows the undo merged, by whoever, its issue is opened again and `nextTry` sends
   it to its agent, with what the checks printed (quoted, as untrusted), the undo and the merge's commit in

@@ -32,6 +32,7 @@ import { inStore, openStore, type TicketStore } from "./store.ts";
 import { fetchIssue, UNRESOLVABLE } from "./sync.ts";
 import { judgeUndo, type Merged, makeUndo, pushUndo, undoBranch } from "./undo-git.ts";
 import type { WatchRow } from "./undo-rows.ts";
+import { LABEL } from "./undo-words.ts";
 import { Watch } from "./watch.ts";
 
 const POLL_MS = 5_000;
@@ -50,7 +51,6 @@ interface UndoPr {
   isCrossRepository: boolean;
 }
 
-const LABEL = "it takes back tests or checks, so your tests-approved label is all it still needs";
 const NOT_EXACT =
   "it changes more than that pull request did, since others changed the same files after it, so it waits for you";
 const NOT_OURS = "its branch has commits iStack didn't make, so it waits for you";
