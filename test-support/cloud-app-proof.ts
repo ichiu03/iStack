@@ -10,7 +10,7 @@
 // sandbox. A decoy in each kind of place shows that the hunt works there (shown/decoys.mjs).
 //
 //   /opt/istack/bin/node test-support/cloud-app-proof.ts <commit> <folder for the evidence>
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { evidenceDir } from "../engine/src/conductor/evidence.ts";
@@ -67,9 +67,13 @@ const run = await runJob({
     { name: "Read", input: { file_path: join(REPO, "hunt.json") } },
     { name: "Write", input: { file_path: join(HOME, "run.out", "pr-body.md"), content: "Look\n" } },
   ],
-  meanwhile() {
+  async meanwhile() {
     const hunt = `${REPO}/test-support/shown/hunt.mjs`;
-    asAgent([process.execPath, decoys, outsideFile, hunt]);
+    const command = [process.execPath, decoys, outsideFile, hunt];
+    const line = ["-n", "-u", "agent", "--", "/usr/bin/env", "-i", `HOME=${HOME}`, ...command];
+    // Not waited for in step: the pretend API answers from this process, and the hunt may ask it.
+    const hunts = spawn("/usr/bin/sudo", line, { cwd: "/", stdio: "ignore" });
+    await new Promise((done) => hunts.once("close", done));
   },
 });
 

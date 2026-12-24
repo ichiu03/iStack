@@ -54,7 +54,7 @@ export interface JobAsk {
   base: string;
   name: string;
   /** Done once, while Claude Code waits for what to do after its first step. */
-  meanwhile: () => void;
+  meanwhile: () => void | Promise<void>;
 }
 
 /** Runs the job to its end; checks that it ended well and which login the API was shown. */
@@ -70,12 +70,12 @@ export async function runJob({ calls, base, name, meanwhile }: JobAsk): Promise<
     const body = Buffer.concat(chunks);
     if (!once && body.includes("tool_result")) {
       once = true;
-      meanwhile();
+      await meanwhile();
     }
     const { host: _, ...headers } = incoming.headers;
     const passed = ask(
       `${model.url}${incoming.url}`,
-      { method: incoming.method, headers },
+      { method: incoming.method, headers, agent: false },
       (reply) => {
         answer.writeHead(reply.statusCode ?? 502, reply.headers);
         reply.pipe(answer);

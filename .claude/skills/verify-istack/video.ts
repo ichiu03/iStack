@@ -1,12 +1,12 @@
 // A video of the practice window, for people to watch: Chromium's own pictures of the page as it
-// changes, each with the step it was taken in written under it, made into a WebM by a second, hidden
+// changes, each with the step it was taken in written under it and held long enough to read, made into a WebM by a second, hidden
 // Electron (video-window.mjs). So it needs no program the app doesn't have, and works the same on a Mac
 // and in the sandbox of a GitHub machine, where nothing can be installed and no display is there.
 import { join } from "node:path";
 import { type CDPSession, _electron as electron, type Page } from "@playwright/test";
 
 /** One picture: when it was taken, in ms since the video began, and what was being done. */
-interface Frame {
+export interface Frame {
   at: number;
   jpeg: string;
   words: string;
@@ -15,7 +15,7 @@ interface Frame {
 }
 
 /** A piece of the encoded video, as the page of video-window.mjs answers it. */
-interface Chunk {
+export interface Chunk {
   at: number;
   key: boolean;
   data: string;
@@ -26,6 +26,21 @@ const MOST_MS = 3 * 60_000;
 /** The last picture stays this long, so what came of the last step can be read. */
 const LAST_MS = 1500;
 const BATCH = 20;
+/** What is said, and where the mouse was pressed, each stay at least this long: steps take far less. */
+const HOLD_MS = 700;
+
+/** The frames as they are shown: as filmed, but no step goes by faster than a person can read it. */
+export function readable(frames: readonly Frame[]): Frame[] {
+  let [later, from] = [0, 0];
+  return frames.map((frame, i) => {
+    const before = frames[i - 1];
+    if (before && (before.words !== frame.words || !before.spot !== !frame.spot)) {
+      later += Math.max(0, HOLD_MS - (frame.at + later - from));
+      from = frame.at + later;
+    }
+    return { ...frame, at: frame.at + later };
+  });
+}
 
 /** Films a page from `start` to `stop`; `say` sets the words under the pictures. */
 export class Film {
@@ -67,9 +82,10 @@ export class Film {
 
   /** The video, or null when nothing was ever drawn. `folder` is for the second Electron's own files. */
   async video(folder: string): Promise<Buffer | null> {
-    const last = this.#frames.at(-1);
+    const filmed = readable(this.#frames);
+    const last = filmed.at(-1);
     if (!last) return null;
-    const frames = [...this.#frames, { ...last, at: last.at + LAST_MS }];
+    const frames = [...filmed, { ...last, at: last.at + LAST_MS }];
     const app = await electron.launch({
       args: [
         join(import.meta.dirname, "video-window.mjs"),
