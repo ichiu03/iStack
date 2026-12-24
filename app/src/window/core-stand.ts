@@ -1,14 +1,17 @@
 // Where one ticket stands: the few words its card and its page say about it, and what the user may
 // do with it now. One function per state of the conductor.
 import type {
+  AgainView,
   BoardRun,
   BoardTicket,
+  LastLookView,
   LastTry,
   ReviewsState,
   StartView,
   TicketState,
 } from "../../../engine/src/api.ts";
 import { modelLine, plainText } from "./core-names.ts";
+import { tryActions } from "./core-see.ts";
 import { idOf, proofOf, type State } from "./core-state.ts";
 import type { ActionButton, Card, TicketAction, TicketView } from "./view.ts";
 
@@ -29,6 +32,8 @@ const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
   change: { label: "Say what to change", key: null },
   reviewAgain: { label: "Review again", key: null },
   openPr: { label: "Open pull request", key: null },
+  tryIt: { label: "Try it", key: null },
+  closeTry: { label: "Close the sample app", key: null },
 };
 
 /** The buttons for `actions`, the first being the main one. */
@@ -47,7 +52,7 @@ const said = (line: string, more: Partial<Said> = {}): Said => ({
 
 const openPr = ({ pr }: BoardTicket): TicketAction[] => (pr ? ["openPr"] : []);
 
-const TIMES = ["", "Failed once", "Failed twice"];
+const TIMES = ["Didn't finish", "Failed once", "Failed twice"];
 
 /** The mark of a ticket whose last run opened no pull request. */
 function triedMark({ outcome, failures, saved }: LastTry): string {
@@ -63,19 +68,50 @@ const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 /** Why the last run ended, and what it cost. */
 const tried = ({ why, usd }: LastTry) => `${why} It cost ${dollars(usd)}.`;
 
+/** Who is on the ticket's next try, by whether the run remembers the ones before. */
+const WHO = {
+  queued: "It goes on by itself: the same agent fixes its own work",
+  same: "The same agent is fixing its own work",
+  fresh: "Its agent is on it again, starting over: it couldn't pick up where it left off",
+};
+
+/** Which try a ticket that goes on by itself is on, who has it, and why there is another. */
+function goesOn({ again }: BoardTicket): Partial<Said> {
+  if (!again) return {};
+  const { try: nth, most, why, same, look }: AgainView = again;
+  if (look) {
+    const what =
+      "Its tries are used up, so its agent takes one last look at what they took for granted. It changes nothing, and then the ticket comes to you.";
+    return { tag: "Last look", because: `${what} ${why}`, calm: true };
+  }
+  const tag = most === null ? `Try ${nth}` : `Try ${nth} of ${most}`;
+  const who = same === null ? WHO.queued : WHO[same ? "same" : "fresh"];
+  return { tag, because: `${tag}. ${who}. ${why}`, calm: true };
+}
+
+/** Why a ticket whose next try would have started by itself waits for a new yes. */
+const newYes = ({ yes_again: why }: BoardTicket) =>
+  why ? `It didn't go on by itself: ${why}.` : null;
+
+/** How its last run ended, as the mark and the words of a ticket that waits for a yes. */
+function lastEnded(last: LastTry): Pick<Said, "tag" | "tone" | "because" | "calm"> {
+  const tag = triedMark(last);
+  const calm = last.outcome === "stopped"; // the user's own doing, which `tried` says too
+  const because = calm ? tried(last) : `${tag}. ${tried(last)}`;
+  return { tag, tone: calm ? "normal" : "problem", because, calm };
+}
+
 function waiting(ticket: BoardTicket): Said {
   const { last_try: last } = ticket;
   const line = modelLine(ticket) ?? "Needs your yes";
   const actions: TicketAction[] = ["approve", "sendBack"];
-  if (!last) return said(line, { actions });
-  const tag = triedMark(last);
-  const calm = last.outcome === "stopped"; // the user's own doing, which `tried` says too
-  const because = calm ? tried(last) : `${tag}. ${tried(last)}`;
-  const tone = calm ? "normal" : "problem";
-  return said(line, {
-    ...{ actions, tag, tone, because, calm },
-    ...{ hasLog: true, mainLabel: "Try again" },
-  });
+  const held = newYes(ticket);
+  if (last) {
+    const { because, ...how } = lastEnded(last);
+    const why = [because, held].filter(Boolean).join(" ");
+    return said(line, { ...how, because: why, actions, hasLog: true, mainLabel: "Try again" });
+  }
+  return said(line, { actions, ...(held && { tag: "Needs a new yes", because: held }) });
 }
 
 const undoable = ({ sentBack }: State, ticket: BoardTicket, now: number) =>
@@ -109,19 +145,38 @@ function wayOn(ticket: BoardTicket): TicketAction[] {
   return [isProblem(ticket) ? "change" : "tryAgain"];
 }
 
+/** What a ticket whose tries are used up came to: each try, and what the last look found. */
+function usedUp({ tries, found }: LastLookView): string {
+  const each = tries.map((how, i) => `Try ${i + 1}: ${how}`);
+  const looked = found
+    ? `What they took for granted, in its agent's words: ${found}`
+    : "Its agent couldn't say what they took for granted.";
+  return [...each, looked].join(" ");
+}
+
+/** How the runs of a ticket that came back went, and what the last one cost; null for none. */
+function howItWent({ last_try: last, last_look: look }: BoardTicket, state: State): string | null {
+  if (!look) return last ? tried(last) : null;
+  const cost = last ? ` The last one cost ${dollars(last.usd)}.` : "";
+  return plainText(state, usedUp(look)) + cost;
+}
+
+function whyStopped(ticket: BoardTicket, state: State): string {
+  const reason = plainText(state, reasonOf(ticket) ?? "It needs you.");
+  const gone = ticket.github !== "open" && "Its issue is no longer open for work on GitHub.";
+  return [reason, howItWent(ticket, state), gone].filter(Boolean).join(" ");
+}
+
 function stopped(ticket: BoardTicket, state: State, now: number): Said {
   if (ticket.sent_back && ticket.github === "open") return sentBack(ticket, state, now);
   const undo = undoable(state, ticket, now);
-  const gone = ticket.github !== "open";
   const last = ticket.last_try;
   const review: TicketAction[] =
     ticket.pr && state.board?.reviews.state !== "off" ? ["reviewAgain"] : [];
-  const reason = plainText(state, reasonOf(ticket) ?? "It needs you.");
-  const why = last ? `${reason} ${tried(last)}` : reason;
   const mark = isProblem(ticket) ? "Ticket problem" : "Stopped";
   return said(mark, {
     ...{ tag: mark, tone: "problem", note: undo ? "Sent back." : null },
-    because: gone ? `${why} Its issue is no longer open for work on GitHub.` : why,
+    because: whyStopped(ticket, state),
     actions: [...(undo ? (["undo"] as const) : wayOn(ticket)), ...review, ...openPr(ticket)],
     hasLog: last !== undefined,
   });
@@ -138,7 +193,18 @@ const HELD: Record<Exclude<StartView["state"], "undo" | "starting">, string> = {
 
 const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
-function approved({ start }: BoardTicket, _state: State, now: number): Said {
+/** A ticket whose next try waits to start by itself: what it goes on with, and what that waits for. */
+function startsAgain(ticket: BoardTicket, { state, why }: StartView): Said {
+  const held = state === "undo" || state === "starting" ? null : HELD[state];
+  const wait = held && why && `${sentence(why.replace(/\.$/, ""))}.`;
+  const { because, ...on } = goesOn(ticket);
+  const says = [because, wait].filter(Boolean).join(" ");
+  return said(held ?? "Starting again", { ...on, because: says, actions: ["stop"] });
+}
+
+function approved(ticket: BoardTicket, _state: State, now: number): Said {
+  const { start, again } = ticket;
+  if (start && again) return startsAgain(ticket, start);
   if (!start) {
     const because = "It is approved, but nothing has started it.";
     return said("Approved", { because, actions: ["run", "undo"] });
@@ -155,11 +221,12 @@ function approved({ start }: BoardTicket, _state: State, now: number): Said {
 }
 
 /** What the engine logs before the worker says anything, and what it logs for itself later. */
-const OPENING = /^(?:pre-install:|run \S+: claude in|started:)/;
+const OPENING =
+  /^(?:pre-install:|run \S+: claude in|started:|starts over, with the whole brief: |goes on with the conversation of attempt \d+$)/;
 const INTERNAL = /^(?:stderr:|snapshot:|stdin:|can't (?:count this message|price this run):)/;
 /** What it logs once the worker is done or stopped (run.ts, claude-adapter.ts): commands and paths. */
 const CLOSING =
-  /^(?:couldn't (?:open its PR|(?:push to|check its|update) PR #\d+|remove its clone)\b|its PR #\d+ holds |PR #\d+ .*so nothing was pushed$|(?:opened its|pushed its fixes to) PR\b|killed \d+ process|stopping: (?:you stopped it|past its|the engine)|ended(?:: \w+(?: \(|$)| elsewhere$)|it says the ticket has a problem$|it listed \d+ other problems?\b|(?:saved|couldn't save all) its work: |\(that was all it said\)$|ledger: \$|no ledger row: )/;
+  /^(?:couldn't (?:open its PR|(?:push to|check its|update) PR #\d+|remove its clone)\b|its PR #\d+ holds |PR #\d+ .*so nothing was pushed$|(?:opened its|pushed its fixes to) PR\b|killed \d+ process|stopping: (?:you stopped it|past its|the engine)|ended(?:: \w+(?: \(|$)| elsewhere$)|it says the ticket has a problem$|it listed \d+ other problems?\b|(?:saved|couldn't save all) its work: |kept its conversation for |couldn't keep its conversation: |\(that was all it said\)$|ledger: \$|no ledger row: )/;
 
 /** The last thing the worker's log says, without its time; a tool call given JSON is only named. */
 function latestLine(state: State, run: BoardRun | null): string {
@@ -201,6 +268,7 @@ function running(ticket: BoardTicket, state: State, now: number): Said {
     tone: "live",
     latest,
     spent,
+    ...goesOn(ticket),
     actions: ["stop"],
     ...(stopping && { mainLabel: "Stopping…" }),
   });
@@ -248,6 +316,7 @@ function inReview(ticket: BoardTicket, state: State): Said {
   if (ticket.category !== "ready") {
     return said("In review", { because: plainText(state, reviewWait(ticket, state)), actions });
   }
+  actions.push(...tryActions(ticket, state)); // last, so no button moves when its proof comes
   const failed = ticket.run?.ci?.passed === false;
   const because = flags(ticket, state);
   return said(failed ? "Its checks failed" : "Ready to check", {
@@ -263,7 +332,8 @@ const STANDS: Record<TicketState, (ticket: BoardTicket, state: State, now: numbe
   approved,
   running,
   in_review: inReview,
-  merged: (ticket) => said("Shipped", { actions: openPr(ticket) }),
+  merged: (ticket, state) =>
+    said("Shipped", { actions: [...openPr(ticket), ...tryActions(ticket, state)] }),
 };
 
 export const stand = (ticket: BoardTicket, state: State, now: number): Said =>

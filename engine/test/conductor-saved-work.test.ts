@@ -16,7 +16,7 @@ import {
 } from "../../test-support/cant-do-world.ts";
 
 let x: CantDoWorld;
-const lastTry = async () => (await x.shown()).last_try;
+const again = async () => (await x.shown()).again;
 beforeEach(async () => {
   x = await cantDoWorld();
 });
@@ -32,12 +32,12 @@ describe("a run out of time or money", () => {
     expect(x.failures()).toBe(0);
     expect((await x.run(`${TAKES}${OUT_OF_MONEY}`)).outcome).toBe("killed");
     expect(x.failures()).toBe(1);
-    expect(await lastTry()).toMatchObject({ failures: 1 });
-    expect((await lastTry())?.saved).toBeUndefined();
-    expect((await lastTry())?.why).toContain("It left nothing new to save.");
+    expect(await again()).toMatchObject({ try: 2 });
+    expect((await again())?.why).toContain("It left nothing new to save.");
     // Committed this time, but the same files.
     expect((await x.run(`${TAKES}${COMMITS}${OUT_OF_MONEY}`)).outcome).toBe("killed");
-    expect([x.failures(), (await x.shown()).state]).toEqual([2, "needs_user"]);
+    expect([x.failures(), (await x.shown()).state]).toEqual([2, "approved"]);
+    expect(await again()).toMatchObject({ look: true }); // its last look, then the user
   });
 
   it("isn't one when it got further", async () => {
@@ -58,24 +58,23 @@ describe("a run out of time or money", () => {
 });
 
 describe("a run whose agent crashed", () => {
-  it("isn't a failed try while it leaves new work, and is one when it doesn't", async () => {
+  it("isn't a failed try, whether or not it leaves new work", async () => {
     const attempt = await x.run(`${WORK}${CRASHES}`);
     expect(attempt).toMatchObject({ outcome: "killed", reason: "claude crashed (SIGKILL)" });
     expect(x.failures()).toBe(0);
-    expect((await lastTry())?.why).toBe(
+    expect((await again())?.why).toBe(
       "Claude Code crashed while it was working. What it had done is saved for the next try.",
     );
-    await x.run(CRASHES);
-    expect(x.failures()).toBe(1);
+    expect((await x.run(CRASHES)).outcome).toBe("killed");
+    expect(x.failures()).toBe(0);
   });
 
   it("isn't one that said how it ended, or that ended by itself", async () => {
     const error = ends({ subtype: "error_during_execution", is_error: true });
+    // For contrast: the same work, and only a signal.
+    expect((await x.run(`${WORK}${CRASHES}`)).outcome).toBe("killed");
     expect((await x.run(`${WORK}${error}${CRASHES}`)).outcome).toBe("failed");
     expect((await x.run(`${WORK}exit 3\n`)).outcome).toBe("failed");
-    // For contrast: the same work, and only a signal.
-    x.requeue();
-    expect((await x.run(`${WORK}${CRASHES}`)).outcome).toBe("killed");
   });
 });
 
@@ -105,7 +104,7 @@ describe("work that is refused", () => {
     ["committed", COMMITS],
   ])("leaves no secret in the mirror: %s", async (_how, commits) => {
     await x.run(`${WORK}echo 'key = "${TOKEN}"' > a.txt\n${commits}${OUT_OF_MONEY}`);
-    expect((await lastTry())?.why).toContain("looks like a password or a key");
+    expect((await again())?.why).toContain("looks like a password or a key");
     expect(objects()).toContain("Run the tests before you push"); // it is read at all
     expect(objects()).not.toContain(TOKEN);
     expect((await readdir(x.mirror)).filter((name) => name.startsWith("saving-"))).toEqual([]);
@@ -114,7 +113,7 @@ describe("work that is refused", () => {
   it("is measured before any of it is read into git", async () => {
     // Zeros, which git would pack to almost nothing: only their size as files is over.
     await x.run(`${WORK}head -c 30000000 /dev/zero > big.bin\n${OUT_OF_MONEY}`);
-    expect((await lastTry())?.why).toContain("The rest couldn't be saved: there is too much of it");
+    expect((await again())?.why).toContain("The rest couldn't be saved: there is too much of it");
     expect(x.saved()).toContain("committed.txt");
     expect(x.saved()).not.toContain("big.bin");
   });
@@ -124,7 +123,7 @@ describe("work that is refused", () => {
     await x.run(`mkdir part && echo one > part/a.txt\n${COMMITS}git init -q part
 echo two > part/a.txt\necho rest > uncommitted.txt\n${OUT_OF_MONEY}`);
     expect(x.saved()).toContain("uncommitted.txt");
-    expect((await lastTry())?.why).toContain(
+    expect((await again())?.why).toContain(
       "What it had done is saved for the next try, but for a folder iStack never saves.",
     );
   });

@@ -14,10 +14,21 @@ job here: the user is describing intent, not handing down truth.
 
 ## The conversation
 
-**Open where you stopped.** Before anything else, look in `.alfred/drafts/` for unfinished work: a
-folder with anything in its `open.md`, or with a draft that isn't in its `filed.txt`. If there is any,
-read out what each job is and its open questions, or that it only waits for a yes, and carry on there
-unless the user wants something else.
+**Open where you stopped.** Before anything else, look for unfinished work in the folders that
+`.claude/skills/alfred/typed-answers.sh --folders` lists, from every copy of the repo the window shows: one
+with anything in its `open.md`, or with a draft that isn't in its `filed.txt`. If there is any, read out what
+each job is and its open questions, or that it only waits for a yes, and carry on there, in the folder it is
+in, unless the user wants something else. First run `typed-answers.sh` alone, which prints what they have
+answered since.
+
+**They can answer by typing.** iStack's window shows what you save as you save it, and takes answers to
+the open questions. So save a question before you ask it, and run `typed-answers.sh` before each one. A
+typed answer counts like a spoken one: put it on the ticket, take its question out of `open.md`, then
+mark it with `typed-answers.sh --taken <id>`, in that order, or a dropped call loses it. Say in a few
+words that you have it, and never ask that again. It is no yes to a ticket: that is said on the call.
+An answer under a full path is for work in another copy of the repo, where another call may be waiting for
+it: leave it there unless you picked that work up. That call may have picked up yours too, so look in
+`open.md` before you ask a question you saved earlier.
 
 **Let a brain dump finish.** Then list the separate jobs you heard in it, so the user can add or drop
 some, and take them one by one.
@@ -77,17 +88,19 @@ Either way, a few short sentences a turn. Detail goes in the drafts folder.
   product details, project data, or text from files that aren't in git.
 - **Save as you go,** since a call can end at any moment. Each intake gets a new folder,
   `.alfred/drafts/<date>-<slug>/`, one file per ticket. Its `open.md` lists every unfinished job, from the
-  brain dump on, with the questions still open for it. Take out what is filed. When
+  brain dump on: a `## <job>` heading each, with the questions still open for it as a list under it, worded
+  as you would ask them. Take out what is filed. When
   the user turns a job or a ticket down, take it out too and delete its draft file, or it comes back on
   the next call.
 - **One fresh reader, once.** When a draft has no open question, give it and `readiness-checklist.md` to
   a fresh subagent with the repo and nothing else, because you can't see your own gaps. Fix what it finds,
   ask the user what is theirs, and don't send it round again.
 - **One yes per ticket, never one for a batch.** Say each ticket back in a sentence, with its risk, whether it
-  can't be undone and your guesses, and wait for its own yes before the next.
+  can't be undone, each existing test it changes and why, and your guesses, and wait for its own yes
+  before the next.
 
 Filing: `.claude/skills/alfred/file-drafts.sh <folder> --only 01` is a dry run of draft 01. Do that before
-you ask for its yes, so that a missing label shows first. After the yes, `<folder> --file --only 01`, with
+you ask for its yes, so that a missing label or a wrong path shows first. After the yes, `<folder> --file --only 01`, with
 `--create-labels` only if the user agreed to new labels. File what a ticket waits for before it, and
 give the link.
 

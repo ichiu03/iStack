@@ -268,7 +268,7 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     // The settings themselves are pinned in "the worker's sandbox"; here, the run's own paths.
     const db = file("conductor.db");
     const engine = [file("mirrors"), db, `${db}-wal`, `${db}-shm`, file("ledger.jsonl")];
-    engine.push(file("settings"));
+    engine.push(file("settings"), file("conversations"));
     const tmp = join(file("runs"), "owner", "repo", "issue-7-1.tmp");
     const readOnly = [join(file("runs"), "owner", "repo", "issue-7-1.playbooks")];
     const sandbox = sandboxFor(CLONE(), tmp, engine, readOnly);
@@ -373,7 +373,7 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     expect(log).toContain("DENIED: Permission to use Bash has been denied");
     expect(log).toContain("DENIED: Bash curl -s https://example.com\nresult: success");
     const ticket = stored(7);
-    expect(ticket).toMatchObject({ state: "awaiting_approval", route: { effort: "medium" } });
+    expect(ticket).toMatchObject({ state: "approved", route: { effort: "medium" } });
     expect(ticket.route?.reason).toMatch(/^retry after attempt 1 failed: it ended without/);
     expect(ticket.route?.reason).toContain("effort medium (retry, one step up from low)");
     const [row] = await readLedger(file("ledger.jsonl"));
@@ -439,7 +439,7 @@ describe("budgets", RUNS, () => {
     });
     const pids = await w.pids();
     await expect.poll(() => pids.filter(isAlive)).toEqual([]);
-    expect(stored(7).state).toBe("awaiting_approval");
+    expect(stored(7).state).toBe("approved"); // the next try, by itself
   });
 
   it("stops a run past its dollars × hard_multiplier", async () => {
@@ -488,24 +488,25 @@ describe("budgets", RUNS, () => {
     await post(ROUTES.conductorEffort, { repo: FAKE_REPO, number: 7, effort: "high" });
     await approve(7);
     expect(await runToEnd(7)).toMatchObject({ outcome: "failed", effort: "high" });
-    expect(stored(7)).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
+    expect(stored(7)).toMatchObject({ state: "approved", route: { effort: "high" } });
   });
 
-  it("sends a ticket to the user after two failed attempts, labelling its issue", async () => {
-    await w.plan({ 7: ["fail", "fail"] });
+  it("sends a ticket to the user after two failed attempts and a last look, labelling its issue", async () => {
+    await w.plan({ 7: ["fail", "fail", "fail"] });
     await approve(7);
     expect((await runToEnd(7)).reason).toBe("the run ended in an error (error_during_execution)");
-    expect(stored(7)).toMatchObject({ state: "awaiting_approval", route: { effort: "medium" } });
-    expect(ghCalls.some((call) => call[1] === "edit")).toBe(false);
-    await approve(7);
-    const second = await runToEnd(7);
+    expect(stored(7)).toMatchObject({ state: "approved", route: { effort: "medium" } });
+    const second = await runToEnd(7); // covered by the first yes
     expect(second).toMatchObject({
       attempt: 2,
       branch: "istack/7/claude-code/2",
       outcome: "failed",
     });
+    expect(ghCalls.some((call) => call[1] === "edit")).toBe(false);
+    expect(await runToEnd(7)).toMatchObject({ attempt: 3, outcome: "looked" });
     expect((await w.calls()).map((call) => call.args[call.args.indexOf("--effort") + 1])).toEqual([
       "low",
+      "medium",
       "medium",
     ]);
     const ticket = stored(7);
@@ -525,19 +526,18 @@ describe("budgets", RUNS, () => {
     expect((await readLedger(file("ledger.jsonl"))).map((row) => row.kind)).toEqual([
       "attempt",
       "attempt",
+      "attempt",
     ]);
   });
 
   it("counts failures afresh once the user requeues the ticket", async () => {
-    await w.plan({ 7: ["fail", "fail", "fail"] });
+    await w.plan({ 7: ["fail", "fail", "fail", "fail"] });
     await approve(7);
-    await runToEnd(7);
-    await approve(7);
-    await runToEnd(7);
+    for (const _ of ["first", "second", "last look"]) await runToEnd(7);
     await post(ROUTES.conductorRequeue, { repo: FAKE_REPO, number: 7 });
     await approve(7);
     await runToEnd(7);
-    expect(stored(7).state).toBe("awaiting_approval");
+    expect(stored(7).state).toBe("approved"); // a second try, not the user
   });
 });
 
@@ -618,7 +618,7 @@ describe("how a run ends", RUNS, () => {
     expect(attempt.outcome).toBe("unstarted");
     expect(attempt.reason).toMatch(/^couldn't start: git clone failed: .*nowhere\.git/);
     expect(await w.calls()).toEqual([]);
-    expect(stored(7)).toMatchObject({ state: "awaiting_approval", route: { effort: "low" } });
+    expect(stored(7)).toMatchObject({ state: "approved", route: { effort: "low" } });
     expect(await readLedger(file("ledger.jsonl"))).toEqual([]);
   });
 
@@ -629,7 +629,7 @@ describe("how a run ends", RUNS, () => {
     await post(ROUTES.conductorEffort, { repo: FAKE_REPO, number: 7, effort: "medium" });
     await approve(7);
     expect(await runToEnd(7)).toMatchObject({ outcome: "unstarted", effort: "medium" });
-    expect(stored(7)).toMatchObject({ state: "awaiting_approval", route: { effort: "medium" } });
+    expect(stored(7)).toMatchObject({ state: "approved", route: { effort: "medium" } });
   });
 
   it("clears what a crashed engine left at the clone's path before cloning", async () => {

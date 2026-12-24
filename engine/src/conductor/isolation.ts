@@ -225,6 +225,48 @@ export const defaultRules = (clone: Clone, env: NodeJS.ProcessEnv): Promise<stri
   return git(["-C", clone.mirror, ...SAFE, "show", file], hardened(env)).catch(() => null);
 };
 
+/** The default branch's commit, as the mirror has it. */
+export const defaultTip = async (clone: Clone, env: NodeJS.ProcessEnv): Promise<string> =>
+  (
+    await git(
+      ["-C", clone.mirror, ...SAFE, "rev-parse", `refs/heads/${clone.defaultBranch}`],
+      hardened(env),
+    )
+  ).trim();
+
+/** The most of what changed since that a run is told by name. */
+const MOST_NEWS = 40;
+
+/**
+ * What came into the default branch, or onto the commit `to` of another, after the commit `from`: the
+ * changes' titles and the files they touched, the newest first and at most MOST_NEWS of each; "" for
+ * nothing, null when git can't say.
+ */
+export async function changedSince(
+  clone: Clone,
+  from: string,
+  env: NodeJS.ProcessEnv,
+  to?: string,
+): Promise<string | null> {
+  if (!/^[0-9a-f]{40}$/.test(from)) return null;
+  const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
+  try {
+    const tip = to ?? (await defaultTip(clone, env));
+    if (tip === from) return "";
+    await g("merge-base", "--is-ancestor", from, tip);
+    const titles = await g("log", "--first-parent", "--format=%h %s", `${from}..${tip}`);
+    const files = await g("diff", "--name-only", "--no-ext-diff", from, tip);
+    const some = (text: string) => {
+      const lines = text.split("\n").filter(Boolean);
+      const more = lines.length - MOST_NEWS;
+      return [...lines.slice(0, MOST_NEWS), ...(more > 0 ? [`and ${more} more`] : [])].join("\n");
+    };
+    return `Changes:\n${some(titles)}\n\nFiles:\n${some(files)}`;
+  } catch {
+    return null;
+  }
+}
+
 /** Files pnpm reads its packages, settings and code from, in any folder. */
 const PACKAGE_FILE = /^(package\.(json5?|yaml)|pnpm-[^/]*|\.npmrc|\.pnpmfile\.[^/]*)$/i;
 
@@ -302,21 +344,40 @@ async function pinnedPnpm(dir: string): Promise<string> {
     : "pnpm";
 }
 
-/** The run's temp folder: the folders runEnv names, an empty npm config, and `bin/pnpm`. */
+/** `text` as one word of a shell script. */
+const shellWord = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+
+/**
+ * `bin/pnpm` of a temp folder: npm fetches `pinned` and runs it where the caller is. npm itself is
+ * run in `npm`, a folder of the engine's with nothing in it, because it obeys the `.npmrc` of the
+ * folder it runs in (`script-shell` names a program to run) and finds programs in its
+ * `node_modules/.bin`: there, both would be the repo's.
+ */
+const pnpmScript = (npm: string, pinned: string) => `#!/bin/sh
+here=$PWD
+cd ${shellWord(npm)} || exit 1
+exec npm exec --yes --package=${pinned} -- sh -c 'cd "$0" && exec pnpm "$@"' "$here" "$@"
+`;
+
+/**
+ * The run's temp folder: the folders runEnv names, an empty npm config, and `bin/pnpm`, the version
+ * that the package.json in `dir` pins.
+ */
 export async function makeTemp(
   attempt: Pick<Attempt, "log" | "session">,
   dir: string,
   identity: string,
 ): Promise<string> {
   const tmp = runTemp(attempt.log);
-  for (const name of ["", ...RUN_TEMP_DIRS, "bin"]) {
+  for (const name of ["", ...RUN_TEMP_DIRS, "bin", "npm"]) {
     await mkdir(join(tmp, name), { recursive: true, mode: 0o700 });
   }
   await chmod(tmp, 0o700);
   await mkdir(claudeTemp(attempt.session), { mode: 0o700 }); // fails if anything is there
   await writeFile(join(tmp, "npmrc"), "", { mode: 0o600 });
   await writeFile(join(tmp, "gitconfig"), identity, { mode: 0o600 });
-  const pnpm = `#!/bin/sh\nexec npm exec --yes --package=${await pinnedPnpm(dir)} -- pnpm "$@"\n`;
+  await writeFile(join(tmp, "npm", "package.json"), "{}"); // npm looks no further up than this
+  const pnpm = pnpmScript(join(tmp, "npm"), await pinnedPnpm(dir));
   await writeFile(join(tmp, "bin", "pnpm"), pnpm, { mode: 0o755 });
   return tmp;
 }

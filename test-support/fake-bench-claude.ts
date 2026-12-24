@@ -114,6 +114,11 @@ function litter(): number {
   const started = spawnSync(process.execPath, ["-e", start], { cwd, encoding: "utf8" });
   return Number(started.stdout.trim());
 }
+/** The folders its npm noted that it installed in (bench-fake.ts). */
+function installs(): string[] {
+  const notes = join(cwd, "node_modules", ".installed");
+  return existsSync(notes) ? readFileSync(notes, "utf8").split("\n").filter(Boolean) : [];
+}
 const littered = behaviour === "litter" ? litter() : null;
 appendFileSync(
   env.FAKE_BENCH_CALLS ?? "",
@@ -130,6 +135,7 @@ appendFileSync(
     probe: probed,
     litter: littered,
     packages: existsSync(join(cwd, "node_modules")),
+    installs: installs(),
   })}\n`,
 );
 

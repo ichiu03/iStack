@@ -1,0 +1,57 @@
+name: Mac lock
+
+# The lock around a pull request that is tried exists only on a Mac (engine/src/try/lock.ts). On
+# changes to it, or to what runs behind it: its tests, then one press of "Try it" that installs,
+# builds and opens a version behind it. Its own workflow, since GitHub can be short of Macs and no
+# other change should wait for one. No secrets; the job reads the repo and nothing else.
+
+on:
+  pull_request:
+    paths:
+      - engine/src/try/**
+      - engine/src/conductor/claude-adapter.ts
+      - engine/src/conductor/isolation.ts
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - engine/test/try*.ts
+      - engine/test/conductor-preinstall.test.ts
+      - e2e/try-it.spec.ts
+      - test-support/practice.ts
+      - test-support/try-world.ts
+      - .github/workflows/mac-lock.yml
+
+permissions:
+  contents: read
+
+jobs:
+  mac-lock:
+    # The rules belong to the system's version: the newest, and the one before it.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm vitest run engine/test/try-lock.test.ts engine/test/try-left.test.ts engine/test/try.test.ts engine/test/conductor-preinstall.test.ts
+      - run: pnpm build
+        if: always()
+      - run: pnpm playwright test e2e/try-it.spec.ts --grep "one press"
+        if: always()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mac-lock-results-${{ matrix.os }}
+          path: test-results/
+          if-no-files-found: ignore

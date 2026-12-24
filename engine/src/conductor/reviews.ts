@@ -8,16 +8,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Attempt, EvidencePage, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import { type ReviewSettings, readReviewSettings, reviewBudget } from "../registry.ts";
+import {
+  type ReviewSettings,
+  readReviewSettings,
+  readRunLimits,
+  reviewBudget,
+} from "../registry.ts";
 import { markStale, postReview } from "../review/comment.ts";
 import { doneCheck } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
+import type { ReviewResult } from "../review/result.ts";
 import { readNames } from "../settings.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { startLimits } from "./dispatch.ts";
+import { testsNote } from "./okayed-tests.ts";
+import { noteUpdate, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
 import { cantBeUndone } from "./risk.ts";
@@ -62,11 +70,14 @@ interface Watched {
 
 type Finished = Exclude<Judged, string | { broken: string }>;
 
+/** What a verdict is acted on with, before the PR is asked whether it waits for the user. */
+type Context = Omit<VerdictContext, "held">;
+
 /** A review about to start: what it needs besides the store. */
 interface Claimed extends Watched {
   review: NewReview;
   settings: ReviewSettings;
-  context: VerdictContext;
+  context: Context;
   /** CI's result on the commit: no reviewer runs on red. */
   ci: "green" | "red";
   reviewer: Reviewer;
@@ -388,23 +399,53 @@ export class Reviews {
   /** This head has its verdict: `ship` gets its done check, any other still has to move the ticket. */
   async #judgedAlready(ticket: RoutedTicket, last: Review): Promise<void> {
     if (last.verdict === "ship") return this.#checkDone(last);
-    const context = await this.#verdictContext();
+    const held = await this.#held(last, last.result);
+    const context = { ...(await this.#verdictContext()), held };
     this.#withStore((store) =>
       store.transaction(() => {
-        const now = store.ticket(ticket.repo, ticket.number);
+        const now = store.routedTicket(ticket.repo, ticket.number);
         if (now?.state !== "in_review" || !last.result) return;
-        applyVerdict(store, now, { pr: last.pr, result: last.result }, context);
+        applyVerdict(store, now, { ...last, result: last.result }, context);
       }),
     );
   }
 
-  async #verdictContext(): Promise<VerdictContext> {
+  async #verdictContext(): Promise<Omit<VerdictContext, "held">> {
     const { registryFile, settingsFile } = this.#deps.runner.deps;
-    const [input, settings] = await Promise.all([
+    const [input, settings, limits] = await Promise.all([
       routingInput(registryFile, settingsFile, this.#deps.runner.agents),
       readReviewSettings(registryFile),
+      readRunLimits(registryFile),
     ]);
-    return { input, most: settings.max_review_rounds, now: this.#now() };
+    const [most, tries] = [settings.max_review_rounds, limits.max_failed_attempts];
+    return { input, most, tries, now: this.#now() };
+  }
+
+  /**
+   * Why a fix of the PR waits for the user (prWaits), asked only for a verdict that wants one, so the
+   * window says it at once. Null too when GitHub can't say: the fix's start asks it again (launch.ts),
+   * and never goes on without an answer.
+   */
+  async #held(review: NewReview | Review, result: ReviewResult | null): Promise<string | null> {
+    if (result?.verdict !== "fix") return null;
+    const store = openStore(this.#deps.runner.deps.storeFile);
+    try {
+      return await prWaits(store, this.#gh, review, review.pr);
+    } catch {
+      return null;
+    } finally {
+      store.close();
+    }
+  }
+
+  /** Settles whose commit the PR's head is, before its verdict counts as a try of the agent's. */
+  async #noteUpdate(ticket: TicketKey, head: string): Promise<void> {
+    const store = openStore(this.#deps.runner.deps.storeFile);
+    try {
+      await noteUpdate(store, this.#gh, ticket, head);
+    } finally {
+      store.close();
+    }
   }
 
   /** After `ship`: the done check, stored; again every `recheckMs` while it says not done. */
@@ -417,7 +458,8 @@ export class Reviews {
     const store = openStore(this.#deps.runner.deps.storeFile);
     try {
       const page = await evidence(store, this.#gh, repo, pr);
-      const notes = [...page.reasons, ...page.flags];
+      const tests = await testsNote(store, this.#gh, review, page);
+      const notes = [...page.reasons, ...page.flags, ...tests];
       store.setReviewDone(review, page.done, notes, now.toISOString());
     } finally {
       store.close();
@@ -479,6 +521,7 @@ export class Reviews {
     const ci = green ? "green" : "red";
     const asked = green ? this.#toAsk(settings.adapter) : { reviewer: NONE, trial: false };
     if (!asked || this.#running.size >= settings.concurrency) return;
+    await this.#noteUpdate(watched.ticket, pr.headRefOid);
     const [owner, context, { names }] = await Promise.all([
       this.#deps.runner.owner(),
       this.#verdictContext(),
@@ -573,7 +616,7 @@ export class Reviews {
   }
 
   /** Ends a head's review as `error`, with no more runs, after too many that came to nothing. */
-  #gaveUp(review: NewReview, context: VerdictContext): boolean {
+  #gaveUp(review: NewReview, context: Context): boolean {
     const had = this.#withStore((store) => store.review(review));
     if (!had || had.verdict) return false;
     const { failures, stops } = had;
@@ -586,7 +629,7 @@ export class Reviews {
     this.#withStore((store) => {
       if (claimReview(store, review, FREE, this.#now()) !== "claimed") return;
       const end = failedReview(review, why);
-      store.transaction(() => this.#record(store, review, end, 0, context));
+      store.transaction(() => this.#record(store, review, end, 0, { ...context, held: null }));
     });
     return true;
   }
@@ -602,9 +645,9 @@ export class Reviews {
     const now = this.#now();
     const end = { result, comment, usd, ended_at: now.toISOString() };
     if (!store.endReview(review, end)) return false;
-    const ticket = store.ticket(review.repo, review.number);
+    const ticket = store.routedTicket(review.repo, review.number);
     if (ticket?.state === "in_review") {
-      applyVerdict(store, ticket, { pr: review.pr, result }, { ...context, now });
+      applyVerdict(store, ticket, { ...review, result }, { ...context, now });
     }
     return true;
   }
@@ -686,11 +729,12 @@ export class Reviews {
     const { review, context, trial } = claimed;
     const systemic = this.#systemic(claimed, judged, bill);
     if (systemic) return this.#broke(review, systemic, bill);
+    const held = await this.#held(review, judged.result);
     const kept = this.#withStore((store) =>
       store.transaction(() => {
         const works = trial && bill.ran && judged.result.verdict !== "error";
         if (works) store.resumeReviews(review.repo);
-        return this.#record(store, review, judged, bill.usd, context);
+        return this.#record(store, review, judged, bill.usd, { ...context, held });
       }),
     );
     if (!kept) return;

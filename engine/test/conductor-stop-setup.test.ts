@@ -3,9 +3,9 @@
 // GitHub, `claude`, `npm` and the reviewer are fakes (test-support/review-world.ts).
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import {
   answer,
@@ -48,7 +48,7 @@ beforeEach(async () => {
   await w.sync();
   expect(await w.run()).toEqual([200, 200]);
   await w.review();
-  expect(w.ticket().state).toBe("awaiting_approval");
+  expect(w.ticket().state).toBe("approved"); // the fix goes on by itself
   reviewed = w.github.head;
   go = await fixClaude(w, FIXED, true);
 }, 60_000);
@@ -60,9 +60,8 @@ afterEach(async () => {
 const appears = (name: string) =>
   expect.poll(() => existsSync(w.file(name)), { timeout: 30_000 }).toBe(true);
 
-/** Approves the fix and starts its run: answered once claude works, or won't. */
+/** Starts the fix's run: answered once claude works, or won't. */
 async function startFix() {
-  await w.approve();
   expect((await w.dispatch()).status).toBe(200);
 }
 
@@ -124,9 +123,13 @@ describe("the user's Stop on a run that fixes a pull request", { timeout: 60_000
   });
 
   it("while its packages install ends the install, and claude never starts", async () => {
-    await npm(`echo > '${w.file("installing")}'\nsleep 60`);
+    // On a Mac an install can write only in the run's own folders (try/lock.ts), so it says so there.
+    await npm('echo > "$HOME/installing"\nsleep 60');
     const starting = startFix();
-    await appears("installing");
+    await vi.waitFor(async () => {
+      const runs = await readdir(w.file("runs"), { recursive: true });
+      expect(runs.some((name) => name.endsWith(".tmp/installing"))).toBe(true);
+    }, 20_000);
     expect((await w.post(ROUTES.conductorStop, w.key)).status).toBe(200);
     await starting;
     expect(existsSync(w.file("started"))).toBe(false);

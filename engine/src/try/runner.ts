@@ -1,0 +1,123 @@
+// Trying a pull request from the window: the same command as by hand (cli.ts) as a program of its own,
+// one at a time. What it prints is what the user reads while they wait, and why it failed when it
+// did. The engine never runs the pull request's code itself.
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
+import { extname, join } from "node:path";
+import { createInterface } from "node:readline";
+import type { TryState } from "../api.ts";
+import { Refusal } from "../conductor/store.ts";
+import { plain } from "../review/plain.ts";
+import { CLOSING, DELETED, LEFT, OPENED } from "./cli.ts";
+
+/** This engine's own build of the command, beside this file. */
+const COMMAND = join(import.meta.dirname, `cli${extname(import.meta.filename)}`);
+
+export interface TryOptions {
+  env: NodeJS.ProcessEnv;
+  /** What is run with `--pr <n> --head <commit>`, when it isn't COMMAND. */
+  command?: string;
+}
+
+/** Of what the command prints, what says how far it is. The rest is for a terminal. */
+const PROGRESS = /^(?:Copying|Installing|Building) /;
+
+const OVER: TryState["phase"][] = ["closed", "left", "failed"];
+
+/** One run of the command: the state it is in, and its end. */
+class Try {
+  readonly state: TryState;
+  readonly #child: ChildProcess;
+  readonly ended: Promise<unknown>;
+  #why: string[] = [];
+  #stopped = false;
+
+  constructor(pr: number, head: string, { env, command = COMMAND }: TryOptions) {
+    this.state = { pr, phase: "preparing", says: "Asking GitHub about its pull request …" };
+    // Under Electron this keeps the engine's own ELECTRON_RUN_AS_NODE, which makes it a node.
+    this.#child = spawn(process.execPath, [command, "--pr", String(pr), "--head", head], {
+      ...{ env, stdio: ["ignore", "pipe", "pipe"] },
+    });
+    const { stdout, stderr } = this.#child;
+    if (stdout) createInterface({ input: stdout }).on("line", (line) => this.#hear(line));
+    if (stderr) createInterface({ input: stderr }).on("line", (line) => this.#why.push(line));
+    this.ended = once(this.#child, "close").then(
+      ([code]) => this.#end(code),
+      (error: Error) => this.#fail(error.message),
+    );
+  }
+
+  get over(): boolean {
+    return OVER.includes(this.state.phase);
+  }
+
+  #set(phase: TryState["phase"], says: string): void {
+    Object.assign(this.state, { phase, says: plain(says) });
+  }
+
+  #hear(line: string): void {
+    if (line.startsWith(OPENED)) this.#set("open", line);
+    else if (line.startsWith(CLOSING)) this.#set("stopping", line);
+    else if (PROGRESS.test(line)) this.#set("preparing", line);
+  }
+
+  #end(code: number | null): void {
+    const why = this.#why.filter((line) => line.trim()).join(" ");
+    // Stopped before it had made a copy (no code: the signal ended it), or once it has deleted it.
+    const stopped = this.#stopped && (code === null || why.includes(DELETED));
+    if (code === 0 || stopped) this.#set("closed", "It is closed, and its copy is deleted.");
+    else if (why.startsWith(LEFT)) this.#set("left", why);
+    else this.#fail(why);
+  }
+
+  #fail(why: string): void {
+    this.#set("failed", why || "It stopped without saying why.");
+  }
+
+  /** Asks it to end; `ended` settles once it has, and has deleted the copy. */
+  stop(): void {
+    this.#stopped = true;
+    this.#set("stopping", `${CLOSING} (this can take 20 seconds) …`);
+    this.#child.kill("SIGTERM");
+  }
+}
+
+/** The pull request being tried from the window, if any. */
+export class Tries {
+  readonly #options: TryOptions;
+  #last: Try | null = null;
+  #closed = false;
+
+  constructor(options: TryOptions) {
+    this.#options = options;
+  }
+
+  get state(): TryState | undefined {
+    return this.#last?.state;
+  }
+
+  /** Runs PR `pr` as it is at commit `head`, the one the user looked at, and no other. */
+  start(pr: number, head: string): TryState {
+    if (this.#closed) throw new Refusal(503, "iStack is closing");
+    if (this.#last && !this.#last.over) {
+      const { state } = this.#last;
+      throw new Refusal(409, `pull request #${state.pr} is being tried now; close that one first`);
+    }
+    this.#last = new Try(pr, head, this.#options);
+    return this.#last.state;
+  }
+
+  stop(): TryState {
+    if (!this.#last || this.#last.over) throw new Refusal(409, "nothing is being tried now");
+    this.#last.stop();
+    return this.#last.state;
+  }
+
+  /** As the engine ends: closes what is open, and waits until its copy is gone. */
+  async close(): Promise<void> {
+    this.#closed = true;
+    if (!this.#last || this.#last.over) return;
+    this.#last.stop();
+    await this.#last.ended;
+  }
+}

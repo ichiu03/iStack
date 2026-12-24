@@ -12,9 +12,11 @@ import { finished } from "./core-finished.ts";
 import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { hasNews, reportPanelView } from "./core-report-view.ts";
+import { results, seeView } from "./core-see.ts";
 import { buttons, reasonOf, stand } from "./core-stand.ts";
-import { idOf, type ProofRead, proofOf, type State } from "./core-state.ts";
+import { idOf, isFinished, type ProofRead, proofOf, type State } from "./core-state.ts";
 import { agentsOn, atWork } from "./core-tags.ts";
+import { testsView } from "./named-tests.ts";
 import type { Card, DoneRow, Group, TicketView, View, WhyView } from "./view.ts";
 
 /** The categories in order, with their labels. */
@@ -90,10 +92,11 @@ function proofRow(read: ProofRead | null, id: string): DoneRow["proof"] {
 
 function doneRows(ticket: BoardTicket, state: State): DoneRow[] {
   const read = proofOf(state, ticket);
-  const ready = ticket.category === "ready";
+  const over = isFinished(ticket);
   return ticket.brief.done.map(({ id, text, check }: DoneItem) => {
-    const proof = !ready ? null : ticket.pr ? proofRow(read, id) : verdict(undefined);
-    return { id, text, check, proof };
+    const proof = !over ? null : ticket.pr ? proofRow(read, id) : verdict(undefined);
+    const found = over && read?.page?.criteria.find((one) => one.id === id);
+    return { id, text, check, proof, ...(found && { results: results(found, state) }) };
   });
 }
 
@@ -126,17 +129,33 @@ function ticketView(ticket: BoardTicket, state: State, now: number): TicketView 
   return {
     ...{ id: idOf(ticket), number: `#${ticket.number}`, title: ticket.title },
     ...{ category: ticket.category, where: LABELS[ticket.category], goal, reasoning },
-    ...{ done: doneRows(ticket, state), text },
+    ...{ done: doneRows(ticket, state), ...testsView(ticket), text },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
+    see: seeView(ticket, state),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     decisions: decisionsOf(ticket),
     ...{ spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
   };
 }
 
+/** That private conversations no longer needed are still on this Mac. */
+function leftNotice({ board }: State) {
+  const whose = board?.left_conversations?.map((number) => `#${number}`).join(", ");
+  if (!whose) return null;
+  const text = `iStack couldn't delete the saved conversation of ${whose}, which is private and no longer needed. It is only on this Mac, and iStack keeps trying.`;
+  return { kind: "left" as const, notice: { text, tone: "error" as const, action: null } };
+}
+
+/** That there is a report the user hasn't read. */
+function newsNotice(state: State) {
+  if (!hasNews(state)) return null;
+  const text = "There is a new report of what you missed.";
+  return { kind: "report" as const, notice: { text, tone: "info" as const, action: "Read it" } };
+}
+
 /** The one notice shown, worst first, and which it is, so the core knows what its button does. */
 export function noticeOf(state: State): {
-  kind: "failed" | "proof" | "sync" | "paused" | "report" | "off";
+  kind: "failed" | "proof" | "sync" | "paused" | "left" | "report" | "off";
   notice: View["notice"];
 } | null {
   const ticket = selectedTicket(state);
@@ -158,12 +177,12 @@ export function noticeOf(state: State): {
     const text = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
     return { kind: "paused", notice: error(text, "Resume") };
   }
-  if (hasNews(state)) {
-    const text = "There is a new report of what you missed.";
-    return { kind: "report", notice: { text, tone: "info", action: "Read it" } };
-  }
-  if (!because) return null;
-  return { kind: "off", notice: error(`Automatic reviews are off: ${because}`, null) };
+  const off = `Automatic reviews are off: ${because}`;
+  return (
+    leftNotice(state) ??
+    newsNotice(state) ??
+    (because ? { kind: "off", notice: error(off, null) } : null)
+  );
 }
 
 /** The engine's status; else, until the first check of GitHub ends, that an empty board may be early. */

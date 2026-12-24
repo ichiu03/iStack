@@ -7,6 +7,7 @@ import type { Category } from "../../../engine/src/api.ts";
 import { type Child, h, type VNode } from "../window/h.ts";
 import type { Act, Card, Group, LookModule, Panel, View } from "../window/view.ts";
 import { IDS } from "../window/view.ts";
+import { callCard } from "./call-parts.ts";
 import { groupHeading } from "./group-parts.ts";
 import { drawBar, drawPanel } from "./kitchen-panels.ts";
 import { art, button } from "./kitchen-parts.ts";
@@ -29,6 +30,7 @@ export const kitchen: LookModule = {
           drawRail(view, act),
           drawTicket(view, act),
           drawStations(view, act),
+          !BOARDS.has(view.panel) && callCard(view.call, act, "k-soft"),
           drawPanel(view, act),
         ),
         drawBar(view, act),

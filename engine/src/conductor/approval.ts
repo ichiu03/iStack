@@ -14,7 +14,8 @@ import {
   UNDO_MS,
   type WaitingTicket,
 } from "../api.ts";
-import { explainRoute, type RoutingInput } from "./route.ts";
+import { isAgain } from "./again.ts";
+import { explainRoute, type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
 import { fixesAsked } from "./verdict.ts";
 
@@ -121,9 +122,9 @@ function approvalRefusal(
 /**
  * Approves a waiting ticket as the user saw it (`version`, from the queue: its route and its
  * issue's body), if its agent can still take work and its issue is still open. Notes the body
- * approved, so a run refuses an issue edited since. With `start`, also queues its run for when the
- * undo time is up (starts.ts), and answers that start; without, nothing runs it until the user
- * presses Run.
+ * approved, so a run refuses an issue edited since, and the yes, which covers its next tries
+ * (again.ts). With `start`, also queues its run for when the undo time is up (starts.ts), and answers
+ * that start; without, nothing runs it until the user presses Run.
  */
 export const approve = (
   store: TicketStore,
@@ -139,15 +140,45 @@ export const approve = (
     if (refused) throw new Refusal(409, `ticket ${key.repo}#${key.number}'s ${refused}`);
     store.approveBody(key.repo, key.number);
     store.setState(key.repo, key.number, "approved", now);
+    store.keepYes(key);
     if (start) store.queueStart({ ...key, id: randomUUID(), due_at: at });
   });
   return start ? { ...approved, start: { state: "undo", at, why: null } } : approved;
 };
 
-/** Moves an approved ticket back to waiting, its route as it was and any start of it cancelled. */
+/**
+ * Moves an approved ticket back to waiting, its route as it was and any start of it cancelled, also one
+ * that iStack queued by itself: the yes is taken back, and it says again why it waited for that yes. One whose tries are used up, and that only waits
+ * for its last look, goes to the user, as it would after that.
+ */
 export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
-  onTicket(store, key, "approved", "only an approved ticket can be un-approved", () => {
-    store.setState(key.repo, key.number, "awaiting_approval", now);
+  onTicket(store, key, "approved", "only an approved ticket can be un-approved", (ticket) =>
+    takeBack(store, ticket, now),
+  );
+
+function takeBack(store: TicketStore, ticket: RoutedTicket, now: Date): void {
+  const { repo, number } = ticket;
+  const look = store.lastLook(repo, number);
+  const used = isAgain(store, ticket);
+  store.setState(repo, number, "awaiting_approval", now);
+  if (used) store.dropYes(ticket);
+  else store.undoYes(ticket);
+  if (look) toUser(store, ticket, look.why, now);
+}
+
+/**
+ * The user's Stop, in one step, so that no next try is queued between the look and the act: the yes is
+ * taken back, and with it the next try iStack queued by itself. Answers the ticket: one still `running`
+ * has a run to stop.
+ */
+export const stopTicket = (store: TicketStore, { repo, number }: TicketKey, now: Date) =>
+  store.transaction(() => {
+    const ticket = store.routedTicket(repo, number);
+    if (!ticket) throw new Refusal(404, `no ticket ${repo}#${number}`);
+    if (ticket.state === "running") store.dropYes(ticket);
+    else if (ticket.state === "approved" && isAgain(store, ticket)) takeBack(store, ticket, now);
+    else throw new Refusal(409, "no work is going on it now");
+    return store.routedTicket(repo, number) as RoutedTicket;
   });
 
 /** The model id of `agent`'s `model`, if the user may reassign a ticket to it. */
