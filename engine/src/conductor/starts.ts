@@ -22,6 +22,8 @@ export interface StartsDeps extends Workers {
 const POLL_MS = 1_000;
 /** How long after a failure, such as gh being offline, a start is tried again. */
 const RETRY_MS = 30_000;
+/** How often it looks for what an engine that is gone left, and for conversations no longer needed. */
+const TIDY_MS = 30_000;
 /** How many starts are tried aside at once: each asks GitHub, in processes of its own. */
 const MOST_ASIDE = 4;
 
@@ -47,6 +49,8 @@ export class Starts {
   readonly #turns: (() => void)[] = [];
   /** When to try each start that failed again, by its id. */
   readonly #later = new Map<string, number>();
+  /** When it last tidied. */
+  #tidied = Number.NEGATIVE_INFINITY;
   /** The last failure of a whole look, so one that keeps failing is logged once. */
   #said = "";
   #loop: Promise<void> = Promise.resolve();
@@ -74,6 +78,7 @@ export class Starts {
 
   /** One look at the starts that are due, first come first. Never throws. */
   async poll(): Promise<void> {
+    this.#tidy();
     try {
       const store = openStore(this.#deps.runner.deps.storeFile);
       try {
@@ -89,6 +94,18 @@ export class Starts {
     } catch (error) {
       this.#say((error as Error).message);
     }
+  }
+
+  /**
+   * Now and then, and without holding up a start: a run whose engine is gone is taken over by any
+   * engine still here, so its ticket goes on; and the conversations of tickets that are over go.
+   */
+  #tidy(): void {
+    const { runner } = this.#deps;
+    const now = runner.now().getTime();
+    if (now - this.#tidied < TIDY_MS) return;
+    this.#tidied = now;
+    this.#track(runner.recover().then(() => runner.dropConversations()));
   }
 
   #say(what: string): void {

@@ -1,4 +1,5 @@
-// A run that failed says so and is tried again with one press, and one that is going can be stopped,
+// A run that failed is tried again by itself, says why once it has failed twice, and is then tried again
+// with one press; and one that is going can be stopped,
 // with a real process behind it. In every look, at 1100×720.
 import type { Look } from "../engine/src/api.ts";
 import { isAlive } from "../test-support/alive.ts";
@@ -35,17 +36,38 @@ const attempts = (s: Shown) => s.store((store) => store.attempts(REPO, 21));
 
 for (const look of LOOKS) {
   test.describe(look, () => {
-    test("a failed run says so, why and what it cost, and is tried again by one press", async ({
+    test("a failed run is tried again by itself, saying who, which try and why", async ({
       open,
     }) => {
       const s = await openWith(open, look, "denied", "slow");
       await approve(s);
-      await expect(s.cardIn("needs_yes", 21)).toContainText("Failed once", { timeout: 40_000 });
+      await expect(s.cardIn("working", 21)).toContainText("Try 2 of 2", { timeout: 40_000 });
       await expect(s.by(IDS.because)).toHaveText(
-        /^Failed once\. It tried something it isn't allowed to do\. It cost \$0\.0\d\.$/,
+        "Try 2 of 2. The same agent is fixing its own work. It tried something it isn't allowed to do.",
+        { timeout: 40_000 },
       );
+      await expect(box(s)).toHaveClass(/calm/); // nothing for the user to do
+      await readable(s, "again");
+      await s.action("stop").click();
+      await expect(s.cardIn("needs_yes", 21)).toContainText("You stopped it", { timeout: 30_000 });
+      expect(attempts(s)).toMatchObject([{ outcome: "failed" }, { outcome: "stopped" }]);
+      expect(s.store((store) => store.start(REPO, 21))).toBeUndefined();
+    });
+
+    test("one that failed twice comes back with why and its cost, and is tried again by one press", async ({
+      open,
+    }) => {
+      const s = await openWith(open, look, "denied", "denied", "denied");
+      await approve(s);
+      const denied = "It tried something it isn't allowed to do\\.";
+      await expect(s.by(IDS.because)).toHaveText(
+        new RegExp(
+          `^It failed twice, so it came back to you\\. Try 1: ${denied} Try 2: ${denied} Its agent couldn't say what they took for granted\\. The last one cost \\$0\\.0\\d\\.$`,
+        ),
+        { timeout: 90_000 },
+      );
+      expect(attempts(s).map(({ outcome }) => outcome)).toEqual(["failed", "failed", "looked"]);
       await expect(box(s)).not.toHaveClass(/calm/);
-      await expect(s.action("approve")).toContainText("Try again");
       await expect(s.by(IDS.openLog)).toBeInViewport({ ratio: 0.99 });
       await readable(s, "failed");
       await s.by(IDS.openLog).click();
@@ -53,10 +75,9 @@ for (const look of LOOKS) {
       await s.page.keyboard.press("Escape");
       await expect(s.by(IDS.openLog)).toBeFocused();
 
-      await approve(s); // Try again has the undo that Approve has
-      await s.action("undo").click();
-      await expect(s.action("approve")).toContainText("Try again");
-      expect(attempts(s)).toHaveLength(1);
+      await s.action("tryAgain").click();
+      await expect(s.action("approve")).toBeVisible();
+      expect(attempts(s)).toHaveLength(3);
     });
 
     test("Stop ends a run and everything it started, and it doesn't start again by itself", async ({
