@@ -698,3 +698,5 @@ change 4.2; those stay as built until their replacement is in.
   since, read from one answer of GitHub's.
 - 2026-12-24: Bigger tickets (10.3, #159) came back too: a round that only adds missing proof may now hand in without a new commit, and
   iStack itself checks that a file named as proof was kept. The review page (10.7) is built and joins #149 first.
+- 2026-12-24: #161 is in: every worker runs on the whole of pstack, and its helpers write code (10.12). 52 of 75. Its two runs on the newest
+  macOS never got a machine; the same ones passed on the version before.
