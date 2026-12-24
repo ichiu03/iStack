@@ -63,6 +63,7 @@ case "$1 $2" in
     mv '${file("world.tmp")}' '${file("world.json")}'
     echo $$ > '${file("pid.tmp")}'; mv '${file("pid.tmp")}' '${file("gh.pid")}'; exec sleep 600 ;;
   "api repos/${repo}") echo main ;;
+  "api repos/${repo}/compare/"*) echo '{"files":[]}' ;;
   "api --paginate") case "$*" in
     */pulls/${PR}/files*) echo '[[{"filename":"README.md","status":"modified"}]]' ;;
     */issues/${PR}/events*) echo '[[]]' ;;
