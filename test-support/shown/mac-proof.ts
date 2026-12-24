@@ -58,14 +58,14 @@ const words = [".claude/skills/verify-istack/prove.ts", "by-itself", "old-steps.
 const how = { stdio: "ignore", timeout: 90_000, killSignal: "SIGKILL" };
 console.log("it ended with", spawnSync("node", words, how).status);`;
 const calls: ToolCall[] = [
-  bash(`${tool} old-app --at HEAD ${steps.replace("steps", "old-steps")}`),
+  bash(`${tool} old-app --at HEAD "${steps.replace("steps", "old-steps")}"`),
   // Before the change, whose hunt would write over what it finds from the desk.
-  bash(`node ${join(W.outbox(log), "by-itself.mjs")}`),
+  bash(`node "${join(W.outbox(log), "by-itself.mjs")}"`),
   { name: "Read", input: { file_path: main, limit: 60 } },
   { name: "Edit", input: { file_path: main, old_string: line, new_string: hunts } },
   { name: "Write", input: { file_path: steps, content: does } },
-  bash(`${tool} approve ${steps}`),
-  bash(`${tool} command --run node ${join(W.outbox(log), "sum.mjs")}`),
+  bash(`${tool} approve "${steps}"`),
+  bash(`${tool} command --run node "${join(W.outbox(log), "sum.mjs")}"`),
 ];
 writeFileSync(steps.replace("steps", "old-steps"), "see card:901\n");
 writeFileSync(join(W.outbox(log), "sum.mjs"), "console.log(6 * 7);\n");
