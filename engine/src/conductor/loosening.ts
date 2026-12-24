@@ -99,7 +99,7 @@ export function needsSignOff(
 }
 
 /** The same for the report: one line for each, and its agent's reason. */
-export const loosenedNotes = ({ loosened }: EvidencePage): string[] => [
+export const loosenedNotes = ({ loosened }: Pick<EvidencePage, "loosened">): string[] => [
   ...(loosened?.checks ?? []).map(
     ({ check, file, before, after }) =>
       `It loosens, or may loosen, ${check} in ${file}: it was ${before}, now ${after}.`,

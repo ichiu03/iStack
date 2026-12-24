@@ -93,7 +93,8 @@ describe("a check that is switched off on GitHub", FLOW, () => {
     expect((await checksOff())?.off).toEqual([{ what: NOT_REQUIRED, since }]); // when it noticed
     const [waiting] = (await m.catchUp()).waiting;
     expect(waiting).toMatchObject({
-      ...{ number: TICKET, merging: false },
+      number: TICKET,
+      recommended: { pick: "Don't merge it yet." }, // nor by the user's own hand
       not_merged: `Not merged: ${holds(NOT_REQUIRED)}.`,
     });
 

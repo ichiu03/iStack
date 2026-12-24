@@ -17,7 +17,15 @@ export const HEAD = "a".repeat(40);
 
 export interface PrWorld {
   repo: string;
-  pr: { number: number; title: string; body: string; headRefOid: string; closes: string[] };
+  /** `merge` is what `gh pr view` says of merging it, for a test that has that read (merges.ts). */
+  pr: {
+    number: number;
+    title: string;
+    body: string;
+    headRefOid: string;
+    closes: string[];
+    merge?: object;
+  };
   issues: { number: number; title: string; body: string }[];
   runs: Run[];
   jobs: Record<string, Job[]>;
@@ -25,7 +33,7 @@ export interface PrWorld {
   comments: IssueComment[];
   files: string[];
   artifact: { id: number; files: string[]; size_in_bytes?: number } | null;
-  /** The files the PR changes, as GitHub lists them; none when left out. */
+  /** The files the PR changes, as GitHub lists them; its README when left out. */
   changed?: object[];
   /** What GitHub says of its checks, where it isn't that all are on (github-switches.ts). */
   switches?: Partial<Pick<Switches, "required" | "workflows">>;
@@ -117,6 +125,8 @@ function closing(world: PrWorld) {
 }
 
 /** The endpoints answered, each with its answer from the world and the endpoint's match. */
+const README = { filename: "README.md", status: "modified", patch: "+ x" };
+
 const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][] = [
   [
     /^actions\/runs\?head_sha=(\w+)/,
@@ -133,7 +143,9 @@ const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][]
   ],
   [/^commits\/\w+\/status$/, (world) => ({ statuses: world.statuses })],
   [/^issues\/\d+\/comments/, (world) => [world.comments]],
-  [/^pulls\/\d+\/files/, (world) => [world.changed ?? []]],
+  // What the PR changes, and that its base has gained nothing since (conductor/clashes.ts).
+  [/^pulls\/\d+\/files/, (world) => [world.changed ?? [README]]],
+  [/^compare\/\w+\.\.\.main$/, () => ({ files: [] })],
   [
     /^git\/trees\/\w+\?recursive=1$/,
     (world) => ({ tree: world.files.map((path) => ({ path, type: "blob" })), truncated: false }),
@@ -162,7 +174,8 @@ async function download(world: PrWorld, args: string[]): Promise<string> {
 
 function view(world: PrWorld, kind: string, number: number): unknown {
   if (kind === "pr" && number === world.pr.number) {
-    return { ...world.pr, closingIssuesReferences: closing(world) };
+    const { merge, ...pr } = world.pr;
+    return { ...pr, closingIssuesReferences: closing(world), ...merge };
   }
   const found = kind === "issue" && world.issues.find((one) => one.number === number);
   if (found) return found;
@@ -173,7 +186,7 @@ function view(world: PrWorld, kind: string, number: number): unknown {
 
 /** `gh api <endpoint>`, refused unless the endpoint names the world's repo. */
 function answerApi(world: PrWorld, args: string[]): string {
-  if (args.includes(".default_branch")) return "main\n";
+  if (args.join(" ") === `api repos/${world.repo} --jq .default_branch`) return "main\n";
   const endpoint = args.at(-1) ?? "";
   const prefix = `repos/${world.repo}/`;
   if (!endpoint.startsWith(prefix)) throw new Error(`gh api on another repo: ${endpoint}`);

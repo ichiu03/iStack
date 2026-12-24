@@ -68,7 +68,7 @@ describe("what a file takes from another", () => {
     const own = '(await import("node:fs")).rm; const p = {}; p.tax;';
     const from = 'const q = await import("./x.ts"); q.tax;';
     expect(new Set(taken(`${own} ${from}`))).toEqual(
-      new Set(["./x.ts null ./x.ts", "./x.ts tax q.tax"]),
+      new Set(["./x.ts null ./x.ts", "./x.ts null q", "./x.ts tax q.tax"]),
     );
   });
 });

@@ -106,6 +106,9 @@ describe("a PR that loosens a check", FLOW, () => {
     await m.set("off");
     m.userApproves();
     const [waiting] = (await m.catchUp()).waiting;
+    expect(waiting?.recommended).toMatchObject({
+      ...{ pick: null, why: expect.stringMatching(/^It loosens, or may loosen/) },
+    });
     expect(waiting?.notes).toContain(
       "It loosens, or may loosen, the code style check (maxAllowedComplexity) in biome.json: it was 10, now 15.",
     );
