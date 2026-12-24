@@ -180,6 +180,9 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
   return [shown];
 }
 
+/** The board without what of it waits for the user, which takes more than the store (page.ts). */
+export type BoardTickets = Omit<Board, "waiting" | "ready">;
+
 /** The repo's board as the store has it at `now`; `registryFile` says whether reviews are on. */
 export async function readBoard(
   store: TicketStore,
@@ -187,7 +190,7 @@ export async function readBoard(
   input: RoutingInput,
   registryFile: string,
   now: Date,
-): Promise<Board> {
+): Promise<BoardTickets> {
   const all = store.routedTickets().filter((ticket) => ticket.repo === repo);
   const merged = all.filter((ticket) => ticket.state === "merged");
   const last = new Set(

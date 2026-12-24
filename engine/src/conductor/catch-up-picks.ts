@@ -2,7 +2,14 @@
 // over what the engine already knows, no model. Each rule names the fact it goes by. Where nothing
 // known speaks for one answer, there is no pick, and it says so. See docs/architecture.md, "Catch-up
 // report".
-import type { BoardTicket, CatchUpPick, CatchUpWaiting, GithubStatus, LastTry } from "../api.ts";
+import type {
+  BoardTicket,
+  CatchUpPick,
+  CatchUpWaiting,
+  GithubStatus,
+  LastTry,
+  Press,
+} from "../api.ts";
 import { settlesItself } from "./clashes.ts";
 import type { Cause } from "./last-try.ts";
 import type { Readiness } from "./merges.ts";
@@ -288,7 +295,12 @@ export interface Finished {
   merges: boolean;
   /** The PR it waits for, if it does, is itself one to merge. */
   first: boolean;
+  /** GitHub hasn't been asked about it yet, so it isn't that it couldn't be read. */
+  asking?: boolean;
 }
+
+const UNREAD = "GitHub couldn't be read, so iStack can't say whether it still passes.";
+const ASKING = "iStack is checking on GitHub whether it still passes.";
 
 /** A finished PR nothing holds back, and that can be undone: by its risk. */
 function weighed({ risk: { level, raised } }: Readiness, passed: string): CatchUpPick {
@@ -304,7 +316,7 @@ export function checkPick(finished: Finished): CatchUpPick {
   const { now, passed, one_way } = finished;
   const final = undone(one_way);
   if (!now) {
-    const unread = "GitHub couldn't be read, so iStack can't say whether it still passes.";
+    const unread = finished.asking ? ASKING : UNREAD;
     return none(final ? `${unread} ${sentence(final)}` : unread);
   }
   const held = heldBack(now, finished);
@@ -333,6 +345,22 @@ export function ticketPick(
   if (known.agentOff) return pick("Give it another model, then say yes.", sentence(known.agentOff));
   if (ticket.last_try) return AGAIN[known.cause ?? "own"](ticket.last_try, known);
   return fix ? pick("Say yes to the fix.", fix) : start(ticket, known);
+}
+
+/** The picks that a ticket's first button isn't the way to, by how they start. */
+const PRESS: [RegExp, Press][] = [
+  [/^(?:Leave it|Don't merge it yet)\./, "none"],
+  [/^(?:Send it back|Answer it on the ticket|Change what its ticket asks for),/, "change"],
+  [/^(?:Split it into smaller tickets\.|Correct what its issue says)/, "change"],
+  [/^Ask for another review\./, "review_again"],
+  [/^(?:Look at what isn't proven|Check the pull request for)/, "open_pr"],
+  [/^Try it, /, "try"],
+];
+
+/** What to press on the page for what is recommended of one that waits. */
+export function pressFor({ for: wants, recommended: { pick } }: CatchUpWaiting): Press | null {
+  if (wants === "resume") return "resume"; // whatever is to be done before it
+  return PRESS.find(([start]) => start.test(pick ?? ""))?.[1] ?? null;
 }
 
 /** What the user can do about each thing that waits. */

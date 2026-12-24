@@ -582,7 +582,7 @@ export interface CiFinished {
   passed: boolean;
 }
 
-/** The window's four categories, in order: Needs your yes, Working, Ready to check, Shipped. */
+/** Where a ticket is by its own state, in order. Whether it waits for the user is `Board.waiting`. */
 export const CATEGORIES = ["needs_yes", "working", "ready", "shipped"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
@@ -690,6 +690,13 @@ export interface Board {
   repo: string;
   /** Each routed ticket once, by number; of the shipped ones, the last `SHIPPED_SHOWN` to change. */
   tickets: BoardTicket[];
+  /**
+   * What waits for the user, most urgent first, each with one pick: the list, the order and the picks a
+   * catch-up made now would have, by what GitHub showed when this engine last read it.
+   */
+  waiting: BoardWaiting[];
+  /** The finished PRs iStack merges by itself, as a catch-up made now would have them. */
+  ready: CatchUpReady[];
   /** How many tickets have shipped in all. */
   shipped: number;
   /** The agents and models a ticket may be reassigned to, each with its model in plain words. */
@@ -702,6 +709,17 @@ export interface Board {
 }
 
 export const SHIPPED_SHOWN = 50;
+
+/**
+ * What to press for a pick, when that isn't the ticket's first button; `none` when it is to leave it as
+ * it is.
+ */
+export type Press = "change" | "review_again" | "open_pr" | "try" | "resume" | "none";
+
+export interface BoardWaiting extends CatchUpWaiting {
+  /** Null for the ticket's first button. */
+  press: Press | null;
+}
 
 /*
  * The catch-up: first what waits on the user, then what happened since they last read one. Made only
@@ -1128,7 +1146,7 @@ export interface CallAnswer {
  *     With the id of a `failed` request it tries that one again (AlfredSend); if that was to change a
  *     ticket, 409 once the ticket isn't `needs_user` any more, as for alfredRevise
  *   - POST alfredRevise AlfredRevise: on a `needs_user` ticket; filing it changes the issue, then
- *     puts the ticket through routing again, so it comes back to Needs your yes
+ *     puts the ticket through routing again, so it comes back to Needs you
  *   - POST alfredFile AlfredFile: the only write that reaches GitHub. Filing the same version again
  *     files nothing twice
  *   - POST alfredCancel AlfredCancel: ends the request, at any phase before `filing` or once

@@ -32,11 +32,12 @@ import {
   unapprove,
   undoSendBack,
 } from "./conductor/approval.ts";
-import { readBoard, runView } from "./conductor/board.ts";
+import { runView } from "./conductor/board.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
+import { readPage } from "./conductor/page.ts";
 import { evidence } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
@@ -266,11 +267,10 @@ const dailyLimit = (store: TicketStore, options: EngineOptions) =>
   dailyLimitSetting(store, options, options.dispatch?.runner.agents ?? ADAPTERS, clock(options));
 
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
-  const input = await routing(options);
-  const { ticketsFile, repo, registryFile, tries } = options;
+  const { ticketsFile, tries } = options;
   await withStore(ticketsFile, async (store) => {
     const [board, daily_limit] = await Promise.all([
-      readBoard(store, repo, input, registryFile, clock(options)),
+      readPage(catchUpSource(options)),
       dailyLimit(store, options).catch(() => undefined),
     ]);
     const more = {
