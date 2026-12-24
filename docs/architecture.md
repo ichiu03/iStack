@@ -37,7 +37,11 @@ process calls the engine.
   `brief.ts` (the worker's brief), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
-  made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `reviews.ts` (`Reviews`: the watch that has each in-review PR
+  made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
+  part on the two pstack skills every run follows), `public-text.ts` (a PR's text made public),
+  `decision-log.ts` (a run's decision log: taken, checked and read), `decision-rows.ts` (its
+  `decision_logs` table),
+  `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
   `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
@@ -49,7 +53,9 @@ process calls the engine.
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `clashes.ts` (open PRs that changed the same file),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
-  `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
+  `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
+  message, from its run's log), `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts`
+  (`pnpm conductor sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
   brief and the reviewer's system prompt carry, as both run with skills off.
 - `vendor/pstack/`: an unedited copy of Lauren Tan's pstack (MIT, its `LICENSE` beside it): the 22
@@ -237,7 +243,8 @@ process calls the engine.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
     as seen) and `core-report-view.ts` (its words and order); the looks share `looks/report-parts.ts`
-    and its layout in `app/static/base.css`. The report as the app quits is `app/src/session-end.ts`.
+    and its layout in `app/static/base.css`. A ticket's decision log (Runs, below) borrows that
+    layout: `core-decisions.ts` in the window, `looks/decision-parts.ts` in the looks. The report as the app quits is `app/src/session-end.ts`.
   - Agents' name tags (below, Name tags): `GET`/`PUT /settings/names`, the list, and `builder` and
     `reviewer` on a board's ticket. The window's part is `app/src/window/core-tags.ts`; the looks
     draw its fields, and share `looks/name-form.ts`.
@@ -1090,6 +1097,23 @@ even a line nothing reads now, like the `effort=` an older version saved.
     too, whatever the files' modes. So the folder is in the sandbox's `denyWrite` (without it a
     script run with `node` rewrote the copy, on Linux and on a Mac; an `Edit` denial alone doesn't
     stop that), and `Edit` and `Write` rules deny it to the file tools.
+- Comment step: the brief (`pstack-steps.ts`) has the worker follow pstack's `no-comments`, unedited, from
+  its copy, before it hands in, with Comment Sicko as a subagent. That spawn is required, whatever the
+  ticket's size: the step says it wins over AGENTS.md, where a subagent never is. The scope is the run's
+  diff (`git diff <the commit it started from>`), and pstack's rules alone say what stays in it, by the
+  user's choice (`docs/plans/istack-plus-pstack.md`): what an outside system forces, a public API's docs,
+  licences, lint notes and links to an issue. A comment on a surprise in our own code goes, even one on a lock or a race, unless it is one
+  of those. Nobody is there to approve, so it takes the skill's unattended way, and the PR lists what it
+  may not delete and what it left open. Only the brief asks for all this; the engine can't check it.
+- Decision log: the brief has the worker follow pstack's `show-me-your-work`, unedited, with its TSV at
+  `decisions.tsv` in the outbox (`log.sh` can't run there, so it writes the rows with its file tools).
+  - `Runner` takes it (`takeDecisions`) once the run is settled, however it ended, and keeps it with the
+    attempt in `decision_logs`, a table made when missing. Read as untrusted (`readOutboxFile`), at most
+    128 KB; one that holds a secret is dropped whole; paths in the clone are given as in the repo and
+    others of this Mac are taken out; lines that aren't pstack's six columns are left out and counted.
+  - It never fails a run: with none that can be kept, the note says why, and the ticket shows it.
+  - `decisions` on a board's ticket says whether there is any; `GET /conductor/decisions?number=` has
+    every run's, the last one's first.
 - PR bodies: the brief (`BUILDER_RULES`) asks for the template's sections plus `## Evidence`, a before
   and after. It has its own heading so the output it quotes never lands in the proof rows the done
   check reads.
@@ -1171,7 +1195,12 @@ even a line nothing reads now, like the `effort=` an older version saved.
      snapshot's commit.
   2. The outbox, read as untrusted (`readOutboxFile`: `O_NOFOLLOW`, regular files with one
      link only, the title at most 1 KB and the body 64 KB, else the run fails with the reason).
-  3. Checks: the title and body hold no secret (`findSecret`); then `checkIncoming`: at least
+  3. Checks: the title and body hold no secret (`findSecret`), and are made public (`publicText`: files
+     of the clone as in the repo and `~` for the home folder, also percent-encoded or escaped for a
+     shell; the words alone of an inline markdown link to a file on this machine or a local server,
+     outside code, which is quoted as it is: fences, code spans, and lines set off by a blank line and
+     indentation, but not those in a list). It leaves other paths, like `/private/tmp`, a bare local
+     address, reference links and HTML; then `checkIncoming`: at least
      one commit past the base, the tip descending from it, no merge (a second parent could bring
      a whole other history), at most 100 commits and 20 MB of new objects (`rev-list
      --disk-usage`), and no secret in anything pushed: every object the range adds, read whole
@@ -1496,14 +1525,58 @@ even a line nothing reads now, like the `effort=` an older version saved.
   `auto_merge`). Its line says who merges, or `held`, which is read again each time the settings open.
 
 ## Catch-up report
+- It opens with what waits on the user, most urgent first (`byUrgency`): paused reviews, which hold up
+  the rest; finished PRs; what stopped; another try or a fix; a first yes; what they sent back. Of two
+  alike the riskier, then the longest waiting. Each says what it is, one recommended pick and why
+  (`CatchUpPick`), its risk, all the user can do, and its links. Then what changed: merged by iStack,
+  by the user, ready to try, stuck, sent back, being worked on, and the cost. This order, and the rule
+  that an unknown is said to be one, follow Lauren Tan's `ketchup` skill (pstack 0.15.51, MIT):
+  https://github.com/cursor/plugins/tree/main/pstack/skills/ketchup
+- The pick is plain rules over facts the engine has (`catch-up-picks.ts`), each naming its fact. With
+  no good basis `pick` is null and `why` says so: a PR GitHub couldn't be read for, a high-risk first
+  yes, changed tests, a reason no rule knows. A finished PR goes by its real risk and by whether it can
+  be undone (`Readiness`): one that can't is never "Merge it.", a high-risk one is to be tried first, and
+  one that waits for the user for any reason but those two gets no pick. One that waits for a PR opened
+  first names that one as the one to merge only when its own pick is to merge it. One held only because
+  not all of it is proven came back to the user as a `block`: it is to be looked at first, with its real
+  risk and whether it can be undone, and its reason is iStack's own line, with the reviewer's summary
+  apart (`apart`, by the stored review; a fixed sentence when the two can't be told apart). An approved ticket held by another is
+  being worked on, with what it waits for; one that can never start as written is with the user, to have its
+  issue corrected. `STOPPED` matches reasons as `route.ts`, `verdict.ts`
+  and the rest write them: a new reason there needs a rule here, or it gets no pick.
+- After a run with no PR the pick goes by what ended it (`causeOf` in `last-try.ts`, beside the words for
+  each reason) and by what is saved of its work, never by the outcome alone: a plan limit waits for its
+  reset, a crash is just tried again, a budget stop with nothing saved is to be made smaller, and a
+  ticket its agent says can't be done is to be answered on the ticket. A reason not known there still
+  gets a pick: a failure of its own when the engine calls it `failed`, else something that cut it short.
+- Each ticket is in one list, once (`place`): shipped; else what waits; else `ready` (it passed, and
+  iStack merges it next, or by itself once a clash, GitHub still working it out or a refused merge is over); else its last setback since, a failed run (`stuck`) or a `fix` verdict
+  (`sent_back`), with where it is now; else `working`. So a ticket that failed and waits for another
+  yes is only in `waiting`, and one that failed twice is one entry.
+- An agent's own reason (`said`) is the first sentences of its final message in the run's log, which
+  `SAID_ALL` closes there, so no line the engine writes later is taken for the agent's; or what it said is
+  wrong with its ticket. Paths are hidden before either is cut short. The
+  board's sentence for the failure stands beside it. What a reviewer said of a PR it sent back or
+  blocked is apart too (`reviewer_said`), so neither ever speaks as iStack.
+- Dollars are split by what they are (`PaidBy`): a run's by its agent's `cost_kind:` in `agents.yaml`
+  (`plan_share` is plan usage, `real_money` a charge, anything else unknown), Claude's reviews as plan
+  usage, another reviewer's as unknown. The total is what has been spent in all less what had been at
+  the last seen report; the split is each payer's own difference (`Basis.payers`), so a changed
+  `cost_kind` or settings that can't be read never count old spending again. After a seen report from
+  before the split, that once is all unknown.
+- `catchUp(source, reason)` makes and keeps one with no window or server: the engine's `Runner` has all
+  a `source` needs but the repo. A night's run is to call it with `night_end`, which HTTP refuses.
 - In the window it is "What you missed", behind its own button in the bar. Opening it shows an unread
   report that has news, else asks for a new one; "Make a new one" asks again. After "Show ticket" the
   same report is still there on the way back, for 5 minutes and until the user acts on a ticket. A
   report never changes, so what waited in it is checked against the board: a ticket that has moved on
-  says where to, and one iStack is merging (`merging`) isn't given to the user to merge. A report on
-  show is marked as seen, once. The window reads the last one at its start and after the panel's own
-  actions, and never polls for it; an unread one with news gives the button a "New" mark and is offered
-  by the notice, after any problem.
+  says where to. An unread one may be from as the app quit, before all of a night, so opening it asks
+  first whether it is `behind` (`GET /catch-up`), and has a new one made if so: something happened, the
+  board has a ticket elsewhere or another reason not to merge it (`stands`), it was made without GitHub
+  or the settings, or it is over 10 minutes old, as only a new one asks GitHub. A report on show is
+  marked as seen, once. The window reads the last one at its start and after the panel's own actions,
+  and never polls for it; an unread one with news gives the button a "New" mark and is offered by the
+  notice, after any problem.
 - As the app quits (`session-end.ts`, on Electron's `before-quit`, so whichever way it came about) with
   merging by itself on, it asks for a `session_end` report once, hides the window and holds the quit
   back until the answer, an error or 6 s. Off, a quit asks for nothing and waits for nothing. It goes
@@ -1512,19 +1585,22 @@ even a line nothing reads now, like the `effort=` an older version saved.
   is offered at the next open. A shutdown or logout (`powerMonitor`) is never held up: the engine is
   asked, and nobody waits.
 - `POST /catch-up {reason?}` makes one (`CatchUp` in `api.ts`): `requested`, or `session_end` when the
-  app quits. Nothing else does, so no PR ever costs one, and no model is asked. `GET /catch-up`
-  answers the last one, and `POST /catch-up/seen {id}` notes that the user has seen it.
+  app quits. No PR ever makes one, and no model is asked. `GET /catch-up` answers the last one, and
+  `POST /catch-up/seen {id}` notes that the user has seen it.
 - It covers the time since the last report the user has *seen*: an unread one's news is told again. A
-  `session_end` report doesn't replace an unread one when nothing has happened since that was made:
-  no ticket moved, no run ended, reviews didn't pause and nothing was spent.
+  `session_end` or `night_end` report doesn't replace an unread one when nothing has happened since
+  that was made (no ticket moved or stands elsewhere, no run ended, reviews didn't pause and nothing was
+  spent) and the new one, if GitHub could be read, asks the same of the user. A PR that becomes finished
+  is news though its ticket doesn't move.
 - What happened comes from `moves` (migration 8: every change of a ticket's state, written by
   `setState`; a ticket from before has one, to the state it was in) and the attempts that ended. A
   merge is iStack's when `merges` has what it went by, kept from the moment it merged. The dollars are
   what the repo's runs and reviews came to in all, less what they had when the last seen one was made.
   It gives today's spend beside the daily money limit, and no limit while that is off.
 - Where things stand is the board's, with `readiness` run now on each reviewed PR (one at a time, 30 s
-  in all, 5 s at a session's end). What wasn't read in time is told as of iStack's last look, from the
-  review's notes and the `merges` row, and `stale` says so. It is made without `agents.yaml` too.
+  in all, 5 s at a session's end). A kept report has a `format`; one of another is told again, not
+  read. What wasn't read in time is told as of iStack's last look, from the review's notes and the
+  `merges` row, and `stale` says so. It is made without `agents.yaml` too.
 - While reviews are paused, a PR that needs one waits for the user (`for: "resume"`).
 - All its text goes through `scrub`: nothing shaped like a secret, nor this Mac's home folder. What iStack
   or a run said also goes through `told`: no local path, raw gh error, or agent or model id. A failed

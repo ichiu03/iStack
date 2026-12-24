@@ -2,6 +2,7 @@
 // which the window shows, and in the report of what they missed. The store keeps what was said.
 import { afterEach, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
+import { homeIs } from "../../test-support/home.ts";
 import { answer, openedWorld, PR, TICKET, type World } from "../../test-support/review-world.ts";
 import { ROUTES } from "../src/api.ts";
 import { reviewWords } from "../src/conductor/review-words.ts";
@@ -51,8 +52,8 @@ it("when it hit its own limit, on the ticket that comes to the user", FLOW, asyn
   const why = `the review of PR #${PR} didn't complete: the review cost more than it may`;
   expect((await shown()).ticket).toMatchObject({ state: "needs_user", reason: why });
   expect(w.ticket().route?.reason).toContain("claude ended error_max_budget_usd");
-  const { stopped } = await report();
-  expect(stopped).toMatchObject([{ number: TICKET, why }]);
+  const { waiting } = await report();
+  expect(waiting).toMatchObject([{ number: TICKET, for: "stopped", why }]);
 });
 
 it("when the reviewer can't run, on the pause of them all", FLOW, async () => {
@@ -114,4 +115,28 @@ it.each([
   "size L: too big: split it",
 ])("leaves the engine's and a review's own words: %s", (text) => {
   expect(reviewWords(text)).toBe(text);
+});
+
+it.each([
+  ["see /Users/Ann Lee/work/run.log, then", "see a local file, then"],
+  ["cat /Users/Ann\\ Lee/My\\ Work/run.log failed", "cat a local file failed"],
+  ['"file:///Users/Ann Lee/x" is gone', '"a local file" is gone'],
+  ["it ran in /Users/Ann Lee.", "it ran in ~."],
+  // Somebody else's folder starts the same, so only its look tells.
+  ["in /Users/Ann Lee/x, not /Users/Ann Leeds/x", "in a local file, not a local file Leeds/x"],
+])(
+  "hides the home folder though its name holds a space, also as a shell writes it: %s",
+  (said, shown) => {
+    homeIs("/Users/Ann Lee");
+    expect(reviewWords(said)).toBe(shown);
+  },
+);
+
+it("the board hides that folder too", FLOW, async () => {
+  ({ w } = await openedWorld([fails("no /Users/Ann Lee/x.diff", true)]));
+  homeIs("/Users/Ann Lee");
+  await w.review();
+  const { ticket } = await shown();
+  expect(ticket?.reason).toContain("no a local file");
+  expect(ticket?.reason).not.toContain("Lee");
 });

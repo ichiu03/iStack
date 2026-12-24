@@ -10,6 +10,7 @@ import type {
   NamesSetting,
   ReportWindow,
   Results,
+  RunDecisions,
   TicketKey,
   VoiceSetting,
 } from "../../../engine/src/api.ts";
@@ -52,6 +53,17 @@ export interface ReportState {
   left: number | null;
 }
 
+/** What the window has read of a ticket's decision logs. */
+export interface DecisionsRead {
+  /** The ticket they are of, by `idOf`. */
+  of: string | null;
+  /** The last run's first; null until read. */
+  runs: RunDecisions[] | null;
+  error: string | null;
+}
+
+export const NOT_READ: DecisionsRead = { of: null, runs: null, error: null };
+
 export interface State {
   look: Look;
   /** Null when all is well; else what is wrong, or that it is still connecting. */
@@ -90,6 +102,7 @@ export interface State {
   settingsError: string | null;
   sync: { at: number | null; running: boolean; error: string | null };
   log: string;
+  decisions: DecisionsRead;
 }
 
 export const firstState = (): State => ({
@@ -109,7 +122,7 @@ export const firstState = (): State => ({
   ...{ autoMerge: null, names: null, nameText: "", namesError: null },
   sync: { at: null, running: false, error: null },
   report: { last: null, read: false, making: false, error: null, left: null },
-  ...{ log: "Loading…", noAlfred: null },
+  ...{ log: "Loading…", decisions: NOT_READ, noAlfred: null },
 });
 
 export const hasTicket = (board: Board, id: string) =>
