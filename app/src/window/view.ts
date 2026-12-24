@@ -183,17 +183,20 @@ export interface DoneRow {
   check: string | null;
   /** Null until it is ready to check. `unproven` always says so in `text`. */
   proof: { state: "proved" | "unproven" | "loading"; text: string } | null;
-  /** On finished work: how it was checked and what came out, a line for each. */
-  results?: string[];
+  /** On finished work: how it was checked and what came out, a line for each, with its picture. */
+  results?: { text: string; picture?: string }[];
 }
 
 /** What to click, type or read to see what finished work does. All its text is text only. */
 export interface SeeView {
   lead: string | null;
+  /** Whose steps they are, when they are the pull request's own. */
+  stepsBy: string | null;
   steps: { do: string; see: string }[];
   /** Commands, each with what it should print. */
   runs: RunView[];
-  checks: { before: RunView | null; after: RunView | null }[];
+  /** `confirmed`: that GitHub ran it too, in words; null when nobody but the pull request says so. */
+  checks: { before: RunView | null; after: RunView | null; confirmed: string | null }[];
   /** What the pull request doesn't say. */
   missing: string | null;
   /** What pressing Try it means, in one line; null when there is nothing to try. */

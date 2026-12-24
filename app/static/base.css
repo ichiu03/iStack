@@ -199,6 +199,13 @@ input {
   padding: 0;
   color: inherit;
 }
+.see-picture {
+  display: block;
+  max-width: 100%;
+  margin: 6px 0;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+}
 /* --- end of see it for yourself --- */
 
 /* Scrolled into view when a save fails: not flush against the edge, where rounding clips it. */

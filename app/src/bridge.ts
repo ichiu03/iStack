@@ -79,8 +79,8 @@ export interface IstackBridge extends AlfredBridge {
   resumeReviews(): Promise<ReviewsState>;
   /** The done check on PR `pr` of the engine's repo. */
   evidence(pr: number): Promise<EvidencePage>;
-  /** Opens PR `pr`'s own version on sample data; the board then says how far it is (`trying`). */
-  tryStart(pr: number): Promise<TryState>;
+  /** Opens PR `pr`'s own version, at commit `head`, on sample data; the board then says how far it is (`trying`). */
+  tryStart(pr: number, head: string): Promise<TryState>;
   /** Closes it, and deletes its copy. */
   tryStop(): Promise<TryState>;
   /** The end of the log of the ticket's last run, as the last board read has it. */

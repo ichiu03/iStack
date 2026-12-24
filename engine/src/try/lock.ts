@@ -1,13 +1,14 @@
 // What keeps a pull request's code, once the user runs it, from what is theirs: on a Mac every step
-// that runs it goes through `sandbox-exec`, which denies it iStack's own settings, ledger and tickets,
-// the places logins are kept, the engine that is running, other programs that could act for it, and
-// writing anywhere but its own copy. It is no wall around the rest: the code can still read the
-// user's other files and use the network, and `lockWords` says so. Only a Mac has this lock.
-import { realpathSync } from "node:fs";
+// that runs it goes through `sandbox-exec`. It may write only in its own folders (`own`), and read
+// nothing of the home folders, the shared temp folders or iStack's files but those and the node that
+// runs it. It can't reach the engine that is running, a socket another program listens on, the
+// keychain, the clipboard, the microphone or the camera, or have another program act for it. It is no
+// wall around the rest: the code can still use the network, and read programs and files kept outside
+// the home folder, and `lockWords` says so. Only a Mac has this lock.
+import { accessSync, constants, realpathSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { enginePort, settingsPath } from "../api.ts";
-import { claudeTemp, HOME_SECRETS } from "../conductor/claude-worker.ts";
 import { storePath } from "../conductor/store.ts";
 import { ledgerPath } from "../ledger/ledger.ts";
 
@@ -16,7 +17,7 @@ const RUNS = "This builds and runs code an agent wrote, on this Mac, as you.";
 /** The one line the user reads before they run it: what they choose, and what it can't reach. */
 export const lockWords = (platform: NodeJS.Platform = process.platform): string =>
   platform === "darwin"
-    ? `${RUNS} It gets sample data and can't reach your iStack settings, ledger, tickets or logins, but it could read your other files.`
+    ? `${RUNS} It gets sample data and can't reach your iStack, your logins or your home folder, but it can use the network and read files kept outside your home folder.`
     : `${RUNS} It gets sample data and none of your logins, but iStack can't lock it away from your files here.`;
 
 /** A string as the profile's language writes it. */
@@ -31,8 +32,9 @@ function real(path: string): string {
   }
 }
 
-const under = (paths: string[]) =>
-  [...new Set(paths.map(real))].map((path) => `(subpath ${quote(path)})`).join(" ");
+const each = (filter: "subpath" | "literal", paths: string[]) =>
+  [...new Set(paths.map(real))].map((path) => `(${filter} ${quote(path)})`).join(" ");
+const under = (paths: string[]) => each("subpath", paths);
 
 /** The home folders: the environment's and the user's own. */
 const homes = (env: NodeJS.ProcessEnv) => [env.HOME || homedir(), userInfo().homedir];
@@ -45,52 +47,107 @@ function engineFiles(env: NodeJS.ProcessEnv): string[] {
   return [settingsPath(env), ledgerPath(env), ...files, ...beside];
 }
 
-/** What it may neither read nor change. */
-function kept(env: NodeJS.ProcessEnv): string[] {
-  const names = [
-    ...[".istack", ...HOME_SECRETS],
-    ...["Library/Application Support/iStack", "Library/Application Support/istack"],
-  ];
-  return [
-    ...homes(env).flatMap((home) => names.map((name) => join(home, name))),
-    ...engineFiles(env),
-  ];
+/** Where people and their programs keep files: homes, other disks, and temp folders. */
+const SHARED = ["/Users", "/Volumes", "/private/var/folders", "/private/tmp", "/private/var/tmp"];
+
+const above = (path: string): string[] =>
+  dirname(path) === path ? [] : [dirname(path), ...above(dirname(path))];
+
+/** The first program of this name on PATH, or null. */
+function onPath(name: string, env: NodeJS.ProcessEnv): string | null {
+  const found = (env.PATH ?? "").split(delimiter).find((folder) => {
+    try {
+      accessSync(join(folder, name), constants.X_OK);
+      return folder !== "";
+    } catch {
+      return false;
+    }
+  });
+  return found === undefined ? null : join(found, name);
+}
+
+/**
+ * Where node and npm are, for those that are in a home folder: the folders of the programs and npm's
+ * own files, never a folder that holds a home.
+ */
+function programs({ env, node = process.execPath }: LockPlaces): string[] {
+  const found = [node, onPath("node", env), onPath("npm", env)].filter((one) => !!one);
+  const bins = (found as string[]).flatMap((one) => [dirname(one), dirname(real(one))]);
+  const folders = bins.flatMap((bin) => [bin, join(dirname(bin), "lib/node_modules")]);
+  const theirs = homes(env).flatMap((home) => [real(home), ...above(real(home))]);
+  return folders.filter((folder) => !theirs.includes(real(folder)));
 }
 
 export interface LockPlaces {
   /** The environment the user's own iStack runs with. */
   env: NodeJS.ProcessEnv;
-  /** The folder that holds the copy. */
-  dir: string;
-  session: string;
-  /** One more folder this step may write in. */
-  cache?: string;
+  /** The node that runs it, when that isn't this one. */
+  node?: string;
+  /** The folders it may read and change. Whatever is in them, or at their paths, is the code's. */
+  own: string[];
+  /** More files it may only read. */
+  read?: string[];
+  /**
+   * An empty file of iStack's outside `own`, by which what runs behind this lock is told from every
+   * other program (left.ts): this lock lets it write in that file and not in the folder it is in.
+   */
+  mark?: string;
 }
 
-/** The temp and cache folders a Mac gives each user, which any window needs. */
-const MAC_TEMPS = '(regex #"^/private/var/folders/")';
+/** Services of the Mac's that would hand over the keychain or the clipboard. */
+const SERVICES = [
+  "com.apple.SecurityServer",
+  "com.apple.securityd.xpc",
+  "com.apple.pasteboard.1",
+].map((name) => `(global-name ${quote(name)})`);
 
 /**
- * The sandbox-exec profile; later rules win over earlier ones. pnpm needs its fixed lock folder. The
- * sockets denied are where the login's ssh agent and the apps in the home folder listen.
+ * The one folder pnpm shares between all its runs, where each locks its store in an empty file. Plain
+ * files only: a link there could lead the user's own pnpm to write somewhere else.
  */
-export function lockProfile({ env, dir, session, cache }: LockPlaces): string {
+const pnpmLocks = () => {
+  const folder = `(subpath "/private/tmp/pnpm-store-operation-locks-${process.getuid?.()}")`;
+  const kinds = "(require-any (vnode-type REGULAR-FILE) (vnode-type DIRECTORY))";
+  return [
+    `(allow file-read* ${folder})`,
+    `(allow file-write-create file-write-data file-write-mode (require-all ${folder} ${kinds}))`,
+  ];
+};
+
+/**
+ * The sandbox-exec profile; later rules win over earlier ones. The one socket allowed outside its own
+ * folders is how a Mac looks up addresses.
+ */
+export function lockProfile(places: LockPlaces): string {
+  const { env, own, read = [], mark } = places;
   const port = enginePort(env);
-  const own = [dir, claudeTemp(session)];
-  const locks = `/private/tmp/pnpm-store-operation-locks-${process.getuid?.()}`;
-  const writable = [...own, locks, "/dev", ...(cache ? [cache] : [])];
+  const kept = [...SHARED, ...homes(env), ...engineFiles(env)];
+  const readable = [...programs(places), ...read];
+  const parents = [...new Set([...own, ...readable].map(real).flatMap(above))];
   return [
     "(version 1)",
     "(allow default)",
     "(deny file-write*)",
-    `(allow file-write* ${MAC_TEMPS} ${under(writable)})`,
-    `(deny file-read* file-write* ${under(kept(env))})`,
+    `(deny file-read* ${under(kept)})`,
+    `(allow file-read-metadata ${each("literal", [...parents, ...homes(env)])})`,
+    `(allow file-read* ${under(readable)})`,
     `(allow file-read* file-write* ${under(own)})`,
-    `(deny process-exec* (literal "/usr/bin/security"))`,
-    `(deny network-outbound ${under([...homes(env), "/private/tmp"])})`,
-    port > 0 ? `(deny network-outbound (remote ip "localhost:${port}"))` : "",
+    `(allow file-write* ${each("literal", ["/dev/null", "/dev/zero", "/dev/dtracehelper"])})`,
+    ...pnpmLocks(),
+    mark ? `(allow file-write-data (literal ${quote(real(mark))}))` : "",
+    "(deny network-outbound (remote unix-socket))",
+    `(allow network-outbound (literal "/private/var/run/mDNSResponder") ${under(own)})`,
+    // Any address: this Mac answers to more than "localhost", as ::ffff:127.0.0.1.
+    port > 0 ? `(deny network-outbound (remote ip "*:${port}"))` : "",
+    port > 0 ? `(deny network-bind (local ip "*:${port}"))` : "",
+    `(deny mach-lookup ${SERVICES.join(" ")})`,
+    "(deny user-preference-write)",
+    "(deny device-microphone)",
+    "(deny device-camera)",
+    "(deny hid-control)",
     "(deny lsopen)",
     "(deny appleevent-send)",
+    "(deny mach-priv-task-port)",
     "(deny signal)",
     "(allow signal (target same-sandbox))",
     "(deny process-info*)",

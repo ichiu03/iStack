@@ -100,10 +100,12 @@ function changedSection(facts: PageFacts): string {
 }
 
 function clickSection({ notes, pull, body }: PageFacts): string {
-  const written = notes.clicks.length > 0 ? notes.clicks : ownSteps(body);
+  const noted = notes.clicks.length > 0;
+  const written = noted ? notes.clicks : ownSteps(body);
   const own = written.length > 0;
+  const whose = noted ? "" : "<p>The pull request says to do this. This page didn't check it:</p>";
   const intro = own
-    ? ""
+    ? whose
     : "<p>Nobody wrote steps for this change. These only show that the app still works:</p>";
   const steps = (own ? written : PLAIN_STEPS).map(
     (step) => `<li>${text(step.do)}<span>You should see: ${text(step.see)}</span></li>`,

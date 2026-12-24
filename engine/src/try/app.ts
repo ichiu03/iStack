@@ -3,13 +3,18 @@
 // pretend GitHub, Claude and Alfred of its own `test-support/`. An agent wrote that code, so it is
 // given an environment built from a short list of names (`copyEnv`), with a home folder of its own
 // and no login, and on a Mac each step that runs it is behind a lock (lock.ts).
+//
+// The copy's folder (`dir`) holds two folders that are the code's, the files and a temp folder, and
+// beside them iStack's own: the log, the mark (left.ts) and what opens the app. The code can't change
+// those. Once any of it has run, iStack opens nothing in its two folders, nor the paths of these: a
+// link may be there.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, existsSync, openSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { closeSync, constants, existsSync, openSync } from "node:fs";
+import { cp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { preinstall, preinstallEnv } from "../conductor/claude-adapter.ts";
@@ -18,15 +23,18 @@ import { makeTemp } from "../conductor/isolation.ts";
 import type { Gh } from "../gh.ts";
 import { packageRoot } from "../registry.ts";
 import { copyPr } from "../review/clone.ts";
+import { endLeft } from "./left.ts";
 import { type LockPlaces, locked } from "./lock.ts";
 import { TRY_LOOK } from "./pictures.ts";
 import type { TryPull } from "./pull.ts";
 
 /**
- * Opens the copy's app on sample data; from the iStack that runs this (the repo, or the packaged app),
- * so a pull request can't change it.
+ * The iStack that runs this (the repo, or the packaged app), which a pull request can't change: its
+ * package.json says which pnpm installs and builds the copy, and PRACTICE opens the copy's app on
+ * sample data.
  */
-const PRACTICE = join(packageRoot(import.meta.dirname), "test-support/practice.ts");
+const HERE = packageRoot(import.meta.dirname);
+const PRACTICE = join(HERE, "test-support/practice.ts");
 const STEP_MS = 10 * 60_000;
 const OPEN_MS = 2 * 60_000;
 
@@ -42,6 +50,8 @@ export interface CopyRequest {
   /** Stops whatever is running for it. */
   signal: AbortSignal;
   say: (line: string) => void;
+  /** More folders its code may use, for tests. */
+  more?: string[];
 }
 
 export interface Copy {
@@ -68,7 +78,7 @@ export interface OpenOptions {
 
 /** An app opened by `openApp`. */
 export interface Opened {
-  /** Settles once its window has closed, or it was stopped, and what it started has gone. */
+  /** Settles once its window has closed, or it was stopped; `clean` ends what it left running. */
   closed: Promise<unknown>;
 }
 
@@ -82,8 +92,7 @@ export async function findNode(
   packaged = "electron" in process.versions,
 ): Promise<string> {
   if (!packaged) return process.execPath;
-  const root = packageRoot(import.meta.dirname);
-  const { engines } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+  const { engines } = JSON.parse(await readFile(join(HERE, "package.json"), "utf8"));
   const least = Number(/\d+/.exec(engines.node)?.[0]);
   const ask = ["-p", "process.execPath + ' ' + process.versions.node"];
   const { stdout } = await promisify(execFile)("node", ask, { env }).catch(() => ({ stdout: "" }));
@@ -139,7 +148,8 @@ async function endGroup(child: ChildProcess): Promise<void> {
 function start(command: string[], copy: Copy, signal: AbortSignal, more: "ipc"[] = []) {
   signal.throwIfAborted();
   const [file = "", ...args] = locked(command, copy.lock);
-  const out = openSync(copy.log, "a");
+  const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = constants;
+  const out = openSync(copy.log, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600);
   const child = spawn(file, args, {
     ...{ cwd: copy.root, env: copy.env, detached: true, stdio: ["ignore", out, out, ...more] },
   });
@@ -162,9 +172,22 @@ function within(signal: AbortSignal, ms: number, why: string) {
   return { signal: AbortSignal.any([signal, late.signal]), clear: () => clearTimeout(timer) };
 }
 
-/** The last lines the copy's programs printed. */
-const lastLines = async ({ log }: Copy) =>
-  (await readFile(log, "utf8")).trim().split("\n").slice(-8).join("\n");
+const LAST_BYTES = 16 * 1024;
+
+/** The last lines the copy's programs printed, of however much. */
+async function lastLines({ log }: Copy): Promise<string> {
+  const file = await open(log, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const { size } = await file.stat();
+    const { buffer, bytesRead } = await file.read({
+      ...{ buffer: Buffer.alloc(LAST_BYTES), position: Math.max(0, size - LAST_BYTES) },
+    });
+    const text = buffer.toString("utf8", 0, bytesRead);
+    return text.trim().split("\n").slice(-8).join("\n");
+  } finally {
+    await file.close();
+  }
+}
 
 /** Runs one step in the copy; a failure says which, with the last lines it printed. */
 async function step(what: string, command: string[], copy: Copy, signal: AbortSignal) {
@@ -174,26 +197,32 @@ async function step(what: string, command: string[], copy: Copy, signal: AbortSi
   if (code !== 0) throw new Error(`${what} failed: ${await lastLines(copy)}`);
 }
 
-/** The commit's files with their packages, no script of theirs run but Electron's own download. */
+/** Where Electron's download script keeps what it got, in the user's home folder. */
+const electronCache = () =>
+  join(homedir(), process.platform === "darwin" ? "Library/Caches/electron" : ".cache/electron");
+
+/**
+ * The commit's files with their packages, no script of theirs run but Electron's own download, the one
+ * pnpm-workspace.yaml allows. It gets a copy of the user's downloads of Electron (which on a Mac
+ * shares their blocks), never the folder itself: whatever it put there, the user's own builds would
+ * use.
+ */
 async function install(copy: Copy, tmp: string, signal: AbortSignal): Promise<void> {
-  const said = await preinstall({ dir: copy.root, tmp }, copy.env, signal);
+  const cache = join(tmp, "electron");
+  if (existsSync(electronCache())) {
+    await cp(electronCache(), cache, { recursive: true, mode: constants.COPYFILE_FICLONE });
+  }
+  const said = await preinstall({ dir: copy.root, tmp, lock: copy.lock }, copy.env, signal);
   const electron = join(copy.root, "node_modules/electron/install.js");
   if (!existsSync(electron)) throw new Error(`Its packages couldn't be installed: ${said}`);
-  // The one install script pnpm-workspace.yaml allows. It checks what it downloads, and shares the
-  // user's cache of it, so a second try doesn't download it again.
-  const mac = process.platform === "darwin";
-  const cache = join(homedir(), mac ? "Library/Caches/electron" : ".cache/electron");
-  if (mac) await mkdir(cache, { recursive: true }); // the lock lets it write there, not make it
-  const here = {
-    env: { ...copy.env, electron_config_cache: cache },
-    lock: { ...copy.lock, cache },
-  };
-  await step("Getting Electron", [copy.node, electron], { ...copy, ...here }, signal);
+  const env = { ...copy.env, electron_config_cache: cache };
+  await step("Getting Electron", [copy.node, electron], { ...copy, env }, signal);
 }
 
-/** The pull request's commit, copied, installed and built in `dir`; `clean` removes all of it. */
-export function appCopy({ gh, repo, pull, url, env, dir, signal, say }: CopyRequest) {
+/** The pull request's commit, copied, installed and built in `dir`; `clean` ends and removes it. */
+export function appCopy({ gh, repo, pull, url, env, dir, signal, say, more = [] }: CopyRequest) {
   const session = randomUUID();
+  const mark = join(dir, "mark");
   return {
     async make(): Promise<Copy> {
       const node = await findNode(env);
@@ -205,28 +234,42 @@ export function appCopy({ gh, repo, pull, url, env, dir, signal, say }: CopyRequ
         ...{ baseRef: branch, defaultBranch: branch, dir, env, signal },
       });
       signal.throwIfAborted();
-      const tmp = await makeTemp({ log: join(dir, "a.log"), session }, root, "");
-      const lock = { env, dir, session };
-      const log = join(dir, "app.log");
-      const copy = { root, env: copyEnv(env, tmp, root, session), node, lock, log };
+      const tmp = await makeTemp({ log: join(dir, "a.log"), session }, HERE, "");
+      await writeFile(mark, "", { flag: "wx" });
+      const own = copyEnv(env, tmp, root, session);
+      // npm is found on the PATH it runs with, so the lock is told that one.
+      const engine = { ...env, PATH: own.PATH };
+      const lock = { env: engine, own: [root, tmp, ...more], read: [dir], mark, node };
+      const copy = { root, env: own, node, lock, log: join(dir, "app.log") };
       say("Installing its packages from the lockfile (a few minutes) …");
       await install(copy, tmp, signal);
       say("Building it …");
       await step("The build", ["pnpm", "run", "build"], copy, signal);
       return copy;
     },
-    async clean(): Promise<void> {
+    /**
+     * Ends whatever it left running, then deletes it. Answers null, or in plain words what is still
+     * there: with one of its programs running, nothing is deleted, since it could put a link to the
+     * user's files in the way.
+     */
+    async clean(): Promise<string | null> {
+      const left = existsSync(mark) ? await endLeft(mark) : null;
+      if (left) return `${left} Its copy is still in ${dir}.`;
       const gone = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
       await rm(claudeTemp(session), gone);
       await rm(dir, gone);
+      return null;
     },
   };
 }
 
-/** PRACTICE beside the copy: in the packaged app it is inside an archive, which no other node reads. */
-async function practiceIn({ lock }: Copy): Promise<string> {
-  const file = join(lock.dir, "practice.mts");
-  await writeFile(file, await readFile(PRACTICE, "utf8"));
+/**
+ * What opens the app, put beside the copy: in the packaged app it is inside an archive, which no other
+ * node reads, and the lock lets the code read it there.
+ */
+async function practiceIn({ log }: Copy, practice = PRACTICE): Promise<string> {
+  const file = join(dirname(log), practice === PRACTICE ? "practice.mts" : basename(practice));
+  await writeFile(file, await readFile(practice, "utf8"), { flag: "wx" });
   return file;
 }
 
@@ -240,7 +283,7 @@ export async function openApp(
   { port, practice, openMs = OPEN_MS }: OpenOptions,
 ): Promise<Opened> {
   const debug = port === undefined ? [] : [`--remote-debugging-port=${port}`];
-  const opener = practice ?? (await practiceIn(copy));
+  const opener = await practiceIn(copy, practice);
   // Chromium's own sandbox can't start inside the lock, nor for every user of a Linux machine.
   const command = [copy.node, opener, copy.root, TRY_LOOK, "--no-sandbox", ...debug];
   const limit = within(signal, openMs, `The sample app didn't open in ${openMs / 1000} seconds.`);

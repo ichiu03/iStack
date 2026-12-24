@@ -2,7 +2,7 @@
 // proof" sections of its own description: steps to click, commands with what they print, and a check
 // from before and after. The text is untrusted: it is made plain and cut short here, shown only as
 // text, and never run.
-import type { ShownRun, ToSee, TryStep } from "../api.ts";
+import type { EvidencePage, Proof, ShownRun, ToSee, TryStep } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { MOST_CLICKS } from "./notes.ts";
@@ -192,9 +192,9 @@ function pairs(entries: Entry[]): ToSee["checks"] {
     const run = entry.when && asRun(entry);
     if (!run) continue;
     const last = found.at(-1);
-    if (entry.when === "before") found.push({ before: run, after: null });
+    if (entry.when === "before") found.push({ before: run, after: null, confirmed: false });
     else if (last?.before && !last.after) last.after = run;
-    else found.push({ before: null, after: run });
+    else found.push({ before: null, after: run, confirmed: false });
   }
   return found.slice(0, MOST_SHOWN);
 }
@@ -243,6 +243,28 @@ export function toSee(body: string, files: string[], risk: string): ToSee {
   const checks = pairs(entries);
   return { ...NOTHING, kind: "check", checks, missing: gapIn(checks) };
 }
+
+/** A command that runs tests and nothing else: names and flags follow, and no other program. */
+const TESTS =
+  /^pnpm (?:(?:run |exec )?(?:test|e2e|vitest run|vitest|playwright test))(?: [\w./:@=-]+)*$/;
+
+/**
+ * Whether GitHub ran the test that this check names, on the pull request's commit, and it passed: a
+ * proof on the done check's page says so of that very file, or of a whole command.
+ */
+function ranByCi({ before, after }: ToSee["checks"][number], page: EvidencePage): boolean {
+  const command = after?.command ?? before?.command ?? "";
+  if (!TESTS.test(command)) return false;
+  const named = ({ kind, name }: Proof) =>
+    kind === "test" ? command.split(" ").includes(name) : kind === "ci" && name === command;
+  return page.criteria.flatMap((one) => one.proof).some((proof) => proof.ok && named(proof));
+}
+
+/** The same, with the checks that GitHub ran too marked so. */
+export const confirm = (see: ToSee, page: EvidencePage): ToSee => ({
+  ...see,
+  checks: see.checks.map((check) => ({ ...check, confirmed: ranByCi(check, page) })),
+});
 
 /** What the checks shown leave out. */
 function gapIn(checks: ToSee["checks"]): string | null {

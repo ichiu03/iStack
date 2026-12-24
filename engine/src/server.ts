@@ -63,6 +63,7 @@ import {
   writeVoice,
 } from "./settings.ts";
 import { finishedPage } from "./try/finished.ts";
+import { COMMIT } from "./try/pull.ts";
 import type { Tries } from "./try/runner.ts";
 
 export interface EngineOptions {
@@ -410,23 +411,24 @@ async function getRuns(_req: IncomingMessage, res: ServerResponse, options: Engi
   });
 }
 
+/** The PR a write names, with the rest it says, or undefined once an error has been sent. */
+async function namedPr(req: IncomingMessage, res: ServerResponse) {
+  const body = await readJson(req, res);
+  if (!body) return undefined;
+  const { pr } = body;
+  if (typeof pr === "number" && Number.isSafeInteger(pr) && pr > 0) return { ...body, pr };
+  send(res, 400, { error: "pr must be a PR number" });
+}
+
 /**
  * The done check on `{pr}`, a PR of the engine's repo (evidence).
  * A POST with a JSON body, never a GET: it runs gh with the user's login, and a web page can send
  * a GET (an <img>) but not a JSON body (readJson) to 127.0.0.1.
  */
-/** The PR a write names, or undefined once an error has been sent. */
-async function namedPr(req: IncomingMessage, res: ServerResponse): Promise<number | undefined> {
-  const body = await readJson(req, res);
-  if (!body) return undefined;
-  const { pr } = body;
-  if (typeof pr === "number" && Number.isSafeInteger(pr) && pr > 0) return pr;
-  send(res, 400, { error: "pr must be a PR number" });
-}
-
 async function postEvidence(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
-  const pr = await namedPr(req, res);
-  if (!pr) return;
+  const named = await namedPr(req, res);
+  if (!named) return;
+  const { pr } = named;
   const { ticketsFile, gh, repo } = options;
   await withStore(ticketsFile, async (store) => {
     const read = () => evidence(store, gh, repo, pr);
@@ -438,10 +440,14 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
 const NO_TRIES = "this engine can't open a pull request's version";
 
 async function postTryStart(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {
-  const pr = await namedPr(req, res);
-  if (!pr) return;
+  const named: { pr: number; head?: unknown } | undefined = await namedPr(req, res);
+  if (!named) return;
+  const { pr, head } = named;
+  if (typeof head !== "string" || !COMMIT.test(head)) {
+    return send(res, 400, { error: "head must be the commit the user looked at" });
+  }
   if (!tries) return send(res, 503, { error: NO_TRIES });
-  await orRefuse(res, async () => send(res, 200, tries.start(pr)));
+  await orRefuse(res, async () => send(res, 200, tries.start(pr, head)));
 }
 
 async function postTryStop(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {

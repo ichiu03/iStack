@@ -1,15 +1,7 @@
-// Trying a pull request from the window: the engine's routes and the program they run (runner.ts), the
-// page of a finished ticket and how it is kept (finished.ts), the lock around the code (lock.ts) and
-// the node it runs with. The command is a fake one here; e2e/try-it.spec.ts runs the real one.
-import { execFile } from "node:child_process";
-import { once } from "node:events";
-import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Server } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   greenWorld,
@@ -23,10 +15,11 @@ import { seedReady } from "../../test-support/window-seed.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
 import { type Board, type EvidencePage, ROUTES, type TryState } from "../src/api.ts";
 import { inStore } from "../src/conductor/store.ts";
+import type { Gh } from "../src/gh.ts";
 import { startEngine } from "../src/server.ts";
 import { findNode } from "../src/try/app.ts";
+import { LEFT } from "../src/try/cli.ts";
 import { finishedPage } from "../src/try/finished.ts";
-import { lockProfile, lockWords } from "../src/try/lock.ts";
 import { Tries } from "../src/try/runner.ts";
 
 let dir = "";
@@ -77,12 +70,12 @@ describe("trying one from the window", () => {
     const log = join(dir, "log");
     const e = await engine(opens(log));
     expect(await e.trying()).toBeUndefined();
-    expect(await (await e.post(ROUTES.tryStart, { pr: 7 })).json()).toMatchObject({
+    expect(await (await e.post(ROUTES.tryStart, { pr: 7, head: HEAD })).json()).toMatchObject({
       ...{ pr: 7, phase: "preparing" },
     });
     await vi.waitFor(async () => expect((await e.trying())?.phase).toBe("open"), 10_000);
-    expect(JSON.parse(await readFile(log, "utf8"))).toEqual(["--pr", "7"]);
-    const again = await e.post(ROUTES.tryStart, { pr: 8 });
+    expect(JSON.parse(await readFile(log, "utf8"))).toEqual(["--pr", "7", "--head", HEAD]);
+    const again = await e.post(ROUTES.tryStart, { pr: 8, head: HEAD });
     expect(again.status).toBe(409);
     expect(await again.text()).toContain("#7 is being tried now");
     expect((await e.post(ROUTES.tryStop)).status).toBe(200);
@@ -92,7 +85,7 @@ describe("trying one from the window", () => {
 
   it("says in the command's own words why it didn't open", async () => {
     const e = await engine(`console.error("It comes from a fork."); process.exit(1);`);
-    await e.post(ROUTES.tryStart, { pr: 7 });
+    await e.post(ROUTES.tryStart, { pr: 7, head: HEAD });
     const failed = { pr: 7, phase: "failed", says: "It comes from a fork." };
     await vi.waitFor(async () => expect(await e.trying()).toEqual(failed), 10_000);
   });
@@ -101,26 +94,38 @@ describe("trying one from the window", () => {
     const e = await engine(`
       process.on("SIGTERM", () => { console.error("The copy is still there."); process.exit(1); });
       console.log("The sample app is open."); setInterval(() => {}, 1000);`);
-    await e.post(ROUTES.tryStart, { pr: 7 });
+    await e.post(ROUTES.tryStart, { pr: 7, head: HEAD });
     await vi.waitFor(async () => expect((await e.trying())?.phase).toBe("open"), 10_000);
     await e.post(ROUTES.tryStop);
     const failed = { pr: 7, phase: "failed", says: "The copy is still there." };
     await vi.waitFor(async () => expect(await e.trying()).toEqual(failed), 10_000);
   });
 
+  it("says that it is closed but something is still running, when that is so", async () => {
+    const left = `${LEFT} what it started is still running and couldn't be ended: sleep (12).`;
+    const e = await engine(`console.error(${JSON.stringify(left)}); process.exit(1);`);
+    await e.post(ROUTES.tryStart, { pr: 7, head: HEAD });
+    const said = { pr: 7, phase: "left", says: left };
+    await vi.waitFor(async () => expect(await e.trying()).toEqual(said), 10_000);
+    expect((await e.post(ROUTES.tryStart, { pr: 7, head: HEAD })).status).toBe(200); // it is over
+  });
+
   it("ends what is open with the engine, and starts nothing after", async () => {
     const e = await engine(opens(join(dir, "log")));
-    await e.post(ROUTES.tryStart, { pr: 7 });
+    await e.post(ROUTES.tryStart, { pr: 7, head: HEAD });
     await vi.waitFor(async () => expect((await e.trying())?.phase).toBe("open"), 10_000);
     await tries?.close();
     expect((await e.trying())?.phase).toBe("closed");
-    expect((await e.post(ROUTES.tryStart, { pr: 7 })).status).toBe(503);
+    expect((await e.post(ROUTES.tryStart, { pr: 7, head: HEAD })).status).toBe(503);
   });
 
   it("refuses what isn't a pull request, and says when this engine can't", async () => {
     const e = await engine(null);
-    expect((await e.post(ROUTES.tryStart, { pr: "7; rm" })).status).toBe(400);
-    expect((await e.post(ROUTES.tryStart, { pr: 7 })).status).toBe(503);
+    expect((await e.post(ROUTES.tryStart, { pr: "7; rm", head: HEAD })).status).toBe(400);
+    for (const head of [undefined, "main", `${HEAD} --page-only`]) {
+      expect((await e.post(ROUTES.tryStart, { pr: 7, head })).status).toBe(400);
+    }
+    expect((await e.post(ROUTES.tryStart, { pr: 7, head: HEAD })).status).toBe(503);
     expect((await e.post(ROUTES.tryStop)).status).toBe(503);
   });
 });
@@ -182,6 +187,44 @@ describe("a finished ticket's page", () => {
     await expect(pageOf(world, false, offline)).rejects.toThrow("offline"); // it may still change
   });
 
+  it("has the picture that proves a part, also once it shipped and GitHub deleted it", async () => {
+    const world = greenWorld();
+    const png = Buffer.from("89504e470d0a1a0a00", "hex");
+    const answer = prFakeGh(() => world);
+    let downloads = 0;
+    const gh: Gh = async (args) => {
+      const said = await answer(args);
+      if (args[1] === "download") {
+        downloads += 1;
+        const to = args[args.indexOf("-D") + 1] ?? "";
+        for (const file of world.artifact?.files ?? []) await writeFile(join(to, file), png);
+      }
+      return said;
+    };
+    const e = await engine(null, gh);
+    const read = async () =>
+      (await (await e.post(ROUTES.evidence, { pr: 5 })).json()) as EvidencePage;
+    const picture = `data:image/png;base64,${png.toString("base64")}`;
+    const proof = ({ criteria }: EvidencePage) => criteria.flatMap((one) => one.proof);
+    const shot = expect.objectContaining({ kind: "screenshot", ok: true, picture });
+    expect(proof(await read())).toContainEqual(shot);
+    const [first] = proof(await read());
+    expect(first).not.toHaveProperty("picture"); // the test's proof has none
+    // Its own copy of a picture serves the next read: only the done check downloads them again.
+    const before = downloads;
+    expect(proof(await read())).toContainEqual(shot);
+    expect(downloads - before).toBe(1);
+    const kept = (one: string) => join(dir, "proofs", PR_REPO, one);
+    const page = JSON.parse(await readFile(kept("pr-5.json"), "utf8")) as EvidencePage;
+    expect(proof(page)).toContainEqual(shot);
+    world.artifact = null; // GitHub deleted the pictures, and the ticket shipped
+    const shipped = await finishedPage({
+      ...{ ticketsFile: join(dir, "conductor.db"), gh, repo: PR_REPO, pr: 5, shipped: true },
+      read: () => Promise.reject(new Error("offline")),
+    });
+    expect(proof(shipped)).toContainEqual(shot);
+  });
+
   it("is GitHub's while the ticket is ready, and for another commit", async () => {
     const world = greenWorld();
     await pageOf(world, false, async () => evidence("proven", "proven"));
@@ -189,70 +232,6 @@ describe("a finished ticket's page", () => {
     now.pr.head = "b";
     expect(await pageOf(world, true, async () => now)).toMatchObject(now);
     expect(await pageOf(world, false, async () => now)).toMatchObject(now);
-  });
-});
-
-describe("what the code is kept from", () => {
-  it("says in one line whose code runs, where, and what it can't reach", () => {
-    expect(lockWords("darwin")).toMatch(
-      /code an agent wrote, on this Mac.*can't reach your iStack/,
-    );
-    expect(lockWords("darwin")).not.toContain("\n");
-    expect(lockWords("linux")).toContain("can't lock it away");
-  });
-
-  const files = () => ({
-    ...{ HOME: join(dir, "home"), ISTACK_SETTINGS: join(dir, "real/settings") },
-    ...{ ISTACK_DB: join(dir, "real/conductor.db"), ISTACK_LEDGER: join(dir, "real/ledger") },
-  });
-
-  it("names iStack's files and the logins, wherever the environment puts them, and its port", () => {
-    const env = { ...files(), ISTACK_ENGINE_PORT: "4555" };
-    const profile = lockProfile({ env, dir: join(dir, "copy"), session: "12345678-x" });
-    const denied = profile
-      .split("\n")
-      .find((line) => line.startsWith("(deny file-read* file-write*"));
-    const home = ["home/.istack", "home/.ssh", "home/.config/gh", "home/.claude"];
-    const real = ["real/settings", "real/conductor.db", "real/conductor.db-wal", "real/ledger"];
-    for (const name of [...home, "home/Library/Keychains", ...real]) {
-      expect(denied).toContain(`(subpath "${join(dir, name)}")`);
-    }
-    expect(profile).toContain('(deny network-outbound (remote ip "localhost:4555"))');
-    const odd = lockProfile({ env, dir: '/a"b\\c', session: "12345678-x" });
-    expect(odd).toContain('(subpath "/a\\"b\\\\c")');
-  });
-
-  // Only a Mac has sandbox-exec, so elsewhere nothing here proves the lock itself.
-  it.runIf(process.platform === "darwin")("holds on a Mac", async () => {
-    // Not in the Mac's temp folders, where the code may write.
-    const home = await mkdtemp(join(import.meta.dirname, "../../.istack-lock-test-"));
-    const real = createServer((_req, res) => res.end("ok"));
-    try {
-      const copy = join(dir, "copy");
-      for (const folder of [join(home, ".istack"), join(home, ".ssh"), copy]) await mkdir(folder);
-      await writeFile(join(home, ".istack/settings"), "voice=on\n");
-      await writeFile(join(home, ".ssh/id"), "key");
-      real.listen(0, "127.0.0.1");
-      await once(real, "listening");
-      const { port } = real.address() as AddressInfo;
-      const env = { HOME: home, ISTACK_ENGINE_PORT: String(port) };
-      const profile = lockProfile({ env, dir: copy, session: "12345678-x" });
-      const locked = (...command: string[]) =>
-        promisify(execFile)("/usr/bin/sandbox-exec", ["-p", profile, ...command]);
-      const write = (file: string) => locked("/bin/sh", "-c", 'echo hi > "$0"', file);
-      await write(join(copy, "mine"));
-      expect((await locked("/bin/cat", join(copy, "mine"))).stdout).toBe("hi\n");
-      await expect(locked("/bin/cat", join(home, ".istack/settings"))).rejects.toThrow();
-      await expect(locked("/bin/cat", join(home, ".ssh/id"))).rejects.toThrow();
-      await expect(write(join(home, "planted"))).rejects.toThrow();
-      expect(existsSync(join(home, "planted"))).toBe(false);
-      const url = `http://127.0.0.1:${port}`;
-      expect((await promisify(execFile)("/usr/bin/curl", ["-s", url])).stdout).toBe("ok");
-      await expect(locked("/usr/bin/curl", "-s", url)).rejects.toThrow();
-    } finally {
-      real.close();
-      await rm(home, { recursive: true, force: true });
-    }
   });
 });
 

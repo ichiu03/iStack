@@ -46,14 +46,17 @@ export async function originToTry(dir: string, pr: number, port: number) {
 }
 
 /**
- * Puts it as `npm` in `bin`: iStack runs pnpm through npm. Installing links this folder's packages,
- * and building runs the compiler, as `pnpm run build` does.
+ * Puts it as `npm` in `bin`: iStack runs pnpm through npm, in a folder of its own, and names the copy
+ * after the script that goes there. Installing links this folder's packages, and building runs the
+ * compiler, as `pnpm run build` does. Not on a Mac: the lock lets a copy read nothing of this folder,
+ * so there the real npm downloads them, as it does for the user.
  */
 export async function npmToTry(bin: string): Promise<void> {
   const packages = JSON.stringify(join(REPO_DIR, "node_modules"));
   const script = `#!${process.execPath}
 const { cpSync, mkdirSync, readdirSync, symlinkSync } = require("node:fs");
 const { join } = require("node:path");
+process.chdir(process.argv[process.argv.indexOf("-c") + 2]);
 if (process.argv.at(-1) === "build") {
   const tsc = join(${packages}, "typescript/bin/tsc");
   const args = [tsc, "-p", "tsconfig.build.json"];

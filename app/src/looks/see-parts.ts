@@ -14,23 +14,25 @@ export const seeBody = (see: SeeView): VNode =>
     { class: "see", "data-testid": IDS.see },
     see.lead && h("p", null, see.lead),
     see.missing && h("p", { class: "see-soft" }, see.missing),
+    see.stepsBy && h("p", { class: "see-soft" }, see.stepsBy),
     see.steps.length > 0 && h("ol", { class: "see-steps" }, see.steps.map(drawStep)),
     see.runs.map(({ command, output }) =>
       h(
         "div",
         { class: "see-run" },
         command && h("code", null, command),
-        drawOutput("It should print", null, output),
+        drawOutput("It says this prints", null, output),
       ),
     ),
-    see.checks.map(({ before, after }) =>
+    see.checks.map(({ before, after, confirmed }) => [
       h(
         "div",
         { class: "see-check" },
         before && drawOutput("Before", before.command, before.output),
         after && drawOutput("After", after.command, after.output),
       ),
-    ),
+      confirmed && h("p", { class: "see-soft" }, confirmed),
+    ]),
     see.risk && h("p", { class: "see-soft" }, see.risk),
     see.trying &&
       h(
@@ -62,5 +64,7 @@ export const doneResults = (id: string, results: DoneRow["results"] = []): Child
   h(
     "ul",
     { class: "see-results", "data-testid": IDS.doneResults, "data-id": id },
-    results.map((line) => h("li", null, line)),
+    results.map(({ text, picture }) =>
+      h("li", null, text, picture && h("img", { class: "see-picture", src: picture, alt: text })),
+    ),
   );

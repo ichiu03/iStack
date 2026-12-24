@@ -65,6 +65,7 @@ for (const look of LOOKS) {
     const see = await seen(s);
     await expect(see).toContainText("Click Settings");
     await expect(see).toContainText("You should see: The three looks.");
+    await expect(see).toContainText("Its pull request says to do this");
     await expect(see).toContainText("code an agent wrote, on this Mac");
     await expect(s.action("tryIt")).toHaveText("Try it");
     await expect(s.action("tryIt")).toBeInViewport({ ratio: 0.99 });
@@ -77,6 +78,13 @@ for (const look of LOOKS) {
     await expect(result).toContainText("failed before, passes now");
     await result.scrollIntoViewIfNeeded();
     await fits(s, "try-it-proof");
+    // The picture that proves the other part is under it, and shows.
+    const picture = s
+      .by(IDS.doneResults, '[data-id="C2"]')
+      .locator("li", { hasText: "answer.png" });
+    await expect(picture.locator("img")).toHaveJSProperty("naturalWidth", 240);
+    await picture.scrollIntoViewIfNeeded();
+    await fits(s, "try-it-picture");
 
     await s.action("tryIt").click();
     const trying = s.by(IDS.trying);
@@ -95,6 +103,7 @@ for (const look of LOOKS) {
     await s.page.emulateMedia({ reducedMotion: "reduce" });
     await s.select(32);
     const see = await seen(s);
+    await expect(see).toContainText("Its pull request says to type this");
     await expect(see.locator("code")).toHaveText("pnpm ledger report --window 7d");
     await expect(see.locator("pre")).toHaveText("Last 7 days: 3 shipped, 0 undone");
     await expect(s.action("tryIt")).toHaveCount(0);
@@ -111,15 +120,31 @@ for (const look of LOOKS) {
   });
 }
 
+test("a pull request that changed since the user looked isn't run", async ({ open }) => {
+  const mine = (head: string) => world(STEPS, "app/src/main.ts", head);
+  const s = await open(ready("midnight", (shown) => shown.proof(mine(HEAD))));
+  await s.select(32);
+  await expect(await seen(s)).toContainText("Click Settings");
+  await s.proof(mine("b".repeat(40))); // an agent pushes
+  await s.action("tryIt").click();
+  const trying = s.by(IDS.trying);
+  await expect(trying).toContainText("changed since you looked, so it wasn't run", {
+    timeout: 20_000,
+  });
+});
+
+const MAC = process.platform === "darwin";
+
+// On a Mac this is the proof that the app still opens behind the lock, with its real packages.
 test("one press opens the pull request's own version on sample data, and closing it deletes the copy", async ({
   open,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(MAC ? 900_000 : 180_000);
   const port = await freePort();
   const s = await open(
     ready("midnight", async (shown) => {
       const { url, head } = await originToTry(shown.w.dir, 132, port);
-      await npmToTry(shown.w.bin);
+      if (!MAC) await npmToTry(shown.w.bin);
       const temp = shown.file("tmp");
       await mkdir(temp);
       Object.assign(shown.env, { ISTACK_REMOTE_URL: url, TMPDIR: temp });
@@ -135,7 +160,9 @@ test("one press opens the pull request's own version on sample data, and closing
   await s.action("tryIt").click();
   const trying = s.by(IDS.trying);
   await expect(trying).toContainText("takes a few minutes");
-  await expect(trying).toContainText("The sample app is open", { timeout: 120_000 });
+  await expect(trying).toContainText("The sample app is open", {
+    timeout: MAC ? 720_000 : 120_000,
+  });
   await expect(s.action("closeTry")).toBeVisible();
   await s.shoot("try-it-open");
 

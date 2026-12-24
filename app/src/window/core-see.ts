@@ -14,19 +14,26 @@ const tryOf = ({ pr }: BoardTicket, { board }: State): TryState | null =>
 
 const LEADS: Record<ToSee["kind"], string> = {
   app: "“Try it” opens this version of iStack on sample data, never your own.",
-  command: "Type this in a terminal, in a copy of the repo that has this change.",
-  check: "There is nothing to click. This is the check that ran.",
+  command:
+    "Its pull request says to type this in a terminal, in a copy of the repo that has this change. iStack didn't run it, so read it first.",
+  check:
+    "There is nothing to click. Its pull request says it ran this check. iStack didn't run it.",
 };
+const STEPS_BY = "Its pull request says to do this. iStack didn't check the steps.";
+const CONFIRMED =
+  "GitHub ran all tests of this kind on this version too, this one included, and they passed. What is printed here is the pull request's own word.";
 
 const GOING: Record<TryState["phase"], (says: string) => string> = {
   preparing: (says) => `Getting it ready, which takes a few minutes. ${says}`,
   open: (says) => says,
   stopping: (says) => says,
   closed: (says) => says,
+  left: (says) => says,
   failed: (says) => `It didn't open: ${says}`,
 };
 const TONES: Record<TryState["phase"], NonNullable<SeeView["trying"]>["tone"]> = {
-  ...{ preparing: "live", open: "live", stopping: "live", closed: "normal", failed: "problem" },
+  ...{ preparing: "live", open: "live", stopping: "live", closed: "normal", left: "problem" },
+  failed: "problem",
 };
 
 /** Null until what there is to see has been read, and for a ticket that isn't finished. */
@@ -38,10 +45,12 @@ export function seeView(ticket: BoardTicket, state: State): SeeView | null {
   const trying = see.kind === "app" ? tryOf(ticket, state) : null;
   return {
     lead: see.kind === "check" && !see.checks.length ? null : LEADS[see.kind],
+    stepsBy: see.own ? STEPS_BY : null,
     ...{ steps: see.steps, runs: see.runs.map(run), missing: see.missing, risk: see.risk },
-    checks: see.checks.map(({ before, after }) => ({
+    checks: see.checks.map(({ before, after, confirmed }) => ({
       before: before && run(before),
       after: after && run(after),
+      confirmed: confirmed ? CONFIRMED : null,
     })),
     trying: trying && {
       text: words(GOING[trying.phase](trying.says)),
@@ -89,10 +98,10 @@ export function results(
   state: State,
 ): NonNullable<DoneRow["results"]> {
   const said = claim ? claimWords(claim) : "";
-  const lines = [
-    ...proof.map(cameOut),
-    ...(said ? [`Its pull request says: ${said}`] : []),
-    ...(review ? [`The reviewer says: ${review}`] : []),
+  const lines: { text: string; picture?: string }[] = [
+    ...proof.map((one) => ({ text: cameOut(one), ...(one.picture && { picture: one.picture }) })),
+    ...(said ? [{ text: `Its pull request says: ${said}` }] : []),
+    ...(review ? [{ text: `The reviewer says: ${review}` }] : []),
   ];
-  return lines.map((line) => plainText(state, line));
+  return lines.map((line) => ({ ...line, text: plainText(state, line.text) }));
 }

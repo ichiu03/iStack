@@ -146,7 +146,9 @@ const aPr = (pr: number) => {
   return pr;
 };
 handle("evidence:get", async (pr: number) => engine.getEvidence(await url(), aPr(pr)));
-handle("try:start", async (pr: number) => engine.startTry(await url(), aPr(pr)));
+handle("try:start", async (pr: number, head: string) =>
+  engine.startTry(await url(), aPr(pr), String(head)),
+);
 handle("try:stop", async () => engine.stopTry(await url()));
 
 handle("alfred:get", async () => engine.getAlfred(await url()));

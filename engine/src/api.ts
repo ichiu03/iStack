@@ -280,6 +280,8 @@ export interface Proof {
   /** What was checked, in words: "at the head; `Run pnpm test` passed". */
   note: string;
   link: string | null;
+  /** A screenshot itself, as a `data:` address, on a finished ticket's page (try/finished.ts). */
+  picture?: string;
 }
 
 /**
@@ -376,18 +378,20 @@ export interface ShownRun {
 }
 
 /**
- * How the user sees what a PR did, read from its own description, which nothing here checked:
+ * How the user sees what a PR did, read from its own description, which nothing here checked, so it is
+ * always shown as the PR's words:
  * - `app`: it changes the app, so its version opens on sample data (`tryStart`). `steps` are the
  *   PR's own (`own`), or ones that only show that the app still works.
  * - `command`: `runs` are the commands to type, each with what it should print.
- * - `check`: nothing to look at, so `checks` are what ran, before the change and after it.
+ * - `check`: nothing to look at, so `checks` are what the PR says ran, before the change and after
+ *   it. `confirmed`: CI ran that test on the PR's commit too, and it passed.
  */
 export interface ToSee {
   kind: "app" | "command" | "check";
   steps: TryStep[];
   own: boolean;
   runs: ShownRun[];
-  checks: { before: ShownRun | null; after: ShownRun | null }[];
+  checks: { before: ShownRun | null; after: ShownRun | null; confirmed: boolean }[];
   /** What the PR doesn't give, in plain words; null when nothing is missing. */
   missing: string | null;
   /** For `app`: that pressing the button runs an agent's code here, and what that code can't reach. */
@@ -396,11 +400,12 @@ export interface ToSee {
 
 /**
  * The PR's version being tried, or the last one that was: at most one at a time. `says` is what is
- * going on in plain words; for `failed`, why it didn't open.
+ * going on in plain words; for `failed`, why it didn't open; for `left`, that it is closed, and what
+ * it started that couldn't be ended.
  */
 export interface TryState {
   pr: number;
-  phase: "preparing" | "open" | "stopping" | "closed" | "failed";
+  phase: "preparing" | "open" | "stopping" | "closed" | "left" | "failed";
   says: string;
 }
 
@@ -940,8 +945,10 @@ export interface AlfredCancel {
  *   it fails. A POST with a JSON body so that no web page can make the engine run gh with the
  *   user's login (a GET could come from an <img>). A merged ticket's page is the one kept while it
  *   was ready when GitHub no longer gives as much
- * - POST tryStart {pr}: TryState. Runs `engine/src/try/cli.ts` on that PR of the engine's repo: its
- *   version, built here, on sample data. 409 while one is being tried, 503 when this engine can't
+ * - POST tryStart {pr, head}: TryState. Runs `engine/src/try/cli.ts` on that PR of the engine's repo:
+ *   its version, built here, on sample data. `head` is the commit the user looked at; when the PR has
+ *   another by now, nothing runs and it is `failed`. 400 without a whole commit id, 409 while one is
+ *   being tried, 503 when this engine can't
  * - POST tryStop {}: TryState. Closes the one being tried; its copy is deleted. 409 when there is none
  * - Alfred's. Each write answers AlfredState at once; 409 when it names a request,
  *   question or version that isn't the current one, or the phase doesn't allow it; 503 when this

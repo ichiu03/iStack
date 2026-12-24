@@ -872,7 +872,11 @@ process calls the engine.
   naming which; approving records the body hash approved.
 - Pre-install (`preinstall` in `claude-adapter.ts`): after the clone and before claude starts,
   the engine runs `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile` in the
-  clone, on the base tree, outside the sandbox (pnpm's file locks are denied inside it).
+  clone, on the base tree, outside Claude's sandbox (pnpm's file locks are denied inside it), and on
+  a Mac behind the lock of a tried pull request (`try/lock.ts`), with the clone and the run's temp
+  folder as its own. npm runs in an empty folder of the engine's, not in the clone, so no `.npmrc` or
+  `node_modules/.bin` there chooses what runs; pnpm stays the version the engine named, whatever the
+  clone's `packageManager` says. `conductor-preinstall.test.ts` tries each.
   - Only a lockfile whose every `resolution:` is pnpm's one-line integrity-pinned form from the
     npm registry (`lockfileRefusal`): a tarball from another host, a git repo, a local folder or
     an unreadable form is refused, logged, and nothing is installed. No lockfile, no install.
@@ -1205,44 +1209,67 @@ process calls the engine.
 - Proof: `docs/proof/reviewer-core/`.
 
 ## Trying a pull request
-- `node engine/src/try/cli.ts --pr <n> [--page-only] [--notes <file.json>] [--debug-port <port>]`
+- `node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>]`
   opens that pull request's version of the app on sample data, and one page about it. It only reads
   GitHub. `.claude/skills/try-it/SKILL.md` is how an agent hands work over with it.
 - Refused before anything is fetched: a fork's PR, or one the user's own gh login didn't open.
-- The copy (`app.ts`) is the reviewer's (`copyPr`) at exactly the head gh reported, in a temp folder.
-  Packages come from the conductor's `preinstall` (lockfile only, no scripts); then Electron's own
-  download script runs, the one `pnpm-workspace.yaml` allows. Closing the window, Ctrl-C (or
-  SIGTERM, SIGHUP), a failure, or not opening in 2 minutes ends every step's process group (SIGTERM,
-  then SIGKILL after 10 s), then deletes the folder. The page stays in a temp folder of its own.
+- The copy (`app.ts`) is the reviewer's (`copyPr`) at exactly the head gh reported, in a temp folder of
+  its own. Two folders in it are the code's (`clone/`, `a.tmp/`); beside them are iStack's own (the
+  log, `practice.mts`, the mark), which the code can't change. Once any of its code has run, iStack
+  opens nothing in the first two: a link may be there.
+- Its packages come from the conductor's `preinstall`, behind the lock: lockfile only, no scripts, by
+  the pnpm this iStack pins, not the one the PR's package.json names. Then Electron's own download
+  script runs, the one `pnpm-workspace.yaml` allows, on a copy of the user's Electron downloads.
+- Closing the window, Ctrl-C (or SIGTERM, SIGHUP), a failure, or not opening in 2 minutes ends every
+  step's process group (SIGTERM, then SIGKILL after 10 s). Then `endLeft` (`left.ts`) ends what left
+  its group, and the folder is deleted. On a Mac it finds those by the lock itself, which nothing can
+  take off: `sandbox_check` says which programs may write in this copy's mark and not in the folder
+  it is in. If one can't be ended, the copy stays and it says what still runs (`left` in `TryState`);
+  deleting under a running program could follow a link it puts there.
 - The code gets an allowlisted environment (`copyEnv`: no login or token, HOME in the temp folder, git
   limited to local folders), and the pretend gh and claude first on PATH.
-- On a Mac, Electron's download, the build and the app also run under `sandbox-exec` (`lock.ts`): no
-  reading or writing of `~/.istack`, the settings, ledger, tickets and kept pages wherever the
-  environment puts them, or the places logins are kept (`HOME_SECRETS`); no writing outside the copy,
-  the Mac's temp folders and Electron's cache; not the running engine's port, the login's ssh agent,
-  Apple events or opening other apps. It is no wall around the rest: the code can still read the
-  user's other files and use the network, and elsewhere than on a Mac there is no lock. `lockWords`
-  is the one line that says which, shown by the button and by the command before it runs anything.
-  Chromium's own sandbox can't start inside another, so the sample app runs with `--no-sandbox`.
+- On a Mac every step runs under `sandbox-exec` (`lock.ts`). It writes only in its own two folders. It
+  reads nothing in the home folders, `/Users`, `/Volumes`, the temp folders or iStack's files, except
+  those two, iStack's files beside them, and the folders of node and npm. It reaches no unix socket
+  but its own and the address lookup's (so not the ssh agent), nor the running engine's port by any
+  address, nor the keychain, the clipboard, the microphone or the camera; and it can't open apps,
+  send Apple events, change settings, or signal or look into other programs.
+  - What it still can: use the network, other programs' ports on this Mac included, and read
+    programs and files kept outside the home folder. `lockWords` is the one line that says so, shown
+    by the button and by the command before it runs anything. Elsewhere than on a Mac there is no lock.
+  - pnpm keeps one lock file per store in `/private/tmp/pnpm-store-operation-locks-<uid>`, shared by
+    all its runs and in no other place, so plain files may be made there, but no links.
+  - Chromium's own sandbox can't start inside another, so the sample app runs with `--no-sandbox`.
+  - A version manager whose `npm` is a shim that reads the home folder (Volta, asdf) fails behind the
+    lock; Homebrew's, nvm's and fnm's node don't.
+  - `engine/test/try-lock.test.ts` tries every rule with it and without it, so a new rule needs its
+    line there. CI's `mac-lock` job runs it on a Mac, and opens the sample app behind the lock.
+- The page is written once the app is open, in a temp folder of its own where it stays, and opened only
+  if it is still the file that was written: `open` starts whatever is at a path, a program too.
 - The page (`page.ts`) shows the done check's evidence, without a review verdict. Its call asks for
   the user's approval first when changed tests wait for it. What the PR says of itself is marked as
   unchecked. PR text, file names and notes are escaped; its Content-Security-Policy allows no script
   and no network, so up to 4 of CI's screenshots are inside it. What is missing (pictures, steps,
   criteria) it says.
-- The window's "Try it" button runs that same command: `POST /try/start {pr}` has the engine start it
+- The window's "Try it" button runs that same command: `POST /try/start {pr, head}` has the engine start
+  it on the commit the window shows (`--head`), and a PR that changed since isn't run. The engine runs it
   (`Tries` in `runner.ts`), one at a time, and `POST /try/stop` ends it as Ctrl-C does. `trying` on
   the board says how far it is, read from the lines the command prints (`OPENED` and `CLOSING` are
   its own constants). A failure shows the command's own words. The engine stopping closes it too.
 - What there is to see (`see` in `POST /evidence`'s answer, `toSee`) comes from the PR body's
-  "Evidence" and "Done criteria and proof" sections, and says plainly when they give none:
+  "Evidence" and "Done criteria and proof" sections, and says plainly when they give none. All of it is
+  shown as the PR's own words. A check is marked as GitHub's too only when it is a plain test command and
+  CI ran that test on the PR's commit and it passed (`confirm`):
   - The PR changes a file under `app/`, its tests aside: the button, and up to 3 steps. A step is a
     list item that starts with what to do ("Click", "Open", "Press", …), then "You should see …",
     "Expect …" or "→ …".
   - Else a block with a `$ command` line, or a code block whose words name the command, that isn't a
     check: the command and what it prints.
   - Else the check from "**Before:**" and from "**After:**", in a line or in the blocks under them.
-- A finished ticket's page is kept in `proofs/<owner>/<repo>/pr-<n>.json` beside the ticket store
-  each time it is read (`finished.ts`), since GitHub deletes a run's pictures after a while. Once the
+- A done item proven by a screenshot has the picture itself under its line (`picture`, a `data:` address,
+  which the window's CSP allows for images).
+- A finished ticket's page is kept, pictures included, in `proofs/<owner>/<repo>/pr-<n>.json` beside
+  the ticket store each time it is read (`finished.ts`), since GitHub deletes a run's pictures after a while. Once the
   ticket has shipped, the kept page is shown when GitHub can't be read or proves less of the same
   commit. One that ships before the window ever showed it is read from GitHub, while GitHub has it.
 - The packaged app can't open a window for another program or run pnpm on its own Node, so there the

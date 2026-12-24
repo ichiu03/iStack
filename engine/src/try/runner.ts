@@ -8,19 +8,21 @@ import { createInterface } from "node:readline";
 import type { TryState } from "../api.ts";
 import { Refusal } from "../conductor/store.ts";
 import { plain } from "../review/plain.ts";
-import { CLOSING, DELETED, OPENED } from "./cli.ts";
+import { CLOSING, DELETED, LEFT, OPENED } from "./cli.ts";
 
 /** This engine's own build of the command, beside this file. */
 const COMMAND = join(import.meta.dirname, `cli${extname(import.meta.filename)}`);
 
 export interface TryOptions {
   env: NodeJS.ProcessEnv;
-  /** What is run with `--pr <n>`, when it isn't COMMAND. */
+  /** What is run with `--pr <n> --head <commit>`, when it isn't COMMAND. */
   command?: string;
 }
 
 /** Of what the command prints, what says how far it is. The rest is for a terminal. */
 const PROGRESS = /^(?:Copying|Installing|Building) /;
+
+const OVER: TryState["phase"][] = ["closed", "left", "failed"];
 
 /** One run of the command: the state it is in, and its end. */
 class Try {
@@ -30,10 +32,10 @@ class Try {
   #why: string[] = [];
   #stopped = false;
 
-  constructor(pr: number, { env, command = COMMAND }: TryOptions) {
+  constructor(pr: number, head: string, { env, command = COMMAND }: TryOptions) {
     this.state = { pr, phase: "preparing", says: "Asking GitHub about its pull request …" };
     // Under Electron this keeps the engine's own ELECTRON_RUN_AS_NODE, which makes it a node.
-    this.#child = spawn(process.execPath, [command, "--pr", String(pr)], {
+    this.#child = spawn(process.execPath, [command, "--pr", String(pr), "--head", head], {
       ...{ env, stdio: ["ignore", "pipe", "pipe"] },
     });
     const { stdout, stderr } = this.#child;
@@ -46,7 +48,7 @@ class Try {
   }
 
   get over(): boolean {
-    return this.state.phase === "closed" || this.state.phase === "failed";
+    return OVER.includes(this.state.phase);
   }
 
   #set(phase: TryState["phase"], says: string): void {
@@ -64,6 +66,7 @@ class Try {
     // Stopped before it had made a copy (no code: the signal ended it), or once it has deleted it.
     const stopped = this.#stopped && (code === null || why.includes(DELETED));
     if (code === 0 || stopped) this.#set("closed", "It is closed, and its copy is deleted.");
+    else if (why.startsWith(LEFT)) this.#set("left", why);
     else this.#fail(why);
   }
 
@@ -93,13 +96,14 @@ export class Tries {
     return this.#last?.state;
   }
 
-  start(pr: number): TryState {
+  /** Runs PR `pr` as it is at commit `head`, the one the user looked at, and no other. */
+  start(pr: number, head: string): TryState {
     if (this.#closed) throw new Refusal(503, "iStack is closing");
     if (this.#last && !this.#last.over) {
       const { state } = this.#last;
       throw new Refusal(409, `pull request #${state.pr} is being tried now; close that one first`);
     }
-    this.#last = new Try(pr, this.#options);
+    this.#last = new Try(pr, head, this.#options);
     return this.#last.state;
   }
 

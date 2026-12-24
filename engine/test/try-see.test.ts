@@ -1,6 +1,7 @@
 // What the user can see of a pull request, read from its own description (engine/src/try/see.ts).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PLAIN_STEPS, readToSee, toSee } from "../src/try/see.ts";
+import type { EvidencePage } from "../src/api.ts";
+import { confirm, PLAIN_STEPS, readToSee, toSee } from "../src/try/see.ts";
 
 const RISK = "It runs an agent's code.";
 const APP = ["app/src/window/core.ts", "engine/src/api.ts"];
@@ -78,6 +79,7 @@ describe("a pull request with nothing to see", () => {
       {
         before: { command: "pnpm test engine/test/a.test.ts", output: "1 failed" },
         after: { command: null, output: "1 passed" },
+        confirmed: false,
       },
     ]);
   });
@@ -88,6 +90,7 @@ describe("a pull request with nothing to see", () => {
       {
         before: { command: null, output: "the engine hung for 21 s." },
         after: { command: null, output: "about 1 ms." },
+        confirmed: false,
       },
     ]);
     expect(read("### Before\nred\n### After\ngreen").checks).toHaveLength(1);
@@ -100,6 +103,35 @@ describe("a pull request with nothing to see", () => {
     ["only a hint", "<!-- **Before:** x **After:** y -->", "doesn't show a check"],
   ])("says plainly when there is %s", (_, evidence, why) => {
     expect(read(evidence).missing).toContain(why);
+  });
+});
+
+describe("a check that GitHub ran too", () => {
+  const page = {
+    criteria: [
+      {
+        proof: [
+          { kind: "test", name: "engine/test/a.test.ts", ok: true },
+          { kind: "test", name: "engine/test/red.test.ts", ok: false },
+          { kind: "ci", name: "pnpm lint", ok: true },
+          { kind: "ci", name: "pnpm test", ok: true },
+        ],
+      },
+    ],
+  } as unknown as EvidencePage;
+  const confirmed = (command: string) => {
+    const see = read(`**After:**\n\`\`\`\n$ ${command}\n9 passed (invented)\n\`\`\``);
+    return confirm(see, page).checks.map((check) => check.confirmed);
+  };
+
+  it.each([
+    ["the test a proof names", "pnpm test engine/test/a.test.ts", true],
+    ["a whole command that CI ran", "pnpm test", true],
+    ["a test nothing names", "pnpm test engine/test/made-up.test.ts", false],
+    ["a test that CI saw fail", "pnpm test engine/test/red.test.ts", false],
+    ["another program beside the test", "pnpm test engine/test/a.test.ts | sh", false],
+  ])("is marked so for %s, and for nothing else", (_, command, is) => {
+    expect(confirmed(command)).toEqual([is]);
   });
 });
 
