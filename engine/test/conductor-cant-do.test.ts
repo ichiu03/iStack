@@ -15,6 +15,7 @@ import {
   KEY,
   WORK,
 } from "../../test-support/cant-do-world.ts";
+import { leftForYes } from "../src/review/markdown.ts";
 
 let x: CantDoWorld;
 beforeEach(async () => {
@@ -348,6 +349,13 @@ describe("a done criterion its agent says it couldn't prove", () => {
 });
 
 describe("the brief", () => {
+  it("gives the words for a part left for the user's yes that its review knows it by", async () => {
+    await x.run(ends());
+    const [, words = ""] = /in these words:\s+`([^`]+)`/.exec(await x.brief()) ?? [];
+    expect(leftForYes(`C2: ${words}`)).toBe(true);
+    expect(leftForYes("C2: inconclusive: no time left")).toBe(false);
+  });
+
   it("says what to do with a gap, a ticket problem, an unproven criterion and other problems", async () => {
     await x.run(ends());
     const brief = await x.brief();
@@ -372,7 +380,7 @@ describe("the brief", () => {
       "Never in this run, even if the ticket asks for it: deleting data, deploying or publishing, force-pushing, messaging other people, and changing an existing test",
       "Finish the rest, so that it stands and passes without that part.",
       "drafts.md` as `## Needs your yes: <what>`",
-      'mark its criterion "Inconclusive: it waits for the user\'s yes"',
+      "mark its criterion inconclusive",
       "that is no reason to stop, whatever AGENTS.md says of such acts",
       "Only a ticket of which nothing stands without that part is impossible",
     ])
