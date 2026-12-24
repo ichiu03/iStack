@@ -146,8 +146,10 @@ export class Cleanups {
     });
     await this.#part("half-done checks", () => this.#checks());
     const { isolation, env } = this.#deps.runner.deps;
-    for (const repo of this.#store((store) => reposOf(store)))
-      await this.#part(`the mirror of ${repo}`, () => pruneMirror(isolation, repo, env));
+    await this.#part("mirrors", async () => {
+      for (const repo of this.#store((store) => reposOf(store)))
+        await this.#part(`the mirror of ${repo}`, () => pruneMirror(isolation, repo, env));
+    });
     await this.#part("try-it copies", async () => {
       const { temp = tmpdir() } = this.#deps;
       for (const dir of await deadTries(this.#deps.runner.now(), temp)) {
