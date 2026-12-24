@@ -664,8 +664,10 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     handle(intent) {
       if (intent.do === "ticket") now.news = false; // it would lie over what they now look at
       const run = handler(intent);
+      // Enter on a box with nothing to send yet: the user goes on ticking from there.
+      const stays = intent.do === "send" && !canSend(now);
       run?.();
-      if (THEN_TYPE.includes(intent.do)) focusBar();
+      if (THEN_TYPE.includes(intent.do) && !stays) focusBar();
       return run !== null;
     },
     revise: (ticket, number) => revise({ ticket, number }),
