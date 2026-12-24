@@ -1,6 +1,15 @@
 // What gets looser in a file of settings: a limit, a rule that is turned off or taken out, a folder
 // left out. Whatever can't be told to be stricter counts, but for settings no check goes by.
-import { apart, type Block, bare, type Changed, GONE, type Looser, paired, UNSET } from "./diff.ts";
+import {
+  apart,
+  type Block,
+  bare,
+  type Changed,
+  GONE,
+  type Looser,
+  paired,
+  UNSET,
+} from "./loosened-diff.ts";
 
 /** A setting of a line, by its name and those around it there: `S usd`. */
 interface Setting {

@@ -7,6 +7,7 @@ import type {
   DoneItem,
 } from "../../../engine/src/api.ts";
 import type { AlfredPart } from "./alfred.ts";
+import { checksOffWords, loosenedView } from "./core-checks.ts";
 import { finished } from "./core-finished.ts";
 import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
@@ -127,39 +128,46 @@ function ticketView(ticket: BoardTicket, state: State, now: number): TicketView 
     ...{ category: ticket.category, where: LABELS[ticket.category], goal, reasoning },
     ...{ done: doneRows(ticket, state), text },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
+    loosened: loosenedView(ticket, state),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     ...{ spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
   };
 }
 
-/** The one notice shown, worst first, and which it is, so the core knows what its button does. */
-export function noticeOf(state: State): {
-  kind: "failed" | "proof" | "sync" | "paused" | "report" | "off";
-  notice: View["notice"];
-} | null {
+const NEWS = {
+  ...{ text: "There is a new report of what you missed.", tone: "info" as const },
+  action: "Read it",
+};
+
+/** What stands in the way of the proof of the ticket on show, and of reading GitHub at all. */
+function unreadNotice(state: State): { kind: "proof" | "sync"; text: string } | null {
   const ticket = selectedTicket(state);
   const proof = ticket && proofOf(state, ticket);
+  if (proof?.state === "failed")
+    return { kind: "proof", text: `Couldn't read the proof of #${ticket?.number}: ${proof.error}` };
+  if (state.sync.error) return { kind: "sync", text: `Couldn't check GitHub: ${state.sync.error}` };
+  return null;
+}
+
+/** The one notice shown, worst first, and which it is, so the core knows what its button does. */
+export function noticeOf(state: State): {
+  kind: "failed" | "proof" | "sync" | "paused" | "checks" | "report" | "off";
+  notice: View["notice"];
+} | null {
   const { state: reviews, why: because } = state.board?.reviews ?? { state: "on", why: null };
   const error = (text: string, action: string | null) => ({
     ...{ text: plainText(state, text), tone: "error" as const, action },
   });
   if (state.failed) return { kind: "failed", notice: error(state.failed, "OK") };
-  if (proof?.state === "failed") {
-    const text = `Couldn't read the proof of #${ticket?.number}: ${proof.error}`;
-    return { kind: "proof", notice: error(text, "Try again") };
-  }
-  if (state.sync.error) {
-    const text = `Couldn't check GitHub: ${state.sync.error}`;
-    return { kind: "sync", notice: error(text, "Try again") };
-  }
+  const unread = unreadNotice(state);
+  if (unread) return { kind: unread.kind, notice: error(unread.text, "Try again") };
   if (reviews === "paused") {
     const text = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
     return { kind: "paused", notice: error(text, "Resume") };
   }
-  if (hasNews(state)) {
-    const text = "There is a new report of what you missed.";
-    return { kind: "report", notice: { text, tone: "info", action: "Read it" } };
-  }
+  const off = checksOffWords(state);
+  if (off) return { kind: "checks", notice: error(off, null) };
+  if (hasNews(state)) return { kind: "report", notice: NEWS };
   if (!because) return null;
   return { kind: "off", notice: error(`Automatic reviews are off: ${because}`, null) };
 }

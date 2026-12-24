@@ -13,6 +13,7 @@ import { Runner } from "../engine/src/conductor/run.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import { startEngine } from "../engine/src/server.ts";
 import { FAKE_REPO } from "./github-fake.ts";
+import { Switches } from "./github-switches.ts";
 import { answer, BRANCH, openedWorld, PR, type WorldOptions } from "./review-world.ts";
 
 export const MINUTE = 60_000;
@@ -44,6 +45,8 @@ export async function mergeWorld(
     events: [] as { event: string; label: { name: string }; actor: object; created_at: string }[],
     mergedAt: null as string | null,
     guard: { state: "success", description: "No existing tests or checks changed." },
+    /** Which of its checks are on. */
+    switches: new Switches(FAKE_REPO),
     calls: [] as string[][],
     /** Runs before each call: throws to fail it, or changes what it will find. */
     before: async (_args: string[]): Promise<unknown> => undefined,
@@ -94,9 +97,20 @@ export async function mergeWorld(
       statuses: [{ context: "test-guard", target_url: "", ...github.guard }],
     });
   };
+  /** Keeps the call, and answers what GitHub says of its checks. Those reads, with the default
+   * branch's name, are kept apart: `calls` has the rest. */
+  const ofChecks = (args: string[]) => {
+    const asked = args.find((arg) => arg.startsWith(`repos/${FAKE_REPO}`)) ?? "";
+    const path = asked.slice(`repos/${FAKE_REPO}/`.length);
+    const said = args.includes("--method") ? undefined : github.switches.answer(path);
+    if (said !== undefined || args.includes(".default_branch")) github.switches.asked.push(path);
+    else github.calls.push(args);
+    return said;
+  };
   const gh: Gh = async (args) => {
-    github.calls.push(args);
+    const said = ofChecks(args);
     await github.before(args);
+    if (said !== undefined) return JSON.stringify(said);
     if (args[0] === "pr" && args[1] === "merge") {
       await github.merge(args[args.indexOf("--match-head-commit") + 1] ?? "");
       return "";

@@ -120,6 +120,17 @@ button {
   display: block;
 }
 
+/* --- The checks a change loosens --- the layout every look shares, on a finished ticket. */
+.loosened {
+  min-width: 0;
+}
+.loosened p {
+  overflow-wrap: anywhere;
+}
+.loosened li {
+  margin: 6px 0;
+}
+
 /* --- What you missed --- the layout every look shares; its colours and type are the look's. */
 .report-list {
   flex: 1;

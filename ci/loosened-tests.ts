@@ -1,8 +1,8 @@
 // What gets looser in a file of tests: a test that is skipped or taken out, a check in one that is gone
 // or asks less.
 import { basename } from "node:path/posix";
-import { apart, type Block, type Changed, GONE, type Looser, paired } from "./diff.ts";
-import { numberLooser } from "./settings.ts";
+import { apart, type Block, type Changed, GONE, type Looser, paired } from "./loosened-diff.ts";
+import { numberLooser } from "./loosened-settings.ts";
 
 const TITLE =
   /(?:(?<![.\w])(?:it|test|describe|suite)(?:\.\w+)*(?:\([^()]*\))?|\]\))\(\s*(["'`])((?:(?!\1).)*)\1/g;

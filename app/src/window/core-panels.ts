@@ -9,6 +9,7 @@ import type {
   ResultNumbers,
   VoiceSetting,
 } from "../../../engine/src/api.ts";
+import { checksOffWords } from "./core-checks.ts";
 import type { State } from "./core-state.ts";
 import { namesView } from "./core-tags.ts";
 import type { Figure, Option, ResultsView, SettingsView } from "./view.ts";
@@ -83,8 +84,8 @@ const MERGES =
   "Merges what passed every check and the review. High-risk tickets, and ones that need the tests-approved label, still wait for you";
 
 /** Who merges; while the engine merges nothing though it may, why. */
-const mergeHint = ({ auto_merge, held }: AutoMergeSetting): string =>
-  auto_merge === "on" ? (held ?? MERGES) : "You merge each pull request";
+const mergeHint = ({ auto_merge, held }: AutoMergeSetting, state: State): string =>
+  auto_merge === "on" ? (held ?? checksOffWords(state) ?? MERGES) : "You merge each pull request";
 
 const COSTS: Record<CostKind, string> = {
   plan: "Claude plan usage at API prices, not a charge",
@@ -107,7 +108,8 @@ function limitHint({ daily_limit, limit_usd, today_usd, held_usd, cost }: DailyL
   return `${today}${held}. ${COSTS[cost]}`;
 }
 
-function toggles({ voice, autoMerge, agents, saving, board }: State): SettingsView["toggles"] {
+function toggles(state: State): SettingsView["toggles"] {
+  const { voice, autoMerge, agents, saving, board } = state;
   const connected = new Set(board?.choices.map((choice) => choice.agent));
   const hint = (name: string, on: boolean) => {
     if (!on) return "Off: gets no work";
@@ -120,7 +122,11 @@ function toggles({ voice, autoMerge, agents, saving, board }: State): SettingsVi
       ...{ on: voice === "on", disabled: saving || voice === null },
     },
     {
-      ...{ id: "auto_merge", label: "Merge by itself", hint: autoMerge && mergeHint(autoMerge) },
+      ...{
+        id: "auto_merge",
+        label: "Merge by itself",
+        hint: autoMerge && mergeHint(autoMerge, state),
+      },
       ...{ on: autoMerge?.auto_merge === "on", disabled: saving || autoMerge === null },
     },
     {

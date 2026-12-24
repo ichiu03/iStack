@@ -1,6 +1,6 @@
 // What gets looser in a workflow, in the rules agents read, and in the code of a check.
-import { apart, type Changed, GONE, type Looser, paired } from "./diff.ts";
-import { listLooser, numberLooser, settingsOf } from "./settings.ts";
+import { apart, type Changed, GONE, type Looser, paired } from "./loosened-diff.ts";
+import { listLooser, numberLooser, settingsOf } from "./loosened-settings.ts";
 
 const STEP = /^(?:- )?([\w-]+):\s*(.*)$/;
 const keyOf = (line: string) => STEP.exec(line)?.[1];

@@ -4,10 +4,10 @@
 // PR's files, so its lines and not its code: whatever it can't tell to be stricter counts as looser, and
 // a loosening in a check's logic is the reviewer's to find (docs/architecture.md, "Loosened checks").
 import { basename, dirname } from "node:path/posix";
-import { bare, blocksOf, type Changed, type Looser, type PrFile } from "./loosened/diff.ts";
-import { codeLooser, rulesLooser, silenced, workflowLooser } from "./loosened/others.ts";
-import { ignoreLooser, settingsLooser } from "./loosened/settings.ts";
-import { testsLooser } from "./loosened/tests.ts";
+import { bare, blocksOf, type Changed, type Looser, type PrFile } from "./loosened-diff.ts";
+import { codeLooser, rulesLooser, silenced, workflowLooser } from "./loosened-others.ts";
+import { ignoreLooser, settingsLooser } from "./loosened-settings.ts";
+import { testsLooser } from "./loosened-tests.ts";
 import { protectedChanges } from "./test-guard.ts";
 
 /** A check a PR loosens, for the user to read. */

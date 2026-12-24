@@ -27,6 +27,7 @@ import type { AgentWork } from "./name-rows.ts";
 import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
+import { checksOff } from "./switched-off.ts";
 import { reviewsState, reviewView } from "./verdict.ts";
 
 /** A running or in-review ticket's last run, with its review; null for one with no attempt. */
@@ -197,6 +198,7 @@ export async function readBoard(
   const reading = { store, input, reviews: reviews.state, now };
   const shown = all.filter((ticket) => ticket.state !== "merged" || last.has(ticket));
   const paused = reviews.state === "paused" && reviews.why;
+  const checks_off = checksOff(store, repo);
   const tickets = await Promise.all(shown.map((ticket) => boardTicket(ticket, reading)));
   return {
     repo,
@@ -204,5 +206,6 @@ export async function readBoard(
     shipped: merged.length,
     choices: agentChoices(input).map((one) => ({ ...one, name: modelName(one.id) })),
     reviews: { ...reviews, why: paused ? reviewWords(paused) : reviews.why },
+    ...(checks_off && { checks_off }),
   };
 }

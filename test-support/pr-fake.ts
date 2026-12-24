@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import type { Job, Run } from "../ci/proof-comment.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import type { CommitStatus, IssueComment } from "../engine/src/review/facts.ts";
+import { Switches } from "./github-switches.ts";
 
 export const PR_REPO = "owner/repo";
 export const HEAD = "a".repeat(40);
@@ -24,6 +25,10 @@ export interface PrWorld {
   comments: IssueComment[];
   files: string[];
   artifact: { id: number; files: string[]; size_in_bytes?: number } | null;
+  /** The files the PR changes, as GitHub lists them; none when left out. */
+  changed?: object[];
+  /** What GitHub says of its checks, where it isn't that all are on (github-switches.ts). */
+  switches?: Partial<Pick<Switches, "required" | "workflows">>;
 }
 
 export const TICKET_BODY = `### Type
@@ -128,6 +133,7 @@ const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][]
   ],
   [/^commits\/\w+\/status$/, (world) => ({ statuses: world.statuses })],
   [/^issues\/\d+\/comments/, (world) => [world.comments]],
+  [/^pulls\/\d+\/files/, (world) => [world.changed ?? []]],
   [
     /^git\/trees\/\w+\?recursive=1$/,
     (world) => ({ tree: world.files.map((path) => ({ path, type: "blob" })), truncated: false }),
@@ -136,6 +142,8 @@ const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][]
 
 /** The answer to `gh api repos/<repo>/<endpoint>`. */
 function api(world: PrWorld, endpoint: string): unknown {
+  const said = Object.assign(new Switches(world.repo), world.switches).answer(endpoint);
+  if (said !== undefined) return said;
   for (const [pattern, answer] of ENDPOINTS) {
     const match = pattern.exec(endpoint);
     if (match) return answer(world, match);

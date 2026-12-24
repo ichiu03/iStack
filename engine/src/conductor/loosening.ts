@@ -88,7 +88,7 @@ export function loosens(checks: LoosenedCheck[]): string | null {
 }
 
 /** Why a PR that loosens a check isn't merged by itself, whatever its risk and labels; or null. */
-export function unproved(
+export function needsSignOff(
   store: TicketStore,
   of: { repo: string; pr: number; head: string },
   checks: LoosenedCheck[],

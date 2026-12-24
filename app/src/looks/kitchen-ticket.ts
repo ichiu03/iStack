@@ -11,6 +11,7 @@ import {
   type WhyView,
 } from "../window/view.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
+import { LOOSENED, loosenedBody } from "./loosened-part.ts";
 
 export function drawTicket({ ticket, status }: View, act: Act): VNode {
   if (!ticket) {
@@ -77,6 +78,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
       ),
     ticket.finished &&
       part("What was done", h("p", { "data-testid": IDS.finished }, ticket.finished)),
+    ticket.loosened && part(LOOSENED, loosenedBody(ticket.loosened)),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),

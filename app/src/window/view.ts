@@ -141,6 +141,8 @@ export interface TicketView {
   text: string | null;
   /** On finished work: what was done, and how far its checks, review and proof got. */
   finished?: string | null;
+  /** On finished work: the checks it loosens; null when none, or not known yet. */
+  loosened?: LoosenedView | null;
   /** Why it stopped, or what it waits for; null otherwise. */
   because: string | null;
   /** `because` is the user's own doing, so it is said as a note, not as a problem. */
@@ -162,6 +164,14 @@ export interface TicketView {
   note: string | null;
   /** A write is on its way: buttons are disabled. */
   busy: boolean;
+}
+
+/** All in plain words but `says`, which quotes the agent that made the change. */
+export interface LoosenedView {
+  intro: string;
+  /** Empty when GitHub couldn't say. */
+  rows: { check: string; file: string; before: string; after: string }[];
+  says: string | null;
 }
 
 export interface AgentView {
@@ -398,6 +408,10 @@ export const IDS = {
   done: "ticket-done",
   text: "ticket-text",
   finished: "ticket-finished",
+  /** The checks it loosens: one `loosenedCheck` each, then the agent's words. */
+  loosened: "ticket-loosened",
+  loosenedCheck: "loosened-check",
+  loosenedSays: "loosened-says",
   because: "ticket-because",
   model: "ticket-model",
   /** A button with `aria-expanded`; `whyText`, `choice` and `effort` exist only while it is open. */

@@ -82,6 +82,25 @@ const ready: TicketView = {
   actions: [{ action: "openPr", label: "Open pull request", main: true, key: null }],
 };
 
+/** A finished ticket that loosens two checks, with the longest names one could have. */
+const loosened: TicketView = {
+  ...ready,
+  loosened: {
+    intro: "This change loosens, or may loosen, 2 checks. Look closely before you merge it.",
+    rows: [
+      {
+        ...{ check: "the rule lint/complexity/noExcessiveCognitiveComplexity", file: "biome.json" },
+        ...{ before: "Before: “error”", after: "After: “off”" },
+      },
+      {
+        ...{ check: `the test “${LONG}”`, file: "engine/test/a-very-long-name-of-a-test.test.ts" },
+        ...{ before: "Before: run", after: "After: skipped" },
+      },
+    ],
+    says: "Its agent says why: “The rule counts a table of cases as one long function.”",
+  },
+};
+
 const stopped: TicketView = {
   ...waiting,
   ...{ id: "octo/demo#5", number: "#5", title: LONG, model: null, why: null, done: [] },
@@ -326,6 +345,7 @@ export function lookViews(look: Look): Record<string, View> {
     }),
     working: view(look, { ticket: working }),
     ready: view(look, { ticket: ready }),
+    loosened: view(look, { ticket: loosened }),
     stopped: view(look, { ticket: stopped }),
     undo: view(look, { ticket: undo }),
     empty: view(look, { ticket: null }, NONE),

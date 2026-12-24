@@ -1,7 +1,7 @@
 // What makes a check looser, found from a PR's files as GitHub lists them.
 import { describe, expect, it } from "vitest";
-import type { PrFile } from "../loosened/diff.ts";
 import { type Loosened, loosened } from "../loosened.ts";
+import type { PrFile } from "../loosened-diff.ts";
 
 /** A changed file: `-` and `+` lines among the ones that stay. */
 const changed = (filename: string, patch: string, more: Partial<PrFile> = {}): PrFile => ({

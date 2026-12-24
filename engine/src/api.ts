@@ -656,6 +656,18 @@ export interface BoardTicket extends RoutedTicket {
 }
 
 /** Everything the one-page window shows of the conductor's repo, read at once. */
+/**
+ * The checks every change must pass that are switched off on GitHub: no longer required on the default
+ * branch, in a disabled workflow, or no longer reporting. Nothing merges by itself meanwhile. iStack
+ * looks only while merging by itself is on, so this is what the last look found.
+ */
+export interface ChecksOff {
+  /** Each in plain words, and when iStack first noticed (ISO). */
+  off: { what: string; since: string }[];
+  /** Why GitHub couldn't say whether they are on, and since when; null when it could. */
+  unread: { why: string; since: string } | null;
+}
+
 export interface Board {
   repo: string;
   /** Each routed ticket once, by number; of the shipped ones, the last `SHIPPED_SHOWN` to change. */
@@ -667,6 +679,8 @@ export interface Board {
   reviews: ReviewsState;
   /** As GET dailyLimit; left out while it can't be read. */
   daily_limit?: DailyLimitSetting;
+  /** Left out while the checks are all on, as far as iStack knows. */
+  checks_off?: ChecksOff;
 }
 
 export const SHIPPED_SHOWN = 50;

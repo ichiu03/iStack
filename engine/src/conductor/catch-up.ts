@@ -46,6 +46,7 @@ import { noPaths } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import type { TicketStore } from "./store.ts";
+import { checksOff, heldByChecks } from "./switched-off.ts";
 
 export interface CatchUpDeps {
   repo: string;
@@ -226,7 +227,8 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   const now = reading.live.get(ticket.number);
   // What came of asking GitHub is told as that, not as why it wasn't asked.
   const kept = row?.claimed_at ? null : row?.why;
-  const why = now ? now.why : (withdrawn(ticket.github) ?? kept);
+  const checks = heldByChecks(checksOff(reading.store, reading.board.repo));
+  const why = now ? (now.why ?? checks) : (withdrawn(ticket.github) ?? kept);
   if (why) return `Not merged: ${why}.`;
   return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
@@ -251,6 +253,12 @@ function unlabelled(reading: Reading, ticket: BoardTicket): string {
   return `Not merged: ${stays ? (live?.label_why ?? LABEL_WHY) : why}.`;
 }
 
+/** That nothing merges by itself for a check that is switched off; null when none is known to be. */
+function heldWords({ store, board }: Reading): string | null {
+  const checks = checksOff(store, board.repo);
+  return checks?.off.length ? `Not merged: ${heldByChecks(checks)}.` : null;
+}
+
 /** Why a PR that is ready for the user isn't merged. */
 function notMerged(reading: Reading, ticket: BoardTicket, label: boolean): string {
   const { auto } = reading;
@@ -259,7 +267,8 @@ function notMerged(reading: Reading, ticket: BoardTicket, label: boolean): strin
     if (label) return unlabelled(reading, ticket);
     if (auto.auto_merge === "off")
       return `Merging by itself is off, so it waits for you to merge it.${warning(reading.live.get(ticket.number))}`;
-    if (auto.held) return auto.held;
+    const held = auto.held ?? heldWords(reading);
+    if (held) return held;
   }
   return asked(row?.state === "merging" ? row : undefined) ?? stuck(reading, ticket, row);
 }

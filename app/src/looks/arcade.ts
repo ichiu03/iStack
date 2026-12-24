@@ -19,6 +19,7 @@ import {
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { groupHeading } from "./group-parts.ts";
+import { LOOSENED, loosenedBody } from "./loosened-part.ts";
 import { repoName } from "./repo-name.ts";
 
 export const arcade: LookModule = {
@@ -283,6 +284,13 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
           { class: "arc-because arc-finished" },
           h("h3", null, "What was done"),
           h("p", { "data-testid": IDS.finished }, ticket.finished),
+        ),
+      ticket.loosened &&
+        h(
+          "div",
+          { class: "arc-because arc-loosened" },
+          h("h3", null, LOOSENED),
+          loosenedBody(ticket.loosened),
         ),
       ticket.because &&
         h(

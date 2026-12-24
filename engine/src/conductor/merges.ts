@@ -1,7 +1,7 @@
 // The watch that merges by itself, only while the user's `auto_merge` setting is on: a PR one of the
 // conductor's runs opened, once a finished review shipped its head and the done check and GitHub's own
 // checks pass, all read again right before (`readiness`), unless its own files make it risky, can't be
-// undone, loosen a check, or clash with a PR opened before it. It asks GitHub once: the merge is written
+// undone, loosen a check, or clash with a PR opened before it, or a check is switched off on GitHub. It asks GitHub once: the merge is written
 // down (`merges`, merge-rows.ts) before gh is, and after that only what GitHub then shows of the PR
 // settles it, whichever engine looks. See docs/architecture.md, "Merging by itself".
 import { nameStatus } from "../../../ci/loosened.ts";
@@ -19,13 +19,14 @@ import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
 import { clashOf, earlierThan } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
-import { changedFiles, looseningOf, unproved } from "./loosening.ts";
+import { changedFiles, looseningOf, needsSignOff } from "./loosening.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr } from "./reviews.ts";
 import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk, MOST_FILES } from "./risk.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
+import { checksDue, heldByChecks, lookAtChecks } from "./switched-off.ts";
 import { fetchIssue, TRIAGE_LABEL } from "./sync.ts";
 import { reviewsState } from "./verdict.ts";
 import { watch } from "./watch.ts";
@@ -251,7 +252,7 @@ export async function readiness(
     clash.recheck,
     [label, label_why],
     [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
-    unproved(store, { repo, pr, head: page.pr.head }, loosened.checks),
+    needsSignOff(store, { repo, pr, head: page.pr.head }, loosened.checks),
   ]);
   return {
     ...{ page, base, state: view.state, label, label_why, risk, one_way },
@@ -399,6 +400,7 @@ export class Merges {
         if (this.#due(row)) await this.#settle(row);
       }
       if (!(await this.#on())) return;
+      await this.#noticeChecks();
       for (const candidate of this.#inStore((store) => this.#candidates(store))) {
         if (this.#stop.signal.aborted) return;
         await this.#look(candidate);
@@ -414,6 +416,21 @@ export class Merges {
     try {
       const setting = await autoMergeSetting(store, this.#deps.repo, this.#with);
       return setting.auto_merge === "on" && setting.held === null;
+    } finally {
+      store.close();
+    }
+  }
+
+  /** Whether the checks are on, as GitHub says now. */
+  #checks = (store: TicketStore) =>
+    lookAtChecks(store, this.#with.gh, this.#deps.repo, () => this.#deps.runner.now());
+
+  /** Looks for a check that is switched off also while nothing is ready to merge, for the window. */
+  async #noticeChecks(): Promise<void> {
+    const { repo, runner } = this.#deps;
+    const store = openStore(this.#with.storeFile);
+    try {
+      if (checksDue(store, repo, runner.now())) await this.#checks(store);
     } finally {
       store.close();
     }
@@ -446,7 +463,11 @@ export class Merges {
       const now = await readiness(store, gh, candidate, candidate.pr, this.#deps.riskFile);
       const { base, why, recheck } = now;
       const proof = proofOf(store, candidate, now);
-      if (why === null) return await this.#merge(candidate, { base, proof });
+      if (why === null) {
+        const off = heldByChecks(await this.#checks(store));
+        if (off) return this.#waits(candidate, off, SOON_MS);
+        return await this.#merge(candidate, { base, proof });
+      }
       this.#waits(candidate, why, why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS);
       if (recheck) await this.#refresh(candidate);
     } catch (error) {
