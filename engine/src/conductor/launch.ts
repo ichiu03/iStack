@@ -2,7 +2,7 @@
 // share. See docs/architecture.md, "Runs".
 import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import { readCi, viewPr } from "../review/gather.ts";
+import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import { CLASH } from "../review/result.ts";
 import { readNames } from "../settings.ts";
 import { isAgain } from "./again.ts";
@@ -13,6 +13,7 @@ import type { Runner } from "./run.ts";
 import { bodyFacts, type PendingFix, Refusal, type TicketStore } from "./store.ts";
 import { fetchIssue } from "./sync.ts";
 import { changeOf } from "./taste.ts";
+import { mainFirst } from "./undo-words.ts";
 import { askAwaited } from "./waits.ts";
 
 /** What runs workers, and where. */
@@ -65,10 +66,26 @@ const WENT = {
  * The PR a run would change, as GitHub has it now. What the user picked waits for nothing there: the window
  * says beside the answers when others have put commits on it, so their press was a yes to those too.
  */
-async function changedPr(store: TicketStore, gh: Gh, key: TicketKey): Promise<FixedPr | null> {
+async function changedPr(
+  store: TicketStore,
+  gh: Gh,
+  key: TicketKey,
+  now: Date,
+): Promise<FixedPr | null> {
   const change = changeOf(store, key);
   if (!change) return null;
-  return "review" in change ? fixedPr(store, gh, key, change) : viewPr(gh, key.repo, change.pr);
+  return "review" in change
+    ? fixedPr(store, gh, key, change, now)
+    : viewPr(gh, key.repo, change.pr);
+}
+
+/** Whether a PR to settle still clashes; throws why nobody can tell yet, or why it has to wait. */
+function stillClashes(pr: number, { mergeable }: PrView, waits: string | null): boolean {
+  if (mergeable === "MERGEABLE") return false;
+  if (mergeable !== "CONFLICTING")
+    throw new Error(`GitHub is still working out whether PR #${pr} clashes`);
+  if (waits) throw new Error(waits);
+  return true;
 }
 
 /**
@@ -81,14 +98,12 @@ async function fixedPr(
   gh: Gh,
   key: TicketKey,
   { pr, head, review }: PendingFix,
+  now: Date,
 ): Promise<FixedPr> {
   const view = await viewPr(gh, key.repo, pr);
   const ciPassed = review.adapter === "ci" && (await readCi(gh, key.repo, head)).state === "green";
   const clash = review.adapter === CLASH && view.state === "OPEN" && view.headRefOid === head;
-  if (clash && !["CONFLICTING", "MERGEABLE"].includes(view.mergeable ?? "")) {
-    throw new Error(`GitHub is still working out whether PR #${pr} clashes`);
-  }
-  const unclashed = clash && view.mergeable === "MERGEABLE";
+  const unclashed = clash && !stillClashes(pr, view, mainFirst(store, key.repo, now));
   const asks = view.state === "OPEN" && !ciPassed && !unclashed;
   const waits = asks ? await prWaits(store, gh, key, pr) : null; // which also notes a raised risk
   return { ...view, ciPassed, unclashed, waits: isAgain(store, key) ? waits : null };
@@ -122,7 +137,7 @@ export async function launch(
   const trusted = [repo.split("/")[0] as string, ...(login ? [login] : [])];
   const bodyHash = bodyFacts(issue.body).hash;
   // A fix runs on its PR's branch: only while GitHub has the PR open at the commit reviewed.
-  const pr = await changedPr(store, deps.gh, key);
+  const pr = await changedPr(store, deps.gh, key, runner.now());
   await askAwaited(store, deps.gh, key, asking);
   const limits = await startLimits(deps); // last: the user may have switched the daily limit on since
   if (signal?.aborted) return null;

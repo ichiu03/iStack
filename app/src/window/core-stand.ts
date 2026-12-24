@@ -14,7 +14,7 @@ import type {
   TicketState,
 } from "../../../engine/src/api.ts";
 import { modelLine, plainText, quoted } from "./core-names.ts";
-import { partOf } from "./core-order.ts";
+import { partOf, waitsOf } from "./core-order.ts";
 import { aboutToStart, planning, planningWords } from "./core-plan.ts";
 import { tryActions } from "./core-see.ts";
 import { idOf, proofOf, type State } from "./core-state.ts";
@@ -30,6 +30,8 @@ type Said = Pick<Card, "line" | "tag" | "tone"> &
     main?: TicketAction | null;
     /** One put before its own buttons, which keep their labels. */
     gained?: TicketAction;
+    /** What that one says instead of its own label. */
+    gainedLabel?: string;
   };
 
 const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
@@ -43,6 +45,7 @@ const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
   change: { label: "Say what to change", key: null },
   reviewAgain: { label: "Review again", key: null },
   openPr: { label: "Open pull request", key: null },
+  openFirst: { label: "Open the other pull request", key: null },
   openRuns: { label: "See on GitHub", key: null },
   tryIt: { label: "Try it", key: null },
   closeTry: { label: "Close the sample app", key: null },
@@ -55,6 +58,7 @@ export const buttons = ({
   actions,
   mainLabel,
   gained,
+  gainedLabel,
   main: chosen = actions[0],
 }: Said): ActionButton[] => {
   const own = actions.find((one) => one !== gained);
@@ -62,7 +66,8 @@ export const buttons = ({
     const first = action === own;
     const main = action === chosen && action !== "stop"; // nothing to invite the user to
     const { label, key } = BUTTONS[action];
-    return { action, label: (first && mainLabel) || label, key, main };
+    const says = action === gained ? gainedLabel : first && mainLabel;
+    return { action, label: says || label, key, main };
   });
 };
 
@@ -420,7 +425,8 @@ function isDone(ticket: BoardTicket, state: State): boolean {
 
 /** What a finished ticket is called: ready, unless what iStack recommends is to leave it for now. */
 function readiness(ticket: BoardTicket, state: State): string {
-  const { press, recommended } = waitsFor(ticket, state) ?? {};
+  const { press, recommended, for: wants } = waitsFor(ticket, state) ?? {};
+  if (wants === "clash") return "Clashes with other work";
   const left = press === "none" && recommended?.pick?.replace(/\.$/, "");
   return left || "Ready to try";
 }
@@ -447,6 +453,15 @@ function inReview(ticket: BoardTicket, state: State): Said {
   });
 }
 
+/** A merged ticket, and what main waits for the user for since its merge. */
+function shipped(ticket: BoardTicket, state: State): Said {
+  const actions = [...openPr(ticket), ...tryActions(ticket, state)];
+  const main = waitsFor(ticket, state);
+  if (!main) return said("Shipped", { actions });
+  const because = plainText(state, main.what);
+  return said("Main needs you", { tag: "Main needs you", tone: "problem", because, actions });
+}
+
 const STANDS: Record<TicketState, (ticket: BoardTicket, state: State, now: number) => Said> = {
   new: () => said("New"), // never on the board
   awaiting_approval: waiting,
@@ -454,17 +469,17 @@ const STANDS: Record<TicketState, (ticket: BoardTicket, state: State, now: numbe
   approved,
   running,
   in_review: inReview,
-  merged: (ticket, state) =>
-    said("Shipped", { actions: [...openPr(ticket), ...tryActions(ticket, state)] }),
+  merged: shipped,
 };
 
 /** What the ticket waits for the user for, as the engine lists it; undefined when it doesn't. */
-export const waitsFor = ({ number }: BoardTicket, { board }: State): BoardWaiting | undefined =>
-  board?.waiting.find((one) => one.number === number);
+export const waitsFor = (ticket: BoardTicket, { board }: State): BoardWaiting | undefined =>
+  board ? waitsOf(ticket, board) : undefined;
 
 /** The buttons that do what is recommended, the first a ticket has being the one. */
 const PRESSED: Record<Exclude<Press, "none" | "draft">, TicketAction[]> = {
   ...{ change: ["change", "sendBack"], review_again: ["reviewAgain"], open_pr: ["openPr"] },
+  open_first: ["openFirst"],
   ...{ try: ["tryIt"], resume: ["resume"], settings: ["settings"] },
 };
 
@@ -473,6 +488,7 @@ function gains(action: TicketAction, ticket: BoardTicket, waits: BoardWaiting): 
   const { state, github } = ticket;
   if (action === "openPr") return waits.pr !== null;
   if (action === "settings") return true;
+  if (action === "openFirst") return waits.first !== undefined;
   if (action === "resume") return state === "in_review";
   return action === "change" && state === "needs_user" && github === "open";
 }
@@ -493,7 +509,8 @@ function pressed(said: Said, ticket: BoardTicket, state: State): Said {
   if (has) return { ...said, main: has };
   const [first] = PRESSED[press];
   if (!first || !gains(first, ticket, waits)) return said;
-  return { ...said, actions: [first, ...actions], gained: first, main: first };
+  const label = waits.first && `Open pull request #${waits.first.pr}`;
+  return { ...said, actions: [first, ...actions], gained: first, gainedLabel: label, main: first };
 }
 
 export const stand = (ticket: BoardTicket, state: State, now: number): Said =>

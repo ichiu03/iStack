@@ -8,6 +8,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { approve, waitingOn } from "../engine/src/conductor/approval.ts";
 import { readBoard } from "../engine/src/conductor/board.ts";
+import { catchUp } from "../engine/src/conductor/catch-up.ts";
 import { Merges } from "../engine/src/conductor/merges.ts";
 import { Reviews } from "../engine/src/conductor/reviews.ts";
 import { routeTickets, routingInput } from "../engine/src/conductor/route.ts";
@@ -286,6 +287,15 @@ esac
       );
       return board.tickets.find((one) => one.number === number);
     },
+    /** What a report made now says, GitHub asked again. */
+    report: () =>
+      catchUp(
+        {
+          ...{ repo: FAKE_REPO, storeFile: file("conductor.db"), registryFile, gh },
+          ...{ settingsFile: file("settings"), now: () => clock.now },
+        },
+        "requested",
+      ),
     brief: (number: number, attempt: number) => {
       const path = file(`briefs/${number}-${attempt}.md`);
       return existsSync(path) ? readFileSync(path, "utf8") : null;

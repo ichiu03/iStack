@@ -18,6 +18,7 @@ import { PLANNED } from "./plan.ts";
 import { reviewWords } from "./review-words.ts";
 import type { PendingFix, TicketStore } from "./store.ts";
 import { queuedTastes } from "./taste.ts";
+import { undoneFor, undoneWords } from "./undo-words.ts";
 import { fixesAsked } from "./verdict.ts";
 import type { Saved } from "./worker.ts";
 
@@ -29,12 +30,13 @@ const SECRET = "What it wrote holds something that looks like a password or a ke
 
 /**
  * What ended a run, as far as what helps next goes: the user; something that cut it short and says
- * nothing of the work; the Claude plan's limit, or no login; its own time or dollar budget; the agent
- * itself, with nothing to show (`silent`) or for what is wrong with the ticket (`problem`); what looks
- * like a secret in a PR that is on GitHub already; or else its own failure.
+ * nothing of the work; the Claude plan's limit, or no login, here or on GitHub's machines; its own time
+ * or dollar budget; the agent itself, with nothing to show (`silent`) or for what is wrong with the
+ * ticket (`problem`); what looks like a secret in a PR that is on GitHub already; or else its own failure.
  */
 export type Cause =
-  ("user" | "cut" | "limit" | "login" | "budget" | "silent" | "problem") | ("secret" | "own");
+  | ("user" | "cut" | "limit" | "login" | "cloud_login" | "budget" | "silent" | "problem")
+  | ("secret" | "own");
 
 /**
  * What the reasons the engine writes mean (run.ts, `judge`), first match wins. What a run was denied
@@ -54,7 +56,7 @@ const MEANS: [RegExp, string, Cause][] = [
   [
     /^cut short on GitHub by a refused login/,
     "Claude's login on GitHub's machines was refused: make a new one with claude setup-token, and save it on GitHub as CLAUDE_CODE_OAUTH_TOKEN in istack-agents",
-    "login",
+    "cloud_login",
   ],
   [
     /^cut short on GitHub's machine/,
@@ -247,13 +249,15 @@ export function triesOf(store: TicketStore, { repo, number }: TicketKey): string
     attempt: run.attempt,
     how: ended(run) as string,
   }));
-  const isNew = ({ attempt }: { attempt: number }) =>
-    !failed.some((one) => one.attempt === attempt);
   const sentBack = store
     .fixesAskedOf(repo, number)
-    .filter(isNew)
     .map(({ attempt, result }) => ({ attempt, how: askedFor(result, prOf(attempt)) }));
-  const all = [...failed, ...sentBack].sort((a, b) => a.attempt - b.attempt);
+  const broke = store
+    .brokeMain({ repo, number })
+    .map(({ attempt, pr }) => ({ attempt, how: undoneWords({ pr }) }));
+  // One try a run, said by the last thing that went wrong with it.
+  const byRun = new Map([...sentBack, ...failed, ...broke].map((one) => [one.attempt, one]));
+  const all = [...byRun.values()].sort((a, b) => a.attempt - b.attempt);
   return all.map(({ how }) => how);
 }
 
@@ -267,6 +271,8 @@ function sentBack(store: TicketStore, ticket: TicketKey, fix: PendingFix): strin
 /** Why the ticket's next run, or the one going on, isn't its first: how the `runs` before it went. */
 function whyAgain(store: TicketStore, { repo, number }: TicketKey, runs: Attempt[]): string {
   const last = runs.findLast((run) => run.ended_at !== null && run.outcome !== "looked");
+  const undone = undoneFor(store, { repo, number });
+  if (undone && last?.pr === undone.pr) return undoneWords(undone);
   const fix = store.pendingFix(repo, number);
   const judged = fix && store.latestReview(repo, number)?.attempt;
   const since = last && last.attempt !== judged ? wentHow(store, last) : "";

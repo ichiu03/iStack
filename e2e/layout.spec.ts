@@ -6,7 +6,7 @@ import { HEAD } from "../test-support/pr-fake.ts";
 import { seedInReview } from "../test-support/review-seed.ts";
 import { seedPassed, seedReady, seedShipped } from "../test-support/window-seed.ts";
 import { DOCS_TICKET } from "../test-support/worker-fake.ts";
-import { FITS, legible, misfits } from "./checks.ts";
+import { FITS, legible, misfits, onlyCounted } from "./checks.ts";
 import { startWork } from "./start-work.ts";
 import { BODY, expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
 
@@ -67,6 +67,7 @@ for (const look of LOOKS) {
         }
         await expect(s.by(IDS.bar)).toBeInViewport({ ratio: 0.99 });
         await expect(s.by(IDS.ticket)).toHaveCount(count ? 1 : 0);
+        expect(await onlyCounted(s.page), "parts that show no ticket").toEqual([]);
         await expectFits(s);
         if (count) {
           await s.select(100);

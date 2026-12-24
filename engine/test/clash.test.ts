@@ -15,10 +15,13 @@ import {
   SHARED,
 } from "../../test-support/clash-world.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
+import { seedInReview } from "../../test-support/review-seed.ts";
 import { switchReviews } from "../../test-support/review-world.ts";
 import { TASTE_FILE } from "../../test-support/taste-file.ts";
+import type { Ticket } from "../src/api.ts";
 import { settles } from "../src/conductor/clash-turns.ts";
 import { pickTaste } from "../src/conductor/taste.ts";
+import type { WatchRow } from "../src/conductor/undo-rows.ts";
 
 let w: ClashWorld;
 afterEach(() => w?.close());
@@ -122,6 +125,20 @@ describe("a finished PR that clashes with what merged since", { timeout: 60_000 
       ),
     );
     expect(w.github.of(7).head).toBe(before); // nothing half settled is on GitHub
+  });
+
+  it("is the user's to update once its agent couldn't, and says so", async () => {
+    await clashing({ "7/2": LEAVES_IT, "7/3": LEAVES_IT });
+    await w.looks(6);
+    const [one] = (await w.report()).waiting;
+    expect(one).toMatchObject({
+      ...{ number: 7, for: "stopped" },
+      todo: "Settle its conflicts on GitHub, then ask for another review.",
+      recommended: {
+        pick: "Update its branch on GitHub.",
+        why: expect.stringMatching(/^Its agent couldn't settle its conflicts/),
+      },
+    });
   });
 
   it("waits for the user when it holds commits of their own", async () => {
@@ -298,6 +315,79 @@ describe("the clash of a finished PR", { timeout: 60_000 }, () => {
   });
 });
 
+describe("a clash while main is broken", { timeout: 60_000 }, () => {
+  const FIRST = /main has to pass its checks first/;
+  const NINE = { repo: FAKE_REPO, number: 9, pr: 109 };
+  const watched = (change: Partial<WatchRow>) =>
+    w.read((store) => {
+      const row = store.mainWatch(FAKE_REPO, NINE.pr);
+      if (!row) throw new Error("not watched");
+      store.putWatch({ ...row, ...change });
+    });
+  /** iStack merged ticket 9's PR, since which main fails its checks. */
+  const breaks = () => {
+    w.read((store) => {
+      seedInReview(store, FAKE_REPO, w.w.dir, NINE.number, "Before it");
+      store.watchMerge(NINE, w.clock.now);
+      store.setState(FAKE_REPO, NINE.number, "merged", w.clock.now);
+    });
+    watched({ state: "broke", red: true });
+  };
+  const passes = () => watched({ state: "returned", red: false });
+
+  it("isn't settled until main passes again", async () => {
+    await clashing({ "7/2": SETTLES });
+    breaks();
+    await w.looks(2);
+    expect([w.state(7), w.runs(7).length]).toEqual(["in_review", 1]);
+    expect(w.waits(7)).toMatch(FIRST);
+    const { ready } = await w.report();
+    expect(ready[0]?.next).toMatch(/its agent settles that next.*main has to pass its checks/);
+    passes();
+    await w.looks(3);
+    expect(w.state(7)).toBe("merged");
+  });
+
+  it("starts no run when main broke once it had been taken on", async () => {
+    await clashing({ "7/2": SETTLES });
+    await w.look();
+    expect(w.state(7)).toBe("approved");
+    breaks();
+    await w.looks(2);
+    expect(w.runs(7)).toHaveLength(1);
+    expect((await w.shown(7))?.start?.why).toMatch(FIRST);
+  });
+
+  it("isn't merged when main broke after it was settled", async () => {
+    await clashing({ "7/2": SETTLES });
+    await w.look();
+    await w.starts.poll();
+    await w.starts.idle();
+    await w.runner.idle();
+    expect(w.runs(7)).toHaveLength(2);
+    breaks();
+    await w.looks(3);
+    expect(w.state(7)).toBe("in_review");
+    expect(w.seen).toHaveLength(2);
+    passes();
+    await w.looks(2);
+    expect(w.state(7)).toBe("merged");
+  });
+
+  it("stays the user's when the ticket went to them as its merge was undone", async () => {
+    await clashing({ "7/2": SETTLES });
+    w.read((store) => {
+      const { now } = w.clock;
+      store.watchMerge({ repo: FAKE_REPO, number: 7, pr: 99 }, now);
+      const row = store.mainWatch(FAKE_REPO, 99);
+      if (row) store.putWatch({ ...row, state: "returned" });
+      store.setState(FAKE_REPO, 7, "needs_user", now);
+    });
+    await w.looks(3);
+    expect([w.state(7), w.runs(7).length]).toEqual(["needs_user", 1]);
+  });
+});
+
 describe("PRs that would redo each other's work", { timeout: 60_000 }, () => {
   it("are settled one at a time, the oldest first, once the one before has merged", async () => {
     w = await clashWorld({ "7/2": SETTLES, "8/2": SETTLES });
@@ -366,6 +456,39 @@ describe("PRs that would redo each other's work", { timeout: 60_000 }, () => {
     ]);
     await w.looks(6);
     expect([w.state(7), w.state(8)]).toEqual(["merged", "merged"]);
+  });
+
+  it("wait for one that nobody works on any more, until the user closes it", async () => {
+    w = await clashWorld({ "8/2": SETTLES });
+    await w.finish(7, 8);
+    await w.push(SHARED, someones("someone"), "Say it better (#55)");
+    w.read((store) => {
+      const {
+        state: _,
+        created_at: __,
+        updated_at: ___,
+        ...facts
+      } = store.ticket(FAKE_REPO, 7) as Ticket;
+      for (const state of ["needs_user", "new"] as const)
+        store.setState(FAKE_REPO, 7, state, w.clock.now);
+      store.upsert({ ...facts, github: "closed" }, w.clock.now);
+    });
+    await w.looks(2);
+    expect([w.state(8), w.runs(8).length]).toEqual(["in_review", 1]);
+    expect(w.waits(8)).toMatch(
+      /^PR #107 .* though nobody works on it any more, so close or merge it/,
+    );
+    expect((await w.report()).waiting).toMatchObject([
+      {
+        number: 8,
+        for: "clash",
+        first: { pr: 107 },
+        recommended: { pick: "Close or merge #107 first." },
+      },
+    ]);
+    w.github.of(7).pr.state = "CLOSED";
+    await w.looks(3);
+    expect(w.state(8)).toBe("merged");
   });
 
   it("don't wait for one that the daily limit holds back", async () => {

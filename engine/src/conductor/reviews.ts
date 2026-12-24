@@ -29,7 +29,7 @@ import { clashWaits, NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
-import { defaultTip, freshMirror } from "./isolation.ts";
+import { defaultTip, mirrorNow } from "./isolation.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { noteHead, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
@@ -40,6 +40,7 @@ import { ownerRuns, processStart, type Runner } from "./run.ts";
 import { secretInPr } from "./secrets.ts";
 import { inStore, openStore, type TicketStore } from "./store.ts";
 import { changeOf, queuedTastes } from "./taste.ts";
+import { mainFirst } from "./undo-words.ts";
 import {
   applyVerdict,
   type ClaimTerms,
@@ -107,7 +108,10 @@ function prToWatch(store: TicketStore, { repo, number, state }: RoutedTicket): n
   return store.attempts(repo, number).findLast((one) => one.pr !== null)?.pr ?? null;
 }
 
-/** Moves a ticket whose PR was merged or closed, unless it stopped waiting on that PR. */
+/**
+ * Moves a ticket whose PR was merged or closed, unless it stopped waiting on that PR, or that merge was
+ * undone since: then its work isn't in, whatever GitHub says of the PR.
+ */
 export function settlePr(
   store: TicketStore,
   { repo, number }: TicketKey,
@@ -117,6 +121,7 @@ export function settlePr(
   const ticket = store.routedTicket(repo, number);
   if (!ticket || prToWatch(store, ticket) !== pr) return;
   if (!merged && ticket.state === "needs_user") return; // the user has it already
+  if (merged && store.undoneMerges({ repo, number }).some((one) => one.pr === pr)) return;
   toReview(store, ticket, now);
   if (merged) store.setState(repo, number, "merged", now);
   else toUser(store, ticket, `PR #${pr} was closed without merging`, now);
@@ -471,13 +476,15 @@ export class Reviews {
     const { ticket } = watched;
     const { repo } = ticket;
     const { isolation, env } = this.#deps.runner.deps;
-    const { mirror, branch } = await freshMirror(isolation, repo, toolEnv(env));
+    const { mirror, branch } = await mirrorNow(isolation, repo, toolEnv(env));
     if (branch !== pr.baseRefName) return false;
     const commit = await defaultTip({ mirror, defaultBranch: branch }, toolEnv(env));
     const clash = await prClash(mirror, pr.headRefOid, { branch, commit }, toolEnv(env));
     if (!clash.files.length) return false; // GitHub hasn't caught up
     const waits =
-      this.#withStore((store) => settledFirst(store, ticket)) ?? (await this.#clashWaits(watched));
+      this.#withStore(
+        (store) => mainFirst(store, repo, this.#now()) ?? settledFirst(store, ticket),
+      ) ?? (await this.#clashWaits(watched));
     if (waits) throw new Error(waits);
     if (await this.#secret(watched)) return true;
     const review = await this.#newReview(watched, pr, CLASH);

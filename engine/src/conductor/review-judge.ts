@@ -12,7 +12,7 @@ import { errorResult, type Reviewer, tryReview } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { clashesSettled } from "./clash-run.ts";
 import { toolEnv } from "./claude-worker.ts";
-import { freshMirror } from "./isolation.ts";
+import { mirrorNow } from "./isolation.ts";
 import type { NewReview } from "./review-rows.ts";
 import type { RunnerDeps } from "./run.ts";
 import { type ApprovedBody, bodyFacts } from "./store.ts";
@@ -78,7 +78,7 @@ export function failedReview(review: NewReview, why: string) {
 /** The files the PR settled a clash in, for the reviewer: none for one into another branch. */
 async function settledIn(deps: RunnerDeps, { repo, head, base }: NewReview): Promise<string[]> {
   const env = toolEnv(deps.env);
-  const { mirror, branch } = await freshMirror(deps.isolation, repo, env);
+  const { mirror, branch } = await mirrorNow(deps.isolation, repo, env);
   return branch === base ? clashesSettled(mirror, head, branch, env) : [];
 }
 
