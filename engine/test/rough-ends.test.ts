@@ -83,9 +83,10 @@ async function crashed(): Promise<{ id: string; work: string; dir: string }> {
   const code = `require("child_process").spawn("/bin/sleep", ["1000"], ${away}); setInterval(() => {}, 1000)`;
   const own = { detached: true, stdio: "ignore" } as const;
   const claude = spawn(process.execPath, ["-e", code], own).pid as number;
-  // One whose parent is gone already.
+  // One whose parent is gone already: node, as macOS doesn't show the environment of Apple's own programs.
   const env = { ...process.env, CLAUDE_CODE_TMPDIR: claudeTemp(work) };
-  const orphan = spawn("sleep", ["1000"], { ...own, env }).pid as number;
+  const orphan = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { ...own, env })
+    .pid as number;
   pids = [claude, orphan];
   const below = await vi.waitFor(async () => {
     const found = await descendants(claude);
