@@ -141,16 +141,25 @@ export interface Scope {
   moved: number;
 }
 
+/** Each finding once, worst first, with the tests of the file it is about under it. */
+function findings(verdicts: Verdict[]): string[] {
+  const order: Result[] = ["failed", "inconclusive", "proved"];
+  const sorted = order.flatMap((result) => verdicts.filter((one) => one.result === result));
+  const tests = new Map<string, string[]>();
+  for (const { file, test, result, why } of sorted) {
+    const finding = `${MARKS[result]}: ${JSON.stringify(file)}: ${why}`;
+    const name = test === null ? "the whole file" : JSON.stringify(test);
+    tests.set(finding, [...(tests.get(finding) ?? []), `    ${name}`]);
+  }
+  return [...tests].flatMap(([finding, names]) => [finding, ...names]);
+}
+
 /** The report. Names come from the PR, so they are JSON-quoted, and its errors are one line inside
  * these words: nothing of the PR's can start a line and become a workflow command. */
 export function report(verdicts: Verdict[], scope: Scope): string {
   const rule = scope.unchanged
     ? `Nothing should change (${scope.unchanged}), so each new test must pass on the old code and fail on a broken copy.`
     : "Each new test must fail on the old code.";
-  const lines = verdicts.map(({ file, test, result, why }) => {
-    const name = test === null ? "the whole file" : JSON.stringify(test);
-    return `${MARKS[result]}: ${JSON.stringify(file)}, ${name}\n    ${why}`;
-  });
   const [worst, moved] = [overall(verdicts), scope.moved];
   const unloaded = verdicts.filter((verdict) => verdict.unloaded).length;
   const hint =
@@ -168,9 +177,7 @@ export function report(verdicts: Verdict[], scope: Scope): string {
           `${unloaded} only couldn't load there: that shows their code is new, not that they check it.`,
         ]
       : []),
-    ...["failed", "inconclusive", "proved"].flatMap((result) =>
-      lines.filter((_, i) => verdicts[i].result === result),
-    ),
+    ...findings(verdicts),
     ...hint,
   ].join("\n");
 }

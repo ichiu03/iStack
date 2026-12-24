@@ -49,13 +49,12 @@ async function judged(before: Files, after: Files, unchanged: string | null = nu
     head: "HEAD",
     unchanged,
   });
-  /** What it said of one test, or of the whole file for null. */
-  const said = (test: string | null) => {
+  /** The finding over a test's name, less its file: "FAILED: Passes on the old code..." */
+  const said = (test: string) => {
     const lines = text.split("\n");
-    const at = lines.findIndex((line) =>
-      line.endsWith(test === null ? ", the whole file" : `, ${JSON.stringify(test)}`),
-    );
-    return at < 0 ? null : `${lines[at].split(":")[0]}: ${lines[at + 1].trim()}`;
+    const at = lines.indexOf(`    ${JSON.stringify(test)}`);
+    const finding = lines.slice(0, Math.max(at, 0)).findLast((line) => !line.startsWith(" "));
+    return finding?.replace(/: "[^"]+":/, ":") ?? null;
   };
   return { result, text, said, left: await readdir(scratch) };
 }
@@ -155,7 +154,7 @@ test("shows nothing", () => { label(1); });
 
   it("catches a file no test run picks up", () => {
     expect(pr.text).toMatch(
-      /"other\/lost\.test\.ts", the whole file\n +Proves nothing: .* don't run it/,
+      /"other\/lost\.test\.ts": Proves nothing: .* don't run it\.\n +the whole file/,
     );
   });
 });
