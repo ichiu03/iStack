@@ -140,8 +140,9 @@ process calls the engine.
 - `.claude/skills/verify-istack/`: runs the real app on the tests' fakes and drives it by command, for
   agents and QA passes. `features/` maps what a user can do; each run's evidence is in `.verify/`
   (not committed). Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
-- `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
-  artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
+- `.github/`: `workflows/` (`ci.yml`: `code`, then the window tests shared by three machines, then the
+  required `check`, which passes only if all of them did and joins Playwright's output into the one
+  `e2e-results` artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
   test-change guard),
   `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and `pull_request_template.md` (the
   seven-section PR body from Layer 5; CI, not the agent, supplies the proof table and screenshots,
@@ -332,7 +333,7 @@ process calls the engine.
     the criterion numbers they start with ("C2, C3: …"; later mentions don't count), else by
     order, if there are as many as the criteria. A row's proof: a named test file at the head
     whose CI step passed (`pnpm test` for `*.test.ts` and `test-*.sh`, `pnpm e2e` for
-    `*.spec.ts`; job-level until plan phase 4), a code span naming a CI job or step that passed,
+    `*.spec.ts`, which is `check`'s step for every part; job-level until plan phase 4), a code span naming a CI job or step that passed,
     or a screenshot in CI's `e2e-results` (downloaded with `gh run download` only then). Every
     named proof must check out. Words of doubt anywhere in a row (`doubt`: inconclusive,
     unproven, couldn't prove, not tested, a result of fail) keep its criterion from being proven, and
