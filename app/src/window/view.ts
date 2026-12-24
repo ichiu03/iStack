@@ -189,6 +189,8 @@ export interface TicketView {
   goal: string | null;
   reasoning: string | null;
   done: DoneRow[];
+  /** The existing tests a yes to it okays; left out when it names none. */
+  tests?: TestsView;
   /** The issue's own text, whenever any of the three sections is missing; else null. */
   text: string | null;
   /** On finished work: what was done, and how far its checks, review and proof got. */
@@ -228,6 +230,12 @@ export interface LoosenedView {
   /** Empty when GitHub couldn't say. */
   rows: { check: string; file: string; before: string; after: string }[];
   says: string | null;
+}
+
+export interface TestsView {
+  rows: { path: string; why: string }[];
+  /** Why none is listed: what it names can't be read. Null when it can. */
+  warning: string | null;
 }
 
 export interface DecisionsView {
@@ -369,6 +377,8 @@ export interface DraftView {
   goal: string;
   reasoning: string;
   done: { id: string; text: string; check: string | null }[];
+  /** As TicketView's. */
+  tests?: TestsView;
 }
 
 export interface ResultsView {
@@ -513,6 +523,9 @@ export const IDS = {
   reasoning: "ticket-reasoning",
   /** One per done item, with `data-proof`: the proof's state, or "none". */
   done: "ticket-done",
+  /** One per existing test it changes, in the ticket and in a draft; or why they can't be read. */
+  test: "changed-test",
+  testsWarning: "changed-tests-warning",
   text: "ticket-text",
   finished: "ticket-finished",
   /** The checks it loosens: one `loosenedCheck` each, then the agent's words. */

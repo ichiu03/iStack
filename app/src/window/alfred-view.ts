@@ -7,6 +7,7 @@ import type {
   TicketKey,
 } from "../../../engine/src/api.ts";
 import type { Piece } from "./bar-words.ts";
+import { testsView } from "./named-tests.ts";
 import type { AlfredView, BarView, TickView } from "./view.ts";
 
 /** A ticket the user sent back, whose change they are asked for. */
@@ -317,9 +318,10 @@ function messages(state: AlfredState | null): AlfredView["messages"] {
 }
 
 const drafts = (state: AlfredState | null): AlfredView["drafts"] =>
-  (state?.drafts ?? []).map(({ title, goal, reasoning, done }, i) => ({
+  (state?.drafts ?? []).map(({ title, goal, reasoning, done, tests }, i) => ({
     ...{ id: `${state?.request}:${i}`, title, goal, reasoning },
     done: done.map(({ id, text, check }) => ({ id, text, check })),
+    ...testsView({ tests }),
   }));
 
 /** Why he failed, why the last filing did, or what a cancelled one may have left on GitHub. */
