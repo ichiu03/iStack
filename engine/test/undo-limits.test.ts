@@ -3,9 +3,11 @@
 // off, a main that can't pass by itself. Over real git and a pretend GitHub (test-support/undo-world.ts).
 import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
 import { switchReviews } from "../../test-support/review-world.ts";
 import { type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
+import { mirrorOf, serial } from "../src/conductor/isolation.ts";
 
 const FLOW = { timeout: 60_000 };
 const DAY = 24 * 60 * MINUTE;
@@ -24,6 +26,15 @@ const undo = () => u.undo() as Undo;
 async function undoOpen(files?: Record<string, string | null>) {
   u = await undoWorld();
   return u.withUndo(files);
+}
+
+/** #109's checks failed while those of the commit before it still run. */
+async function failedAfterRunning() {
+  u = await undoWorld();
+  const commit = u.merged(9, { "nine.txt": "9" });
+  u.github.main.set(u.git("rev-parse", `${commit}^1`), "running");
+  await u.look();
+  return commit;
 }
 
 /** The undo's checks pass from now on, and the engine has its time to go on. */
@@ -67,6 +78,44 @@ describe("nobody is blamed", FLOW, () => {
     await u.look();
     await u.lookOffline();
     expect(await says()).toContain("they failed before it too");
+  });
+});
+
+describe("a merge whose checks failed is let go", FLOW, () => {
+  it("when no check ever ran on the commit before it, once main passes again", async () => {
+    u = await undoWorld();
+    u.onMain({ "skip.txt": "s" }, "none", "Docs [skip ci]");
+    const commit = u.merged(9, { "nine.txt": "9" });
+    u.github.main.set(u.git("rev-parse", `${commit}^1`), "none");
+    await u.look();
+    expect(u.row(109)).toMatchObject({ state: "watching", red: true });
+    await u.look(3);
+    expect(u.row(109)).toMatchObject({ state: "red", red: true });
+    expect(await says()).toContain(
+      "no check ran on the commit before it, so repair main yourself. iStack merges nothing else",
+    );
+    u.onMain({ "fix.txt": "fixed" });
+    await u.look();
+    expect([await u.held(), u.state(9), u.writes()]).toEqual([null, "merged", []]);
+  });
+
+  it("when the checks on the commit before it never finish, a day later", async () => {
+    await failedAfterRunning();
+    u.pass(DAY);
+    await u.look();
+    expect(u.row(109)?.state).toBe("red");
+    expect(await says()).toContain("the checks never finished on the commit before it");
+  });
+
+  it.each<[string, "running" | "success"]>([
+    ["when they are run again", "running"],
+    ["when they pass, run again", "success"],
+  ])("%s, before anybody was blamed", async (_, again) => {
+    const commit = await failedAfterRunning();
+    expect(await u.held()).toContain("the commit before it haven't finished");
+    u.github.main.set(commit, again);
+    await u.look();
+    expect([await u.held(), (await u.board()).main]).toEqual([null, undefined]);
   });
 });
 
@@ -179,22 +228,6 @@ describe("the undo waits", FLOW, () => {
 });
 
 describe("a merge that is taken out another way", FLOW, () => {
-  it("has its ticket back once the user opens and merges the closed undo after a repair", async () => {
-    await undoOpen();
-    u.onMain({ "fix.txt": "fixed" }); // main passes with the merge still in
-    await u.settle();
-    expect(undo().state).toBe("CLOSED");
-    expect(await u.held()).toBeNull();
-    expect(u.state(9)).toBe("merged");
-    undo().state = "OPEN";
-    u.mergeUndo();
-    u.pass(60 * MINUTE);
-    await u.settle();
-    expect(u.row(109)).toMatchObject({ state: "returned", undo_pr: 201 });
-    expect(u.state(9)).not.toBe("merged");
-    expect(u.github.issues.get(9)?.state).toBe("OPEN");
-  });
-
   it("has it back when a merge nobody blamed is reverted by hand", async () => {
     u = await undoWorld();
     const commit = u.merged(9, { "nine.txt": "9" }, "failure", { alone: true });
@@ -205,18 +238,48 @@ describe("a merge that is taken out another way", FLOW, () => {
     expect(u.state(9)).not.toBe("merged");
   });
 
-  it("isn't followed for more than a week, nor is the undo they opened again closed", async () => {
-    const commit = await undoOpen();
-    u.onMain({ "fix.txt": "fixed" });
+  it("isn't looked at any more once main was repaired with it in, and its undo is closed", async () => {
+    await undoOpen();
+    u.onMain({ "fix.txt": "fixed" }); // main passes with the merge still in
     await u.settle();
-    undo().state = "OPEN";
+    expect([undo().state, await u.held(), u.state(9)]).toEqual(["CLOSED", null, "merged"]);
+    const asked = u.github.calls.length;
     u.pass(DAY);
     await u.settle();
-    expect(undo().state).toBe("OPEN");
-    u.pass(7 * DAY);
-    u.revertByHand(commit);
+    expect(u.github.calls).toHaveLength(asked);
+  });
+
+  it.each<[string, (commit: string) => void, string]>([
+    ["repaired", () => u.onMain({ "fix.txt": "fixed" }), "merged"],
+    ["undone by hand", (commit) => u.revertByHand(commit), "awaiting_approval"],
+  ])(
+    "has its undo closed once merging is on again, when main was %s while it was off",
+    async (_, mend, then) => {
+      const commit = await undoOpen();
+      await u.m.set("off");
+      mend(commit);
+      await u.settle();
+      expect([undo().state, u.row(109)?.red]).toEqual(["OPEN", false]);
+      await u.m.set("on");
+      await u.settle();
+      expect([undo().state, u.state(9)]).toEqual(["CLOSED", then]);
+      const asked = u.github.calls.length;
+      await u.settle();
+      expect(u.github.calls).toHaveLength(asked);
+    },
+  );
+
+  it("has its ticket back when the user merges the undo that merging being off left open", async () => {
+    await undoOpen();
+    await u.m.set("off");
+    u.onMain({ "fix.txt": "fixed" });
     await u.settle();
-    expect(u.state(9)).toBe("merged");
+    u.mergeUndo();
+    await u.settle();
+    expect(u.row(109)).toMatchObject({ state: "undone", undo_pr: 201 });
+    await u.m.set("on");
+    await u.settle();
+    expect([u.row(109)?.state, u.state(9)]).toEqual(["returned", "awaiting_approval"]);
   });
 
   it("whose undo has others' commits keeps that pull request open", async () => {
@@ -262,6 +325,32 @@ describe("the settings", FLOW, () => {
     await u.m.set("on");
     await u.settle();
     expect(u.state(9)).not.toBe("merged");
+  });
+
+  it("off while the undo's push waits its turn: nothing is pushed", async () => {
+    u = await undoWorld();
+    u.merged(9, { "nine.txt": "9" });
+    await vi.waitFor(async () => {
+      await u.look();
+      expect(u.row(109)?.undo_head).toBeTruthy();
+    });
+    // Other work on the mirror comes first; the user turns it off while that goes on.
+    const { runner } = u.w;
+    let free = () => {};
+    const busy = serial(mirrorOf(runner.deps.isolation, FAKE_REPO), () => {
+      return new Promise<void>((done) => {
+        free = done;
+      });
+    });
+    const looks = u.look();
+    await vi.waitFor(() => expect(u.github.calls.at(-1)?.slice(0, 2)).toEqual(["pr", "list"]));
+    await u.m.set("off");
+    free();
+    await Promise.all([busy, looks]);
+    expect([u.pushes(), u.writes()]).toEqual([[], []]);
+    await u.m.set("on");
+    await u.settle();
+    expect(undo().state).toBe("MERGED");
   });
 
   it("reviews off don't stop it: an undo needs none", async () => {

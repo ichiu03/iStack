@@ -181,19 +181,22 @@ export function judgeUndo(place: UndoPlace, merged: Merged, head: string): Promi
 
 /**
  * Pushes the undo `head` to its branch, unless that already has it. `lost`: the mirror no longer has
- * that commit. `taken`: the branch holds commits that aren't in it.
+ * that commit. `taken`: the branch holds commits that aren't in it. The push itself is started by `ask`,
+ * once it is the mirror's turn and all else is done, so what `ask` goes by is as it is then; `refused` when
+ * it didn't start it.
  */
 export function pushUndo(
   place: UndoPlace,
   pr: number,
   head: string,
-): Promise<"pushed" | "lost" | "taken"> {
+  ask: (push: () => Promise<void>) => Promise<boolean> = (push) => push().then(() => true),
+): Promise<"pushed" | "lost" | "taken" | "refused"> {
   return onMirror(place, async (g, mirror) => {
     if (!(await holds(g("cat-file", "-e", `${head}^{commit}`)))) return "lost";
     const there = await g("for-each-ref", "--format=%(objectname)", `refs/heads/${undoBranch(pr)}`);
     if (there === head) return "pushed";
     if (there && !(await isAncestor(g, there, head))) return "taken";
-    await pushOwn(mirror, head, undoBranch(pr), toolEnv(place.env));
-    return "pushed";
+    const push = () => pushOwn(mirror, head, undoBranch(pr), toolEnv(place.env));
+    return (await ask(push)) ? "pushed" : "refused";
   });
 }

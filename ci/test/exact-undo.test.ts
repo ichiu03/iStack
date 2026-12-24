@@ -15,8 +15,15 @@ type Files = Record<string, string | null>;
 
 let dir: string;
 let merge: string;
-/** What the base branch's own runs came to, by commit. */
-let runs: { sha: string; conclusion: string; event?: string; branch?: string }[];
+/** What the required check came to in the base branch's own runs, by commit; those on any not named passed. */
+let runs: {
+  sha: string;
+  conclusion: string;
+  event?: string;
+  branch?: string;
+  job?: string;
+  cut?: string;
+}[];
 
 const git = (args: string[]) =>
   execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
@@ -45,6 +52,43 @@ function merged(files: Files) {
   git(["merge", "-q", "--no-ff", "-m", "Merge", "work"]);
   return sha();
 }
+/** GitHub's list of the runs on a commit that `event` started. */
+function runsOn(head_sha: string, event: string) {
+  const known = runs.map((one) => ({ event: "push", branch: "main", ...one }));
+  const passed = { conclusion: "success", event: "push", branch: "main", sha: head_sha };
+  const unnamed = !known.some((one) => one.sha === head_sha);
+  // The one added is the first past those named, whose jobs all passed.
+  const workflow_runs = [...known, ...(unnamed ? [passed] : [])].flatMap((one, i) => {
+    if (one.sha !== head_sha || one.event !== event) return [];
+    const run = { id: 100 + i, event, head_sha, head_branch: one.branch, status: "completed" };
+    return [{ ...run, conclusion: one.conclusion, path: ".github/workflows/ci.yml" }];
+  });
+  return { workflow_runs };
+}
+/** The jobs of one: the required check, `job` in place of it, or a job cut short that it gathers. */
+function jobsOf(run: number) {
+  const { conclusion = "success", job = "check", cut } = runs[run - 100] ?? {};
+  const one = { id: 1, status: "completed", steps: [] };
+  const passed = job === "check" ? [] : [{ ...one, name: "check", conclusion: "success" }];
+  const part = cut ? [{ ...one, name: "windows", conclusion: cut }] : [];
+  return { jobs: [{ ...one, name: job, conclusion }, ...passed, ...part] };
+}
+/** A commit as GitHub tells of it. */
+function commitAt(ref: string) {
+  const [own, tree, ...parents] = git(["log", "-1", "--format=%H %T %P", ref]).trim().split(" ");
+  const commit = { tree: { sha: tree }, committer: { date: "2026-12-24T00:00:00Z" } };
+  return { sha: own, parents: parents.map((one) => ({ sha: one })), commit };
+}
+const required_status_checks = [{ context: "check" }, { context: "test-guard" }];
+const RULES = [{ type: "required_status_checks", parameters: { required_status_checks } }];
+/** What GitHub says of the required checks, and of a commit. */
+const READS: [RegExp, (...found: string[]) => unknown][] = [
+  [/\/rules\/branches\/main/, () => RULES],
+  [/head_sha=(\w+)&event=(\w+)/, (of = "", event = "") => runsOn(of, event)],
+  [/\/runs\/(\d+)\/jobs/, (run) => jobsOf(Number(run))],
+  [/\/commits\/([0-9a-f]{40})$/, (ref = "") => commitAt(ref)],
+];
+
 /** What the guard says of a pull request into `main` whose head is what is checked out. */
 async function judged() {
   const head = sha();
@@ -61,13 +105,8 @@ async function judged() {
   const statuses: { state: string; context: string; description: string }[] = [];
   const github: GitHub = {
     get: async <T>(path: string) => {
-      if (path.includes("head_sha=")) {
-        const workflow_runs = runs.map(({ sha: head_sha, conclusion, event, branch }, id) => ({
-          ...{ id, head_sha, conclusion, path: ".github/workflows/ci.yml" },
-          ...{ event: event ?? "push", head_branch: branch ?? "main" },
-        }));
-        return { workflow_runs } as T;
-      }
+      const known = READS.find(([pattern]) => pattern.test(path));
+      if (known) return known[1](...(known[0].exec(path) ?? []).slice(1)) as T;
       if (/\/actions\/runs\/1$/.test(path)) return { ...trigger, head_repository: repo } as T;
       if (/\/commits\/\w+\/pulls/.test(path)) return [pull] as T;
       if (/\/labels/.test(path)) return [] as T;
@@ -86,6 +125,8 @@ async function judged() {
   return { state: last?.state, says: last?.description };
 }
 const revert = (commit = merge) => git(["revert", "--no-edit", "-m", "1", commit]);
+/** The base branch's checks fail on its newest commit as well. */
+const stillFails = () => runs.push({ sha: sha("main"), conclusion: "failure" });
 const passes = { state: "success", says: expect.stringContaining("no label needed") };
 const waits = { state: "failure", says: expect.stringContaining("add the tests-approved label") };
 
@@ -122,6 +163,7 @@ describe("the exact undo of a merge that broke the base branch", () => {
   it("needs none when others changed other files since", async () => {
     git(["checkout", "-q", "main"]);
     save({ "docs/a.md": "a\n" });
+    stillFails();
     git(["checkout", "-q", "-B", "undo"]);
     revert();
     expect(await judged()).toMatchObject(passes);
@@ -142,6 +184,7 @@ describe("the label is needed as ever", () => {
   it("when anyone changed one of the merge's files since", async () => {
     git(["checkout", "-q", "main"]);
     save({ [SUM]: `// ours\n${GAP}a + b + 1\n` });
+    stillFails();
     git(["checkout", "-q", "-B", "undo"]);
     revert();
     expect(await judged()).toMatchObject(waits);
@@ -151,8 +194,31 @@ describe("the label is needed as ever", () => {
     revert();
     git(["checkout", "-q", "main"]);
     save({ "docs/a.md": "a\n" });
+    stillFails();
     git(["checkout", "-q", "undo"]);
     expect(await judged()).toMatchObject(waits);
+  });
+
+  it("when it was made on an older commit, so that merging it keeps some of what broke", async () => {
+    // Its pull request had two commits: the first brought a test, the second the change that broke main.
+    git(["checkout", "-q", "main"]);
+    const old = sha();
+    git(["checkout", "-q", "-B", "work"]);
+    const first = save({ "price.test.ts": "expect(price()).toBe(1);\n" });
+    save({ "price.ts": "broken\n" });
+    git(["checkout", "-q", "main"]);
+    git(["merge", "-q", "--no-ff", "-m", "Merge", "work"]);
+    runs = [{ sha: sha(), conclusion: "failure" }];
+    git(["checkout", "-q", "-B", "undo", first]);
+    git(["read-tree", "-u", "--reset", old]); // every file as it was before the merge
+    git(["commit", "-qm", "Undo"]);
+    expect(await judged()).toMatchObject(waits);
+
+    // What GitHub would have made of it: the test gone, and what broke main still in.
+    git(["checkout", "-q", "main"]);
+    git(["merge", "-q", "--no-ff", "-m", "Merge", "undo"]);
+    expect(git(["ls-files"])).toContain("price.ts\n");
+    expect(git(["ls-files"])).not.toContain("price.test.ts");
   });
 
   it("when it changes anything in .github, however harmless", async () => {
@@ -175,7 +241,7 @@ describe("the label is needed as ever", () => {
     runs = [inner, sha()].map((one) => ({ sha: one, conclusion: "failure" }));
     git(["checkout", "-q", "-B", "undo"]);
     revert(inner);
-    runs = runs.filter((one) => one.sha === inner);
+    runs = [sha("main"), inner].map((one) => ({ sha: one, conclusion: "failure" }));
     expect(await judged()).toMatchObject(waits);
   });
 
@@ -191,12 +257,38 @@ describe("the label is needed as ever", () => {
   it.each<[string, Partial<(typeof runs)[number]>[]]>([
     ["passed", [{ conclusion: "success" }]],
     ["passed when run again", [{ conclusion: "failure" }, { conclusion: "success" }]],
-    ["never ran", []],
+    ["never ran", [{ event: "workflow_run" }]],
+    ["were cancelled", [{ conclusion: "cancelled" }]],
+    ["ran out of time", [{ conclusion: "timed_out" }]],
+    ["failed only for a job cut short", [{ conclusion: "failure", cut: "timed_out" }]],
+    ["failed only in a job GitHub doesn't require", [{ conclusion: "failure", job: "nightly" }]],
     ["failed only on a pull request", [{ conclusion: "failure", event: "pull_request" }]],
     ["failed only on another branch", [{ conclusion: "failure", branch: "other" }]],
   ])("when the merge's checks %s", async (_, came) => {
     runs = came.map((one) => ({ sha: merge, conclusion: "success", ...one }));
     revert();
+    expect(await judged()).toMatchObject(waits);
+  });
+
+  it.each(["failure", "cancelled"])("when the commit before the merge came to: %s", async (was) => {
+    runs.push({ sha: sha("main~1"), conclusion: was });
+    revert();
+    expect(await judged()).toMatchObject(waits);
+  });
+
+  it("when the very same files had passed on the merge's own pull request", async () => {
+    runs.push({ sha: sha("main^2"), conclusion: "success", event: "pull_request" });
+    revert();
+    expect(await judged()).toMatchObject(waits);
+  });
+
+  it("when the base branch passes again, or nobody knows yet that it still fails", async () => {
+    git(["checkout", "-q", "main"]);
+    save({ "docs/a.md": "a\n" });
+    git(["checkout", "-q", "-B", "undo"]);
+    revert();
+    expect(await judged()).toMatchObject(waits);
+    runs.push({ sha: sha("main"), conclusion: "cancelled" });
     expect(await judged()).toMatchObject(waits);
   });
 });

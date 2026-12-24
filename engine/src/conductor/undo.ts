@@ -8,6 +8,14 @@
 // does it twice. It pushes only to the undo's own branch, and never by force. See docs/architecture.md,
 // "When main breaks".
 
+import {
+  type Blame,
+  blame,
+  type Checks,
+  type Commit,
+  checksOn,
+  RUN_THEM,
+} from "../../../ci/broke-main.ts";
 import { APPROVED } from "../../../ci/test-guard.ts";
 import type { RoutedTicket } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
@@ -17,7 +25,7 @@ import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { type Next, nextTry } from "./again.ts";
 import { ghProblem } from "./gh-problem.ts";
-import { type Checks, checksOn, RUN_THEM, whatBroke } from "./main-checks.ts";
+import { reader, whatBroke } from "./main-checks.ts";
 import {
   AGAIN_MS,
   blocked,
@@ -53,9 +61,6 @@ const LOOK_MS = 30_000;
 const MOST_MS = 24 * 60 * 60_000;
 /** How long a check of the newest commit has to start. */
 const START_MS = 10 * 60_000;
-/** A merge the branch was repaired with is followed for a week, for it may still be taken out. */
-const FOLLOW_MS = 7 * MOST_MS;
-const HOUR_MS = 60 * 60_000;
 
 type Change = Partial<WatchRow>;
 
@@ -78,15 +83,12 @@ const CLOSED = `you closed it, ${YOURS}`;
 const NEWER = "main's newest commit is still being checked";
 const GIT = "git failed on this Mac, and iStack tries again every 5 minutes";
 
-/** A commit as GitHub tells of it. */
-interface Commit {
-  sha: string;
-  parents: { sha: string }[];
-  commit: { tree: { sha: string }; committer: { date: string } };
-}
-
 /** The states after which the ticket can't come back by itself. */
 const OVER: readonly WatchRow["state"][] = ["fine", "unsure", "red"];
+
+/** Whether its undo's PR may still be open, though it isn't needed: it hasn't been closed yet. */
+const leftOver = ({ state, undo_head, undo_pr }: WatchRow): boolean =>
+  (state === "red" || state === "returned") && undo_head !== null && undo_pr === null;
 
 const mergeOf = ({ pr, merge_commit }: WatchRow): Merged => ({ pr, commit: merge_commit ?? "" });
 
@@ -161,10 +163,10 @@ export class Undos extends Watch<MergesDeps> {
     return !this.stopped && (await readAutoMerge(this.#with.settingsFile)) === "on";
   }
 
-  #due({ state, red, next_at, started_at }: WatchRow): boolean {
+  #due(row: WatchRow): boolean {
+    const { state, red, next_at } = row;
     const open = red || state === "watching" || state === "broke" || state === "undone";
-    const followed = state === "red" && !this.#past(started_at, FOLLOW_MS);
-    return (open || followed) && Date.parse(next_at) <= this.#now().getTime();
+    return (open || leftOver(row)) && Date.parse(next_at) <= this.#now().getTime();
   }
 
   #past(since: string, ms: number): boolean {
@@ -234,12 +236,16 @@ export class Undos extends Watch<MergesDeps> {
     return { branch, ...(await this.#commit(branch)) };
   }
 
-  async #commit(ref: string): Promise<Commit> {
-    return JSON.parse(await this.#gh(["api", `repos/${this.deps.repo}/commits/${ref}`]));
+  get #read() {
+    return reader(this.#gh, this.deps.repo);
+  }
+
+  #commit(ref: string): Promise<Commit> {
+    return this.#read<Commit>(`commits/${ref}`);
   }
 
   #checks(sha: string, branch: string, event: "push" | "pull_request" = "push") {
-    return checksOn(this.#gh, this.deps.repo, { sha, branch, event });
+    return checksOn(this.#read, { sha, branch, event });
   }
 
   /** What the checks on a merge say of it, while nobody knows yet. */
@@ -247,15 +253,17 @@ export class Undos extends Watch<MergesDeps> {
     const merge_commit = row.merge_commit ?? (await this.#mergeCommit(row.pr));
     if (!merge_commit) return { why: "GitHub hasn't said which commit its merge made" };
     const { branch } = await this.#tip();
-    const checks = await this.#checks(merge_commit, branch);
-    if (checks.state === "red") return this.#blame({ ...row, merge_commit }, branch, checks);
-    if (checks.state === "green") return { state: "fine", merge_commit, why: null };
+    const found = await blame(this.#read, { sha: merge_commit, branch });
+    const { checks } = found;
+    if (checks.state === "red") return this.#failed({ ...row, merge_commit }, found);
+    if (checks.state === "green") return { state: "fine", red: false, merge_commit, why: null };
     // Only a look made past the day gives up, for the Mac may have slept through it.
     if (this.#past(row.started_at, MOST_MS)) {
       const why = `${checks.why || "its checks never finished"}, so look at main yourself`;
       return { state: "unsure", merge_commit, why };
     }
-    if (checks.state !== "unknown") return { merge_commit, why: null };
+    // Run again after they failed, they say nothing yet.
+    if (checks.state !== "unknown") return { merge_commit, red: false, why: null };
     const why = `${checks.why}, so ${checks.todo}`;
     return { merge_commit, why, next_at: this.#in(AGAIN_MS) };
   }
@@ -265,46 +273,43 @@ export class Undos extends Watch<MergesDeps> {
     return (view as { mergeCommit: { oid: string } | null }).mergeCommit?.oid ?? null;
   }
 
-  /**
-   * Whether a merge whose checks failed is what broke the branch: only if the commit before it passed, and
-   * the merge's files aren't those of its own PR, on which the same checks had passed.
-   */
-  async #blame(row: WatchRow, branch: string, { failed }: Checks): Promise<Change> {
+  /** What to note of a merge whose checks failed: whether it is what broke the branch, by `blame`. */
+  async #failed(row: WatchRow, found: Blame): Promise<Change> {
     const red = { merge_commit: row.merge_commit, red: true };
-    const merge = await this.#commit(row.merge_commit as string);
-    const [before, head] = merge.parents;
-    if (!before || !head || merge.parents.length !== 2)
-      return { ...red, state: "red", why: `GitHub didn't make a merge commit of it, ${YOURS}` };
-    const { state, why } = await this.#checks(before.sha, branch);
-    if (state === "red")
-      return { ...red, state: "red", why: `they failed before it too, ${YOURS}` };
-    if (state === "unknown")
-      return { ...red, state: "red", why: `on the commit before it, ${why}, ${YOURS}` };
-    if (state !== "green")
-      return { ...red, why: "the checks on the commit before it haven't finished" };
-    if (await this.#hadPassed(merge, head.sha, branch)) {
-      const same = "the same files had passed on that pull request";
-      return { ...red, state: "red", why: `${same}, so ${RUN_THEM}` };
+    if (found.verdict === "broke") {
+      const broke = await whatBroke(this.#gh, row.repo, found.checks.failed);
+      return { ...red, state: "broke", broke, why: null, next_at: this.#in(0) };
     }
-    const broke = await whatBroke(this.#gh, row.repo, failed);
-    return { ...red, state: "broke", broke, why: null, next_at: this.#in(0) };
+    const why = this.#spared(row, found);
+    return why
+      ? { ...red, state: "red", why }
+      : { ...red, why: "the checks on the commit before it haven't finished" };
   }
 
-  /** Whether a merge has the files of its PR's head, and the checks had passed there. */
-  async #hadPassed(merge: Commit, head: string, branch: string): Promise<boolean> {
-    const own = await this.#commit(head);
-    if (own.commit.tree.sha !== merge.commit.tree.sha) return false;
-    return (await this.#checks(head, branch, "pull_request")).state === "green";
+  /** Why nobody will know that the merge broke the branch, ending in what the user does; null while they may. */
+  #spared({ started_at }: WatchRow, { why, before }: Blame): string | null {
+    // The commit before it was there first, so its checks have had at least as long as the merge's.
+    const never = this.#past(started_at, why === "none before" ? START_MS : MOST_MS);
+    const none = why === "none before" ? "no check ran on" : "the checks never finished on";
+    const said: Record<NonNullable<Blame["why"]>, string | null> = {
+      "not a merge": `GitHub didn't make a merge commit of it, ${YOURS}`,
+      "failed before": `they failed before it too, ${YOURS}`,
+      "unknown before": `on the commit before it, ${before}, ${YOURS}`,
+      "none before": never ? `${none} the commit before it, ${YOURS}` : null,
+      "unfinished before": never ? `${none} the commit before it, ${YOURS}` : null,
+      "same files passed": `the same files had passed on that pull request, so ${RUN_THEM}`,
+    };
+    return why && said[why];
   }
 
   // --- After it failed
 
-  /** What to do about a merge since which the branch hasn't passed its checks, or that was repaired. */
+  /** What to do about a merge since which the branch hasn't passed its checks, or whose undo is left over. */
   async #after(row: WatchRow): Promise<Change> {
     if (row.state === "undone") return this.#undone(row);
+    if (!row.red) return this.#leave(row, {});
     const undo = row.state !== "returned" && row.undo_head ? await this.#undoPr(row.pr) : null;
     if (undo?.state === "MERGED") return this.#wentIn(undo);
-    if (!row.red) return this.#followed(row);
     const tip = await this.#tip();
     const checks = await this.#checks(tip.sha, tip.branch);
     if (checks.state === "green") return this.#passes(row);
@@ -317,13 +322,7 @@ export class Undos extends Watch<MergesDeps> {
     const over = { red: false, why: null, stuck: null };
     if (row.state === "returned") return over;
     if (await isOut(this.#place, mergeOf(row))) return this.#takenOut(row, over);
-    return this.#leave(row, { ...over, state: "red", next_at: this.#in(HOUR_MS) });
-  }
-
-  /** A merge the branch was repaired with may still be taken out: by hand, or with its undo. */
-  async #followed(row: WatchRow): Promise<Change> {
-    if (await isOut(this.#place, mergeOf(row))) return this.#takenOut(row);
-    return { next_at: this.#in(HOUR_MS) };
+    return this.#leave(row, { ...over, state: "red" });
   }
 
   /** Goes on with the undo only while the newest commit fails too: a repair may just be under way. */
@@ -353,18 +352,19 @@ export class Undos extends Watch<MergesDeps> {
   }
 
   /**
-   * Goes on without the undo, whose PR is closed when it is still the engine's own. Asked for only now: it
-   * may have gone in since, by the user or another engine, and be why.
+   * Goes on without the undo, whose PR is closed when it is still the engine's own: at a later look when
+   * merging by itself is off now (`leftOver`). Its PR is asked for only now: it may have gone in since, by
+   * the user or another engine, and be why.
    */
   async #leave(row: WatchRow, change: Change): Promise<Change> {
     const undo = row.undo_head ? await this.#undoPr(row.pr) : null;
-    if (undo?.state === "MERGED") return this.#wentIn(undo);
-    if (undo?.state === "OPEN" && undo.headRefOid === row.undo_head) {
-      const why = "This undo isn't needed any more: main was repaired, or undone, without it.";
-      const close = ["pr", "close", String(undo.number), "--comment", why];
-      if (!(await this.#do(() => this.#cli(close))) && this.stopped) return {};
-    }
-    return change;
+    if (undo?.state === "MERGED" && row.state !== "returned") return this.#wentIn(undo);
+    const over = { ...change, undo_pr: null };
+    if (undo?.state !== "OPEN" || undo.headRefOid !== row.undo_head)
+      return { ...over, undo_head: null };
+    const why = "This undo isn't needed any more: main was repaired, or undone, without it.";
+    const close = ["pr", "close", String(undo.number), "--comment", why];
+    return (await this.#do(() => this.#cli(close))) ? { ...over, undo_head: null } : over;
   }
 
   /** The undo's PR, whatever became of it: found by its branch, so another engine's is found too. */
@@ -410,11 +410,8 @@ export class Undos extends Watch<MergesDeps> {
 
   /** Pushes the undo noted; what to note when that can't be done, else null. */
   async #push({ pr }: WatchRow, head: string): Promise<Change | null> {
-    let pushed: Awaited<ReturnType<typeof pushUndo>> | undefined;
-    const asked = await this.#do(async () => {
-      pushed = await pushUndo(this.#place, pr, head);
-    });
-    if (!asked) return {};
+    const pushed = await pushUndo(this.#place, pr, head, (push) => this.#do(push));
+    if (pushed === "refused") return {};
     if (pushed === "lost") return { undo_head: null, next_at: this.#in(0) };
     return pushed === "taken" ? { why: NOT_OURS, next_at: this.#in(AGAIN_MS) } : null;
   }

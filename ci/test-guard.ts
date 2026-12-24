@@ -15,6 +15,7 @@
 // PR's head. The trigger runs the PR's own copy, so nothing from it is trusted beyond the run's
 // identity (workflow path, commit, repository); everything else is read live from the API, and the
 // PR's commits are only ever read as data (`git diff`, `diff-tree`, `rev-list`), never checked out or run.
+import { blame, checksOn, type Get } from "./broke-main.ts";
 import { undoneMerge } from "./exact-undo.ts";
 import {
   BOT,
@@ -311,30 +312,10 @@ async function readApproval(
   return since.length > 0 ? { kind: "changed", sha, since } : { kind: "current", sha };
 }
 
-/** Whether the last run of one of the base branch's workflows on a commit of its own failed. */
-async function failedOn(github: GitHub, repo: string, sha: string, branch: string) {
-  const { workflow_runs: runs } = await github.get<{ workflow_runs: BaseRun[] }>(
-    `/repos/${repo}/actions/runs?head_sha=${sha}&event=push&per_page=100`,
-  );
-  const ours = runs.filter(
-    (run) => run.head_sha === sha && run.event === "push" && run.head_branch === branch,
-  );
-  const latest = new Map(ours.sort((a, b) => a.id - b.id).map((run) => [run.path, run]));
-  return [...latest.values()].some((run) => run.conclusion === "failure");
-}
-
-interface BaseRun {
-  id: number;
-  path: string;
-  event: string;
-  head_sha: string;
-  head_branch: string | null;
-  conclusion: string | null;
-}
-
 /**
- * The merge that the PR undoes exactly, if its checks failed on the base branch; else null. Worked out from
- * commits, and GitHub's own runs on the base's, never from what the PR says. What can't be worked out is null.
+ * The merge that the PR undoes exactly, if it is what broke the base branch (`blame`, the engine's rule too)
+ * and that branch's newest commit still fails; else null. Worked out from commits, and GitHub's own runs on
+ * the base's, never from what the PR says. What can't be worked out is null.
  */
 async function undoOfBroken(
   github: GitHub,
@@ -342,9 +323,14 @@ async function undoOfBroken(
   { base, head }: Pull,
   git: Git,
 ): Promise<string | null> {
+  const branch = base.ref;
+  const get: Get = (path) => github.get(`/repos/${repo}/${path}`);
   try {
-    const merge = await undoneMerge(git, `refs/remotes/origin/${base.ref}`, head.sha);
-    return merge && (await failedOn(github, repo, merge, base.ref)) ? merge : null;
+    const tip = git(["rev-parse", "--verify", `refs/remotes/origin/${branch}^{commit}`]).trim();
+    const merge = await undoneMerge(git, tip, head.sha);
+    if (!merge || (await blame(get, { sha: merge, branch })).verdict !== "broke") return null;
+    const now = await checksOn(get, { sha: tip, branch, event: "push" });
+    return now.state === "red" ? merge : null;
   } catch {
     return null;
   }

@@ -848,7 +848,11 @@ export interface CatchUpPick {
  * they `sent_back`. A PR iStack is about to merge isn't here but in `ready`.
  */
 export interface CatchUpWaiting extends CatchUpTicket {
-  for: "yes" | "stopped" | "check" | "label" | "resume" | "sent_back";
+  /**
+   * `main`: main fails its checks since this ticket's merge, or iStack can't tell, and only the user can end
+   * that. `pr` is then the undo's, when there is one, and `what` says it as `Board.main` does.
+   */
+  for: "yes" | "stopped" | "check" | "label" | "resume" | "sent_back" | "main";
   /** What it is, in one sentence. */
   what: string;
   /** The first sentence of the ticket's goal; null when it has none. */
@@ -924,7 +928,7 @@ export interface CatchUp {
   seen: boolean;
   /** Nothing happened in that period; `summary` says so. What waits now is listed all the same. */
   empty: boolean;
-  /** One line, what waits for the user first. */
+  /** One line, what waits for the user first; before that, what is wrong with main, as `Board.main` says. */
   summary: string;
   /** Most urgent first. */
   waiting: CatchUpWaiting[];

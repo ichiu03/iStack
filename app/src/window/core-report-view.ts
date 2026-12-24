@@ -24,7 +24,7 @@ import type {
 } from "./view.ts";
 
 /** The state a ticket waits in, by what it waits for: with any other, it has moved on. */
-const WAITS_IN: Record<CatchUpWaiting["for"], TicketState> = {
+const WAITS_IN: Record<Exclude<CatchUpWaiting["for"], "main">, TicketState> = {
   ...{ yes: "awaiting_approval", stopped: "needs_user", sent_back: "needs_user" },
   ...{ check: "in_review", label: "in_review", resume: "in_review" },
 };
@@ -122,14 +122,22 @@ const advice = ({ recommended: { pick, why } }: CatchUpWaiting) => ({
   why,
 });
 
+/** What became since of something that waited, once it doesn't any more; else null. */
+function since(state: State, one: CatchUpWaiting): string | null {
+  const { board } = state;
+  if (one.for === "main")
+    return board && !board.main ? "That is over: nothing is wrong with main now." : null;
+  const now = onBoard(state, one)?.state;
+  if (now && now !== WAITS_IN[one.for]) return SINCE[now];
+  const resumed = one.for === "resume" && board?.reviews.state !== "paused";
+  return resumed ? "Its review waited while automatic reviews were paused." : null;
+}
+
 /** What waited when the report was made, as the board has it now: the report itself never changes. */
 function waiting(state: State, one: CatchUpWaiting, id: string): ReportEntry {
   const { for: wants, not_merged, what, goal, risk, why, todo } = one;
-  const now = onBoard(state, one)?.state;
-  if (now && now !== WAITS_IN[wants]) return entry(state, one, id, { why: SINCE[now] });
-  if (wants === "resume" && state.board?.reviews.state !== "paused") {
-    return entry(state, one, id, { why: "Its review waited while automatic reviews were paused." });
-  }
+  const over = since(state, one);
+  if (over) return entry(state, one, id, { why: over });
   return entry(state, one, id, {
     ...{ what: goal ? `${what} ${goal}` : what, advice: advice(one), todo: `You can: ${todo}` },
     ...{ risk: `Risk: ${risk ?? "not known, as its ticket has no risk label"}` },

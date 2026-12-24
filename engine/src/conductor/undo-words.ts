@@ -49,8 +49,9 @@ function redWords(row: WatchRow, on: boolean): string {
   if (state === "undone" || state === "returned") return outWords(row, stuck);
   const since = `Main fails its checks since ${pull(pr)}`;
   if (stuck) return `${since}, and ${stuck}.`;
-  if (state === "watching") return `${since}, which iStack is looking into: ${why}.`;
-  return `${since}, but iStack doesn't blame it: ${why}.`;
+  const said = why ? `: ${why}.` : ".";
+  if (state === "watching") return `${since}, which iStack is looking into${said}`;
+  return `${since}, but iStack doesn't blame it${said}`;
 }
 
 /** The merges since which the default branch hasn't passed its checks, one iStack is undoing first. */
@@ -70,32 +71,55 @@ export function mainHolds(store: TicketStore, repo: string, now: Date): string |
   return `iStack hasn't been able to look at main since it merged ${pull(unseen.pr)}, so it merges nothing else by itself until it has.`;
 }
 
-/** What the window says of the default branch after the engine's merges; nothing while it is fine. */
-export function mainView(
+/** How things are with the default branch after the engine's merges, and the merge that is about. */
+export interface MainStand extends MainView {
+  row: WatchRow;
+  /** It goes on only once the user does what `says` ends in. */
+  yours: boolean;
+}
+
+/** Whether why something waits ends in what the user can do about it, as undo.ts words them all. */
+const asksUser = (why: string | null) => /, so /.test(why ?? "");
+
+/** While it fails its checks, by the merge `row`. */
+function brokenStand(row: WatchRow, on: boolean): MainStand {
+  const says = [redWords(row, on), ...(on ? [HOLDS] : [])].join(" ");
+  const theirs = row.stuck !== null || asksUser(row.why);
+  return { row, broken: true, says, yours: theirs || (row.state === "broke" && !on) };
+}
+
+/** Once the merge `row` is out again, while its ticket can't go on. */
+function outStand(row: WatchRow, on: boolean): MainStand {
+  const why = on
+    ? `can't go on yet: ${row.why}`
+    : "goes on only once you turn merging by itself on";
+  const says = `Pull request #${row.pr} is out of main again, but ticket #${row.number} ${why}.`;
+  return { row, broken: false, says, yours: !on };
+}
+
+/** How things are with the default branch after the engine's merges; null while it is fine. */
+export function mainStands(
   store: TicketStore,
   repo: string,
   now: Date,
   on: boolean,
-): { main?: MainView } {
+): MainStand | null {
   const [first] = redOnes(store, repo);
-  if (first) {
-    const says = [redWords(first, on), ...(on ? [HOLDS] : [])].join(" ");
-    return { main: { broken: true, says } };
-  }
+  if (first) return brokenStand(first, on);
   const rows = store.mainWatches(repo);
   const back = rows.find((row) => row.state === "undone" && (row.why || !on));
-  if (back) {
-    const why = on
-      ? `can't go on yet: ${back.why}`
-      : "goes on only once you turn merging by itself on";
-    const says = `Pull request #${back.pr} is out of main again, but ticket #${back.number} ${why}.`;
-    return { main: { broken: false, says } };
-  }
+  if (back) return outStand(back, on);
   const [last] = rows;
-  if (!last?.why || (last.state !== "watching" && last.state !== "unsure")) return {};
-  if (now.getTime() - Date.parse(last.seen_at) > TOLD_MS) return {};
+  if (!last?.why || (last.state !== "watching" && last.state !== "unsure")) return null;
+  if (now.getTime() - Date.parse(last.seen_at) > TOLD_MS) return null;
   const says = `iStack can't tell whether ${pull(last.pr)} broke main: ${last.why}. It undoes nothing.`;
-  return { main: { broken: false, says } };
+  return { row: last, broken: false, says, yours: asksUser(last.why) };
+}
+
+/** What the window says of the default branch after the engine's merges; nothing while it is fine. */
+export function mainView(...of: Parameters<typeof mainStands>): { main?: MainView } {
+  const stand = mainStands(...of);
+  return stand ? { main: { broken: stand.broken, says: stand.says } } : {};
 }
 
 /** A merge of a ticket's that was undone, for the run that does its work again. */

@@ -322,6 +322,12 @@ export function labelPick(one_way: string | null): CatchUpPick {
   return none(final ? `${judge}, and ${final}.` : `${judge}: iStack can't.`);
 }
 
+/** The pick for what is wrong with main and only the user can end. */
+export const mainPick = (broken: boolean): CatchUpPick =>
+  broken
+    ? pick("Do this first.", "Whatever goes in meanwhile goes into a main that fails its checks.")
+    : none("Only you can end that, and nothing else waits for it.");
+
 /** The pick for a ticket with no pull request to check; `fix` says what its review asked for. */
 export function ticketPick(
   what: "yes" | "stopped" | "sent_back",
@@ -348,11 +354,12 @@ const TODO: Record<CatchUpWaiting["for"] | "again" | "unproven" | "problem", str
   label: "Look at the test changes, then add the tests-approved label on GitHub.",
   resume: "Resume the automatic reviews.",
   sent_back: "Say what to change, or put it back in line.",
+  main: "Do what that asks for on GitHub.",
 };
 
 /** The same for a ticket of that status on GitHub: one that isn't open work can't be gone on with. */
 export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
-  if (github === "open" || what === "check" || what === "label") return TODO[what];
+  if (github === "open" || ["check", "label", "main"].includes(what)) return TODO[what];
   const reopen = REOPEN[github];
   return reopen ? `Leave it, or ${reopen} to go on with it.` : "Leave it.";
 }
@@ -369,6 +376,7 @@ export const WHAT: Record<CatchUpWaiting["for"] | "again" | "saved" | "fix" | "p
   label: "It is finished, but it changes existing tests, which only you may approve.",
   resume: "It is built, but its review waits until you resume automatic reviews.",
   sent_back: "You sent it back, and it waits for you to say what to change.",
+  main: "Main waits for you since it was merged.",
 };
 
 /**
@@ -377,14 +385,14 @@ export const WHAT: Record<CatchUpWaiting["for"] | "again" | "saved" | "fix" | "p
  * put aside.
  */
 const URGENT: Record<CatchUpWaiting["for"], number> = {
-  ...{ resume: 0, check: 1, label: 1, stopped: 2, yes: 4, sent_back: 5 },
+  ...{ main: 0, resume: 1, check: 2, label: 2, stopped: 3, yes: 5, sent_back: 6 },
 };
 const RISK = ["high", "medium", "low"];
 /** No label ranks as the riskiest: nobody has weighed it. */
 const riskRank = ({ risk }: CatchUpWaiting) => RISK.indexOf(risk ?? "high");
 
 const rank = (one: CatchUpWaiting) =>
-  one.for === "yes" && (one.again || one.pr !== null) ? 3 : URGENT[one.for];
+  one.for === "yes" && (one.again || one.pr !== null) ? 4 : URGENT[one.for];
 
 /** Most urgent first; of two as urgent, the riskier, then the one that has waited longest. */
 export const byUrgency = (all: CatchUpWaiting[]): CatchUpWaiting[] =>
