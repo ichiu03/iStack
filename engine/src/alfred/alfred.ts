@@ -24,6 +24,8 @@ import {
   type Answer,
   type AnswerTerms,
   answerSchema,
+  type Drafted,
+  logProblem,
   place,
   readAnswer,
   shownDraft,
@@ -33,6 +35,14 @@ import {
 import { alreadyFiled, dryRun, type FilingRun, readFiled, runScript } from "./filing.ts";
 import { changeIssue, type Hands, readBase, routeFiled } from "./issues.ts";
 import { clearFolder, keepOnly, newFolder, removeFolder } from "./leftovers.ts";
+import {
+  hasPath,
+  keepMistakes,
+  nextOffer,
+  pastMistakes,
+  readLog,
+  withMistakes,
+} from "./mistakes.ts";
 import { brief, systemPrompt } from "./prompt.ts";
 import {
   GAPS_SCHEMA,
@@ -43,6 +53,7 @@ import {
   readerPrompt,
   readGaps,
 } from "./reader.ts";
+import { newRequest } from "./requests.ts";
 import type { AlfredRequest, Draft } from "./rows.ts";
 import { readRules } from "./rules.ts";
 import { listener } from "./speaking.ts";
@@ -72,6 +83,9 @@ const STOPPED_FILING =
 /** A cancelled request that had been filed, when GitHub can't say what it has of it. */
 const MAYBE_FILED =
   "Some of its tickets may be on GitHub already: look there before you ask for them again.";
+
+/** What ends a request for the log once the user has taken out every row. */
+const NOTHING_LEFT = "No mistake is left to log, so nothing is filed.";
 
 export interface AlfredDeps {
   storeFile: string;
@@ -294,21 +308,7 @@ export class Alfred {
     if (current && ACTIVE.includes(current.phase)) {
       throw new Refusal(409, "Alfred is on another request: finish or cancel that one first");
     }
-    return {
-      ...{ id: randomUUID(), repo: this.#deps.repo, phase: "thinking", revises, messages: [] },
-      ...{
-        question: null,
-        drafts: [],
-        drafted: 0,
-        base: null,
-        filed: {},
-        tries: 0,
-        error: null,
-      },
-      // Public until GitHub says otherwise: the safer thing to tell the user.
-      ...{ public_repo: true, ms: 0, ...ENDED, dir: null },
-      ...{ owner_pid: 0, owner_started: "" },
-    };
+    return newRequest(this.#deps.repo, revises);
   }
 
   /** Adds the user's words to the request `pick` answers, and has Alfred think about it. */
@@ -366,6 +366,7 @@ export class Alfred {
       }
       const now = changing ? this.#unchanged(current) : this.#cancelled(current, owner);
       store.putAlfredRequest(now, this.#now().toISOString());
+      keepMistakes(store, now);
       return { was: current.work, now };
     });
     if (was) this.#running.get(was)?.abort.abort();
@@ -461,16 +462,34 @@ export class Alfred {
     if (this.#kept && !this.#waits(this.#kept.dir)) await this.#drop(this.#kept.dir);
   }
 
-  /** Ends a piece of work as `how` says, unless the request has moved on without it (cancelled). */
+  /**
+   * Ends a piece of work as `how` says, unless the request has moved on without it (cancelled). The
+   * mistakes corrected in one that is filed are kept, and what they ask of the user comes next.
+   */
   #settle(work: string, how: (request: AlfredRequest) => Outcome): void {
-    this.#update(work, (request) => ({ ...ENDED, ...how(request) }));
+    this.#update(
+      work,
+      (request) => ({ ...ENDED, ...how(request) }),
+      (store, now, at) => {
+        keepMistakes(store, now);
+        const next = now.phase === "filed" ? nextOffer(store, now, at) : null;
+        if (next) store.putAlfredRequest(next, at);
+      },
+    );
   }
 
-  /** Changes the request while `work` is still its work. */
-  #update(work: string, how: (request: AlfredRequest) => Partial<AlfredRequest>): void {
+  /** Changes the request while `work` is still its work; `then` follows in the same transaction. */
+  #update(
+    work: string,
+    how: (request: AlfredRequest) => Partial<AlfredRequest>,
+    then?: (store: TicketStore, now: AlfredRequest, at: string) => void,
+  ): void {
     this.#transact((store, current) => {
       if (current?.work !== work) return;
-      store.putAlfredRequest({ ...current, ...how(current) }, this.#now().toISOString());
+      const at = this.#now().toISOString();
+      const now = { ...current, ...how(current) };
+      store.putAlfredRequest(now, at);
+      then?.(store, now, at);
     });
   }
 
@@ -598,11 +617,17 @@ export class Alfred {
     return this.#inTemp(asked, signal, async (run) => {
       const { request, clone, commit } = await this.#read(asked, run);
       const voice = (await readVoice(this.#deps.settingsFile)) === "on";
-      const terms = { voice, revises: asked.revises !== null, folders: foldersOf(run.dir, clone) };
+      const rows = await readLog(clone);
+      const terms = {
+        ...{ voice, revises: asked.revises !== null, folders: foldersOf(run.dir, clone) },
+        ...{ alone: aloneIn(asked), has: hasPath(clone) },
+        past: rows && this.#withStore((store) => pastMistakes(store, asked, rows)),
+      };
       const answer = await this.#answer(request, clone, terms, run);
-      const first = "drafts" in answer && request.drafts.length === 0;
+      // The log's own ticket is in the engine's words: nothing in it to read for gaps.
+      const first = "drafts" in answer && answer.drafts.length > 0 && request.drafts.length === 0;
       const checked = first ? await this.#checked(request, answer, clone, terms, run) : null;
-      const said = checked ?? this.#said(request, answer);
+      const said = checked ?? this.#said(request, answer, terms.past);
       const keep = said.phase === "asking" && !signal.aborted && (await this.#keep(run.dir));
       return { ...said, copy: keep ? commit : null };
     });
@@ -614,25 +639,28 @@ export class Alfred {
    */
   async #checked(
     request: AlfredRequest,
-    first: { say: string; drafts: Draft[] },
+    first: Drafted,
     clone: string,
     terms: Omit<AnswerTerms, "last">,
     run: FilingRun,
   ): Promise<Outcome> {
     // A question about a gap leaves the drafts with the request, as one about a change does.
+    const { past } = terms;
     const kept = {
-      ...{ drafts: first.drafts, drafted: request.messages.length, base: request.base },
+      ...this.#drafted(request, first, past),
+      ...{ drafted: request.messages.length, base: request.base },
     };
     const read = { ...request, ...kept };
     let gaps: string[] | null = null;
     try {
       gaps = await this.#gaps(read, clone, terms.folders, run);
-      if (gaps.length === 0) return this.#said(request, first);
-      return { ...kept, ...this.#said(read, await this.#answer(read, clone, terms, run, gaps)) };
+      if (gaps.length === 0) return this.#said(request, first, past);
+      const next = await this.#answer(read, clone, terms, run, gaps);
+      return { ...kept, ...this.#said(read, next, past) };
     } catch (error) {
       if (run.signal.aborted && run.signal.reason?.name !== "TimeoutError") throw error;
       log(error);
-      return this.#said(request, { ...first, say: noted(first.say, gaps) });
+      return this.#said(request, { ...first, say: noted(first.say, gaps) }, past);
     }
   }
 
@@ -715,9 +743,7 @@ export class Alfred {
       const answer = readAnswer(raw, { ...terms, last: tries === TRIES });
       if ("question" in answer) return answer;
       const wrong: string | null =
-        "problem" in answer
-          ? answer.problem
-          : await dryRun({ ...request, drafts: answer.drafts }, terms.folders, run);
+        "problem" in answer ? answer.problem : await this.#unfit(request, answer, terms, run);
       if (wrong === null) return answer as Exclude<Answer, { problem: string }>;
       problem = wrong;
     }
@@ -725,11 +751,32 @@ export class Alfred {
     throw new Shown("Alfred couldn't write tickets that pass the checks. Say it another way.");
   }
 
+  /** The request's drafts and corrections with his answer in them. */
+  #drafted(request: AlfredRequest, answer: Drafted, past: AnswerTerms["past"]) {
+    const at = this.#now();
+    return this.#withStore((store) =>
+      withMistakes(request, answer, { past: past ?? [], at, store }),
+    );
+  }
+
+  /** What the drafts of his answer would be turned down for, or null. */
+  async #unfit(
+    request: AlfredRequest,
+    answer: Drafted,
+    { past, folders }: Omit<AnswerTerms, "last">,
+    run: FilingRun,
+  ): Promise<string | null> {
+    const made = this.#drafted(request, answer, past);
+    const [log] = made.log ? made.drafts : [];
+    if (made.drafts.length === 0) return null; // the user dropped what there was
+    return (log && logProblem(log)) ?? dryRun({ ...request, ...made }, folders, run);
+  }
+
   /** Asks Alfred once. */
   #ask(
     request: AlfredRequest,
     clone: string,
-    { voice, revises, folders }: Omit<AnswerTerms, "last">,
+    { voice, revises, folders, past }: Omit<AnswerTerms, "last">,
     about: { problem: string | null; gaps?: string[] },
     run: FilingRun,
   ): Promise<unknown> {
@@ -739,10 +786,10 @@ export class Alfred {
     return this.#claude(request, run, this.#limits.usd, (usd) => ({
       ...{
         clone,
-        schema: answerSchema(voice),
-        system: systemPrompt(run.rules, { voice, revises }),
+        schema: answerSchema(voice, past !== null),
+        system: systemPrompt(run.rules, { voice, revises, logs: past !== null }),
       },
-      stdin: brief(request, clone, { ...about, limitNear: this.#limitNear(request, usd) }),
+      stdin: brief(request, clone, { ...about, past, limitNear: this.#limitNear(request, usd) }),
       heard: listener(folders, show),
     }));
   }
@@ -787,7 +834,11 @@ export class Alfred {
   }
 
   /** The request with his answer in it. */
-  #said(request: AlfredRequest, answer: Exclude<Answer, { problem: string }>): Outcome {
+  #said(
+    request: AlfredRequest,
+    answer: Exclude<Answer, { problem: string }>,
+    past: AnswerTerms["past"],
+  ): Outcome {
     const at = this.#now().toISOString();
     const say = (text: string) => [...request.messages, { from: "alfred" as const, text, at }];
     const { public_repo, base } = request;
@@ -801,12 +852,16 @@ export class Alfred {
       const question = { id: randomUUID(), ...answer.question };
       return { phase: "asking", messages: say(text), question, public_repo };
     }
-    const { drafts, say: words } = answer;
-    const count = drafts.length === 1 ? "one ticket" : `${drafts.length} tickets`;
-    const messages = say(words || `I drafted ${count}.`);
+    const made = this.#drafted(request, answer, past);
+    const { drafts } = made;
+    if (drafts.length === 0) {
+      const messages = say((!made.log && answer.say) || NOTHING_LEFT);
+      return { phase: "cancelled", messages, ...made, error: null, public_repo };
+    }
+    const messages = say(saidOf(answer.say, request, made));
     // The issue as read goes with the drafts made from it, never with older ones.
     const drafted = messages.length;
-    return { phase: "drafted", messages, drafts, drafted, base, public_repo };
+    return { phase: "drafted", messages, ...made, drafted, base, public_repo };
   }
 
   /** Writes the drafts to GitHub, then syncs and routes what was written. */
@@ -904,6 +959,25 @@ export class Alfred {
 export const foldersOf = (dir: string, clone: string) =>
   [clone, dir].flatMap((one) => [one, one.replace(/^\/private/, "")]);
 
+/** Whether he may answer with only corrections: the log's ticket is nothing else, and "log this" may be. */
+function aloneIn({ log, revises, drafts }: AlfredRequest): AnswerTerms["alone"] {
+  if (log) return "must";
+  return revises === null && drafts.length === 0 ? "may" : "never";
+}
+
+/** What he says of the drafts, and how many mistakes that waited came into the log's ticket with them. */
+function saidOf(
+  words: string,
+  { log }: AlfredRequest,
+  made: Pick<AlfredRequest, "drafts" | "mistakes">,
+) {
+  const { drafts, mistakes = [] } = made;
+  const count = drafts.length === 1 ? "one ticket" : `${drafts.length} tickets`;
+  const waited = log ? 0 : mistakes.filter(({ id }) => id).length;
+  const also = waited ? ` Also in it, from before: ${waited}.` : "";
+  return `${words || `I drafted ${count}.`}${also}`;
+}
+
 const minutes = (ms: number) => {
   const whole = Math.max(1, Math.round(ms / 60_000));
   return whole === 1 ? "1 minute" : `${whole} minutes`;
@@ -931,12 +1005,14 @@ export const IDLE: AlfredState = {
 };
 
 function view(request: AlfredRequest, usd: number, speaking: string | undefined): AlfredState {
-  const { id, repo, phase, revises, messages, question, drafts, filed, error } = request;
+  const { id, repo, phase, revises, messages, question, drafts, filed, error, after } = request;
+  const keyOf = (number: number | null) => (number === null ? null : { repo, number });
   const shown: Draft[] = DRAFTS_SHOWN.includes(phase) ? drafts : [];
   return {
     ...{ phase, request: id, messages, error, usd, public_repo: request.public_repo },
     ...(speaking && { speaking }),
-    revises: revises === null ? null : { repo, number: revises },
+    ...(after && { after: { ...after, revises: keyOf(after.revises) } }),
+    revises: keyOf(revises),
     question: phase === "asking" ? question : null,
     drafts: shown.map((_, index) => shownDraft(request, index)),
     version: FILEABLE.includes(phase) ? versionOf(request) : null,

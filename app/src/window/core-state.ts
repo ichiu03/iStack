@@ -5,6 +5,7 @@ import type {
   Board,
   BoardTicket,
   CatchUp,
+  CloudSetting,
   EvidencePage,
   Look,
   NamesSetting,
@@ -71,6 +72,12 @@ export interface State {
   board: Board | null;
   /** The ticket the user chose, by `idOf`; the view falls back to the first when it is gone. */
   selected: string | null;
+  /** Where each ticket is on show, part by part (core-order.ts). */
+  order: string[];
+  /** When the user last touched the window. */
+  touched: number;
+  /** They just did something to a ticket, so the next board may put the list in order at once. */
+  acted: boolean;
   /** A ticket just filed or changed: shown when the board first has it, unless that takes too long. */
   arriving: { number: number; until: number } | null;
   panel: Panel | null;
@@ -93,6 +100,8 @@ export interface State {
   voice: VoiceSetting | null;
   agents: NamedSwitch[];
   autoMerge: AutoMergeSetting | null;
+  /** Whether tickets run in the cloud; the settings leave its switch out until it is read. */
+  cloud: CloudSetting | null;
   report: ReportState;
   /** The names agents go by, once read; what the user is typing beside them, and what went wrong. */
   names: NamesSetting | null;
@@ -107,7 +116,7 @@ export interface State {
 
 export const firstState = (): State => ({
   ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false },
-  ...{ chatUnder: false, arriving: null },
+  ...{ chatUnder: false, arriving: null, order: [], touched: 0, acted: false },
   status: { state: "connecting", text: "Connecting to the engine…" },
   ...{
     held: new Map(),
@@ -119,7 +128,7 @@ export const firstState = (): State => ({
   },
   results: { window: "30d", read: null, error: null },
   ...{ voice: null, agents: [], saving: false, settingsError: null },
-  ...{ autoMerge: null, names: null, nameText: "", namesError: null },
+  ...{ autoMerge: null, cloud: null, names: null, nameText: "", namesError: null },
   sync: { at: null, running: false, error: null },
   report: { last: null, read: false, making: false, error: null, left: null },
   ...{ log: "Loading…", decisions: NOT_READ, noAlfred: null },

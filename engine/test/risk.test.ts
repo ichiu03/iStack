@@ -263,6 +263,43 @@ describe("a change that can't be undone", () => {
     ["force-pushes", 'git(["push", "-f", "origin", "main"])'],
     ["messages other people", 'fetch("https://hooks.slack.com/services/x")'],
     ["messages other people", "await mailer.sendMail(message)"],
+    ["deletes data", 'await queryInterface.dropTable("users");'],
+    ["deletes data", "await prisma.user.deleteMany({});"],
+    ["deletes data", "npx prisma migrate reset --force"],
+    ["deletes data", "gh repo delete octo/app --yes"],
+    ["deletes data", 'rm -rf "$HOME/Library/Application Support/App"'],
+    ["deletes data", 'spawn("rm", ["-rf", "/var/lib/app"])'],
+    ["deletes data", "git push origin --delete release"],
+    ["deploys or publishes", 'execFile("npm", ["publish", "--access", "public"])'],
+    ["deploys or publishes", "npm run deploy"],
+    ["deploys or publishes", "cargo publish"],
+    ["deploys or publishes", "gh workflow run release.yml"],
+    ["force-pushes", "git push origin +main"],
+    ["force-pushes", "git push -uf origin main"],
+    ["messages other people", 'fetch("https://api.telegram.org/bot1/sendMessage")'],
+    ["messages other people", "await octokit.rest.issues.createComment({ body })"],
+    ["messages other people", 'gh pr review 7 --comment --body "done"'],
+    ["deletes data", "DELETE FROM `users`;"],
+    ["deletes data", "DELETE FROM users -- all"],
+    ["deletes data", "TRUNCATE users;"],
+    ["deletes data", 'await rm("/var/lib/app", { recursive: true });'],
+    ["deletes data", "rm -rf -- /var/lib/app"],
+    ["deletes data", "kubectl -n prod delete pod x"],
+    ["deletes data", "git push -d origin release"],
+    ["deletes data", "git push origin :release"],
+    ["force-pushes", "git push origin +$BRANCH"],
+    ["force-pushes", "git push -qf origin main"],
+    ["deploys or publishes", "pnpm -r publish"],
+    ["deploys or publishes", "pnpm --filter app publish"],
+    ["deploys or publishes", "npm run publish"],
+    ["deploys or publishes", "kubectl -n prod apply -f x.yaml"],
+    ["deploys or publishes", "terraform -chdir=infra apply"],
+    ["deploys or publishes", "docker compose push"],
+    ["deploys or publishes", "electron-builder --publish always"],
+    ["deploys or publishes", "      - uses: actions/deploy-pages@v4"],
+    ["messages other people", "gh issue create --title x"],
+    ["messages other people", "gh api repos/o/r/issues/1/comments -f body=x"],
+    ["messages other people", "await resend.emails.send(mail)"],
   ])("is one whose new lines do it: %s, %s", (act, line) => {
     expect(adds(line)).toBe(`scripts/a.sh ${act}`);
     // Not when the line goes, or stands in prose or a test.
@@ -272,6 +309,49 @@ describe("a change that can't be undone", () => {
       expect(adds(line, path)).toBeNull();
   });
 
+  /** The change with this patch. */
+  const patched = (...lines: string[]) =>
+    judge({
+      files: [
+        { filename: "a.ts", status: "modified", patch: ["@@ -1 +1 @@", ...lines].join("\n") },
+      ],
+    });
+
+  it.each([
+    ["deletes data", ["+db.exec(`DELETE FROM", "+  users`)"]],
+    ["deletes data", [" db.exec(`DELETE FROM users", "-  WHERE id = 1", " `)"]],
+    ["deletes data", ["+DROP", "+  TABLE users;"]],
+    ["force-pushes", ['+execFile("git", [', '+  "push",', '+  "--force",', "+])"]],
+    ["force-pushes", [" git push \\", "+  --force \\", "   origin main"]],
+    ["deploys or publishes", ['+spawn("npm", [', '+  "publish",', "+])"]],
+  ])("is one that does it over more than one line: %s, %j", (act, lines) => {
+    expect(patched(...lines)).toBe(`a.ts ${act}`);
+  });
+
+  it.each([
+    ["deletes data", "// TRUNCATE users;", "db.exec('TRUNCATE users;')"],
+    ["deletes data", "TRUNCATE tmp_a;", "TRUNCATE users;"],
+    ["deletes data", "DELETE FROM `cache`;", "DELETE FROM `users`;"],
+    ["force-pushes", "git push -qf origin my-feature", "git push -qf origin main"],
+    ["deploys or publishes", "pnpm -r publish --dry-run", "pnpm -r publish"],
+    ["deploys or publishes", "docker push reg/app:pr-1", "pnpm -r publish"],
+  ])("is one put in the place of another: %s, %s, %s", (act, old, line) => {
+    expect(patched(`-${old}`, `+${line}`)).toBe(`a.ts ${act}`);
+  });
+
+  it("is judged part by part, so one that moves to another place counts", () => {
+    const patch = ["-git push -qf origin main", "@@ -9 +9 @@", "+git push -qf origin main"];
+    expect(patched(...patch)).toBe("a.ts force-pushes");
+  });
+
+  it("isn't one that was there before, though a line near it changes", () => {
+    expect(patched(" git push --force", "-echo a", "+echo b")).toBeNull();
+    expect(patched("-  git push --force", "+    git push --force")).toBeNull();
+    expect(patched(" db.exec(`DELETE FROM users", "-  WHERE a = 1", "+  WHERE b = 1", " `)")).toBe(
+      null,
+    );
+  });
+
   it("isn't ordinary work that only looks like it", () => {
     const ordinary = [
       'db.prepare("DELETE FROM merges WHERE repo = :repo")',
@@ -279,6 +359,20 @@ describe("a change that can't be undone", () => {
       "list.push(item); // force it",
       "const deploy = readDeploy();",
       "drop the table of contents",
+      'await rm(join(dir, "a"), { recursive: true });',
+      "rm -rf /tmp/istack-x dist",
+      "await prisma.user.deleteMany({ where: { id } });",
+      'const act = kind === "publish" ? "npm" : "none";',
+      "git push -u origin feature",
+      "RUN apt-get install -y git && rm -rf /var/lib/apt/lists/*",
+      "rm -rf ~/.cache/pip /var/tmp/x",
+      'args.push("--delete");',
+      'routes.push("/a", ":main");',
+      "list.push(x, +y);",
+      'const words = ["CREATE", "DROP", "TABLE"];',
+      'const words = ["npm", "deploy", "docs"];',
+      "gh api repos/o/r/issues/1/comments --jq length",
+      "DELETE FROM `users` WHERE id = 1;",
     ];
     for (const line of ordinary) expect(adds(line, "a.ts"), line).toBeNull();
   });
@@ -300,6 +394,7 @@ describe("a change that can't be undone", () => {
     const long = "push delete from a truncate vercel -".repeat(20_000);
     const start = performance.now();
     adds(long, "a.ts");
+    adds('git push npm -r x rm("/a", gh api kubectl -n '.repeat(20_000), "a.ts");
     judge({ body: `${"\n".repeat(60_000)}${"door ".repeat(10_000)}` });
     expect(performance.now() - start).toBeLessThan(5_000);
   });

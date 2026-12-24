@@ -3,10 +3,11 @@
 // the ticket goes next; an adapter owns everything about its agent, isolation included: Claude
 // Code's adapter (claude-adapter.ts) makes a private clone, an agent with its own VM makes none.
 // See docs/architecture.md, "Runs".
-import type { Attempt } from "../api.ts";
+import type { Attempt, CloudState } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import type { Tokens } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
+import type { Row } from "../mistakes.ts";
 import type { ReviewResult } from "../review/result.ts";
 import type { IsolationPlaces } from "./isolation.ts";
 
@@ -29,6 +30,33 @@ export class Superseded extends Error {}
  * handed in (isOutside): it isn't the worker's failure.
  */
 export class Outside extends Error {}
+
+/**
+ * Thrown by a cloud run that GitHub clearly won't start, also through its end when the job there couldn't
+ * open what it was sent: no agent ran, and the ticket can run here.
+ */
+export class NoCloud extends Error {}
+
+/** Thrown for the usage of a run that can't have cost anything: no agent was ever started or asked for. */
+export class NothingRan extends Error {}
+
+/** What a run on GitHub's machines gets besides (cloud-adapter.ts). */
+export interface CloudPlaces {
+  /** Where the engine keeps what it asked GitHub for, and the key to the answer: for the user alone. */
+  folder: string;
+  /** Notes where the run is, for the window. */
+  state(state: CloudState): void;
+  /** Notes what its conversation says it cost: only an estimate, since the agent could have written it. */
+  estimate(usd: number): void;
+  /**
+   * Shorter in tests: between looks for the run as it is started, how many, between looks at it, and
+   * how long GitHub must have listed none before it is asked again, or not shown one it had named before
+   * that is given up on.
+   */
+  timing?: Record<"findMs" | "finds" | "pollMs" | "againMs" | "goneMs", number>;
+  /** The job's own public key, which what it is sent is sealed to; undefined until it is set up. */
+  jobKey(): Promise<string | undefined>;
+}
 
 /** The conversation a run goes on with: that of an earlier run of its ticket, by the same agent. */
 export interface Resume {
@@ -79,6 +107,8 @@ export interface WorkerContext {
   log(...lines: string[]): void;
   /** The run's dollars so far (API list-price equivalent), as the adapter learns them. */
   spent(usd: number): void;
+  /** The user's corrections that iStack keeps for the repo, as rows of its log (mistakesSection). */
+  corrected?(): Row[];
   /** The engine's own files a worker may neither read nor write. */
   engineFiles: string[];
   /** The engine's places, tools and environment (see RunnerDeps). */
@@ -86,6 +116,8 @@ export interface WorkerContext {
   /** The GitHub login gh is signed in as: whose PRs count as the engine's. */
   login(): Promise<string | null>;
   prices(): Promise<PriceTable>;
+  /** Set for a run in the cloud. */
+  cloud?: CloudPlaces;
 }
 
 /** The parts of the Runner's dependencies an adapter may use. */
@@ -162,6 +194,20 @@ export interface WorkerRun {
   readonly pid?: number;
   /** Takes over a run an engine that is gone left: stops it, if it still runs. */
   recover(): Promise<void>;
+  /**
+   * Goes on with a run that outlives its engine, as `start` does; null when there is nothing to go on
+   * with, and it is taken over as any other. `stopping`: the user had stopped it. Absent for an agent
+   * whose runs end with their engine.
+   */
+  pickUp?(): Promise<{ ended: Promise<void>; stopping: boolean } | null>;
+  /**
+   * The engine is going: "left" when the run goes on without it, for the next engine to pick up, after
+   * which `start` or `ended` settles and nothing is to be recorded; "over" when it has ended, and only
+   * needs recording; null when it has to be stopped. Absent as `pickUp` is.
+   */
+  leave?(): "left" | "over" | null;
+  /** Its end is recorded: deletes what `pickUp` went by. */
+  forget?(): Promise<void>;
   /** Asks it to stop (budget, engine shutdown). Resolves once asked. */
   stop(): Promise<void>;
   /** Stops at once whatever a stop left running; for an engine about to exit. */
@@ -214,4 +260,6 @@ export interface WorkerAdapter {
   /** Its name under `agents:` in `.istack/agents.yaml`. */
   readonly agent: string;
   run(context: WorkerContext): WorkerRun;
+  /** The same agent on GitHub's machines (`context.cloud` is set). Absent when it can't run there. */
+  cloud?(context: WorkerContext): WorkerRun;
 }

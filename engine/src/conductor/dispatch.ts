@@ -6,7 +6,8 @@ import type { Attempt, DailyLimitSetting, Route, RoutedTicket, TicketKey } from 
 import { type RunLimits, readCostKind, readRunLimits } from "../registry.ts";
 import { readDailyLimit } from "../settings.ts";
 import { changedSinceYes, isAgain } from "./again.ts";
-import { type RoutingInput, toUser } from "./route.ts";
+import { fullUsd } from "./cloud-kept.ts";
+import { macNeed, type RoutingInput, toUser } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
 import { judgeWaits } from "./waits.ts";
 
@@ -20,6 +21,12 @@ export interface RunPlaces {
 export interface Owner {
   pid: number;
   started: string;
+}
+
+/** Where runs may go besides the Mac. */
+export interface CloudRoom {
+  agents: readonly string[];
+  at_once: number;
 }
 
 /** The registry's limits as the user has them: `daily_cap_usd` is null while the daily limit is off. */
@@ -59,6 +66,8 @@ export interface ClaimInput {
    * very one, so never for an approval undone or replaced since. Absent for the user's own Run.
    */
   start?: string;
+  /** The agents that can run in the cloud, and how many runs at once; left out while it is off. */
+  cloud?: CloudRoom;
   /** The PR the ticket's next run would fix (pendingFix), as GitHub has it now; null for none. */
   pr?: FixedPr | null;
   /** The names agents go by (NamesSetting); without them the run gets none. */
@@ -147,37 +156,57 @@ export function moneyWords({ usd, spent, held, cap }: MoneyLimit): {
   return { why: `${today}, ${aside}, and ${past}`, room: "sooner" };
 }
 
-/** A limit that holds a run up: the agent's concurrency, or the day's dollars. */
-export type Limit = { slots: number } | MoneyLimit;
+/**
+ * Whether the ticket's next run goes to the cloud: while that is on, all do but those of an agent that
+ * can't, those whose ticket says that it needs the Mac, and those GitHub wouldn't run.
+ */
+function inCloud(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  cloud: CloudRoom | undefined,
+): cloud is CloudRoom {
+  const able = cloud?.agents.includes(ticket.route?.agent ?? "") ?? false;
+  return able && !macNeed(store, ticket) && !store.cloudRefusal(ticket.repo, ticket.number);
+}
+
+/** A limit that holds a run up: how many may be where it goes at once, or the day's dollars. */
+export type Limit = { slots: number; cloud: boolean } | MoneyLimit;
 
 /**
- * The limit one more run on `route` would break now, or null. The run counts as the most it may cost,
- * its budget times `hard_multiplier`, so runs that start at once see each other.
+ * The limit the ticket's next run would break now, where it would go, or null. The run counts as the
+ * most it may cost, its budget times `hard_multiplier`, so runs that start at once see each other.
  */
 export function limitReached(
   store: TicketStore,
-  route: Pick<Route, "agent" | "usd">,
-  limits: StartLimits,
+  ticket: RoutedTicket,
+  { limits, cloud }: Pick<ClaimInput, "limits" | "cloud">,
   now: Date,
 ): Limit | null {
-  const agent = route.agent as string;
-  const slots = limits.concurrency[agent] ?? 1;
-  if (store.runningCount(agent) >= slots) return { slots };
-  return moneyLimit(store, (route.usd as number) * limits.hard_multiplier, limits, now);
+  const { agent, usd } = ticket.route as Route;
+  const there = inCloud(store, ticket, cloud);
+  const slots = there ? cloud.at_once : (limits.concurrency[agent as string] ?? 1);
+  if (store.runningIn(there ? "cloud" : "mac", agent as string) >= slots) {
+    return { slots, cloud: there };
+  }
+  return moneyLimit(store, (usd as number) * limits.hard_multiplier, limits, now);
 }
 
+/** What is said of a run or a review whose most dollars are more than the daily limit. */
+export const NEVER_FITS = "can't start while the limit is on";
+
 const RUN_AGAIN = {
-  never: "it can't start while the limit is on",
+  never: `it ${NEVER_FITS}`,
   tomorrow: "try again tomorrow",
   sooner: "try again once some of it ends, or tomorrow",
 };
 
 /** Turns down a run that would break the agent's concurrency or the daily limit. */
-function checkLimits(store: TicketStore, route: Route, limits: StartLimits, now: Date) {
-  const limit = limitReached(store, route, limits, now);
+function checkLimits(store: TicketStore, ticket: RoutedTicket, run: ClaimInput, now: Date) {
+  const limit = limitReached(store, ticket, run, now);
   if (!limit) return;
   if ("slots" in limit) {
-    const going = `${route.agent} is already running ${limit.slots}`;
+    const where = limit.cloud ? " in the cloud" : "";
+    const going = `${ticket.route?.agent} is already running ${limit.slots}${where}`;
     throw new Refusal(409, `${going}, its concurrency; try once one ends`);
   }
   const { spent, cap } = limit;
@@ -386,12 +415,13 @@ function keptBack(
  * tickets that haven't merged (waits.ts) stays `approved`, with a start queued if it had none, or goes
  * to the user when it could never start.
  * Refuses (`Refusal`, nothing written) a ticket in another state or whose queued start (`run.start`)
- * is gone, an agent at its concurrency, and a run whose most dollars don't fit in the daily limit.
+ * is gone, an agent at its concurrency where the run would go (inCloud), and a run whose most dollars
+ * don't fit in the daily limit.
  */
 export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, now: Date): Claim {
   let claim: Claim = { back: "", to: "awaiting_approval" };
   onTicket(store, key, "approved", "only an approved ticket can start a run", (ticket) => {
-    const { repo, number, route } = ticket;
+    const { repo, number } = ticket;
     if (run.start && store.start(repo, number)?.id !== run.start) {
       throw new Refusal(409, `ticket ${repo}#${number}'s start was cancelled`);
     }
@@ -400,11 +430,16 @@ export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, no
       claim = kept;
       return;
     }
-    checkLimits(store, route as Route, run.limits, now);
+    checkLimits(store, ticket, run, now);
     const next = nextAttempt(store, ticket, run, now);
     // The same agent goes on under the name it had.
     const before = isAgain(store, ticket) ? store.attempts(repo, number).at(-1) : undefined;
     store.startAttempt(next);
+    if (inCloud(store, ticket, run.cloud)) {
+      store.startCloudRun(next);
+      // From here on, so that two starts at once see each other's.
+      store.setAttemptUsd(next, Number(fullUsd(next.usd_budget, run.limits.hard_multiplier)));
+    }
     store.nameAgent(next, run.names ?? [], before);
     store.claimLastLook(next);
     store.setState(repo, number, "running", now);

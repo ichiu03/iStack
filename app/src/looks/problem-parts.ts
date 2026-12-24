@@ -10,13 +10,19 @@ import {
   type TicketView,
 } from "../window/view.ts";
 
-/** On a ticket's page, in what the look says it stopped for; `look` is the button's class. */
-export const toDrafts = ({ reported, number }: TicketView, act: Act, look: string): Child =>
+/** On a ticket's page, in what the look says it stopped for; `look` is the button's class, or `first` while it is the one to press. */
+export const toDrafts = (
+  { reported, reportedFirst, number }: TicketView,
+  act: Act,
+  look: string,
+  first: string,
+): Child =>
   !!reported &&
   h(
     "button",
     {
-      ...{ key: "drafts", type: "button", class: look, "data-testid": IDS.openDrafts },
+      ...{ key: "drafts", type: "button", "data-testid": IDS.openDrafts },
+      ...{ class: `${reportedFirst ? first : look} to-drafts`, "data-main": reportedFirst || null },
       onclick: () => act({ do: "showDrafts", number: Number(number.slice(1)) }),
     },
     reported,

@@ -241,6 +241,17 @@ const FLAGS = [
   "Bash(pnpm exec *)",
   "Bash(pnpm dlx *)",
   "Bash(pnpm publish *)",
+  // Services that deploy or message people when an address is only read.
+  "WebFetch(domain:api.vercel.com)",
+  "WebFetch(domain:api.render.com)",
+  "WebFetch(domain:hooks.zapier.com)",
+  "WebFetch(domain:hook.eu1.make.com)",
+  "WebFetch(domain:hook.eu2.make.com)",
+  "WebFetch(domain:hook.us1.make.com)",
+  "WebFetch(domain:hook.us2.make.com)",
+  "WebFetch(domain:maker.ifttt.com)",
+  "WebFetch(domain:api.telegram.org)",
+  "WebFetch(domain:ntfy.sh)",
   "Edit(/.claude/**)",
   "Edit(/.git)",
   "Edit(/.git/**)",
@@ -268,7 +279,7 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     // The settings themselves are pinned in "the worker's sandbox"; here, the run's own paths.
     const db = file("conductor.db");
     const engine = [file("mirrors"), db, `${db}-wal`, `${db}-shm`, file("ledger.jsonl")];
-    engine.push(file("settings"), file("conversations"));
+    engine.push(file("settings"), file("conversations"), file("cloud"));
     const tmp = join(file("runs"), "owner", "repo", "issue-7-1.tmp");
     const readOnly = [join(file("runs"), "owner", "repo", "issue-7-1.playbooks")];
     const sandbox = sandboxFor(CLONE(), tmp, engine, readOnly);

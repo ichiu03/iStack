@@ -10,14 +10,19 @@ import type {
   RunOutcome,
   TicketKey,
 } from "../api.ts";
+import { plain } from "../review/plain.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { isAgain, lastClashed } from "./again.ts";
+import { isUnproven } from "./catch-up-picks.ts";
 import { reviewWords } from "./review-words.ts";
 import type { PendingFix, TicketStore } from "./store.ts";
 import { fixesAsked } from "./verdict.ts";
 import type { Saved } from "./worker.ts";
 
 const ERROR = "It ended with an error";
+/** The one thing to do about what only the cloud does wrong. */
+const CLOUD_OFF =
+  "If it happens again, turn the cloud off in the settings to have it run on this Mac";
 const SECRET = "What it wrote holds something that looks like a password or a key";
 
 /**
@@ -43,6 +48,31 @@ const MEANS: [RegExp, string, Cause][] = [
     /^cut short by a usage limit/,
     "Your Claude plan's limit was reached while it was working",
     "limit",
+  ],
+  [
+    /^cut short on GitHub by a refused login/,
+    "Claude's login on GitHub's machines was refused: make a new one with claude setup-token, and save it on GitHub as CLAUDE_CODE_OAUTH_TOKEN in istack-agents",
+    "login",
+  ],
+  [
+    /^cut short on GitHub's machine/,
+    `GitHub's machine stopped before the work was done. ${CLOUD_OFF}`,
+    "cut",
+  ],
+  [
+    /^its work couldn't be fetched from GitHub/,
+    `GitHub didn't hand its work back. ${CLOUD_OFF}`,
+    "cut",
+  ],
+  [
+    /^the engine refused what came back from GitHub/,
+    `What came back from GitHub's machine isn't work iStack can take in. ${CLOUD_OFF}`,
+    "own",
+  ],
+  [
+    /^some of its work is missing/,
+    `Some of its work didn't come back from GitHub's machine. ${CLOUD_OFF}`,
+    "own",
   ],
   [/^cut short by a refused login/, "Claude Code isn't signed in on this Mac", "login"],
   [/^claude crashed /, "Claude Code crashed while it was working", "cut"],
@@ -89,10 +119,27 @@ export function causeOf({ outcome, reason }: Pick<Attempt, "outcome" | "reason">
   return cause === "own" && outcome !== "failed" ? "cut" : cause;
 }
 
+/**
+ * The PR on GitHub that the ticket's newest run left something like a secret in, if it did: such a run
+ * failed, so it has no PR of its own (`Attempt.pr`), and only its reason says which one it is.
+ */
+export function secretPr(store: TicketStore, { repo, number }: TicketKey): number | null {
+  const last = store.lastAttempt(repo, number);
+  if (!last || causeOf(last) !== "secret") return null;
+  return Number(/^its PR #(\d+) /.exec(last.reason ?? "")?.[1]) || null;
+}
+
 const WITHOUT_PR: readonly RunOutcome[] = [
   ...(["failed", "killed", "orphaned", "unstarted", "stopped", "outside"] as const),
   "ticket_problem",
 ];
+
+/** What iStack writes in place of what an agent said of its ticket, when it has none of it. */
+export const UNSAID = /^(?:It gave a reason iStack couldn't read: |It didn't say what is wrong\.$)/;
+
+/** Somebody else's words for the user, never to be taken for iStack's: named, and closed only by iStack. */
+export const ownWords = (who: "agent" | "reviewer", words: string): string =>
+  `The ${who}'s own words: “${words.replace(/[“”]/g, '"')}”`;
 
 /** What iStack says of a ticket its agent says can't be done; the agent's own words are apart from it. */
 export const CANT_DO = "Its agent says this ticket can't be done as it is written.";
@@ -151,13 +198,20 @@ function savedWords(work: Saved | undefined): string {
 export const workWords = (store: TicketStore, run: Attempt): string =>
   savedWords(store.savedBy(run));
 
-/** Why a run ended, for the user: its agent's own words when they are about the ticket. */
-const ended = ({ outcome, reason }: Attempt): string | null =>
-  outcome === "ticket_problem" ? reason : (plainWhy(reason) ?? `${ERROR}.`);
+/** Why a run ended, for the user: in its agent's own words when they are about the ticket. */
+function ended({ outcome, reason }: Attempt): string | null {
+  if (outcome !== "ticket_problem") return plainWhy(reason) ?? `${ERROR}.`;
+  return reason && (UNSAID.test(reason) ? reason : ownWords("agent", reason));
+}
+
+/** What may still come of a run in the cloud that ended here while GitHub didn't list or show it. */
+const mayRun = (store: TicketStore, run: Attempt) =>
+  store.cloudRun(run)?.state === "unlisted" &&
+  "GitHub may still be running it: iStack stops it there as soon as GitHub lists it.";
 
 /** Why a run ended, and what became of its work, for the user. */
 const wentHow = (store: TicketStore, run: Attempt): string =>
-  [ended(run), savedWords(store.savedBy(run))].filter(Boolean).join(" ");
+  [ended(run), mayRun(store, run), savedWords(store.savedBy(run))].filter(Boolean).join(" ");
 
 /** Whether the issue's body isn't the one approved, which the last run was given. */
 function issueChanged(store: TicketStore, { repo, number }: TicketKey): boolean {
@@ -244,6 +298,11 @@ export function lastLookView(
   return { last_look: { tries: triesOf(store, ticket), found } };
 }
 
+const inCloud = (store: TicketStore, run: Attempt) => {
+  const cloud = store.cloudRun(run);
+  return cloud ? { cloud } : {};
+};
+
 /** The run a ticket waits for the user after (LastTry); none when it waits for another reason. */
 export function lastTry(store: TicketStore, ticket: RoutedTicket): { last_try?: LastTry } {
   const { repo, number, state, route } = ticket;
@@ -266,9 +325,41 @@ export function lastTry(store: TicketStore, ticket: RoutedTicket): { last_try?: 
       ...{ outcome, failures, why, usd, log },
       ...(work?.further && { saved: true as const }),
       ...(changed && { changed: true as const }),
+      ...inCloud(store, last),
     },
   };
 }
+
+/** What a review that blocked a PR said of it, after the engine's own words (verdict.ts). */
+const BLOCKED = /^(the review of PR #\d+ was blocked): (.+)$/s;
+
+/** What iStack says of a PR held only because not all of it is proven, whatever that is. */
+const HELD = "It waits for you, as not all of it is proven.";
+
+/**
+ * What iStack says of a review that sent the ticket to the user, and apart, what the reviewer said: as
+ * the engine wrote it, so for whoever shows it to hide its paths. Null when no review did.
+ */
+export function blockedWords(
+  store: TicketStore,
+  { repo, number, route }: RoutedTicket,
+): { own: string; found: string | null } | null {
+  const [, blocked, found] = BLOCKED.exec(route?.reason ?? "") ?? [];
+  if (!blocked || !found) return null;
+  if (!isUnproven(route?.reason ?? null)) return { own: blocked, found };
+  // What isn't proven is iStack's own line, with the reviewer's under it (review/port.ts, `judge`).
+  const summary = store.latestReview(repo, number)?.result?.summary ?? "";
+  if (plain(summary) !== found) return { own: `${blocked}: ${HELD}`, found: null };
+  const [line, ...rest] = summary.split("\n");
+  return { own: `${blocked}: ${line}`, found: rest.join("\n") || null };
+}
+
+/** Why the user's last yes to a ticket started nothing (dispatch.ts, `sendBack`), while it waits again. */
+const NOT_STARTED = /^.*; not started: (.+?)(?:; reassigned by the user to .*)?$/s;
+
+/** Why a ticket that waits for a yes had one that came to nothing, in plain words; null when it hadn't. */
+export const notStarted = ({ state, route }: RoutedTicket): string | null =>
+  (state === "awaiting_approval" && NOT_STARTED.exec(route?.reason ?? "")?.[1]) || null;
 
 /** A route's reason with what the user needn't read left out: a sentence, not a list of facts. */
 export function plainReason(route: Pick<Route, "agent" | "reason">): string {
@@ -280,4 +371,15 @@ export function plainReason(route: Pick<Route, "agent" | "reason">): string {
   const failures = Number.parseInt(reason, 10);
   const times = ["", "once", "twice"][failures] ?? `${failures} times`;
   return `It failed ${times}, so it came back to you.`;
+}
+
+/** Why a ticket is where it is, for the user: what a reviewer said of it is named as the reviewer's. */
+export function reasonWords(
+  store: TicketStore,
+  ticket: RoutedTicket & { route: Pick<Route, "agent" | "reason"> },
+): string {
+  const { own, found } = blockedWords(store, ticket) ?? {};
+  if (!own) return plainReason(ticket.route);
+  if (!found) return reviewWords(own);
+  return `${own.replace(/\.$/, "")}. ${ownWords("reviewer", reviewWords(found))}`;
 }

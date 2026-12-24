@@ -4,6 +4,12 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AlfredMessage, AlfredPhase, AlfredQuestion } from "../api.ts";
 import type { TicketLabels } from "../gh.ts";
+import {
+  CORRECTIONS_TABLE,
+  type Correction,
+  type CorrectionStore,
+  correctionStore,
+} from "./correction-rows.ts";
 
 /**
  * Made when missing, each time a store is opened, and not one of its numbered migrations: they only
@@ -24,7 +30,8 @@ export const ALFRED_TABLES = `CREATE TABLE IF NOT EXISTS alfred_requests (
     usd REAL NOT NULL,
     started_at TEXT NOT NULL,
     ended_at TEXT
-  ) STRICT`;
+  ) STRICT;
+  ${CORRECTIONS_TABLE}`;
 
 /** A ticket as Alfred drafted it; `#T<NN>` in its body names another draft of the request. */
 export interface Draft {
@@ -75,6 +82,18 @@ export interface RequestData {
    * keeps none, and missing in a row from before this.
    */
   copy?: string | null;
+  /** The corrections made in it, and in a log's ticket those that waited, with their id; missing in older rows. */
+  mistakes?: (Correction & { id?: number })[];
+  /** It is only the log's ticket, whose draft the engine makes from `mistakes`. */
+  log?: boolean;
+  /** The user asked for a log's ticket beside its own drafts: it comes once these are filed. */
+  log_next?: boolean;
+  /** The kept corrections the user told him to drop. */
+  dropped?: number[];
+  /** The kept corrections its check's ticket is about, whose rows it writes. */
+  adds?: number[];
+  /** The request that was filed just before the engine opened this one. */
+  after?: { request: string; revises: number | null; filed: number[] };
 }
 
 export interface AlfredRequest extends RequestData {
@@ -92,7 +111,7 @@ export interface AlfredSpend {
   charged: number;
 }
 
-export interface AlfredStore {
+export interface AlfredStore extends CorrectionStore {
   /** The repo's last request. */
   alfredRequest(repo: string): AlfredRequest | undefined;
   putAlfredRequest(request: AlfredRequest, at: string): void;
@@ -130,6 +149,7 @@ export function alfredStore(db: DatabaseSync): AlfredStore {
     "UPDATE alfred_runs SET ended_at = :at WHERE request = :request AND ended_at IS NULL",
   );
   return {
+    ...correctionStore(db),
     alfredRequest(repo) {
       const row = last.get({ repo }) as (AlfredRequest & { data: string }) | undefined;
       if (!row) return undefined;

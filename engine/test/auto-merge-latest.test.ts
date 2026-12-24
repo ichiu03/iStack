@@ -3,9 +3,11 @@
 // store and git, with a fake gh (test-support/merge-world.ts) that updates a branch by a real merge.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
-import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
+import type { MergeWorld } from "../../test-support/merge-world.ts";
+import { MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
 import { seedInReview } from "../../test-support/review-seed.ts";
 import { answer, PR, TICKET } from "../../test-support/review-world.ts";
+import { type Board, ROUTES } from "../src/api.ts";
 import type { MergeRow } from "../src/conductor/merge-rows.ts";
 
 const AGAIN = "so iStack updates its branch and checks it again";
@@ -139,6 +141,9 @@ describe("main moved after a PR passed", { timeout: 60_000 }, () => {
     );
     await look();
     expect([updates, m.asked()]).toEqual([3, []]);
+    // The page, which asks GitHub and git for itself, says the same as the report.
+    const onPage = async () => ((await m.ask("GET", ROUTES.conductorBoard)).body as Board).waiting;
+    await expect.poll(async () => JSON.stringify(await onPage())).toContain("3 times already");
     expect(await inReport()).toMatchObject({ recommended: { pick: null } });
 
     await updated(); // by the user

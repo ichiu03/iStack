@@ -20,6 +20,7 @@ import {
 } from "../registry.ts";
 import { section } from "../review/markdown.ts";
 import { readAgentChoices } from "../settings.ts";
+import { NEEDS_MAC } from "./needs-mac.ts";
 import { onTicket, type TicketStore } from "./store.ts";
 import { ADAPTERS } from "./workers.ts";
 
@@ -272,7 +273,10 @@ export interface MacNeed {
 /** Where a ticket says what it waits for: the plan's name for the section, and today's form's. */
 const WAITS_FOR = ["### Waits for", "### Depends on"];
 /** "needs the Mac: Xcode", with what for up to the end of the sentence or the brackets it is in. */
-const NEEDS_MAC = /\bneeds the mac\b[\s*:?]*((?:\([^)]*\)|\.(?!\s|$)|[^.;()])*)/gi;
+const MAC_FOR = new RegExp(
+  String.raw`${NEEDS_MAC}[\s*:?]*((?:\([^)]*\)|\.(?!\s|$)|[^.;()])*)`,
+  "gi",
+);
 /** What parts one thing a line says from the next. */
 const CLAUSE = /[.,;()]|\b(?:and|but)\b/i;
 /** A "no" in the words before it, in the same clause: "#12, which no longer needs the Mac". */
@@ -282,7 +286,7 @@ const ANSWERS_NO = /^(?:no|none|not|nothing|n\/a)\b(?!-)/i;
 
 /** What one line says of the Mac, once for each time it says it needs it. */
 const macNeeds = (line: string): MacNeed[] =>
-  [...line.matchAll(NEEDS_MAC)]
+  [...line.matchAll(MAC_FOR)]
     .filter(
       (said) =>
         !DENIED.test(line.slice(0, said.index).split(CLAUSE).at(-1) ?? "") &&
@@ -292,8 +296,8 @@ const macNeeds = (line: string): MacNeed[] =>
 
 /**
  * Whether the ticket says, where it lists what it waits for, that it can only run on the Mac; null
- * when it doesn't, or its body was never synced. For choosing between the cloud and the Mac: nothing
- * reads it yet.
+ * when it doesn't, or its body was never synced. It chooses between the cloud and the Mac (inCloud
+ * in dispatch.ts).
  */
 export function macNeed(store: TicketStore, { repo, number }: TicketKey): MacNeed | null {
   const body = store.body(repo, number)?.text ?? "";
@@ -307,6 +311,26 @@ function unapproveChanged(store: TicketStore, ticket: Ticket, now: Date): Ticket
     return state;
   }
   return store.setState(repo, number, "awaiting_approval", now).state;
+}
+
+/**
+ * Puts a ticket away whose issue isn't open work any more: back to `new`, off the board, to be routed
+ * afresh if it is ever opened again. One that came back to the user then starts with no failures.
+ */
+export function withdraw(store: TicketStore, { repo, number, state }: Ticket, now: Date): void {
+  store.clearRoute(repo, number);
+  if (state === "needs_user") store.forgetFailures(repo, number);
+  store.setState(repo, number, "new", now);
+}
+
+/**
+ * Whether a ticket is put away here. One with the user whose runs opened a PR is left to the review
+ * watch, which knows whether that PR is what closed the issue (reviews.ts).
+ */
+function isOver(store: TicketStore, { repo, number, github }: Ticket, state: TicketState): boolean {
+  if (github === "open") return false;
+  if (state === "awaiting_approval") return true;
+  return state === "needs_user" && !store.attempts(repo, number).some((run) => run.pr !== null);
 }
 
 /**
@@ -325,9 +349,8 @@ function settle(
   const { repo, number, github } = ticket;
   const state = unapproveChanged(store, ticket, now);
   const waiting = state === "awaiting_approval";
-  if (waiting && github !== "open") {
-    store.clearRoute(repo, number);
-    store.setState(repo, number, "new", now);
+  if (isOver(store, ticket, state)) {
+    withdraw(store, ticket, now);
     result.withdrawn.push(number);
   } else if (
     (state === "new" && github === "open") ||
@@ -343,8 +366,8 @@ function settle(
 /**
  * Routes the repo's `new` tickets whose issue is open, and its `awaiting_approval` (or not yet
  * started `approved`) tickets whose labels changed since they were routed; withdraws its
- * `awaiting_approval` and `approved` tickets whose issue isn't open (closed, unlabelled or gone)
- * back to `new`, dropping their route. One transaction; routing again changes nothing.
+ * `awaiting_approval`, `approved` and `needs_user` tickets whose issue isn't open (closed, unlabelled or
+ * gone) back to `new`, dropping their route (`isOver`). One transaction; routing again changes nothing.
  */
 export function routeTickets(
   store: TicketStore,

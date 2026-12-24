@@ -3,10 +3,10 @@
 // user alone and out of every worker's reach, and nothing of it is ever put in a log, an error, a brief
 // or on GitHub: what is thrown here is always the engine's own words. A runner that works elsewhere, such
 // as the cloud job, keeps it behind the same interface. See docs/architecture.md, "One agent per ticket".
-import { randomUUID } from "node:crypto";
-import { chmod, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
+import { open, readdir, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { TicketKey } from "../api.ts";
+import { writePrivate } from "./private-file.ts";
 
 /** The conversation of a ticket's run `attempt`, as a file its agent can go on from. */
 export interface Conversation {
@@ -63,21 +63,8 @@ export function conversationsIn(folder: string): Conversations {
     async save({ attempt, ...ticket }, file) {
       const text = await wholeLines(file);
       const dir = dirOf(ticket);
-      const [owner = ""] = ticket.repo.split("/");
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      for (const one of [folder, join(folder, owner), join(folder, ticket.repo), dir]) {
-        await chmod(one, 0o700);
-      }
       const name = `${attempt}.jsonl`;
-      const partial = join(dir, `.${name}.${randomUUID()}`);
-      const to = await open(partial, "wx", 0o600);
-      try {
-        await to.writeFile(text);
-        await to.sync();
-      } finally {
-        await to.close();
-      }
-      await rename(partial, join(dir, name));
+      await writePrivate(folder, join(dir, name), text);
       for (const old of await readdir(dir)) if (old !== name) await rm(join(dir, old));
     },
     async latest(ticket) {
