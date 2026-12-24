@@ -68,7 +68,6 @@ import {
   workWords,
 } from "./last-try.ts";
 import { firstSentences, lastWords } from "./last-words.ts";
-import type { CodePlace } from "./latest.ts";
 import { type LiveReads, liveReads } from "./live-reads.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
@@ -97,8 +96,6 @@ export interface CatchUpDeps {
   registryFile: string;
   settingsFile: string;
   now: () => Date;
-  /** Where the engine has the repo's git objects. */
-  place?: CodePlace;
   /** How long to wait for GitHub in all; GITHUB_MS by default. */
   githubMs?: number;
   /** Where what GitHub showed is kept, for the page to go by too. */
@@ -353,9 +350,14 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
 
-/** What the user should know before they merge a PR themselves: more risk than its ticket says. */
+/** What the user should know before they merge a PR themselves: more risk than its ticket says, or newer code. */
 function warnings(live: Readiness | undefined, one_way = live?.one_way): string[] {
-  const all = [one_way && `it can't be undone (${one_way})`, live?.risk.raised].filter(Boolean);
+  const { moved } = live?.latest ?? {};
+  const all = [
+    one_way && `it can't be undone (${one_way})`,
+    live?.risk.raised,
+    moved && `since it was checked, ${moved}`,
+  ].filter(Boolean);
   return all.length ? [`Look closely: ${all.join("; ")}.`] : [];
 }
 
@@ -948,7 +950,7 @@ function reviewedOn(store: TicketStore, { repo, number, state }: RoutedTicket): 
  */
 export async function look(
   store: TicketStore,
-  { repo, gh, place, now }: Pick<CatchUpDeps, "repo" | "gh" | "place" | "now">,
+  { repo, gh, now }: Pick<CatchUpDeps, "repo" | "gh" | "now">,
   ms: number,
   all: TicketKey[] = finishedOn(store, repo),
 ) {
@@ -965,7 +967,7 @@ export async function look(
   for (const { number } of all) {
     if (late) break;
     const pr = prOf(store, { repo, number }) as number;
-    const read = await inTime(readiness(store, gh, { repo, number }, pr, { place, now }), up);
+    const read = await inTime(readiness(store, gh, { repo, number }, pr, { now }), up);
     if (read) live.set(number, read);
   }
   clearTimeout(timer);
@@ -1270,7 +1272,6 @@ export interface CatchUpSource {
   settingsFile: string;
   gh: Gh;
   now?: () => Date;
-  place?: CodePlace;
   /** The agents this engine can run; all it has an adapter for, if not said. */
   agents?: readonly string[];
 }

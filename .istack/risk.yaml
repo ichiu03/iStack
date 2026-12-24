@@ -20,7 +20,7 @@ levels:
       - "engine/src/conductor/dispatch.ts"   # enforces the money limits
       - "engine/src/conductor/merges.ts"     # merging
       - "engine/src/conductor/latest.ts"     # says whether a check still counts on the newest main
-      - "engine/src/conductor/affects*.ts"   # says whether what main gained could affect a change
+      - "engine/src/conductor/turns.ts"      # says what is done about one that doesn't, and whose turn it is
       - "engine/src/conductor/undo.ts"       # undoes a merge that broke main
       - "engine/src/conductor/undo-git.ts"   # says whether an undo is exact
       - "engine/src/conductor/main-checks.ts"     # says whether main is broken

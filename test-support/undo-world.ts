@@ -124,6 +124,9 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
   m.github.merge = async (head) => {
     if (head !== w.github.head) throw new Error("Head branch was modified. Review and try again.");
     const { title } = w.github.pr;
+    // Someone's push lands between the last look at main and this: only then does what goes in differ from
+    // what passed, so that the merge, and not a check that changed its mind, can be what broke main.
+    world.moveOn();
     git("update-ref", "refs/heads/merging", head);
     const commit = merge("merging", PR);
     w.github.merge(); // its branch goes, and GitHub notes when
@@ -387,10 +390,17 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
       });
       return commit;
     },
+    /** #7's PR, which main has moved on under, is brought up to date by the engine, passes there and goes in. */
+    async catchesUp(by = m.newMerges({ gh })) {
+      await by.poll();
+      await w.review();
+      m.pass(5 * MINUTE);
+      await by.poll();
+    },
     /** The world's own ticket, #7: reviewed, and its PR #107 merged by the engine itself. */
     async merge107(check: Check = "failure") {
       await w.review();
-      await m.newMerges({ gh }).poll();
+      await world.catchesUp();
       const commit = github.merged.get(PR);
       if (!commit) throw new Error(`not merged: ${m.row()?.why}`);
       github.main.set(commit, check);
@@ -466,7 +476,6 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     },
   };
   await m.set("on");
-  world.moveOn(); // since #7's PR was made
   return world;
 }
 

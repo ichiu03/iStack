@@ -1,7 +1,7 @@
 // The store's `retests` table: each time a PR iStack would merge had to be checked again, since the default
-// branch had moved in a way that could affect it, with why. It keeps that from going on for ever, and
-// tells the user afterwards. What asks for one is merges.ts. See docs/architecture.md, "Checked against the
-// newest code".
+// branch had moved, with what that gained. It says whose turn it is (turns.ts), keeps it from going on for
+// ever, and tells the user afterwards. What asks for one is merges.ts. See docs/architecture.md, "Checked
+// against the newest code".
 import type { DatabaseSync } from "node:sqlite";
 import type { TicketKey } from "../api.ts";
 
@@ -14,7 +14,6 @@ export const RETESTS_TABLE = `CREATE TABLE IF NOT EXISTS retests (
     head TEXT NOT NULL,
     tip TEXT NOT NULL,
     why TEXT NOT NULL,
-    theirs INTEGER NOT NULL,
     at TEXT NOT NULL,
     PRIMARY KEY (repo, pr, head)
   ) STRICT;
@@ -35,17 +34,16 @@ export interface Retest extends TicketKey {
   head: string;
   /** The default branch's commit it was judged against. */
   tip: string;
-  /** What that branch gained, in words that go on from "it gained ". */
+  /** Why, in words that go on from "since it was checked, ". */
   why: string;
-  /** Whether it is the user who merges it, whatever comes of the check. */
-  theirs: boolean;
   /** When GitHub was asked (ISO). */
   at: string;
 }
 
-/** The commit `tip` that the branch a PR goes into was at when the PR was checked at its commit `head`. */
+/** A commit `tip` that the branch a PR goes into was at. */
 export interface SeenTip {
-  head: string;
+  /** The PR's commit that was checked then; null when only its branch was brought up to date with it. */
+  head: string | null;
   tip: string;
 }
 
@@ -54,30 +52,25 @@ export interface RetestStore {
   keepRetest(retest: Retest): boolean;
   /** Takes one back that GitHub surely didn't do. */
   dropRetest(repo: string, pr: number, head: string): void;
-  /** Notes where the branch `base` was as a PR into it was checked. */
-  seeTip(repo: string, pr: number, base: string, seen: SeenTip): void;
+  /** Notes where the branch `base` was as a PR into it was checked at `head`. */
+  seeTip(repo: string, pr: number, base: string, seen: { head: string; tip: string }): void;
   /** All of those of a PR into that branch. */
   seenTips(repo: string, pr: number, base: string): SeenTip[];
   /** Those of a PR, the first first. */
   retests(repo: string, pr: number): Retest[];
-  /** The last of each of the repo's PRs since `at`, by PR. */
-  lastRetests(repo: string, at: string): Retest[];
+  /** Those of all the repo's PRs since `at`, the first first. */
+  retestsSince(repo: string, at: string): Retest[];
 }
-
-const asRetest = (row: unknown): Retest => {
-  const { theirs, ...kept } = row as Omit<Retest, "theirs"> & { theirs: number };
-  return { ...kept, theirs: theirs === 1 };
-};
 
 /** The store's methods for it, on its connection. */
 export function retestStore(db: DatabaseSync): RetestStore {
   const keep = db.prepare(
-    `INSERT OR IGNORE INTO retests (repo, pr, number, attempt, head, tip, why, theirs, at)
-      VALUES (:repo, :pr, :number, :attempt, :head, :tip, :why, :theirs, :at)`,
+    `INSERT OR IGNORE INTO retests (repo, pr, number, attempt, head, tip, why, at)
+      VALUES (:repo, :pr, :number, :attempt, :head, :tip, :why, :at)`,
   );
   const of = db.prepare("SELECT * FROM retests WHERE repo = :repo AND pr = :pr ORDER BY at, rowid");
-  const last = db.prepare(
-    `SELECT *, max(at) FROM retests WHERE repo = :repo AND at >= :at GROUP BY pr ORDER BY pr`,
+  const since = db.prepare(
+    "SELECT * FROM retests WHERE repo = :repo AND at >= :at ORDER BY at, rowid",
   );
   const drop = db.prepare("DELETE FROM retests WHERE repo = :repo AND pr = :pr AND head = :head");
   const see = db.prepare("INSERT OR IGNORE INTO seen_tips VALUES (:repo, :pr, :base, :head, :tip)");
@@ -85,15 +78,11 @@ export function retestStore(db: DatabaseSync): RetestStore {
     "SELECT head, tip FROM seen_tips WHERE repo = :repo AND pr = :pr AND base = :base",
   );
   return {
-    keepRetest: ({ theirs, ...row }) => keep.run({ ...row, theirs: Number(theirs) }).changes === 1,
+    keepRetest: (row) => keep.run({ ...row }).changes === 1,
     dropRetest: (repo, pr, head) => drop.run({ repo, pr, head }),
     seeTip: (repo, pr, base, { head, tip }) => see.run({ repo, pr, base, head, tip }),
     seenTips: (repo, pr, base) => seen.all({ repo, pr, base }) as unknown as SeenTip[],
-    retests: (repo, pr) => of.all({ repo, pr }).map(asRetest),
-    lastRetests: (repo, at) =>
-      last.all({ repo, at }).map((row) => {
-        const { "max(at)": _, ...kept } = row as Record<string, unknown>;
-        return asRetest(kept);
-      }),
+    retests: (repo, pr) => of.all({ repo, pr }) as unknown as Retest[],
+    retestsSince: (repo, at) => since.all({ repo, at }) as unknown as Retest[],
   };
 }

@@ -1,0 +1,163 @@
+// Several finished PRs at once (engine/src/conductor/turns.ts): every merge makes the others' checks old, so
+// one at a time is checked again on the newest `main` and goes in, and one that is held is passed over. Over
+// a real store, real git and the engine's own review watch, with a pretend GitHub (queue-world.ts).
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FAKE_REPO } from "../../test-support/github-fake.ts";
+import { MINUTE } from "../../test-support/merge-world.ts";
+import { type QueueWorld, queueWorld } from "../../test-support/queue-world.ts";
+import type { Ticket } from "../src/api.ts";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // real git, on a Mac that may be busy
+
+let q: QueueWorld;
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await q.close();
+});
+
+const AGAIN = /so iStack updates its branch and checks it again$/;
+const behind = (pr: number) =>
+  `it goes in after #${pr} (ticket #${pr - 100}), whose turn it is, so it waits for that one to merge`;
+const merged = () => q.merged.map(({ pr }) => pr);
+
+/** #107 has gone in, so that the others, all finished before that, are to be checked again. */
+async function started(numbers: number[]) {
+  q = await queueWorld(numbers);
+  await q.review();
+  await q.look();
+  expect(merged()).toEqual([107]);
+}
+/** The checks that can end do, and then all that is due is looked at. */
+async function goesOn() {
+  await q.review();
+  await q.look();
+}
+const isDraft = (number: number, now = true) => q.hooks.view.set(number, { isDraft: now });
+const close = (number: number) =>
+  q.w.inStore((store) => {
+    const had = store.ticket(FAKE_REPO, number) as Ticket;
+    const { state: _, created_at: __, updated_at: ___, ...kept } = had;
+    store.upsert({ ...kept, github: "closed" }, q.m.now());
+  });
+
+it("five finished at once go in one by one, each on the newest main, for four checks more, not ten", async () => {
+  await started([8, 9, 10, 11]);
+  expect(q.checks()).toHaveLength(5);
+  expect(q.why(108)).toMatch(AGAIN);
+  expect([109, 110, 111].map(q.why)).toEqual([behind(108), behind(108), behind(108)]);
+  for (let i = 0; i < 6; i++) await goesOn();
+  expect(q.merged).toEqual([107, 108, 109, 110, 111].map((pr) => ({ pr, newest: true })));
+  expect(q.updated).toEqual([108, 109, 110, 111]);
+  expect(q.checks().slice(5)).toEqual([108, 109, 110, 111]);
+});
+
+describe("one that can't go in holds up no other", () => {
+  it("when it waits for the user before its turn: it isn't checked again until it can go in", async () => {
+    q = await queueWorld([8, 9]);
+    await q.review();
+    isDraft(8);
+    await q.look();
+    expect([merged(), q.updated, q.why(108)]).toEqual([[107], [109], "it is a draft"]);
+    await goesOn();
+    expect([merged(), q.updated]).toEqual([[107, 109], [109]]);
+    isDraft(8, false);
+    await q.look();
+    expect(q.why(108)).toMatch(AGAIN);
+    await goesOn();
+    expect([merged(), q.updated]).toEqual([
+      [107, 109, 108],
+      [109, 108],
+    ]);
+  });
+
+  it("when it is the user's once it was checked again", async () => {
+    await started([8, 9]);
+    isDraft(8);
+    await goesOn();
+    expect([q.why(108), q.updated]).toEqual(["it is a draft", [108, 109]]);
+    await goesOn();
+    expect(merged()).toEqual([107, 109]);
+  });
+
+  it("when its check never ends: after two hours", async () => {
+    await started([8, 9]);
+    q.of(8).ciOf.set(q.of(8).head, "pending");
+    await goesOn();
+    q.m.pass(105 * MINUTE);
+    await goesOn();
+    expect([q.updated, q.why(109)]).toEqual([[108], behind(108)]);
+    await goesOn();
+    expect(q.updated).toEqual([108, 109]);
+    await goesOn();
+    expect(merged()).toEqual([107, 109]);
+  });
+
+  it("when GitHub never updates its branch: after two hours, and then it goes last", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    q = await queueWorld([8, 9]);
+    q.hooks.before = async (args) => {
+      if (args.some((one) => one.endsWith("/pulls/108/update-branch")))
+        throw Object.assign(new Error("Command failed"), { killed: true });
+    };
+    await q.review();
+    await q.look();
+    await q.look();
+    expect([q.updated, q.why(109)]).toEqual([[], behind(108)]);
+    q.m.pass(120 * MINUTE);
+    await q.look();
+    await q.look(); // #109's look came after #108's, which had no other to wait for yet
+    expect(q.why(108)).toBe(behind(109));
+    expect(q.updated).toEqual([109]);
+  });
+
+  it("when its ticket is closed, in its turn or before it", async () => {
+    await started([8, 9, 10]);
+    close(8);
+    await goesOn();
+    expect(q.updated).toEqual([108, 109]);
+    q.w.github.gain({ "by-hand.md": "x\n" });
+    close(9);
+    await goesOn();
+    expect(q.updated).toEqual([108, 109, 110]);
+    await goesOn();
+    expect(merged()).toEqual([107, 110]);
+  });
+
+  it("when a later review of it doesn't pass it, though it was ready", async () => {
+    await started([8, 9, 10]);
+    // #109, which waits for its turn, is reviewed anew at the user's word, and that comes to nothing.
+    q.w.inStore((store) => {
+      const last = store.latestReview(FAKE_REPO, 9);
+      if (last) store.withdrawReview(last);
+    });
+    isDraft(8);
+    await q.reviews.poll();
+    await q.reviews.idle();
+    q.w.inStore((store) => {
+      const last = store.latestReview(FAKE_REPO, 9);
+      if (last) store.withdrawReview(last);
+    });
+    await q.look();
+    expect(q.updated).toEqual([108, 110]);
+  });
+});
+
+it("two engines never have two of them checked again at once", async () => {
+  q = await queueWorld([8, 9]);
+  await q.review();
+  isDraft(8);
+  // As this one has looked at #109 to its end, another gives #108 its turn.
+  q.hooks.before = async (args) => {
+    if (!args.at(-1)?.endsWith("/commits/main")) return;
+    const { head } = q.of(8);
+    q.w.inStore((store) => {
+      const row = { repo: FAKE_REPO, pr: 108, number: 8, attempt: 1, head, tip: head, why: "" };
+      const had = store.merge(FAKE_REPO, 108);
+      if (had) store.putMerge({ ...had, held: false });
+      store.keepRetest({ ...row, at: q.m.now().toISOString() });
+    });
+  };
+  await q.look();
+  expect([merged(), q.updated]).toEqual([[107], []]);
+  expect(q.w.inStore((store) => store.retests(FAKE_REPO, 109))).toEqual([]);
+});

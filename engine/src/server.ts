@@ -574,7 +574,6 @@ const catchUpSource = (options: EngineOptions): CatchUpSource => ({
   ...{ repo: options.repo, storeFile: options.ticketsFile, gh: options.gh },
   ...{ registryFile: options.registryFile, settingsFile: options.settingsFile },
   ...{ now: () => clock(options), agents: options.dispatch?.runner.agents },
-  place: options.dispatch?.runner.deps,
 });
 
 const getCatchUp: Handler = async (_req, res, options) =>

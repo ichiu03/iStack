@@ -100,6 +100,15 @@ export function alwaysAsks(store: TicketStore, asked: Asked): AlwaysAsks {
   return { why: label ? label_why : final, label, label_why, one_way, final };
 }
 
+/** Whether a commit is GitHub's update of a branch on top of one of `before`: a merge of its base into it. */
+export async function isUpdate(gh: Gh, repo: string, commit: string, before: string[]) {
+  const { parents } = JSON.parse(await gh(["api", `repos/${repo}/commits/${commit}`])) as {
+    parents: { sha: string }[];
+  };
+  const [first] = parents;
+  return parents.length === 2 && first !== undefined && before.includes(first.sha);
+}
+
 /**
  * Notes the PR's commit `head` as iStack's own when it is GitHub's update of the branch that iStack asked
  * for on top of a commit of its own (merges.ts). Throws when GitHub can't be read: nobody knows then.
@@ -107,13 +116,7 @@ export function alwaysAsks(store: TicketStore, asked: Asked): AlwaysAsks {
 export async function noteUpdate(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
   const asked = store.updatedCommits(key);
   if (!asked.length || store.isOwnCommit(key, head)) return;
-  const { parents } = JSON.parse(await gh(["api", `repos/${key.repo}/commits/${head}`])) as {
-    parents: { sha: string }[];
-  };
-  const [before] = parents;
-  if (parents.length === 2 && before && asked.includes(before.sha)) {
-    store.keepOwnCommit(key, head, null);
-  }
+  if (await isUpdate(gh, key.repo, head, asked)) store.keepOwnCommit(key, head, null);
 }
 
 /**

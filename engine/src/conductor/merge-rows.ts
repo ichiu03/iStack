@@ -29,6 +29,7 @@ export const MERGE_FACTS_TABLE = `CREATE TABLE IF NOT EXISTS merge_facts (
     repo TEXT NOT NULL,
     pr INTEGER NOT NULL,
     held INTEGER NOT NULL,
+    ready INTEGER NOT NULL,
     ended_at TEXT,
     PRIMARY KEY (repo, pr)
   ) STRICT`;
@@ -55,16 +56,20 @@ export interface MergeRow extends TicketKey {
   claimed_at: string | null;
   proof: MergeProof | null;
   /**
-   * Whether it waits for the user, or for another PR: something that going in before others won't help.
-   * Left out for no.
+   * Whether it waits for the user, or for another PR to be out of its way: it holds up no other
+   * (turns.ts). Left out for no.
    */
   held?: boolean;
+  /** Whether only the newest code of its base, or its turn, is still to come. Left out for no. */
+  ready?: boolean;
 }
 
 export interface MergeStore {
   merge(repo: string, pr: number): MergeRow | undefined;
   /** The repo's PRs whose merge GitHub was asked for, with no answer seen yet. */
   openMerges(repo: string): MergeRow[];
+  /** Those that are `ready`, by PR. */
+  readyMerges(repo: string): MergeRow[];
   /**
    * Whether another of the repo's PRs may have gone in since `at`: GitHub was asked then or hasn't answered,
    * or an engine first saw then what became of one it was asked for before.
@@ -78,19 +83,23 @@ export interface MergeStore {
 }
 
 const asMerge = (row: unknown): MergeRow => {
-  const { proof, held, ...kept } = row as Omit<MergeRow, "proof" | "held"> & {
+  const { proof, held, ready, ...kept } = row as Omit<MergeRow, "proof" | "held" | "ready"> & {
     proof: string | null;
     held: number | null;
+    ready: number | null;
   };
   const read = proof === null ? null : (JSON.parse(proof) as MergeProof);
-  return { ...kept, proof: read, held: held === 1 };
+  return { ...kept, proof: read, held: held === 1, ready: ready === 1 };
 };
 
 /** The store's merge methods, on its connection. */
 export function mergeStore(db: DatabaseSync): MergeStore {
-  const whole = "SELECT merges.*, held FROM merges LEFT JOIN merge_facts USING (repo, pr)";
+  const whole = "SELECT merges.*, held, ready FROM merges LEFT JOIN merge_facts USING (repo, pr)";
   const one = db.prepare(`${whole} WHERE repo = :repo AND pr = :pr`);
   const open = db.prepare(`${whole} WHERE repo = :repo AND state = 'merging' ORDER BY claimed_at`);
+  const ready = db.prepare(
+    `${whole} WHERE repo = :repo AND state = 'waiting' AND ready = 1 ORDER BY pr`,
+  );
   const since = db.prepare(
     `SELECT 1 FROM merges WHERE repo = :repo AND pr <> :pr
         AND (state = 'merging' OR claimed_at >= :at)
@@ -100,12 +109,12 @@ export function mergeStore(db: DatabaseSync): MergeStore {
     `INSERT OR REPLACE INTO merges (repo, pr, number, head, state, why, tries, next_at, claimed_at,
       proof) VALUES (:repo, :pr, :number, :head, :state, :why, :tries, :next_at, :claimed_at, :proof)`,
   );
-  const hold = db.prepare(
-    `INSERT INTO merge_facts (repo, pr, held) VALUES (:repo, :pr, :held)
-      ON CONFLICT DO UPDATE SET held = :held`,
+  const facts = db.prepare(
+    `INSERT INTO merge_facts (repo, pr, held, ready) VALUES (:repo, :pr, :held, :ready)
+      ON CONFLICT DO UPDATE SET held = :held, ready = :ready`,
   );
   const end = db.prepare(
-    `INSERT INTO merge_facts (repo, pr, held, ended_at) VALUES (:repo, :pr, 0, :at)
+    `INSERT INTO merge_facts (repo, pr, held, ready, ended_at) VALUES (:repo, :pr, 0, 0, :at)
       ON CONFLICT DO UPDATE SET ended_at = :at`,
   );
   const drop = db.prepare("DELETE FROM merges WHERE repo = :repo AND pr = :pr");
@@ -116,9 +125,10 @@ export function mergeStore(db: DatabaseSync): MergeStore {
     },
     openMerges: (repo) => open.all({ repo }).map(asMerge),
     mergingSince: (repo, pr, at) => since.get({ repo, pr, at }) !== undefined,
-    putMerge({ proof, held = false, ...row }) {
+    readyMerges: (repo) => ready.all({ repo }).map(asMerge),
+    putMerge({ proof, held = false, ready = false, ...row }) {
       put.run({ ...row, proof: proof && JSON.stringify(proof) });
-      hold.run({ repo: row.repo, pr: row.pr, held: Number(held) });
+      facts.run({ repo: row.repo, pr: row.pr, held: Number(held), ready: Number(ready) });
     },
     dropMerge: (repo, pr) => drop.run({ repo, pr }),
     endMerge: (repo, pr, at) => end.run({ repo, pr, at }),

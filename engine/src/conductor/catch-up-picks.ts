@@ -11,7 +11,7 @@ import type {
   Press,
   TasteView,
 } from "../api.ts";
-import { type leftOpenBy, settlesItself } from "./clashes.ts";
+import { AGAIN as CHECK_AGAIN, type leftOpenBy, settlesItself } from "./clashes.ts";
 import type { Cause } from "./last-try.ts";
 import type { Readiness } from "./merges.ts";
 import { TRIAGE_LABEL } from "./sync.ts";
@@ -292,14 +292,14 @@ const HIGH = "it is high risk";
 const undone = (one_way: string | null) => one_way && `it can't be undone (${one_way})`;
 
 /** The pick for a PR that clashes with another while iStack doesn't merge, so won't sort it out. */
-function clash({ why, recheck }: Readiness, first: boolean): CatchUpPick {
-  const what = sentence((why ?? "").replace(/, so [^,]*$/, ""));
-  if (recheck)
+function clash(why: string, first: boolean): CatchUpPick {
+  const what = sentence(why.replace(/, so [^,]*$/, ""));
+  if (why.endsWith(CHECK_AGAIN))
     return pick(
       NOT_YET,
-      `${what} Update its branch on GitHub first, so that it is checked with them.`,
+      `${what} Update its branch on GitHub first, so that it is checked on the newest code.`,
     );
-  const other = /^PR (#\d+)/.exec(why ?? "")?.[1] ?? "That one";
+  const other = /^PR (#\d+)/.exec(why)?.[1] ?? "That one";
   return pick(
     NOT_YET,
     `${what} ${first ? "Merge that one first." : `${other} goes first, once it is ready.`}`,
@@ -314,7 +314,8 @@ export function waitsBehind(why: string | null): number | null {
 
 /** The pick for a finished PR that something besides its risk holds back, as GitHub shows it; or null. */
 function heldBack(now: Readiness, { merges, first }: Finished): CatchUpPick | null {
-  const { page, why } = now;
+  const { page } = now;
+  const why = merges ? now.why : now.alone;
   if (page.ci.state === "failure") return pick(NOT_YET, "CI failed.");
   if (!page.verdict?.current) {
     return none("Nobody has reviewed it, so nothing iStack knows speaks for merging it.");
@@ -323,7 +324,7 @@ function heldBack(now: Readiness, { merges, first }: Finished): CatchUpPick | nu
   if (!why || onlyTheirs(now)) return null;
   // The user's to decide, by what no rule here knows how to weigh.
   if (why.endsWith(FOR_YOU)) return none(sentence(why));
-  return !merges && settlesItself(why) ? clash(now, first) : pick(NOT_YET, sentence(why));
+  return !merges && settlesItself(why) ? clash(why, first) : pick(NOT_YET, sentence(why));
 }
 
 /** What a finished PR is weighed by. */
