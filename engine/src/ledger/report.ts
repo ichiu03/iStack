@@ -83,7 +83,7 @@ function split(attempts: AttemptRow[], window: ReportWindow, now: Date) {
   const span = Number.parseInt(window, 10) * DAY_MS;
   const within = (start: number) => (attempt: AttemptRow) => {
     const at = Date.parse(attempt.ended_at);
-    return at >= start && at < start + span;
+    return at > start && at <= start + span;
   };
   return {
     current: attempts.filter(within(end - span)),
