@@ -77,7 +77,7 @@ export function tryActions(ticket: BoardTicket, state: State): TicketAction[] {
 /** What the engine's notes on a proof mean, for one who hasn't read the checks. */
 const NOTES: [RegExp, string][] = [
   [
-    /^at the head; `(?:Run )?(.{1,80})` (passed|didn't pass)\b.*$/,
+    /^at the head; `(?:Run |Every part of )?(.{1,80})` (passed|didn't pass)\b.*$/,
     "GitHub ran “$1”, all tests of its kind, on this version, and it $2.",
   ],
   [/^CI (?:step|job)\b.* (passed|didn't pass) on run \d+$/, "GitHub ran it, and it $1."],
