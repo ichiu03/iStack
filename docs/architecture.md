@@ -1876,9 +1876,11 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   commit's message (`commit-words.ts`, which makes that commit again, the same but for those words) has a
   zero-width space after its `@`.
 - The brief (`forTheUser`, `brief.ts`) has the agent finish the rest and leave that part in `drafts.md` as
-  `## Needs your yes: <what>`, with its criterion inconclusive in the PR. Work that is itself such an act
+  `## Needs your yes: <what>`, with its criterion
+  `Inconclusive: it waits for the user's yes` in the PR. A review has such a criterion unproven, whatever the
+  reviewer calls it, and a finding about it starts no fix (`forYes`, `review/port.ts`). Work that is itself such an act
   is built, never run, and marked one-way in the PR. Alfred makes a draft of that part as of any problem an
-  agent lists (`problems/`), never called the same as its own ticket (`NEEDS_YES`), and it is filed on the
+  agent lists (`problems/`), never called the same as its own ticket (`needsYes`), and it is filed on the
   user's yes. Only a ticket of which nothing stands without that part is one the agent says can't be done.
 
 ## The main page
