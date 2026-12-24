@@ -443,11 +443,11 @@ export class Runner {
 
   async #ready(live: Live): Promise<void> {
     await this.#openLog(live);
+    live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
+    await this.#resume(live);
     // Before there is any work, whose clone could be deleted: its path may hold someone's.
     const older = await makeRoom(this.deps.isolation, live.attempt, toolEnv(this.deps.env));
     if (older) this.#write(live, older);
-    live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
-    await this.#resume(live);
   }
 
   /**
