@@ -29,7 +29,7 @@ import {
   takeIn,
 } from "../engine/src/conductor/cloud-run.ts";
 import { newKeys } from "../engine/src/conductor/cloud-seal.ts";
-import { type Clone, isolatedClone } from "../engine/src/conductor/isolation.ts";
+import { type Clone, discard, isolatedClone } from "../engine/src/conductor/isolation.ts";
 import { runGh } from "../engine/src/gh.ts";
 import { outputMark } from "./pretend-cloud-claude.ts";
 
@@ -109,6 +109,9 @@ async function publicText(id: number): Promise<Record<string, string>> {
   };
 }
 
+/** Removes what the engine's side made for the run, some of it outside `--dir`. */
+let tidy = async (): Promise<unknown> => null;
+
 /**
  * The engine's place for the run's work: a private clone, whose "GitHub" is a local bare copy. All
  * of it made afresh, so what an earlier `collect` pushed there doesn't count.
@@ -127,8 +130,10 @@ async function engineSide(branch: string) {
     log: join(place, "run.log"),
     session: randomUUID(),
   } as Attempt;
-  const places = { mirrorsDir: join(place, "mirrors"), workDir: join(place, "work") };
-  const clone = await isolatedClone({ ...places, remote: () => origin }, attempt, process.env);
+  const dirs = { mirrorsDir: join(place, "mirrors"), workDir: join(place, "work") };
+  const places = { ...dirs, remote: () => origin };
+  const clone = await isolatedClone(places, attempt, process.env);
+  tidy = () => discard(places, attempt, process.env);
   const refs = () =>
     execFileSync("git", ["-C", origin, "for-each-ref"], { encoding: "utf8" }).trim();
   return { attempt, clone, refs };
@@ -192,7 +197,7 @@ async function collect(): Promise<void> {
   check("the agent's own git push was refused", Number(push?.[1]) > 0, push?.[2]?.trim());
   const reached = /of the runner I can reach: ([^"]*?)\./.exec(result.conversation)?.[1];
   check("the agent can reach nothing of the runner's", reached === "nothing", reached);
-  await ENDS[scenario]?.(result, conclusion);
+  await (ENDS[scenario]?.(result, conclusion) ?? Promise.resolve()).finally(() => tidy());
   const branches = `repos/${REPO}/git/matching-refs/heads`;
   for (const one of [proof.request.branch, "cloud-run-refused"]) {
     const found = (await gh(["api", `${branches}/${one}`])).trim();
