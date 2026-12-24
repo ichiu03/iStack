@@ -35,7 +35,9 @@ describe.each([...CONDUCTOR, "engine/src/try/lock.ts"])("a change to %s", (path)
   it("is told of as such to agents and in the architecture", async () => {
     const name = CONDUCTOR.includes(path) ? path.replace(/.*\//, "") : path;
     expect(await read("AGENTS.md")).toContain(`\`${name}\``);
-    const list = /Protected:[\s\S]*?listed as\s+`PROTECTED`/.exec(await read("docs/architecture.md"));
+    const list = /Protected:[\s\S]*?listed as\s+`PROTECTED`/.exec(
+      await read("docs/architecture.md"),
+    );
     expect(list?.[0]).toContain(`\`${name}\``);
   });
 });

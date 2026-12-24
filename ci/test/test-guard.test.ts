@@ -680,6 +680,20 @@ describe("the guard on a real repo", { timeout: 30_000 }, () => {
     expect(await expectReset()).toContain(JSON.stringify(path));
   });
 
+  it("holds links that lead into themselves or to one another, and comes to an end", async () => {
+    for (const [name, to] of [
+      ["l", "l/x"],
+      ["m", "n"],
+      ["n", "m"],
+      ["top", "/etc"],
+    ] as const)
+      await symlink(to, join(root, "work", name));
+    await push({});
+    const log = await guard();
+    for (const name of ["l", "m", "n", "top"]) expect(log).toContain(JSON.stringify(name));
+    expect(verdict()).toBe("failure");
+  });
+
   it("reads what a link leads to as code, Markdown too, once the link is there", async () => {
     await write("docs/x.md", "export const a = 1;\n");
     await mkdir(join(root, "work/engine/src"), { recursive: true });

@@ -179,6 +179,9 @@ const isLink = ({ mode }: Entry) => mode === "120000";
 export const links = (rawDiff: string, known: Entry[]): Entry[] =>
   others(rawDiff, known).filter(isLink);
 
+/** As many links in a row as Linux follows: one that leads into itself would go on for good. */
+const MOST_LINKS = 40;
+
 /** Whether a path is `place`, or in it; "." is the whole repo. */
 const isIn = (path: string, place: string) =>
   place === "." || path === place || path.startsWith(`${place}/`);
@@ -199,6 +202,7 @@ export function linksAt(git: Git, commit: string): Map<string, string[]> {
   const follow = (path: string): string[] => {
     const seen = new Set<string>();
     for (let at = next.get(path); at !== undefined && !seen.has(at); ) {
+      if (seen.size === MOST_LINKS) break;
       seen.add(at);
       const now: string = at;
       const via = [...next.keys()].find((link) => isIn(now, link));
