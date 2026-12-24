@@ -1,8 +1,8 @@
 // Runs one check with nothing carried over from another (check-proof.ts's commandOf names it). Both
 // versions' checks run in one sandbox, so what the old version saved would else be there for the new one:
 // a change that saves nothing would pass on the old file, and an honest one could trip over it. Each run
-// gets folders of its own for a program's data, settings, state, cache and temporary files, empty, under
-// a name nobody can guess. They go when it ends, so nothing is left to copy from either. The engine
+// gets folders of its own for a program's data, settings, state, cache and temporary files, and one to run
+// in, all empty, under a name nobody can guess. They go when it ends, so nothing is left to copy from either. The engine
 // writes this among what the agent is handed, which nothing that runs there can write.
 
 /** Its name in the folder the agent is handed. */
@@ -25,6 +25,7 @@ const FOLDERS = {
 };
 const env = { ...process.env };
 let own;
+let cwd;
 try {
   mkdirSync(process.env.TMPDIR, { recursive: true });
   own = mkdtempSync(join(process.env.TMPDIR, "one-"));
@@ -32,12 +33,14 @@ try {
     env[name] = join(own, folder);
     mkdirSync(env[name], { mode: 0o700 });
   }
+  cwd = join(own, "here");
+  mkdirSync(cwd, { mode: 0o700 });
 } catch (error) {
   console.error("iStack couldn't make this run's folders:", error.message);
   process.exit(126);
 }
 const [, , ...check] = process.argv;
-const run = [process.execPath, ["--disable-sigusr1", ...check], { env, stdio: "inherit" }];
+const run = [process.execPath, ["--disable-sigusr1", ...check], { cwd, env, stdio: "inherit" }];
 const { status, error } = spawnSync(...run);
 try {
   rmSync(own, { recursive: true, force: true });

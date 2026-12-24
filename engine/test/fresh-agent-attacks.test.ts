@@ -162,7 +162,9 @@ process.exit(existsSync(\`\${process.argv[2]}/README.md\`) ? 0 : 1);
   });
 
   it("but is a failure where the change forgot to list that package", async () => {
-    const files = { "greet.mjs": NEEDS, "package.json": lists("right-pad") };
+    // With what it does list there: without any, no failure of it would show a thing.
+    const there = { "node_modules/right-pad/index.js": "" };
+    const files = { "greet.mjs": NEEDS, "package.json": lists("right-pad"), ...there };
     const { result } = await checked({ answer: unmet }, { files });
     expect(result).toMatchObject({ verdict: "fix", findings: [{ title: "It crashes" }] });
     expect(result.criteria[0]?.status).toBe("unmet");
