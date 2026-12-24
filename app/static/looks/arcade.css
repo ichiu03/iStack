@@ -1834,3 +1834,72 @@
     transition: none;
   }
 }
+
+/* --- What the calls saved --- a second board beside the ticket's. */
+[data-look="arcade"] .call {
+  border: 4px solid var(--ink);
+  background: #fff;
+  font-size: 15px;
+  line-height: 21px;
+}
+[data-look="arcade"] .call[data-open="true"] {
+  flex: none;
+  width: 320px;
+  margin: 8px 0 8px 12px;
+  box-shadow: 0 8px 0 rgb(29 27 58 / 45%);
+}
+[data-look="arcade"] .call-fold {
+  background: var(--gold);
+}
+[data-look="arcade"] .call-name {
+  font: 600 18px / 22px var(--pixel);
+}
+[data-look="arcade"] .call-body h3 {
+  margin: 6px 0 0;
+  font: 700 15px / 21px var(--plain);
+  color: #2450b8;
+}
+[data-look="arcade"] .call-note {
+  color: var(--soft-ink);
+  font-size: 14px;
+}
+[data-look="arcade"] .call-problem {
+  color: #b3261c;
+}
+[data-look="arcade"] .call-answer {
+  margin-top: 4px;
+  padding-left: 10px;
+  border-left: 4px solid var(--go);
+}
+[data-look="arcade"] .call-field {
+  padding: 4px 8px;
+  border: 3px solid var(--ink);
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+[data-look="arcade"] .call-field::placeholder {
+  color: #56547a;
+}
+[data-look="arcade"] .arc-see {
+  margin-bottom: 14px;
+}
+[data-look="arcade"] .arc-see h3 {
+  color: #6b2fa8;
+}
+[data-look="arcade"] :is(.see-soft, .see-results) {
+  color: var(--soft-ink);
+}
+[data-look="arcade"] .see-results {
+  font-size: 14px;
+  line-height: 18px;
+}
+[data-look="arcade"] .see-trying {
+  padding: 6px 12px;
+  border: 3px solid var(--ink);
+  background: #e3f1ff;
+  font-weight: 500;
+}
+[data-look="arcade"] .see-trying[data-tone="problem"] {
+  background: #fff0b8;
+}

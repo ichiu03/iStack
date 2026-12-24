@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 import { forRepo, ticketLabels } from "../gh.ts";
 import { claudeCodeReader, type Entry, findTranscript, Totals } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
+import { type LockPlaces, locked } from "../try/lock.ts";
 import { buildBrief } from "./brief.ts";
 import {
   apiFailure,
@@ -255,7 +256,8 @@ async function scriptsIn(worktree: string): Promise<string[]> {
  * empty npm config, the repo's pinned pnpm first on PATH, caches and the store in the run's temp
  * folder `tmp`): no `CLAUDE_*` variable (claude's login and settings), HOME the run's temp
  * folder (so no `~/.ssh`, `~/.npmrc` or `~/.gitconfig`), git over https only and never asking
- * or reaching for ssh, and every package file copied, never hardlinked.
+ * or reaching for ssh, every package file copied, never hardlinked, and pnpm staying the version it
+ * is: it would otherwise fetch and run the one the folder's package.json names.
  */
 export function preinstallEnv(env: NodeJS.ProcessEnv, tmp: string): NodeJS.ProcessEnv {
   const kept = Object.entries(env).filter(([name]) => !name.startsWith("CLAUDE_"));
@@ -266,6 +268,8 @@ export function preinstallEnv(env: NodeJS.ProcessEnv, tmp: string): NodeJS.Proce
     GIT_SSH_COMMAND: "false",
     GIT_TERMINAL_PROMPT: "0",
     pnpm_config_package_import_method: "copy",
+    pnpm_config_manage_package_manager_versions: "false",
+    pnpm_config_pm_on_fail: "ignore",
   };
 }
 
@@ -286,10 +290,11 @@ export function lockfileRefusal(text: string): string | null {
     : null;
 }
 
-/** Runs pnpm in `dir` with `env` until it ends; `signal` kills it and everything it started. */
-function pnpm(dir: string, args: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+/** Runs `command` in `dir` with `env` until it ends; `signal` kills it and everything it started. */
+function runIn(dir: string, command: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn("pnpm", args, {
+    const [file = "", ...args] = command;
+    const child = spawn(file, args, {
       cwd: dir,
       env,
       detached: true,
@@ -329,11 +334,14 @@ const signal_ = (pid: number | undefined) => {
  * its lockfile only (`--frozen-lockfile`) and only one whose every package comes from the npm
  * registry pinned by integrity (lockfileRefusal), running no package's or the project's scripts
  * (`--ignore-scripts`) and no pnpmfile (`--ignore-pnpmfile`), in its own environment
- * (preinstallEnv) from the worker's `env`, with the store in the run's temp folder `tmp`.
- * `signal` stops it. Answers what it did, in words; throws why it couldn't.
+ * (preinstallEnv) from the worker's `env`, with the store in the run's temp folder `tmp`. npm and
+ * pnpm are the engine's choice, not a file's in `dir` (makeTemp, preinstallEnv), and on a Mac they
+ * run behind the lock of a tried pull request (try/lock.ts), since pnpm still reads the settings in
+ * `dir`: they can change `dir` and `tmp` alone, or what `lock` says for a tried pull request. `signal`
+ * stops it. Answers what it did, in words; throws why it couldn't.
  */
 export async function preinstall(
-  { dir, tmp }: { dir: string; tmp: string },
+  { dir, tmp, lock }: { dir: string; tmp: string; lock?: LockPlaces },
   env: NodeJS.ProcessEnv,
   signal?: AbortSignal,
 ): Promise<string> {
@@ -343,8 +351,11 @@ export async function preinstall(
   }
   const refused = lockfileRefusal(await readFile(lockfile, "utf8"));
   if (refused) return `the engine installed no packages: ${refused}.`;
-  const args = ["install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
-  await pnpm(dir, args, preinstallEnv(env, tmp), signal);
+  const flags = ["--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
+  const install = [join(tmp, "bin", "pnpm"), "install", ...flags];
+  // npm is found on the PATH it runs with, so the lock is told that one.
+  const own = { env: { ...process.env, PATH: env.PATH }, own: [dir, tmp] };
+  await runIn(dir, locked(install, lock ?? own), preinstallEnv(env, tmp), signal);
   return "the engine installed the packages from pnpm-lock.yaml before you started (no scripts, no pnpmfile).";
 }
 
