@@ -3,7 +3,6 @@
 import { describe, expect, it } from "vitest";
 import {
   type AgainView,
-  type Board,
   type BoardTicket,
   LOOKS,
   type StartView,
@@ -11,6 +10,7 @@ import {
 } from "../../engine/src/api.ts";
 import { lookViews } from "../../test-support/look-views.ts";
 import { drawView, words } from "../../test-support/markup.ts";
+import { boardOf } from "../../test-support/page-lists.ts";
 import { firstState, type State } from "../src/window/core-state.ts";
 import { buildView } from "../src/window/core-view.ts";
 import { IDS } from "../src/window/view.ts";
@@ -27,10 +27,7 @@ function drawn(look: (typeof LOOKS)[number], state: TicketState, more: object, l
     ...{ brief: { goal: "G", reasoning: "R", done: [], text: null }, ...more },
   } as unknown as BoardTicket;
   const reviews = { state: "on" as const, why: null };
-  const board: Board = {
-    ...{ repo: "octo/demo", tickets: [ticket], shipped: 0, choices: [], reviews },
-    ...(left && { left_conversations: left }),
-  };
+  const board = boardOf([ticket], { reviews, ...(left && { left_conversations: left }) });
   const all: State = { ...firstState(), status: null, board };
   const base = lookViews(look).waiting;
   if (!base) throw new Error("no view to draw it in");
@@ -99,11 +96,11 @@ describe.each(LOOKS)("a ticket its agent goes on with, in %s", (look) => {
   });
 
   it("says what was tried, what the tries took for granted, and what was found", () => {
-    const last_look = { tries: ["It ended with an error.", WHY], found: "The page isn't made." };
+    const last_look = { tries: ["It ended with an error.", WHY], found: "The page isn't “made”." };
     const reason = "It failed twice, so it came back to you.";
     const { because } = drawn(look, "needs_user", { category: "needs_yes", reason, last_look });
     expect(because).toBe(
-      `${reason} Try 1: It ended with an error. Try 2: ${WHY} What they took for granted, in its agent's words: The page isn't made.`,
+      `${reason} Try 1: It ended with an error. Try 2: ${WHY} What they took for granted, in its agent's words: “The page isn't "made".”`,
     );
   });
 });

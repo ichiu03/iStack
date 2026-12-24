@@ -36,7 +36,7 @@ const PR_READS = [
   "headRefOid,state,isCrossRepository,author",
 ];
 
-/** The done check's own reads: the rest of GitHub's API, that PR, and whether it can merge. */
+/** The done check's own reads and the merges': the rest of GitHub's API, and that PR. */
 const isProof = (args: string[]) =>
   (args[0] === "api" && args[1] !== "user") ||
   args[0] === "run" ||

@@ -133,7 +133,7 @@ for (const look of LOOKS) {
       const seed = seedReady(REPO, 32, HEAD, "Say what the app does");
       const s = await open({ look, issues, seed });
       const done = s.by(IDS.done);
-      await expect(s.cardIn("ready", 32)).toBeVisible();
+      await expect(s.cardIn("needs_yes", 32)).toBeVisible(); // the user merges it
       await s.select(32);
       // GitHub doesn't know that PR yet: the window says so, claims nothing, and offers a retry.
       await expect(s.by(IDS.notice)).toContainText("Couldn't read the proof of #32");

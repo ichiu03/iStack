@@ -8,11 +8,11 @@ import { git } from "./review-fixtures.ts";
 const REPO_DIR = resolve(import.meta.dirname, "..");
 
 /** Text of the pull request's own version alone, on its board. */
-export const CHANGED = "Waiting for you";
+export const CHANGED = "Yours to say";
 
 /** What the pull request changes: a heading, and a port its window can be read through. */
 const CHANGES: [file: string, from: string, to: (port: number) => string][] = [
-  ["app/src/window/core-view.ts", '"Needs your yes"', () => JSON.stringify(CHANGED)],
+  ["app/src/window/core-view.ts", '"Needs you"', () => JSON.stringify(CHANGED)],
   [
     "app/src/main.ts",
     "const handle =",

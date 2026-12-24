@@ -40,13 +40,14 @@ async function outOfTime(script: string) {
 
 describe("a ticket its agent says can't be done", () => {
   const WHY = "The page it names, `docs/old.md`, was removed in May. Which page should change?";
+  const SAYS = `The agent's own words: “${WHY}”`;
 
   it("goes straight to the user with the agent's own reason, and isn't a failed try", async () => {
     const attempt = await x.run(`${problem(WHY)}${ends()}`);
     expect(attempt).toMatchObject({ outcome: "ticket_problem", reason: WHY, pr: null });
     const ticket = await x.shown();
     expect(ticket.state).toBe("needs_user");
-    expect(ticket.last_try).toMatchObject({ outcome: "ticket_problem", failures: 0, why: WHY });
+    expect(ticket.last_try).toMatchObject({ outcome: "ticket_problem", failures: 0, why: SAYS });
     expect(x.failures()).toBe(0);
     const labelled = x.calls.filter((args) => args.includes("status:needs-user"));
     expect(labelled.map((args) => args.slice(0, 3))).toEqual([["issue", "edit", "7"]]);
@@ -57,7 +58,7 @@ describe("a ticket its agent says can't be done", () => {
     expect(x.calls.some((args) => args[1] === "create")).toBe(false);
     expect(x.saved()).toEqual(expect.arrayContaining(["committed.txt", "uncommitted.txt"]));
     expect((await x.shown()).last_try?.why).toBe(
-      `${WHY} What it had done is saved for the next try.`,
+      `${SAYS} What it had done is saved for the next try.`,
     );
   });
 

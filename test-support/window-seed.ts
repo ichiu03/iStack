@@ -2,9 +2,10 @@
 // window's e2e tests: ready to check, and shipped.
 import type { TicketStore } from "../engine/src/conductor/store.ts";
 import type { ReviewResult } from "../engine/src/review/result.ts";
+import { HEAD } from "./pr-fake.ts";
 import { SEEDED_AT, seededReview, seedInReview } from "./review-seed.ts";
 
-type Seed = (store: TicketStore, dir: string) => void;
+export type Seed = (store: TicketStore, dir: string) => void;
 
 /** A ticket ready to check: in review as PR `number + 100`, with a posted `ship` on `head`. */
 export function seedReady(repo: string, number: number, head: string, title: string): Seed {
@@ -20,6 +21,18 @@ export function seedReady(repo: string, number: number, head: string, title: str
     store.endReview(review, { result, comment: "posted", usd: 1, ended_at: at });
     store.setReviewComment(review, 1);
     store.setReviewDone(review, true, [], at);
+  };
+}
+
+/** One that passed, which iStack merges once a clash of its own is over: nothing waits for the user. */
+export function seedPassed(repo: string, number: number, title: string): Seed {
+  return (store, dir) => {
+    seedReady(repo, number, HEAD, title)(store, dir);
+    store.putMerge({
+      ...{ repo, number, pr: number + 100, head: HEAD, state: "waiting", tries: 0, proof: null },
+      why: "#130 changes README.md too, so it waits for that one to merge",
+      ...{ next_at: "2099-01-01T00:00:00Z", claimed_at: null },
+    });
   };
 }
 

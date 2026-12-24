@@ -34,9 +34,14 @@ function pullsOf(repo: string, tickets: readonly { pr: number | null }[]): strin
     .filter((link) => isRepoLink(link, repo));
 }
 
-/** The pull requests on the board. */
-export const pullLinks = ({ repo, tickets }: Pick<Board, "repo" | "tickets">): string[] =>
-  pullsOf(repo, tickets);
+/** The pull requests on the board, and of what waits: one with a secret in it is named only there. */
+export const pullLinks = ({
+  repo,
+  tickets,
+  waiting = [],
+}: Pick<Board, "repo" | "tickets"> & Partial<Pick<Board, "waiting">>): string[] => [
+  ...new Set(pullsOf(repo, [...tickets, ...waiting])),
+];
 
 /** The list of the repo's runs, once a ticket's run was stopped that GitHub hadn't listed; else none. */
 export const runsLinks = ({ repo, tickets }: Pick<Board, "repo" | "tickets">): string[] =>

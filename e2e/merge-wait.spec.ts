@@ -28,6 +28,8 @@ for (const look of LOOKS) {
     await s.page.emulateMedia({ reducedMotion: "reduce" });
     await s.select(32);
     await expect(s.by(IDS.finished)).toBeVisible();
+    // Its proof can't be read here: wait until the window says so, or it moves meanwhile.
+    await expect(s.by(IDS.notice)).toContainText("the proof of #32");
     await expect(s.by(IDS.because)).toHaveCount(0); // the user merges everything: nothing to say
     await s.by(IDS.openSettings).click();
     await s.option(IDS.toggle, "auto_merge").click();
