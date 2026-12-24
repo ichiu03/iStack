@@ -4,7 +4,7 @@ import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { callIn, draftText } from "../test-support/call-fake.ts";
 import { numbers, PASSED, seedBusy, seedMany } from "../test-support/page-seeds.ts";
-import { FITS, legible, misfits } from "./checks.ts";
+import { FITS, legible, misfits, onlyCounted } from "./checks.ts";
 import {
   docsIssue,
   expect,
@@ -110,11 +110,12 @@ const SIZES = [
   [1440, 900],
 ] as const;
 
-/** Its picture at both sizes, and that all of it fits in each. */
+/** Its picture at both sizes, and that all of it fits in each, with a ticket of every part that has any. */
 async function pictures(s: Shown, name: string) {
   for (const [width, height] of SIZES) {
     await resize(s, width, height);
     expect(await misfits(s.page), `${width}`).toEqual({ ...FITS, page: [width, height] });
+    expect(await onlyCounted(s.page), `${width}: parts that show no ticket`).toEqual([]);
     await s.shoot(`page-${name}-${width}`);
   }
 }
@@ -195,6 +196,7 @@ for (const look of LOOKS) {
       await s.page.emulateMedia({ reducedMotion: "reduce" });
       await expect(s.by(IDS.card)).toHaveCount(50);
       expect(await misfits(s.page)).toEqual(FITS);
+      expect(await onlyCounted(s.page)).toEqual([]);
       for (const n of [116, 215, 300]) {
         await s.select(n);
         await expect(s.card(n)).toBeInViewport({ ratio: 0.9 });

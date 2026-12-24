@@ -65,8 +65,8 @@ Run all four before you push; CI runs the same ones.
   The same goes for test helpers and config, `package.json`, CI workflows (new ones too), the guard
   itself, and the rules you work under: this file, `REVIEW.md`, `.istack/` `agents.yaml`,
   `risk.yaml` and `prices.yaml`, the code that applies them (`engine/src/registry.ts` and the
-  conductor's `dispatch.ts`, `merges.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`, `secrets.ts`
-  and `isolation.ts`, and every `cloud-*.ts`) and the reviewer (`engine/src/review/`). Adding any of
+  conductor's `dispatch.ts`, `merges.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`, `risk.ts`,
+  `verdict.ts`, `claude-worker.ts`, `secrets.ts` and `isolation.ts`, and every `cloud-*.ts`) and the reviewer (`engine/src/review/`). Adding any of
   these needs it as well: `CLAUDE.md`, `.mcp.json`, anything in `.claude/`; ignore files and Biome or
   TypeScript settings, in any folder; pnpm's settings (`pnpm-workspace.yaml`, `.npmrc`,
   `.pnpmfile.cjs`); a script in `ci/` outside `ci/test/`; anything under a `node_modules/`; a path that
