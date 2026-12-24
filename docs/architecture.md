@@ -34,7 +34,8 @@ process calls the engine.
   `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
   checks and push of its branch), `secrets.ts` (the secret scan of what a run pushes),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
-  `brief.ts` (the worker's brief), `reviews.ts` (`Reviews`: the watch that has each in-review PR
+  `brief.ts` (the worker's brief), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
+  part with the ticket's own), `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
   `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
@@ -47,6 +48,10 @@ process calls the engine.
   `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
   brief and the reviewer's system prompt carry, as both run with skills off.
+- `vendor/pstack/`: an unedited copy of Lauren Tan's pstack (MIT, its `LICENSE` beside it): the 22
+  playbooks, the principle skills, the skills those name and its two agents. Left out:
+  `poteto-mode/scripts/` (PR and worktree tools a worker can't run). `vendored.json` has the source,
+  version, commit and each file's git blob id there.
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
@@ -932,6 +937,17 @@ process calls the engine.
   After every run (and for each run a restarted engine takes over) the engine deletes the
   incoming ref, the clone and both temp folders by path, the clone only under `work/`.
   Branches are left for the user to remove.
+- Playbooks (`playbooks.ts`): each run gets its own copy of `vendor/pstack/` in `.playbooks/` beside its
+  log (files 0400), as in the packaged app the original is inside `app.asar`, where Claude Code can't
+  read; it is deleted with the clone. The brief holds the playbook for the ticket's `type:` label,
+  read from GitHub at the start, word for word, and one line naming the others: feature `feature`,
+  bugfix `bug-fix`, refactor and migration `refactoring`, research `investigation`. Any other type, or
+  one GitHub couldn't say, gets the rules alone and a pointer to `figure-it-out` for a large job.
+  `BUILDER_RULES`, before it, says what wins over a playbook's steps here.
+  - Read-only: `--add-dir` opens the folder to Claude Code's file tools, and to its shell for writing
+    too, whatever the files' modes. So the folder is in the sandbox's `denyWrite` (without it a
+    script run with `node` rewrote the copy, on Linux and on a Mac; an `Edit` denial alone doesn't
+    stop that), and `Edit` and `Write` rules deny it to the file tools.
 - PR bodies: the brief (`BUILDER_RULES`) asks for the template's sections plus `## Evidence`, a before
   and after. It has its own heading so the output it quotes never lands in the proof rows the done
   check reads.
@@ -957,7 +973,7 @@ process calls the engine.
 - The worker (`claude-worker.ts`): `claude -p` in the clone with the brief on stdin and these
   flags, in order: `--output-format stream-json --verbose --restricted --tools
   Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch,Agent --permission-mode dontAsk
-  --permission-prompts none --strict-mcp-config --settings <workerSettings> --add-dir <outbox>
+  --permission-prompts none --strict-mcp-config --settings <workerSettings> --add-dir <outbox> <playbooks>
   --model --effort --session-id --max-budget-usd <usd × hard_multiplier> --allowedTools …
   --disallowedTools …`. `dontAsk` denies anything not on the allowed list: edits inside the
   clone and outbox, web search and fetch, `pnpm install` and the clone's `package.json`
@@ -967,7 +983,7 @@ process calls the engine.
   `//<outbox>/**`), never `Edit(*)`: Claude Code adds `Edit` allow rules to the sandbox's
   writable paths. No gh at all: the brief carries the issue. Denied outright: curl, wget,
   `git push`, `git … --output`, `gh *`, `node -e|-p`, `pnpm exec|dlx|publish`, and edits under
-  `.claude/` and `.git`. Never
+  `.claude/`, `.git` and the run's `.playbooks/`. Never
   a skip-permissions or bypass flag; `--settings` also disables bypass and auto mode and sets
   empty commit and PR attribution. Its environment is an allowlist (`workerEnv`):
   `WORKER_VARIABLES` (PATH, HOME, USER, LOGNAME, SHELL, LANG, TERM, `CLAUDE_CONFIG_DIR`,
@@ -1515,5 +1531,10 @@ process calls the engine.
   They never start a real `claude`: run tests put `test-support/fake-claude.ts` first on PATH,
   with `CLAUDE_CONFIG_DIR` in a temp folder and `ISTACK_REMOTE_URL` naming a temp bare repo as
   the repo's origin.
-- The engine reads `.istack/prices.yaml` at run time to price runs, so it is in
-  electron-builder's `files` list too.
+- The engine reads `.istack/prices.yaml` at run time to price runs, and `vendor/pstack/` to brief
+  them, so both are in electron-builder's `files` list too.
+- `vendor/pstack/` is never edited: `playbooks.test.ts` checks every file against its git id and
+  `vendored.json` against a hash written in the test. To take a newer pstack, copy the same folders at
+  the new commit, write their `git ls-tree -r` ids to `vendored.json` and update that hash. Leave out
+  the names electron-builder never packs (lockfiles, `.gitignore`), or a packaged run can't start.
+  Lint and the duplicate check name their folders, so they skip `vendor/` without an ignore.
