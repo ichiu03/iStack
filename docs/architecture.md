@@ -35,7 +35,9 @@ process calls the engine.
   checks and push of its branch), `secrets.ts` (the secret scan of what a run pushes),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
   `brief.ts` (the worker's brief), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
-  part with the ticket's own), `reviews.ts` (`Reviews`: the watch that has each in-review PR
+  part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
+  reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
+  made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
   `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
@@ -120,6 +122,7 @@ process calls the engine.
   `test-support/fake-claude.ts` is a fake `claude` (stream-json, a transcript, a plan of
   behaviours per attempt), and `fake-attacks.ts` what a hostile one does to its clone and outbox;
   `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
+  `cant-do-world.ts` runs one ticket through the real adapter with a shell script as its `claude`.
   `alfred-world.ts` is Alfred's: an engine with him, his fake `claude` (`alfred-claude-cli.ts`) and a
   GitHub in a file (`alfred-gh-cli.ts`); `alfred-writer.ts` is a `claude` that writes when the test says so.
   `practice.ts` opens a built version on sample data, for trying it by hand, with that version's
@@ -201,7 +204,10 @@ process calls the engine.
     this model once it is approved, is "Another try: " and the route's facts, without how the run
     before ended. The stored reasons are as they were.
     The sentences are made from the reasons `judge` (`run.ts`) writes (`plainWhy`), so a new one there
-    needs its sentence. A denied action is given as why only of a run that ended by itself without
+    needs its sentence. Only a `ticket_problem` shows the agent's own words, for they are what the user
+    must answer: the window marks it "Ticket problem" and offers "Say what to change" in place of "Try
+    again", until the issue's body changes (`changed`). `why` also says what became of the run's work,
+    and `saved` that new work is kept for the next try. A denied action is given as why only of a run that ended by itself without
     asking for its PR; one that crashed "ended with an error".
   - Errors reach the window as sentences: a gh command that failed goes through `errorWords`
     (`gh-words.ts`) in the 500 answer and on a start that is retried, and an engine that doesn't
@@ -342,8 +348,12 @@ process calls the engine.
 - Benchmark runs (both arms on the golden set): `engine/src/bench/`, see "Benchmark runs" below.
 - Benchmark scoring and blinded review timer: `engine/src/bench/`, see "Benchmark results" below.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
-  `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,
-  `complexity:`, `size:` (derived from those sections by `file-drafts.sh`) and `status:triage`.
+  `.claude/skills/alfred/ticket-schema.md` (same sections; the engine finds Goal, Why, Done criteria and
+  the label sections by name). Labels: `risk:`, `complexity:`, `size:` (derived from those sections by
+  `file-drafts.sh`), `type:` and `status:triage`. Tickets from before 2026-12-24 have more sections,
+  which still work. A ticket that can't be undone has a line `**Door:** one-way: <what>` under Risk
+  reason, and no other ticket has it. The type is only a label, from the draft's front matter; a
+  `type:research` ticket's done criteria name the report that is its result.
 - CI proof comment (Layer 5): when CI finishes on a PR, `.github/workflows/proof.yml` runs
   `ci/post-proof.ts`, which posts one comment on the PR, starting with the marker
   `<!-- istack:ci-proof -->`, and on every later run updates that comment instead of adding one.
@@ -750,8 +760,11 @@ even a line nothing reads now, like the `effort=` an older version saved.
   effort, `minutes` and `usd_budget` (the soft budget), branch, worktree, log, session (Claude
   Code's session id), pid, `owner_pid` and `owner_started` (the engine that started it),
   `started_at`, `ended_at`, `outcome` (`running`, `pr`, `failed`, `killed`, `orphaned`,
-  `unstarted`, `stopped` or `superseded`), `fix_pr` (migration 6: the PR a fix run continues), `reason`, `pr`, `usd` (live while it runs, then final), and `counted` (0 once the
+  `unstarted`, `stopped`, `superseded`, `ticket_problem` or `outside`), `fix_pr` (migration 6: the PR a fix run continues), `reason`, `pr`, `usd` (live while it runs, then final), and `counted` (0 once the
   ticket is requeued, so its failures start again from zero).
+- `saved_work` and `spotted` (`kept-rows.ts`, made when missing), keyed by the attempt: whether the
+  work of a run that handed in no PR is saved, why some of it isn't, and whether it is `further` than what the run started from; and the other problems a run
+  listed (`title`, `body`), for draft tickets. Nothing shows `spotted` yet.
 - `bodies` (migration 5), one per ticket: its issue body's sha256 `hash` and `excerpt` as last
   synced, and the hash the user `approved`. Migration 6 adds `text` and `approved_text`, the bodies
   themselves, so a review judges by what was approved; a ticket approved before it has no text, and
@@ -877,8 +890,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | `in_review` | `needs_user` | the `fix` past `max_review_rounds`, `block` or `error`; its PR was closed unmerged, or holds a secret |
   | `awaiting_approval` | `in_review` | the PR it would fix merged or got commits its review never saw, or CI, whose failure asked for the fix, now passes |
   | `needs_user` | `in_review` | the user's Review again, while its PR is open; or its PR merged (then `merged`, in one transaction) |
-  | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, one effort step up after a failed or killed run (4) |
+  | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, one effort step up after a failed try (4) |
   | `running` | `awaiting_approval` | the user's Stop (4) |
+  | `running` | `needs_user` | its agent says the ticket is wrong, unclear or impossible, on the first run too |
   | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
   | `running` | `needs_user` | a run that ended without a PR, the user's Stop included, when no agent can take the retry (4) |
   | `in_review` | `merged` | the review watch saw its PR merged, or the engine merged it itself |
@@ -886,7 +900,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
 
   - `merged` is final. On engine restart, an orphaned `running` ticket goes back for approval;
-    an orphaned, unstarted or stopped run doesn't count toward `max_failed_attempts`.
+    only a failed try counts toward `max_failed_attempts` ("End", in Runs).
   - `approved` → `needs_user` (through `awaiting_approval`, in one transaction): Run on an issue
     filed by someone other than the repo's owner or gh's login (4), and a start of a ticket that waits
     for others and never could start (see "Runs", Waiting for other tickets).
@@ -1015,7 +1029,27 @@ even a line nothing reads now, like the `effort=` an older version saved.
     back to the shared folder (probe 10).
   After every run (and for each run a restarted engine takes over) the engine deletes the
   incoming ref, the clone and both temp folders by path, the clone only under `work/`.
-  Branches are left for the user to remove.
+  Branches and saved work are left for the user to remove.
+- Saved work (`saveWork`, `isolation.ts`): before the clone of a run that handed in no PR goes, however
+  it ended, what it had done is kept in the mirror as `refs/istack/saved/<n>-<attempt>`: its commits, by
+  the same `harvest` as a push, and on top one commit of its uncommitted files (`commitRest`).
+  - All of it is read and checked in a throwaway repo inside the mirror (`quarantine`), which reads the
+    mirror's objects and writes only its own, and is deleted after. So the mirror never holds what is
+    refused, and no config, hook or filter of the clone runs.
+  - The uncommitted part leaves out ignored files, `node_modules` and repositories inside the clone (the
+    user is told when those hold files of the branch). It isn't made when a file has a second link (it
+    could be one the worker may not read), the branch has a submodule, or the files are over 20 MB,
+    measured before git reads them. Both parts pass `checkIncoming`, its secret scan included, before
+    the ref is set; when the uncommitted part fails, the commits alone are saved, and when they fail,
+    nothing is. The user is told which. Nothing of it leaves this machine.
+  - It is `further` when its files are neither those the run started from nor those any run of the ticket
+    saved before. Only then does it keep a run from being a failed try, so one that stands still counts.
+  - The ticket's next run gets the last such work that was `further`, since its last PR, as the tag
+    `saved-work` (`bringSaved`), and its brief says how the run before ended and how to look at it. It
+    starts from the default branch all the same. When that has moved on since, the brief says to make only
+    the changes `git diff HEAD...saved-work` shows, for the tag's whole files would undo what was merged. The user can fetch the ref too: the run's log has the command.
+  - A run whose engine died isn't saved: the engine that takes it over can't tell whether the clone's git
+    folder is still the one that was made.
 - Playbooks (`playbooks.ts`): each run gets its own copy of `vendor/pstack/` in `.playbooks/` beside its
   log (files 0400), as in the packaged app the original is inside `app.asar`, where Claude Code can't
   read; it is deleted with the clone. The brief holds the playbook for the ticket's `type:` label,
@@ -1124,6 +1158,13 @@ even a line nothing reads now, like the `effort=` an older version saved.
   5. The body, with closing keywords for any other issue dropped (the reference stays) and
      "Closes #N" added if it lacks it, is written beside the log (`.pr-body.md`, 0600), then
      `gh pr create -R <repo> --head <branch> --title … --body-file …`. No labels.
+- What else a run may hand in there, as files the brief names (`saidFiles`), read like the PR's when it
+  ends, however it ended: `ticket-problem.md`, why the ticket is wrong, unclear or impossible, and
+  `drafts.md`, other problems it spotted, one per `## ` heading (at most 50 are kept). Both are untrusted text:
+  made plain, with no path of this Mac, and left out whole if they hold what looks like a secret
+  (`handedText`). A run with a ticket problem opens no PR, even if it asked for one; its work is saved.
+  A done criterion it couldn't prove needs no file: it marks the row inconclusive in the PR body, with
+  the reason, which the window shows ("Not proven. Its agent says: …"), and the run ends as any with a PR.
 - Supervision (`run.ts`, with the adapter reporting dollars): every 5 s, and on each streamed assistant message, the run's minutes
   and dollars (the stream's usage priced by `.istack/prices.yaml`; if the prices can't load the
   log says so once, and the time budget and `--max-budget-usd` still hold) are checked against
@@ -1131,6 +1172,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
   claude's whole process tree by parent pid first (Claude Code starts each Bash command in a
   process group of its own, so the group alone misses them), sends each process and group
   SIGTERM, then SIGKILL after 10 s.
+- A quiet run: the board says when a running ticket's log last got a line (`last_word`), and after 10
+  minutes without one the window says so in place of the latest line ("No word from it for 12
+  minutes"). A long command looks the same, so nothing is stopped for it.
 - The user's Stop (`POST /conductor/stop`, `RunConductor.stopRun`) ends a run the same way, and
   answers once its end is recorded: outcome `stopped`, which isn't a failure, with what it cost.
   Nothing is pushed and the ticket waits for a yes again, or goes to `needs_user` when no agent can
@@ -1141,10 +1185,15 @@ even a line nothing reads now, like the `effort=` an older version saved.
   user may have moved it). It asks `gh pr list --head <branch> --state all` and takes only a PR
   from this repo (not a fork's) opened by gh's own login, then opens the PR the run asked for,
   as above. Any run with a PR (even a killed one) moves to `in_review`;
-  `pr` is its outcome after a clean exit. Otherwise the outcome is `failed` (non-zero exit, an
-  error result, no PR asked for, or the PR couldn't be opened), `killed`, `orphaned` or
-  `unstarted` (it couldn't start: GitHub unreachable, no `claude`), its reason naming any denied
-  action; `stopped` by the user comes before all of these. Only `failed` and `killed` count toward `max_failed_attempts`. The ticket reroutes to
+  `pr` is its outcome after a clean exit. Otherwise the outcome is, the first that fits: `stopped` by
+  the user; `unstarted` (it couldn't start: GitHub unreachable, no `claude`); `ticket_problem` (its
+  agent says the ticket can't be done, its reason the agent's words), which sends the ticket
+  straight to `needs_user` with the label below; `killed` (past its budget, by the engine's count or by Claude
+  Code's, or its `claude` died of a signal the engine didn't send, with no result) or `orphaned`; `outside` (Claude's API cut it short, by its result event; or the network or
+  GitHub failed a call of the engine's own, `isOutside`, never by what a worker wrote); `failed` (non-zero exit,
+  an error result, no PR asked for, or GitHub refused the PR), its reason naming any denied action.
+  A failed try, the only kind that counts toward `max_failed_attempts`, is a `failed` run, or a
+  `killed` one with no new work saved (`FAILED` in `store.ts`). The ticket reroutes to
   `awaiting_approval` for the user to approve again, one effort step up only after a counted
   failure; the attempt that reaches `max_failed_attempts` sends it to `needs_user` with no
   agent, and the engine labels the issue `status:needs-user` (`gh issue edit --add-label`; a
@@ -1456,10 +1505,17 @@ even a line nothing reads now, like the `effort=` an older version saved.
 ## Alfred
 - In a terminal he is the `/alfred` skill; in the app, `Alfred` (`engine/src/alfred/alfred.ts`), by
   the same files in `.claude/skills/alfred/`. `prompt.ts` holds only what differs in the app.
-- Both reframe every request, then grill one question at a time until no decision is open
-  (`SKILL.md`, adapted from two MIT skills credited there). In the app the reframe opens the first
-  question's text, so it shares that text's cap (`CAPS.question`). A change to drafts or to a filed
-  ticket gets no reframe, only the questions it opens.
+- Both let the user finish, reframe each job, then grill until none of the user's choices is open: one
+  question at a time in voice mode, a checklist when they type (`SKILL.md`, adapted from two MIT skills
+  credited there). Five kinds of job skip the grilling, never the user's go. In the app a checklist is
+  one question's text, with choices that answer all of it. The reframe opens the first question's text,
+  so it shares that text's cap (`CAPS.question`). A change to drafts or to a filed ticket gets no
+  reframe, only the questions it opens.
+- In a terminal, unfinished drafts and their open questions (`open.md`) wait in `.alfred/drafts/`, and the
+  next session opens by reading them. In the app the request itself waits in the store.
+- Each ticket takes its own yes. In a terminal `file-drafts.sh --file --only <NN>` files the one that has
+  it. In the window File it counts a yes per draft (`yesFor` in `alfred-view.ts`) and only the last one
+  sends `POST /alfred/file`, so until then any draft can still be changed, which starts the count again.
 - One request at a time per repo: `thinking` to `asking` or `drafted`, to `filing`, to `filed`, or
   `cancelled` or `failed`. Each write is one store transaction that gives the request a new piece of
   work (`work`, an id) and answers at once; the work changes the request only while it still has that
@@ -1501,8 +1557,14 @@ even a line nothing reads now, like the `effort=` an older version saved.
   cap is refused (409). He has no ledger row.
 - His answer: schema, then `readAnswer` (one question or drafts; choices by voice mode; plain text
   with no invisible characters and none of this Mac's paths; the secret scan; the sections the window
-  shows), then a dry run of `file-drafts.sh`, which checks labels, sections and `.istack/risk.yaml`'s
-  path rules (as in the copy). A failure goes back to him once.
+  shows), then a dry run of `file-drafts.sh`, which checks labels and sections. A failure goes back to
+  him once. Risk is only what the ticket states: tickets list no files, so the script says it is checked
+  against the files the finished change touches.
+- One fresh reader (`reader.ts`) reads a request's first drafts: a claude of its own, run as he is, that
+  gets only the drafts, the repo and `readiness-checklist.md`, for at most 3 minutes and $0.75 of what the
+  request has left. What it finds goes back to him once: he puts it right, or asks the user while the
+  drafts wait in the row. Drafts are never lost to it: when it can't run, or he can't answer it, the user
+  gets them as he wrote them, and his words say so. Later changes aren't read again.
 - Filing (`filing.ts`) runs only from `POST /alfred/file`, for the version (a hash of the drafts) the
   user saw. New tickets go through `file-drafts.sh`, copied to a private temp folder: `GH_REPO` names
   the repo and `filed.txt` what is filed already. Each body ends with an HTML comment naming the
@@ -1514,7 +1576,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   can't fail its checks. To link `#T<NN>` references it reads the issue's text just before writing it.
 - A change to a `needs_user` ticket is written by `gh issue edit` (title, body, labels) only while the
   issue's title, body and `type:`, `risk:`, `size:` and `complexity:` labels are what he read. A label
-  changes only when the draft changes its section, or it is missing, so one the user set by hand
+  changes only when the draft changes its section or its type, or it is missing, so one the user set by hand
   stays; he is told when a label and the text differ. GitHub has no conditional edit, so an edit in the second
   between that check and the write is kept only in the issue's history on GitHub. Then the ticket is
   requeued.

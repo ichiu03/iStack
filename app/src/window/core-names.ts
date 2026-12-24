@@ -47,6 +47,16 @@ export function modelLine({ run, model, route }: BoardTicket): string | null {
 /** What the done check says when a proof row leads nowhere, for one who hasn't seen that row. */
 const NO_PROOF_NAMED = "its row names no test file, CI step or screenshot";
 
+/**
+ * What the agent wrote in its proof row for an item it says it couldn't prove: the row (`claim`)
+ * without the numbers of its items and the table's bars.
+ */
+export const saidUnproven = (claim: string): string =>
+  claim
+    .replace(/^[\s*_#|>-]*(?:C\d+\b(?:[\s*_|:.,)&/\u2013\u2014-]|and\b)*)+/, "")
+    .replace(/(?:\s*\|\s*)+/g, ", ")
+    .replace(/[\s,]+$/, "");
+
 /** Why an item of the definition of done isn't proven. */
 export const plainProof = (why: string): string =>
   why === NO_PROOF_NAMED ? "the agent didn't say which test or picture shows this" : why;

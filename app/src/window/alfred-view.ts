@@ -36,6 +36,8 @@ export interface Now {
   hint: string | null;
   /** These drafts have only just taken the place of others: File it waits. */
   unread: boolean;
+  /** How many of these drafts, from the first on, have the user's yes: each takes its own. */
+  yeses?: number;
   /** He has just filed new tickets, or the user cancelled: the bar says so. */
   news: boolean;
 }
@@ -89,6 +91,12 @@ export const canSend = (now: Now) =>
 /** Whether the drafts can be filed now. */
 export const canFile = ({ state, pending, revising, unread }: Now) =>
   pending === null && !(revising || unread) && state?.phase === "drafted" && state.version !== null;
+
+/** The draft File it asks a yes for, of several, by its place; null when the next press files. */
+export function yesFor({ state, yeses = 0 }: Now): number | null {
+  if (state?.phase !== "drafted" || state.filed.length > 0) return null;
+  return state.drafts.length > 1 && yeses < state.drafts.length ? yeses : null;
+}
 
 const working = ({ state, revising }: Now) =>
   revising === null && state !== null && BUSY.includes(state.phase);
@@ -186,12 +194,12 @@ export function alfredView(now: Now): AlfredView {
   }
   return {
     phase: state?.phase ?? "idle",
-    status: status(now, state && standing(state)),
+    status: status(now, whichDraft(now) ?? (state && standing(state))),
     messages: messages(state),
     choices: state?.phase === "asking" ? (state.question?.choices ?? []) : [],
     drafts: drafts(state),
     error: trouble ?? failure(state),
-    ...{ ...shared, fileLabel: fileLabel(state) },
+    ...{ ...shared, fileLabel: fileLabel(now), yesFor: yesFor(now) },
   };
 }
 
@@ -282,8 +290,20 @@ function failure(state: AlfredState | null): string | null {
 /** How an ended request ended. */
 export const ending = (state: AlfredState | null) => state && (failure(state) ?? standing(state));
 
-function fileLabel(state: AlfredState | null): string {
+/** The draft the user's yes is for, when there are several. */
+function whichDraft(now: Now): string | null {
+  const at = yesFor(now);
+  const drafts = now.state?.drafts ?? [];
+  if (at === null) return null;
+  const which = `Ticket ${at + 1} of ${drafts.length}: ${drafts[at]?.title}.`;
+  return at > 0 ? `Nothing is filed yet. ${which}` : which;
+}
+
+function fileLabel(now: Now): string {
+  const { state } = now;
   if (!state) return "File it";
+  const at = yesFor(now);
+  if (at !== null) return `Yes to ${at + 1} of ${state.drafts.length}`;
   if (state.revises) return `Update #${state.revises.number}`;
   const left = state.drafts.length - state.filed.length;
   if (state.filed.length && left > 0) return `File the other ${left}`;
