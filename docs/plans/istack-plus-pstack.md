@@ -130,8 +130,8 @@ My call, on a call 2026-12-23: use pstack's verification, all of it. That means:
 - One fresh agent that didn't write the code then runs the change the way a user would, before against
   after, and posts PASS, PASS+NOTES or FAIL on the PR (pstack's shipping playbook). Passing CI is not a
   verdict.
-- A group of fresh agents tries to break it (`interrogate`, `swarm`) when a design is contested or
-  autopilot is on. I also agreed to the group for high-risk tickets.
+- A group of fresh agents tries to break it (`interrogate`, `swarm`) when a design is contested or the
+  ticket is high risk, whether or not autopilot is on.
 - A problem counts only if the agent ran something that shows it happening.
 - Each project gets a skill that starts, drives and checks its real app, kept up to date
   (`create-verification-skill`, `maintain-verification-skill`), and a decision log (`show-me-your-work`).
@@ -231,7 +231,7 @@ playbook and three principles would need about 900.
 - **8 Overnight:** pstack's run has no time or money limit and says a plateau is not a stop. Keep
   iStack's limits and its stop after two failed tries. Leave out the second-vendor log review.
 
-## Vision lines this would change (need my approval)
+## Vision lines this changed (approved 2026-12-23)
 - Non-goal "Duplex real-time voice in v1": Alfred would be a voice call.
 - Goal "Alfred: reframes every request, then grills": five kinds of job would skip the grilling.
 - "I approve the plan for medium and high risk": layer 3 asks for a plan only on high risk.
@@ -276,17 +276,24 @@ without being listed here.
 - *Files that set the limits and the risk rules* get the same lock as tests.
 - *Work saved as it goes*, and an agent that goes quiet is noticed.
 
-**Not taken; they go against something I chose, so they wait for me:**
-1. Send the group only to risky or contested tickets, not to everything while autopilot is on. Cheaper;
-   small overnight tickets get one check instead of several.
-2. Keep the comment-deleting agent to new comments that only repeat the code. About one line in six of
-   the engine is a comment, many giving safety reasons.
-3. Fill in the planning worksheet only when several agents write code.
-4. Let iStack undo a broken merge by itself at night even though the undo deletes that merge's new tests.
-   Needs a narrow exception to the lock on existing tests. Until then it prepares the undo and tells me.
-5. Agree expected test changes when I approve the ticket, so fewer wait for me in the morning.
-6. For how-it-looks work, offer to let me try it before it merges.
-7. After about 20 feature tickets, compare pstack's steps with a goal-only version.
+**Seven that went against something I chose. I answered each on a call, 2026-12-23:**
+1. The group checks only risky or contested tickets, autopilot or not. Everything else gets the one fresh
+   agent. *Yes.* This replaces "or autopilot is on" in layer 5.
+2. Limit the comment-deleting agent to new comments. *No: whatever pstack says*, so `no-comments` runs as
+   written.
+3. The planning worksheet only when several agents write code. *No, for the same reason:* pstack's way, on
+   every feature.
+4. iStack may undo a broken merge by itself, even though that removes the tests the merge added. *Yes*, only
+   as an exact undo of that one merge.
+5. My yes to a ticket covers the existing tests Alfred names as changing. *Yes*, exactly those; any other
+   still waits for me.
+6. How-it-looks work waits for me to try it before it merges. *No.*
+7. After about 20 feature tickets, compare pstack's steps with a goal-only version. *Yes*, with pstack's
+   Eval playbook.
+
+I also said yes to the vision edits and to new risk rules: merging, money limits, sign-in, secrets, deleting
+data and the checking agents are always high risk, only high risk needs a plan, and the old line that nothing
+merges by itself until January is gone. Agents run on GitHub's machines, on my Claude plan.
 
 ## Log
 - 2026-12-23: Layer 1 answered. The "don't do too much" rule added for every layer.
@@ -304,3 +311,4 @@ without being listed here.
 - 2026-12-23: My go, on a call at bedtime: build it overnight, with no daily money limit for this build.
   What layer 6 says always needs my yes still does.
 - 2026-12-23: Three reviews in. Suggestions sorted into taken and waiting for me.
+- 2026-12-23: Answered the seven open suggestions, and approved the vision edits and risk rules, on a call.
