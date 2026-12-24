@@ -705,3 +705,8 @@ change 4.2; those stay as built until their replacement is in.
   app behind #152's lock, and films it. My changes: a worker may write a real Playwright script, run behind that same lock; a missing
   browser never fails a run, its proof is inconclusive then. It found that on a Mac the fresh agent can't open any app today, and fixes
   that. "Try it" for a web app follows as a second pull request of 10.8.
+- 2026-12-24: The clean-up (5.6, 9.5) is with two fresh checkers. The newest pstack (the last part of 10.12) is built in the other
+  session as #163: iStack looks once a day, a fresh agent reads what changed, a clean one is used from the next run, an odd one waits
+  for the user. It gets its own fresh check.
+- 2026-12-24: The review page (#162) went back for one thing its tests found: in the Arcade look, why a ticket waits was out of sight. That
+  line now comes first on the page.
