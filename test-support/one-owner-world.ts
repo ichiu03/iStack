@@ -8,7 +8,6 @@ import { join } from "node:path";
 import { routingInput } from "../engine/src/conductor/route.ts";
 import { Runner } from "../engine/src/conductor/run.ts";
 import { Starts } from "../engine/src/conductor/starts.ts";
-import type { Gh } from "../engine/src/gh.ts";
 import { loadPrices } from "../engine/src/ledger/prices.ts";
 import { KEY, storeAt } from "./cant-do-world.ts";
 import type { Act } from "./fake-resuming-claude.ts";
