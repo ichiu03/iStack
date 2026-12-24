@@ -140,17 +140,16 @@ describe("why iStack hasn't merged one that passed everything", FLOW, () => {
   it("says what came of asking GitHub, and when it tries again", async () => {
     await reviewed("on");
     const one = async () => ours((await m.catchUp()).waiting);
-    const why = async () => (await one())?.not_merged;
+    const next = async () => ours((await m.catchUp()).ready)?.next;
     m.github.merge = async () => {
       throw new Error("Merge commits are not allowed on this repository.");
     };
     await m.merges.poll();
     const refused =
       /^iStack asked GitHub to merge it, but it didn't: this repository doesn't allow merge commits\. iStack tries again at \d+:\d\d\s[AP]M\.$/;
-    expect(await why()).toMatch(refused);
+    expect([await next(), await one()]).toEqual([expect.stringMatching(refused), undefined]);
     m.offline();
-    expect(await why()).toMatch(refused);
-    expect((await one())?.merging).toBe(false);
+    expect(await next()).toMatch(refused);
     m.online();
 
     // Looked at since, and held back for something else: that is why, not the refusal.
@@ -158,7 +157,7 @@ describe("why iStack hasn't merged one that passed everything", FLOW, () => {
     m.pass(5 * MINUTE);
     await m.merges.poll();
     m.github.view.isDraft = false;
-    expect(await why()).toBe("It passed everything: iStack merges it next.");
+    expect(await next()).toBe("It passed everything: iStack merges it next.");
 
     m.github.merge = async () => {
       throw Object.assign(new Error("Command failed: gh pr merge"), { killed: true });
@@ -166,9 +165,22 @@ describe("why iStack hasn't merged one that passed everything", FLOW, () => {
     m.pass(5 * MINUTE);
     await m.merges.poll();
     const pending = "iStack asked GitHub to merge it and is waiting for the answer.";
-    expect(await one()).toMatchObject({ not_merged: pending, merging: true });
+    expect([await next(), await one()]).toEqual([pending, undefined]);
     await m.set("off");
-    expect(await why()).toBe(pending); // turning it off doesn't take that back
+    expect(await next()).toBe(pending); // turning it off doesn't take that back
+  });
+
+  it("leaves one GitHub is still working out to iStack, unless iStack doesn't merge", async () => {
+    await reviewed("on");
+    m.github.view.mergeStateStatus = "UNKNOWN";
+    const report = async () => {
+      const { waiting, ready } = await m.catchUp();
+      return [ours(waiting)?.recommended, ours(ready)?.next];
+    };
+    const why = "GitHub is still working out whether it can merge.";
+    expect(await report()).toEqual([undefined, `Not merged: ${why}`]);
+    await m.set("off");
+    expect(await report()).toEqual([{ pick: "Don't merge it yet.", why }, undefined]);
   });
 });
 
@@ -188,7 +200,7 @@ describe("while automatic reviews are paused or off", FLOW, () => {
         why: expect.stringMatching(/reviews are paused \(no reviewer is named ghost .*Resume them/),
       },
     ]);
-    expect(report.summary).toMatch(/^automatic reviews paused; 1 waits for you;/i);
+    expect(report.summary).toMatch(/^1 waits for you \(1 held up\); automatic reviews paused;/);
     await m.see(report);
     m.pass(MINUTE);
     expect(await m.catchUp()).toMatchObject({ empty: true, waiting: [{ for: "resume" }] });
@@ -249,17 +261,19 @@ describe("what belongs in each list", FLOW, () => {
     });
     const at = m.w.inStore((store) => store.ticket(FAKE_REPO, 20)?.updated_at);
     const report = await m.catchUp();
-    expect(report.stopped).toMatchObject([{ number: 20, at }]);
+    const stops = report.waiting.filter((one) => one.for === "stopped");
+    expect(stops).toMatchObject([{ number: 20, at }]);
   });
 
   it("lists every kind of failed run, but not one that made a PR", async () => {
     m = await mergeWorld();
     const failed: RunOutcome[] = ["failed", "killed", "orphaned", "unstarted"];
-    another(20, (store) => {
-      for (const outcome of [...failed, "pr"] as RunOutcome[]) endRun(store, 20, outcome, outcome);
-    });
-    const { failed: listed } = await m.catchUp();
-    expect(listed.map(({ why }) => why)).toEqual(failed.map((one) => `Opus 5.5: ${one}`));
+    for (const [i, outcome] of ([...failed, "pr"] as RunOutcome[]).entries()) {
+      another(20 + i, (store) => endRun(store, 20 + i, outcome, outcome));
+    }
+    const { stuck, working } = await m.catchUp();
+    expect(stuck.map(({ why }) => why)).toEqual(failed.map((one) => `Opus 5.5: ${one}`));
+    expect(numbers(working)).toEqual([TICKET, 24]);
   });
 
   it("lists a PR closed by hand as neither the user's to check nor paused", async () => {
@@ -318,7 +332,7 @@ describe("what counts as having happened", FLOW, () => {
     expect((await m.catchUp()).empty).toBe(true);
 
     m.w.inStore((store) => endRun(store, 20, "unstarted", "it never ran"));
-    expect(await m.catchUp()).toMatchObject({ empty: false, failed: [{ number: 20 }] });
+    expect(await m.catchUp()).toMatchObject({ empty: false, stuck: [{ number: 20 }] });
     await seen();
     m.w.inStore((store) => store.setState(FAKE_REPO, 20, "awaiting_approval", m.now()));
     expect((await m.catchUp()).empty).toBe(false);
@@ -341,12 +355,12 @@ describe("what counts as having happened", FLOW, () => {
     });
     const store = openStore(m.w.file("conductor.db"));
     const one = await makeCatchUp(store, "requested", { ...deps, now: () => at });
-    expect(one).toMatchObject({ failed: [{ number: 20 }], stopped: [{ number: 20 }] });
+    expect(one).toMatchObject({ empty: false, waiting: [{ number: 20, for: "stopped" }] });
     store.seeCatchUp(FAKE_REPO, one.id, at.toISOString());
     const later = new Date(at.getTime() + MINUTE);
     const two = await makeCatchUp(store, "requested", { ...deps, now: () => later });
     store.close();
-    expect(two).toMatchObject({ empty: true, failed: [], stopped: [] });
+    expect(two).toMatchObject({ empty: true, stuck: [] });
   });
 
   it("doesn't matter when the user asks: an empty report then replaces an unread one", async () => {
@@ -364,25 +378,29 @@ describe("what counts as having happened", FLOW, () => {
 describe("its words", FLOW, () => {
   it("name agents, models and files plainly, also for a ticket whose route is gone", async () => {
     m = await mergeWorld();
-    another(20, (store) => {
-      const reason = "claude-code said claude-opus-5-5 broke at cwd:/private/tmp/z";
-      endRun(store, 20, "failed", reason);
-      const link = "https://github.com/owner/repo/private/x";
-      endRun(store, 20, "failed", `file:///Users/someone/x and ${link}, not src/home/a.ts`);
-      endRun(store, 20, "failed", `push refused: ${"x ".repeat(1990)}ghp_${"a".repeat(36)}`);
-      store.clearRoute(FAKE_REPO, 20);
+    const link = "https://github.com/owner/repo/private/x";
+    const reasons = [
+      "claude-code said claude-opus-5-5 broke at cwd:/private/tmp/z",
+      `file:///Users/someone/x and ${link}, not src/home/a.ts`,
+      `push refused: ${"x ".repeat(1990)}ghp_${"a".repeat(36)}`,
+    ];
+    for (const [i, reason] of reasons.entries()) {
+      another(20 + i, (store) => {
+        endRun(store, 20 + i, "failed", reason);
+        store.clearRoute(FAKE_REPO, 20 + i);
+      });
+    }
+    another(23, (store) => {
+      store.setRoute(FAKE_REPO, 23, route("claude-code/default failed at =/var/log/x"));
+      store.setState(FAKE_REPO, 23, "needs_user", m.now());
     });
-    another(21, (store) => {
-      store.setRoute(FAKE_REPO, 21, route("claude-code/default failed at =/var/log/x"));
-      store.setState(FAKE_REPO, 21, "needs_user", m.now());
-    });
-    const { failed, stopped } = await m.catchUp();
-    expect(failed.map(({ why }) => why)).toEqual([
+    const { stuck, waiting } = await m.catchUp();
+    expect(stuck.map(({ why }) => why)).toEqual([
       "Opus 5.5: Claude Code said Opus 5.5 broke at cwd:a local file",
       "Opus 5.5: a local file and https://github.com/owner/repo/private/x, not src/home/a.ts",
       "(hidden: it holds what looks like a GitHub token)",
     ]);
-    expect(stopped).toMatchObject([{ number: 21, why: "Opus 5.5 failed at =a local file" }]);
+    expect(waiting).toMatchObject([{ number: 23, why: "Opus 5.5 failed at =a local file" }]);
   });
 
   it("leave a ticket's own title alone, but for this Mac's home folder and secrets", async () => {
@@ -410,7 +428,7 @@ describe("its words", FLOW, () => {
     const check = async () => {
       const report = await m.catchUp("session_end");
       expect(report.stale).toMatch(settings);
-      expect(report.failed).toMatchObject([{ why: "Opus 5.5: Claude Code broke" }]);
+      expect(report.stuck).toMatchObject([{ why: "Opus 5.5: Claude Code broke" }]);
       expect(report.spent.daily_limit_usd).toBeNull();
       m.pass(MINUTE);
     };
