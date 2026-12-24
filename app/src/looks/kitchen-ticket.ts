@@ -16,6 +16,7 @@ import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
+import { toRough } from "./rough-parts.ts";
 import { CHECKS, checksBody, doneResults, SEE, seeBody } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
@@ -87,6 +88,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     toDrafts(ticket, act, "k-soft", "k-go"),
     drawFinished(ticket, act),
     tastePart(ticket.taste, act, "k-soft"),
+    ...toRough(ticket, act, "k-soft"),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),

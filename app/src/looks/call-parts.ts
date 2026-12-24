@@ -11,6 +11,7 @@ import {
 } from "../window/view.ts";
 import { onEnter } from "./alfred-parts.ts";
 import { reportedList } from "./problem-parts.ts";
+import { madeList } from "./rough-parts.ts";
 
 const NEXT = "Alfred reads it before he asks anything else, on this call or the next.";
 const YES = "To file these, say yes to each on the call. A yes button here comes later.";
@@ -51,6 +52,7 @@ const body = (call: CallView, act: Act, look: string): VNode => {
     passed.map((one) =>
       h("p", { key: one, class: "call-note", "data-testid": IDS.callPassed }, one),
     ),
+    madeList(call.made ?? [], act, look),
     reportedList(call, act, look),
   );
 };

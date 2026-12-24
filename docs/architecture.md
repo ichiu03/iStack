@@ -115,6 +115,11 @@ process calls the engine.
 - `engine/src/calls/`: what calls with Alfred in Claude Code have saved, for the window. `calls.ts` (the
   two routes' work), `checkouts.ts` (which folders on this Mac), `record.ts` (one drafts folder, as
   shown), `answers.ts` (what the user typed), `files.ts` (safe reads). See "Calls" below.
+- `engine/src/rough/`: rough versions and measurements Alfred has made. `rough.ts` (`Rough`: the watch and
+  what the user says to one), `rows.ts` (`rough_work`), `asked.ts` (what a call asks for), `make.ts` and
+  `prompt.ts` (one run of claude), `kept.ts` and `page.ts` (where they stay and the page to open),
+  `on-ticket.ts` (its line, and the builder's copy), `for-call.ts` (`rough.md`). What it has in common with
+  `problems/` is `alfred/by-itself.ts` (`ByItself`: work with nobody waiting on it) and `alfred/call-file.ts`.
 - `engine/src/problems/`: drafts made of what agents report. `problems.ts` (`Problems`: the watch, the
   money, and what the user says to a draft), `gather.ts` (which reports get one), `same.ts` (which are one
   problem), `write.ts` and `prompt.ts` (Alfred's run), `draft.ts` (his answer's checks, and the facts read
@@ -308,6 +313,8 @@ process calls the engine.
 - Drafts from agents (`GET /drafts`, `POST /drafts/file|drop|retry|seen`): `engine/src/problems/`, the
   skill's `agent-drafts.sh`, `app/src/window/core-problems.ts` in the card of `core-call.ts`; the looks
   share `looks/problem-parts.ts`.
+- Rough versions (`GET /rough`, `POST /rough/seen|stop|again|open`): `engine/src/rough/`, the skill's
+  `rough.sh`, `app/src/window/core-rough.ts` in the same card; the looks share `looks/rough-parts.ts`.
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
   runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
   When it finishes, `.github/workflows/test-guard.yml` runs from the default branch on
@@ -648,7 +655,7 @@ process calls the engine.
   Watched like a conductor run: live dollars from the stream, stopped at its time or dollar cap
   (SIGTERM to its tree, SIGKILL after 10 s). When claude ends, before anything is read or graded,
   the conductor's sweep (`sweep` in `claude-adapter.ts`) kills its tree and any process with a file open in
-  its clone, outbox or temp folders (lsof, asked again by pid for the paths), so a daemon it left
+  its clone, outbox or temp folders (`holders.ts`), so a daemon it left
   can't change what is graded.
   Known gap: a daemon that leaves those folders and closes every file in them survives on macOS; on
   Linux each command's processes end with its sandbox. An
@@ -891,6 +898,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - `saved_work` and `spotted` (`kept-rows.ts`, made when missing), keyed by the attempt: whether the
   work of a run that handed in no PR is saved, why some of it isn't, and whether it is `further` than what the run started from; and the other problems a run
   listed (`title`, `body`), for draft tickets.
+- `rough_work` (`rough/rows.ts`, made when missing), one per rough version or measurement, for good.
 - `problem_drafts` (`problems/rows.ts`, made when missing), one per problem a run reported, keyed by the
   attempt and `n`, its place on the run's list (0: what is wrong with the ticket itself): the agent's
   words, Alfred's draft, its `state`, whether the user has seen that a ticket covers it, how often iStack
@@ -1313,10 +1321,12 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - The PR: the worker commits on its branch and writes the PR's title and body to its outbox
   (`pr-title.txt`, `pr-body.md`). When the run ends the engine first kills what it left: the
   recorded process tree, then any process with a file open under the clone or temp folders
-  (`lsof +D`; best effort), each passed only if it is still a real folder at its path (not a
-  link, which could name `/`), and acting only on lsof's own answer (exit 0 or 1, never a
-  timeout's partial output, nor if a folder stopped being real while lsof ran). `+D` matches by
-  device and inode, and Linux gives a deleted file's inode to the next new file, so it can list a
+  (`holders.ts`; best effort), each passed only if it is still a real folder at its path (not a
+  link, which could name `/`); if one stops being real during the look, the answer is dropped. On Linux it reads the
+  links and maps in `/proc` itself and never starts lsof: lsof reads `/proc/<pid>/fdinfo` of every
+  process of the user, which can abort any running Node program (libuv 1.52, in Node 26; the head of
+  `holders.ts` says how), as it did test workers in CI. On macOS it asks lsof (`+D`), and acts only on its own answer (exit 0
+  or 1, never a timeout's partial output). `+D` matches by device and inode, so it can list a
   process with nothing there: only one that lsof, asked again by pid, names a path under a folder
   for is killed. After a clean exit (code 0, no error result, not stopped), in this
   order, one run per mirror at a time:
@@ -2637,6 +2647,44 @@ through Alfred on its ticket, or on GitHub once it is filed.
   `agent-drafts.sh` prints them with iStack closed. What the user says to one goes through the engine's
   routes, so it is done in one place.
 
+## Rough versions
+When words can't settle a question, Alfred has a rough version made (a page to look at) or something
+measured (`Rough`, `engine/src/rough/rough.ts`). It runs in the engine and never in a call's session, so a
+call that ends changes nothing.
+- **Asking.** On a call `rough.sh` leaves one small file in `~/.istack/rough-asked/` and is done; the engine
+  takes it at its next look, a second apart, or when iStack is next opened. The file says which repos the
+  call's copy is of, by its remotes. One for another repo than iStack is on stays, and the script, the window
+  and `rough.md` say so until iStack is on that one. The script refuses what is too long to keep whole
+  (20,000 characters), and more than 20 waiting. The engine reads and removes only plain files there, and
+  nothing when the folder is a link. In the window Alfred asks beside
+  his question (`rough` in his answer). Either way it is a row in `rough_work`, made one at a time.
+- **Making.** One run of claude in a scratch folder, on pstack's own prototype playbook, whole, with what
+  differs here said first. It has a worker's sandbox with no network host at all, no web tools, no login but
+  Claude's own, and a copy of the default branch beside it that it can't write. It runs only `node`. With
+  the sandbox off nothing is made. The user's words reach it on stdin and are kept in no file it leaves.
+- **Money and time.** `ROUGH_LIMITS` is 15 minutes and $3 each time he is set to one; each is an
+  `alfred_runs` row, so it counts toward the daily limit, and waits when that is reached.
+- **Nothing left running.** Each of claude's commands is in a process group of its own, so at any end
+  `toItsEnd` (`conductor/claude-adapter.ts`, shared with the review's check) ends all it started and what is
+  still at work in its folders. A stop keeps the row's pid and folders until that is done: the engine that is
+  at it does it, or the next one when that has died, before it takes any new ask.
+- **Never lost.** What iStack's closing, its death or this Mac's sleep cut off is made again from the start
+  by itself, once; the second time it is `failed`, with why, for the user to try again or let go. A sleep is
+  seen by the clock having gone on a minute between two looks. A failure that cost nothing is tried again
+  every 5 minutes, 12 times. Whatever ends it, the row says so until the user has heard.
+- **Kept.** `~/.istack/rough/<id>/`, on this Mac only: plain files, 40 of them and 2 MB at most. The user
+  opens `open.html`, which holds the page in a sandboxed frame under a CSP that allows only what is written
+  in it, so it reaches no network, file or other page. It opens only at a press, or at their word on a call.
+- **On the ticket.** One line in its Why (`ticketLine`): the id, that it is to learn from and not to copy, and
+  what it showed, in words that stand alone and passed the checks for secrets and paths. The engine adds it to
+  a draft made in the window. On a call Alfred copies it from `rough.md`, and `file-drafts.sh` says so when a
+  draft lacks it. A ticket that names one to look at has a button for it.
+- **For the builder.** A run on this Mac gets a copy it can only read, beside its playbooks, and its brief says
+  to learn from it, copy nothing and quote nothing (`forRun`). It never leaves the Mac, so a ticket that names
+  one isn't sent to the cloud (`macNeed`). A measurement is only its line.
+- **Told once.** In the card of what the calls saved, on the next call (`rough.md`, printed with iStack
+  closed too), and in the catch-up when it ended unheard. Seen in one, it is gone from the others.
+
 ## Invariants and boundaries
 - The engine's one write in the user's own copy of the repo is a call's `answers.md` (Calls).
 - Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the
@@ -2652,10 +2700,13 @@ through Alfred on its ticket, or on GitHub once it is filed.
   (`Merges`), or its own exact undo of one of those (`Undos`). It never pushes to it, and never by force
   to any branch but a run's own fix, with a lease.
 - The engine owns state; the app never reads or writes the settings file itself.
+- A board shows each ticket as it stood at one moment: `readBoard` reads all the store has of it without
+  waiting for anything in between, and its files after that.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
   and no new windows; it reaches the engine only through `window.istack` and the main process.
-  The exceptions open in the user's browser: a link to a GitHub issue
+  The exceptions open in the user's browser: a rough version's page on this Mac, whose path the engine
+  gives the main process by its id, a link to a GitHub issue
   (`https://github.com/<owner>/<name>/issues/<n>`, exactly, by `isIssueUrl` in
   `app/src/issue-link.ts`), the page of the last board's repo (exactly, by `isRepoPage` in
   `app/src/evidence-links.ts`), and a pull request of the last board or catch-up
