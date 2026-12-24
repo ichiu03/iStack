@@ -681,3 +681,7 @@ change 4.2; those stay as built until their replacement is in.
   Fixed (#158), with a check on the real Claude Code that GitHub's Macs run too. #157 itself has no blocker; eleven points went back.
 - 2026-12-24: #143 is in (8.4): any change to a test or to what checks code waits for your label and shows each changed line, and
   nothing merges by itself while a required check is switched off. 48 of 75 pieces are in.
+- 2026-12-24: The group (#150: 7.5) came back from its third check with close variants still open: disputes could go round without end,
+  and a one-line commit got a disputed finding past with one checker. So its rules get simpler (decided without you): a dispute is a
+  file the agent hands in, not a line looked for in text; the group settles one dispute, and a dispute with the group goes to you; one
+  checker after a small fix only when nothing else happened in between.
