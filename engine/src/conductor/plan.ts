@@ -3,6 +3,7 @@
 // is to do is worked out here alone, from the store, inside the transaction that acts on it. See
 // docs/architecture.md, "High risk: a plan first".
 import type { PlanView, RoutedTicket, RunOutcome, TicketKey, TicketState } from "../api.ts";
+import { plainWhy } from "./last-try.ts";
 import type { Plan } from "./plan-rows.ts";
 import type { TicketStore } from "./store.ts";
 import { queuedTastes } from "./taste.ts";
@@ -85,12 +86,20 @@ function viewStep(store: TicketStore, ticket: RoutedTicket, okayed: boolean): Pl
   return okayed ? "okayed" : "waits";
 }
 
+/** Why the run that handed in the plan was stopped before it ended, for the user to read; none for one that wasn't. */
+function cutShort(store: TicketStore, { repo, number }: TicketKey, { attempt }: Plan) {
+  const run = store.attempts(repo, number).find((one) => one.attempt === attempt);
+  if (!run?.reason) return {};
+  return { cut_short: plainWhy(run.reason) ?? "Something went wrong while it was working." };
+}
+
 /** The plan as the user reads it, with whose it is. */
 function shownPlan(store: TicketStore, ticket: TicketKey, plan: Plan | undefined) {
   if (!plan?.same) return { words: null, asked: null, ...(plan && { changed: true as const }) };
   const { words, asked, thrownAway, attempt } = plan;
   const by = store.agentName({ ...ticket, attempt });
-  return { words, asked, ...(thrownAway && { thrown_away: true as const }), ...(by && { by }) };
+  const flags = { ...(thrownAway && { thrown_away: true as const }), ...(by && { by }) };
+  return { words, asked, ...cutShort(store, ticket, plan), ...flags };
 }
 
 /** Where a waiting, queued or running ticket stands with its plan; none for one that needs none. */

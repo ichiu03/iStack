@@ -1429,8 +1429,9 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   (`about_usd`): the agent could have written that file.
 - Falling back: what isn't ready (above), a parcel too big, or a clear refusal of the parcel or the first ask (no
   such workflow, no login, inputs it won't take) undoes the claim, so no
-  try is used up, and the ticket starts on the Mac. `cloud_refusals` keeps it there, and says why on the
-  ticket (`not_cloud`), until the user's next yes. So does a job that can't open its parcel, since `CLOUD_JOB_KEY`
+  try is used up, and the ticket starts on the Mac. What the claim was for goes with it (`dropRun`: its rows in
+  `plans` and `taste_runs`), as the next claim has its number. `cloud_refusals` keeps it there, and says why on the
+  ticket (`not_cloud`), until the user's next yes, a pick of another answer included. So does a job that can't open its parcel, since `CLOUD_JOB_KEY`
   isn't the other half of `cloud_key` or the two are of different versions: it starts no agent, and hands back which
   of the two it was (`unopened`), sealed as a result is.
 - Trust: a conversation that comes back is the agent's to write, and a later run on the Mac may go on with it.
@@ -1445,7 +1446,9 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   another ticket and restart rule holds for it, and a claim happens once.
 - The yes (`yeses`): kept as the user approves, with the ticket's title and labels then and its last run.
   Gone once they undo it or press Stop (at the press), and whenever the ticket goes to `needs_user`, `new`
-  or `merged`. An approval that is undone before its run brings back what `yes_again` said (`waited`). A
+  or `merged`. An approval that is undone before its run brings back what `yes_again` said (`waited`). A pick
+  of another answer is a yes to that alone: the one before it is kept aside (`yeses_before_picks`), and
+  stands again if the pick is undone or let go, unless the user has said yes in between. A
   next try needs a new one, which `yes_again` explains, when:
   - the ticket's title, text or labels changed since, its issue isn't open for work, or its agent or
     model is no longer there. Looked at as it is queued and again, on GitHub's newest facts, at the claim;
@@ -1467,7 +1470,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - Stop (`stopTicket`) looks at the ticket and takes back its yes in one transaction, queued next try
   included, so another engine that ends the run in between leaves nothing queued.
 - Tries: a failed try is a failed run, or a run whose own commits CI or its review sent back, once a run
-  at most (`failedTries`). What is no failed try goes on too, up to that cap: `orphaned`, `unstarted`, `outside`,
+  at most (`failedTries`). They and the rounds of fixes count from the newest run that changed the PR to an answer
+  the user picked, if any (`SINCE_PICK`), as the work had passed before it. What is no failed try goes on too, up to that cap: `orphaned`, `unstarted`, `outside`,
   `superseded`, a crash, `killed` with new work saved, and a clash (`clashes`: a `fix` on a PR whose same run had a
   `ship` before, so what came into its branch since broke it). After `unstarted` or `outside` the next
   start waits 10 minutes, then 1 hour, then 5.
@@ -1510,7 +1514,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 
 ## High risk: a plan first
 - A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,
-  noted by `prWaits` as a fix is judged). Its first run plans; it builds once the user okays that plan. Low and medium risk
+  noted by `prWaits` as a fix is judged, and again by `launch` before any fix of a PR whose CI hasn't passed starts,
+  one the user said yes to as well; the start waits while GitHub can't say). Its first run plans; it builds once the user okays that plan. Low and medium risk
   start as ever. `planStep` (`plan.ts`) says what a ticket's next run may do, `plan`, `okay` or `build`, from
   the store and inside the transaction that acts on it, so a restart or two engines agree.
 - The run that plans: it has a row in `plans` from its claim on, its brief (`brief-plan.ts`) asks
@@ -1521,7 +1526,9 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   restart in the middle of a plan, whether it left any isn't known: none is pushed then either.
 - It is stopped at a plan's budget (`PLAN`, $3 and 15 minutes: the row holds what comes to that once the hard
   multiplier is added), or the ticket's where that is smaller, and counts toward the day like any
-  run's (`nextBudget`). Its outcome is `planned`, or `unplanned` when it handed in none; neither is a try.
+  run's (`nextBudget`). Its outcome is `planned`, or `unplanned` when it handed in none; neither is a try. One
+  stopped after it wrote its plan keeps why as its reason, and the plan is shown with that (`cut_short`), as there
+  may have been more to come.
 - The okay is the ticket's Approve: the route's version covers the plan (`planPart`), and its row in `plans`
   keeps the ticket's title, text and labels as they were. Another plan, another text or a raised risk needs
   another okay. A change the user asks for (`POST /conductor/plan-change`) queues the same agent, which goes on with
@@ -1529,7 +1536,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   user's own changes in its brief.
 - **Autopilot** (8.6) has one place to skip the wait: `afterPlan`, where a plan starts to wait.
 - What the agent wrote is shown as its own words (`agent-words.ts`): no markup, path, login or
-  address, and nothing of a file that holds what looks like a secret. Every line with a word in it is there,
+  address, and nothing of a file that holds what looks like a secret, looked for in the file and again in the
+  words it leaves, as markup can break a key up. Every line with a word in it is there,
   whatever its markup, under the part it was written in. When the parts still leave something out (code, a
   comment, a picture, what is too long), the plan says so and has the whole text to open (`PlanWords.whole`).
 
@@ -1548,7 +1556,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     same checks and the same yes to merge.
   - When the PR ends in commits iStack didn't make (`others_heads`, noted by the watch and at the press), the
     window says so beside the answers; picking one is then the yes to build on them.
-  - Merged: nothing there changes. Alfred holds a draft of a new ticket (`tasteDraft`, no model call), filed
+  - Merged: nothing there changes. The ticket is settled as merged first, so an earlier pick that waits never
+    starts. Alfred holds a draft of a new ticket (`tasteDraft`, no model call), filed
     only on the user's yes; 409 while he is on another request.
 - A pick that can't be made (the run failed, was stopped, its agent found a problem, or the PR merged first)
   leaves the finished work as it was, in review, and is marked `missed`, with why beside the question. It is

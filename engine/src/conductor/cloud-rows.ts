@@ -45,7 +45,10 @@ export interface CloudStore {
    * only one goes on with it.
    */
   takeOver(run: Attempt, owner: Owner): boolean;
-  /** Removes a run that never started anywhere, as if it hadn't been claimed; false when it has ended. */
+  /**
+   * Removes a run that never started anywhere, with what it was for, as if it hadn't been claimed; false when
+   * it has ended. Call it in a transaction.
+   */
   dropRun(run: AttemptOf): boolean;
   /** Keeps the ticket on the Mac, and why, until `allowCloud`. */
   refuseCloud(ticket: TicketKey, why: string): void;
@@ -74,8 +77,12 @@ export function cloudStore(db: DatabaseSync): CloudStore {
     `UPDATE attempts SET owner_pid = :pid, owner_started = :started
       WHERE ${run} AND ended_at IS NULL AND owner_pid = :was_pid AND owner_started = :was_started`,
   );
-  const dropRun = db.prepare(`DELETE FROM attempts WHERE ${run} AND ended_at IS NULL`);
-  const dropCloud = db.prepare(`DELETE FROM cloud_runs WHERE ${run}`);
+  const dropRun = db.prepare(`DELETE FROM attempts WHERE ${run}`);
+  const isOpen = db.prepare(`SELECT 1 FROM attempts WHERE ${run} AND ended_at IS NULL`);
+  // What says a run is for a plan or a pick, which the next one with its number may not be.
+  const dropNotes = ["cloud_runs", "plans", "taste_runs"].map((table) =>
+    db.prepare(`DELETE FROM ${table} WHERE ${run}`),
+  );
   const refuse = db.prepare("INSERT OR REPLACE INTO cloud_refusals VALUES (:repo, :number, :why)");
   const refusal = db.prepare(`SELECT why FROM cloud_refusals WHERE ${ticket}`);
   const allow = db.prepare(`DELETE FROM cloud_refusals WHERE ${ticket}`);
@@ -106,8 +113,8 @@ export function cloudStore(db: DatabaseSync): CloudStore {
       return take.run({ ...key(of), ...was, pid, started }).changes === 1;
     },
     dropRun(of) {
-      if (dropRun.run(key(of)).changes === 0) return false;
-      dropCloud.run(key(of));
+      if (!isOpen.get(key(of))) return false;
+      for (const drop of [...dropNotes, dropRun]) drop.run(key(of));
       return true;
     },
     refuseCloud: (of, why) => refuse.run({ ...only(of), why }),
