@@ -27,7 +27,8 @@ for (const look of LOOKS) {
       const today = new Date().toISOString();
       const s = await open({
         ...{ look, issues: TICKETS, reviews: false },
-        seed: (store) => void store.startAlfredRun("earlier", 200, today),
+        seed: (store) =>
+          store.endAlfredRun(store.startAlfredRun("earlier", 200, today), 200, today),
       });
       await s.page.emulateMedia({ reducedMotion: "reduce" });
       await s.w.plan({ 21: ["held-pr"] }); // it keeps working until told to go on
