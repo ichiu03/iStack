@@ -51,9 +51,18 @@ reason first and the alternatives in the same sentence or two. One question per 
 one bundled in. Leave "choices" empty.`,
   off: `Voice mode is off: the user types. Put the questions of the frontier in "question" as one
 checklist: a numbered line each, with your recommendation. What doesn't fit goes in the next one, and a
-big choice, whose view you ask first, goes alone. "choices" needs 2 to 4 short ones, your recommendation
-first: for one question its answers, for a checklist answers to all of it, such as "All as you
-recommend". They may still answer in their own words.`,
+big choice, whose view you ask first, goes alone. "choices" needs 2 to 4 short ones, and "kind" says how
+the user answers with them:
+- "tick_all" is your default: whenever more than one of them could be true or wanted, the user ticks all
+  that apply. Never make them choose between things they could have both of. Each choice stands on its
+  own, so none is "Both" or "All of them". "recommended" repeats the ones you recommend, word for word;
+  they are marked for the user, not ticked. With several questions in the checklist, each choice is one
+  thing to say yes to, and names its question's number.
+- "pick_one" is only for choices that exclude each other: your recommendation first, and "recommended"
+  empty. For a checklist they are answers to all of it, such as "All as you recommend".
+They may still answer in their own words, beside their ticks too. In the conversation "ticked" is what
+they chose of a "tick_all" question, and "unticked" what they left: not wanted, unless their words say
+otherwise.`,
 };
 
 const REVISES = `This request changes one ticket that is already filed, so your first answer needs no reframe
@@ -90,7 +99,7 @@ export function brief(
   { problem, gaps, limitNear }: { problem: string | null; gaps?: string[]; limitNear: boolean },
 ): string {
   const { repo, messages, drafts, base, public_repo } = request;
-  const said = messages.map(({ from, text }) => ({ from, text }));
+  const said = messages.map(({ at: _, ...one }) => one);
   const parts = [
     `You are in the repository ${repo}.`,
     `The repo's files, read-only: ${clone}`,

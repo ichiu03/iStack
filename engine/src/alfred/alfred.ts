@@ -10,7 +10,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AlfredState, TicketKey } from "../api.ts";
 import { workerEnv } from "../conductor/claude-worker.ts";
-import { dayStart, type Owner } from "../conductor/dispatch.ts";
+import { moneyLimit, type Owner, type StartLimits, startLimits } from "../conductor/dispatch.ts";
 import { stopLeft } from "../conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "../conductor/route.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
@@ -18,15 +18,14 @@ import { findSecret } from "../conductor/secrets.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
 import { fetchIssue, UNRESOLVABLE } from "../conductor/sync.ts";
 import { forRepo, type Gh, ghPath } from "../gh.ts";
-import { readRunLimits } from "../registry.ts";
 import { type Ask, askClaude } from "../review/claude.ts";
 import { copyBranch, tipOf } from "../review/clone.ts";
 import { ReviewFailure } from "../review/port.ts";
 import { readVoice } from "../settings.ts";
 import {
-  ANSWER_SCHEMA,
   type Answer,
   type AnswerTerms,
+  answerSchema,
   CAPS,
   clean,
   place,
@@ -59,6 +58,7 @@ import {
 import type { AlfredRequest, Base, Draft, Labels } from "./rows.ts";
 import { readRules } from "./rules.ts";
 import { listener } from "./speaking.ts";
+import { tickedIn, ticksOn } from "./ticks.ts";
 import { claudeFailure, dollars, log, orSay, Shown, scriptFailure, wordsOf } from "./words.ts";
 
 export const ALFRED_MODEL = "claude-opus-5-5";
@@ -263,12 +263,13 @@ export class Alfred {
   /** The user's words: a new request, one more try at one that failed, an answer, or a change. */
   async send(body: Body): Promise<AlfredState> {
     await this.start();
+    const ticked = tickedIn(body);
     const [text, id, question] = [
-      words(body),
+      ticked?.length && !body.text ? "" : words(body),
       optional(body, "request"),
       optional(body, "question"),
     ];
-    return this.#listen(text, (current, store) => {
+    return this.#listen({ text, ticked }, (current, store) => {
       if (id === undefined) return this.#fresh(current, null);
       if (current?.id !== id) throw new Refusal(409, "that isn't Alfred's current request");
       if (current.phase === "failed" && question === undefined) return this.#again(current, store);
@@ -281,7 +282,7 @@ export class Alfred {
   /** The user's change to a ticket sent back to them. */
   async revise({ number }: TicketKey, body: Body): Promise<AlfredState> {
     await this.start();
-    return this.#listen(words(body), (current, store) => {
+    return this.#listen({ text: words(body) }, (current, store) => {
       this.#sentBack(store, number);
       return this.#fresh(current, number);
     });
@@ -326,15 +327,16 @@ export class Alfred {
 
   /** Adds the user's words to the request `pick` answers, and has Alfred think about it. */
   async #listen(
-    text: string,
+    { text, ticked }: { text: string; ticked?: string[] | undefined },
     pick: (current: AlfredRequest | undefined, store: TicketStore) => AlfredRequest,
   ): Promise<AlfredState> {
-    const cap = await this.#cap();
+    const day = await startLimits(this.#deps);
     const request = await this.#claim((store, current) => {
       const picked = pick(current, store);
-      this.#afford(store, picked, cap);
+      this.#afford(store, picked, day);
       const at = this.#now().toISOString();
-      const messages = [...picked.messages, { from: "user" as const, text, at }];
+      const ticks = ticksOn(picked.question, ticked);
+      const messages = [...picked.messages, { from: "user" as const, text, at, ...ticks }];
       return { ...picked, phase: "thinking", question: null, error: null, messages };
     });
     if (request) {
@@ -498,19 +500,20 @@ export class Alfred {
     return { started, noted: () => Promise.all(noting) };
   }
 
-  #cap = async () => (await readRunLimits(this.#deps.registryFile)).daily_cap_usd;
-
   /** The dollars the request has left, or a `Refusal` when it, or the day, can't take more. */
-  #afford(store: TicketStore, { id, ms }: AlfredRequest, cap: number): number {
+  #afford(store: TicketStore, { id, ms }: AlfredRequest, day: StartLimits): number {
     const { usd, ms: most } = this.#limits;
     const left = usd - store.alfredSpend(id).charged;
     if (left < LEAST_USD || ms >= most) throw new Refusal(409, this.#usedUp());
-    const spent = store.spentSince(dayStart(this.#now()));
-    if (spent + left > cap) {
-      const today = `${dollars(spent)} of today's ${dollars(cap)} limit is spent`;
-      throw new Refusal(409, `${today}, and Alfred may need ${dollars(left)}: try again tomorrow`);
-    }
-    return left;
+    const over = moneyLimit(store, left, day, this.#now());
+    if (!over) return left;
+    const { spent, held, cap } = over;
+    const today = `${dollars(spent + held)} of today's ${dollars(cap)} limit is spent`;
+    const [aside, sooner] = held
+      ? [" or set aside for work going on", "once some of it ends, or "]
+      : ["", ""];
+    const needs = `Alfred may need ${dollars(left)}: try again ${sooner}tomorrow`;
+    throw new Refusal(409, `${today}${aside}, and ${needs}`);
   }
 
   #usedUp(): string {
@@ -775,7 +778,11 @@ export class Alfred {
     this.#speaking.delete(work); // what he said in an answer that couldn't be used
     const show = (words: string) => this.#speaking.set(work, words);
     return this.#claude(request, run, this.#limits.usd, (usd) => ({
-      ...{ clone, schema: ANSWER_SCHEMA, system: systemPrompt(run.rules, { voice, revises }) },
+      ...{
+        clone,
+        schema: answerSchema(voice),
+        system: systemPrompt(run.rules, { voice, revises }),
+      },
       stdin: brief(request, clone, { ...about, limitNear: this.#limitNear(request, usd) }),
       heard: listener(folders, show),
     }));
@@ -792,13 +799,13 @@ export class Alfred {
     ask: (usd: number) => Pick<Ask, "clone" | "schema" | "system" | "stdin" | "heard">,
   ): Promise<unknown> {
     const work = request.work as string;
-    const cap = await this.#cap();
+    const day = await startLimits(this.#deps);
     const cwd = join(dir, "desk"); // empty: nothing there loads as instructions
     await mkdir(cwd, { recursive: true, mode: 0o700 });
     signal.throwIfAborted();
     const at = () => this.#now().toISOString();
     const { usd, id } = this.#transact((store) => {
-      const usd = Math.min(most, this.#afford(store, request, cap));
+      const usd = Math.min(most, this.#afford(store, request, day));
       return { usd, id: store.startAlfredRun(request.id, usd, at()) };
     });
     let cost: number | null = null;

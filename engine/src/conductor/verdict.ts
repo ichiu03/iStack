@@ -5,7 +5,7 @@ import type { ReviewsState, ReviewView, RoutedTicket, Ticket, TicketKey } from "
 import { readReviewSettings } from "../registry.ts";
 import { plain } from "../review/plain.ts";
 import type { ReviewResult } from "../review/result.ts";
-import { dayStart } from "./dispatch.ts";
+import { moneyLimit } from "./dispatch.ts";
 import type { NewReview, Review } from "./review-rows.ts";
 import { decideRoute, type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
@@ -74,6 +74,8 @@ export function applyVerdict(
 export interface ClaimTerms {
   usd: number;
   cap: number | null;
+  /** `hard_multiplier`: a run going on counts at its budget times this. */
+  hard: number;
   unpaused?: boolean;
   /** The names agents go by (NamesSetting), for a reviewer; none when no agent reviews. */
   names?: readonly string[];
@@ -83,13 +85,13 @@ export interface ClaimTerms {
  * Claims the review of a ticket's PR at a head, in one write transaction, so two engines never
  * review one ticket at once: the ticket is in review, nothing reviews it now, and this head has no
  * verdict that stands. Its whole budget, `usd`, counts toward the day's dollars from here on, so
- * reviews running at once see each other; one that would pass the daily `cap` (null for none) waits,
- * and one with `unpaused` set isn't claimed while reviews are paused.
+ * reviews and runs going on at once see each other; one that would pass the daily `cap` (null while
+ * the user has it off) waits, and one with `unpaused` set isn't claimed while reviews are paused.
  */
 export function claimReview(
   store: TicketStore,
   review: NewReview,
-  { usd, cap, unpaused, names = [] }: ClaimTerms,
+  { usd, cap, hard, unpaused, names = [] }: ClaimTerms,
   now: Date,
 ): "claimed" | "busy" | "capped" {
   const { repo, number } = review;
@@ -99,7 +101,7 @@ export function claimReview(
     const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
     if (store.ticket(repo, number)?.state !== "in_review" || judged || open) return "busy";
     if (unpaused && store.reviewPause(repo) !== undefined) return "busy";
-    if (cap !== null && store.spentSince(dayStart(now)) + usd > cap) return "capped";
+    if (moneyLimit(store, usd, { daily_cap_usd: cap, hard_multiplier: hard }, now)) return "capped";
     store.startReview(review, usd);
     store.nameAgent(review, names);
     return "claimed";

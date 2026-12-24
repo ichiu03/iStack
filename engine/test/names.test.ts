@@ -214,7 +214,7 @@ describe("a run's name", () => {
       const by = { adapter: "claude", owner_pid: process.pid, owner_started: "now" };
       return w.inStore((store) => {
         store.setState(FAKE_REPO, number, "in_review", now);
-        const terms = { usd: 1, cap: null, names: ["Zed"] };
+        const terms = { usd: 1, cap: null, hard: 1, names: ["Zed"] };
         const row = { ...of, ...by, started_at: now.toISOString() };
         expect(claimReview(store, row, terms, now)).toBe("claimed");
         return store.agentName(of);
