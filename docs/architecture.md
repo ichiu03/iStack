@@ -264,8 +264,8 @@ process calls the engine.
   `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
-  `.ignore`, Biome config and `tsconfig*.json`, in any folder, since the nearest one counts;
-  `REVIEW.md`, `CLAUDE.md`, `.mcp.json` and `.claude/`; pnpm's `pnpm-workspace.yaml`, `.npmrc` and `.pnpmfile.cjs`, any script in `ci/` outside
+  `.ignore`, Biome config, `tsconfig*.json` and `jsconfig*.json`, in any folder, since the nearest one counts;
+  `REVIEW.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and `.claude/`; pnpm's `pnpm-workspace.yaml`, `.npmrc` and `.pnpmfile.cjs`, any script in `ci/` outside
   `ci/test/`, and anything under a `node_modules/`, which a script beside it would load first), and
   a path that would take a protected one's place on a Mac's
   disk: one that differs only in case, or any that isn't plain ASCII (a long s is an s there).
@@ -340,9 +340,11 @@ process calls the engine.
     - A test whose file can't load on the old code, when it noticed no break.
   - Known limits, for the reviewer: a PR with no tests; a test written to tell the copies apart; one
     that only reads source text for a new word; a PR called a refactor that isn't; tests left
-    uncompared when time runs out; inline silencers (`biome-ignore`, `@ts-nocheck`, `jscpd:ignore`);
+    uncompared when time runs out; weak tests of a new export reached only through `import * as`; inline silencers (`biome-ignore`, `@ts-nocheck`, `jscpd:ignore`);
     `pnpm-lock.yaml` and `run.ts`, above; and attacks on the check's own processes and files, since the
-    tests run as the same user.
+    tests run as the same user. And honest tests it can turn red, for a person to decide: in a PR of
+    only tests or a refactor, integration tests that reach hundreds of breaks, of which it tries 25 each;
+    and a test that a new export answers `undefined`.
 - Attempt ledger: `engine/src/ledger/`, see below.
 - Golden set and its validation: `bench/golden/`, `engine/src/bench/`. Validation spends no model
   tokens: per case, a throwaway repo under the temp folder holding only the base and fix commits
