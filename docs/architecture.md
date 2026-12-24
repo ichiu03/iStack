@@ -43,8 +43,7 @@ process calls the engine.
   tables), `leftovers.ts` ("Clean up old leftovers"), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
   part on the two pstack skills every run follows), `public-text.ts` (a PR's text made public),
   `decision-log.ts` (a run's decision log: taken, checked and read), `decision-rows.ts` (its
-  `decision_logs` table),
-  `reviews.ts` (`Reviews`: the watch that has each in-review PR
+  `decision_logs` table), `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `again.ts` (a ticket's next try, last look, and when neither starts by itself),
   `again-rows.ts` (its `yeses`, `last_looks`, `resumed_runs`, `own_commits` and `left_conversations` tables), `conversations.ts` (where a
   ticket's conversation is kept), `brief-again.ts` (the brief of a run that goes on with one, and of a last
@@ -91,6 +90,9 @@ process calls the engine.
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
   `/alfred` skill's files), `leftovers.ts` (what a killed engine left), `speaking.ts` (his words
   while he writes them), `words.ts` (failures in plain words). See "Alfred" below.
+- `engine/src/calls/`: what calls with Alfred in Claude Code have saved, for the window. `calls.ts` (the
+  two routes' work), `checkouts.ts` (which folders on this Mac), `record.ts` (one drafts folder, as
+  shown), `answers.ts` (what the user typed), `files.ts` (safe reads). See "Calls" below.
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`) and its overall numbers (`results`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -267,6 +269,9 @@ process calls the engine.
     draw its fields, and share `looks/name-form.ts`.
 - Alfred's requests (`/alfred…`): `engine/src/alfred/`, `engine/src/server.ts`,
   `.claude/skills/alfred/`.
+- Calls on screen (`GET /calls`, `POST /calls/answer`): `engine/src/calls/`, the skill's
+  `typed-answers.sh`, `app/src/window/core-call.ts`; the looks share `looks/call-parts.ts` and its layout
+  in `app/static/base.css`.
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
   runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
   When it finishes, `.github/workflows/test-guard.yml` runs from the default branch on
@@ -978,7 +983,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
     ends, at what it cost. A run may still end past its budget by the message it was stopped in.
   - A cost that can't be learned makes no room: a run that ends with no transcript, or that used a
     model `prices.yaml` leaves out, counts at the total its agent reports, else at all it set aside. One
-    whose agent never started counts at nothing.
+    whose agent never started counts at nothing. A run taken over counts as known only what was seen above $0.
   - Today is what started since local midnight. The amounts set aside are never stored: `spentSince`
     and `heldSince` (`store.ts`) work them out from the rows, so a crash leaves none behind.
   - Switched off, no start waits for it. A ticket's own budgets of time and money hold either way. The
@@ -1329,14 +1334,17 @@ even a line nothing reads now, like the `effort=` an older version saved.
   another ticket and restart rule holds for it, and a claim happens once.
 - The yes (`yeses`): kept as the user approves, with the ticket's title and labels then and its last run.
   Gone once they undo it or press Stop (at the press), and whenever the ticket goes to `needs_user`, `new`
-  or `merged`. A next try needs a new one, which `yes_again` explains, when:
+  or `merged`. An approval that is undone before its run brings back what `yes_again` said (`waited`). A
+  next try needs a new one, which `yes_again` explains, when:
   - the ticket's title, text or labels changed since, its issue isn't open for work, or its agent or
     model is no longer there. Looked at as it is queued and again, on GitHub's newest facts, at the claim;
   - its PR waits for the user (`prWaits`, by merging by itself's own rules: their label, high or unknown
     risk, or what can't be undone). Looked at with the verdict, so the window says it at once, and again
     by `launch` before the claim, which never goes on without GitHub's answer;
   - the fix would go on top of commits iStack didn't put on the PR (`onOthers`, below);
-  - the PR holds what looks like a secret: at once, and with no last look, for someone must replace it;
+  - the PR holds what looks like a secret: at once, and with no last look, for someone must replace it.
+    However the run ended: the finding comes first in the reason its end is kept with (`withSecret`), so a
+    quit in the middle of the scan, or an engine that takes the run over, doesn't lose it;
   - it was cut short more than `MOST_CUT_SHORT` (3) times since that yes.
 - High risk and what can't be undone, with no PR yet: the one yes covers the next try too. It was given
   knowing the risk, and nothing leaves the clone without a PR. Once there is one, they wait as above.
@@ -1371,7 +1379,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - Going on with it: `claude --resume <file> --fork-session --session-id <the attempt's>`, so the kept copy
   isn't changed and the run's transcript is its own. All other flags are given again: Claude Code keeps
   only the system prompt, so the resumed brief says that the clone and paths have changed. It tells what is
-  new: how the runs since ended, the review or CI's error, what came into the default branch since that run
+  new: where its new decision log is, how the runs since ended, the review or CI's error, what came into the default branch since that run
   started, and what others put on the PR's branch since it pushed (`<log>.start.json` beside each log keeps
   the commits, a hash of the ticket and the ids of the messages it went on from).
 - The window is told whether a run remembers (`AgainView.same`) only once that is known: null in set-up.
@@ -1948,7 +1956,51 @@ even a line nothing reads now, like the `effort=` an older version saved.
   over, get that much more room at their end. The chip stands on a line of its own over long words
   (`data-over`) in a tall bar.
 
+## Calls
+A call with Alfred is a Claude Code session following the `/alfred` skill, by voice or not. The engine
+never talks to it and can't tell whether one is on: it reads the drafts folders the call saves
+(`.alfred/drafts/<date>-<slug>/`) each time the window asks, every second.
+- **Which folder.** The engine works from its own mirrors, and the packaged app has no copy of the repo,
+  so it can't know the user's. Every run of the skill's `typed-answers.sh`, the first as a call opens,
+  notes the copy it is in: one line in `~/.istack/call-checkout`, beside the settings file. The engine
+  only reads that. It uses the copy when a remote of it is the engine's repo, with the worktrees git
+  has noted in it (`.git/worktrees/*/gitdir`; it runs no git there), and otherwise the window says why
+  not. One copy is noted: calls in two separate clones show the last one's. The script covers the same
+  folders, the main copy's and every worktree's (`git worktree list`, so not one whose path has a line
+  break), so a call in one worktree gets what was typed for another; `--folders` lists them, for the call
+  to look for unfinished work in. It always reads the call's own copy too: one git has lost track of since
+  it was moved, or whose `.alfred` is a link, which the engine doesn't follow. An answer is taken once, by
+  whichever call does so first, so the skill has a call leave those of another copy unless it picked that
+  work up.
+- **Who owns which file.** The call owns `open.md`, the drafts, `filed.txt` and `taken.txt`; the engine
+  owns `answers.md` and writes nothing else. It only adds to it, one whole entry in one write at the end
+  of the file. An entry is read, by the engine and by the script, once its last line (`End <id>`) is in,
+  and the answer's lines are quoted, so no text can pass for an entry. A file caught half written shows
+  as far as it got until the next second's look.
+- **Never lost, never asked twice.** The skill has the call read what was typed as it opens and before
+  each question, put it on the ticket, take the question out of `open.md`, then mark it
+  (`typed-answers.sh --taken <id>`, a line in `taken.txt`). Until then the window shows it as waiting, with
+  no field, and the next call reads it. A call that drops in between reads it again. An answer to a
+  question the call has reworded or settled meanwhile is kept too, with the question as the user saw it,
+  and keeps its folder on show until it is taken, with nothing else left open there.
+- **What is shown** is plain text (`plain`), cut to 200 characters for a title and 500 for the rest, with
+  markdown's links reduced to their words. Links on disk are never followed (`lstat`, then `O_NOFOLLOW`),
+  and a file over 256 KB, a file or folder the engine has no permission for, a folder with over 200 files,
+  or a draft without a title is passed over with a sentence saying so. The newest 100 folders of each copy
+  are read, and 10 shown with the first 30 jobs, drafts and questions of a job; it says when there are more.
+- **On screen** it comes by itself, open if something was saved in the last day, and never takes focus.
+  Folded, it stays so until a call saves in a new folder. What the user is typing keeps its question on
+  show, and the part open, when the call drops it or is done with its whole folder. The last saved folder
+  comes first, but while something is typed and not sent each stays in its place and a new one goes last,
+  so another folder's save never changes its place in the list; more questions in a folder above it still
+  push it down. Once a folder is done with, the engine takes no answer for it, and the part says to say it
+  on the call. When the field with focus goes, focus goes to the part as a whole, where
+  no key says yes to a ticket.
+- **No yes here.** Filing is still one spoken yes per ticket, on the call; the window says so where a
+  button would be.
+
 ## Invariants and boundaries
+- The engine's one write in the user's own copy of the repo is a call's `answers.md` (Calls).
 - Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the
   attempt's branch; opened by the engine's login or the vendor's app, never with a token the
   worker can read; never for a stopped or failed run; no labels; its body closes only the run's

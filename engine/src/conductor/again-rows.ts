@@ -13,6 +13,7 @@ export const AGAIN_TABLES = `CREATE TABLE IF NOT EXISTS yeses (
     labels TEXT NOT NULL,
     after INTEGER NOT NULL,
     waits TEXT,
+    waited TEXT,
     PRIMARY KEY (repo, number),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT;
@@ -68,10 +69,15 @@ export interface LastLook {
 type AttemptOf = TicketKey & { attempt: number };
 
 export interface AgainStore {
-  /** Keeps the user's yes, to the ticket as the store has it now, in place of any before it. */
+  /**
+   * Keeps the user's yes, to the ticket as the store has it now, in place of any before it. Why that one
+   * no longer did is kept beside it (`waited`), for undoYes.
+   */
   keepYes(key: TicketKey): void;
   yes(repo: string, number: number): Yes | undefined;
   dropYes(key: TicketKey): void;
+  /** Takes back a yes no run has used: what the ticket waited for before it, if anything, stands again. */
+  undoYes(key: TicketKey): void;
   /** Notes why the ticket's next try needs a new yes, for the window; null for nothing to say. */
   setYesWaits(key: TicketKey, why: string | null): void;
   keepLastLook(key: TicketKey, why: string): void;
@@ -105,8 +111,9 @@ const LABELS = "json_array(type, risk, size, complexity)";
 export function againStore(db: DatabaseSync): AgainStore {
   const key = "WHERE repo = :repo AND number = :number";
   const keep = db.prepare(
-    `INSERT OR REPLACE INTO yeses (repo, number, title, labels, after)
-      SELECT repo, number, title, ${LABELS}, (SELECT coalesce(max(attempt), 0) FROM attempts ${key})
+    `INSERT OR REPLACE INTO yeses (repo, number, title, labels, after, waited)
+      SELECT repo, number, title, ${LABELS}, (SELECT coalesce(max(attempt), 0) FROM attempts ${key}),
+        (SELECT waits FROM yeses ${key})
       FROM tickets ${key}`,
   );
   const yes = db.prepare(
@@ -114,6 +121,9 @@ export function againStore(db: DatabaseSync): AgainStore {
       FROM yeses JOIN tickets USING (repo, number) ${key}`,
   );
   const dropYes = db.prepare(`DELETE FROM yeses ${key}`);
+  const undo = db.prepare(
+    `UPDATE yeses SET waits = waited, waited = NULL ${key} AND waited IS NOT NULL`,
+  );
   const waits = db.prepare(`UPDATE yeses SET waits = :why ${key}`);
   const look = db.prepare(
     "INSERT OR REPLACE INTO last_looks (repo, number, why) VALUES (:repo, :number, :why)",
@@ -146,6 +156,9 @@ export function againStore(db: DatabaseSync): AgainStore {
       return row && { ...row, same: Boolean(row.same) };
     },
     dropYes: (of) => dropYes.run(only(of)),
+    undoYes(of) {
+      if (undo.run(only(of)).changes === 0) dropYes.run(only(of));
+    },
     setYesWaits: (of, why) => waits.run({ ...only(of), why }),
     keepLastLook: (of, why) => look.run({ ...only(of), why }),
     lastLook: (repo, number) => oneLook.get({ repo, number }) as LastLook | undefined,

@@ -148,7 +148,7 @@ export const approve = (
 
 /**
  * Moves an approved ticket back to waiting, its route as it was and any start of it cancelled, also one
- * that iStack queued by itself: the yes is taken back. One whose tries are used up, and that only waits
+ * that iStack queued by itself: the yes is taken back, and it says again why it waited for that yes. One whose tries are used up, and that only waits
  * for its last look, goes to the user, as it would after that.
  */
 export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
@@ -159,8 +159,10 @@ export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
 function takeBack(store: TicketStore, ticket: RoutedTicket, now: Date): void {
   const { repo, number } = ticket;
   const look = store.lastLook(repo, number);
+  const used = isAgain(store, ticket);
   store.setState(repo, number, "awaiting_approval", now);
-  store.dropYes(ticket);
+  if (used) store.dropYes(ticket);
+  else store.undoYes(ticket);
   if (look) toUser(store, ticket, look.why, now);
 }
 

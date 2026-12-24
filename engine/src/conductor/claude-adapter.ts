@@ -66,7 +66,7 @@ import {
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
 import { placePlaybooks, playbookSection } from "./playbooks.ts";
-import { pstackSteps } from "./pstack-steps.ts";
+import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
 import {
@@ -482,6 +482,7 @@ class ClaudeRun implements WorkerRun {
     const mine = then.pushed ?? then.base ?? "";
     return {
       ...{ resume, dir: clone.dir, playbooks },
+      steps: stepsAgain({ dir: playbooks, log: attempt.log, base: clone.base }),
       changed: await changedSince(clone, then.main ?? "", env),
       ...(attempt.fix_pr && { onPr: await changedSince(clone, mine, env, clone.base) }),
       rewritten: then.ticket !== ticket,
@@ -666,7 +667,7 @@ class ClaudeRun implements WorkerRun {
     const { earlier } = this.#note;
     if (earlier) {
       this.#without(new Set(earlier));
-      this.#usd = usd; // as last seen live
+      this.#usd = usd > 0 ? usd : undefined; // as last seen live; $0 may be a cost nobody could tell
     }
     if (!pid || !(await isWorker(pid, session))) return;
     const tree = [pid, ...(await descendants(pid))];
