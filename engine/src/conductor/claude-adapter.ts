@@ -154,8 +154,11 @@ export async function sweep(dirs: string[], tree: number[] = [], look = holders)
 async function sweepHolders(dirs: string[], gone: number[], look: Holders): Promise<number> {
   const real = await realFolders(dirs);
   if (!real.length) return 0;
-  // Their real paths, as open files are named (macOS's `/private/var`), before any swap below.
-  const roots = await Promise.all(real.map((dir) => realpath(dir).catch(() => dir)));
+  // Their real paths, as open files are named (macOS's `/private/var`). Only the parent is looked up:
+  // the folder itself could be a link to `/` by now, and every process has something open there.
+  const parents = await Promise.all(real.map((dir) => realpath(dirname(dir)).catch(() => null)));
+  if (parents.includes(null)) return 0;
+  const roots = real.map((dir, i) => join(parents[i] as string, basename(dir)));
   const holding = await look(real, roots);
   // A folder swapped for a link meanwhile: the answer may name anything, so drop it.
   if ((await realFolders(real)).length !== real.length) return 0;

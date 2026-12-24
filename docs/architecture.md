@@ -1283,7 +1283,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   (`pr-title.txt`, `pr-body.md`). When the run ends the engine first kills what it left: the
   recorded process tree, then any process with a file open under the clone or temp folders
   (`holders.ts`; best effort), each passed only if it is still a real folder at its path (not a
-  link, which could name `/`), nor if a folder stopped being real meanwhile. On Linux it reads the
+  link, which could name `/`); if one stops being real during the look, the answer is dropped. On Linux it reads the
   links and maps in `/proc` itself and never starts lsof: lsof reads `/proc/<pid>/fdinfo` of every
   process of the user, which can abort any running Node program (libuv 1.52, in Node 26; the head of
   `holders.ts` says how), as it did test workers in CI. On macOS it asks lsof (`+D`), and acts only on its own answer (exit 0

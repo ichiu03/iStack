@@ -84,7 +84,7 @@ async function socketsIn(roots: string[]): Promise<Set<string>> {
 async function pathsOf(pid: number): Promise<string[]> {
   const at = `/proc/${pid}`;
   const open = await readdir(`${at}/fd`).catch(() => []);
-  const links = ["cwd", "root", ...open.map((fd) => `fd/${fd}`)];
+  const links = ["cwd", "root", "exe", ...open.map((fd) => `fd/${fd}`)];
   const linked = links.map((one) => readlink(`${at}/${one}`).catch(() => ""));
   const maps = await readFile(`${at}/maps`, "utf8").catch(() => "");
   return [...(await Promise.all(linked)), ...maps.split("\n").map((l) => l.replace(/^[^/]*/, ""))];
