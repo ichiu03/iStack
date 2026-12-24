@@ -63,7 +63,7 @@ process calls the engine.
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
-  user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file),
+  user's yes covers: read, and told to the worker), `wanted-proof.ts` (the proof the user wants to see, told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `page.ts` and `live-reads.ts` (the main page's lists, and what GitHub last showed of each PR),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
@@ -1806,7 +1806,7 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
 - `runReview`: CI red gives `fix` (a blocker per failing job, `adapter: ci`, whose body has the
   failing steps and what they printed, quoted as untrusted data) with no adapter call;
   CI pending or missing gives `error`. Otherwise the adapter runs under the budget's minutes
-  (S 20 min/$5, M 40 min/$10 by the ticket's `size:`); its answer must fit
+  (S 20 min/$5, M 40 min/$10 by the ticket's `size:`, M without one); its answer must fit
   `REVIEWER_OUTPUT_SCHEMA`, criteria are lined up with the ticket's (missing ones `not-judged`),
   findings get `inDiff`, and the verdict rule applies (`verdictByRule`): an adapter's `block` stands;
   any blocker, major or unmet criterion gives `fix`, and so does the adapter's own `fix` with a
