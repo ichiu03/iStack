@@ -5,8 +5,8 @@ import { draft } from "../../test-support/alfred-bridge-fake.ts";
 import { closeCore, coreWindow, idOf, REPO, wait } from "../../test-support/core-window.ts";
 
 const drawn = vi.hoisted(() => () => import("../../test-support/drawn.ts"));
-vi.mock("../src/looks/index.ts", async () => (await drawn()).drawn);
 vi.mock("../src/window/h.ts", async () => (await drawn()).nothingDrawn);
+vi.mock("../src/looks/index.ts", async () => (await drawn()).drawn);
 
 /** A window whose tickets are filed as #20, or #10 changed, with the engine's next request in their place. */
 async function offered(revises: number | null) {
