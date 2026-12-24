@@ -235,7 +235,7 @@ const FINAL: [string, RegExp][] = [
     "\\bdrop_?(?:[Tt]able|[Cc]olumn|[Cc]ollection|[Ss]chema)s?(?:IfExists)?[\"'`]?\\s?\\(|\\bdrop_table\\s:",
     "\\bdeleteMany\\(\\s{0,9}(?:\\{\\s{0,9}\\}\\s{0,9})?\\)",
     "--force-reset\\b|--accept-data-loss\\b",
-    `(?:${RM}(?:\\s-[^\\s;|&<>#()]{1,40}){1,5}(?:\\s[^\\s;|&<>#()]{1,200}){0,9}?|(?<!\\/)${RM})\\s["']?${MACHINE_PATH}`,
+    `(?:${RM}(?:[ \\t]-[^\\s;|&<>#()]{1,40}){1,5}(?:[ \\t][^\\s;|&<>#()]{1,200}){0,9}?|(?<!\\/)${RM})[ \\t]["']?${MACHINE_PATH}`,
     `${RM}\\s-[^;\\n]{0,100}?[\\s({]${HOME}${NOT_CACHE}`,
     `\\bfind\\s["']?${MACHINE_PATH}[^;|\\n]{0,200}\\s-delete\\b`,
     `\\b(?:(?:rm|rmdir|unlink)(?:Sync)?|rimraf|rmtree|os\\.remove)\\(\\s{0,3}(?:(?:\\w{1,20}\\.){0,2}(?:join|resolve|expanduser)\\(\\s{0,3})?(?:["'\`]${MACHINE_PATH}|(?:\`\\$\\{)?(?:${HOME}|home(?:Dir)?\\b)${NOT_CACHE})`,

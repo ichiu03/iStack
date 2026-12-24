@@ -64,7 +64,7 @@ it opens.
 frontier is the open ones whose prerequisites are settled.
 - **Ask only for choices that are the user's:** taste, priorities, real tradeoffs, what done means. Look
   up facts in the code, `docs/`, `AGENTS.md`, `CLAUDE.md` and `.istack/`, and what they meant by a word or
-  decided before on earlier tickets (`gh issue list --state all --search "<word>"`). If what they want is
+  decided before on earlier tickets (`gh issue list --author @me --state all --search "<word>"`). If what they want is
   there already, even as a setting nothing reads yet, say so and build on it. What isn't theirs
   and is cheap to undo, guess and mark.
 - **On a call (voice on), one question per turn,** the one that shapes the most others first. **When

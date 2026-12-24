@@ -422,6 +422,13 @@ describe("a change that can't be undone", () => {
     expect(patched(...patch)).toBe("a.ts force-pushes");
   });
 
+  it("isn't the next command's path that an rm of a build folder deletes", () => {
+    expect(patched("+RUN npm ci && rm -rf node_modules", "+WORKDIR /app")).toBeNull();
+    expect(patched(" RUN rm -rf dist", "+COPY dist /srv/app")).toBeNull();
+    expect(patched("+rm -rf out", "+cd ~/work")).toBeNull();
+    expect(patched("+rm -rf dist \\", "+  /srv/app")).toBe("a.ts deletes data");
+  });
+
   it("isn't one that was there before, though a line near it changes", () => {
     expect(patched(" git push --force", "-echo a", "+echo b")).toBeNull();
     expect(patched("-  git push --force", "+    git push --force")).toBeNull();
