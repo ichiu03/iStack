@@ -22,6 +22,7 @@ import { alfredFace, box, icon } from "./arcade-art.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
+import { TESTS, testsPart } from "./tests-part.ts";
 
 export const press = (act: Act, intent: Intent) => ({ type: "button", onclick: () => act(intent) });
 
@@ -375,7 +376,7 @@ const news = ({ status, error, filed = [] }: AlfredView, act: Act): Child[] => [
     ),
 ];
 
-const draftCard = ({ id, title, goal, reasoning, done }: DraftView): VNode =>
+const draftCard = ({ id, title, goal, reasoning, done, tests }: DraftView): VNode =>
   h(
     "article",
     { key: id, class: "arc-draft", "data-testid": IDS.draft },
@@ -398,6 +399,7 @@ const draftCard = ({ id, title, goal, reasoning, done }: DraftView): VNode =>
         ),
       ),
     ),
+    tests && section(TESTS, "arc-tests", testsPart(tests)),
   );
 
 function alfredFoot(view: AlfredView, act: Act): VNode | null {

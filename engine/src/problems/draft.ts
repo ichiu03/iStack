@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { CAPS, clean, draftProblem, object, TYPES, text, unquoted } from "../alfred/answer.ts";
 import { labelOf, labelsAfter, PREFIXES } from "../alfred/filing.ts";
 import type { Base, Draft, Labels } from "../alfred/rows.ts";
+import { shownTests } from "../conductor/named-tests.ts";
 import { noPaths } from "../conductor/review-words.ts";
 import { saysOneWay } from "../conductor/risk.ts";
 import { findSecret } from "../conductor/secrets.ts";
@@ -128,11 +129,11 @@ function labels(draft: Draft, base: Base | null): Labels {
   return { type, risk: said("Risk"), size: said("Size"), complexity: said("Complexity") };
 }
 
-/** What each line of the text that starts with `words:` says, whatever marks are around those. */
-const saying = (body: string, words: string) =>
-  [...body.matchAll(new RegExp(`^\\W*${words}\\W*?:[*_ \\t]*(.*)$`, "gim"))].map(([, rest = ""]) =>
-    rest.trim(),
-  );
+/** The existing tests a yes to the text okays changing, as iStack reads them, and why each does. */
+function testsIn(body: string): string[] {
+  const { tests = [] } = shownTests(body);
+  return tests?.map(({ path, why }) => `\`${path}\`: ${why}`) ?? ["a line iStack can't read"];
+}
 
 /** What can't be undone, by the ticket's own words, without the label they may stand between. */
 const oneWay = (body: string) =>
@@ -209,11 +210,7 @@ export function facts({ draft, base, repo }: Pick<Problem, "draft" | "base" | "r
     ...label,
     `Waits for: ${was(waits(draft.body, repo), base ? waits(body, repo) : null)}`,
     ...stated("Can't be undone", oneWay(draft.body), oneWay(body)),
-    ...stated(
-      "Changes existing tests",
-      saying(draft.body, "changes tests"),
-      saying(body, "changes tests"),
-    ),
+    ...stated("Changes existing tests", testsIn(draft.body), testsIn(body)),
   ];
 }
 

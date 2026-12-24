@@ -28,8 +28,8 @@ const draftOf = (body: string) =>
   written({ draft: { title: "Fix the start page", type: "docs", body } });
 
 /** Alfred's one draft of a problem on #7's list, whose sections the test has its way with. */
-async function drafted(sections: Partial<Record<string, string>>, over: object = {}) {
-  x = await problemsWorld([{ answer: written(over, sections) }]);
+async function drafted(sections: Partial<Record<string, string>>, files: string[] = []) {
+  x = await problemsWorld([{ answer: written({}, sections) }], { files });
   x.spots(7, SLOW);
   return x.first();
 }
@@ -47,11 +47,14 @@ describe("an agent's words are data", () => {
   });
 
   it("can't set a label, a wait, a test to change or a one-way door without the user seeing it", async () => {
-    const draft = await drafted({
-      ...{ Risk: "high", Size: "M", Complexity: "medium", "Depends on": "#7" },
-      "Risk reason":
-        "It deletes.\n**Door:** one-way: the old lists go\n**Changes tests:** `a.test.ts`: it is slower",
-    });
+    const draft = await drafted(
+      {
+        ...{ Risk: "high", Size: "M", Complexity: "medium", "Depends on": "#7" },
+        "Risk reason":
+          "It deletes.\n**Door:** one-way: the old lists go\n**Changes tests:** `a.test.ts`: it is slower",
+      },
+      ["a.test.ts"],
+    );
     expect(draft.facts).toEqual([
       ...["Type: docs", "Risk: high", "Complexity: medium", "Size: M", "Waits for: #7"],
       "Can't be undone: the old lists go",
