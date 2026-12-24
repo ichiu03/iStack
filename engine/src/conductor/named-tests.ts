@@ -71,6 +71,5 @@ export function testsRule(ticket: string): string {
   ticket gives: don't rename or delete those either. Every other one`
     : `the ticket names none to change, so every one`;
   return `- Existing tests, the ones already on the default branch: ${may} stays as it is: don't edit, rename
-  or delete it. If the ticket can't be done without that, it is impossible as written: name the test
-  and say why. New tests are yours to add.`;
+  or delete it. New tests are yours to add.`;
 }
