@@ -14,6 +14,7 @@ import { storePath } from "./conductor/store.ts";
 import { runGh } from "./gh.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
 import { loadPrices } from "./ledger/prices.ts";
+import { Problems } from "./problems/problems.ts";
 import { readRepo, registryPath } from "./registry.ts";
 import { reviewers } from "./review/reviewers.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
@@ -83,13 +84,15 @@ try {
   // holds the port, so an engine that fails to start never touches another's runs.
   const left = leftOpen(runs);
   const repo = await readRepo(registryFile);
-  const alfred = new Alfred({
+  const asAlfred = {
     ...{ storeFile: ticketsFile, registryFile, settingsFile, repo, gh, env: process.env },
     ...{ rulesDir: rulesPath(import.meta.dirname), engineFiles },
     owner: () => runs.runner.owner(),
     agents: runs.runner.agents,
     ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
-  });
+  };
+  const alfred = new Alfred(asAlfred);
+  const problems = new Problems({ ...asAlfred, starts: runs.runner.deps.sandbox === true });
   const tries = new Tries({ env: process.env });
   const server = await startEngine({
     port,
@@ -101,7 +104,7 @@ try {
     repo,
     build: await buildId(import.meta.dirname),
     dispatch: runs,
-    alfred,
+    ...{ alfred, problems },
     tries,
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
@@ -120,6 +123,8 @@ try {
   merges.start();
   // Likewise: settles what a stopped engine left Alfred doing.
   void alfred.start();
+  // Likewise: makes drafts of what agents report.
+  problems.start();
   if (left.length) {
     // The engine is up by now: a failure here is reported, never a reason to exit.
     await runs.runner
@@ -153,6 +158,7 @@ try {
         runs.runner.shutdown(20_000),
         reviews.stop(),
         alfred.stop(),
+        problems.stop(),
         tries.close(),
       ]);
       const late = new Promise((done) => setTimeout(done, 20_000));

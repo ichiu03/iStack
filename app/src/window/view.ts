@@ -69,7 +69,15 @@ export type Intent =
   | { do: "foldCall" }
   /** Every keystroke in the field of open question `id`: the core keeps the text. */
   | { do: "typeCallAnswer"; id: string; text: string }
-  | { do: "sendCallAnswer"; id: string };
+  | { do: "sendCallAnswer"; id: string }
+  /** Shows the drafts made of what a ticket's agent reported, wherever they were folded away. */
+  | { do: "showDrafts"; number: number }
+  /** Opens a draft an agent's report led to, or closes it. */
+  | { do: "openDraft"; id: string }
+  | { do: "draft"; id: string; action: DraftAction };
+
+/** `file` is the yes. `drop` asks first, which `leave` turns down. `seen`: a ticket covers it already. */
+export type DraftAction = "file" | "drop" | "leave" | "retry" | "seen";
 
 /** What the core does for each intent. */
 export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
@@ -119,6 +127,8 @@ export interface View {
 /** It comes by itself and is no panel: it never covers the ticket's buttons or takes focus. */
 export interface CallView {
   open: boolean;
+  /** "Your call", or "From your agents" when no call left anything. */
+  name: string;
   /** What there is in it: "2 open questions, 1 draft". */
   summary: string;
   /** Why it couldn't be read; what was read before may still be there. */
@@ -126,6 +136,34 @@ export interface CallView {
   intakes: CallIntakeView[];
   /** What was passed over in the drafts folders, and why. */
   passed: string[];
+  /** The drafts Alfred made of what agents reported; what is wrong with a ticket comes first. */
+  reported: ReportedView[];
+}
+
+/** One draft made of what an agent reported, or that agent's words while there is none. */
+export interface ReportedView {
+  id: string;
+  title: string;
+  /** What a yes makes of it and where it came from: "A new ticket, from the agent on #12". */
+  kind: string;
+  /** The ticket whose agent reported it, "#12"; a button to `ticket` (Card.id) while the board has it. */
+  from: { number: string; ticket: string | null };
+  open: boolean;
+  /** What it waits for or what went wrong, or what came of the yes. */
+  note: string | null;
+  /** What Alfred changed and why. */
+  what: string | null;
+  /** What the engine reads off it, a line each. */
+  facts: string[];
+  /** The ticket's whole text as it would read. */
+  body: string | null;
+  /** The agents' own words, always said to be theirs. */
+  said: { who: string; text: string }[];
+  buttons: { action: DraftAction; label: string; main: boolean }[];
+  /** Something they pressed is under way. */
+  busy: boolean;
+  /** Why what they pressed wasn't done. */
+  problem: string | null;
 }
 
 export interface CallIntakeView {
@@ -201,6 +239,8 @@ export interface TicketView {
   see?: SeeView | null;
   /** Why it stopped, or what it waits for; null otherwise. */
   because: string | null;
+  /** What its agent reported that waits for the user, on a button to it; null or left out for nothing. */
+  reported?: string | null;
   /** `because` is the user's own doing, so it is said as a note, not as a problem. */
   calm?: boolean;
   /** "Opus 5.5, low effort"; null when no model is chosen. */
@@ -662,4 +702,21 @@ export const IDS = {
   callYes: "call-yes",
   callPassed: "call-passed",
   callError: "call-error",
+  /** One per draft of what an agent reported, with `data-id`; all but its fold only while it is open. */
+  reported: "reported",
+  /** With `data-id`; `aria-expanded`. */
+  reportedFold: "reported-fold",
+  /** With `data-id`: to the ticket whose agent reported it. */
+  reportedFrom: "reported-from",
+  reportedNote: "reported-note",
+  reportedWhat: "reported-what",
+  reportedFacts: "reported-facts",
+  reportedBody: "reported-body",
+  reportedSaid: "reported-said",
+  /** One per button, with `data-id` and `data-action`. */
+  reportedAction: "reported-action",
+  /** role="alert". */
+  reportedProblem: "reported-problem",
+  /** On a ticket's page: a button to the drafts its agent's report led to. */
+  openDrafts: "ticket-drafts",
 } as const;

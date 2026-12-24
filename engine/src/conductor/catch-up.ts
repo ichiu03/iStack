@@ -520,6 +520,15 @@ function held({ board, live }: Reading, { number, state, run }: BoardTicket): bo
 const pausedWhy = ({ board, input }: Reading) =>
   told(board.reviews.why ?? "no reason was kept", input);
 
+/** Whether Alfred's draft of the ticket as it should read, after what that run said of it, waits for a yes. */
+const hasCorrected = ({ store, board }: Reading, run: Attempt | undefined): boolean =>
+  store
+    .problems(board.repo)
+    .some(
+      ({ number, attempt, n, state }) =>
+        n === 0 && state === "ready" && number === run?.number && attempt === run.attempt,
+    );
+
 /** What the rules for a pick go by (catch-up-picks.ts). */
 function known(reading: Reading, ticket: BoardTicket, run: Attempt | undefined): Known {
   const { input, limits, words } = reading;
@@ -529,6 +538,7 @@ function known(reading: Reading, ticket: BoardTicket, run: Attempt | undefined):
     agentOff: off ? told(off, input) : null,
     reason: ticket.route?.reason ?? "",
     ...{ cause: run ? causeOf(run) : null, said: words.has(run?.log ?? "") },
+    corrected: hasCorrected(reading, run),
     one_way: reading.live.get(ticket.number)?.one_way ?? keptOneWay(reading, ticket),
     mostFailures: limits?.max_failed_attempts ?? null,
   };
@@ -573,23 +583,30 @@ function toStart(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   };
 }
 
-/** What a ticket that stopped waits for, more closely: an answer, a look at what isn't proven, or null. */
-function stoppedFor({ sent_back, route, last_try }: BoardTicket): "problem" | "unproven" | null {
+/**
+ * What a ticket that stopped waits for, more closely: an answer, a yes to Alfred's corrected one, a look at
+ * what isn't proven, or null.
+ */
+function stoppedFor({ sent_back, route, last_try }: BoardTicket, { corrected }: Known) {
   if (sent_back) return null;
-  if (last_try?.outcome === "ticket_problem") return last_try.changed ? null : "problem";
+  if (last_try?.outcome === "ticket_problem") {
+    if (last_try.changed) return null;
+    return corrected ? "corrected" : "problem";
+  }
   return isUnproven(route?.reason ?? null) ? "unproven" : null;
 }
 
 /** A ticket that is with the user: it stopped, or they sent it back. */
 function withUser(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const kind = ticket.sent_back ? "sent_back" : "stopped";
-  const more = stoppedFor(ticket);
   const run = ticket.last_try && reading.store.lastAttempt(ticket.repo, ticket.number);
   const live = reading.live.get(ticket.number);
   const by = known(reading, ticket, run);
+  const more = stoppedFor(ticket, by);
+  const what = WHAT[more && more !== "unproven" ? more : kind];
   return {
     ...{ ...entryOf(reading, ticket), for: kind, at: cameAt(reading, ticket) },
-    ...{ what: WHAT[more === "problem" ? more : kind], todo: todoFor(more ?? kind, ticket.github) },
+    ...{ what, todo: todoFor(more ?? kind, ticket.github) },
     recommended: ticketPick(kind, ticket, by, null),
     ...(!ticket.sent_back && whyStopped(reading, ticket, run)),
     ...(more === "unproven" && {

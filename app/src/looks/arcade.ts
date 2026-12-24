@@ -22,6 +22,7 @@ import { callCard } from "./call-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { groupHeading } from "./group-parts.ts";
 import { LOOSENED, loosenedBody } from "./loosened-part.ts";
+import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
@@ -293,6 +294,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
           h("p", { "data-testid": IDS.because }, ticket.because),
           ticket.hasLog && fullLog(act),
         ),
+      toDrafts(ticket, act, "arc-button arc-small to-drafts"),
       ticket.see && section(SEE, "arc-see", seeBody(ticket.see)),
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
       sections(ticket),

@@ -18,10 +18,14 @@ export const MOST_DRAFTS = 50;
 export const inRepo = (text: string, clone: string) =>
   text.replace(new RegExp(`${anyForm(clone)}/`, "g"), "");
 
+const LEFT_OUT = "(left out: it holds what looks like ";
+/** Whether that is all `handedText` kept of a text: it says nothing of what the text was. */
+export const isLeftOut = (text: string) => text.startsWith(LEFT_OUT);
+
 /** `text` for the user; `clone` is the run's folder, so a file in it keeps its path in the repo. */
 export function handedText(text: string, clone: string, max = BLOCK): string {
   const secret = findSecret(text);
-  if (secret) return `(left out: it holds what looks like ${secret})`;
+  if (secret) return `${LEFT_OUT}${secret})`;
   return noPaths(plain(noHome(inRepo(text, clone)), max, true)).trim();
 }
 

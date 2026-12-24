@@ -1,6 +1,8 @@
 // What the preload script exposes to the window as `window.istack`. Types only: the sandboxed
 // preload can't load local modules at run time.
 import type {
+  AgentDraftPick,
+  AgentDrafts,
   AgentSwitch,
   ApprovedTicket,
   AutoMergeSetting,
@@ -60,6 +62,15 @@ export interface IstackBridge extends AlfredBridge {
   calls(): Promise<CallsView>;
   /** Keeps what the user typed to an open question of a call, for the call to read. */
   answerCall(answer: CallAnswer): Promise<CallsView>;
+  /** The drafts Alfred made of what agents reported. */
+  drafts(): Promise<AgentDrafts>;
+  /** The user's yes to one. */
+  draftFile(pick: AgentDraftPick): Promise<AgentDrafts>;
+  draftDrop(draft: { id: string }): Promise<AgentDrafts>;
+  /** Has Alfred try again on one he wrote no draft of. */
+  draftRetry(draft: { id: string }): Promise<AgentDrafts>;
+  /** The user has seen that a ticket covers one already. */
+  draftSeen(draft: { id: string }): Promise<AgentDrafts>;
   /** Everything the window shows of the conductor's repo. */
   board(): Promise<Board>;
   /** Syncs GitHub's triage issues and routes them. */
@@ -123,6 +134,8 @@ export type Channel =
   | "ledger:results"
   | "calls:get"
   | "calls:answer"
+  | "drafts:get"
+  | "drafts:write"
   | "conductor:board"
   | "conductor:sync"
   | "conductor:decide"

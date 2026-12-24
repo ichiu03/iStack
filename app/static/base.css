@@ -280,6 +280,50 @@ button {
 .call-form > :last-child {
   flex: none;
 }
+.to-drafts {
+  align-self: start;
+  width: fit-content;
+  margin: 10px 0;
+}
+.reported {
+  padding: 6px 0 8px;
+}
+.reported + .reported {
+  border-top: 1px solid rgb(127 127 127 / 0.45);
+}
+.reported-fold {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.reported-text {
+  white-space: pre-wrap;
+}
+.reported :is(.reported-body, .reported-said) {
+  margin: 8px 0;
+  padding-left: 10px;
+  border-left: 2px solid rgb(127 127 127 / 0.6);
+}
+.call-body .reported-facts {
+  margin: 6px 0;
+}
+.reported-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.reported-main {
+  font-weight: 700;
+}
 /* --- end of what the calls saved --- */
 
 /* --- See it for yourself --- the layout every look shares; its colours and type are the look's. */
