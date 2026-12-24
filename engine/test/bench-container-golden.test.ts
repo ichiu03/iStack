@@ -76,7 +76,9 @@ const FIX_PROTECTED: Record<string, string[]> = {
     "M test-support/github-fake.ts",
   ],
   "conductor-routing-2": [
+    "M .istack/agents.yaml",
     "M app/test/engine-client.test.ts",
+    "M engine/src/registry.ts",
     "M engine/test/conductor-route.test.ts",
     "M engine/test/conductor-store.test.ts",
     "M engine/test/ledger-record.test.ts",
@@ -89,10 +91,11 @@ const FIX_PROTECTED: Record<string, string[]> = {
     "M engine/test/server.test.ts",
     "M package.json",
   ],
-  "ledger-v1": ["M package.json"],
+  "ledger-v1": ["M CLAUDE.md", "M package.json"],
   "port-flake-2": ["M test-support/helpers.ts"],
   "settings-lock": [
     "M .claude/skills/alfred/test-voice-mode.sh",
+    "M .claude/skills/alfred/voice-mode.sh",
     "M engine/test/alfred-interop.test.ts",
     "M engine/test/settings.test.ts",
   ],

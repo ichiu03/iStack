@@ -495,3 +495,11 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - 2026-12-24: Started: tickets running on GitHub's machines (2.1 to 2.5, behind a setting that is off), the fresh
   agent that runs the change (6.2, 6.3, and the #121 gap), undoing a merge that broke `main` (8.3), and plan
   first with questions of taste (5.4, 5.5).
+- 2026-12-24: In: the daily money limit (#124: 1.4, 1.5), the test locks and the new-tests check (#119: 1.2, 7.1)
+  and CI on three machines (#134). The "try it" lock (#127: 6.6) passed a second attacker.
+- 2026-12-24: Review of 5.1 and 5.2 (#133) found a crash that counts spending twice, a fix that starts on top of
+  your own commits and a leaked secret that no longer waits for you; all are being fixed. Decided without you:
+  your one yes on a high-risk ticket also covers its next try when the first ended with no pull request.
+- 2026-12-24: Built and in review: the decision log with the comment step (#136: 3.4, 8.5) and the call on screen
+  (#137: 4.5). Started: problems become drafts (4.8), corrections become checks (9.4), cleaning up copies
+  (5.6, 9.5), loosened and switched-off checks (8.4), and the one page with four parts (9.1).
