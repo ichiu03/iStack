@@ -18,7 +18,7 @@
     "review": "node engine/src/review/review-cli.ts",
     "done-check": "node engine/src/review/done-cli.ts",
     "test": "pnpm test:alfred && vitest run",
-    "test:alfred": "bash .claude/skills/alfred/test-file-drafts.sh && bash .claude/skills/alfred/test-voice-mode.sh",
+    "test:alfred": "bash .claude/skills/alfred/test-file-drafts.sh && bash .claude/skills/alfred/test-voice-mode.sh && bash .claude/skills/alfred/test-typed-answers.sh",
     "e2e": "pnpm build && playwright test",
     "e2e:mac": "pnpm package && ISTACK_APP=out/mac-arm64/iStack.app playwright test",
     "lint": "biome check && tsc -p tsconfig.json",
@@ -52,6 +52,7 @@
       ".claude/skills/alfred/ticket-schema.md",
       ".claude/skills/alfred/readiness-checklist.md",
       ".claude/skills/alfred/file-drafts.sh",
+      "test-support/practice.ts",
       "vendor/pstack/**/*",
       "package.json"
     ],

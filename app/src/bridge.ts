@@ -5,6 +5,8 @@ import type {
   ApprovedTicket,
   AutoMergeSetting,
   Board,
+  CallAnswer,
+  CallsView,
   CatchUpAnswer,
   DailyLimitSetting,
   Effort,
@@ -19,6 +21,7 @@ import type {
   RunDecisions,
   Settings,
   TicketKey,
+  TryState,
   Voice,
 } from "../../engine/src/api.ts";
 import type { EngineConnection } from "./engine-client.ts";
@@ -53,6 +56,10 @@ export interface IstackBridge extends AlfredBridge {
   /** Tells the engine that the user has seen report `id`. */
   seenCatchUp(id: string): Promise<CatchUpAnswer>;
   results(window: ReportWindow): Promise<Results>;
+  /** What calls with Alfred have saved and not finished. */
+  calls(): Promise<CallsView>;
+  /** Keeps what the user typed to an open question of a call, for the call to read. */
+  answerCall(answer: CallAnswer): Promise<CallsView>;
   /** Everything the window shows of the conductor's repo. */
   board(): Promise<Board>;
   /** Syncs GitHub's triage issues and routes them. */
@@ -79,6 +86,10 @@ export interface IstackBridge extends AlfredBridge {
   resumeReviews(): Promise<ReviewsState>;
   /** The done check on PR `pr` of the engine's repo. */
   evidence(pr: number): Promise<EvidencePage>;
+  /** Opens PR `pr`'s own version, at commit `head`, on sample data; the board then says how far it is (`trying`). */
+  tryStart(pr: number, head: string): Promise<TryState>;
+  /** Closes it, and deletes its copy. */
+  tryStop(): Promise<TryState>;
   /** The end of the log of the ticket's last run, as the last board read has it. */
   log(key: TicketKey): Promise<string>;
   /** The decision logs of the ticket's runs, the last run's first. */
@@ -110,6 +121,8 @@ export type Channel =
   | "catch-up:make"
   | "catch-up:seen"
   | "ledger:results"
+  | "calls:get"
+  | "calls:answer"
   | "conductor:board"
   | "conductor:sync"
   | "conductor:decide"
@@ -117,6 +130,8 @@ export type Channel =
   | "conductor:log"
   | "conductor:decisions"
   | "evidence:get"
+  | "try:start"
+  | "try:stop"
   | "alfred:get"
   | "alfred:write"
   | "alfred:dictate"

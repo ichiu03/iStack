@@ -301,6 +301,8 @@ export interface Proof {
   /** What was checked, in words: "at the head; `Run pnpm test` passed". */
   note: string;
   link: string | null;
+  /** A screenshot itself, as a `data:` address, on a finished ticket's page (try/finished.ts). */
+  picture?: string;
 }
 
 /**
@@ -380,6 +382,52 @@ export interface EvidencePage {
     findings: number;
     adapter: string;
   } | null;
+  /** What the user can see of the PR; left out by the done check's own command. */
+  see?: ToSee;
+}
+
+/** One thing to click, and what should then happen. */
+export interface TryStep {
+  do: string;
+  see: string;
+}
+
+/** A command as the PR wrote it (null when it names none), and what it printed or came to. */
+export interface ShownRun {
+  command: string | null;
+  output: string;
+}
+
+/**
+ * How the user sees what a PR did, read from its own description, which nothing here checked, so it is
+ * always shown as the PR's words:
+ * - `app`: it changes the app, so its version opens on sample data (`tryStart`). `steps` are the
+ *   PR's own (`own`), or ones that only show that the app still works.
+ * - `command`: `runs` are the commands to type, each with what it should print.
+ * - `check`: nothing to look at, so `checks` are what the PR says ran, before the change and after
+ *   it. `confirmed`: CI ran that test on the PR's commit too, and it passed.
+ */
+export interface ToSee {
+  kind: "app" | "command" | "check";
+  steps: TryStep[];
+  own: boolean;
+  runs: ShownRun[];
+  checks: { before: ShownRun | null; after: ShownRun | null; confirmed: boolean }[];
+  /** What the PR doesn't give, in plain words; null when nothing is missing. */
+  missing: string | null;
+  /** For `app`: that pressing the button runs an agent's code here, and what that code can't reach. */
+  risk: string | null;
+}
+
+/**
+ * The PR's version being tried, or the last one that was: at most one at a time. `says` is what is
+ * going on in plain words; for `failed`, why it didn't open; for `left`, that it is closed, and what
+ * it started that couldn't be ended.
+ */
+export interface TryState {
+  pr: number;
+  phase: "preparing" | "open" | "stopping" | "closed" | "left" | "failed";
+  says: string;
 }
 
 /**
@@ -687,6 +735,8 @@ export interface Board {
   /** The agents and models a ticket may be reassigned to, each with its model in plain words. */
   choices: (AgentChoice & { name: string })[];
   reviews: ReviewsState;
+  /** Left out until a PR's version was tried since this engine started. */
+  trying?: TryState;
   /** As GET dailyLimit; left out while it can't be read. */
   daily_limit?: DailyLimitSetting;
 }
@@ -988,6 +1038,54 @@ export interface AlfredCancel {
   changing?: boolean;
 }
 
+/** An open question of a call, and what the user typed to it that the call hasn't read yet, or null. */
+export interface CallQuestion {
+  text: string;
+  answer: string | null;
+}
+
+/** One job of a call: what it is, and what is still open in it. */
+export interface CallJob {
+  title: string;
+  note: string | null;
+  questions: CallQuestion[];
+}
+
+/**
+ * One drafts folder a call saved that isn't finished, or holds a typed answer it hasn't read. All its
+ * text is plain and cut to a length.
+ */
+export interface CallIntake {
+  /** Names its folder in a CallAnswer; never a path. */
+  id: string;
+  name: string;
+  /** When the call last saved something in it (ISO). */
+  saved_at: string;
+  jobs: CallJob[];
+  /** Typed answers it hasn't read whose question it no longer has open. */
+  answered: { question: string; answer: string }[];
+  /** The tickets not filed yet. */
+  drafts: { number: string; title: string; goal: string | null }[];
+}
+
+export interface CallsView {
+  /** The last saved first. */
+  intakes: CallIntake[];
+  /** What was passed over and why, one plain sentence each. */
+  passed: string[];
+}
+
+/** The longest an answer may be, in characters. */
+export const CALL_ANSWER_LENGTH = 2_000;
+
+/** An answer the user typed: `job` and `question` as CallsView gave them. */
+export interface CallAnswer {
+  intake: string;
+  job: string;
+  question: string;
+  answer: string;
+}
+
 /**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
@@ -1062,7 +1160,13 @@ export interface AlfredCancel {
  *   from GitHub through gh, with the conductor's stored verdict and the ticket body the user
  *   approved when one of its runs opened the PR; 400 for a bad number, 500 with gh's error when
  *   it fails. A POST with a JSON body so that no web page can make the engine run gh with the
- *   user's login (a GET could come from an <img>).
+ *   user's login (a GET could come from an <img>). A merged ticket's page is the one kept while it
+ *   was ready when GitHub no longer gives as much
+ * - POST tryStart {pr, head}: TryState. Runs `engine/src/try/cli.ts` on that PR of the engine's repo:
+ *   its version, built here, on sample data. `head` is the commit the user looked at; when the PR has
+ *   another by now, nothing runs and it is `failed`. 400 without a whole commit id, 409 while one is
+ *   being tried, 503 when this engine can't
+ * - POST tryStop {}: TryState. Closes the one being tried; its copy is deleted. 409 when there is none
  * - Alfred's. Each write answers AlfredState at once; 409 when it names a request,
  *   question or version that isn't the current one, or the phase doesn't allow it; 503 when this
  *   engine can't run him:
@@ -1077,6 +1181,11 @@ export interface AlfredCancel {
  *   - POST alfredCancel AlfredCancel: ends the request, at any phase before `filing` or once
  *     `failed`. While he is changing drafts it stops only that: back to `drafted`, with the same
  *     drafts and `version`, and what the user said to change them is dropped
+ * - Calls with Alfred in Claude Code, read from the drafts they save (engine/src/calls):
+ *   - GET calls: CallsView
+ *   - POST callAnswer CallAnswer: keeps an answer typed to one of their open questions, for the call to
+ *     read, and answers CallsView. Never a yes to file a ticket. 404 when nothing is open in that folder
+ *     any more, 409 when it can't be written there
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {
@@ -1108,11 +1217,15 @@ export const ROUTES = {
   conductorStop: "/conductor/stop",
   conductorRuns: "/conductor/runs",
   evidence: "/evidence",
+  tryStart: "/try/start",
+  tryStop: "/try/stop",
   alfred: "/alfred",
   alfredSend: "/alfred/send",
   alfredRevise: "/alfred/revise",
   alfredFile: "/alfred/file",
   alfredCancel: "/alfred/cancel",
+  calls: "/calls",
+  callAnswer: "/calls/answer",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */

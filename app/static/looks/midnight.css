@@ -1494,3 +1494,101 @@
     background: #1d2a3a;
   }
 }
+
+/* --- What the calls saved --- under the list, which ends above it. */
+[data-look="midnight"] .call {
+  z-index: 2;
+  border-radius: 16px;
+  background: #162230;
+  box-shadow: inset 0 0 0 1px rgb(190 217 243 / 0.16);
+  color: var(--body);
+  font-size: 15px;
+  line-height: 1.42;
+}
+[data-look="midnight"] .call[data-open="true"] {
+  position: absolute;
+  left: 40px;
+  bottom: calc(var(--bar) + var(--bar-more, 0px) + 6px);
+  width: calc(var(--rim) - 52px);
+  height: 40vh;
+}
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .list {
+  height: calc(100vh - 11.5vh - var(--bar) - 40vh - 14px);
+  scroll-padding: 0;
+}
+/* So short a list shows about one ticket between its headings: a ticket brought into view, by a key
+   or a tab, has to land there, clear of the headings stuck above and under it. */
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group {
+  --above: 1;
+}
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group:nth-child(2) {
+  --above: 2;
+}
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group:nth-child(3) {
+  --above: 3;
+}
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group:nth-child(4) {
+  --above: 4;
+}
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group .card {
+  scroll-margin: calc(var(--above) * var(--head) + 4px) 0
+    calc((4 - var(--above)) * var(--head) + 4px);
+}
+[data-look="midnight"] .call-fold {
+  color: #dce6f0;
+}
+[data-look="midnight"] .call-name {
+  font-weight: 600;
+  color: var(--ink);
+}
+[data-look="midnight"] .call-body {
+  scrollbar-width: thin;
+  scrollbar-color: #4b6178 transparent;
+}
+[data-look="midnight"] .call-body h3 {
+  margin-top: 4px;
+  font-weight: 600;
+  color: var(--ink);
+}
+[data-look="midnight"] .call-note {
+  color: var(--quiet);
+  font-size: 14px;
+}
+[data-look="midnight"] .call-problem {
+  color: var(--bad);
+}
+[data-look="midnight"] .call-answer {
+  margin-top: 4px;
+  padding-left: 10px;
+  border-left: 2px solid var(--lit);
+}
+[data-look="midnight"] .call-field {
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: #0b121a;
+  color: var(--ink);
+}
+[data-look="midnight"] .call-field::placeholder {
+  color: var(--quiet);
+}
+[data-look="midnight"] .call-form > :last-child {
+  min-height: 36px;
+  padding: 0 14px;
+}
+[data-look="midnight"] :is(.see-soft, .see-results) {
+  color: #92a3b4;
+}
+[data-look="midnight"] .see-results {
+  font-size: clamp(14px, 1.7vh, 16px);
+  line-height: 1.4;
+}
+[data-look="midnight"] .see-trying {
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #1f3044;
+  color: var(--ink);
+}
+[data-look="midnight"] .see-trying[data-tone="problem"] {
+  background: #2a2b37;
+  color: #f8ddd6;
+}
