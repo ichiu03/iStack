@@ -23,12 +23,13 @@ runs:
         sudo chown -R root:root /opt/istack/lib/node_modules/npm
         sudo ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/istack/bin/npm
 
-    # The version the engine's flags were checked with (engine/src/conductor/claude-worker.ts).
+    # The first version that knows Opus 5.6, which every role runs on (.istack/agents.yaml); an older one
+    # asks for it with too few output tokens. It has the engine's flags (engine/src/conductor/claude-worker.ts).
     - name: Claude Code and its sandbox's programs
       if: inputs.claude == 'true'
       shell: bash
       run: |
-        sudo env "PATH=$PATH" npm install --global --prefix /opt/istack --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.347
+        sudo env "PATH=$PATH" npm install --global --prefix /opt/istack --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.354
         sudo apt-get update -qq
         sudo apt-get install -y -qq bubblewrap socat ripgrep > /dev/null
         # Ubuntu keeps user namespaces from programs with no profile, and its own profile for

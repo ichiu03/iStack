@@ -1,7 +1,7 @@
 // The benchmark's two arms on one golden case (docs/plans/benchmark-v1.md, "The arms"): what each
 // attempt is told and how it is capped. Both get the same model, clone, sandbox, allowed list
 // (the conductor's worker list without web tools; push and gh are denied there already) and caps.
-//   - istack: iStack's routing picks the effort (high on the retry) and its brief carries the ticket.
+//   - istack: the builder's effort (roles.ts), and its brief carries the ticket.
 //   - control: plain `claude -p` with the ticket, one neutral line and the state of its packages
 //     (which iStack's brief says too), Claude Code's default effort, and on the retry only "the
 //     previous attempt failed: <reason>".
@@ -57,10 +57,10 @@ function labels(golden: GoldenCase) {
   };
 }
 
-/** iStack's effort for the attempt: the routing rules', high on a retry; null for the control. */
-export function effortFor(arm: Arm, golden: GoldenCase, input: RoutingInput, retry: boolean) {
+/** iStack's effort for the attempt: the builder's; null for the control. */
+export function effortFor(arm: Arm, golden: GoldenCase, input: RoutingInput) {
   if (arm === "control") return { effort: null, reason: "Claude Code's default effort" };
-  const { route } = decideRoute(labels(golden), input, retry);
+  const { route } = decideRoute(labels(golden), input);
   return { effort: route.effort as Effort, reason: route.reason };
 }
 

@@ -13,7 +13,7 @@ import { dirname, join, resolve } from "node:path";
 import { linuxSandbox } from "../../engine/src/bench/container.ts";
 import type { CheckAnswer } from "../../engine/src/review/check-answer.ts";
 import { onThisMachine } from "../../engine/src/review/check-place.ts";
-import { REVIEW_EFFORT, REVIEW_MODEL } from "../../engine/src/review/claude.ts";
+import { termsOf } from "../../engine/src/review/claude.ts";
 import { renderReview } from "../../engine/src/review/comment.ts";
 import { freshAgent } from "../../engine/src/review/fresh-agent.ts";
 import { runReview } from "../../engine/src/review/port.ts";
@@ -169,7 +169,7 @@ await writeFile(shim, `#!/bin/sh\nexport ${settings}\n${run}\n`, { mode: 0o755 }
 const { input, checksDir } = await checkWorld(script());
 const env = { ...process.env, HOME: home, CLAUDE_CODE_OAUTH_TOKEN: LOGIN, GH_TOKEN: LOGIN };
 const at = { command: shim, checksDir, engineFiles: [engineFile], env };
-const asked = { model: REVIEW_MODEL, effort: REVIEW_EFFORT, confine: linuxSandbox };
+const asked = { ...(await termsOf({})), confine: linuxSandbox };
 const agent = freshAgent({ ...at, place: onThisMachine({ ...at, ...asked }) });
 const result = await runReview(agent, {
   ...{ ...input, budget: { minutes: 15, usd: 5 } },

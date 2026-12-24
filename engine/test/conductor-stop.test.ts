@@ -90,7 +90,7 @@ describe("the user's Stop", () => {
     }
     expect(w.state(7)).toBe("awaiting_approval"); // two failures would have sent it to the user
     expect(w.inStore((store) => store.failedAttempts(REPO, 7))).toBe(0);
-    expect((await w.shown(7)).route?.effort).toBe("low"); // nor is it retried at high effort
+    expect((await w.shown(7)).route?.effort).toBe("medium"); // nor is it retried any harder
   });
 
   it("is still said to be the user's when no agent can take the ticket again", async () => {
@@ -222,7 +222,7 @@ describe("a ticket whose last run failed", () => {
       expect(state).toBe("approved");
       expect(again).toEqual({ try: 2, most: 2, why, same: null });
       expect(sevens(body)).toEqual([]);
-      expect(body.report.stuck).toMatchObject([{ number: 7, why: `Opus 5.5: ${why}` }]);
+      expect(body.report.stuck).toMatchObject([{ number: 7, why: `Opus 5.6: ${why}` }]);
     }
   });
 
@@ -280,7 +280,7 @@ describe("a ticket whose last run failed", () => {
     await w.end(7);
     await note();
     const again = expect.stringMatching(
-      /^Another try: any ticket → Opus 5\.5 \(rule default\); (?!.*(?:Command failed|\/Users|attempt))/,
+      /^Another try: any ticket → Opus 5\.6 \(rule default\); (?!.*(?:Command failed|\/Users|attempt))/,
     );
     expect(reasons).toEqual({ approved: again, running: again, in_review: again });
   });

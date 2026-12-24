@@ -18,7 +18,7 @@ import {
 import { plain } from "../review/plain.ts";
 import { isAgain } from "./again.ts";
 import { okayPlan, planPart, planStep, planView } from "./plan.ts";
-import { explainRoute, type RoutingInput, toUser } from "./route.ts";
+import { explainRoute, pickedEffort, pickedModel, type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
 import { missedPick, picksOf, queuedTastes } from "./taste.ts";
 import { fixesAsked } from "./verdict.ts";
@@ -266,7 +266,7 @@ export function reassign(
   const id = choice(input, pick.agent, pick.model);
   return waiting(store, key, ({ route }) => {
     if (!route || (route.agent === pick.agent && route.model === id)) return;
-    const reason = `${route.reason}; reassigned by the user to ${pick.agent}/${pick.model}`;
+    const reason = `${route.reason}${pickedModel(pick.agent, pick.model)}`;
     store.updateRoute(key.repo, key.number, { ...pick, model: id, effort: route.effort, reason });
   });
 }
@@ -275,7 +275,7 @@ export function reassign(
 export const changeEffort = (store: TicketStore, key: TicketKey, effort: Effort) =>
   waiting(store, key, ({ route }) => {
     if (!route || route.effort === effort) return;
-    const reason = `${route.reason}; effort ${effort}, set by the user`;
+    const reason = `${route.reason}${pickedEffort(effort)}`;
     store.updateRoute(key.repo, key.number, {
       agent: route.agent,
       model: route.model,
