@@ -119,6 +119,8 @@ export class Desk {
   #going: Promise<void> = Promise.resolve();
   /** The real path of each folder it opens an app from, from before its agent started. */
   readonly #roots = new Map<string, string>();
+  /** The real paths of what opens a web app, from then too: the lock knows no other. */
+  #tools = { playbooks: "", tmp: "" };
   /** Set once something it opened couldn't be ended: what the room is then can't be trusted again. */
   #shut = "";
 
@@ -129,8 +131,10 @@ export class Desk {
   }
 
   async open(): Promise<void> {
-    const { log, clone, more = [] } = this.#places;
+    const { log, clone, more = [], web } = this.#places;
     for (const one of [clone, ...more]) this.#roots.set(await realpath(one), one);
+    if (web)
+      this.#tools = { playbooks: await realpath(web.playbooks), tmp: await realpath(web.tmp) };
     await dropDesk(log); // what a crashed engine left there
     await mkdir(answersDir(log), { recursive: true, mode: 0o700 });
     await mkdir(join(deskDir(log), "in"), { mode: 0o700 });
@@ -248,7 +252,7 @@ export class Desk {
   async #web(root: string) {
     const { web, env } = this.#places;
     if (!web) throw new Refused("the repo has no tool that opens its app");
-    const { playbooks, tmp } = web;
+    const { playbooks, tmp } = this.#tools;
     const text = await readOutboxFile(join(root, "package.json"), 1024 * 1024);
     // What is wrong with it the tool says, with the proof.
     const said = await Promise.resolve(text ?? "{}")
@@ -259,7 +263,7 @@ export class Desk {
     const late = "it is still being downloaded: ask again in a few minutes";
     const found = await Promise.race([
       web.browser().then(
-        (dir) => ({ PROVE_BROWSER: dir }),
+        async (dir) => ({ PROVE_BROWSER: await realpath(dir) }),
         ({ message }: Error) => ({ PROVE_NO_BROWSER: message }),
       ),
       sleep(BROWSER_MS, { PROVE_NO_BROWSER: late }, { ref: false, signal: this.#end.signal }),

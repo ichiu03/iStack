@@ -310,7 +310,10 @@ const WEB = SAYS.replace("[name, ...rest]", "[, root, name, ...rest]").replace(
 describe("a web app, in a repo with no tool of its own", SLOW, () => {
   /** A desk for it, whose browser is what `browser` answers; `also`: another version of the app. */
   async function openWeb(browser: () => Promise<string>, json: object = {}, also = false) {
-    const [playbooks, tmp] = [join(dir, "playbooks"), join(dir, "tmp")];
+    // By a link, as a Mac's temp folders are.
+    await symlink(dir, join(dir, "linked"));
+    const [playbooks, tmp] = [join(dir, "linked/playbooks"), join(dir, "linked/tmp")];
+    for (const made of ["tmp", "browser"]) await mkdir(join(dir, made), { recursive: true });
     await mkdir(join(playbooks, "prove"), { recursive: true });
     await writeFile(toolProgram(playbooks), WEB);
     await mkdir(join(outbox(log), "asks"), { recursive: true });
@@ -333,7 +336,7 @@ describe("a web app, in a repo with no tool of its own", SLOW, () => {
     );
     await desk.open();
   }
-  const has = async () => join(dir, "browser");
+  const has = async () => join(dir, "linked/browser");
 
   it("is opened by the engine's own tool, which may reach the one port it is given", async () => {
     await openWeb(has);
@@ -343,14 +346,16 @@ describe("a web app, in a repo with no tool of its own", SLOW, () => {
     expect([rest[0], steps]).toEqual([clone, ASK.steps]);
     const [places] = locks as [LockPlaces];
     expect(env).toMatchObject({
-      PROVE_BROWSER: join(dir, "browser"),
+      PROVE_BROWSER: join(realpathSync(dir), "browser"),
       PROVE_PORT: `${places.only}`,
     });
-    expect(env.PATH.split(":")[0]).toBe(join(dir, "tmp/bin"));
+    expect(env.PATH.split(":")[0]).toBe(join(realpathSync(dir), "tmp/bin"));
     // It may read those and change none.
     expect(places.fixed).toEqual([
       clone,
-      ...["playbooks/prove", "tmp/bin", "tmp/npm", "browser"].map((one) => join(dir, one)),
+      ...["playbooks/prove", "tmp/bin", "tmp/npm", "browser"].map((one) =>
+        join(realpathSync(dir), one),
+      ),
     ]);
     expect(places.own).toEqual([join(dir, "runs/issue-7-1.desk/in/room")]);
     const rules = lockProfile(places).split("\n");

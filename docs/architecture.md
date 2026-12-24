@@ -1743,8 +1743,8 @@ in Playwright's headless Chromium, does the steps, films them and ends the app's
 - It never came up: the proof says so with the last it printed (`output.txt`), which `takeShown` keeps only
   without a secret. No browser, or the port taken: `unstarted`, "inconclusive" with the reason, never a failed run.
 - Playwright and Chromium are iStack's (`browser.ts`): two files pinned by version and hash, downloaded by the engine
-  the first time a repo needs them, to `browser/<versions>` beside the store: 103 MB for the browser
-  on a Mac (131 MB on Linux), and Playwright's own few. An older one goes once the new one is in.
+  the first time a repo needs them, to `browser/<versions>` beside the store: 231 MB on a
+  Mac (a download of about 105 MB). An older one goes once the new one is in.
   The tests keep the pins equal to the Playwright this repo's own tests run with. On a GitHub machine the cloud-machine
   action puts them in `/opt/istack/browser`, as root.
 - What it can't reach, on a Mac: as iStack's own app, but of this Mac's ports only its own (`only` in
