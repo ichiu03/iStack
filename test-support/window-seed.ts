@@ -7,8 +7,14 @@ import { SEEDED_AT, seededReview, seedInReview } from "./review-seed.ts";
 
 export type Seed = (store: TicketStore, dir: string) => void;
 
-/** A ticket ready to check: in review as PR `number + 100`, with a posted `ship` on `head`. */
-export function seedReady(repo: string, number: number, head: string, title: string): Seed {
+/** A ticket ready to check: in review as PR `number + 100`, with a posted `ship` on `head`; `more` is in it. */
+export function seedReady(
+  repo: string,
+  number: number,
+  head: string,
+  title: string,
+  more: Partial<ReviewResult> = {},
+): Seed {
   return (store, dir) => {
     const at = SEEDED_AT.toISOString();
     seedInReview(store, repo, dir, number, title);
@@ -16,6 +22,7 @@ export function seedReady(repo: string, number: number, head: string, title: str
     const result: ReviewResult = {
       ...{ verdict: "ship", findings: [], criteria: [], summary: "Fine.", reviewedHead: head },
       ...{ adapter: "fresh-agent", model: "m", costUsd: 1, minutes: 1 },
+      ...more,
     };
     store.startReview(review, 0);
     store.endReview(review, { result, comment: "posted", usd: 1, ended_at: at });

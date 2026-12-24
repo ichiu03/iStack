@@ -245,6 +245,8 @@ function criterionEvidence(
   const claim = claims.get(criterion.id) ?? null;
   const proof = claim === null ? [] : proofFor(claim, facts, link);
   const review = verdict?.criteria.find((one) => one.id === criterion.id);
+  // By running it, and this very commit: what a reader rests a line on is no check of its own.
+  const ran = verdict?.ran && verdict.reviewedHead === facts.head;
   const reviewLine = review ? plain(`${review.status}: ${review.why}`) : null;
   const status = withReview(judged(claim, proof, problem), review);
   return {
@@ -253,6 +255,7 @@ function criterionEvidence(
     claim: claim === null ? null : plain(claim, BLOCK),
     proof,
     review: reviewLine,
+    ...(review?.status === "met" && ran && { checked: plain(review.proof, BLOCK) }),
   };
 }
 

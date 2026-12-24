@@ -102,6 +102,8 @@ describe("a pull request sent back for nothing but its proof", FLOW, () => {
     expect(criteria).toMatchObject([{ status: "proven", proof: [{ kind: "shown", ok: true }] }]);
     expect(reasons).toEqual([]);
     expect((await w.inReview())?.review).toMatchObject({ verdict: "ship", done: true, head });
+    // One agent's look at new proof is no word against another's, so it takes no group of them.
+    expect(w.inStore((store) => store.contested(w.key.repo, w.key.number))).toBeNull();
     await w.review(); // once for each time it was handed in
     expect(seen).toHaveLength(2);
     expect(rounds(w)).toEqual({ rounds: 1, asked: [1], tries: 1, said: 1 });
@@ -118,6 +120,8 @@ describe("a pull request sent back for nothing but its proof", FLOW, () => {
     const reported = () =>
       w.inStore((store) => store.sentBack(w.key.repo, since.since, since.until));
     expect(reported()).toHaveLength(2);
+    const ever = w.inStore((store) => store.allSentBack(w.key.repo, w.key.number));
+    expect(ever).toMatchObject([{ reviewedHead: head }, { reviewedHead: head }]);
     w.inStore((store) => store.forgetReviews(w.key.repo, w.key.number));
     expect(rounds(w)).toEqual({ rounds: 0, asked: [], tries: 0, said: 0 });
     expect(reported()).toHaveLength(0);

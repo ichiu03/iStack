@@ -8,6 +8,7 @@ import {
   ADA,
   type CheckedPr,
   checked,
+  GREETS,
   PASS,
   problem,
   said,
@@ -175,6 +176,21 @@ describe("the fresh agent's check", { timeout: 60_000 }, () => {
     expect(told).toContain(ASKED);
     expect(result).toMatchObject({ verdict: "ship", findings: [] });
   });
+
+  it("reads what they already know for a word on tests turned off, which are then theirs to judge", async () => {
+    const off = 'import { it } from "vitest";\nit.skip("greets", () => {});\n';
+    const files = { "greet.mjs": GREETS, "greet.test.mjs": off };
+    const body = await fixture("ticket-short.md");
+    const of = async (known: string) =>
+      (
+        await checked(
+          { answer: said({ proof: { status: "as asked", why: "greet/video.webm" } }) },
+          { files, ticket: { body: body.replace(/^Decided: .*$/m, known) } },
+        )
+      ).result.verdict;
+    expect(await of("Decided: the greeting test is skipped for now.")).toBe("block");
+    expect(await of("Decided: the number is left out.")).toBe("fix");
+  }, 60_000);
 
   it("says so, and sends the work back, when what was handed in is another kind of proof", async () => {
     const proof = { status: "other", why: "It names two passing tests." } as const;

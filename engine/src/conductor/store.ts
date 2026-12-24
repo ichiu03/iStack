@@ -30,6 +30,7 @@ import { PLAN_TABLES, type PlanStore, planStore } from "./plan-rows.ts";
 import { PLANTED_TABLE, type PlantStore, plantStore } from "./planted-rows.ts";
 import {
   CI_TABLE,
+  CONTESTED_TABLE,
   EARLIER_ROUNDS_TABLE,
   REVIEW_BASE,
   REVIEWS_MIGRATION,
@@ -438,6 +439,7 @@ function connect(file: string): DatabaseSync {
     db.exec(UNDO_TABLES);
     db.exec(AGAIN_TABLES);
     db.exec(PLAN_TABLES);
+    db.exec(CONTESTED_TABLE);
     db.exec(TASTE_TABLES);
     db.exec(PROBLEM_TABLE);
     db.exec(ROUGH_TABLE);

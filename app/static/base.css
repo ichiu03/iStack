@@ -123,6 +123,12 @@ button {
   margin: 14px 0;
 }
 
+/* On a ticket: why several fresh agents looked, over a line for each. */
+.checkers p {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+
 /* --- Alfred's checklist --- the layout every look shares; its colours and type are the look's. */
 .tick-all {
   display: grid;

@@ -11,7 +11,7 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
-import { planPart, tastePart } from "./agent-parts.ts";
+import { checkersPart, planPart, tastePart } from "./agent-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
@@ -92,6 +92,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),
+    checkersPart(ticket, part),
     ...askedParts(ticket, part),
     text !== null && h("p", { "data-testid": IDS.text, class: "k-text" }, text),
     decisionLine(ticket, act, "k-soft"),
