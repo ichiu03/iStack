@@ -4,9 +4,13 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakeGh, issue, FAKE_REPO as R, world } from "../../test-support/github-fake.ts";
+import { manyRules } from "../../test-support/many-rules.ts";
+import type { RunIssue } from "../../test-support/worker-fake.ts";
 import { EFFORTS, type Effort, type Ticket } from "../src/api.ts";
 import {
   decideRoute,
+  explainRoute,
+  macNeed,
   type RoutingInput,
   requeue,
   routeTickets,
@@ -20,7 +24,7 @@ import {
 } from "../src/conductor/store.ts";
 import { syncTickets } from "../src/conductor/sync.ts";
 import { ghPath } from "../src/gh.ts";
-import { parseRepo, parseRoutingTable, readRoutingTable } from "../src/registry.ts";
+import { parseRepo, parseRoutingTable, readRegistry, readRoutingTable } from "../src/registry.ts";
 
 const REGISTRY = resolve(import.meta.dirname, "../../.istack/agents.yaml");
 const T0 = new Date("2026-12-17T10:00:00.000Z");
@@ -49,12 +53,15 @@ const labels = (
 ): Labels => ({ type, risk, size, complexity });
 
 /** The repo's own routing table; `unavailable` maps an agent to why it can't take work. */
-async function input(unavailable: Record<string, string> = {}, effort: Effort = "medium") {
+async function input(unavailable: Record<string, string> = {}): Promise<RoutingInput> {
   const table = await readRoutingTable(REGISTRY);
-  return { table, unavailable: new Map(Object.entries(unavailable)), effort } as RoutingInput;
+  return { table, unavailable: new Map(Object.entries(unavailable)) };
 }
 
-describe("routing rules, one row per rule in .istack/agents.yaml (all agents available)", () => {
+/** A table with several rules, every agent available. */
+const several = (): RoutingInput => ({ table: manyRules(), unavailable: new Map() });
+
+describe("routing rules, one row per rule of a table with several (all agents available)", () => {
   const rows: [string, Labels, string, string, string][] = [
     ["high-risk-to-strongest", labels("feature", "high", "M"), "claude-code", OPUS, "risk high"],
     ["research-to-claude", labels("research", "low", "M"), "claude-code", OPUS, "type research"],
@@ -62,21 +69,21 @@ describe("routing rules, one row per rule in .istack/agents.yaml (all agents ava
     ["migration-to-codex", labels("migration", "low", "M"), "codex", "astra", "type migration"],
     ["default", labels("feature", "medium", "M"), "claude-code", OPUS, "any ticket"],
   ];
-  it.each(rows)("%s", async (rule, ticket, agent, model, facts) => {
-    const { state, route } = decideRoute(ticket, await input());
+  it.each(rows)("%s", (rule, ticket, agent, model, facts) => {
+    const { state, route } = decideRoute(ticket, several());
     expect(state).toBe("awaiting_approval");
     expect(route).toMatchObject({ agent, model });
     expect(route.reason).toContain(`${facts}`);
     expect(route.reason).toMatch(new RegExp(`→ [\\w-]+/\\w+ \\(rule ${rule}\\); fallback `));
   });
 
-  it("takes the first matching rule: a high-risk S docs ticket goes to the strongest", async () => {
-    const { route } = decideRoute(labels("docs", "high", "S"), await input());
+  it("takes the first matching rule: a high-risk S docs ticket goes to the strongest", () => {
+    const { route } = decideRoute(labels("docs", "high", "S"), several());
     expect(route.reason).toContain("(rule high-risk-to-strongest)");
   });
 
-  it("matches every field of a rule: a medium-risk migration falls through to default", async () => {
-    const { route } = decideRoute(labels("migration", "medium", "M"), await input());
+  it("matches every field of a rule: a medium-risk migration falls through to default", () => {
+    const { route } = decideRoute(labels("migration", "medium", "M"), several());
     expect(route.reason).toContain("(rule default)");
   });
 
@@ -93,7 +100,7 @@ describe("routing rules, one row per rule in .istack/agents.yaml (all agents ava
 });
 
 describe("fallbacks", () => {
-  it("sends a ticket whose agent has no adapter to the fallback, and says so", async () => {
+  it("sends a ticket whose agent has no adapter to the fallback, and says so", () => {
     const real = unavailableAgents(
       [
         { name: "claude-code", enabled: true },
@@ -102,14 +109,14 @@ describe("fallbacks", () => {
       {},
     );
     const { state, route } = decideRoute(labels("docs", "low", "S"), {
-      ...(await input()),
+      ...several(),
       unavailable: real,
     });
     expect(state).toBe("awaiting_approval");
     expect(route).toMatchObject({ agent: "claude-code", model: OPUS, effort: "medium" });
     expect(route.reason).toBe(
       "type docs, size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet" +
-        " → fallback claude-code/default; effort medium (default); budget 45 min, $10",
+        " → fallback claude-code/default; effort medium (no complexity set); budget 45 min, $10",
     );
   });
 
@@ -153,93 +160,164 @@ describe("fallbacks", () => {
   });
 });
 
-/**
- * The whole effort rule, written out: high for a retry or high risk; low exactly for risk low and
- * complexity low; else the user's default, which is never low there (the user, 2026-12-17).
- */
-function expectedEffort(ticket: Labels, retry: boolean, effort: Effort): Effort {
-  if (retry || ticket.risk === "high") return "high";
-  if (ticket.risk === "low" && ticket.complexity === "low") return "low";
-  return effort === "low" ? "medium" : effort;
-}
+const TYPES = "feature bugfix refactor chore test docs research migration".split(" ");
+const LEVELS = [...EFFORTS, null];
+/** Every ticket small enough to route, by its labels, with no label among each one's values. */
+const MIXES: Labels[] = [...TYPES, null].flatMap((type) =>
+  LEVELS.flatMap((risk) =>
+    ["S", "M"].flatMap((size) => LEVELS.map((level) => labels(type, risk, size, level))),
+  ),
+);
+
+describe("the repo's own routing: Claude does every ticket for now", () => {
+  const ON = { codex: true, devin: true };
+  const ALL = ["claude-code", "codex", "devin"];
+  const routing = async (choices: Record<string, boolean>, adapters?: string[]) => {
+    const unavailable = unavailableAgents(await readRegistry(REGISTRY), choices, adapters);
+    return { ...(await input()), unavailable };
+  };
+
+  it.each([
+    ["with an adapter for every agent", {}, ALL],
+    ["with every agent switched on and an adapter for each", ON, ALL],
+  ])(
+    "sends every mix of type, risk, size and complexity to Claude Code, %s",
+    async (_, choices, adapters) => {
+      const now = await routing(choices, adapters);
+      expect(MIXES).toHaveLength(9 * 4 * 2 * 4);
+      for (const ticket of MIXES) {
+        for (const retry of [false, true]) {
+          const { state, route } = decideRoute(ticket, now, retry);
+          const at = JSON.stringify({ ...ticket, retry });
+          expect(state, at).toBe("awaiting_approval");
+          expect(route, at).toMatchObject({ agent: "claude-code", model: OPUS });
+        }
+      }
+    },
+  );
+
+  it("says why in one line, for every mix as the engine routes it today, naming no agent that is off", async () => {
+    const now = await routing({});
+    expect(decideRoute(labels("docs", "low", "S", "low"), now).route.reason).toBe(
+      "any ticket → claude-code/default (rule default); effort low (complexity low); budget 45 min, $10",
+    );
+    for (const ticket of MIXES) {
+      expect(decideRoute(ticket, now).route.reason).toMatch(
+        /^any ticket → claude-code\/(?!.*codex).*$/,
+      );
+    }
+  });
+
+  it("has only rules that some ticket matches and whose own agent takes it", async () => {
+    const now = await routing({});
+    const used = MIXES.map(
+      (ticket) =>
+        /\(rule ([\w-]+)\)(?!.*fallback)/.exec(decideRoute(ticket, now).route.reason)?.[1],
+    );
+    expect(new Set(used)).toEqual(new Set(now.table.rules.map(({ name }) => name)));
+  });
+
+  it("asks the user when Claude Code is switched off, whatever else is on", async () => {
+    const { state, route } = decideRoute(
+      labels("docs", "low", "S"),
+      await routing({ ...ON, "claude-code": false }),
+    );
+    expect(state).toBe("needs_user");
+    expect(route.reason).toContain("codex has no adapter yet → no agent available");
+  });
+});
+
+describe("a rule that matches on complexity", () => {
+  const rule = (name: string, match: string, agent: string, fallback: string) =>
+    `  - name: ${name}\n    match: ${match}\n    agent: ${agent}\n    model: default\n    fallback: {agent: ${fallback}, model: default}\n`;
+  const agent = (name: string) =>
+    `  ${name}:\n    models:\n      default: ${name}-1\n    strengths: [docs]\n`;
+  const text =
+    `agents:\n${agent("a")}${agent("b")}budgets:\n  S: {minutes: 1, usd: 2}\nrouting:\n` +
+    rule("hard", "{complexity: high}", "a", "b") +
+    rule("usual", "{type: docs, complexity: [medium]}", "b", "a") +
+    rule("rest", "{}", "a", "b");
+  const routed = (type: string, complexity: string | null) => {
+    const ticket = labels(type, "low", "S", complexity);
+    const now = { table: parseRoutingTable(text), unavailable: new Map<string, string>() };
+    const { route } = decideRoute(ticket, now);
+    return [route.reason, explainRoute({ ...ticket, route: { ...route, routed_at: "" } }, now)];
+  };
+
+  it.each([
+    ["high", "docs", "high", "complexity high → a/default (rule hard)", "A high-complexity ticket"],
+    [
+      "one of a list",
+      "docs",
+      "medium",
+      "type docs, complexity medium → b",
+      "A medium-complexity docs",
+    ],
+    [
+      "none, as medium",
+      "docs",
+      null,
+      "type docs, complexity medium → b",
+      "A medium-complexity docs",
+    ],
+    [
+      "none it names",
+      "docs",
+      "low",
+      "any ticket → a/default (rule rest)",
+      "A docs ticket no earlier",
+    ],
+  ])("matches %s", (_name, type, complexity, reason, why) => {
+    const [said, explained] = routed(type, complexity);
+    expect(said?.slice(0, reason.length)).toBe(reason);
+    expect(explained?.slice(0, why.length)).toBe(why);
+  });
+});
 
 describe("effort", () => {
-  const LOW = "low (risk low, complexity low)";
-  const MEDIUM = "medium (default)";
   it.each([
-    ["medium by default", labels("feature", "medium", "M"), false, "medium", MEDIUM],
-    ["high for high risk", labels("feature", "high", "M"), false, "high", "high (high risk)"],
-    ["high for a retry", labels("docs", "low", "S", "low"), true, "high", "high (retry)"],
-    ["low for low risk and complexity", labels("docs", "low", "S", "low"), false, "low", LOW],
-    ["low at size M too, any type", labels("feature", "low", "M", "low"), false, "low", LOW],
-    ["not low for medium risk", labels("docs", "medium", "S", "low"), false, "medium", MEDIUM],
-    // The user, 2026-12-17: no rule raises effort for high complexity; that is a judgment call.
-    [
-      "the default for high complexity",
-      labels("feature", "low", "M", "high"),
-      false,
-      "medium",
-      MEDIUM,
-    ],
-    [
-      "not low for medium complexity",
-      labels("docs", "low", "S", "medium"),
-      false,
-      "medium",
-      MEDIUM,
-    ],
-    [
-      "not low on a high-risk path",
-      labels("docs", "high", "S", "low"),
-      false,
-      "high",
-      "high (high risk)",
-    ],
-  ] as const)("%s", async (_name, ticket, retry, effort, why) => {
-    const { route } = decideRoute(ticket, await input(), retry);
+    ["low", false, "low", "low (complexity low)"],
+    ["medium", false, "medium", "medium (complexity medium)"],
+    ["high", false, "high", "high (complexity high)"],
+    [null, false, "medium", "medium (no complexity set)"],
+    ["huge", false, "medium", "medium (no complexity set)"],
+    ["low", true, "medium", "medium (retry, one step up from low)"],
+    ["medium", true, "high", "high (retry, one step up from medium)"],
+    ["high", true, "high", "high (retry, already high)"],
+    [null, true, "high", "high (retry, one step up from medium)"],
+  ])("for complexity %s, retry %s, is %s", async (complexity, retry, effort, why) => {
+    const { route } = decideRoute(labels("docs", "low", "S", complexity), await input(), retry);
     expect(route.effort).toBe(effort);
-    expect(route.reason).toContain(`; effort ${why}`);
+    expect(route.reason).toContain(`; effort ${why}; `);
   });
 
-  it("applies the user's default where no rule sets one, and only there", async () => {
-    const low = await input({}, "low");
-    const high = await input({}, "high");
-    expect(decideRoute(labels("feature", "medium", "M"), high).route.effort).toBe("high");
-    // The user, 2026-12-17: a default of low applies only to risk low and complexity low.
-    const notLow = decideRoute(labels("feature", "medium", "M"), low).route;
-    expect(notLow.effort).toBe("medium");
-    expect(notLow.reason).toContain(
-      "effort medium (default low is only for risk low, complexity low)",
-    );
-    expect(decideRoute(labels("feature", "low", "M", "medium"), low).route.effort).toBe("medium");
-    expect(decideRoute(labels("feature", "low", "M", "low"), low).route.effort).toBe("low");
-    expect(decideRoute(labels("feature", "high", "M"), low).route.effort).toBe("high");
-    expect(decideRoute(labels("chore", "low", "S", "low"), high).route.effort).toBe("low");
-  });
+  it.each([
+    // [complexity, the last run's effort, one step harder?, effort, why]
+    ["low", "high", true, "high", "high (retry, already high)"],
+    ["low", "medium", true, "high", "high (retry, one step up from medium)"],
+    ["high", "low", true, "high", "high (retry, already high)"],
+    ["medium", "low", true, "high", "high (retry, one step up from medium)"],
+    ["low", "high", false, "high", "high (as hard as its last run)"],
+    ["high", "low", false, "high", "high (complexity high)"],
+  ] as const)(
+    "never drops below the last run's: complexity %s after %s, harder %s, is %s",
+    async (complexity, last, harder, effort, why) => {
+      const ticket = labels("docs", "low", "S", complexity);
+      const { route } = decideRoute(ticket, await input(), harder, last);
+      expect(route.effort).toBe(effort);
+      expect(route.reason).toContain(`; effort ${why}; `);
+    },
+  );
 
-  it("is low exactly for no retry, risk low and complexity low, whatever the default (property)", async () => {
-    const types = ["feature", "bugfix", "chore", "docs", "test", "research", "migration", null];
-    const levels = ["low", "medium", "high", null];
-    const defaults = EFFORTS;
-    const inputs = new Map(
-      await Promise.all(defaults.map(async (e) => [e, await input({}, e)] as const)),
-    );
-    const cases = types.flatMap((type) =>
-      levels.flatMap((risk) =>
-        levels.flatMap((complexity) =>
-          ["S", "M"].flatMap((size) =>
-            [false, true].flatMap((retry) =>
-              defaults.map((effort) => ({ type, risk, complexity, size, retry, effort })),
-            ),
-          ),
-        ),
-      ),
-    );
-    expect(cases).toHaveLength(8 * 4 * 4 * 2 * 2 * 3);
-    for (const { retry, effort, ...ticket } of cases) {
-      const { route } = decideRoute(ticket, inputs.get(effort) as RoutingInput, retry);
-      const context = JSON.stringify({ ...ticket, retry, effort });
-      expect(route.effort, context).toBe(expectedEffort(ticket, retry, effort));
+  it("comes from complexity and retry alone, whatever the type, risk and size (property)", async () => {
+    const now = await input();
+    const first: Record<string, Effort> = { low: "low", medium: "medium", high: "high" };
+    const again: Record<string, Effort> = { low: "medium", medium: "high", high: "high" };
+    for (const ticket of MIXES) {
+      const complexity = ticket.complexity ?? "medium";
+      const at = JSON.stringify(ticket);
+      expect(decideRoute(ticket, now).route.effort, at).toBe(first[complexity]);
+      expect(decideRoute(ticket, now, true).route.effort, at).toBe(again[complexity]);
     }
   });
 });
@@ -302,6 +380,13 @@ describe("routing table", () => {
     expect(() =>
       parseRoutingTable(text(`${odd}    fallback: {agent: a, model: default}\n`)),
     ).toThrow(/rule "r" can match only type, risk, size/);
+  });
+
+  it.each(["hgih", "[low, hgih]", "[]"])("rejects a rule matching on complexity %s", (level) => {
+    const odd = `  - name: r\n    match: {complexity: ${level}}\n    agent: a\n    model: default\n`;
+    expect(() =>
+      parseRoutingTable(text(`${odd}    fallback: {agent: a, model: default}\n`)),
+    ).toThrow(/rule "r" can match complexity only on low, medium, high/);
   });
 
   it.each([
@@ -402,6 +487,85 @@ describe("routing the store", () => {
     );
     expect(store.routedTickets()[1]).toMatchObject({ state: "awaiting_approval" });
     expect(() => requeue(store, R, 9, T1)).toThrow(`no ticket ${R}#9`);
+  });
+});
+
+describe("a ticket that needs the Mac", () => {
+  /** What routing says of an issue with this body, synced from GitHub. */
+  async function need(body: string) {
+    const store = openStore(":memory:");
+    try {
+      const filed: RunIssue = { ...issue(4, ["status:triage", "size:S"]), body };
+      const gh = fakeGh(() => world(filed));
+      await syncTickets(store, gh, R, T0);
+      return macNeed(store, { repo: R, number: 4 });
+    } finally {
+      store.close();
+    }
+  }
+
+  it.each([
+    ["with what for", "### Waits for\nneeds the Mac: Xcode\n\n### Risk\nlow", "Xcode"],
+    [
+      "in a list, after another ticket",
+      "### Waits for\n- #12\n- **Needs the Mac**: Xcode.\n",
+      "Xcode",
+    ],
+    [
+      "on one line with other tickets",
+      "### Waits for\n#12, #13 and needs the Mac: Xcode; #14",
+      "Xcode",
+    ],
+    ["as a sentence", "### Waits for\n#12. Needs the Mac: Xcode.", "Xcode"],
+    [
+      "as a sentence before another",
+      "### Waits for\nNeeds the Mac: Xcode 26.1. Then #12.",
+      "Xcode 26.1",
+    ],
+    ["in a checklist", "### Waits for\n- [ ] needs the Mac: Xcode", "Xcode"],
+    ["in a numbered list", "### Waits for\n1. needs the Mac: Xcode", "Xcode"],
+    ["in brackets", "### Waits for\n#12 (needs the Mac: Xcode)", "Xcode"],
+    ["with it as its subject", "### Waits for\nIt needs the Mac: Xcode", "Xcode"],
+    [
+      "with a detail in brackets",
+      "### Waits for\nneeds the Mac: a phone (iOS 26)",
+      "a phone (iOS 26)",
+    ],
+    ["after something it isn't", "### Waits for\nnot blocked, but needs the Mac: Xcode", "Xcode"],
+    [
+      "on a later line than a no",
+      "### Waits for\n#12 no longer needs the Mac\nneeds the Mac: Xcode",
+      "Xcode",
+    ],
+    ["without what for", "### Waits for\n#12, needs the Mac\n", null],
+    [
+      "where today's form puts it",
+      "### Depends on\nneeds the Mac: Xcode, a simulator",
+      "Xcode, a simulator",
+    ],
+  ])("says so on what it waits for, %s", async (_name, body, why) => {
+    expect(await need(body)).toEqual({ why });
+  });
+
+  it.each([
+    ["waits for nothing", "### Waits for\nnothing\n"],
+    ["waits for tickets", "### Waits for\n#12, #13\n"],
+    ["says it elsewhere", "### Goal\nneeds the Mac: Xcode\n\n### Waits for\nnothing\n"],
+    ["says it no longer does", "### Waits for\n#12, which no longer needs the Mac\n"],
+    ["answers no", "### Waits for\nneeds the Mac: no\n"],
+    ["answers none", "### Waits for\n- **Needs the Mac:** None.\n"],
+    ["says nothing in it does", "### Waits for\nnothing here needs the Mac\n"],
+    ["says it in a hint", "### Waits for\n<!-- needs the Mac: Xcode -->\nnothing\n"],
+    ["says nothing", ""],
+  ])("can run anywhere when it %s", async (_name, body) => {
+    expect(await need(body)).toBeNull();
+  });
+
+  it("can run anywhere, as far as is known, before its body was synced", () => {
+    const store = openStore(":memory:");
+    store.upsert(facts(1), T0);
+    expect(macNeed(store, { repo: R, number: 1 })).toBeNull();
+    store.close();
   });
 });
 

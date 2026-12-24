@@ -1,6 +1,7 @@
 // Alfred's `claude` in tests (see alfred-world.ts): alfred-claude-cli.ts <dir> <claude's arguments>. It
 // calls no model: it notes how it was run in `claude-calls.jsonl`, then does what `answers.json` has
-// for this call, the last one again when there are no more.
+// for this call, the last one again when there are no more. The fresh reader of his drafts is noted
+// and planned apart, in `reader-calls.jsonl` and `reader-answers.json`: by default it finds nothing.
 import { spawn } from "node:child_process";
 import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,8 +21,10 @@ export interface ClaudeTurn {
 const [dir = "", ...args] = process.argv.slice(2);
 const file = (name: string) => join(dir, name);
 const clone = args[args.indexOf("--add-dir") + 1] ?? "";
-const calls = file("claude-calls.jsonl");
-const turns = JSON.parse(readFileSync(file("answers.json"), "utf8")) as ClaudeTurn[];
+const reads = (args[args.indexOf("--json-schema") + 1] ?? "").includes('"gaps"');
+const calls = file(reads ? "reader-calls.jsonl" : "claude-calls.jsonl");
+const plan = file(reads ? "reader-answers.json" : "answers.json");
+const turns = JSON.parse(readFileSync(plan, "utf8")) as ClaudeTurn[];
 const before = readFileSync(calls, "utf8").split("\n").length - 1;
 const call = {
   ...{ args, cwd: process.cwd(), files: readdirSync("."), env: Object.keys(process.env).sort() },

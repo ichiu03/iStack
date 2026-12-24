@@ -28,6 +28,7 @@ import { BLOCK, plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
 import { plainNames, readBoard } from "./board.ts";
 import type { Made } from "./catch-up-rows.ts";
+import { settlesItself } from "./clashes.ts";
 import { dayStart } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import { plainWhy } from "./last-try.ts";
@@ -208,6 +209,10 @@ const NEXT = "It passed everything: iStack merges it next.";
 const ASKED = "iStack asked GitHub to merge it and is waiting for the answer.";
 /** Why a PR isn't merged yet when the engine is on it, so there is nothing for the user to do. */
 const ON_IT: readonly string[] = [NEXT, ASKED];
+/** Whether the engine merges by itself now, so that a clash is its to sort out and not the user's. */
+const merges = ({ auto }: Reading) => auto.auto_merge === "on" && !auto.held;
+const onIt = (reading: Reading, said: string) =>
+  ON_IT.includes(said) || (merges(reading) && settlesItself(said));
 
 /** What came of asking GitHub to merge a PR at its reviewed head, if it was and it hasn't merged it. */
 function asked(row: MergeRow | undefined): string | null {
@@ -226,15 +231,29 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
 
+/** What the user should know before they merge a PR themselves: more risk than its ticket says. */
+function warning(live: Readiness | undefined): string {
+  const { risk, one_way } = live ?? {};
+  const all = [one_way && `it can't be undone (${one_way})`, risk?.raised].filter(Boolean);
+  return all.length ? ` Look closely: ${all.join("; ")}.` : "";
+}
+
+/** Why a PR that needs the user's label isn't merged: the label, once no clash is the engine's to settle. */
+function unlabelled(reading: Reading, ticket: BoardTicket): string {
+  const live = reading.live.get(ticket.number);
+  const why = live?.why ?? mergeRow(reading, ticket)?.why ?? LABEL_WHY;
+  const stays = settlesItself(why) && !merges(reading);
+  return `Not merged: ${stays ? (live?.label_why ?? LABEL_WHY) : why}.`;
+}
+
 /** Why a PR that is ready for the user isn't merged. */
 function notMerged(reading: Reading, ticket: BoardTicket, label: boolean): string {
   const { auto } = reading;
   const row = mergeRow(reading, ticket);
   if (row?.state !== "merging") {
-    const why = reading.live.get(ticket.number)?.why ?? row?.why ?? LABEL_WHY;
-    if (label) return `Not merged: ${why}.`;
+    if (label) return unlabelled(reading, ticket);
     if (auto.auto_merge === "off")
-      return "Merging by itself is off, so it waits for you to merge it.";
+      return `Merging by itself is off, so it waits for you to merge it.${warning(reading.live.get(ticket.number))}`;
     if (auto.held) return auto.held;
   }
   return asked(row?.state === "merging" ? row : undefined) ?? stuck(reading, ticket, row);
@@ -293,14 +312,21 @@ function whyCheck({ store }: Reading, ticket: BoardTicket, live: Readiness | und
 /** The done check's flag on a PR that waits for the label, as a review's notes keep it. */
 const LABEL_NOTE = /^needs your test approval:/;
 
+/**
+ * Whether a finished PR GitHub couldn't be asked about waits for the label: by the engine's last look at
+ * merging it, else at whether it is done. A clash is said before the label is, so it tells nothing.
+ */
+function waitedForLabel(reading: Reading, ticket: BoardTicket): boolean {
+  const last = mergeRow(reading, ticket)?.why;
+  if (last && !settlesItself(last)) return waitsForLabel(last);
+  return (ticket.run?.review?.notes ?? []).some((note) => LABEL_NOTE.test(note));
+}
+
 /** A ticket whose PR is finished: for the user to check, or to label. */
 function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const now = reading.live.get(ticket.number);
   const notes = now ? [...now.page.reasons, ...now.page.flags] : (ticket.run?.review?.notes ?? []);
-  // Unread, by the engine's last look: at merging it, else at whether it is done.
-  const last = mergeRow(reading, ticket);
-  const waited = last?.why ? waitsForLabel(last.why) : notes.some((note) => LABEL_NOTE.test(note));
-  const label = now ? now.label : waited;
+  const label = now ? now.label : waitedForLabel(reading, ticket);
   const not_merged = notMerged(reading, ticket, label);
   return {
     ...about(reading.store, ticket),
@@ -308,7 +334,7 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
     why: label
       ? `It ${now ? "changes" : "changed"} existing tests or checks${now ? "" : " when iStack last looked"}. Only you can add the tests-approved label.`
       : whyCheck(reading, ticket, now),
-    ...{ notes, not_merged, merging: ON_IT.includes(not_merged) },
+    ...{ notes, not_merged, merging: onIt(reading, not_merged) },
   };
 }
 
@@ -348,9 +374,9 @@ function waiting(reading: Reading): CatchUpWaiting[] {
 /** Where an approved ticket is. */
 function starting({ start }: BoardTicket, input: RoutingInput): string {
   if (!start) return "Approved. It starts when you press Run.";
-  return start.why
-    ? `Approved. Waiting: ${told(start.why, input)}.`
-    : "Approved. It is about to start.";
+  if (!start.why) return "Approved. It is about to start.";
+  const why = told(start.why, input);
+  return start.state === "ticket" ? `Approved, and ${why}.` : `Approved. Waiting: ${why}.`;
 }
 
 /** Where a PR in review that isn't finished is. */

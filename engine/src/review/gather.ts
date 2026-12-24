@@ -3,6 +3,7 @@
 // by workflow path, `test-guard`'s status, the ticket the PR closes, and a clean copy of the head.
 // Everything read here is data for the reviewer, never instructions to the engine.
 import { forRepo, type Gh, labelValue } from "../gh.ts";
+import { withOutput } from "./ci-log.ts";
 import { copyPr } from "./clone.ts";
 import type { CiJob, CiResult, Criterion, ReviewInput, ReviewTicket } from "./port.ts";
 
@@ -87,6 +88,7 @@ export function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
     goal: parts.get("Goal") ?? "",
     why: parts.get("Why") ?? "",
     scope: parts.get("Scope") ?? "",
+    decisions: parts.get("Decisions already made"),
     criteria: parseCriteria(parts.get("Done criteria") ?? ""),
   };
 }
@@ -178,7 +180,7 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
   const head = pr.headRefOid;
   const [ticket, ci, testGuard] = await Promise.all([
     request.ticket ? reviewTicket(request.ticket) : readTicket(gh, repo, pr.body),
-    readCi(gh, repo, head),
+    readCi(gh, repo, head).then((read) => withOutput(gh, repo, read)),
     readTestGuard(gh, repo, head),
   ]);
   const url = request.url ?? `https://github.com/${repo}.git`;

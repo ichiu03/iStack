@@ -122,7 +122,6 @@ class FakeEngine extends FakeAlfred {
   getLook = async () => ({ look: "midnight" });
   getSettings = async () => ({ voice: "off" });
   getAgents = async () => [];
-  getEffort = async () => ({ effort: "low" });
 }
 
 /** What has focus, by the selector the core asked for. */

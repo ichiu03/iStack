@@ -121,7 +121,10 @@ const HELD: Record<Exclude<StartView["state"], "undo" | "starting">, string> = {
   slot: "Waiting for a free slot",
   daily_limit: "Waiting for tomorrow",
   retrying: "Trying again",
+  ticket: "Waiting for a ticket",
 };
+
+const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
 function approved({ start }: BoardTicket, _state: State, now: number): Said {
   if (!start) {
@@ -136,7 +139,7 @@ function approved({ start }: BoardTicket, _state: State, now: number): Said {
   if (start.state === "undo" || start.state === "starting")
     return said("Starting", { note: "Starting work…" });
   const tag = HELD[start.state];
-  return said(tag, { tag, because: start.why ?? `${tag}.`, actions: ["undo"] });
+  return said(tag, { tag, because: sentence(start.why ?? `${tag}.`), actions: ["undo"] });
 }
 
 /** What the engine logs before the worker says anything, and what it logs for itself later. */
@@ -198,10 +201,19 @@ function reviewWait({ run }: BoardTicket, { board }: State): string {
   return REVIEWS[board?.reviews.state ?? "on"];
 }
 
+/** Why iStack hasn't merged a ready ticket by itself, while it may; null when it has nothing to say. */
+function notMerged({ run }: BoardTicket, { autoMerge }: State): string | null {
+  const on = autoMerge?.auto_merge === "on" && !autoMerge.held;
+  return on && run?.merge_wait ? `Not merged: ${run.merge_wait}.` : null;
+}
+
 /** What to look at on a ready ticket: its review's notes, or what its proof is short of. */
 function flags(ticket: BoardTicket, state: State): string | null {
   const { review = null, ci = null } = ticket.run ?? {};
-  if (review) return review.notes.length ? `Look at: ${review.notes.join("; ")}` : null;
+  if (review) {
+    const notes = review.notes.length ? `Look at: ${review.notes.join("; ")}` : null;
+    return [notes, notMerged(ticket, state)].filter(Boolean).join(". ") || null;
+  }
   const checks = ci?.passed === false ? "Its checks failed" : "Its checks passed";
   const page = proofOf(state, ticket)?.page;
   const left = page?.reasons.filter((reason) => reason !== "no review verdict yet") ?? [];

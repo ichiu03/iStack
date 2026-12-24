@@ -1,6 +1,6 @@
 // What the e2e tests check of any state of the window, in any look: it fits, it reads, and it keeps
 // still when asked to (docs/plans/app-looks-v1.md: C1, C6).
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { contrasts } from "./contrast.ts";
 
 /**
@@ -40,6 +40,15 @@ export const misfits = (page: Page) =>
 
 /** `misfits` of a page on which all fits, at the smallest size. */
 export const FITS = { page: [1100, 720], wide: [], outside: [] };
+
+/** The last yes to several drafts: `button` ignores a press for a second after the yes before it. */
+export const lastYes = (button: Locator, sent: () => unknown[]) =>
+  expect
+    .poll(async () => {
+      if (!sent().length) await button.click({ timeout: 500 }).catch(() => {}); // gone once it counts
+      return sent().length;
+    })
+    .toBe(1);
 
 /** Expects all the text on show to be at least 4.5:1 on what is behind it. Needs reduced motion. */
 export async function legible(page: Page, where: string): Promise<void> {

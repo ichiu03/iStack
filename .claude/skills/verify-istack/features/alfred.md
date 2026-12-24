@@ -29,8 +29,8 @@ Preconditions:
   and `see group:needs_yes/card:905` shows it.
 - **Straight to a draft.** `type bar-input "Make the sidebar easy to hide"`, `press Enter`,
   `see alfred-draft`.
-- **Several.** Words with "two tickets" in them give two drafts: `see alfred-draft@2`, and the button
-  says "File all 2".
+- **Several.** Words with "two tickets" in them give two drafts: `see alfred-draft@2`. Each takes its
+  own yes: the button says "Yes to 1 of 2", then "Yes to 2 of 2", and only the last press files.
 - **Change.** With a draft on show, type more words and press Enter. The goal takes them in.
 - **Cancel a change.** Put "slowly" in the words, so he takes 20 seconds. `click alfred-cancel`, then
   `see alfred-file`: the drafts are back.

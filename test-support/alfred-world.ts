@@ -24,7 +24,15 @@ vi.setConfig({ testTimeout: 20_000 });
 
 export const REPO = "owner/repo";
 const LABELS = [
-  ...["status:triage", "type:docs", "type:feature", "risk:low", "risk:medium", "risk:high"],
+  ...[
+    "status:triage",
+    "type:docs",
+    "type:feature",
+    "type:research",
+    "risk:low",
+    "risk:medium",
+    "risk:high",
+  ],
   ...["complexity:low", "complexity:medium", "size:S", "size:M"],
 ];
 
@@ -68,7 +76,8 @@ export async function fakes(answers: ClaudeTurn[], github: Partial<GhWorld> = {}
   git("add", ".");
   git("commit", "-qm", "risk");
   git("push", "-q", "origin", "main");
-  for (const name of ["claude-calls.jsonl", "gh-calls.jsonl"]) await writeFile(file(name), "");
+  for (const name of ["claude-calls.jsonl", "reader-calls.jsonl", "gh-calls.jsonl"])
+    await writeFile(file(name), "");
   for (const name of ["claude", "gh"]) {
     const cli = join(import.meta.dirname, `alfred-${name}-cli.ts`);
     const run = [process.execPath, cli, w.dir].map((arg) => JSON.stringify(arg)).join(" ");
@@ -80,6 +89,10 @@ export async function fakes(answers: ClaudeTurn[], github: Partial<GhWorld> = {}
       .filter(Boolean)
       .map((line) => JSON.parse(line) as T);
   const answer = (turns: ClaudeTurn[]) => writeFile(file("answers.json"), JSON.stringify(turns));
+  /** What the fresh reader of his drafts comes back with. */
+  const reader = (turn: ClaudeTurn) =>
+    writeFile(file("reader-answers.json"), JSON.stringify([turn]));
+  await reader({ answer: { gaps: [] }, usd: 0 });
   const readGithub = async () => JSON.parse(await readFile(file("github.json"), "utf8")) as GhWorld;
   const setGithub = async (change: Partial<GhWorld>) =>
     writeFile(file("github.json"), JSON.stringify({ ...(await readGithub()), ...change }));
@@ -90,8 +103,16 @@ export async function fakes(answers: ClaudeTurn[], github: Partial<GhWorld> = {}
   await setGithub(github);
   await answer(answers);
   return {
-    ...{ w, file: (name: string) => join(w.dir, name), answer, github: readGithub, setGithub },
+    ...{
+      w,
+      file: (name: string) => join(w.dir, name),
+      answer,
+      reader,
+      github: readGithub,
+      setGithub,
+    },
     claudeCalls: () => readLines<ClaudeCall>("claude-calls.jsonl"),
+    readerCalls: () => readLines<ClaudeCall>("reader-calls.jsonl"),
     /** gh's calls so far, as "issue create" and the like, or whole. */
     ghCalls: () => readLines<{ args: string[]; repo?: string }>("gh-calls.jsonl"),
     /** How often gh was asked to do `command`. */

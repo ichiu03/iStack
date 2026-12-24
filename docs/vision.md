@@ -11,25 +11,27 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
 ## What success looks like
 - My minutes and dollars per correctly shipped ticket go down month over month, measured by the ledger.
 - I can explain how any area of the codebase works without opening an agent.
-- Low-risk PRs merge without me; high-risk ones reach me with a plan I approved and proof I trust.
+- Low-risk PRs merge without me; high-risk ones reach me with a plan I approved and proof I trust, or,
+  while autopilot is on, merge once a group of fresh agents has passed them.
 - Daily spend stays under a configurable cap (target: under $200/day).
 - No PR ever merges with a weakened or deleted test that wasn't explained and approved.
 - No slop: 5% or fewer of merged PRs are reverted or reworked, and the code stays clean and
   elegant (no duplicated functions or needless helpers).
 
 ## Goals
-- **Alfred:** reframes every request, then grills until no decision is open, runs a readiness
-  checklist (goal, why, testable definition of done, scope, budget, blockers), checks it against this
-  vision, and emits a ticket.
-- **Tickets:** one fixed, vendor-neutral schema with type, goal, why, acceptance criteria tied to
-  checks, footprint, and derived independence, uncertainty and risk.
+- **Alfred:** a voice call that reframes a request, grills until no decision is open, checks it against
+  this vision, and emits a ticket. Five kinds of small job skip the grilling but still need my go:
+  wording and typos, clear bugs, tweaks to what I'm viewing, research questions, repeats of past jobs.
+- **Tickets:** one short, vendor-neutral format: goal and why, what done means with one check each, risk
+  and its reason, what it waits for, size, complexity.
 - **Conductor:** one durable state machine that routes by rules over a per-project agent registry
   (agents switch on and off), enforces soft and hard budgets, and calls a model only at decision points.
 - **Workers:** bought agents behind a thin adapter. One writer per ticket in its own worktree or sandbox.
 - **Proof:** CI produces the evidence: e2e video and traces, a proof table, and a test-changes section
   that I always read.
-- **Review and merge:** one fresh-context reviewer at the end, then risk-tiered merge. I approve the
-  plan for medium and high risk, and walk through high-risk results.
+- **Review and merge:** one fresh agent runs the finished change, and a group does for high-risk or
+  contested work. Then risk-tiered merge. I approve the plan for high risk, and walk through high-risk
+  results, unless autopilot is on.
 - **Measurement:** a ledger row for every attempt (cost, outcome, my minutes), plus a golden set that
   is re-run on every router, prompt or model change.
 - **Upkeep:** a scheduled loop for cleanup PRs, docs freshness, and turning repeat failures into
@@ -42,7 +44,7 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
 
 ## Non-goals
 - A product for outside users. It's personal first, and teammates may install it.
-- Duplex real-time voice in v1. Push-to-talk dictation in; text and multiple-choice out.
+- Building our own voice. Alfred's call is Claude Code's own.
 - Building our own agents, sandboxes, AI reviewer or ticket tracker.
 - A live dashboard of every agent's terminal. The UI is a review inbox, registry toggles and cost views.
 - Learned routing before there are about 100 logged outcomes, or a knowledge graph in v1.
@@ -94,4 +96,7 @@ proven work while keeping me a hands-on engineer rather than a rubber stamp.
 - 2026-12-22: iStack may merge by itself what passed every check and the review, when that is
   switched on, up to medium risk. A report then says what was missed, on request or at the end.
 - 2026-12-22: Talking to Alfred is a voice call with a `/alfred` session; the app's bar is for typing.
+- 2026-12-23: pstack is the brain, working within iStack's ticket system. This replaces the lines above
+  about reframing every request and stopping at medium risk, where they differ
+  (`docs/plans/istack-plus-pstack.md`).
 - Research behind these: `reports/iStack software factory landscape.md`.

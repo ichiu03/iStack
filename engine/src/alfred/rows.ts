@@ -30,6 +30,8 @@ export const ALFRED_TABLES = `CREATE TABLE IF NOT EXISTS alfred_requests (
 export interface Draft {
   title: string;
   body: string;
+  /** What becomes its `type:` label, which its text doesn't say; none in the format before this one. */
+  type?: string;
 }
 
 /** What an issue's `type:`, `risk:`, `size:` and `complexity:` labels say, each null when missing. */
@@ -57,8 +59,6 @@ export interface RequestData {
   filed: Record<string, number>;
   /** How often filing was started: after the first, GitHub is asked what is there already. */
   tries: number;
-  /** The default branch's `.istack/risk.yaml` as he read it, or null. */
-  risk: string | null;
   error: string | null;
   public_repo: boolean;
   /** How long he has worked on it, in milliseconds. */

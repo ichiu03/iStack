@@ -26,7 +26,9 @@ Decisions are in `istack-plus-pstack.md`. Drafted by one agent, checked by anoth
 | 11 | **"Overnight in the cloud" still needs your Mac.** The engine on it starts, scans, pushes and merges. | iStack keeps the Mac awake overnight. A closed lid or flat battery still stops new work. |
 | 12 | **Vision lines the plan doesn't list yet.** "iStack may merge... up to medium risk" clashes with autopilot. "One fresh-context reviewer" clashes with the group. "Runs a readiness checklist" clashes with dropping the self-score. | Added to the vision edits you approve. |
 
-The seven review suggestions waiting for you are **not** built. Your current choices stand.
+The seven review suggestions are answered in the decisions file. New work from them: the exact-undo
+exception (8.3), ticket-approved test changes (add to 8.7: your yes covers exactly the tests the ticket
+names), and pstack's Eval after about 20 feature tickets.
 
 ## How the work runs
 - **One change per piece.** A new test counts only once it has been seen failing without the change.
@@ -330,7 +332,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - Risk: high, it puts bad code near the merge path. Waits for: 7.3. Reviewer: yes. Lock: likely.
 
 **7.5 The group**
-- Passes when: (a) high-risk and contested tickets, and every ticket under autopilot, get several fresh agents; (b) one proven problem is enough to FAIL, and a missing report isn't a pass; (c) after a small fix one checker looks again, not the whole group.
+- Passes when: (a) high-risk and contested tickets get several fresh agents, autopilot or not, and other tickets get one; (b) one proven problem is enough to FAIL, and a missing report isn't a pass; (c) after a small fix one checker looks again, not the whole group.
 - Proof: tests on combined results, plus one live high-risk sample.
 - Risk: high, it guards the riskiest merges. Waits for: 6.3. Reviewer: yes. Lock: likely.
 
@@ -350,7 +352,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - Risk: high, concurrency. Waits for: 6.2. Reviewer: yes. Lock: likely.
 
 **8.3 Something breaks after merging**
-- Passes when: (a) iStack notices, pauses other merges and prepares the undo; if the undo touches no locked file it merges once its checks pass, otherwise it waits and you're told; (b) the ticket goes back to the same agent, even after its copy was cleaned up.
+- Passes when: (a) iStack notices, pauses other merges and prepares the undo; if it is an exact undo of that one merge it goes in once its checks pass, even where it removes that merge's own tests, otherwise it waits and you're told; (b) the ticket goes back to the same agent, even after its copy was cleaned up.
 - Proof: a test, plus a planted break on a sample repo.
 - Risk: high, it changes `main`. Waits for: 5.1, 8.1. Reviewer: yes. Lock: likely.
 
@@ -416,7 +418,6 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - Helpers that write code beside the owner. Until each can get its own copy, the owner is the only writer.
   Running several versions of a ticket comes after 2.3, each as its own cloud job. Until then Alfred doesn't
   offer it.
-- The seven suggestions waiting for you.
 
 ## Assumptions
 - Your bedtime go covers building and small amounts of plan usage. It doesn't cover the label, the token or the vision.
@@ -446,7 +447,6 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 8. **Look at pictures** of the new screen before it lands.
 9. **Make one real call** to test hanging up and picking up again.
 10. **Leave the Mac plugged in with the lid open** on overnight runs.
-11. **Answer the seven open suggestions** whenever you like. Item 4 decides whether broken merges undo themselves.
 
 ## Tonight, without you
 - **Can finish:** 0.1, 0.4, 0.6, most of 0.5, and whichever pieces turn out to touch no locked files.
@@ -466,3 +466,25 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 ## Log
 - 2026-12-23: Wave one requested as seven cloud sessions, each a PR into `build/pstack`: 1.1 with 1.6;
   1.2 with 7.1; 1.3; 1.4 with 1.5; 3.1 to 3.3; 3.5 with 3.6; 4.1 to 4.3.
+- 2026-12-23: Trial 0.4, first look: PASS on one Mac. A worker resumed from its saved conversation file, with
+  its history copy gone, and still knew the codeword. All limits held once every flag was passed again. Two
+  things for 5.1: Claude's reported cost covers the whole conversation while its money cap counts only the new
+  call, so earlier spend must be subtracted and the cap set to what's left; and the saved file holds the
+  account's email and home paths, so it must never be public. The gate is still two GitHub jobs.
+- 2026-12-23: Trial 0.6: PASS on the Mac. A worker can read a shared folder and not change it, but only with
+  `sandbox.filesystem.denyWrite` on it. Without that, a script run with `node` changed the file. Still to run
+  on GitHub's Linux machine.
+- 2026-12-23: You approved GitHub's machines, the vision edits and the risk rules, and saved the Claude token
+  in the `istack-agents` environment, limited to `main` (checked through GitHub's API). Items 1, 2, 3, 5 and 6
+  of "Only you can do these" are done. Nothing uses the token until the cloud job's security review passes.
+- 2026-12-24: In `build/pstack` so far: playbooks (#118: 3.1 to 3.3), real risk (#120: 1.3), unproven can't merge
+  (#121: 1.1, 1.6), Alfred and the short ticket (#123: 4.1 to 4.3), waiting tickets (#125: 5.3), Claude for every
+  ticket (#126: 2.6), and the unused "Usual effort" setting removed (#129, decided without you). Draft #130 tests
+  them together.
+- 2026-12-24: Started: a ticket names the tests it may change (half of 8.7), the comment step and decision log
+  (3.4, 8.5), the call's drafts on screen (4.5) and tick-all checklists (4.6).
+- 2026-12-24: Known gap from #121: when only the final done check finds something unproven, the PR doesn't merge
+  and the reason is kept, but the ticket stays under Working. To fix once 5.1 and 5.2 are in, as they change the
+  same files.
+- 2026-12-24: The test locks (#119) hold against every trick from two rounds of attack. A third round closes
+  added config files that switch checks off, and stops failing honest PRs that only add tests.

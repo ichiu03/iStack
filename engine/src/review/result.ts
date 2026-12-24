@@ -39,10 +39,22 @@ export interface CriterionResult {
   why: string;
 }
 
+export const SAFETY_STATUSES = ["proven", "unproven"] as const;
+
+/** The one fact a change is safe because of (blast-radius, `work-skills.ts`), and whether it holds. */
+export interface SafetyFact {
+  status: (typeof SAFETY_STATUSES)[number];
+  fact: string;
+  /** What shows it, by file and line, or the case that couldn't be ruled out and what would prove it. */
+  why: string;
+}
+
 export interface ReviewResult {
   verdict: Verdict;
   findings: Finding[];
   criteria: CriterionResult[];
+  /** Left out when it wasn't checked, as at low risk. */
+  safety?: SafetyFact;
   /** Three lines at most. */
   summary: string;
   /** The commit judged. */
@@ -110,6 +122,17 @@ const CRITERION: Schema = {
   additionalProperties: false,
 };
 
+const SAFETY: Schema = {
+  type: "object",
+  properties: {
+    status: { type: "string", enum: SAFETY_STATUSES },
+    fact: text(500),
+    why: text(500),
+  },
+  required: ["status", "fact", "why"],
+  additionalProperties: false,
+};
+
 /** Three lines at most. */
 const SUMMARY: Schema = { ...text(LIMITS.summary), pattern: "^[^\\n]*(\\n[^\\n]*){0,2}$" };
 
@@ -119,6 +142,7 @@ export const REVIEW_RESULT_SCHEMA: Schema = {
     verdict: { type: "string", enum: VERDICTS },
     findings: { type: "array", maxItems: LIMITS.findings, items: FINDING },
     criteria: { type: "array", maxItems: LIMITS.criteria, items: CRITERION },
+    safety: SAFETY,
     summary: SUMMARY,
     reviewedHead: { type: "string", pattern: "^[0-9a-f]{40}$" },
     adapter: { type: "string", pattern: "^[a-z0-9-]{1,40}$" },
@@ -133,11 +157,12 @@ export const REVIEW_RESULT_SCHEMA: Schema = {
   additionalProperties: false,
 };
 
-/** What an adapter's model answers: its own verdict (never `error`), findings, criteria, summary. */
+/** What an adapter's model answers: its own verdict (never `error`), findings, criteria, safety, summary. */
 export interface ReviewerOutput {
   verdict: Exclude<Verdict, "error">;
   findings: Omit<Finding, "inDiff">[];
   criteria: CriterionResult[];
+  safety?: SafetyFact;
   summary: string;
 }
 
@@ -153,6 +178,7 @@ export const REVIEWER_OUTPUT_SCHEMA: Schema = {
       items: { ...FINDING, properties: modelFinding },
     },
     criteria: { type: "array", maxItems: LIMITS.criteria, items: CRITERION },
+    safety: SAFETY,
     summary: SUMMARY,
   },
   required: ["verdict", "findings", "criteria", "summary"],

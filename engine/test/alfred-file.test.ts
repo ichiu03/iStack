@@ -294,22 +294,17 @@ describe("before filing", () => {
     expect(await titles()).toEqual([]);
   });
 
-  it("what the script would refuse goes back to Alfred: here, a risky path rated low", async () => {
-    const risky = ticketBody({ "Files likely touched": "`ci/run.ts`" });
+  it("what the script would refuse goes back to Alfred: here, a ticket with no size", async () => {
+    const unsized = ticketBody().replace("### Size\nS", "");
     a = await alfredWorld([
-      { answer: { ...drafts("One"), drafts: [{ title: "One", body: risky }] } },
-      {
-        answer: {
-          ...drafts("One"),
-          drafts: [{ title: "One", body: risky.replace("low", "high") }],
-        },
-      },
+      { answer: { ...drafts("One"), drafts: [{ title: "One", body: unsized }] } },
+      { answer: drafts("One") },
     ]);
     const now = await a.say("a thing");
     expect(now).toMatchObject({ phase: "drafted", error: null });
     const [, again] = await a.claudeCalls();
     expect(again?.stdin).toContain(
-      "Put this right: drafts/01-ticket.md: 'ci/run.ts' matches 'ci/**'",
+      "Put this right: drafts/01-ticket.md: section '### Size' is missing or empty",
     );
     expect(await a.count("issue")).toBe(0);
   });
