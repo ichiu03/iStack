@@ -95,6 +95,12 @@ export async function withLock<T>(file: string, work: () => Promise<T>): Promise
   }
 }
 
+/** The same for work that is no setting's write but must wait for what a setting lets start. */
+export async function whileNothingStarts<T>(file: string, work: () => Promise<T>): Promise<T> {
+  await mkdir(dirname(file), { recursive: true });
+  return withLock(file, work);
+}
+
 // Writes also queue up within the engine, so its own writes never wait on each other's lock.
 let writes: Promise<unknown> = Promise.resolve();
 

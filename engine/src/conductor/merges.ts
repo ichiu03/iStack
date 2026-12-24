@@ -1,4 +1,5 @@
-// The watch that merges by itself, only while the user's `auto_merge` setting is on: a PR one of the
+// The watch that merges by itself, only while the user's `auto_merge` setting is on or autopilot
+// (autopilot.ts) covers its ticket: a PR one of the
 // conductor's runs opened, once a finished review shipped its head and the done check and GitHub's own
 // checks pass, all read again right before (`readiness`), unless its own files make it risky, can't be
 // undone, or clash with a PR opened before it. It asks GitHub once: the merge is written
@@ -16,16 +17,17 @@ import { forRepo, type Gh } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
+import { autopilotMerges } from "./autopilot.ts";
 import { clashOf, earlierThan } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import { listed, testsWhy } from "./okayed-tests.ts";
-import { FOR_LABEL, guarded, LABEL_WHY, risky, undoable } from "./pr-waits.ts";
+import { FOR_LABEL, guarded, LABEL_WHY, riskWaits, undoable } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr } from "./reviews.ts";
 import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk, MOST_FILES } from "./risk.ts";
 import type { Runner } from "./run.ts";
-import { openStore, type TicketStore } from "./store.ts";
+import { bodyFacts, openStore, type TicketStore } from "./store.ts";
 import { fetchIssue, TRIAGE_LABEL } from "./sync.ts";
 import { reviewsState } from "./verdict.ts";
 import { watch } from "./watch.ts";
@@ -140,6 +142,10 @@ export interface Readiness {
   risk: ChangeRisk;
   /** Why it can't be undone (`cantBeUndone`), or null. */
   one_way: string | null;
+  /** Autopilot covers its ticket, and the ticket on GitHub still reads as it did then. */
+  covered: boolean;
+  /** Only autopilot lets it merge: it is high risk, and would wait for the user without it. */
+  autopilot: boolean;
   /** What `why` says is that it has to be checked again, with its base's newest changes. */
   recheck: boolean;
   /** Why it isn't merged by itself as it stands, in plain words; null when it could be. */
@@ -184,9 +190,10 @@ export async function readiness(
     fetchIssue(forRepo(gh, repo), repo, number),
   ]);
   const base = named.trim();
+  const { head } = page.pr;
   const { changes, needs, person } = await guarded(gh, repo, pr, base, files);
   const risk = await changeRisk(facts.risk, files, riskFile);
-  const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, earlier, filesOf);
+  const clash = await clashOf(gh, { repo, files, head, base }, earlier, filesOf);
   const view = await viewMerge(gh, repo, pr);
   const approved = person && view.labels.some(({ name }) => name === APPROVAL_LABEL);
   const label = page.guard.state === "needs-label" || (needs && !approved);
@@ -204,7 +211,7 @@ export async function readiness(
       "its branch isn't the one iStack's run opened it from",
     ],
     [view.baseRefName !== base, `it goes into ${plain(view.baseRefName, 80)}, not ${base}`],
-    [view.headRefOid !== page.pr.head, "new commits arrived while it was checked"],
+    [view.headRefOid !== head, "new commits arrived while it was checked"],
     withdrawn(stored) ?? withdrawn(facts.github),
     unreviewed(shipped, view.headRefOid, base),
     [files.length >= MOST_FILES, "it changes more files than GitHub lists, so it waits for you"],
@@ -215,10 +222,13 @@ export async function readiness(
     [label, label_why],
     [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
   ]);
+  const now = { ...facts, hash: bodyFacts(body).hash };
+  const covered = store.coveredAs(ticket, now);
+  const { waits, autopilot } = riskWaits(store, { ...ticket, pr, head }, covered, risk);
   return {
-    ...{ page, base, state: view.state, label, label_why, risk, one_way },
+    ...{ page, base, state: view.state, label, label_why, risk, one_way, covered, autopilot },
     recheck: why !== null && why === clash.recheck,
-    why: why ?? blocked(view) ?? undoable(one_way) ?? risky(risk),
+    why: why ?? blocked(view) ?? undoable(one_way) ?? waits,
   };
 }
 
@@ -278,22 +288,28 @@ const id = ({ repo, pr }: { repo: string; pr: number }) => `${repo} PR #${pr}`;
 const later = (now: Date, ms: number) => new Date(now.getTime() + ms).toISOString();
 
 /** What a merge that is ready goes by, and the branch it goes into. */
-interface Ready {
-  base: string;
+interface Ready extends Pick<Readiness, "base" | "covered" | "autopilot"> {
   proof: MergeProof;
 }
 
 /**
  * Claims a PR's merge in one write transaction, so two engines never both ask GitHub: its ticket is
  * open and still in review with that PR, whose head a finished review shipped as a change to `base`,
- * reviews aren't paused, and no merge of it was ever asked for that GitHub hasn't answered.
+ * reviews aren't paused, and no merge of it was ever asked for that GitHub hasn't answered. One that
+ * only autopilot lets merge is claimed only while that still covers its ticket.
  */
-function claim(store: TicketStore, { head, ...of }: Candidate, { base, proof }: Ready, now: Date) {
+function claim(
+  store: TicketStore,
+  { head, ...of }: Candidate,
+  { base, proof, autopilot }: Ready,
+  now: Date,
+) {
   const { repo, number, pr } = of;
   const holds = () => {
     const ticket = store.ticket(repo, number);
     const inReview = ticket?.state === "in_review" && ticket.github === "open";
     if (!inReview || prOf(store, of) !== pr) return false;
+    if (autopilot && !store.isCovered(of)) return false;
     const judged = unreviewed(shipReview(store, of, pr), head, base) === null;
     return judged && store.reviewPause(repo) === undefined;
   };
@@ -360,22 +376,26 @@ export class Merges {
       for (const row of this.#inStore((store) => store.openMerges(repo))) {
         if (this.#due(row)) await this.#settle(row);
       }
-      if (!(await this.#on())) return;
       for (const candidate of this.#inStore((store) => this.#candidates(store))) {
         if (this.#stop.signal.aborted) return;
-        await this.#look(candidate);
+        if ((await this.#may(candidate)) !== null) await this.#look(candidate);
       }
     } catch (error) {
       this.#say(repo, (error as Error).message);
     }
   }
 
-  /** Whether the user lets it merge, and reviews, which every merge rests on, are on. */
-  async #on(): Promise<boolean> {
+  /**
+   * What lets it merge this one: the user's setting, or autopilot; null for neither, or while reviews,
+   * which every merge rests on, are off.
+   */
+  async #may(candidate: Candidate): Promise<"setting" | "autopilot" | null> {
     const store = openStore(this.#with.storeFile);
     try {
       const setting = await autoMergeSetting(store, this.#deps.repo, this.#with);
-      return setting.auto_merge === "on" && setting.held === null;
+      if (setting.held !== null) return null;
+      if (setting.auto_merge === "on") return "setting";
+      return autopilotMerges(store, candidate) ? "autopilot" : null;
     } finally {
       store.close();
     }
@@ -406,9 +426,9 @@ export class Merges {
     try {
       const { gh } = this.#with;
       const now = await readiness(store, gh, candidate, candidate.pr, this.#deps.riskFile);
-      const { base, why, recheck } = now;
+      const { base, why, recheck, covered, autopilot } = now;
       const proof = proofOf(store, candidate, now);
-      if (why === null) return await this.#merge(candidate, { base, proof });
+      if (why === null) return await this.#merge(candidate, { base, proof, covered, autopilot });
       this.#waits(candidate, why, why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS);
       if (recheck) await this.#refresh(candidate);
     } catch (error) {
@@ -422,13 +442,15 @@ export class Merges {
   /**
    * Asks GitHub to bring a PR's branch up to date with its base. That is a new head, so CI, the review
    * and the done check all run again, on both changes together, before it can merge. Only at the
-   * commit that was looked at, and never once the setting is off.
+   * commit that was looked at, and never once iStack may no longer merge it.
    */
   async #refresh(candidate: Candidate): Promise<void> {
     const { repo, pr, head } = candidate;
     const path = `repos/${repo}/pulls/${pr}/update-branch`;
     const args = ["api", "--method", "PUT", path, "-f", `expected_head_sha=${head}`];
-    const asked = await this.#whileOn(() => ({ failure: failureOf(this.#with.gh(args)) }));
+    const asked = await this.#whileMay(candidate, () => ({
+      failure: failureOf(this.#with.gh(args)),
+    }));
     const failure = await asked?.failure;
     if (asked && !failure) this.#inStore((store) => store.setUpdated(candidate, head));
     if (!failure) return;
@@ -456,23 +478,26 @@ export class Merges {
     );
   }
 
-  /** Starts something on GitHub under the settings lock; null once the setting is off, or it stops. */
-  #whileOn<T>(start: () => T): Promise<T | null> {
-    return withLock(this.#with.settingsFile, async () =>
-      (await this.#on()) && !this.#stop.signal.aborted ? start() : null,
-    );
+  /** Starts something on GitHub under the settings lock; null once it may not merge it, or stops. */
+  #whileMay<T>(candidate: Candidate, start: (by: "setting" | "autopilot") => T): Promise<T | null> {
+    return withLock(this.#with.settingsFile, async () => {
+      const by = await this.#may(candidate);
+      return by && !this.#stop.signal.aborted ? start(by) : null;
+    });
   }
 
   /**
    * Asks GitHub for the merge, once, of exactly the commit that was checked. The setting is read again,
-   * the merge claimed and gh started under the settings lock, so once a write of `off` has ended,
-   * nothing more starts.
+   * the merge claimed and gh started under the settings lock, so once a write of `off`, or autopilot's
+   * Turn off, has ended, nothing more starts.
    */
   async #merge(candidate: Candidate, ready: Ready): Promise<void> {
     const { repo, pr, head } = candidate;
-    const asked = await this.#whileOn(() => {
+    const asked = await this.#whileMay(candidate, (by) => {
       const now = this.#deps.runner.now();
-      const row = this.#inStore((store) => claim(store, candidate, ready, now));
+      if (by === "autopilot" && !ready.covered) return null;
+      const autopilot = ready.autopilot || by === "autopilot";
+      const row = this.#inStore((store) => claim(store, candidate, { ...ready, autopilot }, now));
       if (!row) return null;
       const args = ["pr", "merge", String(pr), "--merge", "--match-head-commit", head];
       // Not awaited here: other settings mustn't wait for GitHub.

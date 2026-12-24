@@ -6,6 +6,7 @@ import type {
   AgentSwitch,
   ApprovedTicket,
   AutoMergeSetting,
+  AutopilotView,
   Board,
   CallAnswer,
   CallsView,
@@ -51,6 +52,9 @@ export interface IstackBridge extends AlfredBridge {
   setAutoMerge(on: Voice): Promise<AutoMergeSetting>;
   /** The board has the setting itself. */
   setDailyLimit(on: Voice): Promise<DailyLimitSetting>;
+  /** The user's yes to the offer of that version, `bed` when they say they're going to bed. */
+  autopilotOn(yes: { version: string; bed: boolean }): Promise<AutopilotView>;
+  autopilotOff(): Promise<AutopilotView>;
   /** The last report of what the user missed. */
   catchUp(): Promise<CatchUpAnswer>;
   /** Makes a new one, which can take half a minute. The one as the app quits is main's to ask for. */
@@ -128,6 +132,8 @@ export type Channel =
   | "auto-merge:get"
   | "auto-merge:set"
   | "daily-limit:set"
+  | "autopilot:on"
+  | "autopilot:off"
   | "catch-up:get"
   | "catch-up:make"
   | "catch-up:seen"

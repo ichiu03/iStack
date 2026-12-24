@@ -1,0 +1,196 @@
+// Autopilot: the user turns it on, by name or as they go to bed, for the tickets they have approved by
+// then. Until those are finished or they turn it off, their yes to a high-risk plan and to a merge isn't
+// asked for. What can't be undone and changes to existing tests still wait for them (risk.ts,
+// pr-waits.ts). Nothing but the two routes in server.ts turns it on. See docs/architecture.md,
+// "Autopilot".
+import { createHash, randomUUID } from "node:crypto";
+import type {
+  AutoMergeSetting,
+  AutopilotOffer,
+  AutopilotTicket,
+  AutopilotView,
+  RoutedTicket,
+  TicketKey,
+  TicketState,
+} from "../api.ts";
+import { plain } from "../review/plain.ts";
+import { prOf } from "./approval.ts";
+import type { AutopilotEnd } from "./autopilot-rows.ts";
+import { namedTests } from "./named-tests.ts";
+import { saysOneWay } from "./risk.ts";
+import { Refusal, type TicketStore } from "./store.ts";
+
+/** Does this ticket's high-risk plan wait for the user's okay? Not while autopilot covers it. */
+export const planWaits = (store: TicketStore, key: TicketKey): boolean => !store.isCovered(key);
+
+/** Whether autopilot merges the ticket's pull request, whatever merging by itself is set to. */
+export const autopilotMerges = (store: TicketStore, key: TicketKey): boolean =>
+  store.isCovered(key) && store.autopilot(key.repo)?.merges === true;
+
+/** The states in which the user's yes to a ticket is being used. */
+const APPROVED: readonly TicketState[] = ["approved", "running", "in_review"];
+
+/** Whether the user's yes to the ticket as it reads now stands: what "approved by then" means. */
+function standsApproved(store: TicketStore, { repo, number, state, github }: RoutedTicket) {
+  const body = store.body(repo, number);
+  const same = store.yes(repo, number)?.same && body && body.hash === body.approved;
+  return Boolean(same) && github === "open" && APPROVED.includes(state);
+}
+
+/**
+ * Why a ticket waits for the user with autopilot on, as far as can be told before its pull request is
+ * looked at; what decides it then is `readiness` (merges.ts).
+ */
+function foreseen(store: TicketStore, { repo, number, risk }: RoutedTicket): string | null {
+  const approved = store.approvedBody(repo, number)?.text;
+  const pr = prOf(store, { repo, number });
+  if (saysOneWay(approved).length || (pr !== null && store.oneWay(repo, pr)))
+    return "can't be undone";
+  if (namedTests(approved).length) return "changes existing tests";
+  if (risk === "high") return "high risk";
+  return risk === "low" || risk === "medium" ? null : "no risk label";
+}
+
+const about = (store: TicketStore, ticket: RoutedTicket): AutopilotTicket => ({
+  number: ticket.number,
+  title: plain(ticket.title),
+  waits: foreseen(store, ticket),
+});
+
+const list = new Intl.ListFormat("en", { type: "conjunction" });
+const names = (tickets: AutopilotTicket[]) => list.format(tickets.map((one) => `#${one.number}`));
+
+/** Which of the tickets merge without the user, and which wait for them and why. */
+function whatHappens(tickets: AutopilotTicket[]): string {
+  const merges = tickets.filter((one) => one.waits === null);
+  const waits = Map.groupBy(
+    tickets.filter((one) => one.waits !== null),
+    (one) => one.waits as string,
+  );
+  const held = [...waits].map(([why, those]) => `${names(those)} (${why})`);
+  const go = merges.length
+    ? `${names(merges)} ${merges.length > 1 ? "merge" : "merges"} without you once every check and review has passed`
+    : "none of it merges without you";
+  if (!held.length) return go;
+  return `${go}, ${list.format(held)} ${tickets.length - merges.length > 1 ? "wait" : "waits"} for you to merge`;
+}
+
+const STILL =
+  "and whatever turns out to be high risk, can't be undone or changes existing tests waits for you too";
+
+const sentence = (tickets: AutopilotTicket[], verb: string) =>
+  `Autopilot ${verb} ${names(tickets)} and no ticket you approve later: ${whatHappens(tickets)}, ${STILL}.`;
+
+/** What autopilot would cover now; null for nothing. */
+export function offerNow(store: TicketStore, repo: string): AutopilotOffer | null {
+  const all = store.routedTickets().filter((one) => one.repo === repo);
+  const approved = all.filter((one) => standsApproved(store, one));
+  if (!approved.length) return null;
+  const tickets = approved.map((one) => about(store, one));
+  const seen = approved.map(({ number, title, type, risk, size, complexity }, i) => [
+    ...[number, title, type, risk, size, complexity, tickets[i]?.waits],
+    store.body(repo, number)?.hash,
+  ]);
+  const version = createHash("sha256").update(JSON.stringify(seen)).digest("hex").slice(0, 16);
+  return { version, tickets, says: sentence(tickets, "covers") };
+}
+
+/** Going to bed, in the user's words. */
+const BED =
+  /\b(?:go(?:ing|nna go)?|head(?:ing|ed)?|off|time)\s+(?:(?:off|up|back|straight)\s+)?(?:to|for)\s+(?:bed|sleep)\b|\bgood\s?night\b|\bbed\s?time\b|\b(?:turning in|calling it a night|hitting the (?:hay|sack))\b/i;
+const NAMED = /\bauto[-\s]?pilot\b/i;
+/** A no to it: right before it, with no comma or full stop between. */
+const NOT =
+  /(?:\b(?:never|not|no|without|stop|cancel|end)|n['\u2019]?t)(?:\s+[^\s,.;:!?]+){0,5}?\s+(?:auto[-\s]?pilot|bed|sleep)\b|\boff\s+(?:the\s+)?auto[-\s]?pilot\b|\bauto[-\s]?pilot\s+off\b/i;
+const MOST_WORDS = 300;
+
+/** What the user said on a call, if that asks for autopilot; else why it can't count as their yes. */
+export function readWords(said: string): { words: string; bed: boolean } {
+  const words = plain(said, MOST_WORDS).trim();
+  const bed = BED.test(words);
+  if (!bed && !NAMED.test(words)) {
+    throw new Refusal(
+      400,
+      "autopilot turns on only when the user names it or says they're going to bed, and those words do neither",
+    );
+  }
+  if (NOT.test(words)) {
+    throw new Refusal(400, "those words may say no: ask the user, and give the words of their yes");
+  }
+  return { words, bed };
+}
+
+/**
+ * Turns autopilot on for the tickets of the offer the user said yes to, in place of any that is on. A
+ * ticket approved with no start of its own gets one, and each PR is looked at anew.
+ */
+export function turnOn(
+  store: TicketStore,
+  repo: string,
+  { version, bed, words = null }: { version: string; bed: boolean; words?: string | null },
+  now: Date,
+): void {
+  store.transaction(() => {
+    const offer = offerNow(store, repo);
+    if (!offer) throw new Refusal(409, "there is no approved ticket for autopilot to cover");
+    if (offer.version !== version) {
+      throw new Refusal(409, "the approved tickets changed since you saw this: look again first");
+    }
+    const at = now.toISOString();
+    const numbers = offer.tickets.map((one) => one.number);
+    store.startAutopilot({ id: randomUUID(), repo, on_at: at, bed, words }, numbers);
+    for (const number of numbers) getGoing(store, { repo, number }, at);
+  });
+}
+
+function getGoing(store: TicketStore, key: TicketKey, at: string): void {
+  const { repo, number } = key;
+  const idle = store.ticket(repo, number)?.state === "approved" && !store.start(repo, number);
+  if (idle) store.queueStart({ ...key, id: randomUUID(), due_at: at });
+  const pr = prOf(store, key);
+  // Why it wasn't merged was before this: gone, so that it is asked again now.
+  if (pr !== null && store.merge(repo, pr)?.state === "waiting") store.dropMerge(repo, pr);
+}
+
+/** Turns off the one that was looked at (`id`), or whichever is on; false when it was off already. */
+export const turnOff = (
+  store: TicketStore,
+  repo: string,
+  why: AutopilotEnd,
+  now: Date,
+  id?: string,
+): boolean =>
+  store.transaction(() => {
+    if (id !== undefined && store.autopilot(repo)?.id !== id) return false;
+    return store.endAutopilot(repo, why, now);
+  });
+
+/** What became of a ticket that autopilot no longer covers; null while it does. */
+function over({ state }: RoutedTicket, ended: boolean): string | null {
+  if (state === "merged") return "Merged";
+  if (state === "needs_user") return "It came back to you";
+  return ended ? "Not covered any more: it changed, or your yes to it did" : null;
+}
+
+const MERGES_OFF = "You turned merging by itself off, so autopilot merges nothing.";
+
+/** Autopilot as the window and the call show it; `mac` says what becomes of the Mac. */
+export function autopilotView(
+  store: TicketStore,
+  repo: string,
+  { auto_merge, held }: AutoMergeSetting,
+  mac: (bed: boolean) => string | null,
+): AutopilotView {
+  const offer = offerNow(store, repo);
+  const now = store.autopilot(repo);
+  if (!now) return { on: null, offer, held };
+  const tickets = store.coveredBy(now.id).flatMap(({ number, ended }) => {
+    const ticket = store.routedTicket(repo, number);
+    return ticket ? [{ ...about(store, ticket), over: over(ticket, ended) }] : [];
+  });
+  const left = tickets.filter((one) => one.over === null);
+  const { on_at: at, bed, words } = now;
+  const off = !now.merges && auto_merge === "off" ? MERGES_OFF : null;
+  const says = left.length ? sentence(left, "covers") : "Everything autopilot covered is over.";
+  return { on: { at, bed, words, tickets, says, mac: mac(bed) }, offer, held: held ?? off };
+}

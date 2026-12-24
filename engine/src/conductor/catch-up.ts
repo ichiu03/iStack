@@ -31,6 +31,7 @@ import type { Gh } from "../gh.ts";
 import { readCostKinds } from "../registry.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
+import { autopilotMerges } from "./autopilot.ts";
 import { clockTime, plainNames, readBoard } from "./board.ts";
 import {
   byUrgency,
@@ -293,10 +294,14 @@ const NEXT = "It passed everything: iStack merges it next.";
 const ASKED = "iStack asked GitHub to merge it and is waiting for the answer.";
 /** Why a PR isn't merged yet when the engine is on it, so there is nothing for the user to do. */
 const ON_IT: readonly string[] = [NEXT, ASKED];
-/** Whether the engine merges by itself now, so that a clash is its to sort out and not the user's. */
-const merges = ({ auto }: Reading) => auto.auto_merge === "on" && !auto.held;
-const onIt = (reading: Reading, said: string) =>
-  ON_IT.includes(said) || (merges(reading) && passes(said));
+/** Whether the engine may merge this ticket's PR: the user's setting says so, or autopilot covers it. */
+const mayMerge = ({ store, auto }: Reading, ticket: BoardTicket) =>
+  auto.auto_merge === "on" || autopilotMerges(store, ticket);
+/** Whether it merges it by itself now, so that a clash is its to sort out and not the user's. */
+const merges = (reading: Reading, ticket: BoardTicket) =>
+  mayMerge(reading, ticket) && !reading.auto.held;
+const onIt = (reading: Reading, ticket: BoardTicket, said: string) =>
+  ON_IT.includes(said) || (merges(reading, ticket) && passes(said));
 
 /** What GitHub said when it turned a merge down, which iStack asks for again by itself. */
 const TURNED_DOWN = "iStack asked GitHub to merge it, but it didn't: ";
@@ -331,7 +336,7 @@ function warnings(live: Readiness | undefined, one_way = live?.one_way): string[
 function unlabelled(reading: Reading, ticket: BoardTicket): string {
   const live = reading.live.get(ticket.number);
   const why = live?.why ?? mergeRow(reading, ticket)?.why ?? LABEL_WHY;
-  const stays = settlesItself(why) && !merges(reading);
+  const stays = settlesItself(why) && !merges(reading, ticket);
   return `Not merged: ${stays ? (live?.label_why ?? LABEL_WHY) : why}.`;
 }
 
@@ -343,7 +348,7 @@ function notMerged(reading: Reading, ticket: BoardTicket, label: boolean): strin
   const row = mergeRow(reading, ticket);
   if (row?.state !== "merging") {
     if (label) return unlabelled(reading, ticket);
-    if (auto.auto_merge === "off")
+    if (!mayMerge(reading, ticket))
       return [OFF, ...warnings(reading.live.get(ticket.number))].join(" ");
     if (auto.held) return auto.held;
   }
@@ -460,7 +465,7 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
   const passed = whyCheck(reading, ticket, now);
   const risk = riskNow(ticket, now);
   const one_way = now?.one_way ?? keptOneWay(reading, ticket);
-  if (onIt(reading, not_merged)) {
+  if (onIt(reading, ticket, not_merged)) {
     const next = `${not_merged}${afterThat(not_merged, label, risk, one_way)}`;
     return { ...about(reading.store, ticket), risk, why: passed, next };
   }
@@ -471,7 +476,7 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
   };
   if (!label) {
     const first = mergesFirst(reading, now);
-    const recommended = checkPick({ now, passed, one_way, merges: merges(reading), first });
+    const recommended = checkPick({ now, passed, one_way, merges: merges(reading, ticket), first });
     return { ...entry, recommended, why: passed };
   }
   const changes = now ? "It changes existing tests or checks." : CHANGED;

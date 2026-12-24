@@ -4,6 +4,7 @@
 // report".
 import type { BoardTicket, CatchUpPick, CatchUpWaiting, GithubStatus, LastTry } from "../api.ts";
 import { settlesItself } from "./clashes.ts";
+import { NO_GROUP } from "./group.ts";
 import type { Cause } from "./last-try.ts";
 import type { Readiness } from "./merges.ts";
 import { TRIAGE_LABEL } from "./sync.ts";
@@ -248,11 +249,13 @@ const FOR_YOU = ", so it waits for you";
 
 /** Whether all that holds a PR back is that its risk, or that it can't be undone, is the user's call. */
 function onlyTheirs({ why, risk, one_way }: Readiness): boolean {
-  const calls = [undone(one_way), risk.raised, HIGH, "its ticket has no risk label iStack knows"];
+  const high = risk.raised ?? HIGH;
+  const calls = [undone(one_way), high, `${high}${NO_GROUP}`, NO_RISK];
   return calls.some((call) => call && why === `${call}${FOR_YOU}`);
 }
 
 const HIGH = "it is high risk";
+const NO_RISK = "its ticket has no risk label iStack knows";
 const undone = (one_way: string | null) => one_way && `it can't be undone (${one_way})`;
 
 /** The pick for a PR that clashes with another while iStack doesn't merge, so won't sort it out. */

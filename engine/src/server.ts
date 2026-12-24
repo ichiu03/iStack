@@ -6,6 +6,7 @@ import {
   type AgentDrafts,
   type AgentSwitches,
   type AlfredState,
+  type AutopilotView,
   type Board,
   CATCH_UP_REASONS,
   type CatchUpAnswer,
@@ -22,6 +23,7 @@ import {
   type Runs,
   type Settings,
   type TicketKey,
+  type Voice,
 } from "./api.ts";
 import { answerCall, readCalls } from "./calls/calls.ts";
 import {
@@ -34,6 +36,8 @@ import {
   unapprove,
   undoSendBack,
 } from "./conductor/approval.ts";
+import { autopilotView, readWords, turnOff, turnOn } from "./conductor/autopilot.ts";
+import type { AutopilotWatch } from "./conductor/autopilot-watch.ts";
 import { readBoard, runView } from "./conductor/board.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { runDecisions } from "./conductor/decision-log.ts";
@@ -59,6 +63,7 @@ import {
   readLook,
   readNames,
   readVoice,
+  whileNothingStarts,
   writeAgent,
   writeAutoMerge,
   writeDailyLimit,
@@ -93,6 +98,8 @@ export interface EngineOptions {
   problems?: Problems;
   /** What opens a PR's version to try; without it, that answers 503. */
   tries?: Tries;
+  /** What keeps the Mac awake for autopilot and ends it; without it autopilot can't be turned on. */
+  autopilot?: AutopilotWatch;
 }
 
 type Handler = (
@@ -165,7 +172,7 @@ async function putVoice(
 function putOneOf<T extends string>(
   key: string,
   values: readonly T[],
-  write: (file: string, value: T) => Promise<void>,
+  write: (file: string, value: T, options: EngineOptions) => Promise<void>,
   read: Handler,
 ): Handler {
   return async (req, res, options, url) => {
@@ -173,7 +180,7 @@ function putOneOf<T extends string>(
     if (!body) return;
     const value = values.find((one) => one === body[key]);
     if (!value) return send(res, 400, { error: `${key} must be ${values.join(", ")}` });
-    await write(options.settingsFile, value);
+    await write(options.settingsFile, value, options);
     await read(req, res, options, url);
   };
 }
@@ -271,16 +278,24 @@ async function getQueue(_req: IncomingMessage, res: ServerResponse, options: Eng
 const dailyLimit = (store: TicketStore, options: EngineOptions) =>
   dailyLimitSetting(store, options, options.dispatch?.runner.agents ?? ADAPTERS, clock(options));
 
+async function viewAutopilot(store: TicketStore, options: EngineOptions): Promise<AutopilotView> {
+  const { repo, autopilot } = options;
+  const setting = await autoMergeSetting(store, repo, options);
+  return autopilotView(store, repo, setting, (bed) => autopilot?.mac(bed) ?? null);
+}
+
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const input = await routing(options);
   const { ticketsFile, repo, registryFile, tries } = options;
   await withStore(ticketsFile, async (store) => {
-    const [board, daily_limit] = await Promise.all([
+    const [board, daily_limit, autopilot] = await Promise.all([
       readBoard(store, repo, input, registryFile, clock(options)),
       dailyLimit(store, options).catch(() => undefined),
+      viewAutopilot(store, options),
     ]);
     const more = {
       ...(daily_limit && { daily_limit }),
+      autopilot,
       ...(tries?.state && { trying: tries.state }),
     };
     send(res, 200, { ...board, ...more } satisfies Board);
@@ -503,6 +518,60 @@ const getAutoMerge: Handler = (_req, res, options) =>
     send(res, 200, await autoMergeSetting(store, options.repo, options));
   });
 
+/** Turning it off also keeps autopilot from merging, if that is on: the user wants no merges now. */
+async function saveAutoMerge(file: string, on: Voice, { ticketsFile, repo }: EngineOptions) {
+  if (on === "off") {
+    await withStore(ticketsFile, async (store) => store.stopAutopilotMerges(repo));
+  }
+  await writeAutoMerge(file, on);
+}
+
+// Autopilot. Only these two routes change it, and nothing a ticket, an agent or a page says calls them:
+// a worker's sandbox and a tried pull request can't reach this port, a reviewer has no shell, and a web
+// page can't send JSON here (readJson, isLocalHost). Alfred's autopilot.sh and the window do.
+
+const getAutopilot: Handler = (_req, res, options) =>
+  withStore(options.ticketsFile, async (store) =>
+    send(res, 200, await viewAutopilot(store, options)),
+  );
+
+/** What a yes to autopilot says: the press in the window, or the user's words on a call. */
+function autopilotYes({ version, words, bed }: Record<string, unknown>) {
+  if (typeof version !== "string") throw new Refusal(400, "version must be the offer's");
+  if (typeof words === "string") return { version, ...readWords(words) };
+  if (typeof bed !== "boolean") {
+    throw new Refusal(400, "say what the user said (words), or which button they pressed (bed)");
+  }
+  return { version, bed };
+}
+
+const postAutopilotOn: Handler = async (req, res, options) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  await orRefuse(res, async () => {
+    const yes = autopilotYes(body);
+    canRun(options.dispatch);
+    if (!options.autopilot) throw new Refusal(503, "this engine can't run autopilot");
+    await withStore(options.ticketsFile, async (store) =>
+      turnOn(store, options.repo, yes, clock(options)),
+    );
+    options.autopilot.turned(yes);
+    await getAutopilot(req, res, options, new URL(ROUTES.autopilot, `http://${HOST}`));
+  });
+};
+
+/** Once this has answered, autopilot starts no merge any more, as for the setting's switch. */
+const postAutopilotOff: Handler = async (req, res, options, url) => {
+  if (!(await readJson(req, res))) return;
+  await whileNothingStarts(options.settingsFile, () =>
+    withStore(options.ticketsFile, async (store) => {
+      turnOff(store, options.repo, "user", clock(options));
+    }),
+  );
+  options.autopilot?.turned(null);
+  await getAutopilot(req, res, options, url);
+};
+
 /** What a report is made from, as this engine has it. */
 const catchUpSource = (options: EngineOptions): CatchUpSource => ({
   ...{ repo: options.repo, storeFile: options.ticketsFile, gh: options.gh },
@@ -610,8 +679,11 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.autoMerge}`]: plainly("read that setting", getAutoMerge),
   [`PUT ${ROUTES.autoMerge}`]: plainly(
     "save that setting",
-    putOneOf("auto_merge", ["on", "off"], writeAutoMerge, getAutoMerge),
+    putOneOf("auto_merge", ["on", "off"], saveAutoMerge, getAutoMerge),
   ),
+  [`GET ${ROUTES.autopilot}`]: plainly("read autopilot", getAutopilot),
+  [`POST ${ROUTES.autopilotOn}`]: plainly("turn autopilot on", postAutopilotOn),
+  [`POST ${ROUTES.autopilotOff}`]: plainly("turn autopilot off", postAutopilotOff),
   [`GET ${ROUTES.dailyLimit}`]: plainly("read that setting", getDailyLimit),
   [`PUT ${ROUTES.dailyLimit}`]: plainly(
     "save that setting",

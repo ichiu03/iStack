@@ -57,8 +57,8 @@ const ALWAYS = [
  * the CI scripts in `ci/` (this guard, the new-tests check and the proof comment), and everything
  * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry
  * with its budgets, the prices they are counted in, the risk rules, the code that reads those, runs
- * a worker within them (here or in the cloud), scans for secrets and decides on a verdict or a
- * merge, the reviewer, and the skill that proves a change in the real app. `pnpm-lock.yaml` is left
+ * a worker within them (here or in the cloud), scans for secrets and decides on a verdict, a
+ * merge or autopilot, the reviewer, and the skill that proves a change in the real app. `pnpm-lock.yaml` is left
  * out, since ordinary updates touch it: a known gap (docs/architecture.md).
  */
 const PROTECTED = [
@@ -72,7 +72,8 @@ const PROTECTED = [
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
   /^engine\/src\/registry\.ts$/,
-  /^engine\/src\/conductor\/(claude-worker|cloud-[^/]*|dispatch|isolation|merges|risk|secrets|verdict)\.ts$/,
+  /^engine\/src\/conductor\/(autopilot[^/]*|awake|claude-worker|cloud-[^/]*|dispatch|group)\.ts$/,
+  /^engine\/src\/conductor\/(isolation|merges|pr-waits|risk|secrets|verdict)\.ts$/,
   /^engine\/src\/review\//,
   ...ALWAYS,
 ];

@@ -83,8 +83,10 @@ const MERGES =
   "Merges what passed every check and the review. High-risk tickets, and ones that need the tests-approved label, still wait for you";
 
 /** Who merges; while the engine merges nothing though it may, why. */
-const mergeHint = ({ auto_merge, held }: AutoMergeSetting): string =>
-  auto_merge === "on" ? (held ?? MERGES) : "You merge each pull request";
+const mergeHint = ({ auto_merge, held }: AutoMergeSetting, autopilot: boolean): string => {
+  if (auto_merge === "on") return held ?? MERGES;
+  return `You merge each pull request${autopilot ? ", but for those autopilot is on for" : ""}`;
+};
 
 const COSTS: Record<CostKind, string> = {
   plan: "Claude plan usage at API prices, not a charge",
@@ -120,7 +122,11 @@ function toggles({ voice, autoMerge, agents, saving, board }: State): SettingsVi
       ...{ on: voice === "on", disabled: saving || voice === null },
     },
     {
-      ...{ id: "auto_merge", label: "Merge by itself", hint: autoMerge && mergeHint(autoMerge) },
+      ...{
+        id: "auto_merge",
+        label: "Merge by itself",
+        hint: autoMerge && mergeHint(autoMerge, !!board?.autopilot?.on),
+      },
       ...{ on: autoMerge?.auto_merge === "on", disabled: saving || autoMerge === null },
     },
     {

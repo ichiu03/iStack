@@ -19,6 +19,11 @@ levels:
       - "engine/src/conductor/cloud-*.ts"    # runs beside the Claude sign-in
       - "engine/src/conductor/dispatch.ts"   # enforces the money limits
       - "engine/src/conductor/merges.ts"     # merging
+      - "engine/src/conductor/autopilot*.ts" # stands in for the user's approvals
+      - "engine/src/conductor/group.ts"      # what lets high-risk work merge on autopilot
+      - "engine/src/conductor/pr-waits.ts"   # what waits for the user
+      - "engine/src/conductor/awake.ts"      # keeps the Mac awake
+      - ".claude/skills/alfred/autopilot.sh" # turns autopilot on from a call
       - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk
       - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do

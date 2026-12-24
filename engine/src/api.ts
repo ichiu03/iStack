@@ -774,7 +774,56 @@ export interface Board {
   daily_limit?: DailyLimitSetting;
   /** The tickets with a saved conversation that iStack should have deleted and couldn't; else left out. */
   left_conversations?: number[];
+  /** As GET autopilot; left out while it can't be read. */
+  autopilot?: AutopilotView;
 }
+
+/** A ticket autopilot covers, or would. */
+export interface AutopilotTicket {
+  number: number;
+  title: string;
+  /** Why it waits for the user even so, as far as is known now, in a few plain words; null when it merges. */
+  waits: string | null;
+}
+
+/** What turning autopilot on would do: said to the user before their yes, which names its `version`. */
+export interface AutopilotOffer {
+  /** Stands for exactly these tickets as they read now. */
+  version: string;
+  tickets: AutopilotTicket[];
+  /** One plain sentence: which tickets, what merges without the user, and what still waits. */
+  says: string;
+}
+
+/** Autopilot, while it is on. */
+export interface AutopilotOn {
+  /** When it was turned on (ISO). */
+  at: string;
+  /** The user said they're going to bed: the Mac is kept awake until the work ends. */
+  bed: boolean;
+  /** What they said on the call, in their words; null for a press in the window. */
+  words: string | null;
+  /** The tickets it was turned on for; `over` once it no longer covers one, and why. */
+  tickets: (AutopilotTicket & { over: string | null })[];
+  says: string;
+  /** What becomes of the Mac, in plain words; null when they aren't going to bed. */
+  mac: string | null;
+}
+
+/** GET autopilot, and what turning it on or off answers. */
+export interface AutopilotView {
+  on: AutopilotOn | null;
+  /** Null when there is no approved ticket to cover. */
+  offer: AutopilotOffer | null;
+  /** Why nothing would merge all the same, in plain words, such as paused reviews; else null. */
+  held: string | null;
+}
+
+/**
+ * POST autopilotOn: the user's yes to the offer of that `version`. `bed` is their press in the window;
+ * `words` is what they said on a call, which must name autopilot or say that they're going to bed.
+ */
+export type AutopilotYes = { version: string } & ({ bed: boolean } | { words: string });
 
 export const SHIPPED_SHOWN = 50;
 
@@ -1286,6 +1335,9 @@ export const ROUTES = {
   catchUp: "/catch-up",
   catchUpSeen: "/catch-up/seen",
   names: "/settings/names",
+  autopilot: "/autopilot",
+  autopilotOn: "/autopilot/on",
+  autopilotOff: "/autopilot/off",
   ledgerReport: "/ledger/report",
   ledgerResults: "/ledger/results",
   conductorSync: "/conductor/sync",

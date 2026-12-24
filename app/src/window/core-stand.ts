@@ -10,6 +10,7 @@ import type {
   StartView,
   TicketState,
 } from "../../../engine/src/api.ts";
+import { onAutopilot } from "./core-autopilot.ts";
 import { modelLine, plainText } from "./core-names.ts";
 import { tryActions } from "./core-see.ts";
 import { idOf, proofOf, type State } from "./core-state.ts";
@@ -293,9 +294,10 @@ function reviewWait({ run }: BoardTicket, { board }: State): string {
 }
 
 /** Why iStack hasn't merged a ready ticket by itself, while it may; null when it has nothing to say. */
-function notMerged({ run }: BoardTicket, { autoMerge }: State): string | null {
-  const on = autoMerge?.auto_merge === "on" && !autoMerge.held;
-  return on && run?.merge_wait ? `Not merged: ${run.merge_wait}.` : null;
+function notMerged({ run, number }: BoardTicket, state: State): string | null {
+  const { autoMerge } = state;
+  const may = autoMerge?.auto_merge === "on" || onAutopilot(state, number);
+  return may && !autoMerge?.held && run?.merge_wait ? `Not merged: ${run.merge_wait}.` : null;
 }
 
 /** What to look at on a ready ticket: its review's notes, or what its proof is short of. */

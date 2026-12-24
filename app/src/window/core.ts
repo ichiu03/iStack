@@ -6,6 +6,7 @@ import type { IstackBridge } from "../bridge.ts";
 import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
 import { active, cancellable } from "./alfred-view.ts";
+import { autopilotPart } from "./core-autopilot.ts";
 import { callPart } from "./core-call.ts";
 import { decisionsPart } from "./core-decisions.ts";
 import {
@@ -117,7 +118,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     document.documentElement.dataset.look = state.look;
     // Alfred's part takes its view as what the user now sees, so it is asked for only here.
     const now = Date.now();
-    const view = withDrafts(buildView(state, alfred.view(), now), now);
+    const view = autopilot.show(withDrafts(buildView(state, alfred.view(), now), now));
     render(root, looks[state.look].render(view, act));
     fitBar();
     openOnDrafts(view);
@@ -176,6 +177,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const was = selectedTicket(state);
     if (was && !hasTicket(board, idOf(was))) pin(was);
     const left = takeBoard(state, board, read);
+    autopilot.took();
     state.status = null;
     if (left === "lost") sync(); // which finds out whether it is only being routed
     if (was) noteSwap(was, left === "gone");
@@ -654,6 +656,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     save: (list, keep) => save(() => bridge.setNames(list), keep, "namesError"),
   });
 
+  const autopilot = autopilotPart({ bridge, state, changed: draw, refresh: () => refresh() });
+
   function resumeReviews(): Promise<void> {
     state.failed = null;
     draw();
@@ -725,6 +729,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
     ...names,
+    ...autopilot.handlers,
     ...calls.handlers,
     ...problems.handlers,
     showDrafts: (intent) => {

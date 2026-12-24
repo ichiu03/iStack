@@ -4,6 +4,7 @@
 import { APPROVAL_LABEL, type LabelEvent } from "../../../ci/test-guard.ts";
 import type { TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
+import { type GroupHead, groupPassed, NO_GROUP } from "./group.ts";
 import { guardedChanges, listed, testsWhy, unokayed } from "./okayed-tests.ts";
 import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
@@ -34,11 +35,25 @@ export async function guarded(
   return { changes, needs, person: needs && (await byPerson(gh, repo, pr)) };
 }
 
+const why = ({ raised }: ChangeRisk) => raised ?? "it is high risk";
+
 /** Why a change of this risk is the user's to merge (docs/vision.md), or null. */
 export function risky({ level, raised }: ChangeRisk): string | null {
   if (level === "low" || level === "medium") return null;
-  if (level === "high") return `${raised ?? "it is high risk"}, so it waits for you`;
+  if (level === "high") return `${why({ level, raised })}, so it waits for you`;
   return "its ticket has no risk label iStack knows, so it waits for you";
+}
+
+/**
+ * The same at the commit a merge would be of. For a ticket autopilot covers, high risk waits for the group
+ * of fresh agents to pass that very commit, and not for the user; while it hasn't, it is theirs.
+ * `autopilot` says that only this lets it merge. A risk iStack doesn't know is no agent's to judge.
+ */
+export function riskWaits(store: TicketStore, of: GroupHead, covered: boolean, risk: ChangeRisk) {
+  const waits = risky(risk);
+  if (risk.level !== "high" || !covered) return { waits, autopilot: false };
+  if (groupPassed(store, of)) return { waits: null, autopilot: true };
+  return { waits: risky({ ...risk, raised: `${why(risk)}${NO_GROUP}` }), autopilot: false };
 }
 
 export const undoable = (oneWay: string | null) =>
@@ -97,5 +112,8 @@ export async function prWaits(
   // Tests the ticket names are okayed for its agent to change; only the merge still needs the label.
   const okayed = changes.all && unokayed(changes, agreed).length === 0;
   if (needs && !approved && !okayed) return `${testsWhy(changes, agreed)}, ${FOR_LABEL}`;
-  return undoable(one_way) ?? risky(await changeRisk(label, files));
+  const risk = await changeRisk(label, files);
+  // Going on is no merge: autopilot has the user's yes to that, whatever the risk.
+  const goes = risk.level === "high" && store.isCovered({ repo, number });
+  return undoable(one_way) ?? (goes ? null : risky(risk));
 }

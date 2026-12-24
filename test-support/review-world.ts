@@ -354,6 +354,8 @@ export interface WorldOptions {
   registry?: (text: string) => string;
   /** Fix runs go through the real Claude Code adapter, with the `claude` fixClaude puts on PATH. */
   realFixes?: boolean;
+  /** The ticket's risk; low otherwise. */
+  risk?: string;
   /** What each run's PR changes besides its page. */
   files?: Record<string, string>;
   /** The watch's clock, with the waits the engine really has; without it, none between checks. */
@@ -370,6 +372,10 @@ export async function reviewWorld(options: WorldOptions = {}) {
   const file = (name: string) => join(w.dir, name);
   const github = new ReviewGithub(w.origin, w.prsFile);
   github.issue.body = TICKET_BODY;
+  if (options.risk) {
+    const others = DOCS_TICKET.filter((label) => !label.startsWith("risk:"));
+    github.issue.labels = [...others, `risk:${options.risk}`];
+  }
   await writeFile(
     file("agents.yaml"),
     (options.registry ?? ((text) => text))(switchReviews(await readFile(REGISTRY, "utf8"), true)),

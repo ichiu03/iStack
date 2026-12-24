@@ -51,7 +51,10 @@ process calls the engine.
   the watch of those approvals), `start-rows.ts` (their `starts` table), `waits.ts` (the tickets a
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
-  itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
+  itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table), `autopilot.ts` (what autopilot would cover, turning it on and
+  off), `autopilot-rows.ts` (its `autopilots` and `autopilot_tickets` tables), `autopilot-work.ts` (whether
+  anything is left for it), `autopilot-watch.ts` (`AutopilotWatch`: ends it, and has the night's report
+  made), `awake.ts` (keeps the Mac awake), `group.ts` (whether the group of fresh agents passed a PR),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file),
@@ -276,6 +279,9 @@ process calls the engine.
 - Drafts from agents (`GET /drafts`, `POST /drafts/file|drop|retry|seen`): `engine/src/problems/`, the
   skill's `agent-drafts.sh`, `app/src/window/core-problems.ts` in the card of `core-call.ts`; the looks
   share `looks/problem-parts.ts`.
+- Autopilot (`GET /autopilot`, `POST /autopilot/on|off`): `conductor/autopilot*.ts`, `awake.ts`, `group.ts`,
+  the skill's `autopilot.sh`, `app/src/window/core-autopilot.ts`; the looks share
+  `looks/autopilot-parts.ts` and its layout in `app/static/base.css`.
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
   runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
   When it finishes, `.github/workflows/test-guard.yml` runs from the default branch on
@@ -294,7 +300,8 @@ process calls the engine.
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/` and, in
   `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`,
-  `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
+  `secrets.ts`, `isolation.ts` (it runs the secret scan), `pr-waits.ts`, `group.ts`, `awake.ts` and
+  every `cloud-*.ts` and `autopilot*.ts`), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
   `.ignore`, Biome config, `tsconfig*.json` and `jsconfig*.json`, in any folder, since the nearest one counts;
@@ -1675,7 +1682,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   (`update-branch`, only at the head it looked at, under the settings lock like a merge). The new head
   drops the review, so CI, the review and the done check all pass again on both changes before it merges.
 - The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
-  the reviewed head) while merging by itself is on; the report says what was raised with it off too.
+  the reviewed head) while merging by itself is on, or autopilot covers it; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
   label the PR needs.
 - So nothing is merged while automatic reviews are off or paused. The setting's answer says so
@@ -1696,6 +1703,57 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - As with any merge, the ledger's row stays as it was (`pnpm ledger mark`).
 - The window's switch is "Merge by itself" in every look's settings, among `settings.toggles` (id
   `auto_merge`). Its line says who merges, or `held`, which is read again each time the settings open.
+
+## Autopilot
+While autopilot is on, the user's yes to a merge isn't asked for on the tickets it covers, whatever
+merging by itself is set to. How to work through a night is pstack's (`autonomous-run`, `autopilot-full` in
+`vendor/pstack/skills/poteto-mode/playbooks/`); iStack adds the limits below.
+- **What it covers** is the tickets approved, running or in review when it was turned on, whose issue is
+  open and still reads as the user approved it. The list is written once (`autopilots` and
+  `autopilot_tickets`, made when missing, `autopilot-rows.ts`) with each ticket's title, labels and the
+  hash of the approved text, and only gets shorter. SQL triggers end a ticket's cover for good when its yes
+  is dropped, taken back or said anew, or its title, labels or text change, or its issue closes: so no
+  code path can leave that out, nor an older engine on the same store. A restart or a second engine reads
+  the same rows. One is on per repo; turning it on again replaces it with a new list.
+- **Turning it on.** `GET /autopilot` answers an offer: its tickets, one sentence (`says`: which tickets, what
+  merges without the user, what still waits), and a `version`, a hash of those tickets as they read.
+  `POST /autopilot/on` needs that version, so it is refused (409) once the tickets are others. With it comes
+  the button pressed in the window (`bed` or not), or the `words` the user said on a call, which must name
+  autopilot or say that they're going to bed, and not say no (`readWords`). The words are kept and shown.
+  An approved ticket nothing would start is queued.
+- **Who can reach that.** The two routes are the only code that turns it on. Nothing in a ticket, an issue, a
+  pull request or an agent's answer is ever read for it. A worker's sandbox can't reach the engine's port,
+  nor can a pull request being tried; a reviewer and iStack's Alfred have no shell; a web page is stopped
+  by the Host and JSON checks. What is left is a program the user runs themselves outside any
+  sandbox, as their own Claude Code session with the skill's `autopilot.sh` is: the check on the words is
+  no lock against one that lies. So the window shows it at once, with the words.
+- **What it merges.** `Merges` may merge a PR when the setting is on, or when autopilot covers its ticket and
+  the issue on GitHub still reads as it was covered (`coveredAs`). Every other rule of merging stays:
+  reviews on, the done check, clashes, the label, what can't be undone. A **high-risk** PR waits for the
+  group of fresh agents to pass its very commit (`groupPassed`, `group.ts`). There is no group yet (7.5), so
+  that answers no, and the PR waits for the user and says why. One reviewer's pass never counts as the
+  group's. A PR whose ticket has no risk label waits too. The claim checks the cover again in its own
+  transaction, and Turn off waits for the settings lock, so once it has answered no merge starts. Turning
+  "Merge by itself" off keeps an autopilot that is on from merging as well.
+- **What always waits**, autopilot or not, is asked of the one place that says it: `undoable` with
+  `cantBeUndone`, and `guarded` with the user's label (`pr-waits.ts`, `risk.ts`).
+- **Plans.** `planWaits` (`autopilot.ts`) says whether a high-risk ticket's plan waits for the user: not while
+  autopilot covers it. A fix of high-risk work goes on by itself while it is covered, within the two tries.
+- **It ends** (`AutopilotWatch`, every 2 s) when nothing is left that goes on by itself (`standing`,
+  `autopilot-work.ts`), or when the user turns it off. Not left are tickets that are merged or back with
+  the user, PRs that wait for them, reviews that are off or paused, a start no day's money limit has
+  room for, and tickets that only wait for such a one. What waits for GitHub or CI counts for 3 hours in all,
+  so checks that hang don't keep it on. Then the catch-up report is made (`night_end`), once: a night whose
+  engine died before that gets it from the next engine.
+- **The Mac.** From "going to bed", and never for the switch, the engine runs `caffeinate -i -w <its own
+  pid>` (`awake.ts`), so it can't outlive the engine, and stops it by the process id it kept. It runs until
+  autopilot ends. While all that is left waits for the next day's money, it runs only from 6 hours before
+  midnight. **A Mac whose lid is closed sleeps all the same**, and so does one with an empty battery; the
+  window and the call say the first.
+- **On screen** the header says while it is on for which tickets, with "Turn off". The settings hold the
+  sentence with the two buttons, "Turn autopilot on" and "I'm going to bed", and each ticket and what
+  becomes of it. An offer that changed in the last second takes no yes. On a call it is
+  `.claude/skills/alfred/autopilot.sh`.
 
 ## Catch-up report
 - It opens with what waits on the user, most urgent first (`byUrgency`): paused reviews, which hold up

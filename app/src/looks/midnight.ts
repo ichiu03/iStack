@@ -12,6 +12,7 @@ import {
   type View,
 } from "../window/view.ts";
 import { changing, field, filedNews } from "./alfred-parts.ts";
+import { autopilotPill } from "./autopilot-parts.ts";
 import { callCard } from "./call-parts.ts";
 import { groupHeading } from "./group-parts.ts";
 import { dial, icon, light } from "./midnight-art.ts";
@@ -215,6 +216,7 @@ export const midnight: LookModule = {
         { class: "brand" },
         h("h1", null, "iStack"),
         repoName(view, act, "repo", icon("away")),
+        autopilotPill(view, act),
         view.status &&
           h(
             "p",

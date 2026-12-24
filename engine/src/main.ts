@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { Alfred } from "./alfred/alfred.ts";
 import { rulesPath } from "./alfred/rules.ts";
 import { buildId, enginePort, settingsPath } from "./api.ts";
+import { AutopilotWatch } from "./conductor/autopilot-watch.ts";
 import { conversationsBeside } from "./conductor/conversations.ts";
 import { Merges } from "./conductor/merges.ts";
 import { Reviews } from "./conductor/reviews.ts";
@@ -94,6 +95,7 @@ try {
   const alfred = new Alfred(asAlfred);
   const problems = new Problems({ ...asAlfred, starts: runs.runner.deps.sandbox === true });
   const tries = new Tries({ env: process.env });
+  const autopilot = new AutopilotWatch({ runner: runs.runner, repo });
   const server = await startEngine({
     port,
     settingsFile,
@@ -105,7 +107,7 @@ try {
     build: await buildId(import.meta.dirname),
     dispatch: runs,
     ...{ alfred, problems },
-    tries,
+    ...{ tries, autopilot },
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   // Only once it holds the port, as for runs: reviews what comes into review from here on.
@@ -121,6 +123,8 @@ try {
   // Likewise: merges by itself what passed everything, while the user's setting is on.
   const merges = new Merges({ runner: runs.runner, repo });
   merges.start();
+  // Likewise: goes on with autopilot, if the user has it on.
+  autopilot.start();
   // Likewise: settles what a stopped engine left Alfred doing.
   void alfred.start();
   // Likewise: makes drafts of what agents report.
@@ -155,6 +159,7 @@ try {
       const ended = Promise.all([
         starts.stop(),
         merges.stop(),
+        autopilot.stop(),
         runs.runner.shutdown(20_000),
         reviews.stop(),
         alfred.stop(),

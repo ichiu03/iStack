@@ -249,10 +249,14 @@
   font-weight: 600;
 }
 /* A long name gives way to the engine's state, which has two lines at most. */
-[data-look="kitchen"] .k-repo + .k-status {
+[data-look="kitchen"] :is(.k-repo, .autopilot-pill) + .k-status {
   flex: 1 1 0;
   min-width: 170px;
   max-width: max-content;
+}
+/* No room for all of it: while the engine can't be reached, autopilot's sign counts for more. */
+[data-look="kitchen"] .k-repo:has(+ .autopilot-pill + .k-status) {
+  display: none;
 }
 [data-look="kitchen"] .k-status[data-state="lost"] {
   background: #8d1d0c;
@@ -1991,4 +1995,26 @@
   border-color: #cf3520;
   background: #fde3d8;
   color: #4d1207;
+}
+
+/* Autopilot: a lit order lamp on the rail, and its part of the settings. */
+[data-look="kitchen"] .autopilot-pill {
+  flex: 0 1 auto;
+  border-radius: 5px;
+  background: #1f4d2b;
+  color: #fffaf0;
+}
+[data-look="kitchen"] .autopilot {
+  border-top: 1.5px solid #b4bfbb;
+}
+[data-look="kitchen"] .autopilot-note {
+  color: #46524e;
+}
+[data-look="kitchen"] .autopilot-error {
+  color: #8d1d0c;
+  font-weight: 700;
+}
+[data-look="kitchen"] .autopilot-main {
+  background: #221a15;
+  color: #fffaf0;
 }

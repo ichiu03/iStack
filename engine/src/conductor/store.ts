@@ -18,6 +18,7 @@ import type {
 import { PROBLEM_TABLE, type ProblemStore, problemStore } from "../problems/rows.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { AGAIN_TABLES, type AgainStore, againStore } from "./again-rows.ts";
+import { AUTOPILOT_TABLES, type AutopilotStore, autopilotStore } from "./autopilot-rows.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
 import { DECISIONS_TABLE, type DecisionStore, decisionStore } from "./decision-rows.ts";
 import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
@@ -266,7 +267,8 @@ export interface TicketStore
     CatchUpStore,
     KeptStore,
     ProblemStore,
-    AgainStore {
+    AgainStore,
+    AutopilotStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
@@ -418,6 +420,7 @@ function connect(file: string): DatabaseSync {
     db.exec(ONE_WAYS_TABLE);
     db.exec(AGAIN_TABLES);
     db.exec(PROBLEM_TABLE);
+    db.exec(AUTOPILOT_TABLES);
     return db;
   } catch (error) {
     db.close();
@@ -545,6 +548,7 @@ export function openStore(file: string): TicketStore {
     ...decisionStore(db),
     ...keptStore(db),
     ...problemStore(db),
+    ...autopilotStore(db),
     ...agains,
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
