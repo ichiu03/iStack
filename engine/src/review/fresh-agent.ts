@@ -12,9 +12,9 @@ import { type Checked, type CheckPlace, type OpenPlace, onThisMachine } from "./
 import { commandOf, provenAnswer, type Witness } from "./check-proof.ts";
 import { checkBrief, checkSystem, planBrief, planSystem } from "./check-words.ts";
 import { quotable } from "./ci-log.ts";
-import { type ClaudeOptions, REVIEW_EFFORT, REVIEW_MODEL } from "./claude.ts";
+import { type ClaudeOptions, REVIEW_EFFORT, REVIEW_MODEL, ticketText } from "./claude.ts";
 import { safePath } from "./comment.ts";
-import { hidden, isProgram, withoutEncoded } from "./own-checks.ts";
+import { hidden, isProgram, withoutEncoded, withoutTraces } from "./own-checks.ts";
 import { type AdapterAnswer, type Reviewer, ReviewFailure, type ReviewInput } from "./port.ts";
 
 /** The most of a review's dollars its first step may take. */
@@ -46,20 +46,41 @@ function movedFrom(diff: string, file: string): string {
   return rest.length ? (/\nrename from (.*)$/.exec(before)?.[1] ?? file) : file;
 }
 
+/** Where in a file of its own a run says it was: its lines are the check's, and so are their numbers. */
+const PLACE = /^[\w./%-]*(?::\d+)*/;
+/** What Node puts before a file in a stack trace, whose names are the check's too. */
+const FRAME = /\bat (?:[^\n()]{1,200} \()?(?:file:\/\/)?$/;
+
 /** `text` with `as` for each file named in `folder`. */
 function withoutFiles(text: string, folder: string, as: string): string {
   const [start = "", ...rest] = text.split(folder);
-  return start + rest.map((after) => as + after.replace(/^[\w./%-]+/, "")).join("");
+  return rest.reduce((all, after) => {
+    const said = after.replace(PLACE, "");
+    if (!FRAME.test(all)) return all + as + said;
+    return `${all.replace(FRAME, "at ")}${as}${said.replace(/^\)/, "")}`;
+  }, start);
+}
+
+/** The check code of a review, and what whoever wrote the change has already seen or may. */
+interface Secret {
+  code: string[];
+  files: string[];
+  known: string;
 }
 
 /**
  * What anything it says goes through before it leaves here, for a pull request anyone may read: none
- * of its check code, also not encoded, nor where that was, and no secret or home folder its runs printed. Given the
+ * of its check code, also not encoded, nor its names or where it was, and no secret or home folder its runs printed. Given the
  * whole of a text, before it is cut or quoted: half a line of code, or a key without its last line,
  * may not be known for what it is.
  */
-function outgoing({ before, given, scratch, wrote }: CheckPlace, code: string[]) {
-  const hide = hidden([...code, ...wrote]);
+function outgoing(
+  { before, given, scratch, wrote }: CheckPlace,
+  { code, files: own, known }: Secret,
+) {
+  const all = [...code, ...wrote];
+  const hide = hidden(all);
+  const quiet = withoutTraces(all, own, known);
   const work = dirname(before);
   // Also as Node prints them in a stack trace, with a space as %20.
   const both = (folder: string) => [folder, pathToFileURL(folder).pathname];
@@ -72,12 +93,12 @@ function outgoing({ before, given, scratch, wrote }: CheckPlace, code: string[])
     ...both(dirname(work)).map((folder) => [folder, "(its folder)"]),
   ];
   return (text: string) => {
-    const named = files.reduce(
+    const said = files.reduce(
       (all, [folder = "", as = ""]) => withoutFiles(all, folder, as),
       hide(text),
     );
-    const placed = folders.reduce((all, [from = "", as = ""]) => all.replaceAll(from, as), named);
-    return quotable(withoutEncoded(placed));
+    const placed = folders.reduce((all, [from = "", as = ""]) => all.replaceAll(from, as), said);
+    return quotable(withoutEncoded(quiet(placed)));
   };
 }
 
@@ -127,17 +148,40 @@ async function judged(
   return provenAnswer(raw as CheckAnswer, { ...rest, ...seen });
 }
 
+/** The first step's own failure, without what it said as it ended early: that may be a check begun. */
+function cutShort(error: unknown): unknown {
+  if (!(error instanceof ReviewFailure) || !error.ofThisReview) return error;
+  const { message, model, costUsd } = error;
+  return new ReviewFailure(message.replace(/:[\s\S]*/, ""), model, costUsd, true);
+}
+
+/** What whoever wrote the change may know: the ticket, their change, and what each check does in words. */
+const knownOf = async (input: ReviewInput, { checks }: CheckPlan) =>
+  [
+    ...[ticketText(input), input.pr.title, input.pr.body, await readFile(input.pr.diff, "utf8")],
+    ...checks.flatMap(({ what, expect }) => [what, expect]),
+  ].join("\n");
+
 async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<AdapterAnswer> {
   const { usd } = input.budget;
-  let code: string[] = [];
+  let secret: Secret = { code: [], files: [], known: "" };
   let spent: number | null = 0;
-  const hide = (text: string) => outgoing(place, code)(text);
+  const hide = (text: string) => outgoing(place, secret)(text);
   try {
-    const planned = await place.plan({
-      ...{ system: planSystem(input), brief: planBrief(place.before), usd: usd * PLAN_SHARE },
-    });
+    const planned = await place
+      .plan({
+        ...{ system: planSystem(input), brief: planBrief(place.before), usd: usd * PLAN_SHARE },
+      })
+      .catch((error: unknown) => {
+        throw cutShort(error);
+      });
     const plan = planOf(planned);
-    code = plan.files.flatMap(({ name, text }) => (isProgram(name) ? [text] : []));
+    const programs = plan.files.filter(({ name }) => isProgram(name));
+    secret = {
+      code: programs.map(({ text }) => text),
+      files: programs.map(({ name }) => name),
+      known: await knownOf(input, plan),
+    };
     spent = planned.costUsd;
     const packages = await place.bring(plan.files);
     const checked = await place.check({
@@ -145,7 +189,7 @@ async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<Adapter
       usd: usd - (spent ?? usd * PLAN_SHARE),
     });
     const command: Witness["command"] = (check, version) => commandOf(check, version, place);
-    const clean = outgoing(place, code);
+    const clean = outgoing(place, secret);
     const { output, ran } = await judged(input, checked, { plan, command, clean });
     const { model, costUsd } = checked.answer;
     return { raw: output, model, costUsd: plus(spent, costUsd), ran };

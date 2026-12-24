@@ -66,6 +66,66 @@ const parts = (line: string) =>
     line.slice(at, at + PART),
   ).filter((part) => SIGN.test(part));
 
+const NAME_OUT = "(a name in the check)";
+const REMARK = /^\s*(?:\/\/+|\/\*+|\*+|#+)\s*(.*?)\s*(?:\*+\/)?\s*$/;
+const REMARK_SIGNS = ["//", "/*", "*", "#"];
+/** Letters of a remark's start that, after its sign, are a quote of it. */
+const REMARK_START = 8;
+/** Words of a remark that are a quote of it with no sign: fewer are only words. */
+const REMARK_WORDS = 5;
+const IMPORT = /^\s*import\b[^"']*/gm;
+/** A name standing for itself: no field of something it read, which whoever wrote the change must hear. */
+const NAME = /(?<![.\w$])[A-Za-z_$][\w$]*(?!\s*:|[\w$])/g;
+/** What tells a name in code from a word: `zebraPage`, `zebra_page`. */
+const IS_NAMED = /[a-z\d][A-Z]|[^\W_]_[^\W_]/;
+
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const remarksIn = (code: string[]) =>
+  code.flatMap((text) => text.split("\n")).flatMap((line) => REMARK.exec(line)?.[1] ?? []);
+
+/** What the code calls things: names of its own, not one it imports or that every program has. */
+function namesIn(code: string[]): string[] {
+  const texts = code.map((text) =>
+    text
+      .split("\n")
+      .filter((line) => !REMARK.test(line))
+      .join("\n"),
+  );
+  const own = texts.flatMap((text) => text.replace(LITERAL, "").match(NAME) ?? []);
+  const imported = new Set(
+    texts
+      .join("\n")
+      .match(IMPORT)
+      ?.flatMap((one) => one.match(NAME) ?? []),
+  );
+  return own.filter((name) => IS_NAMED.test(name) && !imported.has(name) && !(name in globalThis));
+}
+
+/**
+ * A function that takes out of a text what an agent may say of its checks in passing: a name in one, a
+ * remark, the name of one of its `files`. Not what `known` holds, all of which its reader has already:
+ * the ticket, the change, and what each check does in words.
+ */
+export function withoutTraces(code: string[], files: string[], known: string) {
+  const all = known.replace(/\s+/g, " ");
+  const isOwn = (text: string) => !new RegExp(`(?<![\\w$])${literal(text)}(?![\\w$])`).test(all);
+  const words = [...new Set(remarksIn(code))]
+    .map((text) => text.split(/\s+/))
+    .filter((one) => one.length >= REMARK_WORDS && isOwn(one.join(" ")));
+  const names = [...new Set(namesIn(code))].filter(isOwn);
+  // One in a path is a file of the version's, whatever the check's own is called.
+  const own = [
+    ...[...new Set(files)].filter(isOwn).map((name) => `(?<![\\w$./-])${literal(name)}`),
+    ...names.map((name) => `(?<![\\w$/])${literal(name)}(?!/)`),
+  ];
+  const remarks = words.map((one) => new RegExp(one.map(literal).join("\\s+"), "g"));
+  const named = own.length ? new RegExp(`(?:${own.join("|")})(?![\\w$])`, "g") : null;
+  return (text: string) => {
+    const quiet = remarks.reduce((said, remark) => said.replace(remark, LEFT_OUT), text);
+    return named ? quiet.replace(named, NAME_OUT) : quiet;
+  };
+}
+
 /** A function that takes every line that quotes `code`, whole or in part, out of a text. */
 export function hidden(code: string[]): (text: string) => string {
   const lines = [...new Set(code.flatMap((text) => text.split("\n")))];
@@ -77,8 +137,13 @@ export function hidden(code: string[]): (text: string) => string {
   for (const line of lines)
     for (const [, , text = ""] of line.matchAll(LITERAL))
       for (const part of parts(bare(text))) quoted.delete(part);
+  const starts = [...new Set(remarksIn(code).map((text) => bare(text).slice(0, PART)))].filter(
+    ({ length }) => length >= REMARK_START,
+  );
   const isOwn = (line: string) => {
     const said = bare(line);
+    if (starts.some((one) => REMARK_SIGNS.some((sign) => said.includes(`${sign}${one}`))))
+      return true;
     return whole.some((one) => said.includes(one)) || parts(said).some((one) => quoted.has(one));
   };
   return (text) => {

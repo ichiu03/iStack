@@ -1671,10 +1671,14 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     a line of a program it wrote, typed into the shell (also after `<<<`) or gave to `-e` or `-p`, or 16 letters of one with a
     sign of code in them, and those programs' paths; any line with 65 letters or more without a space, which
     could be a check encoded (`withoutEncoded`); and secrets and home folders too (`quotable`). A finding's command is
-    shown only when it is `node` or `pnpm` with plain arguments (`isShowable`). What a
-    check feeds the change or expects of it isn't code, and stays. So the
+    shown only when it is `node` or `pnpm` with plain arguments (`isShowable`). A check's remarks, the names
+    it gave things, its file's name and its lines in a stack trace go too (`withoutTraces`), unless the
+    ticket, the change or the check's own words for what it does hold them. What a
+    check feeds the change or expects of it isn't code, and stays, as does the name of a field it read. So the
     comment, the log, the store and a fix's brief hold what it did, what happened and what should have,
-    with the command and output, and none of its code. A shorter piece of a line can stay.
+    with the command and output, and none of its code. A shorter piece of a line can stay. A first step cut
+    short is told by how it ended alone. `check-code-secret.test.ts` plants marks all through a check that
+    fails, and one that crashes, and looks for them in every file, call and answer a builder could read.
   - Known gaps: a check that loads the change's code into itself could be ended by it with exit code 0, and count
     as held (step 1 is told to run it as a program of its own); and step 1's checks can be wrong, which
     leaves the line to the user. The change's code can read the checks while it runs, so one that means to can
