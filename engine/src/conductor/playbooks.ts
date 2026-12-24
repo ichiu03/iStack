@@ -45,7 +45,7 @@ export async function placePlaybooks(dir: string): Promise<void> {
  * whole, and a line naming the others; or, where none fits, what to follow if the job is large.
  */
 export async function playbookSection(type: string | null, dir: string): Promise<string> {
-  const skills = `A skill named there is \`${dir}/skills/<name>/SKILL.md\`; an agent, \`${dir}/agents/<name>.md\`.`;
+  const skills = `A skill named there is \`${dir}/skills/<name>/SKILL.md\`, or \`${dir}/skills/principle-<name>/SKILL.md\` for a principle; an agent, \`${dir}/agents/<name>.md\`.`;
   const large = `if the job is large, follow \`${dir}/skills/figure-it-out/SKILL.md\`. ${skills}`;
   const name = BY_TYPE.get(type ?? "");
   if (!name) return `## Playbook\nNone fits this type of ticket: ${large}\n`;

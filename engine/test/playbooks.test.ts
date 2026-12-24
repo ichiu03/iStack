@@ -9,6 +9,7 @@ import type { Attempt } from "../src/api.ts";
 import { buildBrief } from "../src/conductor/brief.ts";
 import { claudeCode } from "../src/conductor/claude-adapter.ts";
 import { PSTACK, playbookSection, readVendored } from "../src/conductor/playbooks.ts";
+import type { Gh } from "../src/gh.ts";
 
 const PLAYBOOKS = join(PSTACK, "skills/poteto-mode/playbooks");
 const ALL = [
@@ -121,40 +122,79 @@ describe("the brief's playbook", () => {
       expect(brief).toContain(LARGE);
     },
   );
+
+  it.each([
+    ["feature", "poteto-mode/playbooks/feature.md"],
+    ["bugfix", "poteto-mode/playbooks/bug-fix.md"],
+    ["refactor", "poteto-mode/playbooks/refactoring.md"],
+    ["research", "poteto-mode/playbooks/investigation.md"],
+    ["chore", "figure-it-out/SKILL.md"],
+  ])("for a %s ticket says where each skill it names is", async (type, file) => {
+    const { brief } = await briefFor(type);
+    const paths = [...brief.matchAll(/`\/pb\/([^`]*<name>[^`]*)`/g)].map(([, path = ""]) => path);
+    const { files } = await readVendored();
+    const text = await readFile(join(PSTACK, "skills", file), "utf8");
+    // pstack names a skill in bold or in code, in lower case with hyphens.
+    const names = [...text.matchAll(/\*\*([a-z-]+)\*\*|`([a-z-]+)`/g)].map(
+      (m) => m[1] ?? m[2] ?? "",
+    );
+    expect(names.length).toBeGreaterThan(2);
+    const lost = names.filter(
+      (name) => !paths.some((path) => path.replace("<name>", name) in files),
+    );
+    expect(lost).toEqual([]);
+  });
 });
+
+/** A run of the real adapter in this world, on a ticket whose issue `gh` answers for. */
+const runIn = (w: runs.RunWorld, gh: Gh) =>
+  claudeCode.run({
+    attempt: {
+      ...{ ...attempt, model: "m", session: randomUUID(), fix_pr: null },
+      ...{
+        log: join(w.dir, "runs/issue-7-1.log"),
+        worktree: join(w.dir, "work/owner/repo/issue-7-1"),
+      },
+    } as Attempt,
+    ...{ title: "Issue 7", body: "It breaks.", hard: 1.5, engineFiles: [] },
+    ...{ log() {}, spent() {} },
+    deps: {
+      ...{ gh, env: w.env, claudeProjects: w.claudeProjects, fetchMs: 5_000, graceMs: 300 },
+      isolation: {
+        ...{ mirrorsDir: join(w.dir, "mirrors"), workDir: join(w.dir, "work") },
+        remote: () => w.origin,
+      },
+    },
+    ...{ login: async () => null, prices: async () => ({}) as never },
+  });
+
+it("a stop while GitHub is asked for the ticket's type ends the wait, and claude never starts", async () => {
+  const w = await runs.runWorld();
+  await mkdir(join(w.dir, "runs"));
+  // A GitHub that never answers: only the stop can end the call.
+  const run = runIn(w, (_args, signal) => {
+    const stopped = new Promise<string>((_, reject) =>
+      signal?.addEventListener("abort", () => reject(new Error("aborted"))),
+    );
+    void run.stop();
+    return stopped;
+  });
+  await expect(run.start()).rejects.toThrow("stopped before claude started");
+  expect(await w.calls()).toEqual([]);
+  expect(await run.discard()).toBeNull();
+}, 15_000);
 
 describe("a run's own copy", () => {
   it("is all of it, there while the worker runs, readable but never writable, then removed", async () => {
     const w = await runs.runWorld();
-    const log = join(w.dir, "runs", "issue-7-1.log");
     const copy = join(w.dir, "runs", "issue-7-1.playbooks");
     await mkdir(join(copy, "skills"), { recursive: true });
     await writeFile(join(copy, "skills", "stale.md"), "from a crashed engine");
     const asked: string[][] = [];
     const LABELS = '{"labels":[{"name":"risk:low"},{"name":"type:bugfix"}]}';
-    const run = claudeCode.run({
-      attempt: {
-        ...{ ...attempt, log, model: "m", session: randomUUID(), fix_pr: null },
-        worktree: join(w.dir, "work", "owner/repo", "issue-7-1"),
-      } as Attempt,
-      ...{ title: "Issue 7", body: "It breaks.", hard: 1.5, engineFiles: [] },
-      ...{ log() {}, spent() {} },
-      deps: {
-        ...{
-          gh: async (args) => {
-            asked.push(args);
-            return LABELS;
-          },
-          env: w.env,
-          claudeProjects: w.claudeProjects,
-        },
-        ...{ fetchMs: 5_000, graceMs: 300 },
-        isolation: {
-          ...{ mirrorsDir: join(w.dir, "mirrors"), workDir: join(w.dir, "work") },
-          remote: () => w.origin,
-        },
-      },
-      ...{ login: async () => null, prices: async () => ({}) as never },
+    const run = runIn(w, async (args) => {
+      asked.push(args);
+      return LABELS;
     });
     await (await run.start()).ended;
 

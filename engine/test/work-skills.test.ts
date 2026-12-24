@@ -44,10 +44,13 @@ describe("the worker's brief", () => {
       "Take small steps, each one working.",
       "Delete what the change replaces.",
       "When it touches data, running it twice does no harm.",
+      // the rest of the build plan's 3.3
+      "Test what a user would notice, not how the code is built.",
+      "If a choice can be undone, make it and write down why in the PR.",
+      "In the PR, name the pstack rules you followed where they changed a decision.",
       // pstack's bug-fix, step 1, and diagnosing-bugs
       "Force a hard bug to show before giving up on it.",
       "don't pass a guess off as a fix",
-      "Name a pstack rule only where it changed a decision",
       // what wins over a playbook's steps
       "This wins over any playbook step:",
       "you do the fix yourself, even where a step hands it to a subagent",

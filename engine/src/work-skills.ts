@@ -11,7 +11,7 @@
 //   https://github.com/humanlayer/skills/tree/main/plugins/show-me/skills/show-me
 
 /**
- * The worker's rules, in its brief: the user's six, what wins over a pstack playbook's steps here
+ * The worker's rules, in its brief: the user's own, what wins over a pstack playbook's steps here
  * (the playbooks are copied word for word: playbooks.ts), and the PR body.
  */
 export const BUILDER_RULES = `## How to work
@@ -22,6 +22,8 @@ The ticket and \`AGENTS.md\` win where they differ.
 - Take small steps, each one working.
 - Delete what the change replaces.
 - When it touches data, running it twice does no harm.
+- Test what a user would notice, not how the code is built.
+- If a choice can be undone, make it and write down why in the PR.
 
 **Prove it works.** Check the real thing directly: run the feature, read the actual value, inspect the
 diff. Proxies ("it compiles", a file's date, cached output, your own say-so) don't count.
@@ -29,7 +31,7 @@ diff. Proxies ("it compiles", a file's date, cached output, your own say-so) don
 **Force a hard bug to show before giving up on it.** If it won't, don't pass a guess off as a fix: say
 what you tried and mark the criterion inconclusive.
 
-Name a pstack rule only where it changed a decision.
+In the PR, name the pstack rules you followed where they changed a decision.
 
 ## In iStack
 This wins over any playbook step:

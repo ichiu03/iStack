@@ -306,7 +306,7 @@ async function isWorker(pid: number, session: string): Promise<boolean> {
 class ClaudeRun implements WorkerRun {
   readonly #context: WorkerContext;
   #child?: ChildProcess;
-  /** Stops its pre-install; aborted by stop(), after which claude never starts. */
+  /** Stops its pre-install and the question of its ticket's type; aborted by stop(), after which claude never starts. */
   readonly #install = new AbortController();
   #clone?: Clone;
   /** The process tree a stop signalled, for the SIGKILL that follows. */
@@ -390,13 +390,14 @@ class ClaudeRun implements WorkerRun {
 
   /**
    * The ticket's `type:` label as GitHub has it now; null when it has none or GitHub can't say: the
-   * run goes on without a playbook.
+   * run goes on without a playbook. A stop ends the call, and then claude never starts.
    */
   async #ticketType(): Promise<string | null> {
     const { attempt, deps, log } = this.#context;
     const gh = forRepo(deps.gh, attempt.repo);
     try {
-      const issue = await gh(["issue", "view", String(attempt.number), "--json", "labels"]);
+      const view = ["issue", "view", String(attempt.number), "--json", "labels"];
+      const issue = await gh(view, this.#install.signal);
       return ticketLabels(JSON.parse(issue).labels).type;
     } catch (error) {
       log(`no playbook: couldn't read the ticket's type: ${message(error).split("\n")[0]}`);
