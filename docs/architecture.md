@@ -62,6 +62,7 @@ process calls the engine.
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file, and whose clash is settled first),
   `clash-run.ts` (what a PR clashes on or settled, and the merge its agent ends),
+  `clash-turns.ts` (whose clash is settled next),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `page.ts` and `live-reads.ts` (the main page's lists, and what GitHub last showed of each PR),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final

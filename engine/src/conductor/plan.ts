@@ -3,7 +3,7 @@
 // is to do is worked out here alone, from the store, inside the transaction that acts on it. See
 // docs/architecture.md, "High risk: a plan first".
 import type { PlanView, RoutedTicket, RunOutcome, TicketKey, TicketState } from "../api.ts";
-import { settles } from "./clash-run.ts";
+import { settles } from "./clash-turns.ts";
 import { plainWhy } from "./last-try.ts";
 import type { Plan } from "./plan-rows.ts";
 import type { TicketStore } from "./store.ts";

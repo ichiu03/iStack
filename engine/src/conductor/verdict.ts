@@ -6,7 +6,7 @@ import { readReviewSettings } from "../registry.ts";
 import { plain } from "../review/plain.ts";
 import { CLASH, type ReviewResult } from "../review/result.ts";
 import { lastClashed, nextTry, onOthers } from "./again.ts";
-import { settledFirst } from "./clash-run.ts";
+import { settledFirst } from "./clash-turns.ts";
 import { moneyLimit } from "./dispatch.ts";
 import type { NewReview, Review, ReviewEnd } from "./review-rows.ts";
 import { type RoutingInput, toUser } from "./route.ts";

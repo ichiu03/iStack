@@ -17,7 +17,7 @@ import {
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { switchReviews } from "../../test-support/review-world.ts";
 import { TASTE_FILE } from "../../test-support/taste-file.ts";
-import { settles } from "../src/conductor/clash-run.ts";
+import { settles } from "../src/conductor/clash-turns.ts";
 import { pickTaste } from "../src/conductor/taste.ts";
 
 let w: ClashWorld;

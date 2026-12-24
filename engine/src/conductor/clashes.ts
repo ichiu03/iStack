@@ -6,7 +6,7 @@ import { forRepo, type Gh } from "../gh.ts";
 import { viewPr } from "../review/gather.ts";
 import { plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
-import { lacksRoom } from "./clash-run.ts";
+import { lacksRoom } from "./clash-turns.ts";
 import { listed } from "./okayed-tests.ts";
 import { type ChangedFile, MOST_FILES, pathsOf } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
