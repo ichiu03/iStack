@@ -4,8 +4,19 @@ name: Shown on the real app
 # the real app"), with the real Claude Code, a pretend API and a made-up login: no model, no secrets.
 
 on:
-  push:
-    branches: [claude/keen-keller-fu7hs1]
+  pull_request:
+    paths:
+      - .claude/skills/verify-istack/**
+      - .github/actions/cloud-machine/**
+      - .github/workflows/shown.yml
+      - engine/src/conductor/claude-worker.ts
+      - engine/src/conductor/cloud-*.ts
+      - engine/src/conductor/evidence.ts
+      - engine/src/conductor/proof-desk.ts
+      - engine/src/try/left.ts
+      - engine/src/try/lock.ts
+      - test-support/cloud-*.ts
+      - test-support/shown/**
 
 permissions:
   contents: read
