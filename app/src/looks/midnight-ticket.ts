@@ -16,9 +16,9 @@ import { copyNotes } from "./leftover-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
+import { PART, readingOrder, testsPart } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
-import { CHECKS, checksBody, doneResults, SEE, seeBody } from "./see-parts.ts";
-import { TESTS, testsPart } from "./tests-part.ts";
+import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
 /** Longer than this and the title is set smaller, so it stays at two or three lines. */
 const LONG_TITLE = 56;
@@ -164,7 +164,6 @@ const top = (ticket: TicketView, act: Act): Child[] => [
       h("p", { "data-testid": IDS.because }, ticket.because),
       ticket.hasLog && fullLog(act),
     ),
-  toDrafts(ticket, act, "soft small", "go"),
 ];
 
 /** `away`: a page lies over it, so it keeps its place and its scroll but can't be seen or used. */
@@ -179,23 +178,31 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       "div",
       { class: "scroll" },
       ...top(ticket, act),
-      copyNotes(ticket, act, { note: "because", button: "soft small" }),
-      planPart(ticket.plan, act, "soft small"),
-      written("What was done", IDS.finished, ticket.finished ?? null),
-      ticket.checks && part(CHECKS, checksBody(ticket.checks, act)),
-      ticket.see && part(SEE, seeBody(ticket.see)),
-      tastePart(ticket.taste, act, "soft small"),
-      ...toRough(ticket, act, "soft small"),
-      ticket.goal !== null &&
-        part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),
-      written("Reasoning", IDS.reasoning, ticket.reasoning),
-      ticket.done.length > 0 &&
-        part("Definition of done", h("ul", { class: "done" }, ticket.done.map(doneRow))),
-      checkersPart(ticket, part),
-      ticket.tests && part(TESTS, testsPart(ticket.tests)),
-      written("Ticket", IDS.text, ticket.text),
-      decisionLine(ticket, act, "soft small"),
-      model(ticket, act),
+      ...readingOrder(
+        ticket,
+        [
+          ...copyNotes(ticket, act, { note: "because", button: "soft small" }),
+          toDrafts(ticket, act, "soft small", "go"),
+          planPart(ticket.plan, act, "soft small"),
+          written(PART.built, IDS.finished, ticket.finished ?? null),
+          ticket.checks && part(PART.checks, checksBody(ticket.checks, act)),
+          ticket.see && part(PART.see, seeBody(ticket.see)),
+          tastePart(ticket.taste, act, "soft small"),
+          ...toRough(ticket, act, "soft small"),
+          ticket.goal !== null &&
+            part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),
+          written("Reasoning", IDS.reasoning, ticket.reasoning),
+          ticket.done.length > 0 &&
+            part(PART.done, h("ul", { class: "done" }, ticket.done.map(doneRow))),
+          checkersPart(ticket, part),
+          ticket.tests && part(PART.tests, testsPart(ticket.tests)),
+          written("Ticket", IDS.text, ticket.text),
+          decisionLine(ticket, act, "soft small"),
+          model(ticket, act),
+        ],
+        act,
+        part,
+      ),
     ),
     foot(ticket, act),
   );

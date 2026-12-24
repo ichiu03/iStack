@@ -419,7 +419,7 @@ function flags(ticket: BoardTicket, state: State): string | null {
 const GONE = "Its pull request isn't open any more. iStack is about to note it.";
 
 /** Whether its pull request is finished, and the user's or iStack's to merge: as the engine lists it. */
-function isDone(ticket: BoardTicket, state: State): boolean {
+export function isDone(ticket: BoardTicket, state: State): boolean {
   if (ticket.category === "ready") return !state.board || partOf(ticket, state.board) !== "working";
   return ["check", "label"].includes(waitsFor(ticket, state)?.for ?? "");
 }

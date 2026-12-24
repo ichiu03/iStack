@@ -954,6 +954,10 @@
   font-weight: 400;
   letter-spacing: 0;
 }
+[data-look="midnight"] .approvals {
+  margin-top: calc(4.2 * var(--vh));
+  color: var(--ink);
+}
 [data-look="midnight"] .ticks {
   margin-top: calc(3 * var(--vh));
   display: flex;

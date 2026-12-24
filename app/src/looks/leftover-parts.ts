@@ -3,6 +3,9 @@
 import { type Child, h } from "../window/h.ts";
 import { type Act, IDS, type TicketView } from "../window/view.ts";
 
+/** Whether a part of a ticket's page, by its key, is one of these: they go with why it needs the user. */
+export const isCopyNote = (key: string | null) => /^(?:copy-|not-deleted$)/.test(key ?? "");
+
 /** On a ticket; `note` is the class of what waits for the user in this look, `button` of its buttons. */
 export const copyNotes = (
   { copies = [], notDeleted, busy }: TicketView,

@@ -294,6 +294,7 @@ export const DECISIONS = [
   "conductorReviewAgain",
   "conductorStop",
   "conductorCopy",
+  "conductorLooked",
 ] as const;
 export type Decision = (typeof DECISIONS)[number];
 
