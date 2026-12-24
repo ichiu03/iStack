@@ -430,6 +430,7 @@ export class Merges {
     const args = ["api", "--method", "PUT", path, "-f", `expected_head_sha=${head}`];
     const asked = await this.#whileOn(() => ({ failure: failureOf(this.#with.gh(args)) }));
     const failure = await asked?.failure;
+    if (asked && !failure) this.#inStore((store) => store.setUpdated(candidate, head));
     if (!failure) return;
     this.#say(id(candidate), (failure as Error).message);
     this.#waits(

@@ -3,7 +3,7 @@
 // nothing, then the user; and an engine that stops anywhere neither loses the next try nor starts it
 // twice. The clock is the test's, and every look at the starts is asked for.
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import type { Act } from "../../test-support/fake-resuming-claude.ts";
 import { issue } from "../../test-support/github-fake.ts";
@@ -20,7 +20,8 @@ const seven = { repo: REPO, number: 7 };
 describe("a try that failed", () => {
   let w: StartsWorld;
   beforeEach(async () => {
-    w = await startsWorld(...[7, 8, 9].map((number) => issue(number, DOCS_TICKET)));
+    const tickets = [7, 8, 9].map((number) => issue(number, DOCS_TICKET));
+    w = await startsWorld(...tickets);
   });
   afterEach(() => w.close());
 
@@ -96,6 +97,59 @@ describe("a try that failed", () => {
     await w.end(7); // which this adapter answers with a PR
     expect(w.attempts(7).at(-1)).toMatchObject({ outcome: "looked", pr: null });
     expect(w.state(7)).toBe("needs_user");
+  });
+
+  it.each([
+    ["high risk", () => change(issue(7, [...DOCS_TICKET.slice(0, 2), "risk:high", "size:S"]))],
+    ["not to be undone", () => change({ body: "### Goal\nMove it.\n\nDoor: one-way\n" })],
+  ])(
+    "starts the next one on the one yes, with no PR yet, when its ticket is %s",
+    async (_, act) => {
+      act();
+      await w.sync();
+      await w.start(7);
+      await w.end(7, "it broke");
+      await w.poll();
+      expect([w.state(7), started()]).toEqual(["running", [7, 7]]);
+    },
+  );
+
+  it("goes to the user at once when its PR holds a secret, however many tries it had", async () => {
+    const secret = "its PR #107 holds what looks like a secret: a GitHub token";
+    await w.start(7);
+    await w.end(7, secret);
+    await later();
+    expect(await w.shown(7)).toMatchObject({
+      state: "awaiting_approval",
+      yes_again: expect.stringMatching(/looks like a password or a key, so replace that one/),
+    });
+    await w.start(7);
+    await w.end(7, secret);
+    await later();
+    expect([w.state(7), started()]).toEqual(["needs_user", [7, 7]]); // no last look
+  });
+
+  it("doesn't when Stop came just as its run ended in another iStack", async () => {
+    await w.start(7);
+    const stopRun = w.runner.stopRun.bind(w.runner);
+    vi.spyOn(w.runner, "stopRun").mockImplementationOnce(async (key) => {
+      await w.end(7, "it broke");
+      return stopRun(key);
+    });
+    await w.post(ROUTES.conductorStop, seven);
+    await later();
+    expect([w.state(7), started()]).toEqual(["awaiting_approval", [7]]);
+  });
+
+  it("twice goes to the user when they undo its last look", async () => {
+    await w.start(7);
+    await w.end(7, "it broke");
+    await later();
+    await w.end(7, "it broke");
+    expect(await w.shown(7)).toMatchObject({ state: "approved", again: { look: true } });
+    await w.unapprove(7);
+    await later();
+    expect([w.state(7), started()]).toEqual(["needs_user", [7, 7]]);
   });
 
   /** Changes #7's issue on GitHub. */
@@ -251,6 +305,15 @@ describe("the tries of a ticket", { timeout: 60_000 }, () => {
     expect(w.state()).toBe("needs_user");
   });
 
+  /** None of its four runs was a failed try, yet the next one waits for a yes. */
+  async function waitsAfterFour() {
+    expect(w.read((s) => s.failedTries(KEY.repo, KEY.number))).toBe(0);
+    expect(await w.shown()).toMatchObject({
+      state: "awaiting_approval",
+      yes_again: "its work was cut short 4 times, and iStack goes on by itself only 3 times",
+    });
+  }
+
   it("don't count what is outside, which waits longer each time, and four times at most", async () => {
     await start("limit", "limit", "limit", "limit", "limit");
     await w.go();
@@ -265,11 +328,7 @@ describe("the tries of a ticket", { timeout: 60_000 }, () => {
     w.pass(24 * HOUR);
     await w.go(2);
     expect(outcomes()).toEqual(Array(4).fill("outside"));
-    expect(w.read((s) => s.failedTries(KEY.repo, KEY.number))).toBe(0);
-    expect(await w.shown()).toMatchObject({
-      state: "awaiting_approval",
-      yes_again: "its work was cut short 4 times, and iStack goes on by itself only 3 times",
-    });
+    await waitsAfterFour();
     await w.approve(); // a new yes counts afresh
     await w.go();
     w.pass(10 * MINUTE);
@@ -285,6 +344,24 @@ describe("the tries of a ticket", { timeout: 60_000 }, () => {
     await w.go(2);
     expect(outcomes()).toEqual(["failed", "failed", "outside", "looked"]);
     expect((await w.shown()).last_look?.found).toContain("Both took the page for generated.");
+  });
+
+  it("don't count a crash of Claude Code, saved work or not, and end after four", async () => {
+    await start(...Array<Act>(5).fill("crashes"));
+    await w.go(6);
+    expect(outcomes()).toEqual(Array(4).fill("killed"));
+    await waitsAfterFour();
+  });
+
+  it("have a last look that is cut short every time end with the user", async () => {
+    await start("nothing", "nothing", ...Array<Act>(5).fill("limit"));
+    await w.go(2);
+    for (let i = 0; i < 6; i++) {
+      w.pass(5 * HOUR);
+      await w.go();
+    }
+    expect(outcomes()).toEqual(["failed", "failed", ...Array(4).fill("outside")]);
+    expect(w.state()).toBe("needs_user");
   });
 
   it("have none once the ticket changed: it goes straight to the user", async () => {

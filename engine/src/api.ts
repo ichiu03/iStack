@@ -385,7 +385,7 @@ export interface EvidencePage {
  * ticket is wrong, unclear or impossible, in `reason`, so the ticket is with the user); `outside`
  * (the network, GitHub or Claude's API ended it or kept its work from being handed in); `looked` (the
  * last look after the last failed try, with what it found in `reason`). Only `failed`,
- * and `killed` with no new work saved, count toward `max_failed_attempts`.
+ * and `killed` with no new work saved by anything but a crash, count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = [
   "running",
@@ -682,6 +682,8 @@ export interface Board {
   reviews: ReviewsState;
   /** As GET dailyLimit; left out while it can't be read. */
   daily_limit?: DailyLimitSetting;
+  /** The tickets with a saved conversation that iStack should have deleted and couldn't; else left out. */
+  left_conversations?: number[];
 }
 
 export const SHIPPED_SHOWN = 50;

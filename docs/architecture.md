@@ -39,7 +39,7 @@ process calls the engine.
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
   made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `again.ts` (a ticket's next try, last look, and when neither starts by itself),
-  `again-rows.ts` (its `yeses`, `last_looks` and `resumed_runs` tables), `conversations.ts` (where a
+  `again-rows.ts` (its `yeses`, `last_looks`, `resumed_runs`, `own_commits` and `left_conversations` tables), `conversations.ts` (where a
   ticket's conversation is kept), `brief-again.ts` (the brief of a run that goes on with one, and of a last
   look), `pr-waits.ts` (what makes a PR the user's own to settle), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
@@ -1161,7 +1161,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   Code's, or its `claude` died of a signal the engine didn't send, with no result) or `orphaned`; `outside` (Claude's API cut it short, by its result event; or the network or
   GitHub failed a call of the engine's own, `isOutside`, never by what a worker wrote); `failed` (non-zero exit,
   an error result, no PR asked for, or GitHub refused the PR), its reason naming any denied action.
-  A failed run is a `failed` one, or a `killed` one with no new work saved (`FAILED` in `store.ts`).
+  A failed run is a `failed` one, or a `killed` one with no new work saved, unless Claude Code crashed
+  (`CRASHED`), which never counts (`FAILED` in `store.ts`).
   The ticket then goes on ("One agent per ticket"), one effort step up only after a failed try. When it
   ends with the user, it has no agent and the engine labels the issue `status:needs-user` (`gh issue
   edit --add-label`; a failure there is logged, not fatal). The ledger row comes from the session's transcript
@@ -1223,10 +1224,20 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - its PR waits for the user (`prWaits`, by merging by itself's own rules: their label, high or unknown
     risk, or what can't be undone). Looked at with the verdict, so the window says it at once, and again
     by `launch` before the claim, which never goes on without GitHub's answer;
+  - the fix would go on top of commits iStack didn't put on the PR (`onOthers`, below);
+  - the PR holds what looks like a secret: at once, and with no last look, for someone must replace it;
   - it was cut short more than `MOST_CUT_SHORT` (3) times since that yes.
-- Tries: a failed try is a failed run, or a run whose PR CI or its review sent back
-  (`failedTries`). What is no failed try goes on too, up to that cap: `orphaned`, `unstarted`, `outside`,
-  `superseded`, `killed` with new work saved, and a clash (`clashes`: a `fix` on a PR whose same run had a
+- High risk and what can't be undone, with no PR yet: the one yes covers the next try too. It was given
+  knowing the risk, and nothing leaves the clone without a PR. Once there is one, they wait as above.
+- Whose commits (`own_commits`): the adapter says a commit is the run's as it pushes it (`pushing`), or the
+  Runner reads the PR's head for an adapter that doesn't. When iStack has GitHub bring the branch up to
+  date, the head it was asked at is noted, and the merge of two parents made on top of it is the run's too
+  (`noteUpdate`). Any other head is someone else's: a `fix` there is no failed try and no clash, and waits.
+- Stop (`stopTicket`) looks at the ticket and takes back its yes in one transaction, queued next try
+  included, so another engine that ends the run in between leaves nothing queued.
+- Tries: a failed try is a failed run, or a run whose own commits CI or its review sent back, once a run
+  at most (`failedTries`). What is no failed try goes on too, up to that cap: `orphaned`, `unstarted`, `outside`,
+  `superseded`, a crash, `killed` with new work saved, and a clash (`clashes`: a `fix` on a PR whose same run had a
   `ship` before, so what came into its branch since broke it). After `unstarted` or `outside` the next
   start waits 10 minutes, then 1 hour, then 5.
 - Last look: at `max_failed_attempts` one more run (`last_looks`), in `LAST_LOOK`'s fixed budget, is asked
@@ -1240,20 +1251,28 @@ even a line nothing reads now, like the `effort=` an older version saved.
   32 MB not kept), in place of the one before. It holds the account's email and this Mac's paths: the
   folder is in `engineFiles`, so no worker's tool or shell reads or writes it, and nothing thrown or logged
   about it quotes it. `Starts` deletes it within 30 s once the ticket merged, or was closed, unlabelled or
-  deleted with nothing going on. A runner elsewhere implements the same `Conversations` interface
+  deleted with nothing going on. One it can't delete doesn't keep the others: it is noted
+  (`left_conversations`), never gone on with, tried again each time, and the board names its ticket
+  (`Board.left_conversations`), which every look shows until it is gone. A last look's is never kept, for it
+  was told to change nothing: the next run goes on with the one before it, and is told what it found. The
+  benchmark's attempts are denied the folder too (`liveFiles`). A runner elsewhere implements the same `Conversations` interface
   (`RunnerDeps.conversations`). Claude Code's own copy under `~/.claude/projects` stays, as for any session.
 - Going on with it: `claude --resume <file> --fork-session --session-id <the attempt's>`, so the kept copy
   isn't changed and the run's transcript is its own. All other flags are given again: Claude Code keeps
   only the system prompt, so the resumed brief says that the clone and paths have changed. It tells what is
-  new: how the runs since ended, the review or CI's error, and what came into the default branch since
-  that run started (`<log>.start.json` beside each log keeps the commit and a hash of the ticket).
+  new: how the runs since ended, the review or CI's error, what came into the default branch since that run
+  started, and what others put on the PR's branch since it pushed (`<log>.start.json` beside each log keeps
+  the commits, a hash of the ticket and the ids of the messages it went on from).
+- The window is told whether a run remembers (`AgainView.same`) only once that is known: null in set-up.
 - Starting over, with the whole brief and a log line that says why: no kept conversation, another agent's,
   one too long or that can't be read, or one Claude Code refused. A refusal is an error before any message
   of the run's own that isn't the API's doing (`apiFailure`); then claude starts again in the same attempt.
   What claude printed up to its first own message stays out of the log until then, for a refusal may quote.
 - What it costs: a resumed session's transcript and its `total_cost_usd` hold the whole conversation, so
   the reader leaves out the messages the kept copy has (`Totals`, `messageIds`): in the live figure, the
-  ledger row and so the day's total. Claude Code's `--max-budget-usd` counts the new call alone
+  ledger row and so the day's total, also when another engine ends the run after a crash (the ids in
+  `<log>.start.json`). With no transcript, its cost is what it was seen to spend itself, $0 when it said
+  nothing, never `total_cost_usd`. Claude Code's `--max-budget-usd` counts the new call alone
   (https://code.claude.com/docs/en/cli-reference).
 - Engines: any engine still running takes over what one that is gone left (`Runner.recover`, every 30 s from
   `Starts`): an open run, and a run whose end was recorded but whose ticket hadn't moved.

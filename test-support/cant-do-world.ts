@@ -68,10 +68,12 @@ export function storeAt(file: string) {
       }),
     /** The user has it tried again. */
     tryAgain: (now: Date) => read((store) => requeue(store, KEY.repo, KEY.number, now)),
+    /** What the window gets. */
+    board: (routing: RoutingInput, now: Date) =>
+      using((store) => readBoard(store, KEY.repo, routing, REGISTRY, now)),
     /** The ticket as the window gets it. */
     async ticketShown(routing: RoutingInput, now: Date): Promise<BoardTicket> {
-      const board = await using((store) => readBoard(store, KEY.repo, routing, REGISTRY, now));
-      return board.tickets[0] as BoardTicket;
+      return (await this.board(routing, now)).tickets[0] as BoardTicket;
     },
   };
 }
