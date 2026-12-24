@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { outbox, sandboxFor } from "../src/conductor/claude-worker.ts";
 import { PROVE } from "../src/conductor/evidence.ts";
 import { answersDir, Desk, dropDesk } from "../src/conductor/proof-desk.ts";
+import { toolProgram } from "../src/conductor/prove-tool.ts";
 import { type LockPlaces, locked, lockProfile } from "../src/try/lock.ts";
 
 const TOKEN = "a-made-up-login";
@@ -299,6 +300,116 @@ it(
     expect(rules.join()).not.toContain("mDNSResponder");
   },
 );
+
+/** Leaves a proof with what it was given, as the engine's own tool for a web app. */
+const WEB = SAYS.replace("[name, ...rest]", "[, root, name, ...rest]").replace(
+  'endsWith(".txt"));',
+  'includes("/in/steps."));\nrest.unshift(root);',
+);
+
+describe("a web app, in a repo with no tool of its own", SLOW, () => {
+  /** A desk for it, whose browser is what `browser` answers; `also`: another version of the app. */
+  async function openWeb(browser: () => Promise<string>, json: object = {}, also = false) {
+    const [playbooks, tmp] = [join(dir, "playbooks"), join(dir, "tmp")];
+    await mkdir(join(playbooks, "prove"), { recursive: true });
+    await writeFile(toolProgram(playbooks), WEB);
+    await mkdir(join(outbox(log), "asks"), { recursive: true });
+    const versions = [join(dir, "clone"), ...(also ? [join(dir, "after")] : [])];
+    for (const one of versions) {
+      await mkdir(one);
+      const text = JSON.stringify({ scripts: { dev: "node server.mjs" }, ...json });
+      await writeFile(join(one, "package.json"), text);
+    }
+    const [clone = "", ...more] = versions;
+    const env = { ...process.env, ISTACK_ENGINE_PORT: "4100" };
+    const web = { playbooks, tmp, browser };
+    desk = new Desk(
+      { ...{ log, clone, more, web, session: "s", env }, say: (line) => said.push(line) },
+      { lookMs: 20 },
+      (command, places) => {
+        locks.push(places);
+        return locked(command, places);
+      },
+    );
+    await desk.open();
+  }
+  const has = async () => join(dir, "browser");
+
+  it("is opened by the engine's own tool, which may reach the one port it is given", async () => {
+    await openWeb(has);
+    expect(await answer(ASK)).toEqual({ status: 0, said: "It worked\n" });
+    const { rest, env, steps } = proof();
+    const clone = realpathSync(join(dir, "clone"));
+    expect([rest[0], steps]).toEqual([clone, ASK.steps]);
+    const [places] = locks as [LockPlaces];
+    expect(env).toMatchObject({
+      PROVE_BROWSER: join(dir, "browser"),
+      PROVE_PORT: `${places.only}`,
+    });
+    expect(env.PATH.split(":")[0]).toBe(join(dir, "tmp/bin"));
+    // It may read those and change none.
+    expect(places.fixed).toEqual([
+      clone,
+      ...["playbooks/prove", "tmp/bin", "tmp/npm", "browser"].map((one) => join(dir, one)),
+    ]);
+    expect(places.own).toEqual([join(dir, "runs/issue-7-1.desk/in/room")]);
+    const rules = lockProfile(places).split("\n");
+    expect(rules).toContain(`(allow network-outbound (remote ip "localhost:${places.only}"))`);
+    expect(rules).toContain(`(allow network-bind (local ip "*:${places.only}"))`);
+    expect(rules.join()).not.toContain('"localhost:*"');
+  });
+
+  it("has the port its package.json names, but never iStack's own", async () => {
+    await openWeb(has, { istack: { port: 5173 } });
+    await answer(ASK);
+    expect([locks[0]?.only, proof().env.PROVE_PORT]).toEqual([5173, "5173"]);
+    await writeFile(
+      join(dir, "clone/package.json"),
+      JSON.stringify({ scripts: { dev: "node a.mjs" }, istack: { port: 4100 } }),
+    );
+    const refused = "iStack couldn't open the app here: port 4100 is iStack's own.";
+    expect(await answer(ASK, "two")).toEqual({ status: 1, said: refused });
+    expect(locks).toHaveLength(1);
+  });
+
+  it("is told why there is no browser, and the run goes on", async () => {
+    await openWeb(() => Promise.reject(new Error("it couldn't be downloaded")));
+    expect(await answer(ASK)).toMatchObject({ status: 0 });
+    const { env } = proof();
+    expect(env.PROVE_NO_BROWSER).toBe("it couldn't be downloaded");
+    expect(env.PROVE_BROWSER).toBeUndefined();
+  });
+
+  it.each([
+    [".mjs", "steps.mjs"],
+    [".js", "steps.mjs"],
+    [".ts", "steps.mts"],
+  ])("does a script that ends in %s", async (script, file) => {
+    await openWeb(has);
+    await answer({ ...ASK, script, steps: "export default () => {};" });
+    expect(proof().rest.at(-1)).toBe(join(dir, "runs/issue-7-1.desk/in", file));
+  });
+
+  it("isn't opened for another kind of script, nor from a folder that isn't a version's", async () => {
+    await openWeb(has, {}, true);
+    const after = realpathSync(join(dir, "after"));
+    const not = "iStack couldn't open the app here:";
+    expect(await answer({ ...ASK, script: ".sh" })).toMatchObject({
+      said: `${not} that is not an ask.`,
+    });
+    for (const [id, root] of [
+      ["two", null],
+      ["three", realpathSync(dir)],
+      ["four", `${after}/..`],
+    ] as const)
+      expect(await answer({ ...ASK, root }, id)).toMatchObject({
+        said: `${not} it doesn't say for which version.`,
+      });
+    expect(locks).toEqual([]);
+    expect(await answer({ ...ASK, root: after }, "five")).toMatchObject({ status: 0 });
+    expect(proof("five").rest[0]).toBe(after);
+  });
+});
 
 it("leaves its answers where the worker's commands may read them and never write", () => {
   const sandbox = sandboxFor("/clone", "/tmp/x", [], [], ["/desk/answers"]);

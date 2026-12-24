@@ -23,6 +23,7 @@ import { type LockPlaces, locked } from "../try/lock.ts";
 import { type BriefInput, buildBrief } from "./brief.ts";
 import { lookBrief, type News, newPlace, resumedBrief } from "./brief-again.ts";
 import { planBrief } from "./brief-plan.ts";
+import { browserHere, getBrowser } from "./browser.ts";
 import {
   apiFailure,
   claudeArgs,
@@ -71,12 +72,13 @@ import {
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
 import { placePlaybooks, potetoMode, pstackReading, pstackSection } from "./playbooks.ts";
-import { type ProofInput, proofAgain, proofSection } from "./proof-brief.ts";
+import { type ProofInput, proofAgain, proofSection, toolFor } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
+import { opensApp, placeTool } from "./prove-tool.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
-import { hasSkill, type SkillEdit, skillRule, withSkillEdit, withSkillNote } from "./skill-edit.ts";
+import { type SkillEdit, skillOf, skillRule, withSkillEdit, withSkillNote } from "./skill-edit.ts";
 import {
   type Fix,
   Outside,
@@ -482,6 +484,7 @@ export class ClaudeRun implements WorkerRun {
     this.context.log(`pre-install: ${packages}${app}`);
     const playbooks = playbooksDir(attempt.log);
     await placePlaybooks(playbooks);
+    await placeTool(playbooks);
     // Beside them, in the one folder it may read and never write, which goes with the run.
     const rough = await this.context.rough?.(join(playbooks, "rough"));
     const seen = { dir: clone.dir, log: attempt.log };
@@ -492,8 +495,9 @@ export class ClaudeRun implements WorkerRun {
     const { resume } = this.context;
     const look = this.onlyLooks;
     const readOnly = [playbooks, ...(look ? [clone.dir] : [])];
-    const desk = process.platform === "darwin" && !look ? await this.#openDesk(clone) : [];
-    if (desk[0]) env.PROVE_DESK = desk[0];
+    const desk =
+      process.platform === "darwin" && !look ? await this.#openDesk(clone, playbooks) : [];
+    Object.assign(env, desk[0] ? { PROVE_DESK: desk[0] } : browserHere(deps.env));
     const { engineFiles } = this.context;
     const sandbox = sandboxFor(clone.dir, clone.tmp, engineFiles, readOnly, desk);
     const start = async (told?: News) => {
@@ -509,11 +513,14 @@ export class ClaudeRun implements WorkerRun {
   }
 
   /** Has the app opened for its agent, whose own sandbox can't on a Mac (proof-desk.ts); where it reads the answers. */
-  async #openDesk({ dir }: Clone): Promise<string[]> {
+  async #openDesk({ dir, tmp }: Clone, playbooks: string): Promise<string[]> {
     const { attempt, deps, log } = this.context;
     const places = { log: attempt.log, clone: dir, session: attempt.session, env: deps.env };
-    this.#desk = new Desk({ ...places, say: log });
+    const web = { playbooks, tmp, browser: () => getBrowser(deps.env) };
+    this.#desk = new Desk({ ...places, web, say: log });
     await this.#desk.open();
+    // Meanwhile, so that it is there once the agent asks; why it isn't is said then, in the proof.
+    if (opensApp(dir)) web.browser().catch((error) => log(`no browser yet: ${message(error)}`));
     return [answersDir(attempt.log)];
   }
 
@@ -552,12 +559,13 @@ export class ClaudeRun implements WorkerRun {
     const files = findings.map(({ file }) => file ?? "");
     const touched = [title, body, ...files].join("\n");
     const type = await this.#ticketType();
-    const tool = (await lstat(join(clone.dir, PROVE)).catch(() => null))?.isFile() === true;
+    const own = (await lstat(join(clone.dir, PROVE)).catch(() => null))?.isFile() === true;
     const proof: ProofInput = {
-      ...{ log: seen.log, base: clone.base, tool },
+      ...{ log: seen.log, base: clone.base, tool: toolFor(own, playbooks) },
       ...{ bug: type === "bugfix", fixes: attempt.fix_pr != null },
     };
-    await this.#noteStart({ bug: proof.bug && tool && !this.onlyLooks });
+    await this.#noteStart({ bug: proof.bug && !this.onlyLooks });
+    const skill = await skillOf(clone, tools);
     const input: BriefInput = {
       ...{ attempt: { ...attempt, log: seen.log }, title, body, hardMultiplier: hard, ...found },
       ...{ okayed, left, undone },
@@ -569,7 +577,7 @@ export class ClaudeRun implements WorkerRun {
       ),
       pstack: this.onlyLooks ? pstackReading(playbooks) : pstackSection({ dir: playbooks, type }),
       steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: clone.base })}\n${proofSection(proof)}`,
-      ...((await hasSkill(clone, tools)) && { skill: skillRule(seen.log) }),
+      ...(skill && { skill: skillRule(seen.log, skill) }),
     };
     const news = await this.#news(clone, seen, playbooks, proof);
     const brief = async (told?: News) => {

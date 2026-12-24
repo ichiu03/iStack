@@ -13,6 +13,9 @@ on:
       - engine/src/conductor/cloud-*.ts
       - engine/src/conductor/evidence.ts
       - engine/src/conductor/proof-desk.ts
+      - engine/src/conductor/prove-tool.ts
+      - engine/src/conductor/browser.ts
+      - engine/src/prove/**
       - engine/src/try/left.ts
       - engine/src/try/lock.ts
       - test-support/cloud-*.ts
@@ -50,6 +53,17 @@ jobs:
           name: shown-on-github
           path: ${{ runner.temp }}/shown
           if-no-files-found: ignore
+
+  # For now: the hashes to pin.
+  hashes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          for kind in mac-arm64 linux64; do
+            curl -sSfo "$kind.zip" "https://cdn.playwright.dev/builds/cft/160.0.8195.19/$kind/chrome-headless-shell-$kind.zip"
+            ls -l "$kind.zip"; sha256sum "$kind.zip"
+          done
 
   # Playwright's headless browser behind the same lock (test-support/shown/browser-mac.ts).
   browser:

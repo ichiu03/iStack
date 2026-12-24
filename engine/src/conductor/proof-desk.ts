@@ -1,17 +1,21 @@
-// Opens the real app for a worker on a Mac. Nothing in Claude Code's sandbox there may register a service
-// with the system, which Electron does as it starts, so the worker's own command can't. prove.ts
-// (.claude/skills/verify-istack) asks here instead: it leaves its steps in the outbox, and the engine runs
-// the same prove.ts, from the worker's clone, behind the lock of a tried pull request (try/lock.ts).
+// Opens the real app for an agent on a Mac. Nothing in Claude Code's sandbox there may register a service
+// with the system, which Electron and any browser do as they start, so the agent's own command can't.
+// prove.ts asks here instead: it leaves its steps in the outbox, and the engine runs prove.ts, behind the lock
+// of a tried pull request (try/lock.ts): the clone's own where the repo has one (.claude/skills/verify-istack),
+// else the run's copy of the engine's (engine/src/prove), which opens a web app.
 //
 // What it runs is the worker's code, so it gets no login, may read the clone and change only a room of
-// its own, and reaches nothing but this Mac's own ports, the engine's not among them. Nothing is written
+// its own, and reaches nothing but this Mac's own ports, the engine's not among them; a web app, only the one
+// port it is given, so no other run's app. Nothing is written
 // where the worker could have put a link: what came of it stays in a folder the worker can only read,
 // and prove.ts takes it to $EVIDENCE from there. See docs/architecture.md, "Proof on the real app".
 import { spawn } from "node:child_process";
 import { lstat, mkdir, readdir, realpath, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
-import { LOOKS } from "../api.ts";
+import { enginePort, LOOKS } from "../api.ts";
+import { freePort, webSetting } from "../prove/web-setting.ts";
 import { endLeft } from "../try/left.ts";
 import { locked } from "../try/lock.ts";
 import { preinstallEnv } from "./claude-adapter.ts";
@@ -20,12 +24,13 @@ import { dropTree, isFolder, moveAway } from "./drop-tree.ts";
 import { PROVE } from "./evidence.ts";
 import { readOutboxFile } from "./isolation.ts";
 import { writePrivate } from "./private-file.ts";
+import { toolDir, toolProgram } from "./prove-tool.ts";
 
 /** All of a run's desk, beside its log. */
 const deskDir = (log: string) => log.replace(/\.log$/, ".desk");
-/** Where its answers are, which the worker's commands have as $PROVE_DESK; they leave their asks in the outbox. */
+/** Where its answers are, which its agent's commands have as $PROVE_DESK; they leave their asks in the outbox. */
 export const answersDir = (log: string) => join(deskDir(log), "answers");
-const asksDir = (log: string) => join(outbox(log), "asks");
+export const asksDir = (log: string) => join(outbox(log), "asks");
 /** What the lock tells its programs by (`mark` in try/lock.ts), and the room they may change. */
 const markOf = (log: string) => join(deskDir(log), "in", "mark");
 const roomOf = (log: string) => join(deskDir(log), "in", "room");
@@ -39,12 +44,20 @@ const ASK_BYTES = 128 * 1024;
 /** The most of what it printed that is passed on. */
 const SAID = 64 * 1024;
 
-/** What prove.ts asks: the proof's name, an earlier commit if it is on one, the steps, and the look. */
+/** How long an ask waits for the browser, when it is still being fetched. */
+const BROWSER_MS = 3 * 60_000;
+
+/**
+ * What prove.ts asks: the proof's name, an earlier commit if it is on one, the steps, what the file of them
+ * ends in when it is a script, the look, and the folder of the version it is for (null: the only one).
+ */
 interface Ask {
   name: string;
   at: string | null;
   steps: string;
+  script: string | null;
   look: string | null;
+  root: string | null;
 }
 
 /** Why an ask isn't done, in words its worker is told too. */
@@ -59,20 +72,36 @@ function parsed(text: string | null): Record<string, unknown> {
   }
 }
 
+/** What each kind of script is kept as: one node never asks a package.json about. */
+const SCRIPTS = { ".mjs": ".mjs", ".js": ".mjs", ".mts": ".mts", ".ts": ".mts" };
+
 function readAsk(text: string | null): Ask {
-  const { name, at, steps, look } = parsed(text);
+  const { name, at, steps, look, script = null, root = null } = parsed(text);
   const fine =
     /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(name)) &&
     (at === null || /^[0-9a-f]{40}$/.test(String(at))) &&
     (look === null || LOOKS.includes(look as never)) &&
+    (script === null || Object.hasOwn(SCRIPTS, String(script))) &&
+    (root === null || typeof root === "string") &&
     typeof steps === "string";
   if (!fine) throw new Refused("that is not an ask");
-  return { name, at, steps, look } as Ask;
+  return { name, at, steps, script, look, root } as Ask;
 }
 
 export interface DeskPlaces {
   log: string;
   clone: string;
+  /** Other folders with a version of the app, which an ask may name. */
+  more?: string[];
+  /** What opens a web app, for a repo that has no prove.ts of its own. */
+  web?: {
+    /** The run's folder of playbooks, with the engine's tool in it (prove-tool.ts). */
+    playbooks: string;
+    /** Its temp folder, whose pnpm the app's script may run. */
+    tmp: string;
+    /** Has the browser fetched; answers its folder, or throws why there is none. */
+    browser: () => Promise<string>;
+  };
   session: string;
   /** The engine's own environment. */
   env: NodeJS.ProcessEnv;
@@ -88,8 +117,8 @@ export class Desk {
   readonly #end = new AbortController();
   #timer?: NodeJS.Timeout;
   #going: Promise<void> = Promise.resolve();
-  /** The clone's real path, from before its worker started. */
-  #clone = "";
+  /** The real path of each folder it opens an app from, from before its agent started. */
+  readonly #roots = new Map<string, string>();
   /** Set once something it opened couldn't be ended: what the room is then can't be trusted again. */
   #shut = "";
 
@@ -100,8 +129,8 @@ export class Desk {
   }
 
   async open(): Promise<void> {
-    const { log, clone } = this.#places;
-    this.#clone = await realpath(clone);
+    const { log, clone, more = [] } = this.#places;
+    for (const one of [clone, ...more]) this.#roots.set(await realpath(one), one);
     await dropDesk(log); // what a crashed engine left there
     await mkdir(answersDir(log), { recursive: true, mode: 0o700 });
     await mkdir(join(deskDir(log), "in"), { mode: 0o700 });
@@ -145,35 +174,33 @@ export class Desk {
     }
   }
 
-  async #answer(id: string): Promise<{ status: number; said: string }> {
-    const { log, session, env, say } = this.#places;
-    const clone = this.#clone;
+  /** What is asked, and the folder of the version it is for; throws why it won't be opened. */
+  async #asked(id: string): Promise<{ ask: Ask; root: string }> {
     if (this.#seen.size > MOST_ASKS)
       throw new Refused(`a run may ask for it ${MOST_ASKS} times, and this one has`);
     if (this.#shut) throw new Refused(this.#shut);
-    if ((await realpath(this.#places.clone).catch(() => "")) !== clone)
-      throw new Refused("the clone isn't where it was");
-    const text = await readOutboxFile(join(asksDir(log), `${id}.json`), ASK_BYTES);
-    const ask = readAsk(text);
+    for (const [real, clone] of this.#roots) {
+      if ((await realpath(clone).catch(() => "")) !== real)
+        throw new Refused("the clone isn't where it was");
+    }
+    const file = join(asksDir(this.#places.log), `${id}.json`);
+    const ask = readAsk(await readOutboxFile(file, ASK_BYTES));
+    const roots = [...this.#roots.keys()];
+    const root = ask.root ?? (roots.length === 1 ? roots[0] : undefined);
+    if (!root || !roots.includes(root)) throw new Refused("it doesn't say for which version");
+    return { ask, root };
+  }
+
+  async #answer(id: string): Promise<{ status: number; said: string }> {
+    const { log, say } = this.#places;
+    const { ask, root } = await this.#asked(id);
     const room = roomOf(log);
     await dropTree(room);
     for (const dir of ["", ...RUN_TEMP_DIRS, "evidence"])
       await mkdir(join(room, dir), { recursive: true, mode: 0o700 });
-    const steps = join(deskDir(log), "in", "steps.txt");
-    await writeFile(steps, ask.steps, { mode: 0o600 });
-    const vars: NodeJS.ProcessEnv = {
-      ...preinstallEnv(runEnv(env, room, clone, session), room),
-      ...{ EVIDENCE: join(room, "evidence"), ISTACK_NO_FOCUS: "1", GIT_OPTIONAL_LOCKS: "0" },
-      GIT_ALLOW_PROTOCOL: "file", // the samples' pretend GitHub is a folder in the room
-      SANDBOX_RUNTIME: "1", // Chromium's own sandbox can't start inside another (video.ts)
-    };
-    const how = [...(ask.at ? ["--at", ask.at] : []), steps, ...(ask.look ? [ask.look] : [])];
-    const command = this.#lock(["node", join(clone, PROVE), ask.name, ...how], {
-      ...{ env: { ...env, PATH: vars.PATH }, own: [room], read: [steps], fixed: [clone] },
-      ...{ mark: markOf(log), local: true },
-    });
+    const { command, vars } = await this.#command(ask, root);
     say(`opens the app for it: ${ask.name}`);
-    const ran = await this.#run(command, vars);
+    const ran = await this.#run(command, vars, root);
     const left = await endLeft(markOf(log));
     if (left) {
       say(left);
@@ -182,6 +209,70 @@ export class Desk {
     }
     await this.#take(ask.name, id);
     return ran;
+  }
+
+  /** What opens the app in `root` and does what is asked, behind the lock, and its environment. */
+  async #command(ask: Ask, root: string) {
+    const { log, session, env } = this.#places;
+    const room = roomOf(log);
+    const ends = ask.script === null ? ".txt" : SCRIPTS[ask.script as keyof typeof SCRIPTS];
+    const steps = join(deskDir(log), "in", `steps${ends}`);
+    await dropTree(steps);
+    await writeFile(steps, ask.steps, { mode: 0o600, flag: "wx" });
+    const own = (await lstat(join(root, PROVE)).catch(() => null))?.isFile() === true;
+    const web = own ? null : await this.#web(root);
+    const base = preinstallEnv(runEnv(env, room, root, session), room);
+    const vars: NodeJS.ProcessEnv = {
+      ...base,
+      ...{ EVIDENCE: join(room, "evidence"), ISTACK_NO_FOCUS: "1", GIT_OPTIONAL_LOCKS: "0" },
+      GIT_ALLOW_PROTOCOL: "file", // the samples' pretend GitHub is a folder in the room
+      SANDBOX_RUNTIME: "1", // Chromium's own sandbox can't start inside another (prove/video.ts)
+      ...web?.vars,
+      ...(web && { PATH: `${web.bin}:${base.PATH}` }),
+    };
+    const tool = web ? [web.tool, "--dir", root] : [join(root, PROVE)];
+    const how = [...(ask.at ? ["--at", ask.at] : []), steps, ...(ask.look ? [ask.look] : [])];
+    // No signal from the app beside it opens a debugger on what says whether it works.
+    const command = this.#lock(["node", "--disable-sigusr1", ...tool, ask.name, ...how], {
+      ...{ env: { ...env, PATH: vars.PATH }, own: [room], read: [steps] },
+      ...{ fixed: [root, ...(web?.reads ?? [])], mark: markOf(log), local: true },
+      ...(web && { only: web.port }),
+    });
+    return { command, vars };
+  }
+
+  /**
+   * What the engine's own tool needs for the web app in `root`: the one port it may have, which its
+   * package.json may name, and the browser, or why there is none, which the proof then says.
+   */
+  async #web(root: string) {
+    const { web, env } = this.#places;
+    if (!web) throw new Refused("the repo has no tool that opens its app");
+    const { playbooks, tmp } = web;
+    const text = await readOutboxFile(join(root, "package.json"), 1024 * 1024);
+    // What is wrong with it the tool says, with the proof.
+    const said = await Promise.resolve(text ?? "{}")
+      .then(webSetting)
+      .catch(() => null);
+    const port = said?.port ?? (await freePort());
+    if (port === enginePort(env)) throw new Refused(`port ${port} is iStack's own`);
+    const late = "it is still being downloaded: ask again in a few minutes";
+    const found = await Promise.race([
+      web.browser().then(
+        (dir) => ({ PROVE_BROWSER: dir }),
+        ({ message }: Error) => ({ PROVE_NO_BROWSER: message }),
+      ),
+      sleep(BROWSER_MS, { PROVE_NO_BROWSER: late }, { ref: false, signal: this.#end.signal }),
+    ]);
+    const bin = join(tmp, "bin");
+    return {
+      ...{ port, bin, tool: toolProgram(playbooks) },
+      vars: { PROVE_PORT: `${port}`, ...found },
+      reads: [
+        ...[toolDir(playbooks), bin, join(tmp, "npm")],
+        ...("PROVE_BROWSER" in found ? [found.PROVE_BROWSER] : []),
+      ],
+    };
   }
 
   /**
@@ -201,12 +292,16 @@ export class Desk {
   }
 
   /** Runs it to its end, its time limit, or the desk's; answers what it printed. */
-  #run(command: string[], env: NodeJS.ProcessEnv): Promise<{ status: number; said: string }> {
+  #run(
+    command: string[],
+    env: NodeJS.ProcessEnv,
+    cwd: string,
+  ): Promise<{ status: number; said: string }> {
     const [file = "", ...args] = command;
     const signal = AbortSignal.any([this.#end.signal, AbortSignal.timeout(this.#timing.mostMs)]);
     return new Promise((resolve, reject) => {
       const stdio: ["ignore", "pipe", "pipe"] = ["ignore", "pipe", "pipe"];
-      const child = spawn(file, args, { cwd: this.#clone, env, stdio, detached: true });
+      const child = spawn(file, args, { cwd, env, stdio, detached: true });
       let said = "";
       for (const stream of [child.stdout, child.stderr])
         stream.on("data", (chunk) => {

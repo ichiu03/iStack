@@ -10,8 +10,17 @@
 // - `pr`'s menu of visuals is Dex Horthy's `show-me`, HumanLayer
 //   https://github.com/humanlayer/skills/tree/main/plugins/show-me/skills/show-me
 
-/** The skill that proves a change by using the real app, in a repo that has it: this one, for now. */
-export const PROVING_SKILL = ".claude/skills/verify-istack";
+const PROVING = /^\.claude\/skills\/verify-[\w-]+(?=\/SKILL\.md$)/;
+
+/**
+ * The skill that proves a change by using the real app, in a repo that has one: its only folder
+ * `.claude/skills/verify-<app>`, as pstack's `create-verification-skill` names it. `paths` are the repo's
+ * files. With several there is no telling which, so none is it.
+ */
+export function provingSkill(paths: string[]): string | null {
+  const [found, ...more] = paths.flatMap((path) => PROVING.exec(path)?.[0] ?? []);
+  return found && !more.length ? found : null;
+}
 
 /**
  * The worker's rules, in its brief: the user's own, what wins over pstack here (it is copied word for
@@ -43,7 +52,9 @@ This whole brief wins over anything pstack says. Where they clash most:
   mandatory. It costs several times as much, so it pays only when a choice is costly to undo.
 - The engine pushes, opens the PR and merges. A finished ticket always gets a PR, a research report's
   included, even where a playbook says none.
-- Skip a step that needs a tool you don't have (Cursor's \`/loop\`, \`/deslop\` or \`control-ui\`, a
+- Where pstack uses \`control-ui\`, a browser or Playwright to use an app, use the one command under
+  "Before you hand in": it takes a Playwright script too.
+- Skip a step that needs a tool you don't have (Cursor's \`/loop\` or \`/deslop\`, a profile of a running app, a
   command this run denies) and name it in the PR.
 - The PR headings below win over a playbook's.
 

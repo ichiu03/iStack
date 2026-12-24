@@ -153,7 +153,8 @@ const localOnly = (only: number | "*" = "*") => [
     ? []
     : [
         '(deny network-bind (local ip "*:*"))',
-        `(allow network-bind (local ip "localhost:${only}"))`,
+        // Any address: many a web server opens its port on all of this Mac's.
+        `(allow network-bind (local ip "*:${only}"))`,
       ]),
 ];
 

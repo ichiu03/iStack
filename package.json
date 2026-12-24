@@ -46,6 +46,7 @@
     "files": [
       "dist/**/*",
       "app/static/**/*",
+      "engine/src/prove/**/*",
       ".istack/agents.yaml",
       ".istack/prices.yaml",
       ".istack/risk.yaml",

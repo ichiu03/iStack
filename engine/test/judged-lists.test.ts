@@ -10,9 +10,23 @@ const read = (path: string) => readFile(new URL(`../../${path}`, import.meta.url
 
 const FOLDER = "engine/src/conductor/";
 const NAMED = [
-  ...["check-lines.ts", "clashes.ts", "claude-worker.ts", "dispatch.ts", "isolation.ts"],
+  ...[
+    "browser.ts",
+    "check-lines.ts",
+    "clashes.ts",
+    "claude-worker.ts",
+    "dispatch.ts",
+    "isolation.ts",
+  ],
   ...["main-checks.ts", "merges.ts", "named-tests.ts", "okayed-tests.ts", "pr-waits.ts"],
-  ...["proof-brief.ts", "proof-desk.ts", "review-judge.ts", "review-rows.ts", "reviews.ts"],
+  ...[
+    "proof-brief.ts",
+    "proof-desk.ts",
+    "prove-tool.ts",
+    "review-judge.ts",
+    "review-rows.ts",
+    "reviews.ts",
+  ],
   ...["risk.ts", "secrets.ts", "skill-edit.ts", "switched-off.ts", "switched-off-rows.ts"],
   ...["undo.ts", "undo-git.ts", "undo-words.ts", "verdict.ts"],
 ];

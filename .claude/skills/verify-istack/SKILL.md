@@ -40,6 +40,8 @@ see group:working/card:901
 shot approved
 ```
 
+- For what the verbs don't do (a drag, a measured style), the steps file can be a Playwright script instead: one that
+  ends in `.mjs` or `.ts`, with a default function given `page`, `shot` and `step`, as in `engine/src/prove/README.md`.
 - `--run` is for a change with nothing on screen: it keeps what the command printed and how it ended.
 - `--at <commit>`, right after the name, does the same on the files of an earlier commit: how a bug is shown
   on the old version, and then, by the same steps without it, gone from the new one. A script for `--run`
@@ -164,9 +166,9 @@ All run with `node` directly.
 | `result.ts <run> criteria "…"`, `result.ts <run> C1 <state> --note "…"` | Makes the result page. |
 | `cleanup.ts <run>` | Closes it. |
 
-The others are parts of these: `host.ts` (holds the window open), `window.ts` (the verbs), `video.ts`,
-`video-window.mjs` and `video-page.html` (the video), `world.ts`
+The others are parts of these: `host.ts` (holds the window open), `window.ts` (the verbs), `video.ts`
+and `video-window.mjs` (the window that makes the video), `world.ts`
 (the samples), `gh-shim.ts` and `claude-shim.ts` (the pretend `gh` and `claude`), `run-files.ts` and
-`control.ts`.
+`control.ts`. What `prove.ts` shares with other repos' web apps is in `engine/src/prove/`.
 
 When a screen changes, change its feature file in the same pull request.

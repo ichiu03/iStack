@@ -49,6 +49,12 @@ runs:
         PROFILE
         sudo apparmor_parser -r /etc/apparmor.d/bwrap
 
+    # What opens a repo's web app for the agent. One that can't be had leaves why, and the run goes on.
+    - name: Playwright and its browser
+      if: inputs.claude == 'true'
+      shell: bash
+      run: sudo /opt/istack/bin/node engine/src/conductor/browser.ts /opt/istack/browser
+
     # GitHub's image lets every user write in folders programs run from (/opt, /usr/local/bin,
     # /usr/share, /usr/lib/jvm), the runner's first ones among them: an agent could leave its own
     # `sudo` there for the runner to start.

@@ -36,6 +36,9 @@ try {
     env[name] = join(own, folder);
     mkdirSync(env[name], { mode: 0o700 });
   }
+  // What it proves with the tool that opens a web app, by the same name on either version, each time.
+  env.EVIDENCE = join(own, "evidence");
+  mkdirSync(env.EVIDENCE, { mode: 0o700 });
   cwd = join(own, "here");
   mkdirSync(cwd, { mode: 0o700 });
   // What it pictures is for afterwards, so not in a folder of those: its last run's.

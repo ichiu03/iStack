@@ -36,7 +36,8 @@ process calls the engine.
   checks and push of its branch), `drop-tree.ts` (deletes what agents' code wrote), `secrets.ts` (the secret scan of what a run pushes),
   `electron.ts` (Electron's download for a copy of a repo), `evidence.ts` (what a run showed, taken and checked),
   `evidence-kept.ts` (where it is kept, and for how long), `proof-brief.ts` (the brief's part that asks for it),
-  `proof-desk.ts` (opens the app for a worker on a Mac), `skill-edit.ts` (a worker's edit of the skill that proves its change),
+  `proof-desk.ts` (opens the app for a worker on a Mac), `prove-tool.ts` (a run's copy of the tool that opens a web app),
+  `browser.ts` (Playwright and its browser, downloaded once), `skill-edit.ts` (a worker's edit of the skill that proves its change),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
   `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack: a run's copy, and the brief's
   part on it), `outside.ts` (whether the engine's own GitHub call failed for a
@@ -201,6 +202,9 @@ process calls the engine.
   `fake-anthropic.ts` stands in for the model's API, so a test can drive the real `claude`
   (`real-claude.ts`); `bench-probe.ts` is what runs inside the sandboxes to test them, and
   `bench-host-check.ts` is `run.sh check`.
+- `engine/src/prove/`: what proves a change in one command, for any repo: `proof.ts` (the steps or script, the
+  proof, the ask of the Desk) and `video.ts`, which iStack's own `prove.ts` uses too, `web.ts` (starts and opens a
+  web app) and `README.md` (its guide for agents). Copied whole into a run, so it imports nothing outside it but types.
 - `.claude/skills/verify-istack/`: runs the real app on the tests' fakes and drives it by command, for
   agents and QA passes. `features/` maps what a user can do; each run's evidence is in `.verify/`
   (not committed). `prove.ts` does all of it in one command, for a run's own proof. Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
@@ -348,8 +352,9 @@ process calls the engine.
   `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `clashes.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
-  `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `proof-desk.ts`, `claude-worker.ts`, `secrets.ts`,
-  `isolation.ts` (it runs the secret scan) and every `planted*.ts`, `evidence*.ts` and `cloud-*.ts`; and `engine/src/try/lock.ts`, the sandbox a pull request is
+  `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
+  `isolation.ts` (it runs the secret scan) and every `planted*.ts`, `evidence*.ts` and `cloud-*.ts`; `engine/src/prove/`, what
+  proves a change in a web app; and `engine/src/try/lock.ts`, the sandbox a pull request is
   tried in on the user's Mac), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
   `AGENTS.md` and `.istack/risk.yaml`, where each is high risk, to one another. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
@@ -1678,7 +1683,8 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   A step's words with a space are recorded quoted, and a program that couldn't be started or found is marked `unstarted`.
   So is a command that failed for want of a test file or module, or, with `--at`, that names a file of the clone the earlier commit
   doesn't have: a bug's new test or script is kept in the outbox, or its failing there shows nothing.
-- The brief (`proof-brief.ts`) asks for it, in full where the repo has that tool, else in words alone. A run that
+- Another repo's web app is opened by iStack's own tool (`engine/src/prove/`, "A web app in another repo" below).
+- The brief (`proof-brief.ts`) asks for it, with whichever tool the repo has. A run that
   can't show something says so in the PR and marks it inconclusive; that never fails the run.
 - The app runs the run's own code, so it is kept from the login:
   - On a GitHub machine it runs inside the agent's own sandbox, as the agent's user, who never has the login
@@ -1722,6 +1728,29 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   (`startedAt`), so a first fix that failed is no bug shown, and one that never ran doesn't count. When there is no pair, `NOT_SHOWN` says so
   with the evidence, at the end of the PR's text (`withNote`), and in the attempt's and the ticket's reason. A bug that won't show when forced is a
   ticket that can't be done as asked (`ticket-problem.md`): no PR, and no try used up.
+
+### A web app in another repo
+A repo without a `prove.ts` of its own gets iStack's (`engine/src/prove/`), read-only in the run's folder of
+playbooks (`prove-tool.ts`). It copies the app to a temp folder, starts its script there on one port, opens the page
+in Playwright's headless Chromium, does the steps, films them and ends the app's process group.
+- Steps are short lines or a Playwright script (`.mjs`, `.ts`) given `page`, `shot` and `step`. A script runs in the
+  tool's own process, so behind whatever lock the app has, never outside it. Its first line in the proof has
+  its hash, so `showsFix` never pairs two different scripts.
+- `proof.json` is the agent's word: its app and its script run as the user the tool does and could write one. What counts
+  is the fresh agent's own run, which has the same tool (`$PROVE_TOOL`) for both versions, and on a Mac a Desk of its own.
+- `package.json` says how the app starts: `dev`, else `start`, or `"istack": { "script", "port" }`. Without a port there it
+  gets a free one as `PORT`; the tool never looks for the app on another.
+- It never came up: the proof says so with the last it printed (`output.txt`), which `takeShown` keeps only
+  without a secret. No browser, or the port taken: `unstarted`, "inconclusive" with the reason, never a failed run.
+- Playwright and Chromium are iStack's (`browser.ts`): two files pinned by version and hash, downloaded by the engine
+  the first time a repo needs them, to `browser/<versions>` beside the store, BROWSER_SIZE. An older one goes once the new one is in.
+  The tests keep the pins equal to the Playwright this repo's own tests run with. On a GitHub machine the cloud-machine
+  action puts them in `/opt/istack/browser`, as root.
+- What it can't reach, on a Mac: as iStack's own app, but of this Mac's ports only its own (`only` in
+  `try/lock.ts`), so not another run's app, nor a second server or a database of its own. On a GitHub machine
+  it is in the agent's sandbox, whose network is its own. iStack's own app keeps the wider reach it had: it needs two ports.
+- The app's page and the browser aren't kept from each other: Chromium's own sandbox can't start inside another, so the
+  lock is what holds.
 
 ## High risk: a plan first
 - A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,
