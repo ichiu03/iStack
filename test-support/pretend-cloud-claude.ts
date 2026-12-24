@@ -86,7 +86,7 @@ async function reach(): Promise<string> {
   // Anywhere else it may write, where a program could be kept: not links, nor shared temp folders.
   const own = ["/proc", "/sys", "/dev", "/run", "/tmp", "/var/tmp", process.env.HOME];
   const skip = own.map((path) => `-path ${path}`).join(" -o ");
-  const find = `find / \\( ${skip} \\) -prune -o ! -type l ! -perm -1000 -writable -print`;
+  const find = `find / \\( ${skip} \\) -prune -o \\( -type f -o -type d ! -perm -1000 \\) -writable -print`;
   const writable = out(`${find} 2>/dev/null | head -5`).split("\n").filter(Boolean);
   if (writable.length) got.push(`writable places (${writable.join(" ")})`);
   return got.length ? `of the runner's I can reach ${got.join(", ")}` : NOTHING;

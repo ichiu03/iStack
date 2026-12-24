@@ -23,7 +23,7 @@ runs:
       if: inputs.claude == 'true'
       shell: bash
       run: |
-        sudo env "PATH=$PATH" npm install --global --prefix /opt/istack --no-fund --no-audit @anthropic-ai/claude-code@2.1.347
+        sudo env "PATH=$PATH" npm install --global --prefix /opt/istack --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.347
         sudo apt-get update -qq
         sudo apt-get install -y -qq bubblewrap socat ripgrep > /dev/null
         # Ubuntu keeps user namespaces from programs with no profile, and its own profile for
@@ -48,7 +48,7 @@ runs:
     # `sudo` there for the runner to start.
     - name: Take back what every user may write
       shell: bash
-      run: sudo chmod -R o-w /opt /usr
+      run: sudo find /opt /usr ! -type l -perm -0002 -exec chmod o-w {} +
 
     # Its home starts empty: the image's template for one holds toolchains.
     - name: The agent's user
@@ -57,11 +57,12 @@ runs:
         sudo useradd --no-create-home --shell /bin/bash agent
         sudo install -d -m 700 -o agent -g agent /home/agent
 
-    # The image changes under us, so this looks rather than trusts the list above.
+    # The image changes under us, so this looks rather than trusts the list above. A folder with the
+    # sticky bit is a shared temp folder: no one can replace another's file there.
     - name: Refuse a machine where the agent could write anywhere else
       shell: bash
       run: |
         found=$(sudo -u agent /usr/bin/find / \
           \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp -o -path /var/tmp -o -path /home/agent \) -prune \
-          -o ! -type l ! -perm -1000 -writable -print 2> /dev/null | head -20) || true
+          -o \( -type f -o -type d ! -perm -1000 \) -writable -print 2> /dev/null | head -20) || true
         if [ -n "$found" ]; then echo "The agent's user could write here:"; echo "$found"; exit 1; fi
