@@ -101,12 +101,14 @@ export const HOME_SECRETS = [
  * (SHARED_TEMP), which holds the user's own sessions' files: the run's Claude Code has its own
  * (claudeTemp). `readOnly` are folders opened with `--add-dir` for reading only: Claude Code lets
  * the shell write to any it opens, whatever the files' modes, so each needs its denial here.
+ * `answers` is a folder only its commands read (answersDir, proof-desk.ts), which it may not write either.
  */
 export function sandboxFor(
   clone: string,
   tmp: string,
   engineFiles: string[],
   readOnly: string[] = [],
+  answers: string[] = [],
 ): Sandbox {
   return {
     allowWrite: [tmp],
@@ -116,8 +118,9 @@ export function sandboxFor(
       ...engineFiles,
       ...SHARED_TEMP,
       ...readOnly,
+      ...answers,
     ],
-    allowRead: [tmp],
+    allowRead: [tmp, ...answers],
     denyRead: [...engineFiles, ...HOME_SECRETS.map((name) => `~/${name}`), ...SHARED_TEMP],
   };
 }

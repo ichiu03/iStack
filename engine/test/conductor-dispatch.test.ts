@@ -281,10 +281,13 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     // The settings themselves are pinned in "the worker's sandbox"; here, the run's own paths.
     const db = file("conductor.db");
     const engine = [file("mirrors"), db, `${db}-wal`, `${db}-shm`, file("ledger.jsonl")];
-    engine.push(file("settings"), file("checks"), file("conversations"), file("cloud"));
+    engine.push(file("settings"), file("checks"), file("conversations"), file("evidence"));
+    engine.push(file("cloud"));
     const tmp = join(file("runs"), "owner", "repo", "issue-7-1.tmp");
     const readOnly = [join(file("runs"), "owner", "repo", "issue-7-1.playbooks")];
-    const sandbox = sandboxFor(CLONE(), tmp, engine, readOnly);
+    const onMac = process.platform === "darwin"; // where the engine opens the app for it (proof-desk.ts)
+    const desk = onMac ? [join(file("runs"), "owner", "repo", "issue-7-1.desk", "answers")] : [];
+    const sandbox = sandboxFor(CLONE(), tmp, engine, readOnly, desk);
     expect(settings).toEqual(JSON.parse(workerSettings(sandbox, "low")));
     // The engine's Claude Code session variables and API key stay out; the plan's login stays in,
     // with the run's own temp folder for Claude Code.
@@ -297,7 +300,13 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     const run = Object.keys(runEnv({}, "/t", "/c", "s"));
     const shell = ["PWD", "OLDPWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"];
     const allowed = (name: string) =>
-      [...WORKER_VARIABLES, ...run, ...shell].includes(name) || /^(LC_|FAKE_)/.test(name);
+      [
+        ...WORKER_VARIABLES,
+        ...run,
+        ...shell,
+        "EVIDENCE",
+        ...(onMac ? ["PROVE_DESK"] : []),
+      ].includes(name) || /^(LC_|FAKE_)/.test(name);
     expect(call?.envNames.filter((name) => !allowed(name))).toEqual([]);
     expect(call?.envNames).not.toContain("GH_TOKEN");
     expect(call?.envNames).not.toContain("AWS_SECRET_ACCESS_KEY");
@@ -1172,7 +1181,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     await approve(7);
     const attempt = await runToEnd(7);
     expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
-    const outboxDir = join(file("runs"), "owner", "repo", "issue-7-1.out");
+    const outboxDir = join(file("runs"), "owner", "repo", "issue-7-1.out.taken");
     expect(await readFile(join(outboxDir, "victim.txt"), "utf8")).toBe("the victim's own text\n");
     const sent = await readFile(attempt.log.replace(/\.log$/, ".pr-body.md"), "utf8");
     expect(sent).toMatch(/The fake's change for issue 7\.\n\nCloses #7\n$/);
