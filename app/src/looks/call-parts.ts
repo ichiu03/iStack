@@ -10,6 +10,7 @@ import {
   MOST_ANSWER,
 } from "../window/view.ts";
 import { onEnter } from "./alfred-parts.ts";
+import { reportedList } from "./problem-parts.ts";
 
 const NEXT = "Alfred reads it before he asks anything else, on this call or the next.";
 const YES = "To file these, say yes to each on the call. A yes button here comes later.";
@@ -21,7 +22,7 @@ export const callCard = (call: CallView | null | undefined, act: Act, look: stri
     "aside",
     {
       ...{ key: "call", class: "call", "data-testid": IDS.call, "data-open": String(call.open) },
-      ...{ "aria-label": "From your call with Alfred", tabindex: "-1" },
+      ...{ "aria-label": "From your calls with Alfred and your agents", tabindex: "-1" },
     },
     h(
       "button",
@@ -30,14 +31,15 @@ export const callCard = (call: CallView | null | undefined, act: Act, look: stri
         ...{ "aria-expanded": String(call.open), title: call.open ? "Fold it away" : "Show it" },
         onclick: () => act({ do: "foldCall" }),
       },
-      h("b", { class: "call-name" }, "Your call"),
+      h("b", { class: "call-name" }, call.name),
       h("span", { class: "call-summary" }, call.summary),
     ),
     call.open && body(call, act, look),
   );
 
-const body = ({ error, intakes, passed }: CallView, act: Act, look: string): VNode =>
-  h(
+const body = (call: CallView, act: Act, look: string): VNode => {
+  const { error, intakes, passed } = call;
+  return h(
     "div",
     {
       ...{ key: "body", class: "call-body", tabindex: "0", role: "group" },
@@ -49,7 +51,9 @@ const body = ({ error, intakes, passed }: CallView, act: Act, look: string): VNo
     passed.map((one) =>
       h("p", { key: one, class: "call-note", "data-testid": IDS.callPassed }, one),
     ),
+    reportedList(call, act, look),
   );
+};
 
 const drawIntake = (
   { id, saved, jobs, answered, drafts }: CallIntakeView,

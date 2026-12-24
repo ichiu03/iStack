@@ -26,9 +26,14 @@ export function noHome(text: string): string {
 const LINK_OR_PATH =
   /(https?:\/\/[^\s"'`]+)|(?<![\w.~-])(?:file:\/\/)?(?:~|\/+(?:Users|home|private|var|tmp|opt|usr|etc|Library|Applications|Volumes))\/(?:\\ |[^\s"'`;,)])+/g;
 
-/** The text with no path of this Mac. */
-export const noPaths = (text: string): string =>
-  noHome(text).replace(LINK_OR_PATH, (_, link) => link ?? "a local file");
+/** The text with no path of this Mac, but for those that `known`, a text that is public already, has. */
+export function noPaths(text: string, known = ""): string {
+  const named = noHome(known);
+  return noHome(text).replace(LINK_OR_PATH, (all, link) => {
+    if (link) return link;
+    return named.includes(all) ? all : "a local file";
+  });
+}
 
 /** What a tool's own words mean, first match wins (review/claude.ts writes those of claude). */
 const MEANS: [RegExp, string][] = [
