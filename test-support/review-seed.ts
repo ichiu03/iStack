@@ -73,7 +73,7 @@ export function seedProblem(
 
 /** The row a review of a seeded ticket is claimed with. */
 export const seededReview = (repo: string, number: number, head: string) => ({
-  ...{ repo, number, head, attempt: 1, pr: number + 100, adapter: "claude" },
+  ...{ repo, number, head, attempt: 1, pr: number + 100, adapter: "fresh-agent" },
   ...{ owner_pid: 1, owner_started: "then", started_at: SEEDED_AT.toISOString() },
 });
 

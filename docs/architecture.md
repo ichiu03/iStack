@@ -37,7 +37,7 @@ process calls the engine.
   `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
-  made safe to show), `delete.ts` with its child `delete-child.ts` (the one way a copy is deleted),
+  made safe to show), `delete.ts` with its child `delete-child.ts` (the one way a copy, or any folder agents' code wrote in, is deleted),
   `unsaved.ts` with `fingerprint.ts` (what a copy holds that isn't on GitHub), `cleanup.ts` (`Cleanups`: the watch that deletes what a finished ticket left),
   `traces.ts` (where its runs' things are), `cleanup-rows.ts` (its `left_copies`, `left_saved` and
   `cleanup_failures` tables), `leftovers.ts` ("Clean up old leftovers"), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
@@ -67,10 +67,14 @@ process calls the engine.
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `page.ts` and `live-reads.ts` (the main page's lists, and what GitHub last showed of each PR),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
-  message, from its run's log), `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `plan.ts`,
-  `plan-rows.ts` and `brief-plan.ts` (a high-risk ticket's plan: its rules, its table and its brief),
-  `taste.ts` and `taste-rows.ts` (questions of taste), `agent-words.ts` (what an agent wrote, as the user
-  may read it), `cli.ts` (`pnpm conductor sync|route|check`).
+  message, from its run's log), `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `undo.ts`
+  (`Undos`: the watch of the default branch after a merge, and its undo), `undo-git.ts` (that undo in
+  git, and whether it is exact), `main-checks.ts` (GitHub's answers made plain, and what a failed check printed; the rule itself is
+  `ci/broke-main.ts`),
+  `undo-rows.ts` (its `main_watches` table), `undo-words.ts` (what the window and the next run are told
+  of it), `plan.ts`, `plan-rows.ts` and `brief-plan.ts` (a high-risk ticket's plan: its rules, its table
+  and its brief), `taste.ts` and `taste-rows.ts` (questions of taste), `agent-words.ts` (what an agent
+  wrote, as the user may read it), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
   brief and the reviewer's system prompt carry, as both run with skills off.
 - `vendor/pstack/`: an unedited copy of Lauren Tan's pstack (MIT, its `LICENSE` beside it): the 22
@@ -80,8 +84,13 @@ process calls the engine.
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
-  fixed verdict rule), `fake.ts` and `claude.ts` (adapters), `reviewers.ts` (the adapters the
-  engine offers; add one there), `gather.ts` and `clone.ts` (the input
+  fixed verdict rule), `reviewers.ts` (the reviewers the engine offers: the fresh agent alone; add
+  one there), `fresh-agent.ts` (its two steps), `check-words.ts` (what it is told), `check-answer.ts`
+  (what it answers), `check-place.ts` (`CheckPlace`, where it runs: this machine, for now),
+  `check-alone.ts` (runs each check with nothing carried over), `check-packages.ts` (keeps the packages it runs on out of the change's reach),
+  `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving),
+  `claude.ts` (the reader it replaced, which still judges benchmark attempts, and how both ask
+  claude), `fake.ts`, `gather.ts` and `clone.ts` (the input
   from gh and git), `ci-log.ts` (what a failed CI step printed, made safe to quote), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
   below. Done check: `done-check.ts` (the rules, pure), `plain.ts` (makes PR and reviewer text plain),
   `facts.ts` (reads the PR, ticket, CI, guard and proof comment through gh), `markdown.ts` (the
@@ -156,7 +165,8 @@ process calls the engine.
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
   `test-support/run-temp.ts` is both suites' `globalSetup`: one temp folder per run (`it-XXXXXX`, named
-  by TMPDIR for the tests and all they start), deleted as the run's process exits. So a test needn't
+  by TMPDIR for the tests and all they start, with a place in it for Claude Code's temp folders,
+  `ISTACK_CLAUDE_TEMP`), deleted as the run's process exits. So a test needn't
   delete what it makes there, but one that writes to a fixed `/tmp` path must. A killed run leaves that
   folder; a later run deletes it only when the maker written in it (process id, start time, and on
   Linux the container's process space) is surely gone. Node's compile cache stays outside, shared by
@@ -319,8 +329,8 @@ process calls the engine.
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/` and, in
-  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`,
-  `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
+  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`,
+  `risk.ts`, `verdict.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
   `.ignore`, Biome config, `tsconfig*.json` and `jsconfig*.json`, in any folder, since the nearest one counts;
@@ -333,6 +343,19 @@ process calls the engine.
   - The conductor's `run.ts` isn't protected, though it calls the limits: too many tickets touch it,
     so nearly every one would need the label. A change there that skips a limit is the reviewer's to
     catch.
+  One change needs no label (`undoOfBroken`; the user's decision of 2026-12-23): the exact undo of one
+  merge that broke the base branch. The guard works that out itself (`ci/exact-undo.ts`, the rule the engine
+  uses too), from commits only: the PR's head has all of the base branch, so what GitHub merges is just that
+  head's files (from an older commit it would keep some of what broke); the last commit of the base branch's
+  own to touch a file is the one undone, every file it touched is on the base just as it left it,
+  the PR gives each back exactly as it was before, and nothing else changes. That merge must also be what
+  broke the branch by the engine's own rule (`blame` in `ci/broke-main.ts`, read from GitHub's runs; "When
+  main breaks"), and the branch must have failed on every commit of its own since (`everSince`, there too), so
+  a merge that broke nothing, or was repaired, can't have its tests taken out this way. Nothing under `.github/` is ever exempt, and whatever can't be worked out
+  needs the label.
+  - Known gap: a status is as of when the guard ran, and nothing runs it again as `main` moves. An exact undo
+    that passed while `main` was broken still shows a pass once `main` is repaired. iStack merges none that
+    isn't on the newest commit; by hand, look whether it is still needed.
   Approval is tied to a commit and worked out afresh on every run, from GitHub's own records
   only: the approved head is that of the PR's latest trigger run started before the label last
   went on, the head the user saw. Only a person's label counts (a `labeled` event whose actor is a
@@ -664,8 +687,8 @@ process calls the engine.
   review runs inside its attempt: its attempt's cap stays reserved and its session stays live
   (other attempts' sandboxes deny its temp folder) until the review ends; one that spends more
   than its maximum is spent as it is, and the run's output says so.
-  - The reviewer: the one that judges real PRs (the adapter `review.adapter` names, with its own
-    model, effort, flags and settings: `claude.ts`), whatever `review.enabled` says. Its maximum
+  - The reviewer: the reader (`claude.ts`), which judged real PRs too until the fresh agent took
+    over: an attempt has no version to run beside it here. Whatever `review.enabled` says. Its maximum
     and `--max-budget-usd`: the lower of its case's size's budget under `review:` and
     `--attempt-usd`; its minutes are that size's. `ship` resolves the attempt; `block` is recorded
     as `fix`; an `error` is the harness's failure, with what it cost (unknown when killed). The
@@ -870,6 +893,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   `head`, noted while automatic reviews are off. `setState` drops it on every move too, so a new
   run's PR never shows an old PR's CI.
 - `merges`, `moves` and `catch_ups` (migration 8): "Merging by itself" and "Catch-up report" below.
+- `main_watches` (made when missing), one per merge the engine made: "When main breaks" below.
 - GitHub: the conductor works on the `repo: owner/name` in `.istack/agents.yaml` (read by the
   engine at start and by `pnpm conductor` and `pnpm ledger record` per run), and every gh call,
   the ledger's included, names it with `-R`, so the folder gh runs in never matters. gh is
@@ -976,7 +1000,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | `in_review` | `approved` | the user picks another answer to a question of taste; undone, back to `in_review` ("Questions of taste") |
   | `running`, `approved` | `in_review` | the change to that answer is made, or can't be: the PR is as it was |
   | `in_review` | `awaiting_approval` | a `fix` verdict whose next try needs a new yes |
-  | `in_review` | `needs_user` | the `fix` past `max_review_rounds`, `block` or `error`; its PR was closed unmerged, or holds a secret |
+  | `in_review` | `needs_user` | a passed review whose done check finds something unproven; the `fix` past `max_review_rounds`, `block` or `error`; its PR was closed unmerged, or holds a secret |
   | `awaiting_approval` | `in_review` | the PR it would fix merged or got commits its review never saw, or CI, whose failure asked for the fix, now passes |
   | `needs_user` | `in_review` | the user's Review again, while its PR is open; or its PR merged (then `merged`, in one transaction) |
   | `running` | `awaiting_approval` | a run that ended without a PR, whose next try needs a new yes (4) |
@@ -985,11 +1009,14 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | `running`, `in_review` | `needs_user` | its last look is over, or the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) when it can have none (4) |
   | `running` | `needs_user` | a run that ended without a PR, the user's Stop included, when no agent can take the retry (4) |
   | `in_review` | `merged` | the review watch saw its PR merged, or the engine merged it itself |
+  | `merged` | `approved` | its merge broke the default branch and was undone: the next try, or the last look, by itself |
+  | `merged` | `awaiting_approval` | the same, when its next try needs a new yes |
+  | `merged` | `needs_user` | the same, the second time, or when its issue is gone or it can have no last look |
   | `needs_user` | `awaiting_approval` | the user's Send back is undone, its route as it was |
   | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
   | `needs_user` | `new` | put away with no failures counted: its issue isn't open work any more, and no PR of it merged |
 
-  - `merged` is final. On engine restart, an orphaned `running` ticket goes on by itself; only a failed try counts toward `max_failed_attempts` ("End", in Runs).
+  - `merged` is final but for a merge the engine undoes ("When main breaks"). On engine restart, an orphaned `running` ticket goes on by itself; only a failed try counts toward `max_failed_attempts` ("End", in Runs).
   - `approved` → `needs_user` (through `awaiting_approval`, in one transaction): Run on an issue
     filed by someone other than the repo's owner or gh's login (4), and a start of a ticket that waits
     for others and never could start (see "Runs", Waiting for other tickets).
@@ -1082,7 +1109,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
     way (`running`, `in_review`) is waited for as it is, since what comes of it moves the ticket.
     About any other, `launch` asks GitHub before the claim (`askAwaited`, `fetchAwaited` in `sync.ts`)
     and keeps the answer in `awaited`: that is how work done by hand, or an issue that is no
-    ticket, is known. Only the ticket's own `merged` is for good: a merge can be reverted, so what
+    ticket, is known. Only the ticket's own `merged` counts for as long as it stands: a merge can be reverted, so what
     GitHub said, "merged" included, is asked again before each claim, and doesn't count once a sync has
     changed the ticket waited for. The watch asks again every 5 minutes, and at once after such a sync.
   - Never startable, so to `needs_user` with the reason: a circle (named in full, by the approved
@@ -1137,8 +1164,10 @@ even a line nothing reads now, like the `effort=` an older version saved.
     is killed with its process group past a timeout.
   - The run's temp folder beside its log (`.tmp/`, 0700): its TMPDIR, XDG folders, npm cache,
     pnpm store, an empty npm user config, a git config with only the user's name and email
-    (`GIT_CONFIG_GLOBAL`), and `bin/pnpm`, which runs the repo's pinned pnpm through `npm exec`
-    (the worker's PATH has no pnpm of the user's).
+    (`GIT_CONFIG_GLOBAL`), and `bin/pnpm`, which runs the repo's pinned pnpm (the worker's PATH has no
+    pnpm of the user's): the one the pre-install left in `npm/`, else through `npm exec`. What the run
+    is given there to run on, nothing in its sandbox may write (`RUN_TEMP_DENIED`): `bin/`, `npm/`, both
+    configs and pnpm's settings folder. PATH has only whole paths, so none means the clone.
   - Claude Code's own temp folder for the run, `/tmp/ist-<session prefix>` (`claudeTemp`, 0700,
     refused if it exists), as `CLAUDE_CODE_TMPDIR`: its sandboxed commands' TMPDIR lands there,
     not in the shared `/tmp/claude-<uid>`. It must be short: with a long one Claude Code falls
@@ -1372,8 +1401,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
   `pnpm` scripts and `node`. What remains: WebFetch and WebSearch run outside the sandbox and can
   put data in a URL (and the brief's issue text could ask for that), or have a site act by reading an
   address of it: only the known ones that deploy or message are denied (`GET_HOOKS`); a sandboxed command can
-  publish through the npm registry if it finds a token; a process that detaches and holds no file in the clone or temp
-  folder outlives the run (probe 9: a detached `sleep` did); and `pnpm install` fails inside the
+  publish through the npm registry if it finds a token; a process that detaches, holds no file in the clone or temp
+  folder and drops its environment outlives the run (probe 9: a detached `sleep` did; `sweep` now finds one
+  by the `CLAUDE_CODE_TMPDIR` it inherits, though macOS doesn't show that of Apple's own programs); and `pnpm install` fails inside the
   sandbox (pnpm can't take its file locks there), so the engine installs the packages before the
   worker starts (Start, the pre-install) and a worker can't change them (in the real run on #59,
   before the pre-install, `pnpm lint` found no `biome`). The secret scan catches mistakes and the obvious, not a determined worker.
@@ -1458,10 +1488,11 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   another ticket and restart rule holds for it, and a claim happens once.
 - The yes (`yeses`): kept as the user approves, with the ticket's title and labels then and its last run.
   Gone once they undo it or press Stop (at the press), and whenever the ticket goes to `needs_user`, `new`
-  or `merged`. An approval that is undone before its run brings back what `yes_again` said (`waited`). A pick
-  of another answer is a yes to that alone: the one before it is kept aside (`yeses_before_picks`), and
-  stands again if the pick is undone or let go, unless the user has said yes in between. A
-  next try needs a new one, which `yes_again` explains, when:
+  or `merged`; after a merge the engine made it stays until the default branch's checks passed on that
+  merge, since it may come back ("When main breaks"). An approval that is undone before its run brings
+  back what `yes_again` said (`waited`). A pick of another answer is a yes to that alone: the one before it
+  is kept aside (`yeses_before_picks`), and stands again if the pick is undone or let go, unless the user
+  has said yes in between. A next try needs a new one, which `yes_again` explains, when:
   - the ticket's title, text or labels changed since, its issue isn't open for work, or its agent or
     model is no longer there. Looked at as it is queued and again, on GitHub's newest facts, at the claim;
   - its PR waits for the user (`prWaits`, by merging by itself's own rules: their label, high or unknown
@@ -1482,8 +1513,9 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - Stop (`stopTicket`) looks at the ticket and takes back its yes in one transaction, queued next try
   included, so another engine that ends the run in between leaves nothing queued.
 - Tries: a failed try is a failed run, or a run whose own commits CI or its review sent back, once a run
-  at most (`failedTries`). They and the rounds of fixes count from the newest run that changed the PR to an answer
-  the user picked, if any (`SINCE_PICK`), as the work had passed before it. What is no failed try goes on too, up to that cap: `orphaned`, `unstarted`, `outside`,
+  at most, or whose merge broke the default branch (`failedTries`). They and the rounds of fixes count from the
+  newest run that changed the PR to an answer the user picked, if any (`SINCE_PICK`), as the work had passed
+  before it. What is no failed try goes on too, up to that cap: `orphaned`, `unstarted`, `outside`,
   `superseded`, a crash, `killed` with new work saved, and a clash (`clashes`: a `fix` on a PR whose same run had a
   `ship` before, so what came into its branch since broke it). After `unstarted` or `outside` the next
   start waits 10 minutes, then 1 hour, then 5.
@@ -1497,7 +1529,7 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   `conversations/<owner>/<name>/<ticket>/<attempt>.jsonl` beside the store (folders 0700, files 0600, over
   32 MB not kept), in place of the one before. It holds the account's email and this Mac's paths: the
   folder is in `engineFiles`, so no worker's tool or shell reads or writes it, and nothing thrown or logged
-  about it quotes it. `Starts` deletes it within 30 s once the ticket merged, or was closed, unlabelled or
+  about it quotes it. `Starts` deletes it within 30 s once the ticket merged for good, or was closed, unlabelled or
   deleted with nothing going on. One it can't delete doesn't keep the others: it is noted
   (`left_conversations`), never gone on with, tried again each time, and the board names its ticket
   (`Board.left_conversations`), which every look shows until it is gone. A last look's is never kept, for it
@@ -1530,80 +1562,93 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   files: both temp folders, the playbooks, a quarantine or incoming ref a stopped engine left. Its clone goes
   too, when it holds nothing.
 - Once a ticket is over, its logs go too (but the one its ticket still shows), and its saved work. Over is:
-  merged; or its issue closed for a day (so a slip can be undone) or deleted; with no run or review going on.
-  A closed issue is asked of GitHub (`gh issue view`) each time there is something to delete, right before
-  that; only a "not yet" is remembered, for an hour. While GitHub can't say, nothing goes. `Starts` deletes
-  the conversation.
+  merged, once nothing can undo that merge any more (`mayComeBack`); or its issue closed for a day (so a slip
+  can be undone) or deleted; with no run or review going on. A closed issue is asked of GitHub (`gh issue view`)
+  each time there is something to delete, right before that; only a "not yet" is remembered, for an hour. While
+  GitHub can't say, nothing goes. `Starts` deletes the conversation.
 - After a merge the saved work goes unasked. After a close without one it may be the only copy, so what of it
   GitHub doesn't have is a question on the ticket (`left_saved`). Its refs go first; an hour later `git gc`
-  frees the room, under the mirror's lock (`pruneMirror`). The hour spares what a fetch or push has just
-  brought in and not named yet. A file in the mirror, `istack-unnamed`, says when, so a restart loses nothing.
+  frees the room, under the mirror's lock (`pruneMirror`). The hour spares what a fetch or push has just brought
+  in and not named yet. A file in the mirror, `istack-unnamed`, says when, so a restart loses nothing.
 - A clone goes only when `unsavedIn` (`unsaved.ts`) finds nothing in it that is nowhere else:
   - a commit GitHub doesn't have: on any ref, on none, or only in git's own logs (a reset, an amend, a deleted
     branch); a stash, also one under another. GitHub is what a fetch into a throwaway repo gets right then: its
-    branches, and `refs/pull/<n>/*` of the ticket's own pull requests, which outlive their branches. The
-    mirror's branches count for nothing, as one may have been deleted on GitHub since. A commit whose message
-    the engine reworded before it pushed it (`withoutMentions`) is known by the id that gives it (`madeAgain`).
+    branches, and `refs/pull/<n>/*` of the ticket's own pull requests, which outlive their branches. What only a
+    fetch brought in (`FETCH_HEAD`) counts too, and a tag that is more than a commit's name (it has a message,
+    or is on a file), unless GitHub has that very tag. The mirror's branches count for nothing, as one may have
+    been deleted on GitHub since. A commit whose message the engine reworded before it pushed it
+    (`withoutMentions`) is known by the id that gives it (`madeAgain`).
   - a changed, staged, deleted or new file, and an ignored one, unless its folder or name is one that an
     install, a build or a test run makes again (`MADE_AGAIN`).
+  - a folder that can't be read and entered, outside `node_modules`: git passes over it with a warning that
+    nobody sees (`shutBelow`). It is held by its name, mode and time of change, as what is in it can't be told.
+    With something shut in its git folder, the copy as a whole can't be checked, and is kept.
   - another repository inside it, outside `node_modules`, whatever that holds; also a submodule's folder with
     anything in it, of which git says nothing.
   - a rebase, merge, cherry-pick or revert that isn't finished, in it or a work tree of it, with the changes
     `--autostash` set aside, which no ref names. One is always asked about, whatever GitHub has.
   - As a run ends, work saved in the mirror counts as kept; once that goes too, it doesn't. The clone is read
-    through a throwaway repo, with none of its config, hooks or filters. What can't be read counts as work.
-    When GitHub can't be reached, the clone stays, unasked, for ten minutes.
-  - A cloud run's agent worked elsewhere: the engine moves the clone's branch on (`takeIn`) and never its
-    files. They are compared with the commit the clone was made at, which its index still is, so what is in
-    its commits isn't called changed.
-- One that holds something is a question on its ticket (`left_copies`, `BoardTicket.copies`,
-  `POST /conductor/copy`): what it holds in plain words, where it is, Keep or Delete. With the question goes a
+    through a throwaway repo, with none of its config, hooks or filters. What can't be read counts as work. When
+    GitHub can't be reached, the clone stays, unasked, for ten minutes.
+  - A cloud run's agent worked elsewhere: the engine moves the clone's branch on (`takeIn`) and never its files.
+    They are compared with the commit the clone was made at, which its index still is, so what is in its commits
+    isn't called changed.
+- One that holds something is a question on its ticket (`left_copies`, `BoardTicket.copies`, `POST
+  /conductor/copy`): what it holds in plain words, where it is, Keep or Delete. With the question goes a
   `print`, a hash of the commits' ids and of each file's path, size and content. A yes is only to that: another
-  print is refused (409), and a clone that changed after the yes is asked about again. One that is kept is
-  never asked about again. The question is asked once, not at each look.
-- A ticket whose issue closed while it waited is `new` again and off the board, but not while something is
-  left of it here (`placeOfLeft`): with the user while it asks, else in Working, while iStack deletes what was
-  given up or tries again what it couldn't delete. The question is one entry of `forYou` (`copy`), which the
-  page's Needs you and the report of what the user missed share; a ticket that waits for something else too
-  has it as a note there, so it is never in two places.
-- Every delete of a copy goes through `delete.ts`. The folder it is in is followed to where it really is and
-  has to be inside iStack's own; a link is removed as a link. A folder is first renamed to
-  `<name>.gone-<uuid>`, out of reach of what still writes there by its path; half of one is so never taken for
-  a whole one, and the rest of it goes at the next look, also of a review's or Alfred's temp folder. The engine
-  deletes no folder an agent could write in another way (`delete.test.ts` reads the sources for one). A child process (`delete-child.ts`) then deletes it:
-  it goes into each folder and checks that it is where it meant to be, and names files only from there, so a
-  folder swapped for a link is never followed. With another disk mounted anywhere inside, nothing is deleted
-  and the name is put back. The packaged engine is Electron's Node, whose own `rm` takes an `.asar` file for a
-  folder and fails on it; the child takes for a folder only what `readdir` lists as one (`delete.test.ts` runs
-  it under the real Electron). A folder its owner has no right to change gets the rights, once it is known to
-  be the right one; only one that may be neither read nor entered can't, and is told as any failed delete.
+  print is refused (409), and a clone that changed after the yes is asked about again. Right before any copy is
+  deleted it gets another name (`<name>.kept-<uuid>`) and is looked at once more there (`removeIf`): with
+  anything new in it, it gets its name back and stays. An engine killed in that moment leaves it under that
+  name, which nothing deletes unasked. One that is kept is never asked about again. The question is asked once,
+  not at each look.
+- A ticket whose issue closed while it waited is `new` again and off the board, but not while something is left
+  of it here (`placeOfLeft`): with the user while it asks, else in Working, while iStack deletes what was given
+  up or tries again what it couldn't delete. The question is one entry of `forYou` (`copy`), which the page's
+  Needs you and the report of what the user missed share; a ticket that waits for something else too has it as a
+  note there, so it is never in two places.
+- Every delete of a copy goes through `delete.ts`. The folder it is in is followed to where it really is and has
+  to be inside iStack's own; a link is removed as a link. A folder is first renamed to `<name>.gone-<uuid>`, out
+  of reach of what still writes there by its path; half of one is so never taken for a whole one, and the rest
+  of it goes at the next look, also of a review's or Alfred's temp folder. The engine deletes no folder an agent
+  could write in another way (`delete.test.ts` reads the sources for one), the final check's rooms and their
+  packages too. A child process (`delete-child.ts`) then deletes it: it goes into each folder and checks that it
+  is where it meant to be, and names files only from there, so a folder swapped for a link is never followed. A
+  path of thousands of folders in each other is too deep for it, and is told as any failed delete. With another
+  disk mounted anywhere inside, nothing is deleted and the name is put back. The packaged engine is Electron's
+  Node, whose own `rm` takes an `.asar` file for a folder and fails on it; the child takes for a folder only
+  what `readdir` lists as one (`delete.test.ts` runs it under the real Electron). A folder its owner has no
+  right to change gets the rights, once it is known to be the right one, also one that may be neither read nor
+  entered. On a Mac, a file or folder it isn't let delete loses its flags and access lists, never through a
+  link, and is tried once more; that is by reading only, as no test runs it on a Mac.
 - A new run never deletes what is at its clone's path unchecked (`makeRoom`, before there is any work that could
   delete it, on the Mac or in the cloud): what holds something, or can't be checked, is moved to
-  `<name>.kept-<uuid>`, the run's log says so, and only "Clean up old leftovers" lists it. An engine that takes a
-  cloud run over makes its clone anew the same way, but while GitHub can't be asked it waits and moves nothing.
-- What the engine keeps of its cloud runs beside the store (`cloud/`) isn't the watch's: `cloud-kept.ts`
-  deletes it as each run ends, and what may still be needed to stop one on GitHub stays (`cloud-strays.ts`).
+  `<name>.kept-<uuid>`, the run's log says so, and only "Clean up old leftovers" lists it. A cloud run's copy
+  goes through the same check as the run moves to the Mac, and as an engine drops a run it couldn't take up;
+  only a copy that this very start made, and no agent worked in, goes unchecked. An engine that takes a cloud
+  run over makes its clone anew the same way, but while GitHub can't be asked it waits and moves nothing.
+- What the engine keeps of its cloud runs beside the store (`cloud/`) isn't the watch's: `cloud-kept.ts` deletes
+  it as each run ends, and what may still be needed to stop one on GitHub stays (`cloud-strays.ts`).
 - Claude Code's temp folders are read by where they really are, as `/tmp` is a link on a Mac. An engine a test
-  starts has its own `TMPDIR` and, for those, `ISTACK_CLAUDE_TEMP` (`engineEnv`), so it never cleans up in this
-  machine's (`test-engines.test.ts`).
-- A delete that fails doesn't stop the rest. Its ticket says why (`cleanup_failures`, `not_deleted`), and it
-  is tried again an hour later, or as soon as the user answers something on that ticket. Merged tickets with
+  starts has its own `TMPDIR` and, for those, `ISTACK_CLAUDE_TEMP` (`engineEnv`), and so has the test run itself
+  (`run-temp.ts`), so neither cleans up in this machine's (`test-engines.test.ts`, `cleanup.test.ts`).
+- A delete that fails doesn't stop the rest. Its ticket says why (`cleanup_failures`, `not_deleted`), and it is
+  tried again an hour later, or as soon as the user answers something on that ticket. Merged tickets with
   something to tell are on the board beyond the last 50.
 - Try-it copies (`try/owner.ts`): `try-<uuid>`, with the pid and start time of the command that owns it in
-  `owner.json`. The watch deletes one whose command is gone, or that never said whose it is for an hour,
-  as the command itself does (`removeTry`): it first ends what the copy left running, and with a program it
-  can't end the copy stays, for the next hour's look. A command counts as gone only when its pid is free, or is
-  a process that `ps` says started at another time; `ps` failing, or a time in another language, means used
-  (`ownerRuns`, which the runs, reviews and Alfred go by too).
-- "Clean up old leftovers" (`leftovers.ts`, the settings, `GET`/`POST /leftovers`) goes by the steps of
-  pstack's `worktree-cleanup.md`: list with sizes, delete the clean ones, the others only with a yes to each.
-  Its script, `scripts/worktree-audit.sh`, isn't in `vendor/pstack/`, and reads the user's own worktrees, so
-  this is iStack's own look at its own folders: copies, try-it copies, and temp folders of reviews and checks.
-  A copy is judged by the folder that would go, never by the one the store names. One the user keeps is listed
-  as kept and needs a tick, whatever it holds. An id is made of the path and the print of what it holds, and
-  each is looked at again before it goes: what changed since the list stays. It has nothing of an open run, of a
-  run another store may know that is newer than a day, or outside iStack's folders. A Mac's simulators are
-  listed (`xcrun simctl`), never deleted.
+  `owner.json`. The watch deletes one whose command is gone, or that never said whose it is for an hour, as the
+  command itself does (`removeTry`): it first ends what the copy left running, and with a program it can't end
+  the copy stays, for the next hour's look. A command counts as gone only when its pid is free, or is a process
+  that `ps` says started at another time; `ps` failing, or a time in another language, means used (`ownerRuns`,
+  which the runs, reviews and Alfred go by too).
+- "Clean up old leftovers" (`leftovers.ts`, the settings, `GET`/`POST /leftovers`) goes by the steps of pstack's
+  `worktree-cleanup.md`: list with sizes, delete the clean ones, the others only with a yes to each. Its script,
+  `scripts/worktree-audit.sh`, isn't in `vendor/pstack/`, and reads the user's own worktrees, so this is
+  iStack's own look at its own folders: copies, try-it copies, and temp folders of reviews and checks. A copy is
+  judged by the folder that would go, never by the one the store names. One the user keeps is listed as kept and
+  needs a tick, whatever it holds. An id is made of the path and the print of what it holds (of all its files,
+  for one that couldn't be checked), and each is looked at again before it goes: what changed since the list
+  stays. It has nothing of an open run, of a run another store may know that is newer than a day, or outside
+  iStack's folders. A Mac's simulators are listed (`xcrun simctl`), never deleted.
 
 ## High risk: a plan first
 - A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,
@@ -1627,6 +1672,8 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   another okay. A change the user asks for (`POST /conductor/plan-change`) queues the same agent, which goes on with
   its conversation, plans again and shows it. After the okay the same agent builds, with the plan and the
   user's own changes in its brief.
+- A ticket whose merge was undone ("When main breaks") builds again by the plan the user okayed, with no
+  other okay while that still holds; else it plans first, told what broke. Its raised risk stays.
 - **Autopilot** (8.6) has one place to skip the wait: `afterPlan`, where a plan starts to wait.
 - What the agent wrote is shown as its own words (`agent-words.ts`): no markup, path, login or
   address, and nothing of a file that holds what looks like a secret, looked for in the file and again in the
@@ -1662,15 +1709,19 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   before it could say so.
 - Every later run is told the questions already left and their answers (`leftOf`). One the user has answered
   isn't kept again when a run leaves it once more, however it is spelled (`keepLeft`).
+- When its merge is undone ("When main breaks") the questions stay with the ticket, on its next PR too
+  (`tastesNow`). An answer picked but not made in that work, such as one picked after the merge, becomes the
+  answer the next run builds (`keepPicks`). A draft Alfred already holds for it stays, for the user to drop.
 
 ## Reviewer
-- `pnpm review --pr <n> [--adapter fake|claude] [--post] [--model] [--effort] [--transcript]`
-  reviews one PR of the registry's repo and prints the `ReviewResult` as JSON, by hand.
+- `pnpm review --pr <n> [--adapter fake|fresh-agent] [--post] [--model] [--effort] [--transcript]`
+  reviews one PR of the registry's repo and prints the `ReviewResult` as JSON, by hand. Stopped (Ctrl-C, a
+  `kill`, the terminal closed), it stops its claude too, waits for that, and posts nothing.
 - In the conductor (`Reviews`, `conductor/reviews.ts`): the engine polls gh at start and every 30 s
   for each `in_review` ticket's PR, and runs the adapter `review.adapter` names (`review:` in
   `.istack/agents.yaml`, read at each poll; also `enabled`, `max_review_rounds`, `concurrency` and
   the budgets by size). It waits while CI is pending, cancelled or missing.
-  - Off (`enabled: false`, as the repo ships it): no review starts, CI red included, and nothing is
+  - The repo ships them on (`enabled: true`). Off (`enabled: false`): no review starts, CI red included, and nothing is
     written to GitHub; a comment still to post or to mark stale waits until reviews are on. The
     next poll (30 s) stops a review that is running: its full charge stays, its ticket stays
     `in_review`, and it is no failure. A merged or closed PR is still noticed. In review says so
@@ -1696,8 +1747,10 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
     5 minutes until it passes; `fix` starts the next try ("One agent per ticket"); `block` and `error` to
     `needs_user`. A PR with nothing to fix but something unproven is a `block`, so it waits for the
     user, with what is unproven, and starts no fix round. One only the done check finds unproven (a
-    named test that isn't in the head, a screenshot CI didn't take, a row edited since) stays
-    `in_review` and unmerged, with that as its reason. CI red is a `fix` and counts as a round, though no reviewer ran; if CI is re-run
+    named test that isn't in the head, a screenshot CI didn't take, a row edited since, a PR that
+    closes another ticket) goes to `needs_user` too, with that as its reason (`leftToUser`), from the
+    review's check or the merge's own last look; while what is missing may still come by itself (CI, the
+    guard, CI's proof comment) it stays `in_review`. CI red is a `fix` and counts as a round, though no reviewer ran; if CI is re-run
     to green on that commit before the fix starts, the round is withdrawn and the head reviewed.
     A `fix` is a failed try of the run whose PR it judged, so at the default limits `max_review_rounds` is
     never reached; it stops a repo whose `max_failed_attempts` is higher.
@@ -1768,7 +1821,98 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   there an unproven one holds nothing. Any throw, timeout or schema failure is
   `error`, never `ship`. `costUsd` is null when a reviewer ran and didn't say, 0 only when it
   never started.
-- Claude adapter (`claude.ts`): `claude -p --output-format json --restricted --tools
+- The fresh agent (`fresh-agent.ts`), the one reviewer the engine offers. `review.adapter: claude`
+  and its budgets still work: it `replaces` that name. As the engine starts, a `ship` the reader gave
+  a PR still in review is withdrawn (`#dropRetired`), so the fresh agent runs it before anything
+  merges; other stored verdicts stay, and read as they did.
+  - Two steps, each a claude of its own, so the order is real. Step 1 gets the ticket and the old
+    version, with Read, Glob and Grep confined to those two folders, and writes its checks: one or more
+    for each criterion, each a program that says by its exit code whether the criterion holds, and
+    whether the old version should fail it (`fails`) or already pass (`holds`). The change is in no folder it can read, and nothing
+    it is told mentions it. It may spend a quarter of the budget. Step 2 gets both versions, the diff,
+    the PR's text, and its checks, which it can no longer change, with the exact command for each
+    on each version (`commandOf`, whole paths).
+  - Where (`CheckPlace`): a room of its own, `~/.istack/checks/<pid>-<session>` (short, or
+    Claude Code's sandbox can't make its sockets there and refuses every command), denied to workers and
+    deleted at the end (`removeAll`, `delete.ts`; the temp folder first, as only the room's name leads to it), once what still runs in it is stopped (`sweep`: by what it holds
+    open, or the room's own temp folder in its environment). The rooms of an engine that died go as the next one
+    starts, whether it reviews or not, or as a review opens (`dropLeft`); whose a room is, its pid and
+    its `owner` file (when that process started) say. A folder that can't be deleted, its modes and
+    flags put right, is logged and left; it costs no answer. Step 2 runs as a worker does: the
+    same sandbox, allowlisted environment and `dontAsk` rules (`claudeArgs`, `sandboxFor`, `runEnv`),
+    with no web, no agents, no skills and no background commands (their end is never in the record). It
+    may write its own programs only with its file tools, in `run.out/own`: nothing that runs can alter them.
+    A `CLAUDE.md`, rule, skill or hook in the change isn't loaded: `--restricted` sees to it. Before step 1 is paid for, the engine installs the old version's packages from the base's lockfile and
+    runs no script but Electron's own download. If that fails and the old version lists packages, every line of
+    this ticket is unproven with the reason, no step is paid for, and no other's review stops; time that runs
+    out there costs nothing either. The new version gets a copy only if its lockfile is the same. A
+    PR that changes packages therefore can't be run whole, and waits for the user.
+  - The change's code runs in the same sandbox as the checks that judge it, so what a check runs on is out
+    of its reach: the programs and settings of the temp folder, as a worker's; the check programs; and
+    each version's packages (`lockPackages`), whole, since pnpm's are links and a link is locked only by
+    what it leads to. The caches builds keep there (`.vite`, `.vite-temp`, `.vitest-cache`, `.cache`) are links
+    to a folder beside. Packages or settings put nearer the code, or above both versions, are a change to
+    them. Each run of a check starts from nothing (`check-alone.ts`): a read-only program of the engine's,
+    which `commandOf` names, gives it empty folders of its own (`TMPDIR`, the `XDG_*` ones and the one it runs in), under a name
+    nobody can guess, and deletes them as it ends. So a file the old version saved can't pass a change that saves
+    nothing, nor trip up an honest one. Only what a check puts in `PICTURES`, or a
+    program in its version's own folder, stays, and step 1 is told so. A check runs as `node --disable-sigusr1`: with that signal another program can have Node
+    open its debugger, and end the check as it likes.
+  - What counts (`provenAnswer`) is Claude Code's own record of what ran, never the agent's word. A
+    ticket line is met only if every check step 1 wrote for it ran by its exact command on both
+    versions, did on the old one what step 1 said, and never failed on the new one. Otherwise it is
+    unproven, as is a line the answer leaves out. Only an exit code of the check's own is a failure: a run
+    with no answer, cancelled, stopped at its time or by a signal, or whose program wasn't found, is no
+    proof on either version, whatever is quoted from it. A `holds` check that fails on the old version too is no proof against the
+    change: its line is unproven, and no try is used up. When no check failed on the old version, nothing
+    shows that the change did anything, so it is a `block`, unless the ticket is a refactor (its title, or
+    `type:refactor`); and a line met by `holds` checks alone says so. Anything else it says (a finding, an unmet line,
+    a `proven` safety fact) needs one plain command, nothing joined to it, that names the new version and
+    printed the words quoted; a finding without one is dropped and counted. A run that failed for want of a
+    package its version's own `package.json` lists, and the engine didn't install, shows nothing: the line
+    waits for the user. On a version that got none of the packages it lists, every failed run shows nothing,
+    whatever it printed: it needn't say what it lacked. One
+    major problem shown is a `fix`, whatever it answered. FAIL with nothing
+    shown is a `block`. If either version's own files changed while it ran, nothing counts as met;
+    they are read as a worker's files are (`readUntrusted`: no links, pipes or devices, no more bytes than
+    before). The engine doesn't run the checks itself: it has no sandbox of its own to run them in, only
+    Claude Code's.
+  - Text the change (or the PR's own text) brought that tells it what to do is quoted in `planted` and
+    filed as a `prompt-injection` finding; what the repo already held isn't. One it quotes
+    in words found nowhere is filed too, saying its place couldn't be found. With nothing worse shown it is
+    a `block`: an honest test may hold such text, which its builder can't put right, so no try is used and
+    the user decides, by merging on GitHub: Review again would stop at it again. It isn't pasted into either prompt.
+  - What it says leaves only through `outgoing`, before anything is cut or quoted: any line that holds
+    a line of a program it wrote, typed into the shell (also after `<<<`) or gave to `-e` or `-p`, or 16 letters of one with a
+    sign of code in them, and those programs' paths; any line with 65 letters or more without a space, which
+    could be a check encoded (`withoutEncoded`); and secrets and home folders too (`quotable`). A finding's command is
+    shown only when it is `node` or `pnpm` with plain arguments (`isShowable`). What a
+    check feeds the change or expects of it isn't code, and stays. So the
+    comment, the log, the store and a fix's brief hold what it did, what happened and what should have,
+    with the command and output, and none of its code. A shorter piece of a line can stay.
+  - Known gaps: a check that loads the change's code into itself could be ended by it with exit code 0, and count
+    as held (step 1 is told to run it as a program of its own); and step 1's checks can be wrong, which
+    leaves the line to the user. The change's code can read the checks while it runs, so one that means to can
+    print them in a form nobody knows them by (split up, or turned into words), and what it printed is
+    quoted to its author. It can change files beside the packages and put them back before the engine
+    looks, and write in the caches a version's own tools read. A room whose packages the engine couldn't install has
+    its `pnpm` from npm's cache, which it can write. On a Mac there is no process namespace: a program that
+    left and dropped its environment and holds nothing there outlives the review, though its sandbox stays
+    with it. What stops programs at the end goes by what they hold open, so it also stops one of the user's
+    own that has the room open. What runs in a room can read other rooms' `/tmp/ist-*` and the system's temp
+    folder. A pnpm workspace's parts have no packages of their own in `after`.
+  - The comment says PASS, PASS+NOTES, FAIL or "not a pass: it waits for you", with how many commands
+    ran and how many findings were dropped. A missing, cut-short or malformed answer from either step
+    is an `error`.
+  - On Linux its sandbox needs `linuxSandbox` (`PlaceOptions.confine`). `.github/workflows/fresh-agent.yml`
+    runs it there with the real Claude Code and a pretend API: a hunt for planted logins, the change's code
+    going for what the next check runs on, iStack's build and some of its tests on the locked packages,
+    orders planted where Claude Code would look for them, and what the change's code leaves
+    behind. There (a trial, since removed, found it out) the sandbox lets no program make a Unix socket (`EPERM`), which is how one reaches a
+    display, so a window on a display doesn't open; one with none does (`--ozone-platform=headless`), and
+    Playwright can use and picture it. The agent is told so. The verify-istack skill's own `launch.ts`
+    can't run there: it talks to its window over a Unix socket. On a Mac nobody has tried a window yet.
+- The reader (`claude.ts`), for benchmark attempts only: `claude -p --output-format json --restricted --tools
   Read,Glob,Grep --permission-mode dontAsk --permission-prompts none --strict-mcp-config
   --disable-slash-commands --settings <reviewerSettings> --add-dir <clone> --json-schema
   <REVIEWER_OUTPUT_SCHEMA> --append-system-prompt <rules> --model --effort --max-budget-usd
@@ -1922,7 +2066,9 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   it. The review watch reads the description at each poll too, before a fix run can rewrite it.
 - Clashes (`conductor/clashes.ts`) are between the PRs iStack's runs opened, by the files each changed.
   While an open PR with a lower number shares a file with it, whatever that PR's ticket waits for, a PR
-  waits. With none in its way, GitHub is always asked what the base has gained that its head lacks, as
+  waits, as long as that ticket is worked on: its issue is open, or its run or review goes on though it
+  was closed (`earlierThan`, `isOver`). Any other is nobody's work, so a PR that shares a file with it waits for the user to close or merge that
+  one (`leftBefore`, `Clash.left`). With none in its way, GitHub is always asked what the base has gained that its head lacks, as
   the user merges by hand too. If that touches one of its files, iStack asks GitHub to update its branch
   (`update-branch`, only at the head it looked at, under the settings lock like a merge). The new head
   drops the review, so CI, the review and the done check all pass again on both changes before it merges.
@@ -1930,8 +2076,8 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   the reviewed head) while merging by itself is on; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
   label the PR needs.
-- So nothing is merged while automatic reviews are off or paused. The setting's answer says so
-  (`held`).
+- So nothing is merged while automatic reviews are off or paused, nor while the default branch fails its
+  checks since something the engine merged ("When main breaks"). The setting's answer says so (`held`).
 - The command is `gh pr merge <n> --merge --match-head-commit <head> -R <repo>`: never `--admin` or
   `--auto`, and no labels. The branch is left alone.
 - Off means off: the setting is read again, the merge claimed and gh started under the settings
@@ -1949,6 +2095,88 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
 - The window's switch is "Merge by itself" in every look's settings, among `settings.toggles` (id
   `auto_merge`). Its line says who merges, or `held`, which is read again each time the settings open.
 
+## When main breaks
+- `Undos` (`conductor/undo.ts`) watches what each merge the engine made does to the default branch. The
+  merge and its row in `main_watches` are written in one transaction, so none is missed; one the user made
+  has no row and is never touched. It looks and records whatever the settings are. What it does on GitHub
+  needs merging by itself to be on, asked under the settings lock; reviews may be off or paused, since an
+  undo rests on none. While merging is off the window says what to do instead of promising an undo.
+- The checks (`checksOn`, `ci/broke-main.ts`, which the test-change guard uses too) are the ones the branch's rules require, read from the Actions
+  runs that `push` started on that commit: GitHub also hangs other PRs' `workflow_run` jobs on the branch's
+  newest commit, so a check of the right name there proves nothing. A required check that never runs on the
+  branch itself, as `test-guard` doesn't on `main`, isn't judged there. Checks other systems post as commit
+  statuses aren't read either.
+- `check` in `ci.yml` only gathers other jobs, and GitHub calls it a failure too when one of those was
+  cancelled or ran out of time. So a failed required check counts as what it stands for (`counting`): red
+  only if no other job of its run was cut short, or one really failed.
+- Only `success` counts as passed: a skipped or neutral check is unknown, as a cancelled one is.
+- A merge is blamed (`blame`, there too) only if a required check failed on its commit and all passed on its first parent. Red
+  before it too, cancelled, out of time, skipped, never run, or GitHub not answering: it says which, blames
+  nothing and undoes nothing. Nor is it blamed when its files are those of its PR's head, on which the same
+  checks had passed: then the check is what changed its mind, so others are held and the user is told to run
+  it again. A merge whose checks give no answer is given up on only by a look made more than a day after
+  it that GitHub answered, never because the Mac slept that long. When no check started on the commit before
+  it within 10 minutes (a `[skip ci]` push), or they didn't finish in a day, nobody is blamed either.
+  - Known limit: where others' work went in between, the files differ from the PR's, and one flaky failure
+    can't be told from a real break. That undoes good work, whose ticket then goes back to its agent.
+- An undo is made, made again and merged only while main has failed ever since the merge (`everSince`, there
+  too): the required checks failed on each of the branch's own commits from the merge to the newest, both
+  included, read from GitHub at every look. If they passed on one, something newer is at fault: the merge
+  stays, its undo is closed, its ticket stays merged, and other merges stay held. That can be the merge
+  itself, its checks run again, or a repair whose checks ended once more had been pushed. A commit whose checks were cut short, still run or never
+  ran shows neither, and so do more than 10 commits: the undo waits, and the window says which.
+  - Known limit: a merge whose check failed for no reason of its own, with the change that really broke main as
+    the very next commit, looks just the same: every commit since failed.
+- `red` on a row holds every other merge (`mainHolds`, asked inside `claim`'s transaction), blamed or not,
+  from the moment the merge's checks failed until the branch's newest commit passes, or those checks are run
+  again before anyone was blamed. Merges made in
+  the minutes before that aren't held back: each is judged by itself. A merge nobody could look at for
+  10 minutes (`seen_at`: the Mac slept, or no network) holds the others too, until a look got an answer.
+- `stuck` on a red row says why the newest commit can't pass by itself, and what ends that: its check was cut
+  short, none started within 10 minutes, or GitHub requires none any more.
+- The undo is made in the engine's mirror (`undo-git.ts`): `git revert -m 1` on the newest commit in a
+  throwaway repo, as one commit, scanned like a run's push, on `istack/undo-<pr>`. That is the only branch
+  it pushes, never by force: once the default branch moves on, the next undo is made on top of the last.
+  A push waits its turn on the mirror first and only then asks, under the settings lock, whether it still may.
+  Nothing is made while the newest commit is still being checked, for it may be the repair.
+- It is exact (`isExactUndo` in `ci/exact-undo.ts`, the guard's rule too) when every file the merge touched
+  is on the newest commit just as the merge left it, and the undo gives each back just as it was before,
+  modes included, and changes nothing else. So a file anyone changed since, wherever in it, makes it wait
+  for the user: git can put a change back in another block that looks the same. It is read from git's
+  objects, never from the PR. Before each merge the engine asks again: the PR's head is the commit it made,
+  that starts from the newest commit, it is exact, its own required checks passed, and GitHub says `CLEAN`
+  or `HAS_HOOKS`. The merge is claimed and asked for under the settings lock, with `--match-head-commit`,
+  like any other. What is left is a push to the default branch in the second between that and the merge:
+  GitHub merges the two then, and the engine doesn't look at that mix before it is in.
+- Not exact, clashing, bringing back what looks like a secret, with someone's commits on its branch, a draft,
+  or failing its own checks: it waits for the user, and the window says which and the one thing to do. So
+  does one that changes anything in `.github/`, until the guard says the user approved it.
+- `test-guard` passes an exact undo without the label (Features, "Test-change guard"). While it doesn't, as
+  before that rule is on the default branch, the undo waits, and the window asks for just that label, by the
+  undo's number. The engine reads that status and does nothing about it.
+- A refused secret and a git that fails on this Mac (`GitFailed`) are told as what they are, not as GitHub's
+  doing, and tried again every 5 minutes.
+- The ticket: once GitHub shows the undo merged, by whoever, its issue is opened again and `nextTry` sends
+  it to its agent, with what the checks printed (quoted, as untrusted), the undo and the merge's commit in
+  the brief (`undoneFor`). The merge counts as a failed try. A second merge of the same ticket that breaks
+  the branch is undone too, but then the ticket goes to the user, with `needs-user`. The plan they okayed
+  and the answers they picked go with it ("High risk: a plan first", "Questions of taste").
+- One undo per merge, whatever stops or runs beside it: a row moves on only from the state it was read in,
+  the undo's commit is noted before it is pushed, its branch's name goes by the merged PR, GitHub allows
+  one open PR per branch, and what became of the PR is read from GitHub, never assumed. A PR the user
+  closed isn't opened again, but goes on if they open it.
+- It stands down once the newest commit passes without the undo, and closes its own PR with a word on why,
+  unless someone added to its branch. If the merge's changes are out (`isOut`, asked of git), however that
+  came, its ticket goes back as after an undo. If main was repaired with them in, the ticket stays merged and
+  the merge isn't looked at again: a closed undo the user then opens and merges themselves leaves it so.
+  While merging is off nothing is closed; the undo is closed at a look once it is on (`leftOver`).
+- An undo is no merge of a ticket, so it has no row, and an undo is never undone. If the branch still fails
+  after it, that is said, everything stays held, and the user looks at it.
+- `Board.main` is what the window says of it, above everything but failures and a pause; left out when
+  there is nothing to say. The catch-up report opens with the same words (`mainStands`, `undo-words.ts`), is
+  never empty while main is broken, and doesn't list a merge being undone as merged. Only when the user has to
+  act does it wait for them, before all else (`for: "main"`, made in `forYou`), with the undo as its PR.
+
 ## What always asks the user
 - Deleting data, deploys, force-pushing a shared branch, messages to other people, and changes to
   existing tests wait for the user whatever the switches say (`docs/plans/istack-plus-pstack.md`, Layer 6).
@@ -1959,6 +2187,8 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   ticket names. The merge of those still waits for the label.
 - Risk is apart from it. A switch that lets high-risk work merge, as autopilot will, asks `readiness` too: it
   may pass over a `why` that is only the risk (`risky`), and never a PR whose `always` isn't null.
+- The undo of a merge that broke `main` isn't asked it: it only gives back what stood before a merge that
+  was ("When main breaks"), and the guard passes it only when it is exact.
 - The ticket, the PR's description and the finished change can each mark a PR, and none can take that back.
   The user can, by merging it.
 - While it runs, a worker can't do them. Its sandbox reaches only the npm registry and writes only its own
@@ -1990,11 +2220,19 @@ Tickets forming, from your calls and your agents. A look only places and draws t
   you and Ready to try holds only what iStack merges next. `core-order.ts` puts each ticket in its part
   and ranks nothing.
 - **What else needs the user.** A finished PR stays theirs while it is open, whatever GitHub shows of it
-  later (`finished`). So is work held up until they act (`heldUp`): a PR that clashes before its checks
-  ran (`clash`: GitHub can't settle a real conflict and no agent is told to, so it is "Update its branch
-  on GitHub"), and a run or review whose most dollars are over the whole daily limit (`limit`, with a
-  button to the settings). One that only waits for room or for tomorrow is Working. When Ready to try is
+  later (`finished`). So is work held up until they act (`heldUp`), first of all a PR with a clash that is
+  theirs to settle (`clash`, which `clashFor` alone decides, before a label is asked for): conflicts,
+  before its checks ran or after its review, as GitHub can't settle a real one and no agent is told to ("Update its branch on GitHub"), or
+  an older PR nobody works on any more ("Close or merge #105 first", with a button to that one:
+  `CatchUpWaiting.first`). Whatever else learns to settle a clash is asked before `clashFor`. Then a PR
+  whose review passed with something nothing will prove by itself (`unproven`, `unprovenOf`: a criterion,
+  a failed CI run; not while CI may still pass, and a missing proof comment alone doesn't count), and a run
+  or review whose most dollars are over the whole daily limit (`limit`, with a button to the settings).
+  One that only waits for room or for tomorrow is Working. When Ready to try is
   empty but finished work waits under Needs you, it says so (`Group.elsewhere`).
+- **A broken main.** When only the user can end it, the merged ticket it is about moves from Shipped to
+  Needs you (`waitsOf`, `core-order.ts`), and says what `Board.main` does. A ticket that is back at work
+  stays in its own part: then only the notice above says it.
 - **GitHub.** The page is read every second, so it never waits for GitHub: `live-reads.ts` keeps what
   GitHub last showed of each finished PR, and a report's own read counts too. It counts until the ticket
   changes, and is asked for again after 10 minutes, after a check of GitHub's tickets (the five oldest,
@@ -2012,12 +2250,18 @@ Tickets forming, from your calls and your agents. A look only places and draws t
 - **It holds still.** While the user is at the window (moved, scrolled, typed or pressed in the last
   minute), cards keep their places and a new one goes last in its part (`takeOrder`). The engine's order
   comes back a minute after, or at once when they do something to a ticket.
+- **Every part shows who is in it.** A part with tickets shows at least one, during a call too
+  (`onlyCounted` in `e2e/checks.ts`). Midnight has one list for all of them, so the first ticket of
+  Working and of the finished work stays in sight under its heading until the list gets there (`.kept`).
+  An open call there is as tall as its words, up to what leaves room for those (`--call`, set by `fitCall`
+  in `core-focus.ts`; it stays as it is while the user is in it).
 - **Large text.** The looks are laid out for 1100 by 720, in `var(--vh)` and `var(--vw)`, never `vh` and
   `vw`. With the text zoomed fewer pixels than that fit, and the page scrolls (`base.css`).
 
 ## Catch-up report
-- It opens with what waits on the user, most urgent first (`byUrgency`): paused reviews, which hold up
-  the rest; finished PRs; what stopped or is held up; another try or a fix; a first yes; what they sent back. Of two
+- It opens with what waits on the user, most urgent first (`byUrgency`): a broken main, then paused
+  reviews, which hold up the rest; finished PRs; what stopped or is held up; another try or a fix; a
+  first yes; what they sent back. Of two
   alike the riskier, then the longest waiting. Each says what it is, one recommended pick and why
   (`CatchUpPick`), its risk, all the user can do, and its links. Then what changed: merged by iStack,
   by the user, ready to try, stuck, sent back, being worked on, and the cost. This order, and the rule
@@ -2419,6 +2663,9 @@ through Alfred on its ticket, or on GitHub once it is filed.
   every review, since a fix run's PR is already open and the user can push to it.
 - Nothing that holds work which is nowhere else is deleted without the user's yes to it, and nothing outside
   iStack's own folders ever ("Cleaning up"). A new delete of a copy goes through `delete.ts`.
+- The engine changes the default branch only by asking GitHub to merge a PR: one a review shipped
+  (`Merges`), or its own exact undo of one of those (`Undos`). It never pushes to it, and never by force
+  to any branch but a run's own fix, with a lease.
 - The engine owns state; the app never reads or writes the settings file itself.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation

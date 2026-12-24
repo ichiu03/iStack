@@ -103,6 +103,24 @@ describe("a ticket whose PR has merged", RUNS, () => {
     expect(before).toContain("refs/istack/saved/7-1");
   });
 
+  it("keeps the rest while its merge may still be undone, which would bring it back", async () => {
+    await w.twoRuns();
+    w.merged();
+    const before = w.left();
+    const main = (state: "watching" | "fine") =>
+      x.read((store) => {
+        store.watchMerge({ ...KEY, pr: 9 }, new Date());
+        const row = store.mainWatch(KEY.repo, 9);
+        if (row) store.putWatch({ ...row, state });
+      });
+    main("watching");
+    await look();
+    expect(w.left()).toEqual(before);
+    main("fine");
+    await look();
+    expect(w.left()).toEqual([]);
+  });
+
   it("loses the temp files of its ended runs before that, which are of no more use", async () => {
     await w.twoRuns();
     const before = w.left();

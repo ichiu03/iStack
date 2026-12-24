@@ -5,7 +5,7 @@
 // into another disk. What was looked at first can be looked at once more in between. See docs/architecture.md, "Cleaning up".
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstat, realpath, rename } from "node:fs/promises";
+import { lstat, readdir, realpath, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -30,9 +30,10 @@ const MOUNTED = 3;
 
 /**
  * What a folder is called once its delete has begun, so an engine stopped half way leaves no half copy
- * that looks whole, and of two engines one has it; the first group is the name it had.
+ * that looks whole, and of two engines one has it; the first group is the name it had. Without an id it is
+ * one that an engine of before this began.
  */
-export const GONE = /^(.+)\.gone-[0-9a-f-]{36}$/;
+export const GONE = /^(.+)\.gone(?:-[0-9a-f-]{36})?$/;
 /** The name something had before its delete began. */
 export const nameOf = (name: string) => GONE.exec(name)?.[1] ?? name;
 
@@ -87,9 +88,17 @@ const reason = ({ message }: Error) => /^\w+: ([^,]+),/.exec(message)?.[1] ?? me
 
 const failed = (path: string, why: string) => new Error(`couldn't delete ${path}: ${why}`);
 
+/** Gives a folder another name; on a Mac, a flag on the folder itself can keep it from that. */
+const renamed = (from: string, to: string) =>
+  rename(from, to).catch(async (error) => {
+    if (process.platform !== "darwin" || error.code !== "EPERM") throw error;
+    await promisify(execFile)("/usr/bin/chflags", ["-h", "nouchg,nouappnd", from]).catch(() => {});
+    await rename(from, to);
+  });
+
 /** Gives what is at `from` the name `to`, which it answers; null when it is gone. */
 const moved = (from: string, to: string, path: string): Promise<string | null> =>
-  rename(from, to).then(
+  renamed(from, to).then(
     () => to,
     (error) => {
       if (isMissing(error)) return null;
@@ -159,6 +168,18 @@ async function finish(gone: string, real: string | null, path: string): Promise<
   if (!error) return;
   if (real && error.code === MOUNTED) await rename(gone, real).catch(() => {});
   throw failed(path, said(error));
+}
+
+/** What is at `path`, and what is left there of it by deletes that an engine began and never ended. */
+export async function withHalves(path: string): Promise<string[]> {
+  const beside = await readdir(dirname(path)).catch(() => []);
+  const halves = beside.filter((name) => GONE.exec(name)?.[1] === basename(path));
+  return [path, ...halves.map((name) => join(dirname(path), name))];
+}
+
+/** Deletes all of those. */
+export async function removeAll(path: string, place: Place): Promise<void> {
+  for (const one of await withHalves(path)) await remove(one, place);
 }
 
 /** Deletes a temp folder this program made with `mkdtemp`, in the system's or in `folder`. */

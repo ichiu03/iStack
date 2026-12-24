@@ -13,7 +13,7 @@ describe("the review settings", () => {
     expect(settings).toMatchObject({
       adapter: "claude",
       max_review_rounds: 2,
-      concurrency: 2,
+      concurrency: 1,
     });
     expect(reviewBudget(settings, "S")).toEqual({ minutes: 20, usd: 5 });
     expect(reviewBudget(settings, "M")).toEqual({ minutes: 40, usd: 10 });

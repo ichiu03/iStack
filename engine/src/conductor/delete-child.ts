@@ -2,10 +2,11 @@
 // It goes into each folder and then checks that it is in the one it looked at, so a folder that is
 // swapped for a link meanwhile is never followed out: from there on it names files by where it is, not by
 // a path. A folder its owner has no right to change, as an agent or a package can leave one, gets the rights
-// first. It crosses into no other disk, and deletes nothing when one is mounted in there. It is a
+// first; on a Mac, what a flag or an access list keeps loses that. It crosses into no other disk, and deletes nothing when one is mounted in there. It is a
 // process of its own because it changes folder. In the packaged app it runs on Electron's Node, which
 // takes an `.asar` file for a folder when asked by its path: here only what readdir lists as a folder is
 // taken for one (delete.test.ts, under the real Electron).
+import { spawnSync } from "node:child_process";
 import {
   type BigIntStats,
   chmodSync,
@@ -26,7 +27,10 @@ import { join } from "node:path";
 const MOUNTED = 3;
 
 /** The owner's rights to a folder: with all three, what is in it can be listed and deleted. */
-const [ENTER, RIGHTS] = [0o100n, 0o700n];
+const [ENTER, READ, RIGHTS] = [0o100n, 0o400n, 0o700n];
+/** Linux's O_PATH, which Node has no name for: opens what its owner may neither read nor enter. */
+const O_PATH = 0o10000000;
+const MAC = process.platform === "darwin";
 
 /** Ends the program: where it is isn't what it thought, so nothing more can be deleted safely. */
 class Stop extends Error {
@@ -34,6 +38,27 @@ class Stop extends Error {
   constructor(message: string, code = 1) {
     super(message);
     this.code = code;
+  }
+}
+
+/** What on a Mac can keep a file's owner from changing or deleting it, and never on a link's other end (`-h`). */
+const FREES = [
+  ["/usr/bin/chflags", "-h", "nouchg,nouappnd"],
+  ["/bin/chmod", "-h", "-N"],
+] as const;
+
+/**
+ * Does `work` on what is called `name` in the folder this is in. When a Mac refuses that, it is done once
+ * more without the flags and access lists of both.
+ */
+function forced<T>(name: string, work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (!MAC || (code !== "EPERM" && code !== "EACCES")) throw error;
+    for (const [tool, ...args] of FREES) spawnSync(tool, [...args, ".", `./${name}`]);
+    return work();
   }
 }
 
@@ -67,39 +92,45 @@ class Walk {
     this.#try(path, () => {
       const it = look(name);
       if (it.isDirectory()) this.#inside(name, it, here, path);
-      else if (this.#deletes) unlinkSync(name);
+      else if (this.#deletes) forced(name, () => unlinkSync(name));
     });
   }
 
   #inside(name: string, it: BigIntStats, here: BigIntStats, path: string): void {
     if (it.dev !== here.dev) throw new Stop(`${path}: another disk is mounted there`, MOUNTED);
     const lacks = (it.mode & RIGHTS) !== RIGHTS;
-    if (lacks) this.#open(name, it);
-    process.chdir(name);
+    if (lacks) forced(name, () => this.#open(name, it));
+    forced(name, () => process.chdir(name));
     this.#expect(it, path);
-    if (lacks) chmodSync(".", 0o700);
+    if (lacks) forced(".", () => chmodSync(".", 0o700));
     const before = this.failed.length;
     this.#try(path, () => {
-      for (const one of readdirSync(".", { withFileTypes: true })) {
+      for (const one of forced(".", () => readdirSync(".", { withFileTypes: true }))) {
         const at = join(path, one.name);
         if (one.isDirectory()) this.folder(one.name, it, at);
-        else if (this.#deletes) this.#try(at, () => unlinkSync(one.name));
+        else if (this.#deletes) this.#try(at, () => forced(one.name, () => unlinkSync(one.name)));
       }
     });
     process.chdir("..");
     this.#expect(here, path);
-    if (this.#deletes && this.failed.length === before) rmdirSync(name);
+    if (this.#deletes && this.failed.length === before) forced(name, () => rmdirSync(name));
   }
 
   /** Gives its owner the rights to a folder that may not be entered, once that is the one looked at. */
   #open(name: string, it: BigIntStats): void {
     if (it.mode & ENTER) return;
-    const folder = openSync(
-      name,
-      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-    );
+    const shut = !(it.mode & READ);
+    if (shut && MAC) {
+      // Nothing opens it there. By its name, so should another folder have come there, that gets them.
+      if (same(look(name), it)) spawnSync("/bin/chmod", ["-h", "700", `./${name}`]);
+      return;
+    }
+    const how = shut ? O_PATH : constants.O_RDONLY;
+    const folder = openSync(name, how | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try {
-      if (same(fstatSync(folder, { bigint: true }), it)) fchmodSync(folder, 0o700);
+      if (!same(fstatSync(folder, { bigint: true }), it)) return;
+      if (shut) chmodSync(`/proc/self/fd/${folder}`, 0o700);
+      else fchmodSync(folder, 0o700);
     } finally {
       closeSync(folder);
     }

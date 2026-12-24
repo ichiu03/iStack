@@ -24,7 +24,15 @@ export const REVIEW_MODEL = "claude-fable-5-2";
 export const REVIEW_EFFORT = "high";
 
 /** Tools denied by name too, though `--tools` already leaves them out. */
-const DENIED_TOOLS = ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent"];
+export const DENIED_TOOLS = [
+  "Bash",
+  "Edit",
+  "Write",
+  "NotebookEdit",
+  "WebFetch",
+  "WebSearch",
+  "Agent",
+];
 
 /**
  * `Read(...)` deny rules: each secret path under the home folder (the path and what's in it), the
@@ -68,6 +76,8 @@ export interface ReviewRun {
   engineFiles: string[];
   /** What it must answer in; a review's own by default. */
   schema?: Schema;
+  /** Its settings, when not reviewerSettings. */
+  settings?: string;
 }
 
 /**
@@ -92,7 +102,7 @@ export function reviewArgs(run: ReviewRun): string[] {
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--settings",
-    reviewerSettings(run.engineFiles),
+    run.settings ?? reviewerSettings(run.engineFiles),
     "--add-dir",
     run.clone,
     "--json-schema",
@@ -196,7 +206,7 @@ export function brief(input: ReviewInput, clone: string): string {
   ].join("\n");
 }
 
-function ticketText(input: ReviewInput): string {
+export function ticketText(input: ReviewInput): string {
   const { ticket } = input;
   if (!ticket) return "The PR closes no ticket: there are no done criteria to judge.\n";
   return [

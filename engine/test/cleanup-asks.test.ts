@@ -103,6 +103,20 @@ describe("what waits for the user on the page", RUNS, () => {
     }
   });
 
+  it("has it as a word beside what main waits for, under the merged ticket both are about", async () => {
+    await x.run(REFUSED);
+    x.read((store) => {
+      for (const state of ["running", "in_review", "merged"] as const)
+        store.setState(KEY.repo, 7, state, new Date());
+      store.watchMerge({ ...KEY, pr: 9 }, new Date());
+      const row = store.mainWatch(KEY.repo, 9);
+      if (row) store.putWatch({ ...row, state: "broke", red: true, stuck: "its checks never ran" });
+    });
+    expect(await waits()).toEqual([[[7, "main"]], [7]]);
+    const [one] = (await readPage(source())).waiting;
+    expect(one?.notes).toEqual([expect.stringContaining(`It holds ${HOLDS}.`)]);
+  });
+
   it("has no more of one that is given up, which iStack then deletes", async () => {
     await x.run(REFUSED);
     await onGithub(CLOSED);

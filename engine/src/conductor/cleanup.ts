@@ -57,14 +57,15 @@ const failureWords = ([first, ...more]: string[]) =>
   `${first}${more.length ? `, and ${more.length} more` : ""}`;
 
 /**
- * The ticket when it is over and nothing of it is going on, as far as the store knows: its PR has merged, or
- * its issue is closed or deleted with no PR of its own in review. One that lost its label isn't over.
+ * The ticket when it is over and nothing of it is going on, as far as the store knows: its PR has merged,
+ * with nothing left that could bring it back (undo.ts), or its issue is closed or deleted with no PR of its own in review. One that lost its label isn't over.
  */
 function isDone(store: TicketStore, { repo, number }: TicketKey): Ticket | null {
   const ticket = store.ticket(repo, number);
   if (!ticket) return null;
   const { state, github } = ticket;
   const shut = github === "closed" || github === "gone";
+  if (state === "merged" && store.mayComeBack({ repo, number })) return null;
   if (state !== "merged" && (!shut || state === "running" || state === "in_review")) return null;
   const its = (one: TicketKey) => one.repo === repo && one.number === number;
   return store.openAttempts().some(its) || store.openReviews().some(its) ? null : ticket;

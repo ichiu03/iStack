@@ -1,4 +1,4 @@
-// `pnpm review --pr <n> [--adapter fake|claude] [--post]`: review one PR of the repo
+// `pnpm review --pr <n> [--adapter fake|fresh-agent] [--post]`: review one PR of the repo
 // `.istack/agents.yaml` names, now, from any folder, and print the result. Only `--post` writes to
 // GitHub: it marks an older review comment stale, then posts or edits the one review comment, and
 // never when the PR's head moved during the review. `ISTACK_REMOTE_URL` overrides where git fetches
@@ -6,10 +6,12 @@
 
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { runCli } from "../cli-run.ts";
+import { conversationsBeside } from "../conductor/conversations.ts";
 import { removeTemp } from "../conductor/delete.ts";
+import { storePath } from "../conductor/store.ts";
 import { type Gh, runGh } from "../gh.ts";
 import { readRepo, readReviewSettings, registryPath, reviewBudget } from "../registry.ts";
 import { linkablePaths, markStale, postReview, renderReview } from "./comment.ts";
@@ -17,19 +19,25 @@ import { fakeReviewer } from "./fake.ts";
 import { gatherInput, viewPr } from "./gather.ts";
 import { type Reviewer, type ReviewInput, runReview } from "./port.ts";
 import type { ReviewResult } from "./result.ts";
-import { reviewers } from "./reviewers.ts";
+import { reviewerNamed, reviewers } from "./reviewers.ts";
 
 const USAGE =
-  "Usage: pnpm review --pr <n> [--adapter fake|claude] [--post] [--model <id>] [--effort <level>] [--transcript <file>]";
+  "Usage: pnpm review --pr <n> [--adapter fake|fresh-agent] [--post] [--model <id>] [--effort <level>] [--transcript <file>]";
+
+/** How a user stops it: Ctrl-C, a `kill`, or the terminal closed. */
+const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /** The engine's state files that ISTACK_* moves out of `~/.istack`, denied to the reviewer. */
-const engineFiles = (env: NodeJS.ProcessEnv) =>
-  ["ISTACK_SETTINGS", "ISTACK_LEDGER", "ISTACK_DB"].flatMap((name) => env[name] ?? []);
+const engineFiles = (env: NodeJS.ProcessEnv) => [
+  ...["ISTACK_SETTINGS", "ISTACK_LEDGER", "ISTACK_DB"].flatMap((name) => env[name] ?? []),
+  conversationsBeside(storePath(env)),
+];
 
 function adapter(name: string, model?: string, effort?: string): Reviewer {
   if (name === "fake") return fakeReviewer();
-  const real = reviewers({ model, effort, engineFiles: engineFiles(process.env) });
-  const found = real.find((one) => one.name === name);
+  const checksDir = join(dirname(storePath(process.env)), "checks");
+  const real = reviewers({ model, effort, engineFiles: engineFiles(process.env), checksDir });
+  const found = reviewerNamed(real, name);
   if (found) return found;
   throw new Error(`unknown adapter ${name}: fake or ${real.map((one) => one.name)}\n${USAGE}`);
 }
@@ -69,17 +77,23 @@ export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
   const budgetFor = (size: string | null) => reviewBudget(settings, size);
   const transcript = values.transcript ? await readFile(values.transcript, "utf8") : null;
   const dir = await mkdtemp(join(tmpdir(), "istack-review-"));
+  const stopping = new AbortController();
+  const { signal } = stopping;
+  // The reviewer's claude is no part of this program's group: left alone it goes on, and spends.
+  const stop = () => stopping.abort(new Error("Stopped: nothing was posted."));
+  for (const name of STOPS) process.on(name, stop);
   try {
-    const signal = new AbortController().signal;
     const url = process.env.ISTACK_REMOTE_URL; // tests: a local repository standing in for GitHub
     const request = { gh, repo, pr, dir, url, env: process.env, transcript, budgetFor, signal };
     const input = await gatherInput(request);
     if (values.post) await markStale(gh, repo, pr, input.pr.head);
     const result = await runReview(reviewer, input);
+    signal.throwIfAborted();
     const posted = values.post ? await post(gh, input, result) : "Not posted (no --post).";
     return `${JSON.stringify(result, null, 2)}\n${posted}`;
   } finally {
     await removeTemp(dir);
+    for (const name of STOPS) process.off(name, stop);
   }
 }
 

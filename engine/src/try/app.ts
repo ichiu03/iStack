@@ -212,7 +212,11 @@ async function install(copy: Copy, tmp: string, signal: AbortSignal): Promise<vo
   if (existsSync(electronCache())) {
     await cp(electronCache(), cache, { recursive: true, mode: constants.COPYFILE_FICLONE });
   }
-  const said = await preinstall({ dir: copy.root, tmp, lock: copy.lock }, copy.env, signal);
+  const said = await preinstall(
+    { dir: copy.root, tmp, lock: copy.lock, keep: false },
+    copy.env,
+    signal,
+  );
   const electron = join(copy.root, "node_modules/electron/install.js");
   if (!existsSync(electron)) throw new Error(`Its packages couldn't be installed: ${said}`);
   const env = { ...copy.env, electron_config_cache: cache };

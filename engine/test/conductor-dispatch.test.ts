@@ -280,7 +280,7 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     // The settings themselves are pinned in "the worker's sandbox"; here, the run's own paths.
     const db = file("conductor.db");
     const engine = [file("mirrors"), db, `${db}-wal`, `${db}-shm`, file("ledger.jsonl")];
-    engine.push(file("settings"), file("conversations"), file("cloud"));
+    engine.push(file("settings"), file("checks"), file("conversations"), file("cloud"));
     const tmp = join(file("runs"), "owner", "repo", "issue-7-1.tmp");
     const readOnly = [join(file("runs"), "owner", "repo", "issue-7-1.playbooks")];
     const sandbox = sandboxFor(CLONE(), tmp, engine, readOnly);
@@ -803,6 +803,8 @@ describe("the worker's sandbox", () => {
           ...["config", "commondir", "config.worktree", "hooks", "info", "shallow"],
           ...["objects/info/alternates", "objects/info/http-alternates"],
         ].map((name) => `/w/issue-7-1/.git/${name}`),
+        // What it is given in its temp folder to run on: programs, and what they are told by.
+        ...["bin", "npm", "npmrc", "gitconfig", "config/pnpm"].map((n) => `/r/issue-7-1.tmp/${n}`),
         ...engine,
         ...SHARED_TEMP,
       ],

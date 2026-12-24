@@ -78,7 +78,7 @@ describe("a folder that its owner has no right to change", () => {
     const run = [process.execPath, ...first, child, parent, name];
     const limits = ["--bounding-set", "-dac_override,-dac_read_search"];
     const [file = "", ...args] = process.getuid?.() === 0 ? ["setpriv", ...limits, ...run] : run;
-    execFileSync(file, args, { stdio: "pipe" });
+    return execFileSync(file, args, { stdio: "pipe", encoding: "utf8" });
   };
 
   it("goes all the same, and its rights are the only ones that change", async () => {
@@ -87,6 +87,7 @@ describe("a folder that its owner has no right to change", () => {
       ["no-write", 0o500],
       ["only-read", 0o400],
       ["only-enter", 0o100],
+      ["nothing", 0],
     ] as const) {
       const at = await copyAt(join(copy, name));
       chmodSync(join(at, "src"), mode);
@@ -99,6 +100,41 @@ describe("a folder that its owner has no right to change", () => {
     expect(existsSync(copy)).toBe(false);
     expect([statSync(theirs).mode & 0o777, await mine()]).toEqual([0o500, "mine"]);
     chmodSync(theirs, 0o700);
+  });
+
+  // What a Mac refuses and its two tools are played here; no Mac runs this one for real.
+  it("on a Mac loses the flags and access lists that keep it, none through a link", async () => {
+    const copy = await copyAt(join(own, "issue-7-1"));
+    chmodSync(join(copy, "src"), 0);
+    await symlink(theirs, join(copy, "link"));
+    const code = `import child from "node:child_process";
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      const kept = new Set(["a.ts", "src", "link"]);
+      for (const name of ["unlinkSync", "rmdirSync"]) {
+        const real = fs[name];
+        fs[name] = (path) => {
+          if (kept.has(path)) throw Object.assign(new Error("EPERM: no, x"), { code: "EPERM" });
+          return real(path);
+        };
+      }
+      child.spawnSync = (tool, args) => {
+        console.log([tool, ...args].join(" "));
+        const [how, what, ...names] = args;
+        if (what === "700") return fs.chmodSync(names[0], 0o700);
+        if (what === "-N") for (const name of names) kept.delete(name.slice(2));
+      };
+      syncBuiltinESMExports();`;
+    const first = `data:text/javascript,${encodeURIComponent(code)}`;
+    const said = deleted(own, "issue-7-1", "--import", first).trim().split("\n");
+    const freed = (name: string) => [
+      `/usr/bin/chflags -h nouchg,nouappnd . ./${name}`,
+      `/bin/chmod -h -N . ./${name}`,
+    ];
+    const all = ["/bin/chmod -h 700 ./src", ...["a.ts", "src", "link"].flatMap(freed)];
+    expect(said.sort()).toEqual(all.sort());
+    expect([await readdir(own), await mine()]).toEqual([[], "mine"]);
   });
 
   /** What is done with src as the child is about to go into it, or to open it to give it the rights. */
@@ -115,6 +151,9 @@ describe("a folder that its owner has no right to change", () => {
     ["openSync", "400", "a link to a folder of the user's", "theirs"],
     ["openSync", "400", "that folder itself", "src"],
     ["openSync", "400", "a link to where it was moved", "moved"],
+    ["openSync", "000", "a link to a folder of the user's", "theirs"],
+    ["openSync", "000", "that folder itself", "src"],
+    ["openSync", "000", "a link to where it was moved", "moved"],
   ] as const)(
     "gets no rights when at %s it isn't that folder any more (mode %s): it is %s",
     async (step, rights, swap, where) => {
@@ -407,6 +446,7 @@ it("is the only way the engine deletes a folder that an agent could write in", a
     const text = await readFile(join(src, name), "utf8");
     if (/\b(?:rm|rmSync|rmdir)\([^;]*?recursive|["']-rf["']/.test(text)) own.push(name);
   }
-  // Kept conversations are in a folder of the engine's own that no agent may write in.
-  expect(own).toEqual(["conductor/conversations.ts"]);
+  // Kept conversations are in a folder of the engine's own that no agent may write in; what check-alone.ts
+  // holds runs in the sandbox of the code it cleans up after, not in the engine.
+  expect(own.sort()).toEqual(["conductor/conversations.ts", "review/check-alone.ts"]);
 });

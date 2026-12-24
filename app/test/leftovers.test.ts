@@ -111,6 +111,14 @@ describe("a copy that holds work which is nowhere else", () => {
     expect(card(10)).toMatchObject({ line: "Its issue is closed", tag: "Unsaved work" });
   });
 
+  it("says nothing of main on a merged ticket that only asks this", async () => {
+    const { given, card } = await withCopies(COPY);
+    given.page = { waiting: [waits({ number: 10, title: "Ticket 10", pr: 110 }, { for: "copy" })] };
+    given.more = { state: "merged", category: "shipped" };
+    await wait(1_000);
+    expect(card(10)).toMatchObject({ line: "Shipped", tag: "Unsaved work", tone: "normal" });
+  });
+
   it("is in one place on the page, whatever its ticket is doing: under Needs you", async () => {
     const { given, view } = await withCopies(COPY);
     const it = { number: 10, title: "Ticket 10", pr: 110 };

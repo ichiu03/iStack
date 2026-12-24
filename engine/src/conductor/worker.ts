@@ -10,6 +10,7 @@ import type { PriceTable } from "../ledger/prices.ts";
 import type { Row } from "../mistakes.ts";
 import type { ReviewResult } from "../review/result.ts";
 import type { IsolationPlaces } from "./isolation.ts";
+import type { Undone } from "./undo-words.ts";
 
 /**
  * What a fix run (attempt.fix_pr) changes its PR for: what a review found, or the answers the user picked to
@@ -137,6 +138,8 @@ export interface WorkerContext {
    * its answer is `looked`. How each try went, oldest first.
    */
   look?: { tries: string[] };
+  /** The merge of an earlier run's PR that broke the default branch and was undone: this run redoes it. */
+  undone?: Undone;
   /**
    * The run only plans, for the user to okay: read-only, nothing of it is pushed or saved, and its answer
    * is `planned`. `before` is the plan it is to change, if there is one.

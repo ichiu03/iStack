@@ -195,6 +195,29 @@ it("asks about work that is only on this Mac until that is settled, wherever its
     });
 });
 
+it("says that one held up goes on once nothing holds it up", () => {
+  const shown = (kind: string, now: boolean) => {
+    const state = stateOf(report("held", { waiting: [waits(1, kind)] }), "on", "in_review");
+    Object.assign(state.board ?? {}, { waiting: now ? [{ number: 1, for: kind }] : [] });
+    return reportPanelView(state).report?.groups[0]?.entries[0]?.why;
+  };
+  for (const kind of ["clash", "unproven"]) {
+    expect(() => shown(kind, true)).not.toThrow(); // a kind the window doesn't know would
+    expect(shown(kind, true)).toBe("Why 1");
+    expect(shown(kind, false)).toBe("It goes on since this report.");
+  }
+});
+
+it("has a button to the pull request that is to be closed first", () => {
+  const first = { pr: 105, link: `${SITE}/pull/105` };
+  const all = report("first", { waiting: [waits(1, "clash", { pr: 101, first })] });
+  const { buttons } = shownOf(all, "on", "in_review").groups[0]?.entries[0] ?? {};
+  expect(buttons?.at(-1)).toEqual({
+    ...{ id: "first", label: "Open pull request #105" },
+    intent: { do: "openLink", link: first.link },
+  });
+});
+
 it("doesn't ask the user to merge what iStack is merging, and says once it has", () => {
   const all = report("merging", { ready: [about(1, READY)] });
   const shown = (now: TicketState) => {
@@ -453,4 +476,19 @@ it("one from before the night is still shown when a new one can't be made", asyn
   await open();
   expect(shown()).toBe("unread");
   expect(reportPanelView(state).error).toMatch(/^Couldn't make a new report/);
+});
+
+it("has what is wrong with main stay until it is over, wherever the ticket it is about has got to", () => {
+  const all = report("main", { waiting: [waits(1, "main", { pr: 201 })] });
+  const seen = (now: TicketState, main?: object) => {
+    const state = stateOf(all, "on", now);
+    Object.assign(state.board ?? {}, { main });
+    const [entry] = reportPanelView(state).report?.groups[0]?.entries ?? [];
+    return [entry?.what, entry?.todo, entry?.why];
+  };
+  const broken = { broken: true, says: "Pull request #101 broke main." };
+  const still = ["What 1.", "You can: Do 1.", "Why 1"];
+  expect(seen("merged", broken)).toEqual(still);
+  expect(seen("approved", broken)).toEqual(still);
+  expect(seen("merged")).toEqual([null, null, "That is over: nothing is wrong with main now."]);
 });
