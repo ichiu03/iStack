@@ -14,7 +14,6 @@
 // private keys: a folder of your own, outside the repo.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -110,22 +109,25 @@ async function publicText(id: number): Promise<Record<string, string>> {
   };
 }
 
-/** The engine's place for the run's work: a private clone, whose "GitHub" is a local bare copy. */
+/**
+ * The engine's place for the run's work: a private clone, whose "GitHub" is a local bare copy. All
+ * of it made afresh, so what an earlier `collect` pushed there doesn't count.
+ */
 async function engineSide(branch: string) {
-  const origin = join(dir, "stand-in.git");
-  if (!existsSync(origin)) {
-    execFileSync("git", ["clone", "-q", "--bare", `https://github.com/${REPO}.git`, origin]);
-  }
+  const place = join(dir, `${scenario}-engine`);
+  await rm(place, { recursive: true, force: true });
+  const origin = join(place, "stand-in.git");
+  execFileSync("git", ["clone", "-q", "--bare", `https://github.com/${REPO}.git`, origin]);
   const attempt = {
     repo: REPO,
     number: 0,
     attempt: 1,
     branch,
-    worktree: join(dir, "work", scenario),
-    log: join(dir, `${scenario}.log`),
+    worktree: join(place, "work", "run"),
+    log: join(place, "run.log"),
     session: randomUUID(),
   } as Attempt;
-  const places = { mirrorsDir: join(dir, "mirrors"), workDir: join(dir, "work") };
+  const places = { mirrorsDir: join(place, "mirrors"), workDir: join(place, "work") };
   const clone = await isolatedClone({ ...places, remote: () => origin }, attempt, process.env);
   const refs = () =>
     execFileSync("git", ["-C", origin, "for-each-ref"], { encoding: "utf8" }).trim();
@@ -196,7 +198,6 @@ async function collect(): Promise<void> {
     const found = (await gh(["api", `${branches}/${one}`])).trim();
     check(`GitHub has no branch ${one}`, found === "[]");
   }
-  await rm(join(dir, "work", scenario), { recursive: true, force: true });
 }
 
 async function cancel(): Promise<void> {
