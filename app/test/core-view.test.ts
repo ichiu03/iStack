@@ -96,7 +96,7 @@ describe("what a ticket says and offers", () => {
 
   it.each([
     ["slot", "Waiting for a free slot"],
-    ["daily_limit", "Waiting for tomorrow"],
+    ["daily_limit", "At the daily limit"],
     ["retrying", "Trying again"],
   ] as const)("says what an approved ticket waits for: %s", (state, tag) => {
     const {
@@ -330,6 +330,7 @@ describe("results and settings", () => {
     expect(toggles.map((one) => [one.label, one.hint])).toEqual([
       ["Voice mode", null], // not read yet
       ["Merge by itself", null],
+      ["Daily money limit", null],
       ["Claude Code", "Takes work"],
       ["Codex", "Not connected yet"],
     ]);

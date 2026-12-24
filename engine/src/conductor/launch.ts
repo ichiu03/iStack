@@ -2,10 +2,9 @@
 // share. See docs/architecture.md, "Runs".
 import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import { readRunLimits } from "../registry.ts";
 import { readCi, viewPr } from "../review/gather.ts";
 import { readNames } from "../settings.ts";
-import { claimRun, type FixedPr, type RunPlaces } from "./dispatch.ts";
+import { claimRun, type FixedPr, type RunPlaces, startLimits } from "./dispatch.ts";
 import { routingInput } from "./route.ts";
 import type { Runner } from "./run.ts";
 import { bodyFacts, type PendingFix, Refusal, type TicketStore } from "./store.ts";
@@ -83,9 +82,8 @@ export async function launch(
   const issue = await fetchIssue(forRepo(deps.gh, repo), repo, number);
   store.upsert(issue.facts, runner.now());
   store.setBody(repo, number, issue.body);
-  const [input, limits, owner, login, { names }] = await Promise.all([
+  const [input, owner, login, { names }] = await Promise.all([
     routingInput(deps.registryFile, deps.settingsFile, runner.agents),
-    readRunLimits(deps.registryFile),
     runner.owner(),
     runner.login(),
     readNames(deps.settingsFile),
@@ -96,6 +94,7 @@ export async function launch(
   const fix = store.pendingFix(repo, number);
   const pr = fix && (await fixedPr(deps.gh, repo, fix));
   await askAwaited(store, deps.gh, key, asking);
+  const limits = await startLimits(deps); // last: the user may have switched the daily limit on since
   if (signal?.aborted) return null;
   const { author } = issue;
   const run = { input, limits, places, owner, author, trusted, bodyHash, pr, start, names };

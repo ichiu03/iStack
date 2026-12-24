@@ -564,25 +564,35 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     });
   }
 
-  function toggle(id: string): Promise<void> {
-    if (id === "voice") {
-      const next: Voice = state.voice === "on" ? "off" : "on";
-      return save(
-        () => bridge.setVoice(next),
+  const other = (now: string | null | undefined): Voice => (now === "on" ? "off" : "on");
+
+  /** The switches that aren't an agent's, each to the other way. */
+  const SWITCHES: Record<string, () => Promise<void>> = {
+    voice: () =>
+      save(
+        () => bridge.setVoice(other(state.voice)),
         ({ voice }) => {
           state.voice = voice;
         },
-      );
-    }
-    if (id === "auto_merge") {
-      const next: Voice = state.autoMerge?.auto_merge === "on" ? "off" : "on";
-      return save(
-        () => bridge.setAutoMerge(next),
+      ),
+    auto_merge: () =>
+      save(
+        () => bridge.setAutoMerge(other(state.autoMerge?.auto_merge)),
         (saved) => {
           state.autoMerge = saved;
         },
-      );
-    }
+      ),
+    daily_limit: () =>
+      save(
+        // The board has it, with what today has spent.
+        () => bridge.setDailyLimit(other(state.board?.daily_limit?.daily_limit)).then(refresh),
+        () => {},
+      ),
+  };
+
+  function toggle(id: string): Promise<void> {
+    const own = SWITCHES[id];
+    if (own) return own();
     const on = state.agents.find((agent) => agent.name === id)?.enabled;
     return save(
       () => bridge.setAgent(id, !on),
@@ -663,7 +673,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
     ...names,
-    syncNow: sync,
+    // What GitHub said may be longer than the line it replaces, and end out of view.
+    syncNow: () => sync().then(() => reveal(`:has(> ${byTestId(IDS.sync)})`)),
     makeReport: report.make,
     showTicket: ({ ticket }) => {
       state.report.left = Date.now();
