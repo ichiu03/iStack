@@ -1,0 +1,195 @@
+name: Cloud run
+# How the engine finds the run it asked for. The id is the engine's own and says nothing else.
+run-name: Cloud run ${{ inputs.request_id || format('on PR {0}', github.event.number) }}
+
+# Runs one ticket's agent on a GitHub machine and hands its work back to the engine, sealed: the
+# engine (engine/src/conductor/cloud-run.ts) starts it, fetches the file, scans what is in it and
+# pushes. The job itself can't push: it may only read the repo, and keeps no git credential.
+#
+# The repo is public, so this log and the artifact are too. Everything the run returns (commits, PR
+# text, conversation, cost) is one file encrypted to `public_key`, whose private half only the
+# engine has, and the job's script (engine/src/conductor/cloud-job.ts) prints only fixed words. Keep
+# the other inputs and the PR's description out of `run-name`, `env`, `with` and every `if`: GitHub
+# prints those in the log. The script reads them from the event's file instead.
+#
+# For now it runs a PRETEND Claude: no model, no login, no secrets. (The `claude-sandbox` job runs the
+# real Claude Code, asking a pretend API on the same machine, with a made-up login.)
+#
+# Not switched on: the job with the real Claude login, `agent-on-main`, commented out below, whole.
+# The login goes in a GitHub environment named `istack-agents`, limited to the branch `main`, as its
+# secret `CLAUDE_CODE_OAUTH_TOKEN`; never a plain repo secret, which any branch's workflow could read
+# and print before anyone reviewed it. A pull request's copy of this file could name the environment
+# too, and GitHub then refuses to run that job, by the environment's own limit. To switch it on,
+# uncomment the job, and take `workflow_dispatch` out of the `agent` job's `if`: both hand back a file
+# of the same name.
+
+on:
+  # Works once this file is on the default branch.
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: The engine's id for this run
+        required: true
+      public_key:
+        description: The key the result is encrypted to (X25519, SPKI, base64)
+        required: true
+      base:
+        description: The commit the work starts from
+        required: true
+      branch:
+        description: The branch the work is done on
+        required: true
+      model:
+        description: The agent's model
+        required: true
+      effort:
+        description: The agent's effort (low, medium or high)
+        required: true
+      usd:
+        description: The agent's spending limit, in dollars
+        required: true
+      brief:
+        description: The agent's brief
+        required: true
+  # The proof, before then: a request in the PR's description starts one (requestComment in
+  # engine/src/conductor/cloud-result.ts), and editing the description starts another. Without a
+  # request the job does nothing.
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - .github/workflows/cloud-run.yml
+      - .github/actions/cloud-machine/**
+      - engine/src/conductor/cloud-*.ts
+      - test-support/*cloud*.ts
+
+permissions:
+  contents: read
+
+jobs:
+  agent:
+    # Only this repo's own PRs, not forks'.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No packages: the script uses only Node's own modules.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/cloud-machine
+      # `exec`, so GitHub's cancel signals the script itself, not a shell around it. Shorter than
+      # the job's own time limit, so a run out of time still has its saved work uploaded.
+      - name: Run the agent
+        timeout-minutes: 30
+        run: exec /opt/istack/bin/node engine/src/conductor/cloud-job.ts test-support/pretend-cloud-claude.ts
+        env:
+          CLOUD_JOB_USER: agent
+          CLOUD_JOB_HOME: /home/agent
+          CLOUD_JOB_REPO: ${{ github.server_url }}/${{ github.repository }}
+          CLOUD_JOB_OUT: ${{ runner.temp }}/cloud-run
+      # Also after a cancel, which is how a stopped run's saved work gets out. Not zipped, so the
+      # artifact is the file itself, named for the run's attempt.
+      - name: Hand back the sealed work
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/cloud-run/cloud-run-${{ github.run_attempt }}.sealed
+          archive: false
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Not switched on (see the top). Keep every line of the `if`: a workflow with `actions: write` can
+  # start this one on `main`, as github-actions[bot], and `actor` alone stays the first starter's
+  # when someone else runs it again. (The engine pushes no work that touches .github/ either:
+  # checkIncoming in engine/src/conductor/isolation.ts.) Only the step that runs the script gets the
+  # login, and the script never hands it on: the agent's Claude Code gets a placeholder and a proxy
+  # on 127.0.0.1 (cloud-proxy.ts). A login that is missing or isn't one line stops the job at once.
+  #
+  # agent-on-main:
+  #   if: >-
+  #     github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+  #     github.actor == github.repository_owner &&
+  #     github.triggering_actor == github.repository_owner
+  #   environment: istack-agents
+  #   runs-on: ubuntu-latest
+  #   timeout-minutes: 40
+  #   steps:
+  #     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  #       with:
+  #         persist-credentials: false
+  #     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+  #       with:
+  #         node-version-file: .node-version
+  #     - uses: ./.github/actions/cloud-machine
+  #       with:
+  #         claude: "true"
+  #     - name: Run the agent
+  #       timeout-minutes: 30
+  #       run: exec /opt/istack/bin/node engine/src/conductor/cloud-job.ts /opt/istack/bin/claude
+  #       env:
+  #         CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+  #         CLOUD_JOB_USER: agent
+  #         CLOUD_JOB_HOME: /home/agent
+  #         CLOUD_JOB_REPO: ${{ github.server_url }}/${{ github.repository }}
+  #         CLOUD_JOB_OUT: ${{ runner.temp }}/cloud-run
+  #     - name: Hand back the sealed work
+  #       if: always()
+  #       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  #       with:
+  #         path: ${{ runner.temp }}/cloud-run/cloud-run-${{ github.run_attempt }}.sealed
+  #         archive: false
+  #         if-no-files-found: ignore
+  #         retention-days: 14
+
+  # The real Claude Code as the agent, against a pretend API, with a made-up login: that it works
+  # behind the login's proxy, in its own sandbox, and that nothing the agent's user runs, in that
+  # sandbox or out of it, finds the login.
+  claude-sandbox:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/cloud-machine
+        with:
+          claude: "true"
+      - name: The login is out of the agent's reach
+        run: exec /opt/istack/bin/node test-support/cloud-login-proof.ts
+
+  # The agent has no login to push with. This tries with the best one a job here has, the job's own
+  # token, and passes only if GitHub refuses it.
+  push-refused:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A push with the job's own token is refused
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export GIT_TERMINAL_PROMPT=0
+          refused() {
+            if git -c credential.helper= "$@" push origin HEAD:refs/heads/cloud-run-refused > said.txt 2>&1
+            then echo "It was pushed."; exit 1; fi
+            cat said.txt
+          }
+          echo "With no login:"
+          refused
+          grep -q "could not read Username" said.txt
+          echo "With the job's own token:"
+          refused -c 'credential.helper=!gh auth git-credential'
+          grep -q "403" said.txt
