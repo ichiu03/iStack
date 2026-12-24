@@ -50,7 +50,7 @@ interface UndoPr {
   isCrossRepository: boolean;
 }
 
-const LABEL = "it takes tests out again, so your tests-approved label is all it still needs";
+const LABEL = "it takes back tests or checks, so your tests-approved label is all it still needs";
 const NOT_EXACT =
   "it changes more than that pull request did, since others changed the same files after it, so it waits for you";
 const NOT_OURS = "its branch has commits iStack didn't make, so it waits for you";
@@ -71,7 +71,7 @@ Main passed its required checks before pull request #${pr} was merged, and fails
 ## How it goes in
 ${
   exact
-    ? "It changes only what that merge changed, checked in git, so iStack merges it once its checks pass. If `test-guard` fails because it takes tests out again, it waits for the `tests-approved` label, which only you add."
+    ? "It changes only what that merge changed, checked in git, so iStack merges it once its checks pass. If `test-guard` fails because it takes back tests or checks, it waits for the `tests-approved` label, which only you add."
     : "It changes more than that merge did, since others changed the same files after it. iStack doesn't merge it: look at it first."
 }
 `;

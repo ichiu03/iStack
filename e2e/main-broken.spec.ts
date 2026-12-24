@@ -7,7 +7,7 @@ import * as checks from "./checks.ts";
 import { BODY, expect, IDS, LOOKS, REPO, type Setup, test } from "./window.ts";
 
 const SAYS =
-  "Pull request #133 broke main. Its undo is pull request #140, not merged yet: it takes tests out again, so your tests-approved label is all it still needs. iStack merges nothing else by itself until main passes again.";
+  "Pull request #133 broke main. Its undo is pull request #140, not merged yet: it takes back tests or checks, so your tests-approved label is all it still needs. iStack merges nothing else by itself until main passes again.";
 
 /** A merge that broke main, its undo open, and not due another look while the test runs. */
 const seed: Setup["seed"] = (store, dir) => {
@@ -17,7 +17,7 @@ const seed: Setup["seed"] = (store, dir) => {
   store.setState(REPO, 33, "merged", now);
   const row = store.mainWatch(REPO, 133);
   if (!row) throw new Error("no row");
-  const why = "it takes tests out again, so your tests-approved label is all it still needs";
+  const why = "it takes back tests or checks, so your tests-approved label is all it still needs";
   store.putWatch({
     ...{ ...row, state: "broke", red: true, why, broke: "", undo_pr: 140 },
     ...{ next_at: new Date(now.getTime() + 3_600_000).toISOString() },
