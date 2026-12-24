@@ -7,6 +7,7 @@ import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Gh } from "../gh.ts";
 import { changedLines } from "./diff.ts";
+import { checkerLine } from "./group.ts";
 import type { Finding, ReviewResult } from "./result.ts";
 
 /** Starts the comment, so the next review finds and edits it instead of adding another. */
@@ -160,6 +161,10 @@ function ranLine({ ran }: ReviewResult): string[] {
   ];
 }
 
+/** What each of a group came to. */
+const groupLines = ({ group }: ReviewResult): string[] =>
+  group ? ["", ...group.checkers.map((one) => `- ${escapeText(checkerLine(one), 400)}`)] : [];
+
 function safetyLine({ safety }: ReviewResult): string[] {
   if (!safety) return [];
   const { status, fact, why } = safety;
@@ -195,6 +200,7 @@ export function renderReview(
     `### iStack review: ${inWords(result)}`,
     metaLine(result, repo, ciRunId),
     ...ranLine(result),
+    ...groupLines(result),
     "",
     escapeText(result.summary, 600),
     "",

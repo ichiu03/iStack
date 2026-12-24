@@ -413,3 +413,19 @@ describe("the done check", () => {
     });
   });
 });
+
+describe("what the fresh agent tried itself", () => {
+  const ran = { commands: 4, dropped: 0 };
+  const tried = async (over: Partial<ReviewResult>) =>
+    (await check(() => {}, ship(over))).criteria.map(({ checked }) => checked);
+
+  it("is told of a line it met, on this very commit, by running it", async () => {
+    expect(await tried({ ran })).toEqual(["engine/test/answer.test.ts", "answer.png"]);
+    expect(await tried({})).toEqual([undefined, undefined]);
+    expect(await tried({ ran, reviewedHead: "b".repeat(40) })).toEqual([undefined, undefined]);
+    const criteria = (["unmet", "unproven"] as const).map((status, at) => ({
+      ...{ id: `C${at + 1}`, status, proof: "Ran it.", why: "It doesn't." },
+    }));
+    expect(await tried({ ran, criteria })).toEqual([undefined, undefined]);
+  });
+});

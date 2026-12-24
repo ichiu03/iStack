@@ -158,25 +158,21 @@ export const CHECK_SCHEMA = object(
 
 const repeated = (ids: string[]) => ids.find((id, at) => ids.indexOf(id) !== at);
 
-/** The first way an answer to a step can't be used, or null: it doesn't fit, or says a thing twice. */
-function problem(schema: Schema, raw: unknown, ids: (raw: never) => string[]): string | null {
-  const [first] = schemaErrors(schema, raw, "answer");
+/** The first way a plan can't be used, or null. In words of its own: a name in it is the check's secret. */
+export function planProblem(raw: unknown): string | null {
+  if (schemaErrors(PLAN_SCHEMA, raw, "answer").length) return "its answer isn't a list of checks";
+  const { checks, files } = raw as CheckPlan;
+  if (!checks.length) return "its answer has no checks";
+  const names = [...checks.map(({ id }) => id), ...files.map(({ name }) => name.toLowerCase())];
+  if (repeated(names)) return "its answer has two checks, or two files, of one name";
+  const has = new Set(files.map(({ name }) => name));
+  return checks.every(({ file }) => has.has(file)) ? null : "a check's program isn't in its answer";
+}
+
+/** The first way the second step's answer can't be used, or null: it doesn't fit, or says a line twice. */
+export function answerProblem(raw: unknown): string | null {
+  const [first] = schemaErrors(CHECK_SCHEMA, raw, "answer");
   if (first) return first;
-  const twice = repeated(ids(raw as never));
+  const twice = repeated((raw as CheckAnswer).criteria.map(({ id }) => id));
   return twice ? `answer has ${twice} twice` : null;
 }
-
-function planGap({ checks, files }: CheckPlan): string | null {
-  if (!checks.length) return "answer has no checks";
-  const lost = checks.find(({ file }) => !files.some(({ name }) => name === file));
-  return lost ? `answer's ${lost.id} is ${lost.file}, which isn't in its files` : null;
-}
-
-export const planProblem = (raw: unknown) =>
-  problem(PLAN_SCHEMA, raw, ({ checks, files }: CheckPlan) => [
-    ...checks.map(({ id }) => id),
-    ...files.map(({ name }) => name.toLowerCase()),
-  ]) ?? planGap(raw as CheckPlan);
-
-export const answerProblem = (raw: unknown) =>
-  problem(CHECK_SCHEMA, raw, ({ criteria }: CheckAnswer) => criteria.map(({ id }) => id));
