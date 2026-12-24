@@ -51,9 +51,9 @@ process calls the engine.
   `cloud-words.ts` (a conversation cut to its words), `needs-mac.ts` (how a ticket says it needs the Mac), `cloud-rows.ts` (the `cloud_runs` and `cloud_refusals` tables), `cloud-run.ts` (GitHub
   asked to start, find, stop and hand over a run), `cloud-job.ts` (the script GitHub runs), `cloud-result.ts`
   and `cloud-seal.ts` (what the two send each other, and its encryption), `brief-again.ts` (the brief of a run that goes on with one, and of a last
-  look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `group.ts` (who gets several fresh agents, and whether they passed), `commit-words.ts` (a run's commit messages, with no mention), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
+  look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `group.ts` (who gets several fresh agents, and whether they passed), `disputes.ts` (whether a PR's description disputes what a check found), `commit-words.ts` (a run's commit messages, with no mention), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
-  `reviews`, `review_pauses`, `review_waits`, `ci_results`, `contested`, `review_costs` and `earlier_reviews` tables), `launch.ts` (a run from
+  `reviews`, `review_pauses`, `review_waits`, `ci_results`, `contested`, `review_costs`, `earlier_reviews` and `failed_heads` tables), `launch.ts` (a run from
   issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
   the watch of those approvals), `start-rows.ts` (their `starts` table), `waits.ts` (the tickets a
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
@@ -1244,7 +1244,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   overwrites a push made meanwhile nor recreates a branch deleted by a merge; then
   `gh pr edit --body-file` updates the body. If the PR merged, closed or moved, nothing is pushed,
   the outcome is `superseded` (not a failure) and the ticket goes back to review. A fix that CI
-  asked for isn't started once CI passes on that commit: the ticket goes back to review.
+  asked for isn't started once CI passes on that commit: the ticket goes back to review. A fix may hand in a
+  dispute and no commit ("The group").
   - The PR's tree was written by an earlier worker, so what the engine does outside the sandbox
     can't trust it: no pre-install when the PR changes a file pnpm reads, adds a link or holds a
     `node_modules` (`unsafeToInstall`), and `AGENTS.md` comes from the default branch.
@@ -1918,17 +1919,28 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   fresh agent:
   - High risk: by its `risk:high` label or by the files its PR changes (`realRisk`, read from GitHub before
     each review and kept, `raiseRisk`), so also a PR whose files GitHub doesn't list whole.
-  - Contested, by what the engine already has, with no model asked. (1) The builder disputes a finding: a line
-    of the PR's description starts with `**Disputed:**`, or close to it (in a list or a quote, the colon
-    outside), and says something, there or on the next line (a fix's brief asks for it). (2) A fresh agent
-    failed this very commit and it is to be checked again as it is, as when the user presses Review again:
-    one more agent's word would only stand against the first one's. CI's failure, a commit that only
-    couldn't be proven, and a check that didn't finish aren't. Noted in `contested`, as the user presses it
-    (`askedAgain`) and before each check, and it stays so.
+  - Contested, by what the engine already has, with no model asked. Noted in `contested`, and it stays so:
+    - The builder disputes a finding: the PR's description has a `**Disputed:**` line, which a fix's brief asks
+      for, or one close to it (`disputes`, `conductor/disputes.ts`: a heading, a list, a table, a dash, no
+      colon), and it says something but that nothing is. A form it wrongly takes for one only asks more
+      agents. Noted (`noteDispute`) from what a fix run hands in, before its push, so a description GitHub
+      doesn't take loses nothing, and at each look at the PR, whatever CI says.
+    - A fresh agent failed this very code, and it is to be checked again as it is (`failedAsIs`): the same
+      commit, as when the user presses Review again; one with no file changed since any it failed, as under
+      an empty commit; or one GitHub can't compare to that. One more agent's word would only stand against
+      the first one's. CI's failure, a commit that only couldn't be proven, and a check that didn't finish
+      aren't such failures. The failed commits are `reviews` rows, and `failed_heads` once another check
+      took their row.
+- A fix run may answer with a dispute and no commit, when one fresh agent failed the code (`mayDispute`): its
+  description goes on the PR, that failure no longer counts, and the group checks the same commit. When the
+  group, or CI, had failed it, the ticket goes to the user instead, so it never goes round. A run that
+  disputes nothing, or left work it didn't commit, failed as before.
 - One agent's `ship` is withdrawn, and the group asked, once the ticket turns high risk or contested after it
   (`stillEnough`): a new label, or a new engine whose rules rate its files higher. So is that of the one that
   looked again, when what it looked at isn't small by the rules now. Looked at once for each engine, commit,
-  label, noted risk and description; while GitHub can't say, or reviews are off, the `ship` stands.
+  label, noted risk and description; while GitHub can't say, or reviews are off, the `ship` stands, but
+  `readiness` merges nothing contested by itself without the group's pass (`inDispute`). Only the review that
+  was looked at is withdrawn, never one another engine finished since.
 - It is one review: one row, one claim, one comment, one verdict. `askGroup` (`review/group.ts`) asks the
   same reviewer from three angles, one after the other: what the ticket asks, trying to break it, and what
   else it touches. Each does the whole of the final check, both steps, in a room of its own, with its angle
@@ -1943,11 +1955,11 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   (signed out, say), twice, nobody else is asked and reviews pause, as for one fresh agent.
 - After a small fix one looks again. Small is all of these (`isSmall`), since the last commit the whole group
   judged, as GitHub's comparison of the two shows it, so several small fixes count together:
-  - at most 3 files and 50 lines, added and removed, tests included;
+  - at most 3 files and 50 lines, added and removed, tests included, and 10,000 characters of diff;
   - no file `.istack/risk.yaml` rates high, however few its lines (`changeRisk`);
   - only files the PR changed when the group judged it, whose names are kept with its result (`group.files`);
   - no renamed file, and none without a diff to count: a picture, any other binary, one too big to show.
-- Else the whole group looks again; also when GitHub can't say, when one of the group had given no answer or
+- Else the whole group looks again; also when one of them failed this very code, when GitHub can't say, when one of the group had given no answer or
   no proof there, when the new commit isn't on top of that one, or when the PR goes into another branch. The
   one that looks at a small fix also gets the problems found before, as it runs the change. What a branch
   brought up to date with its base brings is mostly files the PR didn't change, so the whole group looks.
@@ -1961,8 +1973,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   it cost takes its place at the end; one that never said counts its whole budget. After a crash it counts
   what it had spent and the whole budget of the one that was running, kept as each starts (`review_costs`).
   A group is one of `review.concurrency`.
-- `group.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts` and `pr-waits.ts` (`engine/src/conductor/`)
-  decide who gets it and what counts, so they are protected and high risk, as all of `review/` is.
+- `group.ts`, `disputes.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts` and `pr-waits.ts`
+  (`engine/src/conductor/`) decide who gets it and what counts, so they are protected and high risk, as all of `review/` is.
 - Not proven without a real model: whether the angles find different problems, and how often three agents
   are too strict on a sound change.
 

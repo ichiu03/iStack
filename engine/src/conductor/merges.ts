@@ -18,6 +18,7 @@ import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
 import { CONFLICTS, clashOf, earlierThan, leftBefore } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
+import { inDispute } from "./group.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import { listed } from "./okayed-tests.ts";
 import { type AlwaysAsks, alwaysAsks, FOR_LABEL, guarded, risky } from "./pr-waits.ts";
@@ -212,6 +213,7 @@ export async function readiness(
     [view.headRefOid !== page.pr.head, "new commits arrived while it was checked"],
     withdrawn(stored) ?? withdrawn(facts.github),
     unreviewed(shipped, view.headRefOid, base),
+    inDispute(store, ticket, { body: view.body, ship: shipped }),
     [missed, MISSED],
     [files.length >= MOST_FILES, "it changes more files than GitHub lists, so it waits for you"],
     // Before the label: checking it again moves its head, which the label is for.

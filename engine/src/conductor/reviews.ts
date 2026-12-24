@@ -27,7 +27,7 @@ import { readNames } from "../settings.ts";
 import { NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
-import { groupFor, type Now, stillEnough } from "./group.ts";
+import { groupFor, type Now, noteDispute, stillEnough } from "./group.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { noteHead, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
@@ -388,7 +388,10 @@ export class Reviews {
     if (pr.state !== "OPEN") return this.#settled(ticket, number, pr.state === "MERGED");
     // Noted before a fix run can rewrite the description.
     const said = { tickets: [], body: pr.body, files: [] };
-    this.#withStore((store) => cantBeUndone(store, { repo, pr: number }, said));
+    this.#withStore((store) => {
+      cantBeUndone(store, { repo, pr: number }, said);
+      noteDispute(store, ticket, pr.body);
+    });
     if (ticket.state === "needs_user") return this.#putAway(ticket); // reviewed again only when asked
     const last = await this.#lastReview(ticket, number, head);
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);

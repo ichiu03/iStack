@@ -244,6 +244,8 @@ export class ReviewGithub {
       const files = this.git("ls-tree", "-r", "--name-only", sha).split("\n");
       return { truncated: false, tree: files.map((file) => ({ type: "blob", path: file })) };
     }
+    const [, from, to] = /^compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(path) ?? [];
+    if (from && to) return this.#compared(from, to);
     if (path === `commits/${sha}/status`) {
       return { statuses: [{ context: "test-guard", target_url: "", ...this.guard }] };
     }
@@ -261,12 +263,23 @@ export class ReviewGithub {
           created_at: "2026-12-18T00:00:00Z",
         })),
     };
-    if (path === `git/trees/${sha}?recursive=1`) {
-      const files = this.git("ls-tree", "-r", "--name-only", sha).split("\n");
-      return { truncated: false, tree: files.map((name) => ({ path: name, type: "blob" })) };
-    }
     const list = lists[path.replace("?per_page=100", "")];
     return list && [list()];
+  }
+
+  /** What changed from one commit to another, as GitHub compares the two. */
+  #compared(from: string, to: string) {
+    const [ahead, behind] = [`${from}..${to}`, `${to}..${from}`].map(
+      (range) => this.git("rev-list", "--count", range) !== "0",
+    );
+    const lines = this.git("diff", "--numstat", "--no-renames", `${from}...${to}`).split("\n");
+    const files = lines.filter(Boolean).map((line) => {
+      const [added, removed, filename] = line.split("\t");
+      const changes = Number(added) + Number(removed);
+      return { filename, status: "modified", changes, patch: "@@ -1 +1 @@\n-a\n+b" };
+    });
+    const status = ahead ? (behind ? "diverged" : "ahead") : behind ? "behind" : "identical";
+    return { status, files };
   }
 
   /** What the PR changes, as GitHub lists its files. */
@@ -410,7 +423,7 @@ export async function reviewWorld(options: WorldOptions = {}) {
     git("checkout", "-q", "-B", "author", there ? `origin/${BRANCH}` : "origin/main");
     for (const [name, text] of Object.entries(files)) await writeFile(join(work, name), text);
     git("add", ".");
-    git("commit", "-qm", "a change");
+    git("commit", "-qm", "a change", "--allow-empty");
     git("push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`);
     return github.head;
   };
@@ -568,7 +581,12 @@ export async function openedWorld(answers: unknown[], options: WorldOptions = {}
  * Puts a `claude` on the world's PATH for real fix runs. It waits for the file it answers (write it
  * to let the run go on), commits fix.md and asks for its push with `body`.
  */
-export async function fixClaude(w: World, body: string, held = false): Promise<string> {
+export async function fixClaude(
+  w: World,
+  body: string,
+  held = false,
+  made: "a commit" | "a file" | "nothing" = "a commit",
+): Promise<string> {
   const go = w.file("go");
   if (!held && !existsSync(go)) await writeFile(go, "");
   await writeFile(w.file("fixed-body.md"), body);
@@ -578,8 +596,8 @@ box=
 while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && box=$2; shift; done
 echo started > '${w.file("started")}'
 while [ ! -e '${go}' ]; do sleep 0.05; done
-echo fixed > fix.md
-git add . && git -c user.name=f -c user.email=f@example.com commit -qm 'Fix what the review found'
+${made === "nothing" ? "" : "echo fixed > fix.md"}
+${made === "a commit" ? "git add . && git -c user.name=f -c user.email=f@example.com commit -qm 'Fix what the review found'" : ""}
 cat '${w.file("fixed-body.md")}' > "$box/pr-body.md"
 echo '{"type":"result","subtype":"success","is_error":false,"result":"done","permission_denials":[]}'
 `;

@@ -35,12 +35,12 @@ export async function groupWorld(answers: unknown[], files = RISKY, options: Wor
   const { w, github } = m;
   Object.assign(w.runner.deps, { gh: m.gh });
   github.files = files;
-  /** What GitHub says changed between two commits, by the first; anything else fails as offline does. */
+  /** What GitHub says changed since a commit, where a test wants other than its own git; null for no answer. */
   const since = new Map<string, unknown>();
   github.answer = async (args) => {
-    const from = /\/compare\/([0-9a-f]{40})\.\.\.[0-9a-f]{40}$/.exec(args.at(-1) ?? "")?.[1];
-    if (from && !since.has(from)) throw new Error("dial tcp: no route to host");
-    return from && since.get(from);
+    const from = /\/compare\/([0-9a-f]{40})\.\.\.[0-9a-f]{40}$/.exec(args.at(-1) ?? "")?.[1] ?? "";
+    if (since.get(from) === null) throw new Error("dial tcp: no route to host");
+    return since.get(from);
   };
   /** GitHub doesn't list the pull request's files, until it does again. */
   const offlineFiles = () => {

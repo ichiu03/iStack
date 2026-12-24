@@ -24,6 +24,7 @@ levels:
       - "engine/src/conductor/main-checks.ts"     # says whether main is broken
       - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
       - "engine/src/conductor/group.ts"      # who several fresh agents check, and whether they passed
+      - "engine/src/conductor/disputes.ts"   # whether a builder disputes what a check found
       - "engine/src/conductor/reviews.ts"    # asks for each check, and withdraws one that isn't enough
       - "engine/src/conductor/review-judge.ts"    # runs one check
       - "engine/src/conductor/review-rows.ts"     # keeps every verdict

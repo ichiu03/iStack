@@ -2,6 +2,7 @@
 // risk, a ticket that turns high risk after one agent passed it, a dispute written another way, and what a
 // check that crashed or was asked again counts toward the day.
 import { readFileSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   changed,
@@ -98,6 +99,13 @@ describe("a small fix", FLOW, () => {
     expect(g.seen).toHaveLength(6);
   });
 
+  it("with more than it says in its few lines is looked at by the whole group", async () => {
+    const fix = changed(1, "a.ts");
+    const long = fix.files.map((one) => ({ ...one, patch: `@@ -1 +1 @@\n+${"x".repeat(10_000)}` }));
+    await (await fixed(RISKY, { ...fix, files: long }))();
+    expect(g.seen).toHaveLength(6);
+  });
+
   it("of a file the group saw, which isn't high risk, is still looked at by one", async () => {
     await (await fixed(RISKY, changed(5, "a.ts")))();
     expect(g.seen).toHaveLength(4);
@@ -173,6 +181,70 @@ describe("a ticket that turns high risk after one agent passed it", FLOW, () => 
     await looks();
     labelled("high");
     expect(await restarted()).toEqual([4, true]);
+  });
+
+  /** A small fix that one of the group passed. */
+  async function smallFixPassed() {
+    g = await groupWorld([ship, fail, ship, ship, ship, ship, ship]);
+    const whole = g.w.github.head;
+    g.since.set(whole, changed(5, "a.ts"));
+    await g.fixed();
+    await looks();
+    expect([g.seen.length, passed()]).toEqual([4, true]);
+    return whole;
+  }
+
+  it("is asked of the whole group when a new engine rates what the small fix touched as high", async () => {
+    const whole = await smallFixPassed();
+    g.since.set(whole, changed(5, "engine/src/registry.ts")); // as its newer rules would rate a.ts
+    for (const _ of [1, 2]) expect(await restarted()).toEqual([7, true]);
+  });
+
+  it("is asked of the whole group when another agent had failed the small fix as it is", async () => {
+    await smallFixPassed();
+    const db = new DatabaseSync(g.w.file("conductor.db")); // as an engine before this rule left it
+    const { repo, number } = g.w.key;
+    const row = db.prepare("INSERT INTO failed_heads VALUES (?, ?, ?, 'main')");
+    row.run(repo, number, g.w.github.head);
+    db.close();
+    for (const _ of [1, 2]) expect(await restarted()).toEqual([7, true]);
+  });
+
+  it("is asked of the whole group when what the small fix came on top of no longer counts", async () => {
+    g = await groupWorld([ship, fail, ship, ship, fail, ship, ship, ship, ship, ship]);
+    const first = g.w.github.head;
+    await g.fixed("new.md"); // a file the group didn't see, so all of it looks
+    await looks();
+    const second = g.w.github.head;
+    for (const one of [first, second]) g.since.set(one, changed(5, "a.ts"));
+    await g.fixed();
+    await looks();
+    expect([g.seen.length, passed()]).toEqual([7, true]);
+    change((store) => store.withdrawReview({ ...g.w.key, head: second }));
+    expect((await restarted())[0]).toBeGreaterThan(7);
+  });
+
+  it("keeps the group's pass that came in while a slower engine still looked at the one's", async () => {
+    g = await groupWorld([ship, ship, ship, ship], PLAIN);
+    await looks();
+    g.github.files = RISKY;
+    const { promise: held, resolve: go } = Promise.withResolvers<void>();
+    const { promise: begun, resolve: begins } = Promise.withResolvers<void>();
+    g.github.before = async (args) => {
+      if (!args.at(-1)?.includes("/files")) return;
+      g.github.before = async () => undefined;
+      begins();
+      await held;
+    };
+    const slow = g.w.watch();
+    const looking = slow.poll();
+    await begun;
+    expect(await restarted()).toEqual([4, true]);
+    go();
+    await looking;
+    await slow.idle();
+    await slow.stop();
+    expect([g.seen.length, passed()]).toEqual([4, true]);
   });
 });
 

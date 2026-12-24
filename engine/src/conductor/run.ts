@@ -26,6 +26,7 @@ import { type Conversations, conversationsBeside, conversationsIn } from "./conv
 import { takeDecisions } from "./decision-log.ts";
 import type { KeptLog } from "./decision-rows.ts";
 import type { CloudRoom, Owner } from "./dispatch.ts";
+import { mayDispute, noteDispute } from "./group.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
 import { plainWhy, triesOf } from "./last-try.ts";
@@ -164,6 +165,8 @@ interface Live {
   okayed?: PlanWords;
   /** What that look found, in its agent's words. */
   found?: string;
+  /** A fix run that handed in no commit, only that what the check found isn't a problem. */
+  onlyDisputes?: boolean;
   /** Why a fix run's PR moved on without it (Superseded). */
   superseded?: string;
   started: number;
@@ -351,6 +354,10 @@ export class Runner {
       resumed: (yes) => this.#withStore((s) => s.setResumed(attempt, yes)),
       pushing: (commit) =>
         this.#withStore((s) => s.keepOwnCommit(attempt, commit, attempt.attempt)),
+      describes: (words, with_) => {
+        this.#withStore((s) => noteDispute(s, attempt, words));
+        live.onlyDisputes = with_ === "words";
+      },
       look: live.look,
       undone: this.#withStore((s) => undoneFor(s, attempt)),
       plan: live.plan,
@@ -739,7 +746,10 @@ export class Runner {
     const end = { ...verdict, pr, usd: cost.usd, ended_at };
     const claimed = this.#withStore((store) =>
       store.transaction(() => {
+        const failed = live.onlyDisputes && end.outcome === "pr" && mayDispute(store, attempt);
+        if (failed === null) end.reason = DISPUTED_AGAIN;
         if (!store.endAttempt(keyOf(attempt), end)) return false;
+        if (failed) store.withdrawReview(failed); // checked again as it is, and no failed try
         keepSaid(store, live, { outcome: end.outcome, picked, decisions, saved });
         return true;
       }),
@@ -836,7 +846,7 @@ export class Runner {
     } catch (error) {
       return this.#noPr(live, error);
     }
-    if (pr !== null) await this.#notePushed(live, pr);
+    if (pr !== null && !live.onlyDisputes) await this.#notePushed(live, pr);
     // A fix pushed by an engine that is gone isn't this run's to hand in, but it is on GitHub.
     const scanned = pr ?? this.#pushedFix(live);
     return scanned === null || (await this.#isClean(live, scanned)) ? pr : null;
@@ -1272,6 +1282,10 @@ function builtEnd(
   return pr === null ? noPr(live, why) : { outcome: "pr", reason: why("") };
 }
 
+/** Why a run that only disputes what was found (mayDispute) leaves its ticket with the user. */
+const DISPUTED_AGAIN =
+  "it says that what was found isn't a problem, but the same work already failed its last check, so you decide";
+
 /** Why the user is needed at once after a run that ended so (Next.stops), or null. */
 const stopsBy = ({ reason }: Verdict) =>
   STOPS.find(([pattern]) => pattern.test(reason ?? ""))?.[1] ?? null;
@@ -1335,6 +1349,11 @@ function nextState(
   if (tasteSettles(store, ticket, attempt, end, { input, now })) return false;
   if (end.outcome === "ticket_problem") {
     const says = `attempt ${attempt.attempt} says the ticket is wrong, unclear or impossible`;
+    toUser(store, ticket, `${says}: ${end.reason}`, now);
+    return true;
+  }
+  if (end.outcome === "pr" && end.reason === DISPUTED_AGAIN) {
+    const says = `attempt ${attempt.attempt} changed nothing on PR #${end.pr}`;
     toUser(store, ticket, `${says}: ${end.reason}`, now);
     return true;
   }

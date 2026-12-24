@@ -161,7 +161,7 @@ describe("a review kept as passed that shouldn't be", () => {
 
 describe("the code that says it", () => {
   it.each([
-    ...["group", "reviews", "review-judge", "review-rows", "pr-waits"].map(
+    ...["group", "disputes", "reviews", "review-judge", "review-rows", "pr-waits"].map(
       (name) => `engine/src/conductor/${name}.ts`,
     ),
     "engine/src/review/group.ts",

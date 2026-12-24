@@ -46,6 +46,7 @@ import {
   toolEnv,
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
+import { disputes } from "./disputes.ts";
 import { type Holders, holders } from "./holders.ts";
 import {
   bringSaved,
@@ -58,6 +59,7 @@ import {
   harvest,
   isolatedClone,
   mirrorOf,
+  NoCommits,
   PR_LIMITS,
   packageJson,
   pushIncoming,
@@ -959,39 +961,60 @@ export class ClaudeRun implements WorkerRun {
    * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
    * ancestry, size, secrets); its edit of the skill that proves a change, put on top (skill-edit.ts);
    * `ready`, for a last check; and the push from the mirror. Answers the title it wrote and the file
-   * holding the PR body to send (prBody), recorded beside the log, out of the worker's reach; null
-   * when it asked for nothing.
+   * holding the PR body to send (#toSend); null when it asked for nothing.
    */
   async #pushAsked(ready: (clone: Clone) => Promise<void> = async () => {}) {
     const clone = this.clone;
     const { attempt, deps, log } = this.context;
     if (!clone) throw new Error("it has no clone");
     const env = toolEnv(deps.env);
-    const files = prFiles(attempt.log);
-    const asked = await serial(mirrorOf(deps.isolation, attempt.repo), async () => {
+    return serial(mirrorOf(deps.isolation, attempt.repo), async () => {
       const made = await harvest(clone, attempt, env, deps.fetchMs);
       log(`snapshot: ${made}`);
-      const body = await readOutboxFile(files.body, PR_LIMITS.body);
-      if (body === null) return null;
-      const title = (await readOutboxFile(files.title, PR_LIMITS.title)) ?? "";
-      const secret = findSecret(`${title}\n${body}`);
-      if (secret)
-        throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
+      const words = await this.#words();
+      if (words === null) return null;
       const skill = await this.#toPush(clone, made);
       const { tip } = skill;
       await ready(clone);
       await this.#noteStart({ pushed: tip });
       this.context.pushing?.(tip);
+      if (attempt.fix_pr) this.context.describes?.(words.body, "commits");
       await github(pushIncoming(clone, attempt, tip, env));
-      const words = publicText(body, clone.dir);
-      const { repo, number } = attempt;
-      const sent = withSkillNote(words, skill, (own) => prBody(own, repo, number));
-      return { title: publicText(title, clone.dir), body: sent };
+      return { title: words.title, sent: await this.#toSend(words.body, skill) };
     });
-    if (!asked) return null;
-    const sent = attempt.log.replace(/\.log$/, ".pr-body.md");
-    await writeFile(sent, asked.body, { mode: 0o600 });
-    return { title: asked.title, sent };
+  }
+
+  /** The PR's title and body it wrote in its outbox, read untrusted; null when it asked for nothing. */
+  async #words(): Promise<{ title: string; body: string } | null> {
+    const { attempt } = this.context;
+    const files = prFiles(attempt.log);
+    const body = await readOutboxFile(files.body, PR_LIMITS.body);
+    if (body === null) return null;
+    const title = (await readOutboxFile(files.title, PR_LIMITS.title)) ?? "";
+    const secret = findSecret(`${title}\n${body}`);
+    if (secret) throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
+    const dir = this.clone?.dir ?? "";
+    return { title: publicText(title, dir), body: publicText(body, dir) };
+  }
+
+  /** The file holding the PR body to send (prBody), beside the log, out of the worker's reach. */
+  async #toSend(words: string, skill?: SkillEdit): Promise<string> {
+    const { log, repo, number } = this.context.attempt;
+    const own = (body: string) => prBody(body, repo, number);
+    const sent = log.replace(/\.log$/, ".pr-body.md");
+    await writeFile(sent, skill ? withSkillNote(words, skill, own) : own(words), { mode: 0o600 });
+    return sent;
+  }
+
+  /**
+   * The body of a fix run that made nothing, as it disputes what the check found: null for any other,
+   * one that forgot to commit what it made too.
+   */
+  async #onlyDisputes(): Promise<string | null> {
+    const { fix } = this.context;
+    const words = fix && "review" in fix ? await this.#words() : null;
+    if (!words || !disputes(words.body) || (await this.save())) return null;
+    return words.body;
   }
 
   /** Opens the PR the run asked for: `gh pr create` with its title and body. No labels, ever. */
@@ -1008,7 +1031,8 @@ export class ClaudeRun implements WorkerRun {
   }
 
   /**
-   * Pushes a fix run's commits onto its PR's branch, then updates the PR's body. Throws Superseded,
+   * Pushes a fix run's commits onto its PR's branch, then updates the PR's body: only that for a run whose
+   * answer is a dispute (#onlyDisputes). Throws Superseded,
    * with nothing pushed, when the PR is no longer open at the commit the run started from: asked
    * of GitHub just before the push, and again if the push is refused (pushIncoming's lease).
    */
@@ -1025,11 +1049,21 @@ export class ClaudeRun implements WorkerRun {
       if (moved) throw new Superseded(`PR #${pr} ${moved} while it ran, so nothing was pushed`);
     };
     const asked = await this.#pushAsked(still).catch(async (error) => {
+      const words = error instanceof NoCommits ? await this.#onlyDisputes() : null;
+      if (words !== null && this.clone) {
+        await still(this.clone);
+        this.context.describes?.(words, "words");
+        return { sent: await this.#toSend(words), words };
+      }
       const moved = this.clone && (await still(this.clone).catch((one) => one));
       throw moved instanceof Superseded ? moved : error;
     });
     if (!asked) return null;
-    log(`pushed its fixes to PR #${pr}`);
+    log(
+      "words" in asked
+        ? `it changed nothing, and disputes what the check of PR #${pr} found`
+        : `pushed its fixes to PR #${pr}`,
+    );
     // The fixes are up already: a body that can't be updated is no reason to fail the run.
     await gh(["pr", "edit", String(pr), "--body-file", asked.sent]).catch((error) =>
       log(`couldn't update PR #${pr}'s body: ${message(error)}`),

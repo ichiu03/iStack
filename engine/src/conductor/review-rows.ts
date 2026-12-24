@@ -77,7 +77,8 @@ export const REVIEW_BASE = "ALTER TABLE reviews ADD COLUMN base TEXT";
 /**
  * Made when missing as a store is opened: the tickets whose check is contested, and why (group.ts); what a
  * running review will have cost at most once the agent that runs now ends; and what the earlier reviews of
- * a commit that is reviewed again came to, by when each started: its row's dollars hold those too.
+ * a commit that is reviewed again came to, by when each started: its row's dollars hold those too; and the
+ * commits a fresh agent failed whose review is no longer in `reviews`, as one after it took its row.
  */
 export const GROUP_TABLES = `CREATE TABLE IF NOT EXISTS contested (
     repo TEXT NOT NULL,
@@ -99,6 +100,13 @@ export const GROUP_TABLES = `CREATE TABLE IF NOT EXISTS contested (
     head TEXT NOT NULL,
     usd REAL NOT NULL,
     started_at TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS failed_heads (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    base TEXT,
+    PRIMARY KEY (repo, number, head)
   ) STRICT`;
 
 /** What a `reviews` row's dollars hold of the reviews before its last one. */
@@ -172,6 +180,11 @@ export interface ReviewStore {
   /** Keeps why the ticket's check is contested; the first reason stands. */
   contest(key: TicketKey, why: string): void;
   contested(repo: string, number: number): string | null;
+  /**
+   * The commits a fresh agent failed, counted or not, as a change to `base`, or to a branch the store didn't
+   * keep yet. CI's failures aren't among them.
+   */
+  failedHeads(repo: string, number: number, base: string): string[];
   /** This head's review, whatever became of it. */
   review(key: ReviewKey): Review | undefined;
   /** Every review that hasn't ended, in any repo. */
@@ -212,8 +225,11 @@ export interface ReviewStore {
    * requeued or sent back.
    */
   clashes(repo: string, number: number): number[];
-  /** Stops counting this head's review: its verdict no longer stands, nor is it a fix round. */
-  withdrawReview(key: ReviewKey): void;
+  /**
+   * Stops counting this head's review: its verdict no longer stands, nor is it a fix round. With `started_at`,
+   * only while it is still that review, and not one that was asked since.
+   */
+  withdrawReview(key: ReviewKey & { started_at?: string }): void;
   /** Stops counting every review of the ticket, failures included: the user asked for that. */
   forgetReviews(repo: string, number: number): void;
   /** Why the repo's automatic reviews are paused, or undefined when they aren't. */
@@ -301,6 +317,16 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     `INSERT INTO earlier_reviews SELECT repo, number, head, usd - ${EARLIER}, started_at
       FROM reviews ${at}`,
   );
+  const failedOne = `FROM reviews ${at} AND verdict = 'fix' AND adapter <> 'ci'`;
+  const keepFailed = db.prepare(
+    `INSERT OR REPLACE INTO failed_heads SELECT repo, number, head, base ${failedOne}`,
+  );
+  const failed = db.prepare(
+    `SELECT head FROM (SELECT head, base FROM reviews
+        WHERE ${ticket} AND verdict = 'fix' AND adapter <> 'ci'
+      UNION SELECT head, base FROM failed_heads WHERE ${ticket})
+      WHERE base IS NULL OR base = :base`,
+  );
   const end = db.prepare(
     `UPDATE reviews SET verdict = :verdict, result = :result, comment = :comment,
       adapter = :adapter, ${cost}, ended_at = :ended_at ${mine}`,
@@ -312,7 +338,9 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const ran = db.prepare(
     `UPDATE reviews SET pid = :pid, pid_started = :started ${at} AND ended_at IS NULL`,
   );
-  const withdraw = db.prepare(`UPDATE reviews SET counted = 0 ${at}`);
+  const withdraw = db.prepare(
+    `UPDATE reviews SET counted = 0 ${at} AND started_at = coalesce(:started_at, started_at)`,
+  );
   const forget = db.prepare(
     `UPDATE reviews SET counted = 0, failures = 0, stops = 0 WHERE ${ticket}`,
   );
@@ -360,10 +388,13 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       latest.all({ repo, number }).flatMap((row) => asReview(row) ?? []),
     contest: ({ repo, number }, reason) => contest.run({ repo, number, why: reason }),
     contested: (repo, number) => why(isContested.get({ repo, number })) ?? null,
+    failedHeads: (repo, number, base) =>
+      (failed.all({ repo, number, base }) as { head: string }[]).map(({ head }) => head),
     review: (of) => asReview(one.get(key(of))),
     openReviews: () => open.all().flatMap((row) => asReview(row) ?? []),
     startReview(review, charge) {
       keepEarlier.run(key(review));
+      keepFailed.run(key(review));
       dropCost.run(key(review));
       start.run({ ...review, base: review.base ?? null, charge });
     },
@@ -391,7 +422,7 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       })),
     clashes: (repo, number) =>
       (clashes.all({ repo, number }) as { attempt: number }[]).map(({ attempt }) => attempt),
-    withdrawReview: (of) => withdraw.run(key(of)),
+    withdrawReview: (of) => withdraw.run({ ...key(of), started_at: of.started_at ?? null }),
     forgetReviews: (repo, number) => forget.run({ repo, number }),
     reviewPause: (repo) => why(pause.get({ repo })),
     reviewsPausedAt: (repo) =>
