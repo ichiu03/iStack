@@ -148,20 +148,23 @@ function unlinked(text: string): string {
   return kept + text.slice(at);
 }
 
-/**
- * A web address, which stays whole, as GitHub sees no mention in one; or what it may read as the start
- * of a mention: an `@`, written out or as HTML does, that is in no address and isn't broken already.
- */
-const MENTION =
-  /(?<![^\s*_~(<"'])https?:\/\/[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})+[/:?#][^\s<>)]*|(?<![a-z0-9])(?:@|&(?:commat|#0{0,9}64|#x0{0,9}40);)(?![\s\u200b]|$)/gi;
+/** Where GitHub sees no mention, and which so stay whole: a web address, a link's own, a bot's email. */
+const NO_MENTION = [
+  "(?<![^\\s*_~(<\"'])(?:https?:\\/\\/|www\\.)[a-z0-9-]{1,63}(?:\\.[a-z0-9-]{1,63})+[/:?#][^\\s<>)|`]*",
+  "(?<=\\[[^\\[\\]\\n]{0,200}\\]\\()[^\\s()<>]+(?=\\))",
+  "\\[bot\\]@[a-z0-9-]+\\.[a-z0-9]",
+];
+/** What it may read as the start of one: an `@`, written out or as HTML does, in no address and not broken yet. */
+const AT = "(?<![a-z0-9])(?:@|&(?:commat|#0{0,9}64|#x0{0,9}40);)(?![\\s\\u200b]|$)";
+const MENTION = new RegExp(`${NO_MENTION.join("|")}|(${AT})`, "gi");
 
 /**
  * The text with a zero-width space after each such `@`, so nobody is messaged. `shown` is the same
  * text with what GitHub sees no mention in hidden.
  */
 export const unmentioned = (text: string, shown = text): string =>
-  text.replace(MENTION, (found, at: number) =>
-    /^http/i.test(found) || !shown.startsWith(found, at) ? found : `${found}\u200b`,
+  text.replace(MENTION, (found, mention: string | undefined, at: number) =>
+    mention && shown.startsWith(found, at) ? `${found}\u200b` : found,
   );
 
 /** The same, but for what stands in code. */

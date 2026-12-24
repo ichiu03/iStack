@@ -279,6 +279,27 @@ describe("a change that can't be undone", () => {
     ["messages other people", 'fetch("https://api.telegram.org/bot1/sendMessage")'],
     ["messages other people", "await octokit.rest.issues.createComment({ body })"],
     ["messages other people", 'gh pr review 7 --comment --body "done"'],
+    ["deletes data", "DELETE FROM `users`;"],
+    ["deletes data", "DELETE FROM users -- all"],
+    ["deletes data", "TRUNCATE users;"],
+    ["deletes data", 'await rm("/var/lib/app", { recursive: true });'],
+    ["deletes data", "rm -rf -- /var/lib/app"],
+    ["deletes data", "kubectl -n prod delete pod x"],
+    ["deletes data", "git push -d origin release"],
+    ["deletes data", "git push origin :release"],
+    ["force-pushes", "git push origin +$BRANCH"],
+    ["force-pushes", "git push -qf origin main"],
+    ["deploys or publishes", "pnpm -r publish"],
+    ["deploys or publishes", "pnpm --filter app publish"],
+    ["deploys or publishes", "npm run publish"],
+    ["deploys or publishes", "kubectl -n prod apply -f x.yaml"],
+    ["deploys or publishes", "terraform -chdir=infra apply"],
+    ["deploys or publishes", "docker compose push"],
+    ["deploys or publishes", "electron-builder --publish always"],
+    ["deploys or publishes", "      - uses: actions/deploy-pages@v4"],
+    ["messages other people", "gh issue create --title x"],
+    ["messages other people", "gh api repos/o/r/issues/1/comments -f body=x"],
+    ["messages other people", "await resend.emails.send(mail)"],
   ])("is one whose new lines do it: %s, %s", (act, line) => {
     expect(adds(line)).toBe(`scripts/a.sh ${act}`);
     // Not when the line goes, or stands in prose or a test.
@@ -307,9 +328,25 @@ describe("a change that can't be undone", () => {
     expect(patched(...lines)).toBe(`a.ts ${act}`);
   });
 
+  it.each([
+    ["deletes data", "// DROP TABLE users", "db.exec('DROP TABLE users')"],
+    ["deletes data", "DROP TABLE tmp_a;", "DROP TABLE users;"],
+    ["deletes data", "DELETE FROM cache;", "DELETE FROM users;"],
+    ["force-pushes", "git push --force origin my-feature", "git push --force origin main"],
+    ["deploys or publishes", "npm publish --dry-run", "npm publish"],
+    ["deploys or publishes", "docker push reg/app:pr-1", "npm publish"],
+  ])("is one put in the place of another: %s, %s, %s", (act, old, line) => {
+    expect(patched(`-${old}`, `+${line}`)).toBe(`a.ts ${act}`);
+  });
+
+  it("is judged part by part, so one that moves to another place counts", () => {
+    const patch = ["-git push --force", "@@ -9 +9 @@", "+git push --force"];
+    expect(patched(...patch)).toBe("a.ts force-pushes");
+  });
+
   it("isn't one that was there before, though a line near it changes", () => {
     expect(patched(" git push --force", "-echo a", "+echo b")).toBeNull();
-    expect(patched("-git push --force # a", "+git push --force # b")).toBeNull();
+    expect(patched("-  git push --force", "+    git push --force")).toBeNull();
     expect(patched(" db.exec(`DELETE FROM users", "-  WHERE a = 1", "+  WHERE b = 1", " `)")).toBe(
       null,
     );
@@ -327,6 +364,15 @@ describe("a change that can't be undone", () => {
       "await prisma.user.deleteMany({ where: { id } });",
       'const act = kind === "publish" ? "npm" : "none";',
       "git push -u origin feature",
+      "RUN apt-get install -y git && rm -rf /var/lib/apt/lists/*",
+      "rm -rf ~/.cache/pip /var/tmp/x",
+      'args.push("--delete");',
+      'routes.push("/a", ":main");',
+      "list.push(x, +y);",
+      'const words = ["CREATE", "DROP", "TABLE"];',
+      'const words = ["npm", "deploy", "docs"];',
+      "gh api repos/o/r/issues/1/comments --jq length",
+      "DELETE FROM `users` WHERE id = 1;",
     ];
     for (const line of ordinary) expect(adds(line, "a.ts"), line).toBeNull();
   });
@@ -348,6 +394,7 @@ describe("a change that can't be undone", () => {
     const long = "push delete from a truncate vercel -".repeat(20_000);
     const start = performance.now();
     adds(long, "a.ts");
+    adds('git push npm -r x rm("/a", gh api kubectl -n '.repeat(20_000), "a.ts");
     judge({ body: `${"\n".repeat(60_000)}${"door ".repeat(10_000)}` });
     expect(performance.now() - start).toBeLessThan(5_000);
   });

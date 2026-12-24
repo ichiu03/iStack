@@ -405,6 +405,29 @@ describe("a run's commits", () => {
   );
 
   it(
+    "keep every other byte of a message that isn't UTF-8, and no signature of what it was",
+    async () => {
+      const { machine, origin } = run;
+      await commitFiles(machine, [["a.md", "one\n"]]);
+      const lines = gitIn(machine, "cat-file", "commit", "HEAD").split("\n");
+      const head = lines
+        .filter((line) => /^(?:tree|parent|author|committer) /.test(line))
+        .join("\n");
+      const old = `${head}\nencoding ISO-8859-1\ngpgsig -----BEGIN\n a\n -----END\n\ncaf\xe9 @a\n`;
+      const write = ["-C", machine, "hash-object", "-t", "commit", "-w", "--stdin"];
+      const input = Buffer.from(old, "latin1");
+      const tip = execFileSync("git", write, { input, encoding: "utf8" }).trim();
+      gitIn(machine, "reset", "-q", "--hard", tip);
+      const pushed = await push(await made({ "b.md": "two\n" }));
+      const raw = execFileSync("git", ["-C", origin, "cat-file", "commit", `${pushed}~1`]);
+      expect(raw.toString("latin1")).toBe(
+        `${head}\nencoding ISO-8859-1\n\ncaf\xe9 @\xe2\x80\x8ba\n`,
+      );
+    },
+    GIT_HEAVY,
+  );
+
+  it(
     "are refused, with nothing pushed, when a secret is in them or in the PR's words",
     async () => {
       const result = await made({ "notes.md": `${token}\n`, "a.md": "one\n" });

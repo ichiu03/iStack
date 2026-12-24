@@ -1650,8 +1650,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - A change that can't be undone waits for the user whatever its risk ("What always asks the user").
   `cantBeUndone` (`risk.ts`) goes by the `**Door:**` line
   of the ticket (as approved, or as it is now) or of the PR's description, and by what each part of a
-  changed file, with the lines around it, does more often than before: delete data, deploy or publish,
-  force-push, or message other people. So an act spread over lines counts, and one that loses its `WHERE`.
+  changed file, with the lines around it, does that it didn't, word for word: delete data, deploy or publish,
+  force-push, or message other people. So an act spread over lines counts, one that loses its `WHERE`, and
+  one put in the place of another.
   Those are patterns for the plain cases, not a proof; prose and tests are left out. Reading Door errs to one-way:
   a line with the word that says one-way or irreversible anywhere, or an answer to `Door:` that isn't
   plainly two-way. "Two-way, not one-way" and `BUILDER_RULES`' unmade choice don't count. The first
@@ -1707,7 +1708,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   zero-width space after its `@`.
 - The brief (`forTheUser`, `brief.ts`) has the agent finish the rest and leave that part in `drafts.md` as
   `## Needs your yes: <what>`, with its criterion inconclusive in the PR. Work that is itself such an act
-  is built, never run, and marked one-way in the PR. Only a ticket of which nothing stands without that
+  is built, never run, and marked one-way in the PR. Such a draft is kept in `spotted` like the others, cleaned
+  as they are; until a screen shows those, the user reads of that part in the PR. Only a ticket of which nothing stands without that
   part is one the agent says can't be done.
 
 ## Catch-up report

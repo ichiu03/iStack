@@ -370,10 +370,14 @@ describe("the brief", () => {
       "Finish the rest, so that it stands and passes without that part.",
       "drafts.md` as `## Needs your yes: <what>`",
       "mark its criterion inconclusive",
+      "that is no reason to stop, whatever AGENTS.md says of such acts",
       "Only a ticket of which nothing stands without that part is impossible",
     ])
       expect(part).toContain(said);
     expect(brief).not.toContain("it is impossible as written");
+    expect(brief.replace(/\s+/g, " ")).toContain(
+      "If nothing of the ticket can be done without it,",
+    );
   });
 
   it("is kept by: the rest goes out as a pull request, and that part waits as a draft", async () => {

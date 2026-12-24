@@ -197,73 +197,132 @@ const HARMLESS = [
 ];
 const harmless = (path: string) => HARMLESS.some((one) => one.test(path));
 
+/** A command and what it does, with the options that may stand between: `kubectl -n prod delete`. */
+const command = (names: string, does: string) =>
+  `\\b(?:${names})(?:\\s{1,9}-[^\\s;|&]{1,80}(?:\\s{1,9}[\\w./@*]{1,80})?){0,3}\\s{1,9}(?:${does})\\b`;
+const act = (kind: string, ...patterns: string[]): [string, RegExp] => [
+  kind,
+  new RegExp(patterns.join("|"), "g"),
+];
+/** The home folder or a whole path of the machine, but what is only temporary or kept to be quick. */
+const MACHINE_PATH =
+  "(?:(?:~|\\$\\{?HOME\\}?)(?!\\/\\.cache\\b)|\\/(?!(?:private\\/)?(?:tmp|var\\/(?:tmp|cache|lib\\/apt))\\b))";
+const DELETES = "deletes data";
+
 /**
  * What a change's lines do that can't be undone, by the four kinds that always ask the user
  * (docs/plans/istack-plus-pstack.md). A net for the plain cases, not a proof: the PR's and the
  * ticket's Door lines are for the rest. Every gap is bounded, as a line may be very long.
  */
 const FINAL: [string, RegExp][] = [
-  [
-    "deletes data",
-    /\b(?:drop\s{1,9}(?:table|database|schema|column)|truncate\s{1,9}table|dropDatabase|terraform\s{1,9}destroy|kubectl\s{1,9}delete|aws\s{1,9}s3\s{1,9}r[bm]|gsutil\s(?:-\w{1,9}\s)?r[bm]|dropdb|flush(?:all|db)|drop_?(?:table|column|collection|schema)(?=["'`]?\s?\()|gh\s{1,9}repo\s{1,9}delete)\b/gi,
-  ],
-  // Every row: one with a condition, on the next line too, is ordinary work.
-  [
-    "deletes data",
-    /\bdelete\s{1,9}from\s{1,9}[\w."]{1,100}(?:\s{0,9}(?:[;`')]|"\s{0,9}[;,)]|$)|\s?\n(?!\s{0,9}(?:where|using)\b))/gi,
-  ],
-  ["deletes data", /\bdeleteMany\(\s{0,9}(?:\{\s{0,9}\}\s{0,9})?\)/g],
-  [
-    "deletes data",
-    /\bprisma\s.{0,60}(?:migrate\s{1,9}reset|--force-reset|--accept-data-loss)|\bmigrate\s{1,9}reset\b/g,
-  ],
-  // The home folder or a whole path of the machine, but a temp one.
-  [
-    "deletes data",
-    /\brm\s{1,9}-\w{0,9}r\w{0,9}\s{1,9}(?:-\w{1,9}\s{1,9})?["']?(?:~|\$\{?HOME\b|\/(?!(?:private\/)?tmp\b))/g,
-  ],
-  ["deletes data", /\bpush\b.{0,200}(?:--delete\b|["'\s]:(?:refs\/|main\b|master\b))/g],
-  [
+  act(
+    DELETES,
+    command("terraform", "destroy"),
+    command("kubectl", "delete"),
+    command("aws", "s3\\s{1,9}r[bm]"),
+    command("gsutil", "r[bm]"),
+    command("gh", "repo\\s{1,9}delete"),
+    command("prisma", "migrate\\s{1,9}reset"),
+    "\\bdropDatabase\\b|\\bdropdb\\b|\\b(?:flushall|flushdb|FLUSHALL|FLUSHDB)\\b",
+    "\\bdrop_?(?:[Tt]able|[Cc]olumn|[Cc]ollection|[Ss]chema)[\"'`]?\\s?\\(",
+    "\\bdeleteMany\\(\\s{0,9}(?:\\{\\s{0,9}\\}\\s{0,9})?\\)",
+    "--force-reset\\b|--accept-data-loss\\b",
+    `\\brm\\s{1,9}-\\w{0,9}[rR]\\w{0,9}\\s{1,9}(?:-{1,2}\\w{0,20}\\s{1,9})?["']?${MACHINE_PATH}`,
+    `\\brm(?:Sync)?\\(\\s{0,9}["'\`]${MACHINE_PATH}.{0,200}\\brecursive\\b`,
+    "\\bgit\\b.{0,60}\\bpush\\b.{0,200}(?:[\"'\\s](?:--delete|-d)\\b|[\"'\\s]:[\\w$])",
+  ),
+  act(
     "deploys or publishes",
-    /\b(?:(?:npm|pnpm|yarn|cargo|poetry|changeset)\s{1,9}publish|(?:npm|pnpm|yarn)\s{1,9}(?:run\s{1,9})?deploy|(?:vercel|netlify|wrangler|fly|flyctl|firebase|railway|serverless|cdk|gcloud)\s(?:.{0,60}\s)?deploy|vercel\s.{0,60}--prod|terraform\s{1,9}apply|pulumi\s{1,9}up|kubectl\s{1,9}apply|helm\s{1,9}(?:install|upgrade)|docker\s{1,9}push|twine\s{1,9}upload|gem\s{1,9}push|gh\s{1,9}release\s{1,9}create|gh\s{1,9}workflow\s{1,9}run)\b/g,
-  ],
-  [
+    command("npm|pnpm|yarn|cargo|poetry|changeset", "(?:run\\s{1,9})?publish"),
+    command("npm|pnpm|yarn", "run\\s{1,9}deploy"),
+    "\\b(?:pnpm|yarn)\\s{1,9}deploy\\b",
+    "\\b(?:vercel|netlify|wrangler|fly|flyctl|firebase|railway|serverless|cdk|gcloud)\\s(?:.{0,60}\\s)?deploy\\b",
+    "\\bvercel\\s.{0,60}--prod\\b|\\s--publish\\s{1,9}always\\b",
+    command("terraform", "apply"),
+    command("pulumi", "up"),
+    command("kubectl", "apply"),
+    command("helm", "install|upgrade"),
+    command("docker", "(?:compose\\s{1,9})?push"),
+    command("twine", "upload"),
+    command("gem", "push"),
+    command("gh", "(?:release\\s{1,9}create|workflow\\s{1,9}run)"),
+    "\\buses:\\s{0,9}[\\w./-]{0,80}(?:deploy|publish|gh-release)",
+  ),
+  act(
     "force-pushes",
-    /\bpush\b.{0,200}(?:--force\b|--mirror\b|["'\s]-(?:u?f|fu)(?:["'\s]|$)|["'\s]\+(?:refs\/|HEAD\b|main\b|master\b))/gm,
-  ],
-  [
+    "\\bpush\\b.{0,200}(?:--force\\b|--mirror\\b|[\"'\\s]-f(?:[\"'\\s]|$))",
+    "\\bgit\\b.{0,60}\\bpush\\b.{0,200}[\"'\\s](?:-[a-z]{0,3}f[a-z]{0,3}(?=[\"'\\s]|$)|\\+[\\w$])",
+  ),
+  act(
     "messages other people",
-    /\b(?:hooks\.slack\.com|chat\.postMessage|discord(?:app)?\.com\/api\/webhooks|api\.telegram\.org|api\.(?:sendgrid|mailgun|twilio|postmarkapp|resend)\.com|sendMail|SendEmailCommand|smtplib|gh\s{1,9}(?:issue|pr)\s{1,9}(?:comment|review)|issues\.createComment)\b/g,
-  ],
+    "\\b(?:hooks\\.slack\\.com|chat\\.postMessage|discord(?:app)?\\.com\\/api\\/webhooks|api\\.telegram\\.org)\\b",
+    "\\bapi\\.(?:sendgrid|mailgun|twilio|postmarkapp|resend)\\.com\\b",
+    "\\b(?:sendMail|SendEmailCommand|smtplib|issues\\.createComment)\\b|\\b(?:emails|sgMail|mailer)\\.send\\(",
+    command("gh", "(?:issue|pr)\\s{1,9}(?:comment|review)|issue\\s{1,9}create"),
+    "\\bgh\\s{1,9}api\\s.{0,200}\\/comments\\b.{0,100}\\s(?:-[fFX]|--(?:input|method|field|raw-field))\\b",
+  ),
+];
+/** The same for SQL, in any case; `ROWS` is every row: a condition, on the next line too, is ordinary work. */
+const ROWS =
+  '\\bdelete\\s{1,9}from\\s{1,9}["`[]?[\\w.$]{1,100}["`\\]]?(?:\\s{0,9}(?:[;\')]|--|$)|["`]\\s{0,9}[;,)]|\\s?\\n(?!\\s{0,9}(?:\\+\\s{0,9}["\'`]\\s{0,9})?(?:where|using)\\b))';
+const FINAL_SQL = [
+  new RegExp(ROWS, "gi"),
+  /\bdrop\s{1,9}(?:table|database|schema|column)\b|\btruncate\s{1,9}table\b/gi,
+  /\bTRUNCATE\s{1,9}["`]?[\w.]{1,100}["`]?\s{0,9}(?:;|$)/gm,
 ];
 
-/**
- * Lines as one text, a shell's wrapped line in one piece, then again with a command's words in a list
- * (`"git", ["push"`) as they would be typed.
- */
-function asText(lines: string[]): string {
-  const text = lines
-    .map((line) => line.slice(1).replace(/\s{2,}/g, " "))
+/** Lines as one text, a shell's wrapped line in one piece. */
+const joined = (lines: string[]) =>
+  lines
+    .map((line) => line.slice(1).replace(/\s+/g, " "))
     .join("\n")
     .replace(/ ?\\\n ?/g, " ");
-  return `${text}\n\n${text.replace(/["'`] ?, ?\n? ?(?:\[ ?\n? ?)?["'`]/g, " ")}`;
+/** The same with a command's words in a list (`"git", ["push"`) as they would be typed. */
+const typed = (text: string) => text.replace(/["'`] ?, ?\n? ?(?:\[ ?\n? ?)?["'`]/g, " ");
+
+/** Each such act in the lines: its kind, and with it what is around it on its line. */
+function finalActs(lines: string[]): [kind: string, words: string][] {
+  const text = joined(lines);
+  const find = (kind: string, pattern: RegExp, where: string) =>
+    Array.from(where.matchAll(pattern), ({ 0: found, index }): [string, string] => {
+      const [before = ""] = /[^\n]*$/.exec(where.slice(Math.max(0, index - 200), index)) ?? [];
+      const end = index + found.length;
+      const [after = ""] = /^[^\n]*/.exec(where.slice(end, end + 200)) ?? [];
+      return [kind, `${before}${found}${after}`.trim()];
+    });
+  const commands = `${text}\n\n${typed(text)}`;
+  return [
+    ...FINAL_SQL.flatMap((pattern) => find(DELETES, pattern, text)),
+    ...FINAL.flatMap(([kind, pattern]) => find(kind, pattern, commands)),
+  ];
 }
 
 /**
- * What a file's change does that can't be undone, or null: by what each part of it, with the lines
- * around, says more often than before. So also an act spread over lines, or whose condition goes.
+ * What a part of a change, with the lines around it, does that can't be undone, or null: an act it has
+ * and hadn't, word for word. So also one spread over lines, one that loses its condition, and one in
+ * place of another.
  */
-function finalAct({ filename, patch }: ChangedFile): string | null {
-  if (!patch || harmless(filename)) return null;
-  for (const part of patch.split(/^@@.*$/m)) {
-    const lines = part.split("\n").filter((line) => /^[-+ ]/.test(line));
-    const now = asText(lines.filter((line) => !line.startsWith("-")));
-    const before = asText(lines.filter((line) => !line.startsWith("+")));
-    const times = (text: string, act: RegExp) => text.match(act)?.length ?? 0;
-    const act = FINAL.find(([, pattern]) => times(now, pattern) > times(before, pattern))?.[0];
-    if (act) return `${named(filename)} ${act}`;
+function newAct(part: string): string | null {
+  const lines = part.split("\n").filter((line) => /^[-+ ]/.test(line));
+  const had = new Map<string, number>();
+  for (const one of finalActs(lines.filter((line) => !line.startsWith("+"))))
+    had.set(String(one), (had.get(String(one)) ?? 0) + 1);
+  for (const one of finalActs(lines.filter((line) => !line.startsWith("-")))) {
+    const left = had.get(String(one)) ?? 0;
+    if (!left) return one[0];
+    had.set(String(one), left - 1);
   }
   return null;
+}
+
+/** What a file's change does that can't be undone, or null. */
+function finalAct({ filename, patch }: ChangedFile): string | null {
+  if (!patch || harmless(filename)) return null;
+  const found = patch
+    .split(/^@@.*$/m)
+    .map(newAct)
+    .find(Boolean);
+  return found ? `${named(filename)} ${found}` : null;
 }
 
 /** What may stand between the words of "one-way", or nothing. */
