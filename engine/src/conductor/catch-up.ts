@@ -982,7 +982,7 @@ function roughs({ store, board, since, until }: Pick<Lately, "store" | "board" |
 }
 
 type Since = { since: string | null };
-type Parts = Now & Pick<CatchUp, "merged" | "shipped" | "rough">;
+type Parts = Now & Pick<CatchUp, "merged" | "shipped" | "rough" | "planted_missed">;
 
 /** What happened in a report's period besides what its lists show. */
 interface Period {
@@ -1037,7 +1037,13 @@ function counted(parts: Parts, usd: number, { empty, first, paused }: Period) {
     const nothing = first ? "Nothing has happened yet" : "Nothing happened since your last report";
     return `${[nothing, ...waits, ...going].join("; ")}.`;
   }
+  const { planted_missed: missed = [] } = parts;
   const happened = [
+    ...count(
+      missed.length,
+      "test mistake got past the final check",
+      "test mistakes got past the final check",
+    ),
     ...count(parts.merged.length, "merged by iStack", "merged by iStack"),
     ...count(parts.shipped.length, "merged by you", "merged by you"),
     ...count(parts.ready.length, "ready to try", "ready to try"),
@@ -1078,7 +1084,8 @@ function quiet(now: Lately, last: Made | undefined): boolean {
   const news =
     ended({ ...now, since }).length +
     store.moves(board.repo, since, until).length +
-    roughs({ ...now, since }).length;
+    roughs({ ...now, since }).length +
+    store.missesBetween(board.repo, since, until).length;
   return spent < CENT && !news;
 }
 
@@ -1212,9 +1219,11 @@ export async function makeCatchUp(
   const reading = await readAll(store, deps, () => ({ live, asking: new Set() }), since);
   const { board, auto, limits, until } = reading;
   deps.seen?.keep(board.tickets, live, deps.now());
+  const missed = store.missesBetween(repo, since, until);
   const made_for = roughs(reading);
   const parts: Parts = {
     ...{ ...standing(reading), ...shipped(reading) },
+    ...(missed.length && { planted_missed: missed }),
     ...(made_for.length && { rough: made_for }),
   };
   const basis: Basis = { payers: store.payers(repo), stood: stands(reading) };

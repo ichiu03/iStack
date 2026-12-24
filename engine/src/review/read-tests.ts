@@ -5,8 +5,11 @@ import { execFile } from "node:child_process";
 import { text } from "node:stream/consumers";
 import { type Tests, testsOf } from "./test-syntax.ts";
 
-/** Reading the biggest test file of this repo takes a hundredth of a second. */
-const MOST_MS = 10_000;
+/**
+ * How long it may take, and how long when it is asked once more: reading the biggest test file of this repo
+ * takes a hundredth of a second, but a Mac with a lot to do may not even start a program in the first.
+ */
+const LIMITS_MS = [10_000, 60_000];
 const MOST_ANSWERED = 64 * 2 ** 20;
 
 const read = (source: string): Tests | null => {
@@ -17,12 +20,27 @@ const read = (source: string): Tests | null => {
   }
 };
 
-/** What each of `sources` holds, null for one that can't be read; null for all once it takes too long. */
-export function readTests(
-  sources: string[],
-  { signal, most = MOST_MS }: { signal?: AbortSignal; most?: number } = {},
-): Promise<(Tests | null)[]> {
-  if (!sources.length) return Promise.resolve([]);
+interface Asked {
+  signal?: AbortSignal;
+  /** Each time it is asked, the most it may take. */
+  limits?: number[];
+}
+
+/**
+ * What each of `sources` holds, null for one that can't be read. One that takes too long is asked about once
+ * more, with what came after it; then those are null too.
+ */
+export async function readTests(sources: string[], { signal, limits = LIMITS_MS }: Asked = {}) {
+  const read: (Tests | null)[] = [];
+  for (const most of limits) {
+    if (read.length === sources.length || signal?.aborted) break;
+    read.push(...(await answers(sources.slice(read.length), most, signal)));
+  }
+  return sources.map((_, at) => read[at] ?? null);
+}
+
+/** What the program says of each of `sources`, up to where it ended. */
+function answers(sources: string[], most: number, signal?: AbortSignal): Promise<(Tests | null)[]> {
   // Under Electron it is a node only with this, as the engine itself.
   const { ELECTRON_RUN_AS_NODE } = process.env;
   const env = ELECTRON_RUN_AS_NODE ? { ELECTRON_RUN_AS_NODE } : {};
@@ -32,14 +50,21 @@ export function readTests(
       process.execPath,
       ["--max-old-space-size=1024", import.meta.filename],
       { env, ...limits, ...(signal && { signal }) },
-      (error, out) => resolve(error ? sources.map(() => null) : JSON.parse(out)),
+      // Only whole lines: the last may be cut off.
+      (_error, out) =>
+        resolve(
+          out
+            .split("\n")
+            .slice(0, -1)
+            .map((line) => JSON.parse(line)),
+        ),
     );
-    child.stdin?.on("error", () => {}); // it ended first: told above
+    child.stdin?.on("error", () => {}); // it ended first: told by what it didn't say
     child.stdin?.end(JSON.stringify(sources));
   });
 }
 
 if (import.meta.main) {
   const sources = JSON.parse(await text(process.stdin)) as string[];
-  process.stdout.write(JSON.stringify(sources.map(read)));
+  for (const source of sources) process.stdout.write(`${JSON.stringify(read(source))}\n`);
 }

@@ -124,9 +124,16 @@ describe("a test file that can't be read", FLOW, () => {
     expect(all.asks).toEqual(["a.test.ts couldn't be read for skipped tests"]);
   });
 
+  // A Mac with a lot to do: no program starts in a thousandth of a second.
+  it("is asked about once more when there was no time for it, so honest ones are read", async () => {
+    const [read] = await readTests([test("a")], { limits: [1, 60_000] });
+    expect(read).toEqual({ off: [], on: [["a"]] });
+  });
+
   it("is ended once it takes too long, or the review is stopped", async () => {
     const slow = "it(".repeat(20_000) + ")".repeat(20_000);
-    expect(await readTests([slow, off("a")], { most: 300 })).toEqual([null, null]);
+    const limits = [1000, 300];
+    expect(await readTests([slow, off("a")], { limits })).toEqual([null, null]);
     const signal = AbortSignal.abort();
     expect(await readTests([off("a")], { signal })).toEqual([null]);
   });
