@@ -34,7 +34,7 @@ process calls the engine.
   `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
   checks and push of its branch), `secrets.ts` (the secret scan of what a run pushes),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
-  `brief.ts` (the worker's brief), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
+  `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
   made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
@@ -93,7 +93,10 @@ process calls the engine.
   limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
   `/alfred` skill's files), `leftovers.ts` (what a killed engine left), `speaking.ts` (his words
-  while he writes them), `words.ts` (failures in plain words). See "Alfred" below.
+  while he writes them), `words.ts` (failures in plain words), `requests.ts` (how a request begins, one
+  that opens at drafts the engine made included), `mistakes.ts` (the tickets made of the user's
+  corrections), `correction-rows.ts` (the store's table of those). See "Alfred" and "Corrections" below.
+- `engine/src/mistakes.ts`: `docs/mistakes.md` as text: its rows read and written, and those on some files.
 - `engine/src/calls/`: what calls with Alfred in Claude Code have saved, for the window. `calls.ts` (the
   two routes' work), `checkouts.ts` (which folders on this Mac), `record.ts` (one drafts folder, as
   shown), `answers.ts` (what the user typed), `files.ts` (safe reads). See "Calls" below.
@@ -1956,6 +1959,51 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - The packaged app: his rules are inside `app.asar`, where only the engine's `node:fs` can read. The
   rules go in the system prompt as text, and the script is written out before bash runs it. A new
   rules file goes in `RULE_FILES` and in electron-builder's `files`.
+
+### Corrections
+A mistake the user corrects is kept, and the second of its kind is offered as a check
+(`engine/src/alfred/mistakes.ts`). All of it only in a repo whose default branch has `docs/mistakes.md`.
+- A correction is what the user says as they send a ticket back or change his drafts, or "log this". He
+  answers with `mistakes` beside the drafts: the request's whole list each time, in his own public words,
+  which replaces the one before. So the user can have a row reworded or taken out, and the same correction
+  twice is one row. There is no other plan to change yet (no plan approval).
+- One correction costs the user nothing more: once its request is filed it is kept in the store
+  (`corrections`, `correction-rows.ts`) and waits there. Alfred compares later ones with it, and workers on
+  its files are told of it, beside the rows of the file. It never goes in the ticket it came with, as every
+  PR that added a row at the end of the file would clash with the others. The user drops one by telling him
+  (`drop`).
+- All that wait go in one low-risk docs ticket when the user says "log this" (`log`; with drafts, right
+  after these are filed), or when ten new ones wait (`MOST_ROWS`, which is also the most of one ticket and of
+  one answer). Its draft is the engine's own, made anew from the list, never his text; what the user takes
+  out of the list is dropped, and with an empty list the request ends. Cancel leaves them waiting, and only
+  ten newer ones make iStack offer again.
+- A second of its kind has one ticket, for its check, which also adds those of the two rows that wait, with
+  its own number as their check, and puts that in the row that is logged. Either ticket waits for every open
+  one of both kinds, so one at a time writes at the end of the file. One closed without merging puts the
+  rows it was to add back to waiting (`tickets`).
+- What a row may hold is checked in `answer.ts`: a secret, a path of a machine or a text too long to be
+  shown whole goes back to him; only files the default branch has are named, no link followed; what would
+  be markup, a link, a mention or another repo's issue is made harmless (`inert`). No code can tell a
+  person's or a company's name: his rules forbid them, and the user's look at each row is the check.
+- He gets the file's rows and the kept ones that aren't in it yet, numbered and cut, and may name one as the
+  same kind (`like`). A row never says so. Once the request is filed, the same transaction puts a new one
+  after it (`nextOffer`) that asks the user, once a match, with both cases one under the other and the
+  check's draft. File it is their yes to the match; Cancel leaves the row waiting. The draft asks for a lint
+  rule, hook or test shown to fail on the second case, and puts the words of rules, skills and playbooks, and
+  `vendor/pstack`, out of scope.
+- The new request replaces the filed one before the window may have seen that, so it carries what was filed
+  (`after`): the window opens the user's own ticket, then shows the question.
+- `offered` is the one way to open Alfred at drafts the engine made. Whoever calls it makes sure no request
+  is under way.
+- An edit to a skill, a playbook, `AGENTS.md` or `CLAUDE.md` is a ticket of its own (his rules), and a
+  worker lists one it wants in `drafts.md` (the brief). The test-change guard fails a PR that edits
+  `AGENTS.md`, `CLAUDE.md` or `.claude/` until the user's label, and `playbooks.test.ts` fails on any
+  change in `vendor/pstack`.
+- A worker's brief quotes at most three rows, the newest whose paths meet one its ticket (or the review it
+  fixes) names, each cut short, and says to search the file for what it changed
+  (`conductor/past-mistakes.ts`). They come from the default branch, never a PR's own copy, and from the
+  store. A ticket that
+  names no path gets only that line.
 
 ### Alfred in the window
 - `app/src/window/alfred.ts` holds the bar and the chat, `alfred-view.ts` what they show, and

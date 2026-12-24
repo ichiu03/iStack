@@ -1072,6 +1072,11 @@ export interface AlfredState {
   usd: number;
   /** Whether what is filed will be public. */
   public_repo: boolean;
+  /**
+   * The request that was filed just before the engine opened this one, for a window that never saw it
+   * `filed`. Left out when the user started this one.
+   */
+  after?: { request: string; revises: TicketKey | null; filed: number[] };
 }
 
 /** POST alfredSend: a new request, or more about the current one. */
