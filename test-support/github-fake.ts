@@ -9,6 +9,8 @@ export interface FakeIssue {
   labels: string[];
   state: "OPEN" | "CLOSED";
   createdAt: string;
+  /** When it was closed, for the cleanup's `gh issue view`. */
+  closedAt?: string;
 }
 
 export type FakeWorld = Map<number, FakeIssue>;

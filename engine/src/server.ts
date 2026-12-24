@@ -37,6 +37,7 @@ import { readBoard, runView } from "./conductor/board.ts";
 import { makeCatchUp } from "./conductor/catch-up.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
+import { cleanLeftovers, findLeftovers } from "./conductor/leftovers.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
 import { evidence } from "./conductor/reviews.ts";
 import { type RoutingInput, requeue, routeTickets, routingInput } from "./conductor/route.ts";
@@ -389,6 +390,36 @@ const postStop = decision(async (store, key, _body, { dispatch }) => {
   return store.routedTicket(key.repo, key.number);
 });
 
+/** The user's word on a copy that holds something nowhere else, as they were shown it. */
+const postCopy = decision(async (store, key, { attempt, holds, choice }) => {
+  if (!Number.isInteger(attempt) || typeof holds !== "string") {
+    throw new Refusal(
+      400,
+      "attempt must be a run's number, and holds what the board said of its copy",
+    );
+  }
+  if (choice !== "keep" && choice !== "delete") {
+    throw new Refusal(400, "choice must be keep or delete");
+  }
+  if (!store.answerCopy({ ...key, attempt: Number(attempt) }, holds, choice)) {
+    throw new Refusal(409, "that copy has changed or gone since: look at what it holds now");
+  }
+  return store.routedTicket(key.repo, key.number);
+});
+
+const strings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((one) => typeof one === "string");
+
+async function postLeftovers(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  const body = await readJson(req, res);
+  if (!body) return;
+  const { shown, yes } = body;
+  if (!strings(shown) || !strings(yes))
+    return send(res, 400, { error: "shown and yes must be lists of leftovers' ids" });
+  const { runner } = canRun(options.dispatch);
+  send(res, 200, await cleanLeftovers({ runner }, { shown, yes }));
+}
+
 async function getRuns(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   await withStore(options.ticketsFile, async (store) => {
     const shown = store
@@ -571,6 +602,11 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorReviewAgain}`]: postReviewAgain,
   [`POST ${ROUTES.conductorResumeReviews}`]: postResumeReviews,
   [`POST ${ROUTES.conductorStop}`]: postStop,
+  [`POST ${ROUTES.conductorCopy}`]: postCopy,
+  [`GET ${ROUTES.leftovers}`]: plainly("look for leftovers", async (_req, res, { dispatch }) =>
+    send(res, 200, await findLeftovers({ runner: canRun(dispatch).runner })),
+  ),
+  [`POST ${ROUTES.leftovers}`]: plainly("clean up the leftovers", postLeftovers),
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
   [`POST ${ROUTES.evidence}`]: postEvidence,
   [`GET ${ROUTES.alfred}`]: async (_req, res, { alfred }) =>

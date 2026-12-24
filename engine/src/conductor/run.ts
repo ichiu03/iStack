@@ -616,13 +616,17 @@ export class Runner {
   }
 
   /**
-   * What an ended run's copy holds that is neither on GitHub nor, while that stays (`saved`), saved in the
-   * mirror (unsavedIn), whichever adapter it had. Throws when that can't be told now.
+   * What an ended run's copy holds that isn't on GitHub, for the user (unsavedIn); null when nothing, or
+   * unless it stands `alone`, when all of it is saved in the mirror. An agent that never `begun` left
+   * nothing. Throws when that can't be told now.
    */
-  unsavedIn(attempt: Attempt, saved: boolean, begun = true): Promise<string | null> {
+  async holds(attempt: Attempt, alone: boolean, begun = true): Promise<string | null> {
     const { isolation: places, env, gh } = this.deps;
     const { fetchMs: timeoutMs = TIMING.fetchMs } = this.#timing;
-    return unsavedIn({ places, attempt, env: toolEnv(env), gh, saved, begun, timeoutMs });
+    const check = { places, attempt, env: toolEnv(env), gh, begun, timeoutMs };
+    // The saved work goes too once the ticket is over: what is asked about is all that GitHub lacks.
+    if (!alone && (await unsavedIn({ ...check, saved: true })) === null) return null;
+    return unsavedIn({ ...check, saved: false });
   }
 
   /**
@@ -633,7 +637,7 @@ export class Runner {
     let what: string | null = null;
     let stays = false;
     try {
-      if (!unstarted) what = await this.unsavedIn(live.attempt, true, live.worked);
+      if (!unstarted) what = await this.holds(live.attempt, false, live.worked);
       if (what) this.#write(live, `its copy stays, for it holds ${what}: ${live.attempt.worktree}`);
     } catch (error) {
       stays = true;
@@ -904,7 +908,7 @@ const SECRET_STOPS =
   "its pull request on GitHub holds something that looks like a password or a key, so replace that one and close the pull request first";
 
 /** Whether nothing more is to be done on a ticket. */
-export const isOver = ({ state, github }: Ticket) =>
+const isOver = ({ state, github }: Ticket) =>
   state === "merged" ||
   (github !== "open" && !["approved", "running", "in_review"].includes(state));
 

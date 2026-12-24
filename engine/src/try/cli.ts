@@ -14,6 +14,7 @@ import { doneCheck } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { appCopy, openApp } from "./app.ts";
 import { type Notes, readNotes } from "./notes.ts";
+import { newTry } from "./owner.ts";
 import { renderPage } from "./page.ts";
 import { readPictures } from "./pictures.ts";
 import { readPull, type TryPull } from "./pull.ts";
@@ -100,8 +101,8 @@ async function tryApp(
     stopping.abort(new Error("Stopped. The copy is deleted."));
   };
   for (const name of STOPS) process.on(name, stop);
-  const dir = await mkdtemp(join(tmpdir(), "try-"));
-  const copy = appCopy({ gh, repo, pull, url, env, dir, signal, say });
+  const { dir, session } = await newTry();
+  const copy = appCopy({ gh, repo, pull, url, env, dir, session, signal, say });
   try {
     const app = await openApp(await copy.make(), signal, { port, practice, openMs });
     // Its app is open either way, so a browser that won't start doesn't end it.

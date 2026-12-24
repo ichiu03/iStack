@@ -4,19 +4,18 @@
 // nothing here is a sandbox, so what limits it is what it is given: an environment built from a
 // short list of names (`copyEnv`), with a home folder of its own and no login.
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { preinstall, preinstallEnv } from "../conductor/claude-adapter.ts";
-import { claudeTemp, runEnv } from "../conductor/claude-worker.ts";
-import { remove, removeTemp } from "../conductor/delete.ts";
-import { CLAUDE_TEMP, makeTemp } from "../conductor/isolation.ts";
+import { runEnv } from "../conductor/claude-worker.ts";
+import { makeTemp } from "../conductor/isolation.ts";
 import type { Gh } from "../gh.ts";
 import { copyPr } from "../review/clone.ts";
+import { removeTry } from "./owner.ts";
 import { TRY_LOOK } from "./pictures.ts";
 import type { TryPull } from "./pull.ts";
 
@@ -32,8 +31,9 @@ export interface CopyRequest {
   /** Where git fetches from; GitHub when not given. */
   url?: string;
   env: NodeJS.ProcessEnv;
-  /** An empty folder everything goes in. */
+  /** The folder everything goes in, and the session it is named after (newTry). */
   dir: string;
+  session: string;
   /** Stops whatever is running for it. */
   signal: AbortSignal;
   say: (line: string) => void;
@@ -149,8 +149,8 @@ async function install(copy: Copy, tmp: string, signal: AbortSignal): Promise<vo
 }
 
 /** The pull request's commit, copied, installed and built in `dir`; `clean` removes all of it. */
-export function appCopy({ gh, repo, pull, url, env, dir, signal, say }: CopyRequest) {
-  const session = randomUUID();
+export function appCopy(request: CopyRequest) {
+  const { gh, repo, pull, url, env, dir, session, signal, say } = request;
   return {
     async make(): Promise<Copy> {
       say(`Copying commit ${pull.head} …`);
@@ -169,10 +169,7 @@ export function appCopy({ gh, repo, pull, url, env, dir, signal, say }: CopyRequ
       await step("The build", ["pnpm", "run", "build"], copy, signal);
       return copy;
     },
-    async clean(): Promise<void> {
-      await remove(claudeTemp(session), CLAUDE_TEMP);
-      await removeTemp(dir, dirname(dir));
-    },
+    clean: () => removeTry(dir),
   };
 }
 

@@ -38,11 +38,12 @@ type RunKey = TicketKey & { attempt: number };
 export interface CleanupStore {
   /**
    * Asks the user about a run's copy, which holds `what`. A question that stands is only brought up to
-   * date, and one they answered isn't asked again.
+   * date. One they answered isn't asked again, unless they gave the copy up and it holds something else.
    */
   askAboutCopy(run: RunKey, what: string): void;
   /** The ticket's copies that stay, by run. */
   keptCopies(ticket: TicketKey): KeptCopy[];
+  allKeptCopies(): (TicketKey & KeptCopy)[];
   /** The user's answer; false when that isn't what stands to be answered. */
   answerCopy(run: RunKey, what: string, choice: CopyChoice): boolean;
   /** The copy is gone. */
@@ -52,6 +53,8 @@ export interface CleanupStore {
   /** Why not all of a ticket's leftovers could be deleted. */
   cleanupFailure(ticket: TicketKey): string | undefined;
   setCleanupFailure(ticket: TicketKey, why: string | null): void;
+  /** The tickets with one. */
+  cleanupFailures(): TicketKey[];
 }
 
 export function cleanupStore(db: DatabaseSync): CleanupStore {
@@ -61,11 +64,14 @@ export function cleanupStore(db: DatabaseSync): CleanupStore {
   const one = `${ticket} AND attempt = :attempt`;
   const ask = db.prepare(
     `INSERT INTO left_copies (repo, number, attempt, what) VALUES (:repo, :number, :attempt, :what)
-      ON CONFLICT DO UPDATE SET what = :what WHERE choice IS NULL`,
+      ON CONFLICT DO UPDATE SET what = :what, choice = NULL
+      WHERE choice IS NULL OR (choice = 'delete' AND what != :what)`,
   );
   const all = db.prepare(
     `SELECT attempt, what, choice FROM left_copies WHERE ${ticket} ORDER BY attempt`,
   );
+  const every = db.prepare("SELECT * FROM left_copies ORDER BY repo, number, attempt");
+  const failures = db.prepare("SELECT repo, number FROM cleanup_failures ORDER BY repo, number");
   const answer = db.prepare(
     `UPDATE left_copies SET choice = :choice WHERE ${one} AND what = :what AND choice IS NULL`,
   );
@@ -79,10 +85,12 @@ export function cleanupStore(db: DatabaseSync): CleanupStore {
   return {
     askAboutCopy: (run, what) => ask.run({ ...runKey(run), what }),
     keptCopies: (at) => all.all(key(at)) as unknown as KeptCopy[],
+    allKeptCopies: () => every.all() as unknown as (TicketKey & KeptCopy)[],
     answerCopy: (run, what, choice) =>
       Number(answer.run({ ...runKey(run), what, choice }).changes) === 1,
     dropCopy: (run) => drop.run(runKey(run)),
     dropSavedWork: (at) => unsave.run(key(at)),
+    cleanupFailures: () => failures.all() as unknown as TicketKey[],
     cleanupFailure: (at) => (failure.get(key(at)) as { why: string } | undefined)?.why,
     setCleanupFailure(at, why) {
       if (why === null) clear.run(key(at));

@@ -4,7 +4,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
-  chmod,
   copyFile,
   mkdir,
   mkdtemp,
@@ -20,6 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { lock } from "../../test-support/cleanup-world.ts";
 import { GONE, remove, removeCopy } from "../src/conductor/delete.ts";
 
 let dir: string;
@@ -41,6 +41,30 @@ const copyAt = async (path: string) => {
   return path;
 };
 const mine = () => readFile(join(theirs, "mine.txt"), "utf8");
+
+describe("a delete that can't finish", () => {
+  const place = () => ({ in: own });
+
+  it("is tried again, as what was just stopped may still be writing there", async () => {
+    const copy = await copyAt(join(own, "issue-7-1"));
+    const unlock = lock(join(copy, "src"));
+    setTimeout(() => unlock(), 50);
+    await remove(copy, place());
+    expect(existsSync(copy)).toBe(false);
+  });
+
+  it("says why, and leaves no half copy that looks whole", async () => {
+    const copy = await copyAt(join(own, "issue-7-1"));
+    const unlock = lock(join(copy, "src"));
+    const deleted = removeCopy(copy, place());
+    await expect(deleted).rejects.toThrow(/^couldn't delete .*(?:not permitted|denied)/);
+    const [left = "", ...more] = await readdir(own);
+    unlock(join(own, left, "src"));
+    expect([GONE.exec(left)?.[1], more]).toEqual(["issue-7-1", []]);
+    await remove(join(own, left), place());
+    expect(await readdir(own)).toEqual([]);
+  });
+});
 
 for (const [name, deletes] of Object.entries({ remove, removeCopy })) {
   describe(name, () => {
@@ -102,20 +126,6 @@ it("in a shared folder, deletes only what has iStack's name for it", async () =>
 });
 
 // Root may delete anything, so nothing fails for it.
-it.skipIf(process.getuid?.() === 0)(
-  "says why it couldn't, and leaves no copy that looks whole",
-  async () => {
-    const copy = await copyAt(join(own, "issue-7-1"));
-    await chmod(join(copy, "src"), 0o500);
-    await expect(removeCopy(copy, { in: own })).rejects.toThrow(
-      /couldn't delete .*Permission denied/,
-    );
-    const [left, ...more] = await readdir(own);
-    expect([left, more]).toEqual([expect.stringMatching(GONE), []]);
-    await chmod(join(own, left as string, "src"), 0o700);
-  },
-);
-
 describe("in the packaged app's engine, which runs on Electron's Node", () => {
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
   const asar = join(dirname(electron), ...(process.platform === "darwin" ? [".."] : []));

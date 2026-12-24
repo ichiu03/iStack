@@ -21,7 +21,6 @@ import {
   mirrorOf,
   readOutboxFile,
   SAFE,
-  SAVED_TAG,
   savedRef,
 } from "./isolation.ts";
 
@@ -122,16 +121,10 @@ class Look {
   /** How many of its commits neither GitHub nor, if that stays, its ticket's saved work has. */
   async commits(): Promise<number> {
     const { attempt, gh, saved } = this.#check;
-    const kept = await this.#inMirror(`refs/istack/saved/${attempt.number}-*`);
-    const known = [...(await this.#inMirror("refs/heads")), ...(saved ? kept : [])];
-    const refs = ["for-each-ref", "--format=%(objectname) %(refname)", "refs/copy"];
+    const kept = saved ? [`refs/istack/saved/${attempt.number}-*`] : [];
+    const known = await this.#inMirror("refs/heads", ...kept);
     const tips = new Set(
-      lines(await this.#git(refs)).flatMap((line) => {
-        const [commit = "", ref] = line.split(" ");
-        // An earlier try's saved work, which iStack put there itself (bringSaved).
-        const ours = ref === `refs/copy/refs/tags/${SAVED_TAG}` && kept.includes(commit);
-        return ours ? [] : [commit];
-      }),
+      lines(await this.#git(["for-each-ref", "--format=%(objectname)", "refs/copy"])),
     );
     for (const tip of tips) {
       if ((await this.#count([tip], known)) === 0) continue;
@@ -200,17 +193,23 @@ function words(commits: number, files: string[]): string {
   ].join(" and ");
 }
 
+/** Whether anything of a run's is at `path`: a link there is removed as one, and what it names stays. */
+async function isCopy(path: string): Promise<boolean> {
+  const there = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  return there !== null && !there.isSymbolicLink();
+}
+
 /**
  * What the copy of a run holds that isn't on GitHub, in words for the user; null when there is nothing, or
  * no copy. When the copy isn't as it should be, it says that nobody can tell. Throws when it couldn't
  * look, such as while GitHub can't be reached: then nothing is known, and it must stay.
  */
 export async function unsavedIn(check: CopyCheck): Promise<string | null> {
-  const there = await lstat(check.attempt.worktree).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-  if (!there || there.isSymbolicLink()) return null; // a link is removed as one; what it names stays
+  const { worktree } = check.attempt;
+  if (!(await isCopy(worktree))) return null;
   const { mirrorsDir } = check.places;
   const dir = join(mirrorsDir, `.checking-${randomUUID()}`);
   await mkdir(mirrorsDir, { recursive: true, mode: 0o700 });
@@ -220,8 +219,9 @@ export async function unsavedIn(check: CopyCheck): Promise<string | null> {
     return words(await look.commits(), await look.files()) || null;
   } catch (error) {
     if (!(error instanceof Odd)) throw error;
-    if (check.begun === false) return null;
-    return `work iStack can't list, because ${error.message}`;
+    // Another engine may have deleted it meanwhile (removeCopy).
+    const nothing = check.begun === false || !(await isCopy(worktree));
+    return nothing ? null : `work iStack can't list, because ${error.message}`;
   } finally {
     await remove(dir, { in: mirrorsDir });
   }

@@ -668,12 +668,34 @@ export interface BoardTicket extends RoutedTicket {
   builder?: AgentTag;
   /** Who is reviewing it now, else whose verdict stands on its PR's head; left out as `builder` is. */
   reviewer?: AgentTag;
+  /** Copies of its runs that wait for the user's word; left out when there are none. */
+  copies?: CopyQuestion[];
+  /** Why not all of what iStack made for it could be deleted from this Mac; it is tried again. */
+  not_deleted?: string;
+}
+
+/**
+ * A copy of the project that a run of the ticket worked in and that holds something nowhere else, so it
+ * stays until the user says what becomes of it (`POST conductorCopy`).
+ */
+export interface CopyQuestion {
+  /** The run it is of. */
+  attempt: number;
+  /** What it holds that isn't on GitHub, in plain words: "1 commit and 2 changed or new files (a.ts, b.ts)". */
+  holds: string;
+  /** Where it is on this Mac. */
+  path: string;
+  /** The user gave it up, and it is about to be deleted. */
+  going: boolean;
 }
 
 /** Everything the one-page window shows of the conductor's repo, read at once. */
 export interface Board {
   repo: string;
-  /** Each routed ticket once, by number; of the shipped ones, the last `SHIPPED_SHOWN` to change. */
+  /**
+   * Each routed ticket once, by number; of the shipped ones, the last `SHIPPED_SHOWN` to change and any
+   * that still has something on this Mac to tell of (`copies`, `not_deleted`).
+   */
   tickets: BoardTicket[];
   /** How many tickets have shipped in all. */
   shipped: number;
@@ -687,6 +709,49 @@ export interface Board {
 }
 
 export const SHIPPED_SHOWN = 50;
+
+/*
+ * "Clean up old leftovers": what iStack left on this Mac. `GET leftovers` lists it, which takes a while;
+ * `POST leftovers` deletes, of what the list showed, what is `clean`, and what isn't only by a yes to it.
+ */
+
+/** One thing of iStack's on this Mac that nothing uses any more. */
+export interface LeftoverItem {
+  /** Names it as it is now: once it holds something else, it is another one. */
+  id: string;
+  /** In plain words: "Ticket #7, try 1: its copy of the project". */
+  what: string;
+  path: string;
+  /** Its size on the disk, in KB. */
+  kb: number;
+  /** `unsaved`: it holds something nowhere else; `unknown`: iStack couldn't check that now. */
+  state: "clean" | "unsaved" | "unknown";
+  /** For `unsaved`: what, as in CopyQuestion; else null. */
+  holds: string | null;
+}
+
+/** One of the Mac's simulators; iStack never deletes one. */
+export interface Simulator {
+  name: string;
+  kb: number;
+}
+
+export interface Leftovers {
+  /** The largest first. */
+  items: LeftoverItem[];
+  /** The room left on the disk, in KB. */
+  free_kb: number;
+  /** The largest first; empty when there are none, or the Mac can't say. */
+  simulators: Simulator[];
+}
+
+export interface CleanedLeftovers {
+  deleted: number;
+  freed_kb: number;
+  /** Why something couldn't be deleted, one line each. */
+  failed: string[];
+  now: Leftovers;
+}
 
 /*
  * The catch-up report: what happened since the user last read one, and where the project stands. Made
@@ -1036,6 +1101,8 @@ export const ROUTES = {
   conductorUnapprove: "/conductor/unapprove",
   conductorDispatch: "/conductor/dispatch",
   conductorStop: "/conductor/stop",
+  conductorCopy: "/conductor/copy",
+  leftovers: "/leftovers",
   conductorRuns: "/conductor/runs",
   evidence: "/evidence",
   alfred: "/alfred",

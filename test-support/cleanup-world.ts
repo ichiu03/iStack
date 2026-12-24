@@ -1,0 +1,74 @@
+// What the tests of cleaning up share (cleanup.ts, leftovers.ts): one ticket's real runs with real git and
+// a pretend `claude` and GitHub (cant-do-world.ts), what they leave on the disk, and what an engine that
+// was killed would have left of them.
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, readdirSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import type { Attempt } from "../engine/src/api.ts";
+import { claudeTemp } from "../engine/src/conductor/claude-worker.ts";
+import { ASKS, COMMITS, cantDoWorld, ends, KEY, OUT_OF_MONEY, WORK } from "./cant-do-world.ts";
+
+export { KEY };
+
+import { filesUnder } from "./one-owner-world.ts";
+
+/** A run whose work may not be pushed or saved, so its commit is nowhere but in its copy. */
+export const REFUSED = `echo 'token = ghp_${"b".repeat(36)}' > leak.txt\n${COMMITS}${ASKS}${ends()}`;
+/** What that copy holds. */
+export const HOLDS = "1 commit";
+
+/** Makes what is in a folder impossible to delete, for root too; answers what undoes it, wherever it is now. */
+export function lock(dir: string): (now?: string) => void {
+  if (process.getuid?.() !== 0) {
+    chmodSync(dir, 0o500);
+    return (now = dir) => chmodSync(now, 0o700);
+  }
+  execFileSync("chattr", ["+i", dir]);
+  return (now = dir) => void execFileSync("chattr", ["-i", now]);
+}
+
+export async function cleanupWorld() {
+  const x = await cantDoWorld();
+  const temp = x.file("temp");
+  await mkdir(temp);
+  const copyOf = (attempt = 1) => x.file(`work/${KEY.repo}/issue-7-${attempt}`);
+  const logOf = (attempt = 1) => x.file(`runs/${KEY.repo}/issue-7-${attempt}.log`);
+  const refs = () =>
+    x.inMirror("for-each-ref", "--format=%(refname)", "refs/istack").split("\n").filter(Boolean);
+  const inFolder = (dir: string) => (existsSync(dir) ? readdirSync(dir) : []);
+  const outOfMoney = () => x.run(`${WORK}${OUT_OF_MONEY}`);
+  return {
+    ...{ outOfMoney, x, temp, copyOf, logOf, refs },
+    kept: () => x.read((store) => store.keptCopies(KEY)),
+    answer: (choice: "keep" | "delete", what = HOLDS) =>
+      x.read((store) => store.answerCopy({ ...KEY, attempt: 1 }, what, choice)),
+    merged: () => x.read((store) => store.setState(KEY.repo, 7, "merged", new Date())),
+    /** Everything of the ticket's runs on this Mac, by the name it has there. */
+    left: () => [
+      ...filesUnder(x.file("runs"), []).map((path) => path.split("/").at(-1) ?? ""),
+      ...inFolder(dirname(copyOf())),
+      ...refs(),
+      ...inFolder(x.mirror).filter((name) => name.startsWith("saving-")),
+      ...x.attempts().flatMap(({ session }) => (existsSync(claudeTemp(session)) ? ["claude"] : [])),
+    ],
+    /** A try that ran out of money, its work saved in the mirror; then one that handed in its PR. */
+    async twoRuns() {
+      await outOfMoney();
+      await x.run(`echo done > done.txt\n${COMMITS}${ASKS}${ends()}`);
+    },
+    /** What an engine that was killed would have left of the first run, as it was cleaning up after it. */
+    async leaveMore() {
+      const { log, session } = x.attempts()[0] as Attempt;
+      const dirs = [
+        ...[log.replace(/log$/, "tmp/pnpm"), claudeTemp(session)],
+        join(x.mirror, "saving-7-1/objects"),
+        join(dirname(copyOf()), `.gone-issue-7-1-${"0".repeat(36)}`, "src"),
+      ];
+      for (const dir of dirs) await mkdir(dir, { recursive: true });
+      x.inMirror("update-ref", "refs/istack/incoming/7-1", "refs/heads/main");
+    },
+  };
+}
+
+export type CleanupWorld = Awaited<ReturnType<typeof cleanupWorld>>;

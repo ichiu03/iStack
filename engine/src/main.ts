@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { Alfred } from "./alfred/alfred.ts";
 import { rulesPath } from "./alfred/rules.ts";
 import { buildId, enginePort, settingsPath } from "./api.ts";
+import { Cleanups } from "./conductor/cleanup.ts";
 import { conversationsBeside } from "./conductor/conversations.ts";
 import { Merges } from "./conductor/merges.ts";
 import { Reviews } from "./conductor/reviews.ts";
@@ -115,6 +116,9 @@ try {
   // Likewise: merges by itself what passed everything, while the user's setting is on.
   const merges = new Merges({ runner: runs.runner, repo });
   merges.start();
+  // Likewise: clears this Mac of what was made for tickets that are over.
+  const cleanups = new Cleanups({ runner: runs.runner });
+  cleanups.start();
   // Likewise: settles what a stopped engine left Alfred doing.
   void alfred.start();
   if (left.length) {
@@ -147,6 +151,7 @@ try {
       const ended = Promise.all([
         starts.stop(),
         merges.stop(),
+        cleanups.stop(),
         runs.runner.shutdown(20_000),
         reviews.stop(),
         alfred.stop(),

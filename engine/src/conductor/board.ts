@@ -6,6 +6,7 @@ import {
   type Board,
   type BoardRun,
   type BoardTicket,
+  type CopyQuestion,
   modelName,
   plainName,
   type ReviewsState,
@@ -159,6 +160,21 @@ function yesAgain(store: TicketStore, { repo, number, state }: RoutedTicket) {
   return why ? { yes_again: why } : {};
 }
 
+/** What is left on this Mac of the ticket's runs that the user should know of. */
+function leftOf(
+  store: TicketStore,
+  ticket: TicketKey,
+): Pick<BoardTicket, "copies" | "not_deleted"> {
+  const runs = store.attempts(ticket.repo, ticket.number);
+  const copies = store.keptCopies(ticket).flatMap(({ attempt, what, choice }): CopyQuestion[] => {
+    const path = runs.find((run) => run.attempt === attempt)?.worktree;
+    if (!path || choice === "keep") return [];
+    return [{ attempt, holds: what, path, going: choice === "delete" }];
+  });
+  const why = store.cleanupFailure(ticket);
+  return { ...(copies.length && { copies }), ...(why && { not_deleted: why }) };
+}
+
 /** What every ticket on the board is read with. */
 interface Reading {
   store: TicketStore;
@@ -196,6 +212,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...lastLookView(store, ticket),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),
+    ...leftOf(store, ticket),
   };
   return [shown];
 }
@@ -217,7 +234,8 @@ export async function readBoard(
   const limits = await readRunLimits(registryFile).catch(() => null);
   const most = limits?.max_failed_attempts ?? null;
   const reading = { store, input, reviews: reviews.state, most, now };
-  const shown = all.filter((ticket) => ticket.state !== "merged" || last.has(ticket));
+  const tells = (ticket: TicketKey) => Object.keys(leftOf(store, ticket)).length > 0;
+  const shown = all.filter((one) => one.state !== "merged" || last.has(one) || tells(one));
   const paused = reviews.state === "paused" && reviews.why;
   const left = store.left().flatMap((one) => (one.repo === repo ? [one.number] : []));
   const tickets = await Promise.all(shown.map((ticket) => boardTicket(ticket, reading)));

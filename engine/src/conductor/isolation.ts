@@ -471,7 +471,7 @@ const SAVER = Object.fromEntries(
 );
 
 /** Where a run's work is checked before any of it is in the mirror (quarantine). */
-const quarantineOf = (mirror: string, attempt: Attempt) =>
+export const quarantineOf = (mirror: string, attempt: Attempt) =>
   join(mirror, `saving-${attempt.number}-${attempt.attempt}`);
 
 /** Makes a throwaway bare repo at `dir` that reads the mirror's objects and writes only its own. */
