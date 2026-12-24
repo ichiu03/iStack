@@ -530,3 +530,9 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - 2026-12-24: Deleting is rename first, then delete, by one shared function (5.6, 9.5, and the fresh agent's rooms).
 - 2026-12-24: iStack's tests never removed their temp folders: about 20,700 from this night filled the Mac to 7.3 GB
   free. Removed; a fix that gives each test run one folder, removed at its end, is being built.
+- 2026-12-24: In: what always asks you (#145: 8.7). A third attack on the fresh agent (#135): the room held on a Mac, but
+  files the old version's run left behind could earn a do-nothing change a pass. Being fixed, with four smaller
+  points. Started on top of it: hidden checks (7.2), the hunt for dodges (7.3) and proof for each line (6.5).
+- 2026-12-24: A merge is undone only when main has failed on every commit since it (#141), read and right.
+- 2026-12-24: Decided without you: text in a change that gives its checker orders is reported and waits for you, instead
+  of failing the ticket. One review at a time on the Mac, since each now installs and may build.
