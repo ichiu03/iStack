@@ -1,0 +1,42 @@
+name: Fresh agent
+
+# The fresh agent (engine/src/review/fresh-agent.ts) with the real Claude Code, in the sandbox its
+# commands get, on iStack's own code: what a pull request's code can reach from there, and whether
+# iStack's window opens. It asks a pretend API with a made-up login: no model, no secrets.
+
+on:
+  pull_request:
+    paths:
+      - engine/src/review/**
+      - engine/src/conductor/claude-*.ts
+      - engine/src/conductor/isolation.ts
+      - engine/test/fresh-agent-confined.test.ts
+      - test-support/confined/**
+      - test-support/fake-anthropic.ts
+      - .github/actions/cloud-machine/**
+      - .github/workflows/fresh-agent.yml
+
+permissions:
+  contents: read
+
+jobs:
+  confined:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/cloud-machine
+        with:
+          claude: "true"
+      - run: pnpm vitest run --reporter verbose engine/test/fresh-agent-confined.test.ts
+        env:
+          FRESH_AGENT_CLAUDE: /opt/istack/bin/claude

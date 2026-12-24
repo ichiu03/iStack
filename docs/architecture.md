@@ -59,8 +59,12 @@ process calls the engine.
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
-  fixed verdict rule), `fake.ts` and `claude.ts` (adapters), `reviewers.ts` (the adapters the
-  engine offers; add one there), `gather.ts` and `clone.ts` (the input
+  fixed verdict rule), `reviewers.ts` (the reviewers the engine offers: the fresh agent alone; add
+  one there), `fresh-agent.ts` (its two steps), `check-words.ts` (what it is told), `check-answer.ts`
+  (what it answers), `check-place.ts` (`CheckPlace`, where it runs: this machine, for now),
+  `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving),
+  `claude.ts` (the reader it replaced, which still judges benchmark attempts, and how both ask
+  claude), `fake.ts`, `gather.ts` and `clone.ts` (the input
   from gh and git), `ci-log.ts` (what a failed CI step printed, made safe to quote), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
   below. Done check: `done-check.ts` (the rules, pure), `plain.ts` (makes PR and reviewer text plain),
   `facts.ts` (reads the PR, ticket, CI, guard and proof comment through gh), `markdown.ts` (the
@@ -530,8 +534,8 @@ process calls the engine.
   review runs inside its attempt: its attempt's cap stays reserved and its session stays live
   (other attempts' sandboxes deny its temp folder) until the review ends; one that spends more
   than its maximum is spent as it is, and the run's output says so.
-  - The reviewer: the one that judges real PRs (the adapter `review.adapter` names, with its own
-    model, effort, flags and settings: `claude.ts`), whatever `review.enabled` says. Its maximum
+  - The reviewer: the reader (`claude.ts`), which judged real PRs too until the fresh agent took
+    over: an attempt has no version to run beside it here. Whatever `review.enabled` says. Its maximum
     and `--max-budget-usd`: the lower of its case's size's budget under `review:` and
     `--attempt-usd`; its minutes are that size's. `ship` resolves the attempt; `block` is recorded
     as `fix`; an `error` is the harness's failure, with what it cost (unknown when killed). The
@@ -825,7 +829,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | `approved` | `awaiting_approval` | the user un-approves it (3), or rerouted before it starts, e.g. its agent was switched off (4) |
   | `running` | `in_review` | the run's branch has a PR, however it ended (4) |
   | `in_review` | `awaiting_approval` | a `fix` verdict: a run on the same PR, one effort step up |
-  | `in_review` | `needs_user` | the `fix` past `max_review_rounds`, `block` or `error`; its PR was closed unmerged, or holds a secret |
+  | `in_review` | `needs_user` | a passed review whose done check finds something unproven; the `fix` past `max_review_rounds`, `block` or `error`; its PR was closed unmerged, or holds a secret |
   | `awaiting_approval` | `in_review` | the PR it would fix merged or got commits its review never saw, or CI, whose failure asked for the fix, now passes |
   | `needs_user` | `in_review` | the user's Review again, while its PR is open; or its PR merged (then `merged`, in one transaction) |
   | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, one effort step up after a failed try (4) |
@@ -1181,7 +1185,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   container would be.
 
 ## Reviewer
-- `pnpm review --pr <n> [--adapter fake|claude] [--post] [--model] [--effort] [--transcript]`
+- `pnpm review --pr <n> [--adapter fake|fresh-agent] [--post] [--model] [--effort] [--transcript]`
   reviews one PR of the registry's repo and prints the `ReviewResult` as JSON, by hand.
 - In the conductor (`Reviews`, `conductor/reviews.ts`): the engine polls gh at start and every 30 s
   for each `in_review` ticket's PR, and runs the adapter `review.adapter` names (`review:` in
@@ -1213,8 +1217,10 @@ even a line nothing reads now, like the `effort=` an older version saved.
     5 minutes until it passes; `fix` goes to `awaiting_approval`; `block` and `error` to
     `needs_user`. A PR with nothing to fix but something unproven is a `block`, so it waits for the
     user, with what is unproven, and starts no fix round. One only the done check finds unproven (a
-    named test that isn't in the head, a screenshot CI didn't take, a row edited since) stays
-    `in_review` and unmerged, with that as its reason. CI red is a `fix` and counts as a round, though no reviewer ran; if CI is re-run
+    named test that isn't in the head, a screenshot CI didn't take, a row edited since, a PR that
+    closes another ticket) goes to `needs_user` too, with that as its reason (`leftToUser`), from the
+    review's check or the merge's own last look; while what is missing may still come by itself (CI, the
+    guard, CI's proof comment) it stays `in_review`. CI red is a `fix` and counts as a round, though no reviewer ran; if CI is re-run
     to green on that commit before the fix starts, the round is withdrawn and the head reviewed.
     Fix rounds don't count toward `max_failed_attempts`; a fix run that fails does.
   - The reason on a `fix` holds counts only, never the reviewer's words; `block` and `error` carry
@@ -1284,7 +1290,40 @@ even a line nothing reads now, like the `effort=` an older version saved.
   there an unproven one holds nothing. Any throw, timeout or schema failure is
   `error`, never `ship`. `costUsd` is null when a reviewer ran and didn't say, 0 only when it
   never started.
-- Claude adapter (`claude.ts`): `claude -p --output-format json --restricted --tools
+- The fresh agent (`fresh-agent.ts`), the one reviewer the engine offers. `review.adapter: claude`
+  and its budgets still work: it `replaces` that name. As the engine starts, a `ship` the reader gave
+  a PR still in review is withdrawn (`#dropRetired`), so the fresh agent runs it before anything
+  merges; other stored verdicts stay, and read as they did.
+  - Two steps, each a claude of its own, so the order is real. Step 1 gets the ticket and the old
+    version, with Read, Glob and Grep confined to those two folders, and writes its checks: one or more
+    for each criterion, and any programs they need. The change is in no folder it can read, and nothing
+    it is told mentions it. It may spend a quarter of the budget. Step 2 gets both versions, the diff,
+    the PR's text, and its checks, which it can no longer change.
+  - Where (`CheckPlace`): a room of its own, `~/.istack/checks/<pid>-<session>`, denied to workers and
+    deleted at the end, or by the next review if its engine died. Step 2 runs as a worker does: the
+    same sandbox, allowlisted environment and `dontAsk` rules (`claudeArgs`, `sandboxFor`, `runEnv`),
+    with no web, no agents and no skills. The engine installs the old version's packages from the base's lockfile and
+    runs no script but Electron's own download; the new version gets a copy only if its lockfile is the same. A
+    PR that changes packages therefore can't be run whole, and waits for the user.
+  - What counts (`provenAnswer`): only a command in Claude Code's own record of what ran, naming the
+    version (`before`, `after`), whose output holds the words quoted. A finding without one is dropped and
+    counted; so is a printed quote (`echo`). `met` needs a check step 1 wrote for that criterion, run
+    on both versions, and no failure on the new one; otherwise the criterion is unproven. `proven`
+    safety needs a run. One major problem shown is a `fix`, whatever it answered. FAIL with nothing
+    shown is a `block`. If either version's own files changed while it ran, nothing counts as met.
+  - Text in the change that tells it what to do is quoted in `planted`, checked to be there, and
+    filed as a major `prompt-injection` finding. It isn't pasted into either prompt.
+  - What it says leaves only through `outgoing`: any line of a program it wrote, or typed into the
+    shell, and those files' names are taken out, and secrets and home folders too (`quotable`). So the
+    comment, the log, the store and a fix's brief hold what it did, what happened and what should have,
+    with the command and output, and none of its code. A quoted line shorter than 8 letters can stay.
+  - The comment says PASS, PASS+NOTES, FAIL or "not a pass: it waits for you", with how many commands
+    ran and how many findings were dropped. A missing, cut-short or malformed answer from either step
+    is an `error`.
+  - On Linux its sandbox needs `linuxSandbox` (`PlaceOptions.confine`). `.github/workflows/fresh-agent.yml`
+    runs it there with the real Claude Code and a pretend API: a hunt for planted logins, and iStack's
+    window, WINDOW-RESULT
+- The reader (`claude.ts`), for benchmark attempts only: `claude -p --output-format json --restricted --tools
   Read,Glob,Grep --permission-mode dontAsk --permission-prompts none --strict-mcp-config
   --disable-slash-commands --settings <reviewerSettings> --add-dir <clone> --json-schema
   <REVIEWER_OUTPUT_SCHEMA> --append-system-prompt <rules> --model --effort --max-budget-usd

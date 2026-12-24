@@ -14,12 +14,13 @@ const WEB = ["WebSearch", "WebFetch"];
 /**
  * What a benchmark run changes (engine/src/bench/): no web tools at all (`web` false), and no
  * `--effort`, so Claude Code's default applies (`effort` false). The conductor uses neither.
- * `playbooks` is the run's copy of pstack (playbooksDir), which the conductor gives: its file tools
+ * `agents` false leaves it no subagents (review/check-place.ts). `playbooks` is the run's copy of pstack (playbooksDir), which the conductor gives: its file tools
  * may read it, never write it. Its shell needs sandboxFor's `readOnly` for that too.
  */
 export interface WorkerOptions {
   web?: boolean;
   effort?: boolean;
+  agents?: boolean;
   playbooks?: string;
 }
 
@@ -262,9 +263,11 @@ export function claudeArgs(
   hardUsd: number,
   scripts: string[],
   sandbox: Sandbox,
-  { web = true, effort = true, playbooks }: WorkerOptions = {},
+  { web = true, effort = true, agents = true, playbooks }: WorkerOptions = {},
 ): string[] {
-  const tools = TOOLS.filter((tool) => web || !WEB.includes(tool));
+  const tools = TOOLS.filter(
+    (tool) => (web || !WEB.includes(tool)) && (agents || tool !== "Agent"),
+  );
   return [
     "-p",
     "--output-format",

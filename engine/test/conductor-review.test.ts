@@ -334,10 +334,11 @@ describe("the ticket a review judges by", FLOW, () => {
     w.github.pr.body = w.github.pr.body.replace("Closes #7", "Closes #8");
     await w.review();
     const why = "the PR closes ticket #8, not #7, the one it was run for";
-    expect((await w.inReview())?.review).toMatchObject({
-      verdict: "ship",
-      done: false,
-      notes: [why],
+    const { state, route } = w.ticket();
+    expect(state).toBe("needs_user");
+    expect(route?.reason).toContain(why);
+    expect(w.inStore((store) => store.latestReview(w.key.repo, w.key.number))).toMatchObject({
+      ...{ verdict: "ship", done: false, notes: [why] },
     });
   });
 });

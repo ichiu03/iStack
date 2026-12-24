@@ -4,7 +4,7 @@
 // goes next. Takes over runs an engine that is gone left behind. See docs/architecture.md, "Runs".
 import { createWriteStream, type WriteStream } from "node:fs";
 import { chmod, mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import type { Attempt, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
@@ -273,6 +273,7 @@ export class Runner {
         ...[store, `${store}-wal`, `${store}-shm`],
         deps.ledgerFile,
         deps.settingsFile,
+        join(dirname(store), "checks"), // the fresh agent's checks, which no builder may see
       ],
       deps: {
         gh: deps.gh,

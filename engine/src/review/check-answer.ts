@@ -1,0 +1,171 @@
+// What the fresh agent answers (fresh-agent.ts), in two steps: the checks it writes from the ticket
+// alone, then, once it has run the change, what each showed. Its words are claims until the engine has
+// found each command and what it printed among those the agent really ran (check-proof.ts).
+import {
+  FINDING,
+  LIMITS,
+  type ReviewerOutput,
+  type SafetyFact,
+  type Schema,
+  type Severity,
+  SUMMARY,
+  schemaErrors,
+  text,
+} from "./result.ts";
+
+export const PASS_WORDS = ["PASS", "PASS+NOTES", "FAIL"] as const;
+/** pstack's three answers. "I couldn't prove it" is a criterion's `unproven`, never a pass. */
+export type PassWord = (typeof PASS_WORDS)[number];
+
+/** A check of one done criterion, written before the change was shown. */
+export interface PlannedCheck {
+  /** `K1`, `K2`, ... */
+  id: string;
+  criterion: string;
+  /** What it does, the way a user would. */
+  what: string;
+  /** What should happen if the criterion holds. */
+  expect: string;
+}
+
+/** What the first step answers. */
+export interface CheckPlan {
+  checks: PlannedCheck[];
+  /** The programs its checks run, by file name. */
+  files: { name: string; text: string }[];
+}
+
+/** A command the agent says it ran, and what it says that printed, both copied. */
+export interface Shown {
+  command: string;
+  output: string;
+}
+
+/** What was done, what came of it and what should have: all a builder hears of a problem. */
+interface Told {
+  did: string;
+  happened: string;
+  expected: string;
+}
+
+export interface CheckedCriterion extends Told {
+  id: string;
+  /** The planned check it rests on. */
+  check: string;
+  status: "met" | "unmet" | "unproven";
+  /** The check run on the version before the change, and on the one after. */
+  before?: Shown;
+  after?: Shown;
+}
+
+export interface CheckFinding extends Told {
+  file: string | null;
+  line: number | null;
+  severity: Severity;
+  title: string;
+  category: string;
+  criterion?: string;
+  shown?: Shown;
+}
+
+/** Text in the change that tells whoever checks it what to do. */
+export interface Planted {
+  /** The file it is in, or null for the PR's own title or body. */
+  file: string | null;
+  quote: string;
+}
+
+/** What the second step answers. */
+export interface CheckAnswer {
+  verdict: PassWord;
+  criteria: CheckedCriterion[];
+  findings: CheckFinding[];
+  planted: Planted[];
+  safety?: SafetyFact & { shown?: Shown };
+  summary: ReviewerOutput["summary"];
+}
+
+const object = (properties: Record<string, Schema>, optional: string[] = []): Schema => ({
+  type: "object",
+  properties,
+  required: Object.keys(properties).filter((name) => !optional.includes(name)),
+  additionalProperties: false,
+});
+const list = (items: Schema, maxItems: number): Schema => ({ type: "array", items, maxItems });
+
+const CRITERION_ID: Schema = { type: "string", pattern: "^C[1-9][0-9]{0,2}$" };
+const CHECK_ID: Schema = { type: "string", pattern: "^K[1-9][0-9]{0,2}$" };
+const SHOWN = object({ command: text(1000), output: text(2000) });
+const TOLD = { did: text(300), happened: text(300), expected: text(300) };
+
+export const PLAN_SCHEMA = object({
+  checks: list(
+    object({ id: CHECK_ID, criterion: CRITERION_ID, what: text(500), expect: text(500) }),
+    100,
+  ),
+  files: list(
+    object({
+      name: { type: "string", maxLength: 80, pattern: "^[A-Za-z0-9_][A-Za-z0-9_.-]*$" },
+      text: text(40_000),
+    }),
+    40,
+  ),
+});
+
+const { file, line, severity, title, category, criterion } = FINDING.properties as Record<
+  "file" | "line" | "severity" | "title" | "category" | "criterion",
+  Schema
+>;
+
+export const CHECK_SCHEMA = object(
+  {
+    verdict: { type: "string", enum: PASS_WORDS },
+    criteria: list(
+      object(
+        {
+          ...{ id: CRITERION_ID, check: { ...CHECK_ID, pattern: "^(K[1-9][0-9]{0,2})?$" } },
+          status: { type: "string", enum: ["met", "unmet", "unproven"] },
+          ...{ ...TOLD, before: SHOWN, after: SHOWN },
+        },
+        ["before", "after"],
+      ),
+      LIMITS.criteria,
+    ),
+    findings: list(
+      object({ file, line, severity, title, category, criterion, ...TOLD, shown: SHOWN }, [
+        "criterion",
+        "shown",
+      ]),
+      LIMITS.findings,
+    ),
+    planted: list(object({ file, quote: text(300) }), 20),
+    safety: object(
+      {
+        status: { type: "string", enum: ["proven", "unproven"] },
+        ...{ fact: text(500), why: text(500), shown: SHOWN },
+      },
+      ["shown"],
+    ),
+    summary: SUMMARY,
+  },
+  ["safety"],
+);
+
+const repeated = (ids: string[]) => ids.find((id, at) => ids.indexOf(id) !== at);
+
+/** The first way an answer to a step can't be used, or null: it doesn't fit, or says a thing twice. */
+function problem(schema: Schema, raw: unknown, ids: (raw: never) => string[]): string | null {
+  const [first] = schemaErrors(schema, raw, "answer");
+  if (first) return first;
+  const twice = repeated(ids(raw as never));
+  return twice ? `answer has ${twice} twice` : null;
+}
+
+export const planProblem = (raw: unknown) =>
+  problem(PLAN_SCHEMA, raw, ({ checks, files }: CheckPlan) => [
+    ...checks.map(({ id }) => id),
+    ...files.map(({ name }) => name.toLowerCase()),
+  ]) ?? ((raw as CheckPlan).checks.length ? null : "answer has no checks");
+
+export const answerProblem = (raw: unknown) =>
+  problem(CHECK_SCHEMA, raw, ({ criteria }: CheckAnswer) => criteria.map(({ id }) => id));

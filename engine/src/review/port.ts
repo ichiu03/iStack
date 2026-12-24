@@ -11,6 +11,7 @@ import {
   type CriterionResult,
   type Finding,
   LIMITS,
+  type RanChange,
   type ReviewerOutput,
   type ReviewResult,
   reviewerOutputErrors,
@@ -81,6 +82,10 @@ export interface ReviewInput {
     diff: string;
     /** A clean clone at the head commit, with no git folder; null for adapters that need none. */
     clone: string | null;
+    /** The same of `base`, for an adapter that runs both. */
+    before?: string;
+    /** Why the packages `before` names mustn't be installed outside a sandbox; null when they may. */
+    unsafePackages?: string | null;
   };
   ticket: ReviewTicket | null;
   proof: {
@@ -103,6 +108,8 @@ export interface AdapterAnswer {
   raw: unknown;
   model: string | null;
   costUsd: number | null;
+  /** From one that ran the change (fresh-agent.ts). */
+  ran?: RanChange;
 }
 
 /**
@@ -127,6 +134,8 @@ export class ReviewFailure extends Error {
 export interface Reviewer {
   /** Short and lowercase (`claude`, `fake`): the result's `adapter`. */
   name: string;
+  /** The reviewer this one took over from: a `review.adapter` naming that one means this one. */
+  replaces?: string;
   /**
    * Judges the PR, or throws (see ReviewFailure). One that runs a process of its own names its pid
    * through `started` as soon as it has it, so an engine that dies leaves none running.
@@ -339,6 +348,7 @@ function judge(
     : output.summary;
   const result: ReviewResult = {
     ...{ verdict, findings, criteria, ...(safety && { safety }) },
+    ...(answer.ran && { ran: answer.ran }),
     ...{ summary, reviewedHead: input.pr.head, adapter },
     ...{ model: answer.model, costUsd: answer.costUsd, minutes },
   };

@@ -26,6 +26,10 @@ const ledgerFile = ledgerPath(process.env);
 /** The engine's own files, which no reviewer may read. */
 const engineFiles = [settingsFile, ledgerFile, ticketsFile, `${ticketsFile}-wal`];
 
+/** The engine's home (`~/.istack`), and in it where the fresh agent works (review/check-place.ts). */
+const home = dirname(ticketsFile);
+const checksDir = join(home, "checks");
+
 /**
  * What runs workers. Beside the ticket store (`~/.istack`): `mirrors/` (the engine's own mirror
  * of each repo, from GitHub), `work/` (each run's private clone) and `runs/` (logs). The engine
@@ -33,7 +37,6 @@ const engineFiles = [settingsFile, ledgerFile, ticketsFile, `${ticketsFile}-wal`
  * instead of GitHub.
  */
 function dispatch(gh: EngineOptions["gh"]): NonNullable<EngineOptions["dispatch"]> {
-  const home = dirname(ticketsFile);
   const remoteUrl = process.env.ISTACK_REMOTE_URL;
   const isolation = {
     mirrorsDir: join(home, "mirrors"),
@@ -102,7 +105,10 @@ try {
   const reviews = new Reviews({
     runner: runs.runner,
     repo,
-    reviewers: reviewers({ engineFiles }),
+    reviewers: reviewers({
+      engineFiles: [...engineFiles, ...["mirrors", "work", "runs"].map((name) => join(home, name))],
+      checksDir,
+    }),
   });
   reviews.start();
   // Likewise: starts the work of approvals that asked for it, those left by the last engine too.

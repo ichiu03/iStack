@@ -79,6 +79,8 @@ export class ReviewGithub {
   pr = { title: "Explain it", body: PR_BODY, state: "OPEN", mergeable: "MERGEABLE" };
   /** CI's result for a commit; `ci` for one not named. */
   ci: Ci = "green";
+  /** Whether CI's proof comment is on the PR. */
+  proofPosted = true;
   readonly ciOf = new Map<string, Ci>();
   /** What the reviews and the conductor wrote; CI's own proof comment is made per head. */
   readonly comments: Comment[] = [];
@@ -211,7 +213,12 @@ export class ReviewGithub {
       };
     }
     const comments = path.replace("?per_page=100", "") === `issues/${PR}/comments`;
-    return comments ? [[this.#proofComment(), ...this.comments]] : undefined;
+    if (path === `git/trees/${sha}?recursive=1`) {
+      const files = this.git("ls-tree", "-r", "--name-only", sha).split("\n");
+      return { truncated: false, tree: files.map((name) => ({ path: name, type: "blob" })) };
+    }
+    const proof = this.proofPosted ? [this.#proofComment()] : [];
+    return comments ? [[...proof, ...this.comments]] : undefined;
   }
 
   #api(args: string[]): string {

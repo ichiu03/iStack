@@ -237,7 +237,12 @@ const PACKAGE_FILE = /^(package\.(json5?|yaml)|pnpm-[^/]*|\.npmrc|\.pnpmfile\.[^
 export async function unsafeToInstall(clone: Clone, env: NodeJS.ProcessEnv) {
   const range = `refs/heads/${clone.defaultBranch}...${clone.base}`;
   const diff = ["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", range];
-  const fields = (await git(["-C", clone.mirror, ...SAFE, ...diff], hardened(env))).split("\0");
+  return unsafePackages(await git(["-C", clone.mirror, ...SAFE, ...diff], hardened(env)));
+}
+
+/** The same of a `git diff --raw -z` since the default branch. */
+export function unsafePackages(raw: string): string | null {
+  const fields = raw.split("\0");
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [, mode] = (fields[i] as string).split(" ");
     const path = fields[i + 1] as string;

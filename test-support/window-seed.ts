@@ -14,7 +14,7 @@ export function seedReady(repo: string, number: number, head: string, title: str
     const review = seededReview(repo, number, head);
     const result: ReviewResult = {
       ...{ verdict: "ship", findings: [], criteria: [], summary: "Fine.", reviewedHead: head },
-      ...{ adapter: "claude", model: "m", costUsd: 1, minutes: 1 },
+      ...{ adapter: "fresh-agent", model: "m", costUsd: 1, minutes: 1 },
     };
     store.startReview(review, 0);
     store.endReview(review, { result, comment: "posted", usd: 1, ended_at: at });

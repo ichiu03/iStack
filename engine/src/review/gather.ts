@@ -193,12 +193,14 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     head,
     dir: request.dir,
     env: request.env,
+    both: true,
   });
   const claims = sections(pr.body, "##");
   return {
     pr: {
       ...{ repo, number, title: pr.title, body: pr.body, baseRef: pr.baseRefName },
       ...{ base: copy.mergeBase, head, diff: copy.diff, clone: copy.clone },
+      ...{ before: copy.before, unsafePackages: copy.unsafePackages },
     },
     ticket,
     proof: {
