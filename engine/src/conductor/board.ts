@@ -22,6 +22,7 @@ import { tail } from "../lines.ts";
 import { readRunLimits } from "../registry.ts";
 import { ticketBrief } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
+import { roughOn } from "../rough/on-ticket.ts";
 import { isAgain } from "./again.ts";
 import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
 import { ticketDecisions } from "./decision-log.ts";
@@ -36,16 +37,25 @@ import type { TicketStore } from "./store.ts";
 import { missedPick, tasteView } from "./taste.ts";
 import { reviewsState, reviewView } from "./verdict.ts";
 
-/** A running or in-review ticket's last run, with its review; null for one with no attempt. */
-export async function runView(store: TicketStore, ticket: RoutedTicket): Promise<RunView | null> {
+/**
+ * The ticket's last run as the store has it, its log still to be read; null for one with no attempt. All
+ * the store has of a ticket is read in one go, before any file is waited for: a run may end or be dropped
+ * meanwhile, and half of what was and half of what is would show a ticket as it never stood.
+ */
+function lastRun(store: TicketStore, ticket: RoutedTicket): RunView | null {
   const { repo, number, state } = ticket;
   const attempt = store.attempts(repo, number).at(-1);
   if (!attempt) return null;
-  const log_tail = await tail(attempt.log);
-  if (state !== "in_review")
-    return { ...ticket, attempt, log_tail, review: null, review_wait: null };
+  const run = { ...ticket, attempt, log_tail: [] };
+  if (state !== "in_review") return { ...run, review: null, review_wait: null };
   const review = reviewView(store, ticket);
-  return { ...ticket, attempt, log_tail, review, review_wait: store.reviewWait(repo, number) };
+  return { ...run, review, review_wait: store.reviewWait(repo, number) };
+}
+
+/** A running or in-review ticket's last run, with its review; null for one with no attempt. */
+export async function runView(store: TicketStore, ticket: RoutedTicket): Promise<RunView | null> {
+  const run = lastRun(store, ticket);
+  return run && { ...run, log_tail: await tail(run.attempt.log) };
 }
 
 /** A pattern for any of `words`; for none, one that never matches. */
@@ -123,26 +133,32 @@ function mergeWait(store: TicketStore, ticket: TicketKey): string | null {
   return row?.state === "waiting" && row.head === now ? row.why : null;
 }
 
-async function boardRun(
+/** The run of a ticket on the board, as the store has it: see lastRun. */
+function boardRun(
   store: TicketStore,
   ticket: RoutedTicket,
   reviews: ReviewsState["state"],
-): Promise<BoardRun | null> {
+): BoardRun | null {
   const { repo, number, state } = ticket;
   if (state !== "running" && state !== "in_review") return null;
-  const view = await runView(store, ticket);
+  const view = lastRun(store, ticket);
   if (!view) return null;
   const { attempt, log_tail, review } = view;
   const review_wait = view.review_wait && reviewWords(view.review_wait);
   const ci = state === "in_review" && reviews === "off" ? store.ciResult(repo, number) : null;
   const merge_wait = mergeWait(store, ticket);
   const cloud = store.cloudRun(attempt);
-  const heard = state === "running" ? await stat(attempt.log).catch(() => null) : null;
   return {
     ...{ attempt, log_tail, review, review_wait, merge_wait, model: modelName(attempt.model), ci },
-    ...(heard && { last_word: heard.mtime.toISOString() }),
     ...(cloud && { cloud }),
   };
+}
+
+/** The same with what its log says, and while it is running when it last said something. */
+async function withLog(run: BoardRun, state: TicketState): Promise<BoardRun> {
+  const log_tail = await tail(run.attempt.log);
+  const heard = state === "running" ? await stat(run.attempt.log).catch(() => null) : null;
+  return { ...run, log_tail, ...(heard && { last_word: heard.mtime.toISOString() }) };
 }
 
 /** Who builds and who reviews a ticket, or did, by the names they were given (BoardTicket). */
@@ -185,11 +201,11 @@ interface Reading {
   now: Date;
 }
 
-/** One ticket as the board shows it; none for a `new` one. */
+/** One ticket as the board shows it; none for a `new` one. It waits for nothing before its log. */
 async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<BoardTicket[]> {
   const { store, input, reviews, most, now } = reading;
   const { state, route } = ticket;
-  const run = await boardRun(store, ticket, reviews);
+  const run = boardRun(store, ticket, reviews);
   const { review = null, ci = null } = run ?? {};
   const body = bodyOf(store, ticket);
   const missed = missedPick(store, ticket);
@@ -218,10 +234,11 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...tasteView(store, ticket),
     ...ticketDecisions(store, ticket),
     ...checkersView(store, ticket),
+    ...roughOn(store, ticket, body),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),
   };
-  return [shown];
+  return [run ? { ...shown, run: await withLog(run, state) } : shown];
 }
 
 /** The board without what of it waits for the user, which takes more than the store (page.ts). */
@@ -235,14 +252,15 @@ export async function readBoard(
   registryFile: string,
   now: Date,
 ): Promise<BoardTickets> {
+  const reviews = await reviewsState(store, repo, registryFile);
+  const limits = await readRunLimits(registryFile).catch(() => null);
+  const most = limits?.max_failed_attempts ?? null;
+  // From here on nothing is waited for until the store has been read (lastRun).
   const all = store.routedTickets().filter((ticket) => ticket.repo === repo);
   const merged = all.filter((ticket) => ticket.state === "merged");
   const last = new Set(
     merged.toSorted((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, SHIPPED_SHOWN),
   );
-  const reviews = await reviewsState(store, repo, registryFile);
-  const limits = await readRunLimits(registryFile).catch(() => null);
-  const most = limits?.max_failed_attempts ?? null;
   const reading = { store, input, reviews: reviews.state, most, now };
   const shown = all.filter((ticket) => ticket.state !== "merged" || last.has(ticket));
   const paused = reviews.state === "paused" && reviews.why;

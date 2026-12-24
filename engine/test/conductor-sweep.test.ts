@@ -1,16 +1,21 @@
-// sweep (claude-adapter.ts) kills what a run left holding its folders, and nothing else. `lsof +D`
+// sweep (claude-adapter.ts) kills what a run left holding its folders, and nothing else. On Linux it
+// goes by /proc, never by lsof, which can abort the user's running Node programs (holders.ts). `lsof +D`
 // matches open files by device and inode: a file deleted in a run's folder can hand its inode to
 // another process's new file, which lsof then lists. sweep asks lsof again by pid for the paths
 // each listed process has open, and kills only one with a path in a folder.
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
+  copyFileSync,
+  existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -18,6 +23,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { sweep } from "../src/conductor/claude-adapter.ts";
+import { holders, lsofHolders } from "../src/conductor/holders.ts";
 
 const made: string[] = [];
 const started: ChildProcess[] = [];
@@ -47,43 +53,33 @@ async function holder(cwd: string, file: string, then = ""): Promise<ChildProces
   return child;
 }
 
-/** The pids `lsof +D dir` lists, asked as sweep asks it (lsof can exit 1 with an answer). */
-const listed = (dir: string) => {
-  const user = String(process.getuid?.());
-  const args = ["-t", "-n", "-P", "-w", "-a", "-u", user, "+D", dir];
-  return spawnSync("lsof", args, { encoding: "utf8" })
-    .stdout.split("\n")
-    .filter(Boolean)
-    .map(Number);
-};
-
 /** Sweeps `run`, which kills `daemon` and nothing else. */
-async function expectKilled(run: string, daemon: ChildProcess): Promise<void> {
+async function expectKilled(run: string, daemon: ChildProcess, look = holders): Promise<void> {
   const exit = once(daemon, "exit");
-  expect(await sweep([run])).toBe(1);
+  expect(await sweep([run], [], look)).toBe(1);
   expect(await exit).toEqual([null, "SIGKILL"]);
 }
 
 /** Sweeps `run`, which kills nothing: `bystander` still runs. */
-async function expectSpared(run: string, bystander: ChildProcess): Promise<void> {
-  expect(await sweep([run])).toBe(0);
+async function expectSpared(run: string, bystander: ChildProcess, look = holders): Promise<void> {
+  expect(await sweep([run], [], look)).toBe(0);
   expect(bystander.exitCode).toBeNull();
   expect(bystander.signalCode).toBeNull();
 }
 
-describe("sweep, with the real lsof", () => {
+describe("sweep, by what this machine says", () => {
   // Linux only: macOS's lsof names a hard-linked file by whichever link it looked up last, so
   // after `+D` it names the bystander's file by the folder's link, and nothing can tell them
   // apart. The stand-in below covers this on both.
   it.runIf(process.platform === "linux")(
-    "spares a process lsof lists only by an inode it shares with a file in the folder",
+    "spares a process with only an inode that it shares with a file in the folder",
     async () => {
       const run = folder("istack-sweep-run-");
       const elsewhere = folder("istack-sweep-elsewhere-");
       writeFileSync(join(run, "x"), "x");
       linkSync(join(run, "x"), join(elsewhere, "y"));
       const bystander = await holder(elsewhere, join(elsewhere, "y"));
-      expect(listed(run)).toContain(bystander.pid); // the match a reused inode makes
+      expect(statSync(join(elsewhere, "y")).ino).toBe(statSync(join(run, "x")).ino); // as a reused one
       await expectSpared(run, bystander);
     },
   );
@@ -111,6 +107,65 @@ describe("sweep, with the real lsof", () => {
   });
 });
 
+describe.runIf(process.platform === "linux")("sweep on Linux", () => {
+  /** An `lsof` first on PATH that finds nothing; answers whether anyone has started it. */
+  function watchedLsof(): () => boolean {
+    const bin = folder("istack-sweep-bin-");
+    writeFileSync(join(bin, "lsof"), `#!/bin/sh\n: > "${bin}/started"\nexit 1\n`);
+    chmodSync(join(bin, "lsof"), 0o755);
+    process.env.PATH = `${bin}${delimiter}${PATH}`;
+    return () => existsSync(join(bin, "started"));
+  }
+
+  /** Starts a program that is ready once it says so. */
+  async function ready(...[command, args, options]: Parameters<typeof spawn>) {
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "inherit"], ...options });
+    started.push(child);
+    await once(child.stdout as NodeJS.ReadableStream, "data");
+    return child;
+  }
+
+  const SAYS = ["-c", "echo ready; kill -STOP $$"];
+  const LISTENS = `require("node:net").createServer().listen(process.argv[1], () => console.log("ready"))`;
+
+  /** A library that this process has in memory, so that any program here can load it. */
+  const library = () =>
+    readFileSync("/proc/self/maps", "utf8").match(/\/\S*\/libm[.-]\S*/)?.[0] as string;
+
+  // lsof reads /proc/<pid>/fdinfo of all the user's processes, and a Node program among them may abort.
+  it.each<[string, (run: string) => Promise<ChildProcess>]>([
+    ["holds a file there", (run) => holder(tmpdir(), join(run, "held"))],
+    ["held a file there that is deleted", (run) => holder(tmpdir(), join(run, "held"), 'rm "$1";')],
+    ["runs there", (run) => ready("sh", SAYS, { cwd: run })],
+    [
+      "is a program of the folder's",
+      (run) => {
+        copyFileSync("/bin/sh", join(run, "sh"));
+        return ready(join(run, "sh"), SAYS, { cwd: tmpdir() });
+      },
+    ],
+    [
+      "has a library of the folder's in memory",
+      (run) => {
+        copyFileSync(library(), join(run, "library.so"));
+        const env = { ...process.env, LD_PRELOAD: join(run, "library.so") };
+        return ready("sh", SAYS, { cwd: tmpdir(), env });
+      },
+    ],
+    [
+      "listens on a socket there",
+      (run) => ready(process.execPath, ["-e", LISTENS, join(run, "s")], { cwd: tmpdir() }),
+    ],
+  ])("kills a process that %s, without ever starting lsof", async (_, start) => {
+    const run = folder("istack-sweep-ré-");
+    writeFileSync(join(run, "held"), "x");
+    const daemon = await start(run);
+    const lsofStarted = watchedLsof();
+    await expectKilled(run, daemon);
+    expect(lsofStarted()).toBe(false);
+  });
+});
+
 describe("sweep, with a stand-in lsof", () => {
   /**
    * A running `sleep 30`, and an `lsof` first on PATH that lists it for `-t` (the `+D` search)
@@ -135,7 +190,7 @@ describe("sweep, with a stand-in lsof", () => {
   ])("spares a process lsof lists by the folder but names %s", async (_, name) => {
     const run = folder("istack-sweep-run-");
     const bystander = stand((pid) => `p${pid}\nn${name(run)}\n`);
-    await expectSpared(run, bystander);
+    await expectSpared(run, bystander, lsofHolders);
   });
 
   it.each([
@@ -155,6 +210,6 @@ describe("sweep, with a stand-in lsof", () => {
   ])("kills a process %s", async (_, prefix, names) => {
     const run = folder(prefix);
     const daemon = stand((pid) => names(run, pid));
-    await expectKilled(run, daemon);
+    await expectKilled(run, daemon, lsofHolders);
   });
 });

@@ -14,6 +14,7 @@ import { CATEGORIES, ordered, partOf, selectedTicket } from "./core-order.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { planSection } from "./core-plan.ts";
 import { adviceOf, hasNews, reportPanelView } from "./core-report-view.ts";
+import { roughButtons } from "./core-rough.ts";
 import { results, seeView } from "./core-see.ts";
 import { buttons, placeOf, placeSaid, reasonOf, stand, waitsFor } from "./core-stand.ts";
 import { idOf, isFinished, type ProofRead, proofOf, type State } from "./core-state.ts";
@@ -125,6 +126,7 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
     ...{ plan: planSection(ticket, state), taste: tasteSection(ticket, state) },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
     see: seeView(ticket, state),
+    ...(ticket.rough && { rough: roughButtons(ticket.rough) }),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     decisions: decisionsOf(ticket),
     ...checkersOf(ticket, state),
