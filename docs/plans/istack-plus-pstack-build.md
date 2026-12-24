@@ -517,3 +517,16 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
   of a kind, or ten of them; typing over an agent's draft was cut, since Alfred can change it.
 - 2026-12-24: The new-tests check hung on #127 because it broke that change's clean-up code on purpose, which
   then killed GitHub's own runner. Its runs get a process space of their own with 8.4.
+- 2026-12-24: In: agents' problems become drafts (#140: 4.8), tickets on GitHub's machines (#138: 2.1 to 2.5, still
+  behind a setting that is off, and needing `pnpm cloud-key` from you), corrections become checks (#139: 9.4) and
+  the one page with four parts (#144: 9.1). Their reviewers' smaller findings are being fixed in follow-ups.
+- 2026-12-24: In review or being fixed: what always asks you (#145: 8.7), plan first and questions of taste (#142: 5.4,
+  5.5), undoing a broken merge (#141: 8.3), loosened checks (#143: 8.4), the fresh agent (#135: 6.2, 6.3) and
+  clean-up (5.6, 9.5). Started: autopilot with overnight (8.6, 9.3) and the check against the latest code (8.2).
+- 2026-12-24: Decided without you: every changed or removed line of an existing check is shown to you before and after
+  instead of iStack guessing whether it got looser, and your label is the one sign-off (8.4). Picking another
+  answer to a question of taste needs no new plan, whatever the risk. A plan's $3 and 15 minutes are the hard stop.
+  A merge that was repaired since is never undone. A clash with what has merged is settled by the ticket's own agent.
+- 2026-12-24: Deleting is rename first, then delete, by one shared function (5.6, 9.5, and the fresh agent's rooms).
+- 2026-12-24: iStack's tests never removed their temp folders: about 20,700 from this night filled the Mac to 7.3 GB
+  free. Removed; a fix that gives each test run one folder, removed at its end, is being built.
