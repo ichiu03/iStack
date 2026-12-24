@@ -47,7 +47,14 @@ import {
   written,
 } from "./filing.ts";
 import { clearFolder, keepOnly, newFolder, removeFolder } from "./leftovers.ts";
-import { hasPath, keepMistakes, nextOffer, pastMistakes, withMistakes } from "./mistakes.ts";
+import {
+  hasPath,
+  keepMistakes,
+  nextOffer,
+  pastMistakes,
+  readLog,
+  withMistakes,
+} from "./mistakes.ts";
 import { brief, systemPrompt } from "./prompt.ts";
 import {
   GAPS_SCHEMA,
@@ -624,13 +631,11 @@ export class Alfred {
     return this.#inTemp(asked, signal, async (run) => {
       const { request, clone, commit } = await this.#read(asked, run);
       const voice = (await readVoice(this.#deps.settingsFile)) === "on";
+      const rows = await readLog(clone);
       const terms = {
         ...{ voice, revises: asked.revises !== null, folders: foldersOf(run.dir, clone) },
         ...{ alone: aloneIn(asked), has: hasPath(clone) },
-        past: await pastMistakes(
-          clone,
-          this.#withStore((store) => store.corrections(asked.repo)),
-        ),
+        past: rows && this.#withStore((store) => pastMistakes(store, asked, rows)),
       };
       const answer = await this.#answer(request, clone, terms, run);
       // The log's own ticket is in the engine's words: nothing in it to read for gaps.
@@ -804,7 +809,7 @@ export class Alfred {
   ): Promise<string | null> {
     const made = this.#drafted(request, answer, past);
     const [log] = made.log ? made.drafts : [];
-    if (made.log && !log) return null; // the user took out every row
+    if (made.drafts.length === 0) return null; // the user dropped what there was
     return (log && logProblem(log)) ?? this.#dryRun({ ...request, ...made }, folders, run);
   }
 
@@ -904,14 +909,13 @@ export class Alfred {
       const question = { id: randomUUID(), ...answer.question };
       return { phase: "asking", messages: say(text), question, public_repo };
     }
-    const { say: words } = answer;
     const made = this.#drafted(request, answer, past);
     const { drafts } = made;
     if (drafts.length === 0) {
-      return { phase: "cancelled", messages: say(NOTHING_LEFT), ...made, error: null, public_repo };
+      const messages = say((!made.log && answer.say) || NOTHING_LEFT);
+      return { phase: "cancelled", messages, ...made, error: null, public_repo };
     }
-    const count = drafts.length === 1 ? "one ticket" : `${drafts.length} tickets`;
-    const messages = say(words || `I drafted ${count}.`);
+    const messages = say(saidOf(answer.say, request, made));
     // The issue as read goes with the drafts made from it, never with older ones.
     const drafted = messages.length;
     return { phase: "drafted", messages, ...made, drafted, base, public_repo };
@@ -1071,6 +1075,19 @@ const foldersOf = (dir: string, clone: string) =>
 function aloneIn({ log, revises, drafts }: AlfredRequest): AnswerTerms["alone"] {
   if (log) return "must";
   return revises === null && drafts.length === 0 ? "may" : "never";
+}
+
+/** What he says of the drafts, and how many mistakes that waited came into the log's ticket with them. */
+function saidOf(
+  words: string,
+  { log }: AlfredRequest,
+  made: Pick<AlfredRequest, "drafts" | "mistakes">,
+) {
+  const { drafts, mistakes = [] } = made;
+  const count = drafts.length === 1 ? "one ticket" : `${drafts.length} tickets`;
+  const waited = log ? 0 : mistakes.filter(({ id }) => id).length;
+  const also = waited ? ` Also in it, from before: ${waited}.` : "";
+  return `${words || `I drafted ${count}.`}${also}`;
 }
 
 const minutes = (ms: number) => {

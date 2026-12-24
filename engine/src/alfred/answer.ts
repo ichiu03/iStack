@@ -6,11 +6,10 @@ import { homedir } from "node:os";
 import { ALFRED_KINDS, type AlfredQuestion } from "../api.ts";
 import { shownTests } from "../conductor/named-tests.ts";
 import { findSecret } from "../conductor/secrets.ts";
-import type { Row } from "../mistakes.ts";
 import { section, ticketBrief } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { type Schema, schemaErrors } from "../review/result.ts";
-import { inert, namesPath, type SaidMistake } from "./mistakes.ts";
+import { inert, MOST_ROWS, namesPath, type Past, type SaidMistake } from "./mistakes.ts";
 import type { AlfredRequest, Draft } from "./rows.ts";
 
 /** The longest each may be, in characters. GitHub takes a body of 65,536. */
@@ -36,11 +35,18 @@ const number: Schema = { type: ["integer", "null"], minimum: 1 };
 /** The corrections of the request, whole each time, in public words; see SaidMistake. */
 const MISTAKES: Schema = {
   type: "array",
-  maxItems: 10,
+  maxItems: MOST_ROWS,
   items: object({
     ...{ entry: number, what: text(300), fix: text(200), kind: text(80) },
     ...{ files: { type: "array", maxItems: 4, items: text(150) }, ticket: number, like: number },
   }),
+};
+
+/** What he may say of mistakes in a repo that logs them; see Drafted. */
+const LOG: Record<string, Schema> = {
+  mistakes: MISTAKES,
+  log: { type: "boolean" },
+  drop: { type: "array", maxItems: 60, items: { type: "integer", minimum: 1 } },
 };
 
 /** With drafts he may leave the question out: were it required, he would write them all again. */
@@ -68,9 +74,9 @@ const answerWith = (question: Schema, more: Record<string, Schema> = {}): Schema
  * keeps a log of mistakes.
  */
 export const answerSchema = (voice: boolean, logs: boolean) =>
-  answerWith(object(voice ? ASKED : TYPED), logs ? { mistakes: MISTAKES } : {});
+  answerWith(object(voice ? ASKED : TYPED), logs ? LOG : {});
 /** What is read of it: a question that doesn't say its kind takes one choice. */
-const READ = answerWith(object(TYPED, ["text", "choices"]), { mistakes: MISTAKES });
+const READ = answerWith(object(TYPED, ["text", "choices"]), LOG);
 
 type Asked = Omit<AlfredQuestion, "id">;
 
@@ -79,13 +85,20 @@ interface RawAnswer {
   question?: Asked | null;
   drafts: Draft[];
   mistakes?: SaidMistake[];
+  log?: boolean;
+  drop?: number[];
 }
 
-/** Drafts, and the request's corrections, null when he left them as they were; with no drafts, only those. */
+/** Drafts and what he says of mistakes; with no drafts, only that. */
 export interface Drafted {
   say: string;
   drafts: Draft[];
+  /** The request's corrections, null when he left them as they were. */
   mistakes: SaidMistake[] | null;
+  /** The user asked for the log's ticket now. */
+  log: boolean;
+  /** Which of the logged mistakes he was shown the user wants dropped, from 1. */
+  drop: number[];
 }
 
 /** An answer that can be used, or what Alfred must put right in it. */
@@ -97,7 +110,7 @@ export interface AnswerTerms {
   /** He was to change one issue. */
   revises: boolean;
   /** The mistakes he was shown to compare a correction with; null when the repo logs none. */
-  past: Row[] | null;
+  past: Past[] | null;
   /** Whether he answers with only corrections: he may, he must (the log's own ticket), or he can't. */
   alone: "may" | "must" | "never";
   /** Whether the repo has a file or folder. */
@@ -200,7 +213,8 @@ function drafted(raw: RawAnswer, terms: AnswerTerms): Answer {
   }
   const mistakes = corrections(raw, terms);
   if (mistakes && "problem" in mistakes) return mistakes;
-  return { say: clean(raw.say, CAPS.say, folders, true), drafts, mistakes };
+  const asks = { log: Boolean(raw.log && terms.past), drop: raw.drop ?? [] };
+  return { say: clean(raw.say, CAPS.say, folders, true), drafts, mistakes, ...asks };
 }
 
 /** His question as the user gets it, or what is wrong with it. */
@@ -228,14 +242,21 @@ function ofKind(kind: Asked["kind"], choices: string[], named: string[]): Partia
   return { kind, recommended: choices.filter((one) => named.includes(one)) };
 }
 
+/** Whether he answers with only what the user says of mistakes, where he may. */
+function onlyMistakes(raw: RawAnswer, { past, alone }: AnswerTerms): boolean {
+  if (!past || raw.question || raw.drafts.length || alone === "never") return false;
+  if (alone === "must") return raw.mistakes !== undefined;
+  const log = raw.log && past.some(({ waits }) => waits);
+  return Boolean(raw.mistakes?.length || raw.drop?.length || log);
+}
+
 /** What is wrong with the parts he answered with, or null: one question, or drafts, never both. */
-function partsProblem({ question, drafts, mistakes }: RawAnswer, terms: AnswerTerms) {
-  const alone = !question && drafts.length === 0 && Boolean(mistakes && terms.past);
-  if (terms.alone === "must" && !question && !alone) {
+function partsProblem(raw: RawAnswer, terms: AnswerTerms): string | null {
+  if (onlyMistakes(raw, terms)) return null;
+  if (terms.alone === "must" && !raw.question) {
     return 'this request is only the log\'s ticket: answer with "drafts" empty and the whole list in "mistakes"';
   }
-  if (alone && (terms.alone === "must" || (terms.alone === "may" && mistakes?.length))) return null;
-  if (Boolean(question) !== (drafts.length === 0)) {
+  if (Boolean(raw.question) !== (raw.drafts.length === 0)) {
     return "answer with one question or with drafts, not both and not neither";
   }
   return null;

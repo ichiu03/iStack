@@ -82,12 +82,16 @@ export interface RequestData {
    * keeps none, and missing in a row from before this.
    */
   copy?: string | null;
-  /** The corrections made in it, the user's or those an earlier request left; missing in older rows. */
-  mistakes?: Correction[];
+  /** The corrections made in it, and in a log's ticket those that waited, with their id; missing in older rows. */
+  mistakes?: (Correction & { id?: number })[];
   /** It is only the log's ticket, whose draft the engine makes from `mistakes`. */
   log?: boolean;
-  /** The kept correction its draft asks a check for. */
-  check?: number;
+  /** The user asked for a log's ticket beside its own drafts: it comes once these are filed. */
+  log_next?: boolean;
+  /** The kept corrections the user told him to drop. */
+  dropped?: number[];
+  /** The kept corrections its check's ticket is about, whose rows it writes. */
+  adds?: number[];
   /** The request that was filed just before the engine opened this one. */
   after?: { request: string; revises: number | null; filed: number[] };
 }

@@ -4,9 +4,11 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { issue } from "../../test-support/github-fake.ts";
 import { pushLog } from "../../test-support/mistakes-log.ts";
-import { fakeRunGh, runWorld } from "../../test-support/worker-fake.ts";
-import type { Attempt } from "../src/api.ts";
+import { startsWorld } from "../../test-support/starts-world.ts";
+import { DOCS_TICKET, fakeRunGh, runWorld } from "../../test-support/worker-fake.ts";
+import { type Attempt, UNDO_MS } from "../src/api.ts";
 import { claudeCode } from "../src/conductor/claude-adapter.ts";
 import { mistakesSection } from "../src/conductor/past-mistakes.ts";
 import { pathsIn, readRows, rowLine } from "../src/mistakes.ts";
@@ -68,6 +70,36 @@ describe("what a worker is told", () => {
     expect(mistakesSection(null, "Fix `engine/src/a.ts`.")).toBeUndefined();
   });
 
+  it("has the user's corrections that aren't in the log yet beside those that are, each once", () => {
+    const [kept] = readRows(row(6, "Kept, in `engine/src/a.ts`."));
+    const logged = readRows(FILE);
+    const told = mistakesSection(FILE, "Fix `engine/src/a.ts`.", kept && [kept, ...logged]) ?? "";
+    const quotes = told.split("\n").filter((line) => line.startsWith("> "));
+    expect(quotes.map((line) => line.slice(2, 12))).toEqual([
+      ...["2026-12-06", "2026-12-05", "2026-12-04"],
+    ]);
+  });
+
+  it("is given to every run by the engine, with its own repo's corrections as they are then", async () => {
+    const w = await startsWorld(issue(7, DOCS_TICKET));
+    try {
+      const own = { date: "2026-12-06", by: "the user", what: "Kept.", fix: "do it right" };
+      const one = { ...own, kind: "a kind", files: ["src/a.ts"], ticket: null, like: null };
+      w.inStore((store) => {
+        for (const repo of ["owner/repo", "other/repo"]) store.putCorrection(repo, one);
+      });
+      await w.approve(7);
+      w.pass(UNDO_MS);
+      await w.poll();
+      const what = "Kept. In `src/a.ts`. Fix: do it right";
+      expect(w.runs[0]?.context.corrected?.()).toEqual([
+        { date: own.date, by: own.by, what, check: "none yet" },
+      ]);
+    } finally {
+      await w.close();
+    }
+  });
+
   it("reaches it in a real run's brief, with no rule or skill to be changed unasked", async () => {
     const w = await runWorld();
     await pushLog(w.checkout, LOG);
@@ -91,11 +123,13 @@ describe("what a worker is told", () => {
     const run = claudeCode.run({
       ...{ attempt, deps, hard: 1.5, title: "It", engineFiles: [], body: "Fix `app/src/b.ts`." },
       ...{ ...silent, login: async () => null, prices: async () => ({}) as never },
+      corrected: () => readRows(row(6, "Kept, in `app/src/b.ts`.")),
     });
     await (await run.start()).ended;
     await run.settle();
     const brief = (await w.calls())[0]?.brief ?? "";
     expect(brief).toContain("> 2026-12-02: Elsewhere, in `app/src/b.ts`. Check: none yet");
+    expect(brief).toContain("> 2026-12-06: Kept, in `app/src/b.ts`. Check: none yet");
     expect(brief).not.toContain("Oldest");
     expect(brief.replace(/\s+/g, " ")).toContain(
       "`AGENTS.md` or `CLAUDE.md` that the ticket doesn't ask for goes in that list too, never in your commits",

@@ -1870,28 +1870,36 @@ even a line nothing reads now, like the `effort=` an older version saved.
   rules file goes in `RULE_FILES` and in electron-builder's `files`.
 
 ### Corrections
-A mistake the user corrects is logged, and the second of its kind is offered as a check
+A mistake the user corrects is kept, and the second of its kind is offered as a check
 (`engine/src/alfred/mistakes.ts`). All of it only in a repo whose default branch has `docs/mistakes.md`.
 - A correction is what the user says as they send a ticket back or change his drafts, or "log this". He
   answers with `mistakes` beside the drafts: the request's whole list each time, in his own public words,
   which replaces the one before. So the user can have a row reworded or taken out, and the same correction
   twice is one row. There is no other plan to change yet (no plan approval).
-- No row goes in the ticket it came with: every PR that added one at the end of the file would clash with
-  the others. Once a request is filed its corrections are kept in the store (`corrections`,
-  `correction-rows.ts`), and the same transaction puts a new request after it, open at one low-risk docs
-  ticket with all rows that wait (`nextOffer`). While a log ticket is open the rows wait for the next. "Log
-  this" is that ticket at once, and depends on one still open. Its draft is the engine's own, made anew
-  from the list, never his text; with an empty list the request ends. Cancel logs none of its rows.
+- One correction costs the user nothing more: once its request is filed it is kept in the store
+  (`corrections`, `correction-rows.ts`) and waits there. Alfred compares later ones with it, and workers on
+  its files are told of it, beside the rows of the file. It never goes in the ticket it came with, as every
+  PR that added a row at the end of the file would clash with the others. The user drops one by telling him
+  (`drop`).
+- All that wait go in one low-risk docs ticket when the user says "log this" (`log`; with drafts, right
+  after these are filed), or when ten new ones wait (`MOST_ROWS`, which is also the most of one ticket and of
+  one answer). Its draft is the engine's own, made anew from the list, never his text; what the user takes
+  out of the list is dropped, and with an empty list the request ends. Cancel leaves them waiting, and only
+  ten newer ones make iStack offer again.
+- A second of its kind has one ticket, for its check, which also adds those of the two rows that wait, with
+  its own number as their check, and puts that in the row that is logged. Either ticket waits for every open
+  one of both kinds, so one at a time writes at the end of the file. One closed without merging puts the
+  rows it was to add back to waiting (`tickets`).
 - What a row may hold is checked in `answer.ts`: a secret, a path of a machine or a text too long to be
   shown whole goes back to him; only files the default branch has are named, no link followed; what would
   be markup, a link, a mention or another repo's issue is made harmless (`inert`). No code can tell a
   person's or a company's name: his rules forbid them, and the user's look at each row is the check.
 - He gets the file's rows and the kept ones that aren't in it yet, numbered and cut, and may name one as the
-  same kind (`like`). A row never says so. Once nothing waits for a log ticket, or one is open, the user
-  is asked, once a match, with both cases one under the other and a check's draft. File it is their yes to
-  the match; Cancel leaves the row. The draft asks for a lint rule, hook or test shown to fail on the
-  second case, fills in the Check column of both rows, depends on their log ticket while that is open, and
-  puts the words of rules, skills and playbooks, and `vendor/pstack`, out of scope.
+  same kind (`like`). A row never says so. Once the request is filed, the same transaction puts a new one
+  after it (`nextOffer`) that asks the user, once a match, with both cases one under the other and the
+  check's draft. File it is their yes to the match; Cancel leaves the row waiting. The draft asks for a lint
+  rule, hook or test shown to fail on the second case, and puts the words of rules, skills and playbooks, and
+  `vendor/pstack`, out of scope.
 - The new request replaces the filed one before the window may have seen that, so it carries what was filed
   (`after`): the window opens the user's own ticket, then shows the question.
 - `offered` is the one way to open Alfred at drafts the engine made. Whoever calls it makes sure no request
@@ -1902,7 +1910,8 @@ A mistake the user corrects is logged, and the second of its kind is offered as 
   change in `vendor/pstack`.
 - A worker's brief quotes at most three rows, the newest whose paths meet one its ticket (or the review it
   fixes) names, each cut short, and says to search the file for what it changed
-  (`conductor/past-mistakes.ts`). They come from the default branch, never a PR's own copy. A ticket that
+  (`conductor/past-mistakes.ts`). They come from the default branch, never a PR's own copy, and from the
+  store. A ticket that
   names no path gets only that line.
 
 ### Alfred in the window

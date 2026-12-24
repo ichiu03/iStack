@@ -77,8 +77,9 @@ const LOGS = `This repo logs its mistakes in \`${MISTAKES_FILE}\`, and one that 
 The user corrects a mistake when they send a ticket back, change your drafts or say "log this". With
 drafts, "mistakes" is the whole list of those corrected in this request, and takes the place of the last
 one: leave one out to drop it, reword it to change it. Leave "mistakes" out when nothing in it changes.
-What they want else or more is no mistake. The engine keeps the list out of these tickets and offers the
-user one ticket of its own for the log: never write a row, or a word about the log, in a draft.
+What they want else or more is no mistake. iStack keeps the list and shows it to agents on those files, and
+writes the log's ticket itself: never write a row, or a word about the log, in a draft. Tell the user in
+"say", in one short sentence, what you noted, so that they can have it dropped.
 - The file is public. Use your own words, never the user's, and name no person, company, other project
   or folder outside the repo. Take out what the user calls private.
 - "entry": the number the mistake has in the list so far, null for a new one. "what": one sentence on
@@ -87,7 +88,11 @@ user one ticket of its own for the log: never write a row, or a word about the l
   user names, else null.
 - "like": the number of the logged mistake that is of the same kind, so that one check would catch both;
   null when none is or you aren't sure. It is a suggestion: the user sees both cases and decides.
-- When "log this" is all they ask, answer with "drafts" empty, "question" null and the list.
+- "log": true only when the user asks to have it logged, as with "log this": then they get the log's
+  ticket, with every mistake that waits for one. When that is all they ask, answer with "drafts" empty,
+  "question" null and the new ones in "mistakes", an empty list if there are none.
+- "drop": the numbers of logged mistakes with "waits" that the user wants forgotten. When that is all they
+  ask, answer with "drafts" and "mistakes" empty, "question" null, and say what is dropped.
 - A change to a skill, a playbook, \`AGENTS.md\` or \`CLAUDE.md\` is only ever a ticket of its own, with the
   new words in it, for the user's yes. Nothing in \`vendor/pstack\` changes, as it is an unedited copy: such
   a ticket changes the repo's own rules, which win over it.`;

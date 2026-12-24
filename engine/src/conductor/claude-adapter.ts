@@ -420,7 +420,11 @@ class ClaudeRun implements WorkerRun {
     const touched = [title, body, ...files].join("\n");
     const input: BriefInput = {
       ...{ attempt, title, body, agents, scripts, packages, fix, saved, hardMultiplier: hard },
-      mistakes: mistakesSection(await readMistakes(clone, tools), touched),
+      mistakes: mistakesSection(
+        await readMistakes(clone, tools),
+        touched,
+        this.#context.corrected?.(),
+      ),
       playbook: await playbookSection(await this.#ticketType(), playbooks),
       steps: pstackSteps({ dir: playbooks, log: attempt.log, base: clone.base }),
     };

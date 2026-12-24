@@ -16,7 +16,15 @@ import {
   ticketBody,
 } from "../../test-support/alfred-world.ts";
 import { pushLog } from "../../test-support/mistakes-log.ts";
-import { hasPath, inert, MOST_BYTES, namesPath, pastMistakes } from "../src/alfred/mistakes.ts";
+import type { Correction } from "../src/alfred/correction-rows.ts";
+import {
+  hasPath,
+  inert,
+  MOST_BYTES,
+  namesPath,
+  pastMistakes,
+  readLog,
+} from "../src/alfred/mistakes.ts";
 import { ROUTES } from "../src/api.ts";
 import { readRows, rowLine } from "../src/mistakes.ts";
 
@@ -47,6 +55,16 @@ const changed = (...mistakes: object[]): ClaudeTurn => ({
 });
 /** He answers with only the list of corrections. */
 const list = (...mistakes: object[]): ClaudeTurn => ({ answer: { ...drafts(), mistakes } });
+/** The user asks to log what waits. */
+const LOG: ClaudeTurn = { answer: { ...drafts(), mistakes: [], log: true } };
+/** A correction iStack keeps, from an earlier request. */
+const kept = (what: string, more: Partial<Correction> = {}): Correction => ({
+  ...{ date: "2026-12-22", by: "the user, on #3", what, fix: "do it right", kind: "a kind" },
+  ...{ files: [], ticket: 3, like: null, ...more },
+});
+const rowOfKept = (what: string, check = "none yet") =>
+  `| 2026-12-22 | ${what} Fix: do it right | the user, on #3 | ${check} |`;
+const numbers = (n: number) => Array.from({ length: n }, (_, i) => `Mistake ${i + 1}.`);
 
 let a: AlfredWorld | undefined;
 afterEach(async () => {
@@ -72,6 +90,24 @@ async function world(turns: ClaudeTurn[], log: string[] | null = [rowLine(OLD)])
       (await w.after(ROUTES.alfredCancel, { request: (await w.state()).request })).now,
     issues: async () => (await w.github()).issues,
     asked: async () => (await w.claudeCalls()).at(-1)?.stdin ?? "",
+    /** The user has him on `text`, answered by `turn`, and files what he drafts. */
+    async files(text: string, turn: ClaudeTurn = { answer: drafts(text) }) {
+      await w.answer([turn]);
+      await w.say(text);
+      return (await w.fileIt()).now;
+    },
+    keep: (...some: Correction[]) =>
+      w.store((store) => {
+        for (const one of some) store.putCorrection(REPO, one);
+      }),
+    kept: () => w.store((store) => store.corrections(REPO)),
+    /** The user closes the issue on GitHub, and iStack hears of it. */
+    async closed(number: number) {
+      const all = (await w.github()).issues;
+      const shut = all.map((one) => (one.number === number ? { ...one, state: "CLOSED" } : one));
+      await w.setGithub({ issues: shut as typeof all });
+      await w.call(ROUTES.conductorSync, {});
+    },
     /** Ticket `number` is done, as the conductor has it. */
     merged: (number: number) =>
       w.store((store) => {
@@ -83,49 +119,113 @@ async function world(turns: ClaudeTurn[], log: string[] | null = [rowLine(OLD)])
 const rowsIn = (body = "") => readRows(body).map(rowLine);
 
 describe("a correction", () => {
-  it("leaves the ticket it came with alone, and is offered as a log ticket of its own", async () => {
+  it("costs no second yes: its row waits, and the ticket it came with is as he wrote it", async () => {
     const w = await world([changed(mistake())]);
     expect((await w.sendBack()).drafts[0]?.body).toBe(ticketBody());
-    const offer = await w.yes();
-    expect((await w.issues())[0]?.body).toBe(ticketBody());
-    expect(offer).toMatchObject({ phase: "drafted", revises: null, filed: [] });
-    expect(offer.messages[0]?.text).toMatch(/^Changed #7\. .*which anyone can read/);
-    const [log] = offer.drafts;
-    expect(log?.title).toBe("Log a mistake: sleeps in tests");
-    expect(log?.reasoning).toContain(row("sending back #7")); // whole, before their yes
-    expect(await w.count("issue create")).toBe(0);
-
-    expect(await w.yes()).toMatchObject({ phase: "filed", filed: [41] });
-    const filed = (await w.issues()).at(-1);
-    expect(rowsIn(filed?.body)).toEqual([row("sending back #7")]);
-    expect(filed?.body).not.toMatch(/Dana|Initech/); // never the user's own words
-    expect(filed?.labels).toEqual(expect.arrayContaining(["type:docs", "risk:low"]));
+    expect(await w.yes()).toMatchObject({ phase: "filed", filed: [7] });
+    expect((await w.issues()).map(({ body }) => body)).toEqual([ticketBody()]);
+    await w.answer([{ answer: drafts("More") }]);
+    await w.say("more");
+    // He compares the next one with it.
+    expect(await w.asked()).toMatch(/"number": 2,\s+"date": "2026-12-23",\s+"what": "A new test/);
+    expect(await w.asked()).toContain('"waits": true');
+    expect((await w.yes()).phase).toBe("filed");
   });
 
-  it("can be reworded or taken out before it is filed: his list takes the last one's place", async () => {
-    const w = await world([
-      changed(mistake({ what: "Dana's test sleeps." }), mistake({ kind: "other" })),
-    ]);
+  it('goes in one log ticket with all that wait at "log this", filed only after a yes', async () => {
+    const w = await world([changed(mistake())]);
     await w.sendBack();
     await w.yes();
-    await w.answer([list(mistake({ entry: 1, what: "A test sleeps." }), mistake({ entry: 2 }))]);
-    const reworded = await w.more("it names Dana");
-    expect(await w.asked()).toContain("Dana's test sleeps.");
-    expect(rowsIn(reworded.drafts[0]?.body)).toHaveLength(2);
-    expect(reworded.drafts[0]?.body).not.toContain("Dana");
-    // Reworded, it is still the one made by sending back #7.
-    expect(reworded.drafts[0]?.body).toContain("A test sleeps. In");
-    expect(reworded.drafts[0]?.body.match(/sending back #7/g)).toHaveLength(2);
-
-    await w.answer([list(mistake({ entry: 2 }))]);
-    expect(rowsIn((await w.more("take the first one out")).drafts[0]?.body)).toEqual([
+    await w.answer([list(mistake({ what: "Another." }))]);
+    const now = await w.say(`log this: ${COMMENT}`);
+    expect(now.messages.at(-1)?.text).toContain("Also in it, from before: 1.");
+    const [log] = now.drafts;
+    expect(log?.title).toBe("Log 2 mistakes");
+    expect(rowsIn(log?.body)).toEqual([
       row("sending back #7"),
+      expect.stringMatching(/Another\..*the user, telling Alfred/),
     ]);
+    expect(log?.reasoning).toContain(row("sending back #7")); // whole, before their yes
+    expect(await w.readerCalls()).toHaveLength(1); // of the ticket sent back, not of this
+    expect(await w.count("issue create")).toBe(0);
+    expect(await w.yes()).toMatchObject({ phase: "filed", filed: [41] });
+    const filed = (await w.issues()).at(-1);
+    expect(filed?.body).not.toMatch(/Dana|Initech/); // never the user's own words
+    expect(filed?.labels).toEqual(expect.arrayContaining(["type:docs", "risk:low"]));
+    await w.answer([LOG]);
+    expect((await w.say("log the rest")).phase).toBe("failed"); // nothing waits any more
+  });
+
+  it('is offered for the log after his drafts when the user says "log this" with them', async () => {
+    const asks = { answer: { ...drafts("Wait for it"), mistakes: [mistake()], log: true } };
+    const w = await world([asks]);
+    await w.sendBack();
+    const offer = await w.yes();
+    expect(offer).toMatchObject({ phase: "drafted", revises: null, filed: [] });
+    expect(offer.messages[0]?.text).toMatch(/^Changed #7\. .*which anyone can read/);
+    expect(rowsIn(offer.drafts[0]?.body)).toEqual([row("sending back #7")]);
+  });
+
+  it("is offered for the log once ten wait, no more than ten at a time, and not again for the same", async () => {
+    const w = await world([]);
+    w.keep(...numbers(9).map((one) => kept(one)));
+    expect((await w.files("a")).phase).toBe("filed");
+    w.keep(...["Mistake 10.", "Mistake 11.", "Mistake 12."].map((one) => kept(one)));
+    const offer = await w.files("b");
+    expect(rowsIn(offer.drafts[0]?.body)).toEqual(numbers(10).map((one) => rowOfKept(one)));
+    // All ten can still be reworded in one answer of his.
+    const all = numbers(10).map((what, i) => mistake({ entry: i + 1, what, files: [], ticket: 3 }));
+    await w.answer([list(...all)]);
+    expect(rowsIn((await w.more("shorter")).drafts[0]?.body)).toHaveLength(10);
+    await w.cancel();
+    expect(w.kept()).toHaveLength(12); // cancelled, they wait on
+    expect((await w.files("c")).phase).toBe("filed"); // and the user isn't asked again
+  });
+
+  it("is with as many others as the window shows whole", async () => {
+    const w = await world([LOG]);
+    w.keep(...numbers(10).map((one) => kept(`${one} ${"x".repeat(600)}`)));
+    const [log] = (await w.say("log them")).drafts;
+    expect(rowsIn(log?.body)).toHaveLength(5);
+    expect(log?.reasoning).toContain(rowsIn(log?.body).at(-1));
+  });
+
+  it("can be reworded or taken out before it is filed, for good", async () => {
+    const w = await world([list(mistake({ what: "A third." }))]);
+    w.keep(kept("Dana's test sleeps."), kept("Another."));
+    await w.say("log this");
+    const own = { files: [], ticket: 3, fix: "do it right" };
+    const third = mistake({ entry: 3, what: "A third." });
+    const second = mistake({ ...own, entry: 2, what: "Another." });
+    await w.answer([list(mistake({ ...own, entry: 1, what: "A test sleeps." }), second, third)]);
+    const reworded = await w.more("it names Dana");
+    const [logged, listed] = (await w.asked()).split('This request\'s "mistakes"');
+    expect(listed).toContain("Dana's test sleeps.");
+    expect(logged?.split("mistakes logged so far")[1]).not.toContain("Dana's test sleeps."); // once
+    // Reworded, it is still the one made on #3, that day.
+    expect(rowsIn(reworded.drafts[0]?.body)[0]).toBe(rowOfKept("A test sleeps."));
+    expect(rowsIn(reworded.drafts[0]?.body)).toHaveLength(3);
+    expect(w.kept().map(({ what }) => what)).toEqual(["A test sleeps.", "Another."]);
+
+    await w.answer([list(mistake({ ...own, entry: 1, what: "A test sleeps." }))]);
+    expect(rowsIn((await w.more("only the first")).drafts[0]?.body)).toHaveLength(1);
     await w.answer([list()]);
     const none = await w.more("take that out too");
     expect(none).toMatchObject({ phase: "cancelled", drafts: [] });
     expect(none.messages.at(-1)?.text).toContain("No mistake is left to log");
+    expect(w.kept()).toEqual([]);
     expect(await w.count("issue create")).toBe(0);
+  });
+
+  it("that waits is dropped when the user tells him to, and nothing is asked", async () => {
+    const w = await world([
+      { answer: { ...drafts(), say: "Dropped.", mistakes: [], drop: [1, 2, 9] } },
+    ]);
+    w.keep(kept("Dana's test sleeps."), kept("Another."));
+    const now = await w.say("forget the one about Dana");
+    expect(now).toMatchObject({ phase: "cancelled", drafts: [] });
+    expect(now.messages.at(-1)?.text).toBe("Dropped.");
+    expect(w.kept().map(({ what }) => what)).toEqual(["Another."]); // 1 is in the file, 9 is none
   });
 
   it("given again with changed drafts is one row, not two", async () => {
@@ -134,38 +234,40 @@ describe("a correction", () => {
     await w.more(COMMENT);
     await w.answer([changed(mistake({ entry: 1 }))]);
     await w.more("and say why");
-    const offer = await w.yes();
-    expect(rowsIn(offer.drafts[0]?.body)).toEqual([row("changing the plan for #41")]);
-  });
-
-  it("waits while a log ticket is open, and goes in the next one with the others", async () => {
-    const w = await world([list(mistake())]);
-    await w.say("log this");
     await w.yes();
-    for (const what of ["Second.", "Third."]) {
-      await w.answer([{ answer: { ...drafts(what), mistakes: [mistake({ what })] } }]);
-      await w.say(what);
-      expect((await w.yes()).phase).toBe("filed"); // #41 is open: nothing is asked
-    }
-    w.merged(41);
-    await w.answer([{ answer: drafts("More") }]);
-    await w.say("more");
-    const { drafts: next } = await w.yes();
-    expect(next[0]?.title).toBe("Log 2 mistakes");
-    expect(rowsIn(next[0]?.body).join()).toMatch(/Second\..*#42.*Third\..*#43/);
+    expect(w.kept().map(({ by }) => by)).toEqual(["the user, changing the plan for #41"]);
   });
 
-  it('"log this" is a log ticket at once, which no reader reads and which waits for one still open', async () => {
+  it("logged while a log ticket is open has one that waits for it", async () => {
     const w = await world([list(mistake({ ticket: 12 }))]);
-    const now = await w.say(`log this: ${COMMENT}`);
+    const now = await w.say("log this");
     expect(rowsIn(now.drafts[0]?.body)).toEqual([row("on #12")]);
     expect(now.drafts[0]?.body).toContain("### Depends on\nnone");
-    expect(await w.readerCalls()).toEqual([]);
     await w.yes();
     await w.answer([list(mistake())]);
     const next = await w.say("log this too");
     expect(rowsIn(next.drafts[0]?.body)).toEqual([row("telling Alfred")]);
     expect(next.drafts[0]?.body).toContain("### Depends on\n#41");
+    await w.cancel();
+    // A row that is in a ticket can't be dropped: it would only be forgotten that it is there.
+    await w.answer([{ answer: { ...drafts(), mistakes: [], drop: [2] } }]);
+    await w.say("forget it");
+    expect(w.kept()).toHaveLength(1);
+  });
+
+  it("waits again when its log ticket is closed unmerged, and not once that is merged", async () => {
+    const w = await world([list(mistake())]);
+    await w.say("log this");
+    await w.yes();
+    await w.closed(41);
+    await w.answer([LOG]);
+    const again = await w.say("log what waits");
+    expect(rowsIn(again.drafts[0]?.body)).toEqual([row("telling Alfred")]);
+    expect(again.drafts[0]?.body).toContain("### Depends on\nnone");
+    await w.yes();
+    w.merged(42);
+    await w.answer([LOG]);
+    expect((await w.say("log what waits")).phase).toBe("failed");
   });
 
   it("isn't lost when a fresh reader's finding makes him ask", async () => {
@@ -174,16 +276,8 @@ describe("a correction", () => {
     expect((await w.sendBack()).phase).toBe("asking");
     await w.answer([{ answer: drafts("Wait for it") }]);
     await w.more("a.test.ts");
-    expect(rowsIn((await w.yes()).drafts[0]?.body)).toEqual([row("sending back #7")]);
-  });
-
-  it("is dropped with the log ticket the user cancels", async () => {
-    const w = await world([changed(mistake({ like: 1 }))]);
-    await w.sendBack();
     await w.yes();
-    expect((await w.cancel()).phase).toBe("cancelled");
-    expect(w.store((store) => store.corrections(REPO))).toEqual([]);
-    expect(await w.count("issue create")).toBe(0);
+    expect(w.kept().map(({ by }) => by)).toEqual(["the user, sending back #7"]);
   });
 
   it("is kept once when filing fails part-way, whether the rest is filed or cancelled", async () => {
@@ -191,15 +285,17 @@ describe("a correction", () => {
     await w.setGithub({ fail: { create: 2 } });
     await w.say("a and b");
     expect(await w.yes()).toMatchObject({ phase: "drafted", filed: [41] });
-    expect(rowsIn((await w.yes()).drafts[0]?.body)).toHaveLength(1);
-    await w.cancel();
+    expect((await w.yes()).phase).toBe("filed");
+    expect(w.kept()).toHaveLength(1);
 
     await w.answer([{ answer: { ...drafts("C", "D"), mistakes: [mistake()] } }]);
     await w.setGithub({ fail: { create: 2 } });
     await w.say("c and d");
     expect((await w.yes()).phase).toBe("drafted");
     await w.cancel();
-    expect(w.store((store) => store.corrections(REPO))).toHaveLength(1);
+    expect(w.kept().map(({ by }) => by)).toEqual(
+      [41, 43].map((n) => `the user, changing the plan for #${n}`),
+    );
   });
 
   it("isn't asked for in a repo with no log", async () => {
@@ -212,60 +308,106 @@ describe("a correction", () => {
 });
 
 describe("a second of its kind", () => {
-  it("is asked about after its row is in a ticket, both cases side by side, and is no claim in the row", async () => {
+  it("is asked about at once, both cases side by side, in one ticket that adds the row that waits", async () => {
     const w = await world([changed(mistake({ like: 1 }))]);
-    await w.sendBack();
+    const { request } = await w.sendBack();
     expect(await w.asked()).toContain(OLD.what);
-    const log = await w.yes();
-    expect(rowsIn(log.drafts[0]?.body)).toEqual([row("sending back #7")]);
     const now = await w.yes();
-    expect(now).toMatchObject({ phase: "drafted", after: { request: log.request, filed: [41] } });
+    expect(now).toMatchObject({ phase: "drafted", after: { request, filed: [7] } });
     const [said, check] = [now.messages[0]?.text, now.drafts[0]];
     expect(said).toContain(`1. 2026-12-20, the user, sending back #3: ${OLD.what}`);
     expect(said).toContain("2. 2026-12-23, the user, sending back #7: A new test waits");
     expect(check?.reasoning).toContain(OLD.what);
     expect(check?.done[1]?.text).toContain("fails on the real mistake, as it was made in case 2");
-    expect(check?.body).toContain("### Depends on\n#41"); // the second's row
-    expect(rowsIn(check?.body)).toEqual([]); // it adds none itself
+    expect(rowsIn(check?.body)).toEqual([row("sending back #7", "#T01")]);
+    expect(check?.done.slice(2).map(({ text }) => text)).toEqual([
+      "The table in `docs/mistakes.md` ends with the rows under Why, word for word.",
+      "The row of case 1 in `docs/mistakes.md` has #T01 in its Check column.",
+    ]);
+    expect(check?.body).toContain("### Depends on\nnone");
     // Advice, and pstack's own files, are not what it changes.
     expect(check?.reasoning).toMatch(/Out of scope: .*AGENTS\.md.*a skill or a playbook.*pstack/);
-    expect(await w.count("issue create")).toBe(1);
-    expect(await w.yes()).toMatchObject({ phase: "filed", filed: [42] });
-    expect((await w.issues()).at(-1)?.labels).toContain("type:chore");
+    expect(await w.count("issue create")).toBe(0);
+    expect(await w.yes()).toMatchObject({ phase: "filed", filed: [41] });
+    const filed = (await w.issues()).at(-1);
+    expect(filed?.labels).toContain("type:chore");
+    expect(rowsIn(filed?.body)).toEqual([row("sending back #7", "#41")]); // its own number
   });
 
-  it("is asked about once: a match the user turns down stays a row", async () => {
-    const w = await world([changed(mistake({ like: 1 }))]);
-    await w.sendBack();
+  it("has both rows in its check's ticket when both wait, whole on show, and no log ticket gets them", async () => {
+    const w = await world([]);
+    const long = { fix: "y".repeat(200), files: Array(4).fill("z".repeat(150)) };
+    w.keep(kept("x".repeat(300), long));
+    const second = mistake({ what: "x".repeat(300), fix: long.fix, like: 2 });
+    const { drafts: check } = await w.files("b", {
+      answer: { ...drafts("b"), mistakes: [second] },
+    });
+    expect(rowsIn(check[0]?.body)).toHaveLength(2);
+    expect(check[0]?.done).toHaveLength(3);
+    expect(check[0]?.reasoning).toContain("list it as a draft ticket."); // its last words
     await w.yes();
-    await w.yes();
-    await w.cancel();
-    await w.answer([{ answer: drafts("More") }]);
-    await w.say("more");
-    expect(await w.yes()).toMatchObject({ phase: "filed", filed: [42] });
+    await w.answer([LOG]);
+    expect((await w.say("log what waits")).phase).toBe("failed");
   });
 
-  it("counts a first whose log ticket is open: the check waits for it, and its own row says so later", async () => {
-    const w = await world([list(mistake({ kind: "first" }))], []);
+  it("whose first is in an open log ticket has a check that waits for it, and fills in its row", async () => {
+    const w = await world([list(mistake())], []);
     await w.say("log this");
     await w.yes();
-    await w.answer([{ answer: { ...drafts("B"), mistakes: [mistake({ what: "B.", like: 1 })] } }]);
-    await w.say("b");
-    const check = await w.yes();
-    expect(check.drafts[0]?.title).toBe("Add a check for: sleeps in tests");
+    const check = await w.files("b", {
+      answer: { ...drafts("b"), mistakes: [mistake({ what: "B.", like: 1 })] },
+    });
     expect(check.drafts[0]?.body).toContain("### Depends on\n#41\n");
+    expect(rowsIn(check.drafts[0]?.body).join()).toMatch(/\| B\. [^|]*\|[^|]*\| #T01 \|$/);
+    expect(check.drafts[0]?.done.at(-1)?.text).toContain("The row of case 1 in");
     await w.yes();
-    w.merged(41);
-    await w.answer([{ answer: drafts("More") }]);
-    await w.say("more");
-    expect(rowsIn((await w.yes()).drafts[0]?.body)[0]).toContain("| none yet: #43 adds one |");
+    // A log ticket now waits for the check's too: both write at the end of the file.
+    await w.answer([list(mistake({ what: "C." }))]);
+    const log = await w.say("log this");
+    expect(log.drafts[0]?.body).toContain("### Depends on\n#41, #43\n");
+  });
+
+  it("logged at once has its check asked about next, which only fills in both rows", async () => {
+    const w = await world([list(mistake({ like: 1 }))]);
+    await w.say("log this");
+    const { drafts: check } = await w.yes();
+    expect(rowsIn(check[0]?.body)).toEqual([]);
+    expect(check[0]?.done.at(-1)?.text).toContain("The row of case 1 and of case 2 in");
+    expect(check[0]?.body).toContain("### Depends on\n#41\n");
+    await w.yes();
+    // Though it adds no row, it writes in the file: the next waits for it.
+    await w.answer([list(mistake())]);
+    expect((await w.say("log this")).drafts[0]?.body).toContain("### Depends on\n#41, #42\n");
+  });
+
+  it("whose check is turned down, or closed unmerged, is a row that waits, and isn't asked about again", async () => {
+    const w = await world([changed(mistake({ like: 1 }))]);
+    await w.sendBack();
+    const rowWaits = async () => {
+      expect((await w.files("more")).phase).toBe("filed");
+      await w.answer([LOG]);
+      const log = await w.say("log it");
+      expect(rowsIn(log.drafts[0]?.body)).toEqual([expect.stringContaining("| none yet |")]);
+      await w.cancel();
+    };
+    await w.yes();
+    await w.cancel();
+    await rowWaits();
+    w.store((store) => {
+      for (const { id } of store.corrections(REPO)) store.dropCorrection(id);
+    });
+    const again = { answer: { ...drafts("b"), mistakes: [mistake({ what: "B.", like: 1 })] } };
+    await w.files("b", again);
+    const { filed } = await w.yes();
+    await w.closed(filed[0] ?? 0);
+    await rowWaits();
   });
 
   it("is none for a number he makes up", async () => {
-    const w = await world([list(mistake({ like: 9 }))], [rowLine(OLD)]);
+    const w = await world([list(mistake({ like: 9 }))]);
     await w.say("log this");
     expect((await w.yes()).phase).toBe("filed");
-    expect(w.store((store) => store.corrections(REPO))[0]?.like).toBeNull();
+    expect(w.kept()[0]?.like).toBeNull();
   });
 });
 
@@ -323,7 +465,8 @@ describe("a row in public", () => {
   it("that he can't put right costs the user no draft", async () => {
     const w = await world([changed(mistake({ what: "It read /etc/passwd." }), mistake())]);
     expect((await w.sendBack()).drafts).toHaveLength(1);
-    expect(rowsIn((await w.yes()).drafts[0]?.body)).toEqual([row("sending back #7")]);
+    await w.yes();
+    expect(w.kept().map(({ what }) => what)).toEqual(["A new test waits with a fixed sleep."]);
   });
 
   it.each(["/Users/My Name/x", "~/x", "/root/x", "C:\\x", "$HOME/x", "/srv/x"])(
@@ -363,7 +506,8 @@ describe("the log he compares with", () => {
     const dir = a.file("repo");
     await mkdir(join(dir, "docs"), { recursive: true });
     await writeFile(join(dir, "docs", "mistakes.md"), text);
-    return pastMistakes(dir, []);
+    const rows = await readLog(dir);
+    return rows && a.store((store) => pastMistakes(store, { repo: REPO }, rows));
   };
 
   it("is cut row by row and in all, the newest kept, each with its fix", async () => {

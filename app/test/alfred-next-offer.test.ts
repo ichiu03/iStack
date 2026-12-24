@@ -50,6 +50,7 @@ test.each([
 
 test("it is opened once: the user can turn to another while the question stands", async () => {
   const w = await offered(null);
+  expect(w.view().ticket?.id).toBe(idOf(20));
   await w.select(11);
   await wait(5_000);
   expect(w.view().ticket?.id).toBe(idOf(11));
