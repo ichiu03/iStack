@@ -157,6 +157,12 @@ process calls the engine.
   tests use them all without navigating).
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
+  `test-support/run-temp.ts` is both suites' `globalSetup`: one temp folder per run (`it-XXXXXX`, named
+  by TMPDIR for the tests and all they start), deleted as the run's process exits. So a test needn't
+  delete what it makes there, but one that writes to a fixed `/tmp` path must. A killed run leaves that
+  folder; a later run deletes it only when the maker written in it (process id, start time, and on
+  Linux the container's process space) is surely gone. Node's compile cache stays outside, shared by
+  every run.
   `test-support/fake-claude.ts` is a fake `claude` (stream-json, a transcript, a plan of
   behaviours per attempt), and `fake-attacks.ts` what a hostile one does to its clone and outbox;
   `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
@@ -1437,8 +1443,9 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   (`about_usd`): the agent could have written that file.
 - Falling back: what isn't ready (above), a parcel too big, or a clear refusal of the parcel or the first ask (no
   such workflow, no login, inputs it won't take) undoes the claim, so no
-  try is used up, and the ticket starts on the Mac. `cloud_refusals` keeps it there, and says why on the
-  ticket (`not_cloud`), until the user's next yes. So does a job that can't open its parcel, since `CLOUD_JOB_KEY`
+  try is used up, and the ticket starts on the Mac. What the claim was for goes with it (`dropRun`: its rows in
+  `plans` and `taste_runs`), as the next claim has its number. `cloud_refusals` keeps it there, and says why on the
+  ticket (`not_cloud`), until the user's next yes, a pick of another answer included. So does a job that can't open its parcel, since `CLOUD_JOB_KEY`
   isn't the other half of `cloud_key` or the two are of different versions: it starts no agent, and hands back which
   of the two it was (`unopened`), sealed as a result is.
 - Trust: a conversation that comes back is the agent's to write, and a later run on the Mac may go on with it.
@@ -1453,7 +1460,9 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   another ticket and restart rule holds for it, and a claim happens once.
 - The yes (`yeses`): kept as the user approves, with the ticket's title and labels then and its last run.
   Gone once they undo it or press Stop (at the press), and whenever the ticket goes to `needs_user`, `new`
-  or `merged`. An approval that is undone before its run brings back what `yes_again` said (`waited`). A
+  or `merged`. An approval that is undone before its run brings back what `yes_again` said (`waited`). A pick
+  of another answer is a yes to that alone: the one before it is kept aside (`yeses_before_picks`), and
+  stands again if the pick is undone or let go, unless the user has said yes in between. A
   next try needs a new one, which `yes_again` explains, when:
   - the ticket's title, text or labels changed since, its issue isn't open for work, or its agent or
     model is no longer there. Looked at as it is queued and again, on GitHub's newest facts, at the claim;
@@ -1475,7 +1484,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - Stop (`stopTicket`) looks at the ticket and takes back its yes in one transaction, queued next try
   included, so another engine that ends the run in between leaves nothing queued.
 - Tries: a failed try is a failed run, or a run whose own commits CI or its review sent back, once a run
-  at most (`failedTries`). What is no failed try goes on too, up to that cap: `orphaned`, `unstarted`, `outside`,
+  at most (`failedTries`). They and the rounds of fixes count from the newest run that changed the PR to an answer
+  the user picked, if any (`SINCE_PICK`), as the work had passed before it. What is no failed try goes on too, up to that cap: `orphaned`, `unstarted`, `outside`,
   `superseded`, a crash, `killed` with new work saved, and a clash (`clashes`: a `fix` on a PR whose same run had a
   `ship` before, so what came into its branch since broke it). After `unstarted` or `outside` the next
   start waits 10 minutes, then 1 hour, then 5.
@@ -1518,7 +1528,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 
 ## High risk: a plan first
 - A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,
-  noted by `prWaits` as a fix is judged). Its first run plans; it builds once the user okays that plan. Low and medium risk
+  noted by `prWaits` as a fix is judged, and again by `launch` before any fix of a PR whose CI hasn't passed starts,
+  one the user said yes to as well; the start waits while GitHub can't say). Its first run plans; it builds once the user okays that plan. Low and medium risk
   start as ever. `planStep` (`plan.ts`) says what a ticket's next run may do, `plan`, `okay` or `build`, from
   the store and inside the transaction that acts on it, so a restart or two engines agree.
 - The run that plans: it has a row in `plans` from its claim on, its brief (`brief-plan.ts`) asks
@@ -1529,7 +1540,9 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   restart in the middle of a plan, whether it left any isn't known: none is pushed then either.
 - It is stopped at a plan's budget (`PLAN`, $3 and 15 minutes: the row holds what comes to that once the hard
   multiplier is added), or the ticket's where that is smaller, and counts toward the day like any
-  run's (`nextBudget`). Its outcome is `planned`, or `unplanned` when it handed in none; neither is a try.
+  run's (`nextBudget`). Its outcome is `planned`, or `unplanned` when it handed in none; neither is a try. One
+  stopped after it wrote its plan keeps why as its reason, and the plan is shown with that (`cut_short`), as there
+  may have been more to come.
 - The okay is the ticket's Approve: the route's version covers the plan (`planPart`), and its row in `plans`
   keeps the ticket's title, text and labels as they were. Another plan, another text or a raised risk needs
   another okay. A change the user asks for (`POST /conductor/plan-change`) queues the same agent, which goes on with
@@ -1537,7 +1550,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   user's own changes in its brief.
 - **Autopilot** (8.6) has one place to skip the wait: `afterPlan`, where a plan starts to wait.
 - What the agent wrote is shown as its own words (`agent-words.ts`): no markup, path, login or
-  address, and nothing of a file that holds what looks like a secret. Every line with a word in it is there,
+  address, and nothing of a file that holds what looks like a secret, looked for in the file and again in the
+  words it leaves, as markup can break a key up. Every line with a word in it is there,
   whatever its markup, under the part it was written in. When the parts still leave something out (code, a
   comment, a picture, what is too long), the plan says so and has the whole text to open (`PlanWords.whole`).
 
@@ -1556,7 +1570,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     same checks and the same yes to merge.
   - When the PR ends in commits iStack didn't make (`others_heads`, noted by the watch and at the press), the
     window says so beside the answers; picking one is then the yes to build on them.
-  - Merged: nothing there changes. Alfred holds a draft of a new ticket (`tasteDraft`, no model call), filed
+  - Merged: nothing there changes. The ticket is settled as merged first, so an earlier pick that waits never
+    starts. Alfred holds a draft of a new ticket (`tasteDraft`, no model call), filed
     only on the user's yes; 409 while he is on another request.
 - A pick that can't be made (the run failed, was stopped, its agent found a problem, or the PR merged first)
   leaves the finished work as it was, in review, and is marked `missed`, with why beside the question. It is
@@ -1875,9 +1890,11 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   commit's message (`commit-words.ts`, which makes that commit again, the same but for those words) has a
   zero-width space after its `@`.
 - The brief (`forTheUser`, `brief.ts`) has the agent finish the rest and leave that part in `drafts.md` as
-  `## Needs your yes: <what>`, with its criterion inconclusive in the PR. Work that is itself such an act
+  `## Needs your yes: <what>`, with its criterion
+  `Inconclusive: it waits for the user's yes` in the PR. A review has such a criterion unproven, whatever the
+  reviewer calls it, and a finding about it starts no fix (`forYes`, `review/port.ts`). Work that is itself such an act
   is built, never run, and marked one-way in the PR. Alfred makes a draft of that part as of any problem an
-  agent lists (`problems/`), never called the same as its own ticket (`NEEDS_YES`), and it is filed on the
+  agent lists (`problems/`), never called the same as its own ticket (`needsYes`), and it is filed on the
   user's yes. Only a ticket of which nothing stands without that part is one the agent says can't be done.
 
 ## The main page
@@ -2119,20 +2136,28 @@ A mistake the user corrects is kept, and the second of its kind is offered as a 
   PR that added a row at the end of the file would clash with the others. The user drops one by telling him
   (`drop`).
 - All that wait go in one low-risk docs ticket when the user says "log this" (`log`; with drafts, right
-  after these are filed), or when ten new ones wait (`MOST_ROWS`, which is also the most of one ticket and of
-  one answer). Its draft is the engine's own, made anew from the list, never his text; what the user takes
-  out of the list is dropped, and with an empty list the request ends. Cancel leaves them waiting, and only
-  ten newer ones make iStack offer again.
+  after these are filed, the newest first in line), or when ten new ones wait (`MOST_ROWS`, which is also
+  the most of one ticket and of one answer). Its draft is the engine's own, made anew from the list, never his text; what the user takes
+  out of the list is dropped, and with an empty list the request ends. Cancel leaves them waiting: unasked,
+  iStack offers only rows it hasn't offered before (`offered`), once there are ten of those.
 - A second of its kind has one ticket, for its check, which also adds those of the two rows that wait, with
   its own number as their check, and puts that in the row that is logged. Either ticket waits for every open
   one of both kinds, so one at a time writes at the end of the file. One closed without merging puts the
-  rows it was to add back to waiting (`tickets`).
+  rows it was to add back to waiting (`tickets`); one that only lost its label is still open. A PR merged
+  outside iStack looks the same as none, so each time Alfred reads the file, the kept rows that are in it
+  are marked (`logged`) and wait no more.
+- When the user has him change a check's ticket, the engine writes its rows and the done criteria for the
+  log in it again (`withRows`), from the request's `mistakes` as in a log ticket: a row can be reworded or
+  dropped there, not lost. An answer that would hide a row from the user goes back to him.
+- A request cancelled after a filing that failed keeps its corrections when it had a ticket, or may have:
+  GitHub can't say, or the engine died as it asked.
 - What a row may hold is checked in `answer.ts`: a secret, a path of a machine or a text too long to be
   shown whole goes back to him; only files the default branch has are named, no link followed; what would
   be markup, a link, a mention or another repo's issue is made harmless (`inert`). No code can tell a
   person's or a company's name: his rules forbid them, and the user's look at each row is the check.
 - He gets the file's rows and the kept ones that aren't in it yet, numbered and cut, and may name one as the
-  same kind (`like`). A row never says so. Once the request is filed, the same transaction puts a new one
+  same kind (`like`). A row never says so. A match with a row of the same request, which he isn't shown
+  among those, stays as he rewords either. Once the request is filed, the same transaction puts a new one
   after it (`nextOffer`) that asks the user, once a match, with both cases one under the other and the
   check's draft. File it is their yes to the match; Cancel leaves the row waiting. The draft asks for a lint
   rule, hook or test shown to fail on the second case, and puts the words of rules, skills and playbooks, and
@@ -2148,8 +2173,8 @@ A mistake the user corrects is kept, and the second of its kind is offered as a 
 - A worker's brief quotes at most three rows, the newest whose paths meet one its ticket (or the review it
   fixes) names, each cut short, and says to search the file for what it changed
   (`conductor/past-mistakes.ts`). They come from the default branch, never a PR's own copy, and from the
-  store. A ticket that
-  names no path gets only that line.
+  store. A ticket that names no path gets only that line. A run on GitHub's machines gets them in its
+  sealed parcel.
 
 ### Alfred in the window
 - `app/src/window/alfred.ts` holds the bar and the chat, `alfred-view.ts` what they show, and

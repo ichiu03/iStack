@@ -66,7 +66,7 @@ export function roughPart({ bridge, changed, failed }: RoughDeps) {
     coming: read.filter(({ state }) => state === "waiting" || state === "building").length,
   });
 
-  function keep({ rough }: RoughView): void {
+  function keep({ rough = [] }: Partial<RoughView>): void {
     if (JSON.stringify(rough) === JSON.stringify(read)) return;
     read = rough;
     changed();

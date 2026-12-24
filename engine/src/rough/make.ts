@@ -107,7 +107,9 @@ export async function make(rough: Rough, deps: MakeDeps, run: FilingRun): Promis
       });
       return readClaudeResult(out, ALFRED_MODEL);
     });
-    return read(raw, rough, foldersOf(dir, clone), await filesIn(desk));
+    const files = await filesIn(desk);
+    if (!files) throw new Shown("what he made is too big to keep.");
+    return read(raw, rough, foldersOf(dir, clone), files);
   } finally {
     await removeTemp(claudeTemp(session));
   }

@@ -3,7 +3,6 @@
 // never sent anywhere.
 import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
-import { Shown } from "../alfred/words.ts";
 import { holding } from "./page.ts";
 import { PAGE } from "./prompt.ts";
 import type { Rough } from "./rows.ts";
@@ -20,8 +19,8 @@ export const pageOf = (home: string, id: string) => join(home, id, "open.html");
 /** A file he wrote, by its path in his folder. */
 export type RoughFile = readonly [path: string, text: Buffer];
 
-/** The plain files in `dir`: no link is followed, and what starts with a dot is left out. */
-export async function filesIn(dir: string): Promise<RoughFile[]> {
+/** The plain files in `dir`: no link is followed, and what starts with a dot is left out. Null: too much to keep. */
+export async function filesIn(dir: string): Promise<RoughFile[] | null> {
   const all = await readdir(dir, { recursive: true, withFileTypes: true });
   const paths = all
     .filter((one) => one.isFile())
@@ -30,8 +29,7 @@ export async function filesIn(dir: string): Promise<RoughFile[]> {
     .sort();
   let bytes = 0;
   for (const path of paths) bytes += (await lstat(join(dir, path))).size;
-  if (bytes > MOST.bytes || paths.length > MOST.files)
-    throw new Shown("what he made is too big to keep.");
+  if (bytes > MOST.bytes || paths.length > MOST.files) return null;
   return Promise.all(paths.map(async (path) => [path, await readFile(join(dir, path))] as const));
 }
 
