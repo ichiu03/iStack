@@ -235,6 +235,24 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
     await m.night.poll();
   };
 
+  /** In bed, with checks that never finish; the caffeinate that started. */
+  const hangingOnCi = async () => {
+    m = await prWorld([answer("ship")]);
+    m.w.github.ci = "pending";
+    await goToBed();
+    return m.caffeinate.running();
+  };
+  /** #5's pull request, opened first, that changes the same file; what GitHub says of it. */
+  const openedFirst = () => {
+    const first = { state: "OPEN" };
+    const same = [{ filename: "page-1.md", status: "modified" }];
+    m.github.answer = async (args) => {
+      if (args.join(" ").startsWith("pr view 105 ")) return first;
+      return args.at(-1)?.includes("/pulls/105/files") ? [same] : undefined;
+    };
+    m.w.inStore((store) => seedInReview(store, FAKE_REPO, m.w.dir, 5, "The first"));
+    return first;
+  };
   /** A look every minute for that long. */
   const lookFor = async (ms: number) => {
     for (let looked = 0; looked < ms; looked += MINUTE) {
@@ -293,14 +311,8 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
 
   it("goes on to the second of two that changed one file, once the first has merged", async () => {
     await reviewed();
-    const first = { state: "OPEN" };
-    m.github.answer = async (args) => {
-      if (args.join(" ").startsWith("pr view 105 ")) return first;
-      const same = [{ filename: "page-1.md", status: "modified" }];
-      return args.at(-1)?.includes("/pulls/105/files") ? [same] : undefined;
-    };
+    const first = openedFirst();
     m.w.inStore((store) => {
-      seedInReview(store, FAKE_REPO, m.w.dir, 5, "The first");
       store.setBody(FAKE_REPO, 5, "It was first.");
       store.approveBody(FAKE_REPO, 5);
       store.keepYes({ repo: FAKE_REPO, number: 5 });
@@ -321,12 +333,7 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
 
   it("ends when the one that goes first waits for the user", async () => {
     await reviewed();
-    m.w.inStore((store) => seedInReview(store, FAKE_REPO, m.w.dir, 5, "The first")); // not covered
-    const same = [{ filename: "page-1.md", status: "modified" }];
-    m.github.answer = async (args) => {
-      if (args.join(" ").startsWith("pr view 105 ")) return { state: "OPEN" };
-      return args.at(-1)?.includes("/pulls/105/files") ? [same] : undefined;
-    };
+    openedFirst(); // which autopilot doesn't cover
     await nightOver();
     expect(m.state()).toBe("in_review");
   });
@@ -363,10 +370,7 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
   });
 
   it("lets the Mac sleep once its looks have gone wrong for hours, and wakes it when they don't", async () => {
-    m = await prWorld([answer("ship")]);
-    m.w.github.ci = "pending";
-    await goToBed();
-    const { pid } = await m.caffeinate.running();
+    const { pid } = await hangingOnCi();
     const file = m.w.file("agents.yaml");
     const was = await readFile(file, "utf8");
     await writeFile(file, "limits: [broken\n");
@@ -380,10 +384,7 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
   });
 
   it("doesn't stay awake for ever for checks that never finish", async () => {
-    m = await prWorld([answer("ship")]);
-    m.w.github.ci = "pending";
-    await goToBed();
-    const { pid } = await m.caffeinate.running();
+    const { pid } = await hangingOnCi();
     await m.night.poll();
     // Hours the Mac slept through don't count: only time iStack was there to look.
     m.pass(2 * MOST_HANGING_MS);

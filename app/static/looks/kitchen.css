@@ -75,7 +75,7 @@
   --floor: 168px;
   --over-bar: calc(102px + var(--bar-more, 0px));
   --slip: "Kitchen Slip", "Avenir Next Condensed", "Arial Narrow", sans-serif;
-  zoom: clamp(0.86, min(100vh / 800px, 100vw / 1222px), 2);
+  zoom: clamp(0.86, min(100 * var(--vh) / 800px, 100 * var(--vw) / 1222px), 2);
   position: fixed;
   inset: 0;
   overflow: clip; /* not hidden: bringing something in sight would slide the room */
@@ -1055,6 +1055,14 @@
   gap: 12px;
   padding: 6px 32px 16px;
 }
+/* What iStack would do, on a line of its own over the buttons. */
+[data-look="kitchen"] .k-advice {
+  flex: 1 0 100%;
+  overflow-wrap: anywhere;
+}
+[data-look="kitchen"] .k-advice b {
+  font-weight: 700;
+}
 [data-look="kitchen"] .k-ticket-foot > button {
   flex: 1;
 }
@@ -1911,6 +1919,33 @@
   }
 }
 
+[data-look="kitchen"] :is(.see-soft, .see-results) {
+  color: #5b4d43;
+}
+[data-look="kitchen"] .k-done li:has(.see-results) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+[data-look="kitchen"] .k-done .see-results {
+  flex: 1 0 100%;
+  margin: 0;
+  padding-left: 44px;
+  font-size: 15px;
+  line-height: 19px;
+}
+[data-look="kitchen"] .see-trying {
+  padding: 6px 12px;
+  border-left: 6px solid #ffb52e;
+  background: #fff0cd;
+  color: #3d2800;
+  font-weight: 600;
+}
+[data-look="kitchen"] .see-trying[data-tone="problem"] {
+  border-color: #cf3520;
+  background: #fde3d8;
+  color: #4d1207;
+}
+
 /* --- What the calls saved --- a pad on the counter, in front of the stove; the slips end above it. */
 [data-look="kitchen"] .call {
   z-index: 4;
@@ -1973,32 +2008,6 @@
 }
 [data-look="kitchen"] .call-field::placeholder {
   color: #5f564c;
-}
-[data-look="kitchen"] :is(.see-soft, .see-results) {
-  color: #5b4d43;
-}
-[data-look="kitchen"] .k-done li:has(.see-results) {
-  flex-wrap: wrap;
-  row-gap: 2px;
-}
-[data-look="kitchen"] .k-done .see-results {
-  flex: 1 0 100%;
-  margin: 0;
-  padding-left: 44px;
-  font-size: 15px;
-  line-height: 19px;
-}
-[data-look="kitchen"] .see-trying {
-  padding: 6px 12px;
-  border-left: 6px solid #ffb52e;
-  background: #fff0cd;
-  color: #3d2800;
-  font-weight: 600;
-}
-[data-look="kitchen"] .see-trying[data-tone="problem"] {
-  border-color: #cf3520;
-  background: #fde3d8;
-  color: #4d1207;
 }
 
 /* Autopilot: a lit order lamp on the rail, and its part of the settings. */

@@ -60,3 +60,6 @@ export const saidUnproven = (claim: string): string =>
 /** Why an item of the definition of done isn't proven. */
 export const plainProof = (why: string): string =>
   why === NO_PROOF_NAMED ? "the agent didn't say which test or picture shows this" : why;
+
+/** Somebody else's words, never to be taken for iStack's: only iStack closes them. */
+export const quoted = (words: string): string => `“${words.replace(/[“”]/g, '"')}”`;

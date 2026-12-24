@@ -89,7 +89,7 @@ export interface RouteDeps {
 }
 
 /**
- * Reads the issues back into the store and routes them, so they come to Needs your yes. One the
+ * Reads the issues back into the store and routes them, so they come to Needs you. One the
  * user closed or deleted since is no reason to stop: it has nothing to wait for.
  */
 export async function routeFiled(

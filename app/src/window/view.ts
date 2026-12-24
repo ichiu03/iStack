@@ -103,7 +103,11 @@ export type TicketAction =
   | "openRuns"
   /** Opens its pull request's own version on sample data, and closes it. */
   | "tryIt"
-  | "closeTry";
+  | "closeTry"
+  /** Resumes the automatic reviews it waits for. */
+  | "resume"
+  /** Opens the settings, where the daily limit it can never fit is. */
+  | "settings";
 
 export interface View {
   look: Look;
@@ -113,7 +117,7 @@ export interface View {
   status: { state: "connecting" | "lost"; text: string } | null;
   /** One thing the user should know, with at most one button (`{do: "notice"}`), e.g. Resume. */
   notice: { text: string; tone: "info" | "error"; action: string | null } | null;
-  /** Always all four, in this order: needs_yes, working, ready, shipped. */
+  /** Always all four, in this order: needs_yes, working, ready, shipped. The last two are one part. */
   groups: Group[];
   /** Null when there are no tickets at all. */
   ticket: TicketView | null;
@@ -203,11 +207,13 @@ export const MOST_ANSWER = 2_000;
 
 export interface Group {
   category: Category;
-  /** "Needs your yes", "Working", "Ready to check", "Shipped". */
+  /** "Needs you", "Working", "Ready to try", "Shipped". */
   label: string;
   /** For shipped: all that ever shipped, which can be more than `cards`. */
   count: number;
   cards: Card[];
+  /** For ready: the finished ones that aren't here but under "Needs you"; left out for none. */
+  elsewhere?: number;
 }
 
 export interface Card {
@@ -232,8 +238,9 @@ export interface TicketView {
   id: string;
   number: string;
   title: string;
+  /** The group it is in. */
   category: Category;
-  /** The category's label. */
+  /** That group's label. */
   where: string;
   goal: string | null;
   reasoning: string | null;
@@ -246,10 +253,14 @@ export interface TicketView {
   finished?: string | null;
   /** On finished work: how to see it for oneself; null or left out until that has been read. */
   see?: SeeView | null;
+  /** What iStack would do, "Recommended: Say yes.", and why; null or left out when it isn't the user's. */
+  advice?: { pick: string; why: string } | null;
   /** Why it stopped, or what it waits for; null otherwise. */
   because: string | null;
   /** What its agent reported that waits for the user, on a button to it; null or left out for nothing. */
   reported?: string | null;
+  /** That is what iStack recommends, so its button is the one that stands out. */
+  reportedFirst?: boolean;
   /** `because` is the user's own doing, so it is said as a note, not as a problem. */
   calm?: boolean;
   /** "Opus 5.5, low effort"; null when no model is chosen. */
@@ -267,10 +278,12 @@ export interface TicketView {
   hasLog?: boolean;
   /** Once a run has ended: the button for its decision log (`openDecisions`), or that there is none. */
   decisions?: { kept: boolean; text: string } | null;
-  /** Its buttons in order, the main one first; empty while there is nothing to press. */
+  /** Its buttons in order, one of them the main one at most; empty while there is nothing to press. */
   actions: ActionButton[];
   /** What just happened ("Approved. Starts in 6 seconds."), shown beside its Undo action. */
   note: string | null;
+  /** The same for a screen reader, when `note` counts down: it would be read out every second. */
+  still?: string | null;
   /** A write is on its way: buttons are disabled. */
   busy: boolean;
 }
@@ -611,6 +624,7 @@ export const IDS = {
   trying: "ticket-trying",
   /** With `data-id`, the done item's: how it was checked and what came out. */
   doneResults: "ticket-done-results",
+  advice: "ticket-advice",
   because: "ticket-because",
   model: "ticket-model",
   /** A button with `aria-expanded`; `whyText`, `choice` and `effort` exist only while it is open. */

@@ -34,7 +34,7 @@ process calls the engine.
   `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
   checks and push of its branch), `secrets.ts` (the secret scan of what a run pushes),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
-  `brief.ts` (the worker's brief), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
+  `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
   made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
@@ -50,7 +50,7 @@ process calls the engine.
   `cloud-words.ts` (a conversation cut to its words), `needs-mac.ts` (how a ticket says it needs the Mac), `cloud-rows.ts` (the `cloud_runs` and `cloud_refusals` tables), `cloud-run.ts` (GitHub
   asked to start, find, stop and hand over a run), `cloud-job.ts` (the script GitHub runs), `cloud-result.ts`
   and `cloud-seal.ts` (what the two send each other, and its encryption), `brief-again.ts` (the brief of a run that goes on with one, and of a last
-  look), `pr-waits.ts` (what makes a PR the user's own to settle), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
+  look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `commit-words.ts` (a run's commit messages, with no mention), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
   `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
   issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
@@ -65,6 +65,7 @@ process calls the engine.
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
+  `page.ts` and `live-reads.ts` (the main page's lists, and what GitHub last showed of each PR),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
   message, from its run's log), `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts`
   (`pnpm conductor sync|route|check`).
@@ -96,7 +97,10 @@ process calls the engine.
   limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
   `/alfred` skill's files), `leftovers.ts` (what a killed engine left), `speaking.ts` (his words
-  while he writes them), `words.ts` (failures in plain words). See "Alfred" below.
+  while he writes them), `words.ts` (failures in plain words), `requests.ts` (how a request begins, one
+  that opens at drafts the engine made included), `mistakes.ts` (the tickets made of the user's
+  corrections), `correction-rows.ts` (the store's table of those). See "Alfred" and "Corrections" below.
+- `engine/src/mistakes.ts`: `docs/mistakes.md` as text: its rows read and written, and those on some files.
 - `engine/src/calls/`: what calls with Alfred in Claude Code have saved, for the window. `calls.ts` (the
   two routes' work), `checkouts.ts` (which folders on this Mac), `record.ts` (one drafts folder, as
   shown), `answers.ts` (what the user typed), `files.ts` (safe reads). See "Calls" below.
@@ -209,9 +213,10 @@ process calls the engine.
     ticket of the repo once, with its category, `brief`, plain names, start, last run and PR. The
     queue and runs routes keep their shapes for today's window. The window can't import `api.ts` at
     run time (it has no Node), so the engine sends what the pure functions there work out.
-  - Category (`ticketCategory` in `api.ts`): Needs your yes (`awaiting_approval`, `needs_user`),
-    Working (`approved`, `running`, `in_review` until it is ready), Ready to check, Shipped
-    (`merged`). In review is ready once the done check passes or, with reviews off, once CI has
+  - Category (`ticketCategory` in `api.ts`): `needs_yes` (`awaiting_approval`, `needs_user`),
+    `working` (`approved`, `running`, `in_review` until it is ready), `ready`, `shipped`
+    (`merged`). Where the page shows a ticket is not its category but the list it is on: "The main
+    page" below. In review is ready once the done check passes or, with reviews off, once CI has
     finished on the PR's head, passed or not. A `new` ticket is in none and isn't sent.
   - `brief` (`ticketBrief` in `review/markdown.ts`): the issue's `### Goal`, `### Why` and
     `### Done criteria`, plain and length capped, with its own text when it lacks one. From
@@ -250,14 +255,12 @@ process calls the engine.
     A refusal that names a ticket's state (`onTicket`) reads "it has moved on" in the window, and a
     running ticket's line is "Finishing up" once the engine logs how it closes the run (`CLOSING`,
     `core-stand.ts`): a new closing line there needs its pattern.
-  - Order: Needs your yes, Working, Ready to check, Shipped. Midnight's groups are one list, so there
-    Ready to check comes first while it has tickets (`shownOrder` in `core-view.ts`); J and K follow
-    what is on screen, and what opens by itself is still the first that needs a yes. A group's heading
-    is a button to its first ticket (`looks/group-parts.ts`), or plain text while it has none.
+  - Order, and what opens by itself: "The main page" below. A group's heading is a button to its
+    first ticket (`looks/group-parts.ts`), or plain text while it has none.
   - The app opens on the ticket Alfred is at a change to, else the last one the user picked or did
     something with (`last-ticket` beside the settings file, `app/src/kept.ts`), else as above
     (`takePlace` in `core.ts`). One that was only on show by itself isn't kept.
-  - A ticket that is ready to check says what was done (`core-finished.ts`): its PR's title unless it
+  - A ticket that is ready to try says what was done (`core-finished.ts`): its PR's title unless it
     is the ticket's, what the PR's description says changed, and whether its checks and review passed
     or what isn't proven, from the proof page the window reads. The description's words are its first
     sentence or two of "Summary" or "What and why" (`changedWords` in `engine/src/review/prose.ts`):
@@ -917,8 +920,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - Withdrawal: in the same pass, an `awaiting_approval` ticket whose `github` is no longer
     `open` (closed, unlabelled or gone) goes back to `new` and loses its route, leaving the
     approval queue; relabelled, it is routed again. An `approved` ticket whose issue closed is
-    withdrawn the same way. `running` and `in_review` tickets keep their state.
-  - Requeue (`requeue`, `POST /conductor/requeue`): the only way from `needs_user` back to `new`,
+    withdrawn the same way, and a `needs_user` one, whose failures no longer count (below, `github`). `running` and `in_review` tickets keep their state.
+  - Requeue (`requeue`, `POST /conductor/requeue`): the user's way from `needs_user` back to `new`,
     dropping the route and setting the ticket's attempts uncounted. The app's Requeue button calls it, then syncs and routes. Sync never
     changes `state`, so relabelling alone doesn't requeue. With `undo: true` it undoes a Send back
     instead (`undoSendBack`): straight back to `awaiting_approval` with the route kept in `sent_back`,
@@ -970,14 +973,17 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | `in_review` | `merged` | the review watch saw its PR merged, or the engine merged it itself |
   | `needs_user` | `awaiting_approval` | the user's Send back is undone, its route as it was |
   | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
+  | `needs_user` | `new` | put away with no failures counted: its issue isn't open work any more, and no PR of it merged |
 
   - `merged` is final. On engine restart, an orphaned `running` ticket goes on by itself; only a failed try counts toward `max_failed_attempts` ("End", in Runs).
   - `approved` → `needs_user` (through `awaiting_approval`, in one transaction): Run on an issue
     filed by someone other than the repo's owner or gh's login (4), and a start of a ticket that waits
     for others and never could start (see "Runs", Waiting for other tickets).
   - `github` is separate from `state`, and sync never changes `state`. Routing acts on it: a `new`
-    ticket that isn't `open` is not routed, and an `awaiting_approval` or `approved` one is
-    withdrawn to `new`. A run checks it again as it starts. `running` and `in_review` ignore it.
+    ticket that isn't `open` is not routed, and an `awaiting_approval`, `approved` or `needs_user` one is
+    withdrawn to `new` (`withdraw`). A `needs_user` one with a PR is left to the review watch
+    (`#putAway`), which first sees whether that PR merged and so closed the issue. A run checks it again
+    as it starts. `running` and `in_review` ignore it.
 
 ## Runs
 - The worker port (`worker.ts`): every agent runs through a `WorkerAdapter`, whose `run` gives a
@@ -1350,7 +1356,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   trusts") and `conductor-isolation.test.ts`, with a hostile fake worker and real git.
 - Known gap: Bash rules match command text, not what a script does; the sandbox is what limits
   `pnpm` scripts and `node`. What remains: WebFetch and WebSearch run outside the sandbox and can
-  put data in a URL (and the brief's issue text could ask for that); a sandboxed command can
+  put data in a URL (and the brief's issue text could ask for that), or have a site act by reading an
+  address of it: only the known ones that deploy or message are denied (`GET_HOOKS`); a sandboxed command can
   publish through the npm registry if it finds a token; a process that detaches and holds no file in the clone or temp
   folder outlives the run (probe 9: a detached `sleep` did); and `pnpm install` fails inside the
   sandbox (pnpm can't take its file locks there), so the engine installs the packages before the
@@ -1744,11 +1751,13 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   file). The rules are read from the package the engine runs from, not from GitHub: a PR can't bring its
   own, and a change to them counts once the engine runs a version that has it. `*` in a path
   also matches `/`, as in `file-drafts.sh`. The rules' `areas:` are words, so no code judges them.
-- A change that can't be undone waits for the user whatever its risk. `cantBeUndone` (`risk.ts`) is the
-  one function that says so, for every way of merging by itself. It goes by the `**Door:**` line
-  of the ticket (as approved, or as it is now) or of the PR's description, and by new lines in the
-  changed files that delete data, deploy or publish, force-push, or message other people. Those are
-  patterns for the plain cases, not a proof; prose and tests are left out. Reading Door errs to one-way:
+- A change that can't be undone waits for the user whatever its risk ("What always asks the user").
+  `cantBeUndone` (`risk.ts`) goes by the `**Door:**` line
+  of the ticket (as approved, or as it is now) or of the PR's description, and by what each part of a
+  changed file, with the lines around it, does that it didn't, word for word: delete data, deploy or publish,
+  force-push, or message other people. So an act spread over lines counts, one that loses its `WHERE`, and
+  one put in the place of another.
+  Those are patterns for the plain cases, not a proof; prose and tests are left out. Reading Door errs to one-way:
   a line with the word that says one-way or irreversible anywhere, or an answer to `Door:` that isn't
   plainly two-way. "Two-way, not one-way" and `BUILDER_RULES`' unmade choice don't count. The first
   reason found is kept per PR (`one_ways`, made when missing) and nothing takes it back: the user merges
@@ -1799,8 +1808,8 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   `POST /autopilot/on` needs that version, so it is refused (409) once the tickets are others. With it comes
   the button pressed in the window (`bed` or not), or the `words` the user said on a call, which must name
   autopilot or say that they're going to bed, and hold no word that may say no, later or ask (`readWords`):
-  a yes refused by mistake costs one more question, a no taken for a yes costs a merge. The words are kept and shown.
-  An approved ticket nothing would start is queued.
+  a yes refused by mistake costs one more question, a no taken for a yes costs a merge. The words are
+  kept and shown. An approved ticket nothing would start is queued.
 - **Who can reach that.** The two routes are the only code that turns it on. Nothing in a ticket, an issue, a
   pull request or an agent's answer is ever read for it. A worker's sandbox can't reach the engine's port,
   nor can a pull request being tried; a reviewer and iStack's Alfred have no shell; a web page is stopped
@@ -1815,8 +1824,7 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   group's. A PR whose ticket has no risk label waits too. The claim checks the cover again in its own
   transaction, and Turn off waits for the settings lock, so once it has answered no merge starts. Turning
   "Merge by itself" off keeps an autopilot that is on from merging as well.
-- **What always waits**, autopilot or not, is asked of the one place that says it: `undoable` with
-  `cantBeUndone`, and `guarded` with the user's label (`pr-waits.ts`, `risk.ts`).
+- **What always waits**, autopilot or not, is what the one place that says it does: `alwaysAsks` (below).
 - **Plans.** `planWaits` (`autopilot.ts`) says whether a high-risk ticket's plan waits for the user: not while
   autopilot covers it. A fix of high-risk work goes on by itself while it is covered, within the two tries.
 - **It ends** (`AutopilotWatch`, every 2 s) when nothing is left that goes on by itself (`standing`,
@@ -1824,22 +1832,86 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   the user, PRs that wait for them, reviews that are off or paused, a start no day's money limit has
   room for, and tickets that only wait for such a one, judged by what the store has now. A ticket that hangs in
   review or on GitHub counts for 3 hours since its last run, waits for tomorrow's money or another ticket
-  aside, so checks that hang, or a review that never gets to begin, don't keep it on. Then the catch-up report is made (`night_end`), once: a night whose
-  engine died before that gets it from the next engine.
+  aside, so checks that hang, or a review that never gets to begin, don't keep it on. Then the catch-up
+  report is made (`night_end`), once: a night whose engine died before that gets it from the next engine.
 - **The Mac.** From "going to bed", and never for the switch, the engine runs `caffeinate -i -w <its own
   pid>` (`awake.ts`), so it can't outlive the engine, and stops it by the process id it kept. It runs until
   autopilot ends. While all that is left waits for the next day's money, it runs only from 6 hours before
   midnight. When the watch's own looks go wrong for 3 hours (an unreadable `agents.yaml`), it is stopped
-  until one goes right. **A Mac whose lid is closed sleeps all the same**, and so does one with an empty battery; the
-  window and the call say the first.
+  until one goes right. **A Mac whose lid is closed sleeps all the same**, and so does one with an
+  empty battery; the window and the call say the first.
 - **On screen** the header says while it is on for which tickets, with "Turn off". The settings hold the
   sentence with the two buttons, "Turn autopilot on" and "I'm going to bed", and each ticket and what
   becomes of it. An offer that changed in the last second takes no yes. On a call it is
   `.claude/skills/alfred/autopilot.sh`.
 
+## What always asks the user
+- Deleting data, deploys, force-pushing a shared branch, messages to other people, and changes to
+  existing tests wait for the user whatever the switches say (`docs/plans/istack-plus-pstack.md`, Layer 6).
+- One function decides it for a finished PR: `alwaysAsks` (`conductor/pr-waits.ts`), by the test guard's
+  rule, `cantBeUndone`, and whether GitHub shows all the PR changes (`leftOut`): what it doesn't show
+  waits too, as nobody can tell what it does. Merging by itself asks it through `readiness`, and fixing by
+  itself through `prWaits`, which lets a fix go on when all it changes of the guarded files are tests its
+  ticket names. The merge of those still waits for the label.
+- Risk is apart from it. Autopilot passes over the risk alone (`riskWaits`), inside `readiness`, and
+  never a PR whose `always` isn't null.
+- The ticket, the PR's description and the finished change can each mark a PR, and none can take that back.
+  The user can, by merging it.
+- While it runs, a worker can't do them. Its sandbox reaches only the npm registry and writes only its own
+  folders, and it has no login but Claude's; `git push`, `gh`, `curl` and `pnpm publish` are denied before
+  that. The engine pushes for it, never forced, to the run's own branch alone. Proof:
+  `docs/proof/always-asks/`. "Known gap" under "Runs" says what is left.
+- What it hands in messages nobody either: a mention in its PR's title or body (`public-text.ts`) or in a
+  commit's message (`commit-words.ts`, which makes that commit again, the same but for those words) has a
+  zero-width space after its `@`.
+- The brief (`forTheUser`, `brief.ts`) has the agent finish the rest and leave that part in `drafts.md` as
+  `## Needs your yes: <what>`, with its criterion inconclusive in the PR. Work that is itself such an act
+  is built, never run, and marked one-way in the PR. Alfred makes a draft of that part as of any problem an
+  agent lists (`problems/`), never called the same as its own ticket (`NEEDS_YES`), and it is filed on the
+  user's yes. Only a ticket of which nothing stands without that part is one the agent says can't be done.
+
+## The main page
+Every look shows one page with four parts, in this order in the markup too, each a named region: Needs
+you, Working, Finished work to try (Ready to try, then Shipped) and, while a call has saved something,
+Tickets forming, from your calls and your agents. A look only places and draws them (`looks/group-parts.ts`,
+`looks/call-parts.ts`).
+
+- **One list.** Needs you is the catch-up report's `waiting`: `forYou` (`catch-up.ts`) makes both, so
+  what is in it, its order (`byUrgency`), its picks and why it didn't go on by itself can't differ. A
+  ticket that goes on by itself is Working, however its last try went. `GET /conductor/board` sends the
+  list as `waiting`, and what passed and iStack goes on with as `ready` (`conductor/page.ts`,
+  `readPage`). While merging by itself is off, a finished ticket waits for the user, so it is in Needs
+  you and Ready to try holds only what iStack merges next. `core-order.ts` puts each ticket in its part
+  and ranks nothing.
+- **What else needs the user.** A finished PR stays theirs while it is open, whatever GitHub shows of it
+  later (`finished`). So is work held up until they act (`heldUp`): a PR that clashes before its checks
+  ran (`clash`: GitHub can't settle a real conflict and no agent is told to, so it is "Update its branch
+  on GitHub"), and a run or review whose most dollars are over the whole daily limit (`limit`, with a
+  button to the settings). One that only waits for room or for tomorrow is Working. When Ready to try is
+  empty but finished work waits under Needs you, it says so (`Group.elsewhere`).
+- **GitHub.** The page is read every second, so it never waits for GitHub: `live-reads.ts` keeps what
+  GitHub last showed of each finished PR, and a report's own read counts too. It counts until the ticket
+  changes, and is asked for again after 10 minutes, after a check of GitHub's tickets (the five oldest,
+  since each takes about ten calls), and after one minute for a PR that waits for the label (longer when
+  more than two do). One that hasn't been read yet has no pick: "iStack is checking on GitHub".
+- **Whose words.** What an agent or a reviewer said is named and quoted wherever it stands (`ownWords`
+  in `last-try.ts`, `quoted` in `core-names.ts`), and its own curly quotes are made plain, so only iStack
+  closes them.
+- **One button.** The open ticket says the pick and why, and the button for it stands out (`pressFor`
+  in `catch-up-picks.ts`, `pressed` in `core-stand.ts`): in its place, or first when the ticket had
+  none. None does for "Leave it" and "Don't merge it yet". For Alfred's corrected ticket (`draft`)
+  it is the button to his draft, where that already stands. A run whose PR holds something like a secret
+  failed, so its ticket has no `pr`: what waits names that PR (`secretPr`), and the button opens it. A
+  new pick that a ticket's first button isn't the way to needs a line in `PRESS`.
+- **It holds still.** While the user is at the window (moved, scrolled, typed or pressed in the last
+  minute), cards keep their places and a new one goes last in its part (`takeOrder`). The engine's order
+  comes back a minute after, or at once when they do something to a ticket.
+- **Large text.** The looks are laid out for 1100 by 720, in `var(--vh)` and `var(--vw)`, never `vh` and
+  `vw`. With the text zoomed fewer pixels than that fit, and the page scrolls (`base.css`).
+
 ## Catch-up report
 - It opens with what waits on the user, most urgent first (`byUrgency`): paused reviews, which hold up
-  the rest; finished PRs; what stopped; another try or a fix; a first yes; what they sent back. Of two
+  the rest; finished PRs; what stopped or is held up; another try or a fix; a first yes; what they sent back. Of two
   alike the riskier, then the longest waiting. Each says what it is, one recommended pick and why
   (`CatchUpPick`), its risk, all the user can do, and its links. Then what changed: merged by iStack,
   by the user, ready to try, stuck, sent back, being worked on, and the cost. This order, and the rule
@@ -1853,7 +1925,7 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   first names that one as the one to merge only when its own pick is to merge it. One held only because
   not all of it is proven came back to the user as a `block`: it is to be looked at first, with its real
   risk and whether it can be undone, and its reason is iStack's own line, with the reviewer's summary
-  apart (`apart`, by the stored review; a fixed sentence when the two can't be told apart). An approved ticket held by another is
+  apart (`blockedWords`, by the stored review; a fixed sentence when the two can't be told apart). An approved ticket held by another is
   being worked on, with what it waits for; one that can never start as written is with the user, to have its
   issue corrected. `STOPPED` matches reasons as `route.ts`, `verdict.ts`
   and the rest write them: a new reason there needs a rule here, or it gets no pick.
@@ -2018,6 +2090,51 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
 - The packaged app: his rules are inside `app.asar`, where only the engine's `node:fs` can read. The
   rules go in the system prompt as text, and the script is written out before bash runs it. A new
   rules file goes in `RULE_FILES` and in electron-builder's `files`.
+
+### Corrections
+A mistake the user corrects is kept, and the second of its kind is offered as a check
+(`engine/src/alfred/mistakes.ts`). All of it only in a repo whose default branch has `docs/mistakes.md`.
+- A correction is what the user says as they send a ticket back or change his drafts, or "log this". He
+  answers with `mistakes` beside the drafts: the request's whole list each time, in his own public words,
+  which replaces the one before. So the user can have a row reworded or taken out, and the same correction
+  twice is one row. There is no other plan to change yet (no plan approval).
+- One correction costs the user nothing more: once its request is filed it is kept in the store
+  (`corrections`, `correction-rows.ts`) and waits there. Alfred compares later ones with it, and workers on
+  its files are told of it, beside the rows of the file. It never goes in the ticket it came with, as every
+  PR that added a row at the end of the file would clash with the others. The user drops one by telling him
+  (`drop`).
+- All that wait go in one low-risk docs ticket when the user says "log this" (`log`; with drafts, right
+  after these are filed), or when ten new ones wait (`MOST_ROWS`, which is also the most of one ticket and of
+  one answer). Its draft is the engine's own, made anew from the list, never his text; what the user takes
+  out of the list is dropped, and with an empty list the request ends. Cancel leaves them waiting, and only
+  ten newer ones make iStack offer again.
+- A second of its kind has one ticket, for its check, which also adds those of the two rows that wait, with
+  its own number as their check, and puts that in the row that is logged. Either ticket waits for every open
+  one of both kinds, so one at a time writes at the end of the file. One closed without merging puts the
+  rows it was to add back to waiting (`tickets`).
+- What a row may hold is checked in `answer.ts`: a secret, a path of a machine or a text too long to be
+  shown whole goes back to him; only files the default branch has are named, no link followed; what would
+  be markup, a link, a mention or another repo's issue is made harmless (`inert`). No code can tell a
+  person's or a company's name: his rules forbid them, and the user's look at each row is the check.
+- He gets the file's rows and the kept ones that aren't in it yet, numbered and cut, and may name one as the
+  same kind (`like`). A row never says so. Once the request is filed, the same transaction puts a new one
+  after it (`nextOffer`) that asks the user, once a match, with both cases one under the other and the
+  check's draft. File it is their yes to the match; Cancel leaves the row waiting. The draft asks for a lint
+  rule, hook or test shown to fail on the second case, and puts the words of rules, skills and playbooks, and
+  `vendor/pstack`, out of scope.
+- The new request replaces the filed one before the window may have seen that, so it carries what was filed
+  (`after`): the window opens the user's own ticket, then shows the question.
+- `offered` is the one way to open Alfred at drafts the engine made. Whoever calls it makes sure no request
+  is under way.
+- An edit to a skill, a playbook, `AGENTS.md` or `CLAUDE.md` is a ticket of its own (his rules), and a
+  worker lists one it wants in `drafts.md` (the brief). The test-change guard fails a PR that edits
+  `AGENTS.md`, `CLAUDE.md` or `.claude/` until the user's label, and `playbooks.test.ts` fails on any
+  change in `vendor/pstack`.
+- A worker's brief quotes at most three rows, the newest whose paths meet one its ticket (or the review it
+  fixes) names, each cut short, and says to search the file for what it changed
+  (`conductor/past-mistakes.ts`). They come from the default branch, never a PR's own copy, and from the
+  store. A ticket that
+  names no path gets only that line.
 
 ### Alfred in the window
 - `app/src/window/alfred.ts` holds the bar and the chat, `alfred-view.ts` what they show, and

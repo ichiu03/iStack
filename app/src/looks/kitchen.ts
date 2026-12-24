@@ -1,5 +1,5 @@
-// The kitchen look: a restaurant kitchen where tickets are order slips. On the rail they need a
-// yes, on the stove they are being worked on, at the pass they are ready to check, and on the
+// The kitchen look: a restaurant kitchen where tickets are order slips. On the rail they need the
+// user, on the stove they are being worked on, at the pass they are ready to try, and on the
 // spike they have shipped. Markup only; its CSS is app/static/looks/kitchen.css, and its art and
 // fonts are in app/static/looks/kitchen/.
 
@@ -9,7 +9,7 @@ import type { Act, Card, Group, LookModule, Panel, View } from "../window/view.t
 import { IDS } from "../window/view.ts";
 import { autopilotPill } from "./autopilot-parts.ts";
 import { callCard } from "./call-parts.ts";
-import { groupHeading } from "./group-parts.ts";
+import { groupBox, groupHeading, parts } from "./group-parts.ts";
 import { drawBar, drawPanel } from "./kitchen-panels.ts";
 import { art, button } from "./kitchen-parts.ts";
 import { drawTicket } from "./kitchen-ticket.ts";
@@ -78,15 +78,19 @@ function drawRail(view: View, act: Act): Child[] {
 }
 
 function drawStations(view: View, act: Act): Child[] {
-  const [rail, ...line] = view.groups.map((group) => drawGroup(group, view, act));
+  const [rail, ...line] = parts(view.groups, (group) => drawGroup(group, view, act));
   return [rail, art("k-shelf k-steel"), h("div", { key: "line", class: "k-line" }, line)];
 }
 
-/** What an empty station says. */
+/** What an empty station says. The pass says where the finished ones are, when it isn't there. */
+const emptyWords = ({ category, elsewhere }: Group): string =>
+  elsewhere
+    ? `${elsewhere} finished, waiting for you on the rail under Needs you.`
+    : EMPTY[category];
 const EMPTY: Record<Category, string> = {
-  needs_yes: "Nothing on the rail is waiting for your yes.",
+  needs_yes: "Nothing on the rail needs you.",
   working: "Nothing on the stove.",
-  ready: "Nothing at the pass to check.",
+  ready: "Nothing at the pass now.",
   shipped: "Nothing on the spike yet.",
 };
 
@@ -99,11 +103,10 @@ const BOARDS = new Set<Panel | null>(["results", "log", "decisions", "report"]);
 function drawGroup(group: Group, view: View, act: Act): VNode {
   const { category, label, count, cards } = group;
   const fit = cards.length > WHOLE[category] ? "rows" : "whole";
-  return h(
-    "section",
+  return groupBox(
+    group,
     {
-      ...{ key: category, class: "k-group", "aria-label": label },
-      ...{ "data-testid": IDS.group, "data-category": category, "data-busy": cards.length > 0 },
+      ...{ class: "k-group", "data-busy": cards.length > 0 },
       inert: BOARDS.has(view.panel), // or Tab would walk through what the board hides
     },
     groupHeading(
@@ -120,7 +123,7 @@ function drawGroup(group: Group, view: View, act: Act): VNode {
       category === "shipped" && drawResultsSlip(view, act),
       cards.length === 0 &&
         (view.ticket || !view.status) && // else nobody can say yet that it is empty
-        h("p", { key: "empty", class: "k-empty" }, EMPTY[category]),
+        h("p", { key: "empty", class: "k-empty" }, emptyWords(group)),
       cards.length > 0 &&
         h(
           "ul",
