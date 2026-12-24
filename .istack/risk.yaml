@@ -20,6 +20,7 @@ levels:
       - "engine/src/conductor/dispatch.ts"   # enforces the money limits
       - "engine/src/conductor/merges.ts"     # merging
       - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
+      - "engine/src/conductor/group.ts"      # who several fresh agents check, and whether they passed
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk
       - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do
       - "engine/src/conductor/secrets.ts"    # the secret scan

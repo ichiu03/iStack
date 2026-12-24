@@ -8,7 +8,8 @@ import { tail } from "../lines.ts";
 import { type ReviewSettings, reviewBudget } from "../registry.ts";
 import { linkablePaths, renderReview } from "../review/comment.ts";
 import { gatherInput, type TicketText, viewPr } from "../review/gather.ts";
-import { errorResult, type Reviewer, tryReview } from "../review/port.ts";
+import { type Asked, askGroup } from "../review/group.ts";
+import { errorResult, type Reviewer, type ReviewInput, tryReview } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
 import type { NewReview } from "./review-rows.ts";
 import type { RunnerDeps } from "./run.ts";
@@ -28,6 +29,8 @@ export interface Job {
   /** CI's result when it was claimed. */
   ci: "green" | "red";
   reviewer: Reviewer;
+  /** What to ask of the group of fresh agents; null for a ticket that gets one. */
+  group: Asked | null;
   /** A temp folder for the PR's copy. */
   dir: string;
   signal: AbortSignal;
@@ -72,6 +75,13 @@ export function failedReview(review: NewReview, why: string) {
   return { result, comment: renderReview(result, review.repo, null, new Set()) };
 }
 
+/** The answer of the one reviewer, or of the group, and what it cost. */
+async function ask({ reviewer, group, started }: Job, input: ReviewInput) {
+  if (group) return askGroup(reviewer, input, group, started);
+  const tried = await tryReview(reviewer, input, { started });
+  return { ...tried, usd: tried.result.costUsd };
+}
+
 /**
  * Has the reviewer judge the PR at the claimed head, as the ticket the user approved asks, keeping
  * `bill`. With CI red no reviewer runs. Throws when the input can't be gathered.
@@ -91,8 +101,8 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
   const same = head === review.head && baseRef === review.base && ci.state === job.ci;
   if (!same || signal.aborted) return "dropped";
   if (ci.state === "green") Object.assign(bill, { ran: true, usd: null });
-  const { result, broken } = await tryReview(job.reviewer, input, { started: job.started });
-  if (bill.ran) bill.usd = result.costUsd;
+  const { result, broken, usd } = await ask(job, input);
+  if (bill.ran) bill.usd = usd;
   if (signal.aborted || (await moved(deps, review))) return "dropped";
   if (broken) return { broken: result.summary };
   const diff = await readFile(input.pr.diff, "utf8");

@@ -140,7 +140,8 @@ export interface Readiness extends Pick<AlwaysAsks, "label" | "label_why" | "one
   risk: ChangeRisk;
   /**
    * Why it waits for the user whatever the switches say (`alwaysAsks`), or null. Autopilot may merge
-   * only a PR this is null for, and whose `why` is null or no more than its risk (`risky`).
+   * only a PR this is null for, and whose `why` is null or no more than its risk (`risky`); for high risk,
+   * once `groupPassed` (group.ts) says the group passed this commit.
    */
   always: string | null;
   /** What `why` says is that it has to be checked again, with its base's newest changes. */

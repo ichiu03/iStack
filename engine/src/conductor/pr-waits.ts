@@ -116,6 +116,19 @@ async function noteUpdate(store: TicketStore, gh: Gh, key: TicketKey, head: stri
   }
 }
 
+/** What a PR of the ticket's changes and how risky that is, read from GitHub now; high is noted. */
+export async function realRisk(
+  store: TicketStore,
+  gh: Gh,
+  { repo, number }: TicketKey,
+  pr: number,
+) {
+  const files = await listed<ChangedFile>(gh, `repos/${repo}/pulls/${pr}/files`);
+  const risk = await changeRisk(store.ticket(repo, number)?.risk ?? null, files);
+  if (risk.level === "high" && risk.raised) store.raiseRisk({ repo, number }, risk.raised);
+  return { ...risk, files };
+}
+
 /**
  * Why a PR of the ticket's waits for the user, in plain words, so that no fix of it starts by itself;
  * null when it doesn't. Notes a ticket that turns out to be high risk though its label says less, so
@@ -127,10 +140,9 @@ export async function prWaits(
   { repo, number }: TicketKey,
   pr: number,
 ): Promise<string | null> {
-  const label = store.ticket(repo, number)?.risk ?? null;
   const agreed = store.approvedBody(repo, number)?.text;
   const now = store.body(repo, number)?.text;
-  const files = await listed<ChangedFile>(gh, `repos/${repo}/pulls/${pr}/files`);
+  const { files, ...risk } = await realRisk(store, gh, { repo, number }, pr);
   const view = await forRepo(
     gh,
     repo,
@@ -144,8 +156,6 @@ export async function prWaits(
     body: string;
     labels?: { name: string }[];
   };
-  const risk = await changeRisk(label, files);
-  if (risk.level === "high" && risk.raised) store.raiseRisk({ repo, number }, risk.raised);
   const tests = await guarded(gh, repo, pr, baseRefName, files);
   const asks = alwaysAsks(store, { repo, pr, tests, labels, agreed, now, body, files });
   // Tests the ticket names are okayed for its agent to change; only the merge still needs the label.
