@@ -42,9 +42,9 @@ const homes = (env: NodeJS.ProcessEnv) => [env.HOME || homedir(), userInfo().hom
 /** iStack's own files, wherever the environment puts them, with what it keeps beside its tickets. */
 function engineFiles(env: NodeJS.ProcessEnv): string[] {
   const store = storePath(env);
-  const beside = ["mirrors", "work", "runs", "checks", "proofs", "cloud", "conversations"].map(
-    (name) => join(dirname(store), name),
-  );
+  const beside = [
+    ...["mirrors", "work", "runs", "checks", "proofs", "cloud", "conversations", "evidence"],
+  ].map((name) => join(dirname(store), name));
   const files = ["", "-wal", "-shm", "-journal"].map((end) => `${store}${end}`);
   return [settingsPath(env), ledgerPath(env), ...files, ...beside];
 }
@@ -94,6 +94,8 @@ export interface LockPlaces {
    * other program (left.ts): this lock lets it write in that file and not in the folder it is in.
    */
   mark?: string;
+  /** It reaches only this Mac's own ports, not the network. */
+  local?: boolean;
 }
 
 /** Services of the Mac's that would hand over the keychain or the clipboard. */
@@ -116,12 +118,17 @@ const pnpmLocks = () => {
   ];
 };
 
+const LOCAL_ONLY = [
+  '(deny network-outbound (remote ip "*:*"))',
+  '(allow network-outbound (remote ip "localhost:*"))',
+];
+
 /**
  * The sandbox-exec profile; later rules win over earlier ones. The one socket allowed outside its own
  * folders is how a Mac looks up addresses.
  */
 export function lockProfile(places: LockPlaces): string {
-  const { env, own, read = [], mark } = places;
+  const { env, own, read = [], mark, local } = places;
   const port = enginePort(env);
   const kept = [...SHARED, ...homes(env), ...engineFiles(env)];
   const readable = [...programs(places), ...read];
@@ -139,6 +146,7 @@ export function lockProfile(places: LockPlaces): string {
     mark ? `(allow file-write-data (literal ${quote(real(mark))}))` : "",
     "(deny network-outbound (remote unix-socket))",
     `(allow network-outbound (literal "/private/var/run/mDNSResponder") ${under(own)})`,
+    ...(local ? LOCAL_ONLY : []),
     // Any address: this Mac answers to more than "localhost", as ::ffff:127.0.0.1.
     port > 0 ? `(deny network-outbound (remote ip "*:${port}"))` : "",
     port > 0 ? `(deny network-bind (local ip "*:${port}"))` : "",

@@ -20,6 +20,35 @@ other way, on a window it didn't open.
 Run every command from the repo's root. `V` stands for `.claude/skills/verify-istack`, and `<run>`
 for the name `launch.ts` prints.
 
+## Proof in one command
+For one change, and in any run of an iStack ticket: this opens the window, does the steps in a file,
+films them and closes it, all in one command. (An agent's sandbox on a GitHub machine ends every program
+of a command with it, so a window can't stay open there between two.) It builds first when the code is
+newer than the build. No window ever shows.
+
+```sh
+node V/prove.ts <name> <steps file> [arcade|kitchen|midnight]
+node V/prove.ts <name> --run <program> [words]
+```
+
+The steps are the verbs under Drive, one a line, stopping at the first that fails:
+
+```
+click card:901
+click ticket-action:approve
+see group:working/card:901
+shot approved
+```
+
+- `--run` is for a change with nothing on screen: it keeps what the command printed and how it ended.
+- `--at <commit>`, right after the name, does the same on the files of an earlier commit: how a bug is shown
+  on the old version, and then, by the same steps without it, gone from the new one. A script for `--run`
+  runs in that version's folder, so give its whole path.
+- Each proof is a folder of its name in `$EVIDENCE` (`.verify/evidence` without it): `video.webm`, a picture
+  for each `shot` and of a step that failed (`failed.png`), or `output.txt`, and `proof.json` with every step and what came of it. A name is
+  used once. It exits 0 only when every step worked.
+- End with a check of what came of it, and look at every picture yourself.
+
 ## Launch
 1. Build: `node_modules/.bin/tsc -p tsconfig.build.json`. A build older than the code is refused.
 2. Open: `node V/launch.ts [arcade|kitchen|midnight]` (midnight if you don't say).
@@ -124,13 +153,15 @@ All run with `node` directly.
 
 | Script | Use |
 | --- | --- |
+| `prove.ts <name> …` | Proof in one command. |
 | `launch.ts [look]` | Opens a run. |
 | `doctor.ts <run>` | Is it worth driving? |
 | `drive.ts <run> [verb words]` | Uses the window. |
 | `result.ts <run> criteria "…"`, `result.ts <run> C1 <state> --note "…"` | Makes the result page. |
 | `cleanup.ts <run>` | Closes it. |
 
-The others are parts of these: `host.ts` (holds the window open), `window.ts` (the verbs), `world.ts`
+The others are parts of these: `host.ts` (holds the window open), `window.ts` (the verbs), `video.ts`,
+`video-window.mjs` and `video-page.html` (the video), `world.ts`
 (the samples), `gh-shim.ts` and `claude-shim.ts` (the pretend `gh` and `claude`), `run-files.ts` and
 `control.ts`.
 

@@ -12,10 +12,12 @@
 // Each proof is a folder of its name in $EVIDENCE (`.verify/evidence` without it), with its files and
 // `proof.json` (the type Shown), which the engine reads (engine/src/conductor/evidence.ts).
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { LOOKS, type Shown, type ShownFile } from "../../../engine/src/api.ts";
 import { freePort } from "../../../test-support/helpers.ts";
@@ -26,6 +28,8 @@ import { practiceWorld } from "./world.ts";
 
 /** The most of a command's output that is kept: its end, where what went wrong is. */
 const OUTPUT = 64 * 1024;
+/** How long the engine may take to open the app for an agent: longer than it gives itself. */
+const ASK_MS = 6 * 60_000;
 const USE = "Use: prove.ts <name> [--at <commit>] <steps file> [look], or … --run <program> [words]";
 
 const [name = "", ...rest] = process.argv.slice(2);
@@ -38,10 +42,15 @@ const folder = resolve(process.env.EVIDENCE ?? join(RUNS, "evidence"), name);
 
 const git = (...args: string[]) => said("git", "-C", ROOT, ...args).trim();
 
+function commitOf(ref: string): string {
+  const id = git("rev-parse", "--verify", `${ref}^{commit}`);
+  if (!/^[0-9a-f]{40}$/.test(id)) stop(`There is no commit ${ref} here.`);
+  return id;
+}
+
 /** Runs this same tool on the files of `commit`, in a folder of their own with this one's packages. */
 function onOldVersion(commit: string): never {
-  const id = git("rev-parse", "--verify", `${commit}^{commit}`);
-  if (!/^[0-9a-f]{40}$/.test(id)) stop(`There is no commit ${commit} here.`);
+  const id = commitOf(commit);
   const old = mkdtempSync(join(tmpdir(), "istack-old-"));
   const tar = join(old, "files.tar");
   const files = join(old, "repo");
@@ -59,9 +68,45 @@ function onOldVersion(commit: string): never {
   execFileSync("/bin/rm", ["-rf", old]);
   process.exit(status ?? 1);
 }
-if (at) onOldVersion(at);
+
+/** Builds this version, when its code is newer than its build. */
+function build(): void {
+  if (isBuilt()) return;
+  const tsc = [join(ROOT, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.build.json"];
+  execFileSync(process.execPath, tsc, { cwd: ROOT, stdio: "inherit" });
+}
+
+/**
+ * Has the engine open the app and do the steps, where this command's own sandbox can't: an agent's on a
+ * Mac (engine/src/conductor/proof-desk.ts). What came of it is in `desk`, which this may only read.
+ */
+async function ask(desk: string, evidence: string): Promise<never> {
+  if (!at) build(); // the engine's run may change nothing here
+  const id = `${name}-${randomUUID()}`;
+  const asks = join(evidence, "..", "asks");
+  const commit = at ? commitOf(at) : null;
+  const steps = readFileSync(what, "utf8");
+  mkdirSync(asks, { recursive: true });
+  await writeFile(join(asks, `${id}.part`), JSON.stringify({ name, at: commit, steps, look: words[0] ?? null }));
+  renameSync(join(asks, `${id}.part`), join(asks, `${id}.json`));
+  const answer = join(desk, `${id}.json`);
+  const until = Date.now() + ASK_MS;
+  while (!existsSync(answer)) {
+    if (Date.now() > until) stop("iStack didn't open the app in time.");
+    await sleep(200);
+  }
+  const { status, said } = JSON.parse(readFileSync(answer, "utf8")) as { status: number; said: string };
+  if (existsSync(join(desk, id))) cpSync(join(desk, id), folder, { recursive: true });
+  console.log(said.trimEnd());
+  console.log(`(iStack opened it for you: its files are in ${folder})`);
+  process.exit(status);
+}
 
 if (existsSync(folder)) stop(`There is a proof called ${name} already. Give this one another name.`);
+const { PROVE_DESK: desk, EVIDENCE: evidence } = process.env;
+if (desk && evidence && what !== "--run") await ask(desk, evidence);
+if (at) onOldVersion(at);
+
 mkdirSync(folder, { recursive: true, mode: 0o700 });
 if (!process.env.EVIDENCE) await writeFile(join(RUNS, ".gitignore"), "*\n");
 
@@ -96,10 +141,7 @@ async function steps(file: string, look = "midnight"): Promise<void> {
   if (!LOOKS.includes(look as never)) stop(`There is no look "${look}": ${LOOKS.join(", ")}.`);
   const commands = commandsIn(readFileSync(file, "utf8"));
   if (!commands.length) stop(`${file} has no steps.`);
-  if (!isBuilt()) {
-    const tsc = [join(ROOT, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.build.json"];
-    execFileSync(process.execPath, tsc, { cwd: ROOT, stdio: "inherit" });
-  }
+  build();
   const port = await freePort();
   const { temp, env } = await practiceWorld(port, look);
   const run: Run = { name, temp, evidence: folder, socket: "", port, host: process.pid };
@@ -152,6 +194,11 @@ async function step(shown: PracticeWindow, film: Film, [verb = "", ...words]: st
     did.answer = basename(did.answer);
   }
   film.say(`${n}${line}${did.ok ? "" : `: ${did.answer}`}`);
+  if (!did.ok) {
+    // An agent can look at a picture, not at a video.
+    const picture = await shown.verbs.shot?.("failed").catch(() => null);
+    if (picture) add(basename(picture), "picture", `where it stopped: ${line}`);
+  }
   proof.steps.push(did);
   console.log(`${did.ok ? "ok  " : "FAIL"} ${line}  ->  ${did.answer}`);
   return did.ok;

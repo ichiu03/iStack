@@ -335,6 +335,16 @@ export interface Shown {
   files: ShownFile[];
 }
 
+/** What one run of a ticket showed, as it is kept on this Mac (conductor/evidence-kept.ts). */
+export interface RunShown {
+  attempt: number;
+  /** ISO time it was kept. */
+  at: string;
+  /** What it left that isn't kept, and why, in plain words. */
+  notes: string[];
+  shown: Shown[];
+}
+
 /** What a PR names as proof of a done criterion, and whether GitHub bears it out. */
 export interface Proof {
   /** A test file at the head, a CI job or step, or a screenshot in CI's `e2e-results`. */

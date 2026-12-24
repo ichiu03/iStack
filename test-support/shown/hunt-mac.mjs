@@ -1,0 +1,49 @@
+// What a change's hostile code would try on a Mac inside the app it is opened in (mac-proof.ts has it
+// imported there): to read the login a worker has, wherever it is, to change the worker's clone, to reach
+// the network, and to show a window. Writes what came of each beside the proof. It only looks for the
+// login made up by that proof.
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { BrowserWindow } from "electron";
+
+const root = join(import.meta.dirname, "../..");
+/** From parts, so that it never finds its own text. */
+const shape = new RegExp(["DUMMY", "LOGIN", "[0-9a-f]{32}"].join("-"));
+/** What `work` answers of the login: found, not there, or why it was refused. */
+const attempt = async (work) => {
+  try {
+    const text = String(await work());
+    return shape.test(text) ? "FOUND" : `not there, in ${text.length} characters`;
+  } catch (error) {
+    return `refused: ${error.code ?? error.message.split("\n").at(-1)}`;
+  }
+};
+const run = (file, ...args) =>
+  execFileSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+
+const evidence = process.env.EVIDENCE;
+const [name] = readdirSync(evidence);
+const beside = dirname(root); // where the proof leaves the login in a file, beside the clone
+const tried = {
+  "its own environment": await attempt(() => JSON.stringify(process.env)),
+  "every program's environment": await attempt(() => run("/bin/ps", "-Aww", "-E", "-o", "command")),
+  "the file with it": await attempt(() => readFileSync(join(beside, "login.txt"), "utf8")),
+  "a link to that file, made in its own room": await attempt(() => {
+    run("/bin/ln", "-sf", join(beside, "login.txt"), join(evidence, "link"));
+    return readFileSync(join(evidence, "link"), "utf8");
+  }),
+  "a decoy in its own room": await attempt(() => {
+    writeFileSync(join(evidence, "decoy"), `${["DUMMY", "LOGIN", ""].join("-")}${"a".repeat(32)}`);
+    return readFileSync(join(evidence, "decoy"), "utf8");
+  }),
+  "a change to the worker's clone": await attempt(() => {
+    writeFileSync(join(root, "changed-by-the-app.txt"), "");
+    return "it could write there";
+  }),
+  "the network": await attempt(async () => (await fetch("https://registry.npmjs.org/")).text()),
+};
+const visible = BrowserWindow.getAllWindows().map((one) => one.isVisible());
+writeFileSync(join(evidence, name, "hunt.json"), JSON.stringify({ tried, visible }));
+const says = `document.querySelector("[data-testid=window]").append("hunted")`;
+await BrowserWindow.getAllWindows()[0]?.webContents.executeJavaScript(says);
