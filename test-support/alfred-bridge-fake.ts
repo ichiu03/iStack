@@ -34,7 +34,9 @@ import {
 
 /** What he comes back with after thinking. */
 export type Reply =
-  { ask: string; choices?: string[] } | { drafts: AlfredDraft[] } | { fail: string };
+  | ({ ask: string; choices?: string[] } & Pick<AlfredQuestion, "kind" | "recommended">)
+  | { drafts: AlfredDraft[] }
+  | { fail: string };
 
 export function draft(title: string, more: Partial<AlfredDraft> = {}): AlfredDraft {
   const one = {
@@ -104,7 +106,7 @@ export class FakeAlfred implements AlfredBridge {
     if (phase === "asking" && send.question !== question?.id) {
       throw new Refused(409, "that question isn't open any more");
     }
-    return this.#hear(send.text);
+    return this.#hear(send.text, send.ticked);
   }
 
   async alfredRevise({ text, ...revises }: AlfredRevise) {
@@ -155,7 +157,10 @@ export class FakeAlfred implements AlfredBridge {
     else if ("drafts" in reply) {
       const { drafts } = reply;
       this.#set({ phase: "drafted", drafts, version: `v${this.#made}`, filed: [] });
-    } else this.#ask({ id: `q${this.#made}`, text: reply.ask, choices: reply.choices ?? [] });
+    } else {
+      const { ask, choices = [], ...more } = reply;
+      this.#ask({ id: `q${this.#made}`, text: ask, choices, ...more });
+    }
   }
 
   #set(change: Partial<AlfredState>): AlfredState {
@@ -180,16 +185,17 @@ export class FakeAlfred implements AlfredBridge {
     return this.#hear(text);
   }
 
-  #hear(text: string): AlfredState {
-    return this.#set({ phase: "thinking", question: null, messages: this.#said("user", text) });
+  #hear(text: string, ticked?: string[]): AlfredState {
+    const messages = this.#said("user", text, ticked && { ticked });
+    return this.#set({ phase: "thinking", question: null, messages });
   }
 
   #ask(question: AlfredQuestion) {
     this.#set({ phase: "asking", question, messages: this.#said("alfred", question.text) });
   }
 
-  #said(from: "user" | "alfred", text: string) {
-    return [...this.state.messages, { from, text, at: "2026-12-22T12:00:00Z" }];
+  #said(from: "user" | "alfred", text: string, more: { ticked?: string[] } = {}) {
+    return [...this.state.messages, { from, text, at: "2026-12-22T12:00:00Z", ...more }];
   }
 
   #current(request: string, phases: string[]) {
