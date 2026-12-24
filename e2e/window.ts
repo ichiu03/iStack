@@ -165,11 +165,23 @@ export class Shown {
   }
 
   /** Where a test's screenshot goes: its output, or ISTACK_PROOF_DIR when set. */
-  async shoot(name: string): Promise<void> {
+  #picture(name: string): string {
     const proof = process.env.ISTACK_PROOF_DIR;
     const file = `${this.look}-${name}.png`;
-    const path = proof ? join(resolve(proof), file) : test.info().outputPath(file);
-    await this.page.screenshot({ path });
+    return proof ? join(resolve(proof), file) : test.info().outputPath(file);
+  }
+
+  async shoot(name: string): Promise<void> {
+    await this.page.screenshot({ path: this.#picture(name) });
+  }
+
+  /** The same of a window whose text is zoomed, of which Playwright's own picture shows only a part. */
+  async shootZoomed(name: string): Promise<void> {
+    const png = await this.app.evaluate(async ({ BrowserWindow }) => {
+      const shot = await BrowserWindow.getAllWindows()[0]?.webContents.capturePage();
+      return shot?.toPNG().toString("base64") ?? "";
+    });
+    await writeFile(this.#picture(name), Buffer.from(png, "base64"));
   }
 }
 

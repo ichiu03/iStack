@@ -114,7 +114,7 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
       const seen = box && element.checkVisibility({ visibilityProperty: true });
       if (!seen || !shows(element, box)) return null;
       const part = uncovered(element, box);
-      return part.width > 4 && part.height > 4 ? part : null; // a sliver between two panels isn't read
+      return part.height * 2 < box.height ? null : part; // a strip between two panels can't be read
     };
     type Field = HTMLInputElement | HTMLTextAreaElement;
     /** The text in a field, not its edge nor the room around it: an <input>'s one line is in its middle. */

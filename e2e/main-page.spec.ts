@@ -60,8 +60,8 @@ const resize = async (s: Shown, width: number, height: number) => {
 
 /** What must be in reach whatever the size of the text: the parts' headings, the ticket's buttons, the bar. */
 const CONTROLS = [
-  ...["Needs you", "Working", "Ready to try", "Shipped"],
-  ...[IDS.openIssue, "change", "tryAgain"],
+  ...["needs_yes", "working", "ready", "shipped"],
+  ...[IDS.openIssue, "approve", "sendBack"],
   ...[IDS.input, IDS.send, IDS.dictate, IDS.openReport, IDS.openSettings],
 ];
 const CORNERS = [
@@ -87,19 +87,21 @@ async function toCorner(s: Shown, [x, y]: readonly [number, number]) {
     .toBe(true);
 }
 
-/** Which of the headings and controls have their middle on show, with nothing over it. */
+/** Which of the headings and controls are on show as a whole, with nothing over their middle. */
 const inSight = (s: Shown) =>
   s.page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>("h2, button, textarea, input")]
       .filter((one) => {
         const { x, y, width, height } = one.getBoundingClientRect();
+        const whole =
+          x >= -1 && y >= -1 && x + width < innerWidth + 1 && y + height < innerHeight + 1;
         const top = document.elementFromPoint(x + width / 2, y + height / 2);
-        return !!top && one.contains(top);
+        return whole && !!top && one.contains(top);
       })
       .map((one) => {
         const { action, testid } = one.dataset;
-        const heading = one.closest<HTMLElement>("[data-category] h2")?.textContent;
-        return action ?? heading?.replace(/\d+$/, "").trim() ?? testid ?? "";
+        const group = one.closest("h2")?.closest<HTMLElement>("[data-category]");
+        return action ?? group?.dataset.category ?? testid ?? "";
       }),
   );
 
@@ -232,17 +234,17 @@ for (const look of LOOKS) {
         BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1.5),
       );
       await expect.poll(() => s.page.evaluate(() => innerWidth)).toBeLessThan(740);
+      await s.select(21);
       const seen = new Set<string>();
       for (const corner of CORNERS) {
         await toCorner(s, corner);
         for (const one of await inSight(s)) seen.add(one);
       }
-      expect([...seen]).toEqual(expect.arrayContaining(CONTROLS));
-      await s.select(21);
+      expect(CONTROLS.filter((one) => !seen.has(one))).toEqual([]);
       await s.action("approve").click();
       await expect(s.action("undo")).toBeEnabled();
       await s.page.evaluate(() => scrollTo(0, 0));
-      await s.shoot("page-large-text");
+      await s.shootZoomed("page-large-text");
     });
   });
 }
