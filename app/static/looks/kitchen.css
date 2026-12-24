@@ -921,6 +921,19 @@
   font-size: 15px;
   line-height: 18px;
 }
+[data-look="kitchen"] :is(.tests, .tests-warning) {
+  overflow-wrap: anywhere;
+}
+[data-look="kitchen"] .tests li {
+  padding: 2px 0;
+}
+[data-look="kitchen"] .tests strong {
+  font-weight: 700;
+}
+[data-look="kitchen"] .tests-warning {
+  color: #a5230f;
+  font-weight: 700;
+}
 [data-look="kitchen"] .k-proof {
   flex: 0 1 auto;
   max-width: 52%;
