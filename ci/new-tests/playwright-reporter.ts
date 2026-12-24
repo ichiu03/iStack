@@ -54,6 +54,7 @@ const PLACE = takePlace();
 export default class implements Reporter {
   #suite: Suite | undefined;
   #error: string | null = null;
+  readonly #ended: TestRun[] = [];
 
   onBegin(_config: FullConfig, suite: Suite): void {
     this.#suite = suite;
@@ -62,6 +63,11 @@ export default class implements Reporter {
   onError(error: TestError): void {
     // A file with no test in it isn't one that can't load.
     if (!said(error).startsWith("No tests found")) this.#error ??= said(error);
+  }
+
+  onTestEnd(test: TestCase): void {
+    this.#ended.push(testRun(test));
+    writeResults(PLACE, [{ file: "", loadError: null, tests: this.#ended }], []);
   }
 
   onEnd(): void {

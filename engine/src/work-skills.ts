@@ -56,7 +56,8 @@ headings, spelled this way (iStack reads them):
 - \`## Evidence\`: **Before:** and **After:**, the same test or command failing, then passing, as
   output you saw. Quote only the lines that show it, and take out secrets, home folder paths and anything
   private: the PR may be public, and anything shaped like a secret, even a fake one, stops the push.
-- \`## Test changes\`: every test added, changed or deleted, and why, or "None".
+- \`## Test changes\`: every test added, changed or deleted, and why; every check you made looser or
+  silenced (a limit, a rule, an ignore comment), with its file and why; or "None".
 - \`## Risk and rollback\`: **Door:** two-way (cheap to walk back) or one-way. **Blast radius:** one word,
   then what merging could break elsewhere.
 `;

@@ -676,3 +676,8 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-24: 10.4 and 10.9 are designed. My choices, until you say otherwise: the last stretch of a ticket may go
   straight into the big PR, which gets the harder checks; a ticket's two failed tries start again once a small PR has
   landed; and new packages get installed inside the sandbox, as the journaling app starts with them.
+- 2026-12-24: Checking pstack in every worker (#157: 10.12) showed that a planning run couldn't write its plan with the Claude Code
+  we pin, so a high-risk ticket would have come back without one. No test saw it, as the pretend Claude writes whatever it likes.
+  Fixed (#158), with a check on the real Claude Code that GitHub's Macs run too. #157 itself has no blocker; eleven points went back.
+- 2026-12-24: #143 is in (8.4): any change to a test or to what checks code waits for your label and shows each changed line, and
+  nothing merges by itself while a required check is switched off. 48 of 75 pieces are in.

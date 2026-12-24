@@ -47,6 +47,10 @@ export const pullLinks = ({
   ...new Set(pullsOf(repo, [...tickets, ...withFirst(waiting)])),
 ];
 
+/** The same pull requests' changed files. */
+export const filesLinks = (board: Pick<Board, "repo" | "tickets">): string[] =>
+  pullsOf(board.repo, board.tickets).map((link) => `${link}/files`);
+
 /** The list of the repo's runs, once a ticket's run was stopped that GitHub hadn't listed; else none. */
 export const runsLinks = ({ repo, tickets }: Pick<Board, "repo" | "tickets">): string[] =>
   REPO.test(repo) && tickets.some((ticket) => ticket.last_try?.cloud?.state === "unlisted")
