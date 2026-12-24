@@ -8,6 +8,7 @@ import {
   type GroupWorld,
   groupWorld,
   PLAIN,
+  RISKY,
   signedOut,
 } from "../../test-support/group-world.ts";
 import { answer, hanging, PR_BODY } from "../../test-support/review-world.ts";
@@ -40,11 +41,15 @@ describe("who gets the group", FLOW, () => {
     expect(raised()).toContain("engine/src/registry.ts");
   });
 
-  it("gives any other ticket one", async () => {
-    await judged([ship], PLAIN);
+  it("gives any other ticket one, until its files are high risk", async () => {
+    await judged([ship, ship, ship, ship], PLAIN);
     expect(g.seen).toHaveLength(1);
     expect(raised()).toBeNull();
     expect((await g.shown())?.checkers).toBeUndefined();
+    g.github.files = RISKY;
+    await g.review();
+    expect(g.seen).toHaveLength(4);
+    expect((await g.shown())?.checkers?.lines).toHaveLength(3);
   });
 
   it("counts a risk noted before, whatever the files are now", async () => {
@@ -87,18 +92,24 @@ describe("who gets the group", FLOW, () => {
     expect(g.last()?.result?.group?.why).toContain("asked again");
   });
 
-  it("gives a commit whose CI failed one, once CI passes on it", async () => {
-    g = await groupWorld([ship], PLAIN);
+  it("gives a commit whose CI failed one, once CI passes on it, and three once that one failed it", async () => {
+    g = await groupWorld([fail, ship, ship, ship], PLAIN);
     await g.redThenGreen();
     expect(g.seen).toHaveLength(1);
-    expect(verdict()).toBe("ship");
+    expect(verdict()).toBe("fix");
+    await g.again();
+    await g.review();
+    expect(g.seen).toHaveLength(4);
   });
 
-  it("gives one that only couldn't be proven one when the user asks again", async () => {
-    await judged([block, ship], PLAIN);
+  it("gives one that only couldn't be proven one when the user asks again, and three once it failed", async () => {
+    await judged([block, fail, ship, ship, ship], PLAIN);
     expect((await g.w.reviewAgain()).status).toBe(200);
     await g.review();
     expect(g.seen).toHaveLength(2);
+    await g.again();
+    await g.review();
+    expect(g.seen).toHaveLength(5);
   });
 });
 
@@ -142,6 +153,7 @@ describe("what the group's answers come to", FLOW, () => {
 
   it("still fails when one proved a problem and another gave no answer", async () => {
     await judged([fail, crashes, crashes, ship]);
+    expect(g.seen).toHaveLength(4);
     expect(verdict()).toBe("fix");
   });
 
@@ -316,6 +328,7 @@ describe("what the ticket says of it", FLOW, () => {
 
   it("asks for the user's own merge while high risk passed, and merges nothing", async () => {
     await judged([ship, ship, ship]);
+    expect(g.seen).toHaveLength(3);
     await g.set("on");
     await g.merges.poll();
     expect(g.asked()).toEqual([]);

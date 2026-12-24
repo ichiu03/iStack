@@ -60,7 +60,8 @@ export async function groupWorld(answers: unknown[], files = RISKY, options: Wor
   const again = async () => {
     w.inStore((store) => {
       for (const state of ["awaiting_approval", "needs_user"] as const)
-        store.setState(w.key.repo, w.key.number, state, m.now());
+        if (store.ticket(w.key.repo, w.key.number)?.state !== state)
+          store.setState(w.key.repo, w.key.number, state, m.now());
     });
     const { status } = await w.reviewAgain();
     if (status !== 200) throw new Error(`Review again answered ${status}`);
