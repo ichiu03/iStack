@@ -85,10 +85,13 @@ function noSecret(texts: string[]): void {
 const headerOf = (page: string) =>
   /^\s*---(?:[\s\S]*?\n---(?=\r?\n|$)|[\s\S]*)/.exec(page)?.[0] ?? "";
 
-/** What it runs as it loads a page: !`a command`, or a block of them after ```!, closed or not. */
-const COMMANDS = /!`+[^`]*`?|(?:`{3,}|~{3,})[^\S\n]*![\s\S]*?(?:`{3,}|~{3,}|$)/g;
+/**
+ * What it runs as it loads a page: !`a command`, or a block of them after ```!, closed or not. With what is
+ * right before it, as that can keep it from running.
+ */
+const COMMANDS = /[\s\S]?(?:!`+[^`]*`?|(?:`{3,}|~{3,})[^\S\n]*![\s\S]*?(?:`{3,}|~{3,}|$))/g;
 /** What nobody sees in the pull request, though an agent reads it: also what turns a line round. */
-const UNSEEN = /\p{Cf}|[^\P{Cc}\n\t]/gu;
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\n\t]/gu;
 
 /** Whether `now` has one that `was` hasn't, or has it more often. */
 function hasMore(pattern: RegExp, was: string, now: string): boolean {

@@ -7,11 +7,16 @@
 // notes the approved head in a comment for people to read; the guard never reads it back, since
 // any workflow can post as the bot.
 //
+// One change needs no label, by the user's decision of 2026-12-23 (docs/plans/istack-plus-pstack.md): the
+// exact undo of one merge that broke the base branch (`undoOfBroken`).
+//
 // `.github/workflows/test-guard.yml` runs this from the default branch (`ci/run-test-guard.ts`)
 // after each run of the PR-side trigger workflow, and reports a `test-guard` commit status on the
 // PR's head. The trigger runs the PR's own copy, so nothing from it is trusted beyond the run's
 // identity (workflow path, commit, repository); everything else is read live from the API, and the
-// PR's commits are only ever read with `git diff`, never checked out or run.
+// PR's commits are only ever read as data (`git diff`, `diff-tree`, `rev-list`), never checked out or run.
+import { blame, everSince, type Get } from "./broke-main.ts";
+import { undoneMerge } from "./exact-undo.ts";
 import {
   BOT,
   type GitHub,
@@ -23,6 +28,8 @@ import {
 } from "./proof-comment.ts";
 
 export const APPROVAL_LABEL = "tests-approved";
+/** How the status of a PR the user approved begins, which the engine reads too. */
+export const APPROVED = "Approved by the user at";
 /** The commit status the guard reports, which a ruleset can require. */
 export const CONTEXT = "test-guard";
 /** The PR-side workflow whose runs start the guard. `workflow_run` matches by name; this by path. */
@@ -57,8 +64,8 @@ const ALWAYS = [
  * the CI scripts in `ci/` (this guard, the new-tests check and the proof comment), and everything
  * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry
  * with its budgets, the prices they are counted in, the risk rules, the code that reads those, runs
- * a worker within them (here or in the cloud), scans for secrets and decides on a verdict or a
- * merge, the reviewer, and the skill that proves a change in the real app. `pnpm-lock.yaml` is left
+ * a worker within them (here or in the cloud), scans for secrets and decides on a verdict, a
+ * merge or its undo, the reviewer, and the skill that proves a change in the real app. `pnpm-lock.yaml` is left
  * out, since ordinary updates touch it: a known gap (docs/architecture.md).
  */
 const PROTECTED = [
@@ -72,7 +79,7 @@ const PROTECTED = [
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
   /^engine\/src\/registry\.ts$/,
-  /^engine\/src\/conductor\/(claude-worker|cloud-[^/]*|dispatch|isolation|merges|planted[^/]*|risk|secrets|skill-edit|verdict)\.ts$/,
+  /^engine\/src\/conductor\/(claude-worker|cloud-[^/]*|dispatch|isolation|main-checks|merges|planted[^/]*|risk|secrets|skill-edit|undo|undo-git|verdict)\.ts$/,
   /^engine\/src\/review\//,
   ...ALWAYS,
 ];
@@ -239,7 +246,7 @@ export function judge(changed: string[], approval: Approval): Verdict {
     return { pass: false, removeLabel: true, message: `${changes}\n${stale}\n${again}` };
   }
   const sha = approval.kind === "current" ? approval.sha : "";
-  return { pass: true, removeLabel: false, message: `${changes}\nApproved by the user at ${sha}.` };
+  return { pass: true, removeLabel: false, message: `${changes}\n${APPROVED} ${sha}.` };
 }
 
 /** Removes the label; one that's already gone counts as removed. */
@@ -305,6 +312,29 @@ async function readApproval(
   return since.length > 0 ? { kind: "changed", sha, since } : { kind: "current", sha };
 }
 
+/**
+ * The merge that the PR undoes exactly, if it is what broke the base branch (`blame`, the engine's rule too)
+ * and that branch's newest commit still fails; else null. Worked out from commits, and GitHub's own runs on
+ * the base's, never from what the PR says. What can't be worked out is null.
+ */
+async function undoOfBroken(
+  github: GitHub,
+  repo: string,
+  { base, head }: Pull,
+  git: Git,
+): Promise<string | null> {
+  const branch = base.ref;
+  const get: Get = (path) => github.get(`/repos/${repo}/${path}`);
+  try {
+    const tip = git(["rev-parse", "--verify", `refs/remotes/origin/${branch}^{commit}`]).trim();
+    const merge = await undoneMerge(git, tip, head.sha);
+    if (!merge || (await blame(get, { sha: merge, branch })).verdict !== "broke") return null;
+    return (await everSince(get, { merge, tip, branch })).state === "failed" ? merge : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Judges one PR at its head, removing the label if its approval no longer holds. */
 async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Promise<Verdict> {
   const head = pull.head.sha;
@@ -323,6 +353,11 @@ async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Pr
   const base = `refs/remotes/origin/${pull.base.ref}`;
   const baseFiles = git(["ls-tree", "-r", "-z", "--name-only", base]).split("\0");
   const changes = protectedChanges(diff(`${base}...${head}`), baseFiles);
+  const undone = changes.length > 0 ? await undoOfBroken(github, repo, pull, git) : null;
+  if (undone) {
+    const message = `It only undoes ${undone}, which broke ${pull.base.ref}: no label needed.`;
+    return { pass: true, removeLabel: false, message };
+  }
   const approval: Approval =
     changes.length > 0
       ? await readApproval(github, repo, pull, diff, isAncestor, changes)

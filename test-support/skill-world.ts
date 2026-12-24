@@ -20,6 +20,7 @@ description: Proves a change
 
 ${FIRST}
 Now: !\`date\`
+Not run: KEY=!\`whoami\`
 
 ---
 The end.

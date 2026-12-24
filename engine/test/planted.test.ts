@@ -290,6 +290,33 @@ describe("the daily limit", FLOW, () => {
   });
 });
 
+it("waits while main is broken, when a catch would say nothing of the check", FLOW, async () => {
+  p = await plantedWorld([onPlant("fix")]);
+  const at = p.now().toISOString();
+  const broken = (red: boolean) =>
+    p.w.inStore((store) =>
+      store.putWatch({
+        ...{ ...p.w.key, pr: 107, state: red ? "red" : "fine", red, counted: false },
+        ...{ started_at: at, next_at: at, seen_at: at, merge_commit: "a".repeat(40) },
+        ...{
+          why: null,
+          stuck: null,
+          broke: null,
+          undo_head: null,
+          undo_pr: null,
+          claimed_at: null,
+        },
+      }),
+    );
+  p.w.inStore((store) => store.watchMerge({ ...p.w.key, pr: 107 }, p.now())); // as it was merged
+  broken(true);
+  await p.plant();
+  expect(p.rows()).toEqual([]);
+  broken(false);
+  await p.plant();
+  expect(p.rows()).toMatchObject([{ outcome: "caught" }]);
+});
+
 describe("the room a planted check leaves", FLOW, () => {
   /** The first pull request passed; its ticket is a medium one from now on. */
   async function medium(...answers: unknown[]) {

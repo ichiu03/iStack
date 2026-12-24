@@ -127,35 +127,50 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
   };
 }
 
-/** That private conversations no longer needed are still on this Mac. */
-function leftNotice({ board }: State) {
-  const whose = board?.left_conversations?.map((number) => `#${number}`).join(", ");
-  if (!whose) return null;
-  const text = `iStack couldn't delete the saved conversation of ${whose}, which is private and no longer needed. It is only on this Mac, and iStack keeps trying.`;
-  return { kind: "left" as const, notice: { text, tone: "error" as const, action: null } };
-}
-
-/** That there is a report the user hasn't read. */
-function newsNotice(state: State) {
-  if (!hasNews(state)) return null;
-  const text = "There is a new report of what you missed.";
-  return { kind: "report" as const, notice: { text, tone: "info" as const, action: "Read it" } };
-}
-
 /** One notice, and which it is, so the core knows what its button does. */
-interface Noticed {
-  kind: "failed" | "planted" | "proof" | "sync" | "paused" | "left" | "report" | "off";
+interface Notice {
+  kind: "failed" | "planted" | "proof" | "sync" | "paused" | "main" | "left" | "report" | "off";
   notice: View["notice"];
 }
 
+/** What a merge of the engine's did to the default branch, in the engine's words. */
+function mainNotice({ board }: State, broken: boolean): Notice | null {
+  const main = board?.main;
+  if (main?.broken !== broken) return null;
+  return {
+    kind: "main",
+    notice: { text: main.says, tone: broken ? "error" : "info", action: null },
+  };
+}
+
+/** That private conversations no longer needed are still on this Mac. */
+function leftNotice({ board }: State): Notice | null {
+  const whose = board?.left_conversations?.map((number) => `#${number}`).join(", ");
+  if (!whose) return null;
+  const text = `iStack couldn't delete the saved conversation of ${whose}, which is private and no longer needed. It is only on this Mac, and iStack keeps trying.`;
+  return { kind: "left", notice: { text, tone: "error", action: null } };
+}
+
+/** The notices of what is no trouble now, or not much. */
+function lesserNotice(state: State, because: string | null): Notice | null {
+  if (hasNews(state)) {
+    const text = "There is a new report of what you missed.";
+    return { kind: "report", notice: { text, tone: "info", action: "Read it" } };
+  }
+  if (!because) return mainNotice(state, false);
+  const text = plainText(state, `Automatic reviews are off: ${because}`);
+  return { kind: "off", notice: { text, tone: "error", action: null } };
+}
+
 /** The one notice shown: what the user opened or did comes first, then the worst. */
-export function noticeOf(state: State): Noticed | null {
+export function noticeOf(state: State): Notice | null {
   if (!state.failed) return missNotice(state) ?? troubles(state);
   const text = plainText(state, state.failed);
   return { kind: "failed", notice: { text, tone: "error", action: "OK" } };
 }
 
-function troubles(state: State): Noticed | null {
+/** The worst of what is wrong, else what is new. */
+function troubles(state: State): Notice | null {
   const ticket = selectedTicket(state);
   const proof = ticket && proofOf(state, ticket);
   const { state: reviews, why: because } = state.board?.reviews ?? { state: "on", why: null };
@@ -171,15 +186,12 @@ function troubles(state: State): Noticed | null {
     return { kind: "sync", notice: error(text, "Try again") };
   }
   if (reviews === "paused") {
-    const text = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
-    return { kind: "paused", notice: error(text, "Resume") };
+    // Beside a broken main, never instead of it: only the pause has a button.
+    const main = mainNotice(state, true)?.notice?.text;
+    const paused = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
+    return { kind: "paused", notice: error([main, paused].filter(Boolean).join(" "), "Resume") };
   }
-  const off = `Automatic reviews are off: ${because}`;
-  return (
-    leftNotice(state) ??
-    newsNotice(state) ??
-    (because ? { kind: "off", notice: error(off, null) } : null)
-  );
+  return mainNotice(state, true) ?? leftNotice(state) ?? lesserNotice(state, because);
 }
 
 /** The engine's status; else, until the first check of GitHub ends, that an empty board may be early. */

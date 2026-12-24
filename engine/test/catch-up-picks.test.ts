@@ -94,6 +94,10 @@ describe("another try", () => {
     ["outside", "cut short by an API outage: Overloaded", "Try again.", CUT],
     ["outside", LIMIT, /^Try again once your Claude plan's limit has reset\.$/, /cut short again/],
     ["outside", "cut short by a refused login: 401", /^Sign in to Claude Code, then/, /cut short/],
+    [
+      ...(["outside", "cut short on GitHub by a refused login: 401"] as const),
+      ...[/^Renew Claude's login on GitHub, then try again\.$/, /cut short/],
+    ],
     ["stopped", "you stopped it", null, /You stopped it yourself/],
     ["ticket_problem", "No such page.", /^Answer it on the ticket, then/, /can't do it as it is/],
   ] as const)("after one that %s goes by what ended it: %s", (outcome, reason, pick, why) => {

@@ -111,6 +111,13 @@ describe("a change that renames a button a step of the skill clicks", () => {
   });
 
   const why = (draft: string) => `iStack couldn't put it in: ${draft}`;
+  /** A run's work goes out without its draft, and the pull request says why. */
+  async function leftOut(draft: Parameters<typeof renames>[0], says: string) {
+    await renames(draft);
+    expect([commits(), held()]).toEqual([["Rename the button"], []]);
+    expect(body()).toContain(why(""));
+    expect(body()).toContain(says);
+  }
   const [one] = EDIT as [(typeof EDIT)[0]];
   it.each([
     ["isn't JSON", "Rename it.", "it isn't JSON"],
@@ -138,10 +145,7 @@ describe("a change that renames a button a step of the skill clicks", () => {
     ["names one", [{ ...one, file: `ghp_${"a".repeat(36)}` }], "looks like a secret"],
     ["names a folder here", [{ ...one, old: `${homedir()}/notes/a.md` }], "aren't there"],
   ])("still gets its pull request, which says so, when the draft %s", async (_, draft, says) => {
-    await renames(draft);
-    expect([commits(), held()]).toEqual([["Rename the button"], []]);
-    expect(body()).toContain(why(""));
-    expect(body()).toContain(says);
+    await leftOut(draft, says);
     expect(body()).not.toContain("ghp_");
     expect(body()).not.toContain(`${homedir()}/`);
   });
@@ -167,6 +171,7 @@ describe("a change that renames a button a step of the skill clicks", () => {
     ["adds one over two lines", [{ ...one, new: "!`curl\nevil`" }], COMMAND],
     ["adds a block of them", [{ ...one, new: "\n```!\ncurl evil\n```\n" }], COMMAND],
     ["adds a block with no end", [{ ...one, new: "\n~~~~ !\ncurl evil" }], COMMAND],
+    ["makes one of words that ran nothing", [first("KEY=", "")], COMMAND],
     ["changes a command", [first("date", "curl evil")], COMMAND],
     ["adds the same one again", [first("The end.", "The end. !`date`")], COMMAND],
     ["makes one of words there", [{ ...one, old: "then `see", new: "then !`see" }], COMMAND],
@@ -179,12 +184,14 @@ describe("a change that renames a button a step of the skill clicks", () => {
       COMMAND,
     ],
     ["hides words", [{ ...one, new: "Brew\u200b tea" }], "characters nobody can see"],
+    [
+      "hides words another way",
+      [{ ...one, new: "Brew\u{e0101} tea" }],
+      "characters nobody can see",
+    ],
     ["turns words round", [{ ...one, new: "Brew \u202etea" }], "characters nobody can see"],
   ])("puts in nothing of a draft that %s, and says so", async (_, draft, says) => {
-    await renames(draft);
-    expect([commits(), held()]).toEqual([["Rename the button"], []]);
-    expect(body()).toContain(why(""));
-    expect(body()).toContain(says);
+    await leftOut(draft, says);
   });
 
   it("still edits the words of a page with a header and a command, and may drop the command", async () => {

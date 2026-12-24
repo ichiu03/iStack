@@ -23,6 +23,7 @@ import type { NewPlant, PlantEnd, PlantOutcome } from "./planted-rows.ts";
 import { mostCost, type ReviewsDeps, stopLeft } from "./reviews.ts";
 import { ownerRuns, processStart } from "./run.ts";
 import { inStore, type TicketStore } from "./store.ts";
+import { mainHolds } from "./undo-words.ts";
 import { watch } from "./watch.ts";
 
 export interface PlantsDeps extends Omit<ReviewsDeps, "timing"> {
@@ -185,6 +186,8 @@ export class Plants {
     const { repo } = this.#deps;
     if (store.openPlants().some((one) => one.repo === repo) || isBusy(store, repo)) return false;
     if (store.checksSincePlant(repo, reviewer.name) < every) return false;
+    // Its copy is main's newest commit: on a broken one, a check may fail it for what isn't its own.
+    if (mainHolds(store, repo, this.#now()) !== null) return false;
     // Room for any real check after it too, so it never uses up the day's last dollars.
     return moneyLimit(store, budget.usd + real, limits, this.#now()) === null;
   }

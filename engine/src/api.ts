@@ -78,7 +78,8 @@ export interface AutoMergeSetting {
   auto_merge: Voice;
   /**
    * Why nothing is merged by itself even while it is on, in plain words: automatic reviews are off
-   * or paused, and only what a review passed is ever merged. Null while they are on.
+   * or paused, and only what a review passed is ever merged; or the default branch fails its checks
+   * since something the engine merged. Null while neither is so.
    */
   held: string | null;
 }
@@ -927,6 +928,14 @@ export interface BoardTicket extends RoutedTicket {
   reviewer?: AgentTag;
 }
 
+/** What became of the default branch after something the engine merged, while that isn't simply fine. */
+export interface MainView {
+  /** It fails its checks, so nothing else is merged by itself; false when the engine can't tell. */
+  broken: boolean;
+  /** Which pull request, what is being done and what it waits for, in plain words. */
+  says: string;
+}
+
 /** Everything the one-page window shows of the conductor's repo, read at once. */
 export interface Board {
   repo: string;
@@ -944,6 +953,8 @@ export interface Board {
   /** The agents and models a ticket may be reassigned to, each with its model in plain words. */
   choices: (AgentChoice & { name: string })[];
   reviews: ReviewsState;
+  /** Left out while there is nothing to say. */
+  main?: MainView;
   /** Left out until a PR's version was tried since this engine started. */
   trying?: TryState;
   /** As GET dailyLimit; left out while it can't be read. */
@@ -961,7 +972,15 @@ export const SHIPPED_SHOWN = 50;
  * it is.
  */
 export type Press =
-  "change" | "review_again" | "open_pr" | "try" | "resume" | "settings" | "draft" | "none";
+  | "change"
+  | "review_again"
+  | "open_pr"
+  | "open_first"
+  | "try"
+  | "resume"
+  | "settings"
+  | "draft"
+  | "none";
 
 export interface BoardWaiting extends CatchUpWaiting {
   /** Null for the ticket's first button. */
@@ -1034,7 +1053,21 @@ export interface CatchUpPick {
  * change in a ticket they `sent_back`. A PR iStack is about to merge isn't here but in `ready`.
  */
 export interface CatchUpWaiting extends CatchUpTicket {
-  for: "yes" | "stopped" | "check" | "label" | "resume" | "clash" | "limit" | "sent_back";
+  /**
+   * `main`: main fails its checks since this ticket's merge, or iStack can't tell, and only the user can end
+   * that. `pr` is then the undo's, when there is one, and `what` says it as `Board.main` does.
+   */
+  for:
+    | "yes"
+    | "stopped"
+    | "check"
+    | "label"
+    | "unproven"
+    | "resume"
+    | "clash"
+    | "limit"
+    | "sent_back"
+    | "main";
   /** What it is, in one sentence. */
   what: string;
   /** The first sentence of the ticket's goal; null when it has none. */
@@ -1054,7 +1087,9 @@ export interface CatchUpWaiting extends CatchUpTicket {
   reviewer_said: string | null;
   /** For `yes`: its last run ended without a pull request, and `why` says how. */
   again?: boolean;
-  /** For `check` and `label`: what the done check found wanting or flagged; else empty. */
+  /** For `clash`: the other pull request to close or merge before it, when that is what is in its way. */
+  first?: { pr: number; link: string };
+  /** For a finished PR: what the done check found wanting or flagged; else empty. */
   notes: string[];
   /** For `check` and `label`: why the engine hasn't merged it; else null. */
   not_merged: string | null;
@@ -1112,7 +1147,7 @@ export interface CatchUp {
   seen: boolean;
   /** Nothing happened in that period; `summary` says so. What waits now is listed all the same. */
   empty: boolean;
-  /** One line, what waits for the user first. */
+  /** One line, what waits for the user first; before that, what is wrong with main, as `Board.main` says. */
   summary: string;
   /** Most urgent first. */
   waiting: CatchUpWaiting[];
