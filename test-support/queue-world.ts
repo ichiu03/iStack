@@ -63,6 +63,9 @@ export async function queueWorld(numbers: number[]) {
   });
   const gh: Gh = async (args) => {
     await hooks.before(args);
+    const path = args.find((arg) => arg.startsWith(`repos/${FAKE_REPO}/`)) ?? "";
+    const checks = m.github.switches.answer(path.slice(`repos/${FAKE_REPO}/`.length));
+    if (checks !== undefined) return JSON.stringify(checks);
     const github = about(args);
     if (args[0] === "pr" && args[1] === "merge") return merge(github, args);
     if (args.some((one) => one.endsWith("/update-branch"))) updated.push(github.ticket + 100);

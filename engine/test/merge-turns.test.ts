@@ -166,6 +166,24 @@ it("the one opened first goes first, though a later one is looked at sooner", as
   expect(q.updated).toEqual([108, 109]);
 });
 
+it("a check that is switched off for a while changes no one's turn", async () => {
+  q = await queueWorld([8, 9]);
+  await q.review();
+  await q.look();
+  q.m.github.switches.required = ["check"];
+  await goesOn();
+  await goesOn();
+  expect([merged(), q.updated]).toEqual([[107], [108]]);
+  const ready = () => q.w.inStore((store) => store.readyMerges(FAKE_REPO).map(({ pr }) => pr));
+  expect(ready()).toEqual([108, 109]);
+  q.m.github.switches.required.push("test-guard");
+  await goesOn();
+  expect([merged(), q.updated]).toEqual([
+    [107, 108],
+    [108, 109],
+  ]);
+});
+
 it("two engines never have two of them checked again at once", async () => {
   q = await queueWorld([8, 9]);
   await q.review();

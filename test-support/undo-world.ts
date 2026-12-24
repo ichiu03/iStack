@@ -11,6 +11,7 @@ import { Runner } from "../engine/src/conductor/run.ts";
 import { Undos } from "../engine/src/conductor/undo.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import { FAKE_REPO, type FakeIssue, issue } from "./github-fake.ts";
+import { ACTIONS } from "./github-switches.ts";
 import { MINUTE, mergeWorld, NEEDS_LABEL } from "./merge-world.ts";
 import { seedInReview } from "./review-seed.ts";
 import { answer, PR, TICKET, type WorldOptions } from "./review-world.ts";
@@ -193,7 +194,9 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     [
       /^rules\/branches\/main/,
       () => {
-        const required_status_checks = github.required.map((context) => ({ context }));
+        const required_status_checks = github.required.map((context) => ({
+          ...{ context, integration_id: ACTIONS },
+        }));
         const parameters = { required_status_checks };
         return [{ type: "deletion" }, { type: "required_status_checks", parameters }];
       },

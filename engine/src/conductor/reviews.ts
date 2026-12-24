@@ -23,6 +23,7 @@ import type { Reviewer } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { readNames } from "../settings.ts";
+import { readChecksChanged } from "./check-lines.ts";
 import { NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
@@ -140,6 +141,17 @@ export async function evidence(
       : undefined;
   const facts = await readFacts(gh, repo, pr, approved);
   return doneCheck(facts, review?.pr === pr ? review.result : null);
+}
+
+/** The done check on a PR, with what it does to the tests and checks, for the window. */
+export async function evidenceShown(
+  store: TicketStore,
+  gh: Gh,
+  repo: string,
+  pr: number,
+): Promise<EvidencePage> {
+  const page = await evidence(store, gh, repo, pr);
+  return { ...page, checks: await readChecksChanged(gh, repo, pr, page) };
 }
 
 /** Sends a ticket still in review to the user: its PR passed its review, and isn't all proven. */

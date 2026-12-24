@@ -5,6 +5,10 @@ export const LINE = 300;
 /** The length a block of it is cut to. */
 export const BLOCK = 4000;
 
+/** Untrusted text as one line in quotation marks of iStack's own, which nothing in it can close. */
+export const quoted = (text: string, max = LINE): string =>
+  `\u201c${plain(text, max).replace(/[\u201c-\u201f\u2033\u2036\u275d\u275e\u301d-\u301f\uff02]/g, '"')}\u201d`;
+
 /**
  * Untrusted text as plain text: no control or bidi-override characters (a terminal escape or a
  * reversed line), cut to `max` characters. Newlines survive only in a block.
