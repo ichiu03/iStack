@@ -411,6 +411,7 @@ async function main(): Promise<number> {
     await work(request, saved, agent);
     return 0;
   } catch {
+    await tidy();
     await saved.save({ problem: "the job failed before the agent ended" });
     console.log("The job failed. What there was of its work is sealed.");
     return 1;

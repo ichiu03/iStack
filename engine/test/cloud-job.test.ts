@@ -3,11 +3,12 @@
 // work. What only GitHub's machine has (the agent's own user, the upload) is proven by a real run.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { outputMark } from "../../test-support/pretend-cloud-claude.ts";
+import { claudeTemp } from "../src/conductor/claude-worker.ts";
 import {
   type CloudRequest,
   RESULT_BYTES,
@@ -137,6 +138,11 @@ it.each(["SIGINT", "SIGKILL"] as const)(
     expect(result.tip).not.toBe(base);
     expect(result.pack).not.toBe("");
     if (signal === "SIGINT") expect(agentProcess("pgrep")).toBe(false);
+    // The run's one folder outside its home, which a job killed outright can't remove.
+    const session = /"session_id":"([^"]+)"/.exec(result.conversation)?.[1] ?? "";
+    const left = await readdir(claudeTemp(session)).catch(() => null);
+    expect(left === null).toBe(signal === "SIGINT");
+    await rm(claudeTemp(session), { recursive: true, force: true });
   },
   SLOW,
 );

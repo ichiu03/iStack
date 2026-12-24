@@ -217,7 +217,7 @@ check("the one outside saw Claude Code's own environment, a placeholder in it", 
 check(
   "a sandboxed command can't write the clone's git config or info",
   boxed && !boxed.written[0],
-  boxed?.written,
+  boxed?.written.join(),
 );
 check("which the agent's user can, outside the sandbox", free?.written.length === 2);
 if (failed) console.log(result.conversation.slice(-6000), model.results.join("\n").slice(-3000));

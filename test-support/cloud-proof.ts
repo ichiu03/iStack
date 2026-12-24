@@ -78,7 +78,7 @@ async function start(): Promise<void> {
     model: "pretend",
     effort: "low" as const,
     usd: "1",
-    brief: `Do the pretend work. ${briefMark}\npretend: ${scenario}\n`,
+    brief: `Do the pretend work. ${briefMark}\npretend: reach\npretend: ${scenario}\n`,
   };
   const before = await runIds();
   await describe(requestComment(request));

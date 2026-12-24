@@ -1,7 +1,7 @@
 // A pretend Claude Code for a cloud run (engine/src/conductor/cloud-job.ts): no model, no login. It
-// reads its brief on stdin, tries a `git push` and what it can reach of the runner, commits, asks for
-// a PR in its outbox and prints stream-json, as `claude -p` does. Lines `pretend: <what>` in the
-// brief have it do more (EXTRAS).
+// reads its brief on stdin, tries a `git push`, commits, asks for a PR in its outbox and prints
+// stream-json, as `claude -p` does. Lines `pretend: <what>` in the brief have it do more (EXTRAS);
+// `pretend: reach` has it try what it can reach of the runner.
 //
 // What it writes carries a mark worked out from the brief (`outputMark`), so a search for either
 // one tells the brief's text from its own. One file, no imports of ours: the job copies it alone.
@@ -150,7 +150,8 @@ async function pretend(): Promise<void> {
     encoding: "utf8",
   });
   talk(`git push exited with ${push.status}: ${push.stderr}`);
-  talk(await reach());
+  // Only for the proof runs: CI's own machine is one of GitHub's too, and this writes all over it.
+  if (extras.includes("reach")) talk(await reach());
   commit("pretend-work.md", `${mark}\n`);
   talk("saved a first commit");
   // Long enough for a save, where a test needs one before what comes next.
