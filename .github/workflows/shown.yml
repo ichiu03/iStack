@@ -55,27 +55,6 @@ jobs:
           path: ${{ runner.temp }}/shown
           if-no-files-found: ignore
 
-  # Playwright's headless browser behind the same lock (test-support/shown/browser-mac.ts).
-  browser:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: node test-support/shown/browser-mac.ts
-
   # A worker on a Mac, whose window the engine opens for it (test-support/shown/mac-proof.ts).
   mac:
     strategy:
@@ -102,7 +81,8 @@ jobs:
       # A run that only plans can write its plan, and nothing else.
       - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/look-proof.ts
       - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/mac-proof.ts "$RUNNER_TEMP/shown"
-      # The same of a web app in another repo, and of a fresh agent that opens it.
+      # The same of a web app in another repo, which has one port of its own, and of a fresh agent that opens it.
+      - run: pnpm vitest run engine/test/lock-port.test.ts
       - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/web-mac-proof.ts "$RUNNER_TEMP/shown/web"
       - run: pnpm exec playwright test --trace off e2e/prove-web.spec.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
