@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { RoleTerms } from "../engine/src/api.ts";
 import { PSTACK } from "../engine/src/conductor/playbooks.ts";
 import type { RunnerDeps } from "../engine/src/conductor/run.ts";
 import { inStore } from "../engine/src/conductor/store.ts";
@@ -45,6 +46,8 @@ export async function pstackWorld(over: Partial<NewestDeps> = {}) {
     says: [] as (Judged | Error)[],
     /** What each check was given: git's words on what changed. */
     asked: [] as string[],
+    /** What each check ran on. */
+    terms: [] as RoleTerms[],
     /** How often it was tried whether Claude Code loads one, and what came of it. */
     loads: null as string | null,
   };
@@ -55,8 +58,9 @@ export async function pstackWorld(over: Partial<NewestDeps> = {}) {
     ...{ storeFile, settingsFile, registryFile: REGISTRY, env: process.env },
     now: () => world.now,
   } as unknown as RunnerDeps;
-  const judges = async ({ diff }: JudgeInput) => {
+  const judges = async ({ diff, terms }: JudgeInput) => {
     world.asked.push(diff);
+    world.terms.push(terms);
     const said = world.says.shift() ?? clean();
     if (said instanceof Error) throw said;
     return said;

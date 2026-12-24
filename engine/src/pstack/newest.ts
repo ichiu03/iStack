@@ -12,6 +12,7 @@ import { stopLeft } from "../conductor/reviews.ts";
 import { ownerRuns, processStart, type Runner } from "../conductor/run.ts";
 import { inStore, type TicketStore } from "../conductor/store.ts";
 import { Watch } from "../conductor/watch.ts";
+import { roleTerms } from "../roles.ts";
 import {
   type Copy,
   changes,
@@ -169,8 +170,9 @@ export class Newest extends Watch<NewestDeps> {
         .catch((error) => this.#say(message(error)));
     };
     try {
-      const { env } = this.deps.runner.deps;
-      const ask = { dir, diff, env, engineFiles, signal: this.#abort.signal, started };
+      const { deps } = this.deps.runner;
+      const by = { terms: await roleTerms("checker", deps), env: deps.env, engineFiles };
+      const ask = { dir, diff, ...by, signal: this.#abort.signal, started };
       const { changed, odd, usd } = await judges(ask);
       const files = [...hidden, ...odd.map(({ file }) => file)];
       if (files.length) this.#say(`something is odd in ${files.join(", ")}`);

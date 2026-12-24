@@ -59,7 +59,7 @@ export interface VerdictContext {
 
 /**
  * Moves an `in_review` ticket on its review's verdict. `ship` leaves it in review, for the done
- * check and then the user. `fix` has the same agent fix the same PR, at the retry effort (nextTry):
+ * check and then the user. `fix` has the same agent fix the same PR (nextTry):
  * the try that made the PR failed, and counts as one, but for a clash (lastClashed), or for commits
  * iStack didn't make, whose fix waits for a yes. A fix past `max_review_rounds`, `block` and `error` go to
  * the user.

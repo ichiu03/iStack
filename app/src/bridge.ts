@@ -22,6 +22,9 @@ import type {
   ReportWindow,
   Results,
   ReviewsState,
+  Role,
+  RolesSetting,
+  RoleTerms,
   RoughView,
   RoutedTicket,
   RunDecisions,
@@ -57,6 +60,10 @@ export interface IstackBridge extends AlfredBridge {
   setAutoMerge(on: Voice): Promise<AutoMergeSetting>;
   getCloud(): Promise<CloudSetting>;
   setCloud(on: Voice): Promise<CloudSetting>;
+  /** What each of Claude's roles runs on. */
+  getRoles(): Promise<RolesSetting>;
+  /** Changes a role's model or its effort, from its next run on. */
+  setRole(role: Role, change: Partial<RoleTerms>): Promise<RolesSetting>;
   /** The board has the setting itself. */
   setDailyLimit(on: Voice): Promise<DailyLimitSetting>;
   /** Whether the final check is tested now and then; the board has this too. */
@@ -156,6 +163,8 @@ export type Channel =
   | "auto-merge:set"
   | "cloud:get"
   | "cloud:set"
+  | "roles:get"
+  | "roles:set"
   | "daily-limit:set"
   | "catch-up:get"
   | "catch-up:make"

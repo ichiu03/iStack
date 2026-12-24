@@ -9,6 +9,7 @@ import { PSTACK, readVendored } from "../src/conductor/playbooks.ts";
 import { inStore } from "../src/conductor/store.ts";
 import { folderOf } from "../src/pstack/copy.ts";
 import { pstackHome } from "../src/pstack/in-use.ts";
+import { writeRole } from "../src/settings.ts";
 
 const NEW = "\nAnswer in one line.\n";
 const longer = { [ROUTER]: (was: string) => was + NEW };
@@ -57,6 +58,14 @@ describe("a newer pstack", () => {
     expect(w.world.asked).toHaveLength(1);
     await w.nextDay();
     expect(w.world.asked).toHaveLength(1); // the same one is never read twice
+  });
+
+  it("is read by a checker, on what the user has checkers run on", async () => {
+    const w = await pstackWorld();
+    await writeRole(w.settingsFile, "checker", "effort", "high");
+    await w.change(longer);
+    await w.nextDay();
+    expect(w.world.terms).toEqual([{ model: "claude-opus-5-6", effort: "high" }]);
   });
 
   it("is compared with the one in use, not with the one iStack ships", async () => {

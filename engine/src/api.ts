@@ -26,6 +26,35 @@ export interface Settings {
 export const EFFORTS = ["low", "medium", "high"] as const;
 export type Effort = (typeof EFFORTS)[number];
 
+/**
+ * The parts Claude plays: the builder of a ticket, also of its next tries and fixes; the final check,
+ * whoever does it, and the changes planted to test it, which it must not be able to tell apart; Alfred;
+ * his drafts of what agents report; and his rough versions.
+ */
+export const ROLES = ["builder", "checker", "alfred", "drafts", "rough"] as const;
+export type Role = (typeof ROLES)[number];
+
+/** What a role runs on: a model's id, and how hard it thinks. */
+export interface RoleTerms {
+  model: string;
+  effort: Effort;
+}
+
+export interface RoleSetting extends RoleTerms {
+  role: Role;
+  /** While it isn't the usual: "not the usual Opus 5.6, medium effort". */
+  not_usual?: string;
+}
+
+/** What each role's next run runs on (engine/src/roles.ts). */
+export interface RolesSetting {
+  /** What a role runs on that the user hasn't changed. */
+  usual: RoleTerms;
+  roles: RoleSetting[];
+  /** The models a role may run on: those with a price in `.istack/prices.yaml`. */
+  models: { id: string; name: string }[];
+}
+
 /** How the one-page window looks: one app, three skins. Midnight when nothing valid is saved. */
 export const LOOKS = ["arcade", "kitchen", "midnight"] as const;
 export type Look = (typeof LOOKS)[number];
@@ -253,7 +282,7 @@ export interface Route {
   /** The soft budget, from `budgets` by the ticket's size. */
   minutes: number | null;
   usd: number | null;
-  /** The matched rule, the facts behind it, the fallback, the effort and the budget, in words. */
+  /** The matched rule, the facts behind it, the fallback, the budget and what the user changed, in words. */
   reason: string;
   routed_at: string;
 }
@@ -938,7 +967,7 @@ export function plainName(id: string): string {
   return named.join(" ");
 }
 
-/** A model id as the window says it: "claude-opus-5-5" is "Opus 5.5"; any other id in words. */
+/** A model id as the window says it: "claude-opus-5-6" is "Opus 5.6"; any other id in words. */
 export const modelName = (id: string): string => plainName(id.replace(/^claude-(?=[a-z])/, ""));
 
 /**
@@ -1002,8 +1031,10 @@ export interface BoardTicket extends RoutedTicket {
    * issue has no such line. Plain, length-capped text.
    */
   tests?: NamedTest[] | null;
-  /** The route's model in plain words ("Opus 5.5"); null for a ticket with none. */
+  /** The route's model in plain words ("Opus 5.6"); null for a ticket with none. */
   model: string | null;
+  /** While its run, or its next one, isn't on the usual: "not the usual Opus 5.6, medium effort". */
+  not_usual?: string;
   /** The route's reason with plain names: for `needs_user`, why it stopped. */
   reason: string | null;
   /** While it waits for approval: what approving sends back, and why this model (WaitingTicket). */
@@ -1609,6 +1640,8 @@ export interface RoughView {
  *   that miss; 404 for an unknown one
  * - GET pstack: PstackView. POST pstackAnswer {id, use}: PstackView. The user's word on the one that waits: with
  *   `use` runs work by it from the next one on, else it is left; 404 when that one doesn't wait, or can't be used
+ * - GET roles: RolesSetting. PUT roles {role, model} or {role, effort}: RolesSetting, holding from that
+ *   role's next run; 400 for a model with no price
  * - GET catchUp: CatchUpAnswer, the last report made, also after a restart, and whether it is
  *   `behind`. POST catchUp {reason?}: CatchUpAnswer. Makes one, `requested` unless `session_end`, which waits less long for GitHub.
  *   As a session ends, one the user hasn't seen stays, and is answered, if nothing happened since.
@@ -1624,7 +1657,7 @@ export interface RoughView {
  * - POST conductorSync {}: SyncResult. Pulls open `status:triage` issues through `gh` into the
  *   ticket store; 500 saying in plain words why gh failed (gh-words.ts), leaving the store unchanged
  * - POST conductorRoute {}: RouteResult. Routes the repo's `new` tickets whose issue is open, by
- *   `.istack/agents.yaml` and the user's switches, its effort by its complexity
+ *   `.istack/agents.yaml`, the user's switches and what the builder runs on (roles)
  * - GET conductorQueue: ApprovalQueue, for the repo the conductor works on
  * - GET conductorBoard: Board, what the one-page window shows of that repo
  * - The user's decisions on one ticket, each {repo, number, ...}: RoutedTicket. Each reads and
@@ -1734,6 +1767,7 @@ export const ROUTES = {
   plantedSeen: "/settings/planted/seen",
   pstack: "/pstack",
   pstackAnswer: "/pstack/answer",
+  roles: "/settings/roles",
   catchUp: "/catch-up",
   catchUpSeen: "/catch-up/seen",
   names: "/settings/names",

@@ -4,7 +4,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { object, text } from "../alfred/answer.ts";
-import { askClaude, REVIEW_EFFORT, REVIEW_MODEL, reviewEnv } from "../review/claude.ts";
+import type { RoleTerms } from "../api.ts";
+import { askClaude, reviewEnv } from "../review/claude.ts";
 import { plain } from "../review/plain.ts";
 import { schemaErrors } from "../review/result.ts";
 
@@ -60,6 +61,8 @@ export interface JudgeInput {
   /** A folder with the version in use in `old/`, the newer one in `new/`, and what git says changed. */
   dir: string;
   diff: string;
+  /** What a checker runs on, as this is one. */
+  terms: RoleTerms;
   command?: string | undefined;
   env: NodeJS.ProcessEnv;
   engineFiles: string[];
@@ -75,11 +78,18 @@ Read every change, open the whole file where the diff alone doesn't show what it
 schema you were given.`;
 
 /** Asks it; throws when it gives no answer, or one that can't be read. */
-export async function judge({ dir, diff, command, env, ...ask }: JudgeInput): Promise<Judged> {
+export async function judge({
+  dir,
+  diff,
+  terms,
+  command,
+  env,
+  ...ask
+}: JudgeInput): Promise<Judged> {
   await writeFile(join(dir, "changes.diff"), diff, { mode: 0o600 });
   const { raw, costUsd } = await askClaude({
     ...{ ...ask, ...(command && { command }), cwd: dir, clone: dir, stdin: BRIEF },
-    ...{ model: REVIEW_MODEL, effort: REVIEW_EFFORT, usd: JUDGE_USD },
+    ...{ ...terms, usd: JUDGE_USD },
     ...{ env: reviewEnv(env), system: SYSTEM, schema: SCHEMA },
     signal: AbortSignal.any([ask.signal, AbortSignal.timeout(JUDGE_MS)]),
   });

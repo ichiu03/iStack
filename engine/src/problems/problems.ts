@@ -15,6 +15,7 @@ import { wordsOf } from "../alfred/words.ts";
 import type { AgentDrafts } from "../api.ts";
 import { type MoneyLimit, moneyLimit, moneyWords, startLimits } from "../conductor/dispatch.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
+import { roleTerms } from "../roles.ts";
 import { versionOf } from "./draft.ts";
 import { fileDraft } from "./file.ts";
 import { callFilePath, forCall } from "./for-call.ts";
@@ -196,7 +197,8 @@ export class Problems extends ByItself {
         over: "it cost more than one draft may.",
       };
       const paid = payFrom(this.#deps, purse, signal, this.now);
-      const deps = { repo, url, command, engineFiles, paid };
+      const terms = await roleTerms("drafts", this.#deps);
+      const deps = { repo, url, command, engineFiles, terms, paid };
       const written = await this.#inTemp(problem, signal, (run) =>
         writeDraft(problem, around, deps, run),
       );
