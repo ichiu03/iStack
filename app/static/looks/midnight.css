@@ -502,6 +502,19 @@
 [data-look="midnight"] :is(.prose, .message) {
   white-space: pre-line;
 }
+[data-look="midnight"] :is(.tests, .tests-warning) {
+  overflow-wrap: anywhere;
+}
+[data-look="midnight"] .tests li + li {
+  margin-top: 6px;
+}
+[data-look="midnight"] .tests strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+[data-look="midnight"] .tests-warning {
+  color: var(--bad);
+}
 [data-look="midnight"] .done {
   display: flex;
   flex-direction: column;

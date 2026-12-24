@@ -28,6 +28,7 @@ import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
 import { ticketDecisions } from "./decision-log.ts";
 import { againView, lastLookView, lastTry, plainReason } from "./last-try.ts";
 import type { AgentWork } from "./name-rows.ts";
+import { shownTests } from "./named-tests.ts";
 import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
@@ -199,6 +200,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
   const left = leftOf(store, ticket);
   const asks = ticket.github !== "open" && left.copies ? "needs_yes" : null;
   const category = ticketCategory({ state, review, ci, reviews }) ?? asks;
+  const body = bodyOf(store, ticket);
   if (!category) return [];
   const named = (text: string) => plain(route ? plainNames(text, route, input) : text, BLOCK, true);
   const waiting = state === "awaiting_approval" ? waitingOn(store, ticket, input) : null;
@@ -206,7 +208,8 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...ticket,
     title: plain(ticket.title),
     category,
-    brief: ticketBrief(bodyOf(store, ticket)),
+    brief: ticketBrief(body),
+    ...shownTests(body),
     model: route?.model ? modelName(route.model) : null,
     reason: route && named(plainReason(route)),
     waiting: waiting && { ...waiting, why: named(waiting.why) },

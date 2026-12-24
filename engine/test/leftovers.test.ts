@@ -10,11 +10,11 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { KEY } from "../../test-support/cant-do-world.ts";
 import {
   type CleanupWorld,
   cleanupWorld,
   HOLDS,
-  KEY,
   REFUSED,
 } from "../../test-support/cleanup-world.ts";
 import { ghUnused } from "../../test-support/github-fake.ts";
