@@ -273,8 +273,9 @@ describe("a second agent through the worker port", () => {
     const [left] = runner.openAttempts();
     expect(left?.agent).toBe("fake-agent");
     const attempt = left as Attempt;
-    await mkdir(attempt.worktree, { recursive: true });
-    await writeFile(join(attempt.worktree, "left.txt"), "left behind\n");
+    // A clone that git had only just begun; one with a file in it would stay, as that may be someone's.
+    await mkdir(join(attempt.worktree, ".git"), { recursive: true });
+    await writeFile(join(attempt.worktree, ".git", "HEAD"), "ref: refs/heads/main\n");
     const without = new Runner({ ...runner.deps, adapters: [claudeCode] });
     // Its owner is gone: a pid that runs nothing.
     expect(await without.recover([{ ...attempt, owner_pid: 2 ** 22 - 1 }])).toBe(1);
