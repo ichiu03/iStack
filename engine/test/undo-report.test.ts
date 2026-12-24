@@ -32,6 +32,8 @@ describe("the report while main is broken", { timeout: 60_000 }, () => {
         recommended: { pick: "Do this first.", why: expect.stringContaining("fails its checks") },
       }),
     ]);
+    // The page has it too, and its button opens the undo.
+    expect((await u.board()).waiting).toEqual([{ ...report.waiting[0], press: "open_pr" }]);
 
     // Still news after the user has seen it; over once it is.
     await u.m.see(report);
@@ -60,6 +62,8 @@ describe("the report while main is broken", { timeout: 60_000 }, () => {
     expect((await u.m.catchUp()).waiting).toEqual([
       expect.objectContaining({ for: "main", number: 9, pr: 109, what: await says() }),
     ]);
+    expect(await says()).toContain("so turn that on");
+    expect((await u.board()).waiting).toMatchObject([{ for: "main", press: "settings" }]);
   });
 
   it("offers a new one once main breaks after the last, though no ticket moved", async () => {

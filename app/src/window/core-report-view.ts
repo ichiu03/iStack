@@ -12,7 +12,7 @@ import type {
   PaidBy,
   TicketState,
 } from "../../../engine/src/api.ts";
-import { plainProof } from "./core-names.ts";
+import { quoted as inQuotes, plainProof } from "./core-names.ts";
 import { idOf, type State } from "./core-state.ts";
 import type {
   ReportButton,
@@ -24,9 +24,10 @@ import type {
 } from "./view.ts";
 
 /** The state a ticket waits in, by what it waits for: with any other, it has moved on. */
-const WAITS_IN: Record<Exclude<CatchUpWaiting["for"], "main">, TicketState> = {
-  ...{ yes: "awaiting_approval", stopped: "needs_user", sent_back: "needs_user" },
-  ...{ check: "in_review", label: "in_review", resume: "in_review" },
+const WAITS_IN: Record<Exclude<CatchUpWaiting["for"], "main">, TicketState[]> = {
+  ...{ yes: ["awaiting_approval"], stopped: ["needs_user"], sent_back: ["needs_user"] },
+  ...{ check: ["in_review"], label: ["in_review"], resume: ["in_review"], clash: ["in_review"] },
+  limit: ["approved", "in_review"],
 };
 
 /** Where a ticket that waited, or was ready to merge, has got to since the report. */
@@ -112,34 +113,42 @@ const entry = (state: State, one: CatchUpTicket, id: string, more: Told): Report
 
 /** What an agent or a reviewer said, never as iStack's own words. */
 function quoted({ said, reviewer_said }: Pick<CatchUpSetback, "said" | "reviewer_said">) {
-  if (said) return `The agent's own words: “${said}”`;
-  return reviewer_said && `The reviewer's own words: “${reviewer_said}”`;
+  if (said) return `The agent's own words: ${inQuotes(said)}`;
+  return reviewer_said && `The reviewer's own words: ${inQuotes(reviewer_said)}`;
 }
 
 /** What iStack would do about something that waits, and why. */
-const advice = ({ recommended: { pick, why } }: CatchUpWaiting) => ({
+export const adviceOf = ({ recommended: { pick, why } }: CatchUpWaiting) => ({
   pick: pick === null ? "No recommendation:" : `Recommended: ${pick}`,
   why,
 });
 
-/** What became since of something that waited, once it doesn't any more; else null. */
-function since(state: State, one: CatchUpWaiting): string | null {
-  const { board } = state;
-  if (one.for === "main")
-    return board && !board.main ? "That is over: nothing is wrong with main now." : null;
+/** Whether the board still lists it for the same thing. */
+const stillWaits = ({ board }: State, one: CatchUpWaiting) =>
+  board?.waiting.some((now) => now.number === one.number && now.for === one.for);
+
+const mainOver = ({ board }: State): string | null =>
+  board && !board.main ? "That is over: nothing is wrong with main now." : null;
+
+/** Where a ticket that waited has got to since, null while it still waits. */
+function movedOn(state: State, one: CatchUpWaiting): string | null {
+  const wants = one.for;
+  if (wants === "main") return mainOver(state);
   const now = onBoard(state, one)?.state;
-  if (now && now !== WAITS_IN[one.for]) return SINCE[now];
-  const resumed = one.for === "resume" && board?.reviews.state !== "paused";
-  return resumed ? "Its review waited while automatic reviews were paused." : null;
+  if (now && !WAITS_IN[wants].includes(now)) return SINCE[now];
+  if (wants === "resume" && state.board?.reviews.state !== "paused")
+    return "Its review waited while automatic reviews were paused.";
+  const held = wants === "clash" || wants === "limit";
+  return now && held && !stillWaits(state, one) ? "It goes on since this report." : null;
 }
 
 /** What waited when the report was made, as the board has it now: the report itself never changes. */
 function waiting(state: State, one: CatchUpWaiting, id: string): ReportEntry {
   const { for: wants, not_merged, what, goal, risk, why, todo } = one;
-  const over = since(state, one);
-  if (over) return entry(state, one, id, { why: over });
+  const since = movedOn(state, one);
+  if (since) return entry(state, one, id, { why: since });
   return entry(state, one, id, {
-    ...{ what: goal ? `${what} ${goal}` : what, advice: advice(one), todo: `You can: ${todo}` },
+    ...{ what: goal ? `${what} ${goal}` : what, advice: adviceOf(one), todo: `You can: ${todo}` },
     ...{ risk: `Risk: ${risk ?? "not known, as its ticket has no risk label"}` },
     ...{ why: why === one.recommended.why ? null : why, said: quoted(one) },
     notes: not_merged === null ? one.notes : [...one.notes, not_merged],

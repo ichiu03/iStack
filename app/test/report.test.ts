@@ -2,6 +2,7 @@
 // and marked as seen, with an engine the test plays.
 import { expect, it, vi } from "vitest";
 import type { BoardTicket, CatchUp, TicketState } from "../../engine/src/api.ts";
+import { pageLists } from "../../test-support/page-lists.ts";
 import { reportPart } from "../src/window/core-report.ts";
 import { hasNews, reportPanelView } from "../src/window/core-report-view.ts";
 import { firstState, type State } from "../src/window/core-state.ts";
@@ -51,7 +52,8 @@ function stateOf(
   now: TicketState = "awaiting_approval",
 ): State {
   const tickets = [{ repo: "octo/demo", number: 1, state: now } as BoardTicket];
-  const board = { repo: "octo/demo", tickets, choices: [], reviews: { state: reviews, why: null } };
+  const reviewing = { state: reviews, why: null };
+  const board = { repo: "octo/demo", tickets, ...pageLists(tickets), reviews: reviewing };
   const state = { ...firstState(), board } as unknown as State;
   Object.assign(state.report, { last, read: true });
   return state;

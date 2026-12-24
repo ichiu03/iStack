@@ -10,6 +10,7 @@ import {
   type WhyView,
 } from "../window/view.ts";
 import { decisionLine } from "./decision-parts.ts";
+import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
@@ -89,7 +90,7 @@ const action = (one: ActionButton, ticket: TicketView, act: Act): VNode =>
     () => act({ do: "ticket", action: one.action }),
     {
       ...{ key: one.action, "data-action": one.action, disabled: ticket.busy },
-      "aria-keyshortcuts": one.key,
+      ...{ "aria-keyshortcuts": one.key, "data-main": one.main || null },
     },
     one.label,
     one.key && h("kbd", { "aria-hidden": "true" }, one.key),
@@ -100,8 +101,8 @@ const fullLog = (act: Act): VNode =>
 
 /** Under the text and never scrolled away: what is happening, and what to press. */
 const foot = (ticket: TicketView, act: Act): Child => {
-  const { note, latest, spent, actions } = ticket;
-  if (note === null && latest === null && !actions.length) return null;
+  const { latest, spent, actions } = ticket;
+  if (noFoot(ticket)) return null;
   return h(
     "footer",
     { class: "foot" },
@@ -115,13 +116,8 @@ const foot = (ticket: TicketView, act: Act): Child => {
       spent && h("p", { key: "spent", "data-testid": IDS.spent, class: "spent" }, spent),
       fullLog(act),
     ],
-    note !== null &&
-      h(
-        "p",
-        { key: "note", class: "now said" },
-        icon("tick"),
-        h("span", { "data-testid": IDS.note, role: "status" }, note),
-      ),
+    noteLine(ticket, "now said", icon("tick")),
+    adviceLine(ticket, "advice"),
     actions.map((one) => action(one, ticket, act)),
   );
 };
@@ -165,7 +161,7 @@ const top = (ticket: TicketView, act: Act): Child[] => [
       h("p", { "data-testid": IDS.because }, ticket.because),
       ticket.hasLog && fullLog(act),
     ),
-  toDrafts(ticket, act, "soft small to-drafts"),
+  toDrafts(ticket, act, "soft small", "go"),
 ];
 
 /** `away`: a page lies over it, so it keeps its place and its scroll but can't be seen or used. */

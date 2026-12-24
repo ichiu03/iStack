@@ -7,6 +7,7 @@ import type { Attempt, CloudState } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import type { Tokens } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
+import type { Row } from "../mistakes.ts";
 import type { ReviewResult } from "../review/result.ts";
 import type { IsolationPlaces } from "./isolation.ts";
 import type { Undone } from "./undo-words.ts";
@@ -109,6 +110,8 @@ export interface WorkerContext {
   log(...lines: string[]): void;
   /** The run's dollars so far (API list-price equivalent), as the adapter learns them. */
   spent(usd: number): void;
+  /** The user's corrections that iStack keeps for the repo, as rows of its log (mistakesSection). */
+  corrected?(): Row[];
   /** The engine's own files a worker may neither read nor write. */
   engineFiles: string[];
   /** The engine's places, tools and environment (see RunnerDeps). */

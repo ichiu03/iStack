@@ -1,6 +1,7 @@
 // The notice that something iStack merged broke main (`Board.main` in engine/src/api.ts).
 import { expect, it } from "vitest";
 import type { AutoMergeSetting, Board } from "../../engine/src/api.ts";
+import { boardOf } from "../../test-support/page-lists.ts";
 import { firstState } from "../src/window/core-state.ts";
 import { noticeOf } from "../src/window/core-view.ts";
 
@@ -17,9 +18,9 @@ function shown(
   state = why ? "off" : "on",
 ) {
   const reviews = { state, why };
-  const board = { repo: "owner/repo", tickets: [], shipped: 0, choices: [], reviews, main };
+  const board = boardOf([], { reviews: reviews as Board["reviews"], main });
   const autoMerge = { auto_merge, held: null };
-  return noticeOf({ ...firstState(), autoMerge, board: board as unknown as Board });
+  return noticeOf({ ...firstState(), autoMerge, board });
 }
 
 it("says what the engine says, as an error, with nothing to press", () => {
