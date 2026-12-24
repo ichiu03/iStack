@@ -73,6 +73,8 @@ export interface BenchCall {
   litter: number | null;
   /** Whether its clone had packages when claude started. */
   packages: boolean;
+  /** What the fake npm noted of each install in its clone: the folder. */
+  installs: string[];
   probe: {
     fixReachable: boolean;
     commits: string[];
@@ -127,13 +129,18 @@ case " $* " in *" install "*) case " $* " in *" --ignore-scripts "*) ;; *) echo 
 exit 0
 `;
 
-/** The real npm's part in a run with a lockfile: `npm exec ... -- pnpm install` or `pnpm test`. */
-const npm = (log: string, works: boolean) => `#!/bin/sh
+/**
+ * The real npm's part in a run with a lockfile: `pnpm install` or `pnpm test` in the clone, which
+ * `npm exec ... -- sh -c <script> <clone> install` names. It notes each install in the clone, the one
+ * place it may write on a Mac (engine/src/try/lock.ts).
+ */
+const npm = (works: boolean) => `#!/bin/sh
 while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
-[ "$3" = test ] && exec node suite.js
-[ "$3" = install ] || exit 0
+cd "$5" || exit 1
+[ "$6" = test ] && exec node suite.js
+[ "$6" = install ] || exit 0
 ${works ? "" : 'echo "ERR_PNPM_FETCH_503 the registry is down" >&2; exit 1'}
-mkdir -p node_modules && pwd >> '${log}'
+mkdir -p node_modules && pwd -P >> node_modules/.installed
 `;
 
 /** What a world's base commit has beside its code, and whether its packages install. */
@@ -303,10 +310,9 @@ export async function benchWorld(options: WorldOptions = {}): Promise<BenchWorld
   await writeFile(join(bin, "claude"), shim, { mode: 0o755 });
   await writeFile(join(bin, "npx"), NPX, { mode: 0o755 });
   if (options.lockfile !== undefined) {
-    const shim = npm(file("installs.txt"), options.installs ?? true);
+    const shim = npm(options.installs ?? true);
     await writeFile(join(bin, "npm"), shim, { mode: 0o755 });
   }
-  await writeFile(file("installs.txt"), "");
   const env = {
     ...process.env,
     HOME: home,
@@ -361,7 +367,7 @@ export async function benchWorld(options: WorldOptions = {}): Promise<BenchWorld
     },
     connections: () => connections,
     installs: async () =>
-      (await readFile(file("installs.txt"), "utf8")).split("\n").filter(Boolean),
+      (await jsonLines(file("calls.jsonl"))).flatMap((call: BenchCall) => call.installs),
     bin,
     close: () => new Promise((resolve) => listener.close(() => resolve())),
   };
