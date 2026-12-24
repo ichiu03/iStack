@@ -224,18 +224,6 @@ describe("what the agent could turn against the job", () => {
   );
 
   it(
-    "starts its helpers on the run's own model and effort, whatever asks for another",
-    async () => {
-      const { conversation } = await done(["env"]);
-      const said = conversation.replaceAll("\\", "");
-      expect(said).toContain('"CLAUDE_CODE_SUBAGENT_MODEL":"pretend"');
-      expect(said).toContain('"CLAUDE_CODE_SUBAGENT_MODEL_FORCE":"1"');
-      expect(said).toContain('"CLAUDE_CODE_EFFORT_LEVEL":"low"');
-    },
-    SLOW,
-  );
-
-  it(
     "can't have the job run a program of its own from a folder on the job's PATH",
     async () => {
       const bin = join(dir, "planted");

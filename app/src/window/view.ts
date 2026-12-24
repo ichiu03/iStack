@@ -2,7 +2,14 @@
 // state, polling, keys, undo and every engine call; a look (app/src/looks/) turns a View into
 // markup and nothing else: no fetches, timers, state or decisions of its own. Types and constants
 // only. See docs/plans/app-looks-v1.md, "Decisions".
-import type { AlfredPhase, Category, Effort, Look, ReportWindow } from "../../../engine/src/api.ts";
+import type {
+  AlfredPhase,
+  Category,
+  CheckersView,
+  Effort,
+  Look,
+  ReportWindow,
+} from "../../../engine/src/api.ts";
 import type { VNode } from "./h.ts";
 
 /** A look: its markup for a view. Its CSS is app/static/looks/<id>.css, all under `[data-look=<id>]`. */
@@ -312,6 +319,8 @@ export interface TicketView {
   place?: string | null;
   /** Its last run is over but has a log to read: `openLog` stands beside `because`. */
   hasLog?: boolean;
+  /** What each of the group of fresh agents came to; left out for a ticket that got one. */
+  checkers?: CheckersView;
   /** Once a run has ended: the button for its decision log (`openDecisions`), or that there is none. */
   decisions?: { kept: boolean; text: string } | null;
   /** Its buttons in order, one of them the main one at most; empty while there is nothing to press. */
@@ -773,6 +782,9 @@ export const IDS = {
   openLog: "open-log",
   openDecisions: "open-decisions",
   noDecisions: "no-decisions",
+  /** What each of the group of fresh agents came to, and one line of it. */
+  checkers: "checkers",
+  checker: "checker",
   openIssue: "open-issue",
   /** One per action, with `data-action`. */
   action: "ticket-action",

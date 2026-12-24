@@ -681,3 +681,22 @@ change 4.2; those stay as built until their replacement is in.
   Fixed (#158), with a check on the real Claude Code that GitHub's Macs run too. #157 itself has no blocker; eleven points went back.
 - 2026-12-24: #143 is in (8.4): any change to a test or to what checks code waits for your label and shows each changed line, and
   nothing merges by itself while a required check is switched off. 48 of 75 pieces are in.
+- 2026-12-24: The group (#150: 7.5) came back from its third check with close variants still open: disputes could go round without end,
+  and a one-line commit got a disputed finding past with one checker. So its rules get simpler (decided without you): a dispute is a
+  file the agent hands in, not a line looked for in text; the group settles one dispute, and a dispute with the group goes to you; one
+  checker after a small fix only when nothing else happened in between.
+- 2026-12-24: #158 is in: a planning run and a last look can write their answer with Claude Code 2.1.347. The whole of pstack in every
+  worker (10.12, built in the user's other chat) moved from #157 to #161, the same files under his name. All eleven points of its check
+  are answered: planning runs work by pstack too, "unattended" alone no longer sends a ticket to figure-it-out, a trivial change says so
+  in its pull request and is never one to what the code decides, allows or deletes, the brief is sent once, and no hook runs.
+- 2026-12-24: Built and up: bigger tickets (10.3, #159) and Opus 5.6 for every role (10.1, #160). The plan for the daily limit as the
+  only limit (10.2) is approved: spend is read from the saved files, as the live count misses most of what agents write; a run at the
+  limit is saved, paused and goes on; a run that is quiet twice counts as a failed try only if nothing was saved in between.
+- 2026-12-24: #149 is in: checks the builder never sees (6.5), the hunt for dodges (7.2) and proof for each line (7.3). 51 of 75.
+- 2026-12-24: The check against the newest code (8.2, #153) came back from its check: something that landed on `main` and was then taken
+  back left a pass standing that was made with it in place. The rule gets simpler again: a pass stands only when nothing at all landed
+  since, read from one answer of GitHub's.
+- 2026-12-24: Bigger tickets (10.3, #159) came back too: a round that only adds missing proof may now hand in without a new commit, and
+  iStack itself checks that a file named as proof was kept. The review page (10.7) is built and joins #149 first.
+- 2026-12-24: #161 is in: every worker runs on the whole of pstack, and its helpers write code (10.12). 52 of 75. Its two runs on the newest
+  macOS never got a machine; the same ones passed on the version before.

@@ -24,7 +24,6 @@ import {
 } from "../../test-support/worker-fake.ts";
 import { type ApprovalQueue, type Attempt, ROUTES, type Runs } from "../src/api.ts";
 import {
-  helpersAs,
   runEnv,
   SHARED_TEMP,
   sandboxFor,
@@ -196,6 +195,8 @@ const FLAGS = [
   "--add-dir",
   expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.out$/),
   expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.playbooks$/),
+  "--plugin-dir",
+  expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.playbooks$/),
   "--model",
   "claude-opus-5-6",
   "--effort",
@@ -280,27 +281,25 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     // The settings themselves are pinned in "the worker's sandbox"; here, the run's own paths.
     const db = file("conductor.db");
     const engine = [file("mirrors"), db, `${db}-wal`, `${db}-shm`, file("ledger.jsonl")];
-    engine.push(file("settings"), file("checks"), file("conversations"), file("evidence"));
-    engine.push(file("cloud"));
+    engine.push(file("settings"), file("checks"), file("proofs"));
+    engine.push(file("conversations"), file("evidence"), file("cloud"));
     const tmp = join(file("runs"), "owner", "repo", "issue-7-1.tmp");
     const readOnly = [join(file("runs"), "owner", "repo", "issue-7-1.playbooks")];
     const onMac = process.platform === "darwin"; // where the engine opens the app for it (proof-desk.ts)
     const desk = onMac ? [join(file("runs"), "owner", "repo", "issue-7-1.desk", "answers")] : [];
     const sandbox = sandboxFor(CLONE(), tmp, engine, readOnly, desk);
-    expect(settings).toEqual(JSON.parse(workerSettings(sandbox)));
+    expect(settings).toEqual(
+      JSON.parse(workerSettings(sandbox, { model: "claude-opus-5-6", effort: "medium" })),
+    );
     // The engine's Claude Code session variables and API key stay out; the plan's login stays in,
     // with the run's own temp folder for Claude Code.
-    // And three that hold its helpers to its own model and effort.
     expect(call?.claudeEnv.sort()).toEqual([
-      "CLAUDE_CODE_EFFORT_LEVEL",
       "CLAUDE_CODE_OAUTH_TOKEN",
-      "CLAUDE_CODE_SUBAGENT_MODEL",
-      "CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
+      "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS",
       "CLAUDE_CODE_TMPDIR",
     ]);
     // Nothing else of the engine's: only the variables a worker is allowed and the run's own.
-    const helpers = helpersAs({ model: "claude-opus-5-6", effort: "medium" });
-    const run = Object.keys({ ...runEnv({}, "/t", "/c", "s"), ...helpers });
+    const run = Object.keys(runEnv({}, "/t", "/c", "s"));
     const shell = ["PWD", "OLDPWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"];
     const allowed = (name: string) =>
       [
@@ -853,6 +852,7 @@ describe("the worker's sandbox", () => {
         blockWritesOutsideWorkingDirectories: true,
         disableBypassPermissionsMode: "disable",
       },
+      disableAllHooks: true, // a plugin's would run outside the sandbox
       disableAutoMode: "disable",
       attribution: { commit: "", pr: "" },
     });
@@ -896,6 +896,7 @@ describe("the worker's sandbox", () => {
     expect(runEnv(from, "/t", "/w/c", "0123456789ab")).toEqual({
       ...base,
       CLAUDE_CODE_TMPDIR: "/tmp/ist-01234567",
+      CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0",
       PATH: `/t/bin:${base.PATH}`,
       pnpm_config_workspace_dir: "/w/c",
       TMPDIR: "/t/tmp",

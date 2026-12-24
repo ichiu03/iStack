@@ -1,14 +1,14 @@
-// pstack's playbooks (vendor/pstack/): the copy is unedited, each ticket type gets its playbook in
-// its brief, and a run's own copy is one its worker can read but not change.
+// pstack (vendor/pstack/): the copy is unedited, a run's Claude Code loads its own copy as a plugin and
+// its brief starts with pstack's router, and that copy is one its worker can read but not change.
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as runs from "../../test-support/worker-fake.ts";
 import type { Attempt } from "../src/api.ts";
-import { buildBrief } from "../src/conductor/brief.ts";
 import { claudeCode } from "../src/conductor/claude-adapter.ts";
-import { PSTACK, playbookSection, readVendored } from "../src/conductor/playbooks.ts";
+import { PSTACK, readVendored } from "../src/conductor/playbooks.ts";
+import type { WorkerContext } from "../src/conductor/worker.ts";
 import type { Gh } from "../src/gh.ts";
 
 const PLAYBOOKS = join(PSTACK, "skills/poteto-mode/playbooks");
@@ -33,12 +33,12 @@ describe("the vendored copy", () => {
     // file can't pass by editing its id too.
     const manifest = await readFile(join(PSTACK, "vendored.json"));
     expect(createHash("sha256").update(manifest).digest("hex")).toBe(
-      "f4e63251b61890b881aa4bfa11bf68603fdc8b163cf1c9e85c754df1265d0f49",
+      "1a6de7057101418fce788da5fd7b85c5a9e07a9bfa31d92ee822658c4694e787",
     );
     const { files, version, commit } = await readVendored();
     expect({ version, commit }).toEqual({
       version: "0.15.51",
-      commit: "aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb",
+      commit: "3f7f415a493a0d5d42c8a178469f0146e8e7f6a1",
     });
     const now: Record<string, string> = {};
     for (const path of (await filesIn(PSTACK)).filter((one) => one !== "vendored.json")) {
@@ -68,6 +68,19 @@ describe("the vendored copy", () => {
     expect(missing).toEqual(["create-skill"]); // Cursor's own, not in pstack
     const { build } = JSON.parse(await readFile("package.json", "utf8"));
     expect(build.files).toContain("vendor/pstack/**/*");
+
+    // Nothing that would run or load outside the sandbox: no hook, server, command or setting.
+    const all = await filesIn(PSTACK);
+    expect(all.filter((path) => /(?:^|\/)(?:hooks|commands|monitors)\//.test(path))).toEqual([]);
+    expect(
+      all.filter((path) => /(?:^|\/)(?:\.mcp|\.lsp|hooks|settings[\w.]*)\.json$/.test(path)),
+    ).toEqual([]);
+    const said = ["$schema", "name", "version", "description", "author", "homepage"];
+    said.push("repository", "license", "keywords");
+    for (const path of [".claude-plugin/plugin.json", "plugin.json"]) {
+      const keys = Object.keys(JSON.parse(await readFile(join(PSTACK, path), "utf8")));
+      expect(keys.filter((key) => !said.includes(key))).toEqual([]);
+    }
   });
 });
 
@@ -76,79 +89,60 @@ const attempt = {
   ...{ log: "/runs/issue-7-1.log", minutes: 45, usd_budget: 10, effort: "low" },
 } as Attempt;
 
-/** The brief for a ticket of this type, its playbooks at /pb, and the playbooks it holds whole. */
-async function briefFor(type: string | null) {
-  const brief = buildBrief({
-    ...{ attempt, title: "Do it", body: "Do it.", agents: null, hardMultiplier: 1.5, scripts: [] },
-    playbook: await playbookSection(type, "/pb"),
-  });
-  const whole = [];
-  for (const name of ALL) {
-    if (brief.includes(await readFile(join(PLAYBOOKS, `${name}.md`), "utf8"))) whole.push(name);
-  }
-  return { brief, whole, lists: brief.split("\n").filter((line) => line.includes("/playbooks/")) };
+/** What a run of the real adapter is told, on one line, and its copy of pstack. */
+async function told(more: Partial<WorkerContext> = {}, labels: { name: string }[] = []) {
+  const w = await runs.runWorld();
+  await mkdir(join(w.dir, "runs"));
+  const run = runIn(w, async () => JSON.stringify({ labels }), more);
+  await (await run.start()).ended;
+  const brief = (await w.calls())[0]?.brief ?? "";
+  const copy = join(w.dir, "runs", "issue-7-1.playbooks");
+  const there = await filesIn(copy);
+  await run.settle();
+  await run.discard();
+  return { brief, flat: brief.replace(/\s+/g, " "), copy, there };
 }
 
-const LARGE = "if the job is large, follow `/pb/skills/figure-it-out/SKILL.md`.";
+/** The brief for a ticket of this type, its copy of pstack at /pb. */
+async function briefFor(type: string | null) {
+  const labels = type ? [{ name: `type:${type}` }] : [];
+  return (await told({}, labels)).brief;
+}
 
-describe("the brief's playbook", () => {
-  it.each([
-    ["feature", "feature"],
-    ["bugfix", "bug-fix"],
-    ["refactor", "refactoring"],
-    ["research", "investigation"],
-    ["migration", "refactoring"],
-  ])("for a %s ticket is %s, whole, with the others on one line", async (type, name) => {
-    const { brief, whole, lists } = await briefFor(type);
-    expect(whole).toEqual([name]);
-    const others = ALL.filter((one) => one !== name).map((one) => `\`${one}.md\``);
-    expect(lists).toEqual([
-      `The other playbooks, in \`/pb/skills/poteto-mode/playbooks/\`: ${others.join(", ")}.`,
-    ]);
-    expect(brief).toContain(LARGE);
-    // What wins over its steps is said before them, and the ticket comes after.
-    const places = ["This wins over any playbook step", "## Playbook", "## The ticket"];
-    const at = places.map((part) => brief.indexOf(part));
-    expect(at).toEqual([...at].sort((a, b) => a - b));
-    expect(at).not.toContain(-1);
-  });
+/** The text of pstack's router: its skill without the front matter. */
+const router = async () => {
+  const skill = await readFile(join(PSTACK, "skills/poteto-mode/SKILL.md"), "utf8");
+  return skill.slice(skill.indexOf("# Poteto mode")).trim();
+};
 
-  it.each(["chore", "docs", "test", "constructor", null])(
-    "for a %s ticket is none, only the rules and what a large job follows",
+describe("the brief", () => {
+  it.each(["feature", "bugfix", "chore", null])(
+    "for a %s ticket starts with pstack's router, whole, and picks no playbook for it",
     async (type) => {
-      const { brief, whole, lists } = await briefFor(type);
-      expect({ whole, lists }).toEqual({ whole: [], lists: [] });
-      expect(brief).toContain("Fix the cause, not the symptom.");
-      expect(brief).toContain(LARGE);
+      const brief = await briefFor(type);
+      const skill = await router();
+      expect(brief.split(skill)).toHaveLength(2); // once
+      expect(brief).toMatch(
+        /^You work in pstack's poteto mode\. .*playbooks\/skills\/poteto-mode\/`\./,
+      );
+      for (const name of ALL) {
+        expect(brief).not.toContain(await readFile(join(PLAYBOOKS, `${name}.md`), "utf8"));
+      }
+      expect(brief.includes(`which is labelled ${type}.`)).toBe(type !== null);
+      // What wins over pstack is said after its skill and before its part, and the ticket comes last.
+      const wins = "This whole brief wins over anything pstack says.";
+      const places = [skill, "\n# Ticket #7", wins, "\n## pstack\n", "\n## The ticket\n"];
+      const at = places.map((part) => brief.indexOf(part));
+      expect(at).toEqual([...at].sort((x, y) => x - y));
+      expect(at).not.toContain(-1);
     },
   );
-
-  it.each([
-    ["feature", "poteto-mode/playbooks/feature.md"],
-    ["bugfix", "poteto-mode/playbooks/bug-fix.md"],
-    ["refactor", "poteto-mode/playbooks/refactoring.md"],
-    ["research", "poteto-mode/playbooks/investigation.md"],
-    ["chore", "figure-it-out/SKILL.md"],
-  ])("for a %s ticket says where each skill it names is", async (type, file) => {
-    const { brief } = await briefFor(type);
-    const paths = [...brief.matchAll(/`\/pb\/([^`]*<name>[^`]*)`/g)].map(([, path = ""]) => path);
-    const { files } = await readVendored();
-    const text = await readFile(join(PSTACK, "skills", file), "utf8");
-    // pstack names a skill in bold or in code, in lower case with hyphens.
-    const names = [...text.matchAll(/\*\*([a-z-]+)\*\*|`([a-z-]+)`/g)].map(
-      (m) => m[1] ?? m[2] ?? "",
-    );
-    expect(names.length).toBeGreaterThan(2);
-    const lost = names.filter(
-      (name) => !paths.some((path) => path.replace("<name>", name) in files),
-    );
-    expect(lost).toEqual([]);
-  });
 });
 
 /** A run of the real adapter in this world, on a ticket whose issue `gh` answers for. */
-const runIn = (w: runs.RunWorld, gh: Gh) =>
+const runIn = (w: runs.RunWorld, gh: Gh, more: Partial<WorkerContext> = {}) =>
   claudeCode.run({
+    ...more,
     attempt: {
       ...{ ...attempt, model: "m", session: randomUUID(), fix_pr: null },
       ...{
@@ -184,6 +178,47 @@ it("a stop while GitHub is asked for the ticket's type ends the wait, and claude
   expect(await run.discard()).toBeNull();
 }, 15_000);
 
+it("a run is told how its helpers work, when to skip pstack, and where each skill is", async () => {
+  const { flat, copy, there } = await told();
+  for (const rule of [
+    "so that alone is no reason for `figure-it-out`",
+    "Hand code to a helper as pstack says, but only one agent writes at a time",
+    "Give no helper a `model` or an `effort`",
+    "You commit, not your helpers, once you have read the diff",
+    "A helper has the same limits as you.",
+    "it doesn't commit or open a PR, and a folder of its own in your outbox",
+    "If the whole change is trivial, such as a typo, a word or one plain line, skip pstack",
+    "a change to what the code decides, allows or deletes never is, however short",
+    "Say in the PR, under What and why, that you took it as trivial and why.",
+    "The proof and the PR's parts stay the same.",
+  ]) {
+    expect(flat).toContain(rule);
+  }
+  expect(flat).not.toContain("you do the fix yourself");
+  // Every skill pstack's router names in bold is where the brief says a skill is.
+  expect(flat).toContain(`\`${copy}/skills/<name>/SKILL.md\``);
+  const names = [...(await router()).matchAll(/\*\*([a-z]+(?:-[a-z]+)*)\*\*/g)].map(
+    ([, name = ""]) => name,
+  );
+  expect(names).toContain("figure-it-out");
+  expect(names.filter((name) => !there.includes(`skills/${name}/SKILL.md`))).toEqual([]);
+}, 30_000);
+
+it.each([
+  ["plans a high-risk ticket", { plan: {} }],
+  ["takes a last look", { look: { tries: ["It failed.", "It failed again."] } }],
+])(
+  "a run that %s works by pstack too, with no helpers and nothing to change",
+  async (_, more) => {
+    const { brief, flat, copy } = await told(more);
+    expect(brief).toContain(await router());
+    expect(flat).toContain("This run changes nothing, and you have no helpers.");
+    expect(flat).toContain(`\`${copy}/skills/<name>/SKILL.md\``);
+    expect(flat).not.toContain("Hand code to a helper");
+  },
+  30_000,
+);
+
 describe("a run's own copy", () => {
   it("is all of it, there while the worker runs, readable but never writable, then removed", async () => {
     const w = await runs.runWorld();
@@ -206,11 +241,12 @@ describe("a run's own copy", () => {
       expect((await stat(ours)).mode & 0o777, path).toBe(0o400);
     }
 
-    // Its playbook, by the ticket's label on GitHub.
+    // The ticket's type is its label on GitHub.
     expect(asked).toEqual([["issue", "view", "7", "--json", "labels", "-R", "owner/repo"]]);
     const [call] = await w.calls();
-    expect(call?.brief).toContain(await readFile(join(PLAYBOOKS, "bug-fix.md"), "utf8"));
-    expect(call?.brief).toContain(`\`${copy}/skills/poteto-mode/playbooks/\``);
+    expect(call?.brief).toContain(await router());
+    expect(call?.brief).toContain("which is labelled bugfix.");
+    expect(call?.brief).toContain(`\`${copy}/skills/<name>/SKILL.md\``);
     const args = call?.args ?? [];
     /** A flag's values, up to the next flag. */
     const values = (flag: string) => {
@@ -218,6 +254,9 @@ describe("a run's own copy", () => {
       const end = rest.findIndex((arg) => arg.startsWith("--"));
       return end < 0 ? rest : rest.slice(0, end);
     };
+    // Loaded: its agents and slash commands, which `--restricted` leaves out but for a plugin named here.
+    expect(values("--plugin-dir")).toEqual([copy]);
+    expect(args).toContain("--restricted");
     // Readable: Claude Code's file tools read only the folders it opens.
     expect(values("--add-dir")).toContain(copy);
     // Its shell: Claude Code's sandbox could write to any folder it opens but for this denial,
@@ -225,6 +264,15 @@ describe("a run's own copy", () => {
     const settings = JSON.parse(values("--settings")[0] ?? "");
     expect(settings.sandbox).toMatchObject({ enabled: true, allowUnsandboxedCommands: false });
     expect(settings.sandbox.filesystem.denyWrite).toContain(copy);
+    // Its helpers run on its own model and as hard as it does, whatever they are started with and
+    // whatever model pstack's own file names.
+    expect(settings.env).toEqual({
+      CLAUDE_CODE_SUBAGENT_MODEL: "m",
+      CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
+      CLAUDE_CODE_EFFORT_LEVEL: "low",
+    });
+    // A plugin's hook would run outside the sandbox.
+    expect(settings.disableAllHooks).toBe(true);
     // Its file tools: denied by name, and no allow rule names the folder or one above it.
     expect(values("--disallowedTools")).toEqual(
       expect.arrayContaining([`Edit(/${copy}/**)`, `Write(/${copy}/**)`]),

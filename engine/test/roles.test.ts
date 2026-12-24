@@ -14,6 +14,7 @@ import { ROUTES, type RolesSetting } from "../src/api.ts";
 import { nextTry } from "../src/conductor/again.ts";
 import { type RoutingInput, routingInput } from "../src/conductor/route.ts";
 import { loadPrices } from "../src/ledger/prices.ts";
+import { askGroup, GROUP } from "../src/review/group.ts";
 import { runReview } from "../src/review/port.ts";
 import { reviewers } from "../src/review/reviewers.ts";
 import { roleTerms } from "../src/roles.ts";
@@ -167,6 +168,24 @@ describe("everyone else", () => {
       ...[CHANGED, CHANGED],
     ]);
   }, 60_000);
+
+  it("the final check by a group: each of its agents, on the usual, then on what the user changed", async () => {
+    const w = await checkWorld(script());
+    const file = join(w.root, "settings");
+    const [checker] = reviewers({
+      ...{ command: join(w.root, "bin", "claude"), checksDir: w.checksDir, env: process.env },
+      terms: () => roleTerms("checker", { registryFile: REGISTRY, settingsFile: file }),
+    });
+    if (!checker) throw new Error("no checker");
+    const asked = { angles: GROUP, why: "it is high risk" };
+    await askGroup(checker, w.input, asked);
+    const first = w.calls().map(({ args }) => flags(args));
+    expect(first).toEqual(GROUP.flatMap(() => [USUAL, USUAL])); // each plans, then checks
+    await settings(file, "checker");
+    await askGroup(checker, w.input, asked);
+    const then = w.calls().map(({ args }) => flags(args));
+    expect(then.slice(first.length)).toEqual(first.map(() => CHANGED));
+  }, 120_000);
 
   it("the changes planted to test it are checked by that same agent", async () => {
     // It must not be able to tell one from a real change: main.ts hands both watches one list.

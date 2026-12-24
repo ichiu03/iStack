@@ -49,9 +49,9 @@ describe("the brief's steps", () => {
     for (const rule of [
       "follow `/pb/skills/no-comments/SKILL.md`",
       "The scope is this run's diff: `git diff abc123`. - Spawn", // and nothing narrower
-      "This one spawn is required, on a ticket of any size",
+      "with the Agent tool, as `pstack:comment-sicko`",
+      "This one spawn is required, on a ticket of any size but a trivial one",
       "this brief wins over what `AGENTS.md` says of subagents",
-      "over you being the only one who edits",
       "Its rules say what stays",
       "never wait for an answer",
       "list each comment it may not delete",
