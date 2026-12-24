@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { AgentSwitch } from "./api.ts";
+import { type AgentSwitch, EFFORTS } from "./api.ts";
 import { badYamlLine, uncomment, type YamlLine, yamlLines } from "./lines.ts";
 
 const FILE = ".istack/agents.yaml";
@@ -71,7 +71,7 @@ export async function readRepo(file: string): Promise<string> {
   return parseRepo(await readFile(file, "utf8"));
 }
 
-export const MATCH_KEYS = ["type", "risk", "size"] as const;
+export const MATCH_KEYS = ["type", "risk", "size", "complexity"] as const;
 type MatchKey = (typeof MATCH_KEYS)[number];
 
 export interface Budget {
@@ -205,9 +205,13 @@ function toRule(item: Record<string, string>, models: RoutingTable["models"]): R
   if (Object.keys(match).some((key) => !MATCH_KEYS.includes(key as MatchKey))) {
     throw fail(`can match only ${MATCH_KEYS.join(", ")}`);
   }
+  const asList = (value: string | string[]) => (Array.isArray(value) ? value : [value]);
+  const levels: readonly string[] = EFFORTS;
+  if (match.complexity && asList(match.complexity).some((level) => !levels.includes(level))) {
+    throw fail(`can match complexity only on ${levels.join(", ")}`);
+  }
   known(item.agent, item.model);
   known(fallback.agent, fallback.model);
-  const asList = (value: string | string[]) => (Array.isArray(value) ? value : [value]);
   return {
     name: item.name as string,
     match: Object.fromEntries(Object.entries(match).map(([key, value]) => [key, asList(value)])),

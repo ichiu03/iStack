@@ -56,13 +56,17 @@ export const RED: CiResult = {
   ],
 };
 
+/** A PR body with a proof row for each of the ticket's two done criteria. */
+export const PR_ROWS =
+  "Closes #3\n\n## Done criteria and proof\n- C1 `test/add.test.ts`\n- C2 CI job `check`";
+
 /** A ReviewInput for PR #7 with two done criteria, green CI and DIFF in a temp file. */
 export async function reviewInput(overrides: Partial<ReviewInput> = {}): Promise<ReviewInput> {
   const diff = join(await mkdtemp(join(tmpdir(), "istack-review-test-")), "diff.patch");
   await writeFile(diff, DIFF);
   return {
     pr: {
-      ...{ repo: REPO, number: 7, title: "Add add()", body: "Closes #3", baseRef: "main" },
+      ...{ repo: REPO, number: 7, title: "Add add()", body: PR_ROWS, baseRef: "main" },
       ...{ base: BASE, head: HEAD, diff, clone: null },
     },
     ticket: {

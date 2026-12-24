@@ -174,15 +174,6 @@ const settings = (view: SettingsView, act: Act): VNode =>
       h(
         "div",
         { class: "setting" },
-        h("p", null, "Usual effort"),
-        segments(IDS.defaultEffort, "Usual effort", view.efforts, (id) => {
-          const effort = (["low", "medium", "high"] as const).find((one) => one === id);
-          if (effort) act({ do: "defaultEffort", effort });
-        }),
-      ),
-      h(
-        "div",
-        { class: "setting" },
         h("p", { class: "quiet" }, view.synced),
         button(
           IDS.sync,

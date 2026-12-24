@@ -7,8 +7,6 @@ import {
   type Board,
   type CatchUpAnswer,
   type CatchUpReason,
-  type Effort,
-  type EffortSetting,
   ENGINE_NAME,
   type EvidencePage,
   type Health,
@@ -176,11 +174,6 @@ export const getAgents = (url: string) => call<AgentSwitches>(url, ROUTES.agents
 
 export const putAgent = (url: string, name: string, enabled: boolean) =>
   call<AgentSwitches>(url, `${ROUTES.agents}/${encodeURIComponent(name)}`, { enabled });
-
-export const getEffort = (url: string) => call<EffortSetting>(url, ROUTES.effort);
-
-export const putEffort = (url: string, effort: Effort) =>
-  call<EffortSetting>(url, ROUTES.effort, { effort });
 
 export const getLook = (url: string) => call<LookSetting>(url, ROUTES.look);
 

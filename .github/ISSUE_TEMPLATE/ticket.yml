@@ -1,19 +1,13 @@
 name: Ticket
-description: One unit of work in iStack's lean ticket format. Usually filed by Alfred.
+description: One change, in iStack's short ticket format. Usually filed by Alfred.
 labels: ["status:triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        State outcomes, not methods. The agent gets this ticket plus `AGENTS.md`, nothing else, so link context rather than pasting it.
-        Headings here are the ticket schema: Alfred files bodies with the same `###` sections, and labels are derived from Type, Risk, Complexity and Size.
-  - type: dropdown
-    id: type
-    attributes:
-      label: Type
-      options: [feature, bugfix, refactor, chore, test, docs, research, migration]
-    validations:
-      required: true
+        State outcomes, not methods. The agent gets this ticket plus `AGENTS.md`, nothing else.
+        Alfred files bodies with the same `###` sections, and labels are derived from Risk, Complexity and Size.
+        By hand, set those labels yourself, and a `type:` label, which picks the agent's playbook.
   - type: textarea
     id: goal
     attributes:
@@ -25,50 +19,16 @@ body:
     id: why
     attributes:
       label: Why
-      description: What it is for, so the agent can handle cases the done criteria don't cover.
+      description: What it is for, with links the agent needs. When there are any, also what is out of scope, what you decided and what is a guess.
     validations:
       required: true
   - type: textarea
     id: done
     attributes:
       label: Done criteria
-      description: Outcomes and how each is checked, not how to build it. A change may not edit the checks that judge it.
+      description: Outcomes, one check each, not how to build it. They lock once the ticket has its yes.
       value: |
         - [ ] <observable outcome>. Check: <command, test or real run the agent can do from its own branch>
-    validations:
-      required: true
-  - type: textarea
-    id: scope
-    attributes:
-      label: Scope
-      value: |
-        In: <what is in>.
-        Out: <what is out, including files or areas not to touch>.
-    validations:
-      required: true
-  - type: textarea
-    id: decisions
-    attributes:
-      label: Decisions already made
-      description: Choices the agent must not re-decide, each with who made it. Include code ownership (restructuring allowed, or minimal change only).
-  - type: textarea
-    id: context
-    attributes:
-      label: Context
-      description: Links, not pasted dumps. Files, docs, issues and PRs on the default branch.
-  - type: textarea
-    id: files
-    attributes:
-      label: Files likely touched
-      description: Paths. The conductor derives independence from these and Depends on.
-    validations:
-      required: true
-  - type: input
-    id: depends
-    attributes:
-      label: Depends on
-      description: Issue numbers, or none.
-      value: none
     validations:
       required: true
   - type: dropdown
@@ -79,26 +39,19 @@ body:
       options: [low, medium, high]
     validations:
       required: true
-  - type: input
+  - type: textarea
     id: risk_reason
     attributes:
       label: Risk reason
-      description: Which rule in `.istack/risk.yaml` matched.
-    validations:
-      required: true
-  - type: dropdown
-    id: complexity
-    attributes:
-      label: Complexity
-      description: How much the worker must work out, not size. Score the signals in Alfred's SKILL.md (Rate complexity).
-      options: [low, medium, high]
+      description: 'Which rule in `.istack/risk.yaml` matched, then "Can be undone.", or a line of its own: "**Door:** one-way: <what can''t be undone>".'
     validations:
       required: true
   - type: input
-    id: complexity_reason
+    id: depends
     attributes:
-      label: Complexity reason
-      description: The signals present and their points, e.g. "B, C, E (3)", or "none (0)".
+      label: Depends on
+      description: 'What has to merge first, as issue numbers, or none. "needs the Mac: <what for>" when only the Mac will do.'
+      value: none
     validations:
       required: true
   - type: dropdown
@@ -109,22 +62,11 @@ body:
       options: [S, M]
     validations:
       required: true
-  - type: textarea
-    id: blockers
+  - type: dropdown
+    id: complexity
     attributes:
-      label: Blockers and approvals
-      value: |
-        Stop and report if: <hard blockers>. Push through: <ordinary obstacles>.
-        Needs the user's approval before: none
+      label: Complexity
+      description: "Low: the ticket settles the result, and what is left is mechanical. Medium: the approach is clear, but several parts or cases have to come out right together. High: the agent has to design something the ticket leaves open."
+      options: [low, medium, high]
     validations:
       required: true
-  - type: textarea
-    id: setup
-    attributes:
-      label: Working setup
-      description: Only overrides of `AGENTS.md` (effort, time and spend, subagents, report format). Usually empty.
-  - type: textarea
-    id: readiness
-    attributes:
-      label: Readiness
-      description: Alfred's score against the 13-item readiness checklist, and where each item is met.

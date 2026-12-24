@@ -153,6 +153,7 @@ describe("gathering a review's input", { timeout: 60_000 }, () => {
           name: "check",
           conclusion: "failure",
           steps: [{ number: 4, name: "Test", conclusion: "failure" }],
+          noOutput: "gh: Gone (HTTP 410)",
         },
       ],
     });

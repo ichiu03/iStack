@@ -5,7 +5,6 @@ import type {
   Board,
   BoardTicket,
   CatchUp,
-  Effort,
   EvidencePage,
   Look,
   NamesSetting,
@@ -81,7 +80,6 @@ export interface State {
   results: { window: ReportWindow; read: Results | null; error: string | null };
   voice: VoiceSetting | null;
   agents: NamedSwitch[];
-  effort: Effort | null;
   autoMerge: AutoMergeSetting | null;
   report: ReportState;
   /** The names agents go by, once read; what the user is typing beside them, and what went wrong. */
@@ -107,7 +105,7 @@ export const firstState = (): State => ({
     proofs: new Map(),
   },
   results: { window: "30d", read: null, error: null },
-  ...{ voice: null, agents: [], effort: null, saving: false, settingsError: null },
+  ...{ voice: null, agents: [], saving: false, settingsError: null },
   ...{ autoMerge: null, names: null, nameText: "", namesError: null },
   sync: { at: null, running: false, error: null },
   report: { last: null, read: false, making: false, error: null, left: null },

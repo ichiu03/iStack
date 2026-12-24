@@ -140,6 +140,12 @@ function criteriaTable(result: ReviewResult): string[] {
   return ["| Criterion | Status | Proof | Why |", "|---|---|---|---|", ...rows];
 }
 
+function safetyLine({ safety }: ReviewResult): string[] {
+  if (!safety) return [];
+  const { status, fact, why } = safety;
+  return [`**Safe because** (${status}): ${escapeText(fact, 300)}<br>${escapeText(why, 300)}`, ""];
+}
+
 function metaLine(result: ReviewResult, repo: string, ciRunId: number | null): string {
   const model = result.model ? ` (${codeSpan(result.model, 100)})` : "";
   const cost = result.costUsd === null ? "" : `, $${result.costUsd.toFixed(2)}`;
@@ -173,6 +179,7 @@ export function renderReview(
     "",
     ...criteriaTable(result),
     "",
+    ...safetyLine(result),
     "**Findings**",
     "",
   ].join("\n");

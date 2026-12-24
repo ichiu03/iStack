@@ -8,10 +8,12 @@ import { engineLogPath, settingsPath } from "../src/api.ts";
 import {
   lockTimings,
   readAgentChoices,
-  readEffort,
+  readLook,
   readVoice,
   writeAgent,
-  writeEffort,
+  writeAutoMerge,
+  writeLook,
+  writeNames,
   writeVoice,
 } from "../src/settings.ts";
 
@@ -77,19 +79,40 @@ describe("writeVoice", () => {
   });
 });
 
-describe("effort", () => {
-  it("is medium when the file or the line is missing, or holds a value above high", async () => {
-    expect(await readEffort(file)).toBe("medium");
-    await writeFile(file, "voice=on\neffort=max\n");
-    expect(await readEffort(file)).toBe("medium");
+describe("look", () => {
+  it("is midnight when the file or the line is missing, or holds a value that isn't a look", async () => {
+    expect(await readLook(file)).toBe("midnight");
+    await writeFile(file, "voice=on\nlook=neon\n");
+    expect(await readLook(file)).toBe("midnight");
   });
 
-  it("writes effort=, keeping every other line, blank ones too", async () => {
-    await writeFile(file, "voice=on\n\nagent.codex=off\neffort=low\n");
-    await writeEffort(file, "high");
-    expect(await readFile(file, "utf8")).toBe("voice=on\n\nagent.codex=off\neffort=high\n");
-    expect(await readEffort(file)).toBe("high");
+  it("writes look=, keeping every other line, blank ones too", async () => {
+    await writeFile(file, "voice=on\n\nagent.codex=off\nlook=kitchen\n");
+    await writeLook(file, "arcade");
+    expect(await readFile(file, "utf8")).toBe("voice=on\n\nagent.codex=off\nlook=arcade\n");
+    expect(await readLook(file)).toBe("arcade");
   });
+});
+
+// Older versions saved the usual effort here. Nothing reads it now, but the line is the user's.
+describe("an effort= line an older version left", () => {
+  it.each(["effort=high", "effort=max", "effort="])(
+    "%s stays, and every other setting is read and saved as before",
+    async (left) => {
+      await writeFile(file, `voice=on\n${left}\nlook=arcade\n`);
+      expect(await readVoice(file)).toBe("on");
+      expect(await readLook(file)).toBe("arcade");
+      expect(await readAgentChoices(file)).toEqual({});
+      await writeVoice(file, "off");
+      await writeLook(file, "kitchen");
+      await writeAgent(file, "codex", true);
+      await writeAutoMerge(file, "on");
+      await writeNames(file, ["Zelda"]);
+      expect(await readFile(file, "utf8")).toBe(
+        `${left}\nvoice=off\nlook=kitchen\nagent.codex=on\nauto_merge=on\nnames=Zelda\n`,
+      );
+    },
+  );
 });
 
 describe("agent choices", () => {
@@ -108,12 +131,12 @@ describe("agent choices", () => {
   it("keeps every key when different keys are written at once", async () => {
     await Promise.all([
       writeVoice(file, "on"),
-      writeEffort(file, "low"),
+      writeLook(file, "kitchen"),
       writeAgent(file, "codex", false),
       writeAgent(file, "devin", true),
     ]);
     expect((await readFile(file, "utf8")).split("\n").sort()).toEqual(
-      ["", "agent.codex=off", "agent.devin=on", "effort=low", "voice=on"].sort(),
+      ["", "agent.codex=off", "agent.devin=on", "look=kitchen", "voice=on"].sort(),
     );
   });
 });
@@ -139,8 +162,8 @@ describe("the lock shared with voice-mode.sh", () => {
   it("breaks a lock left behind by a crashed writer", async () => {
     await mkdir(lock());
     await makeStale(lock());
-    await writeEffort(file, "high");
-    expect(await readFile(file, "utf8")).toBe("effort=high\n");
+    await writeLook(file, "arcade");
+    expect(await readFile(file, "utf8")).toBe("look=arcade\n");
     await expect(access(lock())).rejects.toThrow();
   });
 

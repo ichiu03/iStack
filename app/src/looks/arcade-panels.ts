@@ -1,6 +1,6 @@
 // Arcade's bar and its five panels. The results, the log and the report of what the user missed take
 // the board's place; Alfred and the settings stand on the bar. Pure markup, as in arcade.ts.
-import type { Effort, Look, ReportWindow } from "../../../engine/src/api.ts";
+import type { Look, ReportWindow } from "../../../engine/src/api.ts";
 import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
@@ -190,9 +190,6 @@ function settings(view: SettingsView, act: Act): VNode {
         act({ do: "setLook", look: id as Look }),
       ),
       view.toggles.map((toggle) => switchRow(toggle, act)),
-      options("Usual effort", IDS.defaultEffort, view.efforts, false, (id) =>
-        act({ do: "defaultEffort", effort: id as Effort }),
-      ),
       h(
         "div",
         { class: "arc-row" },
