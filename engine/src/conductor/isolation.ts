@@ -163,6 +163,13 @@ async function refreshMirror(mirror: string, url: string, env: NodeJS.ProcessEnv
   return branch;
 }
 
+/** The repo's mirror and default branch, as GitHub has them now, for what the engine does itself. */
+export async function freshMirror(places: IsolationPlaces, repo: string, env: NodeJS.ProcessEnv) {
+  const mirror = mirrorOf(places, repo);
+  const branch = await refreshMirror(mirror, (places.remote ?? github)(repo), env);
+  return { mirror, branch };
+}
+
 /** A run's private clone, as the engine made it: what harvest checks before it trusts it. */
 export interface Clone {
   mirror: string;

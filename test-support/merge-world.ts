@@ -74,12 +74,12 @@ export async function mergeWorld(
     [`pulls/${PR}/files`]: () => github.files ?? changed(),
     [`issues/${PR}/events`]: () => github.events,
   };
-  /** What `main` gained that the commit it is compared to lacks, by file; else what the test answers. */
-  const other = async (args: string[]): Promise<unknown> => {
+  /** What `main` has that the commit it is compared to lacks. */
+  const compared = (args: string[]) => {
     const head = /\/compare\/([0-9a-f]{40})\.\.\.main$/.exec(args.at(-1) ?? "")?.[1];
-    if (!head) return github.answer(args);
-    const names = w.github.git("diff", "--name-only", `${head}...main`).split("\n");
-    return { files: names.filter(Boolean).map((filename) => ({ filename, status: "modified" })) };
+    if (!head) return undefined;
+    const ahead_by = Number(w.github.git("rev-list", "--count", `${head}..main`));
+    return { ahead_by, merge_base_commit: { sha: w.github.git("merge-base", head, "main") } };
   };
   /** What GitHub answers a read. */
   const read = async (args: string[]) => {
@@ -101,7 +101,8 @@ export async function mergeWorld(
       await github.merge(args[args.indexOf("--match-head-commit") + 1] ?? "");
       return "";
     }
-    const found = await other(args);
+    if (args[1] === `repos/${FAKE_REPO}/commits/main`) return w.github.git("rev-parse", "main");
+    const found = (await github.answer(args)) ?? compared(args);
     return found === undefined ? read(args) : JSON.stringify(found);
   };
   const newMerges = (deps: Partial<{ gh: Gh; pollMs: number }> = {}) => {

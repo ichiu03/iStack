@@ -54,7 +54,9 @@ process calls the engine.
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
-  user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file),
+  user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file, and what is done about one that
+  has to be checked again), `latest.ts` (whether a PR's verdict still stands on the newest code), `affects.ts`
+  (the rules for that), `retest-rows.ts` (its `retests` table),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
   message, from its run's log), `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts`
@@ -1657,14 +1659,37 @@ even a line nothing reads now, like the `effort=` an older version saved.
   it. The review watch reads the description at each poll too, before a fix run can rewrite it.
 - Clashes (`conductor/clashes.ts`) are between the PRs iStack's runs opened, by the files each changed.
   While an open PR with a lower number shares a file with it, whatever that PR's ticket waits for, a PR
-  waits. With none in its way, GitHub is always asked what the base has gained that its head lacks, as
-  the user merges by hand too. If that touches one of its files, iStack asks GitHub to update its branch
-  (`update-branch`, only at the head it looked at, under the settings lock like a merge). The new head
-  drops the review, so CI, the review and the done check all pass again on both changes before it merges.
+  waits. Then it is checked against the newest code, as below.
 - The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
   the reviewed head) while merging by itself is on; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
   label the PR needs.
+- **Checked against the newest code**, last of all before a merge: `stillStands` (`conductor/latest.ts`) is the
+  one function that says whether what was found of a head still stands on the default branch's newest
+  commit. GitHub is always asked what that branch has that the head lacks, as the user merges by hand too.
+  When it lacks nothing, it stands. Else git in the engine's mirror says what each side changed since they
+  parted, and `affects` (`conductor/affects.ts`) judges it by plain rules, with no model.
+  - It could affect the change when both changed a file; when either changed one that reaches everything
+    (anything at the repo's top but text, packages and lockfiles, `tsconfig`, `*.config.*`, `.github/`,
+    `ci/`, or a test helper that was there before); or when a file one changed uses one the other changed,
+    directly or through files nobody changed.
+  - What a file uses is read from the names in its text, comments left out, so it errs to yes: a file of the
+    same name in another folder counts. What it can't read counts as yes too: a language it doesn't know, a
+    link, another repo, an `import()` of a name only known as it runs.
+  - Not looked for: a file neither changed that uses one from each side.
+  - Then iStack asks GitHub to update the branch (`update-branch`, only at the head it looked at, under the
+    settings lock like a merge). The new head drops the review, so CI, the review and the done check all
+    pass again on both changes before it merges. A check that fails goes to the ticket's own agent as any
+    does, on a branch that has the newest code. A branch with conflicts can't be updated: it waits.
+  - Each is kept (`retests`, one row per head) with why. A merge's `notes` in the report say each one, or
+    that it wasn't checked again, how many files the branch gained and up to which commit.
+  - No endless round: a run's work is checked again at most 3 times, then it waits for the user. From the
+    second on it goes before all others (`goesFirst`) for 2 hours, so quick merges can't keep it out,
+    unless only the user can merge it or it waits for another itself.
+- One at a time: the claim refuses a merge when any other PR's was asked for since this one was compared
+  (`mergingSince`), whichever engine asked, and nothing is looked at while GitHub hasn't said what became
+  of one. So the second of two that passed is always compared with the first one's code in. Left over: a
+  push or a merge by hand in the second between the look and the merge.
 - So nothing is merged while automatic reviews are off or paused. The setting's answer says so
   (`held`).
 - The command is `gh pr merge <n> --merge --match-head-commit <head> -R <repo>`: never `--admin` or

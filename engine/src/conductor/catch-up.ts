@@ -51,6 +51,7 @@ import { type StartLimits, startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import { CANT_DO, causeOf, plainWhy, workWords } from "./last-try.ts";
 import { firstSentences, lastWords } from "./last-words.ts";
+import type { CodePlace } from "./latest.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
@@ -75,6 +76,8 @@ export interface CatchUpDeps {
   registryFile: string;
   settingsFile: string;
   now: () => Date;
+  /** Where the engine has the repo's git objects. */
+  place?: CodePlace;
   /** How long to wait for GitHub in all; GITHUB_MS by default. */
   githubMs?: number;
 }
@@ -726,7 +729,7 @@ function reviewedOn(store: TicketStore, { repo, number, state }: RoutedTicket): 
 }
 
 /** What GitHub shows now of those PRs, for as long as there is time: one at a time, as each asks a lot. */
-async function look(store: TicketStore, { repo, gh }: CatchUpDeps, ms: number) {
+async function look(store: TicketStore, { repo, gh, place, now }: CatchUpDeps, ms: number) {
   const live = new Map<number, Readiness>();
   let late = false;
   let over = () => {};
@@ -741,8 +744,8 @@ async function look(store: TicketStore, { repo, gh }: CatchUpDeps, ms: number) {
   for (const { number } of all) {
     if (late) break;
     const pr = prOf(store, { repo, number }) as number;
-    const now = await inTime(readiness(store, gh, { repo, number }, pr), up);
-    if (now) live.set(number, now);
+    const read = await inTime(readiness(store, gh, { repo, number }, pr, { place, now }), up);
+    if (read) live.set(number, read);
   }
   clearTimeout(timer);
   return { live, stale: live.size < all.length ? NOT_READ : null };
@@ -960,6 +963,7 @@ export interface CatchUpSource {
   settingsFile: string;
   gh: Gh;
   now?: () => Date;
+  place?: CodePlace;
   /** The agents this engine can run; all it has an adapter for, if not said. */
   agents?: readonly string[];
 }
