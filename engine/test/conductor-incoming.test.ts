@@ -13,6 +13,7 @@ import {
 } from "../../test-support/run-clone.ts";
 import { bringBase, checkSettled, prClash } from "../src/conductor/clash-run.ts";
 import { checkPaths } from "../src/conductor/commit-paths.ts";
+import { withoutMentions } from "../src/conductor/commit-words.ts";
 import { checkIncoming, harvest } from "../src/conductor/isolation.ts";
 import { findSecret } from "../src/conductor/secrets.ts";
 
@@ -196,6 +197,25 @@ describe("the work of a run that settles a clash", { timeout: GIT_HEAVY }, () =>
     git("switch", "-q", "-");
     await settled(side, []);
     await expect(checked()).rejects.toThrow("its branch has a merge");
+  });
+
+  it("loses a mention in its own words, and never touches what the base brought", async () => {
+    const theirs = await commitFiles(run.machine, [["b.md", "one\n"]]);
+    gitIn(run.machine, "commit", "-q", "--amend", "-m", `Thanks @someone, for ${theirs}`);
+    gitIn(run.machine, "push", "-q", "origin", "HEAD:main");
+    gitIn(run.clone.mirror, "fetch", "-q", run.origin, "+refs/heads/main:refs/heads/main");
+    newest = gitIn(run.machine, "rev-parse", "HEAD");
+    await bringBase(run.clone, newest, process.env);
+    git("commit", "-q", "--amend", "-m", "As @someone asked");
+    await settled(newest);
+    const made = await harvest(run.clone, run.attempt, process.env);
+    await checkIncoming(run.clone, made, process.env);
+    const tip = await withoutMentions(run.clone, made, process.env);
+    await checkSettled(run.clone, tip, process.env);
+    const at = (...args: string[]) => gitIn(run.clone.mirror, ...args);
+    expect(at("rev-parse", `${tip}^2`, `${tip}^1^1`).split("\n")).toEqual([newest, run.clone.base]);
+    expect(at("log", "-1", "--format=%s", `${tip}^1`)).toBe("As @\u200bsomeone asked");
+    expect(at("rev-parse", `${tip}^{tree}`)).toBe(at("rev-parse", `${made}^{tree}`));
   });
 
   it("is refused without the newest base, however it looks", async () => {

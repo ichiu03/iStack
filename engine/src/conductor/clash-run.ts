@@ -124,7 +124,7 @@ export async function bringBase(clone: Clone, commit: string, env: NodeJS.Proces
   const at = ["-C", clone.dir, ...SAFE];
   const fetch = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", clone.mirror];
   const branch = `refs/heads/${clone.defaultBranch}`;
-  await git([...at, ...fetch, `${branch}:refs/tags/${NEWEST_TAG}`], hardened(env));
+  await git([...at, ...fetch, `+${branch}:refs/tags/${NEWEST_TAG}`], hardened(env));
   // Its tip may have moved since: the tag is then of a later commit, which holds this one.
   await git([...at, "tag", "--force", NEWEST_TAG, commit], hardened(env));
   clone.merged = commit;

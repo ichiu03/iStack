@@ -79,7 +79,7 @@ export function gitBytes(
   args: string[],
   env: NodeJS.ProcessEnv,
   timeoutMs = 120_000,
-  input?: string,
+  input?: string | Buffer,
   signal?: AbortSignal,
 ): Promise<Buffer> {
   signal?.throwIfAborted();
@@ -662,8 +662,8 @@ export async function bringSaved(
  */
 export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.ProcessEnv) {
   const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
-  const { base, merged } = clone;
-  const range = [tip, `^${base}`, ...(merged ? [`^${merged}`] : [])];
+  const { base } = clone;
+  const range = ownCommits(clone, tip);
   const commits = Number((await g("rev-list", "--count", ...range)).trim());
   if (commits === 0) throw new Error("it asked for a PR but committed nothing");
   await g("merge-base", "--is-ancestor", clone.base, tip).catch(() => {
@@ -681,6 +681,12 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
   const secret = await scanObjects(clone.mirror, range, env);
   if (secret) throw new Error(`its commits hold what looks like a secret: ${secret}`);
 }
+
+/** For git, the commits up to `tip` that are the run's: none that its base has, or the one it merges in. */
+export const ownCommits = ({ base, merged }: Clone, tip: string): string[] => [
+  ...[tip, `^${base}`],
+  ...(merged ? [`^${merged}`] : []),
+];
 
 /** Refuses any merge in the range but one of the newest base, on top of the run's own commits. */
 async function checkMerges(

@@ -45,6 +45,7 @@ import {
   startFile,
   toolEnv,
 } from "./claude-worker.ts";
+import { withoutMentions } from "./commit-words.ts";
 import {
   bringSaved,
   type Clone,
@@ -891,15 +892,16 @@ export class ClaudeRun implements WorkerRun {
     const env = toolEnv(deps.env);
     const files = prFiles(attempt.log);
     const asked = await serial(mirrorOf(deps.isolation, attempt.repo), async () => {
-      const tip = await harvest(clone, attempt, env, deps.fetchMs);
-      log(`snapshot: ${tip}`);
+      const made = await harvest(clone, attempt, env, deps.fetchMs);
+      log(`snapshot: ${made}`);
       const body = await readOutboxFile(files.body, PR_LIMITS.body);
       if (body === null) return null;
       const title = (await readOutboxFile(files.title, PR_LIMITS.title)) ?? "";
       const secret = findSecret(`${title}\n${body}`);
       if (secret)
         throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
-      await checkIncoming(clone, tip, env);
+      await checkIncoming(clone, made, env);
+      const tip = await withoutMentions(clone, made, env);
       await checkSettled(clone, tip, env);
       await ready(clone);
       await this.#noteStart({ pushed: tip });

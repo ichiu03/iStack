@@ -11,6 +11,9 @@ export interface Draft {
   body: string;
 }
 
+/** How the title of a problem starts that is a part of the run's own ticket, left for the user's yes. */
+export const NEEDS_YES = "Needs your yes:";
+
 /** The most of a run's list that is kept. */
 export const MOST_DRAFTS = 50;
 
