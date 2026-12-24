@@ -277,7 +277,7 @@ describe("what a review is handed", () => {
     async () => {
       const { reviews } = await runPlan({ istack: ["rules"], control: ["noop", "noop"] });
       const [review] = reviews as [ReviewCall];
-      expect(review.copy["AGENTS.md"]).toContain("whatever the diff");
+      expect(review.copy["REVIEW.md"]).toContain("whatever the diff");
       const system = flag(review, "--append-system-prompt");
       expect(system).toContain("Keep it small.");
       expect(system).not.toContain("whatever the diff");
