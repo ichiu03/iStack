@@ -15,18 +15,18 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { getBrowser } from "../../engine/src/conductor/browser.ts";
 import * as W from "../../engine/src/conductor/claude-worker.ts";
-import { evidenceDir, takenDir, takeShown } from "../../engine/src/conductor/evidence.ts";
-import { answersDir, Desk, dropDesk } from "../../engine/src/conductor/proof-desk.ts";
+import { takenDir } from "../../engine/src/conductor/evidence.ts";
+import { dropDesk } from "../../engine/src/conductor/proof-desk.ts";
 import { placeTool, toolProgram } from "../../engine/src/conductor/prove-tool.ts";
 import type { ToolCall } from "../fake-anthropic.ts";
 import { gitIn } from "../run-clone.ts";
 import { webRepo } from "../web-world.ts";
+import { deskRun } from "./desk-run.ts";
 import { madeUpRun } from "./made-up-run.ts";
 
 if (process.platform !== "darwin") throw new Error("This proof is for a Mac.");
-const keep = process.argv[2];
 const run = madeUpRun("istack-web-proof");
-const { root, repo, log, tmp, session, login, check } = run;
+const { root, repo, log, tmp, login, check } = run;
 writeFileSync(join(root, "login.txt"), login);
 
 /** A program with that login in its environment, as the engine and a worker have a real one. */
@@ -86,28 +86,10 @@ writeFileSync(
   `import { script } from ${JSON.stringify(join(repo, "hunt/hunt-web.mjs"))};\nexport default script;\n`,
 );
 
-const desk = new Desk({
-  ...{ log, clone: repo, session, env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: login } },
+const { shown, own } = await deskRun(run, {
+  ...{ calls, print: [1, 4, 5], proof: "add", picture: "added.png", env },
   web: { playbooks, tmp, browser: () => getBrowser(env) },
-  say: (said) => console.log(`desk: ${said}`),
 });
-await desk.open();
-const sandbox = W.sandboxFor(repo, tmp, [], [playbooks], [answersDir(log)]);
-const args = W.claudeArgs(run.work, 5, [], sandbox, { playbooks });
-const more = { EVIDENCE: evidenceDir(log), PROVE_DESK: answersDir(log) };
-const said = await run.claude(args, calls, more);
-await desk.close();
-for (const i of [1, 4, 5])
-  console.log(`\n--- ${calls[i]?.input.command}\n${said(i).slice(0, 5000)}`);
-
-const { taken, notes } = await takeShown({ log, worktree: repo });
-const shown = new Map(taken.map((one) => [one.shown.name, one]));
-console.log("\nnotes:", notes);
-check("the app of the old version was opened for the worker", shown.get("old-app")?.shown.ok);
-const own = shown.get("add");
-check("the app with its change was opened, clicked through and closed", own?.shown.ok);
-for (const file of ["video.webm", "added.png"])
-  check(`it kept ${file}`, own?.bytes.has(file), `${own?.bytes.get(file)?.length ?? 0} bytes`);
 check("a Playwright script was run on it", shown.get("hunts")?.shown.ok);
 
 type Hunt = Record<string, Record<string, string>>;
@@ -154,6 +136,7 @@ for (const who of ["the app", "the script", "the page"]) {
   }
 }
 
+const keep = process.argv[2];
 if (keep && own) {
   mkdirSync(keep, { recursive: true });
   cpSync(join(kept, "add"), keep, { recursive: true });

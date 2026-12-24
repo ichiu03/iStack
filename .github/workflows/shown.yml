@@ -20,9 +20,6 @@ on:
       - engine/src/try/lock.ts
       - test-support/cloud-*.ts
       - test-support/shown/**
-  # Until this branch has a pull request.
-  push:
-    branches: [claude/keen-keller-fu7hs1]
 
 permissions:
   contents: read

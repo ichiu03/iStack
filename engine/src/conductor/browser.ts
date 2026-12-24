@@ -32,7 +32,10 @@ export const CHROMIUM = "160.0.8195.19";
  * are of what a GitHub machine was sent when the version was pinned.
  */
 const SHELLS: Record<string, { kind: string; hash: Pin["hash"] }> = {
-  "darwin-arm64": { kind: "mac-arm64", hash: "sha256-s9P2eTBRZN4VFBrm1H7ndoSuryffGDheDlEWAeOMo9o=" },
+  "darwin-arm64": {
+    kind: "mac-arm64",
+    hash: "sha256-s9P2eTBRZN4VFBrm1H7ndoSuryffGDheDlEWAeOMo9o=",
+  },
   "linux-x64": { kind: "linux64", hash: "sha256-CAmSi32J//X7sPE1r9k7lQvo1CYGMe2oP5q3vaI+Xis=" },
 };
 
