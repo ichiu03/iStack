@@ -12,12 +12,10 @@ import type { AlfredState, TicketKey } from "../api.ts";
 import { workerEnv } from "../conductor/claude-worker.ts";
 import { moneyLimit, type Owner, type StartLimits, startLimits } from "../conductor/dispatch.ts";
 import { stopLeft } from "../conductor/reviews.ts";
-import { requeue, routeTickets, routingInput } from "../conductor/route.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
-import { fetchIssue, UNRESOLVABLE } from "../conductor/sync.ts";
-import { forRepo, type Gh, ghPath } from "../gh.ts";
+import { type Gh, ghPath } from "../gh.ts";
 import { type Ask, askClaude } from "../review/claude.ts";
 import { copyBranch, tipOf } from "../review/clone.ts";
 import { ReviewFailure } from "../review/port.ts";
@@ -26,24 +24,14 @@ import {
   type Answer,
   type AnswerTerms,
   answerSchema,
-  CAPS,
-  clean,
   place,
   readAnswer,
   shownDraft,
   userText,
   versionOf,
 } from "./answer.ts";
-import {
-  alreadyFiled,
-  type FilingRun,
-  type IssueNow,
-  readFiled,
-  runScript,
-  untouched,
-  writeChange,
-  written,
-} from "./filing.ts";
+import { alreadyFiled, dryRun, type FilingRun, readFiled, runScript } from "./filing.ts";
+import { changeIssue, type Hands, readBase, routeFiled } from "./issues.ts";
 import { clearFolder, keepOnly, newFolder, removeFolder } from "./leftovers.ts";
 import { brief, systemPrompt } from "./prompt.ts";
 import {
@@ -55,7 +43,7 @@ import {
   readerPrompt,
   readGaps,
 } from "./reader.ts";
-import type { AlfredRequest, Base, Draft, Labels } from "./rows.ts";
+import type { AlfredRequest, Draft } from "./rows.ts";
 import { readRules } from "./rules.ts";
 import { listener } from "./speaking.ts";
 import { tickedIn, ticksOn } from "./ticks.ts";
@@ -114,8 +102,6 @@ type Outcome = Partial<AlfredRequest> & { phase: Phase };
 type Body = Record<string, unknown>;
 /** A piece of work under way: what stops it, when it began and when it has ended. */
 type Running = { abort: AbortController; from: number; end: Promise<void> };
-/** What talks to GitHub, and stops. */
-type Hands = Pick<FilingRun, "gh" | "signal">;
 
 /** What a request keeps of its work once that has ended. */
 const ENDED = { work: null, pid: null, pid_started: null, copy: null };
@@ -700,7 +686,8 @@ export class Alfred {
     await Promise.allSettled(reading); // neither may still be at work once the folder goes
     const [about, { clone, commit }] = await orSay(unread, Promise.all(reading));
     if (asked.tries > 0) await this.#noneFiled(asked, run);
-    const base = asked.revises === null ? null : await this.#readBase(asked.revises, run);
+    const base =
+      asked.revises === null ? null : await readBase(this.#deps.repo, asked.revises, run);
     const now = { ...asked, base, public_repo: !about.private };
     return { request: now, clone, commit };
   }
@@ -727,34 +714,6 @@ export class Alfred {
     throw new Shown(`${cannotChange(filed)}.`);
   }
 
-  /** An issue as GitHub has it now; null when it was deleted there. */
-  #fetch(number: number, { gh, signal }: Hands) {
-    const { repo } = this.#deps;
-    const bound: Gh = (args) => forRepo(gh, repo)(args, signal);
-    const words = `Issue #${number} couldn't be read from GitHub. Is this Mac online, and gh signed in?`;
-    const issue = fetchIssue(bound, repo, number).catch((error: Error) => {
-      if (UNRESOLVABLE.test(error.message)) return null;
-      throw error;
-    });
-    return orSay(words, issue);
-  }
-
-  /** An issue to read or change: one that is open. */
-  async #issue(number: number, hands: Hands) {
-    const issue = await this.#fetch(number, hands);
-    if (!issue) throw new Shown(`Issue #${number} is not on GitHub any more.`);
-    if (issue.facts.github === "closed") throw new Shown(`Issue #${number} is closed on GitHub.`);
-    return issue;
-  }
-
-  async #readBase(number: number, hands: Hands): Promise<Base> {
-    const { facts, body } = await this.#issue(number, hands);
-    if (body.length > CAPS.body || facts.title.length > CAPS.title) {
-      throw new Shown(`Issue #${number} is too long for Alfred to rewrite. Change it on GitHub.`);
-    }
-    return { number, title: facts.title, body, labels: labelsOf(facts) };
-  }
-
   /** Asks Alfred, and once more when his answer fails the checks. */
   async #answer(
     request: AlfredRequest,
@@ -771,7 +730,7 @@ export class Alfred {
       const wrong: string | null =
         "problem" in answer
           ? answer.problem
-          : await this.#dryRun({ ...request, drafts: answer.drafts }, terms.folders, run);
+          : await dryRun({ ...request, drafts: answer.drafts }, terms.folders, run);
       if (wrong === null) return answer as Exclude<Answer, { problem: string }>;
       problem = wrong;
     }
@@ -840,22 +799,6 @@ export class Alfred {
     }
   }
 
-  /** What the script would turn the drafts down for, or null; it only reads the repo's labels and files. */
-  async #dryRun(request: AlfredRequest, folders: string[], run: FilingRun) {
-    try {
-      await runScript(request, run, null);
-      return null;
-    } catch (error) {
-      run.signal.throwIfAborted();
-      const why = clean((error as Error).message, 500, folders).replace(/^bash exited \d+: /, "");
-      const failed = /gh (label list|api) failed/.exec(why)?.[1];
-      if (!failed) return why;
-      log(error);
-      const what = failed === "api" ? "files" : "labels";
-      throw new Shown(`Alfred couldn't read the repo's ${what} from GitHub. Try again.`);
-    }
-  }
-
   /** The request with his answer in it. */
   #said(request: AlfredRequest, answer: Exclude<Answer, { problem: string }>): Outcome {
     const at = this.#now().toISOString();
@@ -911,7 +854,7 @@ export class Alfred {
       filed = { ...before, ...(await readFiled(run.dir)) };
       this.#update(request.work as string, () => ({ filed }));
     }
-    if (failure === null) return this.#route(Object.values(filed), run);
+    if (failure === null) return this.#routeFiled(Object.values(filed), run);
     run.signal.throwIfAborted();
     log(failure);
     await this.#afterFailure({ ...request, filed }, failure, run);
@@ -931,8 +874,8 @@ export class Alfred {
     this.#update(request.work as string, () => ({ filed }));
     const all = Object.keys(filed).length === request.drafts.length;
     const linked = !request.drafts.some(({ body }) => /#T\d/.test(body));
-    if (all && linked) return this.#route(Object.values(filed), run);
-    await this.#route(Object.values(filed), run).catch(log);
+    if (all && linked) return this.#routeFiled(Object.values(filed), run);
+    await this.#routeFiled(Object.values(filed), run).catch(log);
     run.signal.throwIfAborted();
 
     const numbers = Object.values(filed).map((number) => `#${number}`);
@@ -951,82 +894,27 @@ export class Alfred {
     const hands = { gh: this.#deps.gh, signal };
     const filed = await orSay(MAYBE_FILED, alreadyFiled(request, hands.gh, signal));
     this.#update(request.work as string, () => ({ filed }));
-    await this.#route(Object.values(filed), hands).catch(log);
+    await this.#routeFiled(Object.values(filed), hands).catch(log);
     return { phase: "cancelled", error: null };
   }
 
   /** Writes the change to its issue, unless that is done, and routes the ticket. */
   async #fileChange(request: AlfredRequest, number: number, run: FilingRun): Promise<void> {
     if (request.filed[place(0)] === undefined) {
-      await this.#change(request, number, run);
+      const state = () => this.#withStore((store) => store.ticket(this.#deps.repo, number)?.state);
+      await changeIssue(request, number, run, state);
       this.#update(request.work as string, () => ({ filed: { [place(0)]: number } }));
     }
-    await this.#route([number], run);
+    await this.#routeFiled([number], run);
   }
 
-  /** Writes the change to its issue, unless that changed since Alfred read it. */
-  async #change(request: AlfredRequest, number: number, run: FilingRun): Promise<void> {
-    const [draft, base] = [request.drafts[0], request.base];
-    if (!draft || !base) throw new Error("a change with no draft");
-    const { facts, body } = await this.#issue(number, run);
-    const now: IssueNow = {
-      ...{ title: facts.title, body, labels: labelsOf(facts), triaged: facts.github === "open" },
-    };
-    if (!written(now, draft)) {
-      const state = this.#withStore((store) => store.ticket(this.#deps.repo, number)?.state);
-      if (state !== "needs_user") {
-        throw new Shown(`Nothing was changed: ticket #${number} isn't waiting for you any more.`);
-      }
-    }
-    if (!untouched(now, draft, base)) {
-      const what = written(now, draft) ? "Its labels weren't changed" : "Nothing was changed";
-      throw new Shown(
-        `${what}: #${number} was edited on GitHub since Alfred read it. Tell him to look at it again.`,
-      );
-    }
-    await orSay(
-      `GitHub didn't take the change to #${number}. Press File it again: it is written once.`,
-      writeChange(request, base, now, run),
-    );
-  }
-
-  /**
-   * Reads the issues back into the store and routes them, so they come to Needs your yes. One the
-   * user closed or deleted since is no reason to stop: it has nothing to wait for.
-   */
-  async #route(numbers: number[], hands: Hands): Promise<void> {
-    if (numbers.length === 0) return;
-    const read = await Promise.all(numbers.map((number) => this.#fetch(number, hands)));
-    const { registryFile, settingsFile, agents, repo } = this.#deps;
-    const input = await routingInput(registryFile, settingsFile, agents);
-    this.#withStore((store) => {
-      const now = this.#now();
-      const known = (number: number) => store.ticket(repo, number);
-      const issues = read
-        .filter((issue) => issue !== null)
-        .filter(({ facts }) => facts.github !== "closed" || known(facts.number));
-      store.transaction(() => {
-        for (const { facts, body } of issues) {
-          store.upsert(facts, now);
-          store.setBody(repo, facts.number, body);
-        }
-      });
-      for (const { facts } of issues) {
-        const waits = facts.github !== "closed" && known(facts.number)?.state === "needs_user";
-        if (waits) requeue(store, repo, facts.number, now);
-      }
-      routeTickets(store, repo, input, now);
-    });
-  }
+  /** Reads what was filed back from GitHub, and routes it. */
+  #routeFiled = (numbers: number[], hands: Hands) =>
+    routeFiled({ ...this.#deps, now: this.#now }, numbers, hands);
 }
 
-/** The labels a ticket's section names. */
-const labelsOf = ({ type, risk, size, complexity }: Labels): Labels => ({
-  ...{ type, risk, size, complexity },
-});
-
 /** What an answer must not name: this run's folders, as claude and as macOS name them. */
-const foldersOf = (dir: string, clone: string) =>
+export const foldersOf = (dir: string, clone: string) =>
   [clone, dir].flatMap((one) => [one, one.replace(/^\/private/, "")]);
 
 const minutes = (ms: number) => {

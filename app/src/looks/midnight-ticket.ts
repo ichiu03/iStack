@@ -1,4 +1,5 @@
 // Midnight's ticket: what is written on the dial.
+
 import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
@@ -12,6 +13,7 @@ import { decisionLine } from "./decision-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { planPart } from "./plan-parts.ts";
+import { toDrafts } from "./problem-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 import { tastePart } from "./taste-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
@@ -164,6 +166,7 @@ const top = (ticket: TicketView, act: Act): Child[] => [
       h("p", { "data-testid": IDS.because }, ticket.because),
       ticket.hasLog && fullLog(act),
     ),
+  toDrafts(ticket, act, "soft small to-drafts"),
 ];
 
 /** `away`: a page lies over it, so it keeps its place and its scroll but can't be seen or used. */

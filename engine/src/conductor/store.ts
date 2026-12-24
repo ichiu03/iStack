@@ -15,6 +15,7 @@ import type {
   TicketKey,
   TicketState,
 } from "../api.ts";
+import { PROBLEM_TABLE, type ProblemStore, problemStore } from "../problems/rows.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { AGAIN_TABLES, type AgainStore, againStore } from "./again-rows.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
@@ -266,6 +267,7 @@ export interface TicketStore
     DecisionStore,
     CatchUpStore,
     KeptStore,
+    ProblemStore,
     AgainStore,
     PlanStore,
     TasteStore {
@@ -423,6 +425,7 @@ function connect(file: string): DatabaseSync {
     db.exec(AGAIN_TABLES);
     db.exec(PLAN_TABLES);
     db.exec(TASTE_TABLES);
+    db.exec(PROBLEM_TABLE);
     return db;
   } catch (error) {
     db.close();
@@ -551,6 +554,7 @@ export function openStore(file: string): TicketStore {
     ...nameStore(db),
     ...decisionStore(db),
     ...keptStore(db),
+    ...problemStore(db),
     ...agains,
     ...planStore(db),
     ...tastes,

@@ -113,22 +113,23 @@ const PROBLEM = /^attempt \d+ says the ticket is wrong, unclear or impossible:/;
 /** ... or it would be tried again, but nothing can take it. A route with an agent may say this too. */
 const RETRY = /^retry after attempt /;
 
-/** Why nothing can take a retry, by how its reason ends (route.ts, `decideRoute`). */
+/** Why nothing can take a ticket, by how its reason ends (route.ts, `decideRoute`). */
 const NOT_TAKEN: [RegExp, string][] = [
-  [/; size [^;]+: too big: split it$/, "It is too big for one run now: split it."],
-  [/; no size: too big: split it$/, "It has no size label now: give it one on GitHub."],
-  [/; no routing rule matches$/, "No routing rule says who takes it now."],
+  [/(?:^|; )size [^;]+: too big: split it$/, "It is too big for one run now: split it."],
+  [/(?:^|; )no size: too big: split it$/, "It has no size label now: give it one on GitHub."],
+  [/(?:^|; )no routing rule matches$/, "No routing rule says who takes it now."],
 ];
+
+/** Why no agent can take a ticket now, by the reason routing gave it to the user for. */
+export const cantStart = (reason: string): string =>
+  NOT_TAKEN.find(([pattern]) => pattern.test(reason))?.[1] ?? "No agent can take it now.";
 
 /** What `decideRoute` wrote at the end of a retry's reason, after the run's own words. */
 const ROUTED = /^.*; ((?:any ticket|(?:type|risk|size|complexity) [^;→]*) → .*)$/s;
 
 /** Why a ticket whose run ended goes to its agent again, or to the user when nothing can take it. */
 function retryReason({ agent, reason }: Pick<Route, "agent" | "reason">): string {
-  if (agent === null) {
-    const why = NOT_TAKEN.find(([pattern]) => pattern.test(reason))?.[1];
-    return why ?? "No agent can take it now.";
-  }
+  if (agent === null) return cantStart(reason);
   const routed = ROUTED.exec(reason)?.[1];
   return routed ? `Another try: ${routed}` : "It is another try.";
 }

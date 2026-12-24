@@ -22,6 +22,7 @@ import { callCard } from "./call-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { groupHeading } from "./group-parts.ts";
 import { planPart } from "./plan-parts.ts";
+import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 import { tastePart } from "./taste-parts.ts";
@@ -302,6 +303,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
         ),
       planPart(ticket.plan, act, "arc-button arc-small"),
       tastePart(ticket.taste, act, "arc-button arc-small"),
+      toDrafts(ticket, act, "arc-button arc-small to-drafts"),
       ticket.see && section(SEE, "arc-see", seeBody(ticket.see)),
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
       sections(ticket),
