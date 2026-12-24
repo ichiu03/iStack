@@ -84,6 +84,10 @@ if (behaviour === "hang" || behaviour === "orphan") {
   const output =
     behaviour === "garbled"
       ? { verdict: "maybe" }
-      : { verdict: behaviour, findings: [], criteria, summary: `The fake reviewer: ${behaviour}.` };
+      : {
+          ...{ verdict: behaviour, findings: [], criteria },
+          safety: { status: "proven", fact: "Nothing else reads it.", why: "the diff" },
+          summary: `The fake reviewer: ${behaviour}.`,
+        };
   ended({ subtype: "success", is_error: false, result: "", structured_output: output });
 }

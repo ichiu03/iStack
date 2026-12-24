@@ -10,13 +10,12 @@ import type { CriterionEvidence, EvidencePage, Gate, Proof } from "../api.ts";
 import type { PrFacts } from "./facts.ts";
 import {
   type Criterion,
-  markedInconclusive,
-  matchRows,
+  doubt,
   parseCriteria,
   parseGoal,
   plainCriterion,
   proofRefs,
-  proofRows,
+  readProof,
   testChanges,
 } from "./markdown.ts";
 import { BLOCK, plain } from "./plain.ts";
@@ -179,24 +178,33 @@ function proofFor(claim: string, facts: PrFacts, link: Links): Proof[] {
 
 type Judged = Pick<CriterionEvidence, "status" | "why">;
 
-/** Why a criterion's row can't prove it, whatever else holds; null when it names proof to look at. */
-export function rowProblem(claim: string | null, namesProof: boolean): Judged | null {
+/**
+ * Why a criterion's row can't prove it, whatever else holds, or `section`, what is wrong with the
+ * PR's whole proof section; null when the row names proof to look at.
+ */
+export function rowProblem(
+  claim: string | null,
+  namesProof: boolean,
+  section: string | null,
+): Judged | null {
   if (claim === null) {
     return {
       status: "unproven",
       why: "the PR's Done criteria and proof section has no row for it",
     };
   }
-  if (markedInconclusive(claim))
+  const said = doubt(claim);
+  if (said && /inconclusive/i.test(claim))
     return { status: "inconclusive", why: "the PR marks it inconclusive" };
-  return namesProof
-    ? null
-    : { status: "unproven", why: "its row names no test file, CI step or screenshot" };
+  if (said) return { status: "unproven", why: `its row in the PR says "${plain(said, 60)}"` };
+  if (!namesProof)
+    return { status: "unproven", why: "its row names no test file, CI step or screenshot" };
+  return section === null ? null : { status: "unproven", why: section };
 }
 
 /** The status of a criterion with this claim and proof, and why, before the reviewer's word. */
-function judged(claim: string | null, proof: Proof[]): Judged {
-  const problem = rowProblem(claim, proof.length > 0);
+function judged(claim: string | null, proof: Proof[], section: string | null): Judged {
+  const problem = rowProblem(claim, proof.length > 0, section);
   if (problem) return problem;
   const failed = proof.find((one) => !one.ok);
   if (failed) return { status: "unproven", why: `${failed.name}: ${failed.note}` };
@@ -214,15 +222,16 @@ function withReview(own: Judged, review: ReviewResult["criteria"][number] | unde
 
 function criterionEvidence(
   criterion: Criterion,
-  claim: string | null,
+  { claims, problem }: ReturnType<typeof readProof>,
   facts: PrFacts,
   link: Links,
   verdict: ReviewResult | null,
 ): CriterionEvidence {
+  const claim = claims.get(criterion.id) ?? null;
   const proof = claim === null ? [] : proofFor(claim, facts, link);
   const review = verdict?.criteria.find((one) => one.id === criterion.id);
   const reviewLine = review ? plain(`${review.status}: ${review.why}`) : null;
-  const status = withReview(judged(claim, proof), review);
+  const status = withReview(judged(claim, proof, problem), review);
   return {
     ...plainCriterion(criterion),
     ...status,
@@ -284,12 +293,9 @@ export function doneCheck(
   const { repo, head } = facts;
   const link = links(repo, head);
   const criteria = facts.ticket ? parseCriteria(facts.ticket.body) : [];
-  const rows = proofRows(facts.body);
-  const { byId, claims } = matchRows(criteria, rows);
+  const claimed = readProof(criteria, facts.body);
   const review = typeof verdict === "string" ? null : verdict;
-  const evidence = criteria.map((c) =>
-    criterionEvidence(c, claims.get(c.id) ?? null, facts, link, review),
-  );
+  const evidence = criteria.map((c) => criterionEvidence(c, claimed, facts, link, review));
   const ci = ciGate(facts, link);
   const guard = guardGate(facts, link);
   const comment = proofComment(facts, link);
@@ -303,7 +309,7 @@ export function doneCheck(
   const reasons = reviewReason === null ? gateReasons : [...gateReasons, reviewReason];
   const flags = [
     ...(guard.state === "needs-label" ? [`needs your test approval: ${guard.summary}`] : []),
-    ...(criteria.length > 0 && rows.length > 0 && !byId
+    ...(criteria.length > 0 && claimed.rows.length > 0 && !claimed.byId
       ? [
           "the PR names no criterion numbers (C1, C2, …), so its rows were matched to criteria by order",
         ]

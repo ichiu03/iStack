@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import type { EvidencePage } from "../../engine/src/api.ts";
 import { type MergeWorld, mergeWorld } from "../../test-support/merge-world.ts";
+import { answer } from "../../test-support/review-world.ts";
 import { finished } from "../src/window/core-finished.ts";
 import { firstState, proofKey } from "../src/window/core-state.ts";
 
@@ -57,9 +58,9 @@ it("of 1 parts, 1 proven, they say the same", FLOW, async () => {
 });
 
 it.each([
-  [1, 0, ["C1"]],
-  [3, 2, ["C3"]],
-  [3, 1, ["C2", "C3"]],
+  [1, 0, "C1 is"],
+  [3, 2, "C3 is"],
+  [3, 1, "C2 and C3 are"],
 ])(
   "of %i parts, %i proven, both stop it for the user and name the rest",
   FLOW,
@@ -72,7 +73,28 @@ it.each([
     expect(ticket).toMatchObject({ category: "needs_yes", state: "needs_user" });
     expect(await ticketSays(await m.w.evidence())).toBeNull(); // it isn't finished work
     for (const said of [await reportSays(), ticket?.route?.reason ?? ""]) {
-      expect(said.match(/C\d is unproven/g)).toEqual(open.map((id) => `${id} is unproven`));
+      expect(said).toContain(`${open} unproven: its row names no test file`);
+    }
+  },
+);
+
+it(
+  "name every part nobody proved, what makes it safe first, when there are many",
+  FLOW,
+  async () => {
+    const safety = {
+      status: "unproven" as const,
+      fact: "One engine.",
+      why: "a second may run. ".repeat(20),
+    };
+    m = await mergeWorld([answer("ship", [], { safety })]);
+    define(5, 0);
+    await m.w.review();
+    const [ticket] = (await m.w.board()).tickets;
+    for (const said of [await reportSays(), ticket?.route?.reason ?? ""]) {
+      expect(said).toMatch(
+        /what makes it safe is unproven: a second .*; C1 to C5 are unproven: its row/,
+      );
     }
   },
 );

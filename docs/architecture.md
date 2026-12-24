@@ -301,14 +301,17 @@ process calls the engine.
   only for want of `tests-approved` (its two "add the label" messages, kept in step with
   `ci/test-guard.ts` by a test), rows matched by order.
   - Criteria are the ticket's `### Done criteria` checklist, numbered C1, C2, … The PR body's
-    "Done criteria and proof" rows (its first table, else its top-level list items) are matched by
+    "Done criteria and proof" rows (`readProof`: what is under each heading that starts with a
+    criterion's number, else its first table, else its top-level list items) are matched by
     the criterion numbers they start with ("C2, C3: …"; later mentions don't count), else by
-    order. A row's proof: a named test file at the head
+    order, if there are as many as the criteria. A row's proof: a named test file at the head
     whose CI step passed (`pnpm test` for `*.test.ts` and `test-*.sh`, `pnpm e2e` for
     `*.spec.ts`; job-level until plan phase 4), a code span naming a CI job or step that passed,
     or a screenshot in CI's `e2e-results` (downloaded with `gh run download` only then). Every
-    named proof must check out. The word "inconclusive" anywhere in a row keeps its criterion
-    inconclusive, never proven (a false inconclusive is the safe mistake).
+    named proof must check out. Words of doubt anywhere in a row (`doubt`: inconclusive,
+    unproven, couldn't prove, not tested, a result of fail) keep its criterion from being proven, and
+    in the section outside every criterion's row they keep all of them from it: a false doubt is the
+    safe mistake.
   - On a PR one of the conductor's runs opened (`evidence`, `conductor/reviews.ts`), the verdict is
     the stored one, the criteria are those of the body the user approved, and the PR must close the
     ticket it was run for. On any other PR, and in `pnpm done-check`, the ticket is the one the
@@ -1148,8 +1151,10 @@ process calls the engine.
 - A failed job's output (`failureOutput`) comes from `gh api repos/<repo>/actions/jobs/<id>/logs`, as
   `gh run view --log-failed` names no steps. It keeps the steps that hold an `##[error]`, up to the
   last one, without times, colours or passing tests; takes out any line with what looks like a
-  secret, and writes home folders as `~`; and keeps the last 3,400 characters, where the error is,
-  saying what it left out. A log GitHub doesn't give leaves the review as it was, and the finding says so.
+  secret, hides the value of anything named like one, and writes home folders as `~`; and keeps the last 3,400 characters, where the error is,
+  saying what it left out. From some version, gh refuses a log with colours unless told
+  `--allow-escape-sequences`, which older ones don't know, so it asks again without. A log GitHub
+  doesn't give leaves the review as it was, and the finding says so with gh's own reason.
 - The copy (`copyPr`): a fresh `git init` in a temp folder fetches `refs/pull/<n>/head`, the
   base branch and the default branch (`gh api repos/<repo> --jq .default_branch`) from
   `https://github.com/<repo>.git` (`ISTACK_REMOTE_URL` overrides, for tests) with no global or
@@ -1166,8 +1171,9 @@ process calls the engine.
   findings get `inDiff`, and the verdict rule applies (`verdictByRule`): an adapter's `block` stands;
   any blocker, major or unmet criterion gives `fix`, and so does the adapter's own `fix` with a
   finding; otherwise a criterion, or a safety fact, that is unproven gives `block`, the summary
-  starting with which and why. A criterion with no row in the PR, or whose row names no proof or says
-  inconclusive (`rowProblem`, the done check's own rule), is unproven, whatever the reviewer says. A benchmark's attempt has no CI run that could prove a criterion, so
+  starting with which and why. A criterion with no row in the PR, or whose row names no proof or has a
+  doubt in it (`rowProblem`, the done check's own rule), is unproven, whatever the reviewer says; and
+  so is a safety fact the reviewer left out, unless the ticket's risk is `low`. A benchmark's attempt has no CI run that could prove a criterion, so
   there an unproven one holds nothing. Any throw, timeout or schema failure is
   `error`, never `ship`. `costUsd` is null when a reviewer ran and didn't say, 0 only when it
   never started.
@@ -1194,8 +1200,9 @@ process calls the engine.
   if the head moved during the review. Reviewer text is escaped (HTML, markdown punctuation,
   `@`, `#<n>`, `://` and `www.` defused, length-capped); file links are built from the repo, head
   and path, and only for safe paths (no empty, `.` or `..` segment; the schema refuses those too)
-  that the diff changes or   that the diff changes or that are files in the PR's copy (`linkablePaths`); others are shown
-  unlinked. What makes the change safe, and whether that is proven, has a line of its own. The criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
+  that the diff changes or that are files in the PR's copy (`linkablePaths`); others are shown
+  unlinked. What makes the change safe, and whether that is proven, has a line of its own. The
+  criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
 - Proof: `docs/proof/reviewer-core/`.
 
 ## Trying a pull request

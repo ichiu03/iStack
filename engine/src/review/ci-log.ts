@@ -29,38 +29,77 @@ const PASSED = /^\s*(?:[✓✔]|PASS\b|ok \d)/;
 /** A drawn rule across the terminal, which says nothing. */
 const RULE = /([─⎯━═=_-])\1{9,}/g;
 
-/** The folder of whoever ran it, on Linux, macOS and Windows. */
-const HOME =
-  /\/(?:home|Users)\/[^/\s"'`:)]+|(?<![\w.~-])\/root(?![\w.-])|\b[A-Za-z]:\\Users\\[^\\\s"'`:)]+/g;
+/**
+ * The folder of whoever ran it, on Linux, macOS and Windows. A name on the last two may have spaces:
+ * then it ends at the next slash or quote.
+ */
+const HOME = new RegExp(
+  [
+    String.raw`\/home\/[^/\s"'\`:)]+`,
+    String.raw`(?<![\w.~-])\/root(?![\w.-])`,
+    String.raw`(?:\/Users\/|\b[A-Za-z]:\\+Users\\+)(?:[^/\\\s"'\`:)]+(?: [^/\\\s"'\`:)]+){1,3}(?=[/\\"'\`])|[^/\\\s"'\`:)]+)`,
+  ].join("|"),
+  "g",
+);
 
 const HIDDEN = "(hidden)";
+/** What a name that holds a secret has in it, in any case. */
+const SECRET_NAME =
+  "(?:token|secret|passw(?:or)?d|passphrase|pwd|credential|(?:api|access|private|signing|encryption|auth)[_-]?key)";
+/** A value: up to the end of its quotes, which may be escaped (JSON in a string), else one word. */
+const VALUE = String.raw`(?:(\\*)(["'])[\s\S]*?(?:(?<!\\)\2\3|$)|\S+)`;
 /** Secrets known by what they are called, not their shape, which `findSecret` goes by. */
 const NAMED: [RegExp, string][] = [
   [
-    /\b([A-Z0-9_]{0,64}(?:TOKEN|SECRET|PASSWORD|API_KEY)[A-Z0-9_]{0,64}["']?\s{0,4}[=:]\s{0,4})(?:"[^"]*"|'[^']*'|\S+)/g,
+    new RegExp(String.raw`(${SECRET_NAME}[\w.-]{0,64}\\*["']?\s{0,4}[=:]\s{0,4})${VALUE}`, "gi"),
+    `$1${HIDDEN}`,
+  ],
+  [
+    new RegExp(String.raw`(--[\w-]{0,64}?${SECRET_NAME}[\w-]{0,64}\s{1,4})${VALUE}`, "gi"),
     `$1${HIDDEN}`,
   ],
   [/\b(Bearer|Basic) [\w.~+/=-]{16,}/gi, `$1 ${HIDDEN}`],
-  [/\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*/g, HIDDEN],
+  // A web token. Each part is bounded, or a long run of its letters would take a scan per start in it.
+  [/\beyJ[\w-]{10,2000}\.[\w-]{10,2000}(?:\.[\w-]{0,2000})?/g, HIDDEN],
 ];
+
+/** The most of a line that is looked at by name: more than is shown, and a bound on what that takes. */
+const MOST_READ = 2000;
+/** What is dropped from the end of a line cut there: a secret cut in two may not be known as one. */
+const UNSURE = 100;
+
+/** A line without the secrets in it that are known by their names. */
+function withoutNamed(line: string): string {
+  const cut = line.length > MOST_READ;
+  const read = cut ? line.slice(0, MOST_READ) : line;
+  const clean = NAMED.reduce((text, [pattern, by]) => text.replace(pattern, by), read);
+  return cut ? `${clean.slice(0, -UNSURE)}…` : clean;
+}
 
 const KEY_START = /-----BEGIN [A-Z0-9 ]{0,64}PRIVATE KEY-----/;
 const KEY_END = /-----END [A-Z0-9 ]{0,64}PRIVATE KEY-----/;
+/** A line that may be a private key's own: one word, or a header of an encrypted one. */
+const KEY_LINE = /^\s*(?:\S*|(?:Proc-Type|DEK-Info): .*)\s*$/;
 
-/** The lines with no secret in them: one that holds one goes whole, a private key with all its lines. */
+/** The line after the private key that opens at `start`: past its end, or, with none, its own lines. */
+function afterKey(lines: string[], start: number): number {
+  if (KEY_END.test(lines[start] as string)) return start + 1;
+  const marked = (line: string, i: number) =>
+    i > start && (KEY_END.test(line) || KEY_START.test(line));
+  const end = lines.findIndex(marked);
+  if (end >= 0 && KEY_END.test(lines[end] as string)) return end + 1;
+  const other = lines.findIndex((line, i) => i > start && !KEY_LINE.test(line));
+  return other < 0 ? lines.length : other;
+}
+
+/** The lines with no known secret in them: one that holds one goes whole, a private key with its lines. */
 function withoutSecrets(lines: string[]): string[] {
   const kept: string[] = [];
-  let inKey = false;
-  for (const line of lines) {
-    const ends = KEY_END.test(line);
-    if (inKey) {
-      inKey = !ends;
-      continue;
-    }
+  for (let i = 0; i < lines.length; ) {
+    const line = lines[i] as string;
     const secret = findSecret(line);
-    inKey = KEY_START.test(line) && !ends;
-    if (secret) kept.push(`(a line is left out: it holds what looks like ${secret})`);
-    else kept.push(NAMED.reduce((text, [pattern, by]) => text.replace(pattern, by), line));
+    kept.push(secret ? `(a line is left out: it holds what looks like ${secret})` : line);
+    i = KEY_START.test(line) ? afterKey(lines, i) : i + 1;
   }
   return kept;
 }
@@ -83,17 +122,25 @@ function failedSteps(lines: string[]): string[][] {
   return failed.length ? failed : [lines];
 }
 
-/** The last of `lines` that fit in `most` characters once quoted, saying so when some didn't. */
+/** A line safe to quote: no value named as a secret, home folder or drawn rule, and not too long. */
+const safe = (line: string) =>
+  plain(withoutNamed(line).replace(HOME, "~").replace(RULE, "$1$1$1").trimEnd(), MOST_LINE);
+
+/**
+ * The last of `lines`, made safe, that fit in `most` characters once quoted, saying so when some
+ * didn't. Only those are made safe: a log may be of millions of lines, on the engine's main thread.
+ */
 function ending(lines: string[], most: number): string[] {
   const note = "(earlier output is left out)";
   let room = most - note.length - QUOTING;
-  let from = lines.length;
-  while (from > 0) {
-    room -= (lines[from - 1] as string).length + QUOTING;
-    if (room < 0) break;
-    from--;
+  const kept: string[] = [];
+  for (const line of lines.toReversed()) {
+    const shown = safe(line);
+    room -= shown.length + QUOTING;
+    if (room < 0) return [note, ...kept.reverse()];
+    kept.push(shown);
   }
-  return from === 0 ? lines : [note, ...lines.slice(from)];
+  return kept.reverse();
 }
 
 /** What the failed steps in a job's log printed: made safe to quote, and cut to their endings. */
@@ -103,23 +150,50 @@ export function failureOutput(log: string): string {
   const shown = steps.map((step) => {
     const lines = withoutSecrets(step)
       .filter((line) => !PASSED.test(line))
-      .map((line) => line.replace(HOME, "~").replace(RULE, "$1$1$1").trimEnd())
-      .map((line) => plain(line, MOST_LINE))
-      .filter((line, i, all) => line !== "" || all[i - 1] !== "");
+      .filter((line, i, all) => line.trim() !== "" || all[i - 1]?.trim() !== "");
     return ending(lines, most).join("\n").trim();
   });
   return shown.join("\n").trim();
 }
 
-/** A red run with each failed job's output; a job whose log GitHub doesn't give goes without. */
+/** gh prints a log with colours in it only when told that it may, from the version that has the flag. */
+const RAW = "--allow-escape-sequences";
+
+async function readLog(gh: Gh, path: string): Promise<string> {
+  try {
+    return await gh(["api", RAW, path]);
+  } catch (error) {
+    if (!ghSaid(error).includes(`unknown flag: ${RAW}`)) throw error;
+    return gh(["api", path]);
+  }
+}
+
+/** What gh said as it failed, without the command that Node puts before it. */
+function ghSaid(error: unknown): string {
+  const { message = "", stderr } = error as Error & { stderr?: string };
+  return stderr?.trim() || message.replace(/^Command failed: .*\n?/, "").trim() || message;
+}
+
+/** A red run with each failed job's output, or why GitHub didn't give its log. */
 export async function withOutput(gh: Gh, repo: string, ci: CiResult): Promise<CiResult> {
   if (ci.state !== "red") return ci;
   const failed = new Set(failedJobs(ci));
-  const read = async (id: number) =>
-    failureOutput(await gh(["api", `repos/${repo}/actions/jobs/${id}/logs`]));
   const jobs = ci.jobs.map(async (job) => {
-    const output = failed.has(job) ? await read(job.id).catch(() => "") : "";
-    return output ? { ...job, output } : job;
+    if (!failed.has(job)) return job;
+    try {
+      const log = await readLog(gh, `repos/${repo}/actions/jobs/${job.id}/logs`);
+      return { ...job, output: failureOutput(log) || "(nothing)" };
+    } catch (error) {
+      return {
+        ...job,
+        noOutput: plain(
+          withoutSecrets(textLines(ghSaid(error)))
+            .map(safe)
+            .join(" "),
+          200,
+        ),
+      };
+    }
   });
   return { ...ci, jobs: await Promise.all(jobs) };
 }
