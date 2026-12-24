@@ -258,6 +258,20 @@ export function allowedTools(scripts: string[], outboxDir: string, web = true): 
 }
 
 /**
+ * Services that deploy or message people when an address is only read, which is all WebFetch does. It
+ * runs outside the sandbox, whose network rules stop the rest. A net for the known ones: any site may.
+ */
+const GET_HOOKS = [
+  "api.vercel.com",
+  "api.render.com",
+  "hooks.zapier.com",
+  ...["eu1", "eu2", "us1", "us2"].map((zone) => `hook.${zone}.make.com`),
+  "maker.ifttt.com",
+  "api.telegram.org",
+  "ntfy.sh",
+];
+
+/**
  * Denied even where an allow rule would match: sending data out, pushing and gh (the engine
  * pushes and opens the PR), git writing files anywhere (`--output`), editing Claude
  * Code's or git's own files in the clone, and running code that isn't a project file. Bash
@@ -277,6 +291,7 @@ export const DENIED = [
   "Bash(pnpm exec *)",
   "Bash(pnpm dlx *)",
   "Bash(pnpm publish *)",
+  ...GET_HOOKS.map((host) => `WebFetch(domain:${host})`),
   "Edit(/.claude/**)",
   "Edit(/.git)",
   "Edit(/.git/**)",
