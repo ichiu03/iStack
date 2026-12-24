@@ -707,7 +707,7 @@
 [data-look="arcade"] .arc-finished {
   background: #dff5cd;
 }
-[data-look="arcade"] .arc-loosened {
+[data-look="arcade"] .arc-checks {
   display: block;
 }
 [data-look="arcade"] .arc-calm {

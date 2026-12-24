@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../test-support/ledger-fixtures.ts";
-import { cantLoad, onBrokenCode } from "../new-tests/verdicts.ts";
+import { Clock } from "../new-tests/clock.ts";
+import { cantLoad, failsThere, newRow, onBrokenCode, overall } from "../new-tests/verdicts.ts";
 import { judged, VITEST } from "./new-tests-repo.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -40,16 +41,28 @@ it("checks nothing", () => { size(); });${stuck}`,
     expect(said("grew")).toMatch(/^UNPROVEN: Not reached: .* had run on the old code/);
     expect(said("never ends")).toMatch(/^UNPROVEN: Not reached: .* had run on this PR's own/);
     expect(result).toBe("inconclusive");
-    expect(text).toMatch(
-      /^Inconclusive, which isn't a pass[\s\S]*It stopped itself when its 10 min/,
-    );
+    expect(text).toMatch(/^Inconclusive, which isn't a pass[\s\S]*Its 10 minutes weren't enough/);
     expect(left).toEqual([]);
   }, 120_000);
 
-  it("never excuses a test that was still to be tried on broken code", () => {
-    const tries = { noticed: null, reached: 9, tried: 1, crashed: 0, stopped: "deadline" as const };
-    const { result, why } = onBrokenCode(tries, cantLoad("Cannot find module 'x'"));
-    expect([result, why]).toEqual(["inconclusive", expect.stringContaining("Not reached:")]);
+  const slow = [{ message: "tax is not a function", assertion: false }];
+  it.each([
+    ["whose file can't load on the old code", cantLoad("Cannot find module 'x'")],
+    ["that failed there before any check in it", failsThere(slow, false, null)],
+    ["of the whole app", failsThere(slow, true, null)],
+    ["that is a new row", newRow(true)],
+  ])("never excuses a test there was no time to try on broken code: one %s", (_which, why) => {
+    const tries = { noticed: null, reached: 9, tried: 1, crashed: 0, stopped: "time" as const };
+    const found = onBrokenCode(tries, why);
+    expect(found).toMatchObject({ result: "inconclusive", unreached: true });
+    expect(found.why).toContain("Not reached:");
+    expect(overall([{ file: "a", test: "b", ...found }])).toBe("inconclusive");
+  });
+
+  it("is over once its time is, though the signal for it is late", () => {
+    const { signal } = new AbortController();
+    expect([new Clock(0, signal).over, new Clock(0, signal).left]).toEqual([true, 0]);
+    expect(new Clock(60_000, signal).over).toBe(false);
   });
 
   it("is a few minutes less than its job has on GitHub", async () => {

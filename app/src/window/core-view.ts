@@ -7,7 +7,7 @@ import type {
   DoneItem,
 } from "../../../engine/src/api.ts";
 import type { AlfredPart } from "./alfred.ts";
-import { checksOffWords, loosenedView } from "./core-checks.ts";
+import { checksOffWords, checksView } from "./core-checks.ts";
 import { decisionsOf, decisionsView } from "./core-decisions.ts";
 import { finished } from "./core-finished.ts";
 import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts";
@@ -132,7 +132,7 @@ function ticketView(ticket: BoardTicket, state: State, now: number): TicketView 
     ...{ category: ticket.category, where: LABELS[ticket.category], goal, reasoning },
     ...{ done: doneRows(ticket, state), ...testsView(ticket), text },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
-    loosened: loosenedView(ticket, state),
+    checks: checksView(ticket, state),
     see: seeView(ticket, state),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     decisions: decisionsOf(ticket),

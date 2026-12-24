@@ -1,9 +1,10 @@
 // The watch that merges by itself, only while the user's `auto_merge` setting is on: a PR one of the
 // conductor's runs opened, once a finished review shipped its head and the done check and GitHub's own
 // checks pass, all read again right before (`readiness`), unless its own files make it risky, can't be
-// undone, loosen a check, or clash with a PR opened before it, or a check is switched off on GitHub. It asks GitHub once: the merge is written
-// down (`merges`, merge-rows.ts) before gh is, and after that only what GitHub then shows of the PR
-// settles it, whichever engine looks. See docs/architecture.md, "Merging by itself".
+// undone or clash with a PR opened before it, or a check is switched off on GitHub. A change to the tests
+// or checks needs the user's label first. It asks GitHub once: the merge is written down (`merges`,
+// merge-rows.ts) before gh is, and after that only what GitHub then shows of the PR settles it, whichever
+// engine looks. See docs/architecture.md, "Merging by itself".
 import { APPROVAL_LABEL } from "../../../ci/test-guard.ts";
 import type {
   AutoMergeSetting,
@@ -16,18 +17,24 @@ import { forRepo, type Gh } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
+import { checksChanged } from "./check-lines.ts";
 import { clashOf, earlierThan } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
-import { changedFiles, looseningOf, needsSignOff } from "./loosening.ts";
 import type { MergeRow } from "./merge-rows.ts";
-import { testsWhy } from "./okayed-tests.ts";
-import { FOR_LABEL, guarded, LABEL_WHY, labelWhy, risky, undoable } from "./pr-waits.ts";
+import { changedFiles, testsWhy } from "./okayed-tests.ts";
+import { FOR_LABEL, guarded, LABEL_WHY, risky, undoable } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr } from "./reviews.ts";
 import { type ChangeRisk, cantBeUndone, changeRisk, MOST_FILES } from "./risk.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
-import { checksDue, heldByChecks, lookAtChecks } from "./switched-off.ts";
+import {
+  checksDue,
+  checksOff,
+  heldByChecks,
+  isHeldByChecks,
+  lookAtChecks,
+} from "./switched-off.ts";
 import { fetchIssue, TRIAGE_LABEL } from "./sync.ts";
 import { reviewsState } from "./verdict.ts";
 import { watch } from "./watch.ts";
@@ -186,17 +193,14 @@ export async function readiness(
     fetchIssue(forRepo(gh, repo), repo, number),
   ]);
   const base = named.trim();
-  const loosened = looseningOf(files, checked);
-  const page = { ...checked, loosened };
   const { changes, needs, person } = await guarded(gh, repo, pr, base, files);
+  const page = { ...checked, checks: checksChanged(files, changes, checked) };
   const risk = await changeRisk(facts.risk, files, riskFile);
   const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, earlier, filesOf);
   const view = await viewMerge(gh, repo, pr);
   const approved = person && view.labels.some(({ name }) => name === APPROVAL_LABEL);
   const label = page.guard.state === "needs-label" || (needs && !approved);
-  const { checks } = loosened;
-  const loose = needsSignOff(store, { repo, pr, head: page.pr.head }, checks, agreed);
-  const label_why = needs ? labelWhy(testsWhy(changes, agreed), checks, loose) : LABEL_WHY;
+  const label_why = needs ? `${testsWhy(changes, agreed)}, ${FOR_LABEL}` : LABEL_WHY;
   const one_way = cantBeUndone(
     store,
     { repo, pr },
@@ -220,7 +224,6 @@ export async function readiness(
     clash.recheck,
     [label, label_why],
     [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
-    loose,
   ]);
   return {
     ...{ page, base, state: view.state, label, label_why, risk, one_way },
@@ -368,11 +371,7 @@ export class Merges {
         if (this.#due(row)) await this.#settle(row);
       }
       if (!(await this.#on())) return;
-      await this.#noticeChecks();
-      for (const candidate of this.#inStore((store) => this.#candidates(store))) {
-        if (this.#stop.signal.aborted) return;
-        await this.#look(candidate);
-      }
+      await this.#lookAtAll(this.#inStore((store) => this.#candidates(store)));
     } catch (error) {
       this.#say(repo, (error as Error).message);
     }
@@ -389,19 +388,40 @@ export class Merges {
     }
   }
 
-  /** Whether the checks are on, as GitHub says now. */
-  #checks = (store: TicketStore) =>
-    lookAtChecks(store, this.#with.gh, this.#deps.repo, () => this.#deps.runner.now());
-
-  /** Looks for a check that is switched off also while nothing is ready to merge, for the window. */
-  async #noticeChecks(): Promise<void> {
+  /**
+   * Looks at each PR that is due, and at the checks at most once in all: first while the last look found
+   * one off or unreadable, else when a PR is about to merge. While they hold merging nothing is asked of
+   * GitHub for each PR, which only keeps that as why. With no PR to merge they are looked at less often,
+   * for the window.
+   */
+  async #lookAtAll(candidates: Candidate[]): Promise<void> {
     const { repo, runner } = this.#deps;
     const store = openStore(this.#with.storeFile);
     try {
-      if (checksDue(store, repo, runner.now())) await this.#checks(store);
+      let looked = false;
+      const checks = async () => {
+        if (!looked) await lookAtChecks(store, this.#with.gh, repo, () => runner.now());
+        looked = true;
+        return heldByChecks(checksOff(store, repo));
+      };
+      const isDue = () => checksDue(store, repo, runner.now());
+      if (checksOff(store, repo) && isDue()) await checks();
+      for (const candidate of candidates) {
+        if (this.#stop.signal.aborted) return;
+        const off = heldByChecks(checksOff(store, repo));
+        if (off) this.#holds(store.merge(repo, candidate.pr), candidate, off);
+        else await this.#look(candidate, checks);
+      }
+      if (isDue()) await checks();
     } finally {
       store.close();
     }
+  }
+
+  /** Keeps that a PR waits for the checks, unless something of its own held it already. */
+  #holds(row: MergeRow | undefined, candidate: Candidate, off: string): void {
+    const own = row?.head === candidate.head && row.why !== null && !isHeldByChecks(row.why);
+    if (!own) this.#waits(candidate, off, SOON_MS);
   }
 
   #due(row: MergeRow): boolean {
@@ -423,8 +443,8 @@ export class Merges {
     });
   }
 
-  /** Merges one PR if everything holds now, else keeps why not. */
-  async #look(candidate: Candidate): Promise<void> {
+  /** Merges one PR if everything holds now, else keeps why not; `checks` says why they hold it, if they do. */
+  async #look(candidate: Candidate, checks: () => Promise<string | null>): Promise<void> {
     const store = openStore(this.#with.storeFile);
     try {
       const { gh } = this.#with;
@@ -432,7 +452,7 @@ export class Merges {
       const { base, why, recheck } = now;
       const proof = proofOf(store, candidate, now);
       if (why === null) {
-        const off = heldByChecks(await this.#checks(store));
+        const off = await checks();
         if (off) return this.#waits(candidate, off, SOON_MS);
         return await this.#merge(candidate, { base, proof });
       }

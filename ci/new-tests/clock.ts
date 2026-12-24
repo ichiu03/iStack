@@ -8,6 +8,7 @@ export class Clock {
   readonly minutes: number;
   /** Aborted when the time is up. */
   readonly ended: AbortSignal;
+  /** When that is, for whoever asks before the signal, whose timer fires late in a busy process. */
   readonly #until: number;
 
   constructor(ms: number, ended = AbortSignal.timeout(ms)) {
@@ -17,11 +18,11 @@ export class Clock {
   }
 
   get over(): boolean {
-    return this.ended.aborted;
+    return this.ended.aborted || Date.now() >= this.#until;
   }
 
-  /** What is left of `ms`. */
-  within(ms: number): number {
-    return this.over ? 0 : Math.max(0, Math.min(ms, this.#until - Date.now()));
+  /** What is left of it, in ms. */
+  get left(): number {
+    return this.over ? 0 : this.#until - Date.now();
   }
 }

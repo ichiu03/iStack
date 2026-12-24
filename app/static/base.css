@@ -125,15 +125,31 @@ button {
   display: block;
 }
 
-/* --- The checks a change loosens --- the layout every look shares, on a finished ticket. */
-.loosened {
+/* --- What a change does to the tests and checks --- the layout every look shares, on a finished ticket. */
+.checks-changed {
   min-width: 0;
 }
-.loosened p {
+.checks-changed p {
   overflow-wrap: anywhere;
 }
-.loosened li {
-  margin: 6px 0;
+.checks-file {
+  margin: 10px 0;
+}
+.checks-file summary {
+  cursor: pointer;
+}
+.checks-change {
+  margin: 6px 0 10px;
+}
+.checks-side {
+  margin: 4px 0 0;
+}
+.checks-change pre {
+  margin: 0;
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid currentColor;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* --- What you missed --- and a decision log: the layout every look shares; its colours and type are the look's. */

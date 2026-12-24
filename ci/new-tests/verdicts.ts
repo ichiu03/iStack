@@ -129,9 +129,8 @@ export interface Tries {
   tried: number;
   /** Breaks that only crashed it or ran out its time. */
   crashed: number;
-  /** What ran out first, if anything: the whole check's time, the time for all the breaks, or this
-   * test's number of tries. */
-  stopped: "deadline" | "time" | "tries" | null;
+  /** What ran out first, if anything: the time there was for it, or its number of tries. */
+  stopped: "time" | "tries" | null;
 }
 
 /** Why a test runs on broken code: what the old code did with it, and what a break it notices then
@@ -164,9 +163,8 @@ export const needsNew = (code: string): Why => ({
   excused: never,
 });
 
-/** Out of time, or a test of the whole app, which reaches far more code than there are tries for. */
-const tooMuch = (app: boolean) => (tries: Tries | null) =>
-  tries?.stopped === "time" || (tries?.stopped === "tries" && app);
+/** A test of the whole app, which reaches far more code than there are tries for. */
+const tooMuch = (app: boolean) => (tries: Tries | null) => tries?.stopped === "tries" && app;
 
 /** A new row of a table whose list is in the code: the old code has other rows, not this one. */
 export const newRow = (app: boolean): Why => ({
@@ -203,7 +201,6 @@ export function failsThere(failures: Failure[], app: boolean, code: string | nul
 /** What the breaks a test noticed none of say of it, and whether it is only that nothing is known. */
 function unnoticed({ reached, tried, crashed, stopped }: Tries, own: boolean): [string, boolean] {
   const code = own ? "this PR's own code" : "the code it covers";
-  if (stopped === "time") return [`it noticed none of ${tried} breaks before time ran out`, true];
   if (stopped) return [`it noticed none of ${tried} breaks, out of ${reached}`, true];
   if (tried === 0)
     return [`it runs nothing of ${code} that there is a sensible way to break`, true];
@@ -218,8 +215,9 @@ export function onBrokenCode(tries: Tries | null, why: Why): Finding {
     const shown = `${start}, and it fails once the code is broken: ${tries.noticed}.`;
     return why.noticed === "apart" ? apart(shown) : proved(shown);
   }
-  if (tries?.stopped === "deadline")
-    return notReached(`it was seen noticing broken code. ${start}`);
+  // Whatever may otherwise go unshown: nobody knows yet what this test would have noticed.
+  if (tries?.stopped === "time")
+    return notReached(`it noticed broken code: none of the ${tries.tried} breaks tried. ${start}`);
   const unshown = why.excused(tries) ? apart : inconclusive;
   if (!tries) return unshown(`${start}, and it doesn't pass in the copy made to be broken.`);
   const [what, unknown] = unnoticed(tries, why.own);
@@ -289,7 +287,7 @@ export function report(verdicts: Verdict[], scope: Scope): string {
       : "No new tests in this PR, so there is nothing to check.",
     `${rule} The old code is ${scope.base.slice(0, 7)}.`,
     ...(verdicts.some((one) => one.unreached)
-      ? [`It stopped itself when its ${scope.minutes} minutes were up, before it was done.`]
+      ? [`Its ${scope.minutes} minutes weren't enough for every new test.`]
       : []),
     ...(moved > 0 ? [`${moved} moved or retitled, not new.`] : []),
     ...findings(verdicts),

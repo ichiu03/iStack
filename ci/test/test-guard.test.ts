@@ -557,6 +557,55 @@ describe("the guard on a real repo", { timeout: 30_000 }, () => {
     expect(verdict()).toBe("failure");
   });
 
+  // In pieces, or this file would need the label itself.
+  const IGNORE = ["biome", "ignore lint: x"].join("-");
+  const wide = (text: string) => [...text].join("\0"); // UTF-16, which TypeScript reads too
+
+  it.each<[string, Record<string, string>]>([
+    ["a line comment", { "engine/src/new.ts": `// ${IGNORE}\ndebugger;\n` }],
+    ["a block comment", { "app/static/a.css": `a {\n  /* it's "so"\n   * ${IGNORE} */\n}\n` }],
+    ["in changed code", { "engine/src/sum.ts": `export const s = "'"; // @TS-${"no"}Check\n` }],
+    ["a line that begins as git's own headings do", { "engine/src/n.ts": `++ n; // ${IGNORE}\n` }],
+    ["a new test", { "engine/test/new.test.ts": `/* @ts-${"expect"}-error */\n` }],
+    [
+      "a file git takes for a binary one",
+      { "engine/src/new.ts": `\0// jscpd:${"ignore"}-start\n` },
+    ],
+    ["one in UTF-16", { "engine/src/new.ts": wide(`// @ts-${"ignore"}\n`) }],
+    ["a name git reads as a pattern", { ":(exclude)a.ts": `// ${IGNORE}\n` }],
+  ])("blocks one that adds a line that can silence a check: %s", async (_where, files) => {
+    await push(files);
+    const log = await guard();
+    expect(verdict()).toBe("failure");
+    expect(log).toContain(JSON.stringify(Object.keys(files)[0]));
+    expect(log).toContain("can silence a check");
+
+    label();
+    expect(await guard()).toContain("Approved by the user");
+    await push({ "engine/src/b.ts": `// ${IGNORE}: another\n` });
+    expect(await expectReset()).toContain('"engine/src/b.ts"');
+  });
+
+  it("takes one out, moves one or writes of one without the label, but not out of prose", async () => {
+    const text = `# Notes\n${LONG}// ${IGNORE}\n`;
+    await push({ "docs/notes.md": text });
+    expect(await guard()).toContain("No existing tests or checks changed.");
+    await commit({ "engine/src/c.ts": text });
+    branch = `${branch}-next`; // the next PR, on top of what is there now
+    work("push", "-q", "-f", "origin", "HEAD:refs/heads/base-c");
+    world.prs = { 8: newPr("base-c") };
+    await commit({ "engine/src/c.ts": null, "engine/src/d.ts": text });
+    event({ pr: 8 });
+    expect(await guard()).toContain("No existing tests or checks changed.");
+    await commit({ "engine/src/d.ts": LONG });
+    event({ pr: 8 });
+    expect(await guard()).toContain("No existing tests or checks changed.");
+    await commit({ "docs/notes.md": null, "engine/src/notes.ts": text });
+    event({ pr: 8 });
+    expect(await guard()).toContain('"engine/src/notes.ts"');
+    expect(verdict()).toBe("failure");
+  });
+
   it("approves the head the user saw when they added the label, and notes it", async () => {
     await push({ "engine/test/sum.test.ts": "// edited\n" });
     expect(await guard()).toContain("fail");

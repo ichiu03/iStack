@@ -1,5 +1,5 @@
-// What the user sees of checks, in every look: which one a finished change loosens, with its agent's
-// words, and which one is switched off on GitHub, since when, and that merging waits for it.
+// What the user sees of checks, in every look: each line a finished change makes to them, with its
+// agent's words, and which one is switched off on GitHub, since when, and that merging waits for it.
 import { issue } from "../test-support/github-fake.ts";
 import { greenWorld, HEAD } from "../test-support/pr-fake.ts";
 import { seedReady } from "../test-support/window-seed.ts";
@@ -14,8 +14,10 @@ const PATCH = `@@ -10,3 +10,3 @@
 +        "noVar": "off"
        }`;
 
+const LONG = `@@ -1,20 +0,0 @@\n${Array.from({ length: 20 }, (_, i) => `-line ${i}`).join("\n")}`;
+
 for (const look of LOOKS) {
-  test(`${look}: a loosened check and one that is switched off are told, and merging waits`, async ({
+  test(`${look}: a changed check and one that is switched off are told, and merging waits`, async ({
     open,
   }) => {
     const green = greenWorld(REPO);
@@ -26,7 +28,10 @@ ${WHY}
     const world = {
       ...{ ...green, pr: { ...green.pr, number: 132, body, closes: [`${REPO}#32`] } },
       issues: [{ number: 32, title: "Let the cases be a table", body: BODY }],
-      changed: [{ status: "modified", filename: "biome.json", patch: PATCH }],
+      changed: [
+        { status: "modified", filename: "biome.json", patch: PATCH },
+        { status: "removed", filename: "e2e/long.spec.ts", patch: LONG },
+      ],
     };
     const s = await open({
       look,
@@ -36,12 +41,20 @@ ${WHY}
     });
     await s.page.emulateMedia({ reducedMotion: "reduce" });
     await s.select(32);
-    const loosened = s.by(IDS.loosened);
-    await expect(loosened).toContainText('Before: "error"');
-    await expect(loosened).toContainText('After: "off"');
-    await expect(s.by(IDS.loosenedCheck)).toHaveCount(1);
-    await expect(s.by(IDS.loosenedCheck)).toContainText("biome.json");
-    await expect(s.by(IDS.loosenedSays)).toContainText("“biome.json: the rule flags every table");
+    const changed = s.by(IDS.checks);
+    await expect(changed.locator(".checks-file").first().locator("pre")).toHaveText([
+      '        "noVar": "error"',
+      '        "noVar": "off"',
+    ]);
+    const [config, long] = [s.by(IDS.checksFile).first(), s.by(IDS.checksFile).last()];
+    await expect(s.by(IDS.checksFile)).toHaveCount(2);
+    await expect(config).toContainText("biome.json");
+    await expect(s.by(IDS.checksSays)).toContainText("“biome.json: the rule flags every table");
+    await expect(long).toContainText("e2e/long.spec.ts");
+    await expect(long.locator("pre")).toBeHidden();
+    await long.getByText("Show its 20 changed lines").click();
+    await expect(long.locator("pre")).toBeVisible();
+    await expect(long.locator("pre")).toContainText("line 19");
     await expect(s.by(IDS.notice)).toHaveCount(0); // the user merges everything: nothing waits for it
 
     await s.toggle("auto_merge");
@@ -53,7 +66,7 @@ ${WHY}
       /\(noticed [A-Z][a-z]{2} \d+.*\)\. Merging waits until it is/,
     );
     await expect(s.by(IDS.noticeAction)).toHaveCount(0); // iStack switches nothing on for them
-    await loosened.scrollIntoViewIfNeeded();
+    await changed.scrollIntoViewIfNeeded();
     expect(await misfits(s.page)).toEqual(FITS);
     await legible(s.page, "checks-off");
     await s.shoot("checks-off");

@@ -58,21 +58,23 @@ Run all four before you push; CI runs the same ones.
   has no assertion proves nothing and fails the check; so does one that shares its full name with
   another in its file. When a test only crashes on the old code, or names code that
   is new, a check in it must also fail once the lines the PR wrote are broken. One it can't judge
-  fails too
-  (inconclusive is not a pass), and so does one it had no time left for, which it names. Try it on your commits with `node ci/new-tests/run.ts <base>`.
+  fails too (inconclusive is not a pass), and so does one it had no time left for, which it names. Try
+  it on your commits with `node ci/new-tests/run.ts <base>`.
 - A change may not edit the checks that judge it. Editing or deleting an existing test needs the
   user's approval: CI's test-change guard fails until the user adds the `tests-approved` label.
   The same goes for test helpers and config, `package.json`, CI workflows (new ones too), the guard
   itself, and the rules you work under: this file, `REVIEW.md`, `.istack/` `agents.yaml`,
   `risk.yaml` and `prices.yaml`, the code that applies them (`engine/src/registry.ts` and the
-  conductor's `dispatch.ts`, `merges.ts`, `loosening.ts`, `switched-off.ts`, `risk.ts`, `verdict.ts`,
-  `claude-worker.ts`, `secrets.ts` and `isolation.ts`, and every `cloud-*.ts`), the reviewer
-  (`engine/src/review/`) and the sandbox a pull request is tried in (`engine/src/try/lock.ts`). Adding
-  any of these needs it as well: `CLAUDE.md`, `.mcp.json`, anything in `.claude/`; ignore files and Biome or
-  TypeScript settings, in any folder; pnpm's settings (`pnpm-workspace.yaml`, `.npmrc`,
-  `.pnpmfile.cjs`); a script in `ci/` outside `ci/test/`; anything under a `node_modules/`; a path that
-  isn't plain ASCII, or differs from a protected one only in case. Approval covers the commit the
-  user labelled; changing those files afterwards removes it.
+  conductor's `dispatch.ts`, `merges.ts`, `pr-waits.ts`, `okayed-tests.ts`, `check-lines.ts`,
+  `switched-off.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`, `secrets.ts` and `isolation.ts`, and
+  every `cloud-*.ts`), the reviewer (`engine/src/review/`) and the sandbox a pull request is tried in
+  (`engine/src/try/lock.ts`). Adding any of these needs it as well: `CLAUDE.md`, `.mcp.json`, anything
+  in `.claude/`; ignore files, `.gitattributes` and Biome or TypeScript settings, in any folder; pnpm's
+  settings (`pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs`); a script in `ci/` outside `ci/test/`;
+  anything under a `node_modules/`; a path that isn't plain ASCII, or differs from a protected one only
+  in case. So does a new line, in any file but Markdown, that can silence a check, wherever in it the
+  words stand: `biome-ignore`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck` or `jscpd:ignore`.
+  Approval covers the commit the user labelled; changing those files afterwards removes it.
 - Never add or remove a PR's labels, `tests-approved` above all: only the user does. You act with
   the user's `gh` login, so GitHub can't stop you; this rule does. If a test or the ticket looks
   wrong, stop and report.

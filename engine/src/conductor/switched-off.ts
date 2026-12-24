@@ -1,20 +1,26 @@
 // Whether the checks every change must pass are still on, by what GitHub says now: `check` and
-// `test-guard` required on the default branch, every workflow enabled, and both still reporting on pull
-// requests. While one is off, or GitHub can't say, nothing merges by itself (merges.ts). iStack only
-// reads: switching a check back on is the user's. See docs/architecture.md, "Switched-off checks".
+// `test-guard` required on the default branch from GitHub Actions, the workflows behind them and the
+// new-tests check's enabled, and both still reporting on pull requests. While one is off, or GitHub can't
+// say, nothing merges by itself (merges.ts). iStack only reads: switching a check back on is the user's.
+// See docs/architecture.md, "Switched-off checks".
 import { CI_WORKFLOW } from "../../../ci/proof-comment.ts";
 import { CONTEXT, TRIGGER_WORKFLOW } from "../../../ci/test-guard.ts";
 import type { ChecksOff } from "../api.ts";
 import { type Gh, listed } from "../gh.ts";
-import { plain } from "../review/plain.ts";
+import { plain, quoted } from "../review/plain.ts";
 import { ghProblem } from "./gh-problem.ts";
 import type { TicketStore } from "./store.ts";
 import type { ChecksLook } from "./switched-off-rows.ts";
 
 /** The checks a pull request can't merge without: CI's one job that needs all the others, and the guard. */
 const REQUIRED = ["check", CONTEXT];
-/** The workflows those come from. */
-const NEEDED = [CI_WORKFLOW, ".github/workflows/test-guard.yml", TRIGGER_WORKFLOW];
+/** The workflows those come from, and the new-tests check's. Any other may be off: nothing waits for it. */
+const NEEDED = [
+  ...[CI_WORKFLOW, ".github/workflows/test-guard.yml", TRIGGER_WORKFLOW],
+  ".github/workflows/new-tests.yml",
+];
+/** GitHub Actions, the one app whose word on a check counts: anyone with a login can post a status. */
+const ACTIONS_APP = 15368;
 
 /** How long after a push its checks must have reported. */
 const REPORTED_BY_MS = 60 * 60_000;
@@ -25,44 +31,53 @@ const LAST_PULLS = 3;
 /** Reads from one repo; `path` starts after its name. */
 type Read = <T>(path: string) => Promise<T>;
 
-const quoted = (name: string) => `“${plain(name, 60)}”`;
-
 interface Rule {
   type: string;
-  parameters?: { required_status_checks?: { context: string }[] };
+  parameters?: { required_status_checks?: { context: string; integration_id?: number }[] };
 }
 
-/** The checks no longer required, by neither of GitHub's two ways of requiring one. */
+/** The older branch protection's checks. */
+interface Protected {
+  protection?: {
+    required_status_checks?: { checks?: { context: string; app_id: number | null }[] };
+  };
+}
+
+/** The checks no longer required of GitHub Actions, by neither of GitHub's two ways of requiring one. */
 async function notRequired(gh: Gh, repo: string, read: Read): Promise<string[]> {
   const base = (await gh(["api", `repos/${repo}`, "--jq", ".default_branch"])).trim();
   const branch = encodeURIComponent(base);
   const [rules, { protection }] = await Promise.all([
     listed<Rule>(gh, `repos/${repo}/rules/branches/${branch}`),
-    read<{ protection?: { required_status_checks?: { contexts?: string[] } } }>(
-      `branches/${branch}`,
-    ),
+    read<Protected>(`branches/${branch}`),
   ]);
   const byRule = rules
     .filter(({ type }) => type === "required_status_checks")
     .flatMap(({ parameters }) => parameters?.required_status_checks ?? [])
-    .map(({ context }) => context);
-  const required = [...byRule, ...(protection?.required_status_checks?.contexts ?? [])];
-  return REQUIRED.filter((name) => !required.includes(name)).map(
-    (name) => `the check ${quoted(name)} is no longer required on ${plain(base, 60)}`,
-  );
+    .map(({ context, integration_id: app }) => ({ context, app }));
+  const older = protection?.required_status_checks?.checks ?? [];
+  const required = [...byRule, ...older.map(({ context, app_id: app }) => ({ context, app }))];
+  return REQUIRED.flatMap((name) => {
+    const ways = required.filter(({ context }) => context === name);
+    if (ways.some(({ app }) => app === ACTIONS_APP)) return [];
+    const [from, on] = [ways.length ? " to come from GitHub Actions" : "", plain(base, 60)];
+    return [`the check ${quoted(name, 60)} is no longer required${from} on ${on}`];
+  });
 }
 
-/** The workflows that are disabled, and those the checks run in that are gone. */
+/** The workflows the checks run in that are disabled or gone. */
 async function disabled(read: Read): Promise<string[]> {
   const { workflows, total_count } = await read<{
     total_count: number;
     workflows: { name: string; path: string; state: string }[];
   }>("actions/workflows?per_page=100");
   if (total_count > workflows.length) throw new Error("GitHub listed only part of the workflows");
-  const off = workflows.filter(({ state }) => state.startsWith("disabled"));
+  const off = workflows.filter(
+    ({ path, state }) => /^disabled/.test(state) && NEEDED.includes(path),
+  );
   const there = workflows.filter(({ state }) => state !== "deleted").map(({ path }) => path);
   return [
-    ...off.map(({ name }) => `the workflow ${quoted(name)} is disabled`),
+    ...off.map(({ name }) => `the workflow ${quoted(name, 60)} is disabled`),
     ...NEEDED.filter((path) => !there.includes(path)).map(
       (path) => `the workflow ${path.split("/").at(-1)} is gone`,
     ),
@@ -106,7 +121,7 @@ async function silent(repo: string, read: Read, now: Date): Promise<string[]> {
     if (!missing.length) return [];
   }
   if (!heads.length) return [];
-  return missing.map((name) => `the check ${quoted(name)} stopped reporting on pull requests`);
+  return missing.map((name) => `the check ${quoted(name, 60)} stopped reporting on pull requests`);
 }
 
 /** What GitHub says of the checks now, and why it couldn't say all of it. */
@@ -169,6 +184,9 @@ export function checksOff(store: TicketStore, repo: string): ChecksOff | null {
   const last = store.checksLook(repo);
   return last && !isOn(last) ? { off: last.off, unread: last.unread } : null;
 }
+
+/** Whether a reason a PR wasn't merged is this one. */
+export const isHeldByChecks = (why: string) => why.includes("so nothing merges by itself until ");
 
 /** Why nothing merges by itself while that is so, in plain words; null while it may. */
 export function heldByChecks(checks: ChecksOff | null): string | null {

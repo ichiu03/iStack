@@ -82,22 +82,24 @@ const ready: TicketView = {
   actions: [{ action: "openPr", label: "Open pull request", main: true, key: null }],
 };
 
-/** A finished ticket that loosens two checks, with the longest names one could have. */
-const loosened: TicketView = {
+/** A finished ticket that changes tests and checks, with the longest names one could have. */
+const checks: TicketView = {
   ...ready,
-  loosened: {
-    intro: "This change loosens, or may loosen, 2 checks. Look closely before you merge it.",
-    rows: [
+  checks: {
+    intro: "Every line it changes in the tests and checks that judge it. It waits for your label.",
+    files: [
       {
-        ...{ check: "the rule lint/complexity/noExcessiveCognitiveComplexity", file: "biome.json" },
-        ...{ before: 'Before: "error"', after: 'After: "off"' },
+        ...{ file: "biome.json", facts: [], fold: null },
+        changes: [{ before: '    "noVar": "error"', after: '    "noVar": "off"' }],
       },
       {
-        ...{ check: `the test “${LONG}”`, file: "engine/test/a-very-long-name-of-a-test.test.ts" },
-        ...{ before: "Before: run", after: "After: skipped" },
+        file: "engine/test/a-very-long-name-of-a-test.test.ts",
+        facts: [`The test \u201c${LONG}\u201d is gone.`],
+        fold: "Show its 24 changed lines",
+        changes: [{ before: `it("${LONG}", () => {`, after: "" }],
       },
     ],
-    says: "Its agent says why: “The rule counts a table of cases as one long function.”",
+    says: "Its agent says: \u201cThe rule counts a table of cases as one long function.\u201d",
   },
 };
 
@@ -378,7 +380,7 @@ export function lookViews(look: Look): Record<string, View> {
     }),
     working: view(look, { ticket: working }),
     ready: view(look, { ticket: ready }),
-    loosened: view(look, { ticket: loosened }),
+    checks: view(look, { ticket: checks }),
     stopped: view(look, { ticket: stopped }),
     undo: view(look, { ticket: undo }),
     empty: view(look, { ticket: null }, NONE),

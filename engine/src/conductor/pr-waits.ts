@@ -1,11 +1,10 @@
 // What makes a PR the user's own to settle: it changes tests or checks only they may approve, it is
-// risky by the files it really changes, it loosens a check, or it can't be undone. Merging by itself (merges.ts) and fixing
+// risky by the files it really changes, or it can't be undone. Merging by itself (merges.ts) and fixing
 // by itself (reviews.ts) both stop there. See docs/architecture.md, "Merging by itself".
 import { APPROVAL_LABEL, type LabelEvent } from "../../../ci/test-guard.ts";
-import type { LoosenedCheck, TicketKey } from "../api.ts";
+import type { TicketKey } from "../api.ts";
 import { forRepo, type Gh, listed } from "../gh.ts";
-import { changedFiles, looseningOf, needsSignOff, onlyWhole } from "./loosening.ts";
-import { guardedChanges, testsWhy, unokayed } from "./okayed-tests.ts";
+import { changedFiles, guardedChanges, testsWhy, unokayed } from "./okayed-tests.ts";
 import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
@@ -47,16 +46,7 @@ export const undoable = (oneWay: string | null) =>
 
 export const FOR_LABEL = "so it waits for your tests-approved label";
 /** Why a PR waits for the label: the guard says so, or its status says otherwise and is wrong. */
-export const LABEL_WHY = labelWhy("it changes existing tests", [], null);
-
-/**
- * Why a PR waits for the label, by what it does to the tests (`testsWhy`): first that it loosens a check
- * and what that takes (`needsSignOff`), which the label doesn't settle, unless `tests` tells of it all.
- */
-export function labelWhy(tests: string, checks: LoosenedCheck[], loose: string | null): string {
-  const why = `${tests}, ${FOR_LABEL}`;
-  return loose && !onlyWhole(checks) ? `${loose}. ${why.replace(/^it/, "It")}` : why;
-}
+export const LABEL_WHY = `it changes existing tests, ${FOR_LABEL}`;
 
 /**
  * Notes the PR's commit `head` as iStack's own when it is GitHub's update of the branch that iStack asked
@@ -91,27 +81,21 @@ export async function prWaits(
   const view = await forRepo(
     gh,
     repo,
-  )(["pr", "view", String(pr), "--json", "baseRefName,headRefOid,body,labels"]);
+  )(["pr", "view", String(pr), "--json", "baseRefName,body,labels"]);
   const {
     baseRefName,
-    headRefOid: head,
     body,
     labels = [],
   } = JSON.parse(view) as {
     baseRefName: string;
-    headRefOid: string;
     body: string;
     labels?: { name: string }[];
   };
   const { changes, needs, person } = await guarded(gh, repo, pr, baseRefName, files);
   const approved = person && labels.some(({ name }) => name === APPROVAL_LABEL);
   const one_way = cantBeUndone(store, { repo, pr }, { tickets, body, files });
-  const { checks } = looseningOf(files, { testChanges: "" });
-  const loose = needsSignOff(store, { repo, pr, head }, checks, agreed);
-  // Tests the ticket names are okayed for its agent to change, though not to loosen; only the merge
-  // still needs the label.
+  // Tests the ticket names are okayed for its agent to change; only the merge still needs the label.
   const okayed = changes.all && unokayed(changes, agreed).length === 0;
-  if (needs && !approved && (!okayed || loose))
-    return labelWhy(testsWhy(changes, agreed), checks, loose);
-  return loose ?? undoable(one_way) ?? risky(await changeRisk(label, files));
+  if (needs && !approved && !okayed) return `${testsWhy(changes, agreed)}, ${FOR_LABEL}`;
+  return undoable(one_way) ?? risky(await changeRisk(label, files));
 }

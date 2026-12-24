@@ -233,8 +233,8 @@ export interface TicketView {
   text: string | null;
   /** On finished work: what was done, and how far its checks, review and proof got. */
   finished?: string | null;
-  /** On finished work: the checks it loosens; null when none, or not known yet. */
-  loosened?: LoosenedView | null;
+  /** On finished work: what it does to the tests and checks; null for nothing, or not known yet. */
+  checks?: ChecksView | null;
   /** On finished work: how to see it for oneself; null or left out until that has been read. */
   see?: SeeView | null;
   /** Why it stopped, or what it waits for; null otherwise. */
@@ -264,11 +264,18 @@ export interface TicketView {
   busy: boolean;
 }
 
-/** All in plain words but `says`, which quotes the agent that made the change. */
-export interface LoosenedView {
+/** What a change does to the tests and checks: plain facts and its own lines, no word on which is
+ * looser. `says` quotes the agent that made it. */
+export interface ChecksView {
   intro: string;
   /** Empty when GitHub couldn't say. */
-  rows: { check: string; file: string; before: string; after: string }[];
+  files: {
+    file: string;
+    facts: string[];
+    /** On the lines while they are folded away, for being many: how many. */
+    fold: string | null;
+    changes: { before: string; after: string }[];
+  }[];
   says: string | null;
 }
 
@@ -568,10 +575,10 @@ export const IDS = {
   testsWarning: "changed-tests-warning",
   text: "ticket-text",
   finished: "ticket-finished",
-  /** The checks it loosens: one `loosenedCheck` each, then the agent's words. */
-  loosened: "ticket-loosened",
-  loosenedCheck: "loosened-check",
-  loosenedSays: "loosened-says",
+  /** The tests and checks it changes: one `checksFile` each, then the agent's words. */
+  checks: "ticket-checks",
+  checksFile: "checks-file",
+  checksSays: "checks-says",
   /** How to see finished work for oneself, and in it how far trying it is, with `data-tone`. */
   see: "ticket-see",
   trying: "ticket-trying",

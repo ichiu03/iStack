@@ -9,9 +9,8 @@ import type { TestRun } from "./results.ts";
 import { type Asked, runTests } from "./runs.ts";
 import type { Tries } from "./verdicts.ts";
 
-/** Breaks tried per test, and in all: past these, it is inconclusive. */
+/** Breaks tried per test: past these, it is inconclusive. */
 const PER_TEST = 25;
-const MAX_MS = 15 * 60_000;
 
 /** Tests of one file, tried together. */
 export interface Group extends Asked {
@@ -33,11 +32,9 @@ export class BrokenCopy {
   readonly #breaks = new Map<number, Break>();
   readonly #changed = new Set<number>();
   readonly #clock: Clock;
-  readonly #until: number;
 
   constructor(copies: Copies, clock: Clock) {
     this.#clock = clock;
-    this.#until = Date.now() + clock.within(MAX_MS);
     this.dir = copies.make("broken", "head");
     this.#switch = join(copies.scratch, "switch.json");
     this.#reached = join(copies.scratch, "reached");
@@ -125,7 +122,7 @@ export class BrokenCopy {
     return tries(null, null);
   }
 
-  /** The same, told apart when this check's own time ran out amid it. */
+  /** The same; what a run said that the check's time cut off counts for nothing. */
   async #tryInTime(one: Group, known: Met, until: number): Promise<Tries | null> {
     const tries = await this.#tryOne(one, known, until);
     if (tries?.noticed || !this.#clock.over) return tries;
@@ -133,7 +130,7 @@ export class BrokenCopy {
       ...{ reached: 0, tried: 0, crashed: 0 },
       ...tries,
       noticed: null,
-      stopped: "deadline",
+      stopped: "time",
     };
   }
 
@@ -148,14 +145,14 @@ export class BrokenCopy {
     const code = await this.#tryAll(reached.code, one, known, until);
     if (code.noticed) return code;
     // A module's constants are all reached when it loads, so one that goes unnoticed says nothing.
-    const { noticed } = await this.#tryAll(reached.constants, one, known, until);
-    return { ...code, noticed };
+    const { noticed, stopped } = await this.#tryAll(reached.constants, one, known, until);
+    return { ...code, noticed, stopped: stopped === "time" && !noticed ? stopped : code.stopped };
   }
 
-  /** What each of these tests, by its name, makes of the code it reaches broken, in the share of the
-   * time that `groupsLeft`, this one among them, leave it. */
-  async try(group: Group, groupsLeft: number): Promise<Map<string, Tries | null>> {
-    const until = Date.now() + (this.#until - Date.now()) / groupsLeft;
+  /** What each of these tests, by its name, makes of the code it reaches broken, in their share of the
+   * time there is for the `testsLeft`, them among those. */
+  async try(group: Group, testsLeft: number): Promise<Map<string, Tries | null>> {
+    const until = Date.now() + (this.#clock.left * group.tests.length) / testsLeft;
     const met = group.tests.length > 1 ? await this.#sweep(group, until) : new Map<string, Met>();
     const found = new Map<string, Tries | null>();
     for (const test of group.tests) {

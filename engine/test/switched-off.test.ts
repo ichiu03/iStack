@@ -2,6 +2,7 @@
 // notices until the check is back on; one it can't read about holds them too, and isn't called off.
 // Over a real store and the engine's routes, with a fake gh (test-support/merge-world.ts).
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
 import { answer, TICKET } from "../../test-support/review-world.ts";
 import { type Board, ROUTES } from "../src/api.ts";
@@ -32,6 +33,9 @@ async function look(minutes = 5) {
 const holds = (what: string) =>
   `a check is switched off on GitHub (${what}), so nothing merges by itself until it is back on`;
 
+const disable = (name: string, state = "disabled_manually") => {
+  for (const one of switches().workflows) if (one.name === name) one.state = state;
+};
 const NOT_REQUIRED = "the check “test-guard” is no longer required on main";
 const CASES: [string, () => void, string][] = [
   [
@@ -49,11 +53,30 @@ const CASES: [string, () => void, string][] = [
     "the check “check” is no longer required on main",
   ],
   [
-    "any workflow is disabled",
+    "a workflow the checks run in is disabled",
+    () => disable("Test-change guard"),
+    "the workflow “Test-change guard” is disabled",
+  ],
+  [
+    "the new-tests check is disabled",
+    () => disable("New tests"),
+    "the workflow “New tests” is disabled",
+  ],
+  [
+    "anyone's word would do for one",
     () => {
-      switches().workflows.push({ name: "Slow", path: "x.yml", state: "disabled_manually" });
+      switches().required = ["check"];
+      switches().others = [{ context: "test-guard", app: null }];
     },
-    "the workflow “Slow” is disabled",
+    "the check “test-guard” is no longer required to come from GitHub Actions on main",
+  ],
+  [
+    "another app's word would do for one",
+    () => {
+      switches().required = ["check"];
+      switches().others = [{ context: "test-guard", app: 7 }];
+    },
+    "the check “test-guard” is no longer required to come from GitHub Actions on main",
   ],
   [
     "a workflow the checks run in is gone",
@@ -123,6 +146,57 @@ describe("a check that is switched off on GitHub", FLOW, () => {
     expect(m.asked()).toEqual([]);
   });
 
+  it.each<[string, () => void, string]>([
+    ["off", () => disable("CI"), "so nothing merges by itself until it is back on"],
+    ["unreadable", () => m.offline(), "GitHub couldn't be reached"],
+  ])(
+    "costs one look at the checks a minute while it is %s, however many PRs are ready",
+    async (_, stop, says) => {
+      for (const number of [11, 12, 13, 14, 15, 16, 17, 18, 19]) m.readyToo(number);
+      stop();
+      await look(0);
+      const [other, checks] = [m.github.calls.length, switches().asked.length];
+      for (let minute = 0; minute < 60; minute++) await look(1);
+      expect(m.github.calls.slice(other)).toEqual([]);
+      const each = (switches().asked.length - checks) / 60;
+      expect(each).toBeGreaterThanOrEqual(1);
+      expect(each).toBeLessThanOrEqual(5);
+      const why = m.w.inStore((store) => [11, 19].map((n) => store.merge(FAKE_REPO, n + 100)?.why));
+      expect(why).toEqual([m.row()?.why, m.row()?.why]);
+      expect(why[0]).toContain(says);
+    },
+  );
+
+  /** Three PRs' newest commits that lack the guard's status, `more` saying what is otherwise about them. */
+  const missed = (more: object) => {
+    for (const [i, sha] of ["d1", "d2", "d3"].entries())
+      switches().ran(sha, ["check"], i + 2, more);
+  };
+  it.each<[string, () => void]>([
+    [
+      "that runs still going will report",
+      () => {
+        missed({});
+        missed({ status: "in_progress" }); // of the same commits: one run has ended, another hasn't
+      },
+    ],
+    [
+      "that only forks' PRs missed",
+      () => missed({ head_repository: { full_name: "someone/else" } }),
+    ],
+    [
+      "that no merge needs",
+      () => switches().workflows.push({ name: "Slow", path: "x.yml", state: "disabled_manually" }),
+    ],
+  ])("isn't one %s", async (_which, set) => {
+    switches().required = ["check"];
+    set();
+    expect(await look()).toBe(holds(NOT_REQUIRED)); // that one, and nothing of the others
+    switches().required = ["check", "test-guard"];
+    await look();
+    expect(m.state()).toBe("merged");
+  });
+
   it("isn't one that the older branch protection requires, or that one PR missed", async () => {
     switches().required = ["check"];
     expect(await look()).toBe(holds(NOT_REQUIRED));
@@ -161,14 +235,24 @@ describe("checks GitHub can't tell about", FLOW, () => {
     },
   );
 
+  it("hold a PR when GitHub lists only part of the workflows, calling none gone", async () => {
+    switches().workflows.pop();
+    switches().total = 4;
+    expect(await look()).toMatch(
+      /^iStack couldn't read from GitHub whether its checks are still on/,
+    );
+    expect((await checksOff())?.off).toEqual([]);
+    expect(m.asked()).toEqual([]);
+  });
+
   it("don't take back one that was seen off, nor hide one that still can be", async () => {
     switches().required = ["check"];
     await look();
     const before = (await checksOff())?.off;
     refuse(/rules\/branches/);
-    switches().workflows.push({ name: "Slow", path: "x.yml", state: "disabled_inactivity" });
+    disable("New tests", "disabled_inactivity");
     expect(await look()).toBe(
-      holds(`${NOT_REQUIRED}; the workflow “Slow” is disabled`)
+      holds(`${NOT_REQUIRED}; the workflow “New tests” is disabled`)
         .replace("a check is", "2 checks are")
         .replace("until it is", "until they are"),
     );

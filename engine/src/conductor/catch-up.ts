@@ -46,12 +46,13 @@ import {
   waitsBehind,
 } from "./catch-up-picks.ts";
 import type { Basis, Made, Payer, Whose } from "./catch-up-rows.ts";
+import { checkNotes } from "./check-lines.ts";
 import { settlesItself } from "./clashes.ts";
 import { type StartLimits, startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import { CANT_DO, causeOf, plainWhy, workWords } from "./last-try.ts";
 import { firstSentences, lastWords } from "./last-words.ts";
-import { loosenedNotes, loosens } from "./loosening.ts";
+
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
@@ -324,13 +325,9 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
 
-/** What the user should know before they merge a PR themselves: more risk than its ticket says, or a
- * check it loosens. */
+/** What the user should know before they merge a PR themselves: more risk than its ticket says. */
 function warnings(live: Readiness | undefined, one_way = live?.one_way): string[] {
-  const loose = loosens(live?.page.loosened?.checks ?? []);
-  const all = [one_way && `it can't be undone (${one_way})`, live?.risk.raised, loose].filter(
-    Boolean,
-  );
+  const all = [one_way && `it can't be undone (${one_way})`, live?.risk.raised].filter(Boolean);
   return all.length ? [`Look closely: ${all.join("; ")}.`] : [];
 }
 
@@ -449,9 +446,10 @@ function afterThat(
   one_way: string | null,
 ) {
   if (!passes(not_merged)) return "";
-  if (label) return " After that it needs your tests-approved label.";
   const theirs = one_way !== null || (risk !== "low" && risk !== "medium");
-  return theirs ? " After that it waits for you to merge it." : "";
+  const merge = theirs ? "waits for you to merge it" : "";
+  const needs = [label && "needs your tests-approved label", merge].filter(Boolean).join(", then ");
+  return needs && ` After that it ${needs}.`;
 }
 
 /**
@@ -462,7 +460,7 @@ function flags(reading: Reading, ticket: BoardTicket) {
   const now = reading.live.get(ticket.number);
   if (now) {
     const { reasons, flags, ...page } = now.page;
-    return { notes: [...reasons, ...flags, ...loosenedNotes(page)], label: now.label };
+    return { notes: [...reasons, ...flags, ...checkNotes(page)], label: now.label };
   }
   return { notes: ticket.run?.review?.notes ?? [], label: waitedForLabel(reading, ticket) };
 }

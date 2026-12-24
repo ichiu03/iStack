@@ -11,9 +11,9 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
+import { CHECKS, checksBody } from "./checks-part.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
-import { LOOSENED, loosenedBody } from "./loosened-part.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
@@ -94,10 +94,10 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
   ];
 }
 
-/** On finished work: what was done, the checks it loosens and how to see it for oneself. */
-const drawFinished = ({ finished, loosened, see }: TicketView): Child => [
+/** On finished work: what was done, what it does to the tests and checks and how to see it for oneself. */
+const drawFinished = ({ finished, checks, see }: TicketView): Child => [
   finished && part("What was done", h("p", { "data-testid": IDS.finished }, finished)),
-  loosened && part(LOOSENED, loosenedBody(loosened)),
+  checks && part(CHECKS, checksBody(checks)),
   see && part(SEE, seeBody(see)),
 ];
 

@@ -419,6 +419,18 @@ describe("two open PRs that changed the same file", FLOW, () => {
     expect(await picks()).toEqual([expect.objectContaining({ pick: null }), later]);
   });
 
+  it("say who merges it after that, with the label it needs first", async () => {
+    relabel("high");
+    await look();
+    const after = async () => /After that .*/.exec((await readyInReport())?.next ?? "")?.[0];
+    expect(await after()).toBe("After that it waits for you to merge it.");
+    m.wantLabel();
+    await look();
+    expect(await after()).toBe(
+      "After that it needs your tests-approved label, then waits for you to merge it.",
+    );
+  });
+
   it.each([
     ["off", () => m.set("off")],
     ["held", async () => m.w.inStore((store) => store.pauseReviews(FAKE_REPO, "it broke", ""))],

@@ -1,9 +1,10 @@
 // The test-change guard, Layer 5's anti-gaming hook: a PR that modifies, renames or deletes a
 // protected file on the base branch (a test, a check that judges the tests, or a rule that limits
-// or judges the agents) fails until the user adds the tests-approved label. Added files pass
-// freely, except a few that could fake a check. Approval is tied to a commit: the head the PR had
-// when a person last added the label, worked out afresh on every run from the label events and the
-// trigger's runs. The PR passes only while nothing protected changes after that commit. The bot
+// or judges the agents) fails until the user adds the tests-approved label. So does one that adds a
+// line that can silence a check (`biome-ignore`, `@ts-ignore`), in any file but Markdown. Added files
+// pass freely otherwise, except a few that could fake a check. Approval is tied to a commit: the head
+// the PR had when a person last added the label, worked out afresh on every run from the label events
+// and the trigger's runs. The PR passes only while nothing protected changes after that commit. The bot
 // notes the approved head in a comment for people to read; the guard never reads it back, since
 // any workflow can post as the bot.
 //
@@ -12,6 +13,7 @@
 // PR's head. The trigger runs the PR's own copy, so nothing from it is trusted beyond the run's
 // identity (workflow path, commit, repository); everything else is read live from the API, and the
 // PR's commits are only ever read with `git diff`, never checked out or run.
+import { isProse, silencersIn } from "./check-files.ts";
 import {
   BOT,
   type GitHub,
@@ -30,13 +32,15 @@ export const TRIGGER_WORKFLOW = ".github/workflows/test-guard-trigger.yml";
 
 const APPROVAL = /^<!-- test-guard approved ([0-9a-f]{40}) -->/;
 
-/** Workflows, actions, ignore rules, lint and type settings (in any folder: the nearest one counts),
- * packages committed as files (a script in `ci/` would load those first) and any new script in `ci/`
- * could fake or switch off a check, and every later agent follows the review rules, `CLAUDE.md`,
- * `.mcp.json` and what is in `.claude/`, so even adding one needs approval. */
+/** Workflows, actions, ignore rules, what git and GitHub show of a file (`.gitattributes`), lint and
+ * type settings (in any folder: the nearest one counts), packages committed as files (a script in `ci/`
+ * would load those first) and any new script in `ci/` could fake or switch off a check, and every later
+ * agent follows the review rules, `CLAUDE.md`, `.mcp.json` and what is in `.claude/`, so even adding one
+ * needs approval. */
 const ALWAYS = [
   /^\.github\/(workflows|actions)\//,
   /(^|\/)\.(git)?ignore$/,
+  /(^|\/)\.gitattributes$/,
   /(^|\/)\.?biome\.jsonc?$/,
   /(^|\/)(ts|js)config[^/]*\.json$/,
   /^\.claude\//,
@@ -57,8 +61,8 @@ const ALWAYS = [
  * the CI scripts in `ci/` (this guard, the new-tests check and the proof comment), and everything
  * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry
  * with its budgets, the prices they are counted in, the risk rules, the code that reads those, runs
- * a worker within them (here or in the cloud), scans for secrets and decides on a verdict or a
- * merge, the reviewer, the sandbox a pull request is tried in on the user's Mac, and the skill that
+ * a worker within them (here or in the cloud), scans for secrets, decides on a verdict or a merge
+ * and shows the user what a change does to the checks, the reviewer, the sandbox a pull request is tried in on the user's Mac, and the skill that
  * proves a change in the real app. `pnpm-lock.yaml` is left
  * out, since ordinary updates touch it: a known gap (docs/architecture.md).
  */
@@ -73,7 +77,7 @@ const PROTECTED = [
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
   /^engine\/src\/registry\.ts$/,
-  /^engine\/src\/conductor\/(claude-worker|cloud-[^/]*|dispatch|isolation|loosening|merges|risk|secrets|switched-off|verdict)\.ts$/,
+  /^engine\/src\/conductor\/(claude-worker|cloud-[^/]*|check-lines|dispatch|isolation|merges|okayed-tests|pr-waits|risk|secrets|switched-off|verdict)\.ts$/,
   /^engine\/src\/review\//,
   /^engine\/src\/try\/lock\.ts$/,
   ...ALWAYS,
@@ -129,6 +133,20 @@ export function protectedChanges(prDiff: string, baseFiles: string[] = []): Entr
       paths.some((path) => matches(ALWAYS, path)) ||
       (/^[ACR]/.test(status) && takesPlace(paths.at(-1) ?? "", baseFiles)),
   );
+}
+
+/**
+ * The other entries of the PR's diff that add a line that can silence a check, outside Markdown.
+ * `diffOf` gives the diff of an entry's files. One that was Markdown until now is read whole: what
+ * silenced nothing there may now.
+ */
+export function silencing(prDiff: string, known: Entry[], diffOf: (paths: string[]) => string) {
+  const guarded = new Set(known.map(({ paths }) => paths[0]));
+  return entries(prDiff).filter(({ status, paths }) => {
+    const now = paths.at(-1) ?? "";
+    if (status === "D" || isProse(now) || guarded.has(paths[0])) return false;
+    return silencersIn(diffOf(isProse(paths[0]) ? [now] : paths)).length > 0;
+  });
 }
 
 /** The protected changes a later diff touched, by base path (or a rename's new path). */
@@ -224,10 +242,18 @@ function staleBecause(approval: Approval): string | null {
   }
 }
 
-/** The guard's verdict, from the protected files the PR changes and its live approval. */
-export function judge(changed: string[], approval: Approval): Verdict {
-  const changes = `This PR changes existing tests or the checks that judge them:\n${list(changed)}`;
-  if (changed.length === 0) {
+/** The guard's verdict, from the protected files the PR changes, the others in which it adds what can
+ * silence a check, and its live approval. */
+export function judge(changed: string[], approval: Approval, silencers: string[] = []): Verdict {
+  const changes = [
+    changed.length > 0 &&
+      `This PR changes existing tests or the checks that judge them:\n${list(changed)}`,
+    silencers.length > 0 &&
+      `This PR adds lines that can silence a check (biome-ignore, @ts-ignore and the like):\n${list(silencers)}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  if (!changes) {
     return { pass: true, removeLabel: false, message: "No existing tests or checks changed." };
   }
   if (approval.kind === "unlabeled") {
@@ -324,14 +350,22 @@ async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Pr
   // Three dots: what the PR changed since it left its base branch, as GitHub shows it.
   const base = `refs/remotes/origin/${pull.base.ref}`;
   const baseFiles = git(["ls-tree", "-r", "-z", "--name-only", base]).split("\0");
-  const changes = protectedChanges(diff(`${base}...${head}`), baseFiles);
+  const range = `${base}...${head}`;
+  const changed = protectedChanges(diff(range), baseFiles);
+  // Shown whatever git takes the file for: a binary one, or what an attribute says of it.
+  const shown = ["diff", "-U0", "-M", "--text", "--no-ext-diff", "--no-textconv", range, "--"];
+  const silencers = silencing(diff(range), changed, (paths) =>
+    git(["--literal-pathspecs", ...shown, ...paths]),
+  );
+  const changes = [...changed, ...silencers];
   const approval: Approval =
     changes.length > 0
       ? await readApproval(github, repo, pull, diff, isAncestor, changes)
       : { kind: "unlabeled" };
   const verdict = judge(
-    changes.map((change) => change.paths[0]),
+    changed.map((change) => change.paths[0]),
     approval,
+    silencers.map((change) => change.paths.at(-1) ?? ""),
   );
   if (verdict.removeLabel) await removeLabel(github, `/repos/${repo}/issues/${pull.number}`);
   return verdict;

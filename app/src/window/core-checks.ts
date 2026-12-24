@@ -1,26 +1,45 @@
-// What the window says of the checks that judge every change: the ones a finished ticket's change
-// loosens, and the ones switched off on GitHub, for which nothing merges by itself.
-import type { BoardTicket, ChecksOff } from "../../../engine/src/api.ts";
+// What the window says of the checks that judge every change: what a finished ticket's change does to
+// them, line by line, and the ones switched off on GitHub, for which nothing merges by itself.
+import type {
+  BoardTicket,
+  ChangedCheck,
+  ChecksOff,
+  EvidencePage,
+} from "../../../engine/src/api.ts";
 import { plainText } from "./core-names.ts";
 import { proofOf, type State } from "./core-state.ts";
-import type { LoosenedView } from "./view.ts";
+import type { ChecksView } from "./view.ts";
 
-/** The checks a ready ticket's change loosens, as its proof was read; null when it loosens none. */
-export function loosenedView(ticket: BoardTicket, state: State): LoosenedView | null {
-  const loosened = proofOf(state, ticket)?.page?.loosened;
-  if (loosened === undefined || loosened?.checks.length === 0) return null; // not read yet, or none
-  if (loosened === null) {
-    const intro = "iStack couldn't read from GitHub whether this change loosens a check.";
-    return { intro, rows: [], says: null };
+/** How many of a file's lines are shown before they fold. */
+const MOST_LINES = 12;
+
+function fileView({ file, facts, changes }: ChangedCheck): ChecksView["files"][number] {
+  const lines = changes.reduce((sum, one) => sum + one.lines, 0);
+  const fold = lines > MOST_LINES ? `Show its ${lines} changed lines` : null;
+  return { file, facts, fold, changes: changes.map(({ before, after }) => ({ before, after })) };
+}
+
+const ASKS = "Your tests-approved label on its pull request is your yes to all of it.";
+const UNSURE = "iStack couldn't check whether it changes others.";
+
+/** What a finished ticket's change does to the tests and checks, as its proof was read; null when it
+ * leaves them alone. */
+export function checksView(ticket: BoardTicket, state: State): ChecksView | null {
+  const page: EvidencePage | null | undefined = proofOf(state, ticket)?.page;
+  if (page?.checks === undefined) return null; // not read yet
+  if (page.checks === null) {
+    const intro = "iStack couldn't read from GitHub whether this change touches tests or checks.";
+    return { intro, files: [], says: null };
   }
-  const { checks, says } = loosened;
-  const it = checks.length > 1 ? `${checks.length} checks` : "a check";
+  const { files, all, says } = page.checks;
+  if (!files.length && all) return null;
+  const waits = ticket.category === "ready" && page.guard.state === "needs-label";
+  const these = files.length ? "Every line it changes in the tests and checks that judge it." : "";
+  const intro = [these, !all && UNSURE, waits && ASKS].filter(Boolean).join(" ");
   return {
-    intro: `This change loosens, or may loosen, ${it}. Look closely before you merge it.`,
-    rows: checks.map(({ check, file, before, after }) => ({
-      ...{ check, file, before: `Before: ${before}`, after: `After: ${after}` },
-    })),
-    says: says ? `Its agent says why: “${plainText(state, says)}”` : "Its agent doesn't say why.",
+    intro,
+    files: files.map(fileView),
+    says: says && `Its agent says: ${plainText(state, says)}`,
   };
 }
 
@@ -43,8 +62,9 @@ function offWords({ off, unread }: ChecksOff): string {
   return `${one} switched off on GitHub: ${named.join("; ")}${more}.${rest} Merging waits until ${back} back on.`;
 }
 
-/** What is switched off, while iStack may merge by itself; null while nothing is, as far as it knows. */
+/** What is switched off, while iStack may merge by itself; null while nothing is, as far as it knows.
+ * While reviews hold all merging, nobody asks GitHub, so what was last found may no longer be so. */
 export function checksOffWords({ autoMerge, board }: State): string | null {
-  if (autoMerge?.auto_merge !== "on" || !board?.checks_off) return null;
+  if (autoMerge?.auto_merge !== "on" || autoMerge.held || !board?.checks_off) return null;
   return offWords(board.checks_off);
 }

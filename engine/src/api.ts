@@ -338,18 +338,23 @@ export interface Gate {
 }
 
 /**
- * A check a PR loosens, or may: a limit that lets more through, a rule turned off, a check or a test that
- * is skipped or deleted, a comment that silences one. All of it is PR text made plain: text only.
+ * What a finished PR does to one file of the tests and checks that judge it, as its diff has it: no word
+ * on whether they got looser. All of it is PR text made plain: text only.
  */
-export interface LoosenedCheck {
-  /** Which, in plain words: "the code style check (maxAllowedComplexity)". */
-  check: string;
+export interface ChangedCheck {
   file: string;
-  /** A value, a line of the file, or words. */
-  before: string;
-  after: string;
-  /** What it does to the whole file, when the check goes with it. */
-  did?: "deletes" | "renames" | "changes the kind of" | "adds" | "changes";
+  /** What became of the file or a test in it, in sentences: "This file is gone." */
+  facts: string[];
+  /** Lines that changed together, whole: as they were, and as they are; "" for none. */
+  changes: { before: string; after: string; lines: number }[];
+}
+
+export interface ChecksChanged {
+  files: ChangedCheck[];
+  /** Nothing GitHub left out could make for more of them. */
+  all: boolean;
+  /** What its agent says of them, in quotation marks; null for nothing. */
+  says: string | null;
 }
 
 /**
@@ -388,11 +393,9 @@ export interface EvidencePage {
   criteria: CriterionEvidence[];
   /** The PR's "Test changes" section, as the worker wrote it. */
   testChanges: string;
-  /**
-   * The checks it loosens, and what its agent says of them (`says`: its own words, null for none).
-   * Null when GitHub couldn't say what the PR changes; left out by the done check alone.
-   */
-  loosened?: { checks: LoosenedCheck[]; says: string | null } | null;
+  /** What it does to the tests and checks that judge it. Null when GitHub couldn't say what the PR
+   * changes; left out by the done check alone. */
+  checks?: ChecksChanged | null;
   verdict: {
     verdict: string;
     reviewedHead: string;

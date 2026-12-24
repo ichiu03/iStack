@@ -19,9 +19,9 @@ import {
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { callCard } from "./call-parts.ts";
+import { CHECKS, checksBody } from "./checks-part.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { groupHeading } from "./group-parts.ts";
-import { LOOSENED, loosenedBody } from "./loosened-part.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
@@ -305,8 +305,8 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
   );
 }
 
-/** On finished work: what was done, and the checks it loosens. */
-const finishedParts = ({ finished, loosened }: TicketView): Child => [
+/** On finished work: what was done, and what it does to the tests and checks. */
+const finishedParts = ({ finished, checks }: TicketView): Child => [
   finished &&
     h(
       "div",
@@ -314,13 +314,8 @@ const finishedParts = ({ finished, loosened }: TicketView): Child => [
       h("h3", null, "What was done"),
       h("p", { "data-testid": IDS.finished }, finished),
     ),
-  loosened &&
-    h(
-      "div",
-      { class: "arc-because arc-loosened" },
-      h("h3", null, LOOSENED),
-      loosenedBody(loosened),
-    ),
+  checks &&
+    h("div", { class: "arc-because arc-checks" }, h("h3", null, CHECKS), checksBody(checks)),
 ];
 
 /** Long titles are set smaller, so they stay whole. The longest are long ones too. */

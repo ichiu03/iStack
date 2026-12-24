@@ -314,11 +314,13 @@ class Check {
     const groups = Object.values(
       Object.groupBy(tests, ({ one, why }) => JSON.stringify([one.file, why.own])),
     ) as Doubted[][];
-    for (const [i, group] of groups.entries()) {
+    let left = tests.length;
+    for (const group of groups) {
       const runs = group.map(({ one }) => one.test);
       const [{ one, why }] = group;
       const ask: Group = { file: one.file, tests: runs, testMs: patience(runs), own: why.own };
-      const tries = await broken.try(ask, groups.length - i);
+      const tries = await broken.try(ask, left);
+      left -= group.length;
       for (const { one, why } of group)
         this.#say(one.file, one.test.name, onBrokenCode(tries.get(one.test.name) ?? null, why));
     }

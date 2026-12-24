@@ -210,7 +210,7 @@ describe("the words", () => {
   it.each<[string, Partial<Tries>, boolean, string | null, string]>([
     ["a unit test out of tries", { stopped: "tries" }, false, null, "inconclusive"],
     ["a test of the whole app out of tries", { stopped: "tries" }, true, null, "apart"],
-    ["one there was no time for", { stopped: "time" }, false, null, "apart"],
+    ["one there was no time for", { stopped: "time" }, false, null, "inconclusive"],
     ["one that runs none of the code", { tried: 0 }, false, null, "apart"],
     ["one that names new code and never runs it", { tried: 0 }, false, "tax", "inconclusive"],
     ["one that notices nothing", {}, true, null, "failed"],

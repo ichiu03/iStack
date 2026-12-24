@@ -14,7 +14,8 @@ import type { Gh } from "../engine/src/gh.ts";
 import { startEngine } from "../engine/src/server.ts";
 import { FAKE_REPO } from "./github-fake.ts";
 import { Switches } from "./github-switches.ts";
-import { answer, BRANCH, openedWorld, PR, type WorldOptions } from "./review-world.ts";
+import { seededReview, seedInReview } from "./review-seed.ts";
+import { answer, BRANCH, openedWorld, PR, TICKET, type WorldOptions } from "./review-world.ts";
 
 export const MINUTE = 60_000;
 
@@ -184,6 +185,16 @@ export async function mergeWorld(
     /** The calls that asked GitHub for a merge. */
     asked: () => github.calls.filter(([noun, verb]) => noun === "pr" && verb === "merge"),
     row: () => w.inStore((store) => store.merge(FAKE_REPO, PR)),
+    /** One more ticket is ready to merge, its PR (`number + 100`) reviewed as the first one's was. */
+    readyToo: (number: number) =>
+      w.inStore((store) => {
+        const result = store.latestReview(FAKE_REPO, TICKET)?.result;
+        if (!result) throw new Error("the first one has no review yet");
+        seedInReview(store, FAKE_REPO, w.dir, number, `Ticket ${number}`);
+        const claim = seededReview(FAKE_REPO, number, w.github.head);
+        store.startReview({ ...claim, base: "main" }, 0);
+        store.endReview(claim, { result, comment: "posted", usd: 1, ended_at: claim.started_at });
+      }),
     state: () => w.ticket().state,
     /** Makes a report, as the user or the quitting app does. */
     catchUp: async (reason?: string) =>

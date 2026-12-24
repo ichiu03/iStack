@@ -9,8 +9,8 @@ import {
   type TicketView,
   type WhyView,
 } from "../window/view.ts";
+import { CHECKS, checksBody } from "./checks-part.ts";
 import { decisionLine } from "./decision-parts.ts";
-import { LOOSENED, loosenedBody } from "./loosened-part.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
@@ -181,7 +181,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       { class: "scroll" },
       ...top(ticket, act),
       written("What was done", IDS.finished, ticket.finished ?? null),
-      ticket.loosened && part(LOOSENED, loosenedBody(ticket.loosened)),
+      ticket.checks && part(CHECKS, checksBody(ticket.checks)),
       ticket.see && part(SEE, seeBody(ticket.see)),
       ticket.goal !== null &&
         part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),
