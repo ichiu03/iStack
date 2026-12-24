@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
+import { homeIs } from "../../test-support/home.ts";
 import {
   type MergeWorld,
   MINUTE,
@@ -138,58 +139,73 @@ describe("the report", FLOW, () => {
     expect(waiting?.not_merged).toMatch(/^Automatic reviews are off/);
   });
 
-  it("says what stopped, failed, waits for a yes and is going, with no raw names, paths or secrets", async () => {
-    await reviewed("off");
-    const token = `ghp_${"a".repeat(36)}`;
-    const log = join(homedir(), "work", "run.log");
-    const at = m.now().toISOString();
-    another(20, (store) => {
-      const from = { agent: null, model: null, effort: null, minutes: null, usd: null };
-      const reason = `claude-code/default failed; see ${log} and /private/tmp/x/y.log`;
-      store.setRoute(FAKE_REPO, 20, { ...from, reason, routed_at: at });
-      store.setState(FAKE_REPO, 20, "needs_user", m.now());
-    });
-    another(21, (store) => store.setState(FAKE_REPO, 21, "awaiting_approval", m.now()));
-    const reasons = [`claude-opus-5-5 couldn't write ${log}`, `push refused: ${token}`];
-    for (const [i, reason] of reasons.entries()) {
-      another(22 + i, (store) => {
-        for (const state of ["awaiting_approval", "approved", "running"] as const) {
-          store.setState(FAKE_REPO, 22 + i, state, m.now());
-        }
-        const [run] = store.attempts(FAKE_REPO, 22 + i);
-        if (!run) throw new Error("no run to copy");
-        const next = { ...run, attempt: 2, started_at: at };
-        store.startAttempt(next);
-        const end = {
-          ended_at: m.now().toISOString(),
-          outcome: "failed" as const,
-          pr: null,
-          usd: 2,
-        };
-        store.endAttempt(next, { ...end, reason });
+  it.each([
+    ["", homedir()],
+    [", in a home folder with a space in its name", "/Users/Ann Lee"],
+  ])(
+    "says what stopped, failed, waits for a yes and is going, with no raw names, paths or secrets%s",
+    async (_, home) => {
+      await reviewed("off");
+      homeIs(home);
+      const token = `ghp_${"a".repeat(36)}`;
+      const log = join(homedir(), "work", "run.log");
+      const at = m.now().toISOString();
+      another(20, (store) => {
+        const from = { agent: null, model: null, effort: null, minutes: null, usd: null };
+        const reason = `claude-code/default failed; see ${log} and /private/tmp/x/y.log`;
+        store.setRoute(FAKE_REPO, 20, { ...from, reason, routed_at: at });
+        store.setState(FAKE_REPO, 20, "needs_user", m.now());
       });
-    }
+      another(21, (store) => store.setState(FAKE_REPO, 21, "awaiting_approval", m.now()));
+      const reasons = [`claude-opus-5-5 couldn't write ${log}`, `push refused: ${token}`];
+      for (const [i, reason] of reasons.entries()) {
+        another(22 + i, (store) => {
+          for (const state of ["awaiting_approval", "approved", "running"] as const) {
+            store.setState(FAKE_REPO, 22 + i, state, m.now());
+          }
+          const [run] = store.attempts(FAKE_REPO, 22 + i);
+          if (!run) throw new Error("no run to copy");
+          const next = { ...run, attempt: 2, started_at: at };
+          store.startAttempt(next);
+          const end = {
+            ended_at: m.now().toISOString(),
+            outcome: "failed" as const,
+            pr: null,
+            usd: 2,
+          };
+          store.endAttempt(next, { ...end, reason });
+        });
+      }
 
-    const report = await m.catchUp();
-    const of = <T extends { number: number }>(list: T[], number: number) =>
-      list.filter((one) => one.number === number);
-    const broke = "Opus 5.5 failed; see a local file and a local file";
-    expect(of(report.waiting, 20)).toMatchObject([
-      { for: "stopped", why: broke, not_merged: null },
-    ]);
-    expect(of(report.waiting, 21)).toMatchObject([{ for: "yes", not_merged: null }]);
-    expect(report.stuck.map(({ number, why, doing }) => [number, why, doing])).toEqual([
-      [22, "Opus 5.5: Opus 5.5 couldn't write a local file", "A run is going."],
-      [23, "(hidden: it holds what looks like a GitHub token)", "A run is going."],
-    ]);
-    expect(report.summary).toBe(
-      "3 wait for you (1 finished, 1 stopped, 1 for your yes); 2 got stuck; $11.00 spent.",
-    );
-    const said = JSON.stringify(report);
-    for (const raw of ["claude-code", "claude-opus", token, homedir(), "/private/", m.w.dir]) {
-      expect(said).not.toContain(raw);
-    }
-  });
+      const report = await m.catchUp();
+      const of = <T extends { number: number }>(list: T[], number: number) =>
+        list.filter((one) => one.number === number);
+      const broke = "Opus 5.5 failed; see a local file and a local file";
+      expect(of(report.waiting, 20)).toMatchObject([
+        { for: "stopped", why: broke, not_merged: null },
+      ]);
+      expect(of(report.waiting, 21)).toMatchObject([{ for: "yes", not_merged: null }]);
+      expect(report.stuck.map(({ number, why, doing }) => [number, why, doing])).toEqual([
+        [22, "Opus 5.5: Opus 5.5 couldn't write a local file", "A run is going."],
+        [23, "(hidden: it holds what looks like a GitHub token)", "A run is going."],
+      ]);
+      expect(report.summary).toBe(
+        "3 wait for you (1 finished, 1 stopped, 1 for your yes); 2 got stuck; $11.00 spent.",
+      );
+      const said = JSON.stringify(report);
+      for (const raw of [
+        "claude-code",
+        "claude-opus",
+        token,
+        homedir(),
+        "Lee",
+        "/private/",
+        m.w.dir,
+      ]) {
+        expect(said).not.toContain(raw);
+      }
+    },
+  );
 });
 
 it("a store from before it keeps what each ticket had come to", async () => {

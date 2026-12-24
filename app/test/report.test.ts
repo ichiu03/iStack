@@ -18,7 +18,11 @@ const about = (number: number, more: object = {}) => ({
 const waits = (number: number, what: string, more: object = {}) =>
   about(number, {
     ...{ for: what, what: `What ${number}.`, goal: null, todo: `Do ${number}.`, risk: "low" },
-    ...{ recommended: { pick: "Do it.", why: `Because ${number}.` }, said: null },
+    ...{
+      recommended: { pick: "Do it.", why: `Because ${number}.` },
+      said: null,
+      reviewer_said: null,
+    },
     ...{ why: `Why ${number}`, notes: [], not_merged: null },
     ...more,
   });
@@ -73,7 +77,9 @@ const FULL = report("full", {
     }),
   ],
   stuck: [about(5, { why: "Opus 5.5: it crashed", said: "No file.", doing: "A run is going." })],
-  sent_back: [about(7, { why: "The review asked for 1 fix.", said: null, doing: "In line." })],
+  sent_back: [
+    about(7, { why: "The review asked for 1 fix.", reviewer_said: "Say yes.", doing: "In line." }),
+  ],
   working: [about(6, { model: "Opus 5.5", doing: "A run is going." })],
 });
 
@@ -92,7 +98,7 @@ it("is read from what waits down to the money, without empty groups", () => {
     [
       ["Its checks passed.", null, [NEXT]],
       ["Opus 5.5: it crashed", "The agent's own words: “No file.”", ["Now: A run is going."]],
-      ["The review asked for 1 fix.", null, ["Now: In line."]],
+      ["The review asked for 1 fix.", "The reviewer's own words: “Say yes.”", ["Now: In line."]],
     ],
   );
   expect([summary, spent]).toEqual([

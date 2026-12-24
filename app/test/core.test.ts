@@ -48,7 +48,16 @@ function reportOn(number: number): CatchUp {
     ...{ summary: "1 waits for you.", stale: null, merged: [], shipped: [], ready: [] },
     ...{ stuck: [], sent_back: [], working: [] },
     waiting: [
-      { ...waits, ...about, goal: null, said: null, risk: "low", notes: [], not_merged: null },
+      {
+        ...waits,
+        ...about,
+        goal: null,
+        said: null,
+        reviewer_said: null,
+        risk: "low",
+        notes: [],
+        not_merged: null,
+      },
     ],
     spent: { usd: 0, by: { plan: 0, money: 0, unknown: 0 }, today_usd: 0, daily_limit_usd: null },
   } as unknown as CatchUp;

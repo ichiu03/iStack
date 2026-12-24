@@ -2,7 +2,7 @@
 // row has only the state it is in now), and `catch_ups`, every report made. See
 // docs/architecture.md, "Catch-up report".
 import type { DatabaseSync } from "node:sqlite";
-import type { CatchUp, PaidBy, TicketKey, TicketState } from "../api.ts";
+import type { CatchUp, TicketKey, TicketState } from "../api.ts";
 import type { ReviewResult } from "../review/result.ts";
 
 /** In migration 8. Tickets from before it get one move, to the state they are in. */
@@ -28,22 +28,33 @@ export interface Move extends TicketKey {
   at: string;
 }
 
-/** Dollars by what they are. */
-export type Paid = Record<PaidBy, number>;
-
-/** When a report was made, and what the repo's runs and reviews had come to by then. */
-export interface Made {
-  made_at: string;
-  spent: number;
-  /** `spent` by what it was; null in a report from before that was kept. */
-  paid: Paid | null;
-}
-
 /** What one agent's runs, or one reviewer's reviews, have come to. */
 export interface Payer {
   kind: "run" | "review";
   name: string;
   usd: number;
+}
+
+/** What the store held as a report was made, which a later look at it is compared to. */
+export interface Basis {
+  /** What the repo's runs and reviews had come to, by who spent it. */
+  payers: Payer[];
+  /** Where the board had each ticket (`stands`, catch-up.ts). */
+  stood: string;
+}
+
+/** Whose a ticket's next step was: the user's (`waits`), or iStack's, which merges it (`ready`). */
+export type Whose = "waits" | "ready";
+
+/** When a report was made, and what it goes on from. */
+export interface Made {
+  made_at: string;
+  /** What the repo's runs and reviews had come to by then. */
+  spent: number;
+  /** Null for a report from before this was kept. */
+  basis: Basis | null;
+  /** The tickets it told of as waiting, or as ready. */
+  told: Map<number, Whose>;
 }
 
 /** A PR its review or CI sent back for fixes. */
@@ -58,7 +69,13 @@ const FORMAT = 2;
 
 interface Kept extends CatchUp {
   format: typeof FORMAT;
-  paid: Paid;
+  basis: Basis;
+}
+
+/** What a report of any shape says of whose step is next: the first one flagged those iStack merges. */
+interface Lists {
+  waiting?: { number: number; merging?: boolean }[];
+  ready?: { number: number }[];
 }
 
 /** The lists the first form had, empty: an iStack from before this one draws a report by them. */
@@ -80,7 +97,7 @@ export interface CatchUpStore {
   caughtUp(repo: string): Made | undefined;
   /** The same of the last report made, seen or not. */
   lastMade(repo: string): Made | undefined;
-  keepCatchUp(repo: string, report: CatchUp, paid: Paid): void;
+  keepCatchUp(repo: string, report: CatchUp, basis: Basis): void;
   /** Notes that the user has seen a report; false when there is none of that id. */
   seeCatchUp(repo: string, id: string, at: string): boolean;
 }
@@ -130,7 +147,12 @@ export function catchUpStore(db: DatabaseSync): CatchUpStore {
   const asMade = (row: unknown): Made | undefined => {
     if (!row) return undefined;
     const { report, ...when } = row as Pick<Made, "made_at" | "spent"> & { report: string };
-    return { ...when, paid: read(report)?.paid ?? null };
+    const { waiting = [], ready = [] } = JSON.parse(report) as Lists;
+    const told = new Map<number, Whose>([
+      ...waiting.map((one) => [one.number, one.merging ? "ready" : "waits"] as const),
+      ...ready.map((one) => [one.number, "ready"] as const),
+    ]);
+    return { ...when, basis: read(report)?.basis ?? null, told };
   };
   return {
     noteMove: ({ repo, number, state, at }) => note.run({ repo, number, state, at }),
@@ -147,17 +169,17 @@ export function catchUpStore(db: DatabaseSync): CatchUpStore {
       const row = last.get({ repo }) as { report: string; seen_at: string | null } | undefined;
       const kept = row && read(row.report);
       if (!kept) return undefined;
-      const { format, paid, ...report } = kept;
+      const { format, basis, ...report } = kept;
       for (const list of Object.keys(BEFORE)) delete (report as Record<string, unknown>)[list];
       return { ...report, seen: row.seen_at !== null };
     },
     caughtUp: (repo) => asMade(seen.get({ repo })),
     lastMade: (repo) => asMade(made.get({ repo })),
-    keepCatchUp: (repo, report, paid) =>
+    keepCatchUp: (repo, report, basis) =>
       keep.run({
         ...{ id: report.id, repo, made_at: report.made_at },
-        spent: paid.plan + paid.money + paid.unknown,
-        report: JSON.stringify({ ...BEFORE, ...report, format: FORMAT, paid } satisfies Kept),
+        spent: basis.payers.reduce((all, { usd }) => all + usd, 0),
+        report: JSON.stringify({ ...BEFORE, ...report, format: FORMAT, basis } satisfies Kept),
       }),
     seeCatchUp: (repo, id, at) => Number(see.run({ repo, id, at }).changes) === 1,
   };

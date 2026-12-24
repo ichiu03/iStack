@@ -1303,17 +1303,23 @@ process calls the engine.
   https://github.com/cursor/plugins/tree/main/pstack/skills/ketchup
 - The pick is plain rules over facts the engine has (`catch-up-picks.ts`), each naming its fact. With
   no good basis `pick` is null and `why` says so: a PR GitHub couldn't be read for, a high-risk first
-  yes, changed tests, a reason no rule knows. `STOPPED` matches reasons as `route.ts`, `verdict.ts`
+  yes, changed tests, a reason no rule knows. A finished PR goes by its real risk and by whether it can
+  be undone (`Readiness`): one that can't is never "Merge it.", a high-risk one is to be tried first, and
+  one that waits for the user for any reason but those two gets no pick. `STOPPED` matches reasons as `route.ts`, `verdict.ts`
   and the rest write them: a new reason there needs a rule here, or it gets no pick.
 - Each ticket is in one list, once (`place`): shipped; else what waits; else `ready` (it passed, and
   iStack merges it next); else its last setback since, a failed run (`stuck`) or a `fix` verdict
   (`sent_back`), with where it is now; else `working`. So a ticket that failed and waits for another
   yes is only in `waiting`, and one that failed twice is one entry.
 - An agent's own reason (`said`) is the first sentences of its final message in the run's log. The
-  board's sentence for the failure stands beside it.
+  board's sentence for the failure stands beside it. What a reviewer said of a PR it sent back or
+  blocked is apart too (`reviewer_said`), so neither ever speaks as iStack.
 - Dollars are split by what they are (`PaidBy`): a run's by its agent's `cost_kind:` in `agents.yaml`
   (`plan_share` is plan usage, `real_money` a charge, anything else unknown), Claude's reviews as plan
-  usage, another reviewer's as unknown. A report from before the split counts as plan usage.
+  usage, another reviewer's as unknown. The total is what has been spent in all less what had been at
+  the last seen report; the split is each payer's own difference (`Basis.payers`), so a changed
+  `cost_kind` or settings that can't be read never count old spending again. After a seen report from
+  before the split, that once is all unknown.
 - `catchUp(source, reason)` makes and keeps one with no window or server: the engine's `Runner` has all
   a `source` needs but the repo. A night's run is to call it with `night_end`, which HTTP refuses.
 - In the window it is "What you missed", behind its own button in the bar. Opening it shows an unread
@@ -1321,7 +1327,9 @@ process calls the engine.
   same report is still there on the way back, for 5 minutes and until the user acts on a ticket. A
   report never changes, so what waited in it is checked against the board: a ticket that has moved on
   says where to. An unread one may be from as the app quit, before all of a night, so opening it asks
-  first whether it is `behind` (`GET /catch-up`), and has a new one made if so. A report on show is
+  first whether it is `behind` (`GET /catch-up`), and has a new one made if so: something happened, the
+  board has a ticket elsewhere or another reason not to merge it (`stands`), it was made without GitHub
+  or the settings, or it is over 10 minutes old, as only a new one asks GitHub. A report on show is
   marked as seen, once. The window reads the last one at its start and after the panel's own actions,
   and never polls for it; an unread one with news gives the button a "New" mark and is offered by the
   notice, after any problem.
@@ -1337,7 +1345,9 @@ process calls the engine.
   `POST /catch-up/seen {id}` notes that the user has seen it.
 - It covers the time since the last report the user has *seen*: an unread one's news is told again. A
   `session_end` or `night_end` report doesn't replace an unread one when nothing has happened since
-  that was made: no ticket moved, no run ended, reviews didn't pause and nothing was spent.
+  that was made (no ticket moved or stands elsewhere, no run ended, reviews didn't pause and nothing was
+  spent) and the new one, if GitHub could be read, asks the same of the user. A PR that becomes finished
+  is news though its ticket doesn't move.
 - What happened comes from `moves` (migration 8: every change of a ticket's state, written by
   `setState`; a ticket from before has one, to the state it was in) and the attempts that ended. A
   merge is iStack's when `merges` has what it went by, kept from the moment it merged. The dollars are

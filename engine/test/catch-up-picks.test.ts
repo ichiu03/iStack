@@ -1,13 +1,16 @@
 // What iStack recommends about each thing that waits (engine/src/conductor/catch-up-picks.ts): plain
 // rules, each going by a fact it names, and none where nothing speaks for one answer.
 import { describe, expect, it } from "vitest";
-import type { BoardTicket, CatchUpWaiting, RunOutcome } from "../src/api.ts";
+import type { BoardTicket, CatchUpWaiting, GithubStatus, RunOutcome } from "../src/api.ts";
 import {
   byUrgency,
   checkPick,
+  type Finished,
   type Known,
+  labelPick,
   resumePick,
   ticketPick,
+  todoFor,
 } from "../src/conductor/catch-up-picks.ts";
 import type { Readiness } from "../src/conductor/merges.ts";
 
@@ -110,21 +113,56 @@ describe("one that stopped", () => {
 
 describe("a finished pull request", () => {
   const PASSED = "Its checks and its review passed.";
-  const live = (page: object = {}, why: string | null = null) =>
+  const live = (page: object = {}, why: string | null = null, more: object = {}) =>
     ({
-      ...{ base: "main", state: "OPEN", label: false, why },
+      ...{ base: "main", state: "OPEN", label: false, why, recheck: false },
+      ...{ risk: { level: "low", raised: null }, one_way: null, ...more },
       page: {
         ...{ done: true, ci: { state: "success" }, verdict: { current: true }, reasons: [] },
         ...{ criteria: [{ status: "proven" }], ...page },
       },
     }) as unknown as Readiness;
+  const pickOf = (now: Readiness | undefined, more: Partial<Finished> = {}) =>
+    checkPick({ now, passed: PASSED, one_way: now?.one_way ?? null, merges: false, ...more });
+  const risk = (level: string | null, raised: string | null = null) => ({
+    risk: { level, raised },
+  });
 
   it("is to be merged when it all passed and it isn't high risk", () => {
-    expect(checkPick(live(), PASSED, "medium")).toEqual({ pick: "Merge it.", why: PASSED });
-    const waits = live({}, "this is a high-risk ticket, so it waits for you");
-    expect(checkPick(waits, PASSED, "high")).toEqual({
-      ...{ pick: "Try it, then merge it.", why: expect.stringContaining("It is high risk") },
+    expect(pickOf(live({}, null, risk("medium")))).toEqual({ pick: "Merge it.", why: PASSED });
+    const raised = "it changes AGENTS.md, which is medium risk though its ticket says low";
+    expect(pickOf(live({}, null, risk("medium", raised)))).toEqual({
+      ...{ pick: "Merge it.", why: `${PASSED} I${raised.slice(1)}.` },
     });
+  });
+
+  it.each([
+    [risk("high"), "it is high risk", "It is high risk, so see it work first."],
+    [risk("high", "it changes ci.yml"), "it changes ci.yml", "It changes ci.yml, so see it work"],
+    [risk(null), "its ticket has no risk label iStack knows", "It is of unknown risk, so see it"],
+  ])("is to be tried first with a risk that is the user's to take: %j", (more, call, why) => {
+    expect(pickOf(live({}, `${call}, so it waits for you`, more))).toEqual({
+      ...{ pick: "Try it, then merge it.", why: expect.stringContaining(why) },
+    });
+  });
+
+  it("is never to be merged when that can't be undone, whatever else speaks for it", () => {
+    const one_way = "its pull request says so";
+    const call = `it can't be undone (${one_way}), so it waits for you`;
+    for (const page of [{}, { criteria: [{ status: "unproven" }] }]) {
+      expect(pickOf(live(page, call, { one_way }))).toEqual({
+        ...{ pick: null, why: expect.stringContaining(`it can't be undone (${one_way})`) },
+      });
+    }
+    expect(pickOf(undefined, { one_way }).why).toContain(`It can't be undone (${one_way}).`);
+    expect(labelPick(one_way)).toEqual({ pick: null, why: expect.stringContaining(one_way) });
+  });
+
+  it.each([
+    "it changes more files than GitHub lists, so it waits for you",
+    "its review is from before iStack kept which branch a review was for, so it waits for you",
+  ])("has no recommendation when it waits for something no rule weighs: %s", (why) => {
+    expect(pickOf(live({}, why))).toEqual({ pick: null, why: `I${why.slice(1)}.` });
   });
 
   it.each([
@@ -132,20 +170,45 @@ describe("a finished pull request", () => {
     ["it is a draft", live({}, "it is a draft"), "It is a draft."],
     ["it isn't done", live({ done: false, reasons: ["no ticket"] }), "No ticket."],
   ])("isn't to be merged when %s", (_, now, why) => {
-    expect(checkPick(now, PASSED, "low")).toEqual({ pick: "Don't merge it yet.", why });
+    expect(pickOf(now)).toEqual({ pick: "Don't merge it yet.", why });
   });
 
   it("is to be looked at first where something isn't proven", () => {
     const now = live({ criteria: [{ status: "unproven" }] });
-    expect(checkPick(now, PASSED, "low").pick).toBe("Look at what isn't proven, then merge it.");
+    expect(pickOf(now).pick).toBe("Look at what isn't proven, then merge it.");
   });
 
   it("has no recommendation when GitHub couldn't be read, or nobody reviewed it", () => {
-    expect(checkPick(undefined, PASSED, "low")).toEqual({
+    expect(pickOf(undefined)).toEqual({
       ...{ pick: null, why: expect.stringContaining("GitHub couldn't be read") },
     });
-    expect(checkPick(live({ verdict: null }), PASSED, "low")).toEqual({
+    expect(pickOf(live({ verdict: null }))).toEqual({
       ...{ pick: null, why: expect.stringContaining("Nobody has reviewed it") },
+    });
+  });
+});
+
+describe("a ticket that is no longer open work on GitHub", () => {
+  const gone = (what: "yes" | "stopped", github: GithubStatus) => ({
+    ...ticketPick(what, ticket({ github }), known({ withdrawn: "its ticket was closed" }), null),
+    todo: todoFor(what, github),
+  });
+
+  it("is put away by itself only while it waits for a yes", () => {
+    expect(gone("yes", "closed").why).toMatch(/iStack puts it away at its next look/);
+    const stopped = gone("stopped", "closed");
+    expect(stopped.pick).toBe("Leave it.");
+    expect(stopped.why).not.toMatch(/puts it away/);
+    expect(stopped.why).toMatch(
+      /stays in this list\. To go on with it, reopen its issue on GitHub/,
+    );
+  });
+
+  it("says what the user can do, which isn't to try it again as it is", () => {
+    expect(gone("stopped", "closed").todo).toMatch(/^Leave it, or reopen its issue on GitHub/);
+    expect(gone("stopped", "unlabelled").todo).toMatch(/put its status:triage label back/);
+    expect(gone("stopped", "gone")).toMatchObject({
+      ...{ todo: "Leave it.", why: expect.stringMatching(/stays in this list\.$/) },
     });
   });
 });

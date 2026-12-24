@@ -1,14 +1,14 @@
 // The catch-up of a night away (engine/src/conductor/catch-up.ts): what waits first, each ticket in
 // one place, what got stuck in the agent's own words, what was sent back, what it cost, across midnight
 // and a restart, and with no window or server at all. Over test-support/merge-world.ts.
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
 import { seedFailedRun, seedInReview, seedSentBack } from "../../test-support/review-seed.ts";
-import { answer, TICKET } from "../../test-support/review-world.ts";
+import { answer, PR, switchReviews, TICKET } from "../../test-support/review-world.ts";
 import {
   type CatchUp,
   type CatchUpAnswer,
@@ -129,10 +129,21 @@ describe("a busy night", FLOW, () => {
     expect(sent_back).toMatchObject([
       {
         ...{ number: 20, doing: "A run is going.", said: null },
-        why: "Review asked for fixes: 1 major. The date is a day off.",
+        // What a reviewer says is never in iStack's own sentence.
+        ...{ why: "Review asked for fixes: 1 major.", reviewer_said: "The date is a day off." },
       },
     ]);
     expect(stuck).toEqual([]);
+  });
+
+  it("keeps a review that blocked a PR to the reviewer's own words too", async () => {
+    m = await mergeWorld([answer("block", ["blocker"])]);
+    await m.w.review();
+    const [waiting] = (await m.catchUp()).waiting;
+    expect(waiting).toMatchObject({
+      ...{ for: "stopped", why: `the review of PR #${PR} was blocked` },
+      ...{ reviewer_said: "The fake says block.", said: null },
+    });
   });
 
   it("asks for a yes to the fixes of one sent back, once, with what they are", async () => {
@@ -200,6 +211,143 @@ describe("what it cost", FLOW, () => {
     expect((await m.catchUp()).spent).toMatchObject({
       ...{ usd: 4, by: { plan: 4, money: 0, unknown: 0 } },
     });
+  });
+});
+
+describe("what was spent since the last report the user has seen", FLOW, () => {
+  /** $153 of it before, all told, and seen. */
+  async function before() {
+    m = await mergeWorld();
+    await m.w.review(); // $3
+    another(20, "awaiting_approval", "approved", "running"); // $1
+    await failRun(20, "it broke", "", 149);
+    const first = await m.catchUp();
+    expect(first.spent.usd).toBe(153);
+    await m.see(first);
+    m.pass(MINUTE);
+  }
+  const spent = async () => {
+    const { usd, by } = (await m.catchUp()).spent;
+    return { usd, ...by };
+  };
+
+  it.each([
+    [
+      "when an agent's cost_kind has changed since",
+      (text: string) => text.replace(/cost_kind: plan_share/, "cost_kind: real_money"),
+      { money: 1, unknown: 0 },
+    ],
+    [
+      "of no known kind, when the settings can't be read",
+      () => "agents: nonsense\n",
+      { money: 0, unknown: 1 },
+    ],
+  ])("is only that, %s", async (_, change, by) => {
+    await before();
+    const registry = m.w.file("agents.yaml");
+    await writeFile(registry, change(await readFile(registry, "utf8")));
+    await failRun(20, "it broke", "", 1);
+    expect(await spent()).toEqual({ usd: 1, plan: 0, ...by });
+  });
+
+  it("is only that, of no known kind, after a report in an older iStack's form", async () => {
+    await before();
+    const db = new DatabaseSync(m.w.file("conductor.db"));
+    db.prepare("UPDATE catch_ups SET report = ?").run(
+      JSON.stringify({ id: "old", waiting: [], stopped: [], failed: [] }),
+    );
+    db.close();
+    await failRun(20, "it broke", "", 1);
+    expect(await spent()).toEqual({ usd: 1, plan: 0, money: 0, unknown: 1 });
+  });
+
+  it("is a run's later part when it was going as that one was made", async () => {
+    m = await mergeWorld();
+    another(20, "awaiting_approval", "approved", "running");
+    const key = { repo: FAKE_REPO, number: 20, attempt: 2 };
+    m.w.inStore((store) => {
+      const [run] = store.attempts(FAKE_REPO, 20);
+      if (!run) throw new Error("no run to copy");
+      store.startAttempt({ ...run, attempt: 2, started_at: m.now().toISOString() });
+      store.setAttemptUsd(key, 5);
+    });
+    await m.see(await m.catchUp());
+    m.pass(MINUTE);
+    const end = { outcome: "failed", reason: "it broke", pr: null, usd: 7 } as const;
+    m.w.inStore((store) => store.endAttempt(key, { ...end, ended_at: m.now().toISOString() }));
+    expect(await spent()).toEqual({ usd: 2, plan: 2, money: 0, unknown: 0 });
+  });
+});
+
+describe("an unread report", FLOW, () => {
+  const behind = async () =>
+    ((await m.ask("GET", ROUTES.catchUp)).body as CatchUpAnswer).behind ?? false;
+
+  it("is behind once a PR is finished, which is news though no ticket moved", async () => {
+    m = await mergeWorld([], { registry: (text) => switchReviews(text, false) });
+    m.w.github.ci = "pending";
+    await m.w.review();
+    await m.see(await m.catchUp());
+    m.pass(MINUTE);
+    const evening = await m.catchUp("session_end");
+    expect(evening).toMatchObject({ empty: true, waiting: [] });
+    expect(await behind()).toBe(false);
+    m.w.github.ci = "green";
+    await m.w.review();
+    expect(await behind()).toBe(true);
+    const night = await catchUp(source(), "night_end");
+    expect(night).toMatchObject({ empty: false, waiting: [{ number: TICKET, for: "check" }] });
+    expect(night.summary).toMatch(/^1 waits for you \(1 finished\);/);
+    await m.see(night);
+    m.pass(MINUTE);
+    expect(await m.catchUp()).toMatchObject({ empty: true, waiting: [{ number: TICKET }] });
+  });
+
+  it("is behind when it was made without GitHub, until one is made with it", async () => {
+    m = await mergeWorld();
+    await m.w.review();
+    m.offline();
+    const evening = await m.catchUp("session_end");
+    expect(evening.stale).not.toBeNull();
+    expect(await behind()).toBe(true);
+    m.pass(MINUTE);
+    expect(await catchUp(source(), "night_end")).toEqual(evening); // it would know no better
+    m.online();
+    const night = await catchUp(source(), "night_end");
+    expect(night).toMatchObject({ stale: null, waiting: [{ recommended: { pick: "Merge it." } }] });
+    expect(await behind()).toBe(false);
+  });
+
+  it("is behind once a PR it called ready has gained conflicts", async () => {
+    m = await mergeWorld();
+    await m.w.review();
+    await m.set("on");
+    const evening = await m.catchUp("session_end");
+    expect(evening).toMatchObject({ waiting: [], ready: [{ number: TICKET }] });
+    expect(await behind()).toBe(false);
+    m.w.github.pr.mergeable = "CONFLICTING";
+    // A night's end asks GitHub itself, also before the engine has looked at merging it.
+    const night = await catchUp(source(), "night_end");
+    expect(night).toMatchObject({
+      ready: [],
+      waiting: [{ number: TICKET, recommended: { pick: "Don't merge it yet." } }],
+    });
+    m.w.github.pr.mergeable = "MERGEABLE";
+    expect((await m.catchUp()).waiting).toEqual([]);
+    m.w.github.pr.mergeable = "CONFLICTING";
+    await m.merges.poll();
+    expect(await behind()).toBe(true);
+  });
+
+  it("is behind once it is some minutes old: GitHub may show what no record here does", async () => {
+    m = await mergeWorld();
+    await m.w.review();
+    await m.set("off");
+    await m.catchUp("session_end");
+    m.pass(9 * MINUTE);
+    expect(await behind()).toBe(false);
+    m.pass(2 * MINUTE);
+    expect(await behind()).toBe(true);
   });
 });
 

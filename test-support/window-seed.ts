@@ -11,7 +11,7 @@ export function seedReady(repo: string, number: number, head: string, title: str
   return (store, dir) => {
     const at = SEEDED_AT.toISOString();
     seedInReview(store, repo, dir, number, title);
-    const review = seededReview(repo, number, head);
+    const review = { ...seededReview(repo, number, head), base: "main" };
     const result: ReviewResult = {
       ...{ verdict: "ship", findings: [], criteria: [], summary: "Fine.", reviewedHead: head },
       ...{ adapter: "claude", model: "m", costUsd: 1, minutes: 1 },

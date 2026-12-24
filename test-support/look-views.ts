@@ -278,6 +278,7 @@ const GROUPS: ReportGroup[] = [
     entries: [
       missed(6, "Remember the last list", {
         ...{ tag: "Dec 21, 8:40 PM", why: "The review asked for 1 fix." },
+        said: "The reviewer's own words: “The list is forgotten when the app quits.”",
         notes: ["Now: A run is going."],
       }),
     ],

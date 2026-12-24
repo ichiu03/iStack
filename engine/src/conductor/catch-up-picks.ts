@@ -2,8 +2,10 @@
 // over what the engine already knows, no model. Each rule names the fact it goes by. Where nothing
 // known speaks for one answer, there is no pick, and it says so. See docs/architecture.md, "Catch-up
 // report".
-import type { BoardTicket, CatchUpPick, CatchUpWaiting } from "../api.ts";
+import type { BoardTicket, CatchUpPick, CatchUpWaiting, GithubStatus } from "../api.ts";
+import { settlesItself } from "./clashes.ts";
 import type { Readiness } from "./merges.ts";
+import { TRIAGE_LABEL } from "./sync.ts";
 
 /** What the rules go by. */
 export interface Known {
@@ -35,9 +37,24 @@ const times = (n: number) => ["", "once", "twice"][n] ?? `${n} times`;
 const sentence = (text: string) =>
   `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?…]$/.test(text) ? "" : "."}`;
 
-/** Why a ticket that is no longer open work is left alone: a yes to it would be refused. */
-const leave = (why: string) =>
-  pick("Leave it.", `${sentence(why)} iStack puts it away at its next look at GitHub.`);
+/** What on GitHub makes a ticket open work again; null when nothing can. */
+const REOPEN: Record<GithubStatus, string | null> = {
+  ...{ open: null, gone: null, closed: "reopen its issue on GitHub" },
+  unlabelled: `put its ${TRIAGE_LABEL} label back on GitHub`,
+};
+
+/**
+ * Why a ticket that is no longer open work is left alone: a yes to it would be refused. Only one that
+ * waits for a yes is put away by itself (route.ts, `settle`); one that is with the user stays there.
+ */
+function leave(why: string, { github }: BoardTicket, waitsForYes: boolean): CatchUpPick {
+  const reopen = REOPEN[github];
+  const next = waitsForYes
+    ? "iStack puts it away at its next look at GitHub."
+    : "iStack does nothing more with it, but it stays in this list.";
+  const goOn = reopen && !waitsForYes ? ` To go on with it, ${reopen}, then try again.` : "";
+  return pick("Leave it.", `${sentence(why)} ${next}${goOn}`);
+}
 
 /** A first yes: by what the ticket says of itself. */
 function start({ brief }: BoardTicket, { risk }: Known): CatchUpPick {
@@ -152,42 +169,81 @@ export function resumePick(paused: string): CatchUpPick {
   return pick("Resume them.", "Until then nothing is reviewed, or merged by itself.");
 }
 
-/** Why a PR isn't merged that is only the user's to decide, not something in the way of a merge. */
-const YOURS = /, so it waits for you$/;
+const FOR_YOU = ", so it waits for you";
 
-/** What keeps a finished PR from being merged by anyone, as GitHub shows it now; else null. */
-function inTheWay({ page, why }: Readiness): string | null {
-  if (!page.done) return sentence(page.reasons.join("; "));
-  return why && !YOURS.test(why) ? sentence(why) : null;
+/** Whether all that holds a PR back is that its risk, or that it can't be undone, is the user's call. */
+function onlyTheirs({ why, risk, one_way }: Readiness): boolean {
+  const calls = [undone(one_way), risk.raised, HIGH, "its ticket has no risk label iStack knows"];
+  return calls.some((call) => call && why === `${call}${FOR_YOU}`);
 }
 
-/** A finished PR: by what GitHub shows of it now. `passed` says how it was checked. */
-export function checkPick(
-  now: Readiness | undefined,
-  passed: string,
-  risk: string | null,
-): CatchUpPick {
-  if (!now) {
-    return none("GitHub couldn't be read, so iStack can't say whether it still passes.");
-  }
-  const { page } = now;
+const HIGH = "it is high risk";
+const undone = (one_way: string | null) => one_way && `it can't be undone (${one_way})`;
+
+/** The pick for a PR that clashes with another while iStack doesn't merge, so won't sort it out. */
+function clash({ why, recheck }: Readiness): CatchUpPick {
+  const what = sentence((why ?? "").replace(/, so [^,]*$/, ""));
+  const first = recheck
+    ? "Update its branch on GitHub first, so that it is checked with them."
+    : "Merge that one first.";
+  return pick(NOT_YET, `${what} ${first}`);
+}
+
+/** The pick for a finished PR that something besides its risk holds back, as GitHub shows it; or null. */
+function heldBack(now: Readiness, merges: boolean): CatchUpPick | null {
+  const { page, why } = now;
   if (page.ci.state === "failure") return pick(NOT_YET, "CI failed.");
   if (!page.verdict?.current) {
     return none("Nobody has reviewed it, so nothing iStack knows speaks for merging it.");
   }
-  const holds = inTheWay(now);
-  if (holds) return pick(NOT_YET, holds);
-  if (page.criteria.some((one) => one.status !== "proven")) return pick(LOOK_FIRST, passed);
-  if (risk === "low" || risk === "medium") return pick("Merge it.", passed);
-  return pick(
-    TRY_FIRST,
-    `${passed} It is ${risk === "high" ? "high" : "of unknown"} risk, so see it work first.`,
-  );
+  if (!page.done) return pick(NOT_YET, sentence(page.reasons.join("; ")));
+  if (!why || onlyTheirs(now)) return null;
+  // The user's to decide, by what no rule here knows how to weigh.
+  if (why.endsWith(FOR_YOU)) return none(sentence(why));
+  return !merges && settlesItself(why) ? clash(now) : pick(NOT_YET, sentence(why));
 }
 
-export const LABEL_PICK = none(
-  "Whether the changed tests still check the right thing is yours to judge: iStack can't.",
-);
+/** What a finished PR is weighed by. */
+export interface Finished {
+  /** What GitHub shows of it; undefined when it couldn't be read. */
+  now: Readiness | undefined;
+  /** How it was checked, in a sentence. */
+  passed: string;
+  /** Why it can't be undone, as GitHub shows it now or as was found before; else null. */
+  one_way: string | null;
+  /** iStack merges by itself now. */
+  merges: boolean;
+}
+
+/** A finished PR nothing holds back, and that can be undone: by what is proven, and its risk. */
+function weighed({ page, risk: { level, raised } }: Readiness, passed: string): CatchUpPick {
+  const risky = raised ?? (level === "high" ? HIGH : null);
+  const all = risky ? `${passed} ${sentence(risky)}` : passed;
+  if (page.criteria.some((one) => one.status !== "proven")) return pick(LOOK_FIRST, all);
+  if (level === "low" || level === "medium") return pick("Merge it.", all);
+  const why = sentence(`${risky ?? "it is of unknown risk"}, so see it work first`);
+  return pick(TRY_FIRST, `${passed} ${why}`);
+}
+
+/** A finished PR: by what GitHub shows of it now. */
+export function checkPick({ now, passed, one_way, merges }: Finished): CatchUpPick {
+  const final = undone(one_way);
+  if (!now) {
+    const unread = "GitHub couldn't be read, so iStack can't say whether it still passes.";
+    return none(final ? `${unread} ${sentence(final)}` : unread);
+  }
+  const held = heldBack(now, merges);
+  if (held) return held;
+  if (final) return none(`${passed} But ${final}, so whether to merge it is yours to weigh.`);
+  return weighed(now, passed);
+}
+
+/** A finished PR that changes tests. */
+export function labelPick(one_way: string | null): CatchUpPick {
+  const judge = "Whether the changed tests still check the right thing is yours to judge";
+  const final = undone(one_way);
+  return none(final ? `${judge}, and ${final}.` : `${judge}: iStack can't.`);
+}
 
 /** The pick for a ticket with no pull request to check; `fix` says what its review asked for. */
 export function ticketPick(
@@ -196,7 +252,7 @@ export function ticketPick(
   known: Known,
   fix: string | null,
 ): CatchUpPick {
-  if (known.withdrawn) return leave(known.withdrawn);
+  if (known.withdrawn) return leave(known.withdrawn, ticket, what === "yes");
   if (what === "sent_back") return none("You sent it back, so only you know what should change.");
   if (what === "stopped") return stopped(known);
   if (known.agentOff) return pick("Give it another model, then say yes.", sentence(known.agentOff));
@@ -205,7 +261,7 @@ export function ticketPick(
 }
 
 /** What the user can do about each thing that waits. */
-export const TODO: Record<CatchUpWaiting["for"] | "again", string> = {
+const TODO: Record<CatchUpWaiting["for"] | "again", string> = {
   yes: "Say yes to it, or send it back.",
   again: "Try again, or send it back.",
   stopped: "Try again, or change its ticket first.",
@@ -214,6 +270,13 @@ export const TODO: Record<CatchUpWaiting["for"] | "again", string> = {
   resume: "Resume the automatic reviews.",
   sent_back: "Say what to change, or put it back in line.",
 };
+
+/** The same for a ticket of that status on GitHub: one that isn't open work can't be gone on with. */
+export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
+  if (github === "open" || what === "check" || what === "label") return TODO[what];
+  const reopen = REOPEN[github];
+  return reopen ? `Leave it, or ${reopen} to go on with it.` : "Leave it.";
+}
 
 /** What each thing that waits is, in a sentence. */
 export const WHAT: Record<CatchUpWaiting["for"] | "again" | "fix", string> = {

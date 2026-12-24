@@ -688,7 +688,7 @@ export interface CatchUpWaiting extends CatchUpTicket {
   /** Everything the user can do about it. */
   todo: string;
   recommended: CatchUpPick;
-  /** The ticket's `risk:` label. */
+  /** Its `risk:` label; for a finished PR the higher of that and what its changed files make it. */
   risk: string | null;
   /** When it came to the user; null when that isn't kept, as for a PR that became ready. */
   at: string | null;
@@ -696,6 +696,8 @@ export interface CatchUpWaiting extends CatchUpTicket {
   why: string | null;
   /** The last words of the agent whose run ended without a pull request, if it left any. */
   said: string | null;
+  /** What the review that sent it to the user said of it, in the reviewer's own words; else null. */
+  reviewer_said: string | null;
   /** For `yes`: its last run ended without a pull request, and `why` says how. */
   again?: boolean;
   /** For `check` and `label`: what the done check found wanting or flagged; else empty. */
@@ -706,6 +708,7 @@ export interface CatchUpWaiting extends CatchUpTicket {
 
 /** A PR that passed everything, which iStack merges by itself: to try, with nothing to decide. */
 export interface CatchUpReady extends CatchUpTicket {
+  /** As CatchUpWaiting has it. */
   risk: string | null;
   why: string;
   /** Where its merge is. */
@@ -718,6 +721,8 @@ export interface CatchUpSetback extends CatchUpTicket {
   why: string;
   /** As CatchUpWaiting has it. */
   said: string | null;
+  /** For one its review sent back, as CatchUpWaiting has it. */
+  reviewer_said: string | null;
   /** Where it is now, in plain words. */
   doing: string;
 }
@@ -775,7 +780,8 @@ export interface CatchUpAnswer {
   /** The last report made; null when none ever was, or only by an iStack too old to read. */
   report: CatchUp | null;
   /**
-   * The user hasn't seen it, and something has happened since it was made: a new one says that too.
+   * The user hasn't seen it, and a new one may say more: something has happened since it was made, it
+   * was made without all it needed (`stale`), or it is some minutes old, as GitHub isn't asked here.
    * Only GET says so.
    */
   behind?: true;

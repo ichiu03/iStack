@@ -353,6 +353,23 @@ describe("two open PRs that changed the same file", FLOW, () => {
     expect(await inReport()).toBeUndefined();
   });
 
+  it("tell the user what to do first while merging is off, as iStack then does none of it", async () => {
+    await look();
+    await m.set("off");
+    const pick = "Don't merge it yet.";
+    expect((await inReport())?.recommended).toEqual({
+      pick,
+      why: "PR #105 (ticket #5) was opened first and changes shared.md too. Merge that one first.",
+    });
+    await firstMerges();
+    expect((await inReport())?.recommended).toEqual({
+      pick,
+      why: expect.stringMatching(
+        /^Since it was checked, main gained changes to shared\.md too\. Update its branch on GitHub/,
+      ),
+    });
+  });
+
   it.each([
     ["off", () => m.set("off")],
     ["held", async () => m.w.inStore((store) => store.pauseReviews(FAKE_REPO, "it broke", ""))],
@@ -360,6 +377,9 @@ describe("two open PRs that changed the same file", FLOW, () => {
     m.wantLabel();
     expect(await look()).toMatch(/^PR #105 /);
     expect([await inReport(), (await readyInReport())?.number]).toEqual([undefined, TICKET]);
+    expect((await readyInReport())?.next).toMatch(
+      /After that it needs your tests-approved label\.$/,
+    );
     await stop();
     const waits = {
       for: "label",

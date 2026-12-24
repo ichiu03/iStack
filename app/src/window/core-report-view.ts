@@ -110,7 +110,11 @@ const entry = (state: State, one: CatchUpTicket, id: string, more: Told): Report
   ...{ buttons: buttons(state, one), ...more },
 });
 
-const quoted = (said: string | null) => said && `The agent's own words: “${said}”`;
+/** What an agent or a reviewer said, never as iStack's own words. */
+function quoted({ said, reviewer_said }: Pick<CatchUpSetback, "said" | "reviewer_said">) {
+  if (said) return `The agent's own words: “${said}”`;
+  return reviewer_said && `The reviewer's own words: “${reviewer_said}”`;
+}
 
 /** What iStack would do about something that waits, and why. */
 const advice = ({ recommended: { pick, why } }: CatchUpWaiting) => ({
@@ -129,7 +133,7 @@ function waiting(state: State, one: CatchUpWaiting, id: string): ReportEntry {
   return entry(state, one, id, {
     ...{ what: goal ? `${what} ${goal}` : what, advice: advice(one), todo: `You can: ${todo}` },
     ...{ risk: `Risk: ${risk ?? "not known, as its ticket has no risk label"}` },
-    ...{ why: why === one.recommended.why ? null : why, said: quoted(one.said) },
+    ...{ why: why === one.recommended.why ? null : why, said: quoted(one) },
     notes: not_merged === null ? one.notes : [...one.notes, not_merged],
     ...(wants === "resume" && { buttons: [resume(one), ...buttons(state, one)] }),
   });
@@ -164,8 +168,8 @@ const mergedTag = ({ at, risk }: CatchUpMerged): string =>
   risk ? `${when(at)}, ${risk} risk` : when(at);
 
 /** What went wrong with a ticket, and where it is now. */
-const setback = ({ at, why, said, doing }: CatchUpSetback): Told => ({
-  ...{ tag: when(at), why, said: quoted(said), notes: [`Now: ${doing}`] },
+const setback = (one: CatchUpSetback): Told => ({
+  ...{ tag: when(one.at), why: one.why, said: quoted(one), notes: [`Now: ${one.doing}`] },
 });
 
 function groups(state: State, report: CatchUp): ReportGroup[] {
