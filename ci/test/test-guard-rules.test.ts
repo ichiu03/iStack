@@ -14,9 +14,13 @@ describe("the test-change guard on the rules agents work under", () => {
     "engine/src/registry.ts",
     "engine/src/conductor/claude-worker.ts",
     "engine/src/conductor/cloud-job.ts",
+    "engine/src/conductor/cloud-pack.ts",
+    "engine/src/conductor/cloud-proxy.ts",
     "engine/src/conductor/cloud-result.ts",
+    "engine/src/conductor/cloud-run.ts",
     "engine/src/conductor/cloud-seal.ts",
     "engine/src/conductor/dispatch.ts",
+    "engine/src/conductor/isolation.ts",
     "engine/src/conductor/merges.ts",
     "engine/src/conductor/risk.ts",
     "engine/src/conductor/secrets.ts",
@@ -24,6 +28,9 @@ describe("the test-change guard on the rules agents work under", () => {
     "engine/src/review/verdict.ts",
     ".claude/skills/verify-istack/SKILL.md",
     ".claude/skills/verify-istack/features/proof.md",
+    ".npmrc",
+    ".pnpmfile.cjs",
+    "pnpm-workspace.yaml",
   ])("needs the user's yes to change, rename or delete %s", (path) => {
     expect(changed(["M", path])).toEqual([path]);
     expect(changed(["D", path])).toEqual([path]);
@@ -36,6 +43,7 @@ describe("the test-change guard on the rules agents work under", () => {
       "engine/src/conductor/run.ts",
       "engine/src/conductor/merges-view.ts",
       "engine/src/reviews.ts",
+      "pnpm-lock.yaml",
       ".claude/skills/try-it/SKILL.md",
     ];
     // One that is protected, so this can't pass by protecting nothing.
@@ -46,6 +54,26 @@ describe("the test-change guard on the rules agents work under", () => {
   it("needs the user's yes to add a REVIEW.md, however it gets there", () => {
     expect(changed(["A", "REVIEW.md"])).toEqual(["REVIEW.md"]);
     expect(changed(["R100", "docs/notes.md", "REVIEW.md"])).toEqual(["docs/notes.md"]);
+  });
+
+  // A script in ci/ loads a package from the nearest node_modules, so one there replaces it.
+  it.each([
+    "ci/node_modules/vitest/package.json",
+    "ci/test/node_modules/vitest/index.js",
+    "engine/node_modules",
+    "ci/new-tests/results.js",
+    "ci/package.json",
+    ".npmrc",
+    ".pnpmfile.cjs",
+    "pnpm-workspace.yaml",
+  ])("needs the user's yes to add %s, which could stand in for a check", (path) => {
+    expect(changed(["A", path])).toEqual([path]);
+    expect(changed(["C100", "docs/notes.md", path])).toEqual(["docs/notes.md"]);
+  });
+
+  it("lets new tests and their helpers into ci/test, and new code elsewhere", () => {
+    const added = ["ci/test/new.test.ts", "ci/test/helper.ts", "engine/src/new.ts", "ci/x.ts"];
+    expect(added.flatMap((path) => changed(["A", path]))).toEqual(["ci/x.ts"]);
   });
 });
 
@@ -60,6 +88,16 @@ describe("the test-change guard on a name that differs only in case", () => {
   ])("needs the user's yes for one %s", (_how, fields) => {
     expect(changed(fields)).toEqual([fields[1]]);
   });
+
+  // A Mac's disk takes a long s for an s, and the Kelvin sign for a k, which no lower-casing does.
+  it.each(["AGENT\u017f.md", "engine/src/conductor/ri\u017f\u212a.ts", "docs/\u00fcber.md"])(
+    "needs the user's yes for a new path beyond plain ASCII: %s",
+    (path) => {
+      expect(changed(["A", path])).toEqual([path]);
+      expect(changed(["R100", "docs/notes.md", path])).toEqual(["docs/notes.md"]);
+      expect(changed(["M", "docs/\u00fcber.md"])).toEqual([]);
+    },
+  );
 
   it("knows the base's files, for one in a folder where new files are free", () => {
     const base = ["engine/src/review/verdict.ts", "engine/test/api.test.ts", "engine/src/api.ts"];

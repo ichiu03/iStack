@@ -30,7 +30,8 @@ export const TRIGGER_WORKFLOW = ".github/workflows/test-guard-trigger.yml";
 
 const APPROVAL = /^<!-- test-guard approved ([0-9a-f]{40}) -->/;
 
-/** Workflows, actions, ignore rules and tool settings could fake or switch off a check, and every
+/** Workflows, actions, ignore rules, tool settings, packages committed as files (a script in `ci/`
+ * would load those first) and any new script in `ci/` could fake or switch off a check, and every
  * later review follows the review rules, so even adding one needs approval. */
 const ALWAYS = [
   /^\.github\/(workflows|actions)\//,
@@ -39,6 +40,11 @@ const ALWAYS = [
   /^\.claude\/settings(\.local)?\.json$/,
   /^\.node-version$/,
   /^REVIEW\.md$/,
+  /(^|\/)node_modules(\/|$)/,
+  /^ci\/(?!test\/)/,
+  /^pnpm-workspace\.yaml$/,
+  /(^|\/)\.npmrc$/,
+  /(^|\/)\.pnpmfile\.[cm]?js$/,
 ];
 
 /**
@@ -47,8 +53,9 @@ const ALWAYS = [
  * the CI scripts in `ci/` (this guard, the new-tests check and the proof comment), and everything
  * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry
  * with its budgets, the prices they are counted in, the risk rules, the code that reads those, runs
- * a worker within them, scans for secrets and decides on a verdict or a merge, the reviewer, and
- * the skill that proves a change in the real app.
+ * a worker within them (here or in the cloud), scans for secrets and decides on a verdict or a
+ * merge, the reviewer, and the skill that proves a change in the real app. `pnpm-lock.yaml` is left
+ * out, since ordinary updates touch it: a known gap (docs/architecture.md).
  */
 const PROTECTED = [
   /\.test\.ts$/,
@@ -62,7 +69,7 @@ const PROTECTED = [
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
   /^engine\/src\/registry\.ts$/,
-  /^engine\/src\/conductor\/(claude-worker|cloud-(job|result|seal)|dispatch|merges|risk|secrets|verdict)\.ts$/,
+  /^engine\/src\/conductor\/(claude-worker|cloud-[^/]*|dispatch|isolation|merges|risk|secrets|verdict)\.ts$/,
   /^engine\/src\/review\//,
   /^\.claude\/skills\/verify-istack\//,
   ...ALWAYS,
@@ -91,11 +98,15 @@ function entries(nameStatus: string): Entry[] {
 /** A path as a disk that ignores case sees it, as a Mac's does. */
 const folded = (path: string) => path.normalize("NFC").toLowerCase();
 
+const ASCII = /^[\x20-\x7e]*$/;
+
 /**
  * Whether a new path would take a protected file's place on such a disk: it is one of PROTECTED but
- * for its case, or a protected file of the base (`baseFiles`) but for its case.
+ * for its case, or a protected file of the base (`baseFiles`) but for its case. A Mac folds more
+ * letters than this can (a long s is an s there), so any new path beyond plain ASCII counts too.
  */
 function takesPlace(path: string, baseFiles: string[]): boolean {
+  if (!ASCII.test(path)) return true;
   if (baseFiles.some((file) => file !== path && folded(file) === folded(path)))
     return PROTECTED.some((pattern) => new RegExp(pattern, "i").test(path));
   return !matches(PROTECTED, path) && PROTECTED.some((p) => new RegExp(p, "i").test(path));
@@ -104,7 +115,7 @@ function takesPlace(path: string, baseFiles: string[]): boolean {
 /**
  * The PR diff's entries that change a protected base file (every status but added, and copies,
  * which leave the base file as it was), that bring in a file from ALWAYS, by any status, or that
- * bring in one a protected file differs from only in case. A caller that can't list the base's
+ * bring in one a protected file differs from only in case or that isn't plain ASCII. A caller that can't list the base's
  * files misses only the last kind in folders where new files are free, such as `test/`.
  */
 export function protectedChanges(prDiff: string, baseFiles: string[] = []): Entry[] {
