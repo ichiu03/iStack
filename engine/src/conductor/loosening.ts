@@ -1,11 +1,12 @@
 // What a finished change does to the checks that judge it: the ones it loosens, by the guard's own rule
 // for what a check is (ci/loosened.ts), told in plain words, and the proof such a change needs before it
 // may merge by itself. See docs/architecture.md, "Loosened checks".
-import { HIDDEN, type Loosened, loosened } from "../../../ci/loosened.ts";
+import { HIDDEN, isLost, type Loosened, loosened } from "../../../ci/loosened.ts";
 import type { EvidencePage, LoosenedCheck } from "../api.ts";
 import { type Gh, listed } from "../gh.ts";
 import { plain } from "../review/plain.ts";
-import { evidence } from "./reviews.ts";
+import { MOST_SHOWN, namedTests } from "./named-tests.ts";
+import { both, does, type Guarded, guardedFiles, list } from "./okayed-tests.ts";
 import type { ChangedFile } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
@@ -54,8 +55,15 @@ export const changedFiles = (gh: Gh, repo: string, pr: number) =>
 
 const MOST_SAID = 600;
 
+/** What the PR does to the whole file of a check, when that is how it loosens it. */
+function didTo(files: ChangedFile[], { file }: Loosened) {
+  const gone = files.find((one) => (one.previous_filename ?? one.filename) === file && isLost(one));
+  const [guarded] = gone ? guardedFiles([gone], []) : [];
+  return guarded ? { did: guarded.did } : {};
+}
+
 const shown = ({ check, file, before, after }: Loosened): LoosenedCheck => ({
-  ...{ check: plain(check, 120), file: plain(file, 120) },
+  ...{ check: plain(check, 120), file: plain(file, MOST_SHOWN) },
   ...{ before: plain(before, 160), after: plain(after, 160) },
 });
 
@@ -73,50 +81,59 @@ export function looseningOf(
   files: ChangedFile[],
   { testChanges }: Pick<EvidencePage, "testChanges">,
 ): NonNullable<EvidencePage["loosened"]> {
-  const checks = loosened(files).map(shown);
+  const checks = loosened(files).map((one) => ({ ...shown(one), ...didTo(files, one) }));
   return { checks, says: saidOf(testChanges, checks) };
 }
 
+/** The checks whose whole file goes, as okayed-tests.ts tells of files. */
+const whole = (checks: LoosenedCheck[]) =>
+  checks.flatMap(({ file, did }): Guarded[] => (did ? [{ path: file, did }] : []));
+
 /** What a PR that loosens these does, in a few words; null when it loosens none. */
 export function loosens(checks: LoosenedCheck[]): string | null {
-  const seen = checks.filter(({ check }) => check !== HIDDEN);
-  const [first] = seen;
+  const gone = whole(checks);
+  const [first, ...more] = checks.filter(({ check, did }) => check !== HIDDEN && !did);
   if (!checks.length) return null;
-  if (!first) return "GitHub doesn't show all it changes, so it may loosen a check";
-  const more = seen.length > 1 ? ` and ${seen.length - 1} more` : "";
-  return `it loosens, or may loosen, ${first.check}${more}`;
+  if (!first && !gone.length) return "GitHub doesn't show all it changes, so it may loosen a check";
+  const others = more.length ? ` and ${more.length} more` : "";
+  const parts = [
+    ...(gone.length ? [does(gone)] : []),
+    ...(first ? [`loosens, or may loosen, ${first.check}${others}`] : []),
+  ];
+  return `it ${both.format(parts)}`;
 }
 
-/** Why a PR that loosens a check isn't merged by itself, whatever its risk and labels; or null. */
+/**
+ * Why a PR that loosens a check isn't merged, or fixed, by itself, whatever its risk and labels; or
+ * null. `agreed` is its ticket as the user approved it: a yes to changing a test that names is no yes to
+ * loosening it, which this says.
+ */
 export function needsSignOff(
   store: TicketStore,
   of: { repo: string; pr: number; head: string },
   checks: LoosenedCheck[],
+  agreed: string | null | undefined,
 ): string | null {
   const what = loosens(checks);
   if (!what || signedOff(looseningProof(store, of), of.head, checks)) return null;
-  return `${what}, which takes a fresh agent's proof and a second sign-off. iStack can't get those yet, so it waits for you`;
+  const files = new Set(checks.flatMap(({ file, did }) => (did ? [] : [file])));
+  const named = namedTests(agreed).flatMap((path) => (files.has(path) ? [{ path }] : []));
+  const takes = "takes a fresh agent's proof and a second sign-off. iStack can't get those yet";
+  const why = named.length
+    ? `. Your yes on its ticket to changing ${list(named)} is no yes to that, which ${takes}`
+    : `, which ${takes}`;
+  return `${what}${why}, so it waits for you`;
 }
+
+/** Whether what these loosen is said in full by what the PR does to its files (`testsWhy`). */
+export const onlyWhole = (checks: LoosenedCheck[]) => checks.every(({ did }) => did);
 
 /** The same for the report: one line for each, and its agent's reason. */
 export const loosenedNotes = ({ loosened }: Pick<EvidencePage, "loosened">): string[] => [
-  ...(loosened?.checks ?? []).map(
-    ({ check, file, before, after }) =>
-      `It loosens, or may loosen, ${check} in ${file}: it was ${before}, now ${after}.`,
+  ...(loosened?.checks ?? []).map(({ check, file, before, after, did }) =>
+    did
+      ? `It ${does([{ path: file, did }])}, and ${check} with it.`
+      : `It loosens, or may loosen, ${check} in ${file}: it was ${before}, now ${after}.`,
   ),
   ...(loosened?.says ? [`Its agent says of that: “${loosened.says}”`] : []),
 ];
-
-/** The done check on a PR, with the checks it loosens, for the window. */
-export async function evidenceShown(
-  store: TicketStore,
-  gh: Gh,
-  repo: string,
-  pr: number,
-): Promise<EvidencePage> {
-  const [page, files] = await Promise.all([
-    evidence(store, gh, repo, pr),
-    changedFiles(gh, repo, pr).catch(() => null),
-  ]);
-  return { ...page, loosened: files && looseningOf(files, page) };
-}

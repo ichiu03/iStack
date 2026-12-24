@@ -3,7 +3,7 @@
 // holds the one the user picked. Its panels are in arcade-panels.ts.
 
 import type { Category, Effort } from "../../../engine/src/api.ts";
-import { h, type VNode } from "../window/h.ts";
+import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
   type ActionButton,
@@ -284,20 +284,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
     h(
       "div",
       { class: "arc-body", tabindex: "0", role: "group", "aria-label": "Ticket text" },
-      ticket.finished &&
-        h(
-          "div",
-          { class: "arc-because arc-finished" },
-          h("h3", null, "What was done"),
-          h("p", { "data-testid": IDS.finished }, ticket.finished),
-        ),
-      ticket.loosened &&
-        h(
-          "div",
-          { class: "arc-because arc-loosened" },
-          h("h3", null, LOOSENED),
-          loosenedBody(ticket.loosened),
-        ),
+      finishedParts(ticket),
       ticket.because &&
         h(
           "div",
@@ -315,6 +302,24 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
     ),
   );
 }
+
+/** On finished work: what was done, and the checks it loosens. */
+const finishedParts = ({ finished, loosened }: TicketView): Child => [
+  finished &&
+    h(
+      "div",
+      { class: "arc-because arc-finished" },
+      h("h3", null, "What was done"),
+      h("p", { "data-testid": IDS.finished }, finished),
+    ),
+  loosened &&
+    h(
+      "div",
+      { class: "arc-because arc-loosened" },
+      h("h3", null, LOOSENED),
+      loosenedBody(loosened),
+    ),
+];
 
 /** Long titles are set smaller, so they stay whole. The longest are long ones too. */
 function titleSize({ length }: string): string {

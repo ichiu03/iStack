@@ -20,17 +20,19 @@ export interface Loosened {
   after: string;
 }
 
-/** git's letter for how GitHub says a file changed; any other is a change like any (`M`). */
+/** git's letter for how GitHub says a file changed; any other is a change of its kind (`T`). */
 const LETTER: Record<string, string> = {
-  ...{ added: "A", removed: "D", renamed: "R100", copied: "C100" },
+  ...{ added: "A", modified: "M", removed: "D", renamed: "R100", copied: "C100" },
 };
+export const letterOf = ({ status }: PrFile) => LETTER[status] ?? "T";
 
 /** A PR's files as `git diff --name-status -z` lists them, which is what the guard's rule reads. */
 export const nameStatus = (files: PrFile[]): string =>
   files
-    .map(({ filename, previous_filename, status }) => {
-      const letter = LETTER[status] ?? "M";
-      const paths = /^[RC]/.test(letter) ? [previous_filename ?? filename, filename] : [filename];
+    .map((file) => {
+      const { filename, previous_filename = filename } = file;
+      const letter = letterOf(file);
+      const paths = /^[RC]/.test(letter) ? [previous_filename, filename] : [filename];
       return `${[letter, ...paths].join("\0")}\0`;
     })
     .join("");
@@ -106,13 +108,21 @@ const withPart = (check: string, part?: string) => {
 };
 
 /** That a file's checks are gone, or run nowhere any more; null while they are still there. */
-function lost(kind: Kind, { filename, previous_filename, status }: PrFile): Loosened | null {
+function lost(kind: Kind, one: PrFile): Loosened | null {
+  const { filename, previous_filename, status } = one;
   const file = previous_filename ?? filename;
   const gone = { check: nameOf(kind, file), file, before: "there" };
   if (status === "removed")
     return kind.judge === ignoreLooser ? null : { ...gone, after: "deleted" };
+  if (letterOf(one) === "T") return { ...gone, after: "a link, or a file of another kind" };
   const kept = status !== "renamed" || (kindOf(filename) === kind && isGuarded(filename));
   return kept ? null : { ...gone, after: `moved to ${filename}` };
+}
+
+/** Whether the whole file of a check is gone, by deleting or moving it or making a link of it. */
+export function isLost(one: PrFile): boolean {
+  const kind = kindOf(one.previous_filename ?? one.filename);
+  return kind !== undefined && lost(kind, one) !== null;
 }
 
 /** What a PR does to a file that holds checks. */

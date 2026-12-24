@@ -38,8 +38,8 @@ import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.t
 import { runDecisions } from "./conductor/decision-log.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
-import { evidenceShown } from "./conductor/loosening.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
+import { evidenceShown } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";

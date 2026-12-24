@@ -346,6 +346,8 @@ process calls the engine.
     neither see nor end the machine's other programs. Broken code that ends leftover programs
     (`try/left.ts`) would otherwise end GitHub's runner, and the job then says nothing until its limit.
     Where there is no such space (a Mac, a Linux that forbids it) the report's first line says so.
+  - Each copy is a clone, whose own `.git/info/exclude` names its link to the installed packages:
+    `.gitignore` names only a folder, so a test that lists the repo's files took the link for one.
   - Three kinds of failure there could come from checking nothing: no check failed (it crashed or ran
     out of time), the test names code that is new (also as `ns.name` of an `import * as`, or out of an
     `import()`), or its file can't load. Those tests also run in a
@@ -1356,9 +1358,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - the ticket's title, text or labels changed since, its issue isn't open for work, or its agent or
     model is no longer there. Looked at as it is queued and again, on GitHub's newest facts, at the claim;
   - its PR waits for the user (`prWaits`, by merging by itself's own rules: their label, high or unknown
-    risk, or what can't be undone). Looked at with the verdict, so the window says it at once, and again
+    risk, a check it loosens, or what can't be undone). Looked at with the verdict, so the window says it at once, and again
     by `launch` before the claim, which never goes on without GitHub's answer. A PR that changes only
-    existing tests its ticket names doesn't wait for the label here: that yes was given, and only the merge needs it;
+    existing tests its ticket names, and loosens none, doesn't wait for the label here: that yes was given, and only the merge needs it;
   - the fix would go on top of commits iStack didn't put on the PR (`onOthers`, below);
   - the PR holds what looks like a secret: at once, and with no last look, for someone must replace it.
     However the run ended: the finding comes first in the reason its end is kept with (`withSecret`), so a
@@ -1712,7 +1714,10 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - Such a PR never merges by itself, at any risk and with `tests-approved` on it, without a
   `LooseningProof`: a fresh agent's that the loosening is right and a second agent's sign-off, for exactly
   those checks at that commit. `looseningProof` (`conductor/loosening.ts`) is the one place it comes from.
-  It has none yet, so every such PR waits for the user, who merges it by hand. The label stays the user's.
+  It has none yet, so every such PR waits for the user, who merges it by hand. The label stays the user's. No fix of it starts by itself either (`prWaits`).
+- A yes to a ticket that names a test okays changing it, not loosening it, and the reason says so
+  (`needsSignOff`), also while the PR still waits for the label. A check whose whole file goes is told of
+  in the words `testsWhy` has for files ("it deletes …"), once.
 - `POST /evidence` answers them as `loosened`: each check with what it was and is, and `says`, what the
   PR's Test changes says of those files (else all of it). The window shows that under "Checks it loosens"
   on a finished ticket (`app/src/window/core-checks.ts`, `looks/loosened-part.ts`), `says` in quotes as the

@@ -21,10 +21,10 @@ import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import { changedFiles, looseningOf, needsSignOff } from "./loosening.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import { testsWhy } from "./okayed-tests.ts";
-import { FOR_LABEL, guarded, LABEL_WHY, risky, undoable } from "./pr-waits.ts";
+import { FOR_LABEL, guarded, LABEL_WHY, labelWhy, risky, undoable } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr } from "./reviews.ts";
-import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk, MOST_FILES } from "./risk.ts";
+import { type ChangeRisk, cantBeUndone, changeRisk, MOST_FILES } from "./risk.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
 import { checksDue, heldByChecks, lookAtChecks } from "./switched-off.ts";
@@ -194,7 +194,9 @@ export async function readiness(
   const view = await viewMerge(gh, repo, pr);
   const approved = person && view.labels.some(({ name }) => name === APPROVAL_LABEL);
   const label = page.guard.state === "needs-label" || (needs && !approved);
-  const label_why = needs ? `${testsWhy(changes, agreed)}, ${FOR_LABEL}` : LABEL_WHY;
+  const { checks } = loosened;
+  const loose = needsSignOff(store, { repo, pr, head: page.pr.head }, checks, agreed);
+  const label_why = needs ? labelWhy(testsWhy(changes, agreed), checks, loose) : LABEL_WHY;
   const one_way = cantBeUndone(
     store,
     { repo, pr },
@@ -218,7 +220,7 @@ export async function readiness(
     clash.recheck,
     [label, label_why],
     [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
-    needsSignOff(store, { repo, pr, head: page.pr.head }, loosened.checks),
+    loose,
   ]);
   return {
     ...{ page, base, state: view.state, label, label_why, risk, one_way },

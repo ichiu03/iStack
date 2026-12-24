@@ -259,6 +259,13 @@ describe("a test or a check that is skipped or deleted", () => {
       ["the tests in a.test.ts [engine/test/a.test.ts]: there -> moved to docs/a.txt"],
     ],
     [
+      "a test's file, made a link",
+      [changed("engine/test/a.test.ts", "", { status: "changed" })],
+      [
+        "the tests in a.test.ts [engine/test/a.test.ts]: there -> a link, or a file of another kind",
+      ],
+    ],
+    [
       "a workflow",
       [gone(".github/workflows/ci.yml")],
       ["GitHub's checks (ci.yml) [.github/workflows/ci.yml]: there -> deleted"],

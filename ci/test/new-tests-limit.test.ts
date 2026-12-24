@@ -86,3 +86,19 @@ it("sees them not", () => {
   },
   120_000,
 );
+
+it("runs a test that lists the repo's files as it runs outside the check", async () => {
+  const { said } = await judged(
+    { "src/size.ts": size(1), ".gitignore": "node_modules/\n" },
+    {
+      "src/size.ts": size(2),
+      "test/size.test.ts": `import { execFileSync } from "node:child_process";
+${VITEST}${SIZE}it("lists them", () => {
+  const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { encoding: "utf8" });
+  expect(files.split("\\n")).not.toContain("node_modules");
+  expect(size()).toBe(2);
+});\n`,
+    },
+  );
+  expect(said("lists them")).toMatch(/^ok: Fails on the old code: .*expected 1 to be 2/);
+}, 120_000);

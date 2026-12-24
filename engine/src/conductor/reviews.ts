@@ -24,6 +24,7 @@ import type { ReviewResult } from "../review/result.ts";
 import { readNames } from "../settings.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { startLimits } from "./dispatch.ts";
+import { changedFiles, looseningOf } from "./loosening.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { noteUpdate, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
@@ -133,6 +134,20 @@ export async function evidence(
       : undefined;
   const facts = await readFacts(gh, repo, pr, approved);
   return doneCheck(facts, review?.pr === pr ? review.result : null);
+}
+
+/** The done check on a PR, with the checks it loosens, for the window. */
+export async function evidenceShown(
+  store: TicketStore,
+  gh: Gh,
+  repo: string,
+  pr: number,
+): Promise<EvidencePage> {
+  const [page, files] = await Promise.all([
+    evidence(store, gh, repo, pr),
+    changedFiles(gh, repo, pr).catch(() => null),
+  ]);
+  return { ...page, loosened: files && looseningOf(files, page) };
 }
 
 /** Stands in where none is asked: CI red is a `fix` before any reviewer is. */

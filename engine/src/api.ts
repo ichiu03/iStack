@@ -348,6 +348,8 @@ export interface LoosenedCheck {
   /** A value, a line of the file, or words. */
   before: string;
   after: string;
+  /** What it does to the whole file, when the check goes with it. */
+  did?: "deletes" | "renames" | "changes the kind of" | "adds" | "changes";
 }
 
 /**

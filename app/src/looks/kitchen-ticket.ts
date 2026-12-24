@@ -79,10 +79,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
         h("p", { "data-testid": IDS.because }, because),
         ticket.hasLog && openLog(act),
       ),
-    ticket.finished &&
-      part("What was done", h("p", { "data-testid": IDS.finished }, ticket.finished)),
-    ticket.loosened && part(LOOSENED, loosenedBody(ticket.loosened)),
-    ticket.see && part(SEE, seeBody(ticket.see)),
+    drawFinished(ticket),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),
@@ -93,6 +90,13 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     drawModel(ticket, act),
   ];
 }
+
+/** On finished work: what was done, the checks it loosens and how to see it for oneself. */
+const drawFinished = ({ finished, loosened, see }: TicketView): Child => [
+  finished && part("What was done", h("p", { "data-testid": IDS.finished }, finished)),
+  loosened && part(LOOSENED, loosenedBody(loosened)),
+  see && part(SEE, seeBody(see)),
+];
 
 /** Who cooked it and who tasted it, written on the slip as a waiter's name would be. */
 function drawCooks({ agents }: TicketView): Child {

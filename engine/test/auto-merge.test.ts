@@ -328,7 +328,9 @@ describe("what only the user may merge", FLOW, () => {
     expect(await whyNot(() => Object.assign(github.view, { labels: [] }))).toMatch(wants);
 
     // The last of the cases moves a test to where none is run: more than the label lets through.
-    expect(await whyNot(() => label("User"))).toMatch(/^it loosens, .* the tests in a\.test\.ts,/);
+    expect(await whyNot(() => label("User"))).toMatch(
+      /^it renames engine\/test\/a\.test\.ts, which takes a fresh/,
+    );
     files(["modified", "docs/a.md"], ["modified", "engine/test/a.test.ts"]);
     m.pass(5 * MINUTE);
     await m.merges.poll();

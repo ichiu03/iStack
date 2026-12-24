@@ -1,6 +1,7 @@
 // Whether the existing tests a finished PR changes are the ones the user okayed: those their ticket names
 // (named-tests.ts), in the text they approved. This only says which they are: the `tests-approved` label
 // stays the user's. See docs/architecture.md, "Merging by itself".
+import { letterOf, nameStatus } from "../../../ci/loosened.ts";
 import { protectedChanges } from "../../../ci/test-guard.ts";
 import type { EvidencePage, TicketKey } from "../api.ts";
 import { type Gh, listed } from "../gh.ts";
@@ -8,27 +9,6 @@ import { plain } from "../review/plain.ts";
 import { MOST_SHOWN, namedTests } from "./named-tests.ts";
 import { type ChangedFile, MOST_FILES } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
-
-/** git's letter for how GitHub says a file changed; any other is a change of its kind (`T`). */
-const LETTER: Record<string, string> = {
-  added: "A",
-  modified: "M",
-  removed: "D",
-  renamed: "R100",
-  copied: "C100",
-};
-const letterOf = ({ status }: ChangedFile) => LETTER[status] ?? "T";
-
-/** A PR's files as `git diff --name-status -z` lists them, which is what the guard's rule reads. */
-const nameStatus = (files: ChangedFile[]) =>
-  files
-    .map((file) => {
-      const { filename, previous_filename = filename } = file;
-      const letter = letterOf(file);
-      const paths = /^[RC]/.test(letter) ? [previous_filename, filename] : [filename];
-      return `${[letter, ...paths].join("\0")}\0`;
-    })
-    .join("");
 
 /** What a PR does to a file, by git's letter for it. A yes to a named test covers only "changes". */
 const DOES = {
@@ -98,13 +78,19 @@ export async function guardedChanges(
 }
 
 const MOST_NAMED = 10;
-function list(guarded: Guarded[]): string {
+export function list(guarded: Pick<Guarded, "path">[]): string {
   const shown = guarded.slice(0, MOST_NAMED).map(({ path }) => plain(path, MOST_SHOWN));
   const more = guarded.length - shown.length;
   return `${shown.join(", ")}${more ? ` and ${more} more` : ""}`;
 }
 
-const both = new Intl.ListFormat("en", { type: "conjunction" });
+export const both = new Intl.ListFormat("en", { type: "conjunction" });
+
+/** "deletes a.test.ts and changes b.test.ts, c.test.ts". */
+export function does(guarded: Guarded[]): string {
+  const byVerb = Map.groupBy(guarded, ({ did }) => did);
+  return both.format([...byVerb].map(([did, those]) => `${did} ${list(those)}`));
+}
 
 /** What of a PR's changes the user didn't okay: naming a test okays a change to what is in it, never its end. */
 export function unokayed({ guarded }: GuardedChanges, approved: string | null | undefined) {
@@ -120,9 +106,7 @@ export function testsWhy(changes: GuardedChanges, approved: string | null | unde
   const { guarded, all } = changes;
   const other = unokayed(changes, approved);
   if (other.length) {
-    const byVerb = Map.groupBy(other, ({ did }) => did);
-    const does = [...byVerb].map(([did, those]) => `${did} ${list(those)}`);
-    return `it ${both.format(does)}, which you didn't okay on its ticket and only you may approve`;
+    return `it ${does(other)}, which you didn't okay on its ticket and only you may approve`;
   }
   const okayed = `existing tests you okayed on its ticket (${list(guarded)})`;
   if (all) return `it changes only ${okayed}`;
