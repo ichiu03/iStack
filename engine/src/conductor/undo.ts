@@ -500,6 +500,7 @@ export class Undos extends Watch<MergesDeps> {
       const red = checks.state !== "green";
       this.#change(row, { red, stuck: red ? this.#stuck(checks, tip) : null });
     }
+    // Its ticket may need its issue opened or labelled, so all of it waits for the setting.
     if (await this.#may()) await this.#giveBack(row);
     return { why: null };
   }

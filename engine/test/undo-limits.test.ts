@@ -133,6 +133,7 @@ describe("the undo waits", FLOW, () => {
     u.github.guard = { state: "pending", description: "Checking." };
     await undoPasses();
     expect(undo().state).toBe("OPEN");
+    expect(await says()).toContain("`test-guard` is still looking at it");
     u.github.guard = null;
     await u.settle();
     expect(undo().state).toBe("MERGED");
@@ -253,6 +254,8 @@ describe("the settings", FLOW, () => {
       "Pull request #109 broke main. Merging by itself is off, so merge its undo, pull request #201, yourself.",
     );
     u.mergeUndo();
+    const issue = u.github.issues.get(9);
+    if (issue) issue.state = "OPEN"; // by the user, so that nothing on GitHub keeps the ticket back
     await u.settle();
     expect(u.state(9)).toBe("merged");
     expect(await says()).toContain("goes on only once you turn merging by itself on");
