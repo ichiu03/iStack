@@ -84,6 +84,8 @@ export interface State {
   /** Alfred's chat was open when another panel took its place: it shows again when that is closed. */
   chatUnder: boolean;
   whyOpen: boolean;
+  /** The mistake the check passed that the user has open (core-planted.ts), by its id. */
+  miss: number | null;
   /** By `idOf`. */
   held: Map<string, Held>;
   /** Tickets with a write on its way. */
@@ -119,7 +121,7 @@ export interface State {
 }
 
 export const firstState = (): State => ({
-  ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false },
+  ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false, miss: null },
   ...{ chatUnder: false, arriving: null, order: [], touched: 0, acted: false },
   status: { state: "connecting", text: "Connecting to the engine…" },
   ...{

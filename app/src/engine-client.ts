@@ -19,6 +19,7 @@ import {
   type Look,
   type LookSetting,
   type NamesSetting,
+  type PlantedSetting,
   type ReportWindow,
   type Results,
   type ReviewsState,
@@ -210,6 +211,13 @@ export const autopilotOn = (url: string, version: string, bed: boolean) =>
 
 export const autopilotOff = (url: string) =>
   call<AutopilotView>(url, ROUTES.autopilotOff, {}, "POST");
+
+export const putPlanted = (url: string, planted: Voice) =>
+  call<PlantedSetting>(url, ROUTES.planted, { planted });
+
+/** The user has seen a mistake the final check passed. */
+export const seePlanted = (url: string, id: number) =>
+  call<PlantedSetting>(url, ROUTES.plantedSeen, { id }, "POST");
 
 /** The last catch-up report made. */
 export const getCatchUp = (url: string) => call<CatchUpAnswer>(url, ROUTES.catchUp);

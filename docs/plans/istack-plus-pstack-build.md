@@ -576,3 +576,14 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
   only when that is shown, else checked again.
 - 2026-12-24: The app an agent opens could read other programs' environments on a Mac, logins in them included (#152). One rule
   in the lock closes it, for tried pull requests as well. Being fixed.
+- 2026-12-24: In: planted changes that test the final check, and the verification skill kept up to date (#151: 7.4, 6.7).
+  46 of 63 pieces are in.
+- 2026-12-24: The clean-up (5.6, 9.5) needs another round: work in a run's copy could go without a question when an engine had
+  died and the copy's git settings were changed. The group (#150) too: high risk held everywhere, but a disputed
+  ticket could still get one checker.
+- 2026-12-24: Loosened and switched-off checks (#143: 8.4) and hidden checks (#149: 7.2, 7.3, 6.5) came back with every point
+  done, and are being joined and attacked again. The files that decide what a merge waits for now count as high risk.
+- 2026-12-24: Four new tests that would have passed without their change now first see what they say goes away (two in
+  `app/test/planted.test.ts`, one each in `report-taste` and `alfred-checklist`).
+- 2026-12-24: The combined branch's unit tests failed once in CI: a planted-check test counted a temp folder another test file
+  made at that moment. It now looks in a folder of its own, and still fails when iStack leaves one behind.

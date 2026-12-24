@@ -80,7 +80,7 @@ const PROTECTED = [
   /^AGENTS\.md$/,
   /^engine\/src\/registry\.ts$/,
   /^engine\/src\/conductor\/(autopilot[^/]*|awake|claude-worker|cloud-[^/]*|dispatch|group|isolation)\.ts$/,
-  /^engine\/src\/conductor\/(main-checks|merges|pr-waits|risk|secrets|undo|undo-git|verdict)\.ts$/,
+  /^engine\/src\/conductor\/(main-checks|merges|planted[^/]*|pr-waits|risk|secrets|skill-edit|undo|undo-git|verdict)\.ts$/,
   /^engine\/src\/review\//,
   ...ALWAYS,
 ];

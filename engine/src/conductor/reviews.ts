@@ -18,7 +18,7 @@ import { markStale, postReview } from "../review/comment.ts";
 import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
-import type { Asked } from "../review/group.ts";
+import { type Asked, GROUP } from "../review/group.ts";
 import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
@@ -156,6 +156,13 @@ export function unproven(
   if (store.ticket(repo, number)?.state !== "in_review") return;
   toUser(store, { repo, number }, `PR #${pr} passed its review, but isn't all proven: ${why}`, now);
 }
+
+/**
+ * The most that is set aside for any review, of a ticket of any size: a whole group's. A planted check, which
+ * is always one agent, leaves room for it.
+ */
+export const mostCost = ({ budgets }: ReviewSettings) =>
+  Math.max(...Object.values(budgets).map((budget) => mayCost(budget, { angles: GROUP })));
 
 /** Stands in where none is asked: CI red is a `fix` before any reviewer is. */
 const NONE: Reviewer = {

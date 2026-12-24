@@ -104,8 +104,8 @@ export class AutopilotWatch {
 
   /** Lets the Mac sleep at once: the engine is stopping. */
   async stop(): Promise<void> {
-    this.#stop.abort();
     this.#awake.release();
+    this.#stop.abort();
     await this.#loop;
     this.#awake.release();
   }

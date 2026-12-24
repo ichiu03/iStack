@@ -109,6 +109,8 @@ handle("cloud:get", async () => engine.getCloud(await url()));
 handle("cloud:set", async (on: Voice) => engine.putCloud(await url(), on));
 
 handle("daily-limit:set", async (on: Voice) => engine.putDailyLimit(await url(), on));
+handle("planted:set", async (on: Voice) => engine.putPlanted(await url(), on));
+handle("planted:seen", async (id: number) => engine.seePlanted(await url(), id));
 
 handle("autopilot:on", async ({ version, bed }: { version: string; bed: boolean }) =>
   engine.autopilotOn(await url(), String(version), bed === true),
