@@ -33,7 +33,9 @@ process calls the engine.
   Claude Code adapter: clone, launch, log, stop, PR, usage), `check.ts` (the registry check),
   `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
   checks and push of its branch), `drop-tree.ts` (deletes what agents' code wrote), `secrets.ts` (the secret scan of what a run pushes),
-  `skill-edit.ts` (a worker's edit of the skill that proves its change),
+  `electron.ts` (Electron's download for a copy of a repo), `evidence.ts` (what a run showed, taken and checked),
+  `evidence-kept.ts` (where it is kept, and for how long), `proof-brief.ts` (the brief's part that asks for it),
+  `proof-desk.ts` (opens the app for a worker on a Mac), `skill-edit.ts` (a worker's edit of the skill that proves its change),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
   `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
@@ -193,11 +195,11 @@ process calls the engine.
   `bench-host-check.ts` is `run.sh check`.
 - `.claude/skills/verify-istack/`: runs the real app on the tests' fakes and drives it by command, for
   agents and QA passes. `features/` maps what a user can do; each run's evidence is in `.verify/`
-  (not committed). Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
+  (not committed). `prove.ts` does all of it in one command, for a run's own proof. Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
 - `.github/`: `workflows/` (`ci.yml`: `code`, then the window tests shared by three machines, then the
   required `check`, which passes only if all of them did and joins Playwright's output into the one
   `e2e-results` artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
-  test-change guard; `new-tests.yml`, the new-tests check),
+  test-change guard; `new-tests.yml`, the new-tests check; `shown.yml`, the app opened in an agent's run),
   `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and `pull_request_template.md` (the
   seven-section PR body from Layer 5; CI, not the agent, supplies the proof table and screenshots,
   through the CI proof comment).
@@ -1134,7 +1136,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   clone, on the base tree, outside Claude's sandbox (pnpm's file locks are denied inside it), and on
   a Mac behind the lock of a tried pull request (`try/lock.ts`), with the clone and the run's temp
   folder as its own. npm runs in an empty folder of the engine's, not in the clone, so no `.npmrc` or
-  `node_modules/.bin` there chooses what runs; pnpm stays the version the engine named, whatever the
+  `node_modules/.bin` there chooses what runs. Electron's own download follows, where it is used (`getElectron`); pnpm stays the version the engine named, whatever the
   clone's `packageManager` says. `conductor-preinstall.test.ts` tries each.
   - Only a lockfile whose every `resolution:` is pnpm's one-line integrity-pinned form from the
     npm registry (`lockfileRefusal`): a tarball from another host, a git repo, a local folder or
@@ -1247,7 +1249,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
     can't trust it: no pre-install when the PR changes a file pnpm reads, adds a link or holds a
     `node_modules` (`unsafeToInstall`), and `AGENTS.md` comes from the default branch.
 - Logs: `<runs>/<owner>/<name>/issue-<n>-<attempt>.log`, where `<runs>` is `runs/` beside the
-  ticket store (`~/.istack/runs`); the brief sits beside it as `.brief.md`, and `.out/` beside
+  ticket store (`~/.istack/runs`); the brief sits beside it as `.brief.md`, and `.out/` (`.out.taken/` once it ended) beside
   it is the run's outbox, the one folder outside the clone its file tools may write to
   (`--add-dir`).
   Logs and briefs are 0600, the folders 0700. A plain text tail of the stream: tool calls, text,
@@ -1585,6 +1587,60 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   (https://code.claude.com/docs/en/cli-reference).
 - Engines: any engine still running takes over what one that is gone left (`Runner.recover`, every 30 s from
   `Starts`): an open run, and a run whose end was recorded but whose ticket hadn't moved.
+
+## Proof on the real app
+Before it hands in, a run shows that its work works: on iStack's own window with sample data, or, with nothing
+on screen, by running what changed. What it showed is kept on the user's Mac.
+- One command (`prove.ts`, in the verify-istack skill; its `SKILL.md`, "Proof in one command"): it opens the
+  window, does the steps in a file, films them and closes it. One, since on a GitHub machine every program
+  of a command ends with it. `--run` keeps what a command printed; `--at <commit>` does either on the files of an earlier commit.
+  A step's words with a space are recorded quoted, and a program that couldn't be started or found is marked `unstarted`.
+  So is a command that failed for want of a test file or module, or, with `--at`, that names a file of the clone the earlier commit
+  doesn't have: a bug's new test or script is kept in the outbox, or its failing there shows nothing.
+- The brief (`proof-brief.ts`) asks for it, in full where the repo has that tool, else in words alone. A run that
+  can't show something says so in the PR and marks it inconclusive; that never fails the run.
+- The app runs the run's own code, so it is kept from the login:
+  - On a GitHub machine it runs inside the agent's own sandbox, as the agent's user, who never has the login
+    (Runs in the cloud). `test-support/cloud-app-proof.ts` has an app hunt for a made-up one in `/proc`, environments,
+    memory, files, parents and debugger ports, beside decoys it does find.
+  - On a Mac Claude Code's sandbox lets nothing register a service with the system, which Electron does as it
+    starts. So `prove.ts` leaves its steps in the outbox, and the engine (`Desk`, `proof-desk.ts`) runs the same
+    script of the run's clone behind the lock of a tried pull request (`try/lock.ts`): no login in its
+    environment, the clone to read, one room of its own to write, and only this Mac's own ports, the engine's not among them.
+    It has no name looked up either, since a name carries data out (`local`). The answers are in
+    `<log>.desk/answers` (`$PROVE_DESK`), which the agent may only read. At most 60 asks a run, 5 minutes each;
+    one past that is told so at once.
+  - The app may put a link in place of its room or anything in it, and the agent in place of its clone or outbox. So
+    what is left running is ended first (`endLeft`; when that fails, nothing more is opened), the room is renamed out of
+    its lock's reach, and only then is each folder looked at and the proof moved. The clone's real path is worked
+    out before the agent starts: the lock names that one, and no ask is done once the clone is elsewhere.
+    An answer that can't be written is said in the run's log, and that ask alone goes without one.
+  - `ISTACK_NO_FOCUS=1` keeps the window off the screen, which rests on the app's own code: the lock doesn't
+    stop hostile code there from showing one.
+    `node test-support/shown/mac-proof.ts` proves it on a Mac, with a program of its own as the decoy whose environment
+    the app, and a worker's own command, ask for. Claude Code's sandbox allows its commands a list of `sysctl` names
+    without `kern.procargs`, so they shouldn't get it; that profile is Claude Code's, not iStack's.
+  - `.github/workflows/shown.yml` runs both proofs, with the real Claude Code, a pretend API and a made-up login.
+- Evidence (`evidence.ts`): a folder for each proof in `$EVIDENCE` (`<outbox>/evidence`), with its files and
+  `proof.json` (`Shown`, `api.ts`). A PR's criterion points at one by `<name>/<file>` and its kind: video, picture or output.
+  Once the run ended, however it did, `takeShown` reads it as untrusted from `takenBox`: names,
+  first bytes and sizes (`SHOWN_LIMITS`: 12 MB a run, 30 proofs) are checked, words are cleaned, and an output with a
+  secret isn't kept. A picture or a video can't be scanned: they are of sample data only.
+- `takenBox` (`isolation.ts`): everything an ended run left in its outbox is read from `<outbox>.taken`. The
+  first to ask renames the outbox there, out of the reach of any program the run left, then looks whether it is a real
+  folder: a link goes, and nothing it leads to is read, moved or deleted.
+- From the cloud it comes back in the sealed result (`CloudEvidence`), and is left out, with a note, when that would be too big.
+- Kept (`evidence-kept.ts`) in `evidence/<owner>/<name>/<ticket>/<attempt>/` beside the store, written
+  as `<attempt>.new` and renamed once its `shown.json` (`RunShown`) is there. No worker, reviewer or tried pull request may read it, and nothing puts it on GitHub.
+  An engine that takes over a run whose evidence was kept already finds nothing more to take: it changes only the notes (`renote`).
+  `Starts` deletes what is older than 90 days, or over 2 GB in all, the oldest first, by `dropTree`,
+  and a `.new` an hour old, which an engine that stopped left.
+- Bugs (`type:bugfix`): the brief has the agent do its playbook's first step on the version it starts from, as
+  `bug-before`, which must fail, then exactly the same steps on its fix, as `bug-after`. `showsFix` looks for such
+  a pair in all the ticket's runs. The failing one must be on a commit that a run which wasn't changing a PR started from
+  (`startedAt`), so a first fix that failed is no bug shown, and one that never ran doesn't count. When there is no pair, `NOT_SHOWN` says so
+  with the evidence, at the end of the PR's text (`withNote`), and in the attempt's and the ticket's reason. A bug that won't show when forced is a
+  ticket that can't be done as asked (`ticket-problem.md`): no PR, and no try used up.
 
 ## High risk: a plan first
 - A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,
@@ -1932,10 +1988,15 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   those two, iStack's files beside them, and the folders of node and npm. It reaches no unix socket
   but its own and the address lookup's (so not the ssh agent), nor the running engine's port by any
   address, nor the keychain, the clipboard, the microphone or the camera; and it can't open apps,
-  send Apple events, change settings, or signal or look into other programs.
+  send Apple events, change settings, or signal or look into other programs. Nor does it get another
+  program's environment, where a login may be (`OTHERS_ENV`, in grading's profile too): not from the kernel
+  (`KERN_PROCARGS2`, which it answers when either `process-info*` or `sysctl-read` allows it, so both are
+  denied), its memory (task ports), `launchctl`, or what one that crashed left (`/cores`, `/Library/Logs`). `ps` is setuid, so it can't start there.
   - What it still can: use the network, other programs' ports on this Mac included, and read
-    programs and files kept outside the home folder. `lockWords` is the one line that says so, shown
-    by the button and by the command before it runs anything. Elsewhere than on a Mac there is no lock.
+    programs and files kept outside the home folder. So a program that listens for a debugger on this Mac
+    can be asked for its environment there, and launchd, by a program that speaks to it without `launchctl`,
+    may tell what the user's own launch agents were given. `lockWords` is the one line that says what it can and can't
+    reach, without those two, shown by the button and by the command before it runs anything. Elsewhere than on a Mac there is no lock.
   - pnpm keeps one lock file per store in `/private/tmp/pnpm-store-operation-locks-<uid>`, shared by
     all its runs and in no other place, so plain files may be made there, but no links.
   - Chromium's own sandbox can't start inside another, so the sample app runs with `--no-sandbox`.

@@ -47,6 +47,8 @@ import {
   toolEnv,
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
+import { ELECTRON, electronVars } from "./electron.ts";
+import { evidenceDir, PROVE } from "./evidence.ts";
 import { type Holders, holders } from "./holders.ts";
 import {
   bringSaved,
@@ -62,7 +64,7 @@ import {
   PR_LIMITS,
   packageJson,
   pushIncoming,
-  readOutboxFile,
+  readHanded,
   saveWork,
   serial,
   unsafeToInstall,
@@ -70,6 +72,8 @@ import {
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
 import { placePlaybooks, playbookSection } from "./playbooks.ts";
+import { type ProofInput, proofAgain, proofSection } from "./proof-brief.ts";
+import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
@@ -370,6 +374,26 @@ export async function preinstall(
   return "the engine installed the packages from pnpm-lock.yaml before you started (no scripts, no pnpmfile).";
 }
 
+/**
+ * Gets Electron for a clone whose packages use it (electron.ts), behind the same lock: a worker's sandbox
+ * reaches only the npm registry. Answers what to tell the worker: "" when it is there or isn't used.
+ */
+export async function getElectron(
+  { dir, tmp }: { dir: string; tmp: string },
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!(await lstat(join(dir, ELECTRON)).catch(() => null))?.isFile()) return "";
+  const own = { env: { ...process.env, PATH: env.PATH }, own: [dir, tmp] };
+  try {
+    const vars = { ...preinstallEnv(env, tmp), ...(await electronVars(tmp)) };
+    await runIn(dir, locked(["node", join(dir, ELECTRON)], own), vars, signal);
+    return "";
+  } catch (error) {
+    return ` It couldn't get Electron, so the app can't be opened in this run: ${message(error)}.`;
+  }
+}
+
 /** Whether `pid` is still the worker of this session: its command line names the session id. */
 async function isWorker(pid: number, session: string): Promise<boolean> {
   const line = await command("ps", ["-o", "command=", "-p", String(pid)], process.env).catch(
@@ -388,6 +412,8 @@ interface StartNote {
   pushed?: string;
   /** The messages of the conversation it goes on with, which it doesn't pay for. */
   earlier?: string[];
+  /** Its ticket is a bug's, and the repo has what it takes to show one. */
+  bug?: boolean;
 }
 
 const readNote = (log: string): Promise<StartNote> =>
@@ -396,10 +422,15 @@ const readNote = (log: string): Promise<StartNote> =>
     () => ({}),
   );
 
+/** The commit a run's clone started at; undefined when it never got one. */
+export const startedAt = async (log: string) => (await readNote(log)).base;
+
 /** One run of headless Claude Code in its private clone. */
 export class ClaudeRun implements WorkerRun {
   protected readonly context: WorkerContext;
   #child?: ChildProcess;
+  /** What opens the app for it, on a Mac. */
+  #desk?: Desk;
   /** Stops its pre-install and the question of its ticket's type; aborted by stop(), after which claude never starts. */
   protected readonly install = new AbortController();
   protected clone?: Clone;
@@ -438,28 +469,35 @@ export class ClaudeRun implements WorkerRun {
     const fix = await this.fixToMake(clone);
     const saved = await this.savedWork(clone);
     const scripts = scriptsOf(await packageJson(clone.dir));
-    const own = runEnv(deps.env, clone.tmp, clone.dir, attempt.session);
-    const env = { ...own, ...helpersAs(attempt) };
+    const env: NodeJS.ProcessEnv = {
+      ...runEnv(deps.env, clone.tmp, clone.dir, attempt.session),
+      ...helpersAs(attempt),
+      EVIDENCE: evidenceDir(attempt.log),
+    };
     const unsafe = fix ? await unsafeToInstall(clone, tools) : null;
     const packages = unsafe
       ? `the engine installed no packages: ${unsafe}.`
       : await preinstall(clone, env, this.install.signal).catch(
           (error) => `the engine couldn't install the packages: ${message(error).split("\n")[0]}.`,
         );
-    this.context.log(`pre-install: ${packages}`);
+    const app = unsafe ? "" : await getElectron(clone, env, this.install.signal);
+    this.context.log(`pre-install: ${packages}${app}`);
     const playbooks = playbooksDir(attempt.log);
     await placePlaybooks(playbooks);
     // Beside them, in the one folder it may read and never write, which goes with the run.
     const rough = await this.context.rough?.(join(playbooks, "rough"));
     const seen = { dir: clone.dir, log: attempt.log };
     const { news, brief } = await this.briefs(clone, seen, {
-      ...{ scripts, packages, fix, saved, rough },
+      ...{ scripts, packages: `${packages}${app}`, fix, saved, rough },
     });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
     const { resume } = this.context;
     const look = this.onlyLooks;
     const readOnly = [playbooks, ...(look ? [clone.dir] : [])];
-    const sandbox = sandboxFor(clone.dir, clone.tmp, this.context.engineFiles, readOnly);
+    const desk = process.platform === "darwin" && !look ? await this.#openDesk(clone) : [];
+    if (desk[0]) env.PROVE_DESK = desk[0];
+    const { engineFiles } = this.context;
+    const sandbox = sandboxFor(clone.dir, clone.tmp, engineFiles, readOnly, desk);
     const start = async (told?: News) => {
       const text = await brief(told);
       const options = { playbooks, look, resume: told && resume?.file };
@@ -470,6 +508,15 @@ export class ClaudeRun implements WorkerRun {
     if (!news) return { ended };
     this.context.resumed?.(true);
     return { ended: ended.then(() => this.#orAfresh(() => start())) };
+  }
+
+  /** Has the app opened for its agent, whose own sandbox can't on a Mac (proof-desk.ts); where it reads the answers. */
+  async #openDesk({ dir }: Clone): Promise<string[]> {
+    const { attempt, deps, log } = this.context;
+    const places = { log: attempt.log, clone: dir, session: attempt.session, env: deps.env };
+    this.#desk = new Desk({ ...places, say: log });
+    await this.#desk.open();
+    return [answersDir(attempt.log)];
   }
 
   /** Makes its private clone. */
@@ -506,6 +553,13 @@ export class ClaudeRun implements WorkerRun {
     const findings = fix && "review" in fix ? fix.review.findings : [];
     const files = findings.map(({ file }) => file ?? "");
     const touched = [title, body, ...files].join("\n");
+    const type = await this.#ticketType();
+    const tool = (await lstat(join(clone.dir, PROVE)).catch(() => null))?.isFile() === true;
+    const proof: ProofInput = {
+      ...{ log: seen.log, base: clone.base, tool },
+      ...{ bug: type === "bugfix", fixes: attempt.fix_pr != null },
+    };
+    await this.#noteStart({ bug: proof.bug && tool && !this.onlyLooks });
     const input: BriefInput = {
       ...{ attempt: { ...attempt, log: seen.log }, title, body, hardMultiplier: hard, ...found },
       ...{ okayed, left, undone },
@@ -515,11 +569,11 @@ export class ClaudeRun implements WorkerRun {
         touched,
         this.context.corrected?.(),
       ),
-      playbook: await playbookSection(await this.#ticketType(), playbooks),
-      steps: pstackSteps({ dir: playbooks, log: seen.log, base: clone.base }),
+      playbook: await playbookSection(type, playbooks),
+      steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: clone.base })}\n${proofSection(proof)}`,
       ...((await hasSkill(clone, tools)) && { skill: skillRule(seen.log) }),
     };
-    const news = await this.#news(clone, seen, playbooks);
+    const news = await this.#news(clone, seen, playbooks, proof);
     const brief = async (told?: News) => {
       const text = [this.#brief(input, told), ...(rough ? [rough] : [])].join("\n");
       await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), text, { mode: 0o600 });
@@ -564,6 +618,7 @@ export class ClaudeRun implements WorkerRun {
     clone: Clone,
     seen: { dir: string; log: string },
     playbooks: string,
+    proof: ProofInput,
   ): Promise<News | undefined> {
     const { attempt, deps, title, body, resume, log } = this.context;
     const env = toolEnv(deps.env);
@@ -582,11 +637,15 @@ export class ClaudeRun implements WorkerRun {
     const mine = then.pushed ?? then.base ?? "";
     return {
       ...{ resume, dir: seen.dir, playbooks },
-      steps: stepsAgain({ dir: playbooks, log: seen.log, base: clone.base }),
+      steps: `${stepsAgain({ dir: playbooks, log: seen.log, base: clone.base })}\n${proofAgain(proof)}`,
       changed: await changedSince(clone, then.main ?? "", env),
       ...(attempt.fix_pr && { onPr: await changedSince(clone, mine, env, clone.base) }),
       rewritten: then.ticket !== ticket,
     };
+  }
+
+  async showsBug(): Promise<boolean> {
+    return (await readNote(this.context.attempt.log)).bug === true;
   }
 
   /** Adds to what is noted, by an engine before this one too: it may have started the run. */
@@ -813,15 +872,17 @@ export class ClaudeRun implements WorkerRun {
 
   /**
    * Kills what the run left running before anything of it is read: anything in claude's group,
-   * its tree's SIGKILL now, and (sweep) any process with a file or folder open in its clone or
-   * temp folder.
+   * its tree's SIGKILL now, and (sweep) any process with a file or folder open in its clone,
+   * outbox or temp folder.
    */
   async settle(): Promise<void> {
+    await this.#desk?.close();
     const pid = this.#child?.pid;
     if (pid) signal([], "SIGTERM", [pid]); // anything it left running in its group
     this.kill();
     const { attempt } = this.context;
-    const dirs = [attempt.worktree, runTemp(attempt.log), claudeTemp(attempt.session)];
+    const own = [attempt.worktree, outbox(attempt.log), runTemp(attempt.log)];
+    const dirs = [...own, claudeTemp(attempt.session)];
     const found = await sweep(dirs);
     if (found) this.context.log(`killed ${found} process(es) it left running`);
   }
@@ -858,23 +919,27 @@ export class ClaudeRun implements WorkerRun {
   async said(): Promise<Said> {
     const files = saidFiles(this.context.attempt.log);
     const read = (path: string, what: string) =>
-      readOutboxFile(path, PR_LIMITS.body).then(
+      readHanded(this.context.attempt.log, path, PR_LIMITS.body).then(
         (text) => text?.trim() || null, // an emptied file takes it back
         (error) => `${what} iStack couldn't read: ${message(error)}`,
       );
     const problem = await read(files.problem, "It gave a reason");
-    const taste = await readOutboxFile(files.taste, PR_LIMITS.body).catch(() => null);
+    const taste = await readHanded(this.context.attempt.log, files.taste, PR_LIMITS.body).catch(
+      () => null,
+    );
     return { problem, drafts: await read(files.drafts, "It listed problems"), taste };
   }
 
   async looked(): Promise<string | null> {
-    const read = readOutboxFile(lookFile(this.context.attempt.log), PR_LIMITS.body);
+    const { log } = this.context.attempt;
+    const read = readHanded(log, lookFile(log), PR_LIMITS.body);
     return read.catch(() => null);
   }
 
   /** Its plan, and whether its branch has moved on from where it began, though it was to change nothing. */
   async planned(): Promise<Planned> {
-    const read = readOutboxFile(planFile(this.context.attempt.log), PR_LIMITS.body);
+    const { log } = this.context.attempt;
+    const read = readHanded(log, planFile(log), PR_LIMITS.body);
     return { text: await read.catch(() => null), committed: await this.committed() };
   }
 
@@ -913,14 +978,14 @@ export class ClaudeRun implements WorkerRun {
     return serial(clone.mirror, () => saveWork(clone, attempt, toolEnv(deps.env), deps.fetchMs));
   }
 
-  async pr(opened: boolean): Promise<number | null> {
+  async pr(opened: boolean, note?: string): Promise<number | null> {
     const { fix_pr } = this.context.attempt;
     if (this.onlyLooks) return null; // whatever its outbox holds
     // Its PR is already there, so only a push makes it this run's.
-    if (fix_pr) return opened ? this.#pushFix(fix_pr) : null;
+    if (fix_pr) return opened ? this.#pushFix(fix_pr, note) : null;
     const found = await this.#findPr();
     if (found !== null || !opened) return found;
-    return this.#openPr();
+    return this.#openPr(note);
   }
 
   /**
@@ -961,10 +1026,10 @@ export class ClaudeRun implements WorkerRun {
    * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
    * ancestry, size, secrets); its edit of the skill that proves a change, put on top (skill-edit.ts);
    * `ready`, for a last check; and the push from the mirror. Answers the title it wrote and the file
-   * holding the PR body to send (prBody), recorded beside the log, out of the worker's reach; null
-   * when it asked for nothing.
+   * holding the PR body to send (withNote, prBody), recorded beside the log, out of the worker's reach;
+   * null when it asked for nothing.
    */
-  async #pushAsked(ready: (clone: Clone) => Promise<void> = async () => {}) {
+  async #pushAsked(note?: string, ready: (clone: Clone) => Promise<void> = async () => {}) {
     const clone = this.clone;
     const { attempt, deps, log } = this.context;
     if (!clone) throw new Error("it has no clone");
@@ -973,9 +1038,9 @@ export class ClaudeRun implements WorkerRun {
     const asked = await serial(mirrorOf(deps.isolation, attempt.repo), async () => {
       const made = await harvest(clone, attempt, env, deps.fetchMs);
       log(`snapshot: ${made}`);
-      const body = await readOutboxFile(files.body, PR_LIMITS.body);
+      const body = await readHanded(attempt.log, files.body, PR_LIMITS.body);
       if (body === null) return null;
-      const title = (await readOutboxFile(files.title, PR_LIMITS.title)) ?? "";
+      const title = (await readHanded(attempt.log, files.title, PR_LIMITS.title)) ?? "";
       const secret = findSecret(`${title}\n${body}`);
       if (secret)
         throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
@@ -987,7 +1052,7 @@ export class ClaudeRun implements WorkerRun {
       await github(pushIncoming(clone, attempt, tip, env));
       const words = publicText(body, clone.dir);
       const { repo, number } = attempt;
-      const sent = withSkillNote(words, skill, (own) => prBody(own, repo, number));
+      const sent = withSkillNote(words, skill, (own) => prBody(withNote(own, note), repo, number));
       return { title: publicText(title, clone.dir), body: sent };
     });
     if (!asked) return null;
@@ -997,8 +1062,8 @@ export class ClaudeRun implements WorkerRun {
   }
 
   /** Opens the PR the run asked for: `gh pr create` with its title and body. No labels, ever. */
-  async #openPr(): Promise<number | null> {
-    const asked = await this.#pushAsked();
+  async #openPr(note?: string): Promise<number | null> {
+    const asked = await this.#pushAsked(note);
     if (!asked) return null;
     const { attempt, deps, log } = this.context;
     const title = (asked.title.split("\n")[0]?.trim() || this.context.title).slice(0, 256);
@@ -1014,7 +1079,7 @@ export class ClaudeRun implements WorkerRun {
    * with nothing pushed, when the PR is no longer open at the commit the run started from: asked
    * of GitHub just before the push, and again if the push is refused (pushIncoming's lease).
    */
-  async #pushFix(pr: number): Promise<number | null> {
+  async #pushFix(pr: number, note?: string): Promise<number | null> {
     const { attempt, deps, log } = this.context;
     const gh = forRepo(deps.gh, attempt.repo);
     const still = async (clone: Clone) => {
@@ -1026,7 +1091,7 @@ export class ClaudeRun implements WorkerRun {
           : now.headRefOid !== clone.base && `got other commits (now ${now.headRefOid})`;
       if (moved) throw new Superseded(`PR #${pr} ${moved} while it ran, so nothing was pushed`);
     };
-    const asked = await this.#pushAsked(still).catch(async (error) => {
+    const asked = await this.#pushAsked(note, still).catch(async (error) => {
       const moved = this.clone && (await still(this.clone).catch((one) => one));
       throw moved instanceof Superseded ? moved : error;
     });
@@ -1043,7 +1108,7 @@ export class ClaudeRun implements WorkerRun {
     const { attempt, deps } = this.context;
     const left = await discard(deps.isolation, attempt, toolEnv(deps.env));
     const copy = rm(playbooksDir(attempt.log), { recursive: true, force: true });
-    const kept = await copy.then(() => null, message);
+    const kept = await copy.then(() => dropDesk(attempt.log)).then(() => null, message);
     return left ?? kept;
   }
 
@@ -1082,6 +1147,14 @@ export function prBody(body: string, repo: string, number: number): string {
     },
   );
   return `${kept.trimEnd()}${closesOwn ? "" : `\n\nCloses #${number}`}\n`;
+}
+
+const NOTE = "## A note from iStack";
+
+/** The body with the engine's own note at its end, in place of one it had: a fix run starts from the body before. */
+export function withNote(body: string, note?: string): string {
+  const own = body.replace(new RegExp(`^${NOTE}\\r?\\n.*(\\r?\\n)*`, "gm"), "");
+  return note ? `${own.trimEnd()}\n\n${NOTE}\n${note}\n` : own;
 }
 
 export const claudeCode: WorkerAdapter = {

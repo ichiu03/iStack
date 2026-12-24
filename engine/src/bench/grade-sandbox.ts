@@ -17,6 +17,7 @@ import { createServer, type Socket, connect as tcp } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { OTHERS_ENV } from "../try/lock.ts";
 
 /** Where one attempt's grading may read and write: its folder, which holds its checkout and caches. */
 export interface GradePlaces {
@@ -107,7 +108,7 @@ const ESCAPES = [
  * the grading folder and the toolchain (and the metadata of the folders above them), never the
  * toolchain's global npmrc; writes only to the grading folder, pnpm's lock folder and the terminal
  * devices; network
- * only to the proxy, when it is given; and none of ESCAPES.
+ * only to the proxy, when it is given; none of ESCAPES; and no other program's environment (OTHERS_ENV).
  */
 export function profile(places: GradePlaces, proxyPort: number | null): string {
   const dir = quote(real(places.dir));
@@ -130,7 +131,6 @@ export function profile(places: GradePlaces, proxyPort: number | null): string {
     "(allow process-fork)",
     `(allow process-exec* ${runnable.join(" ")})`,
     "(allow signal (target same-sandbox))",
-    "(allow process-info* (target same-sandbox))",
     "(allow sysctl-read)",
     "(allow syscall-unix syscall-mig)",
     "(allow ipc-posix-shm-read* ipc-posix-sem)",
@@ -145,6 +145,7 @@ export function profile(places: GradePlaces, proxyPort: number | null): string {
     `(allow file-ioctl (literal "/dev/dtracehelper") (regex #"^/dev/(tty|fd/)"))`,
     network,
     ...ESCAPES,
+    ...OTHERS_ENV, // the engine's own login is in one
   ].join("\n");
 }
 

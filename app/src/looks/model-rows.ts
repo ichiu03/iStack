@@ -46,7 +46,7 @@ export const modelRows = (
   view: ModelsView | null | undefined,
   act: Act,
   classes: ModelClasses,
-): VNode | null =>
+): VNode | null | undefined =>
   view &&
   h(
     "section",

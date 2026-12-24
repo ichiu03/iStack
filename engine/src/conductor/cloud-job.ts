@@ -52,10 +52,12 @@ import { OtherKey, PARCEL_BYTES, type Parcel, unpack } from "./cloud-parcel.ts";
 import { type LoginProxy, loginProxy, PLACEHOLDER } from "./cloud-proxy.ts";
 import {
   agentPlaces,
+  type CloudEvidence,
   type CloudInputs,
   type CloudRequest,
   type CloudResult,
   CONVERSATION_BYTES,
+  EVIDENCE_BYTES,
   RESULT_BYTES,
   requestIn,
   TRANSCRIPT_BYTES,
@@ -65,6 +67,8 @@ import { resultName, runTitle } from "./cloud-run.ts";
 import { type RunIdentity, seal } from "./cloud-seal.ts";
 import { MOST_BYTES } from "./conversations.ts";
 import { DECISIONS_LIMIT, decisionsFile } from "./decision-log.ts";
+import { ELECTRON } from "./electron.ts";
+import { evidenceDir, isShownPath } from "./evidence.ts";
 import {
   hardened,
   PR_LIMITS,
@@ -186,6 +190,8 @@ async function killGroup({ pid }: ChildProcess): Promise<void> {
 
 /** Why something of the agent's couldn't be read, in words of this file's own. */
 class Unread extends Error {}
+const whyNot = (error: unknown) =>
+  error instanceof Unread ? error.message : "it isn't well formed";
 
 interface Limits {
   input?: string | Buffer;
@@ -338,6 +344,44 @@ async function transcript(): Promise<string | null> {
   return got.length && zipped.length <= TRANSCRIPT_BYTES ? zipped.toString("base64") : null;
 }
 
+/**
+ * Prints what is in an evidence folder, as JSON: each file by its path in it, in base64. Only of proofs
+ * that are done, only ordinary files and small ones, until there is no room for the next. Run as the agent.
+ */
+const READ_EVIDENCE = `const { lstatSync, readdirSync, readFileSync } = require("node:fs");
+const [dir, most] = [process.argv[1], Number(process.argv[2])];
+const names = (path) => { try { return lstatSync(path).isDirectory() ? readdirSync(path).sort() : []; } catch { return []; } };
+const files = {};
+let [size, left] = [0, 0];
+for (const name of names(dir)) {
+  const all = names(dir + "/" + name);
+  if (!all.includes("proof.json")) continue;
+  for (const file of ["proof.json", ...all.filter((one) => one !== "proof.json")]) {
+    const info = lstatSync(dir + "/" + name + "/" + file);
+    if (!info.isFile()) continue;
+    const text = info.size > most ? "" : readFileSync(dir + "/" + name + "/" + file).toString("base64");
+    if (info.size > most || size + text.length > most) { left += 1; continue; }
+    size += text.length;
+    files[name + "/" + file] = text;
+  }
+}
+process.stdout.write(JSON.stringify({ files, left }));`;
+
+/** What the agent has shown so far (evidence.ts); null for nothing. */
+async function evidence(): Promise<CloudEvidence | null> {
+  const command = [process.execPath, "-e", READ_EVIDENCE, evidenceDir(log), `${EVIDENCE_BYTES}`];
+  try {
+    const got = await run(home, command, { most: EVIDENCE_BYTES + 1024 * 1024 });
+    const { files, left } = JSON.parse(got.toString()) as { files: object; left: number };
+    const known = Object.entries(files).filter(([path]) => isShownPath(path));
+    if (!known.length && !left) return null;
+    const note = left ? `${left} files it showed were too large to bring back.` : null;
+    return { files: Object.fromEntries(known), note };
+  } catch (error) {
+    return { files: {}, note: `What it showed couldn't be read: ${whyNot(error)}.` };
+  }
+}
+
 type End = Partial<Pick<CloudResult, "finished" | "exit" | "problem" | "outOfTime">>;
 
 /** This run, as its sealed file names it. */
@@ -421,16 +465,26 @@ class Work {
     const state = JSON.stringify([rest, more, this.#commits.tip, this.#commits.rest, printed]);
     if (state === this.#saved) return;
     const own = await this.#readTranscript(printed);
+    const showed = await evidence();
     const agentSaysUsd = costIn(conversation);
     const all = { ...rest, ...more, ...this.#commits, conversation, agentSaysUsd };
-    await this.#write({ ...all, transcript: own });
+    await this.#write({ ...all, transcript: own, evidence: showed });
     this.#saved = state;
   }
 
-  /** Seals the result, its conversation cut until the engine will take it, and puts it in place. */
-  async #write(result: CloudResult): Promise<void> {
+  /**
+   * Seals the result and puts it in place: without what it showed when the engine wouldn't take it all,
+   * then with its conversation cut until it does.
+   */
+  async #write(whole: CloudResult): Promise<void> {
     const { public_key } = this.#request;
+    let result = whole;
     let sealed = seal(JSON.stringify(result), public_key, this.#from);
+    if (sealed.length > RESULT_BYTES && result.evidence) {
+      const note = "What it showed had no room beside the rest of its work.";
+      result = { ...result, evidence: { files: {}, note } };
+      sealed = seal(JSON.stringify(result), public_key, this.#from);
+    }
     for (let most = CONVERSATION_BYTES / 2; sealed.length > RESULT_BYTES; most = most >> 1) {
       const conversation = lastBytes(Buffer.from(result.conversation), most);
       sealed = seal(JSON.stringify({ ...result, conversation }), public_key, this.#from);
@@ -582,11 +636,21 @@ async function install(): Promise<string> {
     if (lockfile === null || lockfileRefusal(lockfile)) return ""; // its brief says so
     const vars = { ...preinstallEnv(agentVars(), temp), ISTACK_KEEP_PNPM: "1" };
     await run(repo, ["pnpm", ...INSTALL], { most: 16 * 1024 * 1024, ms: INSTALL_MS }, vars);
-    return "";
+    return await electron(vars);
   } catch (error) {
     const why = (error as Unread).message;
     return `\n## Packages\nInstalling the packages failed, so they aren't there: ${why}.\n`;
   }
+}
+
+/** Gets Electron, where the repo uses it: its sandbox can't. Answers what to tell the agent if not. */
+async function electron(vars: Vars): Promise<string> {
+  const get = 'if [ -f "$1" ]; then exec "$2" "$1"; fi';
+  const command = [TOOLS.sh, "-c", get, "sh", join(repo, ELECTRON), process.execPath];
+  return run(repo, command, { ms: INSTALL_MS }, vars).then(
+    () => "",
+    () => "\n## The app\nGetting Electron failed, so the app can't be opened in this run.\n",
+  );
 }
 
 /** The agent's own folders, the clone at the request's base, on its branch, and its program. */
@@ -640,7 +704,8 @@ function agentVars(): Vars {
     // Its other calls go straight to Anthropic, where the placeholder is no login.
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
-  return { ...runEnv(own, temp, repo, session), ...model, PATH: agentPath };
+  const more = { EVIDENCE: evidenceDir(log), PATH: agentPath };
+  return { ...runEnv(own, temp, repo, session), ...model, ...more };
 }
 
 /**
