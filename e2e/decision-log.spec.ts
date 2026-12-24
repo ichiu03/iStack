@@ -68,7 +68,8 @@ for (const look of LOOKS) {
     await s.action("approve").click();
     await expect(s.by(IDS.because)).toContainText("It failed twice", { timeout: 90_000 });
     const button = s.by(IDS.openDecisions);
-    await button.scrollIntoViewIfNeeded();
+    // In the middle: more is said above it by now, and "if needed" leaves its edge just past the list's.
+    await button.evaluate((one) => one.scrollIntoView({ block: "center" }));
     await expect(button).toBeInViewport({ ratio: 0.99 });
     await readable(s, "decision-log-button");
     await button.click();
