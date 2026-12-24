@@ -2,26 +2,17 @@
 // judge every change, so changing one is high risk (.istack/risk.yaml), waits for the user's label
 // (ci/test-guard.ts), and is named where agents and the user read which files do.
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { expect, it } from "vitest";
 import { protectedChanges } from "../../ci/test-guard.ts";
 import { changeRisk } from "../src/conductor/risk.ts";
 
-const ROOT = join(import.meta.dirname, "..", "..");
-const read = (path: string) => readFile(join(ROOT, path), "utf8");
+const read = (path: string) => readFile(new URL(`../../${path}`, import.meta.url), "utf8");
 
 const CONDUCTOR = [
   ...["check-lines.ts", "clashes.ts", "main-checks.ts", "merges.ts", "named-tests.ts"],
-  ...[
-    "okayed-tests.ts",
-    "pr-waits.ts",
-    "review-judge.ts",
-    "review-rows.ts",
-    "reviews.ts",
-    "risk.ts",
-  ],
+  ...["okayed-tests.ts", "pr-waits.ts", "review-judge.ts", "review-rows.ts", "reviews.ts"],
   ...["skill-edit.ts", "switched-off.ts", "switched-off-rows.ts", "undo.ts", "undo-git.ts"],
-  ...["undo-words.ts", "verdict.ts"],
+  ...["risk.ts", "undo-words.ts", "verdict.ts"],
 ].map((name) => `engine/src/conductor/${name}`);
 
 const JUDGES = [...CONDUCTOR, "engine/src/try/lock.ts"];
