@@ -135,12 +135,15 @@ function inChecks(one: PrFile, put: ReadonlySet<string>): Loosened[] {
 
 const CODE = /\.(?:[cm]?[jt]sx?|json[c5]?|ya?ml|sh|css|html)$/;
 
+/** What stands for the check where GitHub doesn't show what a file changes. */
+export const HIDDEN = "every check";
+
 /** The comments in a file that silence a check, or that GitHub doesn't show whether there are any. */
 function silencedIn({ filename: file, status, patch, changes }: PrFile): Loosened[] {
   if (!CODE.test(file) || file === "pnpm-lock.yaml" || status === "removed") return [];
   if (patch === undefined && changes) {
     const after = "GitHub doesn't show what changes, so a silenced check in it can't be ruled out";
-    return [{ check: "every check", file, before: "looks at it", after }];
+    return [{ check: HIDDEN, file, before: "looks at it", after }];
   }
   return silenced({ blocks: blocksOf(patch) }).map(({ check = "", before, after }) => ({
     ...{ check, file, before, after },

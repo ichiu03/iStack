@@ -329,6 +329,19 @@ export interface Gate {
 }
 
 /**
+ * A check a PR loosens, or may: a limit that lets more through, a rule turned off, a check or a test that
+ * is skipped or deleted, a comment that silences one. All of it is PR text made plain: text only.
+ */
+export interface LoosenedCheck {
+  /** Which, in plain words: "the code style check (maxAllowedComplexity)". */
+  check: string;
+  file: string;
+  /** A value, a line of the file, or words. */
+  before: string;
+  after: string;
+}
+
+/**
  * Layer 6's done check on one PR, as the evidence page shows it, worked out from GitHub (through
  * gh) and an optional review verdict. Every link is built by the engine from the repo and IDs,
  * never taken from GitHub's answers or PR text; PR text is plain text, control characters removed
@@ -364,6 +377,11 @@ export interface EvidencePage {
   criteria: CriterionEvidence[];
   /** The PR's "Test changes" section, as the worker wrote it. */
   testChanges: string;
+  /**
+   * The checks it loosens, and what its agent says of them (`says`: its own words, null for none).
+   * Null when GitHub couldn't say what the PR changes; left out by the done check alone.
+   */
+  loosened?: { checks: LoosenedCheck[]; says: string | null } | null;
   verdict: {
     verdict: string;
     reviewedHead: string;

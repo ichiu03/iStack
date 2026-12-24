@@ -1,9 +1,10 @@
 // The watch that merges by itself, only while the user's `auto_merge` setting is on: a PR one of the
 // conductor's runs opened, once a finished review shipped its head and the done check and GitHub's own
 // checks pass, all read again right before (`readiness`), unless its own files make it risky, can't be
-// undone, or clash with a PR opened before it. It asks GitHub once: the merge is written
+// undone, loosen a check, or clash with a PR opened before it. It asks GitHub once: the merge is written
 // down (`merges`, merge-rows.ts) before gh is, and after that only what GitHub then shows of the PR
 // settles it, whichever engine looks. See docs/architecture.md, "Merging by itself".
+import { nameStatus } from "../../../ci/loosened.ts";
 import { APPROVAL_LABEL, type LabelEvent, protectedChanges } from "../../../ci/test-guard.ts";
 import type {
   AutoMergeSetting,
@@ -12,12 +13,13 @@ import type {
   MergeProof,
   TicketKey,
 } from "../api.ts";
-import { forRepo, type Gh } from "../gh.ts";
+import { forRepo, type Gh, listed } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
 import { clashOf, earlierThan } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
+import { changedFiles, looseningOf, unproved } from "./loosening.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr } from "./reviews.ts";
@@ -103,28 +105,6 @@ function blocked({ mergeable, mergeStateStatus }: MergeView): string | null {
   if (mergeable === "MERGEABLE" && open) return null;
   return BLOCKED[mergeStateStatus] ?? WORKING_IT_OUT;
 }
-
-/** Every page of a list GitHub gives of a PR. */
-const listed = async <T>(gh: Gh, path: string): Promise<T[]> =>
-  (JSON.parse(await gh(["api", "--paginate", "--slurp", `${path}?per_page=100`])) as T[][]).flat();
-
-/** git's letter for how GitHub says a file changed; any other is a change like any (`M`). */
-const LETTER: Record<string, string> = {
-  added: "A",
-  removed: "D",
-  renamed: "R100",
-  copied: "C100",
-};
-
-/** A PR's files as `git diff --name-status -z` lists them, which is what the guard's rule reads. */
-const nameStatus = (files: ChangedFile[]) =>
-  files
-    .map(({ filename, previous_filename, status }) => {
-      const letter = LETTER[status] ?? "M";
-      const paths = /^[RC]/.test(letter) ? [previous_filename ?? filename, filename] : [filename];
-      return `${[letter, ...paths].join("\0")}\0`;
-    })
-    .join("");
 
 /** Whether a person put `tests-approved` on last: a workflow of the PR's own could add it too. */
 async function byPerson(gh: Gh, repo: string, pr: number): Promise<boolean> {
@@ -230,14 +210,16 @@ export async function readiness(
   const branch = store.attempts(repo, number).find((one) => one.pr === pr)?.branch;
   const agreed = store.approvedBody(repo, number)?.text;
   const earlier = earlierThan(store, ticket, pr);
-  const page = await evidence(store, gh, repo, pr);
-  const filesOf = (of: number) => listed<ChangedFile>(gh, `repos/${repo}/pulls/${of}/files`);
+  const checked = await evidence(store, gh, repo, pr);
+  const filesOf = (of: number) => changedFiles(gh, repo, of);
   const [named, files, { facts, body }] = await Promise.all([
     gh(["api", `repos/${repo}`, "--jq", ".default_branch"]),
     filesOf(pr),
     fetchIssue(forRepo(gh, repo), repo, number),
   ]);
   const base = named.trim();
+  const loosened = looseningOf(files, checked);
+  const page = { ...checked, loosened };
   const { needs, person } = await guarded(gh, repo, pr, files);
   const risk = await changeRisk(facts.risk, files, riskFile);
   const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, earlier, filesOf);
@@ -269,6 +251,7 @@ export async function readiness(
     clash.recheck,
     [label, label_why],
     [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
+    unproved(store, { repo, pr, head: page.pr.head }, loosened.checks),
   ]);
   return {
     ...{ page, base, state: view.state, label, label_why, risk, one_way },

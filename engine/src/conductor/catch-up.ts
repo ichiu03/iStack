@@ -31,6 +31,7 @@ import { settlesItself } from "./clashes.ts";
 import { startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import { plainWhy } from "./last-try.ts";
+import { loosenedNotes, loosens } from "./loosening.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
@@ -230,10 +231,15 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
 
-/** What the user should know before they merge a PR themselves: more risk than its ticket says. */
+/** What the user should know before they merge a PR themselves: more risk than its ticket says, or a
+ * check it loosens. */
 function warning(live: Readiness | undefined): string {
-  const { risk, one_way } = live ?? {};
-  const all = [one_way && `it can't be undone (${one_way})`, risk?.raised].filter(Boolean);
+  const { risk, one_way, page } = live ?? {};
+  const all = [
+    one_way && `it can't be undone (${one_way})`,
+    risk?.raised,
+    loosens(page?.loosened?.checks ?? []),
+  ].filter(Boolean);
   return all.length ? ` Look closely: ${all.join("; ")}.` : "";
 }
 
@@ -324,7 +330,9 @@ function waitedForLabel(reading: Reading, ticket: BoardTicket): boolean {
 /** A ticket whose PR is finished: for the user to check, or to label. */
 function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const now = reading.live.get(ticket.number);
-  const notes = now ? [...now.page.reasons, ...now.page.flags] : (ticket.run?.review?.notes ?? []);
+  const notes = now
+    ? [...now.page.reasons, ...now.page.flags, ...loosenedNotes(now.page)]
+    : (ticket.run?.review?.notes ?? []);
   const label = now ? now.label : waitedForLabel(reading, ticket);
   const not_merged = notMerged(reading, ticket, label);
   return {

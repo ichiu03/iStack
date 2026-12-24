@@ -36,8 +36,8 @@ import { readBoard, runView } from "./conductor/board.ts";
 import { makeCatchUp } from "./conductor/catch-up.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
+import { evidenceShown } from "./conductor/loosening.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
-import { evidence } from "./conductor/reviews.ts";
 import { type RoutingInput, requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
@@ -421,7 +421,7 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
   if (typeof pr !== "number" || !Number.isSafeInteger(pr) || pr <= 0)
     return send(res, 400, { error: "pr must be a PR number" });
   await withStore(options.ticketsFile, async (store) => {
-    send(res, 200, await evidence(store, options.gh, options.repo, pr));
+    send(res, 200, await evidenceShown(store, options.gh, options.repo, pr));
   });
 }
 

@@ -153,6 +153,20 @@ export async function mergeWorld(
     pass(ms: number) {
       clock.ahead += ms;
     },
+    /** A person has put `tests-approved` on the PR, so that nothing waits for it. */
+    userApproves() {
+      const [actor, name] = [{ type: "User" }, "tests-approved"];
+      github.events.push({
+        ...{ event: "labeled", created_at: "2026-12-22T00:00:00Z" },
+        ...{ label: { name }, actor },
+      });
+      github.view.labels.push({ name });
+    },
+    /** The ticket's issue says this risk from now on. */
+    rate(risk: string) {
+      const kept = w.github.issue.labels.filter((label) => !/^risk:/.test(label));
+      w.github.issue.labels = [...kept, `risk:${risk}`];
+    },
     /** The calls that asked GitHub for a merge. */
     asked: () => github.calls.filter(([noun, verb]) => noun === "pr" && verb === "merge"),
     row: () => w.inStore((store) => store.merge(FAKE_REPO, PR)),
