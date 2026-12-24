@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Break, type Switch, WRONG_VALUE, withSwitches } from "./breaks.ts";
+import type { Clock } from "./clock.ts";
 import { type Copies, readCopy } from "./copies.ts";
 import type { TestRun } from "./results.ts";
 import { type Asked, runTests } from "./runs.ts";
@@ -31,9 +32,12 @@ export class BrokenCopy {
   /** Every break by its id, the ones on lines the PR wrote first in `#order`. */
   readonly #breaks = new Map<number, Break>();
   readonly #changed = new Set<number>();
-  readonly #until = Date.now() + MAX_MS;
+  readonly #clock: Clock;
+  readonly #until: number;
 
-  constructor(copies: Copies) {
+  constructor(copies: Copies, clock: Clock) {
+    this.#clock = clock;
+    this.#until = Date.now() + clock.within(MAX_MS);
     this.dir = copies.make("broken", "head");
     this.#switch = join(copies.scratch, "switch.json");
     this.#reached = join(copies.scratch, "reached");
@@ -82,7 +86,8 @@ export class BrokenCopy {
     return new Map(group.tests.map(({ name }) => [name, howOf(ran, name)]));
   }
 
-  #run = async (group: Group) => (await runTests(this.dir, [group]))[0]?.tests ?? [];
+  #run = async (group: Group) =>
+    (await runTests({ dir: this.dir, clock: this.#clock }, [group]))[0]?.tests ?? [];
 
   /** Turns breaks on for all the tests at once, since most are noticed by one of the first few. What
    * each met, by its name. */
@@ -120,6 +125,18 @@ export class BrokenCopy {
     return tries(null, null);
   }
 
+  /** The same, told apart when this check's own time ran out amid it. */
+  async #tryInTime(one: Group, known: Met, until: number): Promise<Tries | null> {
+    const tries = await this.#tryOne(one, known, until);
+    if (tries?.noticed || !this.#clock.over) return tries;
+    return {
+      ...{ reached: 0, tried: 0, crashed: 0 },
+      ...tries,
+      noticed: null,
+      stopped: "deadline",
+    };
+  }
+
   /** What a test alone makes of the code it reaches broken; null if it can't run here. */
   async #tryOne(one: Group, known: Met, until: number): Promise<Tries | null> {
     const seen = [...known.values()];
@@ -148,7 +165,7 @@ export class BrokenCopy {
       found.set(
         test.name,
         noticed === undefined
-          ? await this.#tryOne({ ...group, tests: [test] }, known, until)
+          ? await this.#tryInTime({ ...group, tests: [test] }, known, until)
           : { ...sure, noticed: this.#say(noticed) },
       );
     }

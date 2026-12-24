@@ -6,10 +6,11 @@
 //
 // It runs the PR's code, so it lives in its own read-only workflow, never in the test-change guard.
 import { BrokenCopy, type Group } from "./broken-copy.ts";
+import { Clock, OUT_OF_TIME } from "./clock.ts";
 import { type Change, Copies, canRun, isTestFile, onlyTests } from "./copies.ts";
 import { newCode } from "./new-code.ts";
 import type { Failure, FileRun, TestRun } from "./results.ts";
-import { build, listTests, needsApp, runTests } from "./runs.ts";
+import { build, listTests, needsApp, runTests, type Where } from "./runs.ts";
 import { focusedLines, lineOf, type TestCall, testCalls } from "./syntax.ts";
 import {
   cantLoad,
@@ -19,6 +20,7 @@ import {
   mustPassOnOld,
   needsNew,
   newRow,
+  notReached,
   onBrokenCode,
   onlyNotThere,
   onOldCode,
@@ -41,6 +43,10 @@ export interface Ask {
   head: string;
   /** Why nothing should change, or null. */
   unchanged: string | null;
+  /** How long it may all take. */
+  ms: number;
+  /** What ends that time instead, for the check's own tests. */
+  ended?: AbortSignal;
 }
 
 /** A test file the PR adds or changes, as it is now. */
@@ -103,12 +109,16 @@ class Check {
   readonly #changes: Change[];
   readonly #touched: Touched[];
   readonly #verdicts: Verdict[] = [];
+  readonly #clock: Clock;
+  /** The new tests, once they are listed. */
+  #new: NewTest[] = [];
   #moved = 0;
   /** The tests listed in the old files, and in the PR's, before anything ran. */
   #had: FileRun[] = [];
   #has: FileRun[] = [];
 
   constructor(ask: Ask) {
+    this.#clock = new Clock(ask.ms, ask.ended);
     this.#copies = new Copies(ask.repo, ask.scratch, ask.base, ask.head);
     this.#changes = this.#copies.changes();
     const testsOnly = "this PR changes only tests, their helpers and docs";
@@ -125,10 +135,13 @@ class Check {
         if (!canRun(file) && !old)
           this.#say(file, null, inconclusive("This check can't judge shell tests."));
       if (runnable.length > 0) await this.#judge(runnable);
+      if (this.#clock.over) this.#nameUnreached();
     } finally {
       this.#copies.remove();
     }
-    const scope = { unchanged: this.#unchanged, base: this.#copies.base, moved: this.#moved };
+    const { minutes } = this.#clock;
+    const { base } = this.#copies;
+    const scope = { unchanged: this.#unchanged, base, moved: this.#moved, minutes };
     return { result: overall(this.#verdicts), text: report(this.#verdicts, scope) };
   }
 
@@ -136,14 +149,24 @@ class Check {
     this.#verdicts.push({ file, test, ...finding });
   }
 
+  #nameUnreached(): void {
+    const judged = new Set(this.#verdicts.map(({ file, test }) => JSON.stringify([file, test])));
+    for (const { file, test } of this.#new)
+      if (!judged.has(JSON.stringify([file, test.name])))
+        this.#say(file, test.name, notReached("it was judged"));
+  }
+
+  #in = (dir: string): Where => ({ dir, clock: this.#clock });
+
   async #judge(touched: Touched[]): Promise<void> {
     const [now, old] = [this.#copies.make("now", "head"), this.#copies.make("old", "base")];
     const before = touched.flatMap((one) => (one.old && canRun(one.old) ? [one.old] : []));
-    this.#had = await listTests(old, before);
+    this.#had = await listTests(this.#in(old), before);
     this.#copies.layTests(this.#changes, now, old);
     const files = touched.map((one) => one.file);
-    this.#has = await listTests(now, files);
+    this.#has = await listTests(this.#in(now), files);
     const added = this.#added(touched);
+    this.#new = added;
     if (needsApp(added) && !(await this.#built([now, old]))) return;
 
     // Only the new tests run, alike on both copies: one that needs its neighbours fails here too.
@@ -151,14 +174,15 @@ class Check {
       const tests = added.filter((one) => one.file === file).map((one) => one.test);
       return tests.length > 0 ? [{ file, tests }] : [];
     });
-    const ran = await runTests(now, asked);
+    const ran = await runTests(this.#in(now), asked);
     const worth = added.flatMap((one) => this.#worthRunning(one, runOf(ran, one.file)));
     if (worth.length > 0) await this.#judgeOnOld(old, worth);
   }
 
   async #built(dirs: string[]): Promise<boolean> {
     for (const dir of dirs) {
-      const problem = await build(dir);
+      const problem = await build(this.#in(dir));
+      if (this.#clock.over) return false; // each test is named as not reached
       if (problem) this.#say("(the app)", null, inconclusive(problem));
       if (problem) return false;
     }
@@ -197,7 +221,9 @@ class Check {
   /** What is wrong with a whole file: it doesn't load, isn't run at all, or is focused. */
   #judgeFile({ file, source }: Touched, run: FileRun | undefined): void {
     const fail = (why: string) => this.#say(file, null, { result: "failed", why });
-    if (run?.broke) this.#say(file, null, inconclusive(`Its tests can't be listed: ${run.broke}.`));
+    if (run?.broke === OUT_OF_TIME) this.#say(file, null, notReached("its tests were listed"));
+    else if (run?.broke)
+      this.#say(file, null, inconclusive(`Its tests can't be listed: ${run.broke}.`));
     else if (run?.loadError)
       fail(`It can't load on this PR's own code (${run.loadError.split("\n")[0]}).`);
     else if (!run?.tests.length)
@@ -213,21 +239,27 @@ class Check {
       const tests = worth.filter((one) => one.file === file).map((one) => one.test);
       return { file, tests, testMs: patience(tests) };
     });
-    const ran = await runTests(old, asked);
+    const ran = await runTests(this.#in(old), asked);
     const missing = files.filter((file) =>
       asked.some((one) => one.file === file && one.tests.some((t) => isMissing(ran, file, t))),
     );
-    const listed = await listTests(old, missing);
+    const listed = await listTests(this.#in(old), missing);
     const toBreak: Doubted[] = [];
     for (const one of worth) {
-      const { file, test } = one;
-      const run = runOf(ran, file);
-      const isRow = isMissing(ran, file, test) && this.#isNewRow(one, run, runOf(listed, file));
-      const verdict = isRow ? newRow(needsApp([one])) : this.#onOld(one, run);
+      const verdict = this.#onOldOrRow(one, ran, listed);
       if ("start" in verdict) toBreak.push({ one, why: verdict });
-      else this.#say(file, test.name, verdict);
+      else this.#say(one.file, one.test.name, verdict);
     }
     if (toBreak.length > 0) await this.#breakCode(toBreak);
+  }
+
+  /** The same, for a test that may only be a new row there; `listed` has the files it isn't in. */
+  #onOldOrRow(one: NewTest, ran: FileRun[], listed: FileRun[]): Finding | Why {
+    const run = runOf(ran, one.file);
+    if (!isMissing(ran, one.file, one.test)) return this.#onOld(one, run);
+    if (this.#clock.over) return notReached("it was known why the old code doesn't have it");
+    const isRow = this.#isNewRow(one, run, runOf(listed, one.file));
+    return isRow ? newRow(needsApp([one])) : this.#onOld(one, run);
   }
 
   /** What the test's run on the old code shows, or why it has to run on broken code too. */
@@ -277,7 +309,7 @@ class Check {
   }
 
   async #breakCode(tests: Doubted[]): Promise<void> {
-    const broken = new BrokenCopy(this.#copies);
+    const broken = new BrokenCopy(this.#copies, this.#clock);
     if (needsApp(tests.map(({ one }) => one)) && !(await this.#built([broken.dir]))) return;
     const groups = Object.values(
       Object.groupBy(tests, ({ one, why }) => JSON.stringify([one.file, why.own])),
