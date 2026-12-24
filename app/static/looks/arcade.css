@@ -729,6 +729,9 @@
 [data-look="arcade"] .arc-finished {
   background: #dff5cd;
 }
+[data-look="arcade"] .arc-checks {
+  display: block;
+}
 [data-look="arcade"] .arc-calm {
   background: #e3f1ff;
 }

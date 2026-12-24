@@ -16,7 +16,7 @@ import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { toRough } from "./rough-parts.ts";
-import { doneResults, SEE, seeBody } from "./see-parts.ts";
+import { CHECKS, checksBody, doneResults, SEE, seeBody } from "./see-parts.ts";
 import { askedParts } from "./wanted-part.ts";
 
 /** Longer than this and the title is set smaller, so it stays at two or three lines. */
@@ -180,6 +180,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       ...top(ticket, act),
       planPart(ticket.plan, act, "soft small"),
       written("What was done", IDS.finished, ticket.finished ?? null),
+      ticket.checks && part(CHECKS, checksBody(ticket.checks, act)),
       ticket.see && part(SEE, seeBody(ticket.see)),
       tastePart(ticket.taste, act, "soft small"),
       ...toRough(ticket, act, "soft small"),
