@@ -1,15 +1,28 @@
 // Why a review waits, didn't complete, or paused all of them, in words for the user. The store keeps
 // what the reviewer, gh or git said, which may be a state of claude's, a command or a path.
+import { homedir } from "node:os";
 import { AT_LIMIT, SIGNED_OUT } from "../claude-words.ts";
 import { ghProblem } from "./gh-problem.ts";
 
+/**
+ * The text with this Mac's home folder as `~`, also as a shell writes it: its name may hold a space,
+ * where a path found by its look alone would end. Not a folder whose name only starts the same.
+ */
+export function noHome(text: string): string {
+  const home = homedir();
+  if (home === "/") return text;
+  const forms = [home, home.replace(/[^\w@%+=:,./-]/g, "\\$&")];
+  const found = forms.map((one) => one.replace(/[^\w/]/g, "\\$&")).join("|");
+  return text.replace(new RegExp(`(?:${found})(?![\\w-]|\\.\\w)`, "g"), "~");
+}
+
 /** A web link, which is kept, or an absolute path on this Mac or from the home folder. */
 const LINK_OR_PATH =
-  /(https?:\/\/[^\s"'`]+)|(?<![\w.~-])(?:file:\/\/)?(?:~|\/+(?:Users|home|private|var|tmp|opt|usr|etc|Library|Applications|Volumes))\/[^\s"'`;,)]+/g;
+  /(https?:\/\/[^\s"'`]+)|(?<![\w.~-])(?:file:\/\/)?(?:~|\/+(?:Users|home|private|var|tmp|opt|usr|etc|Library|Applications|Volumes))\/(?:\\ |[^\s"'`;,)])+/g;
 
 /** The text with no path of this Mac. */
 export const noPaths = (text: string): string =>
-  text.replace(LINK_OR_PATH, (_, link) => link ?? "a local file");
+  noHome(text).replace(LINK_OR_PATH, (_, link) => link ?? "a local file");
 
 /** What a tool's own words mean, first match wins (review/claude.ts writes those of claude). */
 const MEANS: [RegExp, string][] = [

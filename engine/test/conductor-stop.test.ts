@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { issue } from "../../test-support/github-fake.ts";
 import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
 import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
-import { type Attempt, ROUTES, UNDO_MS } from "../src/api.ts";
+import { type Attempt, type CatchUp, ROUTES, UNDO_MS } from "../src/api.ts";
 import { plainReason } from "../src/conductor/last-try.ts";
 
 const REPO = "owner/repo";
@@ -48,6 +48,10 @@ async function start(number: number) {
   expect(w.state(number)).toBe("running");
 }
 
+/** What a report says waits of ticket 7; 8 waits for its first yes throughout. */
+const sevens = (body: { report: CatchUp }) =>
+  body.report.waiting.filter(({ number }) => number === 7);
+
 describe("the user's Stop", () => {
   it("ends the run, keeps its cost, pushes nothing and gives the ticket back", async () => {
     await start(7);
@@ -83,8 +87,10 @@ describe("the user's Stop", () => {
       last_try: { outcome: "stopped", failures: 0, why: "You stopped it.", usd: 1 },
     });
     const { body } = await w.post(ROUTES.catchUp);
-    expect(body.report.stopped).toMatchObject([{ number: 7, why: `${NO_AGENT} You stopped it.` }]);
-    expect(body.report.failed).toEqual([]);
+    expect(sevens(body)).toMatchObject([
+      { number: 7, for: "stopped", why: `${NO_AGENT} You stopped it.` },
+    ]);
+    expect(body.report.stuck).toEqual([]);
   });
 
   it.each([
@@ -96,7 +102,9 @@ describe("the user's Stop", () => {
     expect(await stop(7)).toMatchObject({ status: 200, body: { state: "needs_user" } });
     expect(await w.shown(7)).toMatchObject({ reason, last_try: { why: "You stopped it." } });
     const { body } = await w.post(ROUTES.catchUp);
-    expect(body.report.stopped).toMatchObject([{ number: 7, why: `${reason} You stopped it.` }]);
+    expect(sevens(body)).toMatchObject([
+      { number: 7, for: "stopped", why: `${reason} You stopped it.` },
+    ]);
   });
 
   it("takes a second press, and is refused once nothing runs", async () => {
@@ -186,7 +194,8 @@ describe("a ticket whose last run failed", () => {
     expect(last_try).toMatchObject({ outcome: "failed", failures: 1, why, usd: 1 });
     expect(last_try?.log).toBe(w.attempts(7)[0]?.log);
     const { body } = await w.post(ROUTES.catchUp);
-    expect(body.report.failed).toMatchObject([{ number: 7, why: `Opus 5.5: ${why}` }]);
+    expect(sevens(body)).toMatchObject([{ number: 7, for: "yes", again: true, why }]);
+    expect(body.report.stuck).toEqual([]); // told once, where it waits
   });
 
   it("says so, and none of the run's own words, when no agent can take it again", async () => {
@@ -199,7 +208,7 @@ describe("a ticket whose last run failed", () => {
     expect(last_try).toMatchObject({ outcome: "failed", failures: 1, why, usd: 1 });
     expect(last_try?.log).toBe(w.attempts(7)[0]?.log);
     const { body } = await w.post(ROUTES.catchUp);
-    expect(body.report.stopped).toMatchObject([{ number: 7, why: `${NO_AGENT} ${why}` }]);
+    expect(sevens(body)).toMatchObject([{ number: 7, for: "stopped", why: `${NO_AGENT} ${why}` }]);
     expect(JSON.stringify(body)).not.toMatch(/Command failed|pr-body|\/Users/);
   });
 
@@ -281,7 +290,9 @@ describe("a ticket whose last run failed", () => {
     await w.post(ROUTES.conductorSendBack, key);
     expect(await w.shown(7)).toMatchObject({ state: "needs_user", sent_back: true });
     const { body } = await w.post(ROUTES.catchUp);
-    expect(body.report.stopped).toEqual([]); // the user did it: nothing went wrong
+    // The user did it: nothing went wrong, and it is theirs to say what to change.
+    expect(sevens(body)).toMatchObject([{ number: 7, for: "sent_back", why: null }]);
+    expect(body.report.stuck).toEqual([]);
     const undone = await w.post(ROUTES.conductorRequeue, { ...key, undo: true });
     expect(undone).toMatchObject({ status: 200, body: { state: "awaiting_approval" } });
     await w.sync();
