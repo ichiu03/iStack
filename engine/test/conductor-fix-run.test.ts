@@ -22,7 +22,7 @@ let w: World;
 
 afterEach(() => w.close());
 
-/** A ticket waiting for approval of a fix of its PR, which the real adapter would make. */
+/** A ticket about to go on by itself with a fix of its PR, which the real adapter would make. */
 async function toFix(answers: unknown[], files: Record<string, string> = {}) {
   const claude = scripted("claude", [answer("fix", ["blocker"]), ...answers]);
   w = await reviewWorld({ reviewers: [claude.reviewer], realFixes: true });
@@ -30,7 +30,7 @@ async function toFix(answers: unknown[], files: Record<string, string> = {}) {
   await w.sync();
   await w.run();
   await w.review();
-  expect(w.ticket().state).toBe("awaiting_approval");
+  expect(w.ticket().state).toBe("approved");
   return claude.seen;
 }
 

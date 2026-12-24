@@ -1,8 +1,20 @@
 // How a ticket's last run ended, in words for the user. The run's own words, which may hold a command
 // or a path, stay in its log; but not what it says is wrong with its ticket, which is for the user.
-import type { Attempt, LastTry, Route, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
+import type {
+  AgainView,
+  Attempt,
+  LastLookView,
+  LastTry,
+  Route,
+  RoutedTicket,
+  RunOutcome,
+  TicketKey,
+} from "../api.ts";
+import type { ReviewResult } from "../review/result.ts";
+import { isAgain, lastClashed } from "./again.ts";
 import { reviewWords } from "./review-words.ts";
-import type { TicketStore } from "./store.ts";
+import type { PendingFix, TicketStore } from "./store.ts";
+import { fixesAsked } from "./verdict.ts";
 import type { Saved } from "./worker.ts";
 
 const ERROR = "It ended with an error";
@@ -112,10 +124,91 @@ function savedWords(work: Saved | undefined): string {
 const ended = ({ outcome, reason }: Attempt): string | null =>
   outcome === "ticket_problem" ? reason : (plainWhy(reason) ?? `${ERROR}.`);
 
+/** Why a run ended, and what became of its work, for the user. */
+const wentHow = (store: TicketStore, run: Attempt): string =>
+  [ended(run), savedWords(store.savedBy(run))].filter(Boolean).join(" ");
+
 /** Whether the issue's body isn't the one approved, which the last run was given. */
 function issueChanged(store: TicketStore, { repo, number }: TicketKey): boolean {
   const body = store.body(repo, number);
   return body !== undefined && body.hash !== body.approved;
+}
+
+/** What a review, or CI, asked to be fixed on a PR, in a sentence. */
+const askedFor = (result: ReviewResult, pr: number | null) => {
+  const what = reviewWords(fixesAsked(result));
+  return `${what.charAt(0).toUpperCase()}${what.slice(1)}${pr ? ` (pull request #${pr})` : ""}.`;
+};
+
+/** How each of the ticket's failed tries went, oldest first, in a sentence each (failedTries). */
+export function triesOf(store: TicketStore, { repo, number }: TicketKey): string[] {
+  const runs = store.attempts(repo, number);
+  const prOf = (attempt: number) => runs.find((run) => run.attempt === attempt)?.pr ?? null;
+  const failed = store.failedRuns(repo, number).map((run) => ({
+    attempt: run.attempt,
+    how: ended(run) as string,
+  }));
+  const sentBack = store.fixesAskedOf(repo, number).map(({ attempt, result }) => ({
+    attempt,
+    how: askedFor(result, prOf(attempt)),
+  }));
+  const all = [...failed, ...sentBack].sort((a, b) => a.attempt - b.attempt);
+  return all.map(({ how }) => how);
+}
+
+/** What its review, or CI, sent the ticket's PR back for, in a sentence or two. */
+function sentBack(store: TicketStore, ticket: TicketKey, fix: PendingFix): string {
+  const asked = askedFor(fix.review, fix.pr);
+  if (!lastClashed(store, ticket)) return asked;
+  return `Its work had passed, then other changes came into its branch. ${asked}`;
+}
+
+/** Why the ticket's next run, or the one going on, isn't its first: how the `runs` before it went. */
+function whyAgain(store: TicketStore, { repo, number }: TicketKey, runs: Attempt[]): string {
+  const last = runs.findLast((run) => run.ended_at !== null && run.outcome !== "looked");
+  const fix = store.pendingFix(repo, number);
+  const judged = fix && store.latestReview(repo, number)?.attempt;
+  const since = last && last.attempt !== judged ? wentHow(store, last) : "";
+  return [since, fix && sentBack(store, { repo, number }, fix)].filter(Boolean).join(" ");
+}
+
+/**
+ * Which try a ticket is on, and why (AgainView), once an earlier run of it came to nothing and it goes
+ * on: while its next run is queued without a new yes, or going. `most` is `max_failed_attempts`.
+ */
+export function againView(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  most: number | null,
+): { again?: AgainView } {
+  const { repo, number, state } = ticket;
+  const running = state === "running";
+  const first = store.lastAttempt(repo, number); // none since it was last put through routing again
+  if (!first || !(running || (state === "approved" && isAgain(store, ticket)))) return {};
+  const runs = store.attempts(repo, number);
+  const now = runs.at(-1) as Attempt;
+  const earlier = running ? runs.slice(0, -1) : runs;
+  const last = earlier.at(-1);
+  if (!last) return {};
+  const look = store.lastLook(repo, number) !== undefined;
+  const same = running ? store.resumed(now) : null;
+  const tries = store.failedTries(repo, number);
+  const why = whyAgain(store, ticket, earlier);
+  return {
+    again: { try: Math.min(tries + 1, most ?? Infinity), most, why, same, ...(look && { look }) },
+  };
+}
+
+/** What a ticket whose tries are used up came to: how each went, and what its last look found. */
+export function lastLookView(
+  store: TicketStore,
+  ticket: RoutedTicket,
+): { last_look?: LastLookView } {
+  const { repo, number, state, route } = ticket;
+  if (state !== "needs_user" || !FAILURES.test(route?.reason ?? "")) return {};
+  const last = store.lastAttempt(repo, number);
+  const found = last?.outcome === "looked" ? last.reason : null;
+  return { last_look: { tries: triesOf(store, ticket), found } };
 }
 
 /** The run a ticket waits for the user after (LastTry); none when it waits for another reason. */
@@ -124,12 +217,16 @@ export function lastTry(store: TicketStore, ticket: RoutedTicket): { last_try?: 
   const reason = route?.reason ?? "";
   const cameBack = [FAILURES, RETRY, PROBLEM].some((pattern) => pattern.test(reason));
   const waits = state === "awaiting_approval" || (state === "needs_user" && cameBack);
-  const last = waits ? store.lastAttempt(repo, number) : undefined;
+  const newest = waits ? store.lastAttempt(repo, number) : undefined;
+  const last =
+    newest?.outcome === "looked"
+      ? store.attempts(repo, number).findLast((run) => run.outcome !== "looked")
+      : newest;
   if (!last || !WITHOUT_PR.includes(last.outcome) || last.pr !== null) return {};
   const { outcome, usd, log } = last;
   const failures = store.failedAttempts(repo, number);
   const work = store.savedBy(last);
-  const why = [ended(last), savedWords(work)].filter(Boolean).join(" ");
+  const why = wentHow(store, last);
   const changed = outcome === "ticket_problem" && issueChanged(store, ticket);
   return {
     last_try: {
