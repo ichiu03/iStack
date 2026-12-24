@@ -10,6 +10,7 @@ import { conversationsBeside } from "./conductor/conversations.ts";
 import { evidenceBeside } from "./conductor/evidence-kept.ts";
 import { Merges } from "./conductor/merges.ts";
 import { Plants } from "./conductor/planted.ts";
+import { ReviewMinutes } from "./conductor/review-minutes.ts";
 import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
 import { Starts } from "./conductor/starts.ts";
@@ -152,6 +153,9 @@ try {
   // Likewise: watches what those merges do to the default branch, and undoes one that breaks it.
   const undos = new Undos({ runner: runs.runner, repo });
   undos.start();
+  // Likewise: puts the time the user looked at a change in the ledger once they have answered.
+  const minutes = new ReviewMinutes({ runner: runs.runner, repo });
+  minutes.start();
   // Likewise: settles what a stopped engine left Alfred doing.
   void alfred.start();
   // Likewise: makes drafts of what agents report.
@@ -189,6 +193,7 @@ try {
         starts.stop(),
         merges.stop(),
         undos.stop(),
+        minutes.stop(),
         runs.runner.shutdown(20_000),
         reviews.stop(),
         plants.stop(),

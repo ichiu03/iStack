@@ -443,7 +443,7 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: a test with a pretend worker that asks one while two other pieces go on.
 - Risk: medium. Waits for: 10.4. Reviewer: yes. Lock: likely.
 
-**10.7 The review page times you**
+**10.7 The review page times you** (in, #162)
 - Passes when: (a) one page for each ticket shows what was built, how to try it, the proof for each check and the risky parts; (b) the minutes you look at it reach the ledger, and a page left open doesn't count; (c) approvals later fixed or undone are counted and shown.
 - Proof: window tests, and ledger tests with a clock.
 - Risk: medium. Waits for: nothing. Reviewer: no. Lock: likely.
@@ -714,3 +714,10 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-24: The clean-up is up as #164. The first of its two fresh checkers found a blocker: what somebody put inside a copy's `.git`
   folder by hand went unasked. New rule for it: a copy goes unasked only when everything in it was read and recognised. Bigger tickets
   (#159) came back with all eleven points fixed and are being joined.
+- 2026-12-24: The review page is in (10.7, #162): 54 of 75. CI's unit tests are shared over three machines (#165), as one machine took up to 15
+  minutes and was cut off there; the same tests run. The clean-up's second checker found no way to delete outside the
+  folder, but tests that can't pass on a Mac and a guard without a test. GitHub's run lost a copy with an open question once; its session
+  finds out how before anything else.
+- 2026-12-24: The newest pstack (#163) was checked and goes back: a version could be used though its reader never saw one of its lines, one
+  fetch that was cut off ended all updates, and the limits missed names in another case. Decided: allow a list of files instead of forbidding
+  names, and the catch-up says when a clean version came in, with one button to go back.
