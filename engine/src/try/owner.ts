@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { claudeTemp } from "../conductor/claude-worker.ts";
 import { type Place, remove } from "../conductor/delete.ts";
 import { CLAUDE_TEMP, readOutboxFile } from "../conductor/isolation.ts";
@@ -56,7 +56,6 @@ export async function deadTries(now: Date, temp = tmpdir()): Promise<string[]> {
 
 /** Deletes a try-it copy, with its Claude Code temp folder. */
 export async function removeTry(dir: string, temp = tmpdir()): Promise<void> {
-  const session = dir.split("/try-").at(-1) ?? "";
-  await remove(claudeTemp(session), CLAUDE_TEMP);
-  await remove(dir, TRIES(temp));
+  await remove(dir, TRIES(temp)); // which refuses a name that isn't a try's, before it is used
+  await remove(claudeTemp(basename(dir).slice("try-".length)), CLAUDE_TEMP);
 }

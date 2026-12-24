@@ -1,6 +1,7 @@
 // "Clean up old leftovers" (leftovers.ts) and the user's word on a copy, through the engine's own HTTP
 // routes, over real runs with real git: what is listed, that only what is clean goes without a yes to
 // it, that nothing goes that isn't iStack's or wasn't shown, and that a failure doesn't stop the rest.
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
@@ -23,6 +24,7 @@ import {
   type LeftoverItem,
   type Leftovers,
   ROUTES,
+  SHIPPED_SHOWN,
 } from "../src/api.ts";
 import { claudeTemp } from "../src/conductor/claude-worker.ts";
 import { Cleanups } from "../src/conductor/cleanup.ts";
@@ -112,6 +114,15 @@ describe("looking for leftovers", RUNS, () => {
     );
   });
 
+  it("counts work that is only in the mirror as not on GitHub", async () => {
+    await w.outOfMoney(); // its copy went, its work is saved; an engine that stopped left it
+    const git = (...args: string[]) => execFileSync("git", args, { stdio: "ignore" });
+    git("init", "--template=", w.copyOf());
+    git("-C", w.copyOf(), "fetch", x.mirror, "refs/istack/saved/7-1");
+    git("-C", w.copyOf(), "checkout", "--detach", "FETCH_HEAD");
+    expect(names(await find())).toEqual([[COPY, "unsaved", "2 commits"]]);
+  });
+
   it("has nothing of a run that is going on", async () => {
     await x.start(`exec sleep 1000\n`);
     await vi.waitFor(() =>
@@ -171,6 +182,17 @@ describe("cleaning them up", RUNS, () => {
     await writeFile(join(w.copyOf(), "more.txt"), "more\n");
     expect(await clean(shown, shown)).toMatchObject({ deleted: 0, now: { items: { length: 5 } } });
     expect(existsSync(join(w.copyOf(), "more.txt"))).toBe(true);
+  });
+
+  it("takes only the ones it is told of", async () => {
+    await x.run(REFUSED);
+    await w.leaveMore();
+    const [one, ...others] = (await find()).filter(({ state }) => state === "clean");
+    if (!one) throw new Error("nothing clean");
+    expect((await clean([one])).deleted).toBe(1);
+    expect((await find()).map(({ id }) => id)).toEqual(
+      expect.arrayContaining(others.map(({ id }) => id)),
+    );
   });
 
   it("goes on after one that fails, and says why", async () => {
@@ -282,6 +304,27 @@ describe("the engine's routes", RUNS, () => {
     const [ticket] = ((await (await engine())(ROUTES.conductorBoard)).body as Board).tickets;
     expect(ticket).not.toHaveProperty("copies");
     expect(ticket?.not_deleted).toBe("couldn't delete /x");
+  });
+
+  it("still show a ticket merged long ago while it has something to tell", async () => {
+    await w.twoRuns();
+    w.merged();
+    x.read((store) => {
+      const later = new Date(Date.now() + 60_000);
+      const facts = { type: "docs", risk: "low", size: "S", complexity: "low" };
+      const states = ["awaiting_approval", "approved", "running", "in_review", "merged"] as const;
+      for (let number = 100; number < 100 + SHIPPED_SHOWN; number++) {
+        const own = { repo: KEY.repo, number, title: "t", filed_at: "", github: "closed" as const };
+        store.upsert({ ...facts, ...own }, later);
+        for (const state of states) store.setState(KEY.repo, number, state, later);
+      }
+    });
+    const call = await engine();
+    const seven = async () =>
+      ((await call(ROUTES.conductorBoard)).body as Board).tickets.find((one) => one.number === 7);
+    expect(await seven()).toBeUndefined();
+    x.read((store) => store.setCleanupFailure(KEY, "couldn't delete /x"));
+    expect(await seven()).toMatchObject({ not_deleted: "couldn't delete /x" });
   });
 
   it("list the leftovers and clean them up", async () => {

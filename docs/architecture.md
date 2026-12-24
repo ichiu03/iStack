@@ -37,7 +37,10 @@ process calls the engine.
   `brief.ts` (the worker's brief), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
-  made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `reviews.ts` (`Reviews`: the watch that has each in-review PR
+  made safe to show), `delete.ts` (the one way a copy is deleted), `unsaved.ts` (what a copy holds that
+  isn't on GitHub), `cleanup.ts` (`Cleanups`: the watch that deletes what a finished ticket left),
+  `traces.ts` (where its runs' things are), `cleanup-rows.ts` (its `left_copies` and `cleanup_failures`
+  tables), `leftovers.ts` ("Clean up old leftovers"), `kept-rows.ts` (the `saved_work` and `spotted` tables), `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `again.ts` (a ticket's next try, last look, and when neither starts by itself),
   `again-rows.ts` (its `yeses`, `last_looks`, `resumed_runs`, `own_commits` and `left_conversations` tables), `conversations.ts` (where a
   ticket's conversation is kept), `brief-again.ts` (the brief of a run that goes on with one, and of a last
@@ -245,6 +248,9 @@ process calls the engine.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
     as seen) and `core-report-view.ts` (its words and order); the looks share `looks/report-parts.ts`
     and its layout in `app/static/base.css`. The report as the app quits is `app/src/session-end.ts`.
+  - What is left on this Mac ("Cleaning up"): the question about a copy on its ticket and "Clean up old
+    leftovers" in the settings. The window's part is `app/src/window/core-leftovers.ts`; the looks share
+    `looks/leftover-parts.ts` and its layout in `app/static/base.css`.
   - Agents' name tags (below, Name tags): `GET`/`PUT /settings/names`, the list, and `builder` and
     `reviewer` on a board's ticket. The window's part is `app/src/window/core-tags.ts`; the looks
     draw its fields, and share `looks/name-form.ts`.
@@ -1065,8 +1071,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
     not in the shared `/tmp/claude-<uid>`. It must be short: with a long one Claude Code falls
     back to the shared folder (probe 10).
   After every run (and for each run a restarted engine takes over) the engine deletes the
-  incoming ref, the clone and both temp folders by path, the clone only under `work/`.
-  Branches and saved work are left for the user to remove.
+  incoming ref, both temp folders and, unless it holds something that is nowhere else, the clone.
+  What stays, and when the rest goes, is in "Cleaning up".
 - Saved work (`saveWork`, `isolation.ts`): before the clone of a run that handed in no PR goes, however
   it ended, what it had done is kept in the mirror as `refs/istack/saved/<n>-<attempt>`: its commits, by
   the same `harvest` as a push, and on top one commit of its uncommitted files (`commitRest`).
@@ -1345,6 +1351,41 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - Engines: any engine still running takes over what one that is gone left (`Runner.recover`, every 30 s from
   `Starts`): an open run, and a run whose end was recorded but whose ticket hadn't moved.
 
+## Cleaning up
+- What a ticket's runs made on this Mac goes by itself once it is over (`Cleanups`, every 30 s in every
+  engine): merged, or its issue closed for a day (so a slip can be undone) or deleted, with no run or
+  review going on. A closed issue is asked of GitHub (`gh issue view`, once an hour), as one that only lost
+  its label looks the same in the store; while GitHub can't say, nothing goes. That is the clones, both temp
+  folders and the playbooks, a quarantine or incoming ref a stopped engine left, the work saved in the
+  mirror, and the logs but the one its ticket still shows. The objects of saved work stay in the mirror,
+  named by nothing (`gc.auto=0`). `Starts` deletes the conversation.
+- A clone goes only when `unsavedIn` (`unsaved.ts`) finds nothing in it that is nowhere else: a commit on any
+  ref, or on none, that GitHub doesn't have (`gh api repos/<repo>/commits/<sha>`, asked of the tips), a
+  changed, staged or deleted file, or an untracked one that isn't ignored. As a run ends, work saved in the
+  mirror counts as kept; once a ticket is over it doesn't, as that goes too. It reads the clone through a
+  throwaway repo, with none of its config, hooks or filters. When it can't tell, the clone stays.
+- One that holds something is a question on its ticket (`left_copies`, `BoardTicket.copies`,
+  `POST /conductor/copy`): what it holds in plain words, where it is, Keep or Delete. The answer is of what was
+  shown: another holding is refused (409), and a clone that changed after the yes is asked about again. One
+  that is kept is never asked about again. The question is asked once, not at each look.
+- Every delete of a copy goes through `delete.ts`: the folder it is in is followed to where it really is and
+  has to be inside iStack's own; a link is removed as a link. A clone is renamed to `.gone-<name>-<uuid>`
+  first, so half of one is never taken for a whole one, and the rest of it goes at the next look. The
+  deleting is `/bin/rm`'s, in a child: the packaged engine is Electron's Node, which reads an `.asar` as a
+  folder, so its own `rm` never gets rid of one, and `process.noAsar` would stop the engine reading its own
+  files (`delete.test.ts` runs it under the real Electron).
+- A delete that fails doesn't stop the rest. Its ticket says why (`cleanup_failures`, `not_deleted`), and it
+  is tried again an hour later. Merged tickets with something to tell are on the board beyond the last 50.
+- Try-it copies (`try/owner.ts`): `try-<uuid>`, with the pid and start time of the command that owns it in
+  `owner.json`. The watch deletes one whose command is gone, or that never said whose it is for an hour.
+- "Clean up old leftovers" (`leftovers.ts`, the settings, `GET`/`POST /leftovers`) goes by the steps of
+  pstack's `worktree-cleanup.md`: list with sizes, delete the clean ones, the others only with a yes to each.
+  Its script, `scripts/worktree-audit.sh`, isn't in `vendor/pstack/`, and reads the user's own worktrees, so
+  this is iStack's own look at its own folders. An id is made of the path and what it holds, and each is
+  looked at again before it goes: what changed since the list stays. It has nothing of an open run, of a run
+  another store may know that is newer than a day, or outside iStack's folders. A Mac's simulators are
+  listed (`xcrun simctl`), never deleted.
+
 ## Reviewer
 - `pnpm review --pr <n> [--adapter fake|claude] [--post] [--model] [--effort] [--transcript]`
   reviews one PR of the registry's repo and prints the `ReviewResult` as JSON, by hand.
@@ -1487,7 +1528,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   Packages come from the conductor's `preinstall` (lockfile only, no scripts); then Electron's own
   download script runs, the one `pnpm-workspace.yaml` allows. Closing the window, Ctrl-C (or
   SIGTERM, SIGHUP), a failure, or not opening in 2 minutes ends every step's process group (SIGTERM,
-  then SIGKILL after 10 s), then deletes the folder. The page stays in a temp folder of its own.
+  then SIGKILL after 10 s), then deletes the folder ("Cleaning up" has what becomes of one left behind). The page stays in a temp folder of its own.
 - It is no sandbox: the code runs as the user and could read their files. It gets an allowlisted
   environment (`copyEnv`: no login or token, HOME in the temp folder, git limited to local folders),
   and the pretend gh and claude first on PATH. The command says so before it runs anything.
@@ -1827,6 +1868,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   goes to `in_review`. A PR gh can't show in 3 tries fails the run too.
 - No reviewer gets a PR that wasn't scanned: the review watch scans it again (`secretInPr`) before
   every review, since a fix run's PR is already open and the user can push to it.
+- Nothing that holds work which is nowhere else is deleted without the user's yes to it, and nothing outside
+  iStack's own folders ever ("Cleaning up"). A new delete of a copy goes through `delete.ts`.
 - The engine owns state; the app never reads or writes the settings file itself.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
