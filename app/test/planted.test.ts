@@ -87,6 +87,7 @@ describe("a mistake the check passed", () => {
   it("makes way for the ticket the user turns to", async () => {
     const { open, press, view } = await windowWith();
     await open();
+    expect(view().notice?.action).toBe("Got it");
     await press({ do: "select", ticket: idOf(11) });
     expect([view().ticket?.number, view().notice]).toEqual(["#11", null]);
   });
@@ -157,7 +158,10 @@ describe("the switch", () => {
   });
 
   it("isn't there while the engine can't say, and nor is any card", async () => {
-    const { toggle, cards } = await windowWith(null);
+    const { given, toggle, cards } = await windowWith();
+    expect([toggle()?.on, cards()?.length]).toEqual([true, 3]);
+    given.now = null;
+    await wait(1_500);
     expect([toggle(), cards()]).toEqual([undefined, [idOf(10), idOf(11)]]);
   });
 });

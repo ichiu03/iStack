@@ -4,7 +4,7 @@ Decisions are in `istack-plus-pstack.md`. Drafted by one agent, checked by anoth
 2026-12-23.
 
 ## The short version
-- Ten phases, 0 to 9. Each ends in something you can try.
+- Eleven phases, 0 to 10. Each ends in something you can try. Phase 10 holds what you changed on 2026-12-24.
 - Phase 0 is short tests of what could sink the rest. Phase 2 is cloud running. The first real ticket is phase 3.
 - **This can't all be live by morning.** Three things need you: a Claude token for the cloud, your `tests-approved` label, and your yes to vision edits. Most pieces can still be built overnight and tested against a pretend Claude.
 - **One decision can't be built as stated.** The engine can't start claude.ai cloud sessions and also keep your limits and the secret scan. I plan for GitHub's machines instead (conflict 1).
@@ -96,7 +96,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - Proof: tests on the merge rule, and one on the packaged app.
 - Risk: high, it decides what merges. Waits for: 1.2. Reviewer: yes. Lock: yes.
 
-**1.4 Count a run's full limit before it starts**
+**1.4 Count a run's full limit before it starts** (built; 10.2 replaces it)
 - Passes when: with $0 spent and a $200 limit, ten approved medium tickets start five, not ten. Each can cost up to $37.50.
 - Proof: a test that starts ten at once, with the engine's own limit of two raised.
 - Risk: high, money and concurrency. Waits for: nothing. Reviewer: yes. Lock: likely.
@@ -141,7 +141,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - Proof: a window test with pictures.
 - Risk: low. Waits for: 2.1. Reviewer: no. Lock: likely.
 
-**2.6 Claude for every ticket, effort from complexity**
+**2.6 Claude for every ticket, effort from complexity** (built; 10.1 replaces the effort)
 - Passes when: (a) every ticket goes to Claude, with its one-line reason; (b) low, medium and high complexity give low, medium and high effort.
 - Proof: routing tests over every label mix.
 - Risk: medium. Waits for: nothing. Reviewer: no. Lock: yes.
@@ -151,12 +151,12 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 ## Phase 3: the first real ticket, worked the pstack way
 **You can try:** pick one small, low-risk ticket and take it from yes to merged. You press merge.
 
-**3.1 Ship pstack with iStack**
+**3.1 Ship pstack with iStack** (built; 10.12 replaces it)
 - Passes when: (a) an unedited, pinned copy of 0.15.51 and its licence are in the packaged app; (b) a test fails if any copied file changes.
 - Proof: a file-by-file comparison and a packaged-app test.
 - Risk: medium. Waits for: 0.6. Reviewer: no. Lock: yes (`package.json`).
 
-**3.2 Hand over the fitting playbook**
+**3.2 Hand over the fitting playbook** (built; 10.12 replaces it)
 - Passes when: (a) a bug ticket's brief holds the bug-fix playbook word for word and only lists the others, and a ticket with no match gets `figure-it-out`; (b) the "in iStack" note on top says the owner does the fix, several versions are optional, and iStack's PR headings win.
 - Proof: a test per ticket type.
 - Risk: medium, it changes every run. Waits for: 3.1. Reviewer: no. Lock: yes.
@@ -181,7 +181,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - Proof: tests for each ending, on the Mac and in the cloud.
 - Risk: high, lost work. Waits for: 0.3, 2.1. Reviewer: yes. Lock: likely.
 
-**3.7 Run it**
+**3.7 Run it** (not built; 10.13 replaces it)
 - Passes when: the ticket goes from your yes to merged, with its run, cost and PR on record.
 - Proof: the issue, the run, the PR and the ledger row.
 - Risk: medium, first live use. Waits for: phase 2, 3.1 to 3.6, your ticket. Reviewer: no. Lock: no.
@@ -196,7 +196,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - Proof: a skill test, plus five sample requests run for real.
 - Risk: medium. Waits for: your vision yes. Reviewer: no. Lock: yes.
 
-**4.2 The short ticket**
+**4.2 The short ticket** (built; 10.3 changes it)
 - Passes when: (a) a ticket has only your agreed parts, with scope, decisions and guesses inside "goal and why", and "can't be undone" on the risk line; (b) old tickets still open, and the fresh agent sees your decisions; (c) Alfred still sets the type as a GitHub label, not a section, so a bug ticket still gets the bug-fix playbook; (d) each "what done means" line says which proof to show.
 - Proof: tests on one old and one new ticket through filing, brief and check.
 - Risk: medium, several parts read this format. Waits for: 1.3. Reviewer: no. Lock: yes.
@@ -341,7 +341,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 ## Phase 8: merging and autopilot
 **You can try:** turn autopilot on over sample tickets, and see what it merges and what it leaves for you.
 
-**8.1 Low and medium merge by themselves**
+**8.1 Low and medium merge by themselves** (not built; 10.5 replaces it)
 - Passes when: a low or medium PR merges on the fresh agent's PASS or PASS+NOTES, and a high one waits for you.
 - Proof: tests on the merge rule, plus one live low-risk merge.
 - Risk: high, it merges without you. Waits for: 1.1, 1.3, 6.2, 8.2, 8.7, your `risk.yaml` yes. Reviewer: yes. Lock: yes.
@@ -408,15 +408,88 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 
 ---
 
+## Phase 10: what changed on 2026-12-24
+The decisions are at the top of `istack-plus-pstack.md`. These pieces replace 1.4, 2.6, 3.1, 3.2, 3.7 and 8.1 and
+change 4.2; those stay as built until their replacement is in.
+**You can try:** give Alfred one big ticket for your journaling app, and get one PR to approve.
+
+**10.1 Opus 5.6 at medium effort for every role**
+- Passes when: (a) builders, checkers, Alfred and the group all run `claude-opus-5-6` at medium effort, whatever a ticket's labels or its earlier tries; (b) each role's model and effort can be changed in settings and hold for the next run; (c) its price is in `prices.yaml`, from Anthropic's page.
+- Proof: a test for each role, and a window test of the settings.
+- Risk: medium. Waits for: nothing. Reviewer: no. Lock: yes.
+
+**10.2 The daily limit is the only limit**
+- Passes when: (a) no ticket, plan or check has a time or money limit of its own; (b) what running work has spent so far counts as it goes; (c) at the limit, running work is saved and paused, nothing new starts, and it goes on from there when there is room, with no try used; (d) an agent that goes quiet is still noticed; (e) with the limit switched off nothing is paused.
+- Proof: tests with several runs at once on the Mac and in the cloud, a restart while paused, and midnight passing.
+- Risk: high, it removes limits. Waits for: 10.1 and the open pieces. Reviewer: yes. Lock: yes.
+
+**10.3 Bigger tickets, with the proof you want**
+- Passes when: (a) Alfred files one ticket for each result that could ship by itself, and never splits it into steps; (b) a ticket holds the goal, checks that pass or fail, the proof you want, what you know and real limits, plus risk and "waits for", and nothing on how to build it; (c) he asks what proof you want; (d) old tickets, with size and complexity, still open and run.
+- Proof: tests from filing to brief to check on an old and a new ticket, and sample requests run for real.
+- Risk: medium, several parts read this format. Waits for: nothing. Reviewer: yes. Lock: yes.
+
+**10.4 One big PR, made of small ones, saved as it goes**
+- Passes when: (a) a ticket has its own branch, and small PRs reach it while the run goes on, each only after CI and a verifier that didn't write it; (b) the big PR is the only one that goes to `main`, and the only one the test guard holds; (c) everything pushed is scanned for secrets first, and the agent still holds no login; (d) work is saved every few minutes, and a run that dies goes on from the last save.
+- Proof: tests on the Mac and in the cloud with a pretend Claude, killed at each step, and one real run on GitHub.
+- Risk: high, it pushes and merges during a run. Waits for: 10.12, #146, #153. Reviewer: yes. Lock: yes. Designed before it is built.
+
+**10.5 You approve once, on the big PR** (replaces 8.1)
+- Passes when: (a) with autopilot off, only trivial work merges by itself, after CI; (b) the agent says it is trivial, and iStack refuses that for anything on the high-risk list, any change to an existing test or check, `.github/` and what can't be undone; (c) all else waits for your one yes; (d) autopilot works as built.
+- Proof: a test for each refusal, and one real trivial merge.
+- Risk: high, it merges without you. Waits for: 10.4. Reviewer: yes. Lock: yes.
+
+**10.6 A product question comes to you**
+- Passes when: (a) a real product question pauses only that piece, and Alfred asks you; (b) your answer reaches the running work; (c) on autopilot it works as built (5.5).
+- Proof: a test with a pretend worker that asks one while two other pieces go on.
+- Risk: medium. Waits for: 10.4. Reviewer: yes. Lock: likely.
+
+**10.7 The review page times you**
+- Passes when: (a) one page for each ticket shows what was built, how to try it, the proof for each check and the risky parts; (b) the minutes you look at it reach the ledger, and a page left open doesn't count; (c) approvals later fixed or undone are counted and shown.
+- Proof: window tests, and ledger tests with a clock.
+- Risk: medium. Waits for: nothing. Reviewer: no. Lock: likely.
+
+**10.8 Playwright for every worker**
+- Passes when: a worker opens, clicks through and films a sample web app in another repo, on the Mac and in the cloud, and that app can't reach its login.
+- Proof: #152's hunt for the login, run on that sample app.
+- Risk: high, it runs an app beside a login. Waits for: #152, 10.12. Reviewer: yes. Lock: likely.
+
+**10.9 iStack works on a second repo**
+- Passes when: (a) tickets from two repos run at once, each by its own repo's rules, and never mix; (b) a private repo's tickets, code and logs never reach the public one.
+- Proof: tests with two pretend repos, and one real private one.
+- Risk: high, it could leak private code. Waits for: 10.4. Reviewer: yes. Lock: yes. Designed before it is built.
+
+**10.10 A seat for an outside reviewer**
+- Passes when: with one set, the big PR waits for its verdict; with none, a fresh Claude checks it. Off until you have one.
+- Proof: tests with a pretend one that passes, fails and never answers.
+- Risk: medium. Waits for: 10.4. Reviewer: no. Lock: likely.
+
+**10.11 Big tickets in the benchmark**
+- Passes when: two or three tickets that end in several PRs run and are graded like the rest.
+- Proof: a run with a pretend Claude, and the graders shown to fail on wrong work.
+- Risk: low. Waits for: 10.4. Reviewer: no. Lock: yes.
+
+**10.12 pstack whole, in every worker** (built in another session, `claude/pstack-in-workers`)
+- Passes when: (a) every worker starts with pstack's Claude Code build loaded and picks its own playbook; (b) helpers write code, and one that takes over ten minutes isn't cut off; (c) iStack's one page of rules wins; (d) a new pstack is taken only after its smoke test, else the last good one stays.
+- Proof: its own, then the usual fresh check here.
+- Risk: high, text from outside steers every agent. Waits for: nothing. Reviewer: yes. Lock: yes.
+
+**10.13 The journaling app** (replaces 3.7)
+- Passes when: its first ticket goes from your call to one approved PR in its own private repo.
+- Proof: the ticket, the run, the PR and the ledger row.
+- Risk: medium, first live use. Waits for: 10.1 to 10.6, 10.8, 10.9, 10.12, and you. Reviewer: no. Lock: no.
+
+**Order:** 10.1, 10.3 and 10.7 now, beside the open pieces. Then 10.2, 10.4, 10.5, 10.6, 10.8, 10.9, 10.13.
+10.10 and 10.11 fit anywhere after 10.4. Old comments (row 17) come later, `engine/src/ledger` first.
+
+---
+
 ## Out of scope
 - A microphone or call button inside the app, and phone notifications.
 - Codex, Devin or any second vendor, and claude.ai sessions started by the engine.
 - Moving the engine off your Mac.
 - Changing agent picks from results, until about 100 tickets are finished.
-- A second project in the engine.
 - Mathematical checks as a required step. pstack's skill ships, to use where it pays.
-- Helpers that write code beside the owner. Until each can get its own copy, the owner is the only writer.
-  Running several versions of a ticket comes after 2.3, each as its own cloud job. Until then Alfred doesn't
+- Running several versions of a ticket comes after 2.3, each as its own cloud job. Until then Alfred doesn't
   offer it.
 
 ## Assumptions
@@ -583,5 +656,16 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
   ticket could still get one checker.
 - 2026-12-24: Loosened and switched-off checks (#143: 8.4) and hidden checks (#149: 7.2, 7.3, 6.5) came back with every point
   done, and are being joined and attacked again. The files that decide what a merge waits for now count as high risk.
-- To do before #130 leaves draft: make four new tests stricter that would pass without their change (two in
+- 2026-12-24: Four new tests that would have passed without their change now first see what they say goes away (two in
   `app/test/planted.test.ts`, one each in `report-taste` and `alfred-checklist`).
+- 2026-12-24: The combined branch's unit tests failed once in CI: a planted-check test counted a temp folder another test file
+  made at that moment. It now looks in a folder of its own, and still fails when iStack leaves one behind.
+- 2026-12-24: The check against the latest code (#153: 8.2): deciding what is harmless was broken three times and saved none of 162
+  checks, so it goes (decided without you). Anything new on `main` means the change is checked again, one pull request at a
+  time. It costs about one more check for each finished change.
+- 2026-12-24: The real app in an agent's run (#152) holds on a Mac with the lock's new rule. Grading's sandbox had the same gap: the
+  kernel gives a program's environment when either of two rules allows it. Both now share one list.
+- 2026-12-24: The real-app proof (#152) had failed on GitHub all day over its own set-up (Electron wasn't there yet on the Mac; the
+  cloud job was given a commit its clone can't have), and I had missed it as it isn't a required check. Fixed.
+- 2026-12-24: You had me take in seventeen decisions made in another chat. They became phase 10: eleven new pieces, and two that
+  replace 3.7 and 8.1, so 74 in all. 10.1, 10.3 and 10.7 start now.
