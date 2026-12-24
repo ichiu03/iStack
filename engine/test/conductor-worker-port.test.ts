@@ -256,13 +256,13 @@ describe("a second agent through the worker port", () => {
   });
 
   it.each(["diff", "body"])(
-    "fails a run whose PR's %s gh can't show, so an unscanned PR never reaches review",
+    "ends a run whose PR's %s gh can't show, so an unscanned PR never reaches review",
     async (part) => {
       const failure = new Error("HTTP 502: Bad Gateway");
       if (part === "diff") prDiff = failure;
       else prBody = failure;
       const { attempt, state } = await runSeven();
-      expect([attempt.outcome, attempt.pr, state]).toEqual(["failed", null, "awaiting_approval"]);
+      expect([attempt.outcome, attempt.pr, state]).toEqual(["outside", null, "awaiting_approval"]);
       expect(attempt.reason).toBe("couldn't check its PR #4242 for secrets: HTTP 502: Bad Gateway");
     },
   );

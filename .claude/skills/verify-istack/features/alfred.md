@@ -4,7 +4,7 @@ The user tells Alfred what they want in the bar at the bottom. He asks a questio
 shows drafts, and files them on GitHub only after the user says so.
 
 ## Sub-features
-- `alfred-ask` asks one question, with buttons.
+- `alfred-ask` asks one question, with buttons, or with boxes to tick when all could be true.
 - `alfred-draft` shows one draft or several.
 - `alfred-file` files them once, and they show up in Needs your yes.
 - `alfred-change` changes the drafts from more words.
@@ -24,6 +24,10 @@ Preconditions:
 
 - **A question.** `type bar-input "Add dark mode"`, `press Enter`, `see alfred-choice`. Under five
   words gets a question with three buttons. `click alfred-choice@2`.
+- **A checklist.** Under five words with "tick" in them, such as "Tick my dark mode", get the question
+  with three boxes, none ticked and the first marked Recommended. `see alfred-tick`,
+  `click alfred-tick@1`, `click alfred-tick@3`, type a word in the bar and press Enter. The draft's goal
+  takes in both ticks and the word.
 - **A draft.** `see alfred-draft`. It shows a goal, reasoning and done items. `github` has no new issue.
 - **File it.** `dblclick alfred-file`, `see alfred-status filed`. `github` has exactly one new issue,
   and `see group:needs_yes/card:905` shows it.
@@ -50,4 +54,4 @@ Preconditions:
 - After a restart with a draft open, his panel opens by itself. Clicking `open-alfred` then closes it.
 - Old drafts stay on show while he changes them, so `see alfred-draft` is true at once. Wait for
   `alfred-file`, or for a word from the new draft.
-- Voice mode on: the question has no buttons. Answer in the bar.
+- Voice mode on: the question has no buttons and no boxes. Answer in the bar.

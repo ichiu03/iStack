@@ -171,6 +171,11 @@ export const prFiles = (log: string) => ({
   title: `${outbox(log)}/pr-title.txt`,
   body: `${outbox(log)}/pr-body.md`,
 });
+/** What else it may hand in there: why its ticket can't be done, and other problems it spotted. */
+export const saidFiles = (log: string) => ({
+  problem: `${outbox(log)}/ticket-problem.md`,
+  drafts: `${outbox(log)}/drafts.md`,
+});
 
 /** Read-only git, and commits to the worker's own branch. The engine pushes, never the worker. */
 const GIT = ["status", "diff", "log", "show", "add", "commit", "restore", "rm", "mv", "rev-parse"];
@@ -406,6 +411,30 @@ export interface StreamEvent {
   result?: string;
   total_cost_usd?: number;
   permission_denials?: unknown[];
+}
+
+/** What ended a run, as its result event has it (Claude Code 2.1.347, seen against a fake API). */
+export type ResultEvent = StreamEvent & {
+  terminal_reason?: string;
+  api_error_status?: number | null;
+  api_error?: string;
+};
+
+const API_FAILURES: [(status: number, error?: string) => boolean, string][] = [
+  [(status) => status === 429, "a usage limit"],
+  [(status) => status === 401 || status === 403, "a refused login"],
+  [(status, error) => status >= 500 || error === "connection_failed", "an API outage"],
+];
+
+/**
+ * Why the API, not the work, ended the run: the plan's usage limit, a refused login, or an outage
+ * after Claude Code's own retries. Only what the result event says outright: a request the API
+ * called invalid (a prompt grown too long, say) stays the attempt's failure.
+ */
+export function apiFailure(result: ResultEvent | undefined): string | null {
+  if (!result?.is_error || result.terminal_reason !== "api_error") return null;
+  const why = API_FAILURES.find(([is]) => is(result.api_error_status ?? 0, result.api_error))?.[1];
+  return why ? `${why}: ${result.result?.split("\n")[0] ?? "no message"}` : null;
 }
 
 const short = (text: string, most = 300) => (text.length > most ? `${text.slice(0, most)}…` : text);

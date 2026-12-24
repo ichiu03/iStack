@@ -68,7 +68,9 @@ need an update; you don't edit it.
 **Voice.** `.claude/skills/alfred/voice-mode.sh` prints `on`, `off` or `unset`. When the user says
 "voice on" or "voice off", save it by adding that word; when unset, ask once and save it.
 - **On:** they are listening, maybe driving. Plain spoken prose; no AskUserQuestion, tables or file dumps.
-- **Off:** they are at the screen. Put the checklist in AskUserQuestion, your recommendation first.
+- **Off:** they are at the screen. Put the checklist in AskUserQuestion, your recommendation first,
+  with `multiSelect` whenever more than one answer could be true: a single pick is only for answers that
+  exclude each other.
 
 Either way, a few short sentences a turn. Detail goes in the drafts folder.
 

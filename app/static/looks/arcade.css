@@ -1205,6 +1205,32 @@
   font-weight: 600;
   line-height: 18px;
 }
+[data-look="arcade"] .tick-all {
+  padding-top: 6px;
+}
+[data-look="arcade"] .tick-all legend {
+  color: var(--soft-ink);
+  font-size: 15px;
+  line-height: 21px;
+}
+[data-look="arcade"] .tick-one {
+  border: 3px solid var(--ink);
+  background: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 18px;
+}
+[data-look="arcade"] .tick-one:has(:checked) {
+  background: #ffe88a;
+}
+[data-look="arcade"] .tick-one input {
+  accent-color: var(--ink);
+}
+[data-look="arcade"] .tick-one small {
+  color: var(--soft-ink);
+  font-size: 14px;
+  font-weight: 500;
+}
 [data-look="arcade"] .arc-draft {
   flex: none;
   display: grid;
