@@ -853,6 +853,9 @@ process calls the engine.
     run that is its budget × `hard_multiplier`, since only past that is it stopped: a $10 ticket sets
     $15 aside. While it runs, it counts at that, or at what it has spent once that is more; when it
     ends, at what it cost. A run may still end past its budget by the message it was stopped in.
+  - A cost that can't be learned makes no room: a run that ends with no transcript, or that used a
+    model `prices.yaml` leaves out, counts at the total its agent reports, else at all it set aside. One
+    whose agent never started counts at nothing.
   - Today is what started since local midnight. The amounts set aside are never stored: `spentSince`
     and `heldSince` (`store.ts`) work them out from the rows, so a crash leaves none behind.
   - Switched off, no start waits for it. A ticket's own budgets of time and money hold either way. The
@@ -1050,8 +1053,8 @@ process calls the engine.
   Nothing is pushed and the ticket waits for a yes again, or goes to `needs_user` when no agent can
   take it. A run already handing in its PR is let
   finish, and a second Stop waits for the same end. 409 when nothing runs, or another engine's does.
-- End: the engine claims the attempt's end in the store first (so only one engine writes its
-  ledger row), then the ledger row, then moves the ticket only if it is still `running` (the
+- End: the engine works out what the run cost (`#cost`), claims the attempt's end in the store with
+  it (so only one engine writes its ledger row), then the ledger row, then moves the ticket only if it is still `running` (the
   user may have moved it). It asks `gh pr list --head <branch> --state all` and takes only a PR
   from this repo (not a fork's) opened by gh's own login, then opens the PR the run asked for,
   as above. Any run with a PR (even a killed one) moves to `in_review`;
@@ -1064,7 +1067,7 @@ process calls the engine.
   agent, and the engine labels the issue `status:needs-user` (`gh issue edit --add-label`; a
   failure there is logged, not fatal). The ledger row comes from the session's transcript
   (`findTranscript` under `CLAUDE_CONFIG_DIR`/`~/.claude` `projects/`), through the same reader
-  as `pnpm ledger record`; no transcript or no usage, no row.
+  as `pnpm ledger record`; no transcript, no usage or a model with no price, no row.
 - Engine stop and restart: on SIGINT or SIGTERM the engine stops its runs and waits (up to
   20 s, past the 10 s SIGKILL) until each is recorded `orphaned` ("the engine stopped") and its
   ticket moved on, SIGKILLs every tree it stopped (a worker that ignores SIGTERM never ends on

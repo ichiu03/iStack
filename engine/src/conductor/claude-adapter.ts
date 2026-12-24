@@ -501,18 +501,19 @@ class ClaudeRun implements WorkerRun {
     if (found) this.#context.log(`killed ${found} process(es) it left running`);
   }
 
-  /** An error it reported, else a non-zero exit; and what it was denied. */
+  /** An error it reported, else a non-zero exit; what it was denied; and what it says it cost. */
   outcome(): WorkerOutcome {
-    const denied = deniedActions(this.#result, this.#denials);
     const result = this.#result;
+    const denied = deniedActions(result, this.#denials);
+    const said = { denied, usd: result?.total_cost_usd };
     if (result?.is_error) {
-      return { failure: `the run ended in an error (${result.subtype})`, denied };
+      return { failure: `the run ended in an error (${result.subtype})`, ...said };
     }
     const exit = this.#exit;
     if (exit && exit.code !== 0) {
-      return { failure: `claude exited with ${exit.code ?? exit.signal}`, denied };
+      return { failure: `claude exited with ${exit.code ?? exit.signal}`, ...said };
     }
-    return { denied };
+    return said;
   }
 
   async pr(opened: boolean): Promise<number | null> {

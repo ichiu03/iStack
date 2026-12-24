@@ -161,7 +161,7 @@ describe("what a review costs", FLOW, () => {
     for (const number of [21, 22]) seedInReview(store, FAKE_REPO, w.dir, number, "One");
     const claim = (number: number, cap: number) => {
       const review = seededReview(FAKE_REPO, number, "a".repeat(40));
-      return claimReview(store, review, { usd: 5, cap }, SEEDED_AT);
+      return claimReview(store, review, { usd: 5, cap, hard: 1 }, SEEDED_AT);
     };
     expect(claim(21, 8)).toBe("claimed"); // $2 of runs, then this one's $5
     expect(claim(22, 8)).toBe("capped");

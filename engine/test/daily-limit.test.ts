@@ -120,6 +120,22 @@ describe("with the limit on, a run sets its whole budget aside as it starts", ()
     expect(w.state(9)).toBe("approved");
   });
 
+  it("waits only for Alfred to finish, saying so, when what he may cost is what leaves no room", async () => {
+    await spentAlready(183);
+    const alfred = w.inStore((store) =>
+      store.startAlfredRun("a request", 3, w.clock.now.toISOString()),
+    );
+    expect(await setting()).toMatchObject({ today_usd: 183, held_usd: 3 });
+    await start(8);
+    expect((await w.shown(8)).start?.why).toBe(
+      "$183.00 is spent today, $3.00 is set aside for work going on, and it may cost up to $15.00, which would pass the daily limit of $200; it starts when there is room, or tomorrow",
+    );
+    w.inStore((store) => store.endAlfredRun(alfred, 0.5, w.clock.now.toISOString()));
+    expect(await setting()).toMatchObject({ today_usd: 183.5, held_usd: 0 });
+    await w.poll();
+    expect(startedRuns()).toEqual([7, 8]);
+  });
+
   it("never says tomorrow of a run that may cost more than a whole day", () => {
     const limit = { usd: 37.5, spent: 0, held: 0, cap: 20 };
     expect(moneyWords(limit)).toEqual({

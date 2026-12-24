@@ -73,8 +73,8 @@ export function applyVerdict(
 export interface ClaimTerms {
   usd: number;
   cap: number | null;
-  /** `hard_multiplier`, by which runs going on count; 1 when not said. */
-  hard?: number;
+  /** `hard_multiplier`: a run going on counts at its budget times this. */
+  hard: number;
   unpaused?: boolean;
   /** The names agents go by (NamesSetting), for a reviewer; none when no agent reviews. */
   names?: readonly string[];
@@ -90,7 +90,7 @@ export interface ClaimTerms {
 export function claimReview(
   store: TicketStore,
   review: NewReview,
-  { usd, cap, hard = 1, unpaused, names = [] }: ClaimTerms,
+  { usd, cap, hard, unpaused, names = [] }: ClaimTerms,
   now: Date,
 ): "claimed" | "busy" | "capped" {
   const { repo, number } = review;

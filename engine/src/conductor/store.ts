@@ -280,10 +280,7 @@ export interface TicketStore
    * cost was never learned stays at its budget.
    */
   spentSince(since: string, hard?: number): number;
-  /**
-   * The part of `spentSince` that isn't spent: only set aside for the attempts and reviews that still
-   * run. A run of Alfred's, over in minutes, counts as spent from its start.
-   */
+  /** The part of `spentSince` that isn't spent: only set aside for what still runs. */
   heldSince(since: string, hard?: number): number;
   /** The ticket's failed attempts since it was last requeued. */
   failedAttempts(repo: string, number: number): number;
@@ -440,7 +437,8 @@ export function openStore(file: string): TicketStore {
     `SELECT coalesce(sum(spent), 0) AS spent, coalesce(sum(held), 0) AS held FROM (
       SELECT usd AS spent, iif(ended_at IS NULL, ${left}, 0) AS held, started_at FROM attempts
       UNION ALL SELECT usd - charge, charge, started_at FROM reviews
-      UNION ALL SELECT usd, 0, started_at FROM alfred_runs) WHERE started_at >= :since`,
+      UNION ALL SELECT iif(ended_at IS NULL, 0, usd), iif(ended_at IS NULL, usd, 0), started_at
+        FROM alfred_runs) WHERE started_at >= :since`,
   );
   const daySince = (since: string, hard = 1) =>
     day.get({ since, hard }) as { spent: number; held: number };

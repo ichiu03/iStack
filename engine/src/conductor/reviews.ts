@@ -50,7 +50,7 @@ const MOST_FAILURES = 2;
 /** How often one commit's review may be cut short by its engine stopping. */
 const MOST_STOPS = 3;
 /** A review that runs no reviewer, for CI red: it costs nothing, so no cap holds it. */
-const FREE: ClaimTerms = { usd: 0, cap: null };
+const FREE: ClaimTerms = { usd: 0, cap: null, hard: 1 };
 
 /** A ticket the watch looks at: in review, waiting on a fix of its PR, or sent to the user. */
 interface Watched {
