@@ -15,6 +15,7 @@ import type {
   Effort,
   EvidencePage,
   Look,
+  LookedAt,
   LookSetting,
   NamesSetting,
   PlantedSetting,
@@ -123,6 +124,10 @@ export interface IstackBridge extends AlfredBridge {
   stop(key: TicketKey): Promise<RoutedTicket>;
   /** Ends a pause of automatic reviews. */
   resumeReviews(): Promise<ReviewsState>;
+  /** Whether the user has the window in front of them, on a screen that isn't locked. */
+  present(): Promise<boolean>;
+  /** How long their visit to the page of a ticket that waits for their yes is by now. */
+  looked(key: TicketKey, at: LookedAt): Promise<RoutedTicket>;
   /** The done check on PR `pr` of the engine's repo. */
   evidence(pr: number): Promise<EvidencePage>;
   /** Opens PR `pr`'s own version, at commit `head`, on sample data; the board then says how far it is (`trying`). */
@@ -185,6 +190,7 @@ export type Channel =
   | "alfred:get"
   | "alfred:write"
   | "alfred:dictate"
+  | "window:present"
   | "unsent:get"
   | "unsent:keep"
   | "ticket:last"

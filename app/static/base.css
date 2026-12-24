@@ -295,6 +295,21 @@ button {
 .see .see-steps span {
   display: block;
 }
+/* The risky parts of finished work: a line each, then the tests it changes. */
+.risky {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.risky :is(p, h4) {
+  margin: 0;
+}
+.risky h4 {
+  font: inherit;
+  font-weight: 700;
+}
+
 .see-check {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));

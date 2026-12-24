@@ -84,6 +84,7 @@ import {
 } from "./merges.ts";
 import { LABEL_WHY } from "./pr-waits.ts";
 import { noHome, noPaths } from "./review-words.ts";
+import { riskyWords } from "./risky.ts";
 import { type RoutingInput, routingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import { openStore, type TicketStore } from "./store.ts";
@@ -516,14 +517,15 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
     return { ...about(reading.store, ticket), risk, why: passed, next, notes };
   }
   const kind = label ? ("label" as const) : ("check" as const);
+  const asking = reading.asking.has(ticket.number);
   const entry = {
     ...{ ...entryOf(reading, ticket), for: kind, what: WHAT[kind], risk },
     ...{ notes, not_merged, todo: todoFor(kind, ticket.github) },
+    risky: riskyWords({ now, risk, one_way, asking }),
   };
   if (!label) {
     const first = mergesFirst(reading, now);
     const off = merges(reading) ? checksOff(reading.store, reading.board.repo) : null;
-    const asking = reading.asking.has(ticket.number);
     const recommended = checkPick({
       ...{ now, passed, one_way, merges: merges(reading), first, off, asking },
     });
