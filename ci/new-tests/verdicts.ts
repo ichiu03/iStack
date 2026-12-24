@@ -27,13 +27,13 @@ const proved = (why: string): Finding => ({ result: "proved", why });
 const apart = (why: string): Finding => ({ result: "apart", why });
 export const inconclusive = (why: string): Finding => ({ result: "inconclusive", why });
 
-/** An error's first line, safe to print: no colours or other control characters. */
+/** Text as one line, with no colours or other control characters. */
+const oneLine = (text: string) =>
+  stripVTControlCharacters(text).replace(/[\p{Cc}\u2028\u2029]+/gu, " ");
+
+/** An error's first line, safe to print. */
 const firstLine = (text: string) =>
-  stripVTControlCharacters(text)
-    .trim()
-    .split(/[\r\n\u2028\u2029]/)[0]
-    .replace(/\p{Cc}/gu, " ")
-    .slice(0, 200);
+  oneLine(text.trim().split(/[\r\n\u2028\u2029]/)[0]).slice(0, 200);
 
 /** A new test that shares its full name, so no run says which of them did what. */
 export const sharesName = (count: number) =>
@@ -186,15 +186,15 @@ function findings(verdicts: Verdict[]): string[] {
   const sorted = WORST_FIRST.flatMap((result) => verdicts.filter((one) => one.result === result));
   const tests = new Map<string, string[]>();
   for (const { file, test, result, why } of sorted) {
-    const finding = `${MARKS[result]}: ${JSON.stringify(file)}: ${why}`;
+    const finding = `${MARKS[result]}: ${JSON.stringify(file)}: ${oneLine(why)}`;
     const name = test === null ? "the whole file" : JSON.stringify(test);
     tests.set(finding, [...(tests.get(finding) ?? []), `    ${name}`]);
   }
   return [...tests].flatMap(([finding, names]) => [finding, ...names]);
 }
 
-/** The report. Names come from the PR, so they are JSON-quoted, and its errors are one line inside
- * these words: nothing of the PR's can start a line and become a workflow command. */
+/** The report. Names come from the PR, so they are JSON-quoted, and what is said of one is a
+ * single line: nothing of the PR's can start a line and become a workflow command. */
 export function report(verdicts: Verdict[], scope: Scope): string {
   const rule = scope.unchanged
     ? `Nothing should change (${scope.unchanged}), so each new test must pass on the old code and fail on a broken copy.`

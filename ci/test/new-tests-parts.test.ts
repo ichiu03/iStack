@@ -152,7 +152,8 @@ describe("the words", () => {
     const loadError = "Cannot find module 'x'\r::error::sneaked\n::warning::too";
     const old = { file: "a.test.ts", loadError, tests: [] };
     const verdict = { file: "a\n::error::file", test: "b\n::error::name", ...onOldCode(old, "b") };
-    const lines = report([verdict], scope).split(/[\r\n]/);
+    const whole = { ...verdict, test: null, why: "It didn't build: a\n::error::b\r::error::c" };
+    const lines = report([verdict, whole], scope).split(/[\r\n]/);
     expect(lines.filter((line) => line.trim().startsWith("::"))).toEqual([]);
     expect(lines.join()).toContain("what it tests doesn't exist yet (Cannot find module 'x')");
   });
