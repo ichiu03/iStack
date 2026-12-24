@@ -45,8 +45,8 @@ const ALWAYS = [
  * judges them: test, lint and type config, `package.json`, the review rules, the fast-test hook,
  * the CI scripts in `ci/` (this guard, the new-tests check and the proof comment), and everything
  * in ALWAYS. Also what sets the limits on agents and judges their work: the registry with its
- * budgets, the risk rules, `AGENTS.md`, the merge rules, the reviewer and the skill that proves a
- * change in the real app.
+ * budgets, the code that holds runs to them, the risk rules, `AGENTS.md`, the merge rules, the
+ * reviewer and the skill that proves a change in the real app.
  */
 const PROTECTED = [
   /\.test\.ts$/,
@@ -59,7 +59,7 @@ const PROTECTED = [
   /^ci\//,
   /^\.istack\/(agents|risk)\.yaml$/,
   /^AGENTS\.md$/,
-  /^engine\/src\/conductor\/merges\.ts$/,
+  /^engine\/src\/conductor\/(dispatch|merges)\.ts$/,
   /^engine\/src\/review\//,
   /^\.claude\/skills\/verify-istack\//,
   ...ALWAYS,

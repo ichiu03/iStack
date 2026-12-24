@@ -10,6 +10,7 @@ describe("the test-change guard on the rules agents work under", () => {
     ".istack/agents.yaml",
     ".istack/risk.yaml",
     "AGENTS.md",
+    "engine/src/conductor/dispatch.ts",
     "engine/src/conductor/merges.ts",
     "engine/src/review/verdict.ts",
     ".claude/skills/verify-istack/SKILL.md",

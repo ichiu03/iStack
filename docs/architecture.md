@@ -244,7 +244,7 @@ process calls the engine.
   tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
   (test, lint and type config, `package.json`, `REVIEW.md`, the fast-test hook, `ci/`), and the rules
   agents work under (`.istack/agents.yaml`, `.istack/risk.yaml`, `AGENTS.md`,
-  `engine/src/conductor/merges.ts`, `engine/src/review/`, `.claude/skills/verify-istack/`), listed as
+  `engine/src/conductor/dispatch.ts` and `merges.ts`, `engine/src/review/`, `.claude/skills/verify-istack/`), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS` (workflows,
   `.github/actions/`, `.gitignore`, Biome config, `.claude/settings*.json`, `.node-version`), which
   could fake or switch off a check.
