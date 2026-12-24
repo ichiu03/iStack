@@ -19,6 +19,7 @@ import {
   REPORT_WINDOWS,
   type ReportWindow,
   ROUTES,
+  type RoughView,
   type Runs,
   type Settings,
   type TasteAnswer,
@@ -62,6 +63,9 @@ import { cleanNames, faultOf } from "./names.ts";
 import type { Problems } from "./problems/problems.ts";
 import { readRegistry } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
+import type { RoughSays } from "./rough/asked.ts";
+import { heardIn } from "./rough/on-ticket.ts";
+import type { Rough } from "./rough/rough.ts";
 import {
   readAgentChoices,
   readCloud,
@@ -101,6 +105,8 @@ export interface EngineOptions {
   alfred?: Alfred;
   /** The drafts of what agents reported; without them there are none, and their writes answer 503. */
   problems?: Problems;
+  /** The rough versions Alfred makes; without them there are none, and their writes answer 503. */
+  rough?: Rough;
   /** What opens a PR's version to try; without it, that answers 503. */
   tries?: Tries;
 }
@@ -584,9 +590,12 @@ const postCatchUpSeen: Handler = async (req, res, options) => {
   const { id } = body;
   if (typeof id !== "string") return send(res, 400, { error: "id must be a report's id" });
   await withStore(options.ticketsFile, async (store) => {
-    const known = store.seeCatchUp(options.repo, id, clock(options).toISOString());
+    const at = clock(options).toISOString();
+    const known = store.seeCatchUp(options.repo, id, at);
     if (!known) return send(res, 404, { error: "there is no such report" });
-    send(res, 200, { report: store.lastCatchUp(options.repo) ?? null } satisfies CatchUpAnswer);
+    const report = store.lastCatchUp(options.repo) ?? null;
+    if (report?.id === id) heardIn(store, report, at);
+    send(res, 200, { report } satisfies CatchUpAnswer);
   });
 };
 function alfredOf({ alfred }: EngineOptions): Alfred {
@@ -595,7 +604,10 @@ function alfredOf({ alfred }: EngineOptions): Alfred {
 }
 
 /** Answers what Alfred has, or in plain words why not: never with a path. */
-async function alfredAnswer(res: ServerResponse, work: () => Promise<AlfredState | AgentDrafts>) {
+async function alfredAnswer(
+  res: ServerResponse,
+  work: () => Promise<AlfredState | AgentDrafts | RoughView | { path: string }>,
+) {
   try {
     send(res, 200, await work());
   } catch (error) {
@@ -625,6 +637,19 @@ const draftWrite =
       return write(problems, body);
     });
   };
+
+/** A POST about a rough version. */
+const roughWrite =
+  (write: (rough: Rough, body: Record<string, unknown>) => RoughView | { path: string }): Handler =>
+  async (req, res, { rough }) => {
+    const body = await readJson(req, res);
+    if (!body) return;
+    await alfredAnswer(res, async () => {
+      if (!rough) throw new Refusal(503, "this engine makes no rough versions");
+      return write(rough, body);
+    });
+  };
+const roughSays = (says: RoughSays) => roughWrite((rough, body) => rough.say(says, body));
 
 /** A POST about Alfred's request: answers where it stands at once. */
 function alfredWrite(write: AlfredWrite): Handler {
@@ -711,6 +736,12 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.draftDrop}`]: draftWrite((problems, body) => problems.drop(body)),
   [`POST ${ROUTES.draftRetry}`]: draftWrite((problems, body) => problems.retry(body)),
   [`POST ${ROUTES.draftSeen}`]: draftWrite((problems, body) => problems.seen(body)),
+  [`GET ${ROUTES.rough}`]: async (_req, res, { rough }) =>
+    alfredAnswer(res, async () => rough?.look() ?? { rough: [] }),
+  [`POST ${ROUTES.roughSeen}`]: roughSays("seen"),
+  [`POST ${ROUTES.roughStop}`]: roughSays("stop"),
+  [`POST ${ROUTES.roughAgain}`]: roughSays("again"),
+  [`POST ${ROUTES.roughOpen}`]: roughWrite((rough, body) => rough.open(body)),
   [`POST ${ROUTES.tryStart}`]: postTryStart,
   [`POST ${ROUTES.tryStop}`]: postTryStop,
   [`GET ${ROUTES.alfred}`]: async (_req, res, { alfred }) =>

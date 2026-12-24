@@ -13,6 +13,8 @@ import { forRepo, type Gh } from "../gh.ts";
 import { type AttemptRow, appendRow, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
+import { roughHome } from "../rough/kept.ts";
+import { forRun, namedIn } from "../rough/on-ticket.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, planWords } from "./agent-words.ts";
@@ -357,6 +359,12 @@ export class Runner {
         this.#checkBudget(live);
       },
       corrected: () => this.#withStore((s) => s.corrections(attempt.repo).map(rowOf)),
+      rough: (dir) =>
+        forRun(
+          roughHome(deps.settingsFile),
+          this.#withStore((s) => namedIn(s, attempt.repo, body)),
+          dir,
+        ),
       engineFiles: [
         deps.isolation.mirrorsDir,
         ...[store, `${store}-wal`, `${store}-shm`],

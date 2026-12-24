@@ -22,6 +22,7 @@ import { tail } from "../lines.ts";
 import { readRunLimits } from "../registry.ts";
 import { ticketBrief } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
+import { roughOn } from "../rough/on-ticket.ts";
 import { isAgain } from "./again.ts";
 import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
 import { ticketDecisions } from "./decision-log.ts";
@@ -216,6 +217,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...planView(store, ticket),
     ...tasteView(store, ticket),
     ...ticketDecisions(store, ticket),
+    ...roughOn(store, ticket, body),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),
   };

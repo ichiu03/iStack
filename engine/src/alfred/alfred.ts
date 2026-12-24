@@ -19,6 +19,9 @@ import { type Gh, ghPath } from "../gh.ts";
 import { type Ask, askClaude } from "../review/claude.ts";
 import { copyBranch, tipOf } from "../review/clone.ts";
 import { ReviewFailure } from "../review/port.ts";
+import { attached } from "../rough/on-ticket.ts";
+import type { Rough } from "../rough/rough.ts";
+import type { RoughAsk } from "../rough/rows.ts";
 import { readVoice } from "../settings.ts";
 import {
   type Answer,
@@ -103,6 +106,8 @@ export interface AlfredDeps {
   owner: () => Promise<Owner>;
   /** The agents this engine can run (Runner.agents), for routing what is filed. */
   agents: readonly string[];
+  /** What makes a rough version for him; without it he can't have one made. */
+  rough?: Pick<Rough, "askFor" | "of">;
   now?: () => Date;
   /** The `claude` to run, where the repo is fetched from, and shorter limits, in tests. */
   command?: string;
@@ -312,9 +317,9 @@ export class Alfred {
 
   /** The request that carries on with a failed one: its words and its ticket, with new limits. */
   #again(current: AlfredRequest, store: TicketStore): AlfredRequest {
-    const { revises, messages, public_repo } = current;
+    const { revises, messages, public_repo, roughs = [] } = current;
     if (revises !== null) this.#sentBack(store, revises);
-    return { ...this.#fresh(current, revises), messages, public_repo };
+    return { ...this.#fresh(current, revises), messages, public_repo, roughs };
   }
 
   #fresh(current: AlfredRequest | undefined, revises: number | null): AlfredRequest {
@@ -767,10 +772,16 @@ export class Alfred {
   /** The request's drafts and corrections with his answer in them. */
   #drafted(request: AlfredRequest, answer: Drafted, past: AnswerTerms["past"]) {
     const at = this.#now();
-    return this.#withStore((store) =>
+    const made = this.#withStore((store) =>
       withMistakes(request, answer, { past: past ?? [], at, store }),
     );
+    const done = made.log ? [] : this.#roughs(request).filter(({ state }) => state === "done");
+    return { ...made, drafts: attached(made.drafts, done) };
   }
+
+  /** What was made for the request, or is being made. */
+  #roughs = ({ roughs = [] }: AlfredRequest) =>
+    (roughs.length && this.#deps.rough?.of(roughs)) || [];
 
   /** What the drafts of his answer would be turned down for, or null. */
   async #unfit(
@@ -796,13 +807,17 @@ export class Alfred {
     const work = request.work as string;
     this.#speaking.delete(work); // what he said in an answer that couldn't be used
     const show = (words: string) => this.#speaking.set(work, words);
+    const makes = this.#deps.rough !== undefined;
     return this.#claude(request, run, this.#limits.usd, (usd) => ({
       ...{
         clone,
-        schema: answerSchema(voice, past !== null),
-        system: systemPrompt(run.rules, { voice, revises, logs: past !== null }),
+        schema: answerSchema(voice, past !== null, makes),
+        system: systemPrompt(run.rules, { voice, revises, logs: past !== null, makes }),
       },
-      stdin: brief(request, clone, { ...about, past, limitNear: this.#limitNear(request, usd) }),
+      stdin: brief(request, clone, {
+        ...{ ...about, past, limitNear: this.#limitNear(request, usd) },
+        roughs: this.#roughs(request),
+      }),
       heard: listener(folders, show),
     }));
   }
@@ -846,6 +861,12 @@ export class Alfred {
     }
   }
 
+  /** What is made for the request, with what he asks for now. */
+  #began({ roughs = [] }: AlfredRequest, ask: RoughAsk | null | undefined): string[] {
+    const rough = ask && this.#deps.rough?.askFor(ask);
+    return rough ? [...roughs, rough] : roughs;
+  }
+
   /** The request with his answer in it. */
   #said(
     request: AlfredRequest,
@@ -863,7 +884,8 @@ export class Alfred {
         return { ...failed(request, this.#usedUp()), messages: say(text), public_repo };
       }
       const question = { id: randomUUID(), ...answer.question };
-      return { phase: "asking", messages: say(text), question, public_repo };
+      const roughs = this.#began(request, answer.rough);
+      return { phase: "asking", messages: say(text), question, public_repo, roughs };
     }
     const made = this.#drafted(request, answer, past);
     const { drafts } = made;

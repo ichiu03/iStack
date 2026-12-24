@@ -886,6 +886,8 @@ export interface BoardTicket extends RoutedTicket {
   decisions?: TicketDecisions;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
   sent_back?: true;
+  /** The rough versions it names, the user's to open; left out for none. */
+  rough?: RoughOnTicket[];
   /** The PR its runs opened, if any. */
   pr: number | null;
   /**
@@ -1071,6 +1073,14 @@ export interface CatchUpSpent {
   daily_limit_usd: number | null;
 }
 
+/** A rough version or measurement that ended, by itself or not, when nobody was told. */
+export interface CatchUpRough extends Pick<RoughWork, "id" | "kind" | "title" | "page"> {
+  state: "done" | "failed";
+  /** What it showed, or why it can't go on. */
+  says: string;
+  at: string;
+}
+
 export interface CatchUp {
   id: string;
   reason: CatchUpReason;
@@ -1092,6 +1102,8 @@ export interface CatchUp {
   /** Its review or CI sent its PR back for fixes. */
   sent_back: CatchUpSetback[];
   working: CatchUpWorking[];
+  /** The rough versions and measurements that ended in the period, unheard of; left out for none. */
+  rough?: CatchUpRough[];
   spent: CatchUpSpent;
   auto_merge: AutoMergeSetting;
   /**
@@ -1339,6 +1351,38 @@ export interface AgentDraftPick {
   version: string;
 }
 
+/** `sketch`: a rough version to look at. `measure`: a number or a finding, from running something. */
+export const ROUGH_KINDS = ["sketch", "measure"] as const;
+export type RoughKind = (typeof ROUGH_KINDS)[number];
+export type RoughState = "waiting" | "building" | "done" | "failed";
+
+/** A rough version or measurement Alfred makes to settle a question (engine/src/rough). */
+export interface RoughWork {
+  /** `rough-1a2b3c4d`, as its ticket names it. */
+  id: string;
+  kind: RoughKind;
+  title: string;
+  state: RoughState;
+  /** What it showed or gave, once it is done. */
+  says: string | null;
+  /** What it waits for or why it failed, in a sentence. */
+  note: string | null;
+  /** It has a page to open (roughOpen). */
+  page: boolean;
+  /** Asked for on a call, and not in the window. */
+  on_call: boolean;
+  /** When it was asked for (ISO). */
+  at: string;
+}
+
+/** One a ticket names, whose page the user can open. */
+export type RoughOnTicket = Pick<RoughWork, "id" | "title">;
+
+export interface RoughView {
+  /** The first asked for first; one that is over stays until the user has seen it. */
+  rough: RoughWork[];
+}
+
 /**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
@@ -1459,6 +1503,12 @@ export interface AgentDraftPick {
  *     start; a changed one gets its new text, which this yes approves, and starts. Twice files once
  *   - POST draftDrop {id}: never comes back. POST draftRetry {id}: Alfred tries a `raw` one again.
  *     POST draftSeen {id}: the user has seen a `known` one
+ * - Rough versions and measurements Alfred makes, which go on whatever becomes of a call
+ *   (engine/src/rough). Each write takes {id} and answers 404 for none of that id:
+ *   - GET rough: RoughView
+ *   - POST roughSeen: the user has heard how it ended. POST roughStop: ends it, or lets it go, for good.
+ *     POST roughAgain: tries a `failed` one again. Each answers RoughView
+ *   - POST roughOpen: {path}, the page on this Mac, for the app to show; 409 when it has none
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {
@@ -1507,6 +1557,11 @@ export const ROUTES = {
   draftDrop: "/drafts/drop",
   draftRetry: "/drafts/retry",
   draftSeen: "/drafts/seen",
+  rough: "/rough",
+  roughSeen: "/rough/seen",
+  roughStop: "/rough/stop",
+  roughAgain: "/rough/again",
+  roughOpen: "/rough/open",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */

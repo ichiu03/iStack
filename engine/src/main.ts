@@ -18,6 +18,7 @@ import { loadPrices } from "./ledger/prices.ts";
 import { Problems } from "./problems/problems.ts";
 import { readRepo, registryPath } from "./registry.ts";
 import { reviewers } from "./review/reviewers.ts";
+import { Rough } from "./rough/rough.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
 import { Tries } from "./try/runner.ts";
 
@@ -92,7 +93,8 @@ try {
     agents: runs.runner.agents,
     ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
   };
-  const alfred = new Alfred(asAlfred);
+  const rough = new Rough({ ...asAlfred, sandbox: runs.runner.deps.sandbox === true });
+  const alfred = new Alfred({ ...asAlfred, rough });
   const problems = new Problems({ ...asAlfred, starts: runs.runner.deps.sandbox === true });
   const tries = new Tries({ env: process.env });
   const server = await startEngine({
@@ -105,7 +107,7 @@ try {
     repo,
     build: await buildId(import.meta.dirname),
     dispatch: runs,
-    ...{ alfred, problems },
+    ...{ alfred, problems, rough },
     tries,
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
@@ -126,6 +128,8 @@ try {
   void alfred.start();
   // Likewise: makes drafts of what agents report.
   problems.start();
+  // Likewise: makes the rough versions that were asked for.
+  rough.start();
   if (left.length) {
     // The engine is up by now: a failure here is reported, never a reason to exit.
     await runs.runner
@@ -160,6 +164,7 @@ try {
         reviews.stop(),
         alfred.stop(),
         problems.stop(),
+        rough.stop(),
         tries.close(),
       ]);
       const late = new Promise((done) => setTimeout(done, 20_000));

@@ -15,6 +15,7 @@ import {
   type CatchUpMerged,
   type CatchUpReady,
   type CatchUpReason,
+  type CatchUpRough,
   type CatchUpSetback,
   type CatchUpShipped,
   type CatchUpSpent,
@@ -871,7 +872,20 @@ export async function look(
   return { live, stale: live.size < all.length ? NOT_READ : null };
 }
 
-type Parts = Now & Pick<CatchUp, "merged" | "shipped">;
+/** The rough versions and measurements that ended in a period and the user hasn't heard of. */
+function roughs({ store, board, since, until }: Pick<Lately, "store" | "board" | "until"> & Since) {
+  return store
+    .roughs(board.repo)
+    .flatMap(({ id, kind, title, page, seen, ...one }): CatchUpRough[] => {
+      const { ended: at, state } = one;
+      if (seen || !at || at <= (since ?? "") || at > until) return [];
+      if (state === "done") return [{ id, kind, title, page, state, says: one.says, at }];
+      return state === "failed" ? [{ id, kind, title, page, state, says: one.note ?? "", at }] : [];
+    });
+}
+
+type Since = { since: string | null };
+type Parts = Now & Pick<CatchUp, "merged" | "shipped" | "rough">;
 
 /** What happened in a report's period besides what its lists show. */
 interface Period {
@@ -898,6 +912,20 @@ function waitsWords(all: CatchUpWaiting[]): string[] {
   );
 }
 
+/** What came of what Alfred made, in counts: "2 rough versions or measurements done, 1 can't go on". */
+function roughWords(all: CatchUpRough[]): string[] {
+  const of = (state: CatchUpRough["state"]) => all.filter((one) => one.state === state).length;
+  const one = "rough version or measurement";
+  return [
+    ...count(of("done"), `${one} done`, "rough versions or measurements done"),
+    ...count(
+      of("failed"),
+      `${one} that can't go on`,
+      "rough versions or measurements that can't go on",
+    ),
+  ];
+}
+
 /** The report's one line. */
 function summed(parts: Parts, usd: number, { empty, first, paused }: Period) {
   const waits = waitsWords(parts.waiting);
@@ -912,6 +940,7 @@ function summed(parts: Parts, usd: number, { empty, first, paused }: Period) {
     ...count(parts.ready.length, "ready to try", "ready to try"),
     ...count(parts.stuck.length, "got stuck", "got stuck"),
     ...count(parts.sent_back.length, "sent back for fixes", "sent back for fixes"),
+    ...roughWords(parts.rough ?? []),
     ...(paused ? ["automatic reviews paused"] : []),
   ];
   const news = happened.length || waits.length ? happened : ["nothing shipped or got stuck"];
@@ -943,7 +972,10 @@ function quiet(now: Lately, last: Made | undefined): boolean {
   if (pausedSince(now, last?.made_at ?? null)) return false;
   const since = last?.made_at ?? null;
   const spent = store.spentInAll(board.repo) - (last?.spent ?? 0);
-  const news = ended({ ...now, since }).length + store.moves(board.repo, since, until).length;
+  const news =
+    ended({ ...now, since }).length +
+    store.moves(board.repo, since, until).length +
+    roughs({ ...now, since }).length;
   return spent < CENT && !news;
 }
 
@@ -1071,7 +1103,11 @@ export async function makeCatchUp(
   const reading = await readAll(store, deps, () => ({ live, asking: new Set() }), since);
   const { board, auto, limits, until } = reading;
   deps.seen?.keep(board.tickets, live, deps.now());
-  const parts: Parts = { ...standing(reading), ...shipped(reading) };
+  const made_for = roughs(reading);
+  const parts: Parts = {
+    ...{ ...standing(reading), ...shipped(reading) },
+    ...(made_for.length && { rough: made_for }),
+  };
   const basis: Basis = { payers: store.payers(repo), stood: stands(board) };
   const spent = spentSince(basis.payers, costs, last);
   const empty = quiet(reading, last) && !newlyTheirs(parts, last);

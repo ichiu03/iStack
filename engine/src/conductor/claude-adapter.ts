@@ -413,8 +413,12 @@ export class ClaudeRun implements WorkerRun {
     this.context.log(`pre-install: ${packages}`);
     const playbooks = playbooksDir(attempt.log);
     await placePlaybooks(playbooks);
+    // Beside them, in the one folder it may read and never write, which goes with the run.
+    const rough = await this.context.rough?.(join(playbooks, "rough"));
     const seen = { dir: clone.dir, log: attempt.log };
-    const { news, brief } = await this.briefs(clone, seen, { scripts, packages, fix, saved });
+    const { news, brief } = await this.briefs(clone, seen, {
+      ...{ scripts, packages, fix, saved, rough },
+    });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
     const { resume } = this.context;
     const look = this.onlyLooks;
@@ -446,12 +450,18 @@ export class ClaudeRun implements WorkerRun {
   /**
    * What the run's agent is told, given what it is `told` is new or else as a whole, and that news.
    * `seen` is where the agent has its clone and the log its other files are named after (outbox,
-   * playbooksDir), which on another machine aren't this one's. Each brief is kept beside the log.
+   * playbooksDir), which on another machine aren't this one's; `rough` says which rough versions this run
+   * has. Each brief is kept beside the log.
    */
   protected async briefs(
     clone: Clone,
     seen: { dir: string; log: string },
-    found: Pick<BriefInput, "scripts" | "packages" | "fix" | "saved">,
+    {
+      rough,
+      ...found
+    }: Pick<BriefInput, "scripts" | "packages" | "fix" | "saved"> & {
+      rough?: string | undefined;
+    },
   ): Promise<{ news?: News; brief: (told?: News) => Promise<string> }> {
     const { attempt, deps, hard, title, body, okayed, left } = this.context;
     const playbooks = playbooksDir(seen.log);
@@ -474,7 +484,7 @@ export class ClaudeRun implements WorkerRun {
     };
     const news = await this.#news(clone, seen, playbooks);
     const brief = async (told?: News) => {
-      const text = this.#brief(input, told);
+      const text = [this.#brief(input, told), ...(rough ? [rough] : [])].join("\n");
       await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), text, { mode: 0o600 });
       return text;
     };
