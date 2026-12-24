@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ciRun, fakePrGh, prWorld, writes } from "../../test-support/github-pr-fake.ts";
-import { originWithPr } from "../../test-support/review-fixtures.ts";
+import { originWithPr, PR_ROWS } from "../../test-support/review-fixtures.ts";
 import type { Gh } from "../src/gh.ts";
 import { readRepo, registryPath } from "../src/registry.ts";
 import { judgedHead, staleBody } from "../src/review/comment.ts";
@@ -16,6 +16,7 @@ async function setUp() {
   const origin = await originWithPr(root, { "src/add.ts": "export const add = 1;\n" });
   process.env.ISTACK_REMOTE_URL = origin.url;
   const world = prWorld(repo, origin.head);
+  world.pr.body = PR_ROWS;
   const calls: string[][] = [];
   return { world, calls, gh: fakePrGh(world, calls), origin };
 }
