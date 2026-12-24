@@ -503,3 +503,5 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - 2026-12-24: Built and in review: the decision log with the comment step (#136: 3.4, 8.5) and the call on screen
   (#137: 4.5). Started: problems become drafts (4.8), corrections become checks (9.4), cleaning up copies
   (5.6, 9.5), loosened and switched-off checks (8.4), and the one page with four parts (9.1).
+- 2026-12-24: The morning catch-up (#128: 9.2) is in. Reviews of the call on screen (#137) and the decision log
+  (#136) found 15 problems, all fixed; a second look and CI's window tests found a few more, being fixed.
