@@ -87,7 +87,8 @@ for (const look of LOOKS) {
     await expect(s.by(IDS.tasteSays)).toContainText("commits iStack didn't make");
     await seen(s, "taste-missed");
     await s.action("keep").click();
-    await expect(s.cardIn("ready", 33)).toBeVisible();
+    await expect(s.cardIn("needs_yes", 33)).toContainText("Ready to try"); // the user's to merge
+    await expect(s.action("keep")).toHaveCount(0);
     await expect(s.by(IDS.tasteNote)).toHaveCount(0);
     await expect(s.panel("alfred")).toHaveCount(0);
     expect(s.stored(33)?.state).toBe("in_review");

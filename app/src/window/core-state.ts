@@ -72,6 +72,12 @@ export interface State {
   board: Board | null;
   /** The ticket the user chose, by `idOf`; the view falls back to the first when it is gone. */
   selected: string | null;
+  /** Where each ticket is on show, part by part (core-order.ts). */
+  order: string[];
+  /** When the user last touched the window. */
+  touched: number;
+  /** They just did something to a ticket, so the next board may put the list in order at once. */
+  acted: boolean;
   /** A ticket just filed or changed: shown when the board first has it, unless that takes too long. */
   arriving: { number: number; until: number } | null;
   panel: Panel | null;
@@ -112,7 +118,7 @@ export interface State {
 
 export const firstState = (): State => ({
   ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false },
-  ...{ chatUnder: false, arriving: null },
+  ...{ chatUnder: false, arriving: null, order: [], touched: 0, acted: false },
   status: { state: "connecting", text: "Connecting to the engine…" },
   ...{
     held: new Map(),

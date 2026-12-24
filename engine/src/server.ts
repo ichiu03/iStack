@@ -38,12 +38,14 @@ import {
   unapprove,
   undoSendBack,
 } from "./conductor/approval.ts";
-import { readBoard, runView } from "./conductor/board.ts";
+import { runView } from "./conductor/board.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { runDecisions } from "./conductor/decision-log.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
+import { liveReads } from "./conductor/live-reads.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
+import { readPage } from "./conductor/page.ts";
 import { noteHead } from "./conductor/pr-waits.ts";
 import { evidence } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
@@ -256,7 +258,9 @@ const clock = ({ dispatch }: EngineOptions) => dispatch?.runner.now() ?? new Dat
 async function postSync(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   if (!(await readJson(req, res))) return;
   await withStore(options.ticketsFile, async (store) => {
-    send(res, 200, await syncTickets(store, inWords(options.gh), options.repo, new Date()));
+    const synced = await syncTickets(store, inWords(options.gh), options.repo, new Date());
+    liveReads(catchUpSource(options)).checked();
+    send(res, 200, synced);
   });
 }
 
@@ -280,11 +284,10 @@ const dailyLimit = (store: TicketStore, options: EngineOptions) =>
   dailyLimitSetting(store, options, options.dispatch?.runner.agents ?? ADAPTERS, clock(options));
 
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
-  const input = await routing(options);
-  const { ticketsFile, repo, registryFile, tries } = options;
+  const { ticketsFile, tries } = options;
   await withStore(ticketsFile, async (store) => {
     const [board, daily_limit] = await Promise.all([
-      readBoard(store, repo, input, registryFile, clock(options)),
+      readPage(catchUpSource(options)),
       dailyLimit(store, options).catch(() => undefined),
     ]);
     const more = {

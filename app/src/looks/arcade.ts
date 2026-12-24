@@ -1,5 +1,5 @@
-// Arcade: a pixel-game street where every ticket is a robot. It waits at the gate for a yes, works in
-// the factory, stands in the castle to be checked, and ends as a coin in the vault. The board below
+// Arcade: a pixel-game street where every ticket is a robot. It waits at the gate for the user, works
+// in the factory, stands in the castle to be tried, and ends as a coin in the vault. The board below
 // holds the one the user picked. Its panels are in arcade-panels.ts.
 
 import type { Category, Effort } from "../../../engine/src/api.ts";
@@ -21,7 +21,7 @@ import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { callCard } from "./call-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
-import { groupHeading } from "./group-parts.ts";
+import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
@@ -107,7 +107,7 @@ const unknown = ({ status, ticket }: View): boolean => status !== null && ticket
 const NOBODY: Record<Category, string> = {
   needs_yes: "All caught up",
   working: "Nobody at work",
-  ready: "Nothing to check",
+  ready: "None here now",
   shipped: "Nothing shipped yet",
 };
 
@@ -116,7 +116,7 @@ function street(view: View, act: Act): VNode {
   return h(
     "div",
     { class: "arc-street" },
-    view.groups.map((group) => [
+    parts(view.groups, (group) => [
       group.category === "working" && h("div", { class: "arc-crate", "aria-hidden": "true" }),
       building(group, group.category === lit, view, act),
     ]),
@@ -125,15 +125,9 @@ function street(view: View, act: Act): VNode {
 
 function building(group: Group, lit: boolean, view: View, act: Act): VNode {
   const shipped = group.category === "shipped";
-  return h(
-    "section",
-    {
-      key: group.category,
-      class: `arc-building arc-${group.category}`,
-      "aria-label": group.label,
-      "data-testid": IDS.group,
-      "data-category": group.category,
-    },
+  return groupBox(
+    group,
+    { class: `arc-building arc-${group.category}` },
     groupHeading(
       group,
       lit ? "arc-sign arc-lit" : "arc-sign",
@@ -146,9 +140,11 @@ function building(group: Group, lit: boolean, view: View, act: Act): VNode {
   );
 }
 
-function crowd({ category, cards }: Group, view: View, act: Act): VNode | null {
+function crowd({ category, cards, elsewhere }: Group, view: View, act: Act): VNode | null {
   if (!cards.length) {
-    return unknown(view) ? null : h("p", { class: "arc-nobody" }, NOBODY[category]);
+    const away = elsewhere && `${elsewhere} finished, waiting for you under Needs you`;
+    const name = away ? "arc-nobody arc-away" : "arc-nobody";
+    return unknown(view) ? null : h("p", { class: name }, away || NOBODY[category]);
   }
   return h(
     "ul",
@@ -287,6 +283,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
       inert: ON_BOARD.has(open), // it is behind that panel
     },
     h("header", { class: "arc-head" }, heading(ticket, act), controls(ticket, act)),
+    adviceLine(ticket, "arc-advice"),
     h(
       "div",
       { class: "arc-body", tabindex: "0", role: "group", "aria-label": "Ticket text" },
@@ -307,7 +304,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
         ),
       planPart(ticket.plan, act, "arc-button arc-small"),
       tastePart(ticket.taste, act, "arc-button arc-small"),
-      toDrafts(ticket, act, "arc-button arc-small to-drafts"),
+      toDrafts(ticket, act, "arc-button arc-small", "arc-button arc-main"),
       ticket.see && section(SEE, "arc-see", seeBody(ticket.see)),
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
       sections(ticket),
@@ -384,13 +381,12 @@ function controls(ticket: TicketView, act: Act): VNode {
         ),
         fullLog(act),
       ),
-    ticket.note &&
-      h("p", { class: "arc-note", role: "status", "data-testid": IDS.note }, ticket.note),
+    noteLine(ticket, "arc-note"),
     ticket.actions.length > 0 &&
       h(
         "div",
         { class: "arc-actions" },
-        // The main one stands last, on the right.
+        // The ticket's first button stands last, on the right. The one that stands out keeps its place.
         [...ticket.actions].reverse().map((button) => action(button, ticket.busy, act)),
       ),
   );
@@ -406,6 +402,7 @@ const action = (button: ActionButton, busy: boolean, act: Act): VNode =>
       disabled: busy,
       "data-testid": IDS.action,
       "data-action": button.action,
+      "data-main": button.main || null,
       "aria-keyshortcuts": button.key,
     },
     button.label,

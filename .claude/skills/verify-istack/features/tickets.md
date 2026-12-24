@@ -1,6 +1,6 @@
 # Tickets and approving
 
-The window lists tickets in four groups: Needs your yes, Working, Ready to check and Shipped. The user
+The window lists tickets in four groups: Needs you, Working, Ready to try and Shipped. The user
 reads one, says yes or sends it back, can undo for a few seconds, and watches it being built.
 
 ## Sub-features
@@ -21,7 +21,7 @@ reads one, says yes or sends it back, can undo for a few seconds, and watches it
 
 ## Driving it with drive.ts
 Preconditions:
-- A fresh run; #901 to #904 are in Needs your yes (`board`).
+- A fresh run; #901 to #904 are in Needs you (`board`).
 
 - **Read.** `click card:902`, then `text ticket`. It shows the goal, the reasoning and two done items.
 - **Approve.** `click card:901`, `click ticket-action:approve`, `see group:working/card:901`. The note
@@ -48,6 +48,8 @@ Preconditions:
 
 ## Gotchas
 - Undo lasts only until the work starts. After that there is no Undo button.
+- The seconds in that note are only on screen: a screen reader has "Work starts in a few seconds".
+- With merging by itself off, Ready to try is empty and says how many finished ones wait in Needs you.
 - A `see` in the old group right after approving can catch the card before it moves. Wait for the
   group it goes to.
 - A new pull request stays in Working with "Its review is waiting": the pretend GitHub doesn't answer

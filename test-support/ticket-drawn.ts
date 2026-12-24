@@ -29,6 +29,8 @@ export function drawnTicket(
     shipped: 0,
     choices: [],
     reviews: { state: "on", why: null },
+    waiting: [],
+    ready: ticket.category === "ready" ? ([ticket] as never) : [],
   };
   const { waiting: base } = lookViews(look);
   if (!base) throw new Error("no view to draw it in");

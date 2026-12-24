@@ -26,6 +26,8 @@ export interface BriefInput {
   playbook?: string;
   /** The pstack skills every run follows (see pstackSteps). */
   steps?: string;
+  /** The logged mistakes that bear on its files (see mistakesSection). */
+  mistakes?: string;
   /** The review this run answers and its PR's body as it is now, for a fix run. */
   fix?: Fix & { body: string };
   /** An earlier try's work, which the clone has as the tag SAVED_TAG. */
@@ -164,7 +166,8 @@ export function buildBrief(input: BriefInput): string {
   const { attempt, title, body, agents, hardMultiplier: hard, scripts, packages } = input;
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
   const { fix, saved, okayed, planned } = input;
-  const rules = [input.playbook, input.steps].filter(Boolean).join("\n");
+  const parts = [input.playbook, input.steps, input.mistakes];
+  const rules = parts.filter(Boolean).join("\n");
   const pr = prFiles(attempt.log);
   const said = saidFiles(attempt.log);
   const pnpm = scripts.map((name) => `\`pnpm ${name}\``).join(", ");
@@ -208,6 +211,8 @@ ${testsRule(body)}
 ${askTaste(said.taste, input.left)}
 - Other problems you spot, outside this ticket: don't fix them. List them in \`${said.drafts}\`, each
   as \`## <title>\` and a few lines on what is wrong and where. They become draft tickets.
+- A change to a skill, a playbook, \`AGENTS.md\` or \`CLAUDE.md\` that the ticket doesn't ask for goes in
+  that list too, never in your commits: the user decides. \`vendor/pstack\` is an unedited copy: never change it.
 ${saved ? useSaved(saved) : ""}
 ${BUILDER_RULES}
 ${rules ? `${rules}\n` : ""}${okayed ? buildThis(okayed) : ""}${fix ? fixSection(fix) : ""}## The ticket

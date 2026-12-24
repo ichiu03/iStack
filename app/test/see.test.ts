@@ -10,6 +10,7 @@ import {
 } from "../../engine/src/api.ts";
 import { lookViews } from "../../test-support/look-views.ts";
 import { drawView, words } from "../../test-support/markup.ts";
+import { pageLists } from "../../test-support/page-lists.ts";
 import * as engine from "../src/engine-client.ts";
 import { firstState, proofKey } from "../src/window/core-state.ts";
 import { buildView } from "../src/window/core-view.ts";
@@ -58,7 +59,7 @@ function shown(
   const state = firstState();
   state.status = null;
   state.board = {
-    ...{ tickets: [ticket], repo: ticket.repo, choices: [], shipped: 0 },
+    ...{ tickets: [ticket], ...pageLists([ticket]), repo: ticket.repo, choices: [], shipped: 0 },
     reviews: { state: "on", why: null },
     ...(trying && { trying }),
   };

@@ -170,6 +170,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     }
     settleSent(next);
     if (now.pending !== "cancel") settleCancel();
+    tellReplaced(before, next);
     if (active(next)) underWay(before, next);
     else if (!before) foundEnded(next);
     tellFiled(next);
@@ -207,6 +208,12 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   function giveWay(revising: Revising, next: AlfredState): void {
     if (next.revises?.number !== revising.ticket.number) now.next = revising;
     now.revising = null;
+  }
+
+  /** The request on show was filed, but the engine's own next one took its place before this window saw. */
+  function tellReplaced(before: AlfredState | null, { after }: AlfredState): void {
+    if (!after || after.request !== before?.request) return;
+    host.filed(after.filed[0] ?? null, false);
   }
 
   /** Tells the core once of each lot of tickets filed, a failure part-way included. */

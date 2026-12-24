@@ -65,6 +65,7 @@ import {
   unsafeToInstall,
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
+import { mistakesSection, readMistakes } from "./past-mistakes.ts";
 import { placePlaybooks, playbookSection } from "./playbooks.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
@@ -453,10 +454,20 @@ export class ClaudeRun implements WorkerRun {
   ): Promise<{ news?: News; brief: (told?: News) => Promise<string> }> {
     const { attempt, deps, hard, title, body, okayed, left } = this.context;
     const playbooks = playbooksDir(seen.log);
+    const tools = toolEnv(deps.env);
+    const { fix } = found;
+    const findings = fix && "review" in fix ? fix.review.findings : [];
+    const files = findings.map(({ file }) => file ?? "");
+    const touched = [title, body, ...files].join("\n");
     const input: BriefInput = {
       ...{ attempt: { ...attempt, log: seen.log }, title, body, hardMultiplier: hard, ...found },
       ...{ okayed, left },
-      agents: await defaultRules(clone, toolEnv(deps.env)),
+      agents: await defaultRules(clone, tools),
+      mistakes: mistakesSection(
+        await readMistakes(clone, tools),
+        touched,
+        this.context.corrected?.(),
+      ),
       playbook: await playbookSection(await this.#ticketType(), playbooks),
       steps: pstackSteps({ dir: playbooks, log: seen.log, base: clone.base }),
     };
