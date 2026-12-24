@@ -357,7 +357,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - Risk: high, it changes `main`. Waits for: 5.1, 8.1. Reviewer: yes. Lock: likely.
 
 **8.4 Loosened and switched-off checks**
-- Passes when: (a) a change that loosens a check needs a fresh agent's proof and a second sign-off; (b) a switched-off check holds the merge until it's back on.
+- Passes when: (a) a change that loosens a check needs a fresh agent's proof and a second sign-off (decided without you: iStack doesn't guess what is looser, so any changed line of an existing check needs both the fresh agent's pass and your label, after you see the lines); (b) a switched-off check holds the merge until it's back on.
 - Proof: a sample PR of each.
 - Risk: high, it guards the guards. Waits for: 6.2. Reviewer: yes. Lock: yes.
 
@@ -552,3 +552,6 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
   corrections and what always asks, and one temp folder per test run (#147). 40 of 63 pieces are in.
 - 2026-12-24: The fresh agent's fourth look (#135) found one more false pass: both versions shared the folder a check runs
   in. Being fixed. The redesign of loosened and switched-off checks (#143) is with two attackers.
+- 2026-12-24: The second attack on loosened checks (#143): no changed line of an existing check got past. One way round is
+  left (a code file that is a link to a text file that silences a check), and the page tells too little in some
+  cases. Being fixed. #141 (undoing a broken merge) goes in next, before anything else.
