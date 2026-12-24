@@ -1,6 +1,7 @@
 // What each new test proves, in plain words, from how it ran on the PR's own code and on the old
 // code. Nothing here runs anything.
 import { stripVTControlCharacters } from "node:util";
+import { OUT_OF_TIME } from "./clock.ts";
 import type { Failure, FileRun, TestRun } from "./results.ts";
 
 /**
@@ -16,6 +17,8 @@ export interface Verdict {
   test: string | null;
   result: Result;
   why: string;
+  /** Whether the check's time ran out before it was judged. */
+  unreached?: boolean;
 }
 
 export type Finding = Omit<Verdict, "file" | "test">;
@@ -54,11 +57,22 @@ export function kindOf(failures: Failure[]): string {
   return `it stopped with an error (${firstLine(message)})`;
 }
 
+/** A test this check never got to the end of. */
+export const notReached = (what: string): Finding => ({
+  ...inconclusive(`Not reached: ${OUT_OF_TIME} before ${what}.`),
+  unreached: true,
+});
+
+/** A test whose run gave no result, for want of time or by breaking. */
+const noResult = (broke: string, where: string) =>
+  broke === OUT_OF_TIME
+    ? notReached(`it had run on ${where}`)
+    : inconclusive(`Its run on ${where} broke: ${firstLine(broke)}.`);
+
 /** Why a test proves nothing whatever the old code does, or null: judged on the PR's own code. */
 export function provesNothing(run: FileRun | undefined, name: string, focused: boolean) {
-  if (run?.broke)
-    return inconclusive(`Its run on this PR's own code broke: ${firstLine(run.broke)}.`);
   const test = testIn(run, name);
+  if (!test && run?.broke) return noResult(run.broke, "this PR's own code");
   if (!test) return inconclusive("It didn't run on this PR's own code, so nothing is known.");
   if (test.state === "failed")
     return failed(`It fails on this PR's own code too: ${kindOf(test.failures)}.`);
@@ -77,8 +91,8 @@ export const testIn = (run: FileRun | undefined, name: string): TestRun | undefi
 
 /** Why a test has no result on the old code, or null when it has one. */
 function notSeen(old: FileRun | undefined, name: string): Finding | null {
-  if (old?.broke) return inconclusive(`Its run on the old code broke: ${firstLine(old.broke)}.`);
   if (old?.loadError || testIn(old, name)) return null;
+  if (old?.broke) return noResult(old.broke, "the old code");
   return inconclusive("The old code has no test by this name, so it wasn't seen failing there.");
 }
 
@@ -115,7 +129,7 @@ export interface Tries {
   tried: number;
   /** Breaks that only crashed it or ran out its time. */
   crashed: number;
-  /** What ran out first, if anything: the time for them all, or this test's number of tries. */
+  /** What ran out first, if anything: the time there was for it, or its number of tries. */
   stopped: "time" | "tries" | null;
 }
 
@@ -149,9 +163,8 @@ export const needsNew = (code: string): Why => ({
   excused: never,
 });
 
-/** Out of time, or a test of the whole app, which reaches far more code than there are tries for. */
-const tooMuch = (app: boolean) => (tries: Tries | null) =>
-  tries?.stopped === "time" || (tries?.stopped === "tries" && app);
+/** A test of the whole app, which reaches far more code than there are tries for. */
+const tooMuch = (app: boolean) => (tries: Tries | null) => tries?.stopped === "tries" && app;
 
 /** A new row of a table whose list is in the code: the old code has other rows, not this one. */
 export const newRow = (app: boolean): Why => ({
@@ -188,7 +201,6 @@ export function failsThere(failures: Failure[], app: boolean, code: string | nul
 /** What the breaks a test noticed none of say of it, and whether it is only that nothing is known. */
 function unnoticed({ reached, tried, crashed, stopped }: Tries, own: boolean): [string, boolean] {
   const code = own ? "this PR's own code" : "the code it covers";
-  if (stopped === "time") return [`it noticed none of ${tried} breaks before time ran out`, true];
   if (stopped) return [`it noticed none of ${tried} breaks, out of ${reached}`, true];
   if (tried === 0)
     return [`it runs nothing of ${code} that there is a sensible way to break`, true];
@@ -203,6 +215,9 @@ export function onBrokenCode(tries: Tries | null, why: Why): Finding {
     const shown = `${start}, and it fails once the code is broken: ${tries.noticed}.`;
     return why.noticed === "apart" ? apart(shown) : proved(shown);
   }
+  // Whatever may otherwise go unshown: nobody knows yet what this test would have noticed.
+  if (tries?.stopped === "time")
+    return notReached(`it noticed broken code: none of the ${tries.tried} breaks tried. ${start}`);
   const unshown = why.excused(tries) ? apart : inconclusive;
   if (!tries) return unshown(`${start}, and it doesn't pass in the copy made to be broken.`);
   const [what, unknown] = unnoticed(tries, why.own);
@@ -225,9 +240,12 @@ const MARKS: Record<Result, string> = {
 };
 const WORST_FIRST: Result[] = ["failed", "inconclusive", "apart", "proved"];
 
-/** The worst result there is. */
-export const overall = (verdicts: Verdict[]): Result =>
+const worstOf = (verdicts: Verdict[]): Result =>
   WORST_FIRST.find((result) => verdicts.some((one) => one.result === result)) ?? "proved";
+
+/** The worst result there is, or "inconclusive" when time ran out before all were judged. */
+export const overall = (verdicts: Verdict[]): Result =>
+  verdicts.some((one) => one.unreached) ? "inconclusive" : worstOf(verdicts);
 
 /** What the check looked at, for the report's top. */
 export interface Scope {
@@ -236,6 +254,8 @@ export interface Scope {
   base: string;
   /** Tests that were only moved or retitled. */
   moved: number;
+  /** The minutes there were for it all. */
+  minutes?: number;
 }
 
 /** Each finding once, worst first, with the tests of the file it is about under it. */
@@ -266,6 +286,9 @@ export function report(verdicts: Verdict[], scope: Scope): string {
       ? HEADLINES[worst]
       : "No new tests in this PR, so there is nothing to check.",
     `${rule} The old code is ${scope.base.slice(0, 7)}.`,
+    ...(verdicts.some((one) => one.unreached)
+      ? [`Its ${scope.minutes} minutes weren't enough for every new test.`]
+      : []),
     ...(moved > 0 ? [`${moved} moved or retitled, not new.`] : []),
     ...findings(verdicts),
     ...hint,

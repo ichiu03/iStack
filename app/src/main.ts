@@ -23,7 +23,7 @@ import {
 } from "../../engine/src/api.ts";
 import type { Channel, ConnectionState, NamedSwitch } from "./bridge.ts";
 import * as engine from "./engine-client.ts";
-import { isRepoPage, pullLinks, reportLinks, runsLinks } from "./evidence-links.ts";
+import { filesLinks, isRepoPage, pullLinks, reportLinks, runsLinks } from "./evidence-links.ts";
 import { isIssueUrl } from "./issue-link.ts";
 import { keep, keptPath, readKept } from "./kept.ts";
 import { launchMode } from "./launch-mode.ts";
@@ -157,7 +157,7 @@ let logs = new Map<string, string>();
 handle("conductor:board", async () => {
   const board = await engine.getBoard(await url());
   repo = board.repo;
-  pages = new Set([...pullLinks(board), ...runsLinks(board)]);
+  pages = new Set([...pullLinks(board), ...filesLinks(board), ...runsLinks(board)]);
   logs = logPaths(board, logs);
   return board;
 });

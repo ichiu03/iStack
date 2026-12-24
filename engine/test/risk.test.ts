@@ -131,6 +131,15 @@ describe("a change's risk", () => {
       raised: expect.stringMatching(/^GitHub doesn't show what it changes in a\.sql/),
     });
     expect(await risk("low", big("a.md"))).toMatchObject({ level: "low" });
+    // Only a part of it is there to read.
+    const part = (changes: number) => [
+      { filename: "a.ts", status: "modified", changes, patch: "@@ -1 +1 @@\n-a\n+b" },
+    ];
+    expect(await risk("low", part(3))).toMatchObject({
+      level: "high",
+      raised: expect.stringMatching(/^GitHub doesn't show what it changes in a\.ts/),
+    });
+    expect(await risk("low", part(2))).toMatchObject({ level: "low" });
   });
 
   it("is high when it brings a file GitHub shows nothing of, but a picture, a font or an empty one", async () => {

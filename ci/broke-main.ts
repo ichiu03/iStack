@@ -87,6 +87,9 @@ function judged(jobs: Job[], running: boolean): Omit<Checks, "failed"> {
   return { state: "unknown", why, todo: RUN_THEM };
 }
 
+/** What to do once GitHub requires no check at all, which says itself that they are off. */
+export const REQUIRE_THEM = "have GitHub require them again";
+
 const rulesOf = (get: Get, branch: string) =>
   get<Rule[]>(`rules/branches/${encodeURIComponent(branch)}?per_page=100`);
 
@@ -112,7 +115,7 @@ export async function checksOn(
   if (!required.size)
     return {
       ...{ state: "unknown", why: `GitHub requires no checks on ${branch}`, failed: [] },
-      todo: "have GitHub require them again",
+      todo: REQUIRE_THEM,
     };
   const ours = workflow_runs.filter(
     (run) =>

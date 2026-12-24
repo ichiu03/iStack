@@ -60,7 +60,9 @@ describe("what it couldn't read from GitHub", FLOW, () => {
     const waits = async () => (await m.catchUp()).waiting;
     const label = {
       ...{ for: "label", why: expect.stringMatching(/when iStack last looked\. Only you can/) },
-      not_merged: expect.stringMatching(/^Not merged: it changes existing tests, so it waits/),
+      not_merged: expect.stringMatching(
+        /^Not merged: the test-change guard asks for your yes, so it waits/,
+      ),
     };
     expect(await waits()).toMatchObject([
       { ...label, notes: [expect.stringMatching(/^needs your test approval/)] },

@@ -3,14 +3,14 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Break, type Switch, WRONG_VALUE, withSwitches } from "./breaks.ts";
+import type { Clock } from "./clock.ts";
 import { type Copies, readCopy } from "./copies.ts";
 import type { TestRun } from "./results.ts";
 import { type Asked, runTests } from "./runs.ts";
 import type { Tries } from "./verdicts.ts";
 
-/** Breaks tried per test, and in all: past these, it is inconclusive. */
+/** Breaks tried per test: past these, it is inconclusive. */
 const PER_TEST = 25;
-const MAX_MS = 15 * 60_000;
 
 /** Tests of one file, tried together. */
 export interface Group extends Asked {
@@ -21,7 +21,18 @@ export interface Group extends Asked {
 
 /** What a test made of a break. */
 type How = "noticed" | "crashed" | "passed";
-type Met = Map<number, How>;
+/** The same of each break it was tried on, by the break's id; null for one that changed nothing it saw. */
+type Met = Map<number, How | null>;
+/** The breaks a test reaches, by whether they are in code or a constant. */
+interface Reached {
+  code: number[];
+  constants: number[];
+}
+/** A round's part of the time, and how many breaks were tried in it: always one, so each round gets on. */
+interface Share {
+  until: number;
+  tried: number;
+}
 
 export class BrokenCopy {
   readonly dir: string;
@@ -31,9 +42,15 @@ export class BrokenCopy {
   /** Every break by its id, the ones on lines the PR wrote first in `#order`. */
   readonly #breaks = new Map<number, Break>();
   readonly #changed = new Set<number>();
-  readonly #until = Date.now() + MAX_MS;
+  readonly #clock: Clock;
+  /** What each test met so far, by its file and name, and what it reaches. */
+  readonly #met = new Map<string, Met>();
+  readonly #reaching = new Map<Met, Reached>();
+  /** The breaks to turn on for a file's tests together, as their shared run reached them. */
+  readonly #shared = new Map<string, number[]>();
 
-  constructor(copies: Copies) {
+  constructor(copies: Copies, clock: Clock) {
+    this.#clock = clock;
     this.dir = copies.make("broken", "head");
     this.#switch = join(copies.scratch, "switch.json");
     this.#reached = join(copies.scratch, "reached");
@@ -62,7 +79,7 @@ export class BrokenCopy {
   /** The breaks these tests reach that count, by whether they are in code or a constant: on lines the
    * PR wrote first, then the last code they got to. Null when none passes here with no break on, so
    * nothing they do here says anything. */
-  async #reaches(group: Group): Promise<{ code: number[]; constants: number[] } | null> {
+  async #reaches(group: Group): Promise<Reached | null> {
     this.#turn(0);
     const passed = (await this.#run(group)).some((test) => test.state === "passed");
     if (!passed) return null;
@@ -82,75 +99,107 @@ export class BrokenCopy {
     return new Map(group.tests.map(({ name }) => [name, howOf(ran, name)]));
   }
 
-  #run = async (group: Group) => (await runTests(this.dir, [group]))[0]?.tests ?? [];
+  #run = async (group: Group) =>
+    (await runTests({ dir: this.dir, clock: this.#clock }, [group]))[0]?.tests ?? [];
 
-  /** Turns breaks on for all the tests at once, since most are noticed by one of the first few. What
-   * each met, by its name. */
-  async #sweep(group: Group, until: number): Promise<Map<string, Met>> {
-    const met = new Map(group.tests.map(({ name }): [string, Met] => [name, new Map()]));
-    const reached = await this.#reaches(group);
-    const ids = [reached?.code, reached?.constants].flatMap(
-      (some) => some?.slice(0, PER_TEST) ?? [],
-    );
-    let left = group.tests;
-    for (const id of ids) {
-      if (left.length === 0 || Date.now() > until) break;
-      const how = await this.#meet(id, { ...group, tests: left });
-      for (const [name, one] of how ?? []) met.get(name)?.set(id, one);
-      left = left.filter(({ name }) => how?.get(name) !== "noticed");
-    }
+  /** What this test met so far. */
+  #metBy({ file }: Group, { name }: TestRun): Met {
+    const key = JSON.stringify([file, name]);
+    const met = this.#met.get(key) ?? new Map();
+    this.#met.set(key, met);
     return met;
   }
 
-  /** Tries breaks until a check in the test notices one, or its tries or the time are used up. */
-  async #tryAll(ids: number[], one: Group, known: Met, until: number): Promise<Tries> {
-    const met: How[] = [];
-    const tries = (noticed: string | null, stopped: Tries["stopped"]): Tries => {
-      const crashed = met.filter((how) => how === "crashed").length;
-      return { noticed, reached: ids.length, tried: met.length, crashed, stopped };
-    };
-    for (const id of ids) {
-      if (met.length === PER_TEST) return tries(null, "tries");
-      if (Date.now() > until) return tries(null, "time");
-      const [{ name }] = one.tests;
-      const how = known.get(id) ?? (await this.#meet(id, one))?.get(name);
-      if (how === "noticed") return tries(this.#say(id), null);
-      if (how) met.push(how);
+  #isSpent = ({ until, tried }: Share) => this.#clock.over || (tried > 0 && Date.now() > until);
+
+  /** The breaks these tests reach together, first those in code. */
+  async #reachTogether(group: Group): Promise<number[]> {
+    const key = JSON.stringify([group.file, group.own]);
+    const known = this.#shared.get(key);
+    if (known) return known;
+    const { code = [], constants = [] } = (await this.#reaches(group)) ?? {};
+    const ids = [code, constants].flatMap((some) => some.slice(0, PER_TEST));
+    this.#shared.set(key, ids);
+    return ids;
+  }
+
+  /** Turns breaks on for all the tests at once, since most are noticed by one of the first few. Asked
+   * again it goes on from where it was; true once it has tried them all. */
+  async #sweep(group: Group, share: Share): Promise<boolean> {
+    for (const id of await this.#reachTogether(group)) {
+      const left = group.tests.filter((test) => {
+        const met = this.#metBy(group, test);
+        return !met.has(id) && this.#noticedIn(met) === undefined;
+      });
+      if (left.length === 0) continue;
+      if (this.#isSpent(share)) return false;
+      share.tried++;
+      const how = await this.#meet(id, { ...group, tests: left });
+      for (const test of left) this.#metBy(group, test).set(id, how?.get(test.name) ?? null);
     }
-    return tries(null, null);
+    return true;
+  }
+
+  #noticedIn = (met: Met) => [...met].find(([, how]) => how === "noticed")?.[0];
+
+  /** What a test met of these breaks, once it was asked about `asked` of them. */
+  #soFar(ids: number[], met: Met, asked: number, stopped: Tries["stopped"]): Tries {
+    const hows = ids.slice(0, asked).flatMap((id) => met.get(id) ?? []);
+    const crashed = hows.filter((how) => how === "crashed").length;
+    const noticed = ids.find((id) => met.get(id) === "noticed");
+    return {
+      ...{ reached: ids.length, tried: hows.length, crashed, stopped },
+      noticed: noticed === undefined ? null : this.#say(noticed),
+    };
+  }
+
+  /** Tries breaks until a check in the test notices one, or its tries or the time are used up. */
+  async #tryAll(ids: number[], one: Group, met: Met, share: Share): Promise<Tries> {
+    for (const [asked, id] of ids.entries()) {
+      const now = this.#soFar(ids, met, asked, null);
+      if (now.noticed) return now;
+      if (now.tried === PER_TEST) return { ...now, stopped: "tries" };
+      if (met.has(id)) continue;
+      if (this.#isSpent(share)) return { ...now, stopped: "time" };
+      share.tried++;
+      const how = await this.#meet(id, one);
+      met.set(id, how?.get(one.tests[0].name) ?? null);
+    }
+    return this.#soFar(ids, met, ids.length, null);
   }
 
   /** What a test alone makes of the code it reaches broken; null if it can't run here. */
-  async #tryOne(one: Group, known: Met, until: number): Promise<Tries | null> {
-    const seen = [...known.values()];
-    const crashed = seen.filter((how) => how === "crashed").length;
-    if (Date.now() > until)
-      return { noticed: null, reached: 0, tried: seen.length, crashed, stopped: "time" };
-    const reached = await this.#reaches(one);
+  async #tryOne(one: Group, met: Met, share: Share): Promise<Tries | null> {
+    const reached = this.#reaching.get(met) ?? (await this.#reaches(one));
     if (!reached) return null;
-    const code = await this.#tryAll(reached.code, one, known, until);
+    this.#reaching.set(met, reached);
+    const code = await this.#tryAll(reached.code, one, met, share);
     if (code.noticed) return code;
     // A module's constants are all reached when it loads, so one that goes unnoticed says nothing.
-    const { noticed } = await this.#tryAll(reached.constants, one, known, until);
-    return { ...code, noticed };
+    const { noticed, stopped } = await this.#tryAll(reached.constants, one, met, share);
+    return { ...code, noticed, stopped: stopped === "time" && !noticed ? stopped : code.stopped };
   }
 
-  /** What each of these tests, by its name, makes of the code it reaches broken, in the share of the
-   * time that `groupsLeft`, this one among them, leave it. */
-  async try(group: Group, groupsLeft: number): Promise<Map<string, Tries | null>> {
-    const until = Date.now() + (this.#until - Date.now()) / groupsLeft;
-    const met = group.tests.length > 1 ? await this.#sweep(group, until) : new Map<string, Met>();
+  /** The same; what a run said that the check's time cut off counts for nothing. */
+  async #tryInTime(one: Group, met: Met, share: Share, isSwept: boolean): Promise<Tries | null> {
+    const found = this.#noticedIn(met);
+    const known = this.#soFar([...met.keys()], met, met.size, found === undefined ? "time" : null);
+    if (found !== undefined || !isSwept || this.#clock.over) return known;
+    const tries = await this.#tryOne(one, met, share);
+    return tries?.noticed || !this.#clock.over ? tries : { ...known, ...tries, stopped: "time" };
+  }
+
+  /** What each of these tests, by its name, makes of the code it reaches broken, in their share of the
+   * time there is for the `testsLeft`, them among those. Asked again of one whose share ran out, it goes
+   * on from there. */
+  async try(group: Group, testsLeft: number): Promise<Map<string, Tries | null>> {
+    const until = Date.now() + (this.#clock.left * group.tests.length) / testsLeft;
+    const isSwept = group.tests.length < 2 || (await this.#sweep(group, { until, tried: 0 }));
     const found = new Map<string, Tries | null>();
     for (const test of group.tests) {
-      const known = met.get(test.name) ?? new Map();
-      const [noticed] = [...known].find(([, how]) => how === "noticed") ?? [];
-      const sure = { reached: known.size, tried: known.size, crashed: 0, stopped: null };
-      found.set(
-        test.name,
-        noticed === undefined
-          ? await this.#tryOne({ ...group, tests: [test] }, known, until)
-          : { ...sure, noticed: this.#say(noticed) },
-      );
+      const one = { ...group, tests: [test] };
+      const met = this.#metBy(group, test);
+      found.set(test.name, await this.#tryInTime(one, met, { until, tried: 0 }, isSwept));
     }
     return found;
   }
