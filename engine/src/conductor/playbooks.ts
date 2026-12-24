@@ -30,14 +30,23 @@ const BY_TYPE = new Map([
   ["research", "investigation"],
 ]);
 
+/** Every vendored file, by its path in a run's copy. */
+export async function readPlaybooks(): Promise<[path: string, text: string][]> {
+  const paths = Object.keys((await readVendored()).files);
+  return Promise.all(
+    paths.map(
+      async (path) => [path, await readFile(join(PSTACK, path), "utf8")] as [string, string],
+    ),
+  );
+}
+
 /** Puts a fresh copy of every vendored file in `dir`, for one run to read. */
 export async function placePlaybooks(dir: string): Promise<void> {
-  const { files } = await readVendored();
   await remove(dir, { in: dirname(dir) }); // what a crashed engine left there
-  for (const path of Object.keys(files)) {
+  for (const [path, text] of await readPlaybooks()) {
     const to = join(dir, path);
     await mkdir(dirname(to), { recursive: true, mode: 0o700 });
-    await writeFile(to, await readFile(join(PSTACK, path)), { mode: 0o400 });
+    await writeFile(to, text, { mode: 0o400 });
   }
 }
 

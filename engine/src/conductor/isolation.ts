@@ -187,12 +187,14 @@ export interface Clone {
  * fix run's clone is of its PR's branch, as it is.
  * What is at its path already isn't touched, and fails it: makeRoom (unsaved.ts) comes first.
  * A clone that shares a file with anything (`find -links +1`) is refused. Then the run's temp
- * folder (runTemp), with a `pnpm` that runs the repo's pinned pnpm through npm.
+ * folder (runTemp), with a `pnpm` that runs the repo's pinned pnpm through npm. `at` is an earlier commit
+ * of that branch to start from: where a run on another machine did.
  */
 export async function isolatedClone(
   places: IsolationPlaces,
   attempt: Attempt,
   env: NodeJS.ProcessEnv,
+  at?: string,
 ): Promise<Clone> {
   const mirror = mirrorOf(places, attempt.repo);
   const url = (places.remote ?? github)(attempt.repo);
@@ -210,6 +212,7 @@ export async function isolatedClone(
   const g = (...args: string[]) => git(["-C", dir, ...SAFE, ...args], safe);
   if (baseBranch !== attempt.branch) await g("switch", "--quiet", "-c", attempt.branch);
   await g("remote", "remove", "origin");
+  if (at) await g("reset", "--quiet", "--hard", `${at}^{commit}`);
   const base = (await g("rev-parse", "HEAD")).trim();
   const shared = await linkedFile(dir);
   if (shared) throw new Error(`its clone shares a file with another (${shared})`);
@@ -350,28 +353,27 @@ export async function packageJson(dir: string) {
   return JSON.parse(text ?? "{}") as { packageManager?: string; scripts?: Record<string, string> };
 }
 
-/** The pnpm the repo pins (`packageManager`), else the current one. */
-async function pinnedPnpm(dir: string): Promise<string> {
-  const pinned = (await packageJson(dir)).packageManager ?? "";
-  return /^pnpm@[0-9][\w.-]*$/.test(pinned.replace(/\+.*$/, ""))
-    ? pinned.replace(/\+.*$/, "")
-    : "pnpm";
-}
-
 /** `text` as one word of a shell script. */
 const shellWord = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
 /**
- * `bin/pnpm` of a temp folder: npm fetches `pinned` and runs it where the caller is. npm itself is
- * run in `npm`, a folder of the engine's with nothing in it, because it obeys the `.npmrc` of the
- * folder it runs in (`script-shell` names a program to run) and finds programs in its
- * `node_modules/.bin`: there, both would be the repo's.
+ * `bin/pnpm` of a run's temp folder: npm fetches the one the repo pins (`packageManager`), else the
+ * current one, and runs it where the caller is. npm itself is run in `npm`, a folder of the engine's
+ * with nothing in it, because it obeys the `.npmrc` of the folder it runs in (`script-shell` names a
+ * program to run) and finds programs in its `node_modules/.bin`: there, both would be the repo's.
  */
-const pnpmScript = (npm: string, pinned: string) => `#!/bin/sh
+export function pnpmProgram(
+  { packageManager = "" }: { packageManager?: string },
+  npm: string,
+): string {
+  const pinned = packageManager.replace(/\+.*$/, "");
+  const wanted = /^pnpm@[0-9][\w.-]*$/.test(pinned) ? pinned : "pnpm";
+  return `#!/bin/sh
 here=$PWD
 cd ${shellWord(npm)} || exit 1
-exec npm exec --yes --package=${pinned} -- sh -c 'cd "$0" && exec pnpm "$@"' "$here" "$@"
+exec npm exec --yes --package=${wanted} -- sh -c 'cd "$0" && exec pnpm "$@"' "$here" "$@"
 `;
+}
 
 /**
  * The run's temp folder: the folders runEnv names, an empty npm config, and `bin/pnpm`, the version
@@ -391,7 +393,7 @@ export async function makeTemp(
   await writeFile(join(tmp, "npmrc"), "", { mode: 0o600 });
   await writeFile(join(tmp, "gitconfig"), identity, { mode: 0o600 });
   await writeFile(join(tmp, "npm", "package.json"), "{}"); // npm looks no further up than this
-  const pnpm = pnpmScript(join(tmp, "npm"), await pinnedPnpm(dir));
+  const pnpm = pnpmProgram(await packageJson(dir), join(tmp, "npm"));
   await writeFile(join(tmp, "bin", "pnpm"), pnpm, { mode: 0o755 });
   return tmp;
 }
@@ -495,7 +497,7 @@ export const savedRef = ({ number, attempt }: TicketKey & { attempt: number }) =
 export const SAVED_TAG = "saved-work";
 
 /** Who the commit of a run's uncommitted work is by. */
-const SAVER = Object.fromEntries(
+export const SAVER = Object.fromEntries(
   ["AUTHOR", "COMMITTER"].flatMap((who) => [
     [`GIT_${who}_NAME`, "iStack"],
     [`GIT_${who}_EMAIL`, "istack@localhost"],
@@ -617,13 +619,15 @@ async function isFurther(
  * it left uncommitted (commitRest), if they pass all a push must (checkIncoming), the secret scan
  * included. When what is uncommitted doesn't, or can't be read safely, its commits alone. Null when
  * it did nothing. All of it is read and checked in a quarantine, so the mirror never holds what is
- * refused, and nothing leaves this machine.
+ * refused, and nothing leaves this machine. With `whole`, all of it is committed already, but for what
+ * that says of the rest.
  */
 export async function saveWork(
   clone: Clone,
   attempt: Attempt,
   env: NodeJS.ProcessEnv,
   timeoutMs = 120_000,
+  whole?: { left: string | null },
 ): Promise<Saved | null> {
   const apart = await quarantine(clone, attempt, env);
   const ref = savedRef(attempt);
@@ -638,7 +642,9 @@ export async function saveWork(
   try {
     const tip = await harvest(apart, attempt, env, timeoutMs);
     try {
-      const { commit, left } = await commitRest(apart, attempt, tip, env, timeoutMs);
+      const { commit, left } = whole
+        ? { commit: tip, ...whole }
+        : await commitRest(apart, attempt, tip, env, timeoutMs);
       return await keep(commit, left);
     } catch (error) {
       const lost = (error as Error).message;

@@ -45,6 +45,8 @@ export interface CopyCheck {
   saved: boolean;
   /** An agent may have worked in it; else one git hadn't finished making holds nothing. */
   begun?: boolean;
+  /** Its agent worked on another machine: the engine moved its branch on, and never its files. */
+  elsewhere?: boolean;
   timeoutMs?: number;
 }
 
@@ -233,9 +235,28 @@ class Look {
     return { commits: commits.length, stashes: only.length, ids: ids.toSorted() };
   }
 
-  /** The commit its files are compared with: its own last one, or the saved one that goes on from it. */
+  /** The files as git last put them there, as its index has them. */
+  async #checkedOut(): Promise<string> {
+    const index = join(this.#aside.dir, "checked-out.index");
+    const tree = async () => {
+      await copyFile(join(this.#gitDir, "index"), index);
+      return (await this.#aside.git(["write-tree"], { GIT_INDEX_FILE: index })).trim();
+    };
+    return tree().catch(() => {
+      throw new Odd("its git folder was changed");
+    });
+  }
+
+  /**
+   * The commit its files are compared with: its own last one, or the saved one that goes on from it; or,
+   * for one whose agent worked elsewhere, what the engine put there.
+   */
   async #base(): Promise<{ base: string; head: string }> {
     const aside = this.#aside;
+    if (aside.check.elsewhere) {
+      const tree = await this.#checkedOut();
+      return { base: tree, head: tree };
+    }
     const head = (await aside.git(["rev-parse", "--verify", "refs/copy/HEAD^{commit}"])).trim();
     const [saved] = aside.check.saved ? await aside.inMirror(savedRef(this.#copy)) : [];
     if (!saved) return { base: head, head };
@@ -408,12 +429,15 @@ export const ASIDE = /^(.+)\.kept-[0-9a-f-]{36}$/;
 /**
  * Clears a new run's path of what is there, such as from a store that was put back: a copy that holds
  * nothing goes, and any other is given another name (ASIDE), under which "Clean up old leftovers" lists
- * it. Answers what it did with that one, for the run's log; null when there was none.
+ * it. Answers what it did with that one, for the run's log; null when there was none. With `again` it is
+ * the run's own, of an engine that is gone, whose agent works on another machine: then it throws while
+ * that can't be told, as it is tried again.
  */
 export async function makeRoom(
   places: IsolationPlaces,
   run: Pick<Attempt, "repo" | "number" | "attempt" | "worktree" | "fix_pr">,
   env: NodeJS.ProcessEnv,
+  again = false,
 ): Promise<string | null> {
   const { worktree, fix_pr } = run;
   if (!(await isCopy(worktree))) {
@@ -421,9 +445,13 @@ export async function makeRoom(
     return null;
   }
   const check = { places, attempt: run, prs: fix_pr ? [fix_pr] : [], env, saved: false };
-  const what = await unsavedIn(check).then(
+  const own = again && { elsewhere: true, begun: false };
+  const what = await unsavedIn({ ...check, ...own }).then(
     (held) => held?.what ?? null,
-    (error: Error) => `what iStack couldn't check (${error.message})`,
+    (error: Error) => {
+      if (again) throw error;
+      return `what iStack couldn't check (${error.message})`;
+    },
   );
   if (what === null) {
     await remove(worktree, { in: places.workDir });

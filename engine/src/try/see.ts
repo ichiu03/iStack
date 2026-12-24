@@ -11,7 +11,7 @@ import { MOST_CLICKS } from "./notes.ts";
 export const PLAIN_STEPS: TryStep[] = [
   {
     do: "Click “Fix a typo in the README”, then approve it.",
-    see: "After a few seconds it leaves “Needs your yes” and a pretend agent starts on it.",
+    see: "After a few seconds it leaves “Needs you” and a pretend agent starts on it.",
   },
   {
     do: "Type a request to Alfred in the bar at the bottom.",

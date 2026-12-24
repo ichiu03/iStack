@@ -6,7 +6,7 @@ shows drafts, and files them on GitHub only after the user says so.
 ## Sub-features
 - `alfred-ask` asks one question, with buttons, or with boxes to tick when all could be true.
 - `alfred-draft` shows one draft or several.
-- `alfred-file` files them once, and they show up in Needs your yes.
+- `alfred-file` files them once, and they show up in Needs you.
 - `alfred-change` changes the drafts from more words.
 - `alfred-cancel` drops a change, or the whole request.
 - `alfred-revise` changes a ticket that was sent back.

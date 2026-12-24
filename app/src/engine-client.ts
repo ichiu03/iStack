@@ -11,6 +11,7 @@ import {
   type CatchUpAnswer,
   type CatchUpReason,
   type CleanedLeftovers,
+  type CloudSetting,
   type DailyLimitSetting,
   ENGINE_NAME,
   type EvidencePage,
@@ -195,6 +196,11 @@ export const getAutoMerge = (url: string) => call<AutoMergeSetting>(url, ROUTES.
 
 export const putAutoMerge = (url: string, auto_merge: Voice) =>
   call<AutoMergeSetting>(url, ROUTES.autoMerge, { auto_merge });
+
+export const getCloud = (url: string) => call<CloudSetting>(url, ROUTES.cloud);
+
+export const putCloud = (url: string, cloud: Voice) =>
+  call<CloudSetting>(url, ROUTES.cloud, { cloud });
 
 export const putDailyLimit = (url: string, daily_limit: Voice) =>
   call<DailyLimitSetting>(url, ROUTES.dailyLimit, { daily_limit });

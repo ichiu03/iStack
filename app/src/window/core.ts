@@ -22,9 +22,10 @@ import {
 } from "./core-focus.ts";
 import { leftoversPart } from "./core-leftovers.ts";
 import { plainLog } from "./core-names.ts";
+import { listed, ordered, selectedTicket, takeOrder } from "./core-order.ts";
 import { problemsPart } from "./core-problems.ts";
 import { reportPart } from "./core-report.ts";
-import { stand } from "./core-stand.ts";
+import { stand, waitsFor } from "./core-stand.ts";
 import {
   firstState,
   hasTicket,
@@ -40,7 +41,7 @@ import {
   whyNot,
 } from "./core-state.ts";
 import { namesPart } from "./core-tags.ts";
-import { buildView, listed, noticeOf, selectedTicket } from "./core-view.ts";
+import { buildView, noticeOf } from "./core-view.ts";
 import { render } from "./h.ts";
 import {
   type AlfredView,
@@ -105,9 +106,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   /** With what the calls saved and agents reported, and on the ticket's page the way to that. */
   function withDrafts(view: View, now: number): View {
-    const number = selectedTicket(state)?.number;
-    const reported = number === undefined ? null : problems.on(number);
-    const ticket = view.ticket && { ...view.ticket, reported };
+    const on = selectedTicket(state);
+    const reported = on && problems.on(on.number);
+    const reportedFirst = on !== null && waitsFor(on, state)?.press === "draft";
+    const ticket = view.ticket && { ...view.ticket, reported, reportedFirst };
     return { ...view, ticket, call: calls.view(now, onBoard) };
   }
   const readDecisions = decisionsPart({
@@ -177,6 +179,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const was = selectedTicket(state);
     if (was && !hasTicket(board, idOf(was))) pin(was);
     const left = takeBoard(state, board, read);
+    takeOrder(state, Date.now());
     state.status = null;
     if (left === "lost") sync(); // which finds out whether it is only being routed
     if (was) noteSwap(was, left === "gone");
@@ -334,6 +337,18 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     draw();
   }
 
+  async function readCloud(): Promise<void> {
+    const was = state.cloud;
+    try {
+      const now = await bridge.getCloud();
+      if (state.saving || state.cloud !== was) return; // saved meanwhile
+      state.cloud = now;
+      draw();
+    } catch {
+      // What they show stays, and they ask again as they open.
+    }
+  }
+
   async function readResults(): Promise<void> {
     const { window } = state.results;
     const keep = (more: Partial<State["results"]>) => {
@@ -393,6 +408,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     if (failed) state.failed = `Couldn't ${verb} #${ticket.number}: ${failed}`;
     else state.report.left = null; // the report they left for it no longer says how things stand
     state.busy.delete(id);
+    state.acted = true; // the list changes by what they did, so it may as well be in order
     await refresh();
     return !failed;
   }
@@ -470,7 +486,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       if (pr && head) return write(ticket, "try", () => bridge.tryStart(pr, head));
     },
     closeTry: (ticket) => write(ticket, "close the sample app of", () => bridge.tryStop()),
-    openPr: ({ repo, pr }) => window.open(`https://github.com/${repo}/pull/${pr}`),
+    resume: (ticket) => write(ticket, "resume the review of", () => bridge.resumeReviews()),
+    settings: () => showPanel("settings"),
+    openPr(ticket) {
+      const pr = waitsFor(ticket, state)?.pr ?? ticket.pr; // of one with a secret, only the first has it
+      window.open(`https://github.com/${ticket.repo}/pull/${pr}`);
+    },
+    openRuns: ({ repo }) => window.open(`https://github.com/${repo}/actions`),
   };
 
   const offers = (ticket: BoardTicket | null | undefined, action: TicketAction) =>
@@ -523,8 +545,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   // --- Panels and settings
 
+  const readSwitches = () => Promise.all([readAutoMerge(), readCloud()]);
+
   const OPENED: Record<Panel, () => unknown> = {
-    ...{ alfred: () => {}, settings: readAutoMerge, results: readResults, log: readLog },
+    ...{ alfred: () => {}, settings: readSwitches, results: readResults, log: readLog },
     ...{ report: report.opened, decisions: readDecisions },
   };
 
@@ -630,6 +654,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
           state.autoMerge = saved;
         },
       ),
+    cloud: () =>
+      save(
+        () => bridge.setCloud(other(state.cloud?.cloud)),
+        (saved) => {
+          state.cloud = saved;
+        },
+      ),
     daily_limit: () =>
       save(
         // The board has it, with what today has spent.
@@ -694,7 +725,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   const handlers: Handlers = {
     select: ({ ticket }) => pick(ticket),
     openGroup: ({ category }) => {
-      const first = listed(state).find((one) => one.category === category);
+      const [first] = ordered(state, category);
       if (first) pick(idOf(first));
       focus.to(SELECTED);
     },
@@ -765,7 +796,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     resumeReviews,
   };
 
+  /** The user is at the window: what they look at or point at stays where it is (core-order.ts). */
+  const touch = () => {
+    state.touched = Date.now();
+  };
+
   function act(intent: Intent): void {
+    touch();
     if (intent.do === "file") turned = false;
     // They give the caret back to the bar, so a chat they close must too.
     if (intent.do === "cancelAlfred" || intent.do === "leaveChange") back.alfred = OPENER.alfred;
@@ -835,6 +872,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       load(bridge.getNames(), (saved) => {
         state.names = saved;
       }),
+      readCloud(),
     ]);
   }
 
@@ -851,6 +889,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   async function start(): Promise<void> {
+    for (const by of ["pointermove", "wheel", "keydown"])
+      root.addEventListener(by, touch, { capture: true, passive: true });
     root.addEventListener("click", dropSecondClick, true);
     draw();
     quietly(async () => alfred.restore(await bridge.unsent()));
@@ -865,7 +905,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     }
     await loadSettings();
     listenForKeys(
-      (key) => KEYS[key](),
+      (key) => {
+        touch();
+        KEYS[key]();
+      },
       () => state.panel && leavePanel(false),
       heldKey,
     );

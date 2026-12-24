@@ -104,6 +104,13 @@ for (const look of LOOKS) {
       });
       await expect(s.by(IDS.callFold)).toContainText("2 problems");
       await expect(nth(s, 1)).toContainText("Make search fast", { timeout: 20_000 });
+      // It is what iStack recommends, so it is the one button that stands out.
+      await expect(s.by(IDS.advice)).toContainText("Read Alfred's corrected ticket");
+      await expect(s.by(IDS.openDrafts, "[data-main]")).toHaveCount(1);
+      await expect(s.by(IDS.action, "[data-main]")).toHaveCount(0);
+      expect(await misfits(s.page), "its page").toEqual(FITS);
+      await legible(s.page, "the way to the draft");
+      await s.shoot("agent-draft-way");
       await s.by(IDS.openDrafts).click();
       const mine = nth(s, 0);
       await expect(mine).toContainText("Corrects #21: its agent says it can't be done");

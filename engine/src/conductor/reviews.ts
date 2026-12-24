@@ -22,15 +22,16 @@ import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { readNames } from "../settings.ts";
+import { NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { removeTemp } from "./delete.ts";
-import { startLimits } from "./dispatch.ts";
+import { NEVER_FITS, startLimits } from "./dispatch.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { noteUpdate, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
 import { cantBeUndone } from "./risk.ts";
-import { routingInput, toUser } from "./route.ts";
+import { routingInput, toUser, withdraw } from "./route.ts";
 import { ownerRuns, processStart, type Runner } from "./run.ts";
 import { secretInPr } from "./secrets.ts";
 import { inStore, openStore, type TicketStore } from "./store.ts";
@@ -335,7 +336,7 @@ export class Reviews {
     // Noted before a fix run can rewrite the description.
     const said = { tickets: [], body: pr.body, files: [] };
     this.#withStore((store) => cantBeUndone(store, { repo, pr: number }, said));
-    if (ticket.state === "needs_user") return; // until the user asks for another review
+    if (ticket.state === "needs_user") return this.#putAway(ticket); // reviewed again only when asked
     const last = await this.#lastReview(ticket, number, head);
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);
     if (running) return;
@@ -373,6 +374,18 @@ export class Reviews {
   #settled(key: TicketKey, pr: number, merged: boolean): void {
     this.#withStore((store) =>
       store.transaction(() => settlePr(store, key, { pr, merged }, this.#now())),
+    );
+    this.#putAway(key);
+  }
+
+  /** One with the user whose issue isn't open work now, and whose PR didn't merge: nothing is left to do. */
+  #putAway({ repo, number }: TicketKey): void {
+    this.#withStore((store) =>
+      store.transaction(() => {
+        const now = store.ticket(repo, number);
+        if (now?.state !== "needs_user" || now.github === "open") return;
+        withdraw(store, now, this.#now());
+      }),
     );
   }
 
@@ -478,7 +491,12 @@ export class Reviews {
     const passed = await this.#ciFinished(repo, pr.headRefOid);
     if (passed !== null) return passed;
     if (pr.mergeable !== "CONFLICTING") return null;
-    throw new Error("the PR has conflicts, so CI won't run on it until its branch is updated");
+    throw new Error(NO_CHECKS);
+  }
+
+  /** With reviews off a PR waits for its checks alone: throws, for the window, when none will come. */
+  async #noChecks(repo: string, pr: PrView): Promise<void> {
+    if (pr.mergeable === "CONFLICTING") await this.#ciPassed(repo, pr);
   }
 
   /**
@@ -516,7 +534,7 @@ export class Reviews {
     const { repo, number, size } = watched.ticket;
     const { registryFile } = this.#deps.runner.deps;
     const settings = await readReviewSettings(registryFile);
-    if (!settings.enabled) return;
+    if (!settings.enabled) return this.#noChecks(repo, pr);
     const green = await this.#ciPassed(repo, pr);
     if (green === null) return;
     const ci = green ? "green" : "red";
@@ -552,9 +570,7 @@ export class Reviews {
     if (claim === "capped") {
       const { usd, cap } = terms;
       const never = cap !== null && usd > cap;
-      const when = never
-        ? "can't start while the limit is on"
-        : "starts when there is room, or tomorrow";
+      const when = never ? NEVER_FITS : "starts when there is room, or tomorrow";
       throw new Error(
         `its $${usd} budget would pass today's money limit: the daily cap is $${cap}; it ${when}`,
       );

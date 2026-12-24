@@ -35,6 +35,16 @@ export interface LookSetting {
   look: Look;
 }
 
+/**
+ * Whether tickets run on GitHub's machines, unless they say that they need the Mac. Off unless a valid
+ * `on` is saved: it needs the repo's cloud workflow switched on too (.github/workflows/cloud-run.yml).
+ */
+export interface CloudSetting {
+  cloud: Voice;
+  /** The most runs there at once: `cloud_at_once` in the settings file. The Mac's have their own. */
+  at_once: number;
+}
+
 /** Whether the engine merges by itself a PR that passed everything. Off when nothing valid is saved. */
 export interface AutoMergeSetting {
   auto_merge: Voice;
@@ -476,6 +486,8 @@ export interface LastTry {
   /** Its `ticket_problem` was about the issue as it was: the issue has changed since; else left out. */
   changed?: true;
   usd: number;
+  /** Where it was, when it ran in the cloud; else left out. */
+  cloud?: CloudRunView;
   /** The run's log file, as Attempt has it. */
   log: string;
 }
@@ -641,7 +653,7 @@ export interface CiFinished {
   passed: boolean;
 }
 
-/** The window's four categories, in order: Needs your yes, Working, Ready to check, Shipped. */
+/** Where a ticket is by its own state, in order. Whether it waits for the user is `Board.waiting`. */
 export const CATEGORIES = ["needs_yes", "working", "ready", "shipped"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
@@ -687,6 +699,24 @@ export function plainName(id: string): string {
 /** A model id as the window says it: "claude-opus-5-5" is "Opus 5.5"; any other id in words. */
 export const modelName = (id: string): string => plainName(id.replace(/^claude-(?=[a-z])/, ""));
 
+/**
+ * Where a run on GitHub's machines is: waiting for one of them, running, or finished; or `unlisted`, once
+ * it ended here while GitHub didn't list or show it: GitHub may still run it, and iStack then stops it.
+ */
+export type CloudState = "waiting" | "running" | "finished" | "unlisted";
+
+/** A run in the cloud, on GitHub's machines. */
+export interface CloudRunView {
+  state: CloudState;
+  /**
+   * What its conversation says it cost, once it is finished: only an estimate, since its agent could
+   * have written it. The daily limit counts the run's whole budget instead (`attempt.usd`).
+   */
+  about_usd: number | null;
+  /** The user stopped it, and GitHub hasn't ended it yet; else left out. */
+  stopping?: true;
+}
+
 /** A run as the window shows it, for a ticket running or in review; RunView has the raw names. */
 export interface BoardRun extends Pick<RunView, "attempt" | "log_tail" | "review" | "review_wait"> {
   /**
@@ -704,6 +734,8 @@ export interface BoardRun extends Pick<RunView, "attempt" | "log_tail" | "review
    * ticket with no `review` is one nobody reviewed, and its CI may have failed.
    */
   ci: CiFinished | null;
+  /** Left out for a run on the Mac. */
+  cloud?: CloudRunView;
 }
 
 /** A run or a review by its agent's name, for people. */
@@ -720,6 +752,8 @@ export interface AgentTag {
 export interface BoardTicket extends RoutedTicket {
   category: Category;
   brief: TicketBrief;
+  /** Why it runs on the Mac though it would have run in the cloud, in plain words; else left out. */
+  not_cloud?: string;
   /**
    * The existing tests its issue names as changing, from the text `brief` is of: a yes to the ticket
    * okays these and no others. Null when that line can't be read, so it okays none; left out when the
@@ -741,6 +775,8 @@ export interface BoardTicket extends RoutedTicket {
   again?: AgainView;
   /** Why it didn't go on by itself after its last run, while it waits for a new yes; else left out. */
   yes_again?: string;
+  /** Why the user's last yes started nothing, while it waits for another; else left out. */
+  not_started?: string;
   /** While it is with the user because its tries are used up; else left out. */
   last_look?: LastLookView;
   /** Whether a run of it that ended left a decision log (conductorDecisions); left out before one has. */
@@ -788,6 +824,13 @@ export interface Board {
    * that still has something on this Mac to tell of (`copies`, `not_deleted`).
    */
   tickets: BoardTicket[];
+  /**
+   * What waits for the user, most urgent first, each with one pick: the list, the order and the picks a
+   * catch-up made now would have, by what GitHub showed when this engine last read it.
+   */
+  waiting: BoardWaiting[];
+  /** The finished PRs iStack merges by itself, as a catch-up made now would have them. */
+  ready: CatchUpReady[];
   /** How many tickets have shipped in all. */
   shipped: number;
   /** The agents and models a ticket may be reassigned to, each with its model in plain words. */
@@ -802,6 +845,18 @@ export interface Board {
 }
 
 export const SHIPPED_SHOWN = 50;
+
+/**
+ * What to press for a pick, when that isn't the ticket's first button; `none` when it is to leave it as
+ * it is.
+ */
+export type Press =
+  "change" | "review_again" | "open_pr" | "try" | "resume" | "settings" | "draft" | "none";
+
+export interface BoardWaiting extends CatchUpWaiting {
+  /** Null for the ticket's first button. */
+  press: Press | null;
+}
 
 /*
  * The catch-up: first what waits on the user, then what happened since they last read one. Made only
@@ -821,6 +876,7 @@ export interface CatchUpTicket {
   number: number;
   title: string;
   link: string;
+  /** The PR its runs opened, or the one that its last run left something like a secret in. */
   pr: number | null;
   pr_link: string | null;
 }
@@ -858,12 +914,13 @@ export interface CatchUpPick {
 /**
  * What waits for the user now: their `yes` to start, a look at why it `stopped`, a finished PR to
  * `check`, the `tests-approved` `label`, which only they may add, a press of Resume reviews
- * (`resume`): automatic reviews are paused, so its PR isn't reviewed; or what to change in a ticket
- * they `sent_back`; or, for a ticket that waits for nothing else, whether to keep or delete work that is
- * only on this Mac (`copy`). A PR iStack is about to merge isn't here but in `ready`.
+ * (`resume`): automatic reviews are paused, so its PR isn't reviewed; a PR with a `clash`, which nothing
+ * checks until its branch is brought up to date; work that can never fit the daily `limit`; what to
+ * change in a ticket they `sent_back`; or, for a ticket that waits for nothing else, whether to keep or
+ * delete work that is only on this Mac (`copy`). A PR iStack is about to merge isn't here but in `ready`.
  */
 export interface CatchUpWaiting extends CatchUpTicket {
-  for: "yes" | "stopped" | "check" | "label" | "resume" | "sent_back" | "copy";
+  for: "yes" | "stopped" | "check" | "label" | "resume" | "clash" | "limit" | "sent_back" | "copy";
   /** What it is, in one sentence. */
   what: string;
   /** The first sentence of the ticket's goal; null when it has none. */
@@ -896,6 +953,8 @@ export interface CatchUpReady extends CatchUpTicket {
   why: string;
   /** Where its merge is. */
   next: string;
+  /** What the done check flagged; left out in reports from before it was kept. */
+  notes?: string[];
 }
 
 /** What went wrong with a ticket since, though nothing of it waits for the user now. */
@@ -1064,6 +1123,11 @@ export interface AlfredState {
   usd: number;
   /** Whether what is filed will be public. */
   public_repo: boolean;
+  /**
+   * The request that was filed just before the engine opened this one, for a window that never saw it
+   * `filed`. Left out when the user started this one.
+   */
+  after?: { request: string; revises: TicketKey | null; filed: number[] };
 }
 
 /** POST alfredSend: a new request, or more about the current one. */
@@ -1247,6 +1311,8 @@ export interface AgentDraftPick {
  * - GET agents: AgentSwitches. PUT `${agents}/<name>` {enabled: boolean}: AgentSwitches; 404
  *   for a name not in the registry
  * - GET look: LookSetting. PUT look {look}: LookSetting
+ * - GET cloud: CloudSetting. PUT cloud {cloud: "on" | "off"}: CloudSetting. It holds for runs that start
+ *   from then on
  * - GET autoMerge: AutoMergeSetting. PUT autoMerge {auto_merge: "on" | "off"}: AutoMergeSetting. Once
  *   turning it off has answered, no merge starts; one already with GitHub still ends
  * - GET dailyLimit: DailyLimitSetting. PUT dailyLimit {daily_limit: "on" | "off"}: DailyLimitSetting.
@@ -1328,7 +1394,7 @@ export interface AgentDraftPick {
  *     With the id of a `failed` request it tries that one again (AlfredSend); if that was to change a
  *     ticket, 409 once the ticket isn't `needs_user` any more, as for alfredRevise
  *   - POST alfredRevise AlfredRevise: on a `needs_user` ticket; filing it changes the issue, then
- *     puts the ticket through routing again, so it comes back to Needs your yes
+ *     puts the ticket through routing again, so it comes back to Needs you
  *   - POST alfredFile AlfredFile: the only write that reaches GitHub. Filing the same version again
  *     files nothing twice
  *   - POST alfredCancel AlfredCancel: ends the request, at any phase before `filing` or once
@@ -1354,6 +1420,7 @@ export const ROUTES = {
   agents: "/settings/agents",
   look: "/settings/look",
   autoMerge: "/settings/auto-merge",
+  cloud: "/settings/cloud",
   dailyLimit: "/settings/daily-limit",
   catchUp: "/catch-up",
   catchUpSeen: "/catch-up/seen",
