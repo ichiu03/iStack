@@ -5,6 +5,8 @@ import type {
   ApprovedTicket,
   AutoMergeSetting,
   Board,
+  CallAnswer,
+  CallsView,
   CatchUpAnswer,
   DailyLimitSetting,
   Effort,
@@ -54,6 +56,10 @@ export interface IstackBridge extends AlfredBridge {
   /** Tells the engine that the user has seen report `id`. */
   seenCatchUp(id: string): Promise<CatchUpAnswer>;
   results(window: ReportWindow): Promise<Results>;
+  /** What calls with Alfred have saved and not finished. */
+  calls(): Promise<CallsView>;
+  /** Keeps what the user typed to an open question of a call, for the call to read. */
+  answerCall(answer: CallAnswer): Promise<CallsView>;
   /** Everything the window shows of the conductor's repo. */
   board(): Promise<Board>;
   /** Syncs GitHub's triage issues and routes them. */
@@ -115,6 +121,8 @@ export type Channel =
   | "catch-up:make"
   | "catch-up:seen"
   | "ledger:results"
+  | "calls:get"
+  | "calls:answer"
   | "conductor:board"
   | "conductor:sync"
   | "conductor:decide"

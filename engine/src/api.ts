@@ -1055,6 +1055,54 @@ export interface AlfredCancel {
   changing?: boolean;
 }
 
+/** An open question of a call, and what the user typed to it that the call hasn't read yet, or null. */
+export interface CallQuestion {
+  text: string;
+  answer: string | null;
+}
+
+/** One job of a call: what it is, and what is still open in it. */
+export interface CallJob {
+  title: string;
+  note: string | null;
+  questions: CallQuestion[];
+}
+
+/**
+ * One drafts folder a call saved that isn't finished, or holds a typed answer it hasn't read. All its
+ * text is plain and cut to a length.
+ */
+export interface CallIntake {
+  /** Names its folder in a CallAnswer; never a path. */
+  id: string;
+  name: string;
+  /** When the call last saved something in it (ISO). */
+  saved_at: string;
+  jobs: CallJob[];
+  /** Typed answers it hasn't read whose question it no longer has open. */
+  answered: { question: string; answer: string }[];
+  /** The tickets not filed yet. */
+  drafts: { number: string; title: string; goal: string | null }[];
+}
+
+export interface CallsView {
+  /** The last saved first. */
+  intakes: CallIntake[];
+  /** What was passed over and why, one plain sentence each. */
+  passed: string[];
+}
+
+/** The longest an answer may be, in characters. */
+export const CALL_ANSWER_LENGTH = 2_000;
+
+/** An answer the user typed: `job` and `question` as CallsView gave them. */
+export interface CallAnswer {
+  intake: string;
+  job: string;
+  question: string;
+  answer: string;
+}
+
 /**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
@@ -1150,6 +1198,11 @@ export interface AlfredCancel {
  *   - POST alfredCancel AlfredCancel: ends the request, at any phase before `filing` or once
  *     `failed`. While he is changing drafts it stops only that: back to `drafted`, with the same
  *     drafts and `version`, and what the user said to change them is dropped
+ * - Calls with Alfred in Claude Code, read from the drafts they save (engine/src/calls):
+ *   - GET calls: CallsView
+ *   - POST callAnswer CallAnswer: keeps an answer typed to one of their open questions, for the call to
+ *     read, and answers CallsView. Never a yes to file a ticket. 404 when nothing is open in that folder
+ *     any more, 409 when it can't be written there
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {
@@ -1188,6 +1241,8 @@ export const ROUTES = {
   alfredRevise: "/alfred/revise",
   alfredFile: "/alfred/file",
   alfredCancel: "/alfred/cancel",
+  calls: "/calls",
+  callAnswer: "/calls/answer",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */
