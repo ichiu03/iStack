@@ -39,6 +39,7 @@ const bridge: IstackBridge = {
   resumeReviews: () => invoke("conductor:resume"),
   evidence: (pr) => invoke("evidence:get", pr),
   log: (key) => invoke("conductor:log", key),
+  decisions: (key) => invoke("conductor:decisions", key),
   alfred: () => invoke("alfred:get"),
   alfredSend: (send) => invoke("alfred:write", "alfredSend", send),
   alfredRevise: (revise) => invoke("alfred:write", "alfredRevise", revise),

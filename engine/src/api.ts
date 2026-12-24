@@ -423,6 +423,31 @@ export interface LastTry {
   log: string;
 }
 
+/** One decision of a run, as its worker logged it: pstack's `show-me-your-work` columns. */
+export interface DecisionRow {
+  ts: string;
+  phase: string;
+  decision: string;
+  why: string;
+  evidence: string;
+  result: string;
+}
+
+/** A run's decision log. */
+export interface RunDecisions {
+  attempt: number;
+  /** None when no log was kept. */
+  rows: DecisionRow[];
+  /** Why there is none, or what is missing from it, in a sentence; else null. */
+  note: string | null;
+}
+
+/** Whether any of a ticket's runs left a decision log; if none, why the last one's has none. */
+export interface TicketDecisions {
+  kept: boolean;
+  note: string | null;
+}
+
 /** One run of a worker on a ticket: an attempt. Times are ISO strings. */
 export interface Attempt {
   repo: string;
@@ -624,6 +649,8 @@ export interface BoardTicket extends RoutedTicket {
   run: BoardRun | null;
   /** While it waits for the user after a run that opened no pull request; else left out. */
   last_try?: LastTry;
+  /** Whether a run of it that ended left a decision log (conductorDecisions); left out before one has. */
+  decisions?: TicketDecisions;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
   sent_back?: true;
   /** The PR its runs opened, if any. */
@@ -1013,6 +1040,8 @@ export interface AlfredCancel {
  *   - POST conductorReviewAgain {repo, number}: a `needs_user` ticket back to `in_review`, its
  *     earlier reviews no longer counted; 409 unless its PR is open and reviews are on
  * - POST conductorResumeReviews {}: ReviewsState. Ends a pause of automatic reviews
+ * - GET conductorDecisions ?number=<issue>: RunDecisions[], the decision logs of the ticket's runs, the
+ *   last run's first; 400 for a bad number
  * - GET conductorRuns: Runs, the running and in-review tickets with their log tails
  * - POST evidence {pr}: EvidencePage, Layer 6's done check on that PR of the engine's repo, read
  *   from GitHub through gh, with the conductor's stored verdict and the ticket body the user
@@ -1054,6 +1083,7 @@ export const ROUTES = {
   conductorResumeReviews: "/conductor/resume-reviews",
   conductorQueue: "/conductor/queue",
   conductorBoard: "/conductor/board",
+  conductorDecisions: "/conductor/decisions",
   conductorApprove: "/conductor/approve",
   conductorReassign: "/conductor/reassign",
   conductorEffort: "/conductor/effort",
