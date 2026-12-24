@@ -93,20 +93,24 @@ const drawGroup = ({ id, label, entries }: ReportGroup, act: Act, look: string):
   );
 
 const drawEntry = (entry: ReportEntry, act: Act, look: string): VNode => {
-  const { id, number, title, tag, todo, why, notes, proof, buttons } = entry;
+  const { id, number, title, tag, what, advice, risk, todo, why, said } = entry;
   return h(
     "li",
     { key: id, class: "report-entry", "data-testid": IDS.reportEntry, "data-id": id },
     h("p", { class: "report-title" }, h("b", null, number), ` ${title}`),
     tag !== null && h("p", { class: "report-tag" }, tag),
+    what !== null && h("p", { class: "report-what" }, what),
+    advice && drawAdvice(advice),
+    risk !== null && h("p", { class: "report-risk", "data-testid": IDS.reportRisk }, risk),
     todo !== null && h("p", { class: "report-todo", "data-testid": IDS.reportTodo }, todo),
     why !== null && h("p", { class: "report-why" }, why),
-    lines(notes),
-    proof && drawProof(proof, id),
+    said !== null && h("p", { class: "report-said" }, said),
+    lines(entry.notes),
+    entry.proof && drawProof(entry.proof, id),
     h(
       "div",
       { class: "report-buttons" },
-      buttons.map((one) =>
+      entry.buttons.map((one) =>
         h(
           "button",
           {
@@ -119,6 +123,14 @@ const drawEntry = (entry: ReportEntry, act: Act, look: string): VNode => {
     ),
   );
 };
+
+const drawAdvice = ({ pick, why }: NonNullable<ReportEntry["advice"]>): VNode =>
+  h(
+    "p",
+    { class: "report-advice", "data-testid": IDS.reportAdvice },
+    h("b", { class: "report-pick" }, pick),
+    ` ${why}`,
+  );
 
 const lines = (all: string[]): Child =>
   all.length > 0 &&

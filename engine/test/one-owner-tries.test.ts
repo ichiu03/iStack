@@ -29,6 +29,17 @@ describe("a try that failed", () => {
     w.pass(ms);
     await w.poll();
   };
+  /** After its second try #7 is the user's, and no last look starts. */
+  const endsWithTheUser = async () => {
+    await later();
+    expect([w.state(7), started()]).toEqual(["needs_user", [7, 7]]);
+  };
+  /** #7's first try failed, and its second goes on. */
+  const secondTry = async () => {
+    await w.start(7);
+    await w.end(7, "it broke");
+    await later();
+  };
 
   it("starts the next one by itself, once, by the same agent at the ticket's own budget", async () => {
     await w.start(7);
@@ -75,16 +86,17 @@ describe("a try that failed", () => {
   });
 
   it.each([
-    ["while it ran", async () => {}],
-    ["between two tries", () => w.end(7, "it broke")],
-  ])("doesn't once the user pressed Stop %s", async (_, before) => {
+    ["while the next one ran", later, [7, 7]],
+    ["between two tries", async () => {}, [7]],
+  ])("doesn't once the user pressed Stop %s", async (_, before, runs) => {
     await w.start(7);
+    await w.end(7, "it broke");
     await before();
     expect(await w.post(ROUTES.conductorStop, seven)).toMatchObject({
       ...{ status: 200, body: { state: "awaiting_approval" } },
     });
     await later();
-    expect(started()).toEqual([7]);
+    expect(started()).toEqual(runs);
   });
 
   it("twice gets a last look that goes to the user, even from an adapter that hands in a PR", async () => {
@@ -124,31 +136,26 @@ describe("a try that failed", () => {
     });
     await w.start(7);
     await w.end(7, secret);
-    await later();
-    expect([w.state(7), started()]).toEqual(["needs_user", [7, 7]]); // no last look
+    await endsWithTheUser();
   });
 
-  it("doesn't when Stop came just as its run ended in another iStack", async () => {
-    await w.start(7);
+  it("doesn't when Stop came just as the next one ended in another iStack", async () => {
+    await secondTry();
     const stopRun = w.runner.stopRun.bind(w.runner);
     vi.spyOn(w.runner, "stopRun").mockImplementationOnce(async (key) => {
       await w.end(7, "it broke");
       return stopRun(key);
     });
     await w.post(ROUTES.conductorStop, seven);
-    await later();
-    expect([w.state(7), started()]).toEqual(["awaiting_approval", [7]]);
+    await endsWithTheUser();
   });
 
   it("twice goes to the user when they undo its last look", async () => {
-    await w.start(7);
-    await w.end(7, "it broke");
-    await later();
+    await secondTry();
     await w.end(7, "it broke");
     expect(await w.shown(7)).toMatchObject({ state: "approved", again: { look: true } });
     await w.unapprove(7);
-    await later();
-    expect([w.state(7), started()]).toEqual(["needs_user", [7, 7]]);
+    await endsWithTheUser();
   });
 
   /** Changes #7's issue on GitHub. */
@@ -188,12 +195,11 @@ describe("a try that failed", () => {
     expect([state, yes_again]).toEqual(["awaiting_approval", expect.stringContaining(why)]);
   });
 
-  it("goes to the user when its agent was switched off while it ran", async () => {
-    await w.start(7);
+  it("twice goes to the user, with no last look, when its agent was switched off meanwhile", async () => {
+    await secondTry();
     await off();
     await w.end(7, "it broke");
-    await later();
-    expect([w.state(7), started()]).toEqual(["needs_user", [7]]);
+    await endsWithTheUser();
   });
 
   it("covers what comes after a new yes, for what the ticket says now", async () => {
@@ -203,7 +209,9 @@ describe("a try that failed", () => {
     await w.end(7, "it broke");
     await w.start(7);
     expect((await w.shown(7)).yes_again).toBeUndefined();
-    expect(started()).toEqual([7, 7]);
+    await w.end(7, "it broke");
+    await later();
+    expect(started()).toEqual([7, 7, 7]); // its last look too, with no yes in between
   });
 
   describe("on an engine that stops", () => {
@@ -297,10 +305,10 @@ describe("the tries of a ticket", { timeout: 60_000 }, () => {
     expect(labelled).toHaveLength(1);
   });
 
-  it("end at once when the agent says the ticket is wrong", async () => {
-    await start("problem");
-    await w.go(3);
-    expect(outcomes()).toEqual(["ticket_problem"]);
+  it("end at once when the agent says the ticket is wrong, with no last look", async () => {
+    await start("nothing", "problem");
+    await w.go(4);
+    expect(outcomes()).toEqual(["failed", "ticket_problem"]);
     expect(w.state()).toBe("needs_user");
   });
 

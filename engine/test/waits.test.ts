@@ -109,6 +109,23 @@ describe("a ticket that waits for another", () => {
     expect(doing).toEqual([[8, `Approved, and ${WAITS_FOR_7}.`]]);
   });
 
+  it("is waiting there, and not with the user or stuck, though the one it waits for is", async () => {
+    w.github.issues = [ticket(7, "#7"), ticket(8, "#7"), ticket(9)];
+    await w.sync();
+    await approveAll(7, 8);
+    const { body } = await w.post(ROUTES.catchUp, { reason: "requested" });
+    const { waiting, stuck, working } = body.report as CatchUp;
+    expect(stuck).toEqual([]);
+    expect(waiting.map((one) => one.number)).not.toContain(8);
+    expect(waiting.find((one) => one.number === 7)).toMatchObject({
+      ...{ for: "stopped", why: `it waits for itself${FIX}` },
+      recommended: { pick: "Correct what its issue says it waits for, then try again." },
+    });
+    expect(working).toMatchObject([
+      { number: 8, doing: expect.stringMatching(/^Approved, and waiting for #7; #7 is stuck/) },
+    ]);
+  });
+
   it("waits for every one it names", async () => {
     w.github.issues = [ticket(7), ticket(8, "#7 and #9"), ticket(9)];
     await w.sync();
