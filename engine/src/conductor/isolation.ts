@@ -10,7 +10,7 @@ import { basename, dirname, join, relative } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
 import { claudeTemp, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
 import { checkPaths } from "./commit-paths.ts";
-import { type Place, remove, removeCopy } from "./delete.ts";
+import { type Place, remove } from "./delete.ts";
 import { findSecret, isSecretFile } from "./secrets.ts";
 import type { Saved } from "./worker.ts";
 
@@ -185,6 +185,7 @@ export interface Clone {
  * mirror refreshed, then a clone of its default branch over git's own transport (`--no-local`,
  * never the default local clone, which hardlinks objects), on the run's branch, with no remote. A
  * fix run's clone is of its PR's branch, as it is.
+ * What is at its path already isn't touched, and fails it: makeRoom (unsaved.ts) comes first.
  * A clone that shares a file with anything (`find -links +1`) is refused. Then the run's temp
  * folder (runTemp), with a `pnpm` that runs the repo's pinned pnpm through npm.
  */
@@ -197,7 +198,7 @@ export async function isolatedClone(
   const url = (places.remote ?? github)(attempt.repo);
   const dir = attempt.worktree;
   const safe = hardened(env);
-  await removeRunFiles(places, attempt); // what a crashed engine left at its paths
+  await removeRunTemp(places, attempt); // what a crashed engine left; its copy's path is for makeRoom
   const { defaultBranch, baseBranch } = await serial(mirror, async () => {
     const defaultBranch = await refreshMirror(mirror, url, env);
     const baseBranch = attempt.fix_pr ? attempt.branch : defaultBranch;
@@ -314,6 +315,18 @@ async function findAll(dir: string, test: string[]): Promise<string[]> {
   });
   const paths = found.split("\0").filter(Boolean);
   return paths.map((path) => relative(dir, path));
+}
+
+const NO_PACKAGES = ["-name", "node_modules", "-prune", "-o"];
+
+/** The folders below `dir` that are repositories of their own, but for packages. */
+export async function innerRepos(dir: string): Promise<string[]> {
+  const found = await findAll(dir, [...NO_PACKAGES, "-iname", ".git"]);
+  const own = (path: string) => path === "." || path.startsWith(".git/");
+  return found
+    .map(dirname)
+    .filter((path) => !own(path))
+    .toSorted();
 }
 
 /**
@@ -493,6 +506,25 @@ const SAVER = Object.fromEntries(
 export const quarantineOf = (mirror: string, attempt: Attempt) =>
   join(mirror, `saving-${attempt.number}-${attempt.attempt}`);
 
+/**
+ * Brings what GitHub has now into a throwaway repo at `dir` (besideMirror), as `refs/github/…`: every
+ * branch, and what these pull requests held, which GitHub keeps once their branches are gone.
+ */
+export async function fetchGithub(
+  dir: string,
+  places: Pick<IsolationPlaces, "remote">,
+  { repo, prs }: { repo: string; prs: number[] },
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const url = (places.remote ?? github)(repo);
+  const checked = ["-c", "transfer.fsckObjects=true"];
+  const fetch = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url];
+  const refs = ["heads", ...prs.map((pr) => `pull/${pr}`)];
+  const specs = refs.map((one) => `+refs/${one}/*:refs/github/${one}/*`);
+  const args = ["-C", dir, ...SAFE, ...CREDENTIALS, ...checked, ...fetch, ...specs];
+  await git(args, hardened(env), 600_000);
+}
+
 /** Makes a throwaway bare repo at `dir` that reads the mirror's objects and writes only its own. */
 export async function besideMirror(dir: string, mirror: string, env: NodeJS.ProcessEnv) {
   await git([...SAFE, "init", "--quiet", "--bare", "--template=", dir], hardened(env));
@@ -535,11 +567,9 @@ async function commitRest(
   if (!(await lstat(dir)).isDirectory()) throw new Error("its clone was replaced");
   if (/^160000 /m.test(await g("ls-tree", "-r", tip)))
     throw new Error("its branch has a submodule");
-  const packages = ["-name", "node_modules", "-prune", "-o"];
-  const linked = await findFirst(dir, [...packages, "-type", "f", "-links", "+1"]);
+  const linked = await findFirst(dir, [...NO_PACKAGES, "-type", "f", "-links", "+1"]);
   if (linked) throw new Error(`its clone shares a file with another (${linked})`);
-  const found = await findAll(dir, ["-mindepth", "2", ...packages, "-iname", ".git"]);
-  const inner = found.map(dirname);
+  const inner = await innerRepos(dir);
   const but = inner.map((path) => `:(exclude,literal)${path}`);
   const work = ["--", ".", ":(exclude,glob)**/node_modules/**", ...but];
 
@@ -752,6 +782,16 @@ export async function pushIncoming(
   await git(args, hardened(env), 300_000);
 }
 
+/** A file in a mirror that says since when it may hold work no ref names any more (pruneMirror). */
+export const UNNAMED = "istack-unnamed";
+
+/** Drops a ref of the mirror; what only it named goes later (pruneMirror). */
+export const unname = (mirror: string, ref: string, env: NodeJS.ProcessEnv) =>
+  serial(mirror, async () => {
+    await writeFile(join(mirror, UNNAMED), "");
+    await git(["-C", mirror, ...SAFE, "update-ref", "-d", ref], hardened(env));
+  });
+
 /**
  * Removes what a run left: its incoming ref and quarantine in the mirror, its clone unless `keepCopy`, and
  * its temp folder, by path, and only under the engine's own folders. A failure is answered, not thrown.
@@ -765,12 +805,12 @@ export async function discard(
   const mirror = mirrorOf(places, attempt.repo);
   try {
     if (await lstat(join(mirror, "HEAD")).catch(() => null)) {
-      const drop = ["-C", mirror, "update-ref", "-d", incomingRef(attempt)];
-      await serial(mirror, () => git(drop, hardened(env)).catch(() => ""));
+      await unname(mirror, incomingRef(attempt), env).catch(() => {});
       await remove(quarantineOf(mirror, attempt), { in: mirror });
     }
-    if (keepCopy) await removeRunTemp(places, attempt);
-    else await removeRunFiles(places, attempt);
+    // One outside the engine's own folders is refused.
+    if (!keepCopy) await remove(attempt.worktree, { in: places.workDir });
+    await removeRunTemp(places, attempt);
     return null;
   } catch (error) {
     return (error as Error).message;
@@ -783,12 +823,6 @@ export const runsDirOf = ({ workDir }: Pick<IsolationPlaces, "workDir">) =>
 
 /** Where Claude Code's temp folder of a run or a try is (claudeTemp). */
 export const CLAUDE_TEMP: Place = { in: "/tmp", named: /^ist-[0-9a-f]{8}$/ };
-
-/** Removes a run's clone and temp folder, by path; one outside the engine's own folders is refused. */
-async function removeRunFiles(places: IsolationPlaces, attempt: Attempt): Promise<void> {
-  await removeCopy(attempt.worktree, { in: places.workDir });
-  await removeRunTemp(places, attempt);
-}
 
 /** Removes a run's temp folders: its own and Claude Code's. */
 export async function removeRunTemp(

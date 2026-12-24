@@ -1,8 +1,9 @@
 // Deleting a copy (delete.ts): only in iStack's own folders, after every link is followed; a link as a
 // link; and, in the packaged app's engine, also a copy that holds an `.asar` file, which the Node inside
 // Electron takes for a folder. That last one runs under the real Electron, as the packaged engine does.
-import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import {
   copyFile,
   mkdir,
@@ -19,8 +20,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { lock } from "../../test-support/cleanup-world.ts";
-import { GONE, remove, removeCopy } from "../src/conductor/delete.ts";
+import { lock } from "../../test-support/lock.ts";
+import { GONE, remove } from "../src/conductor/delete.ts";
 
 let dir: string;
 let own: string;
@@ -48,7 +49,7 @@ describe("a delete that can't finish", () => {
   it("is tried again, as what was just stopped may still be writing there", async () => {
     const copy = await copyAt(join(own, "issue-7-1"));
     const unlock = lock(join(copy, "src"));
-    setTimeout(() => unlock(), 50);
+    setTimeout(() => unlock(join(own, readdirSync(own)[0] ?? "", "src")), 300);
     await remove(copy, place());
     expect(existsSync(copy)).toBe(false);
   });
@@ -56,8 +57,10 @@ describe("a delete that can't finish", () => {
   it("says why, and leaves no half copy that looks whole", async () => {
     const copy = await copyAt(join(own, "issue-7-1"));
     const unlock = lock(join(copy, "src"));
-    const deleted = removeCopy(copy, place());
-    await expect(deleted).rejects.toThrow(/^couldn't delete .*(?:not permitted|denied)/);
+    const deleted = remove(copy, place());
+    await expect(deleted).rejects.toThrow(
+      /^couldn't delete .*issue-7-1: issue-7-1\.gone-[\w-]+\/src\/a\.ts: .*(?:not permitted|denied)$/,
+    );
     const [left = "", ...more] = await readdir(own);
     unlock(join(own, left, "src"));
     expect([GONE.exec(left)?.[1], more]).toEqual(["issue-7-1", []]);
@@ -66,53 +69,140 @@ describe("a delete that can't finish", () => {
   });
 });
 
-for (const [name, deletes] of Object.entries({ remove, removeCopy })) {
-  describe(name, () => {
-    it("deletes a folder of iStack's with all it holds, and says nothing of one that is gone", async () => {
-      const copy = await copyAt(join(own, "o", "r", "issue-7-1"));
-      await deletes(copy, { in: own });
-      expect(await readdir(dirname(copy))).toEqual([]);
-      await deletes(copy, { in: own });
-      await deletes(join(own, "never", "was"), { in: own });
-    });
-
-    it("refuses what isn't below the folder, and the folder itself", async () => {
-      for (const path of [theirs, join(own, "..", "..", "projects", "app"), own, `${own}2`]) {
-        await mkdir(path, { recursive: true });
-        await expect(deletes(path, { in: own })).rejects.toThrow("isn't deleted");
-        expect(existsSync(path)).toBe(true);
-      }
-      await expect(deletes("issue-7-1", { in: own })).rejects.toThrow("odd path");
-      await expect(deletes(`${own}/a/..`, { in: own })).rejects.toThrow("odd path");
-      expect(await mine()).toBe("mine");
-    });
-
-    it("refuses a path that a link above it leads out of the folder", async () => {
-      await symlink(dirname(theirs), join(own, "o"));
-      await expect(deletes(join(own, "o", "app"), { in: own })).rejects.toThrow("isn't deleted");
-      expect(await mine()).toBe("mine");
-    });
-
-    it("removes a link as a link, and one inside a copy too", async () => {
-      const link = join(own, "issue-7-1");
-      await symlink(theirs, link);
-      await deletes(link, { in: own });
-      const copy = await copyAt(join(own, "issue-7-2"));
-      await symlink(theirs, join(copy, "src", "out"));
-      await deletes(copy, { in: own });
-      expect(await readdir(own)).toEqual([]);
-      expect(await mine()).toBe("mine");
-    });
-
-    it("follows the user's own link to where iStack's folder is", async () => {
-      const moved = join(dir, "moved");
-      await symlink(own, moved);
-      const copy = await copyAt(join(own, "issue-7-1"));
-      await deletes(join(moved, "issue-7-1"), { in: moved });
-      expect(existsSync(copy)).toBe(false);
-    });
-  });
+/** Mounts a disk in a folder with one file on it, if this machine lets a test do that; answers what undoes it. */
+function mount(at: string): (() => void) | null {
+  const run = (file: string, ...args: string[]) => execFileSync(file, args, { stdio: "ignore" });
+  try {
+    if (process.platform === "darwin") {
+      const image = join(dir, "disk.dmg");
+      run("hdiutil", "create", "-size", "1m", "-fs", "HFS+", "-volname", "x", image);
+      run("hdiutil", "attach", image, "-nobrowse", "-mountpoint", at);
+    } else run("mount", "-t", "tmpfs", "none", at);
+  } catch {
+    return null;
+  }
+  writeFileSync(join(at, "mine.txt"), "mine");
+  return process.platform === "darwin"
+    ? () => run("hdiutil", "detach", at, "-force")
+    : () => run("umount", at);
 }
+
+describe("what else could be reached from a copy", () => {
+  it("is left alone when a folder is swapped for a link to it while the copy is deleted", async () => {
+    const copy = await copyAt(join(own, "issue-7-1"));
+    // As the child is about to go into src: the moment an agent's program would have to hit.
+    const swap = `import { renameSync, symlinkSync } from "node:fs";
+      const { chdir } = process;
+      let times = 0;
+      process.chdir = (to) => {
+        if (to === "src" && ++times === TIMES) {
+          renameSync("src", "moved");
+          symlinkSync(${JSON.stringify(theirs)}, "src");
+        }
+        chdir(to);
+      };`;
+    const child = join(import.meta.dirname, "../src/conductor/delete-child.ts");
+    for (const times of [1, 2]) {
+      const code = swap.replace("TIMES", String(times));
+      const args = ["--import", `data:text/javascript,${encodeURIComponent(code)}`, child];
+      const ran = promisify(execFile)(process.execPath, [...args, own, "issue-7-1"]);
+      await expect(ran).rejects.toThrow("issue-7-1/src: it changed while it was being deleted");
+      expect(await mine()).toBe("mine");
+      await rm(copy, { recursive: true });
+      await copyAt(copy);
+    }
+  });
+
+  it("is left alone by a real program that keeps swapping it, and the copy goes", {
+    timeout: 30_000,
+  }, async () => {
+    for (let round = 0; round < 3; round++) {
+      const copy = await copyAt(join(own, `issue-7-${round}`));
+      const swaps = `const { mkdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } = require("node:fs");
+        const end = Date.now() + 400;
+        console.log("on");
+        while (Date.now() < end) try {
+          mkdirSync("src", { recursive: true });
+          for (let i = 0; i < 20; i++) writeFileSync("src/" + i, "x");
+          renameSync("src", "aside" + Math.random());
+          symlinkSync(${JSON.stringify(theirs)}, "src");
+          unlinkSync("src");
+        } catch {}`;
+      const program = spawn(process.execPath, ["-e", swaps], { cwd: copy, stdio: "pipe" });
+      const ended = once(program, "exit");
+      await once(program.stdout, "data");
+      await remove(copy, { in: own }).catch(() => {}); // it may write faster than that deletes
+      await ended;
+      expect(await readdir(theirs)).toEqual(["mine.txt"]);
+      for (const left of await readdir(own)) await remove(join(own, left), { in: own });
+      expect(await readdir(own)).toEqual([]);
+    }
+  });
+
+  it("is left alone when it is a disk mounted in the copy, and so is the copy", async (test) => {
+    const copy = await copyAt(join(own, "issue-7-1"));
+    await mkdir(join(copy, "z"));
+    const undo = mount(join(copy, "z"));
+    if (!undo) return test.skip();
+    try {
+      await expect(remove(copy, { in: own })).rejects.toThrow(
+        /^couldn't delete .*issue-7-1.*\/z: another disk is mounted there$/,
+      );
+      expect(await readFile(join(copy, "z", "mine.txt"), "utf8")).toBe("mine");
+      expect(await readFile(join(copy, "src", "a.ts"), "utf8")).toBe("a");
+    } finally {
+      undo();
+    }
+    await remove(copy, { in: own });
+    expect(await readdir(own)).toEqual([]);
+  });
+});
+
+describe("a delete", () => {
+  it("deletes a folder of iStack's with all it holds, and says nothing of one that is gone", async () => {
+    const copy = await copyAt(join(own, "o", "r", "issue-7-1"));
+    await remove(copy, { in: own });
+    expect(await readdir(dirname(copy))).toEqual([]);
+    await remove(copy, { in: own });
+    await remove(join(own, "never", "was"), { in: own });
+  });
+
+  it("refuses what isn't below the folder, and the folder itself", async () => {
+    for (const path of [theirs, join(own, "..", "..", "projects", "app"), own, `${own}2`]) {
+      await mkdir(path, { recursive: true });
+      await expect(remove(path, { in: own })).rejects.toThrow("isn't deleted");
+      expect(existsSync(path)).toBe(true);
+    }
+    await expect(remove("issue-7-1", { in: own })).rejects.toThrow("odd path");
+    await expect(remove(`${own}/a/..`, { in: own })).rejects.toThrow("odd path");
+    expect(await mine()).toBe("mine");
+  });
+
+  it("refuses a path that a link above it leads out of the folder", async () => {
+    await symlink(dirname(theirs), join(own, "o"));
+    await expect(remove(join(own, "o", "app"), { in: own })).rejects.toThrow("isn't deleted");
+    expect(await mine()).toBe("mine");
+  });
+
+  it("removes a link as a link, and one inside a copy too", async () => {
+    const link = join(own, "issue-7-1");
+    await symlink(theirs, link);
+    await remove(link, { in: own });
+    const copy = await copyAt(join(own, "issue-7-2"));
+    await symlink(theirs, join(copy, "src", "out"));
+    await remove(copy, { in: own });
+    expect(await readdir(own)).toEqual([]);
+    expect(await mine()).toBe("mine");
+  });
+
+  it("follows the user's own link to where iStack's folder is", async () => {
+    const moved = join(dir, "moved");
+    await symlink(own, moved);
+    const copy = await copyAt(join(own, "issue-7-1"));
+    await remove(join(moved, "issue-7-1"), { in: moved });
+    expect(existsSync(copy)).toBe(false);
+  });
+});
 
 it("in a shared folder, deletes only what has iStack's name for it", async () => {
   const place = { in: dir, named: /^ist-[0-9a-f]{8}$/ };
@@ -125,7 +215,6 @@ it("in a shared folder, deletes only what has iStack's name for it", async () =>
   expect(existsSync(join(dir, "ist-0123abcd"))).toBe(false);
 });
 
-// Root may delete anything, so nothing fails for it.
 describe("in the packaged app's engine, which runs on Electron's Node", () => {
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
   const asar = join(dirname(electron), ...(process.platform === "darwin" ? [".."] : []));
@@ -140,7 +229,7 @@ describe("in the packaged app's engine, which runs on Electron's Node", () => {
     await writeFile(
       script,
       `import { rm } from "node:fs/promises";
-import { removeCopy } from ${helper};
+import { remove } from ${helper};
 const copy = ${JSON.stringify(copy)};
 try { ${code} } catch (error) { console.log(error.code ?? error.message); }
 console.log(process.versions.electron, process.noAsar);`,
@@ -154,12 +243,14 @@ console.log(process.versions.electron, process.noAsar);`,
     const packages = join(copy, "node_modules", "electron", "dist", "resources");
     await mkdir(packages, { recursive: true });
     await copyFile(real, join(packages, "default_app.asar"));
+    await mkdir(join(packages, "a-folder.asar"));
+    await writeFile(join(packages, "a-folder.asar", "file.txt"), "x");
     return copy;
   };
 
   it("deletes a copy that holds an .asar, and leaves the engine reading its own", async () => {
     const copy = await withAsar();
-    const said = await inElectron(copy, `await removeCopy(copy, { in: ${JSON.stringify(own)} });`);
+    const said = await inElectron(copy, `await remove(copy, { in: ${JSON.stringify(own)} });`);
     expect(said).toMatch(/^45\.\S+ undefined\n$/);
     expect(await readdir(own)).toEqual([]);
   });

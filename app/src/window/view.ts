@@ -51,8 +51,8 @@ export type Intent =
   /** From the report: a page on GitHub, one of its own links. */
   | { do: "openLink"; link: string }
   | { do: "resumeReviews" }
-  /** On the selected ticket: what becomes of its run `attempt`'s copy, one of its `copies`. */
-  | { do: "copy"; attempt: number; choice: "keep" | "delete" }
+  /** On the selected ticket: what becomes of one of its `copies`. */
+  | { do: "copy"; attempt: number | null; choice: "keep" | "delete" }
   /** Looks for what iStack left on this Mac. */
   | { do: "findLeftovers" }
   /** Ticks one of them, or takes its tick away: a yes to deleting it though it isn't clean. */
@@ -233,11 +233,12 @@ export interface TicketView {
 }
 
 export interface CopyView {
-  attempt: number;
+  /** The run a copy is of; null for the work its runs saved. */
+  attempt: number | null;
   /** What it holds, and the question; or that it is about to go, which has no buttons. */
   text: string;
-  /** Where it is, so the user can look before they say. */
-  path: string;
+  /** Where a copy is, so the user can look before they say. */
+  path: string | null;
   buttons: { choice: "keep" | "delete"; label: string }[];
 }
 

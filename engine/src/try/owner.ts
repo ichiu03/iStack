@@ -7,7 +7,7 @@ import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { claudeTemp } from "../conductor/claude-worker.ts";
-import { type Place, remove } from "../conductor/delete.ts";
+import { GONE, nameOf, type Place, remove } from "../conductor/delete.ts";
 import { CLAUDE_TEMP, readOutboxFile } from "../conductor/isolation.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
 import { isThere } from "../conductor/traces.ts";
@@ -50,9 +50,10 @@ async function isUsed(dir: string, now: Date): Promise<boolean> {
 /** The try-it copies in `temp` whose command has gone. */
 export async function deadTries(now: Date, temp = tmpdir()): Promise<string[]> {
   const { named } = TRIES(temp);
-  const all = (await readdir(temp)).filter((name) => named?.test(name));
+  const all = (await readdir(temp)).filter((name) => named?.test(nameOf(name)));
   const used = await Promise.all(
-    all.map((name) => isUsed(join(temp, name), now).catch(() => true)),
+    // One whose delete was begun is no longer used.
+    all.map((name) => !GONE.test(name) && isUsed(join(temp, name), now).catch(() => true)),
   );
   return all.filter((_, i) => !used[i]).map((name) => join(temp, name));
 }
@@ -69,6 +70,6 @@ export async function removeTry(dir: string, temp = tmpdir()): Promise<string | 
   const left = (await isThere(markOf(dir))) ? await endLeft(markOf(dir)) : null;
   if (left) return `${left} Its copy is still in ${dir}.`;
   await remove(dir, TRIES(temp)); // which refuses a name that isn't a try's, before it is used
-  await remove(claudeTemp(basename(dir).slice("try-".length)), CLAUDE_TEMP);
+  await remove(claudeTemp(nameOf(basename(dir)).slice("try-".length)), CLAUDE_TEMP);
   return null;
 }

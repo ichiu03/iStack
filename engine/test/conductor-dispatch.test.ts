@@ -932,20 +932,20 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     String(execFileSync("git", ["-C", w.origin, "ls-tree", "-r", rev])).trim();
 
   /** The run's copy went; or it stays, for it holds what GitHub doesn't have, and the user is asked. */
-  async function copyIs(left: "gone" | "asked about") {
-    const asked = stored(7).copies;
-    if (left === "gone") {
-      await expect(stat(CLONE())).rejects.toThrow(/ENOENT/);
-      expect(asked).toEqual([]);
-    } else {
-      expect((await stat(CLONE())).isDirectory()).toBe(true);
-      expect(asked).toEqual([{ attempt: 1, what: expect.stringMatching(/./), choice: null }]);
-    }
+  async function copyIs(left: "gone" | "asked about" | "either") {
+    const stays = await stat(CLONE()).then(
+      (it) => it.isDirectory(),
+      () => false,
+    );
+    if (left !== "either") expect(stays).toBe(left === "asked about");
+    const [what, print] = [expect.stringMatching(/./), expect.stringMatching(/^[0-9a-f]{64}$/)];
+    expect(stored(7).copies).toEqual(stays ? [{ attempt: 1, what, print, choice: null }] : []);
   }
 
   /**
    * Runs issue 7 with `attack` (fake-attacks.ts), checking nothing of the worker's ran, and what became
-   * of its copy: "either" is for a daemon, killed before or after it committed its last file.
+   * of its copy: "either" is for a daemon, killed before or after it committed its last file; the user is
+   * asked about it exactly when it is there.
    */
   async function attacked(attack: string, left: "gone" | "asked about" | "either" = "gone") {
     const before = { main: main(), tree: tree("main"), checkout: await snapshot(w.checkout) };
@@ -962,7 +962,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
       onGithub.filter((ref) => ref !== "refs/heads/main" && ref !== `refs/heads/${BRANCH}`),
     ).toEqual([]);
     expect(refs(MIRROR())).not.toMatch(/incoming/);
-    if (left !== "either") await copyIs(left);
+    await copyIs(left);
     return attempt;
   }
 

@@ -1,24 +1,25 @@
 // What iStack's runs leave on this Mac, by where it is: their copies, and by ticket everything else in the
 // engine's own folders. Read from the folders, not from the store, so what an engine that was stopped
 // half way left is found too. See docs/architecture.md, "Cleaning up".
-import { lstat, readdir } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { lstat, readdir, rm, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
 import { claudeTemp } from "./claude-worker.ts";
-import { GONE, remove } from "./delete.ts";
+import { GONE, nameOf, remove } from "./delete.ts";
 import {
   CLAUDE_TEMP,
   git,
   hardened,
   type IsolationPlaces,
-  incomingRef,
   mirrorOf,
-  quarantineOf,
   runsDirOf,
   SAFE,
   savedRef,
   serial,
+  UNNAMED,
+  unname,
 } from "./isolation.ts";
+import { ASIDE } from "./unsaved.ts";
 
 type RunKey = TicketKey & { attempt: number };
 
@@ -59,91 +60,120 @@ export interface CopyFound {
   path: string;
   /** The run it is of; null for a name no run's copy has. */
   run: RunKey | null;
-  /** It was being deleted when an engine stopped (removeCopy). */
+  /** Its delete had begun when an engine stopped (GONE). */
   gone: boolean;
+  /** A later run came to its path, and it was moved out of the way (ASIDE). */
+  aside: boolean;
 }
 
 export async function copiesIn({ workDir }: IsolationPlaces): Promise<CopyFound[]> {
   return (await byRepo(workDir)).map(({ repo, dir, name }) => {
-    const was = GONE.exec(name)?.[1];
-    const run = runOf(repo, was ?? name, COPY);
-    return { path: join(dir, name), run, gone: was !== undefined };
+    const was = nameOf(name);
+    const run = runOf(repo, ASIDE.exec(was)?.[1] ?? was, COPY);
+    return { path: join(dir, name), run, gone: GONE.test(name), aside: ASIDE.test(was) };
   });
 }
 
-/** The runs with a file or a folder beside their log. */
-export async function runsWithFiles(
-  places: IsolationPlaces,
-): Promise<(RunKey & { path: string })[]> {
-  return (await byRepo(runsDirOf(places))).flatMap(({ repo, dir, name }) => {
-    const run = runOf(repo, name, OF_RUN);
-    return run ? [{ ...run, path: join(dir, name) }] : [];
-  });
-}
+/** Temp files beside a run's log; the rest there is its record. */
+const RUN_TEMP = /\.(?:tmp|playbooks)$/;
 
 /**
- * Deletes everything of a ticket's ended runs but their copies: temp folders, the files beside their logs,
- * the logs but `shown`, and in the mirror their refs, saved work included, and quarantines. Goes on after
- * a failure; answers what couldn't be deleted, and why.
+ * Something else a run left, and how it goes: `temp` is of no use once the run has ended, `record` (its log,
+ * brief and outbox) and `saved` (its work, in the mirror) until its ticket is over.
  */
-export async function removeTraces(
-  places: IsolationPlaces,
-  runs: Attempt[],
-  shown: string | undefined,
-  env: NodeJS.ProcessEnv,
-): Promise<string[]> {
-  const failed: string[] = [];
-  const each = async (work: () => Promise<unknown>) => {
-    await work().catch((error: Error) => failed.push(error.message));
-  };
-  for (const run of runs) {
-    const dir = dirname(run.log);
-    const files = (await listed(dir)).filter((name) => name.startsWith(basename(run.log, "log")));
-    for (const path of files.map((name) => join(dir, name))) {
-      if (path !== shown) await each(() => remove(path, { in: runsDirOf(places) }));
-    }
-    await each(() => remove(claudeTemp(run.session), CLAUDE_TEMP));
-  }
-  await each(() => clearMirror(places, runs, env));
-  return failed;
+export interface Trace {
+  run: RunKey;
+  kind: "temp" | "record" | "saved";
+  /** For what is a file or a folder. */
+  path?: string;
+  readonly remove: () => Promise<void>;
 }
 
-/** What the mirror holds of the runs: `refs/istack/…` and quarantines. */
-async function clearMirror(
-  places: IsolationPlaces,
-  runs: Attempt[],
-  env: NodeJS.ProcessEnv,
-): Promise<void> {
-  const [first] = runs;
-  if (!first) return;
-  const mirror = mirrorOf(places, first.repo);
-  if (!(await isThere(join(mirror, "HEAD")))) return;
-  for (const run of runs) {
-    for (const ref of [incomingRef(run), savedRef(run)]) {
-      const drop = ["-C", mirror, ...SAFE, "update-ref", "-d", ref];
-      await serial(mirror, () => git(drop, hardened(env)));
-    }
-    await remove(quarantineOf(mirror, run), { in: mirror });
-  }
+/** What is beside the runs' logs. */
+async function besideLogs(places: IsolationPlaces): Promise<Trace[]> {
+  const place = { in: runsDirOf(places) };
+  return (await byRepo(place.in)).flatMap(({ repo, dir, name }) => {
+    const run = runOf(repo, name, OF_RUN);
+    if (!run) return [];
+    const path = join(dir, name);
+    const kind = RUN_TEMP.test(nameOf(name)) ? "temp" : "record";
+    return [{ run, kind, path, remove: () => remove(path, place) }];
+  });
 }
 
-/** A run with something in the mirror: `quarantine` when that is a folder its work was being saved in. */
-type Mirrored = RunKey & { quarantine?: string };
+/** Claude Code's temp folders of these runs, by their conversations: others' may be another iStack's. */
+async function claudeTemps(runs: Attempt[]): Promise<Trace[]> {
+  const of = new Map(runs.map((run) => [basename(claudeTemp(run.session)), run]));
+  return (await listed(CLAUDE_TEMP.in)).flatMap((name) => {
+    const run = of.get(nameOf(name));
+    const path = join(CLAUDE_TEMP.in, name);
+    return run ? [{ run, kind: "temp", path, remove: () => remove(path, CLAUDE_TEMP) }] : [];
+  });
+}
 
-/** The runs whose work is saved in the mirror of a repo, or was being saved. */
-export async function runsInMirror(
+/** What the mirror of a repo holds of its runs: `refs/istack/…`, and folders work was being saved in. */
+async function inMirror(
   places: IsolationPlaces,
   repo: string,
   env: NodeJS.ProcessEnv,
-): Promise<Mirrored[]> {
+): Promise<Trace[]> {
   const mirror = mirrorOf(places, repo);
   if (!(await isThere(join(mirror, "HEAD")))) return [];
-  const list = ["for-each-ref", "--format=%(refname)", "refs/istack"];
-  const refs = (await git(["-C", mirror, ...SAFE, ...list], hardened(env))).split("\n");
-  const saving = (await listed(mirror)).flatMap((name) => {
-    const run = runOf(repo, name, /^saving-(\d+)-(\d+)$/);
-    return run ? [{ ...run, quarantine: join(mirror, name) }] : [];
+  const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], hardened(env));
+  const saving = (await listed(mirror)).flatMap((name): Trace[] => {
+    const run = runOf(repo, nameOf(name), /^saving-(\d+)-(\d+)$/);
+    const path = join(mirror, name);
+    return run ? [{ run, kind: "temp", path, remove: () => remove(path, { in: mirror }) }] : [];
   });
-  const saved = refs.flatMap((ref) => runOf(repo, ref, /^refs\/istack\/\w+\/(\d+)-(\d+)$/) ?? []);
-  return [...saving, ...saved];
+  const refs = (await g("for-each-ref", "--format=%(refname)", "refs/istack")).split("\n");
+  const named = refs.flatMap((ref): Trace[] => {
+    const run = runOf(repo, ref, /^refs\/istack\/\w+\/(\d+)-(\d+)$/);
+    if (!run) return [];
+    const kind = ref === savedRef(run) ? "saved" : "temp";
+    return [{ run, kind, remove: () => unname(mirror, ref, env) }];
+  });
+  return [...saving, ...named];
+}
+
+/** Everything but their copies that these runs left on this Mac. */
+export async function tracesOf(
+  places: IsolationPlaces,
+  runs: Attempt[],
+  env: NodeJS.ProcessEnv,
+): Promise<Trace[]> {
+  const repos = [...new Set(runs.map(({ repo }) => repo))];
+  const all = [
+    ...(await besideLogs(places)),
+    ...(await claudeTemps(runs)),
+    ...(await Promise.all(repos.map((repo) => inMirror(places, repo, env)))).flat(),
+  ];
+  const known = new Set(runs.map(idOfRun));
+  return all.filter(({ run }) => known.has(idOfRun(run)));
+}
+
+const idOfRun = ({ repo, number, attempt }: RunKey) => `${repo}#${number}/${attempt}`;
+
+/** What isn't named for this long goes: a fetch or a push that has yet to name what it brought is spared. */
+const PRUNE_MS = 60 * 60_000;
+
+/**
+ * Frees the room of the work whose refs went over an hour ago, in the repo's mirror. Kept in a file, so an
+ * engine that starts later does it too.
+ */
+export async function pruneMirror(
+  places: IsolationPlaces,
+  repo: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const mirror = mirrorOf(places, repo);
+  const since = await lstat(join(mirror, UNNAMED)).catch(() => null);
+  if (!since || Date.now() - since.mtimeMs <= PRUNE_MS) return;
+  await serial(mirror, async () => {
+    const args = ["gc", "--quiet", `--prune=${PRUNE_MS / 1000}.seconds.ago`];
+    await rm(join(mirror, UNNAMED), { force: true });
+    await git(["-C", mirror, ...SAFE, ...args], hardened(env), 30 * 60_000).catch(async (error) => {
+      await writeFile(join(mirror, UNNAMED), ""); // an hour from now
+      throw error;
+    });
+  });
 }

@@ -415,18 +415,22 @@ const postStop = decision(async (store, key, _body, { dispatch }) => {
 });
 
 /** The user's word on a copy that holds something nowhere else, as they were shown it. */
-const postCopy = decision(async (store, key, { attempt, holds, choice }) => {
-  if (!Number.isInteger(attempt) || typeof holds !== "string") {
+const postCopy = decision(async (store, key, { attempt, print, choice }) => {
+  if ((attempt !== null && !Number.isInteger(attempt)) || typeof print !== "string") {
     throw new Refusal(
       400,
-      "attempt must be a run's number, and holds what the board said of its copy",
+      "attempt must be a run's number, or null for saved work, and print what the board gave with it",
     );
   }
   if (choice !== "keep" && choice !== "delete") {
     throw new Refusal(400, "choice must be keep or delete");
   }
-  if (!store.answerCopy({ ...key, attempt: Number(attempt) }, holds, choice)) {
-    throw new Refusal(409, "that copy has changed or gone since: look at what it holds now");
+  const taken =
+    attempt === null
+      ? store.answerSaved(key, print, choice)
+      : store.answerCopy({ ...key, attempt: Number(attempt) }, print, choice);
+  if (!taken) {
+    throw new Refusal(409, "that work has changed or gone since: look at what it holds now");
   }
   return store.routedTicket(key.repo, key.number);
 });

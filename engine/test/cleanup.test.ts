@@ -1,9 +1,9 @@
 // The watch that clears this Mac of what iStack made (cleanup.ts), over real runs with real git and a
 // pretend `claude` and GitHub: what of a ticket goes once it is over, what stays and is asked about, and
 // that a failure, a second engine, a restart or a run that starts meanwhile does no harm.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,9 +12,9 @@ import {
   cleanupWorld,
   HOLDS,
   KEY,
-  lock,
   REFUSED,
 } from "../../test-support/cleanup-world.ts";
+import { lock } from "../../test-support/lock.ts";
 import type { GithubStatus, Ticket } from "../src/api.ts";
 import { CLOSED_MS, Cleanups } from "../src/conductor/cleanup.ts";
 
@@ -44,6 +44,15 @@ const setGithub = (github: GithubStatus) =>
     const { state, created_at, updated_at, ...facts } = store.ticket(KEY.repo, 7) as Ticket;
     store.upsert({ ...facts, github }, new Date());
   });
+/** Merged as by the user's own hand: its state goes there from wherever it is. */
+function merged7() {
+  x.read((store) => {
+    const approved = store.ticket(KEY.repo, 7)?.state === "approved";
+    store.setState(KEY.repo, 7, approved ? "awaiting_approval" : "needs_user", new Date());
+    store.setState(KEY.repo, 7, "in_review", new Date());
+  });
+  w.merged();
+}
 /** Closes the issue on GitHub, this long ago, and has the ticket synced. */
 function closed(ago = CLOSED_MS) {
   const closedAt = new Date(Date.now() - ago - 1000).toISOString();
@@ -73,6 +82,17 @@ describe("a ticket whose PR has merged", RUNS, () => {
     expect(before).toContain("refs/istack/saved/7-1");
   });
 
+  it("loses the temp files of its ended runs before that, which are of no more use", async () => {
+    await w.twoRuns();
+    const before = w.left();
+    await w.leaveMore();
+    await mkdir(w.logOf().replace(/log$/, "playbooks/one"), { recursive: true });
+    await writeFile(w.logOf().replace(/log$/, "playbooks/one/x.md"), "x\n");
+    expect(w.left().length).toBeGreaterThan(before.length + 4);
+    await look();
+    expect(w.left()).toEqual(before);
+  });
+
   it("takes nothing of another ticket's, or of the user's, with it", async () => {
     await w.twoRuns();
     const theirs = [
@@ -98,20 +118,139 @@ describe("a ticket whose PR has merged", RUNS, () => {
   });
 });
 
+/** Sets when something was last changed. */
+const agedBy = async (path: string, ms: number) => {
+  const at = new Date(Date.now() - ms);
+  await utimes(path, at, at);
+};
+
 describe("a ticket whose issue is closed", RUNS, () => {
   beforeEach(() => w.outOfMoney());
-  const saved = () => w.refs().includes("refs/istack/saved/7-1");
+  const REF = "refs/istack/saved/7-1";
+  const saved = () => w.refs().includes(REF);
+  const asked = () => x.read((store) => store.keptSaved(KEY));
+  const answer = (choice: "keep" | "delete", print = asked()?.print ?? "") =>
+    x.read((store) => store.answerSaved(KEY, print, choice));
+  const HELD = { what: "2 commits", print: expect.any(String), choice: null };
 
-  it("keeps all it has for a day, then it goes", async () => {
+  it("keeps all it has for a day, then only its saved work, which it asks about", async () => {
     await x.run("exit 1\n");
     closed(CLOSED_MS - 60_000);
+    const before = w.left();
     await look();
-    expect(saved()).toBe(true);
+    expect([w.left(), asked()]).toEqual([before, undefined]);
     closed();
     await look(); // GitHub was asked just now
-    expect(saved()).toBe(true);
+    expect(w.left()).toEqual(before);
     await newCleanups().look();
-    expect(w.left()).toEqual([]);
+    expect([w.left(), asked()]).toEqual([[REF], HELD]);
+    await look();
+    await newCleanups().look();
+    expect([w.left(), asked()]).toEqual([[REF], HELD]);
+  });
+
+  it("loses that work only on a yes to just that", async () => {
+    closed();
+    await look();
+    expect(answer("delete", "another print")).toBe(false);
+    expect(answer("delete")).toBe(true);
+    await look();
+    expect([w.left(), asked()]).toEqual([[], undefined]);
+    expect(x.read((store) => store.savedBy({ ...KEY, attempt: 1 }))).toBeUndefined();
+  });
+
+  it("keeps that work for good when the user says so, for a try after it is opened again", async () => {
+    closed();
+    await look();
+    expect(answer("keep")).toBe(true);
+    await look();
+    await newCleanups().look();
+    expect([saved(), asked()]).toEqual([true, { ...HELD, choice: "keep" }]);
+    expect(x.read((store) => store.savedBy({ ...KEY, attempt: 1 }))).toBeDefined();
+  });
+
+  it("asks nothing of work that GitHub has, or once it is opened again", async () => {
+    closed();
+    await look();
+    setGithub("open");
+    await look();
+    expect([saved(), asked()]).toEqual([true, undefined]);
+    execFileSync("git", ["-C", x.w.origin, "fetch", "-q", x.mirror, `${REF}:refs/heads/by-hand`]);
+    closed();
+    await look();
+    expect([w.left(), asked()]).toEqual([[], undefined]);
+  });
+
+  it("waits a whole day again when it was opened and closed again", async () => {
+    closed();
+    await look();
+    expect(existsSync(w.logOf())).toBe(false);
+    setGithub("open");
+    await look();
+    await writeFile(w.logOf(), "more\n");
+    closed(60_000);
+    await look();
+    expect(existsSync(w.logOf())).toBe(true);
+  });
+
+  it("isn't cleaned up over and over for a try the store doesn't know", async () => {
+    x.inMirror("update-ref", "refs/istack/saved/7-9", "refs/heads/main");
+    await writeFile(w.logOf(9), "x\n");
+    await w.cleanCopy(w.copyOf(9));
+    closed();
+    await look();
+    await look();
+    const calls = x.calls.length;
+    await look();
+    expect(x.calls.length).toBe(calls);
+    expect(w.left()).toEqual(["issue-7-9.log", "issue-7-9", REF, "refs/istack/saved/7-9"]);
+  });
+
+  it("keeps the work the user said to keep through a merge too", async () => {
+    closed();
+    await look();
+    answer("keep");
+    setGithub("open");
+    merged7();
+    await newCleanups().look();
+    expect([saved(), asked()?.choice]).toEqual([true, "keep"]);
+  });
+
+  it("asks no more about work that has gone, as when the mirror was deleted by hand", async () => {
+    closed();
+    await look();
+    expect(asked()).toEqual(HELD);
+    await rm(x.mirror, { recursive: true });
+    await look();
+    expect(asked()).toBeUndefined();
+  });
+
+  /** Puts the ticket in this state with no run or review of it going on. */
+  const setState = (state: string) => {
+    const db = new DatabaseSync(x.file("conductor.db"));
+    db.prepare("UPDATE tickets SET state = ? WHERE number = 7").run(state);
+    db.close();
+  };
+
+  it.each(["running", "in_review"])("isn't over while it is %s", async (state) => {
+    closed();
+    setState(state);
+    const before = w.left();
+    await look();
+    expect(w.left()).toEqual(before);
+    setState("new");
+    await look();
+    expect(w.left()).toEqual([REF]);
+  });
+
+  it("isn't over while a review of it goes on", async () => {
+    closed();
+    const review = { ...KEY, head: "abc", attempt: 1, pr: 12, adapter: "fake" };
+    const by = { owner_pid: process.pid, owner_started: "", started_at: new Date().toISOString() };
+    x.read((store) => store.startReview({ ...review, ...by }, 0));
+    const before = w.left();
+    await look();
+    expect(w.left()).toEqual(before);
   });
 
   it("isn't over when it was reopened, only lost its label, or GitHub can't be asked", async () => {
@@ -132,7 +271,7 @@ describe("a ticket whose issue is closed", RUNS, () => {
       if (args[1] === "view") throw new Error("GraphQL: Could not resolve to an issue");
     };
     await look();
-    expect(w.left()).toEqual([]);
+    expect([w.left(), asked()]).toEqual([[REF], HELD]);
   });
 
   it("keeps the log that its ticket still shows", async () => {
@@ -143,7 +282,7 @@ describe("a ticket whose issue is closed", RUNS, () => {
     expect(shown).toMatch(/issue-7-\d\.log$/);
     closed();
     await look();
-    expect(w.left()).toEqual([shown.split("/").at(-1)]);
+    expect(w.left()).toEqual([shown.split("/").at(-1), REF]);
     const calls = x.calls.length;
     await look();
     expect(x.calls.length).toBe(calls); // and nothing is left to ask GitHub about
@@ -163,7 +302,7 @@ describe("a ticket whose issue is closed", RUNS, () => {
 });
 
 describe("a copy that holds something nowhere else", RUNS, () => {
-  const one = { attempt: 1, what: HOLDS, choice: null };
+  const one = { attempt: 1, what: HOLDS, print: expect.any(String), choice: null };
   beforeEach(async () => {
     expect((await x.run(REFUSED)).outcome).toBe("failed");
     expect(existsSync(w.copyOf())).toBe(true);
@@ -187,7 +326,8 @@ describe("a copy that holds something nowhere else", RUNS, () => {
     await look();
     expect(w.kept()).toEqual([{ ...one, choice: "keep" }]);
     await rm(join(w.copyOf(), "more.txt"));
-    x.read((store) => store.askAboutCopy({ ...KEY, attempt: 1 }, "2 commits")); // as they answered
+    const held = { what: "2 commits", print: "another" };
+    x.read((store) => store.askAboutCopy({ ...KEY, attempt: 1 }, held)); // as they answered
     expect(w.kept()).toEqual([{ ...one, choice: "keep" }]);
     onGithub();
     await newCleanups().look();
@@ -202,16 +342,48 @@ describe("a copy that holds something nowhere else", RUNS, () => {
   });
 
   it("is asked about again when it isn't what the user gave up any more", async () => {
-    expect(w.answer("delete", "2 commits")).toBe(false); // what the window showed was out of date
+    expect(w.answer("delete", 1, "another")).toBe(false); // what the window showed was out of date
     w.answer("delete");
     await writeFile(join(w.copyOf(), "more.txt"), "more\n");
     await look();
     expect(existsSync(w.copyOf())).toBe(true);
     const what = "1 commit and 1 changed or new file (more.txt)";
     expect(w.kept()).toEqual([{ ...one, what }]);
-    w.answer("delete", what);
+    // The same words again, of another file with that name.
+    w.answer("delete");
+    await writeFile(join(w.copyOf(), "more.txt"), "less\n");
+    await look();
+    expect(w.kept()).toEqual([{ ...one, what }]);
+    w.answer("delete");
     await look();
     expect(existsSync(w.copyOf())).toBe(false);
+  });
+
+  it("isn't deleted for what the folder the store names holds: only its own counts", async () => {
+    const [moved, db] = [x.file("moved"), new DatabaseSync(x.file("conductor.db"))];
+    await w.cleanCopy(moved);
+    db.prepare("UPDATE attempts SET worktree = ?").run(moved);
+    db.exec("DELETE FROM left_copies");
+    db.close();
+    merged7();
+    await look();
+    expect(existsSync(join(w.copyOf(), "leak.txt"))).toBe(true);
+    expect(existsSync(moved)).toBe(true);
+  });
+
+  it("that couldn't be deleted is tried again as soon as the user answers of another", async () => {
+    expect((await x.run(REFUSED)).outcome).toBe("failed");
+    w.answer("delete");
+    const unlock = lock(join(w.copyOf(), ".git"));
+    await look();
+    expect(failure()).toMatch(/issue-7-1/);
+    const [half = ""] = readdirSync(dirname(w.copyOf())).filter((name) => /\.gone-/.test(name));
+    unlock(join(dirname(w.copyOf()), half, ".git"));
+    await look();
+    expect(readdirSync(dirname(w.copyOf()))).toContain(half); // not before the hour is over
+    w.answer("delete", 2);
+    await look();
+    expect(readdirSync(dirname(w.copyOf()))).toEqual([]);
   });
 
   it("goes by itself, unasked, once GitHub has it and its ticket is over", async () => {
@@ -229,7 +401,7 @@ describe("a copy that holds something nowhere else", RUNS, () => {
     merged7();
     await look();
     expect(w.refs()).toEqual([]);
-    x.read((store) => store.answerCopy({ ...KEY, attempt: 3 }, what, "delete"));
+    w.answer("delete", 3);
     await look();
     expect(existsSync(w.copyOf(3))).toBe(false);
   });
@@ -240,7 +412,7 @@ describe("a copy that holds something nowhere else", RUNS, () => {
     merged7();
     const unlock = lock(join(w.copyOf(), ".git"));
     await look();
-    const [gone = ""] = readdirSync(dirname(w.copyOf()));
+    const [gone = ""] = readdirSync(dirname(w.copyOf())).filter((name) => /\.gone-/.test(name));
     unlock(join(dirname(w.copyOf()), gone, ".git"));
     expect(failure()).toMatch(/^couldn't delete .*issue-7-1/);
     expect(existsSync(w.logOf())).toBe(false);
@@ -255,45 +427,37 @@ describe("a copy that holds something nowhere else", RUNS, () => {
   /** The user pushed what the copy holds themselves. */
   function onGithub() {
     execFileSync("git", ["-C", w.copyOf(), "push", "-q", x.w.origin, "HEAD:refs/heads/by-hand"]);
-    x.inMirror("fetch", "-q", x.w.origin, "+refs/heads/by-hand:refs/heads/by-hand");
-  }
-
-  /** Merged as by the user's own hand: its state goes there from wherever it is. */
-  function merged7() {
-    x.read((store) => {
-      store.setState(
-        KEY.repo,
-        7,
-        store.ticket(KEY.repo, 7)?.state === "approved" ? "awaiting_approval" : "needs_user",
-        new Date(),
-      );
-      store.setState(KEY.repo, 7, "in_review", new Date());
-    });
-    w.merged();
   }
 });
 
 describe("a copy an ended run left", RUNS, () => {
-  /** The copy of a run that ended well, back as if the engine had been killed before it deleted it. */
-  async function leftCopy(attempt = 1) {
-    execFileSync("git", ["clone", "-q", x.w.origin, w.copyOf(attempt)]);
-    execFileSync("git", ["-C", w.copyOf(attempt), "remote", "remove", "origin"]);
-    const config = join(w.copyOf(attempt), ".git/config");
-    await writeFile(config, "[core]\n\tbare = false\n");
-  }
+  it("is moved aside by a new run that comes to its path, when it holds something", async () => {
+    await mkdir(dirname(w.copyOf()), { recursive: true });
+    await w.cleanCopy(); // as if the engine had been killed before it deleted it
+    await writeFile(join(w.copyOf(), "plan.md"), "mine\n");
+    await x.run(REFUSED);
+    const said = await readFile(w.logOf(), "utf8");
+    const [, aside = ""] =
+      /holds 1 changed or new file \(plan\.md\)\. It is kept: (\S+)/.exec(said) ?? [];
+    expect(await readFile(join(aside, "plan.md"), "utf8")).toBe("mine\n");
+    expect(existsSync(join(w.copyOf(), "plan.md"))).toBe(false);
+    // The engine's own watch never takes it: "Clean up old leftovers" lists it.
+    merged7();
+    await look();
+    expect(existsSync(aside)).toBe(true);
+  });
 
   it("goes at once when it holds nothing, also while its ticket goes on", async () => {
     await w.twoRuns();
-    await leftCopy();
+    await w.cleanCopy();
     await look();
     expect(gone()).toBe(true);
   });
 
   it("stays, unasked, while GitHub can't be asked", async () => {
     await w.twoRuns();
-    await leftCopy();
-    await rm(x.mirror, { recursive: true });
-    x.github.fails = async () => Promise.reject(new Error("error connecting to api.github.com"));
+    await w.cleanCopy();
+    await w.offline();
     await look();
     expect(existsSync(w.copyOf())).toBe(true);
     expect(w.kept()).toEqual([]);
@@ -313,7 +477,7 @@ describe("a copy an ended run left", RUNS, () => {
 
   it("stays while its run goes on, whatever its ticket is", async () => {
     await w.twoRuns();
-    await leftCopy();
+    await w.cleanCopy();
     const db = new DatabaseSync(x.file("conductor.db"));
     db.exec("UPDATE attempts SET ended_at = NULL WHERE attempt = 1");
     db.close();
@@ -345,6 +509,42 @@ describe("a delete that fails", RUNS, () => {
     vi.spyOn(x.runner, "now").mockReturnValue(new Date(Date.now() + 61 * 60_000));
     await look();
     expect([existsSync(stuck), failure()]).toEqual([false, undefined]);
+  });
+});
+
+describe("the engine's own folders", RUNS, () => {
+  it("lose a check's throwaway repo that was left behind, once it is old", async () => {
+    await x.run("exit 1\n");
+    const [stale, fresh] = ["1", "2"].map((n) => x.file(`mirrors/.checking-${n.repeat(36)}`));
+    for (const dir of [stale, fresh]) await mkdir(join(dir ?? "", "objects"), { recursive: true });
+    await agedBy(stale ?? "", 61 * 60_000);
+    await look();
+    expect([stale, fresh].map((dir) => existsSync(dir ?? ""))).toEqual([false, true]);
+  });
+
+  it("lose saved work for real an hour after it went, but nothing that has just come in", async () => {
+    await w.twoRuns();
+    const commit = x.inMirror("rev-parse", "refs/istack/saved/7-1");
+    const has = (id: string) => {
+      const args = ["-C", x.mirror, "cat-file", "-e", id];
+      return spawnSync("git", args, { stdio: "ignore" }).status === 0;
+    };
+    w.merged();
+    await look();
+    expect(has(commit)).toBe(true);
+    for (const one of await readdir(join(x.mirror, "objects"), { recursive: true }))
+      await agedBy(join(x.mirror, "objects", one), 2 * 60 * 60_000);
+    await look();
+    expect(has(commit)).toBe(true); // the hour isn't over
+    // What a fetch that goes on just now brought in, and has yet to name.
+    await writeFile(x.file("new.txt"), "new\n");
+    const coming = x.inMirror("hash-object", "-w", x.file("new.txt"));
+    await agedBy(join(x.mirror, "istack-unnamed"), 61 * 60_000);
+    await newCleanups().look();
+    expect([has(commit), has(coming)]).toEqual([false, true]);
+    expect(has("refs/heads/main")).toBe(true);
+    expect(existsSync(join(x.mirror, "istack-unnamed"))).toBe(false); // and it isn't done again
+    expect(logged.mock.calls).toEqual([]);
   });
 });
 

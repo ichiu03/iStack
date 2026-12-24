@@ -14,12 +14,12 @@ export const copyNotes = (
     h(
       "div",
       {
-        key: `copy-${attempt}`,
+        key: `copy-${attempt ?? "saved"}`,
         class: `${note} left-copy`,
         "data-testid": IDS.copy,
-        "data-id": attempt,
+        "data-id": attempt ?? "saved",
       },
-      h("p", null, text, h("small", { class: "left-path" }, path)),
+      h("p", null, text, path !== null && h("small", { class: "left-path" }, path)),
       buttons.length > 0 &&
         h(
           "div",

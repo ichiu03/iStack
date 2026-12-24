@@ -12,14 +12,17 @@ describe.each(LOOKS)("in %s", (look) => {
   it("a ticket asks what becomes of its copy, with where that is and the two choices", () => {
     const view = sample("unsaved");
     const { by, press } = drawView(view);
-    const [first, second] = view.ticket?.copies ?? [];
+    const [first, second, saved] = view.ticket?.copies ?? [];
     expect(by(IDS.copy).map(words)).toEqual([
       `${first?.text}${first?.path}Keep itDelete it`,
       `${second?.text}${second?.path}`,
+      `${saved?.text}Keep itDelete it`,
     ]);
     expect(by(IDS.copyChoice).flatMap(press)).toEqual([
       { do: "copy", attempt: 1, choice: "keep" },
       { do: "copy", attempt: 1, choice: "delete" },
+      { do: "copy", attempt: null, choice: "keep" },
+      { do: "copy", attempt: null, choice: "delete" },
     ]);
     expect(by(IDS.notDeleted).map(words)).toEqual([view.ticket?.notDeleted]);
     expect(drawView(sample("waiting")).by(IDS.copy)).toEqual([]);
@@ -32,7 +35,7 @@ describe.each(LOOKS)("in %s", (look) => {
     const off = drawView(view)
       .by(IDS.copyChoice)
       .map(({ props }) => props.disabled);
-    expect(off).toEqual([true, true]);
+    expect(off).toEqual([true, true, true, true]);
   });
 
   it("the settings offer to clean up, and list nothing before that", () => {

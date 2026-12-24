@@ -4,6 +4,7 @@ import type {
   AgainView,
   BoardRun,
   BoardTicket,
+  GithubStatus,
   LastLookView,
   LastTry,
   ReviewsState,
@@ -325,8 +326,14 @@ function inReview(ticket: BoardTicket, state: State): Said {
   });
 }
 
+const GONE: Partial<Record<GithubStatus, string>> = {
+  ...{ closed: "Its issue is closed", gone: "Its issue was deleted" },
+  unlabelled: "Its issue is no longer for iStack",
+};
+
 const STANDS: Record<TicketState, (ticket: BoardTicket, state: State, now: number) => Said> = {
-  new: () => said("New"), // never on the board
+  // Only on the board for what it asks about its work, once its issue is no longer open work.
+  new: ({ github }) => said(GONE[github] ?? "New"),
   awaiting_approval: waiting,
   needs_user: stopped,
   approved,

@@ -31,6 +31,9 @@ export interface Known {
 const pick = (what: string, why: string): CatchUpPick => ({ pick: what, why });
 const none = (why: string): CatchUpPick => ({ pick: null, why });
 
+/** The pick for work that is only on this Mac. */
+export const COPY = none("Only you know whether that work is still worth anything.");
+
 /** The pick for a finished PR nothing speaks against. */
 export const MERGE = "Merge it.";
 const NOT_YET = "Don't merge it yet.";
@@ -348,11 +351,12 @@ const TODO: Record<CatchUpWaiting["for"] | "again" | "unproven" | "problem", str
   label: "Look at the test changes, then add the tests-approved label on GitHub.",
   resume: "Resume the automatic reviews.",
   sent_back: "Say what to change, or put it back in line.",
+  copy: "Keep that work, or delete it for good.",
 };
 
 /** The same for a ticket of that status on GitHub: one that isn't open work can't be gone on with. */
 export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
-  if (github === "open" || what === "check" || what === "label") return TODO[what];
+  if (github === "open" || ["check", "label", "copy"].includes(what)) return TODO[what];
   const reopen = REOPEN[github];
   return reopen ? `Leave it, or ${reopen} to go on with it.` : "Leave it.";
 }
@@ -369,6 +373,7 @@ export const WHAT: Record<CatchUpWaiting["for"] | "again" | "saved" | "fix" | "p
   label: "It is finished, but it changes existing tests, which only you may approve.",
   resume: "It is built, but its review waits until you resume automatic reviews.",
   sent_back: "You sent it back, and it waits for you to say what to change.",
+  copy: "Some of its work is only on this Mac, and waits for you to keep or delete it.",
 };
 
 /**
@@ -377,7 +382,7 @@ export const WHAT: Record<CatchUpWaiting["for"] | "again" | "saved" | "fix" | "p
  * put aside.
  */
 const URGENT: Record<CatchUpWaiting["for"], number> = {
-  ...{ resume: 0, check: 1, label: 1, stopped: 2, yes: 4, sent_back: 5 },
+  ...{ resume: 0, check: 1, label: 1, stopped: 2, yes: 4, sent_back: 5, copy: 6 },
 };
 const RISK = ["high", "medium", "low"];
 /** No label ranks as the riskiest: nobody has weighed it. */

@@ -2,38 +2,34 @@
 // this finds nothing, so it is tried with every way work can be left in one, and with what an agent
 // could do to its git folder to hide work or to have the engine run something.
 import { existsSync } from "node:fs";
-import { mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { commitFiles, gitIn, type RunClone, runClone } from "../../test-support/run-clone.ts";
 import { harvest, pushIncoming, saveWork } from "../src/conductor/isolation.ts";
-import { unsavedIn } from "../src/conductor/unsaved.ts";
-import type { Gh } from "../src/gh.ts";
+import { makeRoom, unsavedIn, unsavedInMirror } from "../src/conductor/unsaved.ts";
 
 const HEAVY = { timeout: 30_000 };
 let run: RunClone;
 let mirrorsDir: string;
-/** The commits GitHub has, besides its branches; or why it can't be asked. */
-let github: Set<string> | Error;
-let asked: string[];
+/** The ticket's pull request. */
+const PR = 12;
 
 beforeEach(async () => {
   run = await runClone("owner/repo", "istack/7/claude-code/1");
   mirrorsDir = join(run.dir, "mirrors");
-  github = new Set();
-  asked = [];
 }, 30_000);
 afterEach(() => run.close());
 
-const gh: Gh = async (args) => {
-  const commit = args[1]?.split("/").at(-1) ?? "";
-  asked.push(commit);
-  if (github instanceof Error) throw github;
-  if (!github.has(commit)) throw new Error("gh: No commit found for SHA (HTTP 422)");
-  return `${commit}\n`;
-};
-const look = (saved = false) =>
-  unsavedIn({ places: { mirrorsDir }, attempt: run.attempt, env: process.env, gh, saved });
+const places = () => ({ mirrorsDir, remote: () => run.origin });
+const held = (saved = false) =>
+  unsavedIn({ places: places(), attempt: run.attempt, env: process.env, prs: [PR], saved });
+const look = async (saved = false) => (await held(saved))?.what ?? null;
+/** What names exactly that: a yes is only to this. */
+const print = async () => (await held())?.print ?? null;
+/** Has GitHub have a commit of the copy, under this ref only. */
+const onGithub = (commit: string, ref: string) =>
+  gitIn(run.origin, "fetch", "-q", run.clone.dir, `+${commit}:${ref}`);
 const put = (name: string, text = "new\n") => writeFile(join(run.clone.dir, name), text);
 const git = (...args: string[]) => gitIn(run.clone.dir, ...args);
 
@@ -49,7 +45,6 @@ describe("a copy", HEAVY, () => {
     await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
     await push();
     expect(await look()).toBeNull();
-    expect(asked).toEqual([]);
     await rm(run.clone.dir, { recursive: true });
     expect(await look()).toBeNull();
     expect((await readdir(mirrorsDir)).filter((name) => name.startsWith("."))).toEqual([]);
@@ -63,10 +58,23 @@ describe("a copy", HEAVY, () => {
     git("switch", "-q", run.attempt.branch);
     expect(await look()).toBe("2 commits");
     // Merged by squashing, its branch deleted: GitHub still has the pull request's commits.
-    github = new Set([tip]);
+    onGithub(tip, `refs/pull/${PR}/head`);
     expect(await look()).toBe("1 commit");
-    github = new Set([tip, other]);
+    onGithub(other, "refs/heads/by-hand");
     expect(await look()).toBeNull();
+  });
+
+  it("holds commits whose branch was deleted on GitHub, though the mirror still has it", async () => {
+    const tip = await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
+    await push();
+    gitIn(run.clone.mirror, "fetch", "-q", run.origin, "+refs/heads/*:refs/heads/*");
+    expect(await look()).toBeNull();
+    gitIn(run.origin, "update-ref", "-d", `refs/heads/${run.attempt.branch}`);
+    expect(gitIn(run.clone.mirror, "rev-parse", `refs/heads/${run.attempt.branch}`)).toBe(tip);
+    expect(await look()).toBe("1 commit");
+    // Nor does it count that some other pull request had it: only the ticket's own are looked at.
+    onGithub(tip, `refs/pull/${PR + 1}/head`);
+    expect(await look()).toBe("1 commit");
   });
 
   it("holds commits on no branch, and work that was stashed", async () => {
@@ -74,22 +82,41 @@ describe("a copy", HEAVY, () => {
     await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
     expect(await look()).toBe("1 commit");
     git("switch", "-q", run.attempt.branch);
-    expect(await look()).toBeNull(); // left behind by the agent itself, on nothing
-    await put("README.md", "changed\n");
-    git("stash", "-u");
-    expect(await look()).toMatch(/^\d commits$/);
+    expect(await look()).toBe("1 commit"); // only git's own log of where HEAD was names it now
+    await push();
+    for (const text of ["one\n", "two\n"]) {
+      await put("README.md", text);
+      git("stash", "-u");
+    }
+    expect(await look()).toBe("1 commit and 2 stashes");
+    git("stash", "drop", "-q");
+    git("stash", "drop", "-q");
+    git("reflog", "expire", "--expire=now", "--all");
+    expect(await look()).toBeNull(); // nothing in it names any of them
   });
 
-  it("holds changed, deleted, staged and new files, but none that the repo ignores", async () => {
+  it("holds commits a reset, a rebase or a deleted branch left only in git's history", async () => {
+    await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
+    git("reset", "-q", "--hard", "HEAD~1");
+    expect(await look()).toBe("1 commit");
+    git("worktree", "add", "-q", "--detach", join(run.dir, "beside"));
+    await commitFiles(join(run.dir, "beside"), [["b.md", "b\n"]]);
+    gitIn(join(run.dir, "beside"), "reset", "-q", "--hard", "HEAD~1");
+    expect(await look()).toBe("2 commits");
+  });
+
+  it("holds changed, deleted, staged and new files, but none that is made again", async () => {
     await commitFiles(run.clone.dir, [
-      [".gitignore", "build/\n*.log\n"],
+      [".gitignore", "build/\n*.log\n.env\nresults/\n.next/\n*.tsbuildinfo\n"],
       ["a.md", "a\n"],
       ["b.md", "b\n"],
     ]);
     await push();
     await mkdir(join(run.clone.dir, "build"));
     await mkdir(join(run.clone.dir, "node_modules/x"), { recursive: true });
-    for (const name of ["build/out.js", "x.log", "node_modules/x/index.js"]) await put(name);
+    await mkdir(join(run.clone.dir, "app/.next"), { recursive: true });
+    const again = ["build/out.js", "a.tsbuildinfo", "node_modules/x/index.js", "app/.next/x.js"];
+    for (const name of again) await put(name);
     expect(await look()).toBeNull();
     await put("a.md", "changed\n");
     expect(await look()).toBe("1 changed or new file (a.md)");
@@ -104,13 +131,65 @@ describe("a copy", HEAVY, () => {
     expect(await look()).toBe("1 changed or new file (new.md)"); // only in git's index now
   });
 
-  it("holds a repository made inside it, and a file that an ignore list of its own would hide", async () => {
-    await mkdir(join(run.clone.dir, "inner"));
-    git("init", "-q", "inner");
-    await put("inner/work.md");
-    await put(".gitignore", "secret-plan.md\n");
-    await put("secret-plan.md");
-    expect(await look()).toBe("2 changed or new files (.gitignore, inner/)");
+  it("holds files made by hand that the repo ignores, wherever they are", async () => {
+    await commitFiles(run.clone.dir, [
+      [".gitignore", ".env\nresults/\nbuild/\n"],
+      ["app/a.md", "a\n"],
+    ]);
+    await push();
+    await mkdir(join(run.clone.dir, "results/node_modules"), { recursive: true });
+    for (const name of [".env", "app/.env", "results/one.csv", "results/node_modules/x"])
+      await put(name);
+    expect(await look()).toBe("3 changed or new files (.env, app/.env, results/one.csv)");
+    // Nor can an ignore list of its own hide one.
+    await put(".git/info/exclude", "plan.md\n");
+    await put("plan.md");
+    expect(await look()).toMatch(/^4 changed .* and 1 more\)$/);
+  });
+
+  it("holds a repository made inside it, also one the repo ignores or in a folder of new files", async () => {
+    await commitFiles(run.clone.dir, [[".gitignore", "build/\n"]]);
+    await push();
+    for (const name of ["inner", "build/deep/one"]) {
+      await mkdir(join(run.clone.dir, name), { recursive: true });
+      git("init", "-q", name);
+      await put(`${name}/work.md`);
+    }
+    expect(await look()).toBe("2 other repositories (build/deep/one, inner)");
+    const before = await print();
+    await put("inner/work.md", "more\n");
+    expect(await print()).not.toBe(before);
+    // One that a package came with is made again with it.
+    for (const name of ["inner", "build"]) await rm(join(run.clone.dir, name), { recursive: true });
+    await mkdir(join(run.clone.dir, "node_modules/x"), { recursive: true });
+    git("init", "-q", "node_modules/x");
+    expect(await look()).toBeNull();
+  });
+
+  it("has another print as soon as anything it holds is another, in the same words", async () => {
+    await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
+    await put("a.md", "one\n");
+    await mkdir(join(run.clone.dir, "notes"));
+    await put("notes/x.md");
+    const what = "1 commit and 2 changed or new files (a.md, notes/x.md)";
+    const first = await held();
+    expect(first?.what).toBe(what);
+    expect(await held()).toEqual(first);
+    const seen = new Set([first?.print]);
+    const changes: (() => Promise<unknown>)[] = [
+      () => put("a.md", "two\n"), // as long as it was
+      () => put("notes/x.md", "NEW\n"),
+      async () => git("commit", "-q", "--amend", "-m", "Another title"),
+      () => rm(join(run.clone.dir, "a.md")),
+      () => symlink("/etc/hostname", join(run.clone.dir, "a.md")),
+    ];
+    for (const change of changes) {
+      await change();
+      const now = await held();
+      expect(now?.what).toMatch(/^\d commits? and 2 changed or new files \(a\.md, notes\/x\.md\)$/);
+      expect(seen).not.toContain(now?.print);
+      seen.add(now?.print);
+    }
   });
 
   it("is safe to delete with its work saved in the mirror, while that stays", async () => {
@@ -126,16 +205,17 @@ describe("a copy", HEAVY, () => {
 
   it("isn't judged while GitHub can't be asked: that throws, so it stays", async () => {
     await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
-    github = new Error("error connecting to api.github.com");
-    await expect(look()).rejects.toThrow("error connecting");
+    await rename(run.origin, `${run.origin}.away`);
+    await expect(look()).rejects.toThrow(/fetch/);
+    await rename(`${run.origin}.away`, run.origin);
+    expect(await look()).toBe("1 commit");
   });
 
   it("goes without its mirror too: then only GitHub can say", async () => {
-    const tip = git("rev-parse", "HEAD");
     await rm(mirrorsDir, { recursive: true });
-    expect(await look()).toMatch(/^\d+ commits?$/);
-    github = new Set([tip]);
     expect(await look()).toBeNull();
+    await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
+    expect(await look()).toBe("1 commit");
   });
 
   it("shows a file's name as plain text", async () => {
@@ -154,6 +234,10 @@ describe("a copy an agent tampered with", HEAVY, () => {
     await writeFile(inGit("config"), config);
     expect(await look()).toBe(odd("its git settings were changed"));
     expect(existsSync(ran)).toBe(false);
+    const before = await print();
+    expect(await print()).toBe(before);
+    await put("README.md", "changed\n");
+    expect(await print()).not.toBe(before);
   });
 
   it("is kept when its git folder is gone, a link, or points elsewhere", async () => {
@@ -181,5 +265,58 @@ describe("a copy an agent tampered with", HEAVY, () => {
     await rm(run.clone.dir, { recursive: true });
     await symlink(run.machine, run.clone.dir);
     expect(await look()).toBeNull();
+  });
+});
+
+describe("the work a ticket's tries saved", HEAVY, () => {
+  const saved = () =>
+    unsavedInMirror({ places: places(), attempt: run.attempt, env: process.env, prs: [PR] });
+
+  it("is only in the mirror until GitHub has it", async () => {
+    expect(await saved()).toBeNull();
+    await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
+    await put("rest.md");
+    await saveWork(run.clone, run.attempt, process.env);
+    const first = await saved();
+    expect(first?.what).toBe("2 commits");
+    expect(await saved()).toEqual(first);
+    const ref = "refs/istack/saved/7-1";
+    gitIn(run.origin, "fetch", "-q", run.clone.mirror, `+${ref}:refs/pull/${PR}/head`);
+    expect(await saved()).toBeNull();
+  });
+});
+
+describe("what is at a new run's path", HEAVY, () => {
+  const room = () =>
+    makeRoom(
+      { ...places(), workDir: join(run.dir, "work") },
+      { ...run.attempt, fix_pr: null },
+      process.env,
+    );
+  const names = () => readdir(join(run.dir, "work"));
+
+  it("goes when it holds nothing, or is a link", async () => {
+    expect(await room()).toBeNull();
+    expect(await names()).toEqual([]);
+    expect(await room()).toBeNull();
+    await symlink(run.machine, run.clone.dir);
+    expect(await room()).toBeNull();
+    expect(await names()).toEqual([]);
+    expect(existsSync(run.machine)).toBe(true);
+  });
+
+  it("is moved aside, whole, when it holds something, or iStack can't tell", async () => {
+    await put("plan.md");
+    expect(await room()).toMatch(
+      /holds 1 changed or new file \(plan\.md\)\. It is kept: \/.*\/run\./,
+    );
+    const [kept = ""] = await names();
+    expect(kept).toMatch(/^run\.kept-[0-9a-f-]{36}$/);
+    expect(existsSync(join(run.dir, "work", kept, "plan.md"))).toBe(true);
+    await rename(join(run.dir, "work", kept), run.clone.dir);
+    await rm(join(run.clone.dir, "plan.md"));
+    await rename(run.origin, `${run.origin}.away`);
+    expect(await room()).toMatch(/holds what iStack couldn't check/);
+    expect(await names()).toHaveLength(1);
   });
 });

@@ -54,7 +54,7 @@ for (const look of LOOKS) {
       await s.by(IDS.openSettings).click();
       await s.by(IDS.findLeftovers).click();
       const mine = s.by(IDS.leftover).filter({ hasText: kept });
-      await expect(mine).toContainText("Not on GitHub: 2 commits", WITHIN);
+      await expect(mine).toContainText("You chose to keep it. Not on GitHub: 2 commits", WITHIN);
       await s.by(IDS.findLeftovers).scrollIntoViewIfNeeded();
       await readable(s, "leftovers");
       await mine.locator(s.by(IDS.leftoverTick)).check();

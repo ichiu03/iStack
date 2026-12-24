@@ -84,10 +84,10 @@ export interface IstackBridge extends AlfredBridge {
   dispatch(key: TicketKey): Promise<void>;
   /** Stops the run going on a ticket; answers once that has ended, which can take a while. */
   stop(key: TicketKey): Promise<RoutedTicket>;
-  /** The user's word on a copy that holds work which is nowhere else, `holds` as the board said it. */
+  /** The user's word on work which is nowhere else, a run's copy or what was saved, by its `print` (CopyQuestion). */
   answerCopy(
     key: TicketKey,
-    answer: { attempt: number; holds: string; choice: "keep" | "delete" },
+    answer: { attempt: number | null; print: string; choice: "keep" | "delete" },
   ): Promise<RoutedTicket>;
   /** What iStack left on this Mac, which can take a while to find. */
   leftovers(): Promise<Leftovers>;

@@ -37,10 +37,10 @@ process calls the engine.
   `brief.ts` (the worker's brief), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
-  made safe to show), `delete.ts` (the one way a copy is deleted), `unsaved.ts` (what a copy holds that
-  isn't on GitHub), `cleanup.ts` (`Cleanups`: the watch that deletes what a finished ticket left),
-  `traces.ts` (where its runs' things are), `cleanup-rows.ts` (its `left_copies` and `cleanup_failures`
-  tables), `leftovers.ts` ("Clean up old leftovers"), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
+  made safe to show), `delete.ts` with its child `delete-child.ts` (the one way a copy is deleted),
+  `unsaved.ts` with `fingerprint.ts` (what a copy holds that isn't on GitHub), `cleanup.ts` (`Cleanups`: the watch that deletes what a finished ticket left),
+  `traces.ts` (where its runs' things are), `cleanup-rows.ts` (its `left_copies`, `left_saved` and
+  `cleanup_failures` tables), `leftovers.ts` ("Clean up old leftovers"), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
   part on the two pstack skills every run follows), `public-text.ts` (a PR's text made public),
   `decision-log.ts` (a run's decision log: taken, checked and read), `decision-rows.ts` (its
   `decision_logs` table), `reviews.ts` (`Reviews`: the watch that has each in-review PR
@@ -1397,40 +1397,65 @@ even a line nothing reads now, like the `effort=` an older version saved.
   `Starts`): an open run, and a run whose end was recorded but whose ticket hadn't moved.
 
 ## Cleaning up
-- What a ticket's runs made on this Mac goes by itself once it is over (`Cleanups`, every 30 s in every
-  engine): merged, or its issue closed for a day (so a slip can be undone) or deleted, with no run or
-  review going on. A closed issue is asked of GitHub (`gh issue view`, once an hour), as one that only lost
-  its label looks the same in the store; while GitHub can't say, nothing goes. That is the clones, both temp
-  folders and the playbooks, a quarantine or incoming ref a stopped engine left, the work saved in the
-  mirror, and the logs but the one its ticket still shows. The objects of saved work stay in the mirror,
-  named by nothing (`gc.auto=0`). `Starts` deletes the conversation.
-- A clone goes only when `unsavedIn` (`unsaved.ts`) finds nothing in it that is nowhere else: a commit on any
-  ref, or on none, that GitHub doesn't have (`gh api repos/<repo>/commits/<sha>`, asked of the tips), a
-  changed, staged or deleted file, or an untracked one that isn't ignored. As a run ends, work saved in the
-  mirror counts as kept; once a ticket is over it doesn't, as that goes too. It reads the clone through a
-  throwaway repo, with none of its config, hooks or filters. When it can't tell, the clone stays.
+The rule: when iStack can't tell whether something would be missed, it keeps it and asks.
+- The watch (`Cleanups`, every 30 s in every engine) deletes, of every ended run the store knows, its temp
+  files: both temp folders, the playbooks, a quarantine or incoming ref a stopped engine left. Its clone goes
+  too, when it holds nothing.
+- Once a ticket is over, its logs go too (but the one its ticket still shows), and its saved work. Over is:
+  merged; or its issue closed for a day (so a slip can be undone) or deleted; with no run or review going on.
+  A closed issue is asked of GitHub (`gh issue view`) each time there is something to delete, right before
+  that; only a "not yet" is remembered, for an hour. While GitHub can't say, nothing goes. `Starts` deletes
+  the conversation.
+- After a merge the saved work goes unasked. After a close without one it may be the only copy, so what of it
+  GitHub doesn't have is a question on the ticket (`left_saved`). Its refs go first; an hour later `git gc`
+  frees the room, under the mirror's lock (`pruneMirror`). The hour spares what a fetch or push has just
+  brought in and not named yet. A file in the mirror, `istack-unnamed`, says when, so a restart loses nothing.
+- A clone goes only when `unsavedIn` (`unsaved.ts`) finds nothing in it that is nowhere else:
+  - a commit GitHub doesn't have: on any ref, on none, or only in git's own logs (a reset, an amend, a deleted
+    branch); a stash, also one under another. GitHub is what a fetch into a throwaway repo gets right then: its
+    branches, and `refs/pull/<n>/*` of the ticket's own pull requests, which outlive their branches. The
+    mirror's branches count for nothing, as one may have been deleted on GitHub since.
+  - a changed, staged, deleted or new file, and an ignored one, unless its folder or name is one that an
+    install, a build or a test run makes again (`MADE_AGAIN`).
+  - another repository inside it, outside `node_modules`, whatever that holds.
+  - As a run ends, work saved in the mirror counts as kept; once that goes too, it doesn't. The clone is read
+    through a throwaway repo, with none of its config, hooks or filters. What can't be read counts as work.
+    When GitHub can't be reached, the clone stays, unasked, for ten minutes.
 - One that holds something is a question on its ticket (`left_copies`, `BoardTicket.copies`,
-  `POST /conductor/copy`): what it holds in plain words, where it is, Keep or Delete. The answer is of what was
-  shown: another holding is refused (409), and a clone that changed after the yes is asked about again. One
-  that is kept is never asked about again. The question is asked once, not at each look.
-- Every delete of a copy goes through `delete.ts`: the folder it is in is followed to where it really is and
-  has to be inside iStack's own; a link is removed as a link. A clone is renamed to `.gone-<name>-<uuid>`
-  first, so half of one is never taken for a whole one, and the rest of it goes at the next look. The
-  deleting is `/bin/rm`'s, in a child: the packaged engine is Electron's Node, which reads an `.asar` as a
-  folder, so its own `rm` never gets rid of one, and `process.noAsar` would stop the engine reading its own
-  files (`delete.test.ts` runs it under the real Electron).
+  `POST /conductor/copy`): what it holds in plain words, where it is, Keep or Delete. With the question goes a
+  `print`, a hash of the commits' ids and of each file's path, size and content. A yes is only to that: another
+  print is refused (409), and a clone that changed after the yes is asked about again. One that is kept is
+  never asked about again. The question is asked once, not at each look.
+- A ticket whose issue closed while it waited is `new` again and off the board, but not while it asks
+  something; and the report of what the user missed counts the question (`copy`).
+- Every delete of a copy goes through `delete.ts`. The folder it is in is followed to where it really is and
+  has to be inside iStack's own; a link is removed as a link. A folder is first renamed to
+  `<name>.gone-<uuid>`, out of reach of what still writes there by its path; half of one is so never taken for
+  a whole one, and the rest of it goes at the next look. A child process (`delete-child.ts`) then deletes it:
+  it goes into each folder and checks that it is where it meant to be, and names files only from there, so a
+  folder swapped for a link is never followed. With another disk mounted anywhere inside, nothing is deleted
+  and the name is put back. The packaged engine is Electron's Node, whose own `rm` takes an `.asar` file for a
+  folder and fails on it; the child takes for a folder only what `readdir` lists as one (`delete.test.ts` runs
+  it under the real Electron).
+- A new run never deletes what is at its clone's path unchecked (`makeRoom`): what holds something, or can't be
+  checked, is moved to `<name>.kept-<uuid>`, the run's log says so, and only "Clean up old leftovers" lists it.
 - A delete that fails doesn't stop the rest. Its ticket says why (`cleanup_failures`, `not_deleted`), and it
-  is tried again an hour later. Merged tickets with something to tell are on the board beyond the last 50.
+  is tried again an hour later, or as soon as the user answers something on that ticket. Merged tickets with
+  something to tell are on the board beyond the last 50.
 - Try-it copies (`try/owner.ts`): `try-<uuid>`, with the pid and start time of the command that owns it in
   `owner.json`. The watch deletes one whose command is gone, or that never said whose it is for an hour,
   as the command itself does (`removeTry`): it first ends what the copy left running, and with a program it
-  can't end the copy stays, for the next hour's look.
+  can't end the copy stays, for the next hour's look. A command counts as gone only when its pid is free, or is
+  a process that `ps` says started at another time; `ps` failing, or a time in another language, means used
+  (`ownerRuns`, which the runs, reviews and Alfred go by too).
 - "Clean up old leftovers" (`leftovers.ts`, the settings, `GET`/`POST /leftovers`) goes by the steps of
   pstack's `worktree-cleanup.md`: list with sizes, delete the clean ones, the others only with a yes to each.
   Its script, `scripts/worktree-audit.sh`, isn't in `vendor/pstack/`, and reads the user's own worktrees, so
-  this is iStack's own look at its own folders. An id is made of the path and what it holds, and each is
-  looked at again before it goes: what changed since the list stays. It has nothing of an open run, of a run
-  another store may know that is newer than a day, or outside iStack's folders. A Mac's simulators are
+  this is iStack's own look at its own folders: copies, try-it copies, and temp folders of reviews and checks.
+  A copy is judged by the folder that would go, never by the one the store names. One the user keeps is listed
+  as kept and needs a tick, whatever it holds. An id is made of the path and the print of what it holds, and
+  each is looked at again before it goes: what changed since the list stays. It has nothing of an open run, of a
+  run another store may know that is newer than a day, or outside iStack's folders. A Mac's simulators are
   listed (`xcrun simctl`), never deleted.
 
 ## Reviewer

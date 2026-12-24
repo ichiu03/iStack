@@ -1,34 +1,46 @@
-// What a run's copy holds that is nowhere else: commits, stashed work, changed files and new ones that
-// the repo doesn't ignore. Asked before a copy is deleted, so nothing goes that only it had. An agent
-// wrote the copy, so it is read as harvest and saveWork (isolation.ts) read one: git never runs in it or
-// with its config, only from a throwaway repo, after its git folder is checked. See
-// docs/architecture.md, "Cleaning up".
+// What a run's copy holds that is nowhere else: commits, on a branch or only in git's history of what was
+// checked out, stashes, changed and new files, ones the repo ignores but nothing makes again, and
+// repositories inside it. Asked before a copy is deleted, so nothing goes that only it had: what can't be
+// told counts as something. An agent wrote the copy, so it is read as harvest and saveWork (isolation.ts)
+// read one: git never runs in it or with its config, only from a throwaway repo, after its git folder is
+// checked. See docs/architecture.md, "Cleaning up".
 import { randomUUID } from "node:crypto";
-import { copyFile, lstat, mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { appendFile, copyFile, lstat, mkdir, readdir, rename } from "node:fs/promises";
+import { basename, join } from "node:path";
 import type { Attempt } from "../api.ts";
-import type { Gh } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { remove } from "./delete.ts";
+import { filesBelow, marksOf, printOf } from "./fingerprint.ts";
 import {
   besideMirror,
   checkGitFiles,
   fetchFrom,
+  fetchGithub,
   git,
   gitBytes,
   hardened,
   type IsolationPlaces,
+  innerRepos,
   mirrorOf,
   readOutboxFile,
   SAFE,
   savedRef,
 } from "./isolation.ts";
 
+/** Something that is nowhere else, which stays until the user says what becomes of it. */
+export interface Held {
+  /** What it is, in words for the user. */
+  what: string;
+  /** Names exactly what it is, down to each file's bytes: another print is another thing to ask about. */
+  print: string;
+}
+
 export interface CopyCheck {
-  places: Pick<IsolationPlaces, "mirrorsDir">;
+  places: Pick<IsolationPlaces, "mirrorsDir" | "remote">;
   attempt: Pick<Attempt, "repo" | "number" | "attempt" | "worktree">;
+  /** Its ticket's pull requests: GitHub keeps what was in them. */
+  prs: number[];
   env: NodeJS.ProcessEnv;
-  gh: Gh;
   /** Its ticket's saved work (savedRef) stays, so what is in it isn't only in the copy. */
   saved: boolean;
   /** An agent may have worked in it; else one git hadn't finished making holds nothing. */
@@ -42,6 +54,24 @@ export const CHECKING = /^\.checking-[0-9a-f-]{36}$/;
 /** What a clone's git config holds as git and isolatedClone make it. With anything else, it isn't read. */
 const OWN_CONFIG =
   /^(?:\[core\]|\t(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|hookspath) = [\w/]+|)$/i;
+
+/** Folders that an install, a build or a test run makes again, when the repo ignores them. */
+const MADE_AGAIN = new Set([
+  ...["node_modules", ".pnpm-store", ".venv", "venv", "Pods"],
+  ...["dist", "build", "out", "target", ".next", ".nuxt", ".svelte-kit", ".vite", "DerivedData"],
+  ...[".cache", ".parcel-cache", ".turbo", ".gradle", "__pycache__"],
+  ...[".pytest_cache", ".mypy_cache", ".ruff_cache"],
+  ...["coverage", "test-results", "playwright-report"],
+]);
+/** And files. */
+const FILE_MADE_AGAIN = /^(?:\.DS_Store|\.eslintcache|.+\.tsbuildinfo|.+\.pyc)$/;
+
+const isMadeAgain = (path: string) => {
+  const folders = path.split("/");
+  const file = folders.pop() ?? ""; // "" for a folder, as git lists one
+  return folders.some((one) => MADE_AGAIN.has(one)) || FILE_MADE_AGAIN.test(file);
+};
+const isPackages = (path: string) => basename(path) === "node_modules";
 
 /** The copy isn't as git and iStack left it: why what is in it can't be told. */
 class Odd extends Error {}
@@ -58,139 +88,255 @@ async function checkFolder(gitDir: string): Promise<void> {
   });
 }
 
-/** Whether GitHub has this commit of the repo. Throws when it can't be asked. */
-async function isOnGithub(gh: Gh, repo: string, commit: string): Promise<boolean> {
-  try {
-    const said = await gh(["api", `repos/${repo}/commits/${commit}`, "--jq", ".sha"]);
-    return said.trim() === commit;
-  } catch (error) {
-    if (/HTTP 404|HTTP 422|No commit found/i.test((error as Error).message)) return false;
-    throw error;
-  }
-}
-
 const lines = (text: string) => text.split("\n").filter(Boolean);
 const names = (text: string) => text.split("\0").filter(Boolean);
+const HISTORY_LIMIT = 16 * 1024 * 1024;
 
-/** One look at a copy, from the throwaway repo at `dir`. */
-class Look {
-  readonly #check: CopyCheck;
-  readonly #dir: string;
-  readonly #mirror: string;
-  readonly #ms: number;
+/** The commits one of git's logs of a ref names (`<old> <new> …`). */
+async function commitsIn(log: string): Promise<string[]> {
+  const text = await readOutboxFile(log, HISTORY_LIMIT).catch(() => {
+    throw new Odd("its history can't be read");
+  });
+  return lines(text ?? "")
+    .flatMap((line) => line.split(" ", 2))
+    .filter((one) => /[1-9a-f]/.test(one));
+}
 
-  constructor(check: CopyCheck, dir: string) {
-    this.#check = check;
-    this.#dir = dir;
-    this.#mirror = mirrorOf(check.places as IsolationPlaces, check.attempt.repo);
-    this.#ms = check.timeoutMs ?? 120_000;
+/** What the copy's own git has: tips of commits, and stashes. */
+interface Own {
+  tips: string[];
+  stashes: string[];
+}
+
+/** A throwaway repo that reads the mirror's objects, and has what GitHub has now. */
+class Aside {
+  readonly dir: string;
+  readonly mirror: string;
+  readonly check: Omit<CopyCheck, "attempt"> & { attempt: Pick<Attempt, "repo" | "number"> };
+  readonly ms: number;
+
+  constructor(check: Aside["check"], dir: string) {
+    this.check = check;
+    this.dir = dir;
+    this.mirror = mirrorOf(check.places as IsolationPlaces, check.attempt.repo);
+    this.ms = check.timeoutMs ?? 120_000;
   }
 
-  #git(args: string[], more: NodeJS.ProcessEnv = {}, repo = ["-C", this.#dir]): Promise<string> {
-    return git([...repo, ...SAFE, ...args], { ...hardened(this.#check.env), ...more }, this.#ms);
+  async open(): Promise<void> {
+    const { places, attempt, prs, env } = this.check;
+    await besideMirror(this.dir, this.mirror, env);
+    await fetchGithub(this.dir, places, { repo: attempt.repo, prs }, env);
   }
 
-  /** Brings in every commit the copy names: its HEAD, branches, stash and tags. */
-  async fetch(): Promise<void> {
-    const { env, attempt } = this.#check;
-    const gitDir = join(attempt.worktree, ".git");
-    await checkFolder(gitDir);
-    await besideMirror(this.#dir, this.#mirror, env);
-    const all = ["+HEAD:refs/copy/HEAD", "+refs/*:refs/copy/refs/*"];
-    await fetchFrom({ mirror: this.#dir, gitDir }, all, env, this.#ms).catch((error: Error) => {
-      if (/ took over /.test(error.message)) throw error;
-      throw new Odd("its commits can't be read");
-    });
+  git(args: string[], more: NodeJS.ProcessEnv = {}, repo = ["-C", this.dir]): Promise<string> {
+    return git([...repo, ...SAFE, ...args], { ...hardened(this.check.env), ...more }, this.ms);
+  }
+
+  async fed(args: string[], input: string[]): Promise<string[]> {
+    const all = ["-C", this.dir, ...SAFE, ...args];
+    const said = await gitBytes(all, hardened(this.check.env), this.ms, `${input.join("\n")}\n`);
+    return lines(said.toString("utf8"));
   }
 
   /** The commits in the mirror of these refs. */
-  async #inMirror(...refs: string[]): Promise<string[]> {
-    if (!(await lstat(join(this.#mirror, "HEAD")).catch(() => null))) return [];
+  async inMirror(...refs: string[]): Promise<string[]> {
+    if (!(await lstat(join(this.mirror, "HEAD")).catch(() => null))) return [];
     const list = ["for-each-ref", "--format=%(objectname)", ...refs];
-    return lines(await this.#git(list, {}, ["-C", this.#mirror]));
+    return lines(await this.git(list, {}, ["-C", this.mirror]));
   }
 
-  /** How many commits of these are in none of `known`. */
-  async #count(commits: string[], known: string[]): Promise<number> {
-    const input = [...commits, ...known.map((one) => `^${one}`), ""].join("\n");
-    const args = ["-C", this.#dir, ...SAFE, "rev-list", "--count", "--stdin"];
-    const said = await gitBytes(args, hardened(this.#check.env), this.#ms, input);
-    return Number(said.toString("utf8").trim());
+  /** The ticket's saved work: the commits its tries' refs are at. */
+  readonly saved = () => this.inMirror(`refs/istack/saved/${this.check.attempt.number}-*`);
+
+  /** Every commit of these that GitHub doesn't have, nor, if that stays, the ticket's saved work. */
+  async missing(tips: string[]): Promise<string[]> {
+    const github = ["for-each-ref", "--format=%(objectname)", "refs/github"];
+    const known = [
+      ...lines(await this.git(github)),
+      ...(this.check.saved ? await this.saved() : []),
+    ];
+    return this.fed(["rev-list", "--stdin"], [...tips, ...known.map((one) => `^${one}`)]);
+  }
+}
+
+/** One look at a copy, from a throwaway repo. */
+class Look {
+  readonly #copy: CopyCheck["attempt"];
+  readonly #aside: Aside;
+
+  constructor(copy: CopyCheck["attempt"], aside: Aside) {
+    this.#copy = copy;
+    this.#aside = aside;
   }
 
-  /** How many of its commits neither GitHub nor, if that stays, its ticket's saved work has. */
-  async commits(): Promise<number> {
-    const { attempt, gh, saved } = this.#check;
-    const kept = saved ? [`refs/istack/saved/${attempt.number}-*`] : [];
-    const known = await this.#inMirror("refs/heads", ...kept);
-    const tips = new Set(
-      lines(await this.#git(["for-each-ref", "--format=%(objectname)", "refs/copy"])),
+  get #gitDir() {
+    return join(this.#copy.worktree, ".git");
+  }
+
+  /** Brings in every commit the copy's refs name, its HEAD's and stash's too, and then reads its objects. */
+  async fetch(): Promise<void> {
+    const { dir, ms, check } = this.#aside;
+    await checkFolder(this.#gitDir);
+    const all = ["+HEAD:refs/copy/HEAD", "+refs/*:refs/copy/refs/*"];
+    const from = { mirror: dir, gitDir: this.#gitDir };
+    await fetchFrom(from, all, check.env, ms).catch((error: Error) => {
+      if (/ took over /.test(error.message)) throw error;
+      throw new Odd("its commits can't be read");
+    });
+    // For the commits no ref names any more.
+    await appendFile(
+      join(dir, "objects", "info", "alternates"),
+      `${join(this.#gitDir, "objects")}\n`,
     );
-    for (const tip of tips) {
-      if ((await this.#count([tip], known)) === 0) continue;
-      if (await isOnGithub(gh, attempt.repo, tip)) known.push(tip);
+  }
+
+  /** Of these, the commits that are there still, a tag as what it is of. */
+  async #real(ids: string[]): Promise<string[]> {
+    const ask = ["cat-file", "--batch-check=%(objectname) %(objecttype)"];
+    const said = await this.#aside.fed(
+      ask,
+      [...new Set(ids)].map((one) => `${one}^{commit}`),
+    );
+    return said.flatMap((line) => (line.endsWith(" commit") ? [line.slice(0, -7)] : []));
+  }
+
+  /** The logs git keeps of where HEAD, the branches and the stash were, for each of its work trees. */
+  async #logs(): Promise<string[]> {
+    const trees = await readdir(join(this.#gitDir, "worktrees")).catch(() => []);
+    const folders = ["logs", ...trees.map((one) => join("worktrees", one, "logs"))];
+    const found = folders.map((one) => filesBelow(this.#gitDir, one, () => true));
+    return (await Promise.all(found)).flat();
+  }
+
+  async #own(): Promise<Own> {
+    const refs = ["for-each-ref", "--format=%(objectname) %(refname)", "refs/copy"];
+    const at = lines(await this.#aside.git(refs)).map(
+      (line) => line.split(" ") as [string, string],
+    );
+    const isStash = (name: string) => name.endsWith("refs/stash");
+    const tips = at.filter(([, name]) => !isStash(name)).map(([id]) => id);
+    const stashes = at.filter(([, name]) => isStash(name)).map(([id]) => id);
+    for (const log of await this.#logs()) {
+      const ids = await commitsIn(join(this.#gitDir, log));
+      (isStash(log) ? stashes : tips).push(...ids);
     }
-    return this.#count([...tips], known);
+    return { tips: await this.#real(tips), stashes: await this.#real(stashes) };
+  }
+
+  /** The commits and stashes that are nowhere else, and the names of all of them. */
+  async commits(): Promise<{ commits: number; stashes: number; ids: string[] }> {
+    const { tips, stashes } = await this.#own();
+    const commits = await this.#aside.missing(tips);
+    const ids = await this.#aside.missing([...tips, ...stashes]);
+    const lost = new Set(ids);
+    const only = stashes.filter((one) => lost.has(one) && !commits.includes(one));
+    return { commits: commits.length, stashes: only.length, ids: ids.toSorted() };
   }
 
   /** The commit its files are compared with: its own last one, or the saved one that goes on from it. */
   async #base(): Promise<{ base: string; head: string }> {
-    const head = (await this.#git(["rev-parse", "--verify", "refs/copy/HEAD^{commit}"])).trim();
-    const [saved] = this.#check.saved ? await this.#inMirror(savedRef(this.#check.attempt)) : [];
+    const aside = this.#aside;
+    const head = (await aside.git(["rev-parse", "--verify", "refs/copy/HEAD^{commit}"])).trim();
+    const [saved] = aside.check.saved ? await aside.inMirror(savedRef(this.#copy)) : [];
     if (!saved) return { base: head, head };
     const from = ["merge-base", "--is-ancestor", head, saved];
-    const further = await this.#git(from).then(
+    const further = await aside.git(from).then(
       () => true,
       () => false,
     );
     return { base: further ? saved : head, head };
   }
 
-  /** Its files with changes that no commit has, and new ones the repo doesn't ignore. */
-  async files(): Promise<string[]> {
-    const { worktree } = this.#check.attempt;
+  /**
+   * Its files with changes that no commit has, new ones, and those the repo ignores that nothing makes
+   * again, each by itself; and the repositories inside it.
+   */
+  async files(): Promise<{ files: string[]; repos: string[]; staged: string[] }> {
+    const { worktree } = this.#copy;
+    const { dir } = this.#aside;
     const { base, head } = await this.#base();
-    const own = { GIT_INDEX_FILE: join(this.#dir, "files.index") };
-    const paths = [`--git-dir=${this.#dir}`, `--work-tree=${worktree}`, "-c", "core.bare=false"];
+    const own = { GIT_INDEX_FILE: join(dir, "files.index") };
+    const paths = [`--git-dir=${dir}`, `--work-tree=${worktree}`, "-c", "core.bare=false"];
     // Not the user's own ignore list: it would hide a file from the question.
     const ignore = ["-c", "core.excludesFile=/dev/null", "-c", "core.attributesFile=/dev/null"];
-    const g = (...args: string[]) => this.#git(args, own, [...paths, ...ignore]);
-    await g("read-tree", base);
-    const changed = names(await g("ls-files", "-z", "--modified"));
-    const others = ["--others", "--exclude-standard", "--directory", "--no-empty-directory"];
+    const listed = async (...args: string[]) =>
+      names(await this.#aside.git(["ls-files", "-z", ...args], own, [...paths, ...ignore]));
+    await this.#aside.git(["read-tree", base], own, [...paths, ...ignore]);
+    const repos = await innerRepos(worktree);
+    const inRepo = (path: string) => repos.some((one) => `${path}/`.startsWith(`${one}/`));
+    const others = ["--others", "--exclude-standard"];
+    const changed = await listed("--modified");
     // Packages come back with an install, also where the repo forgot to ignore them.
-    const added = names(await g("ls-files", "-z", ...others)).filter(
-      (path) => !path.split("/").includes("node_modules"),
+    const added = await listed(...others, "-x", "node_modules");
+    const ignored = (await listed(...others, "--ignored", "--directory")).filter(
+      (path) => !isMadeAgain(path),
     );
-    const staged = base === head ? await this.#staged(head) : [];
-    return [...new Set([...changed, ...added, ...staged])];
+    const opens = (path: string) => !isMadeAgain(`${path}/`) && !inRepo(path);
+    const opened = await Promise.all(ignored.map((path) => filesBelow(worktree, path, opens)));
+    const loose = [...changed, ...added, ...opened.flat().filter((path) => !isMadeAgain(path))];
+    const staged = await this.#staged(head, base);
+    return {
+      files: [...new Set(loose)].filter((path) => !inRepo(path.replace(/\/$/, ""))),
+      ...{ repos, staged },
+    };
   }
 
-  /** What it had put in git's index: it may be in no file any more. */
-  async #staged(head: string): Promise<string[]> {
-    const index = join(this.#dir, "staged.index");
-    const from = join(this.#check.attempt.worktree, ".git", "index");
+  /** What it had put in git's index that neither commit has: it may be in no file any more. */
+  async #staged(...commits: string[]): Promise<string[]> {
+    const index = join(this.#aside.dir, "staged.index");
+    const from = join(this.#gitDir, "index");
     if (!(await lstat(from).catch(() => null))) return [];
     await copyFile(from, index);
-    const diff = ["diff-index", "--cached", "--name-only", "--no-renames", "-z", head];
-    return this.#git(diff, { GIT_INDEX_FILE: index }).then(names, () => {
-      throw new Odd("its git folder was changed");
-    });
+    const against = async (commit: string) => {
+      const diff = ["diff-index", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z", commit];
+      const said = await this.#aside.git(diff, { GIT_INDEX_FILE: index }).catch(() => {
+        throw new Odd("its git folder was changed");
+      });
+      // ":<mode> <mode> <id> <id> <status>", then the path
+      const parts = names(said);
+      return parts.flatMap((part, i) => (i % 2 ? [`${part}\0${parts[i - 1]?.split(" ")[3]}`] : []));
+    };
+    const [first = [], ...more] = await Promise.all([...new Set(commits)].map(against));
+    return first.filter((one) => more.every((other) => other.includes(one)));
+  }
+
+  /** All it holds that is nowhere else; null when that is nothing. */
+  async holds(): Promise<Held | null> {
+    const { commits, stashes, ids } = await this.commits();
+    const { files, repos, staged } = await this.files();
+    const { worktree } = this.#copy;
+    const all = [...new Set([...files, ...staged.map((one) => one.split("\0")[0] ?? "")])];
+    const what = words({ commits, stashes, files: all, repos });
+    if (!what) return null;
+    const inside = repos.map((one) => filesBelow(worktree, one, (path) => !isPackages(path)));
+    const marks = await marksOf(worktree, [...files, ...(await Promise.all(inside)).flat()]);
+    return { what, print: printOf({ ids, staged, marks }) };
   }
 }
 
-const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const count = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const MOST_NAMED = 3;
 
-/** "2 commits and 4 changed or new files (a.ts, b.ts, c.ts and 1 more)". */
-function words(commits: number, files: string[]): string {
-  const more = files.length - MOST_NAMED;
-  const named = files.slice(0, MOST_NAMED).map((path) => plain(path, 80));
-  const listed = more > 0 ? `${named.join(", ")} and ${more} more` : named.join(", ");
-  return [
+/** "a.ts, b.ts, c.ts and 1 more" */
+function named(paths: string[]): string {
+  const more = paths.length - MOST_NAMED;
+  const first = paths.slice(0, MOST_NAMED).map((path) => plain(path, 80));
+  return more > 0 ? `${first.join(", ")} and ${more} more` : first.join(", ");
+}
+
+/** "2 commits, 1 stash and 4 changed or new files (a.ts, b.ts, c.ts and 1 more)"; "" for nothing. */
+function words(of: { commits: number; stashes: number; files: string[]; repos: string[] }): string {
+  const { commits, stashes, files, repos } = of;
+  const parts = [
     ...(commits ? [count(commits, "commit")] : []),
-    ...(files.length ? [`${count(files.length, "changed or new file")} (${listed})`] : []),
-  ].join(" and ");
+    ...(stashes ? [count(stashes, "stash", "stashes")] : []),
+    ...(files.length ? [`${count(files.length, "changed or new file")} (${named(files)})`] : []),
+    ...(repos.length
+      ? [`${count(repos.length, "other repository", "other repositories")} (${named(repos)})`]
+      : []),
+  ];
+  const last = parts.pop() ?? "";
+  return parts.length ? `${parts.join(", ")} and ${last}` : last;
 }
 
 /** Whether anything of a run's is at `path`: a link there is removed as one, and what it names stays. */
@@ -202,27 +348,88 @@ async function isCopy(path: string): Promise<boolean> {
   return there !== null && !there.isSymbolicLink();
 }
 
-/**
- * What the copy of a run holds that isn't on GitHub, in words for the user; null when there is nothing, or
- * no copy. When the copy isn't as it should be, it says that nobody can tell. Throws when it couldn't
- * look, such as while GitHub can't be reached: then nothing is known, and it must stay.
- */
-export async function unsavedIn(check: CopyCheck): Promise<string | null> {
-  const { worktree } = check.attempt;
-  if (!(await isCopy(worktree))) return null;
+/** Does `work` with a throwaway repo, which goes after. */
+async function aside<T>(check: Aside["check"], work: (aside: Aside) => Promise<T>): Promise<T> {
   const { mirrorsDir } = check.places;
   const dir = join(mirrorsDir, `.checking-${randomUUID()}`);
   await mkdir(mirrorsDir, { recursive: true, mode: 0o700 });
-  const look = new Look(check, dir);
   try {
-    await look.fetch();
-    return words(await look.commits(), await look.files()) || null;
-  } catch (error) {
-    if (!(error instanceof Odd)) throw error;
-    // Another engine may have deleted it meanwhile (removeCopy).
-    const nothing = check.begun === false || !(await isCopy(worktree));
-    return nothing ? null : `work iStack can't list, because ${error.message}`;
+    const one = new Aside(check, dir);
+    await one.open();
+    return await work(one);
   } finally {
     await remove(dir, { in: mirrorsDir });
   }
+}
+
+/**
+ * What the copy of a run holds that isn't on GitHub; null when there is nothing, or no copy. When the copy
+ * isn't as it should be, it says that nobody can tell. Throws when it couldn't look, such as while GitHub
+ * can't be reached: then nothing is known, and it must stay.
+ */
+export async function unsavedIn(check: CopyCheck): Promise<Held | null> {
+  const { attempt } = check;
+  const { worktree } = attempt;
+  if (!(await isCopy(worktree))) return null;
+  return aside(check, async (one) => {
+    const look = new Look(attempt, one);
+    try {
+      await look.fetch();
+      return await look.holds();
+    } catch (error) {
+      if (!(error instanceof Odd)) throw error;
+      // Another engine may have deleted it meanwhile (remove).
+      if (check.begun === false || !(await isCopy(worktree))) return null;
+      const all = await filesBelow(worktree, ".", (path) => !isPackages(path));
+      const what = `work iStack can't list, because ${error.message}`;
+      return { what, print: printOf({ marks: await marksOf(worktree, all) }) };
+    }
+  });
+}
+
+/** What the ticket's tries saved in the mirror (saveWork) that isn't on GitHub; throws as unsavedIn does. */
+export async function unsavedInMirror(
+  check: Omit<CopyCheck, "attempt" | "saved"> & { attempt: Pick<Attempt, "repo" | "number"> },
+): Promise<Held | null> {
+  return aside({ ...check, saved: false }, async (one) => {
+    const saved = await one.saved();
+    const ids = saved.length ? await one.missing(saved) : [];
+    if (!ids.length) return null;
+    return {
+      what: words({ commits: ids.length, stashes: 0, files: [], repos: [] }),
+      print: printOf(ids.toSorted()),
+    };
+  });
+}
+
+/** What a copy found at a new run's path is called from then on; the first group is its name before. */
+export const ASIDE = /^(.+)\.kept-[0-9a-f-]{36}$/;
+
+/**
+ * Clears a new run's path of what is there, such as from a store that was put back: a copy that holds
+ * nothing goes, and any other is given another name (ASIDE), under which "Clean up old leftovers" lists
+ * it. Answers what it did with that one, for the run's log; null when there was none.
+ */
+export async function makeRoom(
+  places: IsolationPlaces,
+  run: Pick<Attempt, "repo" | "number" | "attempt" | "worktree" | "fix_pr">,
+  env: NodeJS.ProcessEnv,
+): Promise<string | null> {
+  const { worktree, fix_pr } = run;
+  if (!(await isCopy(worktree))) {
+    await remove(worktree, { in: places.workDir });
+    return null;
+  }
+  const check = { places, attempt: run, prs: fix_pr ? [fix_pr] : [], env, saved: false };
+  const what = await unsavedIn(check).then(
+    (held) => held?.what ?? null,
+    (error: Error) => `what iStack couldn't check (${error.message})`,
+  );
+  if (what === null) {
+    await remove(worktree, { in: places.workDir });
+    return null;
+  }
+  const aside = `${worktree}.kept-${randomUUID()}`;
+  await rename(worktree, aside);
+  return `an older copy was at its path, which holds ${what}. It is kept: ${aside}`;
 }

@@ -743,23 +743,25 @@ export interface BoardTicket extends RoutedTicket {
   builder?: AgentTag;
   /** Who is reviewing it now, else whose verdict stands on its PR's head; left out as `builder` is. */
   reviewer?: AgentTag;
-  /** Copies of its runs that wait for the user's word; left out when there are none. */
+  /** What of its work is nowhere else and waits for the user's word; left out when there is none. */
   copies?: CopyQuestion[];
   /** Why not all of what iStack made for it could be deleted from this Mac; it is tried again. */
   not_deleted?: string;
 }
 
 /**
- * A copy of the project that a run of the ticket worked in and that holds something nowhere else, so it
- * stays until the user says what becomes of it (`POST conductorCopy`).
+ * A copy of the project that a run of the ticket worked in, or the work its runs saved, that holds something
+ * nowhere else, so it stays until the user says what becomes of it (`POST conductorCopy`).
  */
 export interface CopyQuestion {
-  /** The run it is of. */
-  attempt: number;
+  /** The run the copy is of; null for what the ticket's runs saved, once it was closed without a merge. */
+  attempt: number | null;
   /** What it holds that isn't on GitHub, in plain words: "1 commit and 2 changed or new files (a.ts, b.ts)". */
   holds: string;
-  /** Where it is on this Mac. */
-  path: string;
+  /** Names exactly what that is, down to each file's bytes: the user's word is only on that. */
+  print: string;
+  /** Where the copy is on this Mac; null for saved work, which is in iStack's own copy of the repo. */
+  path: string | null;
   /** The user gave it up, and it is about to be deleted. */
   going: boolean;
 }
@@ -768,7 +770,8 @@ export interface CopyQuestion {
 export interface Board {
   repo: string;
   /**
-   * Each routed ticket once, by number; of the shipped ones, the last `SHIPPED_SHOWN` to change and any
+   * Each routed ticket once, by number, and one whose issue is no longer open work while something in it
+   * waits for the user's word (`copies`); of the shipped ones, the last `SHIPPED_SHOWN` to change and any
    * that still has something on this Mac to tell of (`copies`, `not_deleted`).
    */
   tickets: BoardTicket[];
@@ -843,10 +846,11 @@ export interface CatchUpPick {
  * What waits for the user now: their `yes` to start, a look at why it `stopped`, a finished PR to
  * `check`, the `tests-approved` `label`, which only they may add, a press of Resume reviews
  * (`resume`): automatic reviews are paused, so its PR isn't reviewed; or what to change in a ticket
- * they `sent_back`. A PR iStack is about to merge isn't here but in `ready`.
+ * they `sent_back`; or, for a ticket that waits for nothing else, whether to keep or delete work that is
+ * only on this Mac (`copy`). A PR iStack is about to merge isn't here but in `ready`.
  */
 export interface CatchUpWaiting extends CatchUpTicket {
-  for: "yes" | "stopped" | "check" | "label" | "resume" | "sent_back";
+  for: "yes" | "stopped" | "check" | "label" | "resume" | "sent_back" | "copy";
   /** What it is, in one sentence. */
   what: string;
   /** The first sentence of the ticket's goal; null when it has none. */
@@ -1094,9 +1098,12 @@ export interface LeftoverItem {
   path: string;
   /** Its size on the disk, in KB. */
   kb: number;
-  /** `unsaved`: it holds something nowhere else; `unknown`: iStack couldn't check that now. */
-  state: "clean" | "unsaved" | "unknown";
-  /** For `unsaved`: what, as in CopyQuestion; else null. */
+  /**
+   * `unsaved`: it holds something nowhere else; `unknown`: iStack couldn't check that now; `kept`: the user
+   * said to keep it. Only a `clean` one goes without a yes of its own.
+   */
+  state: "clean" | "unsaved" | "unknown" | "kept";
+  /** What it holds that is nowhere else, as in CopyQuestion; null when that is nothing, or isn't known. */
   holds: string | null;
 }
 

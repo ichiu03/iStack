@@ -12,6 +12,7 @@ import type {
   PaidBy,
   TicketState,
 } from "../../../engine/src/api.ts";
+import { asksOfCopy } from "./core-leftovers.ts";
 import { plainProof } from "./core-names.ts";
 import { idOf, type State } from "./core-state.ts";
 import type {
@@ -24,7 +25,7 @@ import type {
 } from "./view.ts";
 
 /** The state a ticket waits in, by what it waits for: with any other, it has moved on. */
-const WAITS_IN: Record<CatchUpWaiting["for"], TicketState> = {
+const WAITS_IN: Record<Exclude<CatchUpWaiting["for"], "copy">, TicketState> = {
   ...{ yes: "awaiting_approval", stopped: "needs_user", sent_back: "needs_user" },
   ...{ check: "in_review", label: "in_review", resume: "in_review" },
 };
@@ -122,14 +123,25 @@ const advice = ({ recommended: { pick, why } }: CatchUpWaiting) => ({
   why,
 });
 
+/** Why what waited then doesn't any more, by the board as it is now; null while it does. */
+function settled(state: State, one: CatchUpWaiting): string | null {
+  const { for: wants } = one;
+  const ticket = onBoard(state, one);
+  if (wants === "copy") {
+    const asks = !state.board || (ticket && asksOfCopy(ticket));
+    return asks ? null : "It has been settled since this report.";
+  }
+  if (ticket && ticket.state !== WAITS_IN[wants]) return SINCE[ticket.state];
+  return wants === "resume" && state.board?.reviews.state !== "paused"
+    ? "Its review waited while automatic reviews were paused."
+    : null;
+}
+
 /** What waited when the report was made, as the board has it now: the report itself never changes. */
 function waiting(state: State, one: CatchUpWaiting, id: string): ReportEntry {
   const { for: wants, not_merged, what, goal, risk, why, todo } = one;
-  const now = onBoard(state, one)?.state;
-  if (now && now !== WAITS_IN[wants]) return entry(state, one, id, { why: SINCE[now] });
-  if (wants === "resume" && state.board?.reviews.state !== "paused") {
-    return entry(state, one, id, { why: "Its review waited while automatic reviews were paused." });
-  }
+  const over = settled(state, one);
+  if (over) return entry(state, one, id, { why: over });
   return entry(state, one, id, {
     ...{ what: goal ? `${what} ${goal}` : what, advice: advice(one), todo: `You can: ${todo}` },
     ...{ risk: `Risk: ${risk ?? "not known, as its ticket has no risk label"}` },

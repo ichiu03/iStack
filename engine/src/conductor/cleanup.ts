@@ -1,6 +1,7 @@
 // The watch that keeps this Mac clear of what iStack made for its tickets. Of a ticket that is over,
-// everything goes by itself; of any ticket, the copies of its ended runs do. A copy that holds something
-// nowhere else stays, and is a question on its ticket (left_copies) until the user answers it. What is
+// everything goes by itself; of any ticket, the copies and temp files of its ended runs do. A copy that
+// holds something nowhere else stays, and is a question on its ticket (left_copies) until the user answers
+// it, and so is the saved work of a ticket that was closed without a merge (left_saved). What is
 // left is read from the folders each time, so whatever an engine that was stopped half way left goes
 // too, and a second engine doing the same does no harm. See docs/architecture.md, "Cleaning up".
 import { readdir, stat } from "node:fs/promises";
@@ -9,22 +10,14 @@ import { join } from "node:path";
 import type { Attempt, Ticket, TicketKey } from "../api.ts";
 import { forRepo } from "../gh.ts";
 import { deadTries, removeTry } from "../try/owner.ts";
-import { claudeTemp } from "./claude-worker.ts";
-import type { KeptCopy } from "./cleanup-rows.ts";
-import { remove, removeCopy } from "./delete.ts";
+import type { KeptCopy, KeptWork } from "./cleanup-rows.ts";
+import { nameOf, remove } from "./delete.ts";
 import { lastTry } from "./last-try.ts";
 import type { Runner } from "./run.ts";
 import { inStore, type TicketStore } from "./store.ts";
 import { UNRESOLVABLE } from "./sync.ts";
-import {
-  type CopyFound,
-  copiesIn,
-  isThere,
-  removeTraces,
-  runsInMirror,
-  runsWithFiles,
-} from "./traces.ts";
-import { CHECKING } from "./unsaved.ts";
+import { type CopyFound, copiesIn, isThere, pruneMirror, type Trace, tracesOf } from "./traces.ts";
+import { CHECKING, type Held } from "./unsaved.ts";
 import { watch } from "./watch.ts";
 
 export interface CleanupsDeps {
@@ -49,6 +42,14 @@ const CHECKING_MS = 60 * 60_000;
 const ticketOf = ({ repo, number }: TicketKey): TicketKey => ({ repo, number });
 const idOf = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 
+/** What a ticket's saved work is called in what the watch remembers. */
+const savedOf = (ticket: TicketKey) => `the saved work of ${idOf(ticket)}`;
+const reposOf = (store: TicketStore) => new Set(store.tickets().map(({ repo }) => repo));
+
+/** The user said to delete just this. */
+const isGivenUp = (kept: KeptWork | undefined, held: Held) =>
+  kept?.choice === "delete" && kept.print === held.print;
+
 /** Why not all of a ticket's leftovers went, for the user. */
 const failureWords = ([first, ...more]: string[]) =>
   `${first}${more.length ? `, and ${more.length} more` : ""}`;
@@ -70,23 +71,29 @@ function isDone(store: TicketStore, { repo, number }: TicketKey): Ticket | null 
 /** What one look found of a ticket. */
 interface Found extends TicketKey {
   copies: CopyFound[];
-  /** Its runs' files beside their logs. */
-  files: string[];
-  /** Something of it is in the mirror. */
-  mirrored: boolean;
+  /** All else its ended runs left. */
+  traces: Trace[];
+}
+
+/** What a look may delete of a ticket that is over, as far as the store knows. */
+interface Rest {
+  /** The logs, briefs and outboxes of its runs, but the log its page shows. */
+  records: Trace[];
+  /** Its saved work, unless the user has yet to answer, or keeps it. */
+  saved: Trace[];
 }
 
 export class Cleanups {
   readonly #deps: CleanupsDeps;
   readonly #stop = new AbortController();
   /** When a ticket, or a try-it copy, is due again after a delete failed, and the answers as they were then. */
-  readonly #later = new Map<string, { at: number; answers: string }>();
+  readonly #later = new Map<string, { at: number; answers: string[] }>();
   /** When a copy that couldn't be checked is due again. */
   readonly #unchecked = new Map<string, number>();
-  /** The copies looked at again since their ticket was over: what they hold may be on GitHub by now. */
+  /** What was looked at again since its ticket was over: what it holds may be on GitHub by now. */
   readonly #again = new Set<string>();
-  /** What GitHub said of a closed issue: whether it is closed for good, and when it was asked. */
-  readonly #closed = new Map<string, { at: number; forGood: boolean }>();
+  /** When GitHub last said that a closed issue isn't closed for good, or couldn't be asked. */
+  readonly #notYet = new Map<string, number>();
   /** Said last, so that a lasting problem is logged once. */
   readonly #said = new Map<string, string>();
   #loop: Promise<void> = Promise.resolve();
@@ -138,6 +145,9 @@ export class Cleanups {
       for (const one of await this.#found()) await this.#part(idOf(one), () => this.#ticket(one));
     });
     await this.#part("half-done checks", () => this.#checks());
+    const { isolation, env } = this.#deps.runner.deps;
+    for (const repo of this.#store((store) => reposOf(store)))
+      await this.#part(`the mirror of ${repo}`, () => pruneMirror(isolation, repo, env));
     await this.#part("try-it copies", async () => {
       const { temp = tmpdir() } = this.#deps;
       for (const dir of await deadTries(this.#deps.runner.now(), temp)) {
@@ -149,7 +159,7 @@ export class Cleanups {
   /** Deletes the copy of a try whose command is gone; one that can't go is tried again an hour later. */
   async #try(dir: string, temp: string): Promise<void> {
     if ((this.#later.get(dir)?.at ?? 0) > this.#now) return;
-    this.#later.set(dir, { at: this.#now + AGAIN_MS, answers: "" });
+    this.#later.set(dir, { at: this.#now + AGAIN_MS, answers: [] });
     const left = await removeTry(dir, temp);
     if (left) throw new Error(left);
     this.#later.delete(dir);
@@ -159,41 +169,122 @@ export class Cleanups {
   async #found(): Promise<Found[]> {
     const all = new Map<string, Found>();
     const of = (ticket: TicketKey): Found => {
-      const one = all.get(idOf(ticket)) ?? {
-        ...{ ...ticketOf(ticket), copies: [], files: [], mirrored: false },
-      };
+      const one = all.get(idOf(ticket)) ?? { ...ticketOf(ticket), copies: [], traces: [] };
       all.set(idOf(ticket), one);
       return one;
     };
-    const { rows, repos } = this.#store((store) => ({
-      rows: [...store.allKeptCopies(), ...store.cleanupFailures()],
-      repos: new Set(store.tickets().map(({ repo }) => repo)),
+    const { rows, ended } = this.#store((store) => ({
+      rows: [...store.allKeptCopies(), ...store.allKeptSaved(), ...store.cleanupFailures()],
+      ended: store
+        .tickets()
+        .flatMap(({ repo, number }) => store.attempts(repo, number))
+        .filter(({ ended_at }) => ended_at !== null),
     }));
     for (const row of rows) of(row);
-    for (const copy of await copiesIn(this.#places)) if (copy.run) of(copy.run).copies.push(copy);
-    for (const run of await runsWithFiles(this.#places)) of(run).files.push(run.path);
-    for (const repo of repos) {
-      for (const run of await runsInMirror(this.#places, repo, this.#deps.runner.deps.env))
-        of(run).mirrored = true;
-    }
+    // One that was moved aside is nobody's to clean up unasked (makeRoom).
+    for (const copy of await copiesIn(this.#places))
+      if (copy.run && !copy.aside) of(copy.run).copies.push(copy);
+    for (const one of await tracesOf(this.#places, ended, this.#deps.runner.deps.env))
+      of(one.run).traces.push(one);
     return [...all.values()];
   }
 
   async #ticket(found: Found): Promise<void> {
     const id = idOf(found);
-    const answers = JSON.stringify(this.#store((store) => store.keptCopies(found)));
+    const answers = this.#store((store) =>
+      [...store.keptCopies(found), store.keptSaved(found)]
+        .filter((one) => one?.choice)
+        .map((one) => JSON.stringify(one)),
+    );
     const later = this.#later.get(id);
-    if (later && later.at > this.#now && later.answers === answers) return;
+    if (later && later.at > this.#now && answers.every((one) => later.answers.includes(one)))
+      return;
     this.#later.delete(id);
-    const over = await this.#isOver(found);
-    const failed: string[] = [];
-    for (const copy of found.copies) {
-      await this.#copy(copy, over).catch((error: Error) => failed.push(error.message));
-    }
-    await this.#dropGone(found);
-    if (over) failed.push(...(await this.#traces(found)));
+    const failed = await this.#clear(found);
     this.#note(found, failed);
     if (failed.length) this.#later.set(id, { at: this.#now + AGAIN_MS, answers });
+  }
+
+  /** Deletes what may go of a ticket; answers why some of it couldn't. */
+  async #clear(found: Found): Promise<string[]> {
+    const failed: string[] = [];
+    const each = async (all: (() => Promise<void>)[]) => {
+      for (const work of all) {
+        await work().catch((error: Error) => void failed.push(error.message));
+      }
+    };
+    await each(found.traces.filter(({ kind }) => kind === "temp").map((one) => one.remove));
+    const rest = this.#rest(found);
+    const over = rest !== null && (await this.#isOver(found, rest));
+    await each(found.copies.map((copy) => () => this.#copy(copy, over)));
+    await this.#dropGone(found);
+    if (over && this.#store((store) => isDone(store, found)))
+      await each([...rest.records.map((one) => one.remove), () => this.#saved(found, rest.saved)]);
+    return failed;
+  }
+
+  /** The ticket isn't over, or not any more: its next run goes on from the saved work. */
+  #goesOn(store: TicketStore, found: Found): void {
+    for (const { path } of found.copies) this.#again.delete(path);
+    this.#again.delete(savedOf(found));
+    const kept = store.keptSaved(found);
+    if (kept && kept.choice !== "keep") store.dropSaved(found);
+  }
+
+  /** What may go of a ticket that is over; null when it isn't. */
+  #rest(found: Found): Rest | null {
+    const { repo, number, traces } = found;
+    const key = { repo, number };
+    return this.#store((store) => {
+      const ticket = isDone(store, key);
+      if (!ticket) {
+        this.#goesOn(store, found);
+        return null;
+      }
+      const kept = store.keptSaved(key);
+      const routed = store.routedTicket(repo, number);
+      const shown = routed && lastTry(store, routed).last_try?.log;
+      const gone = ticket.state === "merged" && kept?.choice !== "keep";
+      const due = gone || this.#isDue(savedOf(key), kept, true);
+      return {
+        records: traces.filter((one) => one.kind === "record" && one.path !== shown),
+        saved: traces.filter((one) => one.kind === "saved" && due),
+      };
+    });
+  }
+
+  /**
+   * Deletes the saved work of a ticket that is over. When that is without a merge it may be the only copy,
+   * so what of it isn't on GitHub is asked about first, once.
+   */
+  async #saved(ticket: TicketKey, saved: Trace[]): Promise<void> {
+    if (!saved.length) return;
+    const { state, kept } = this.#store((store) => ({
+      state: store.ticket(ticket.repo, ticket.number)?.state,
+      kept: store.keptSaved(ticket),
+    }));
+    if (state !== "merged") {
+      const { runner } = this.#deps;
+      const held = await this.#look(savedOf(ticket), () => runner.savedOnly(ticket));
+      if (held === undefined) return;
+      this.#again.add(savedOf(ticket));
+      if (held && !isGivenUp(kept, held)) {
+        this.#store((store) => store.askAboutSaved(ticket, held));
+        return;
+      }
+    }
+    // The store has the last word, in one step with forgetting it: a run that starts from here on is given
+    // none of it.
+    const still = this.#store((store) =>
+      store.transaction(() => {
+        if (!isDone(store, ticket)) return false;
+        store.dropSavedWork(ticket);
+        return true;
+      }),
+    );
+    if (!still) return;
+    for (const one of saved) await one.remove();
+    this.#store((store) => store.dropSaved(ticket));
   }
 
   /** Tells the user on the ticket what couldn't be deleted, or that all has gone since. */
@@ -205,15 +296,22 @@ export class Cleanups {
     });
   }
 
-  /** Whether a ticket is over for good. A closed issue may only just have been closed: GitHub is asked. */
-  async #isOver(key: TicketKey): Promise<boolean> {
-    const ticket = this.#store((store) => isDone(store, key));
-    if (!ticket) return false;
-    if (ticket.state === "merged") return true;
-    const known = this.#closed.get(idOf(key));
-    if (known && known.at + AGAIN_MS > this.#now) return known.forGood;
-    const forGood = await this.#closedForGood(key).catch(() => false); // GitHub can't be reached
-    this.#closed.set(idOf(key), { at: this.#now, forGood });
+  /**
+   * Whether a ticket that is over in the store is so for good, when there is something to do then. A closed
+   * issue may only just have been closed, or opened again since: GitHub is asked each time, right before.
+   */
+  async #isOver(found: Found, { records, saved }: Rest): Promise<boolean> {
+    const id = idOf(found);
+    const state = this.#store((store) => store.ticket(found.repo, found.number)?.state);
+    if (state === "merged") return true;
+    const copies = found.copies.some((copy) => {
+      const ended = this.#ended(copy);
+      return ended && this.#isDue(copy.path, ended.kept, true);
+    });
+    if (!copies && !records.length && !saved.length) return false;
+    if ((this.#notYet.get(id) ?? 0) + AGAIN_MS > this.#now) return false;
+    const forGood = await this.#closedForGood(found).catch(() => false); // GitHub can't be reached
+    if (!forGood) this.#notYet.set(id, this.#now);
     return forGood;
   }
 
@@ -248,45 +346,53 @@ export class Cleanups {
     if (copy.gone) return remove(path, place);
     const { attempt, kept } = this.#ended(copy) ?? {};
     if (!attempt || !this.#isDue(path, kept, over)) return;
-    const what = await this.#holds(attempt, over || !!kept);
+    const alone = !!kept || this.#savedGoes(attempt, over);
+    const { runner } = this.#deps;
+    const held = await this.#look(path, () => runner.holds(attempt, alone));
     if (over) this.#again.add(path);
-    if (what === undefined) return;
-    const givenUp = kept?.choice === "delete" && kept.what === what;
-    if (what !== null && !givenUp) {
-      this.#store((store) => store.askAboutCopy(attempt, what));
+    if (held === undefined) return;
+    if (held && !isGivenUp(kept, held)) {
+      this.#store((store) => store.askAboutCopy(attempt, held));
       return;
     }
-    await removeCopy(path, place);
+    await remove(path, place);
     this.#store((store) => store.dropCopy(attempt));
   }
 
-  /** Whether to look at a copy now: not at one the user keeps, nor again and again at one they were asked about. */
-  #isDue(path: string, kept: KeptCopy | undefined, over: boolean): boolean {
-    if ((this.#unchecked.get(path) ?? 0) > this.#now) return false;
+  /** Whether the ticket's saved work goes in this look, so that a copy is all there is of it. */
+  readonly #savedGoes = (ticket: TicketKey, over: boolean) =>
+    over &&
+    this.#store(
+      (store) =>
+        store.ticket(ticket.repo, ticket.number)?.state === "merged" ||
+        store.keptSaved(ticket)?.choice === "delete",
+    );
+
+  /** Whether to look at something now: not at what the user keeps, nor again and again at what they were asked about. */
+  #isDue(name: string, kept: KeptWork | undefined, over: boolean): boolean {
+    if ((this.#unchecked.get(name) ?? 0) > this.#now) return false;
     if (kept?.choice === "keep") return false;
-    return !kept || kept.choice === "delete" || (over && !this.#again.has(path));
+    return !kept || kept.choice === "delete" || (over && !this.#again.has(name));
   }
 
-  /**
-   * What a run's copy holds that isn't on GitHub; null when nothing, or while its ticket isn't over
-   * (`alone` false) when it is saved in the mirror; undefined when that can't be told now.
-   */
-  async #holds(attempt: Attempt, alone: boolean): Promise<string | null | undefined> {
-    const { runner } = this.#deps;
+  /** What `work` finds that is nowhere else; undefined when that can't be told now. */
+  async #look(name: string, work: () => Promise<Held | null>): Promise<Held | null | undefined> {
     try {
-      this.#unchecked.delete(attempt.worktree);
-      return await runner.holds(attempt, alone);
+      this.#unchecked.delete(name);
+      return await work();
     } catch (error) {
-      this.#unchecked.set(attempt.worktree, this.#now + RECHECK_MS);
+      this.#unchecked.set(name, this.#now + RECHECK_MS);
       console.error(
-        `istack engine: couldn't check ${attempt.worktree}, so it stays: ${(error as Error).message}`,
+        `istack engine: couldn't check ${name}, so it stays: ${(error as Error).message}`,
       );
       return undefined;
     }
   }
 
-  /** Forgets the questions about copies that have gone, by hand too. */
-  async #dropGone(ticket: TicketKey): Promise<void> {
+  /** Forgets the questions about what has gone, by hand too. */
+  async #dropGone(ticket: Found): Promise<void> {
+    if (!ticket.traces.some(({ kind }) => kind === "saved"))
+      this.#store((store) => store.dropSaved(ticket));
     const { runs, kept } = this.#store((store) => ({
       runs: store.attempts(ticket.repo, ticket.number),
       kept: store.keptCopies(ticket),
@@ -297,35 +403,12 @@ export class Cleanups {
     }
   }
 
-  /** Deletes all else of a ticket that is over; answers what couldn't be. */
-  async #traces(found: Found): Promise<string[]> {
-    const { runs, shown } = this.#store((store) => {
-      const ticket = store.routedTicket(found.repo, found.number);
-      return {
-        runs: store.attempts(found.repo, found.number),
-        shown: ticket && lastTry(store, ticket).last_try?.log,
-      };
-    });
-    const temps = await Promise.all(runs.map(({ session }) => isThere(claudeTemp(session))));
-    const left = found.mirrored || temps.includes(true) || found.files.some((one) => one !== shown);
-    if (!left) return [];
-    // The store has the last word, in one step with forgetting the saved work: a run that starts from here
-    // on is given none of it, and none of its own files are among these runs'.
-    const still = this.#store((store) =>
-      store.transaction(() => {
-        if (!isDone(store, found)) return false;
-        store.dropSavedWork(found);
-        return true;
-      }),
-    );
-    if (!still) return [];
-    return removeTraces(this.#places, runs, shown, this.#deps.runner.deps.env);
-  }
-
   /** Deletes the throwaway repos of checks that an engine was stopped in. */
   async #checks(): Promise<void> {
     const { mirrorsDir } = this.#places;
-    const names = (await readdir(mirrorsDir).catch(() => [])).filter((name) => CHECKING.test(name));
+    const names = (await readdir(mirrorsDir).catch(() => [])).filter((name) =>
+      CHECKING.test(nameOf(name)),
+    );
     for (const path of names.map((name) => join(mirrorsDir, name))) {
       const made = await stat(path).catch(() => null);
       if (made && Date.now() - made.mtimeMs > CHECKING_MS) await remove(path, { in: mirrorsDir });

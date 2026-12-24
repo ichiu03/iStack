@@ -25,7 +25,7 @@ import { isOutside } from "./outside.ts";
 import { routingInput, toUser } from "./route.ts";
 import { secretInPr } from "./secrets.ts";
 import { type AttemptEnd, keyOf, openStore, type TicketStore } from "./store.ts";
-import { unsavedIn } from "./unsaved.ts";
+import { type Held, unsavedIn, unsavedInMirror } from "./unsaved.ts";
 import {
   type Fix,
   Outside,
@@ -153,7 +153,7 @@ interface Kept {
   decisions: KeptLog | null;
   saved: Saved | null;
   /** What its copy, which stays, holds. */
-  holds: string | null;
+  holds: Held | null;
 }
 
 /** Notes that a run ended, with what is kept of it; false when that had been noted. */
@@ -171,26 +171,42 @@ const id = (attempt: Attempt) => `${attempt.repo}#${attempt.number}/${attempt.at
 const message = (error: unknown) => (error as Error).message;
 
 /**
- * When the process `pid` started, as `ps -o lstart` prints it in UTC (so engines with different
- * time zones agree); null when there is no such process, or ps can't say.
+ * When the process `pid` started, as `ps -o lstart` prints it in UTC and in no language's own way (so
+ * engines with different time zones and languages agree); null when there is no such process, or ps
+ * can't say.
  */
 export async function processStart(pid: number): Promise<string | null> {
-  const env = { ...process.env, TZ: "UTC" };
+  const env = { ...process.env, TZ: "UTC", LC_ALL: "C" };
   const started = await command("ps", ["-o", "lstart=", "-p", String(pid)], env).catch(() => "");
   return started.trim() || null;
 }
 
+/** How processStart writes it: "Thu Dec 24 09:38:12 2026". */
+const STARTED = /^[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} [\d:]{8} \d{4}$/;
+
+/** Whether a process has this pid, someone else's too. */
+function isAlive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
 /**
  * Whether the engine that owns an attempt (or a review) still runs: its pid runs a process that
- * started when the owner did. An owner whose start time was never known ("") counts as running while its pid
- * runs, so an unknown start never makes a live engine's runs look orphaned.
+ * started when the owner did. What can't be told counts as running while its pid runs: a start time never
+ * known (""), one that `ps` wrote in the user's language, or `ps` not answering. So no live engine's runs
+ * look orphaned, and nothing that is still used is deleted.
  */
 export async function ownerRuns({
   owner_pid,
   owner_started,
 }: Pick<Attempt, "owner_pid" | "owner_started">): Promise<boolean> {
+  if (!isAlive(owner_pid)) return false;
+  if (!STARTED.test(owner_started)) return true;
   const started = await processStart(owner_pid);
-  return started !== null && (owner_started === "" || started === owner_started);
+  return started === null || started === owner_started;
 }
 
 /** Logs and briefs hold the issue and the run's output: readable by the user only. */
@@ -639,32 +655,44 @@ export class Runner {
    * unless it stands `alone`, when all of it is saved in the mirror. An agent that never `begun` left
    * nothing. Throws when that can't be told now.
    */
-  async holds(attempt: Attempt, alone: boolean, begun = true): Promise<string | null> {
-    const { isolation: places, env, gh } = this.deps;
-    const { fetchMs: timeoutMs = TIMING.fetchMs } = this.#timing;
-    const check = { places, attempt, env: toolEnv(env), gh, begun, timeoutMs };
+  async holds(attempt: Attempt, alone: boolean, begun = true): Promise<Held | null> {
+    const check = { ...this.#check(attempt), attempt, begun };
     // The saved work goes too once the ticket is over: what is asked about is all that GitHub lacks.
     if (!alone && (await unsavedIn({ ...check, saved: true })) === null) return null;
     return unsavedIn({ ...check, saved: false });
+  }
+
+  /** What of the work a ticket's tries saved in the mirror isn't on GitHub; throws as `holds` does. */
+  savedOnly(ticket: TicketKey): Promise<Held | null> {
+    return unsavedInMirror({ ...this.#check(ticket), attempt: ticket });
+  }
+
+  #check({ repo, number }: TicketKey) {
+    const { isolation: places, env } = this.deps;
+    const { fetchMs: timeoutMs = TIMING.fetchMs } = this.#timing;
+    const runs = this.#withStore((store) => store.attempts(repo, number));
+    const prs = runs.flatMap(({ pr, fix_pr }) => [pr, fix_pr]).filter((one) => one != null);
+    return { places, env: toolEnv(env), prs: [...new Set(prs)], timeoutMs };
   }
 
   /**
    * Removes what an ended run leaves on this machine, but its copy only when that holds nothing that is
    * nowhere else. Answers what it holds, for the user to decide on.
    */
-  async #clear(live: Live, { unstarted }: Exit): Promise<string | null> {
-    let what: string | null = null;
+  async #clear(live: Live, { unstarted }: Exit): Promise<Held | null> {
+    let held: Held | null = null;
     let stays = false;
     try {
-      if (!unstarted) what = await this.holds(live.attempt, false, live.worked);
-      if (what) this.#write(live, `its copy stays, for it holds ${what}: ${live.attempt.worktree}`);
+      if (!unstarted) held = await this.holds(live.attempt, false, live.worked);
+      if (held)
+        this.#write(live, `its copy stays, for it holds ${held.what}: ${live.attempt.worktree}`);
     } catch (error) {
       stays = true;
       this.#write(live, `its copy stays, as iStack couldn't check it: ${message(error)}`);
     }
-    const left = await live.work?.discard(stays || what !== null);
+    const left = await live.work?.discard(stays || held !== null);
     if (left) this.#write(live, `couldn't remove its clone: ${left}`);
-    return what;
+    return held;
   }
 
   /** The decision log it left, however it ended, or why there is none; null when it never started, or for a last look, which isn't asked for one. */

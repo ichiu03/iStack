@@ -3,21 +3,22 @@
 // it, that nothing goes that isn't iStack's or wasn't shown, and that a failure doesn't stop the rest.
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { existsSync, readdirSync } from "node:fs";
+import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type CleanupWorld,
   cleanupWorld,
   HOLDS,
   KEY,
-  lock,
   REFUSED,
 } from "../../test-support/cleanup-world.ts";
 import { ghUnused } from "../../test-support/github-fake.ts";
+import { lock } from "../../test-support/lock.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
 import {
   type Board,
@@ -38,6 +39,7 @@ import { newTry, removeTry } from "../src/try/owner.ts";
 vi.mock("../src/try/left.ts", { spy: true });
 
 const RUNS = { timeout: 60_000 };
+const PS = String(execFileSync("which", ["ps"])).trim();
 
 let w: CleanupWorld;
 let x: CleanupWorld["x"];
@@ -50,6 +52,7 @@ afterEach(async () => {
   server?.close();
   server = undefined;
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   await x.close();
 });
 
@@ -73,22 +76,27 @@ async function old(path: string, ago = OLD_MS + 60_000) {
   return path;
 }
 
+/** Leaves four more things: the rest of a copy, and what three reviews were stopped in. */
+async function leaveMore() {
+  await w.leaveMore();
+  for (const kind of ["review", "reviewer", "done-check"])
+    await old(join(w.temp, `istack-${kind}-abc123`));
+}
+
 describe("looking for leftovers", RUNS, () => {
   it("lists what iStack left, with sizes, and what each holds that is nowhere else", async () => {
     await x.run(REFUSED);
     await w.outOfMoney();
-    await w.leaveMore();
+    await leaveMore();
     const found = await findLeftovers(deps());
     expect(names(found.items)).toEqual(
       expect.arrayContaining([
         [COPY, "unsaved", HOLDS],
         ["Ticket #7, try 1: what is left of its copy", "clean", null],
-        ["Ticket #7, try 1: temp files", "clean", null],
+        ["A review: temp files", "clean", null],
       ]),
     );
-    expect(found.items.filter(({ what }) => what === "Ticket #7, try 1: temp files")).toHaveLength(
-      3,
-    );
+    expect(found.items.filter(({ what }) => what === "A review: temp files")).toHaveLength(3);
     expect(found.items).toHaveLength(5);
     const sizes = found.items.map(({ kb }) => kb);
     expect(sizes[0]).toBeGreaterThan(100); // the copy's git folder
@@ -138,8 +146,51 @@ describe("looking for leftovers", RUNS, () => {
 
   it("says that it couldn't check a copy while GitHub can't be asked", async () => {
     await x.run(REFUSED);
-    x.github.fails = async () => Promise.reject(new Error("error connecting to api.github.com"));
-    expect(names(await find())).toEqual([[COPY, "unknown", null]]);
+    const online = await w.offline();
+    const [item] = await find();
+    expect(names(item ? [item] : [])).toEqual([[COPY, "unknown", null]]);
+    // A yes to that isn't one to what it turns out to hold.
+    await online();
+    expect(await clean([], item ? [item] : [])).toMatchObject({ deleted: 0 });
+    expect(existsSync(w.copyOf())).toBe(true);
+  });
+
+  it("checks the folder it would delete, not the one the store names", async () => {
+    await x.run(REFUSED);
+    await writeFile(join(w.copyOf(), "new.txt"), "new\n");
+    const db = new DatabaseSync(x.file("conductor.db"));
+    db.prepare("UPDATE attempts SET worktree = ?").run(x.file("moved"));
+    db.close();
+    await w.cleanCopy(x.file("moved"));
+    const all = await find();
+    const holds = "1 commit and 1 changed or new file (new.txt)";
+    expect(names(all)).toEqual([[COPY, "unsaved", holds]]);
+    expect(await clean(all)).toMatchObject({ deleted: 0 });
+    // Nor is the question about the other one settled with it.
+    expect(await clean([], all)).toMatchObject({ deleted: 1 });
+    expect([existsSync(w.copyOf()), existsSync(x.file("moved"))]).toEqual([false, true]);
+    expect(w.kept()).toHaveLength(1);
+  });
+
+  it("says that the user kept a copy, also once it holds nothing, and it needs a yes", async () => {
+    await x.run(REFUSED);
+    w.answer("keep");
+    expect(names(await find())).toEqual([[COPY, "kept", HOLDS]]);
+    execFileSync("git", ["-C", w.copyOf(), "push", "-q", x.w.origin, "HEAD:refs/heads/by-hand"]);
+    const all = await find();
+    expect(names(all)).toEqual([[COPY, "kept", null]]);
+    expect(await clean(all)).toMatchObject({ deleted: 0 });
+    expect(await clean([], all)).toMatchObject({ deleted: 1, now: { items: [] } });
+  });
+
+  it("lists a copy that was moved out of a later run's way, whose own run may go on", async () => {
+    await x.run(REFUSED);
+    const aside = `${w.copyOf()}.kept-${"0".repeat(36)}`;
+    await rename(w.copyOf(), aside);
+    const older = COPY.replace("its copy", "an older copy");
+    expect(names(await find())).toEqual([[older, "unsaved", HOLDS]]);
+    await new Cleanups({ runner: x.runner, temp: w.temp }).look();
+    expect(existsSync(aside)).toBe(true);
   });
 
   it("lists the Mac's simulators, the largest first, for the user to delete themselves", async () => {
@@ -165,7 +216,7 @@ describe("looking for leftovers", RUNS, () => {
 describe("cleaning them up", RUNS, () => {
   it("deletes what is clean, and what isn't only on a yes to it", async () => {
     await x.run(REFUSED);
-    await w.leaveMore();
+    await leaveMore();
     const all = await find();
     const first = await clean(all);
     expect(first).toMatchObject({ deleted: 4, failed: [], now: { items: [{ what: COPY }] } });
@@ -183,7 +234,7 @@ describe("cleaning them up", RUNS, () => {
   it("takes nothing that the user wasn't shown, or that changed since", async () => {
     await x.run(REFUSED);
     const shown = await find();
-    await w.leaveMore();
+    await leaveMore();
     await writeFile(join(w.copyOf(), "more.txt"), "more\n");
     expect(await clean(shown, shown)).toMatchObject({ deleted: 0, now: { items: { length: 5 } } });
     expect(existsSync(join(w.copyOf(), "more.txt"))).toBe(true);
@@ -191,7 +242,7 @@ describe("cleaning them up", RUNS, () => {
 
   it("takes only the ones it is told of", async () => {
     await x.run(REFUSED);
-    await w.leaveMore();
+    await leaveMore();
     const [one, ...others] = (await find()).filter(({ state }) => state === "clean");
     if (!one) throw new Error("nothing clean");
     expect((await clean([one])).deleted).toBe(1);
@@ -202,21 +253,25 @@ describe("cleaning them up", RUNS, () => {
 
   it("goes on after one that fails, and says why", async () => {
     await x.run(REFUSED);
-    await w.leaveMore();
-    const stuck = w.logOf().replace(/log$/, "tmp");
-    const unlock = lock(stuck);
+    await leaveMore();
+    const unlock = lock(join(w.temp, "istack-review-abc123"));
     try {
       const { deleted, failed } = await clean(await find());
       expect(deleted).toBe(3);
-      expect(failed).toEqual([expect.stringMatching(/^couldn't delete .*issue-7-1\.tmp: /)]);
+      expect(failed).toEqual([
+        expect.stringMatching(
+          /^couldn't delete .*istack-review-abc123: .*(?:not permitted|denied)$/,
+        ),
+      ]);
     } finally {
-      unlock();
+      const [half = ""] = readdirSync(w.temp).filter((name) => /^istack-review-/.test(name));
+      unlock(join(w.temp, half));
     }
   });
 
   it("does no harm twice at once", async () => {
     await x.run(REFUSED);
-    await w.leaveMore();
+    await leaveMore();
     const all = await find();
     const both = await Promise.all([clean(all, all), clean(all, all)]);
     expect(both.flatMap(({ failed }) => failed)).toEqual([]);
@@ -236,7 +291,7 @@ describe("a copy to try a pull request in", RUNS, () => {
       vi.unstubAllEnvs();
     }
   }
-  const GONE = JSON.stringify({ pid: process.pid, started: "another time" });
+  const GONE = JSON.stringify({ pid: process.pid, started: "Thu Jan  1 00:00:00 1970" });
   const owner = (dir: string, said: string) => writeFile(join(dir, "owner.json"), said);
   const look = () => new Cleanups({ runner: x.runner, temp: w.temp }).look();
 
@@ -248,6 +303,38 @@ describe("a copy to try a pull request in", RUNS, () => {
     expect(names(await find())).toEqual([["A copy to try a pull request in", "clean", null]]);
     await look();
     expect([existsSync(dir), existsSync(claudeTemp(session))]).toEqual([false, false]);
+  });
+
+  /** Has every `ps` do this from now on. */
+  async function psDoes(script: string) {
+    await mkdir(x.file("ps-bin"), { recursive: true });
+    await writeFile(x.file("ps-bin/ps"), `#!/bin/sh\n${script}`, { mode: 0o755 });
+    vi.stubEnv("PATH", `${x.file("ps-bin")}:${process.env.PATH}`);
+  }
+  /** As `ps` does for a user whose Mac is in another language. */
+  const FOREIGN = `[ "$LC_ALL" = C ] || { echo "Do 24 Dez 09:38:12 2026"; exit 0; }\nexec ${PS} "$@"\n`;
+
+  it.each([
+    ["ps fails", "exit 1\n"],
+    ["ps says nothing", "exit 0\n"],
+    ["ps speaks another language", FOREIGN],
+  ])("stays while its command runs, though %s", async (_, script) => {
+    const { dir } = await deadTry();
+    await psDoes(script);
+    await look();
+    expect([await find(), existsSync(dir)]).toEqual([[], true]);
+  });
+
+  it("stays while its command runs, though that noted its start in another language", async () => {
+    const { dir } = await deadTry();
+    for (const started of ["Do 24 Dez 09:38:12 2026", "Thu 24 Dec 09:38:12 2026", ""]) {
+      await owner(dir, JSON.stringify({ pid: process.pid, started }));
+      await look();
+      expect([await find(), existsSync(dir)]).toEqual([[], true]);
+    }
+    await owner(dir, JSON.stringify({ pid: 2 ** 30, started: "Do 24 Dez 09:38:12 2026" }));
+    await look();
+    expect(existsSync(dir)).toBe(false);
   });
 
   it("has what its command left running ended first, as when that was killed", async () => {
@@ -325,16 +412,17 @@ describe("the engine's routes", RUNS, () => {
     await x.run(REFUSED);
     const call = await engine();
     const ticket = async () => ((await call(ROUTES.conductorBoard)).body as Board).tickets[0];
-    const question = { attempt: 1, holds: HOLDS, path: w.copyOf(), going: false };
+    const print = w.kept()[0]?.print;
+    const question = { attempt: 1, holds: HOLDS, print, path: w.copyOf(), going: false };
     expect((await ticket())?.copies).toEqual([question]);
     const answer = (more: object) => call(ROUTES.conductorCopy, { ...KEY, attempt: 1, ...more });
-    expect((await answer({ holds: HOLDS, choice: "burn" })).status).toBe(400);
+    expect((await answer({ print, choice: "burn" })).status).toBe(400);
     expect((await answer({ choice: "delete" })).status).toBe(400);
-    expect((await answer({ holds: "2 commits", choice: "delete" })).status).toBe(409);
+    expect((await answer({ print: HOLDS, choice: "delete" })).status).toBe(409);
     expect((await ticket())?.copies).toEqual([question]);
-    expect((await answer({ holds: HOLDS, choice: "delete" })).status).toBe(200);
+    expect((await answer({ print, choice: "delete" })).status).toBe(200);
     expect((await ticket())?.copies).toEqual([{ ...question, going: true }]);
-    expect((await answer({ holds: HOLDS, choice: "keep" })).status).toBe(409);
+    expect((await answer({ print, choice: "keep" })).status).toBe(409);
   });
 
   it("say nothing more of a copy the user keeps, and tell of a failed delete", async () => {

@@ -112,6 +112,10 @@ const unsaved: TicketView = {
       ...{ attempt: 2, path: "/Users/someone/.istack/work/octo/demo/issue-3-2", buttons: [] },
       text: "You gave up the copy that try 2 worked in. It is deleted in a moment.",
     },
+    {
+      ...{ attempt: null, path: null, buttons: KEEP_OR_DELETE },
+      text: "This ticket was closed without a merge, and this isn't on GitHub: 2 commits.",
+    },
   ],
   notDeleted: "iStack couldn't delete all it made for this ticket on your Mac: no permission.",
 };

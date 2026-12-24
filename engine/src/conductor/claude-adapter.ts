@@ -69,6 +69,7 @@ import { placePlaybooks, playbookSection } from "./playbooks.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
+import { makeRoom } from "./unsaved.ts";
 import {
   type Fix,
   Outside,
@@ -401,6 +402,8 @@ class ClaudeRun implements WorkerRun {
   async start(): Promise<{ ended: Promise<void> }> {
     const { attempt, deps, hard, title, body } = this.#context;
     const tools = toolEnv(deps.env);
+    const older = await makeRoom(deps.isolation, attempt, tools);
+    if (older) this.#context.log(older);
     const clone = await isolatedClone(deps.isolation, attempt, tools);
     this.#clone = clone;
     const fix = await this.#fixToMake(clone);

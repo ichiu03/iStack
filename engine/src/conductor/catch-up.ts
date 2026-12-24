@@ -34,6 +34,7 @@ import { prOf } from "./approval.ts";
 import { clockTime, plainNames, readBoard } from "./board.ts";
 import {
   byUrgency,
+  COPY,
   checkPick,
   isUnproven,
   type Known,
@@ -668,7 +669,10 @@ const NONE: Now = { waiting: [], ready: [], stuck: [], sent_back: [], working: [
 /** The one list a ticket that hasn't shipped is in; none when it is back in line, with no news. */
 function place(reading: Reading, routed: RoutedTicket, wrong: ReturnType<typeof setbacks>): Now {
   const { store, input, board, live } = reading;
-  const ticket = board.tickets.find((one) => one.number === routed.number);
+  // A `new` one is on the board only for what it asks about its work (askedOf).
+  const ticket = board.tickets.find(
+    (one) => one.number === routed.number && routed.state !== "new",
+  );
   const one = ticket && yours(reading, ticket);
   if (one) return "next" in one ? { ...NONE, ready: [one] } : { ...NONE, waiting: [one] };
   const where = ticket ? doing(ticket, live.get(routed.number), input) : IN_LINE;
@@ -682,8 +686,31 @@ function place(reading: Reading, routed: RoutedTicket, wrong: ReturnType<typeof 
   return ticket ? { ...NONE, working: [{ ...entry, model }] } : NONE;
 }
 
+/** What the ticket asks the user of its work that is only on this Mac, in words; "" for nothing. */
+const holdsOf = ({ copies = [] }: BoardTicket) =>
+  [...new Set(copies.flatMap(({ going, holds }) => (going ? [] : [holds])))].join("; ");
+
+/** What waits, with what those tickets and all others ask about their work that is only on this Mac. */
+function withCopies(reading: Reading, waiting: CatchUpWaiting[]): CatchUpWaiting[] {
+  const asked = reading.board.tickets.filter((one) => holdsOf(one));
+  const of = ({ number }: CatchUpTicket) => asked.find((one) => one.number === number);
+  const also = waiting.map((one) => {
+    const ticket = of(one);
+    const note = ticket && `${WHAT.copy} It holds ${holdsOf(ticket)}.`;
+    return note ? { ...one, notes: [...one.notes, note] } : one;
+  });
+  const others = asked.filter(({ number }) => !waiting.some((one) => one.number === number));
+  const alone = others.map(
+    (ticket): CatchUpWaiting => ({
+      ...{ ...entryOf(reading, ticket), for: "copy", what: WHAT.copy, recommended: COPY },
+      ...{ todo: todoFor("copy", ticket.github), why: `It holds ${holdsOf(ticket)}.` },
+    }),
+  );
+  return [...also, ...alone];
+}
+
 /**
- * Where each ticket that hasn't shipped stands, each in one list: what waits for the user, else what
+ * Where each ticket that hasn't shipped stands, each in one list, but that one may ask about its work too: what waits for the user, else what
  * passed, else what went wrong with it since, else that it is being worked on.
  */
 function standing(reading: Reading): Now {
@@ -692,7 +719,12 @@ function standing(reading: Reading): Now {
     .filter((ticket) => ticket.state !== "merged")
     .map((ticket) => place(reading, ticket, wrong));
   return {
-    waiting: byUrgency(all.flatMap((one) => one.waiting)),
+    waiting: byUrgency(
+      withCopies(
+        reading,
+        all.flatMap((one) => one.waiting),
+      ),
+    ),
     ready: all.flatMap((one) => one.ready),
     stuck: all.flatMap((one) => one.stuck),
     sent_back: all.flatMap((one) => one.sent_back),
@@ -769,6 +801,7 @@ function waitsWords(all: CatchUpWaiting[]): string[] {
     ...count(of("stopped"), "stopped", "stopped"),
     ...count(of("yes"), "for your yes", "for your yes"),
     ...count(of("sent_back"), "you sent back", "you sent back"),
+    ...count(of("copy"), "with work only on this Mac", "with work only on this Mac"),
   ];
   return count(all.length, "waits for you", "wait for you").map(
     (one) => `${one} (${kinds.join(", ")})`,
@@ -807,7 +840,9 @@ type Lately = Pick<Reading, "store" | "tickets" | "until"> & {
 /** Where a report's lists have the tickets whose next step is known: with the user, or with iStack. */
 const whose = ({ waiting, ready }: Pick<CatchUp, "waiting" | "ready">): [number, Whose][] => [
   ...waiting.map((one): [number, Whose] => [one.number, "waits"]),
-  ...ready.map((one): [number, Whose] => [one.number, "ready"]),
+  ...ready
+    .filter(({ number }) => !waiting.some((one) => one.number === number))
+    .map((one): [number, Whose] => [one.number, "ready"]),
 ];
 
 /** Whether a ticket came to the user, or to iStack to merge, that the report `last` didn't say so of. */

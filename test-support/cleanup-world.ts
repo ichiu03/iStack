@@ -2,8 +2,8 @@
 // a pretend `claude` and GitHub (cant-do-world.ts), what they leave on the disk, and what an engine that
 // was killed would have left of them.
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, readdirSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { existsSync, readdirSync } from "node:fs";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Attempt } from "../engine/src/api.ts";
 import { claudeTemp } from "../engine/src/conductor/claude-worker.ts";
@@ -18,16 +18,6 @@ export const REFUSED = `echo 'token = ghp_${"b".repeat(36)}' > leak.txt\n${COMMI
 /** What that copy holds. */
 export const HOLDS = "1 commit";
 
-/** Makes what is in a folder impossible to delete, for root too; answers what undoes it, wherever it is now. */
-export function lock(dir: string): (now?: string) => void {
-  if (process.getuid?.() !== 0) {
-    chmodSync(dir, 0o500);
-    return (now = dir) => chmodSync(now, 0o700);
-  }
-  execFileSync("chattr", ["+i", dir]);
-  return (now = dir) => void execFileSync("chattr", ["-i", now]);
-}
-
 export async function cleanupWorld() {
   const x = await cantDoWorld();
   const temp = x.file("temp");
@@ -41,8 +31,23 @@ export async function cleanupWorld() {
   return {
     ...{ outOfMoney, x, temp, copyOf, logOf, refs },
     kept: () => x.read((store) => store.keptCopies(KEY)),
-    answer: (choice: "keep" | "delete", what = HOLDS) =>
-      x.read((store) => store.answerCopy({ ...KEY, attempt: 1 }, what, choice)),
+    /** The user's word on a run's copy, as the store asks about it now; or on what `print` names. */
+    answer: (choice: "keep" | "delete", attempt = 1, print?: string) =>
+      x.read((store) => {
+        const asked = store.keptCopies(KEY).find((one) => one.attempt === attempt);
+        return store.answerCopy({ ...KEY, attempt }, print ?? asked?.print ?? "", choice);
+      }),
+    /** A copy as iStack makes one, with nothing in it that GitHub lacks. */
+    async cleanCopy(at = copyOf()) {
+      execFileSync("git", ["clone", "-q", x.w.origin, at]);
+      execFileSync("git", ["-C", at, "remote", "remove", "origin"]);
+      await writeFile(join(at, ".git/config"), "[core]\n\tbare = false\n");
+    },
+    /** GitHub can't be reached by git; answers what undoes it. */
+    async offline() {
+      await rename(x.w.origin, `${x.w.origin}.away`);
+      return () => rename(`${x.w.origin}.away`, x.w.origin);
+    },
     merged: () => x.read((store) => store.setState(KEY.repo, 7, "merged", new Date())),
     /** Everything of the ticket's runs on this Mac, by the name it has there. */
     left: () => [
@@ -63,9 +68,12 @@ export async function cleanupWorld() {
       const dirs = [
         ...[log.replace(/log$/, "tmp/pnpm"), claudeTemp(session)],
         join(x.mirror, "saving-7-1/objects"),
-        join(dirname(copyOf()), `.gone-issue-7-1-${"0".repeat(36)}`, "src"),
+        join(dirname(copyOf()), `issue-7-1.gone-${"0".repeat(36)}`, "src"),
       ];
-      for (const dir of dirs) await mkdir(dir, { recursive: true });
+      for (const dir of dirs) {
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, "file.txt"), "x\n");
+      }
       x.inMirror("update-ref", "refs/istack/incoming/7-1", "refs/heads/main");
     },
   };

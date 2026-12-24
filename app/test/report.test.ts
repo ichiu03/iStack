@@ -177,6 +177,22 @@ it("says where a ticket that waited has got to since, and no longer what to do a
   for (const [kind, now] of still) expect(seen(kind, now)[1]).toMatch(/[a-z]/);
 });
 
+it("asks about work that is only on this Mac until that is settled, wherever its ticket is", () => {
+  const asks = report("asks", { waiting: [waits(1, "copy")] });
+  const why = (copies: object[] | undefined, now: TicketState) => {
+    const state = stateOf(asks, "on", now);
+    const [ticket] = state.board?.tickets ?? [];
+    Object.assign(ticket ?? {}, { copies });
+    return reportPanelView(state).report?.groups[0]?.entries[0];
+  };
+  for (const now of ["merged", "new"] as const)
+    expect(why([{ going: false }], now)).toMatchObject({ todo: "You can: Do 1.", why: "Why 1" });
+  for (const copies of [undefined, [{ going: true }]])
+    expect(why(copies, "merged")).toMatchObject({
+      ...{ todo: null, why: "It has been settled since this report." },
+    });
+});
+
 it("doesn't ask the user to merge what iStack is merging, and says once it has", () => {
   const all = report("merging", { ready: [about(1, READY)] });
   const shown = (now: TicketState) => {

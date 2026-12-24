@@ -167,10 +167,14 @@ function leftOf(
   ticket: TicketKey,
 ): Pick<BoardTicket, "copies" | "not_deleted"> {
   const runs = store.attempts(ticket.repo, ticket.number);
-  const copies = store.keptCopies(ticket).flatMap(({ attempt, what, choice }): CopyQuestion[] => {
-    const path = runs.find((run) => run.attempt === attempt)?.worktree;
-    if (!path || choice === "keep") return [];
-    return [{ attempt, holds: what, path, going: choice === "delete" }];
+  const asked = [
+    ...store.keptCopies(ticket),
+    ...[store.keptSaved(ticket) ?? []].flat().map((one) => ({ ...one, attempt: null })),
+  ];
+  const copies = asked.flatMap(({ attempt, what, print, choice }): CopyQuestion[] => {
+    const path = runs.find((run) => run.attempt === attempt)?.worktree ?? null;
+    if (choice === "keep" || (attempt !== null && !path)) return [];
+    return [{ attempt, holds: what, print, path, going: choice === "delete" }];
   });
   const why = store.cleanupFailure(ticket);
   return { ...(copies.length && { copies }), ...(why && { not_deleted: why }) };
@@ -186,13 +190,15 @@ interface Reading {
   now: Date;
 }
 
-/** One ticket as the board shows it; none for a `new` one. */
+/** One ticket as the board shows it; none for a `new` one, unless its issue has gone and it asks something. */
 async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<BoardTicket[]> {
   const { store, input, reviews, most, now } = reading;
   const { state, route } = ticket;
   const run = await boardRun(store, ticket, reviews);
   const { review = null, ci = null } = run ?? {};
-  const category = ticketCategory({ state, review, ci, reviews });
+  const left = leftOf(store, ticket);
+  const asks = ticket.github !== "open" && left.copies ? "needs_yes" : null;
+  const category = ticketCategory({ state, review, ci, reviews }) ?? asks;
   if (!category) return [];
   const named = (text: string) => plain(route ? plainNames(text, route, input) : text, BLOCK, true);
   const waiting = state === "awaiting_approval" ? waitingOn(store, ticket, input) : null;
@@ -214,7 +220,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...ticketDecisions(store, ticket),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),
-    ...leftOf(store, ticket),
+    ...left,
   };
   return [shown];
 }

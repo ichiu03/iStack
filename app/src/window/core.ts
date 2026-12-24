@@ -642,13 +642,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   const leftovers = leftoversPart({ state, bridge, changed: () => draw() });
 
   /** The user's word on a copy of the ticket on show, as that says it is. */
-  function copy(attempt: number, choice: "keep" | "delete") {
+  function copy(attempt: number | null, choice: "keep" | "delete") {
     const ticket = selectedTicket(state);
     const asked = ticket?.copies?.find((one) => one.attempt === attempt && !one.going);
     if (!ticket || !asked || Date.now() - swapped < UNREAD_MS) return;
     turnedTo(idOf(ticket));
-    const answer = { attempt, holds: asked.holds, choice };
-    return write(ticket, `${choice} the copy of`, () => bridge.answerCopy(ticket, answer));
+    const answer = { attempt, print: asked.print, choice };
+    return write(ticket, `${choice} the unsaved work of`, () => bridge.answerCopy(ticket, answer));
   }
 
   function resumeReviews(): Promise<void> {

@@ -20,7 +20,9 @@ vi.mock(
 );
 
 const HOLDS = "1 commit and 2 changed or new files (a.ts, b.ts)";
-const COPY: CopyQuestion = { attempt: 1, holds: HOLDS, path: "/work/issue-10-1", going: false };
+const COPY: CopyQuestion = {
+  ...{ attempt: 1, holds: HOLDS, print: "abc123", path: "/work/issue-10-1", going: false },
+};
 
 /** A window on #10 and #11, #10 with `copies`; the engine keeps the answers it is given. */
 async function withCopies(...copies: CopyQuestion[]) {
@@ -69,9 +71,39 @@ describe("a copy that holds work which is nowhere else", () => {
     for (const choice of ["keep", "delete"] as const) {
       const { given, press } = await withCopies(COPY);
       await press({ do: "copy", attempt: 1, choice });
-      expect(given.answers).toEqual([{ number: 10, attempt: 1, holds: HOLDS, choice }]);
+      expect(given.answers).toEqual([{ number: 10, attempt: 1, print: "abc123", choice }]);
       closeCore();
     }
+  });
+
+  it("is also asked about what was saved for the next try, which is no copy", async () => {
+    const saved = { ...COPY, attempt: null, path: null, print: "def456", holds: "2 commits" };
+    const { view, given, press } = await withCopies(COPY, saved);
+    const [first, second] = view().ticket?.copies ?? [];
+    expect(first?.text).toContain("GitHub: its copy holds");
+    expect(second).toMatchObject({ attempt: null, path: null });
+    expect(second?.text).toBe(
+      "This ticket was closed without a merge, and this isn't on GitHub: the work iStack saved for its next try: 2 commits. Keep it, in case you open the ticket again, or delete it for good?",
+    );
+    await press({ do: "copy", attempt: null, choice: "delete" });
+    expect(given.answers).toEqual([
+      { number: 10, attempt: null, print: "def456", choice: "delete" },
+    ]);
+    given.copies = [{ ...saved, going: true }];
+    await wait(1_000);
+    expect(view().ticket?.copies).toMatchObject([
+      {
+        text: expect.stringMatching(/^You gave up the work iStack saved .*: 2 commits\./),
+        buttons: [],
+      },
+    ]);
+  });
+
+  it("says that its issue is closed on a ticket that is only there for this", async () => {
+    const { given, card } = await withCopies(COPY);
+    given.more = { state: "new", github: "closed", route: null, model: null };
+    await wait(1_000);
+    expect(card(10)).toMatchObject({ line: "Its issue is closed", tag: "Unsaved work" });
   });
 
   it("names the try when there are several, and asks no more of one given up", async () => {
@@ -94,9 +126,9 @@ describe("a copy that holds work which is nowhere else", () => {
 
   it("says why when the engine refuses, and asks again", async () => {
     const { view, given, press } = await withCopies(COPY);
-    given.refuses = "that copy has changed or gone since: look at what it holds now";
+    given.refuses = "that work has changed or gone since: look at what it holds now";
     await press({ do: "copy", attempt: 1, choice: "delete" });
-    expect(view().notice?.text).toBe(`Couldn't delete the copy of #10: ${given.refuses}`);
+    expect(view().notice?.text).toBe(`Couldn't delete the unsaved work of #10: ${given.refuses}`);
     expect(view().ticket?.copies).toHaveLength(1);
   });
 
@@ -201,8 +233,12 @@ describe("cleaning up old leftovers", () => {
   });
 
   it("says what went, what couldn't and what changed since", async () => {
-    const failed = ["couldn't delete /x/d: Permission denied"];
-    const { leftovers, press } = await withLeftovers({ deleted: 1, failed, freed_kb: 1_000_000 });
+    const failed = ["couldn't delete /x/d: permission denied"];
+    const now = { ...EMPTY, items: [item("b2", "unsaved"), item("d", "clean", 10)] };
+    now.items = now.items.map((one) => ({ ...one, path: one.path.slice(0, "/x/b".length) }));
+    const { leftovers, press } = await withLeftovers({
+      ...{ deleted: 1, failed, freed_kb: 1_000_000, now },
+    });
     await press(FIND);
     await press(tick("b"));
     await press(CLEAN);
@@ -210,6 +246,33 @@ describe("cleaning up old leftovers", () => {
       "Deleted 1, which freed 1.0 GB. 1 changed since you saw the list, so nothing was done to it.",
     );
     expect(leftovers().error).toBe(`Couldn't delete 1: ${failed[0]}`);
+  });
+
+  it("says of what had simply gone that it had gone, not that it changed", async () => {
+    const { leftovers, press } = await withLeftovers({ deleted: 0, freed_kb: 0 });
+    await press(FIND);
+    await press(tick("b"), tick("c"));
+    await press(CLEAN);
+    expect(leftovers().said).toBe("Nothing was deleted. 4 had gone already.");
+  });
+
+  it("needs a tick for one the user chose to keep, and says that they did", async () => {
+    const { engine, leftovers, press, asked } = await withLeftovers();
+    const kept = { ...item("k", "kept"), holds: "1 commit" };
+    engine.leftovers = async () => ({ ...FOUND, items: [kept, { ...kept, id: "l", holds: null }] });
+    await press(FIND);
+    expect(leftovers()).toMatchObject({
+      cleanLabel: null,
+      items: [
+        {
+          tick: false,
+          note: "You chose to keep it. Not on GitHub: 1 commit. It stays unless you tick it.",
+        },
+        { tick: false, note: "You chose to keep it. It stays unless you tick it." },
+      ],
+    });
+    await press(tick("k"), CLEAN);
+    expect(asked).toEqual([{ shown: [], yes: ["k"] }]);
   });
 
   it("does one thing at a time, and says which", async () => {

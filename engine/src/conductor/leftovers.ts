@@ -12,12 +12,11 @@ import { promisify } from "node:util";
 import type { Attempt, CleanedLeftovers, LeftoverItem, Leftovers, Simulator } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { deadTries, removeTry } from "../try/owner.ts";
-import { claudeTemp } from "./claude-worker.ts";
-import { type Place, remove, removeCopy } from "./delete.ts";
-import { CLAUDE_TEMP, mirrorOf, runsDirOf } from "./isolation.ts";
+import { nameOf, type Place, remove } from "./delete.ts";
 import type { Runner } from "./run.ts";
 import { inStore } from "./store.ts";
-import { type CopyFound, copiesIn, isThere, runsInMirror, runsWithFiles } from "./traces.ts";
+import { type CopyFound, copiesIn } from "./traces.ts";
+import type { Held } from "./unsaved.ts";
 
 export interface LeftoversDeps {
   /** Its store, folders and gh say what there is. */
@@ -33,15 +32,14 @@ export const OLD_MS = 24 * 60 * 60_000;
 
 /** Temp folders of reviews and checks, as `mkdtemp` names them. Never the pages of a try, which stay. */
 const TEMP = /^istack-(?:review|reviewer|done-check)-\w{6}$/;
-/** Temp files beside a run's log; the rest there is its record. */
-const RUN_TEMP = /\.(?:tmp|playbooks)$/;
-
 /** Something of iStack's that may be deleted, and how. */
 interface Candidate {
   path: string;
   what: string;
   /** What it holds that is nowhere else, or null (Runner.holds); left out for what never does. */
-  holds?: () => Promise<string | null>;
+  holds?: () => Promise<Held | null>;
+  /** The user was asked about it, and keeps it. */
+  kept?: boolean;
   delete: () => Promise<void>;
 }
 
@@ -53,13 +51,11 @@ const isOld = async (path: string, now: Date) => {
   return now.getTime() - mtimeMs > OLD_MS;
 };
 
-const temp = (path: string, whose: string, place: Place): Candidate => ({
-  ...{ path, what: `${whose}: temp files`, delete: () => remove(path, place) },
-});
-
 /** What is in a shared folder under a name of iStack's. */
 const matching = async ({ in: folder, named }: Place) =>
-  (await readdir(folder)).filter((name) => named?.test(name)).map((name) => join(folder, name));
+  (await readdir(folder))
+    .filter((name) => named?.test(nameOf(name)))
+    .map((name) => join(folder, name));
 
 /** What there is, from one look at iStack's folders. Nothing of a run that is going on is in it. */
 class Scan {
@@ -95,51 +91,32 @@ class Scan {
     return this.#attempts.find(its);
   }
 
-  async #copy({ path, run, gone }: CopyFound): Promise<Candidate[]> {
+  async #copy({ path, run, gone, aside }: CopyFound): Promise<Candidate[]> {
     const place: Place = { in: this.#places.workDir };
     if (!run) return []; // not a name iStack gives
     const about = { path, delete: () => remove(path, place) };
     if (gone) return [{ ...about, what: `${ofRun(run)}: what is left of its copy` }];
     const known = this.#run(run);
-    if (!(await this.#isOver(known, path))) return [];
+    // One that was moved out of a later run's way isn't that run's.
+    if (!aside && !(await this.#isOver(known, path))) return [];
     const { runner } = this.#deps;
-    const copy = known ?? ({ ...run, worktree: path } as Attempt);
+    const { storeFile } = runner.deps;
+    // The store may name another folder, such as after iStack's folder was moved: only what is in the one
+    // that is deleted counts, and only of that one was the user asked on the ticket.
+    const its = known?.worktree === path ? known : null;
+    const asked = its && inStore(storeFile, (store) => store.keptCopies(run));
     return [
       {
         path,
-        what: `${ofRun(run)}: its copy of the project`,
-        holds: () => runner.holds(copy, true),
+        what: `${ofRun(run)}: ${aside ? "an older" : "its"} copy of the project`,
+        holds: () => runner.holds({ ...(known ?? (run as Attempt)), worktree: path }, true),
+        kept: asked?.some((one) => one.attempt === run.attempt && one.choice === "keep") ?? false,
         async delete() {
-          await removeCopy(path, place);
-          inStore(runner.deps.storeFile, (store) => store.dropCopy(run));
+          await remove(path, place);
+          if (its) inStore(storeFile, (store) => store.dropCopy(run));
         },
       },
     ];
-  }
-
-  /** Temp files beside the logs of runs that are over. */
-  async #runTemps(): Promise<Candidate[]> {
-    const place = { in: runsDirOf(this.#places) };
-    const found: Candidate[] = [];
-    for (const { path, ...run } of await runsWithFiles(this.#places)) {
-      if (!RUN_TEMP.test(path) || !(await this.#isOver(this.#run(run), path))) continue;
-      found.push(temp(path, ofRun(run), place));
-    }
-    return found;
-  }
-
-  /**
-   * Claude Code's temp folders of runs that are over. One of a run this store doesn't know may be of
-   * another iStack on this Mac, so it isn't listed: macOS empties `/tmp` by itself.
-   */
-  async #claudeTemps(): Promise<Candidate[]> {
-    const found: Candidate[] = [];
-    for (const run of this.#attempts) {
-      const path = claudeTemp(run.session);
-      if (run.ended_at !== null && (await isThere(path)))
-        found.push(temp(path, ofRun(run), CLAUDE_TEMP));
-    }
-    return found;
   }
 
   /** Temp folders of reviews and checks that were stopped. */
@@ -147,21 +124,8 @@ class Scan {
     const place = { in: this.#temp, named: TEMP };
     const found: Candidate[] = [];
     for (const path of await matching(place)) {
-      if (await this.#isOver(undefined, path)) found.push(temp(path, "A review", place));
-    }
-    return found;
-  }
-
-  /** What a run's work was checked in before it was saved (saveWork), when its engine was stopped. */
-  async #quarantines(): Promise<Candidate[]> {
-    const { env } = this.#deps.runner.deps;
-    const found: Candidate[] = [];
-    for (const repo of new Set(this.#attempts.map((one) => one.repo))) {
-      const mirror = mirrorOf(this.#places, repo);
-      for (const { quarantine, ...run } of await runsInMirror(this.#places, repo, env)) {
-        if (!quarantine || !(await this.#isOver(this.#run(run), quarantine))) continue;
-        found.push(temp(quarantine, ofRun(run), { in: mirror }));
-      }
+      if (!(await this.#isOver(undefined, path))) continue;
+      found.push({ path, what: "A review: temp files", delete: () => remove(path, place) });
     }
     return found;
   }
@@ -178,10 +142,7 @@ class Scan {
     }));
     return [
       ...(await Promise.all(copies.map((copy) => this.#copy(copy)))).flat(),
-      ...(await this.#runTemps()),
-      ...(await this.#claudeTemps()),
       ...(await this.#reviewTemps()),
-      ...(await this.#quarantines()),
       ...tries,
     ];
   }
@@ -199,16 +160,17 @@ async function sizeOf(path: string): Promise<number> {
  * One thing as the user sees it. Its id is of all that decides on it, so a yes to what was shown is no
  * yes to what it has become since.
  */
-async function itemOf({ path, what, holds }: Candidate): Promise<LeftoverItem> {
-  const found = await (holds?.() ?? Promise.resolve(null)).then(
-    (has) => ({ state: has === null ? ("clean" as const) : ("unsaved" as const), holds: has }),
-    () => ({ state: "unknown" as const, holds: null }),
+async function itemOf({ path, what, holds, kept }: Candidate): Promise<LeftoverItem> {
+  const looked = await (holds?.() ?? Promise.resolve(null)).then(
+    (held) => ({ state: held ? ("unsaved" as const) : ("clean" as const), held }),
+    () => ({ state: "unknown" as const, held: null }),
   );
+  const state = kept ? ("kept" as const) : looked.state;
   const id = createHash("sha256")
-    .update(JSON.stringify([path, found]))
+    .update(JSON.stringify([path, state, looked]))
     .digest("hex")
     .slice(0, 16);
-  return { id, path, what, ...found, kb: await sizeOf(path) };
+  return { id, path, what, state, holds: looked.held?.what ?? null, kb: await sizeOf(path) };
 }
 
 const realSimctl = async () => {

@@ -1,6 +1,6 @@
 // What iStack left on this Mac: the question about a copy that holds work which is nowhere else, on its
 // ticket; and "Clean up old leftovers" in the settings, which lists before it deletes.
-import type { BoardTicket, LeftoverItem } from "../../../engine/src/api.ts";
+import type { BoardTicket, CopyQuestion, LeftoverItem } from "../../../engine/src/api.ts";
 import type { IstackBridge } from "../bridge.ts";
 import { type State, whyNot } from "./core-state.ts";
 import type { Handlers, LeftoversView, TicketView } from "./view.ts";
@@ -13,17 +13,32 @@ const COPY_BUTTONS = [
   { choice: "delete" as const, label: "Delete it" },
 ];
 
+/** What is asked of one of them, and what is said once it is given up. */
+function copyWords({ attempt, holds }: CopyQuestion, copies: CopyQuestion[]) {
+  if (attempt === null) {
+    const saved = `the work iStack saved for its next try: ${holds}`;
+    return {
+      asks: `This ticket was closed without a merge, and this isn't on GitHub: ${saved}. Keep it, in case you open the ticket again, or delete it for good?`,
+      goes: `You gave up ${saved}. It is deleted in a moment.`,
+    };
+  }
+  const many = copies.filter((one) => one.attempt !== null).length > 1;
+  const copy = many ? `the copy that try ${attempt} worked in` : "its copy";
+  return {
+    asks: `Not all of this ticket's work on your Mac is on GitHub: ${copy} holds ${holds}. Keep that copy, or delete it for good?`,
+    goes: `You gave up ${copy}, which holds ${holds}. It is deleted in a moment.`,
+  };
+}
+
 /** What the ticket's page says of what is left of it on this Mac. */
 export function leftView(ticket: BoardTicket): Pick<TicketView, "copies" | "notDeleted"> {
   const { copies = [], not_deleted } = ticket;
   const why = `iStack couldn't delete all it made for this ticket on your Mac, and tries again later: ${not_deleted}`;
   return {
-    copies: copies.map(({ attempt, holds, path, going }) => {
-      const copy = copies.length > 1 ? `the copy that try ${attempt} worked in` : "its copy";
-      const asks = `Not all of this ticket's work on your Mac is on GitHub: ${copy} holds ${holds}. Keep that copy, or delete it for good?`;
-      const goes = `You gave up ${copy}, which holds ${holds}. It is deleted in a moment.`;
-      const said = { attempt, path, text: going ? goes : asks };
-      return { ...said, buttons: going ? [] : COPY_BUTTONS };
+    copies: copies.map((one) => {
+      const { attempt, path, going } = one;
+      const { asks, goes } = copyWords(one, copies);
+      return { attempt, path, text: going ? goes : asks, buttons: going ? [] : COPY_BUTTONS };
     }),
     notDeleted: not_deleted === undefined ? null : why,
   };
@@ -42,6 +57,8 @@ const NOTES: Record<LeftoverItem["state"], (item: LeftoverItem) => string | null
   clean: () => null,
   unsaved: ({ holds }) => `Not on GitHub: ${holds}. It stays unless you tick it.`,
   unknown: () => "iStack couldn't check what is in it. It stays unless you tick it.",
+  kept: ({ holds }) =>
+    `You chose to keep it${holds ? `. Not on GitHub: ${holds}` : ""}. It stays unless you tick it.`,
 };
 
 const DOING = { looking: "Looking for leftovers…", cleaning: "Deleting them…" };
@@ -101,18 +118,28 @@ export function leftoversPart({ state, bridge, changed }: LeftoversDeps) {
   /** Deletes what the list shows as clean, and what the user ticked. */
   async function clean(): Promise<void> {
     const items = mine.found?.items ?? [];
+    const asked = new Set(
+      items.filter(({ id, state }) => state === "clean" || mine.ticked.has(id)).map(({ id }) => id),
+    );
     const shown = items.filter(({ state }) => state === "clean").map(({ id }) => id);
     const done = await bridge.cleanLeftovers({ shown, yes: [...mine.ticked] });
     const { deleted, freed_kb, failed, now } = done;
-    const asked = shown.length + mine.ticked.size;
-    const stayed = asked - deleted - failed.length;
-    const changedSince =
-      stayed > 0 ? ` ${stayed} changed since you saw the list, so nothing was done to it.` : "";
+    // Of what didn't go: what is there still has changed, and the rest had gone already.
+    const there = new Set(now.items.map(({ path }) => path));
+    const failedAt = (path: string) => failed.some((why) => why.includes(path));
+    const differ = items.filter(
+      ({ id, path }) => asked.has(id) && there.has(path) && !failedAt(path),
+    ).length;
+    const before = asked.size - deleted - failed.length - differ;
+    const notes = [
+      differ > 0 && `${differ} changed since you saw the list, so nothing was done to it.`,
+      before > 0 && `${before} had gone already.`,
+    ].filter(Boolean);
     mine.found = now;
     const went = deleted
       ? `Deleted ${deleted}, which freed ${sizeText(freed_kb)}.`
       : "Nothing was deleted.";
-    mine.said = `${went}${changedSince}`;
+    mine.said = [went, ...notes].join(" ");
     if (failed.length) mine.error = `Couldn't delete ${failed.length}: ${failed.join("; ")}`;
   }
 
