@@ -1,7 +1,7 @@
 // The engine opening the app for a worker on a Mac (proof-desk.ts): what it runs, with what, and what
 // comes back. The worker's prove.ts here is a stand-in that says what it was given; the real one is asked
 // for in e2e/prove.spec.ts, and the lock is proven on a Mac (test-support/shown/mac-proof.ts).
-import { existsSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -77,7 +77,7 @@ describe("the app opened for a worker", () => {
   it("is its own prove.ts with its steps, whose proof and words it can read", async () => {
     await open();
     expect(await answer(ASK)).toEqual({ status: 0, said: "It worked\n" });
-    expect(proof()).toMatchObject({ steps: ASK.steps, cwd: join(dir, "clone") });
+    expect(proof()).toMatchObject({ steps: ASK.steps, cwd: realpathSync(join(dir, "clone")) });
     const more = { ...ASK, name: "fails", at: "a".repeat(40), look: "kitchen" };
     expect(await answer(more, "two")).toMatchObject({ status: 1 });
     expect(proof("two").rest).toEqual(["--at", "a".repeat(40), expect.any(String), "kitchen"]);
