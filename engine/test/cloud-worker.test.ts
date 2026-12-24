@@ -69,7 +69,15 @@ describe("a ticket's run in the cloud", () => {
       expect(more).toEqual([]);
       const [call] = await world.calls();
       expect(call?.brief).toContain("TICKET-WORDS");
-      expect(call?.brief).toContain("## Playbook");
+      // There too pstack is loaded, and its helpers run on the ticket's own model and effort.
+      expect(call?.brief).toMatch(/^You work in pstack's poteto mode\./);
+      const given = (flag: string) => call?.args[call.args.indexOf(flag) + 1] ?? "";
+      expect(given("--plugin-dir")).toMatch(/\/run\.playbooks$/);
+      expect(JSON.parse(given("--settings")).env).toEqual({
+        CLAUDE_CODE_SUBAGENT_MODEL: given("--model"),
+        CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
+        CLAUDE_CODE_EFFORT_LEVEL: given("--effort"),
+      });
       expect(call?.brief).toContain("The run is stopped at 67.5 min or $15.00");
       expect(Object.keys(run?.inputs ?? {})).toEqual([
         ...["request_id", "public_key", "parcel", "parcel_key"],

@@ -70,7 +70,7 @@ import {
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
-import { placePlaybooks, playbookSection } from "./playbooks.ts";
+import { placePlaybooks, potetoMode, pstackReading, pstackSection } from "./playbooks.ts";
 import { type ProofInput, proofAgain, proofSection } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
@@ -499,7 +499,7 @@ export class ClaudeRun implements WorkerRun {
     const sandbox = sandboxFor(clone.dir, clone.tmp, engineFiles, readOnly, desk);
     const start = async (told?: News) => {
       const text = await brief(told);
-      const options = { playbooks, look, resume: told && resume?.file };
+      const options = { playbooks, plugin: true, look, resume: told && resume?.file };
       const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox, options);
       return this.#spawn(clone, args, env, text);
     };
@@ -568,13 +568,14 @@ export class ClaudeRun implements WorkerRun {
         touched,
         this.context.corrected?.(),
       ),
-      playbook: await playbookSection(type, playbooks),
+      pstack: this.onlyLooks ? pstackReading(playbooks) : pstackSection({ dir: playbooks, type }),
       steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: clone.base })}\n${proofSection(proof)}`,
       ...((await hasSkill(clone, tools)) && { skill: skillRule(seen.log) }),
     };
     const news = await this.#news(clone, seen, playbooks, proof);
     const brief = async (told?: News) => {
-      const text = [this.#brief(input, told), ...(rough ? [rough] : [])].join("\n");
+      const start = told ? "" : await potetoMode(playbooks); // a conversation has it already
+      const text = [`${start}${this.#brief(input, told)}`, ...(rough ? [rough] : [])].join("\n");
       await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), text, { mode: 0o600 });
       return text;
     };
@@ -749,7 +750,7 @@ export class ClaudeRun implements WorkerRun {
 
   /**
    * The ticket's `type:` label as GitHub has it now; null when it has none or GitHub can't say: the
-   * run goes on without a playbook. A stop ends the call, and then claude never starts.
+   * run goes on without it. A stop ends the call, and then claude never starts.
    */
   async #ticketType(): Promise<string | null> {
     const { attempt, deps, log } = this.context;
@@ -759,7 +760,9 @@ export class ClaudeRun implements WorkerRun {
       const issue = await gh(view, this.install.signal);
       return ticketLabels(JSON.parse(issue).labels).type;
     } catch (error) {
-      log(`no playbook: couldn't read the ticket's type: ${message(error).split("\n")[0]}`);
+      log(
+        `the brief leaves its type out: couldn't read the ticket's type: ${message(error).split("\n")[0]}`,
+      );
       return null;
     }
   }

@@ -37,9 +37,8 @@ Run all four before you push; CI runs the same ones.
   on it.
 - **Scope:** do what the ticket's goal and done criteria need, and leave alone what it puts out of
   scope. If the right fix lies there, say so instead of doing it.
-- **Subagents:** your call, never required (forced delegation added ~55% cost in Anthropic's
-  harness tests). Worth it for wide reading or searching; you stay the one writer on the ticket, so
-  edits never collide. Not worth it on an S ticket.
+- **Subagents:** in a conductor run, hand code to helpers as pstack says and the brief limits. Elsewhere
+  they are your call. Agents that share a clone write one at a time, so edits never collide.
 - **Research tickets** (`type:research`; their done criteria name the report) return a report in
   `research_notes/` instead of code.
 - **Push back:** if the ticket is wrong, unclear or clashes with `docs/vision.md`, say so before

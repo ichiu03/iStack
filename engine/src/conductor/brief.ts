@@ -1,6 +1,5 @@
-// The worker's brief: its ticket, `AGENTS.md`, what this run allows, how to work (work-skills.ts)
-// and the playbook for its type (playbooks.ts), in one prompt. A worker gets these and nothing else
-// (Layer 4).
+// The worker's brief: pstack's poteto mode (playbooks.ts), its ticket, `AGENTS.md`, what this run allows
+// and how to work (work-skills.ts), in one prompt. A worker gets these and nothing else (Layer 4).
 import { type Attempt, MOST_TASTE, type PlanWords } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { BUILDER_RULES } from "../work-skills.ts";
@@ -25,8 +24,8 @@ export interface BriefInput {
   scripts: string[];
   /** What the engine's pre-install did (see preinstall), in words. */
   packages?: string;
-  /** The ticket's pstack playbook and where the others are (see playbookSection). */
-  playbook?: string;
+  /** How pstack works in this run (see pstackSection, pstackReading). */
+  pstack?: string;
   /** The pstack skills every run follows (see pstackSteps). */
   steps?: string;
   /** How it hands in an edit of the skill that proves a change, in a repo that has it (skillRule). */
@@ -227,7 +226,7 @@ export function buildBrief(input: BriefInput): string {
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
   const { fix, saved, okayed, undone, planned, skill } = input;
   const work = [
-    ...[input.playbook, input.steps, input.mistakes].map(part),
+    ...[input.pstack, input.steps, input.mistakes].map(part),
     okayed && buildThis(okayed),
     undone && undoneSection(undone),
     fix && fixSection(fix),
