@@ -114,13 +114,18 @@ ${GREETS}`;
 process.exit(existsSync(\`\${process.argv[2]}/README.md\`) ? 0 : 1);
 `;
 
-  it.each<[PlannedCheck["before"], string, unknown]>([
-    ["fails", READS, why("passes on the old version too")],
-    ["holds", READS, MET],
-    ["holds", READS.replace("README.md", "greet.mjs"), why("failed on the old version")],
+  it.each<[string, PlannedCheck["before"], string, unknown]>([
+    ["it fails, and it passes", "fails", READS, why("passes on the old version too")],
+    ["it holds, and it does", "holds", READS, MET],
+    [
+      "it holds, and it fails",
+      "holds",
+      READS.replace("README.md", "greet.mjs"),
+      why("failed on the old version"),
+    ],
   ])(
-    "is held to what the old version should do, where step 1 said it %s",
-    async (before, code, line) => {
+    "is held to what the old version should do, where step 1 said %s",
+    async (_name, before, code, line) => {
       const acts = [...both("K1", "readme.mjs"), ...SECOND];
       const { result } = await checked({ plan: readme(before, code), acts });
       const [first] = result.criteria;
