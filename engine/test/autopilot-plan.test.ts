@@ -49,7 +49,7 @@ describe("a high-risk ticket's plan on autopilot", { timeout: 60_000 }, () => {
   it("doesn't wait for the okay: the same agent builds it, told that nobody read it", async () => {
     const told = await covered("high", "plans", "pr");
     expect(told).toContain("#7 is built without waiting for your okay to the plan");
-    expect(told).toContain("#7 (high risk) waits for you to merge");
+    expect(told).toContain("#7 (high risk) merges without you once a whole group of fresh agents");
     expect(await plan()).toMatchObject({ step: "plans", skips: true });
     await w.go();
     expect(await w.shown()).toMatchObject({
@@ -65,7 +65,7 @@ describe("a high-risk ticket's plan on autopilot", { timeout: 60_000 }, () => {
     expect(build?.brief).toContain("goes on by a plan the user hasn't okayed");
     expect(build?.brief).toContain(PLAN_FILE.split("\n")[2]);
     expect(build?.brief).not.toContain("okayed it");
-    expect(on()?.tickets).toMatchObject([{ number: 7, over: null, waits: "high risk" }]);
+    expect(on()?.tickets).toMatchObject([{ number: 7, over: null, waits: null, group: true }]);
     expect(on()?.says).not.toContain("okay to the plan");
   });
 
@@ -180,7 +180,7 @@ describe("a high-risk ticket's plan on autopilot", { timeout: 60_000 }, () => {
     await covered("low", "nothing", "plans", "pr");
     await w.go();
     w.read((store) => store.raiseRisk({ repo: FAKE_REPO, number: 7 }, "it changes the sign-in"));
-    expect(on()?.tickets).toMatchObject([{ waits: "high risk", plans: true }]);
+    expect(on()?.tickets).toMatchObject([{ group: true, plans: true }]);
     await w.go(2);
     expect(outcomes()).toEqual(["failed", "planned", "pr"]);
   });

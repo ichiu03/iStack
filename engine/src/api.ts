@@ -692,6 +692,14 @@ export interface ReviewView {
   notes: string[];
 }
 
+/** The group of fresh agents on a high-risk or contested ticket, in plain words. */
+export interface CheckersView {
+  /** How many looked, and why several. */
+  title: string;
+  /** One for each of them. */
+  lines: string[];
+}
+
 /** A ticket that is running or in review, with its latest attempt and the end of its log. */
 export interface RunView extends RoutedTicket {
   attempt: Attempt;
@@ -886,6 +894,8 @@ export interface BoardTicket extends RoutedTicket {
   taste?: TasteView[];
   /** With those: its PR ends in commits iStack didn't put there, which a change would go on top of. */
   others_commits?: true;
+  /** What each of the group of fresh agents came to; left out for a ticket that got one. */
+  checkers?: CheckersView;
   /** Whether a run of it that ended left a decision log (conductorDecisions); left out before one has. */
   decisions?: TicketDecisions;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
@@ -934,6 +944,8 @@ export interface AutopilotTicket {
   title: string;
   /** Why it waits for the user even so, as far as is known now, in a few plain words; null when it merges. */
   waits: string | null;
+  /** It is high risk, so it merges once a whole group of fresh agents has passed it; else left out. */
+  group?: true;
   /** It is high risk, and its plan is built without the user's okay; else left out. */
   plans?: true;
 }

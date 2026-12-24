@@ -50,9 +50,9 @@ process calls the engine.
   `cloud-words.ts` (a conversation cut to its words), `needs-mac.ts` (how a ticket says it needs the Mac), `cloud-rows.ts` (the `cloud_runs` and `cloud_refusals` tables), `cloud-run.ts` (GitHub
   asked to start, find, stop and hand over a run), `cloud-job.ts` (the script GitHub runs), `cloud-result.ts`
   and `cloud-seal.ts` (what the two send each other, and its encryption), `brief-again.ts` (the brief of a run that goes on with one, and of a last
-  look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `commit-words.ts` (a run's commit messages, with no mention), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
+  look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `group.ts` (who gets several fresh agents, and whether they passed), `commit-words.ts` (a run's commit messages, with no mention), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
-  `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
+  `reviews`, `review_pauses`, `review_waits`, `ci_results` and `contested` tables), `launch.ts` (a run from
   issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
   the watch of those approvals), `start-rows.ts` (their `starts` table), `waits.ts` (the tickets a
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
@@ -60,7 +60,7 @@ process calls the engine.
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table), `autopilot.ts` (what autopilot would cover, turning it on and
   off), `autopilot-words.ts` (which words on a call turn it on), `autopilot-rows.ts` (its `autopilots` and `autopilot_tickets` tables), `autopilot-work.ts` (whether
   anything is left for it), `autopilot-watch.ts` (`AutopilotWatch`: ends it, and has the night's report
-  made), `awake.ts` (keeps the Mac awake), `group.ts` (whether the group of fresh agents passed a PR),
+  made), `awake.ts` (keeps the Mac awake),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file),
@@ -81,7 +81,7 @@ process calls the engine.
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
   fixed verdict rule), `reviewers.ts` (the reviewers the engine offers: the fresh agent alone; add
-  one there), `fresh-agent.ts` (its two steps), `check-words.ts` (what it is told), `check-answer.ts`
+  one there), `fresh-agent.ts` (its two steps), `group.ts` (it asked several times, and the one rule that puts the answers together), `check-words.ts` (what it is told), `check-answer.ts`
   (what it answers), `check-place.ts` (`CheckPlace`, where it runs: this machine, for now),
   `check-alone.ts` (runs each check with nothing carried over), `check-packages.ts` (keeps the packages it runs on out of the change's reach),
   `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving),
@@ -263,6 +263,8 @@ process calls the engine.
     again", until the issue's body changes (`changed`). `why` also says what became of the run's work,
     and `saved` that new work is kept for the next try. A denied action is given as why only of a run that ended by itself without
     asking for its PR; one that crashed "ended with an error".
+  - `checkers` (`CheckersView`, by `checkersView`): what each of the group of fresh agents came to, one line
+    each, and why several looked ("The group"). In the window: `core-view.ts`, `looks/agent-parts.ts`.
   - Errors reach the window as sentences: a gh command that failed goes through `errorWords`
     (`gh-words.ts`) in the 500 answer and on a start that is retried, and an engine that doesn't
     answer through the window's `whyNot`. The raw text is in the engine's log. What the reviewer, gh or
@@ -1538,7 +1540,7 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 
 ## High risk: a plan first
 - A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,
-  noted by `prWaits` as a fix is judged, and again by `launch` before any fix of a PR whose CI hasn't passed starts,
+  noted by `realRisk` before its review and as a fix is judged, and again by `launch` before any fix of a PR whose CI hasn't passed starts,
   one the user said yes to as well; the start waits while GitHub can't say). Its first run plans; it builds once the user okays that plan. Low and medium risk
   start as ever. `planStep` (`plan.ts`) says what a ticket's next run may do, `plan`, `okay` or `build`, from
   the store and inside the transaction that acts on it, so a restart or two engines agree.
@@ -1797,6 +1799,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     display, so a window on a display doesn't open; one with none does (`--ozone-platform=headless`), and
     Playwright can use and picture it. The agent is told so. The verify-istack skill's own `launch.ts`
     can't run there: it talks to its window over a Unix socket. On a Mac nobody has tried a window yet.
+- The group: the same fresh agent asked several times, for a high-risk or a contested ticket. See "The
+  group".
 - The reader (`claude.ts`), for benchmark attempts only: `claude -p --output-format json --restricted --tools
   Read,Glob,Grep --permission-mode dontAsk --permission-prompts none --strict-mcp-config
   --disable-slash-commands --settings <reviewerSettings> --add-dir <clone> --json-schema
@@ -1824,6 +1828,48 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   unlinked. What makes the change safe, and whether that is proven, has a line of its own. The
   criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
 - Proof: `docs/proof/reviewer-core/`.
+
+## The group
+- Who gets it (`groupFor`, `conductor/group.ts`), whatever the switches say; every other ticket gets one
+  fresh agent:
+  - High risk: by its `risk:high` label or by the files its PR changes (`realRisk`, read from GitHub before
+    each review and kept, `raiseRisk`), so also a PR whose files GitHub doesn't list whole.
+  - Contested, by what the engine already has, with no model asked. (1) The builder disputes a finding: a line
+    of the PR's description starts with `**Disputed:**` and says something (a fix's brief asks for it).
+    (2) A fresh agent failed this very commit and it is to be checked again as it is, as when the user
+    presses Review again: one more agent's word would only stand against the first one's. CI's failure, a
+    commit that only couldn't be proven, and a check that didn't finish aren't. Noted in `contested`, and it
+    stays so.
+- It is one review: one row, one claim, one comment, one verdict. `askGroup` (`review/group.ts`) asks the
+  same reviewer from three angles, one after the other: what the ticket asks, trying to break it, and what
+  else it touches. Each does the whole of the final check, both steps, in a room of its own, with its angle
+  added; none is given another's answer. The angles and most of their words are pstack's (`interrogate`,
+  `swarm`, `autopilot-full`).
+- The one rule (`together`) is the worst of the answers: one `fix`, which takes a problem a run showed, makes
+  it a `fix`, with every problem any of them found; else a missing answer makes it an `error`; else one
+  `block` a `block`; `ship` takes a pass from all. A line of the ticket is as the one who thought worst of it
+  has it.
+- One that crashed, ran out or answered what can't be read is asked once more. After that the ticket goes to
+  the user, who is told which one and why; no try of the builder's is used up. When claude can't review at all
+  (signed out, say), twice, nobody else is asked and reviews pause, as for one fresh agent.
+- After a small fix one looks again: at most 3 files and 50 lines (added and removed, tests included) since
+  the last commit the whole group judged, as GitHub's comparison of the two shows them, so several small
+  fixes count together. Only when the whole group had answered there, each with a pass or a proven problem,
+  the new commit is on top of it, it goes into the same branch, and GitHub shows all of it; else the whole
+  group looks again, also when GitHub can't say. That one also gets the problems found before, as it runs the
+  change. A branch brought up to date with its base counts by the same measure, with what that brought.
+  The new commit gets all any other does: CI has to finish on it first, and its done check comes after.
+- `groupPassed(store, ticket, {pr, head})` says whether it passed at that commit: what a switch that merges
+  high-risk work asks, on top of `readiness`. It is false for what one fresh agent passed, and for a small
+  fix once what the whole group judged no longer counts. While no such switch is on, high risk waits for the
+  user (`risky`), the group's pass or not.
+- Money: the claim counts all it may cost, each of the three asked twice at the size's budget (S $30, M $60;
+  after a small fix $10 or $20), so it fits today's limit or waits, and never stops halfway for money. What
+  it cost takes its place at the end; one that never said counts its whole budget. A group is one of
+  `review.concurrency`.
+- `engine/src/conductor/group.ts` is protected and high risk, as all of `review/` is.
+- Not proven without a real model: whether the angles find different problems, and how often three agents
+  are too strict on a sound change.
 
 ## Trying a pull request
 - `node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>]`
@@ -2007,10 +2053,11 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
 - **What it merges.** `Merges` may merge a PR when the setting is on, or when autopilot covers its ticket and
   the issue on GitHub still reads as it was covered (`coveredAs`); one edited there waits for the user
   (`edited`). Every other rule of merging stays: reviews on, the done check, clashes, the label, what can't be
-  undone. A **high-risk** PR waits for the
-  group of fresh agents to pass its very commit (`groupPassed`, `group.ts`). There is no group yet (7.5), so
-  that answers no, and the PR waits for the user and says why. One reviewer's pass never counts as the
-  group's. A PR whose ticket has no risk label waits too. The claim checks the cover again in its own
+  undone. A **high-risk** PR merges
+  only once the group of fresh agents has passed its very commit (`riskWaits` asks `groupPassed`, "The
+  group"). While it hasn't, as when one fresh agent passed it before it was known to be high risk, the PR
+  waits for the user and says why: one agent's pass never counts as the group's. A PR whose ticket has no risk
+  label waits too. The claim asks for the cover, and for high risk the group's pass, again in its own
   transaction, and Turn off waits for the settings lock, so once it has answered no merge starts. Turning
   "Merge by itself" off keeps an autopilot that is on from merging as well.
 - **What always waits**, autopilot or not, is what the one place that says it does: `alwaysAsks` (below).
@@ -2044,8 +2091,8 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   waits too, as nobody can tell what it does. Merging by itself asks it through `readiness`, and fixing by
   itself through `prWaits`, which lets a fix go on when all it changes of the guarded files are tests its
   ticket names. The merge of those still waits for the label.
-- Risk is apart from it. Autopilot passes over the risk alone (`riskWaits`), inside `readiness`, and
-  never a PR whose `always` isn't null.
+- Risk is apart from it. Autopilot passes over the risk alone (`riskWaits`, `group.ts`), inside `readiness`,
+  once `groupPassed` says the group passed that commit ("The group"), and never a PR whose `always` isn't null.
 - The ticket, the PR's description and the finished change can each mark a PR, and none can take that back.
   The user can, by merging it.
 - While it runs, a worker can't do them. Its sandbox reaches only the npm registry and writes only its own

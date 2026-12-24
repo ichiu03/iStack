@@ -18,6 +18,7 @@ import { markStale, postReview } from "../review/comment.ts";
 import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
+import type { Asked } from "../review/group.ts";
 import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
@@ -26,6 +27,7 @@ import { readNames } from "../settings.ts";
 import { NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
+import { groupFor, mayCost } from "./group.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { noteHead, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
@@ -84,6 +86,8 @@ interface Claimed extends Watched {
   /** CI's result on the commit: no reviewer runs on red. */
   ci: "green" | "red";
   reviewer: Reviewer;
+  /** What to ask of the group; null for a ticket that gets one fresh agent. */
+  group: Asked | null;
   /** The one try a paused reviewer gets from each engine start: if it can review, resume. */
   trial: boolean;
 }
@@ -485,6 +489,21 @@ export class Reviews {
     }
   }
 
+  /**
+   * What to ask of the group for the PR as it is; null when one fresh agent will do, or CI's failure
+   * stands in for any. Throws when GitHub can't say what it changes.
+   */
+  async #group(review: NewReview, pr: PrView, ci: Claimed["ci"]): Promise<Asked | null> {
+    if (ci === "red") return null;
+    const now = { pr: review.pr, head: review.head, base: pr.baseRefName, body: pr.body };
+    const store = openStore(this.#deps.runner.deps.storeFile);
+    try {
+      return await groupFor(store, this.#gh, review, now);
+    } finally {
+      store.close();
+    }
+  }
+
   /** Settles whose commit the PR's head is: before its verdict counts as a try, and for the window. */
   async #noteHead(ticket: TicketKey, head: string, last: Review | undefined): Promise<void> {
     if (last?.head === head) return;
@@ -598,13 +617,17 @@ export class Reviews {
       started_at: this.#now().toISOString(),
     };
     this.#checkLater(review);
+    const group = await this.#group(review, pr, ci);
     if (await this.#secret(watched)) return;
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
-    const { usd } = reviewBudget(settings, size);
+    const usd = mayCost(reviewBudget(settings, size), group);
     const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
     const terms = { usd, cap, hard, unpaused: !asked.trial, names };
-    this.#claim({ ...watched, ...asked, ci, review, settings, context }, green ? terms : FREE);
+    this.#claim(
+      { ...watched, ...asked, ci, review, settings, context, group },
+      green ? terms : FREE,
+    );
   }
 
   /** Claims a review and starts it, unless it is taken or held up, or the engine is stopping. */

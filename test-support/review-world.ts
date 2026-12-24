@@ -250,6 +250,8 @@ export class ReviewGithub {
         ...this.comments,
       ],
       [`pulls/${PR}/files`]: () => this.#changed(),
+      // Another ticket's, which a test puts at this one's commit.
+      [`pulls/${PR + 1}/files`]: () => this.#changed(),
       [`issues/${PR}/events`]: () =>
         this.labels.map(({ name, by }) => ({
           ...{ event: "labeled", label: { name }, actor: { type: by } },
@@ -550,6 +552,14 @@ export async function reviewWorld(options: WorldOptions = {}) {
 
 export type World = Awaited<ReturnType<typeof reviewWorld>>;
 
+/** Gives the world's ticket that risk, as if it had been from the start: without the plan it would have had. */
+export async function rate(w: World, risk: string) {
+  const others = DOCS_TICKET.filter((label) => !label.startsWith("risk:"));
+  w.github.issue.labels = [...others, `risk:${risk}`];
+  await w.sync();
+  w.inStore((store) => store.keepYes(w.key));
+}
+
 /** A world whose ticket is in review with its PR open, and a reviewer `claude` giving `answers`. */
 export async function openedWorld(answers: unknown[], options: WorldOptions = {}) {
   const claude = scripted("claude", answers);
@@ -558,12 +568,7 @@ export async function openedWorld(answers: unknown[], options: WorldOptions = {}
   const statuses = await w.run();
   const { state } = w.ticket();
   if (state !== "in_review") throw new Error(`not in review: ${state}, ${statuses}`);
-  if (options.risk) {
-    const others = DOCS_TICKET.filter((label) => !label.startsWith("risk:"));
-    w.github.issue.labels = [...others, `risk:${options.risk}`];
-    await w.sync();
-    w.inStore((store) => store.keepYes(w.key)); // without the plan it would have had first
-  }
+  if (options.risk) await rate(w, options.risk);
   return { w, seen: claude.seen };
 }
 

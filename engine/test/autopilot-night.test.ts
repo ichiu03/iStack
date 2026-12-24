@@ -338,13 +338,28 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
     [true, ["approved", "starting", true]],
     [false, ["awaiting_approval", undefined, false]],
   ])("goes on with a fix of high-risk work only while it covers that: %s", async (on, then) => {
-    m = await prWorld([answer("fix", ["major"], SAFE)], { risk: "high" });
+    m = await prWorld(Array(3).fill(answer("fix", ["major"], SAFE)), { risk: "high" });
     if (on) await goToBed();
     await m.w.review();
     const ticket = (await m.w.board()).tickets.find((one) => one.number === TICKET);
     const covered = m.w.inStore((store) => store.isCovered({ repo: FAKE_REPO, number: TICKET }));
     expect([ticket?.state, ticket?.start?.state, covered]).toEqual(then);
   });
+
+  it.each([
+    ["low", true],
+    ["high", false],
+  ])(
+    "waits only for a review a day's limit has room for, a group's for %s risk",
+    async (risk, on) => {
+      // $5 for one fresh agent, and six times that for a group.
+      const registry = (text: string) => text.replace("daily_cap_usd: 200", "daily_cap_usd: 25");
+      m = await prWorld([], { risk, registry });
+      await goToBed();
+      await m.night.poll();
+      expect(await m.isOn()).toBe(on);
+    },
+  );
 
   it("leaves the user what passed its review and isn't all proven", async () => {
     m = await prWorld();

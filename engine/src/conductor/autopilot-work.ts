@@ -21,8 +21,8 @@ export interface WorkFacts {
   cloud: limits.CloudRoom | undefined;
   /** Automatic reviews are on: with them off or paused no pull request goes on by itself. */
   reviews: boolean;
-  /** The dollars a review of a ticket of that size may cost. */
-  reviewUsd(size: string | null): number;
+  /** The most dollars the ticket's next review may cost. */
+  reviewUsd(ticket: RoutedTicket): number;
   /** iStack may merge covered pull requests. */
   merges: boolean;
   now: Date;
@@ -61,7 +61,7 @@ function inReview(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts): S
   const last = store.latestReview(repo, number);
   if (last?.verdict !== "ship" || last.stale) {
     // Its checks, then its review, which may have to wait for the next day's money.
-    const usd = facts.reviewUsd(ticket.size);
+    const usd = facts.reviewUsd(ticket);
     const limit = limits.moneyLimit(store, usd, facts.limits, facts.now);
     return limit ? limited(limit) : "outside";
   }

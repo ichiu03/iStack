@@ -45,14 +45,21 @@ function foreseen(store: TicketStore, { repo, number, risk }: RoutedTicket): str
   if (saysOneWay(approved).length || (pr !== null && store.oneWay(repo, pr)))
     return "can't be undone";
   if (namedTests(approved).length) return "changes existing tests";
-  if (risk === "high" || store.raisedRisk(repo, number) !== null) return "high risk";
-  return risk === "low" || risk === "medium" ? null : "no risk label";
+  const known = isHigh(store, { repo, number, risk }) || risk === "low" || risk === "medium";
+  return known ? null : "no risk label";
 }
+
+/** By its label, or by what a pull request of it changed. */
+const isHigh = (
+  store: TicketStore,
+  { repo, number, risk }: TicketKey & Pick<RoutedTicket, "risk">,
+) => risk === "high" || store.raisedRisk(repo, number) !== null;
 
 const about = (store: TicketStore, ticket: RoutedTicket): AutopilotTicket => ({
   number: ticket.number,
   title: plain(ticket.title),
   waits: foreseen(store, ticket),
+  ...(isHigh(store, ticket) && { group: true as const }),
   ...(needsOkay(store, ticket) && { plans: true as const }),
 });
 
@@ -61,21 +68,29 @@ const names = (tickets: AutopilotTicket[]) => list.format(tickets.map((one) => `
 
 /** Which of the tickets merge without the user, and which wait for them and why. */
 function whatHappens(tickets: AutopilotTicket[]): string {
-  const merges = tickets.filter((one) => one.waits === null);
+  const merges = tickets.filter((one) => one.waits === null && !one.group);
+  const risky = tickets.filter((one) => one.waits === null && one.group);
   const waits = Map.groupBy(
     tickets.filter((one) => one.waits !== null),
     (one) => one.waits as string,
   );
   const held = [...waits].map(([why, those]) => `${names(those)} (${why})`);
-  const go = merges.length
-    ? `${names(merges)} ${merges.length > 1 ? "merge" : "merges"} without you once every check and review has passed`
-    : "none of it merges without you";
-  if (!held.length) return go;
-  return `${go}, ${list.format(held)} ${tickets.length - merges.length > 1 ? "wait" : "waits"} for you to merge`;
+  const most = held.length && tickets.length - merges.length - risky.length;
+  return [
+    merges.length && `${goes(merges)} once every check and review has passed`,
+    risky.length &&
+      `${goes(risky, " (high risk)")} once a whole group of fresh agents has passed it too`,
+    !merges.length && !risky.length && "none of it merges without you",
+    most && `${list.format(held)} ${most > 1 ? "wait" : "waits"} for you to merge`,
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
+const goes = (tickets: AutopilotTicket[], what = "") =>
+  `${names(tickets)}${what} ${tickets.length > 1 ? "merge" : "merges"} without you`;
 
 const STILL =
-  "and whatever turns out to be high risk, can't be undone or changes existing tests waits for you too";
+  "whatever turns out to be high risk needs a whole group of fresh agents to pass it, and whatever can't be undone or changes existing tests waits for you";
 
 /** Whose plan is built without the user's okay. */
 function unread(tickets: AutopilotTicket[]): string {
@@ -94,7 +109,17 @@ export function offerNow(store: TicketStore, repo: string): AutopilotOffer | nul
   if (!approved.length) return null;
   const tickets = approved.map((one) => about(store, one));
   const seen = approved.map(({ number, title, type, risk, size, complexity }, i) => [
-    ...[number, title, type, risk, size, complexity, tickets[i]?.waits, tickets[i]?.plans],
+    ...[
+      number,
+      title,
+      type,
+      risk,
+      size,
+      complexity,
+      tickets[i]?.waits,
+      tickets[i]?.group,
+      tickets[i]?.plans,
+    ],
     store.body(repo, number)?.hash,
   ]);
   const version = createHash("sha256").update(JSON.stringify(seen)).digest("hex").slice(0, 16);

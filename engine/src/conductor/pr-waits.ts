@@ -5,7 +5,6 @@
 import { APPROVAL_LABEL, type LabelEvent } from "../../../ci/test-guard.ts";
 import type { TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import { type GroupHead, groupPassed, NO_GROUP } from "./group.ts";
 import { guardedChanges, listed, testsWhy, unokayed } from "./okayed-tests.ts";
 import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk, leftOut } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
@@ -36,25 +35,11 @@ export async function guarded(
   return { changes, needs, person: needs && (await byPerson(gh, repo, pr)) };
 }
 
-const why = ({ raised }: ChangeRisk) => raised ?? "it is high risk";
-
 /** Why a change of this risk is the user's to merge (docs/vision.md), or null. */
 export function risky({ level, raised }: ChangeRisk): string | null {
   if (level === "low" || level === "medium") return null;
-  if (level === "high") return `${why({ level, raised })}, so it waits for you`;
+  if (level === "high") return `${raised ?? "it is high risk"}, so it waits for you`;
   return "its ticket has no risk label iStack knows, so it waits for you";
-}
-
-/**
- * The same at the commit a merge would be of. For a ticket autopilot covers, high risk waits for the group
- * of fresh agents to pass that very commit, and not for the user; while it hasn't, it is theirs.
- * `autopilot` says that only this lets it merge. A risk iStack doesn't know is no agent's to judge.
- */
-export function riskWaits(store: TicketStore, of: GroupHead, covered: boolean, risk: ChangeRisk) {
-  const waits = risky(risk);
-  if (risk.level !== "high" || !covered) return { waits, autopilot: false };
-  if (groupPassed(store, of)) return { waits: null, autopilot: true };
-  return { waits: risky({ ...risk, raised: `${why(risk)}${NO_GROUP}` }), autopilot: false };
 }
 
 export const FOR_LABEL = "so it waits for your tests-approved label";
@@ -131,6 +116,19 @@ async function noteUpdate(store: TicketStore, gh: Gh, key: TicketKey, head: stri
   }
 }
 
+/** What a PR of the ticket's changes and how risky that is, read from GitHub now; high is noted. */
+export async function realRisk(
+  store: TicketStore,
+  gh: Gh,
+  { repo, number }: TicketKey,
+  pr: number,
+) {
+  const files = await listed<ChangedFile>(gh, `repos/${repo}/pulls/${pr}/files`);
+  const risk = await changeRisk(store.ticket(repo, number)?.risk ?? null, files);
+  if (risk.level === "high" && risk.raised) store.raiseRisk({ repo, number }, risk.raised);
+  return { ...risk, files };
+}
+
 /**
  * Why a PR of the ticket's waits for the user, in plain words, so that no fix of it starts by itself;
  * null when it doesn't. Notes a ticket that turns out to be high risk though its label says less, so
@@ -142,10 +140,9 @@ export async function prWaits(
   { repo, number }: TicketKey,
   pr: number,
 ): Promise<string | null> {
-  const label = store.ticket(repo, number)?.risk ?? null;
   const agreed = store.approvedBody(repo, number)?.text;
   const now = store.body(repo, number)?.text;
-  const files = await listed<ChangedFile>(gh, `repos/${repo}/pulls/${pr}/files`);
+  const { files, ...risk } = await realRisk(store, gh, { repo, number }, pr);
   const view = await forRepo(
     gh,
     repo,
@@ -159,8 +156,6 @@ export async function prWaits(
     body: string;
     labels?: { name: string }[];
   };
-  const risk = await changeRisk(label, files);
-  if (risk.level === "high" && risk.raised) store.raiseRisk({ repo, number }, risk.raised);
   const tests = await guarded(gh, repo, pr, baseRefName, files);
   const asks = alwaysAsks(store, { repo, pr, tests, labels, agreed, now, body, files });
   // Tests the ticket names are okayed for its agent to change; only the merge still needs the label.

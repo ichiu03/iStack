@@ -1,6 +1,7 @@
 // Overnight: while autopilot is on, looks at how far its tickets are, keeps the Mac awake for the user
 // who went to bed, and once nothing is left turns it off and has the catch-up report made. What is on is
 // in the store, so an engine that starts again carries on. See docs/architecture.md, "Autopilot".
+import type { RoutedTicket } from "../api.ts";
 import { readReviewSettings, reviewBudget } from "../registry.ts";
 import { turnOff } from "./autopilot.ts";
 import type { Autopilot } from "./autopilot-rows.ts";
@@ -8,6 +9,7 @@ import { type Got, progress, type Standing, standing } from "./autopilot-work.ts
 import { Awake } from "./awake.ts";
 import { catchUp } from "./catch-up.ts";
 import { dayStart, startLimits } from "./dispatch.ts";
+import { mostCost } from "./group.ts";
 import { autoMergeSetting } from "./merges.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
@@ -157,7 +159,7 @@ export class AutopilotWatch {
     const now = runner.now();
     const facts = {
       ...{ limits, cloud, now, reviews: setting.held === null },
-      reviewUsd: (size: string | null) => reviewBudget(review, size).usd,
+      reviewUsd: (one: RoutedTicket) => mostCost(store, one, reviewBudget(review, one.size)),
       merges: on.merges || setting.auto_merge === "on",
     };
     const step = this.#step(on.id, now);

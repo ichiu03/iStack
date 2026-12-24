@@ -20,9 +20,10 @@ import { prOf } from "./approval.ts";
 import { autopilotMerges } from "./autopilot.ts";
 import { clashOf, earlierThan } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
+import { groupPassed, riskWaits } from "./group.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import { listed } from "./okayed-tests.ts";
-import { type AlwaysAsks, alwaysAsks, FOR_LABEL, guarded, riskWaits } from "./pr-waits.ts";
+import { type AlwaysAsks, alwaysAsks, FOR_LABEL, guarded } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr, unproven } from "./reviews.ts";
 import { type ChangedFile, type ChangeRisk, changeRisk, MOST_FILES } from "./risk.ts";
@@ -146,7 +147,7 @@ export interface Readiness extends Pick<AlwaysAsks, "label" | "label_why" | "one
   risk: ChangeRisk;
   /**
    * Why it waits for the user whatever the switches say (`alwaysAsks`), or null. Autopilot merges only
-   * a PR this is null for.
+   * a PR this is null for; one of high risk only once the group passed this commit (`riskWaits`).
    */
   always: string | null;
   /** Autopilot covers its ticket, and the ticket on GitHub still reads as it did then. */
@@ -301,16 +302,31 @@ interface Ready extends Pick<Readiness, "base" | "covered" | "autopilot"> {
   proof: MergeProof;
 }
 
+type Claiming = Ready & { by: "setting" | "autopilot" };
+
+/**
+ * Whether autopilot, when only that lets a PR merge, still covers its ticket; and for a high-risk one
+ * (`autopilot`), whether the group's pass of this very commit still counts.
+ */
+function stillMay(
+  store: TicketStore,
+  { pr, head, ...of }: Candidate,
+  { autopilot, by }: Pick<Claiming, "autopilot" | "by">,
+): boolean {
+  if (autopilot) return store.isCovered(of) && groupPassed(store, of, { pr, head });
+  return by === "setting" || store.isCovered(of);
+}
+
 /**
  * Claims a PR's merge in one write transaction, so two engines never both ask GitHub: its ticket is
  * open and still in review with that PR, whose head a finished review shipped as a change to `base`,
  * reviews aren't paused, no pick of the user's is left unmade, and no merge of it was ever asked for that
- * GitHub hasn't answered. One that only autopilot lets merge is claimed only while that still covers its ticket.
+ * GitHub hasn't answered; and `stillMay`.
  */
 function claim(
   store: TicketStore,
   { head, ...of }: Candidate,
-  { base, proof, autopilot }: Ready,
+  { base, proof, ...ready }: Claiming,
   now: Date,
 ) {
   const { repo, number, pr } = of;
@@ -318,7 +334,7 @@ function claim(
     const ticket = store.ticket(repo, number);
     const inReview = ticket?.state === "in_review" && ticket.github === "open";
     if (!inReview || prOf(store, of) !== pr || missedPick(store, of)) return false;
-    if (autopilot && !store.isCovered(of)) return false;
+    if (!stillMay(store, { ...of, head }, ready)) return false;
     const judged = unreviewed(shipReview(store, of, pr), head, base) === null;
     return judged && store.reviewPause(repo) === undefined;
   };
@@ -520,8 +536,7 @@ export class Merges {
     const asked = await this.#whileMay(candidate, (by) => {
       const now = this.#deps.runner.now();
       if (by === "autopilot" && !ready.covered) return null;
-      const autopilot = ready.autopilot || by === "autopilot";
-      const row = this.#inStore((store) => claim(store, candidate, { ...ready, autopilot }, now));
+      const row = this.#inStore((store) => claim(store, candidate, { ...ready, by }, now));
       if (!row) return null;
       const args = ["pr", "merge", String(pr), "--merge", "--match-head-commit", head];
       // Not awaited here: other settings mustn't wait for GitHub.

@@ -57,6 +57,29 @@ export interface RanChange {
   dropped: number;
 }
 
+/** What each fresh agent of a group looks for besides what every one does (group.ts). */
+const ANGLES = ["ticket", "break", "around", "fix"] as const;
+export type AngleId = (typeof ANGLES)[number];
+
+/** What one of a group came to; `none` is one that gave no answer, though it was asked twice. */
+const CAME_TO = ["pass", "notes", "fail", "unproven", "none"] as const;
+
+export interface Checker {
+  angle: AngleId;
+  said: (typeof CAME_TO)[number];
+  /** The problem it found, what it couldn't prove, or why there is no answer; "" for a pass. */
+  why: string;
+}
+
+/** The fresh agents whose answers one result puts together (group.ts). */
+export interface GroupResult {
+  /** Why the ticket gets several. */
+  why: string;
+  checkers: Checker[];
+  /** For the one that looked again after a small fix: the commit the whole group had judged. */
+  after?: string;
+}
+
 export interface ReviewResult {
   verdict: Verdict;
   findings: Finding[];
@@ -65,6 +88,8 @@ export interface ReviewResult {
   safety?: SafetyFact;
   /** Set when an agent ran the change (fresh-agent.ts); absent when one only read it. */
   ran?: RanChange;
+  /** Set when a group judged it. */
+  group?: GroupResult;
   /** Three lines at most. */
   summary: string;
   /** The commit judged. */
@@ -151,6 +176,28 @@ const RAN: Schema = {
   additionalProperties: false,
 };
 
+const CHECKER: Schema = {
+  type: "object",
+  properties: {
+    angle: { type: "string", enum: ANGLES },
+    said: { type: "string", enum: CAME_TO },
+    why: text(LIMITS.title),
+  },
+  required: ["angle", "said", "why"],
+  additionalProperties: false,
+};
+
+const GROUP: Schema = {
+  type: "object",
+  properties: {
+    why: text(500),
+    checkers: { type: "array", maxItems: ANGLES.length, items: CHECKER },
+    after: { type: "string", pattern: "^[0-9a-f]{40}$" },
+  },
+  required: ["why", "checkers"],
+  additionalProperties: false,
+};
+
 /** Three lines at most. */
 export const SUMMARY: Schema = { ...text(LIMITS.summary), pattern: "^[^\\n]*(\\n[^\\n]*){0,2}$" };
 
@@ -162,6 +209,7 @@ export const REVIEW_RESULT_SCHEMA: Schema = {
     criteria: { type: "array", maxItems: LIMITS.criteria, items: CRITERION },
     safety: SAFETY,
     ran: RAN,
+    group: GROUP,
     summary: SUMMARY,
     reviewedHead: { type: "string", pattern: "^[0-9a-f]{40}$" },
     adapter: { type: "string", pattern: "^[a-z0-9-]{1,40}$" },

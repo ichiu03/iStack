@@ -1,6 +1,6 @@
 // Autopilot in the real window, in every look: the settings say in a sentence what the press would do;
 // while it is on the header says for which tickets, with the button that stops it; a ticket approved later
-// isn't covered; and a high-risk one says why it still waits. The Mac's caffeinate is a pretend one.
+// isn't covered; and a high-risk one that only one fresh agent passed says why it still waits. The Mac's caffeinate is a pretend one.
 import { fakeCaffeinate } from "../test-support/caffeinate-fake.ts";
 import { issue } from "../test-support/github-fake.ts";
 import { greenWorld, HEAD } from "../test-support/pr-fake.ts";
@@ -14,7 +14,7 @@ const { expect, IDS, REPO } = win;
 const RISKY = DOCS_TICKET.map((label) => (label.startsWith("risk:") ? "risk:high" : label));
 const TITLE = "Change what a yes covers";
 const NO_GROUP =
-  "it is high risk, and iStack has no group of fresh agents yet that could pass it for you, so it waits for you";
+  "it is high risk, and no whole group of fresh agents has passed it as it is now, so it waits for you";
 
 /** A finished high-risk ticket the user approved. */
 const seed: win.Setup["seed"] = (store, dir) => {
@@ -75,7 +75,7 @@ for (const look of win.LOOKS) {
       await s.openPanel(IDS.openSettings, "#21 merges without you");
       await expect(s.by(IDS.autopilot)).toHaveAttribute("data-on", "false");
       await expect(s.by(IDS.autopilotSays)).toHaveText(
-        "Autopilot covers #21 and #32 and no ticket you approve later: #21 merges without you once every check and review has passed, #32 (high risk) waits for you to merge, and whatever turns out to be high risk, can't be undone or changes existing tests waits for you too.",
+        "Autopilot covers #21 and #32 and no ticket you approve later: #21 merges without you once every check and review has passed, #32 (high risk) merges without you once a whole group of fresh agents has passed it too, whatever turns out to be high risk needs a whole group of fresh agents to pass it, and whatever can't be undone or changes existing tests waits for you.",
       );
       await s.by(IDS.autopilot).scrollIntoViewIfNeeded();
       await check(s, "autopilot-offer");

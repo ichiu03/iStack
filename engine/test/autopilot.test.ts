@@ -12,13 +12,12 @@ import {
 } from "../../test-support/autopilot-world.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
-import { answer, TICKET, type WorldOptions } from "../../test-support/review-world.ts";
+import { answer, rate, TICKET, type WorldOptions } from "../../test-support/review-world.ts";
 import { ROUTES } from "../src/api.ts";
-import { groupPassed } from "../src/conductor/group.ts";
-import { openStore } from "../src/conductor/store.ts";
+import { riskWaits } from "../src/conductor/group.ts";
 import { withLock } from "../src/settings.ts";
 
-// The group isn't built (7.5): what it would let through is tried by having it say yes.
+// Spied on only to act between a look at a pull request and the claim of its merge.
 vi.mock("../src/conductor/group.ts", { spy: true });
 
 const FLOW = { timeout: 60_000 };
@@ -40,7 +39,7 @@ describe("what autopilot covers", FLOW, () => {
     await w.approve(8);
     const { offer } = await w.view();
     expect(offer?.says).toBe(
-      "Autopilot covers #7 and #8 and no ticket you approve later: #7 and #8 merge without you once every check and review has passed, and whatever turns out to be high risk, can't be undone or changes existing tests waits for you too.",
+      "Autopilot covers #7 and #8 and no ticket you approve later: #7 and #8 merge without you once every check and review has passed, whatever turns out to be high risk needs a whole group of fresh agents to pass it, and whatever can't be undone or changes existing tests waits for you.",
     );
     const on = await w.turnOn();
     expect(on).toMatchObject({ status: 200, body: { on: { bed: false, words: null, mac: null } } });
@@ -274,11 +273,11 @@ describe("what autopilot merges", FLOW, () => {
   const turnOn = async () => expect((await m.turnOn()).status).toBe(200);
   /** The ticket's pull request open and passed, merging by itself off. */
   const ready = async (options: WorldOptions = {}) => {
-    m = await prWorld([answer("ship", [], SAFE)], options);
+    const all = options.risk === "high" ? 3 : 1; // the group's three, each asked
+    m = await prWorld(Array(all).fill(answer("ship", [], SAFE)), options);
     await m.w.review();
   };
-  const passes = (yes = true) => vi.mocked(groupPassed).mockReturnValue(yes);
-  afterEach(() => vi.mocked(groupPassed).mockReset());
+  afterEach(() => vi.mocked(riskWaits).mockReset());
   const look = async (merges = m.merges) => {
     m.pass(5 * MINUTE);
     await merges.poll();
@@ -344,36 +343,51 @@ describe("what autopilot merges", FLOW, () => {
     waiting();
   });
 
-  it("is no ticket without a risk label, though the group passed it", async () => {
+  it("is no ticket without a risk label", async () => {
     await ready({ risk: "none" });
     expect((await m.view()).offer?.tickets).toMatchObject([{ waits: "no risk label" }]);
-    passes();
     await turnOn();
     expect(await look()).toMatch(/waits for you$/);
     waiting();
   });
 
-  it("is high-risk work only once the group has passed its very commit", async () => {
+  it("is high-risk work that the whole group has passed", async () => {
     await ready({ risk: "high" });
-    expect((await m.view()).offer?.tickets).toMatchObject([{ waits: "high risk" }]);
+    const { offer } = await m.view();
+    expect(offer?.tickets).toMatchObject([{ waits: null, group: true }]);
+    expect(offer?.says).toContain(
+      "#7 (high risk) merges without you once a whole group of fresh agents has passed it too, ",
+    );
+    await look();
+    waiting(); // nothing without autopilot
+    await turnOn();
+    await look();
+    expect([m.asked().length, m.state()]).toEqual([1, "merged"]);
+  });
+
+  it("isn't high-risk work that one fresh agent passed, and says so", async () => {
+    await ready();
+    await rate(m.w, "high");
     await turnOn();
     const why =
-      "it is high risk, and iStack has no group of fresh agents yet that could pass it for you, so it waits for you";
+      "it is high risk, and no whole group of fresh agents has passed it as it is now, so it waits for you";
     expect(await look()).toBe(why);
     waiting();
     expect((await m.w.board()).tickets[0]?.run?.merge_wait).toBe(why);
-    passes();
-    await look();
-    expect(groupPassed).toHaveBeenLastCalledWith(
-      expect.anything(),
-      expect.objectContaining({ ...key(TICKET), pr: 107, head: m.w.github.head }),
-    );
-    expect(m.state()).toBe("merged");
+    await m.night.poll();
+    expect(await m.isOn()).toBe(false); // nothing is left but the user's
   });
 
-  it("isn't high-risk work it doesn't cover, whatever the group says", async () => {
+  it("asks for the group's pass again as it claims the merge", async () => {
+    await ready();
+    await turnOn();
+    vi.mocked(riskWaits).mockReturnValue({ waits: null, autopilot: true }); // as if it had passed till now
+    await look();
+    waiting();
+  });
+
+  it("isn't high-risk work it doesn't cover, though the group passed it", async () => {
     await ready({ risk: "high" });
-    passes();
     await m.set("on");
     expect(await look()).toBe("it is high risk, so it waits for you");
     await turnOn();
@@ -386,7 +400,6 @@ describe("what autopilot merges", FLOW, () => {
     await ready({ risk: "high" });
     const file = { filename: "clean.sql", status: "added", changes: 1 };
     Object.assign(m.github, { files: [{ ...file, patch: "@@ -0,0 +1 @@\n+DROP TABLE users;" }] });
-    passes();
     await turnOn();
     expect(await look()).toMatch(/^it can't be undone .*waits for you$/);
     waiting();
@@ -394,26 +407,33 @@ describe("what autopilot merges", FLOW, () => {
 
   it("is nothing that changes existing tests, though the group passed it", async () => {
     await ready({ risk: "high" });
-    passes();
     m.wantLabel();
     await turnOn();
     expect(await look()).toMatch(/waits for your tests-approved label$/);
     waiting();
   });
 
-  it("is a claim made only while it still covers the ticket", async () => {
-    await ready({ risk: "high" });
-    passes();
-    await turnOn();
-    await m.set("on");
-    // Another engine takes the user's yes back just as this one is about to claim the merge.
-    vi.mocked(groupPassed).mockImplementation(() => {
-      const store = openStore(m.w.file("conductor.db"));
-      store.dropYes(key(TICKET));
-      store.close();
-      return true;
-    });
-    await look();
-    waiting();
-  });
+  it.each(["low", "high"])(
+    "is a claim of %s risk only while it still covers the ticket",
+    async (risk) => {
+      await ready({ risk });
+      await turnOn();
+      if (risk === "high") await m.set("on");
+      // Another engine takes the user's yes back just as this one is about to claim the merge.
+      let looked = false;
+      vi.mocked(riskWaits).mockImplementation(() => {
+        looked = true;
+        return { waits: null, autopilot: risk === "high" };
+      });
+      const { deps } = m.w.runner;
+      const now = () => {
+        if (looked) m.w.inStore((store) => store.dropYes(key(TICKET)));
+        return m.now();
+      };
+      Object.assign(deps, { now });
+      await look(m.newMerges());
+      expect(looked).toBe(true);
+      waiting();
+    },
+  );
 });
