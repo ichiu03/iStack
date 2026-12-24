@@ -43,11 +43,12 @@ runs:
         PROFILE
         sudo apparmor_parser -r /etc/apparmor.d/bwrap
 
-    # GitHub's image lets every user write in folders programs run from, the runner's first ones
-    # among them: an agent could leave its own `sudo` there for the runner to start.
+    # GitHub's image lets every user write in folders programs run from (/opt, /usr/local/bin,
+    # /usr/share, /usr/lib/jvm), the runner's first ones among them: an agent could leave its own
+    # `sudo` there for the runner to start.
     - name: Take back what every user may write
       shell: bash
-      run: sudo chmod -R o-w /opt /usr/share /usr/local
+      run: sudo chmod -R o-w /opt /usr
 
     # Its home starts empty: the image's template for one holds toolchains.
     - name: The agent's user
