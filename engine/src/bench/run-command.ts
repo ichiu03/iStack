@@ -12,9 +12,10 @@ import { conversationsBeside } from "../conductor/conversations.ts";
 import { routingInput } from "../conductor/route.ts";
 import { loadPrices } from "../ledger/prices.ts";
 import { readRepo, readReviewSettings, readRunLimits } from "../registry.ts";
+import { usualTerms } from "../roles.ts";
 import { readCases } from "./golden.ts";
 import { type GradeSandbox, openGradeSandbox } from "./grade-sandbox.ts";
-import { DEFAULTS, type Judge, PINNED_MODEL, type RunSummary, runBenchmark } from "./harness.ts";
+import { DEFAULTS, type Judge, type RunSummary, runBenchmark } from "./harness.ts";
 import { type JudgeOptions, type OpenJudge, openJudge } from "./judge.ts";
 
 /** This checkout: iStack's own routing, prices and golden set. */
@@ -102,14 +103,14 @@ async function claudeVersion(env: NodeJS.ProcessEnv): Promise<string> {
   return stdout.trim();
 }
 
-/** The request's choices, the defaults where it makes none. */
-function defaults(request: RunRequest) {
+/** The request's choices, the defaults where it makes none: both arms run one model, the `usual` one. */
+function defaults(request: RunRequest, usual: string) {
   return {
     repeats: request.repeats ?? DEFAULTS.repeats,
     capUsd: request.capUsd ?? DEFAULTS.capUsd,
     concurrency: Math.max(1, request.concurrency ?? DEFAULTS.concurrency),
     seed: request.seed ?? randomBytes(4).readUInt32BE(),
-    model: request.model ?? PINNED_MODEL,
+    model: request.model ?? usual,
   };
 }
 
@@ -171,7 +172,7 @@ export async function runCommand(request: RunRequest, deps: RunDeps): Promise<st
       cases,
       runDir,
       runId,
-      ...defaults(request),
+      ...defaults(request, (await usualTerms(registry)).model),
       routing: await routingInput(registry, join(runDir, "settings")),
       hardMultiplier: limits.hard_multiplier,
       maxAttempts: limits.max_failed_attempts,

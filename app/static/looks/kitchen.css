@@ -1388,6 +1388,40 @@
   margin-bottom: 6px;
   font-weight: 700;
 }
+/* What each of Claude's roles runs on: its two choices beside its name, what it covers under both. */
+[data-look="kitchen"] .k-model {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 116px 98px;
+  gap: 2px 6px;
+  align-items: center;
+  padding: 10px 0 2px;
+}
+[data-look="kitchen"] .k-model > p {
+  grid-column: 1 / -1;
+}
+[data-look="kitchen"] .k-models .k-check {
+  color: #46524e;
+}
+[data-look="kitchen"] .k-model select {
+  height: 38px;
+  padding: 0 6px;
+  border: 2px solid #5b4d43;
+  border-radius: 7px;
+  background: #fffefa;
+  color: inherit;
+  font: inherit;
+}
+[data-look="kitchen"] .k-model select:focus-visible {
+  outline: 3px solid #1c1512;
+  outline-offset: 1px;
+}
+[data-look="kitchen"] .k-model select:disabled {
+  opacity: 0.55;
+}
+[data-look="kitchen"] .k-unusual {
+  color: #a5230f;
+  font-weight: 700;
+}
 [data-look="kitchen"] .k-staff-add {
   display: flex;
   gap: 8px;

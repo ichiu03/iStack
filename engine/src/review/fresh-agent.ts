@@ -13,7 +13,7 @@ import { type Checked, type CheckPlace, type OpenPlace, onThisMachine } from "./
 import { commandOf, provenAnswer, type Witness } from "./check-proof.ts";
 import { checkBrief, checkSystem, planBrief, planSystem } from "./check-words.ts";
 import { quotable } from "./ci-log.ts";
-import { type ClaudeOptions, REVIEW_EFFORT, REVIEW_MODEL } from "./claude.ts";
+import { type Runs, termsOf } from "./claude.ts";
 import { safePath } from "./comment.ts";
 import { hidden, isProgram, withoutEncoded } from "./own-checks.ts";
 import {
@@ -179,7 +179,8 @@ function unchecked({ ticket }: ReviewInput, why: string): AdapterAnswer {
   return { raw, model: null, costUsd: 0, ran: { commands: 0, dropped: 0 } };
 }
 
-export interface FreshAgentOptions extends Pick<ClaudeOptions, "model" | "effort" | "command"> {
+export interface FreshAgentOptions extends Runs {
+  command?: string;
   env?: NodeJS.ProcessEnv;
   engineFiles?: string[];
   /** Where its rooms are made (check-place.ts): the engine's own home. */
@@ -189,12 +190,12 @@ export interface FreshAgentOptions extends Pick<ClaudeOptions, "model" | "effort
 }
 
 export function freshAgent({ place, ...options }: FreshAgentOptions): Reviewer {
-  const open =
-    place ??
-    onThisMachine({
-      ...{ model: REVIEW_MODEL, effort: REVIEW_EFFORT, command: "claude", env: process.env },
-      ...{ engineFiles: [], ...given(options), checksDir: options.checksDir },
-    });
+  const here: OpenPlace = async (input, started) => {
+    const { command = "claude", env = process.env, engineFiles = [], checksDir } = options;
+    const terms = await termsOf(options);
+    return onThisMachine({ ...terms, command, env, engineFiles, checksDir })(input, started);
+  };
+  const open = place ?? here;
   return {
     name: "fresh-agent",
     replaces: "claude",
@@ -211,7 +212,3 @@ export function freshAgent({ place, ...options }: FreshAgentOptions): Reviewer {
     },
   };
 }
-
-/** The options that are set: one given as undefined, as by a command line, takes the default. */
-const given = <T extends object>(options: T) =>
-  Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));

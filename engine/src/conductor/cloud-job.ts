@@ -32,6 +32,7 @@ import {
   apiFailure,
   claudeArgs,
   claudeTemp,
+  helpersAs,
   lookFile,
   outbox,
   parseEvent,
@@ -669,8 +670,12 @@ function neverSpoke(printed: string, exit: number | null): boolean {
 }
 
 /** Starts the agent on `brief`; answers its exit code once nothing of it is left. */
-async function runAgent(command: string[], brief: string, saved: Work): Promise<number | null> {
-  const started = start(repo, command, agentVars());
+async function runAgent(
+  { args, vars }: { args: string[]; vars: Vars },
+  brief: string,
+  saved: Work,
+): Promise<number | null> {
+  const started = start(repo, args, vars);
   child = started;
   const closed = new Promise((resolve) => started.once("close", resolve));
   const exited = new Promise<number | null>((resolve, reject) =>
@@ -704,10 +709,8 @@ async function runAll(
   const sandbox = await sandboxHere([playbooks, ...(look ? [repo] : [])]);
   const command = (resume?: string) => {
     const options = { playbooks, look, resume };
-    return [
-      ...program,
-      ...claudeArgs({ model, effort, session, log }, Number(usd), scripts, sandbox, options),
-    ];
+    const own = claudeArgs({ model, effort, session, log }, Number(usd), scripts, sandbox, options);
+    return { args: [...program, ...own], vars: { ...agentVars(), ...helpersAs(request) } };
   };
   const packages = await install();
   saved.resumed = Boolean(parcel.conversation);

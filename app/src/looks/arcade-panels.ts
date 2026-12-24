@@ -20,6 +20,7 @@ import {
 import { changing, checklist, field, filedNews, withTickets } from "./alfred-parts.ts";
 import { alfredFace, box, icon } from "./arcade-art.ts";
 import { decisionBody } from "./decision-parts.ts";
+import { modelRows } from "./model-rows.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
@@ -203,6 +204,9 @@ function settings(view: SettingsView, act: Act): VNode {
         act({ do: "setLook", look: id as Look }),
       ),
       view.toggles.map((toggle) => switchRow(toggle, act)),
+      modelRows(view.models, act, {
+        ...{ section: "arc-models", hint: "arc-hint", row: "arc-model", note: "arc-unusual" },
+      }),
       h(
         "div",
         { class: "arc-row" },

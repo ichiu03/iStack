@@ -440,6 +440,16 @@ export function runEnv(
   };
 }
 
+/**
+ * Keeps the helpers a run starts on the run's own model and effort, whatever the run, a skill or an
+ * agent's definition asks for (code.claude.com/docs/en/sub-agents, "Run every subagent on one model").
+ */
+export const helpersAs = ({ model, effort }: Pick<Attempt, "model" | "effort">) => ({
+  CLAUDE_CODE_SUBAGENT_MODEL: model,
+  CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
+  CLAUDE_CODE_EFFORT_LEVEL: effort,
+});
+
 /** The folders runEnv names, made before the run (0700), and its empty npm config. */
 export const RUN_TEMP_DIRS = [
   "tmp",

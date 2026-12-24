@@ -16,6 +16,8 @@ import {
   type Look,
   plainName,
   type ReportWindow,
+  type Role,
+  type RoleTerms,
   type TicketKey,
   type Voice,
 } from "../../engine/src/api.ts";
@@ -107,6 +109,10 @@ handle("auto-merge:set", async (on: Voice) =>
 );
 handle("cloud:get", async () => engine.getCloud(await url()));
 handle("cloud:set", async (on: Voice) => engine.putCloud(await url(), on));
+handle("roles:get", async () => engine.getRoles(await url()));
+handle("roles:set", async (role: Role, change: Partial<RoleTerms>) =>
+  engine.putRole(await url(), role, change),
+);
 
 handle("daily-limit:set", async (on: Voice) => engine.putDailyLimit(await url(), on));
 handle("planted:set", async (on: Voice) => engine.putPlanted(await url(), on));

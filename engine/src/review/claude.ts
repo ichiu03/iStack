@@ -9,17 +9,17 @@ import { spawn } from "node:child_process";
 import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
+import type { RoleTerms } from "../api.ts";
 import { HOME_SECRETS } from "../conductor/claude-worker.ts";
 import { ghPath } from "../gh.ts";
+import { registryPath } from "../registry.ts";
+import { usualTerms } from "../roles.ts";
 import { reviewerRules } from "../work-skills.ts";
 import { type AdapterAnswer, type Reviewer, ReviewFailure, type ReviewInput } from "./port.ts";
 import { REVIEWER_OUTPUT_SCHEMA, type Schema } from "./result.ts";
 
 /** The only built-in tools the reviewer has; every other tool is absent, not just denied. */
 export const REVIEW_TOOLS = "Read,Glob,Grep";
-/** The top Claude model (the dearest in `.istack/prices.yaml`) at effort high: the one end check is thorough. */
-export const REVIEW_MODEL = "claude-fable-5-2";
-export const REVIEW_EFFORT = "high";
 
 /** Tools denied by name too, though `--tools` already leaves them out. */
 export const DENIED_TOOLS = [
@@ -397,9 +397,7 @@ function isResult(line: string, heard?: (event: StreamEvent) => void): boolean {
   }
 }
 
-export interface ClaudeOptions {
-  model?: string;
-  effort?: string;
+export interface ClaudeOptions extends Runs {
   /** The `claude` to run; tests put a fake one here. */
   command?: string;
   env?: NodeJS.ProcessEnv;
@@ -420,9 +418,21 @@ async function prFolder(dir: string, input: ReviewInput): Promise<string> {
   return brief(input, input.pr.clone as string);
 }
 
+/** What a reviewer runs on: `model` and `effort` when given, else what `terms` answers as each review starts. */
+export interface Runs {
+  model?: string | undefined;
+  effort?: string | undefined;
+  /** The usual by default (roles.ts). */
+  terms?: (() => Promise<RoleTerms>) | undefined;
+}
+
+export async function termsOf({ model, effort, terms }: Runs) {
+  const own = await (terms ?? (() => usualTerms(registryPath(import.meta.dirname))))();
+  return { model: model ?? own.model, effort: effort ?? own.effort };
+}
+
 /** The Claude reviewer: each review in a fresh review folder, removed after. */
 export function claudeReviewer(options: ClaudeOptions = {}): Reviewer {
-  const model = options.model ?? REVIEW_MODEL;
   return {
     name: "claude",
     review: async (input, started) => {
@@ -431,7 +441,7 @@ export function claudeReviewer(options: ClaudeOptions = {}): Reviewer {
       try {
         const stdin = await (options.folder ?? prFolder)(dir, input);
         return await askClaude({
-          ...{ clone: input.pr.clone, model, effort: options.effort ?? REVIEW_EFFORT },
+          ...{ clone: input.pr.clone, ...(await termsOf(options)) },
           ...{ usd: input.budget.usd, system: systemPrompt(input) },
           ...{ engineFiles: options.engineFiles ?? [], command: options.command, cwd: dir },
           ...{ env: reviewEnv(options.env ?? process.env), stdin, signal: input.signal, started },

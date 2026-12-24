@@ -5,6 +5,7 @@ import type {
   Board,
   BoardTicket,
   Look,
+  RoleTerms,
   TasteAnswer,
   TryState,
   Voice,
@@ -709,6 +710,19 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     );
   }
 
+  /** Has `role` run on what they picked, from its next run on; the board says what tickets then run on. */
+  const setRole = (role: string, change: Partial<RoleTerms>): Promise<void> => {
+    const one = state.roles?.roles.find((known) => known.role === role)?.role;
+    if (!one) return Promise.resolve();
+    return save(
+      () => bridge.setRole(one, change),
+      (saved) => {
+        state.roles = saved;
+        quietly(refresh);
+      },
+    );
+  };
+
   const names = namesPart({
     ...{ state, changed: draw, focus: focus.to },
     save: (list, keep) => save(() => bridge.setNames(list), keep, "namesError"),
@@ -838,6 +852,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
+    roleModel: ({ role, model }) => setRole(role, { model }),
+    roleEffort: ({ role, effort }) => setRole(role, { effort }),
     ...names,
     ...plan,
     ...taste,
@@ -948,6 +964,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       }),
       load(bridge.getNames(), (saved) => {
         state.names = saved;
+      }),
+      load(bridge.getRoles(), (saved) => {
+        state.roles = saved;
       }),
       readCloud(),
     ]);

@@ -1,7 +1,7 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
 // Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`,
 // `planted=on|off`, `planted_every=<1 to 999>`, `cloud=on|off`, `cloud_at_once=<1 to 99>`, `cloud_key=<a public key>` (`pnpm cloud-key`),
-// `names=Bob,Ricky,…`, `agent.<name>=on|off`. Unknown lines are kept, like the `effort=`
+// `names=Bob,Ricky,…`, `agent.<name>=on|off`, `role.<role>.model=<a model id>`, `role.<role>.effort=low|medium|high`. Unknown lines are kept, like the `effort=`
 // an older version saved.
 import { randomUUID } from "node:crypto";
 import { mkdir, open, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
@@ -10,11 +10,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   type CloudSetting,
   DEFAULT_LOOK,
+  EFFORTS,
   LOOKS,
   type Look,
   MOST_NAMES,
   type NamesSetting,
   type PlantedSetting,
+  type Role,
+  type RoleTerms,
   STARTING_NAMES,
   type Voice,
   type VoiceSetting,
@@ -225,6 +228,18 @@ export async function readAgentChoices(file: string): Promise<Record<string, boo
   const saved = [...choices].filter(([, value]) => value === "on" || value === "off");
   return Object.fromEntries(saved.map(([name, value]) => [name, value === "on"]));
 }
+
+/** What the user has a role run on instead of the usual; either is left out while it is the usual. */
+export async function readRole(file: string, role: Role): Promise<Partial<RoleTerms>> {
+  const model = await readSetting(file, `role.${role}.model`);
+  const saved = await readSetting(file, `role.${role}.effort`);
+  const effort = EFFORTS.find((one) => one === saved);
+  return { ...(model && { model }), ...(effort && { effort }) };
+}
+
+/** Saves one of them; an empty value puts the usual back. */
+export const writeRole = (file: string, role: Role, of: keyof RoleTerms, value: string) =>
+  writeSetting(file, `role.${role}.${of}`, value);
 
 export const writeAgent = (file: string, name: string, enabled: boolean) =>
   writeSetting(file, `agent.${name}`, enabled ? "on" : "off");

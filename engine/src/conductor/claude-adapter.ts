@@ -29,6 +29,7 @@ import {
   claudeTemp,
   denial,
   deniedActions,
+  helpersAs,
   logLines,
   lookFile,
   outbox,
@@ -437,7 +438,8 @@ export class ClaudeRun implements WorkerRun {
     const fix = await this.fixToMake(clone);
     const saved = await this.savedWork(clone);
     const scripts = scriptsOf(await packageJson(clone.dir));
-    const env = runEnv(deps.env, clone.tmp, clone.dir, attempt.session);
+    const own = runEnv(deps.env, clone.tmp, clone.dir, attempt.session);
+    const env = { ...own, ...helpersAs(attempt) };
     const unsafe = fix ? await unsafeToInstall(clone, tools) : null;
     const packages = unsafe
       ? `the engine installed no packages: ${unsafe}.`

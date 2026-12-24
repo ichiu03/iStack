@@ -1273,7 +1273,7 @@ export interface CatchUpSource {
 
 /** What a report names agents and models by: none of the registry's when it can't be read. */
 const NO_ROUTING: RoutingInput = {
-  table: { models: {}, strengths: {}, fallbackOnly: [], budgets: {}, rules: [] },
+  table: { models: {}, efforts: {}, strengths: {}, fallbackOnly: [], budgets: {}, rules: [] },
   unavailable: new Map(),
 };
 
