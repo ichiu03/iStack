@@ -1297,7 +1297,7 @@ ticket runs on the Mac.
   brief, the conversation, saved work). The run's log and title say nothing of the ticket, and its result is
   sealed to a key pair made for that run.
 - To check on a first live run, before `agent-on-main` is switched on: that a run's page shows a stranger
-  none of its inputs. The blob's key is one, so whoever read them could read the conversation. GitHub's API
+  none of its inputs. A short brief is one, and the blob's key another, so whoever read them could read both. GitHub's API
   gives a run without them (looked at 2026-12-24); its docs weren't read on this.
 - The job gives the agent its own user, no login to GitHub, and Claude through a proxy that holds the login.
   The job itself ends the agent at its time limit, so a Mac asleep changes nothing.
