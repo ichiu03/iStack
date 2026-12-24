@@ -1337,7 +1337,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   its group, and the folder is deleted. On a Mac it finds those by the lock itself, which nothing can
   take off: `sandbox_check` says which programs may write in this copy's mark and not in the folder
   it is in. If one can't be ended, the copy stays and it says what still runs (`left` in `TryState`);
-  deleting under a running program could follow a link it puts there.
+  deleting under a running program could follow a link it puts there. From the window the command
+  runs on Electron's node, which can't delete a `.asar` file unless `process.noAsar` is set.
 - The code gets an allowlisted environment (`copyEnv`: no login or token, HOME in the temp folder, git
   limited to local folders), and the pretend gh and claude first on PATH.
 - On a Mac every step runs under `sandbox-exec` (`lock.ts`). It writes only in its own two folders. It
@@ -1355,8 +1356,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - A version manager whose `npm` is a shim that reads the home folder (Volta, asdf) fails behind the
     lock; Homebrew's, nvm's and fnm's node don't.
   - `engine/test/try-lock.test.ts` tries every rule with it and without it, so a new rule needs its
-    line there. `.github/workflows/mac-lock.yml` runs it on
-    a Mac and opens the sample app behind the lock; the done check doesn't read that workflow.
+    line there. `.github/workflows/mac-lock.yml` runs it on two versions of macOS and opens the
+    sample app behind the lock. The done check doesn't read that workflow.
 - The page is written once the app is open, in a temp folder of its own where it stays, and opened only
   if it is still the file that was written: `open` starts whatever is at a path, a program too.
 - The page (`page.ts`) shows the done check's evidence, without a review verdict. Its call asks for

@@ -47,26 +47,8 @@ jobs:
       - run: pnpm vitest run engine/test/try-lock.test.ts engine/test/try-left.test.ts engine/test/try.test.ts engine/test/conductor-preinstall.test.ts
       - run: pnpm build
         if: always()
-      - name: Watch what the sample app does (temporary)
-        if: always()
-        run: |
-          mkdir -p "$RUNNER_TEMP/watch"
-          cat > "$RUNNER_TEMP/watch.sh" <<'WATCH'
-          T=$(getconf DARWIN_USER_TEMP_DIR)
-          while sleep 3; do
-            for d in "$T"*/tmp/try-* "$RUNNER_TEMP"/*/tmp/try-*; do
-              [ -d "$d" ] && echo "$(date +%T) files=$(find "$d" 2>/dev/null | wc -l) $(ls "$d" | tr '\n' ' ')"
-            done
-            ps -axo pid,ppid,stat,etime,command | grep -E "[o]sascript|[p]ractice.mts|[t]ry/cli" | cut -c1-60
-          done
-          WATCH
-          nohup bash "$RUNNER_TEMP/watch.sh" > "$RUNNER_TEMP/watch/log.txt" 2>&1 &
       - run: pnpm playwright test e2e/try-it.spec.ts --grep "one press"
         if: always()
-      - name: What it saw (temporary)
-        if: always()
-        run: |
-          tail -c 60000 "$RUNNER_TEMP/watch/log.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

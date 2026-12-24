@@ -255,6 +255,9 @@ export function appCopy({ gh, repo, pull, url, env, dir, signal, say, more = [] 
     async clean(): Promise<string | null> {
       const left = existsSync(mark) ? await endLeft(mark) : null;
       if (left) return `${left} Its copy is still in ${dir}.`;
+      // From the window this runs on Electron's node, which takes a .asar file, as Electron itself in
+      // the copy has, for a folder: it could never delete it.
+      Object.assign(process, { noAsar: true });
       const gone = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
       await rm(claudeTemp(session), gone);
       await rm(dir, gone);
