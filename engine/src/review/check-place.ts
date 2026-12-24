@@ -21,13 +21,7 @@ import { constants, existsSync } from "node:fs";
 import { cp, mkdir, readdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import {
-  descendants,
-  preinstall,
-  preinstallEnv,
-  signal as signalAll,
-  sweep,
-} from "../conductor/claude-adapter.ts";
+import { preinstall, preinstallEnv, sweep, toItsEnd } from "../conductor/claude-adapter.ts";
 import {
   claudeArgs,
   claudeTemp,
@@ -51,7 +45,6 @@ import { quotable } from "./ci-log.ts";
 import {
   askClaude,
   DENIED_TOOLS,
-  type GroupRun,
   readClaudeResult,
   runGroup,
   ticketText,
@@ -573,36 +566,10 @@ class Room implements CheckPlace {
     ];
   }
 
-  /**
-   * Runs claude so that a stop reaches all it started: its commands are in process groups of their
-   * own, which nothing can find once it is dead, so they are listed first.
-   */
-  async #stoppable<T>(work: (run: Pick<GroupRun, "signal" | "started">) => Promise<T>) {
-    const { signal } = this.#input;
-    signal.throwIfAborted();
-    const abort = new AbortController();
-    let pid = 0;
-    let ending: Promise<void> | undefined;
-    const end = async () => {
-      const tree = pid ? await descendants(pid) : [];
-      abort.abort();
-      signalAll(tree, "SIGKILL", tree);
-    };
-    const stop = () => {
-      ending = end();
-    };
-    signal.addEventListener("abort", stop, { once: true });
-    const started = (its: number) => {
-      pid = its;
-      this.#started?.(its);
-    };
-    try {
-      return await work({ signal: abort.signal, started });
-    } finally {
-      signal.removeEventListener("abort", stop);
-      await ending;
-      await sweep([this.#dir, claudeTemp(this.#session)]);
-    }
+  /** Runs claude so that nothing it started outlives it. */
+  #stoppable<T>(work: Parameters<typeof toItsEnd<T>>[1]): Promise<T> {
+    const dirs = [this.#dir, claudeTemp(this.#session)];
+    return toItsEnd({ signal: this.#input.signal, started: this.#started, dirs }, work);
   }
 
   async close(): Promise<void> {
