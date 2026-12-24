@@ -28,6 +28,7 @@ import type {
 const WAITS_IN: Record<Exclude<CatchUpWaiting["for"], "main">, TicketState[]> = {
   ...{ yes: ["awaiting_approval"], stopped: ["needs_user"], sent_back: ["needs_user"] },
   ...{ check: ["in_review"], label: ["in_review"], resume: ["in_review"], clash: ["in_review"] },
+  unproven: ["in_review"],
   limit: ["approved", "in_review"],
 };
 
@@ -86,8 +87,8 @@ const onBoard = (state: State, { number }: CatchUpTicket): BoardTicket | undefin
   state.board?.tickets.find((one) => one.number === number);
 
 /** Its ticket, when the board has it, and its pages on GitHub. */
-function buttons(state: State, one: CatchUpTicket): ReportButton[] {
-  const { number, link, pr, pr_link } = one;
+function buttons(state: State, one: CatchUpTicket & Pick<CatchUpWaiting, "first">): ReportButton[] {
+  const { number, link, pr, pr_link, first } = one;
   const ticket = onBoard(state, one);
   const all: ReportButton[] = [];
   if (ticket) {
@@ -100,6 +101,10 @@ function buttons(state: State, one: CatchUpTicket): ReportButton[] {
   if (pr !== null && pr_link !== null) {
     const intent = { do: "openLink", link: pr_link } as const;
     all.push({ id: "pr", label: `Open pull request #${pr}`, intent });
+  }
+  if (first) {
+    const intent = { do: "openLink", link: first.link } as const;
+    all.push({ id: "first", label: `Open pull request #${first.pr}`, intent });
   }
   return all;
 }
@@ -157,7 +162,7 @@ function movedOn(state: State, one: CatchUpWaiting): string | null {
   if (now && !WAITS_IN[wants].includes(now)) return SINCE[now];
   if (wants === "resume" && state.board?.reviews.state !== "paused")
     return "Its review waited while automatic reviews were paused.";
-  const held = wants === "clash" || wants === "limit";
+  const held = wants === "clash" || wants === "limit" || wants === "unproven";
   return now && held && !stillWaits(state, one) ? "It goes on since this report." : null;
 }
 

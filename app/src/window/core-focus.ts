@@ -87,7 +87,7 @@ function shorten(bar: HTMLElement): void {
  * `--bar-more`: what lies over or beside the bar ends that much higher. Set from script, which the
  * window's CSP allows, unlike a style attribute.
  */
-export function fitBar(): void {
+function fitBar(): void {
   const bar = document.querySelector<HTMLElement>(byTestId(IDS.bar));
   if (!bar?.offsetHeight) return;
   shorten(bar);
@@ -96,16 +96,40 @@ export function fitBar(): void {
   style.setProperty("--bar-more", `${Math.max(0, more || 0)}px`);
 }
 
-/** Refits the bar as the keyboard comes and goes, and once a press has had its click. */
+/**
+ * Tells the styles how tall what a call saved would be with all of it on show, as `--call`: a look can
+ * give the tickets the room that it leaves. It stays as it is while the user is in it, so that nothing
+ * moves under what they type, and while a button is pressed.
+ */
+function fitCall(): void {
+  const call = document.querySelector<HTMLElement>(byTestId(IDS.call));
+  if (!call?.offsetHeight || pressing || call.contains(document.activeElement)) return;
+  const body = call.querySelector(".call-body");
+  const last = body?.lastElementChild;
+  if (!body || !last) return;
+  const end = last.getBoundingClientRect().bottom - body.getBoundingClientRect().top;
+  const text = end + body.scrollTop + Number.parseFloat(getComputedStyle(body).paddingBottom);
+  const tall = Math.ceil(call.offsetHeight - body.clientHeight + text);
+  document.documentElement.style.setProperty("--call", `${tall}px`);
+}
+
+/** Fits the bar, and what a call saved, to their words. */
+export function fitAll(): void {
+  fitBar();
+  fitCall();
+}
+
+/** Refits the bar and the call as the keyboard comes and goes, and once a press has had its click. */
 function watchBar(): void {
   let at = [0, 0];
   const released = () =>
     setTimeout(() => {
       pressing = false;
-      fitBar();
+      fitAll();
     });
-  document.addEventListener("focusin", fitBar);
-  document.addEventListener("focusout", ({ relatedTarget }) => relatedTarget || fitBar());
+  document.defaultView?.addEventListener("resize", fitAll);
+  document.addEventListener("focusin", fitAll);
+  document.addEventListener("focusout", ({ relatedTarget }) => relatedTarget || fitAll());
   const held = ({ clientX, clientY }: PointerEvent) => {
     at = [clientX, clientY];
   };

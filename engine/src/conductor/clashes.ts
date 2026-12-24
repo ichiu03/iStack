@@ -2,7 +2,7 @@
 // same file, the one opened later waits for the first, and is then checked again with its changes
 // (latest.ts), so they go in one at a time.
 // See docs/architecture.md, "Merging by itself".
-import type { TicketKey } from "../api.ts";
+import type { Ticket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
@@ -17,6 +17,14 @@ export const settlesItself = (said: string) => said.includes(FIRST) || said.incl
 
 /** Why a PR's review can't start: it clashed before its checks ran, and GitHub runs none until it doesn't. */
 export const NO_CHECKS = "the PR has conflicts, so CI won't run on it until its branch is updated";
+
+/** What GitHub says of a PR that can't go into its branch as it is: nothing passes, until someone settles it. */
+export const CONFLICTS = "it has conflicts with the branch it goes into";
+
+const LEFT = "though nobody works on it any more, so close or merge it first";
+const LEFT_OPEN = new RegExp(
+  `^PR #(\\d+) \\(ticket #(\\d+)\\) is still open and changes (.+), ${LEFT}$`,
+);
 
 /** How often a run's work is checked again by itself, however often the default branch moves. */
 const MOST_RETESTS = 3;
@@ -46,18 +54,31 @@ export function recheckOf(
   return { why, again: false };
 }
 
+/**
+ * Whether a PR isn't merged, by `why`, for something that another going in first won't help: one it waits
+ * for itself, which would wait for it in turn, or what only the user can end.
+ */
+const isHeld = (why: string) =>
+  why.includes(FIRST) || why === CONFLICTS || leftOpenBy(why) !== null;
+
 /** Why another PR goes in before this one: `main` kept moving under it. Null when none does. */
 export function goesFirst(store: TicketStore, repo: string, pr: number, now: Date): string | null {
   const since = new Date(now.getTime() - FIRST_MS).toISOString();
   const first = store.lastRetests(repo, since).find((one) => {
     const times = store.retests(repo, one.pr).filter(({ attempt }) => attempt === one.attempt);
     if (one.theirs || times.length < RETESTS_TO_GO_FIRST) return false;
-    // One that itself waits for another would wait for ever if that one waited for it.
-    const behind = store.merge(repo, one.pr)?.why?.includes(FIRST);
-    return store.ticket(repo, one.number)?.state === "in_review" && !behind;
+    const ticket = store.ticket(repo, one.number);
+    const goes = ticket?.state === "in_review" && ticket.github === "open";
+    return goes && !isHeld(store.merge(repo, one.pr)?.why ?? "");
   });
   if (!first || first.pr === pr) return null;
   return `PR #${first.pr} (ticket #${first.number}) had to be checked again more than once because others went in before it, ${FIRST}`;
+}
+
+/** The PR that a finished one waits for though nobody works on it, by why it isn't merged; or null. */
+export function leftOpenBy(why: string | null) {
+  const [, pr, number, what] = LEFT_OPEN.exec(why ?? "") ?? [];
+  return pr && number && what ? { pr: Number(pr), number: Number(number), what } : null;
 }
 
 /** A ticket's PR that another could clash with. */
@@ -66,15 +87,32 @@ export interface Earlier {
   number: number;
 }
 
-/** The PRs opened before `pr` whose tickets haven't merged, first to last. */
-export function earlierThan(store: TicketStore, { repo, number }: TicketKey, pr: number) {
+/**
+ * Whether nothing more is to be done on a ticket: one that is merged may still come back (undo.ts), and work
+ * that goes on isn't stopped by its issue being closed.
+ */
+export const isOver = (store: TicketStore, { repo, number, state, github }: Ticket) =>
+  (state === "merged" && !store.mayComeBack({ repo, number })) ||
+  (github !== "open" && !["approved", "running", "in_review", "merged"].includes(state));
+
+/** The PRs opened before `pr` whose tickets haven't merged and are still worked on, or aren't; first to last. */
+function before(store: TicketStore, { repo, number }: TicketKey, pr: number, open: boolean) {
   return store
     .tickets()
     .filter((one) => one.repo === repo && one.number !== number && one.state !== "merged")
+    .filter((one) => isOver(store, one) !== open)
     .map((one): Earlier => ({ pr: prOf(store, one) ?? pr, number: one.number }))
     .filter((one) => one.pr < pr)
     .sort((a, b) => a.pr - b.pr);
 }
+
+/** Those a later PR waits for: their tickets are still worked on. */
+export const earlierThan = (store: TicketStore, ticket: TicketKey, pr: number) =>
+  before(store, ticket, pr, true);
+
+/** Those nobody works on any more (`isOver`), their issues closed, gone or no longer iStack's: only the user ends them. */
+export const leftBefore = (store: TicketStore, ticket: TicketKey, pr: number) =>
+  before(store, ticket, pr, false);
 
 /** The first path of `files` that `others` changed too, or null. */
 function shared(files: ChangedFile[], others: ChangedFile[]): string | null {
@@ -89,23 +127,58 @@ function common(files: ChangedFile[], others: ChangedFile[]): string | null {
   return others.length >= MOST_FILES ? "more files than GitHub lists" : null;
 }
 
-/**
- * Which PR opened before this one, and still open, changes a file it does, read from GitHub now; in
- * plain words, or null. `filesOf` lists a PR's files.
- */
-export async function clashOf(
+export interface Clash {
+  /** Which PR it waits for, in plain words; null when none. */
+  waits: string | null;
+  /** Which PR that nobody works on any more is in its way, in plain words; null when none. */
+  left: string | null;
+}
+
+/** A PR to look for clashes of. */
+interface Mine {
+  repo: string;
+  files: ChangedFile[];
+}
+
+type FilesOf = (pr: number) => Promise<ChangedFile[]>;
+
+/** The first of `others` that is open on GitHub now and shares files with a PR, and which; or null. */
+async function inTheWay(
   gh: Gh,
-  { repo, files }: { repo: string; files: ChangedFile[] },
-  earlier: Earlier[],
-  filesOf: (pr: number) => Promise<ChangedFile[]>,
-): Promise<string | null> {
-  for (const { pr, number } of earlier) {
+  { repo, files }: Mine,
+  others: Earlier[],
+  filesOf: FilesOf,
+): Promise<(Earlier & { what: string }) | null> {
+  for (const { pr, number } of others) {
     const view = await forRepo(gh, repo)(["pr", "view", String(pr), "--json", "state"]);
     const { state } = JSON.parse(view) as { state: string };
     if (state === "MERGED" || state === "CLOSED") continue;
     const what = common(files, await filesOf(pr));
-    if (what === null) continue;
-    return `PR #${pr} (ticket #${number}) was opened first and changes ${what}, ${FIRST}`;
+    if (what !== null) return { pr, number, what };
   }
   return null;
+}
+
+/**
+ * Which PR opened before this one, and still open, changes a file it does, read from GitHub now, and
+ * whether anyone still works on that one. `filesOf` lists a PR's files.
+ */
+export async function clashOf(
+  gh: Gh,
+  mine: Mine,
+  { earlier, left }: { earlier: Earlier[]; left: Earlier[] },
+  filesOf: FilesOf,
+): Promise<Clash> {
+  const named = (one: Earlier) => `PR #${one.pr} (ticket #${one.number})`;
+  const first = await inTheWay(gh, mine, earlier, filesOf);
+  if (first) {
+    const waits = `${named(first)} was opened first and changes ${first.what}, ${FIRST}`;
+    return { waits, left: null };
+  }
+  const stays = await inTheWay(gh, mine, left, filesOf);
+  if (!stays) return { waits: null, left: null };
+  return {
+    waits: null,
+    left: `${named(stays)} is still open and changes ${stays.what}, ${LEFT}`,
+  };
 }

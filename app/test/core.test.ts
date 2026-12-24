@@ -256,6 +256,24 @@ test("Try again drops the question too, unless the engine refuses it", async () 
   expect(view.panel).toBeNull();
 });
 
+test("the button to the pull request that is in the way opens that one, not the ticket's own", async () => {
+  const opened: string[] = [];
+  vi.stubGlobal("window", { open: (link: string) => opened.push(link) });
+  const board = engine.board.bind(engine);
+  const link = `https://github.com/${REPO}/pull/105`;
+  engine.board = async () => {
+    const all = await board();
+    const [one] = all.waiting;
+    const clash = { for: "clash", press: "open_first", pr: 110, first: { pr: 105, link } } as const;
+    const tickets = all.tickets.map((each) => ({ ...each, state: "in_review", pr: 110 }) as const);
+    return { ...all, tickets, waiting: one ? [{ ...one, ...clash }] : [] };
+  };
+  await open(10);
+  await does("openFirst");
+  await does("openPr");
+  expect(opened).toEqual([link, `https://github.com/${REPO}/pull/110`]);
+});
+
 test("a ticket approved before the first check of GitHub ends stays on show", async () => {
   const github = holdGithub();
   await open(10, 11);

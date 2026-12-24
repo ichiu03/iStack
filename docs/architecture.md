@@ -324,7 +324,7 @@ process calls the engine.
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/` and, in
-  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`,
+  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `latest.ts`, `affects.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`,
   `risk.ts`, `verdict.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
@@ -1970,7 +1970,10 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   it. The review watch reads the description at each poll too, before a fix run can rewrite it.
 - Clashes (`conductor/clashes.ts`) are between the PRs iStack's runs opened, by the files each changed.
   While an open PR with a lower number shares a file with it, whatever that PR's ticket waits for, a PR
-  waits. Then it is checked against the newest code, as below.
+  waits, as long as that ticket is worked on: its issue is open, or its run or review goes on though it
+  was closed (`earlierThan`, `isOver`). Any other is nobody's work, so a PR that shares a file with it waits
+  for the user to close or merge that one (`leftBefore`, `Clash.left`). With none in its way, it is checked
+  against the newest code, as below.
 - The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
   the reviewed head) while merging by itself is on; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
@@ -1998,7 +2001,10 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     that it wasn't checked again, how many files the branch gained and up to which commit.
   - No endless round: a run's work is checked again at most 3 times, then it waits for the user. From the
     second on it goes before all others (`goesFirst`) for 2 hours, so quick merges can't keep it out,
-    unless only the user can merge it or it waits for another itself.
+    unless only the user can merge it or it waits for another itself. One with conflicts, or behind a PR
+    nobody works on, holds up no other either.
+  - A PR behind one nobody works on isn't checked again while it waits: only once the user has ended that
+    one, and only if what they merged could affect it.
 - One at a time: the claim refuses a merge when any other PR's was asked for since this one was compared
   (`mergingSince`), whichever engine asked, and nothing is looked at while GitHub hasn't said what became
   of one. So the second of two that passed is always compared with the first one's code in. Left over: a
@@ -2147,10 +2153,15 @@ Tickets forming, from your calls and your agents. A look only places and draws t
   you and Ready to try holds only what iStack merges next. `core-order.ts` puts each ticket in its part
   and ranks nothing.
 - **What else needs the user.** A finished PR stays theirs while it is open, whatever GitHub shows of it
-  later (`finished`). So is work held up until they act (`heldUp`): a PR that clashes before its checks
-  ran (`clash`: GitHub can't settle a real conflict and no agent is told to, so it is "Update its branch
-  on GitHub"), and a run or review whose most dollars are over the whole daily limit (`limit`, with a
-  button to the settings). One that only waits for room or for tomorrow is Working. When Ready to try is
+  later (`finished`). So is work held up until they act (`heldUp`), first of all a PR with a clash that is
+  theirs to settle (`clash`, which `clashFor` alone decides, before a label is asked for): conflicts,
+  before its checks ran or after its review, as GitHub can't settle a real one and no agent is told to ("Update its branch on GitHub"), or
+  an older PR nobody works on any more ("Close or merge #105 first", with a button to that one:
+  `CatchUpWaiting.first`). Whatever else learns to settle a clash is asked before `clashFor`. Then a PR
+  whose review passed with something nothing will prove by itself (`unproven`, `unprovenOf`: a criterion,
+  a failed CI run; not while CI may still pass, and a missing proof comment alone doesn't count), and a run
+  or review whose most dollars are over the whole daily limit (`limit`, with a button to the settings).
+  One that only waits for room or for tomorrow is Working. When Ready to try is
   empty but finished work waits under Needs you, it says so (`Group.elsewhere`).
 - **A broken main.** When only the user can end it, the merged ticket it is about moves from Shipped to
   Needs you (`waitsOf`, `core-order.ts`), and says what `Board.main` does. A ticket that is back at work
@@ -2172,6 +2183,11 @@ Tickets forming, from your calls and your agents. A look only places and draws t
 - **It holds still.** While the user is at the window (moved, scrolled, typed or pressed in the last
   minute), cards keep their places and a new one goes last in its part (`takeOrder`). The engine's order
   comes back a minute after, or at once when they do something to a ticket.
+- **Every part shows who is in it.** A part with tickets shows at least one, during a call too
+  (`onlyCounted` in `e2e/checks.ts`). Midnight has one list for all of them, so the first ticket of
+  Working and of the finished work stays in sight under its heading until the list gets there (`.kept`).
+  An open call there is as tall as its words, up to what leaves room for those (`--call`, set by `fitCall`
+  in `core-focus.ts`; it stays as it is while the user is in it).
 - **Large text.** The looks are laid out for 1100 by 720, in `var(--vh)` and `var(--vw)`, never `vh` and
   `vw`. With the text zoomed fewer pixels than that fit, and the page scrolls (`base.css`).
 

@@ -16,7 +16,15 @@ import { leftToUser } from "../review/done-check.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
-import { clashOf, earlierThan, goesFirst, type Recheck, recheckOf } from "./clashes.ts";
+import {
+  CONFLICTS,
+  clashOf,
+  earlierThan,
+  goesFirst,
+  leftBefore,
+  type Recheck,
+  recheckOf,
+} from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import { type CodePlace, CompareFailed, type Standing, stillStands } from "./latest.ts";
 import type { MergeRow } from "./merge-rows.ts";
@@ -96,14 +104,14 @@ function shipReview(store: TicketStore, { repo, number }: TicketKey, pr: number)
 const BLOCKED: Record<string, string> = {
   BEHIND: "its branch is behind the one it goes into, and GitHub wants it up to date",
   BLOCKED: "GitHub's rules for the branch aren't met: a required check or approval is missing",
-  DIRTY: "it has conflicts with the branch it goes into",
+  DIRTY: CONFLICTS,
   UNSTABLE: "a check on it failed or is still running",
 };
 export const WORKING_IT_OUT = "GitHub is still working out whether it can merge";
 
 /** Why GitHub wouldn't merge it now, or null. */
 export function blocked({ mergeable, mergeStateStatus }: MergeView): string | null {
-  if (mergeable === "CONFLICTING") return BLOCKED.DIRTY ?? null;
+  if (mergeable === "CONFLICTING") return CONFLICTS;
   const open = mergeStateStatus === "CLEAN" || mergeStateStatus === "HAS_HOOKS";
   if (mergeable === "MERGEABLE" && open) return null;
   return BLOCKED[mergeStateStatus] ?? WORKING_IT_OUT;
@@ -140,6 +148,8 @@ export interface Readiness extends Pick<AlwaysAsks, "label" | "label_why" | "one
   state: string;
   /** By its files and its ticket's label. */
   risk: ChangeRisk;
+  /** GitHub can't put its changes and its base's together, whatever else holds it. */
+  conflicts: boolean;
   /**
    * Why it waits for the user whatever the switches say (`alwaysAsks`), or null. Autopilot may merge
    * only a PR this is null for, and whose `why` is null or no more than its risk (`risky`).
@@ -174,7 +184,7 @@ const first = (reasons: ([boolean, string] | string | null)[]) =>
 /** Whether GitHub says a PR can't be merged as it stands, and why. */
 const conflicts = ({ mergeable }: MergeView): [boolean, string] => [
   mergeable === "CONFLICTING",
-  BLOCKED.DIRTY as string,
+  CONFLICTS,
 ];
 
 /**
@@ -217,7 +227,7 @@ export async function readiness(
   const stored = store.ticket(repo, number)?.github ?? "gone";
   const branch = store.attempts(repo, number).find((one) => one.pr === pr)?.branch;
   const agreed = store.approvedBody(repo, number)?.text;
-  const earlier = earlierThan(store, ticket, pr);
+  const others = { earlier: earlierThan(store, ticket, pr), left: leftBefore(store, ticket, pr) };
   const missed = missedPick(store, ticket);
   const page = await evidence(store, gh, repo, pr);
   const filesOf = (of: number) => listed<ChangedFile>(gh, `repos/${repo}/pulls/${of}/files`);
@@ -229,7 +239,7 @@ export async function readiness(
   const base = named.trim();
   const tests = await guarded(gh, repo, pr, base, files);
   const risk = await changeRisk(facts.risk, files, terms.riskFile);
-  const waits = await clashOf(gh, { repo, files }, earlier, filesOf);
+  const { waits, left } = await clashOf(gh, { repo, files }, others, filesOf);
   const view = await viewMerge(gh, repo, pr);
   const asks = alwaysAsks(store, {
     ...{ repo, pr, tests, labels: view.labels, guard: page.guard.state === "needs-label" },
@@ -250,6 +260,7 @@ export async function readiness(
     [missed, MISSED],
     [files.length >= MOST_FILES, "it changes more files than GitHub lists, so it waits for you"],
     waits,
+    left,
     conflicts(view),
   ]);
   const judged = gone === null ? shipped : null;
@@ -266,6 +277,7 @@ export async function readiness(
     goesFirst(store, repo, pr, terms.now()),
   ]);
   return {
+    conflicts: view.mergeable === "CONFLICTING",
     ...{ page, base, state: view.state, label, label_why, risk, one_way, always: asks.why },
     ...{ latest, recheck: recheck?.again ?? false, why },
   };

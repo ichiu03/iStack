@@ -299,7 +299,7 @@ describe("a login refused on GitHub's machine", () => {
 });
 
 it.each([
-  ["cut short on GitHub by a refused login: 401", "login", "claude setup-token"],
+  ["cut short on GitHub by a refused login: 401", "cloud_login", "claude setup-token"],
   ["cut short on GitHub's machine: no word of its end", "cut", "turn the cloud off"],
   ["its work couldn't be fetched from GitHub: it isn't there", "cut", "turn the cloud off"],
   ["the engine refused what came back from GitHub: it is no pack", "own", "turn the cloud off"],

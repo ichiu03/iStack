@@ -7,7 +7,7 @@ import type { MergeWorld } from "../../test-support/merge-world.ts";
 import { MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
 import { seedInReview } from "../../test-support/review-seed.ts";
 import { answer, PR, PR_BODY, TICKET } from "../../test-support/review-world.ts";
-import { type Board, ROUTES } from "../src/api.ts";
+import { type Board, ROUTES, type Ticket } from "../src/api.ts";
 import type { MergeRow } from "../src/conductor/merge-rows.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // real git, on a Mac that may be busy
@@ -257,6 +257,30 @@ describe("one at a time", () => {
     expect(m.asked()).toHaveLength(1);
   });
 
+  it.each([
+    [
+      "is still open and nobody works on",
+      "PR #105 (ticket #5) is still open and changes a.md too, though nobody works on it any more, so close or merge it first",
+      {},
+    ],
+    ["has conflicts only they can settle", "it has conflicts with the branch it goes into", {}],
+    ["whose issue they closed", "its issue isn't open for work on GitHub", { github: "closed" }],
+  ] as const)("nor does one held up by what %s", async (_, why, facts) => {
+    overtaken(false);
+    m.w.inStore((store) => {
+      const {
+        state: _,
+        created_at: __,
+        updated_at: ___,
+        ...had
+      } = store.ticket(FAKE_REPO, 20) as Ticket;
+      store.upsert({ ...had, ...facts }, m.now());
+    });
+    other({ state: "waiting", why });
+    expect(await look()).toBeNull();
+    expect(m.state()).toBe("merged");
+  });
+
   it("one that others kept overtaking goes first, for two hours at most", async () => {
     overtaken(false);
     expect(await look()).toBe(
@@ -266,6 +290,54 @@ describe("one at a time", () => {
     m.pass(120 * MINUTE);
     expect(await look()).toBeNull();
     expect(m.state()).toBe("merged");
+  });
+});
+
+describe("behind an older pull request nobody works on any more", () => {
+  const LEFT =
+    "PR #105 (ticket #5) is still open and changes src/work.ts too, though nobody works on it any more, so close or merge it first";
+  /** #105 of ticket #5, put away with its issue closed, changes `src/work.ts` as #7's does. */
+  function leftOver() {
+    const older = { state: "OPEN" };
+    const updating = m.github.answer;
+    m.github.answer = async (args) => {
+      if (args.join(" ").startsWith("pr view 105 ")) return older;
+      if (args.some((one) => one.includes("/pulls/105/files")))
+        return [[{ filename: "src/work.ts", status: "added" }]];
+      return updating(args);
+    };
+    m.w.inStore((store) => {
+      seedInReview(store, FAKE_REPO, m.w.dir, 5, "The older");
+      const {
+        state: _,
+        created_at: __,
+        updated_at: ___,
+        ...had
+      } = store.ticket(FAKE_REPO, 5) as Ticket;
+      store.upsert({ ...had, github: "closed" }, m.now());
+      for (const state of ["needs_user", "new"] as const)
+        store.setState(FAKE_REPO, 5, state, m.now());
+    });
+    return older;
+  }
+
+  it("it waits, and is checked on the newest main only once the user has merged that one", async () => {
+    const older = leftOver();
+    m.w.github.gain(used(1));
+    expect(await look()).toBe(LEFT);
+    expect([updates, retests()]).toEqual([0, []]); // each check would be for nothing until then
+    older.state = "MERGED";
+    expect(await look()).toBe(WAITS);
+    expect(updates).toBe(1);
+    await updated();
+  });
+
+  it("it goes in as it passed once the user has closed that one", async () => {
+    const older = leftOver();
+    expect(await look()).toBe(LEFT);
+    older.state = "CLOSED";
+    expect(await look()).toBeNull();
+    expect([updates, m.state()]).toEqual([0, "merged"]);
   });
 });
 
