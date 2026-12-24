@@ -22,6 +22,7 @@ import { Problems } from "./problems/problems.ts";
 import { readRepo, registryPath } from "./registry.ts";
 import { dropLeft } from "./review/check-place.ts";
 import { reviewers } from "./review/reviewers.ts";
+import { roleTerms } from "./roles.ts";
 import { Rough } from "./rough/rough.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
 import { Tries } from "./try/runner.ts";
@@ -122,6 +123,7 @@ try {
   const checkers = reviewers({
     engineFiles: [...engineFiles, ...["mirrors", "work", "runs"].map((name) => join(home, name))],
     checksDir,
+    terms: () => roleTerms("checker", { registryFile, settingsFile }),
   });
   const reviews = new Reviews({ runner: runs.runner, repo, reviewers: checkers });
   reviews.start();

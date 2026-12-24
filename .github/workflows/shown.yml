@@ -69,7 +69,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # As the engine does before a run: behind the lock nothing can be downloaded.
       - run: node node_modules/electron/install.js
-      - run: npm install --global --prefix "$RUNNER_TEMP/claude" --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.347
+      - run: npm install --global --prefix "$RUNNER_TEMP/claude" --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.354
       - run: pnpm build
       # A run that only plans can write its plan, and nothing else.
       - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/look-proof.ts

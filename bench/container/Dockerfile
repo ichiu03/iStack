@@ -11,7 +11,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 # Every attempt in both arms runs this version; run.json records it.
-RUN npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.347 \
+RUN npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.354 \
   && npm cache clean --force && claude --version
 
 # The base image's own user goes, so any uid from 500 up is free.
