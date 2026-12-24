@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakeGh, issue, FAKE_REPO as R, world } from "../../test-support/github-fake.ts";
 import { manyRules } from "../../test-support/many-rules.ts";
 import type { RunIssue } from "../../test-support/worker-fake.ts";
-import { EFFORTS, type Effort, type Ticket } from "../src/api.ts";
+import { EFFORTS, type Ticket } from "../src/api.ts";
 import {
   decideRoute,
   explainRoute,
@@ -29,6 +29,8 @@ import { parseRepo, parseRoutingTable, readRegistry, readRoutingTable } from "..
 const REGISTRY = resolve(import.meta.dirname, "../../.istack/agents.yaml");
 const T0 = new Date("2026-12-17T10:00:00.000Z");
 const T1 = new Date("2026-12-17T11:00:00.000Z");
+/** What the repo's own table has Claude run on, and the many rules' (many-rules.ts). */
+const USUAL = "claude-opus-5-6";
 const OPUS = "claude-opus-5-5";
 
 const facts = (number: number, over: Partial<TicketFacts> = {}): TicketFacts => ({
@@ -116,7 +118,7 @@ describe("fallbacks", () => {
     expect(route).toMatchObject({ agent: "claude-code", model: OPUS, effort: "medium" });
     expect(route.reason).toBe(
       "type docs, size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet" +
-        " → fallback claude-code/default; effort medium; budget 45 min, $10",
+        " → fallback claude-code/default; budget 45 min, $10",
     );
   });
 
@@ -186,12 +188,10 @@ describe("the repo's own routing: Claude does every ticket for now", () => {
       const now = await routing(choices, adapters);
       expect(MIXES).toHaveLength(9 * 4 * 2 * 4);
       for (const ticket of MIXES) {
-        for (const retry of [false, true]) {
-          const { state, route } = decideRoute(ticket, now, retry);
-          const at = JSON.stringify({ ...ticket, retry });
-          expect(state, at).toBe("awaiting_approval");
-          expect(route, at).toMatchObject({ agent: "claude-code", model: OPUS });
-        }
+        const { state, route } = decideRoute(ticket, now);
+        const at = JSON.stringify(ticket);
+        expect(state, at).toBe("awaiting_approval");
+        expect(route, at).toMatchObject({ agent: "claude-code", model: USUAL });
       }
     },
   );
@@ -199,7 +199,7 @@ describe("the repo's own routing: Claude does every ticket for now", () => {
   it("says why in one line, for every mix as the engine routes it today, naming no agent that is off", async () => {
     const now = await routing({});
     expect(decideRoute(labels("docs", "low", "S", "low"), now).route.reason).toBe(
-      "any ticket → claude-code/default (rule default); effort low (complexity low); budget 45 min, $10",
+      "any ticket → claude-code/default (rule default); budget 45 min, $10",
     );
     for (const ticket of MIXES) {
       expect(decideRoute(ticket, now).route.reason).toMatch(
@@ -275,49 +275,15 @@ describe("a rule that matches on complexity", () => {
 });
 
 describe("effort", () => {
-  it.each([
-    ["low", false, "low", "low (complexity low)"],
-    ["medium", false, "medium", "medium (complexity medium)"],
-    ["high", false, "high", "high (complexity high)"],
-    [null, false, "medium", "medium"],
-    ["huge", false, "medium", "medium"],
-    ["low", true, "medium", "medium (retry, one step up from low)"],
-    ["medium", true, "high", "high (retry, one step up from medium)"],
-    ["high", true, "high", "high (retry, already high)"],
-    [null, true, "high", "high (retry, one step up from medium)"],
-  ])("for complexity %s, retry %s, is %s", async (complexity, retry, effort, why) => {
-    const { route } = decideRoute(labels("docs", "low", "S", complexity), await input(), retry);
-    expect(route.effort).toBe(effort);
-    expect(route.reason).toContain(`; effort ${why}; `);
-  });
-
-  it.each([
-    // [complexity, the last run's effort, one step harder?, effort, why]
-    ["low", "high", true, "high", "high (retry, already high)"],
-    ["low", "medium", true, "high", "high (retry, one step up from medium)"],
-    ["high", "low", true, "high", "high (retry, already high)"],
-    ["medium", "low", true, "high", "high (retry, one step up from medium)"],
-    ["low", "high", false, "high", "high (as hard as its last run)"],
-    ["high", "low", false, "high", "high (complexity high)"],
-  ] as const)(
-    "never drops below the last run's: complexity %s after %s, harder %s, is %s",
-    async (complexity, last, harder, effort, why) => {
-      const ticket = labels("docs", "low", "S", complexity);
-      const { route } = decideRoute(ticket, await input(), harder, last);
-      expect(route.effort).toBe(effort);
-      expect(route.reason).toContain(`; effort ${why}; `);
-    },
-  );
-
-  it("comes from complexity and retry alone, whatever the type, risk and size (property)", async () => {
-    const now = await input();
-    const first: Record<string, Effort> = { low: "low", medium: "medium", high: "high" };
-    const again: Record<string, Effort> = { low: "medium", medium: "high", high: "high" };
-    for (const ticket of MIXES) {
-      const complexity = ticket.complexity ?? "medium";
-      const at = JSON.stringify(ticket);
-      expect(decideRoute(ticket, now).route.effort, at).toBe(first[complexity]);
-      expect(decideRoute(ticket, now, true).route.effort, at).toBe(again[complexity]);
+  it("is the agent's own, whatever the type, risk, size and complexity (property)", async () => {
+    const { table, ...rest } = await input();
+    for (const effort of EFFORTS) {
+      const now = { ...rest, table: { ...table, efforts: { "claude-code": effort } } };
+      for (const ticket of [...MIXES, labels("docs", "low", "S", "huge")]) {
+        const { route } = decideRoute(ticket, now);
+        expect(route.effort, JSON.stringify(ticket)).toBe(effort);
+        expect(route.reason).not.toMatch(/effort|complexity/);
+      }
     }
   });
 });
@@ -434,7 +400,7 @@ describe("routing the store", () => {
     expect(byNumber(1)).toMatchObject({
       state: "awaiting_approval",
       updated_at: T1.toISOString(),
-      route: { agent: "claude-code", model: OPUS, effort: "medium", minutes: 120, usd: 25 },
+      route: { agent: "claude-code", model: USUAL, effort: "medium", minutes: 120, usd: 25 },
     });
     expect(byNumber(1)?.route?.routed_at).toBe(T1.toISOString());
     expect(byNumber(2)).toMatchObject({ state: "needs_user", route: { agent: null } });

@@ -255,7 +255,7 @@ describe("pnpm conductor route", () => {
     expect(stdout).toMatch(
       /#7 +awaiting_approval +claude-code +medium +45 min, \$10 +Fix the docs/,
     );
-    expect(stdout).toContain("any ticket → claude-code/default (rule default); effort medium");
+    expect(stdout).toContain("any ticket → claude-code/default (rule default); budget 45 min");
     expect((await run()).stdout).toContain("Routed: 0 to approval, 0 to you, 0 withdrawn.");
   });
 });

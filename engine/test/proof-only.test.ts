@@ -37,6 +37,9 @@ const finding = (category: string, severity: "major" | "minor" = "major") => ({
   ...{ file: null, line: null, severity, category },
   ...{ title: "The proof the user wants to see wasn't handed in", body: "A test is no video." },
 });
+const given = (first: ReturnType<typeof finding>, severity: "major" | "minor") => ({
+  findings: [first, finding("wrong", severity)],
+});
 const forProof = answer("fix", [], { findings: [finding("proof")] });
 
 /** A ticket sent back with `first`, whose fix run does `steps` and hands in; then what else is answered. */
@@ -127,18 +130,27 @@ describe("a pull request sent back for nothing but its proof", FLOW, () => {
     expect(reported()).toHaveLength(0);
   });
 
-  it("is no hand-in when its text can't be changed, which is all there was of it", async () => {
-    const { w, seen } = await sentBack(forProof, proves);
-    const { gh } = w.runner.deps;
-    w.runner.deps.gh = async (args, signal) => {
-      if (args[0] === "pr" && args[1] === "edit") throw new Error("Could not resolve host");
-      return gh(args, signal);
+  it("is handed in only once its text is changed, which is all there was of it", async () => {
+    const unreached = async () => {
+      throw new Error("Could not resolve host");
     };
-    await w.run();
-    expect(w.ticket().attempts.at(-1)).toMatchObject({ pr: null });
-    expect(w.ticket().attempts.at(-1)?.reason).toMatch(/^couldn't push to PR #107/);
-    await w.review();
-    expect(seen).toHaveLength(1);
+    const ends = [
+      { edits: null, pr: PR, reason: null, reviews: 2 },
+      {
+        ...{ edits: unreached, pr: null, reviews: 1 },
+        reason: expect.stringMatching(/^couldn't push to PR #107/),
+      },
+    ];
+    for (const { edits, reviews, ...end } of ends) {
+      const { w: one, seen } = await sentBack(forProof, proves, answer("ship"));
+      const { gh } = one.runner.deps;
+      one.runner.deps.gh = (args, signal) => ((args[1] === "edit" && edits) || gh)(args, signal);
+      await one.run();
+      expect(one.ticket().attempts.at(-1)).toMatchObject(end);
+      await one.review();
+      expect(seen).toHaveLength(reviews);
+      await one.close();
+    }
   });
 
   it("makes no commit iStack's own that somebody else put there", async () => {
@@ -157,36 +169,39 @@ describe("a pull request sent back for nothing but its proof", FLOW, () => {
       answer("ship"),
     );
     await w.run();
+    expect(await briefOf(w)).toContain("commit nothing"); // but only where that takes no change
     expect(w.github.git("rev-parse", `${w.github.head}^`)).toBe(head);
     await w.review();
     expect(seen.map((input) => input.pr.head)).toEqual([head, w.github.head]);
   });
 });
 
-describe("a pull request sent back for more than its proof", FLOW, () => {
-  it.each<[string, unknown]>([
-    ["another problem", answer("fix", ["major"])],
-    [
-      "another beside it",
-      answer("fix", ["major"], { findings: [finding("proof"), finding("wrong")] }),
-    ],
+it("only one sent back for nothing but its proof is handed in without a commit", async () => {
+  const unmet = [{ id: "C1", status: "unmet" as const, proof: "ran it", why: "not there" }];
+  const cases: [what: string, first: unknown, handedIn: boolean][] = [
+    ["its proof", forProof, true],
+    ["and a small thing", answer("fix", [], given(finding("proof"), "minor")), true],
+    ["another problem", answer("fix", ["major"]), false],
+    ["another beside it", answer("fix", [], given(finding("proof"), "major")), false],
     [
       "a line that isn't met",
-      answer("fix", [], {
-        findings: [finding("proof")],
-        criteria: [{ id: "C1", status: "unmet", proof: "ran it", why: "it isn't there" }],
-      }),
+      answer("fix", [], { findings: [finding("proof")], criteria: unmet }),
+      false,
     ],
-  ])("isn't handed in without a commit: %s", async (_what, first) => {
-    const { w, seen } = await sentBack(first, proves);
-    await w.run();
-    expect(await briefOf(w)).not.toContain("commit nothing");
-    expect(w.ticket().attempts.at(-1)?.reason).toContain("it asked for a PR but committed nothing");
-    expect(w.github.pr.body.trim()).toBe(PR_BODY.trim());
-    await w.review();
-    expect(seen).toHaveLength(1);
-  });
-});
+  ];
+  for (const [what, first, handedIn] of cases) {
+    const { w: one, seen } = await sentBack(first, proves, answer("ship"));
+    await one.run();
+    expect((await briefOf(one)).includes("commit nothing"), what).toBe(handedIn);
+    const { outcome, reason } = one.ticket().attempts.at(-1) ?? {};
+    if (handedIn) expect(outcome, what).toBe("pr");
+    else expect(reason, what).toContain("it asked for a PR but committed nothing");
+    expect(one.github.pr.body.trim(), what).toBe((handedIn ? WITH_PROOF : PR_BODY).trim());
+    await one.review();
+    expect(seen, what).toHaveLength(handedIn ? 2 : 1);
+    await one.close();
+  }
+}, 120_000);
 
 it("may be handed in with no commit from GitHub's machines too", FLOW, async () => {
   cloud = await cloudWorld({ script: "" });

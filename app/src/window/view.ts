@@ -49,6 +49,8 @@ export type Intent =
   | { do: "resultsWindow"; window: ReportWindow }
   | { do: "setLook"; look: Look }
   | { do: "toggle"; id: string }
+  | { do: "roleModel"; role: string; model: string }
+  | { do: "roleEffort"; role: string; effort: Effort }
   /** Every keystroke in the settings' name field: the core keeps the text. */
   | { do: "typeName"; text: string }
   /** Adds the typed name to the list. */
@@ -256,7 +258,7 @@ export interface Card {
   number: string;
   title: string;
   selected: boolean;
-  /** One short line: "Opus 5.5, low effort", "Starts in a moment", "Stopped". */
+  /** One short line: "Opus 5.6, low effort", "Starts in a moment", "Stopped". */
   line: string;
   /** A small mark: "Stopped", "Not reviewed", "Waiting for a free slot"; null for none. */
   tag: string | null;
@@ -302,7 +304,7 @@ export interface TicketView {
   rough?: { id: string; label: string }[];
   /** `because` is the user's own doing, so it is said as a note, not as a problem. */
   calm?: boolean;
-  /** "Opus 5.5, low effort"; null when no model is chosen. */
+  /** "Opus 5.6, low effort"; null when no model is chosen. */
   model: string | null;
   why: WhyView | null;
   /** On a high-risk ticket until it is built: the plan the user okays first. Left out for none. */
@@ -581,11 +583,30 @@ export interface SettingsView {
   looks: Option[];
   /** Voice mode, merging by itself, the daily money limit and each agent. */
   toggles: { id: string; label: string; hint: string | null; on: boolean; disabled: boolean }[];
+  /** Left out or null until they are read. */
+  models?: ModelsView | null;
   names: NamesView;
   /** "Checked GitHub 2 minutes ago". */
   synced: string;
   syncing: boolean;
   error: string | null;
+}
+
+/** What each of Claude's roles runs on, for the user to change. */
+export interface ModelsView {
+  /** What all of them run on unless the user changes it, and when a change holds. */
+  hint: string;
+  rows: {
+    id: string;
+    label: string;
+    /** What it covers. */
+    hint: string;
+    /** "Not the usual Opus 5.6, medium effort"; null while it is the usual. */
+    note: string | null;
+    models: Option[];
+    efforts: Option[];
+    disabled: boolean;
+  }[];
 }
 
 /** The names agents are given, for the user to edit. */
@@ -826,6 +847,12 @@ export const IDS = {
   look: "settings-look",
   /** role="switch" with `data-id` and `aria-checked`. */
   toggle: "settings-toggle",
+  /** One per role, with `data-id`; it holds its two <select>s. */
+  role: "settings-role",
+  roleModel: "settings-role-model",
+  roleEffort: "settings-role-effort",
+  /** That a role runs on something else than the usual. */
+  roleNote: "settings-role-note",
   /** One per name on the list, with `data-id`, the name; it holds its button to remove it. */
   name: "settings-name",
   /** With `data-id`, the name; its accessible name says which one goes. */

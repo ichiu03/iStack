@@ -272,14 +272,14 @@ it("work whose proof no agent could make never merges by itself, and costs no tr
 describe("a ticket from before tickets said it, with a size and a complexity", {
   timeout: 60_000,
 }, () => {
-  it("is filed with its labels, runs by them and is checked, with nothing said of proof on the way", async () => {
+  it("is filed with its labels, runs by its size and is checked, with nothing said of proof on the way", async () => {
     const { ticket, text, labels } = await filed("ticket-sized.md");
     expect(labels?.toSorted()).toEqual(
       ["type:feature", "risk:medium", "complexity:low", "size:S", "status:triage"].toSorted(),
     );
     expect(ticket).toMatchObject({
       state: "awaiting_approval",
-      route: { agent: "claude-code", effort: "low", minutes: 45, usd: 10 },
+      route: { agent: "claude-code", effort: "medium", minutes: 45, usd: 10 },
     });
     expect(ticketBrief(text)).not.toHaveProperty("proof_wanted");
     expect(ticketBrief(text)).toMatchObject({ text: null });

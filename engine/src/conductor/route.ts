@@ -4,6 +4,7 @@ import {
   type AgentSwitch,
   EFFORTS,
   type Effort,
+  type RoleTerms,
   type Route,
   type RoutedTicket,
   type RouteResult,
@@ -12,6 +13,7 @@ import {
   type TicketState,
 } from "../api.ts";
 import {
+  type Budget,
   MATCH_KEYS,
   type RoutingTable,
   type Rule,
@@ -19,6 +21,7 @@ import {
   readRoutingTable,
 } from "../registry.ts";
 import { section } from "../review/markdown.ts";
+import { CLAUDE, changedTerms, type RoleFiles } from "../roles.ts";
 import { roughOn } from "../rough/on-ticket.ts";
 import { readAgentChoices } from "../settings.ts";
 import { NEEDS_MAC } from "./needs-mac.ts";
@@ -29,6 +32,8 @@ export interface RoutingInput {
   table: RoutingTable;
   /** Each agent that can't take work, with why, in words. */
   unavailable: Map<string, string>;
+  /** What the builder runs on unless the user changed it (roles.ts); `table` has what it does run on. */
+  usual?: RoleTerms;
 }
 
 type Labels = Pick<Ticket, "type" | "risk" | "size" | "complexity">;
@@ -57,7 +62,21 @@ export function unavailableAgents(
   return why;
 }
 
-/** Reads the routing table and the user's agent switches. */
+/** The table with what the user has the builder run on (roles.ts), and what that usually is. */
+async function withBuilder(table: RoutingTable, files: RoleFiles) {
+  const { default: model, ...others } = table.models[CLAUDE] ?? {};
+  const effort = table.efforts[CLAUDE];
+  if (!model || !effort) return { table };
+  const usual: RoleTerms = { model, effort };
+  const now = { ...usual, ...(await changedTerms("builder", files)) };
+  const models = { ...table.models, [CLAUDE]: { default: now.model, ...others } };
+  return {
+    table: { ...table, models, efforts: { ...table.efforts, [CLAUDE]: now.effort } },
+    usual,
+  };
+}
+
+/** Reads the routing table, the user's agent switches and what the builder runs on. */
 export async function routingInput(
   registryFile: string,
   settingsFile: string,
@@ -69,7 +88,7 @@ export async function routingInput(
     readAgentChoices(settingsFile),
   ]);
   const input: RoutingInput = {
-    table,
+    ...(await withBuilder(table, { registryFile, settingsFile })),
     unavailable: unavailableAgents(registry, choices, adapters),
   };
   return input;
@@ -97,22 +116,6 @@ function facts(rule: Rule, ticket: Labels): string {
   return used.join(", ") || "any ticket";
 }
 
-/**
- * How hard the agent thinks: as hard as the ticket is complex, a missing or unknown complexity
- * counting as medium. After a run, never less than that run, and one step more when it must think
- * harder, up to high (the user, 2026-12-23). Risk, size and type don't change it.
- */
-function effortFor(ticket: Labels, harder: boolean, last: Effort = "low"): [Effort, string] {
-  const own = rated(ticket) ?? "medium";
-  const from = EFFORTS.indexOf(last) > EFFORTS.indexOf(own) ? last : own;
-  if (harder) {
-    const next = EFFORTS[EFFORTS.indexOf(from) + 1];
-    return next ? [next, ` (retry, one step up from ${from})`] : [from, " (retry, already high)"];
-  }
-  if (from !== own) return [from, " (as hard as its last run)"];
-  return [own, rated(ticket) ? ` (complexity ${own})` : ""];
-}
-
 /** The budget for a size, from the table's own keys only: `size:constructor` finds nothing. None is an M. */
 const budgetFor = ({ budgets }: RoutingTable, size: string | null) =>
   Object.hasOwn(budgets, size ?? "M") ? budgets[size ?? "M"] : undefined;
@@ -131,16 +134,10 @@ export function toUser(store: TicketStore, { repo, number }: TicketKey, why: str
 
 /**
  * Where a ticket goes: the first matching rule's agent, or its fallback when that agent can't
- * take work; to the user when it is too big or neither agent can take it. For one
- * coming back after a run, `last` is the effort that run used, which the user may have raised, and
- * `harder` whether it must think harder now: that run failed, or its PR needs fixing.
+ * take work; to the user when it is too big or neither agent can take it. How hard the agent thinks
+ * is the agent's own (roles.ts), whatever the ticket and its earlier tries.
  */
-export function decideRoute(
-  ticket: Labels,
-  input: RoutingInput,
-  harder = false,
-  last?: Effort,
-): Decision {
+export function decideRoute(ticket: Labels, input: RoutingInput): Decision {
   const { table, unavailable } = input;
   const budget = budgetFor(table, ticket.size);
   if (!budget)
@@ -159,13 +156,90 @@ export function decideRoute(
   } else if (!unavailable.has(fallback.agent)) {
     reason += `; fallback ${fallback.agent}/${fallback.model}`;
   }
-  const [effort, why] = effortFor(ticket, harder, last);
-  reason += `; effort ${effort}${why}; budget ${budget.minutes} min, $${budget.usd}`;
+  reason += budgetSaid(budget);
   const model = table.models[pick.agent]?.[pick.model] ?? null;
+  const effort = table.efforts[pick.agent] ?? null;
   return {
     state: "awaiting_approval",
     route: { agent: pick.agent, model, effort, ...budget, reason },
   };
+}
+
+/** How a route's own reason ends. What the user changes of the route comes after it. */
+export const budgetSaid = ({ minutes, usd }: Budget) => `; budget ${minutes} min, $${usd}`;
+const OWN_END = /; budget [\d.]+ min, \$[\d.]+/g;
+
+/** What the user's reassignment adds to a route's reason (reassign, approval.ts). */
+const REASSIGNED = "; reassigned by the user to ";
+/** The same, and what changeEffort adds. */
+export const pickedModel = (agent: string, key: string) => `${REASSIGNED}${agent}/${key}`;
+export const pickedEffort = (effort: Effort) => `; effort ${effort}, set by the user`;
+
+interface Picks {
+  /** The key of its agent's model. */
+  model?: string;
+  effort?: Effort;
+  /** The two as a reason says them. */
+  said: string;
+}
+
+/**
+ * What the user picked for this one ticket, its model only while `agent` has it. Read only after the route's own words: what comes before
+ * them may quote a run, which could have said anything.
+ */
+export function pickedFor(route: Pick<Route, "reason"> | null, agent: string): Picks {
+  const [own] = [...(route?.reason ?? "").matchAll(OWN_END)].slice(-1);
+  if (!own) return { said: "" };
+  const after = own.input.slice(own.index + own[0].length);
+  const sent = [...after.matchAll(/; reassigned by the user to ([\w.-]+)\/([\w.-]+)/g)].at(-1);
+  const to = sent?.[1] === agent ? sent : undefined;
+  const hard = [...after.matchAll(/; effort (\w+), set by the user/g)].at(-1);
+  const effort = EFFORTS.find((one) => one === hard?.[1]);
+  const said = [to?.[0], effort && pickedEffort(effort)].filter(Boolean).join("");
+  return {
+    ...(to && { model: to[2] as string }),
+    ...(effort && { effort }),
+    said,
+  };
+}
+
+/** What the ticket's next run, by `agent`, runs on: what the user picked for it, else what that agent runs on now. */
+export function termsNow(
+  ticket: Labels & Pick<RoutedTicket, "route">,
+  agent: string,
+  { table }: RoutingInput,
+): Pick<Route, "model" | "effort"> {
+  const picks = pickedFor(ticket.route, agent);
+  const rule = table.rules.find((one) => matches(one, ticket));
+  const ruled = rule && [rule, rule.fallback].find((one) => one.agent === agent);
+  const key = picks.model ?? ruled?.model ?? "default";
+  return {
+    model: table.models[agent]?.[key] ?? null,
+    effort: picks.effort ?? table.efforts[agent] ?? null,
+  };
+}
+
+/** Has a ticket that waits to run, for the user or for its turn, run on what termsNow says. */
+export function refreshTerms(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  input: RoutingInput,
+): RoutedTicket {
+  const { repo, number, route } = ticket;
+  if (!route?.agent) return ticket;
+  const { model, effort } = termsNow(ticket, route.agent, input);
+  if (!model || (model === route.model && effort === route.effort)) return ticket;
+  store.updateRoute(repo, number, { agent: route.agent, model, effort, reason: route.reason });
+  return store.routedTicket(repo, number) as RoutedTicket;
+}
+
+const WAITS: readonly TicketState[] = ["awaiting_approval", "approved"];
+
+/** The same for every ticket of `repo` that waits, once what the builder runs on may have changed. */
+export function refreshWaiting(store: TicketStore, repo: string, input: RoutingInput): void {
+  for (const ticket of store.routedTickets()) {
+    if (ticket.repo === repo && WAITS.includes(ticket.state)) refreshTerms(store, ticket, input);
+  }
 }
 
 const SIZES: Record<string, string> = { S: "small", M: "medium-sized" };
@@ -215,9 +289,6 @@ function others(input: RoutingInput, rule: Rule, named: string[]): string[] {
 /** The key under the agent's `models:` of a model id. */
 const modelKey = (table: RoutingTable, agent: string, id: string | null) =>
   Object.entries(table.models[agent] ?? {}).find(([, one]) => one === id)?.[0];
-
-/** What the user's reassignment adds to a route's reason (reassign, approval.ts). */
-const REASSIGNED = "; reassigned by the user to ";
 
 /** Why the route went to its rule's agent, its fallback, or wherever the user sent it. */
 function pickedBecause(
@@ -385,6 +456,7 @@ export function routeTickets(
     for (const ticket of store.tickets().filter((t) => t.repo === repo)) {
       settle(store, ticket, input, now, result);
     }
+    refreshWaiting(store, repo, input);
   });
   result.tickets = store.routedTickets();
   return result;

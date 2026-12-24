@@ -17,6 +17,7 @@ import { checklist, withTickets } from "./alfred-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
+import { modelRows } from "./model-rows.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, reportBody } from "./report-parts.ts";
 import { askedParts } from "./wanted-part.ts";
@@ -188,6 +189,9 @@ const settings = (view: SettingsView, act: Act): VNode =>
           h("span", { class: "track" }, h("span", { class: "knob" })),
         ),
       ),
+      modelRows(view.models, act, {
+        ...{ section: "roles", hint: "covers", row: "role", note: "unusual" },
+      }),
       h(
         "div",
         { class: "setting" },

@@ -5,6 +5,9 @@
 # below that sends it work, or `fallback_only: true` with a rule that falls back to it. An agent
 # also needs an adapter (engine/src/conductor/workers.ts); one without falls back. Check with
 # `pnpm conductor check`.
+# claude-code's `models.default` and `effort` are what every role runs on unless the user changes it in
+# the app's settings: the builder, the final check, Alfred, his drafts and his rough versions
+# (engine/src/roles.ts). No role has a model or an effort of its own anywhere else.
 version: 1
 # The GitHub repo the conductor works on: every gh call names it with -R, so the folder the engine
 # runs in never matters.
@@ -15,8 +18,9 @@ agents:
     enabled: true
     vendor: anthropic
     models:
-      default: claude-opus-5-5
-      hard_design: claude-fable-5-2   # long, loosely defined design work
+      default: claude-opus-5-6
+      hard_design: claude-fable-5-2   # only for a ticket the user gives it: long, loosely defined design work
+    effort: medium   # whatever the ticket, and on a retry too (the user, 2026-12-24)
     strengths: [feature, bugfix, refactor, chore, migration, test, docs, research]
     isolation: local-worktree
     concurrency: 2
@@ -65,8 +69,7 @@ review:
 # (later also at capacity). Match keys: type, risk, size, complexity; a list matches any of its
 # values, and a ticket with no complexity counts as medium. The matched rule and these facts are
 # the routing reason shown at approval and logged.
-# Claude does every ticket for now (the user, 2026-12-23), so there is one rule. Complexity sets how
-# hard it thinks (effortFor in engine/src/conductor/route.ts). About 100 finished tickets from now,
+# Claude does every ticket for now (the user, 2026-12-23), so there is one rule. About 100 finished tickets from now,
 # the ledger can earn another agent a rule. The fallback is off, so a ticket Claude can't take goes
 # to the user.
 routing:
