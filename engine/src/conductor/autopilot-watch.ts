@@ -1,11 +1,10 @@
 // Overnight: while autopilot is on, looks at how far its tickets are, keeps the Mac awake for the user
 // who went to bed, and once nothing is left turns it off and has the catch-up report made. What is on is
 // in the store, so an engine that starts again carries on. See docs/architecture.md, "Autopilot".
-import type { RoutedTicket } from "../api.ts";
 import { readReviewSettings, reviewBudget } from "../registry.ts";
 import { turnOff } from "./autopilot.ts";
 import type { Autopilot } from "./autopilot-rows.ts";
-import { type Standing, standing } from "./autopilot-work.ts";
+import { type Got, progress, type Standing, standing } from "./autopilot-work.ts";
 import { Awake } from "./awake.ts";
 import { catchUp } from "./catch-up.ts";
 import { dayStart, startLimits } from "./dispatch.ts";
@@ -53,8 +52,11 @@ export class AutopilotWatch {
   readonly #deps: AutopilotDeps;
   readonly #awake: Awake;
   readonly #stop = new AbortController();
-  /** How long each ticket has hung since it last got further, by its number. */
-  readonly #hanging = new Map<number, { got: string; ms: number }>();
+  /**
+   * How long each ticket has hung where it got to, by its number; and once that was too long, the review
+   * that ran then ("none" for none), which may still finish.
+   */
+  readonly #hanging = new Map<number, { to: string; ms: number; last: string | null }>();
   /** Since when looks have gone wrong, one after the other, and for how long. */
   #failing: { at: number; ms: number } | null = null;
   /** The last look let the Mac sleep though there is work left. */
@@ -162,8 +164,8 @@ export class AutopilotWatch {
     const all = store.coveredBy(on.id).flatMap((one): Standing[] => {
       const ticket = one.ended ? undefined : store.routedTicket(repo, one.number);
       if (!ticket) return [];
-      const got = `${ticket.state} ${store.attempts(repo, one.number).length}`;
-      return [this.#hangs(ticket, standing(store, ticket, facts), got, step)];
+      const got = progress(store, ticket, review.concurrency);
+      return [this.#hangs(one.number, standing(store, ticket, facts), got, step)];
     });
     const goes = all.filter((one) => one !== "theirs");
     // Tickets that only wait for others wait for nothing once those are over.
@@ -179,15 +181,18 @@ export class AutopilotWatch {
   }
 
   /**
-   * The same, or the user's once it has hung for too long at what it `got` to. A review counts as that
-   * too: one that fails before it begins is tried again for ever.
+   * The same, or the user's once it has hung for too long where it got to. A review's time counts too, as
+   * one that fails is tried again for ever; but the one that runs when the time is up may finish.
    */
-  #hangs({ number, state }: RoutedTicket, now: Standing, got: string, step: number): Standing {
+  #hangs(number: number, now: Standing, { to, review, queued }: Got, step: number): Standing {
     const had = this.#hanging.get(number);
-    const ms = had?.got === got ? had.ms : 0;
-    const hangs = now === "outside" || (now === "works" && state === "in_review");
-    this.#hanging.set(number, { got, ms: hangs ? ms + step : ms });
-    return hangs && ms + step >= MOST_HANGING_MS ? "theirs" : now;
+    const was = had?.to === to ? had : { ms: 0, last: null };
+    const hangs = now === "outside" || review !== null;
+    const ms = was.ms + (hangs && !queued ? step : 0);
+    const over = hangs && ms >= MOST_HANGING_MS;
+    const last = was.last ?? (over ? (review ?? "none") : null);
+    this.#hanging.set(number, { to, ms, last });
+    return over && review !== last ? "theirs" : now;
   }
 
   #keepsAwake(left: Standing[]): boolean {

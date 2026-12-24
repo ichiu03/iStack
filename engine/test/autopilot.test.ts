@@ -169,6 +169,12 @@ describe("what autopilot covers", FLOW, () => {
     ["alright, I’m heading off to bed", true],
     ["Good night! It's time for bed", true],
     ["could you turn autopilot on?", false],
+    ["yes please, autopilot", false],
+    ["turn on autopilot, I'm off", false],
+    ["Good night, see you tomorrow", true],
+    ["Time to go to bed", true],
+    ["I'm really going to bed", true],
+    ["I have to go to bed", true],
   ])("turns on by the user's words %j", async (words, bed) => {
     await w.approve(7);
     expect(await w.turnOn({ words })).toMatchObject({ status: 200, body: { on: { words, bed } } });
@@ -194,6 +200,17 @@ describe("what autopilot covers", FLOW, () => {
     "turn autopilot off",
     "no autopilot tonight",
     "stop the autopilot",
+    "can you explain autopilot?",
+    "could you tell me what autopilot does?",
+    "would you recommend autopilot?",
+    "skip autopilot",
+    "hold on with autopilot",
+    "maybe turn on autopilot",
+    "I hate autopilot",
+    "autopilot sounds scary",
+    "autopilot is a bad idea",
+    "turn autopilot on in an hour",
+    "turn autopilot on tomorrow",
     "",
   ])("stays off for the words %j", async (words) => {
     await w.approve(7);

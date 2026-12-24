@@ -1806,10 +1806,10 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
 - **Turning it on.** `GET /autopilot` answers an offer: its tickets, one sentence (`says`: which tickets, what
   merges without the user, what still waits), and a `version`, a hash of those tickets as they read.
   `POST /autopilot/on` needs that version, so it is refused (409) once the tickets are others. With it comes
-  the button pressed in the window (`bed` or not), or the `words` the user said on a call, which must name
-  autopilot or say that they're going to bed, and hold no word that may say no, later or ask (`readWords`):
-  a yes refused by mistake costs one more question, a no taken for a yes costs a merge. The words are
-  kept and shown. An approved ticket nothing would start is queued.
+  the button pressed in the window (`bed` or not), or the `words` the user said on a call, which must
+  ask for autopilot or say that they're going to bed, and hold no word that may say no, later or ask
+  (`readWords`): a yes refused by mistake costs one more question, a no taken for a yes costs a merge. The
+  words are kept and shown. An approved ticket nothing would start is queued.
 - **Who can reach that.** The two routes are the only code that turns it on. Nothing in a ticket, an issue, a
   pull request or an agent's answer is ever read for it. A worker's sandbox can't reach the engine's port,
   nor can a pull request being tried; a reviewer and iStack's Alfred have no shell; a web page is stopped
@@ -1817,8 +1817,9 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   sandbox, as their own Claude Code session with the skill's `autopilot.sh` is: the check on the words is
   no lock against one that lies. So the window shows it at once, with the words.
 - **What it merges.** `Merges` may merge a PR when the setting is on, or when autopilot covers its ticket and
-  the issue on GitHub still reads as it was covered (`coveredAs`). Every other rule of merging stays:
-  reviews on, the done check, clashes, the label, what can't be undone. A **high-risk** PR waits for the
+  the issue on GitHub still reads as it was covered (`coveredAs`); one edited there waits for the user
+  (`edited`). Every other rule of merging stays: reviews on, the done check, clashes, the label, what can't be
+  undone. A **high-risk** PR waits for the
   group of fresh agents to pass its very commit (`groupPassed`, `group.ts`). There is no group yet (7.5), so
   that answers no, and the PR waits for the user and says why. One reviewer's pass never counts as the
   group's. A PR whose ticket has no risk label waits too. The claim checks the cover again in its own
@@ -1830,9 +1831,10 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
 - **It ends** (`AutopilotWatch`, every 2 s) when nothing is left that goes on by itself (`standing`,
   `autopilot-work.ts`), or when the user turns it off. Not left are tickets that are merged or back with
   the user, PRs that wait for them, reviews that are off or paused, a start no day's money limit has
-  room for, and tickets that only wait for such a one, judged by what the store has now. A ticket that hangs in
-  review or on GitHub counts for 3 hours since its last run, waits for tomorrow's money or another ticket
-  aside, so checks that hang, or a review that never gets to begin, don't keep it on. Then the catch-up
+  room for, and tickets that only wait for such a one, judged by what the store has now. A ticket that hangs
+  in review or on GitHub counts for 3 hours since its last run or finished review, so checks that hang, or a
+  review that fails again and again, don't keep it on. Waits for tomorrow's money, another ticket or a free
+  reviewer don't count, and a review that runs when the time is up may finish. Then the catch-up
   report is made (`night_end`), once: a night whose engine died before that gets it from the next engine.
 - **The Mac.** From "going to bed", and never for the switch, the engine runs `caffeinate -i -w <its own
   pid>` (`awake.ts`), so it can't outlive the engine, and stops it by the process id it kept. It runs until

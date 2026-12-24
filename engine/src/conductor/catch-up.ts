@@ -65,6 +65,7 @@ import { type LiveReads, liveReads } from "./live-reads.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
+  EDITED,
   type Readiness,
   readiness,
   SETTLE_MS,
@@ -294,9 +295,13 @@ const NEXT = "It passed everything: iStack merges it next.";
 const ASKED = "iStack asked GitHub to merge it and is waiting for the answer.";
 /** Why a PR isn't merged yet when the engine is on it, so there is nothing for the user to do. */
 const ON_IT: readonly string[] = [NEXT, ASKED];
+/** Whether autopilot would merge this ticket's PR, but for the ticket having changed on GitHub. */
+const edited = ({ store, live }: Reading, ticket: BoardTicket) =>
+  live.get(ticket.number)?.edited === true && autopilotMerges(store, ticket);
 /** Whether the engine may merge this ticket's PR: the user's setting says so, or autopilot covers it. */
-const mayMerge = ({ store, auto }: Reading, ticket: BoardTicket) =>
-  auto.auto_merge === "on" || autopilotMerges(store, ticket);
+const mayMerge = (reading: Reading, ticket: BoardTicket) =>
+  reading.auto.auto_merge === "on" ||
+  (autopilotMerges(reading.store, ticket) && !edited(reading, ticket));
 /** Whether it merges it by itself now, so that a clash is its to sort out and not the user's. */
 const merges = (reading: Reading, ticket: BoardTicket) =>
   mayMerge(reading, ticket) && !reading.auto.held;
@@ -342,14 +347,19 @@ function unlabelled(reading: Reading, ticket: BoardTicket): string {
 
 const OFF = "Merging by itself is off, so it waits for you to merge it.";
 
+/** Why the engine may not merge a PR, and what the user should know before they do. */
+function notMine(reading: Reading, ticket: BoardTicket): string {
+  const why = edited(reading, ticket) ? `Not merged: ${EDITED}.` : OFF;
+  return [why, ...warnings(reading.live.get(ticket.number))].join(" ");
+}
+
 /** Why a PR that is ready for the user isn't merged. */
 function notMerged(reading: Reading, ticket: BoardTicket, label: boolean): string {
   const { auto } = reading;
   const row = mergeRow(reading, ticket);
   if (row?.state !== "merging") {
     if (label) return unlabelled(reading, ticket);
-    if (!mayMerge(reading, ticket))
-      return [OFF, ...warnings(reading.live.get(ticket.number))].join(" ");
+    if (!mayMerge(reading, ticket)) return notMine(reading, ticket);
     if (auto.held) return auto.held;
   }
   return asked(row?.state === "merging" ? row : undefined) ?? stuck(reading, ticket, row);

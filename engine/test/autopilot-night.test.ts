@@ -206,6 +206,21 @@ describe("a night of approved tickets", { timeout: 60_000 }, () => {
     expect(w.started()).toEqual([7, 8]);
   });
 
+  it("isn't over before a ticket's start has been looked at, which asks GitHub what it waits for", async () => {
+    await w.close();
+    w = await approvalsWorld({ body: "### Goal\nDo it.\n\n### Waits for\n#5" });
+    w.clock.now = new Date(2100, 0, 1, 12);
+    await w.approve(8);
+    await turnOn();
+    await w.night.poll(); // within its undo time
+    expect(await w.isOn()).toBe(true);
+    w.pass(UNDO_MS);
+    w.inStore((store) => store.setAwaited(FAKE_REPO, 5, "merged", w.clock.now)); // as GitHub says
+    await w.poll();
+    expect(w.started()).toEqual([8]);
+    expect(w.inStore((store) => store.isCovered({ repo: FAKE_REPO, number: 8 }))).toBe(true);
+  });
+
   it("says so when the Mac can't be kept awake", async () => {
     await w.start(7);
     await writeFile(w.caffeinate.command, "#!/bin/sh\nexit 1\n");
@@ -252,6 +267,16 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
     };
     m.w.inStore((store) => seedInReview(store, FAKE_REPO, m.w.dir, 5, "The first"));
     return first;
+  };
+  /** A review of that ticket begins, by a reviewer that never says anything. */
+  const begin = (number: number) => {
+    const review = {
+      ...{ repo: FAKE_REPO, number, head: m.w.github.head, attempt: 1, pr: number + 100 },
+      ...{ adapter: "claude", owner_pid: process.pid, owner_started: "" },
+      started_at: m.now().toISOString(),
+    };
+    m.w.inStore((store) => store.startReview(review, 0));
+    return review;
   };
   /** A look every minute for that long. */
   const lookFor = async (ms: number) => {
@@ -354,19 +379,87 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
     m = await prWorld([answer("ship")]);
     await goToBed();
     const { pid } = await m.caffeinate.running();
-    m.w.inStore((store) =>
-      store.startReview(
-        {
-          ...{ repo: FAKE_REPO, number: TICKET, head: m.w.github.head, attempt: 1, pr: 107 },
-          ...{ adapter: "claude", owner_pid: process.pid, owner_started: "" },
-          started_at: m.now().toISOString(),
-        },
-        0,
-      ),
-    ); // every look finds one begun
-    await lookFor(MOST_HANGING_MS + MINUTE);
+    for (let tries = 0; tries < 20; tries++) {
+      begin(TICKET); // every look finds one, begun again
+      await lookFor(10 * MINUTE);
+    }
     expect(await m.isOn()).toBe(false);
     await m.caffeinate.gone(pid);
+  });
+
+  it("lets a review finish that began late, and starts the time anew once it has", async () => {
+    await hangingOnCi();
+    await lookFor(MOST_HANGING_MS - 10 * MINUTE);
+    const late = begin(TICKET);
+    await lookFor(30 * MINUTE);
+    expect(await m.isOn()).toBe(true);
+    const ended_at = m.now().toISOString();
+    m.w.inStore((s) => s.discardReview(late, { usd: 0, failed: false, stopped: false, ended_at }));
+    m.w.github.ci = "green";
+    await m.w.review();
+    await m.night.poll();
+    expect(m.w.inStore((store) => store.latestReview(FAKE_REPO, TICKET))?.verdict).toBe("ship");
+    expect(await m.isOn()).toBe(true);
+  });
+
+  it("goes on for a review that can't begin while as many run as may, for hours", async () => {
+    await hangingOnCi();
+    for (const number of [11, 12]) {
+      m.w.inStore((store) => seedInReview(store, FAKE_REPO, m.w.dir, number, "Another"));
+      begin(number); // which autopilot doesn't cover
+    }
+    await lookFor(MOST_HANGING_MS + HOUR);
+    expect(await m.isOn()).toBe(true);
+  });
+
+  it("ends when a ticket was changed on GitHub, which is asked again only minutes later", async () => {
+    await reviewed();
+    await goToBed();
+    m.w.github.issue.title = "Something else";
+    await m.merges.poll();
+    const why = "its ticket changed on GitHub since you turned autopilot on, so it waits for you";
+    expect(m.row()).toMatchObject({ state: "waiting", why });
+    const asked = m.github.calls.length;
+    await m.merges.poll();
+    expect(m.github.calls).toHaveLength(asked);
+    const { body } = await m.ask("POST", ROUTES.catchUp, {});
+    expect(body).toMatchObject({
+      report: { waiting: [{ number: TICKET, for: "check", not_merged: `Not merged: ${why}.` }] },
+    });
+    await m.night.poll();
+    expect(await m.isOn()).toBe(false);
+    expect(m.state()).toBe("in_review");
+    expect(await m.lastReport()).toMatchObject({ waiting: [{ number: TICKET, for: "check" }] });
+  });
+
+  it("says nothing of autopilot on a changed ticket once that is off, before GitHub is read again", async () => {
+    await reviewed();
+    await goToBed();
+    m.w.github.issue.title = "Something else";
+    await m.ask("POST", ROUTES.catchUp, {});
+    const says = async () => (await m.w.board()).waiting.map((one) => one.not_merged);
+    expect(await says()).toEqual([expect.stringContaining("since you turned autopilot on")]);
+    await m.turnOff();
+    expect(await says()).toEqual(["Merging by itself is off, so it waits for you to merge it."]);
+  });
+
+  it.each([
+    [false, 1],
+    [true, 0],
+  ])("updates a branch for a covered ticket, not one changed on GitHub: %s", async (changed, n) => {
+    await reviewed();
+    await goToBed();
+    if (changed) m.w.github.issue.title = "Something else";
+    // The main branch gained a change to the same file: one that made the same page.
+    const { github } = m.w;
+    const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    const same = [`${github.head}^{tree}`, "-p", "main", "-m", "The same page"];
+    const commit = github.git(...who, "commit-tree", ...same).trim();
+    github.git("update-ref", "refs/heads/main", commit);
+    m.github.answer = async (args) => (args.join(" ").includes("/update-branch ") ? {} : undefined);
+    await m.merges.poll();
+    const updates = m.github.calls.filter((call) => call.join(" ").includes("/update-branch "));
+    expect(updates).toHaveLength(n);
   });
 
   it("lets the Mac sleep once its looks have gone wrong for hours, and wakes it when they don't", async () => {

@@ -124,6 +124,10 @@ function unreviewed(review: Review | null, head: string, base: string): string |
   return review.base === base ? null : `no finished review has passed it as a change to ${base}`;
 }
 
+/** Why autopilot doesn't merge a PR whose ticket is `edited`. */
+export const EDITED =
+  "its ticket changed on GitHub since you turned autopilot on, so it waits for you";
+
 /** Whether a reason a PR wasn't merged is that it waits for the label. */
 export const waitsForLabel = (why: string) => why.endsWith(FOR_LABEL);
 
@@ -142,6 +146,8 @@ export interface Readiness extends Pick<AlwaysAsks, "label" | "label_why" | "one
   always: string | null;
   /** Autopilot covers its ticket, and the ticket on GitHub still reads as it did then. */
   covered: boolean;
+  /** Autopilot covers its ticket, but GitHub has the ticket otherwise by now: iStack hasn't seen that yet. */
+  edited: boolean;
   /** Only autopilot lets it merge: it is high risk, and would wait for the user without it. */
   autopilot: boolean;
   /** What `why` says is that it has to be checked again, with its base's newest changes. */
@@ -222,7 +228,8 @@ export async function readiness(
   const { waits, autopilot } = riskWaits(store, { ...ticket, pr, head }, covered, risk);
   return {
     ...{ page, base, state: view.state, label, label_why, risk, one_way, always: asks.why },
-    ...{ covered, autopilot, recheck: why !== null && why === clash.recheck },
+    ...{ covered, edited: !covered && store.isCovered(ticket), autopilot },
+    ...{ recheck: why !== null && why === clash.recheck },
     why: why ?? blocked(view) ?? asks.final ?? waits,
   };
 }
@@ -421,11 +428,13 @@ export class Merges {
     try {
       const { gh } = this.#with;
       const now = await readiness(store, gh, candidate, candidate.pr, this.#deps.riskFile);
-      const { base, why, recheck, covered, autopilot } = now;
+      const { base, covered, autopilot } = now;
+      const mine = covered || (await this.#may(candidate)) === "setting";
+      const why = mine ? now.why : EDITED;
       const proof = proofOf(store, candidate, now);
       if (why === null) return await this.#merge(candidate, { base, proof, covered, autopilot });
       this.#waits(candidate, why, why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS);
-      if (recheck) await this.#refresh(candidate);
+      if (mine && now.recheck) await this.#refresh(candidate);
     } catch (error) {
       this.#say(id(candidate), (error as Error).message);
       this.#waits(candidate, ghProblem(error).why, SOON_MS);

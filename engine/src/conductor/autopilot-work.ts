@@ -44,7 +44,8 @@ function starting(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts): S
   if (!start || !ticket.route?.agent) return "theirs"; // nothing will start it
   // As the store has it now, not as the start last said: what it waits for may just have merged.
   const waits = judgeWaits(store, ticket);
-  if (waits) return waits.stuck ? "theirs" : "behind";
+  // Only once its start was looked at, which asks GitHub: until then a ticket it names counts as open.
+  if (waits && start.wait === "ticket") return "behind";
   if (start.wait === "retrying") return "outside";
   return start.wait === "daily_limit"
     ? limited(limits.limitReached(store, ticket, facts, facts.now))
@@ -83,6 +84,30 @@ function merging(
   const first = BEHIND.exec(why)?.[1];
   const waits = first !== undefined && store.ticket(ticket.repo, Number(first))?.state !== "merged";
   return waits ? "behind" : "outside";
+}
+
+/** How far a ticket has got, for the time it may hang there (autopilot-watch.ts). */
+export interface Got {
+  /** What it got to: its state, its runs and its last finished review. */
+  to: string;
+  /** When its review that runs now began; null while none does. */
+  review: string | null;
+  /** Its review can't begin yet: as many run as may at once. */
+  queued: boolean;
+}
+
+/** How far a ticket has got while iStack reviews `most` pull requests at once. */
+export function progress(store: TicketStore, ticket: RoutedTicket, most: number): Got {
+  const { repo, number, state } = ticket;
+  const running = store.openReviews();
+  const mine = running.find((one) => one.repo === repo && one.number === number);
+  const last = store.latestReview(repo, number);
+  const waits = state === "in_review" && !mine && (last?.verdict !== "ship" || last.stale);
+  return {
+    to: `${state} ${store.attempts(repo, number).length} ${last?.started_at}`,
+    review: mine?.started_at ?? null,
+    queued: waits && running.length >= most,
+  };
 }
 
 /** Where a ticket autopilot covers stands. */
