@@ -1296,7 +1296,7 @@
 [data-look="arcade"] .report-wait {
   padding: 12px 0;
 }
-[data-look="arcade"] :is(.report-period, .report-tag) {
+[data-look="arcade"] :is(.report-period, .report-tag, .report-risk) {
   color: var(--soft-ink);
   font-size: 0.9em;
 }
@@ -1328,10 +1328,10 @@
 [data-look="arcade"] .report-waiting .report-entry {
   background: #ffefb0;
 }
-[data-look="arcade"] .report-merged .report-entry {
+[data-look="arcade"] :is(.report-merged, .report-ready) .report-entry {
   background: #e2f8d8;
 }
-[data-look="arcade"] .report-stopped .report-entry {
+[data-look="arcade"] :is(.report-stuck, .report-sent_back) .report-entry {
   background: #ffe9e4;
 }
 [data-look="arcade"] .report-entry + .report-entry {
@@ -1340,8 +1340,14 @@
 [data-look="arcade"] .report-title {
   font-weight: 600;
 }
-[data-look="arcade"] .report-todo {
+[data-look="arcade"] .report-advice {
+  margin: 6px 0;
+}
+[data-look="arcade"] .report-pick {
   font-weight: 700;
+}
+[data-look="arcade"] .report-said {
+  font-style: italic;
 }
 [data-look="arcade"] .report-proof summary {
   font-weight: 600;
