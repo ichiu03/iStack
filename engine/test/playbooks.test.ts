@@ -68,6 +68,19 @@ describe("the vendored copy", () => {
     expect(missing).toEqual(["create-skill"]); // Cursor's own, not in pstack
     const { build } = JSON.parse(await readFile("package.json", "utf8"));
     expect(build.files).toContain("vendor/pstack/**/*");
+
+    // Nothing that would run or load outside the sandbox: no hook, server, command or setting.
+    const all = await filesIn(PSTACK);
+    expect(all.filter((path) => /(?:^|\/)(?:hooks|commands|monitors)\//.test(path))).toEqual([]);
+    expect(
+      all.filter((path) => /(?:^|\/)(?:\.mcp|\.lsp|hooks|settings[\w.]*)\.json$/.test(path)),
+    ).toEqual([]);
+    const said = ["$schema", "name", "version", "description", "author", "homepage"];
+    said.push("repository", "license", "keywords");
+    for (const path of [".claude-plugin/plugin.json", "plugin.json"]) {
+      const keys = Object.keys(JSON.parse(await readFile(join(PSTACK, path), "utf8")));
+      expect(keys.filter((key) => !said.includes(key))).toEqual([]);
+    }
   });
 });
 
@@ -205,20 +218,6 @@ it.each([
   },
   30_000,
 );
-
-it("the copy brings no hook, server or setting of its own, which would run outside the sandbox", async () => {
-  const files = await filesIn(PSTACK);
-  expect(files.filter((path) => /(?:^|\/)(?:hooks|commands|monitors)\//.test(path))).toEqual([]);
-  expect(
-    files.filter((path) => /(?:^|\/)(?:\.mcp|\.lsp|hooks|settings[\w.]*)\.json$/.test(path)),
-  ).toEqual([]);
-  const said = ["$schema", "name", "version", "description", "author", "homepage"];
-  said.push("repository", "license", "keywords");
-  for (const path of [".claude-plugin/plugin.json", "plugin.json"]) {
-    const keys = Object.keys(JSON.parse(await readFile(join(PSTACK, path), "utf8")));
-    expect(keys.filter((key) => !said.includes(key))).toEqual([]);
-  }
-});
 
 describe("a run's own copy", () => {
   it("is all of it, there while the worker runs, readable but never writable, then removed", async () => {
