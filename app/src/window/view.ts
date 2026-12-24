@@ -229,8 +229,10 @@ export interface AlfredView {
   drafts: DraftView[];
   error: string | null;
   canFile: boolean;
-  /** "File it" or "File all 3". */
+  /** "File it", or "Yes to 1 of 3": each ticket gets its own yes, and the last one files them. */
   fileLabel: string;
+  /** The draft that yes is for, of several, by its place in `drafts`: it is brought into view. */
+  yesFor?: number | null;
   /** "This repo is public: anyone can read these tickets."; null when it isn't. */
   publicNote: string | null;
   canCancel: boolean;
