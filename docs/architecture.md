@@ -1312,7 +1312,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   scripts except the ones that start or package the app (`start`, `engine`, `ledger`,
   `conductor`, `package`, `e2e`, `e2e:mac`; e2e on worker code runs only in CI), `node`, a fixed set of git commands that never leave the
   machine. File edits name their folders (`Edit(/**)` and `Write(/**)` for the clone, and
-  `//<outbox>/**`), never `Edit(*)`: Claude Code adds `Edit` allow rules to the sandbox's
+  `//<outbox>/**`; a run that only plans or looks has both for the outbox alone, as Claude Code 2.1.347 refuses
+  its Write tool without the `Edit` rule: `node test-support/shown/look-proof.ts`), never `Edit(*)`: Claude Code adds `Edit` allow rules to the sandbox's
   writable paths. No gh at all: the brief carries the issue. Denied outright: curl, wget,
   `git push`, `git … --output`, `gh *`, `node -e|-p`, `pnpm exec|dlx|publish`, and edits under
   `.claude/`, `.git` and the run's `.playbooks/`. Never
