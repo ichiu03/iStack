@@ -3,6 +3,7 @@
 // as plain, length-capped text with none of this machine's paths, or as what is wrong with it.
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
+import { ALFRED_KINDS, type AlfredQuestion } from "../api.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import { ticketBrief } from "../review/markdown.ts";
 import { plain } from "../review/plain.ts";
@@ -23,41 +24,45 @@ const object = (
   required = Object.keys(properties),
 ): Schema => ({ type: "object", properties, required, additionalProperties: false });
 
+const choices: Schema = { type: "array", maxItems: CHOICES.most, items: text(CAPS.choice) };
+const ASKED = { text: text(CAPS.question), choices };
+const kind: Schema = { type: "string", enum: ALFRED_KINDS };
+const TYPED = { ...ASKED, kind, recommended: choices };
+
 /** With drafts he may leave the question out: were it required, he would write them all again. */
-export const ANSWER_SCHEMA: Schema = object(
-  {
-    say: text(CAPS.say),
-    question: {
-      ...object({
-        text: text(CAPS.question),
-        choices: { type: "array", maxItems: CHOICES.most, items: text(CAPS.choice) },
-      }),
-      type: ["object", "null"],
+const answerWith = (question: Schema): Schema =>
+  object(
+    {
+      say: text(CAPS.say),
+      question: { ...question, type: ["object", "null"] },
+      drafts: {
+        type: "array",
+        maxItems: CAPS.drafts,
+        // Without a type he is told so (draftProblem), rather than made to write it all again.
+        items: object(
+          { title: text(CAPS.title), type: { type: "string", enum: TYPES }, body: text(CAPS.body) },
+          ["title", "body"],
+        ),
+      },
     },
-    drafts: {
-      type: "array",
-      maxItems: CAPS.drafts,
-      // Without a type he is told so (draftProblem), rather than made to write it all again.
-      items: object(
-        { title: text(CAPS.title), type: { type: "string", enum: TYPES }, body: text(CAPS.body) },
-        ["title", "body"],
-      ),
-    },
-  },
-  ["say", "drafts"],
-);
+    ["say", "drafts"],
+  );
+
+/** What he is held to: when the user types, his question says of what kind it is. */
+export const answerSchema = (voice: boolean) => answerWith(object(voice ? ASKED : TYPED));
+/** What is read of it: a question that doesn't say its kind takes one choice. */
+const READ = answerWith(object(TYPED, ["text", "choices"]));
+
+type Asked = Omit<AlfredQuestion, "id">;
 
 interface RawAnswer {
   say: string;
-  question?: { text: string; choices: string[] } | null;
+  question?: Asked | null;
   drafts: Draft[];
 }
 
 /** An answer that can be used, or what Alfred must put right in it. */
-export type Answer =
-  | { question: { text: string; choices: string[] } }
-  | { say: string; drafts: Draft[] }
-  | { problem: string };
+export type Answer = { question: Asked } | { say: string; drafts: Draft[] } | { problem: string };
 
 export interface AnswerTerms {
   /** Voice mode: questions carry no choices. */
@@ -118,25 +123,41 @@ function drafted(raw: RawAnswer, { revises, folders }: AnswerTerms): Answer {
   return { say: clean(raw.say, CAPS.say, folders, true), drafts };
 }
 
+/** His question as the user gets it, or what is wrong with it. */
+function asked(raw: Asked, { voice, last, folders }: AnswerTerms): Answer {
+  const text = clean(raw.text, CAPS.question, folders, true);
+  if (!text) return { problem: "the question has no text" };
+  const cleaned = (list: string[]) => [
+    ...new Set(list.map((one) => clean(one, CAPS.choice, folders)).filter(Boolean)),
+  ];
+  const choices = voice ? [] : cleaned(raw.choices);
+  if (choices.length < CHOICES.least) {
+    if (voice || last) return { question: { text, choices: [] } };
+    return { problem: "voice mode is off: give the question 2 to 4 different choices" };
+  }
+  const named = cleaned(raw.recommended ?? []);
+  if (raw.kind === "tick_all" && !last && named.some((one) => !choices.includes(one))) {
+    return { problem: '"recommended" must repeat choices of the question, word for word' };
+  }
+  return { question: { text, choices, ...ofKind(raw.kind, choices, named) } };
+}
+
+/** What says how a question's choices are answered; only ticks have some marked as recommended. */
+function ofKind(kind: Asked["kind"], choices: string[], named: string[]): Partial<Asked> {
+  if (kind !== "tick_all") return kind ? { kind } : {};
+  return { kind, recommended: choices.filter((one) => named.includes(one)) };
+}
+
 /** Checks an answer: one question, or drafts, never both or neither. */
 export function readAnswer(answer: unknown, terms: AnswerTerms): Answer {
-  const errors = schemaErrors(ANSWER_SCHEMA, answer, "answer");
+  const errors = schemaErrors(READ, answer, "answer");
   if (errors.length) return { problem: errors.slice(0, 3).join("; ") };
   const raw = answer as RawAnswer;
   const question = raw.question ?? null;
   if ((question === null) === (raw.drafts.length === 0)) {
     return { problem: "answer with one question or with drafts, not both and not neither" };
   }
-  if (!question) return drafted(raw, terms);
-  const asked = clean(question.text, CAPS.question, terms.folders, true);
-  if (!asked) return { problem: "the question has no text" };
-  const offered = question.choices.map((one) => clean(one, CAPS.choice, terms.folders));
-  const choices = terms.voice ? [] : [...new Set(offered.filter(Boolean))];
-  const enough = choices.length >= CHOICES.least;
-  if (!terms.voice && !enough && !terms.last) {
-    return { problem: "voice mode is off: give the question 2 to 4 different choices" };
-  }
-  return { question: { text: asked, choices: enough ? choices : [] } };
+  return question ? asked(question, terms) : drafted(raw, terms);
 }
 
 /** The user's words as kept: control characters gone, line breaks kept. */

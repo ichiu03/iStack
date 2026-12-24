@@ -488,3 +488,10 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
   same files.
 - 2026-12-24: The test locks (#119) hold against every trick from two rounds of attack. A third round closes
   added config files that switch checks off, and stops failing honest PRs that only add tests.
+- 2026-12-24: In: tick-all checklists (#131: 4.6), "I couldn't do this" (#122: 3.5, 3.6) and the GitHub-machine job
+  (#117: 0.1, 0.3), after two security reviews and a read of the last fixes. Its real login is still unused: the
+  job that takes it is written but commented out, and needs its own check first.
+- 2026-12-24: CI grew past its 15 minutes. #134 shares the window tests between three machines; `check` needs all.
+- 2026-12-24: Started: tickets running on GitHub's machines (2.1 to 2.5, behind a setting that is off), the fresh
+  agent that runs the change (6.2, 6.3, and the #121 gap), undoing a merge that broke `main` (8.3), and plan
+  first with questions of taste (5.4, 5.5).

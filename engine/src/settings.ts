@@ -1,5 +1,5 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
-// Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`,
+// Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`,
 // `names=Bob,Ricky,…`, `agent.<name>=on|off`. Unknown lines are kept, like the `effort=`
 // an older version saved.
 import { randomUUID } from "node:crypto";
@@ -148,6 +148,16 @@ export const readAutoMerge = (file: string): Promise<Voice> =>
   readOneOf<Voice>(file, "auto_merge", ["on", "off"], "off");
 
 export const writeAutoMerge = (file: string, on: Voice) => writeSetting(file, "auto_merge", on);
+
+/**
+ * Whether the daily money limit holds: only a valid `off` lifts it, so it holds too while the file
+ * can't be read.
+ */
+export const readDailyLimit = (file: string): Promise<Voice> =>
+  readOneOf<Voice>(file, "daily_limit", ["on", "off"], "on").catch(() => "on");
+
+export const writeDailyLimit = (file: string, on: Voice) => writeSetting(file, "daily_limit", on);
+
 /** The names agents go by. A name in the file the engine wouldn't save is passed over. */
 export async function readNames(file: string): Promise<NamesSetting> {
   const saved = cleanNames([(await readSetting(file, "names")) ?? ""]);
