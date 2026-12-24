@@ -12,6 +12,12 @@ export interface StepsInput {
   base: string;
 }
 
+/** What a run that goes on with an earlier one's conversation is told of them: where they are now. */
+export const stepsAgain = ({ log, base }: StepsInput): string =>
+  `- Keep a decision log as before, in a new file: \`${decisionsFile(log)}\`. Start it with the same first
+  line, and log only this run's decisions.
+- The comment step is due again before you hand in. Its scope is \`git diff ${base}\` now.`;
+
 /** The brief's part on them. */
 export const pstackSteps = ({
   dir,

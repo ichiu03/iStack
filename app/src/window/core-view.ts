@@ -139,10 +139,20 @@ function ticketView(ticket: BoardTicket, state: State, now: number): TicketView 
   };
 }
 
-const NEWS = {
-  ...{ text: "There is a new report of what you missed.", tone: "info" as const },
-  action: "Read it",
-};
+/** That private conversations no longer needed are still on this Mac. */
+function leftNotice({ board }: State) {
+  const whose = board?.left_conversations?.map((number) => `#${number}`).join(", ");
+  if (!whose) return null;
+  const text = `iStack couldn't delete the saved conversation of ${whose}, which is private and no longer needed. It is only on this Mac, and iStack keeps trying.`;
+  return { kind: "left" as const, notice: { text, tone: "error" as const, action: null } };
+}
+
+/** That there is a report the user hasn't read. */
+function newsNotice(state: State) {
+  if (!hasNews(state)) return null;
+  const text = "There is a new report of what you missed.";
+  return { kind: "report" as const, notice: { text, tone: "info" as const, action: "Read it" } };
+}
 
 /** What stands in the way of the proof of the ticket on show, and of reading GitHub at all. */
 function unreadNotice(state: State): { kind: "proof" | "sync"; text: string } | null {
@@ -156,7 +166,7 @@ function unreadNotice(state: State): { kind: "proof" | "sync"; text: string } | 
 
 /** The one notice shown, worst first, and which it is, so the core knows what its button does. */
 export function noticeOf(state: State): {
-  kind: "failed" | "proof" | "sync" | "paused" | "checks" | "report" | "off";
+  kind: "failed" | "proof" | "sync" | "paused" | "checks" | "left" | "report" | "off";
   notice: View["notice"];
 } | null {
   const { state: reviews, why: because } = state.board?.reviews ?? { state: "on", why: null };
@@ -172,9 +182,11 @@ export function noticeOf(state: State): {
   }
   const off = checksOffWords(state);
   if (off) return { kind: "checks", notice: error(off, null) };
-  if (hasNews(state)) return { kind: "report", notice: NEWS };
-  if (!because) return null;
-  return { kind: "off", notice: error(`Automatic reviews are off: ${because}`, null) };
+  return (
+    leftNotice(state) ??
+    newsNotice(state) ??
+    (because ? { kind: "off", notice: error(`Automatic reviews are off: ${because}`, null) } : null)
+  );
 }
 
 /** The engine's status; else, until the first check of GitHub ends, that an empty board may be early. */

@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
-import { type Board, type BoardTicket, ROUTES } from "../engine/src/api.ts";
+import { type Board, type BoardTicket, ROUTES, UNDO_MS } from "../engine/src/api.ts";
 import { Runner } from "../engine/src/conductor/run.ts";
 import { Starts } from "../engine/src/conductor/starts.ts";
 import { openStore, type TicketStore } from "../engine/src/conductor/store.ts";
@@ -144,6 +144,13 @@ export async function startsWorld(...issues: RunIssue[]) {
     async approve(number: number, extra: object = { start: true }) {
       const version = (await shown(number)).waiting?.version;
       return post(ROUTES.conductorApprove, { repo: FAKE_REPO, number, version, ...extra });
+    },
+    /** That press, and the run it starts once its undo time is over. */
+    async start(number: number) {
+      const { status } = await this.approve(number);
+      this.pass(UNDO_MS);
+      await this.poll();
+      if (state(number) !== "running") throw new Error(`#${number} didn't start: ${status}`);
     },
     unapprove: (number: number) => post(ROUTES.conductorUnapprove, { repo: FAKE_REPO, number }),
     /** The Run button. */

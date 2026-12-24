@@ -208,7 +208,7 @@ describe("a reviewer that can't review at all", FLOW, () => {
     await reviewTimes(1, w.watch());
     expect(seen).toHaveLength(3);
     expect((await w.shown()).reviews.state).toBe("on");
-    expect(w.ticket().state).toBe("awaiting_approval");
+    expect(w.ticket().state).toBe("approved");
   });
 
   it("is never charged when the setting names one there isn't", async () => {
@@ -223,7 +223,7 @@ describe("a reviewer that can't review at all", FLOW, () => {
     await reviewTimes(1);
     w.github.ci = "red";
     await reviewTimes(1);
-    expect(w.ticket().state).toBe("awaiting_approval");
+    expect(w.ticket().state).toBe("approved");
   });
 });
 
@@ -496,10 +496,10 @@ describe("CI run again on the same commit", FLOW, () => {
     const seen = await inReview([answer("ship")]);
     w.github.ci = "red";
     await reviewTimes(1);
-    expect(w.ticket().state).toBe("awaiting_approval");
+    expect(w.ticket().state).toBe("approved");
     w.github.ci = "pending";
     await reviewTimes(1);
-    expect(w.ticket().state).toBe("awaiting_approval");
+    expect(w.ticket().state).toBe("approved");
     w.github.ci = "green";
     await reviewTimes(2);
     expect(seen).toHaveLength(1);
@@ -507,11 +507,10 @@ describe("CI run again on the same commit", FLOW, () => {
     expect(w.inStore((store) => store.fixRounds(FAKE_REPO, TICKET))).toBe(0);
   });
 
-  it("to green stops an approved fix from running", async () => {
+  it("to green stops a fix that is due from running", async () => {
     await inReview([answer("ship")]);
     w.github.ci = "red";
     await reviewTimes(1);
-    await w.approve();
     w.github.ci = "green";
     expect(await w.dispatch()).toMatchObject({
       status: 409,
@@ -690,9 +689,7 @@ describe("the commit a review judges", FLOW, () => {
       const seen = await inReview([answer("ship")]);
       w.github.ci = claimed;
       const [other, then] =
-        claimed === "red"
-          ? (["green", "in_review"] as const)
-          : (["red", "awaiting_approval"] as const);
+        claimed === "red" ? (["green", "in_review"] as const) : (["red", "approved"] as const);
       whileGathering(() => {
         w.github.ci = other;
       });

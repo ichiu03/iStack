@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Attempt, DailyLimitSetting, Route, RoutedTicket, TicketKey } from "../api.ts";
 import { type RunLimits, readCostKind, readRunLimits } from "../registry.ts";
 import { readDailyLimit } from "../settings.ts";
+import { changedSinceYes, isAgain } from "./again.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
 import { judgeWaits } from "./waits.ts";
@@ -70,6 +71,8 @@ export interface FixedPr {
   headRefOid: string;
   /** CI, whose failure asked for the fix, passes on that commit now. */
   ciPassed?: boolean;
+  /** Why it waits for the user (prWaits), asked for a fix that would go on by itself; null for not. */
+  waits?: string | null;
 }
 
 /** Why an approved ticket no longer fits its route, or undefined when it still does. */
@@ -328,14 +331,33 @@ function sendBack(store: TicketStore, ticket: RoutedTicket, why: string, now: Da
   store.setState(repo, number, "awaiting_approval", now);
 }
 
+/**
+ * What becomes of a ticket that no longer fits its route: it waits for a new yes, or goes to the user
+ * when only its last look was left.
+ */
+function waitAgain(store: TicketStore, ticket: RoutedTicket, why: string, now: Date): Claim {
+  const look = store.lastLook(ticket.repo, ticket.number);
+  if (look) return giveToUser(store, ticket, look.why, now);
+  const again = isAgain(store, ticket);
+  sendBack(store, ticket, why, now);
+  if (again) store.setYesWaits(ticket, why);
+  return { back: why, to: "awaiting_approval" };
+}
+
 /** Puts a ticket whose fix can't run (fixMoved) where it goes instead. */
 function putBack(store: TicketStore, ticket: RoutedTicket, moved: Moved, now: Date): Claim {
   const { back, to, withdraw } = moved;
   // It asked for a fix of nothing: not a round, and the commit still needs its review.
   if (withdraw) store.withdrawReview({ repo: ticket.repo, number: ticket.number, head: withdraw });
-  if (to === "in_review") backToReview(store, ticket, now);
-  else sendBack(store, ticket, back, now);
+  if (to !== "in_review") return waitAgain(store, ticket, back, now);
+  backToReview(store, ticket, now);
   return { back, to };
+}
+
+/** Why a run without a yes of its own can't go on by itself after all; null when it can. */
+function stopsAgain(store: TicketStore, ticket: RoutedTicket, { input, pr }: ClaimInput) {
+  const looks = store.lastLook(ticket.repo, ticket.number) !== undefined; // it changes no PR
+  return changedSinceYes(store, ticket, input) ?? (looks ? null : (pr?.waits ?? null));
 }
 
 /** Moves a ticket that can't run now where it belongs, and says why; null when only a limit may stop it. */
@@ -348,11 +370,9 @@ function keptBack(
   if (!run.trusted.includes(run.author)) return giveToUser(store, ticket, untrusted(run), now);
   const moved = fixMoved(store, ticket, run.pr);
   if (moved) return putBack(store, ticket, moved, now);
-  const why = misfit(store, ticket, run);
-  if (why) {
-    sendBack(store, ticket, why, now);
-    return { back: why, to: "awaiting_approval" };
-  }
+  const why =
+    misfit(store, ticket, run) ?? (isAgain(store, ticket) ? stopsAgain(store, ticket, run) : null);
+  if (why) return waitAgain(store, ticket, why, now);
   const waits = judgeWaits(store, ticket);
   return waits && (waits.stuck ? giveToUser : hold)(store, ticket, waits.why, now);
 }
@@ -382,8 +402,11 @@ export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, no
     }
     checkLimits(store, route as Route, run.limits, now);
     const next = nextAttempt(store, ticket, run, now);
+    // The same agent goes on under the name it had.
+    const before = isAgain(store, ticket) ? store.attempts(repo, number).at(-1) : undefined;
     store.startAttempt(next);
-    store.nameAgent(next, run.names ?? []);
+    store.nameAgent(next, run.names ?? [], before);
+    store.claimLastLook(next);
     store.setState(repo, number, "running", now);
     claim = { attempt: store.attempts(repo, number).at(-1) as Attempt };
   });

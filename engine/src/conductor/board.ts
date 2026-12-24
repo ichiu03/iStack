@@ -19,11 +19,13 @@ import {
   ticketCategory,
 } from "../api.ts";
 import { tail } from "../lines.ts";
+import { readRunLimits } from "../registry.ts";
 import { ticketBrief } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
+import { isAgain } from "./again.ts";
 import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
 import { ticketDecisions } from "./decision-log.ts";
-import { lastTry, plainReason } from "./last-try.ts";
+import { againView, lastLookView, lastTry, plainReason } from "./last-try.ts";
 import type { AgentWork } from "./name-rows.ts";
 import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
@@ -94,12 +96,19 @@ function bodyOf(store: TicketStore, { repo, number, state }: RoutedTicket): stri
   return approved.text;
 }
 
+/** A time on this Mac's clock: "2:05 PM". */
+export const clockTime = (at: string) =>
+  new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+
 /** Where an approval that starts the work stands; null for a ticket with none queued. */
 function startView(store: TicketStore, { repo, number }: TicketKey, now: Date): StartView | null {
   const start = store.start(repo, number);
   if (!start) return null;
   const { due_at: at, wait, why } = start;
-  if (Date.parse(at) > now.getTime()) return { state: "undo", at, why: null };
+  if (Date.parse(at) > now.getTime()) {
+    if (!isAgain(store, { repo, number })) return { state: "undo", at, why: null };
+    return { state: "retrying", at, why: `it starts again at ${clockTime(at)}` };
+  }
   return { state: wait ?? "starting", at, why };
 }
 
@@ -146,17 +155,25 @@ function agentsOf(store: TicketStore, { repo, number }: TicketKey) {
   return { builder: tag(built, building), reviewer: tag(open ?? stands, open !== undefined) };
 }
 
+/** Why a ticket waits for a new yes though the last one covered its next tries. */
+function yesAgain(store: TicketStore, { repo, number, state }: RoutedTicket) {
+  const why = state === "awaiting_approval" && store.yes(repo, number)?.waits;
+  return why ? { yes_again: why } : {};
+}
+
 /** What every ticket on the board is read with. */
 interface Reading {
   store: TicketStore;
   input: RoutingInput;
   reviews: ReviewsState["state"];
+  /** `max_failed_attempts`; null when it can't be read. */
+  most: number | null;
   now: Date;
 }
 
 /** One ticket as the board shows it; none for a `new` one. */
 async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<BoardTicket[]> {
-  const { store, input, reviews, now } = reading;
+  const { store, input, reviews, most, now } = reading;
   const { state, route } = ticket;
   const run = await boardRun(store, ticket, reviews);
   const { review = null, ci = null } = run ?? {};
@@ -176,6 +193,9 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     run,
     pr: prOf(store, ticket),
     ...lastTry(store, ticket),
+    ...againView(store, ticket, most),
+    ...yesAgain(store, ticket),
+    ...lastLookView(store, ticket),
     ...ticketDecisions(store, ticket),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),
@@ -197,10 +217,13 @@ export async function readBoard(
     merged.toSorted((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, SHIPPED_SHOWN),
   );
   const reviews = await reviewsState(store, repo, registryFile);
-  const reading = { store, input, reviews: reviews.state, now };
+  const limits = await readRunLimits(registryFile).catch(() => null);
+  const most = limits?.max_failed_attempts ?? null;
+  const reading = { store, input, reviews: reviews.state, most, now };
   const shown = all.filter((ticket) => ticket.state !== "merged" || last.has(ticket));
   const paused = reviews.state === "paused" && reviews.why;
   const checks_off = checksOff(store, repo);
+  const left = store.left().flatMap((one) => (one.repo === repo ? [one.number] : []));
   const tickets = await Promise.all(shown.map((ticket) => boardTicket(ticket, reading)));
   return {
     repo,
@@ -209,5 +232,6 @@ export async function readBoard(
     choices: agentChoices(input).map((one) => ({ ...one, name: modelName(one.id) })),
     reviews: { ...reviews, why: paused ? reviewWords(paused) : reviews.why },
     ...(checks_off && { checks_off }),
+    ...(left.length && { left_conversations: left }),
   };
 }

@@ -202,7 +202,7 @@ describe("what it merges", FLOW, () => {
     await m.w.review();
     await m.set("on");
     await m.merges.poll();
-    expect(m.state()).toBe("awaiting_approval");
+    expect(m.state()).toBe("approved");
     expect(m.github.calls).toEqual([]);
   });
 });
