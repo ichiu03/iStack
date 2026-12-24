@@ -30,6 +30,7 @@
   --quiet: #a3b3c3;
   --lit: #bfddf7;
   --bad: #f5b3a4;
+  --list: calc(73.5 * var(--vh));
   timeline-scope: --midnight-lit;
   position: fixed;
   inset: 0;
@@ -80,6 +81,42 @@
   color: #fff;
 }
 
+/* The tickets kept in sight, one under each heading: finished work has one, to try if there is any. */
+[data-look="midnight"].midnight {
+  --kept-working: 0px;
+  --kept-ready: 0px;
+  --kept-shipped: 0px;
+  --list-end: calc(11.5 * var(--vh) + var(--list)); /* its height in the window */
+  --under-ready: calc(var(--head) + var(--kept-shipped));
+  --under-working: calc(var(--under-ready) + var(--head) + var(--kept-ready));
+  --under-needs: calc(var(--under-working) + var(--head) + var(--kept-working));
+}
+[data-look="midnight"].midnight:has([data-category="working"] .kept) {
+  --kept-working: var(--row);
+}
+[data-look="midnight"].midnight:has([data-category="ready"] .kept) {
+  --kept-ready: var(--row);
+}
+[data-look="midnight"].midnight:has([data-category="shipped"] .kept) {
+  --kept-shipped: var(--row);
+}
+
+/* What a call saved takes the room it needs under the list (`--call`, from core-focus.ts), up to what
+   leaves the list its headings and a ticket of each part. */
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) {
+  --under-brand: calc(
+    100 *
+    var(--vh) -
+    11.5 *
+    var(--vh) -
+    var(--bar) -
+    var(--bar-more, 0px) -
+    14px
+  );
+  --call-most: max(120px, var(--under-brand) - 4 * var(--head) - 3 * var(--row));
+  --list: calc(var(--under-brand) - min(var(--call, 1000px), var(--call-most)));
+}
+
 /* --- the category's colour, wherever one is named --- */
 [data-look="midnight"] [data-category="needs_yes"] {
   --hue: #e8c793;
@@ -115,6 +152,9 @@
   width: calc(160 * var(--vh));
   height: calc(100 * var(--vh));
   transform-origin: calc(148.75 * var(--vh)) calc(47.5 * var(--vh));
+  --y: calc(47.5 * var(--vh)); /* level, with nothing to follow */
+  --down: calc(min(var(--y), var(--kept-at, 100 * var(--vh))) - 47.5 * var(--vh));
+  transform: rotate(calc(-1 * asin(var(--down) / (95 * var(--vh)))));
   animation: midnight-aim linear both;
   animation-timeline: --midnight-lit;
 }
@@ -130,7 +170,8 @@
   animation: midnight-swing 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* --- the list: one scroller; its four headings stay in sight, stacked at either end --- */
+/* --- the list: one scroller; its four headings stay in sight, stacked at either end, and so does the
+   first ticket of those still to come: each part shows who is in it before it is scrolled to --- */
 [data-look="midnight"] .brand {
   position: absolute;
   z-index: 3;
@@ -194,14 +235,34 @@
   position: absolute;
   left: 0;
   top: calc(11.5 * var(--vh));
-  height: calc(73.5 * var(--vh));
+  height: var(--list);
   width: calc(var(--rim) + 10 * var(--vh));
   overflow: hidden auto;
   scrollbar-width: none;
-  scroll-padding: calc(4 * var(--head) + 6px) 0;
 }
 [data-look="midnight"] .list :is(.group, ul) {
   display: contents;
+}
+/* What is stacked above and under a group's tickets: one brought into view, by a key or a tab, has to
+   land between the two. */
+[data-look="midnight"] [data-category="needs_yes"] {
+  --above: var(--head);
+  --under: var(--under-needs);
+}
+[data-look="midnight"] [data-category="working"] {
+  --above: calc(2 * var(--head));
+  --under: var(--under-working);
+  --kept: var(--kept-working);
+}
+[data-look="midnight"] [data-category="ready"] {
+  --above: calc(3 * var(--head));
+  --under: var(--under-ready);
+  --kept: var(--kept-ready);
+}
+[data-look="midnight"] [data-category="shipped"] {
+  --above: calc(4 * var(--head));
+  --under: 0px;
+  --kept: var(--kept-shipped);
 }
 [data-look="midnight"] .head {
   position: sticky;
@@ -216,22 +277,12 @@
   color: #dce6f0;
   background: linear-gradient(180deg, #0b1017, #070b10) fixed;
 }
+[data-look="midnight"] .group .head {
+  top: calc(var(--above) - var(--head));
+  bottom: calc(var(--under) + var(--kept, 0px));
+}
 [data-look="midnight"] .group[data-category="needs_yes"] .head {
-  top: 0;
-  bottom: calc(3 * var(--head));
   margin-top: 0;
-}
-[data-look="midnight"] .group[data-category="working"] .head {
-  top: var(--head);
-  bottom: calc(2 * var(--head));
-}
-[data-look="midnight"] .group[data-category="ready"] .head {
-  top: calc(2 * var(--head));
-  bottom: var(--head);
-}
-[data-look="midnight"] .group[data-category="shipped"] .head {
-  top: calc(3 * var(--head));
-  bottom: 0;
 }
 [data-look="midnight"] .count {
   min-width: 40px;
@@ -253,6 +304,18 @@
   position: relative;
   height: var(--row);
 }
+[data-look="midnight"] .kept {
+  position: sticky;
+  z-index: 0;
+  bottom: var(--under);
+}
+[data-look="midnight"] .kept::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 44px;
+  width: calc(var(--rim) - 60px);
+  background: linear-gradient(180deg, #0b1017, #070b10) fixed;
+}
 [data-look="midnight"] .card {
   position: absolute;
   left: 84px;
@@ -269,6 +332,12 @@
 }
 [data-look="midnight"] .card:hover {
   color: #fff;
+}
+[data-look="midnight"] .group .card {
+  scroll-margin: calc(var(--above) + 4px) 0 calc(var(--under) + 4px);
+}
+[data-look="midnight"] .kept .card {
+  scroll-margin-bottom: calc(var(--under) - 1px); /* where it is kept, it is in view */
 }
 [data-look="midnight"] .card:focus-visible {
   outline-offset: -2px;
@@ -342,13 +411,49 @@
   background: var(--hue);
   pointer-events: none;
   transform-origin: calc(95 * var(--vh)) 1px;
-  animation: midnight-aim-notch linear both;
-  animation-timeline: view(0px);
+  --down: calc(min(var(--y), var(--kept-at, 100 * var(--vh))) - 47.5 * var(--vh));
+  transform: translateY(calc(-1 * var(--down)))
+    rotate(calc(-1 * asin(var(--down) / (95 * var(--vh)))));
+  animation: midnight-aim linear both;
+  animation-timeline: view(0px calc(var(--list) - 73.5 * var(--vh)));
 }
 [data-look="midnight"] .lit .notch {
   background: #fff;
   view-timeline: --midnight-lit;
-  view-timeline-inset: 0px;
+  view-timeline-inset: 0px calc(var(--list) - 73.5 * var(--vh));
+}
+
+/* Where a row that is kept in sight belongs is told by the top of its list, as the row itself stays put
+   while the list scrolls; its notch and the light follow that, but never below the row (`--kept-at`). */
+[data-look="midnight"] ul:has(> .kept) {
+  timeline-scope: --midnight-kept;
+}
+[data-look="midnight"] ul:has(> .kept)::before {
+  content: "";
+  display: block;
+  view-timeline: --midnight-kept;
+  view-timeline-inset: calc(-1 * var(--middle)) calc(var(--list) - 73.5 * var(--vh) + var(--middle));
+  --middle: calc(0.5 * var(--row));
+}
+[data-look="midnight"] [data-category="shipped"] ul:has(> .kept)::before {
+  --middle: calc(1.5 * var(--row)); /* after the results */
+}
+[data-look="midnight"] ul:has(> .kept.lit)::before {
+  view-timeline-name: --midnight-kept, --midnight-lit;
+}
+[data-look="midnight"] .kept .notch {
+  --kept-at: calc(var(--list-end) - var(--under) - 0.5 * var(--row));
+  animation-timeline: --midnight-kept;
+  view-timeline: none;
+}
+[data-look="midnight"]:has([data-category="working"] .kept.lit) .light {
+  --kept-at: calc(var(--list-end) - var(--under-working) - 0.5 * var(--row));
+}
+[data-look="midnight"]:has([data-category="ready"] .kept.lit) .light {
+  --kept-at: calc(var(--list-end) - var(--under-ready) - 0.5 * var(--row));
+}
+[data-look="midnight"]:has([data-category="shipped"] .kept.lit) .light {
+  --kept-at: calc(var(--list-end) - 0px - 0.5 * var(--row));
 }
 
 /* --- the dial's face: a notice, then the ticket or the page over it --- */
@@ -1431,48 +1536,21 @@
 }
 
 /* --- motion ---
-   A row's place in the list's scroller is its angle on the rim: 0% is the list's bottom edge, 85% of the
-   window's height down, and 100% its top, 11.5% down. The dial's centre is 47.5% down, and as far
-   right of the rim as 95% of that height. So the notches and the light stay beside their rows as
-   the list scrolls, without a script. */
-@keyframes midnight-aim {
-  0% {
-    transform: rotate(-23.25deg);
-  }
-  20% {
-    transform: rotate(-13.89deg);
-  }
-  40% {
-    transform: rotate(-4.89deg);
-  }
-  60% {
-    transform: rotate(3.98deg);
-  }
-  80% {
-    transform: rotate(12.96deg);
-  }
-  100% {
-    transform: rotate(22.27deg);
-  }
+   A row's place in the list's scroller is its height in the window, `--y`: 0% is the end of a list that
+   isn't cut short, 85% of the window's height down, and 100% its top, 11.5% down. That is an angle on the
+   rim: the dial's centre is 47.5% down, and as far right of the rim as 95% of that height. So the notches
+   and the light stay beside their rows as the list scrolls, without a script. */
+@property --y {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }
-@keyframes midnight-aim-notch {
-  0% {
-    transform: translateY(calc(-37.5 * var(--vh))) rotate(-23.25deg);
+@keyframes midnight-aim {
+  from {
+    --y: calc(85 * var(--vh));
   }
-  20% {
-    transform: translateY(calc(-22.8 * var(--vh))) rotate(-13.89deg);
-  }
-  40% {
-    transform: translateY(calc(-8.1 * var(--vh))) rotate(-4.89deg);
-  }
-  60% {
-    transform: translateY(calc(6.6 * var(--vh))) rotate(3.98deg);
-  }
-  80% {
-    transform: translateY(calc(21.3 * var(--vh))) rotate(12.96deg);
-  }
-  100% {
-    transform: translateY(calc(36 * var(--vh))) rotate(22.27deg);
+  to {
+    --y: calc(11.5 * var(--vh));
   }
 }
 @keyframes midnight-swing {
@@ -1512,6 +1590,9 @@
   }
   [data-look="midnight"] :is(.notch, .reach) {
     display: none;
+  }
+  [data-look="midnight"] :not(#midnight-nothing).light {
+    transform: none;
   }
   [data-look="midnight"] .lit .card {
     background: #1d2a3a;
@@ -1662,7 +1743,7 @@
   color: #f8ddd6;
 }
 
-/* --- What the calls saved --- under the list, which ends above it. */
+/* --- What the calls saved --- under the list, which ends above it (`--call-most`). */
 [data-look="midnight"] .call {
   z-index: 2;
   border-radius: 16px;
@@ -1677,29 +1758,7 @@
   left: 40px;
   bottom: calc(var(--bar) + var(--bar-more, 0px) + 6px);
   width: calc(var(--rim) - 52px);
-  height: calc(40 * var(--vh));
-}
-[data-look="midnight"].midnight:has(> .call[data-open="true"]) .list {
-  height: calc(100 * var(--vh) - 11.5 * var(--vh) - var(--bar) - 40 * var(--vh) - 14px);
-  scroll-padding: 0;
-}
-/* So short a list shows about one ticket between its headings: a ticket brought into view, by a key
-   or a tab, has to land there, clear of the headings stuck above and under it. */
-[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group {
-  --above: 1;
-}
-[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group[data-category="working"] {
-  --above: 2;
-}
-[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group[data-category="ready"] {
-  --above: 3;
-}
-[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group[data-category="shipped"] {
-  --above: 4;
-}
-[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group .card {
-  scroll-margin: calc(var(--above) * var(--head) + 4px) 0
-    calc((4 - var(--above)) * var(--head) + 4px);
+  height: min(var(--call, 1000px), var(--call-most));
 }
 [data-look="midnight"] .call-fold {
   color: #dce6f0;

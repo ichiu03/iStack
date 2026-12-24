@@ -12,7 +12,7 @@ import {
   prFakeGh,
 } from "../../test-support/pr-fake.ts";
 import type { EvidencePage } from "../src/api.ts";
-import { doneCheck } from "../src/review/done-check.ts";
+import { doneCheck, staysUndone } from "../src/review/done-check.ts";
 import { readFacts } from "../src/review/facts.ts";
 import type { ReviewResult } from "../src/review/verdict.ts";
 
@@ -176,6 +176,48 @@ describe("the done check", () => {
     const page = await check(change);
     expect(page.done).toBe(false);
     expect(page.reasons.join("\n")).toMatch(reason);
+  });
+
+  /** By the check's own words: whoever rewords one, and not what picks them out, sees it here. */
+  describe("what keeps it from being done until someone acts", () => {
+    const gone = (w: PrWorld) => {
+      w.pr.body = PR_BODY.replace(/^- C1 .*$/m, "");
+    };
+    const unsafe = {
+      safety: { fact: "It has a limit.", status: "unproven", why: "nothing shows it" },
+    } as const;
+    it.each<[string, (w: PrWorld) => void, (ReviewResult | string)?]>([
+      ["CI failed", (w) => Object.assign(w.runs[0] as object, { conclusion: "failure" })],
+      ["the guard failed", guardSays("failure", "The guard failed: HTTP 500")],
+      ["the PR closes no ticket", (w) => (w.pr.closes = [])],
+      ["the PR closes two tickets", (w) => w.pr.closes.push(`${PR_REPO}#8`)],
+      [
+        "there are no criteria",
+        (w) => Object.assign(w.issues[0] as object, { body: "### Goal\n" }),
+      ],
+      ["a criterion is unproven", gone],
+      ["what makes it safe is unproven", () => {}, ship(unsafe)],
+      ["the verdict can't be read", () => {}, "no JSON"],
+    ])("%s", async (_, change, verdict = ship()) => {
+      const { reasons } = await check(change, verdict);
+      expect(staysUndone(reasons)).toEqual(reasons);
+      expect(reasons).toHaveLength(1);
+    });
+
+    it.each<[string, (w: PrWorld) => void]>([
+      [
+        "still runs",
+        (w) => Object.assign(w.runs[0] as object, { status: "queued", conclusion: null }),
+      ],
+      ["hasn't run", (w) => (w.runs = [])],
+    ])("nothing yet while CI %s", async (_, change) => {
+      const { reasons } = await check((w) => {
+        gone(w);
+        change(w);
+      });
+      expect(reasons.length).toBeGreaterThan(1);
+      expect(staysUndone(reasons)).toEqual([]);
+    });
   });
 
   describe("the guard failing only for want of tests-approved still reaches the user, flagged", () => {
