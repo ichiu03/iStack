@@ -10,7 +10,6 @@ on:
       - engine/src/review/**
       - engine/src/conductor/claude-*.ts
       - engine/src/conductor/isolation.ts
-      - engine/test/fresh-agent-confined.test.ts
       - test-support/confined/**
       - test-support/fake-anthropic.ts
       - .github/actions/cloud-machine/**
@@ -37,6 +36,4 @@ jobs:
       - uses: ./.github/actions/cloud-machine
         with:
           claude: "true"
-      - run: pnpm vitest run --reporter verbose engine/test/fresh-agent-confined.test.ts
-        env:
-          FRESH_AGENT_CLAUDE: /opt/istack/bin/claude
+      - run: node test-support/confined/prove.ts /opt/istack/bin/claude

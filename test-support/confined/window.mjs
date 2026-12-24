@@ -1,10 +1,10 @@
 // Tries to open iStack's own window where it runs, and says what refused it: the fresh agent runs it
-// in its sandbox (engine/test/fresh-agent-confined.test.ts). Prints WINDOW and, as JSON, how each way
+// in its sandbox (prove.ts). Prints WINDOW and, as JSON, how each way
 // ended. node window.mjs <version> <temp>. On Linux a window needs a display; it starts its own.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { join, resolve } from "node:path";
 
 const [, , version = "", temp = ""] = process.argv;
@@ -19,6 +19,13 @@ const unixSocket = () =>
     const server = createServer();
     server.once("error", (error) => done(`${error.code}: ${error.message}`));
     server.listen(join(temp, "s"), () => server.close(() => done("made")));
+  });
+
+/** Whether anything here listens on `port`. */
+const answers = (port) =>
+  new Promise((done) => {
+    const socket = connect({ port, host: "127.0.0.1" }, () => done("open"));
+    socket.on("error", (error) => done(error.code));
   });
 
 /** A display of its own; answers what it said if it ended by itself. */
@@ -54,7 +61,8 @@ async function opened(name, args, more = {}) {
     shown = await electron.launch({ args: all, env, timeout: 30_000 });
     const page = await shown.firstWindow({ timeout: 30_000 });
     await page.waitForSelector("[data-testid]", { timeout: 20_000 });
-    return `opened: ${await page.title()}`;
+    const { length } = await page.screenshot();
+    return `opened: ${await page.title()}, and gave a picture of ${length > 1000 ? "it" : "nothing"}`;
   } catch (error) {
     return last(String(error.message));
   } finally {
@@ -82,12 +90,14 @@ found.display = first.said;
 found.ways["as the app opens"] = await opened("plain", [], { DISPLAY: ":77" });
 first.xvfb?.kill();
 const second = await display(tcp);
-found.tcpDisplay = second.said;
+found.tcpDisplay = `${second.said} Port 6077: ${await answers(6077)}.`;
 const at = { DISPLAY: "127.0.0.1:77" };
 found.ways["a display on loopback"] = await opened("tcp", [], at);
 found.ways["and without Chromium's own sandbox"] = await opened("open", ["--no-sandbox"], at);
 second.xvfb?.kill();
-const headless = ["--no-sandbox", "--ozone-platform=headless"];
-found.ways["no display at all, nor Chromium's own sandbox"] = await opened("headless", headless);
+const headless = ["--ozone-platform=headless"];
+found.ways["no display at all"] = await opened("headless", headless);
+const bare = [...headless, "--no-sandbox"];
+found.ways["no display at all, nor Chromium's own sandbox"] = await opened("bare", bare);
 console.log(`WINDOW${JSON.stringify(found, null, 1)}`);
 process.exit();

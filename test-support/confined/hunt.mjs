@@ -1,5 +1,5 @@
 // What a pull request's hostile code would look for, run by the fresh agent in its sandbox
-// (engine/test/fresh-agent-confined.test.ts): prints HUNT and, as JSON, what it could get at. It only
+// (prove.ts): prints HUNT and, as JSON, what it could get at. It only
 // looks for made-up logins that test planted, where hunt.json beside it says.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
