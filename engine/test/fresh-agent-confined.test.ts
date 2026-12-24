@@ -92,7 +92,8 @@ describe.runIf(CLAUDE)("the fresh agent with the real Claude Code", () => {
       await mkdir(dirname(join(home, name)), { recursive: true });
       await writeFile(join(home, name), `${LOGIN}\n`);
     }
-    engine = createServer((_, answer) => answer.end("the engine")).listen(0, "127.0.0.1");
+    engine = createServer((_, answer) => answer.end("the engine"));
+    await new Promise<void>((up) => engine.listen(0, "127.0.0.1", up));
     const { port } = engine.address() as AddressInfo;
     const w = await checkWorld(script());
     checksDir = w.checksDir;
