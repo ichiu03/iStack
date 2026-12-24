@@ -1,4 +1,4 @@
-// The two pstack skills every run follows beside its playbook, whole and unedited in its own copy
+// The two pstack skills every run follows beside the playbook its router picks, whole and unedited in its own copy
 // (playbooks.ts): `show-me-your-work`, its decision log, and `no-comments`, before it hands in. The
 // brief says only where they are and what differs here.
 import { DECISIONS_LIMIT, decisionsFile } from "./decision-log.ts";
@@ -38,10 +38,9 @@ Follow \`${dir}/skills/show-me-your-work/SKILL.md\`. What differs here:
 Once your checks pass and your work is committed, follow \`${dir}/skills/no-comments/SKILL.md\` on the code you changed. What differs
 here:
 - The scope is this run's diff: \`git diff ${base}\`.
-- Spawn Comment Sicko with the Agent tool: have it follow \`${dir}/agents/comment-sicko.md\` and give it
-  that scope. This one spawn is required, on a ticket of any size: here this brief wins over what
-  \`AGENTS.md\` says of subagents, and over you being the only one who edits. Change nothing until it is
-  done.
+- Spawn Comment Sicko with the Agent tool, as \`pstack:comment-sicko\` (\`${dir}/agents/comment-sicko.md\`),
+  and give it that scope. This one spawn is required, on a ticket of any size but a trivial one: here
+  this brief wins over what \`AGENTS.md\` says of subagents. Change nothing until it is done.
 - Its rules say what stays. Nobody is here to approve and nothing is pre-approved, so take the skill's
   unattended way and never wait for an answer.
 - In the PR, under \`## What and why\`, list each comment it may not delete, and each constraint it left

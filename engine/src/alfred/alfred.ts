@@ -19,6 +19,7 @@ import { type Gh, ghPath } from "../gh.ts";
 import { type Ask, askClaude } from "../review/claude.ts";
 import { copyBranch, tipOf } from "../review/clone.ts";
 import { ReviewFailure } from "../review/port.ts";
+import { roleTerms } from "../roles.ts";
 import { attached } from "../rough/on-ticket.ts";
 import type { Rough } from "../rough/rough.ts";
 import type { RoughAsk } from "../rough/rows.ts";
@@ -64,8 +65,6 @@ import { listener } from "./speaking.ts";
 import { tickedIn, ticksOn } from "./ticks.ts";
 import { claudeFailure, dollars, log, orSay, Shown, scriptFailure, wordsOf } from "./words.ts";
 
-export const ALFRED_MODEL = "claude-opus-5-5";
-export const ALFRED_EFFORT = "medium";
 /** What one request may take, over all its questions and drafts: his own time, and dollars. */
 export const LIMITS = { ms: 10 * 60_000, usd: 3 };
 /** The share of either limit after which he makes his first drafts instead of asking, so what is left covers them. */
@@ -838,6 +837,7 @@ export class Alfred {
   ): Promise<unknown> {
     const work = request.work as string;
     const day = await startLimits(this.#deps);
+    const terms = await roleTerms("alfred", this.#deps);
     const cwd = join(dir, "desk"); // empty: nothing there loads as instructions
     await mkdir(cwd, { recursive: true, mode: 0o700 });
     signal.throwIfAborted();
@@ -851,7 +851,7 @@ export class Alfred {
       const { command, env, engineFiles } = this.#deps;
       const answer = await askClaude({
         ...{ command, cwd, usd, engineFiles, signal, started },
-        ...{ model: ALFRED_MODEL, effort: ALFRED_EFFORT, env: workerEnv(env) },
+        ...{ ...terms, env: workerEnv(env) },
         ...ask(usd),
       });
       cost = answer.costUsd;

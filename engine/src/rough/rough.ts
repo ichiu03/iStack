@@ -13,6 +13,7 @@ import type { RoughState, RoughView, RoughWork } from "../api.ts";
 import { claudeTemp } from "../conductor/claude-worker.ts";
 import { moneyLimit, moneyWords, type StartLimits, startLimits } from "../conductor/dispatch.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
+import { roleTerms } from "../roles.ts";
 import { type Asked, askedFolder, askOf, type RoughSays, takeAsked } from "./asked.ts";
 import { forCall, roughFile } from "./for-call.ts";
 import { keepFiles, letGo, pageOf, removeTemp, roughHome } from "./kept.ts";
@@ -291,8 +292,9 @@ export class Rough extends ByItself {
         if (now?.work === row.work) this.#put(store, { ...now, ...change(now) });
       });
     try {
+      const terms = await roleTerms("rough", this.#deps);
       const made = await inFolder(this.#deps, { dir: row.dir as string, signal, note }, (run) =>
-        make(row, { url, command, engineFiles, paid }, run),
+        make(row, { url, command, engineFiles, terms, paid }, run),
       );
       await keepFiles(this.#home, row, made.files);
       return () => this.#made(made);

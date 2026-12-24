@@ -413,7 +413,7 @@ The decisions are at the top of `istack-plus-pstack.md`. These pieces replace 1.
 change 4.2; those stay as built until their replacement is in.
 **You can try:** give Alfred one big ticket for your journaling app, and get one PR to approve.
 
-**10.1 Opus 5.6 at medium effort for every role**
+**10.1 Opus 5.6 at medium effort for every role** (in, #160)
 - Passes when: (a) builders, checkers, Alfred and the group all run `claude-opus-5-6` at medium effort, whatever a ticket's labels or its earlier tries; (b) each role's model and effort can be changed in settings and hold for the next run; (c) its price is in `prices.yaml`, from Anthropic's page.
 - Proof: a test for each role, and a window test of the settings.
 - Risk: medium. Waits for: nothing. Reviewer: no. Lock: yes.
@@ -692,3 +692,25 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-24: Built and up: bigger tickets (10.3, #159) and Opus 5.6 for every role (10.1, #160). The plan for the daily limit as the
   only limit (10.2) is approved: spend is read from the saved files, as the live count misses most of what agents write; a run at the
   limit is saved, paused and goes on; a run that is quiet twice counts as a failed try only if nothing was saved in between.
+- 2026-12-24: #149 is in: checks the builder never sees (6.5), the hunt for dodges (7.2) and proof for each line (7.3). 51 of 75.
+- 2026-12-24: The check against the newest code (8.2, #153) came back from its check: something that landed on `main` and was then taken
+  back left a pass standing that was made with it in place. The rule gets simpler again: a pass stands only when nothing at all landed
+  since, read from one answer of GitHub's.
+- 2026-12-24: Bigger tickets (10.3, #159) came back too: a round that only adds missing proof may now hand in without a new commit, and
+  iStack itself checks that a file named as proof was kept. The review page (10.7) is built and joins #149 first.
+- 2026-12-24: #161 is in: every worker runs on the whole of pstack, and its helpers write code (10.12). 52 of 75. Its two runs on the newest
+  macOS never got a machine; the same ones passed on the version before.
+- 2026-12-24: The review page (10.7) is up as #162. Playwright for every worker (10.8) starts: the two pieces it waited for are in.
+- 2026-12-24: The plan for Playwright in every worker (10.8) is approved: iStack brings Playwright and a small browser, starts the repo's own
+  app behind #152's lock, and films it. My changes: a worker may write a real Playwright script, run behind that same lock; a missing
+  browser never fails a run, its proof is inconclusive then. It found that on a Mac the fresh agent can't open any app today, and fixes
+  that. "Try it" for a web app follows as a second pull request of 10.8.
+- 2026-12-24: The clean-up (5.6, 9.5) is with two fresh checkers. The newest pstack (the last part of 10.12) is built in the other
+  session as #163: iStack looks once a day, a fresh agent reads what changed, a clean one is used from the next run, an odd one waits
+  for the user. It gets its own fresh check.
+- 2026-12-24: The review page (#162) went back for one thing its tests found: in the Arcade look, why a ticket waits was out of sight. That
+  line now comes first on the page.
+- 2026-12-24: Opus 5.6 at medium effort for every role is in (10.1, #160): 53 of 75. The Mac jobs never got a machine; the rest passed.
+- 2026-12-24: The clean-up is up as #164. The first of its two fresh checkers found a blocker: what somebody put inside a copy's `.git`
+  folder by hand went unasked. New rule for it: a copy goes unasked only when everything in it was read and recognised. Bigger tickets
+  (#159) came back with all eleven points fixed and are being joined.

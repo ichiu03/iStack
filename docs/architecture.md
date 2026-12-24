@@ -19,7 +19,8 @@ process calls the engine.
 - `engine/src/`: the engine. `api.ts` is the contract and shared configuration (types, `ROUTES`,
   port, settings and log paths, `buildId`); `server.ts` the routes; `settings.ts` the user's
   settings file; `names.ts` cleans the user's list of agents' names and picks from it; `registry.ts` reads the agent registry (`.istack/agents.yaml`: agents, the
-  `repo:` the conductor works on, budgets and routing rules); `lines.ts` reads
+  `repo:` the conductor works on, budgets and routing rules); `roles.ts` says which model and effort each
+  of Claude's roles runs on ("Models and effort"); `lines.ts` reads
   line-based files, including the small YAML files (`yamlLines`, shared with `prices.ts`);
   `main.ts` the entry point.
 - `engine/src/gh.ts`: GitHub through `gh` (the `Gh` type both the ledger and the conductor inject,
@@ -37,8 +38,8 @@ process calls the engine.
   `evidence-kept.ts` (where it is kept, and for how long), `proof-brief.ts` (the brief's part that asks for it),
   `proof-desk.ts` (opens the app for a worker on a Mac), `skill-edit.ts` (a worker's edit of the skill that proves its change),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
-  `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
-  part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
+  `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack: a run's copy, and the brief's
+  part on it), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
   made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
   part on the two pstack skills every run follows), `public-text.ts` (a PR's text made public),
@@ -82,11 +83,12 @@ process calls the engine.
   wrong on purpose), `planted-rows.ts` (its `planted_checks` table), `cli.ts` (`pnpm conductor
   sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
-  brief and the reviewer's system prompt carry, as both run with skills off.
-- `vendor/pstack/`: an unedited copy of Lauren Tan's pstack (MIT, its `LICENSE` beside it): the 22
-  playbooks, the principle skills, the skills those name and its two agents. Left out:
-  `poteto-mode/scripts/` (PR and worktree tools a worker can't run). `vendored.json` has the source,
-  version, commit and each file's git blob id there.
+  brief and the reviewer's system prompt carry, as neither has the `Skill` tool.
+- `vendor/pstack/`: an unedited copy of the Claude Code build of Lauren Tan's pstack (MIT, its `LICENSE`
+  beside it), a plugin Claude Code can load. Its `docs/harness/claude-code.md` maps the Cursor names in the
+  skills. Left out: `poteto-mode/scripts/` (PR and worktree tools a worker can't run),
+  `skills/statechart/` (it needs Bun and Lean) and the guide's pictures. `vendored.json` has the
+  source, version, commit and each file's git blob id there.
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
@@ -651,11 +653,12 @@ process calls the engine.
   be inside the home folder (refused otherwise), which the worker sandbox hides, so an attempt
   can't read another's clone or config, the source repo's history or the hidden tests.
 - Blocks: each (case, repeat), shuffled from the seed; a block runs both arms at once, start order
-  shuffled too; `--concurrency` blocks at a time. Model pinned (`claude-opus-5-5`) for both arms.
+  shuffled too; `--concurrency` blocks at a time. Both arms run the usual model ("Models and
+  effort") unless `--model` says another.
   Caps per ticket: the size's budget × `hard_multiplier`, across its attempts; `--attempt-*`
   lower each attempt's. Up to `max_failed_attempts` (2) attempts per arm: a retry only when the
   run itself failed by what the pipeline sees (no clean end, no commit, or no PR file), never by
-  the hidden tests. iStack's retry is routed again, one effort step up; the control's prompt gets
+  the hidden tests. iStack's retry has the same effort; the control's prompt gets
   "The previous attempt failed: <reason>". The run cap is never overspent by what it schedules:
   a block starts only if the cap, less what's spent and what running attempts may still spend
   (their caps), covers both arms' first attempts at full cap; a retry only if it covers the
@@ -818,6 +821,23 @@ process calls the engine.
   the diff, never the arm. The timer runs server-side from the latest open of a review to its
   verdict, so a reload restarts it.
 
+## Models and effort
+Every role of iStack's runs on one model and effort, the usual: `claude-code`'s `models.default` and
+`effort` in `.istack/agents.yaml`, Opus 5.6 at medium (the user, 2026-12-24). No code names a model.
+- **The roles** (`ROLES` in `api.ts`): `builder` (a ticket's tries, fixes and last look), `checker` (whoever
+  does the final check, and so also the planted changes that test it: a checker that ran on something else
+  for those could tell them apart), `alfred`, `drafts` and `rough`.
+- **Changed in settings**, one role at a time (`GET`/`PUT /settings/roles`): only a Claude model with a price
+  in `.istack/prices.yaml`. `roleTerms` (`roles.ts`) is asked as each run starts, so a change holds from
+  the next run and a restart loses nothing.
+- **Said when it isn't the usual**: beside the role in settings, and for the builder on the ticket
+  (`not_usual`).
+- **Helpers** a builder starts run on its model and effort too (pstack, under "Runs").
+- **`hard_design`** in the registry stays as a model the user can give one ticket. No rule picks it.
+- Opus 5.6 needs Claude Code 2.1.354 or later: an older one asks for it with 32,000 output tokens, not
+  128,000. The cloud job, the benchmark's container and the Mac proof pin 2.1.354. It also refuses a forced
+  tool and thinking turned off; iStack asks for neither (`--json-schema` doesn't force one).
+
 ## Settings file
 `~/.istack/settings`, or `ISTACK_SETTINGS`: one `key=value` per line, shared with Alfred's
 `voice-mode.sh`. Every writer replaces only its own key's line and keeps the rest,
@@ -827,6 +847,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
   midnight; the engine refuses to write anything else (400).
 - `auto_merge=on|off`: whether the engine merges by itself. Only a valid `on` turns it on; the
   engine refuses to write anything else (400).
+- `role.<role>.model=<id>` and `role.<role>.effort=low|medium|high`: what one of Claude's roles runs on
+  instead of the usual ("Models and effort"). Missing means the usual, and so does a model with no
+  price or any other effort. The engine refuses to write those (400).
 - `cloud=on|off`: whether tickets run on GitHub's machines ("Runs in the cloud"). Only a valid `on` turns
   it on. `cloud_at_once=<1 to 99>`: the most at once there; 5 when missing or anything else.
   `cloud_key`: the public half of the job's key, written by `pnpm cloud-key`.
@@ -974,23 +997,22 @@ even a line nothing reads now, like the `effort=` an older version saved.
     complexity is medium, and a rule naming any other than low, medium or high is refused.
   - Claude does every ticket for now (the user, 2026-12-23): the repo's one rule sends any ticket
     to `claude-code`. Codex and Devin stay registered but off, and get no work.
-  - Effort (`effortFor`): the ticket's complexity, low, medium or high; medium with no
-    `complexity:` label. Risk, type and size don't change it; the user can,
-    at approval. A ticket coming back after a run never gets less than that run used (`last`), so a
-    raise by the user holds, and gets one step more, up to high, after a counted failure (see
-    "Runs", End) or a `fix` verdict (`harder`).
+  - Model and effort: what the builder runs on ("Models and effort"), whatever the ticket's labels and its
+    earlier tries. `complexity:` is still read, and changes neither. What the user picks for one ticket at
+    approval holds for all its tries (`pickedFor` reads it back from the route's reason, only after the
+    route's own words, since what comes before may quote a run). A ticket that waits follows a changed
+    setting at once (`refreshTerms`), and again as its run is claimed.
   - Needing the Mac (`macNeed`): whether the ticket's body, as last synced, says "needs the Mac", with
     what for ("needs the Mac: Xcode"), under `### Waits for` (or `### Depends on`, as today's form
     has it). "No longer needs the Mac" and "needs the Mac: none" are a no. It chooses between the cloud and the Mac
     ("Runs in the cloud").
   - The reason says it all in one line: the labels the rule matched, the rule and its pick, why
-    an agent was passed over, the fallback if it can take work, the effort and why, and the budget.
-    E.g. "any ticket → claude-code/default (rule default); effort low (complexity low); budget 45
-    min, $10".
+    an agent was passed over, the fallback if it can take work, and the budget.
+    E.g. "any ticket → claude-code/default (rule default); budget 45 min, $10".
   - The approval queue adds `why` to each waiting ticket (`explainRoute`): in plain words, what
     the rule matched the ticket as, the pick and the rule, the agent's strength (its
     `strengths:`), the fallback if it can take work, and why each other agent got nothing. E.g. "A
-    docs ticket → claude-code/default (claude-opus-5-5), by rule default; docs is one of
+    docs ticket → claude-code/default (claude-opus-5-6), by rule default; docs is one of
     claude-code's strengths. Not codex: codex is off in the registry. Not devin: devin is off in
     the registry." Worked out when the queue is read, never
     stored; a reassigned ticket says "You picked …". The app shows it above the reason.
@@ -1253,20 +1275,30 @@ even a line nothing reads now, like the `effort=` an older version saved.
     the changes `git diff HEAD...saved-work` shows, for the tag's whole files would undo what was merged. The user can fetch the ref too: the run's log has the command.
   - A run whose engine died isn't saved: the engine that takes it over can't tell whether the clone's git
     folder is still the one that was made.
-- Playbooks (`playbooks.ts`): each run gets its own copy of `vendor/pstack/` in `.playbooks/` beside its
+- pstack (`playbooks.ts`): each run gets its own copy of `vendor/pstack/` in `.playbooks/` beside its
   log (files 0400), as in the packaged app the original is inside `app.asar`, where Claude Code can't
-  read; it is deleted with the clone. The brief holds the playbook for the ticket's `type:` label,
-  read from GitHub at the start, word for word, and one line naming the others: feature `feature`,
-  bugfix `bug-fix`, refactor and migration `refactoring`, research `investigation`. Any other type, or
-  one GitHub couldn't say, gets the rules alone and a pointer to `figure-it-out` for a large job.
-  `BUILDER_RULES`, before it, says what wins over a playbook's steps here.
+  read; it is deleted with the clone. Claude Code loads the copy as a plugin (`--plugin-dir`, which
+  `--restricted` allows), so pstack's two agents are there to start as helpers. A brief that starts a
+  conversation, one that plans or takes a last look included, begins with pstack's router (`potetoMode`: the
+  `poteto-mode` skill, whole), which picks the playbook. It is not started by its slash command, for which Claude Code
+  sends the brief twice. The other skills are read as files, since the `Skill` tool refuses nearly all of
+  them and a worker doesn't have it. The whole brief wins over pstack: `BUILDER_RULES` and
+  `pstackSection` (`pstackReading` for a run that changes nothing) say where they clash.
+  - Helpers write code, one at a time, as they share the run's clone; they never commit. They run on the run's
+    own model and effort, by three variables in `workerSettings`, over what the lead asks for and what
+    `poteto-agent.md` names, a model only Cursor has.
+  - No hook runs (`disableAllHooks`): one in a plugin would run outside the sandbox. pstack has none, which
+    `playbooks.test.ts` checks.
+  - `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` (`runEnv`): by default Claude Code stops helpers 10 minutes
+    after the lead goes quiet, and pstack's lead waits while they work. The run's time limit still ends them.
+  - A change the agent finds trivial skips pstack. Its checks are the same, and the PR says so.
   - Read-only: `--add-dir` opens the folder to Claude Code's file tools, and to its shell for writing
     too, whatever the files' modes. So the folder is in the sandbox's `denyWrite` (without it a
     script run with `node` rewrote the copy, on Linux and on a Mac; an `Edit` denial alone doesn't
     stop that), and `Edit` and `Write` rules deny it to the file tools.
 - Comment step: the brief (`pstack-steps.ts`) has the worker follow pstack's `no-comments`, unedited, from
   its copy, before it hands in, with Comment Sicko as a subagent. That spawn is required, whatever the
-  ticket's size: the step says it wins over AGENTS.md, where a subagent never is. The scope is the run's
+  ticket's size, unless the change is trivial. The scope is the run's
   diff (`git diff <the commit it started from>`), and pstack's rules alone say what stays in it, by the
   user's choice (`docs/plans/istack-plus-pstack.md`): what an outside system forces, a public API's docs,
   licences, lint notes and links to an issue. A comment on a surprise in our own code goes, even one on a lock or a race, unless it is one
@@ -1307,7 +1339,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   flags, in order: `--output-format stream-json --verbose --restricted --tools
   Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch,Agent --permission-mode dontAsk
   --permission-prompts none --strict-mcp-config --settings <workerSettings> --add-dir <outbox> <playbooks>
-  --model --effort --session-id --max-budget-usd <usd × hard_multiplier> --allowedTools …
+  --plugin-dir <playbooks> --model --effort --session-id --max-budget-usd <usd × hard_multiplier> --allowedTools …
   --disallowedTools …`. `dontAsk` denies anything not on the allowed list: edits inside the
   clone and outbox, web search and fetch, `pnpm install` and the clone's `package.json`
   scripts except the ones that start or package the app (`start`, `engine`, `ledger`,
@@ -1442,7 +1474,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   an error result, no PR asked for, or GitHub refused the PR), its reason naming any denied action.
   A failed run is a `failed` one, or a `killed` one with no new work saved, unless Claude Code crashed
   (`CRASHED`), which never counts (`FAILED` in `store.ts`).
-  The ticket then goes on ("One agent per ticket"), one effort step up only after a failed try. When it
+  The ticket then goes on ("One agent per ticket"), at the same effort. When it
   ends with the user, it has no agent and the engine labels the issue `status:needs-user` (`gh issue
   edit --add-label`; a failure there is logged, not fatal). The ledger row comes from the session's transcript
   (`findTranscript` under `CLAUDE_CONFIG_DIR`/`~/.claude` `projects/`), through the same reader
@@ -2007,8 +2039,8 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   <REVIEWER_OUTPUT_SCHEMA> --append-system-prompt <rules> --model --effort --max-budget-usd
   --no-session-persistence`, run in a fresh review folder (`ticket.md`, `pr.md`, `diff.patch`,
   `ci.json`, `transcript.txt`) with the brief on stdin; a benchmark review has a folder and brief
-  of its own, in a place of its own (`folder`, `tempDir`; "Benchmark runs"). Defaults
-  `claude-fable-5-2`, effort high. Its system prompt has it judge Spec and Standards apart, each
+  of its own, in a place of its own (`folder`, `tempDir`; "Benchmark runs"). It runs on
+  the usual model and effort unless told another. Its system prompt has it judge Spec and Standards apart, each
   finding's title starting with its axis, and check the blast radius unless the ticket's risk is
   `low` (`reviewerRules`, `work-skills.ts`); the fact the change's safety rests on is recorded in the
   result's `safety`, `proven` or `unproven`, never as a finding for want of proof. Benchmark reviews get the same prompt.
@@ -3053,7 +3085,7 @@ call that ends changes nothing.
 - The engine reads `.istack/prices.yaml` at run time to price runs, `.istack/risk.yaml` to rate
   changes, and `vendor/pstack/` to brief runs, so all three are in electron-builder's `files` list too.
 - `vendor/pstack/` is never edited: `playbooks.test.ts` checks every file against its git id and
-  `vendored.json` against a hash written in the test. To take a newer pstack, copy the same folders at
-  the new commit, write their `git ls-tree -r` ids to `vendored.json` and update that hash. Leave out
+  `vendored.json` against a hash written in the test. To take a newer pstack, copy the same folders of
+  `harness/pstack/claude-code` at the new commit, write their `git ls-tree -r` ids to `vendored.json` and update that hash. Leave out
   the names electron-builder never packs (lockfiles, `.gitignore`), or a packaged run can't start.
   Lint and the duplicate check name their folders, so they skip `vendor/` without an ignore.
