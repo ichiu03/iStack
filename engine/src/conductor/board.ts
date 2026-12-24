@@ -133,10 +133,12 @@ async function boardRun(
   const review_wait = view.review_wait && reviewWords(view.review_wait);
   const ci = state === "in_review" && reviews === "off" ? store.ciResult(repo, number) : null;
   const merge_wait = mergeWait(store, ticket);
+  const cloud = store.cloudRun(attempt);
   const heard = state === "running" ? await stat(attempt.log).catch(() => null) : null;
   return {
     ...{ attempt, log_tail, review, review_wait, merge_wait, model: modelName(attempt.model), ci },
     ...(heard && { last_word: heard.mtime.toISOString() }),
+    ...(cloud && { cloud }),
   };
 }
 
@@ -159,6 +161,12 @@ function agentsOf(store: TicketStore, { repo, number }: TicketKey) {
 function yesAgain(store: TicketStore, { repo, number, state }: RoutedTicket) {
   const why = state === "awaiting_approval" && store.yes(repo, number)?.waits;
   return why ? { yes_again: why } : {};
+}
+
+/** Why it runs, or is to run, on the Mac after all. */
+function notInCloud(store: TicketStore, { repo, number, state }: RoutedTicket) {
+  const why = ["approved", "running"].includes(state) && store.cloudRefusal(repo, number);
+  return why ? { not_cloud: why } : {};
 }
 
 /** What every ticket on the board is read with. */
@@ -197,6 +205,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...lastTry(store, ticket),
     ...againView(store, ticket, most),
     ...yesAgain(store, ticket),
+    ...notInCloud(store, ticket),
     ...lastLookView(store, ticket),
     ...ticketDecisions(store, ticket),
     ...(isSentBack(ticket) && { sent_back: true as const }),
