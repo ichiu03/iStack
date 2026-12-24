@@ -158,9 +158,9 @@ async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<Adapter
     });
     const command: Witness["command"] = (check, version) => commandOf(check, version, place);
     const clean = outgoing(place, code);
-    const { output, ran } = await judged(input, checked, { plan, command, clean });
+    const { output, ...found } = await judged(input, checked, { plan, command, clean });
     const { model, costUsd } = checked.answer;
-    return { raw: output, model, costUsd: plus(spent, costUsd), ran };
+    return { raw: output, model, costUsd: plus(spent, costUsd), ...found };
   } catch (error) {
     throw failed(error, spent, hide);
   }

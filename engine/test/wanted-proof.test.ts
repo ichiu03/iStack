@@ -4,7 +4,16 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type AlfredWorld, alfredWorld } from "../../test-support/alfred-world.ts";
-import { type CheckedPr, checked, said } from "../../test-support/check-world.ts";
+import {
+  ADA,
+  type CheckedPr,
+  checked,
+  PASS,
+  problem,
+  said,
+} from "../../test-support/check-world.ts";
+import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
+import { answer, PR } from "../../test-support/review-world.ts";
 import { systemPrompt } from "../src/alfred/prompt.ts";
 import { readRules, rulesPath } from "../src/alfred/rules.ts";
 import type { Attempt } from "../src/api.ts";
@@ -19,13 +28,18 @@ const VIDEO = "A video of the title as a ticket is approved.";
 const TOLD = "The ticket says what proof the user wants to see";
 const ASKED = "ticket.md says what proof the user wants to see";
 
+const CANT = "It hands in a picture, as a call on the user's own phone takes a paid service.";
+const WAITS = `It waits for you, as not all of it is proven. No agent could make the proof you want: ${CANT}`;
+
 const fixture = async (name: string) =>
   (await readFile(join(import.meta.dirname, "fixtures", name), "utf8")).trim();
 
 let a: AlfredWorld | undefined;
+let m: MergeWorld | undefined;
 afterEach(async () => {
   await a?.close();
-  a = undefined;
+  await m?.close();
+  a = m = undefined;
 });
 
 /** The ticket as it is on GitHub and in the store once the user has said yes to that draft. */
@@ -51,10 +65,10 @@ const briefFor = (body: string) =>
   });
 
 /** What the fresh agent is given and told of a pull request for that ticket, and what came of it. */
-async function check(body: string, proof?: CheckAnswer["proof"]) {
+async function check(body: string, proof?: CheckAnswer["proof"], more: Partial<CheckAnswer> = {}) {
   const given: CheckedPr = { ticket: { body } };
   const { input, calls, result } = await checked(
-    { answer: said({ ...(proof && { proof }) }) },
+    { answer: said({ ...more, ...(proof && { proof }) }) },
     given,
   );
   const [, second] = calls();
@@ -117,12 +131,71 @@ describe("the fresh agent's check", { timeout: 60_000 }, () => {
     );
   });
 
+  it("waits for the user, with nothing to fix, when no agent could make that proof", async () => {
+    const proof = { status: "can't", why: CANT } as const;
+    const body = await fixture("ticket-short.md");
+    const { result, told } = await check(body, proof);
+    expect(result).toMatchObject({ verdict: "block", findings: [] });
+    expect(result.summary).toBe(`${WAITS}\nBoth greetings work.`);
+    expect(told).toContain(
+      "That it takes long, that the tests cover it, or no reason at all, is `other`.",
+    );
+    expect(briefFor(body).replace(/\s+/g, " ")).toContain("Only when no agent could make it");
+    // What isn't proven besides is said with it, and a problem shown is still a builder's to fix.
+    const [first] = PASS.criteria;
+    const alone = await check(body, proof, { criteria: first ? [first] : [] });
+    expect(alone.result).toMatchObject({ verdict: "block", findings: [] });
+    expect(alone.result.summary).toMatch(/^It waits .* paid service\.; C2 is unproven: /);
+    const finding = problem({ shown: { command: ADA, output: "Hello, Ada!" } });
+    const broken = await check(body, proof, { verdict: "FAIL", findings: [finding] });
+    expect(broken.result).toMatchObject({ verdict: "fix", findings: [{ title: finding.title }] });
+  });
+
+  it("says that no agent could make it under a block for another reason too", async () => {
+    const proof = { status: "can't", why: CANT } as const;
+    const { result } = await check(await fixture("ticket-short.md"), proof, { verdict: "FAIL" });
+    expect(result.verdict).toBe("block");
+    expect(result.summary).toMatch(
+      /^The fresh agent said FAIL, but .*\nNo agent could make the proof/,
+    );
+  });
+
   it("doesn't count when it leaves out whether that proof is there", async () => {
     const { result } = await check(await fixture("ticket-short.md"));
     expect(result.verdict).toBe("error");
     expect(result.summary).toContain("doesn't say whether the proof the user wants was handed in");
   });
 });
+
+/** The ticket after a review that passes all, with merging by itself on and hours gone by since. */
+async function afterReview(cant?: string) {
+  const review = async () => ({ raw: answer("ship"), model: "fake-1", costUsd: 1, cant });
+  m = await mergeWorld([], { reviewers: [{ name: "claude", review }] });
+  await m.set("on");
+  for (let look = 0; look < 3; look++) {
+    await m.w.review();
+    m.pass(60 * MINUTE);
+    await m.merges.poll();
+  }
+  return m;
+}
+
+it("work whose proof no agent could make never merges by itself, and costs no try and no fix round", async () => {
+  const passed = await afterReview();
+  expect(passed.asked()).toHaveLength(1); // the same review without it merges
+  await passed.close();
+  const { w, state, asked, catchUp } = await afterReview(CANT);
+  expect([state(), asked()]).toEqual(["needs_user", []]);
+  const { repo, number } = w.key;
+  const spent = w.inStore((s) => [s.failedTries(repo, number), s.fixRounds(repo, number)]);
+  expect(spent).toEqual([0, 0]);
+  expect(w.runs).toHaveLength(1);
+  const why = `the review of PR #${PR} was blocked: ${WAITS}`;
+  expect((await w.board()).tickets[0]?.reason).toContain(WAITS);
+  expect((await catchUp()).waiting).toMatchObject([
+    { why, recommended: { pick: "Look at what isn't proven first." } },
+  ]);
+}, 60_000);
 
 describe("a ticket from before tickets said it, with a size and a complexity", {
   timeout: 60_000,

@@ -83,8 +83,11 @@ export interface CheckAnswer {
   findings: CheckFinding[];
   planted: Planted[];
   safety?: SafetyFact & { shown?: Shown };
-  /** Where the ticket says what proof the user wants: whether that kind was handed in, or what was. */
-  proof?: { status: "as asked" | "other"; why: string };
+  /**
+   * Where the ticket says what proof the user wants: whether that kind was handed in, or what was.
+   * `can't`: the pull request says why no agent could make it, and that is true.
+   */
+  proof?: { status: "as asked" | "other" | "can't"; why: string };
   summary: ReviewerOutput["summary"];
 }
 
@@ -153,7 +156,10 @@ export const CHECK_SCHEMA = object(
       },
       ["shown"],
     ),
-    proof: object({ status: { type: "string", enum: ["as asked", "other"] }, why: text(300) }),
+    proof: object({
+      status: { type: "string", enum: ["as asked", "other", "can't"] },
+      why: text(300),
+    }),
     summary: SUMMARY,
   },
   ["safety", "proof"],

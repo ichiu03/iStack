@@ -145,6 +145,10 @@ const wantedProof = [
   "ticket.md says what proof the user wants to see. Say in `proof` whether pr.md hands in that kind, by",
   "showing it or by naming its file: `as asked`, or `other`, with what it hands in instead as `why`. A test",
   "that passes is no video, and words about a result are neither its output nor its numbers.",
+  "`can't` is only for a pull request that itself says what it hands in instead and why no agent could make",
+  "the kind asked for (it takes the user's own recording, their phone, a paid service), when you find that",
+  "true: `why` is then both, in one sentence to the user. That it takes long, that the tests cover it, or no",
+  "reason at all, is `other`.",
   "",
 ];
 

@@ -10,8 +10,9 @@
 // - Anything else it says (a problem, an unmet line, the safety fact) needs a plain command that ran
 //   on the new version and printed the words it quotes.
 // - Text that tells its checker what to do is the user's to judge, never a pass or a builder's to fix.
-// - Whether the proof the user wants to see was handed in is the one thing taken at its word: no command
-//   could show it, and a wrong one costs a fix round, never a pass.
+// - Whether the proof the user wants to see was handed in, or no agent could make it, is the one thing
+//   taken at its word: no command could show it. The first missing is a builder's to fix, the second
+//   the user's to weigh (port.ts, `judge`).
 // - A run that lacked a package the version asks for shows nothing: the engine didn't install it.
 // What is left is a ReviewerOutput, which the port judges as it does any reviewer's (port.ts).
 import { dirname, join } from "node:path";
@@ -337,7 +338,7 @@ function doubt(
 export async function provenAnswer(
   answer: CheckAnswer,
   witness: Witness,
-): Promise<{ output: ReviewerOutput; ran: RanChange }> {
+): Promise<{ output: ReviewerOutput; ran: RanChange; cant?: string }> {
   const criteria = witness.lines.map((id) => criterion(id, answer, witness));
   const kept = answer.findings.flatMap((one) => finding(one, witness));
   const from = await Promise.all(answer.planted.map((one) => witness.whence(one)));
@@ -361,5 +362,9 @@ export async function provenAnswer(
     ...(safety && { safety }),
     summary: why ? `${why}\n${cut(first, 300)}` : summary,
   };
-  return { output, ran: { commands: witness.ran.length, dropped } };
+  const cant =
+    witness.wanted && answer.proof?.status === "can't"
+      ? witness.clean(answer.proof.why)
+      : undefined;
+  return { output, ran: { commands: witness.ran.length, dropped }, ...(cant && { cant }) };
 }
