@@ -45,6 +45,8 @@ Decisions (2026-12-16):
      gets no fixed bump: the user wants effort on hard tickets to be a judgment call, which comes
      after the shadow benchmark tests model-judged routing; until then the user raises it on the
      approval screen. The user's default effort from the app applies where no rule sets one.
+   - Replaced 2026-12-23 (`istack-plus-pstack.md`, layer 3): a ticket's complexity sets its effort,
+     medium when it has none; risk and the default effort no longer do.
 3. [x] The app shows tickets waiting for approval: ticket, agent, effort, reason and budget. The user
    can approve, reassign the agent or change the effort. Nothing runs without approval.
 4. [x] An approved ticket runs Claude Code headless in a private clone of the engine's mirror
