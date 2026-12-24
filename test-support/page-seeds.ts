@@ -19,10 +19,10 @@ export const seedBusy =
     seedShipped(repo, 34, "Print a list")(store, dir);
   };
 
-/** Seventeen at work, from #200, and sixteen shipped, from #300. */
+/** Seventeen at work, #90 and from #200, and sixteen shipped, from #300. */
 export const seedMany =
   (repo: string, title: string): Seed =>
   (store, dir) => {
-    for (const n of numbers(200, 17)) seedInReview(store, repo, dir, n, title);
+    for (const n of [90, ...numbers(200, 16)]) seedInReview(store, repo, dir, n, title);
     for (const n of numbers(300, 16)) seedShipped(repo, n, title)(store, dir);
   };

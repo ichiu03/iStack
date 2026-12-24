@@ -58,6 +58,51 @@ const resize = async (s: Shown, width: number, height: number) => {
   await expect.poll(() => s.page.evaluate(() => innerWidth)).toBe(width);
 };
 
+/** What must be in reach whatever the size of the text: the parts' headings, the ticket's buttons, the bar. */
+const CONTROLS = [
+  ...["Needs you", "Working", "Ready to try", "Shipped"],
+  ...[IDS.openIssue, "change", "tryAgain"],
+  ...[IDS.input, IDS.send, IDS.dictate, IDS.openReport, IDS.openSettings],
+];
+const CORNERS = [
+  [-1, -1],
+  [1, -1],
+  [1, 1],
+  [-1, 1],
+] as const;
+
+/** Scrolls the page to a corner as a person does: with the wheel, over a place where no list is. */
+async function toCorner(s: Shown, [x, y]: readonly [number, number]) {
+  await s.page.mouse.move(3, 3);
+  await s.page.mouse.wheel(x * 5_000, 0);
+  await s.page.mouse.wheel(0, y * 5_000);
+  const at = () => s.page.evaluate(() => [scrollX, scrollY].join());
+  let before = "";
+  await expect
+    .poll(async () => {
+      const last = before;
+      before = await at();
+      return before === last;
+    })
+    .toBe(true);
+}
+
+/** Which of the headings and controls have their middle on show, with nothing over it. */
+const inSight = (s: Shown) =>
+  s.page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("h2, button, textarea, input")]
+      .filter((one) => {
+        const { x, y, width, height } = one.getBoundingClientRect();
+        const top = document.elementFromPoint(x + width / 2, y + height / 2);
+        return !!top && one.contains(top);
+      })
+      .map((one) => {
+        const { action, testid } = one.dataset;
+        const heading = one.closest<HTMLElement>("[data-category] h2")?.textContent;
+        return action ?? heading?.replace(/\d+$/, "").trim() ?? testid ?? "";
+      }),
+  );
+
 const SIZES = [
   [1100, 720],
   [1440, 900],
@@ -148,7 +193,7 @@ for (const look of LOOKS) {
       await s.page.emulateMedia({ reducedMotion: "reduce" });
       await expect(s.by(IDS.card)).toHaveCount(50);
       expect(await misfits(s.page)).toEqual(FITS);
-      for (const n of [116, 216, 300]) {
+      for (const n of [116, 215, 300]) {
         await s.select(n);
         await expect(s.card(n)).toBeInViewport({ ratio: 0.9 });
       }
@@ -158,10 +203,10 @@ for (const look of LOOKS) {
       const [before, order] = [await places(s), await cards(s, "needs_yes")];
       s.store((store) => {
         for (const n of [104, 109]) store.setState(REPO, n, "needs_user", new Date());
-        store.setState(REPO, 201, "needs_user", new Date());
+        store.setState(REPO, 90, "needs_user", new Date()); // the lowest number, and most urgent
       });
-      await expect(s.cardIn("needs_yes", 201)).toHaveCount(1, { timeout: 10_000 });
-      expect(await cards(s, "needs_yes")).toEqual([...order, "201"]);
+      await expect(s.cardIn("needs_yes", 90)).toHaveCount(1, { timeout: 10_000 });
+      expect(await cards(s, "needs_yes")).toEqual([...order, "90"]);
       const inPlace = (all: string[]) => all.filter((one) => / /.test(one) && /#1\d\d /.test(one));
       expect(inPlace(await places(s))).toEqual(inPlace(before));
       await expect(s.by(IDS.input)).toBeFocused();
@@ -187,14 +232,12 @@ for (const look of LOOKS) {
         BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1.5),
       );
       await expect.poll(() => s.page.evaluate(() => innerWidth)).toBeLessThan(740);
-      const all = s.page.locator("#app :is(button, input, textarea, [tabindex='0']):visible");
-      const count = await all.count();
-      expect(count).toBeGreaterThan(12);
-      for (let i = 0; i < count; i++) {
-        const one = all.nth(i);
-        await one.scrollIntoViewIfNeeded();
-        await expect(one, await one.evaluate((el) => el.outerHTML.slice(0, 120))).toBeInViewport();
+      const seen = new Set<string>();
+      for (const corner of CORNERS) {
+        await toCorner(s, corner);
+        for (const one of await inSight(s)) seen.add(one);
       }
+      expect([...seen]).toEqual(expect.arrayContaining(CONTROLS));
       await s.select(21);
       await s.action("approve").click();
       await expect(s.action("undo")).toBeEnabled();
