@@ -71,6 +71,7 @@ import { placePlaybooks, playbookSection } from "./playbooks.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
+import { hasSkill, type SkillEdit, skillRule, withSkillEdit, withSkillNote } from "./skill-edit.ts";
 import {
   type Fix,
   Outside,
@@ -511,6 +512,7 @@ export class ClaudeRun implements WorkerRun {
       ),
       playbook: await playbookSection(await this.#ticketType(), playbooks),
       steps: pstackSteps({ dir: playbooks, log: seen.log, base: clone.base }),
+      ...((await hasSkill(clone, tools)) && { skill: skillRule(seen.log) }),
     };
     const news = await this.#news(clone, seen, playbooks);
     const brief = async (told?: News) => {
@@ -935,13 +937,27 @@ export class ClaudeRun implements WorkerRun {
     return login ? (ours?.number ?? null) : null;
   }
 
+  /** The commits to push of a snapshot, checked, with the run's edit of the skill on top if it left one. */
+  async #toPush(clone: Clone, made: string): Promise<SkillEdit> {
+    const { attempt, deps, log } = this.context;
+    const env = toolEnv(deps.env);
+    const check = () => checkIncoming(clone, made, env);
+    if (made !== clone.base) await check();
+    const own = await withoutMentions(clone, made, env);
+    const skill = await withSkillEdit(clone, own, attempt.log, env);
+    if (skill.problem) log(`its edit of the skill was left out: ${skill.problem}`);
+    if (skill.tip === clone.base) await check(); // which refuses a run that made nothing at all
+    return skill;
+  }
+
   /**
    * Pushes what the run asked for in its outbox (see prFiles). First one snapshot of its branch
    * into the mirror (harvest); everything after reads the mirror, so nothing the worker still
    * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
-   * ancestry, size, secrets); `ready`, for a last check; and the push from the mirror. Answers the
-   * title it wrote and the file holding the PR body to send (prBody), recorded beside the log, out
-   * of the worker's reach; null when it asked for nothing.
+   * ancestry, size, secrets); its edit of the skill that proves a change, put on top (skill-edit.ts);
+   * `ready`, for a last check; and the push from the mirror. Answers the title it wrote and the file
+   * holding the PR body to send (prBody), recorded beside the log, out of the worker's reach; null
+   * when it asked for nothing.
    */
   async #pushAsked(ready: (clone: Clone) => Promise<void> = async () => {}) {
     const clone = this.clone;
@@ -958,13 +974,14 @@ export class ClaudeRun implements WorkerRun {
       const secret = findSecret(`${title}\n${body}`);
       if (secret)
         throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
-      await checkIncoming(clone, made, env);
-      const tip = await withoutMentions(clone, made, env);
+      const skill = await this.#toPush(clone, made);
+      const { tip } = skill;
       await ready(clone);
       await this.#noteStart({ pushed: tip });
       this.context.pushing?.(tip);
       await github(pushIncoming(clone, attempt, tip, env));
-      return { title: publicText(title, clone.dir), body: publicText(body, clone.dir) };
+      const words = withSkillNote(publicText(body, clone.dir), skill);
+      return { title: publicText(title, clone.dir), body: words };
     });
     if (!asked) return null;
     const sent = attempt.log.replace(/\.log$/, ".pr-body.md");

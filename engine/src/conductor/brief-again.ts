@@ -9,6 +9,7 @@ import {
   type BriefInput,
   findings,
   fixSection,
+  part,
   quoted,
   useSaved,
 } from "./brief.ts";
@@ -96,7 +97,7 @@ export const placeOf = (news: News | undefined, branch: string) =>
 
 /** The brief of a run that goes on with an earlier one's conversation: only what is new. */
 export function resumedBrief(input: BriefInput, news: News): string {
-  const { attempt, hardMultiplier: hard, packages, fix, saved } = input;
+  const { attempt, hardMultiplier: hard, packages, fix, saved, skill } = input;
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
   const [pr, said] = [prFiles(attempt.log), saidFiles(attempt.log)];
   return `# Ticket #${number} of ${repo}, attempt ${attempt.attempt}: go on
@@ -117,7 +118,7 @@ ${news.steps}
 ${packages ? `- Packages: ${packages}\n` : ""}${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
 - A problem with the ticket goes in \`${said.problem}\`, and other problems you spot in \`${said.drafts}\`.
 ${askTaste(said.taste, input.left)}
-${saved ? useSaved(saved) : ""}
+${part(skill)}${saved ? useSaved(saved) : ""}
 ${fix ? fixSection(fix) : ""}${news.rewritten ? `## The ticket, which has changed\n${theTicket(input)}\n` : ""}`;
 }
 

@@ -24,6 +24,7 @@ levels:
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk
       - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do
       - "engine/src/conductor/secrets.ts"    # the secret scan
+      - "engine/src/conductor/skill-edit.ts" # changes the skill that proves a change
       - "engine/src/conductor/isolation.ts"  # deletes agents' copies
       - "engine/src/review/**"   # the checking agents
       - "engine/src/work-skills.ts"          # the checking agents' rules

@@ -33,6 +33,7 @@ process calls the engine.
   Claude Code adapter: clone, launch, log, stop, PR, usage), `check.ts` (the registry check),
   `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
   checks and push of its branch), `drop-tree.ts` (deletes what agents' code wrote), `secrets.ts` (the secret scan of what a run pushes),
+  `skill-edit.ts` (a worker's edit of the skill that proves its change),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
   `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
@@ -1302,6 +1303,21 @@ even a line nothing reads now, like the `effort=` an older version saved.
   5. The body, with closing keywords for any other issue dropped (the reference stays) and
      "Closes #N" added if it lacks it, is written beside the log (`.pr-body.md`, 0600), then
      `gh pr create -R <repo> --head <branch> --title … --body-file …`. No labels.
+- The skill that proves a change (`skill-edit.ts`; build plan 6.7): `.claude/skills/verify-istack` names buttons and
+  words, so a change to a screen can break a step, and a worker can't edit `.claude/`. In a repo that has
+  it, the brief says to leave the edit in the outbox as `skill-edit.json`, a list of `{file, old, new}`.
+  - `withSkillEdit` runs after step 3 and puts it in the same pull request, as a commit of its own made in the
+    mirror. A commit of a worker's is never changed for it. A fix run may hand in nothing but the edit;
+    that commit is by iStack.
+  - Untrusted: it changes only words of `.md` pages the skill has in that commit, as plain files, each `old`
+    found exactly once; all of it goes in or none. No new page, script or other path, and no secret in the
+    draft or in a page it changes. One that can't be put in doesn't cost the run its pull request, whose description
+    then says why.
+  - The guard holds any change under `.claude/`, so the pull request waits for the user's `tests-approved` label
+    with the change in it. The fresh agent is given both versions with their pages, and told that a step the
+    change breaks, edited or not, is part of what it checks (`check-words.ts`).
+  - Known gaps: whether an agent notices that it broke a step is up to it and to the fresh agent, as nothing
+    runs the steps by itself. A new page for a new feature still goes in `drafts.md`.
 - What else a run may hand in there, as files the brief names (`saidFiles`), read like the PR's when it
   ends, however it ended: `plan.md` and `taste.json` ("High risk: a plan first", "Questions of taste"), `ticket-problem.md`, why the ticket is wrong, unclear or impossible, and
   `drafts.md`, other problems it spotted, one per `## ` heading (at most 50 are kept). Both are untrusted text:
