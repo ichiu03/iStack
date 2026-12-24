@@ -642,6 +642,13 @@ describe("what holds up no other is kept as such", () => {
     m.github.view.mergeStateStatus = "UNSTABLE";
     expect(await look()).toBe("a check on it failed or is still running");
     expect(m.row()?.held).toBe(false); // that may pass by itself
+    const { issue } = m.w.github;
+    const { labels } = issue;
+    issue.labels = labels.map((one) => (one.startsWith("risk:") ? "risk:high" : one));
+    m.github.view.mergeStateStatus = "CLEAN";
+    expect(await look()).toBe("it is high risk, so it waits for you");
+    expect(m.row()?.held).toBe(true);
+    issue.labels = labels;
     m.wantLabel();
     await look();
     expect(m.row()?.held).toBe(true);

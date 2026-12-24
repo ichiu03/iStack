@@ -6,6 +6,7 @@ import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
 import { type QueueWorld, queueWorld } from "../../test-support/queue-world.ts";
 import type { Ticket } from "../src/api.ts";
+import { withLock } from "../src/settings.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // real git, on a Mac that may be busy
 
@@ -146,18 +147,28 @@ it("two engines never have two of them checked again at once", async () => {
   q = await queueWorld([8, 9]);
   await q.review();
   isDraft(8);
-  // As this one has looked at #109 to its end, another gives #108 its turn.
-  q.hooks.before = async (args) => {
-    if (!args.at(-1)?.endsWith("/commits/main")) return;
+  isDraft(9);
+  await q.look();
+  isDraft(9, false);
+  // This engine has looked at #109 to its end, and has yet to begin its turn: that takes the settings' lock.
+  let looked: Promise<void> | undefined;
+  await withLock(q.w.file("settings"), async () => {
+    await new Promise<void>((done) => {
+      q.hooks.before = async (args) => {
+        if (/\/compare\/\w{40}\.\.\.main$/.test(args.at(-1) ?? "")) setImmediate(done);
+      };
+      looked = q.look();
+    });
     const { head } = q.of(8);
     q.w.inStore((store) => {
-      const row = { repo: FAKE_REPO, pr: 108, number: 8, attempt: 1, head, tip: head, why: "" };
       const had = store.merge(FAKE_REPO, 108);
       if (had) store.putMerge({ ...had, held: false });
-      store.keepRetest({ ...row, at: q.m.now().toISOString() });
+      const row = { repo: FAKE_REPO, pr: 108, number: 8, attempt: 1, head, tip: head, why: "" };
+      store.keepRetest({ ...row, at: q.m.now().toISOString() }); // another engine gives #108 its turn
     });
-  };
-  await q.look();
+  });
+  await looked;
+  expect(q.why(109)).toMatch(AGAIN); // so it was about to
   expect([merged(), q.updated]).toEqual([[107], []]);
   expect(q.w.inStore((store) => store.retests(FAKE_REPO, 109))).toEqual([]);
 });
