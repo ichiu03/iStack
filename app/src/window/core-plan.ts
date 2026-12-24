@@ -42,13 +42,18 @@ const SKIPS: Record<PlanView["step"], string> = {
 
 /** What iStack says of it, a line each: why there is one, what became of it, and what it waits for. */
 function saysOf(plan: PlanView): string[] {
-  const { step, words, changed, thrown_away, raised, skips = false } = plan;
+  const { step, words, changed, thrown_away, cut_short, raised, skips = false } = plan;
   const why = raised
     ? `It turned out riskier than its ticket says: ${raised.replace(/\.$/, "")}.`
     : "This is high risk.";
   const first = step === "okayed" && !skips ? [] : [why];
   const lines = [[...first, (skips ? SKIPS : WHERE)[step]].join(" ")];
   if (changed) lines.push("The ticket changed since its last plan, so it needs a new one.");
+  if (words && cut_short) {
+    lines.push(
+      `Its agent was stopped before it was done, so this may not be all of its plan. ${cut_short}`,
+    );
+  }
   if (words && thrown_away) {
     lines.push("Its agent changed files while it planned, too. iStack threw those changes away.");
   }

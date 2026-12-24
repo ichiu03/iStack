@@ -95,6 +95,15 @@ describe("what autopilot covers", FLOW, () => {
     expect(covered()).toEqual([]);
   });
 
+  it("is over once the user picks another answer of its work, also when they undo that", async () => {
+    for (const number of [7, 8]) await w.approve(number);
+    await w.turnOn();
+    w.inStore((store) => store.keepPickYes(key(7)));
+    expect(covered()).toEqual([8]);
+    w.inStore((store) => store.undoPickYes(key(7)));
+    expect(covered()).toEqual([8]);
+  });
+
   it("is no ticket whose text changed since the user approved it", async () => {
     await w.start(7);
     await w.approve(8);

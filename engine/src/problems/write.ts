@@ -8,7 +8,7 @@ import { dryRun, type FilingRun } from "../alfred/filing.ts";
 import { readBase } from "../alfred/issues.ts";
 import { orSay, Shown } from "../alfred/words.ts";
 import { workerEnv } from "../conductor/claude-worker.ts";
-import { NEEDS_YES } from "../conductor/handed-in.ts";
+import { needsYes } from "../conductor/handed-in.ts";
 import { forRepo, ghPath } from "../gh.ts";
 import { askClaude } from "../review/claude.ts";
 import { copyBranch, tipOf } from "../review/clone.ts";
@@ -69,7 +69,7 @@ async function gather(problem: Problem, { earlier }: Around, deps: WriteDeps, ru
     return { clone, base, others: [], names: new Map<string, number | string>() };
   }
   // A part its agent left for the user is on its own ticket, and still not done by it.
-  const own = problem.said.title.startsWith(NEEDS_YES) ? `#${problem.number}` : null;
+  const own = needsYes(problem.said.title) ? `#${problem.number}` : null;
   const tickets = (await openTickets(deps, run)).filter(({ name }) => name !== own);
   const problems = earlier.map(({ said }, i) => ({
     ...{ name: `P${i + 1}`, title: said.title, text: plain(said.body) },

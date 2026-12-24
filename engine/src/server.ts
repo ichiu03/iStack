@@ -52,7 +52,7 @@ import { liveReads } from "./conductor/live-reads.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
 import { readPage } from "./conductor/page.ts";
 import { noteHead } from "./conductor/pr-waits.ts";
-import { evidence } from "./conductor/reviews.ts";
+import { evidence, settlePr } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
@@ -409,6 +409,10 @@ const postTaste = decision(async (store, key, { attempt, place, choice }, option
     // Said beside the answers from now on; what GitHub can't say now, the review watch does.
     if (view) await noteHead(store, options.gh, key, view.headRefOid).catch(() => {});
     return pickTaste(store, key, pick, clock(options)) satisfies TasteAnswer;
+  }
+  // First, or a pick that waits for its run would start the finished work over.
+  if (!over && pr) {
+    store.transaction(() => settlePr(store, key, { pr, merged: true }, clock(options)));
   }
   const { one, draft } = draftedTaste(store, key, pick);
   const alfred = await alfredOf(options).draft(draft);

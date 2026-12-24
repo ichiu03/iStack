@@ -6,6 +6,7 @@ import { lines } from "../review/markdown.ts";
 import { words } from "../review/prose.ts";
 import { handedText, inRepo } from "./handed-in.ts";
 import { noPaths } from "./review-words.ts";
+import { findSecret } from "./secrets.ts";
 
 /** The most paragraphs of one part that are kept, and the length each is cut to. */
 const MOST = 40;
@@ -143,4 +144,22 @@ export function planWords(text: string, clone: string): PlanWords | null {
     ...{ changes: said(parts.changes), breaks: said(parts.breaks), proof: said(parts.proof) },
     ...(!(all && fits && !HIDES.test(text)) && { whole: handedText(text, clone, WHOLE) }),
   };
+}
+
+/** What a plan's file holds for the user, or why it is no plan they can okay. */
+export function readPlan(
+  text: string | null,
+  clone: string,
+): { words: PlanWords | null; why?: string } {
+  const words = text === null ? null : planWords(text, clone);
+  // Also as the user would read it: markup can break a key up.
+  const secret =
+    findSecret(text ?? "") ??
+    findSecret(
+      Object.values(words ?? {})
+        .flat()
+        .join("\n"),
+    );
+  if (secret) return { words: null, why: `its plan holds what looks like a secret: ${secret}` };
+  return { words };
 }

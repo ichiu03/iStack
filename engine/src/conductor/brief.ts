@@ -179,7 +179,8 @@ part of the ticket needs one, that is no reason to stop, whatever AGENTS.md says
   to be done from it alone, on a yes. For a test, its path and what it should expect instead. For the
   others, with a line \`**Door:** one-way: <what can't be undone>\`. No other line of it may start with
   \`## \`, and a path outside the repo is hidden from the user, so say in words what it is.
-- In the PR, say what you left out and how it would be done, and mark its criterion inconclusive: it waits for the user's yes.
+- In the PR, say what you left out and how it would be done, and mark its criterion inconclusive, in these words:
+  \`Inconclusive: it waits for the user's yes\`.
 
 Code that does one of these later, once merged or used: leave it out the same way if the rest stands
 without it. If it is what the ticket is for, build it, never run it on anything real, and write
