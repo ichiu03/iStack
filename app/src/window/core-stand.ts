@@ -178,12 +178,23 @@ function spentSoFar(run: BoardRun | null, now: number): string | null {
   return `${time}, ${dollars(run.attempt.usd)} so far`;
 }
 
+/** The minutes without a word after which a run may be stuck. */
+const QUIET = 10;
+
+/** That nothing was heard from a run for a while; null when it was. Nothing is stopped for it. */
+function quiet(run: BoardRun | null, now: number): string | null {
+  const minutes = Math.floor((now - Date.parse(run?.last_word ?? "")) / 60_000);
+  return minutes >= QUIET ? `No word from it for ${minutes} minutes` : null;
+}
+
 function running(ticket: BoardTicket, state: State, now: number): Said {
   const { run } = ticket;
-  const latest = latestLine(state, run);
+  const last = latestLine(state, run);
+  const silent = quiet(run, now);
+  const latest = silent ? `${silent}. The last: ${last}` : last;
   const stopping = state.busy.has(idOf(ticket)); // the one write there is on it
   const spent = spentSoFar(run, now);
-  return said(latest, {
+  return said(silent ?? last, {
     tone: "live",
     latest,
     spent,

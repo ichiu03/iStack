@@ -2,6 +2,7 @@
 // what the test's shell script says; for how runs end and what is kept of them. GitHub is the runs'
 // fake (worker-fake.ts), which a test can make fail. Nothing here is in another process but `claude`.
 import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Attempt, BoardTicket } from "../engine/src/api.ts";
@@ -26,6 +27,10 @@ export const HANGS = `echo $$ > "$here/hanging"\nexec sleep 1000\n`;
 /** Shell that commits everything as the worker. */
 export const COMMITS =
   "git add . && git -c user.name=w -c user.email=w@example.com commit -qm 'Its work'\n";
+/** Shell that leaves half its work committed and the rest not. */
+export const WORK = `echo half > committed.txt\n${COMMITS}echo rest > uncommitted.txt\n`;
+/** Shell that ends as a run past its dollar budget, by Claude Code's own count. */
+export const OUT_OF_MONEY = `${ends({ subtype: "error_max_budget_usd", is_error: true })}exit 1\n`;
 /** Shell that asks for a PR. */
 export const ASKS = `echo 'Its title' > "$box/pr-title.txt"\necho 'Its body' > "$box/pr-body.md"\n`;
 
@@ -110,6 +115,13 @@ ${script}`;
     /** The files of an attempt's saved work, by `git ls-tree`. */
     saved: (attempt = 1) =>
       git(mirror, "ls-tree", "-r", "--name-only", `refs/istack/saved/7-${attempt}`).split("\n"),
+    /** Merges a change of `path` into the default branch on GitHub. */
+    merges(path: string, text: string) {
+      writeFileSync(join(w.checkout, path), text);
+      git(w.checkout, "add", ".");
+      git(w.checkout, "commit", "-qm", `Change ${path}`);
+      git(w.checkout, "push", "-q", "origin", "main");
+    },
     brief: () => readFile(file("brief.md"), "utf8"),
     async close() {
       await runner.stopAll();

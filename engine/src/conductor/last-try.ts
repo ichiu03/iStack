@@ -19,6 +19,7 @@ const MEANS: [RegExp, string][] = [
   [/^past its dollar budget/, "It cost more than it may"],
   [/^cut short by a usage limit/, "Your Claude plan's limit was reached while it was working"],
   [/^cut short by a refused login/, "Claude Code isn't signed in on this Mac"],
+  [/^claude crashed /, "Claude Code crashed while it was working"],
   [/^cut short by /, "Claude couldn't be reached while it was working"],
   [/^(?:claude exited with|the run ended in an error) /, ERROR],
   [
@@ -91,13 +92,19 @@ const LOST: [RegExp, string][] = [
   [/, over \d+$/, "there is too much of it"],
 ];
 
+/** Some of its files are in a folder that is never saved (commitRest). */
+const LEFT = /^left out /;
+
 /** What became of the work of a run that handed in no PR, in a sentence; empty when it had none. */
 function savedWords(work: Saved | undefined): string {
   if (!work) return "";
   const why = LOST.find(([pattern]) => pattern.test(work.lost ?? ""))?.[1];
   const lost = `couldn't be saved: ${why ?? "iStack couldn't read it safely"}`;
   if (!work.saved) return `What it had done ${lost}.`;
+  if (LEFT.test(work.lost ?? ""))
+    return "What it had done is saved for the next try, but for a folder iStack never saves.";
   if (work.lost) return `What it had committed is saved for the next try. The rest ${lost}.`;
+  if (!work.further) return "It left nothing new to save.";
   return "What it had done is saved for the next try.";
 }
 
@@ -127,7 +134,7 @@ export function lastTry(store: TicketStore, ticket: RoutedTicket): { last_try?: 
   return {
     last_try: {
       ...{ outcome, failures, why, usd, log },
-      ...(work?.saved && { saved: true as const }),
+      ...(work?.further && { saved: true as const }),
       ...(changed && { changed: true as const }),
     },
   };

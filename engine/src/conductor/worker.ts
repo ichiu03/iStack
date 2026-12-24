@@ -73,12 +73,16 @@ export interface WorkerDeps {
 export interface SavedWork {
   attempt: number;
   why: string;
+  /** The branch this run starts from has moved on since that work began (its adapter says so). */
+  moved?: boolean;
 }
 
 /** What became of the work of a run that handed in no PR: the commit it is saved as, and why any of it isn't. */
 export interface Saved {
   saved: string | null;
   lost: string | null;
+  /** What is saved is neither what the run started from nor what a run of the ticket saved before. */
+  further: boolean;
 }
 
 /** What a run said besides its PR, in its own words; null for what it didn't say. */
@@ -104,9 +108,10 @@ export interface WorkerOutcome {
   failure?: string;
   /**
    * What ended it, when that wasn't its own doing: something `outside` it (the model's API, the
-   * plan's limit), or its `budget`, when the agent stops itself there before the Runner does.
+   * plan's limit), its `budget`, when the agent stops itself there before the Runner does, or a
+   * `crash` of the agent's own process.
    */
-  cause?: "outside" | "budget";
+  cause?: "outside" | "budget" | "crash";
   /** Each action it was denied, once, in words. */
   denied: string[];
 }

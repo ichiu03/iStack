@@ -363,13 +363,14 @@ export interface EvidencePage {
 
 /**
  * How a run ended: still `running`; `pr` (it asked for a PR, which the engine opened); `failed`
- * (it ended without one, or with an error); `killed` (past its hard time or dollar budget);
+ * (it ended without one, or with an error); `killed` (past its hard time or dollar budget, or its
+ * agent crashed);
  * `orphaned` (the engine stopped or restarted mid-run); `unstarted` (claude never ran: no
  * clone, no `claude`); `superseded` (a fix run whose PR was merged, closed or pushed to while it
  * ran, so nothing of it was pushed); `stopped` (by the user); `ticket_problem` (it handed in why the
  * ticket is wrong, unclear or impossible, in `reason`, so the ticket is with the user); `outside`
  * (the network, GitHub or Claude's API ended it or kept its work from being handed in). Only `failed`,
- * and `killed` with no work saved, count toward `max_failed_attempts`.
+ * and `killed` with no new work saved, count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = [
   "running",
@@ -399,7 +400,7 @@ export interface LastTry {
    * `ticket_problem` are here too: what is wrong with the ticket.
    */
   why: string;
-  /** What it had done is saved for the next try; else left out. */
+  /** It left new work, which is saved for the next try; else left out. */
   saved?: true;
   /** Its `ticket_problem` was about the issue as it was: the issue has changed since; else left out. */
   changed?: true;
@@ -568,6 +569,8 @@ export const modelName = (id: string): string => plainName(id.replace(/^claude-(
 export interface BoardRun extends Pick<RunView, "attempt" | "log_tail" | "review" | "review_wait"> {
   /** The attempt's model, in plain words. */
   model: string;
+  /** When its log last got a line, for one running: how long nothing was heard from it. */
+  last_word?: string;
   /**
    * CI's result on the PR's head, kept while automatic reviews are off; else null. A `ready`
    * ticket with no `review` is one nobody reviewed, and its CI may have failed.

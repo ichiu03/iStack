@@ -1,6 +1,7 @@
 // What a worker hands in besides its PR, as the engine keeps it: why its ticket can't be done, and the
 // other problems it spotted. Untrusted text that the user reads and that may become a public issue, so
 // plain, length capped, with no path of this Mac and nothing that looks like a secret.
+import { homedir } from "node:os";
 import { BLOCK, plain } from "../review/plain.ts";
 import { noPaths } from "./review-words.ts";
 import { findSecret } from "./secrets.ts";
@@ -14,11 +15,25 @@ export interface Draft {
 /** The most of a run's list that is kept. */
 export const MOST_DRAFTS = 50;
 
+/** `text` with `~` for the home folder, whose name can hold a space, where noPaths ends a path. */
+function noHome(text: string): string {
+  const home = homedir();
+  if (home.length < 2) return text;
+  const here = new RegExp(`${home.replace(/[^\w/]/g, "\\$&")}(?![\\w-])`, "g");
+  return text.replace(here, "~");
+}
+
 /** `text` for the user; `clone` is the run's folder, so a file in it keeps its path in the repo. */
 export function handedText(text: string, clone: string, max = BLOCK): string {
   const secret = findSecret(text);
   if (secret) return `(left out: it holds what looks like ${secret})`;
-  return noPaths(plain(text.replaceAll(`${clone}/`, ""), max, true)).trim();
+  return noPaths(plain(noHome(text.replaceAll(`${clone}/`, "")), max, true)).trim();
+}
+
+/** Why a ticket can't be done, as its worker says it; a fixed sentence when that holds no word. */
+export function problemText(text: string, clone: string): string {
+  const said = handedText(text, clone);
+  return /[\p{L}\p{N}]/u.test(said) ? said : "It didn't say what is wrong.";
 }
 
 /**

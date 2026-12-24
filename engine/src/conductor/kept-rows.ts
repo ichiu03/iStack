@@ -16,6 +16,7 @@ export const KEPT_TABLES = `CREATE TABLE IF NOT EXISTS saved_work (
     attempt INTEGER NOT NULL,
     saved TEXT,
     lost TEXT,
+    further INTEGER NOT NULL,
     PRIMARY KEY (repo, number, attempt),
     FOREIGN KEY (repo, number, attempt) REFERENCES attempts (repo, number, attempt)
   ) STRICT;
@@ -40,7 +41,7 @@ export interface KeptStore {
   keepSaved(run: RunKey, saved: Saved): void;
   /** What became of a run's work; undefined when it had none, or handed it in. */
   savedBy(run: RunKey): Saved | undefined;
-  /** The last run of the ticket whose work is saved, unless a later one handed in its PR. */
+  /** The last run of the ticket that saved work of its own, unless a later one handed in its PR. */
   lastSaved(repo: string, number: number): number | undefined;
   keepSpotted(run: RunKey, drafts: readonly Draft[]): void;
   /** Every problem the repo's runs spotted, by ticket and run, in the order each listed them. */
@@ -52,14 +53,14 @@ export function keptStore(db: DatabaseSync): KeptStore {
   const key = ({ repo, number, attempt }: RunKey) => ({ repo, number, attempt });
   const ticket = "repo = :repo AND number = :number";
   const keep = db.prepare(
-    `INSERT OR REPLACE INTO saved_work (repo, number, attempt, saved, lost)
-      VALUES (:repo, :number, :attempt, :saved, :lost)`,
+    `INSERT OR REPLACE INTO saved_work (repo, number, attempt, saved, lost, further)
+      VALUES (:repo, :number, :attempt, :saved, :lost, :further)`,
   );
   const one = db.prepare(
-    `SELECT saved, lost FROM saved_work WHERE ${ticket} AND attempt = :attempt`,
+    `SELECT saved, lost, further FROM saved_work WHERE ${ticket} AND attempt = :attempt`,
   );
   const last = db.prepare(
-    `SELECT attempt FROM saved_work WHERE ${ticket} AND saved IS NOT NULL AND attempt >
+    `SELECT attempt FROM saved_work WHERE ${ticket} AND further = 1 AND attempt >
       (SELECT coalesce(max(attempt), 0) FROM attempts WHERE ${ticket} AND outcome = 'pr')
       ORDER BY attempt DESC LIMIT 1`,
   );
@@ -69,8 +70,12 @@ export function keptStore(db: DatabaseSync): KeptStore {
   );
   const all = db.prepare("SELECT * FROM spotted WHERE repo = :repo ORDER BY number, attempt, n");
   return {
-    keepSaved: (run, { saved, lost }) => keep.run({ ...key(run), saved, lost }),
-    savedBy: (run) => one.get(key(run)) as Saved | undefined,
+    keepSaved: (run, { saved, lost, further }) =>
+      keep.run({ ...key(run), saved, lost, further: further ? 1 : 0 }),
+    savedBy(run) {
+      const row = one.get(key(run)) as (Omit<Saved, "further"> & { further: number }) | undefined;
+      return row && { ...row, further: row.further === 1 };
+    },
     lastSaved: (repo, number) =>
       (last.get({ repo, number }) as { attempt: number } | undefined)?.attempt,
     keepSpotted(run, drafts) {

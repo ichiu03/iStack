@@ -136,15 +136,15 @@ export const MIGRATIONS = [
 
 /**
  * The outcomes that count as a failed attempt: a finished try that failed, and one out of time or
- * money with nothing to show (FAILED). Not `orphaned` (the engine stopped, not the run), `unstarted`
+ * money, or whose agent crashed, with nothing new to show (FAILED). Not `orphaned` (the engine stopped, not the run), `unstarted`
  * (claude never ran), `stopped` (the user did), `outside` (the network, GitHub or Claude's API did) nor
  * `ticket_problem` (the ticket is at fault).
  */
 export const FAILURES: readonly RunOutcome[] = ["failed", "killed"];
 
-/** Whether an attempts row counts as failed: one in FAILURES, but not a `killed` one whose work is saved. */
+/** Whether an attempts row counts as failed: one in FAILURES, but not a `killed` one that saved new work. */
 const FAILED = `outcome IN (${FAILURES.map((one) => `'${one}'`).join(", ")}) AND NOT (
-  outcome = 'killed' AND EXISTS (SELECT 1 FROM saved_work AS kept WHERE kept.saved IS NOT NULL
+  outcome = 'killed' AND EXISTS (SELECT 1 FROM saved_work AS kept WHERE kept.further = 1
     AND kept.repo = attempts.repo AND kept.number = attempts.number
     AND kept.attempt = attempts.attempt))`;
 

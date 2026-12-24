@@ -76,10 +76,15 @@ const askForPush = (pr: number, body: string) =>
   write PR #${pr}'s whole updated body to \`${body}\`. Once you finish, the engine pushes your commits
   to the same PR and updates its body from that file.`;
 
-const useSaved = ({ attempt, why }: SavedWork) =>
+const TAKE = `\`git restore --source=${SAVED_TAG} -- <path>\` takes a file from it.`;
+/** For work begun before what the branch now holds: its whole files would undo what came since. */
+const REDO = `Its files are older than this branch, which has moved on since: make only the changes that
+  diff shows, by hand, and never take a whole file from the tag, for that would undo what was merged since.`;
+
+const useSaved = ({ attempt, why, moved }: SavedWork) =>
   `- Attempt ${attempt} on this ticket left work it never handed in. ${why} It is the tag
-  \`${SAVED_TAG}\`: \`git diff HEAD...${SAVED_TAG}\` shows it, \`git restore --source=${SAVED_TAG} -- <path>\`
-  takes a file from it. Keep what is right, check it as your own, and leave the rest.
+  \`${SAVED_TAG}\`: \`git diff HEAD...${SAVED_TAG}\` shows it.
+  ${moved ? REDO : TAKE} Keep what is right, check it as your own, and leave the rest.
 `;
 
 export function buildBrief(input: BriefInput): string {

@@ -13,7 +13,7 @@ import type { PriceTable } from "../ledger/prices.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
 import type { Owner } from "./dispatch.ts";
-import { type Draft, handedText, MOST_DRAFTS, readDrafts } from "./handed-in.ts";
+import { type Draft, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
 import { plainWhy } from "./last-try.ts";
 import { isOutside } from "./outside.ts";
@@ -467,7 +467,7 @@ export class Runner {
     const { worktree } = live.attempt;
     const { problem = null, drafts = null } = (await live.work?.said?.()) ?? {};
     if (problem !== null) {
-      live.problem = handedText(problem, worktree);
+      live.problem = problemText(problem, worktree);
       this.#write(live, "it says the ticket has a problem");
     }
     const listed = drafts === null ? [] : readDrafts(drafts, worktree);
@@ -483,7 +483,7 @@ export class Runner {
     const { attempt, work } = live;
     const saved = await Promise.resolve(work?.save?.()).then(
       (one) => one ?? null,
-      (error): Saved => ({ saved: null, lost: message(error) }),
+      (error): Saved => ({ saved: null, lost: message(error), further: false }),
     );
     if (saved?.saved) {
       const mirror = mirrorOf(this.deps.isolation, attempt.repo);
@@ -675,7 +675,7 @@ function savedFor(store: TicketStore, { repo, number }: TicketKey): SavedWork | 
 }
 
 /** The outcome of a run that didn't end well, by what caused that (WorkerOutcome). */
-const CAUSED = { own: "failed", outside: "outside", budget: "killed" } as const;
+const CAUSED = { own: "failed", outside: "outside", budget: "killed", crash: "killed" } as const;
 
 /** How a run that ended well by itself, but has no PR, ended. */
 function noPr({ attempt, prError, outside, drafts }: Live, why: (main: string) => string | null) {

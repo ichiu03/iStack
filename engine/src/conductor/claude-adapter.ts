@@ -407,7 +407,7 @@ class ClaudeRun implements WorkerRun {
     const { repo, number } = attempt;
     const from = { repo, number, attempt: saved.attempt };
     return bringSaved(clone, from, toolEnv(deps.env)).then(
-      () => saved,
+      (moved) => ({ ...saved, moved }),
       (error) => {
         log(`couldn't get attempt ${saved.attempt}'s saved work: ${message(error)}`);
         return undefined;
@@ -524,6 +524,9 @@ class ClaudeRun implements WorkerRun {
       return { failure: `the run ended in an error (${result.subtype})`, denied };
     }
     const exit = this.#exit;
+    if (exit?.signal && !result && !this.#tree) {
+      return { failure: `claude crashed (${exit.signal})`, cause: "crash", denied };
+    }
     if (exit && exit.code !== 0) {
       return { failure: `claude exited with ${exit.code ?? exit.signal}`, denied };
     }

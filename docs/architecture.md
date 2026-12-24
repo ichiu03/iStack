@@ -198,7 +198,7 @@ process calls the engine.
     needs its sentence. Only a `ticket_problem` shows the agent's own words, for they are what the user
     must answer: the window marks it "Ticket problem" and offers "Say what to change" in place of "Try
     again", until the issue's body changes (`changed`). `why` also says what became of the run's work,
-    and `saved` that some is kept for the next try. A denied action is given as why only of a run that ended by itself without
+    and `saved` that new work is kept for the next try. A denied action is given as why only of a run that ended by itself without
     asking for its PR; one that crashed "ended with an error".
   - Errors reach the window as sentences: a gh command that failed goes through `errorWords`
     (`gh-words.ts`) in the 500 answer and on a start that is retried, and an engine that doesn't
@@ -684,7 +684,7 @@ process calls the engine.
   `unstarted`, `stopped`, `superseded`, `ticket_problem` or `outside`), `fix_pr` (migration 6: the PR a fix run continues), `reason`, `pr`, `usd` (live while it runs, then final), and `counted` (0 once the
   ticket is requeued, so its failures start again from zero).
 - `saved_work` and `spotted` (`kept-rows.ts`, made when missing), keyed by the attempt: whether the
-  work of a run that handed in no PR is saved, and why some of it isn't; and the other problems a run
+  work of a run that handed in no PR is saved, why some of it isn't, and whether it is `further` than what the run started from; and the other problems a run
   listed (`title`, `body`), for draft tickets. Nothing shows `spotted` yet.
 - `bodies` (migration 5), one per ticket: its issue body's sha256 `hash` and `excerpt` as last
   synced, and the hash the user `approved`. Migration 6 adds `text` and `approved_text`, the bodies
@@ -916,16 +916,22 @@ process calls the engine.
   Branches and saved work are left for the user to remove.
 - Saved work (`saveWork`, `isolation.ts`): before the clone of a run that handed in no PR goes, however
   it ended, what it had done is kept in the mirror as `refs/istack/saved/<n>-<attempt>`: its commits, by
-  the same `harvest` as a push, and on top one commit of its uncommitted files. That one is made with
-  the mirror's git folder and an index of the engine's own (`commitRest`), so no config, hook or filter
-  of the clone runs. It leaves out ignored files, `node_modules` and repositories inside the clone, and
-  isn't made when a file has a second link (it could be one the worker may not read) or the branch has
-  a submodule. Both pass `checkIncoming`, its secret scan and limits included, before the ref is set;
-  when the uncommitted part fails, the commits alone are saved, and when they fail, nothing is. The
-  user is told which. Nothing of it leaves this machine.
-  - The ticket's next run gets the last such work since its last PR as the tag `saved-work`
-    (`bringSaved`), and its brief says how the run before ended and how to look at it. It starts from the default
-    branch all the same. The user can fetch the ref too: the run's log has the command.
+  the same `harvest` as a push, and on top one commit of its uncommitted files (`commitRest`).
+  - All of it is read and checked in a throwaway repo inside the mirror (`quarantine`), which reads the
+    mirror's objects and writes only its own, and is deleted after. So the mirror never holds what is
+    refused, and no config, hook or filter of the clone runs.
+  - The uncommitted part leaves out ignored files, `node_modules` and repositories inside the clone (the
+    user is told when those hold files of the branch). It isn't made when a file has a second link (it
+    could be one the worker may not read), the branch has a submodule, or the files are over 20 MB,
+    measured before git reads them. Both parts pass `checkIncoming`, its secret scan included, before
+    the ref is set; when the uncommitted part fails, the commits alone are saved, and when they fail,
+    nothing is. The user is told which. Nothing of it leaves this machine.
+  - It is `further` when its files are neither those the run started from nor those any run of the ticket
+    saved before. Only then does it keep a run from being a failed try, so one that stands still counts.
+  - The ticket's next run gets the last such work that was `further`, since its last PR, as the tag
+    `saved-work` (`bringSaved`), and its brief says how the run before ended and how to look at it. It
+    starts from the default branch all the same. When that has moved on since, the brief says to make only
+    the changes `git diff HEAD...saved-work` shows, for the tag's whole files would undo what was merged. The user can fetch the ref too: the run's log has the command.
   - A run whose engine died isn't saved: the engine that takes it over can't tell whether the clone's git
     folder is still the one that was made.
 - PR bodies: the brief (`BUILDER_RULES`) asks for the template's sections plus `## Evidence`, a before
@@ -1039,6 +1045,9 @@ process calls the engine.
   claude's whole process tree by parent pid first (Claude Code starts each Bash command in a
   process group of its own, so the group alone misses them), sends each process and group
   SIGTERM, then SIGKILL after 10 s.
+- A quiet run: the board says when a running ticket's log last got a line (`last_word`), and after 10
+  minutes without one the window says so in place of the latest line ("No word from it for 12
+  minutes"). A long command looks the same, so nothing is stopped for it.
 - The user's Stop (`POST /conductor/stop`, `RunConductor.stopRun`) ends a run the same way, and
   answers once its end is recorded: outcome `stopped`, which isn't a failure, with what it cost.
   Nothing is pushed and the ticket waits for a yes again, or goes to `needs_user` when no agent can
@@ -1053,11 +1062,11 @@ process calls the engine.
   the user; `unstarted` (it couldn't start: GitHub unreachable, no `claude`); `ticket_problem` (its
   agent says the ticket can't be done, its reason the agent's words), which sends the ticket
   straight to `needs_user` with the label below; `killed` (past its budget, by the engine's count or by Claude
-  Code's) or `orphaned`; `outside` (Claude's API cut it short, by its result event; or the network or
+  Code's, or its `claude` died of a signal the engine didn't send, with no result) or `orphaned`; `outside` (Claude's API cut it short, by its result event; or the network or
   GitHub failed a call of the engine's own, `isOutside`, never by what a worker wrote); `failed` (non-zero exit,
   an error result, no PR asked for, or GitHub refused the PR), its reason naming any denied action.
   A failed try, the only kind that counts toward `max_failed_attempts`, is a `failed` run, or a
-  `killed` one with no work saved (`FAILED` in `store.ts`). The ticket reroutes to
+  `killed` one with no new work saved (`FAILED` in `store.ts`). The ticket reroutes to
   `awaiting_approval` for the user to approve again, at effort high only after a counted
   failure; the attempt that reaches `max_failed_attempts` sends it to `needs_user` with no
   agent, and the engine labels the issue `status:needs-user` (`gh issue edit --add-label`; a

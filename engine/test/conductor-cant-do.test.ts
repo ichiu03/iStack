@@ -12,6 +12,7 @@ import {
   ends,
   HANGS,
   KEY,
+  WORK,
 } from "../../test-support/cant-do-world.ts";
 
 let x: CantDoWorld;
@@ -25,7 +26,6 @@ const TOKEN = `ghp_${"a".repeat(36)}`;
 const problem = (why: string) => `cat > "$box/ticket-problem.md" <<'EOF'\n${why}\nEOF\n`;
 /** Shell that hands in this list of other problems. */
 const drafts = (list: string) => `cat > "$box/drafts.md" <<'EOF'\n${list}\nEOF\n`;
-const WORK = `echo half > committed.txt\n${COMMITS}echo rest > uncommitted.txt\n`;
 
 /** Runs the ticket with `script`, which hangs at its end, until its time is up. */
 async function outOfTime(script: string) {
