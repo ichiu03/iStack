@@ -5,7 +5,8 @@ the agents' names. Every change is saved at once and is still there after a rest
 
 ## Sub-features
 - `look` changes the whole window at once and keeps the open ticket.
-- `switches` turns voice mode, merging by itself, the daily money limit and each agent on or off.
+- `switches` turns voice mode, merging by itself, the daily money limit, testing the final check and each
+  agent on or off.
 - `names` adds and removes agents' names, and puts the first ones back.
 - `sync` asks GitHub for tickets now.
 
@@ -25,6 +26,9 @@ Preconditions:
 - **The daily money limit.** `see panel:settings "not a charge"`,
   `attr settings-toggle:daily_limit aria-checked true`, `click settings-toggle:daily_limit`,
   `attr settings-toggle:daily_limit aria-checked false`. `settings` says `daily_limit=off`.
+- **Testing the final check.** `see panel:settings "wrong on purpose"`,
+  `attr settings-toggle:planted aria-checked true`, `click settings-toggle:planted`,
+  `attr settings-toggle:planted aria-checked false`. `settings` says `planted=off`.
 - **A name.** `type settings-name-input "Zelda"`, `press Enter`, `see settings-name:Zelda`. Then
   `click settings-name-remove:Zelda`, `gone settings-name:Zelda`.
 - **A bad name.** `long settings-name-input 300`, `press Enter`, `see settings-names-error`. It says how

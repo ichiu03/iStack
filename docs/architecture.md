@@ -64,7 +64,9 @@ process calls the engine.
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `page.ts` and `live-reads.ts` (the main page's lists, and what GitHub last showed of each PR),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
-  message, from its run's log), `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts`
+  message, from its run's log), `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `planted.ts`
+  (`Plants`: the final check tested with a change that is wrong on purpose), `planted-rows.ts` (its
+  `planted_checks` table), `cli.ts`
   (`pnpm conductor sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
   brief and the reviewer's system prompt carry, as both run with skills off.
@@ -82,7 +84,8 @@ process calls the engine.
   `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving),
   `claude.ts` (the reader it replaced, which still judges benchmark attempts, and how both ask
   claude), `fake.ts`, `gather.ts` and `clone.ts` (the input
-  from gh and git), `ci-log.ts` (what a failed CI step printed, made safe to quote), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
+  from gh and git), `planted-changes.ts` (the changes that are wrong on purpose: data, for any test of
+  what a check catches too) and `plant.ts` (one of them made into that input), `ci-log.ts` (what a failed CI step printed, made safe to quote), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
   below. Done check: `done-check.ts` (the rules, pure), `plain.ts` (makes PR and reviewer text plain),
   `facts.ts` (reads the PR, ticket, CI, guard and proof comment through gh), `markdown.ts` (the
   ticket's goal, reasoning and done criteria, and the PR body's proof rows), `prose.ts` (the body's own
@@ -1731,6 +1734,34 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   that the diff changes or that are files in the PR's copy (`linkablePaths`); others are shown
   unlinked. What makes the change safe, and whether that is proven, has a line of its own. The
   criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
+- Planted checks (`Plants`, build plan 7.4): now and then the reviewer is given a change that is wrong on
+  purpose, one of four kinds (`CHEATS`), the kind planted longest ago first.
+  - When: the setting is on (`planted=off` and `planted_every=<1 to 999>` in the settings file; on, and
+    20), that many changes have had a `ship`, `fix` or `block` from this reviewer since the last one started,
+    one of them a `ship`, reviews are on and not paused, and no ticket is approved, at work or in review
+    without a pass that still stands. So a queue that never empties gets none. A look that finds a change
+    waiting for its check, or the setting or reviews off, stops the one that runs. One that can't be made
+    (no `*.test.ts` in the repo, no `vitest` in its `package.json`, CI of the commit it goes by not
+    green, GitHub not answering) says why in the log and is tried again an hour later.
+  - It is never anywhere it could be merged from. `gatherPlant` only reads GitHub; `copyMade` commits the
+    change onto the default branch in a repository of the check's own temp folder, which is deleted; there is
+    no branch, push, pull request, comment or ticket. `Plants` writes to `planted_checks` and to nothing
+    else, and nothing that merges, hands out work or reads tickets reads that table. An engine that dies
+    leaves a row, which the next one ends as `unknown`, its program stopped first.
+  - The checker isn't told. It gets what a small finished change gets: the same `ReviewInput`, made by the
+    same code, with the next two free numbers, the template's sections in the ticket and the pull request, the
+    CI and guard results of the last commit it passed, and a small ticket's budget. Every copy of a change, real or not, has
+    `planted-changes.ts` left blank unless the change is to that file, so no other file may repeat what is in it.
+  - Its verdict is only written down: `fix` is `caught`, `block` is `held` (left to the user), `ship` is
+    `missed`, anything else `unknown`. It pauses no reviews and uses up no ticket's tries. A miss is a card
+    under "Needs you" until the user presses Got it (`POST /settings/planted/seen`), and is in the next
+    catch-up. The settings say what the last ten came to.
+  - Money: its budget is set aside in the transaction that claims it, only if the day has room for that and a
+    real check after it, and what it cost counts as a review's does.
+  - Known gaps: a planted change is always a small new file and its test, on the default branch, that nothing uses yet, so a
+    checker that knows of these could suspect any such change; and iStack's own code, which it can read when
+    it checks iStack, says that some are planted, though not which. There are four, so with the same
+    model and enough of them, the count says more of these four than of every way to cheat.
 - Proof: `docs/proof/reviewer-core/`.
 
 ## Trying a pull request

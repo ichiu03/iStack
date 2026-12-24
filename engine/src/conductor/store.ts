@@ -25,6 +25,7 @@ import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
 import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
 import { ONE_WAYS_TABLE, type OneWayStore, oneWayStore } from "./one-way-rows.ts";
+import { PLANTED_TABLE, type PlantStore, plantStore } from "./planted-rows.ts";
 import {
   CI_TABLE,
   REVIEW_BASE,
@@ -268,6 +269,7 @@ export interface TicketStore
     KeptStore,
     ProblemStore,
     AgainStore,
+    PlantStore,
     CloudStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
@@ -419,6 +421,7 @@ function connect(file: string): DatabaseSync {
     db.exec(AGAIN_TABLES);
     db.exec(PROBLEM_TABLE);
     db.exec(CLOUD_TABLES);
+    db.exec(PLANTED_TABLE);
     return db;
   } catch (error) {
     db.close();
@@ -478,6 +481,7 @@ export function openStore(file: string): TicketStore {
     `SELECT coalesce(sum(spent), 0) AS spent, coalesce(sum(held), 0) AS held FROM (
       SELECT usd AS spent, iif(ended_at IS NULL, ${left}, 0) AS held, started_at FROM attempts
       UNION ALL SELECT usd - charge, charge, started_at FROM reviews
+      UNION ALL SELECT usd - charge, charge, started_at FROM planted_checks
       UNION ALL SELECT iif(ended_at IS NULL, 0, usd), iif(ended_at IS NULL, usd, 0), started_at
         FROM alfred_runs) WHERE started_at >= :since`,
   );
@@ -544,6 +548,7 @@ export function openStore(file: string): TicketStore {
     ...problemStore(db),
     ...agains,
     ...cloudStore(db),
+    ...plantStore(db),
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {
