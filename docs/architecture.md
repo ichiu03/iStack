@@ -1915,10 +1915,10 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   - Known limit: where others' work went in between, the files differ from the PR's, and one flaky failure
     can't be told from a real break. That undoes good work, whose ticket then goes back to its agent.
 - An undo is made, made again and merged only while main has failed ever since the merge (`everSince`, there
-  too): the required checks failed on each of the branch's own commits from the merge to the newest, read
-  from GitHub at every look. If they passed on one, as after a repair whose checks ended once more had been
-  pushed, or while the Mac slept, something newer is at fault: the merge stays, its undo is closed, its
-  ticket stays merged, and other merges stay held. A commit whose checks were cut short, still run or never
+  too): the required checks failed on each of the branch's own commits from the merge to the newest, both
+  included, read from GitHub at every look. If they passed on one, something newer is at fault: the merge
+  stays, its undo is closed, its ticket stays merged, and other merges stay held. That can be the merge
+  itself, its checks run again, or a repair whose checks ended once more had been pushed. A commit whose checks were cut short, still run or never
   ran shows neither, and so do more than 10 commits: the undo waits, and the window says which.
   - Known limit: a merge whose check failed for no reason of its own, with the change that really broke main as
     the very next commit, looks just the same: every commit since failed.

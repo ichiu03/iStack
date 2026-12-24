@@ -101,7 +101,10 @@ function prToWatch(store: TicketStore, { repo, number, state }: RoutedTicket): n
   return store.attempts(repo, number).findLast((one) => one.pr !== null)?.pr ?? null;
 }
 
-/** Moves a ticket whose PR was merged or closed, unless it stopped waiting on that PR. */
+/**
+ * Moves a ticket whose PR was merged or closed, unless it stopped waiting on that PR, or that merge was
+ * undone since: then its work isn't in, whatever GitHub says of the PR.
+ */
 export function settlePr(
   store: TicketStore,
   { repo, number }: TicketKey,
@@ -111,6 +114,7 @@ export function settlePr(
   const ticket = store.routedTicket(repo, number);
   if (!ticket || prToWatch(store, ticket) !== pr) return;
   if (!merged && ticket.state === "needs_user") return; // the user has it already
+  if (merged && store.undoneMerges({ repo, number }).some((one) => one.pr === pr)) return;
   toReview(store, ticket, now);
   if (merged) store.setState(repo, number, "merged", now);
   else toUser(store, ticket, `PR #${pr} was closed without merging`, now);

@@ -15,6 +15,7 @@ import { PR, switchReviews, TICKET } from "../../test-support/review-world.ts";
 import { type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
 import type { RoutedTicket } from "../src/api.ts";
+import { sendBack } from "../src/conductor/approval.ts";
 import { triesOf } from "../src/conductor/last-try.ts";
 import { routingInput } from "../src/conductor/route.ts";
 import { Runner } from "../src/conductor/run.ts";
@@ -126,6 +127,33 @@ describe("the ticket", FLOW, () => {
     await w.settle();
     const { merged, shipped } = await w.m.catchUp();
     expect([merged, shipped]).toEqual([[], []]);
+  });
+
+  it("stays with the user after a second break, or sent back, though GitHub says its pull request merged", async () => {
+    const w = await world();
+    const looksLater = async () => {
+      w.pass(10 * MINUTE);
+      await w.w.review();
+      return w.state();
+    };
+    await w.merge107();
+    await w.settle();
+    w.w.inStore((store) => {
+      store.setState(FAKE_REPO, TICKET, "awaiting_approval", w.m.now());
+      sendBack(store, w.w.key, w.m.now());
+    });
+    expect(await looksLater()).toBe("needs_user");
+    w.w.inStore((store) => {
+      store.setState(FAKE_REPO, TICKET, "awaiting_approval", w.m.now());
+      store.setState(FAKE_REPO, TICKET, "approved", w.m.now());
+    });
+    ranAgain(w);
+    w.merged(TICKET, { "again.txt": "x" }, "failure", { pr: 307 });
+    await w.settle();
+    expect([w.state(), await looksLater()]).toEqual(["needs_user", "needs_user"]);
+    const { waiting, merged } = await w.m.catchUp();
+    expect(waiting.map((one) => one.number)).toContain(TICKET);
+    expect(merged.map((one) => one.number)).not.toContain(TICKET);
   });
 
   it("goes to the user when what it did next breaks main too, and isn't tried again", async () => {

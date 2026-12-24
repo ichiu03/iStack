@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
 import { switchReviews } from "../../test-support/review-world.ts";
-import { type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
+import { type Check, type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
 import { mirrorOf, serial } from "../src/conductor/isolation.ts";
 
 const FLOW = { timeout: 60_000 };
@@ -116,6 +116,25 @@ describe("a merge whose checks failed is let go", FLOW, () => {
     u.github.main.set(commit, again);
     await u.look();
     expect([await u.held(), (await u.board()).main]).toEqual([null, undefined]);
+  });
+});
+
+describe("a merge blamed for a flake", FLOW, () => {
+  it.each<[Check, string]>([
+    ["success", "is let go: its undo is closed"],
+    ["running", "waits for them: its undo isn't merged"],
+    ["cancelled", "waits: its undo isn't merged"],
+  ])("whose own checks are run again to %s %s, though newer work fails", async (again) => {
+    const commit = await undoOpen();
+    u.github.main.set(commit, again);
+    u.onMain({ "newer.txt": "n" }, "failure");
+    u.github.onUndo = "success";
+    await u.settle();
+    expect(undo().state).toBe(again === "success" ? "CLOSED" : "OPEN");
+    expect([u.state(9), Object.keys(u.files())]).toEqual([
+      "merged",
+      expect.arrayContaining(["nine.txt", "newer.txt"]),
+    ]);
   });
 });
 
@@ -333,7 +352,7 @@ describe("the settings", FLOW, () => {
     await vi.waitFor(async () => {
       await u.look();
       expect(u.row(109)?.undo_head).toBeTruthy();
-    });
+    }, FLOW);
     // Other work on the mirror comes first; the user turns it off while that goes on.
     const { runner } = u.w;
     let free = () => {};
@@ -343,7 +362,8 @@ describe("the settings", FLOW, () => {
       });
     });
     const looks = u.look();
-    await vi.waitFor(() => expect(u.github.calls.at(-1)?.slice(0, 2)).toEqual(["pr", "list"]));
+    const last = () => u.github.calls.at(-1)?.slice(0, 2);
+    await vi.waitFor(() => expect(last()).toEqual(["pr", "list"]), FLOW);
     await u.m.set("off");
     free();
     await Promise.all([busy, looks]);

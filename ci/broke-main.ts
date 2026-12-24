@@ -210,7 +210,7 @@ export async function blame(
 const MOST_SINCE = 10;
 
 /**
- * What the branch's checks came to on its commits since a merge that failed them. `failed`: on every one, so
+ * What the branch's checks came to on a merge that failed them and its commits since. `failed`: on every one, so
  * the branch has failed ever since. `passed`: on one at least, so something newer broke it. `unknown`:
  * neither can be shown.
  */
@@ -235,8 +235,8 @@ function leftOpen(sha: string, { state, why, todo }: Checks): Since {
 
 /**
  * Whether the branch, now at `tip`, has failed its checks ever since `merge`, a commit of its own whose checks
- * failed. That is asked of each commit the branch itself had since. Only then may the merge be undone for it: once
- * they passed with the merge in, taking it out would leave in what broke the branch after that.
+ * failed. That is asked of each commit the branch itself had since, and of the merge again, as its checks may have
+ * been run again. Only then may the merge be undone for it: once they passed with the merge in, taking it out would leave in what broke the branch after that.
  */
 export async function everSince(
   get: Get,
@@ -245,18 +245,17 @@ export async function everSince(
   const rules = rulesOf(get, branch);
   let open: Since | null = null;
   let sha = tip;
-  for (let seen = 0; sha !== merge; seen++) {
-    if (seen === MOST_SINCE)
-      return { state: "unknown", why: `more than ${MOST_SINCE} commits came after it` };
+  for (let seen = 0; seen <= MOST_SINCE; seen++) {
     const [checks, commit] = await Promise.all([
       checksOn(get, { sha, branch, event: "push" }, rules),
       get<Commit>(`commits/${sha}`),
     ]);
     if (checks.state === "green") return { state: "passed", why: "" };
     if (checks.state !== "red") open ??= leftOpen(sha, checks);
+    if (sha === merge) return open ?? { state: "failed", why: "" };
     const [before] = commit.parents;
     if (!before) return { state: "unknown", why: "it isn't one of the branch's own commits" };
     sha = before.sha;
   }
-  return open ?? { state: "failed", why: "" };
+  return { state: "unknown", why: `more than ${MOST_SINCE} commits came after it` };
 }

@@ -1,10 +1,12 @@
 // Whether an undo is exact, with real git: it takes out one merge and nothing else, judged from the
 // engine's own mirror. GitHub is a local bare repo here.
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { undoneMerge } from "../../ci/exact-undo.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
 import { isOut, judgeUndo, makeUndo, pushUndo } from "../src/conductor/undo-git.ts";
+
+vi.setConfig({ testTimeout: 60_000 }); // real git, many times over
 
 let u: UndoWorld;
 beforeEach(async () => {

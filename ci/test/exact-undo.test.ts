@@ -8,6 +8,7 @@ import { tempDir } from "../../test-support/ledger-fixtures.ts";
 import type { GitHub } from "../proof-comment.ts";
 import { CONTEXT, runGuard, TRIGGER_WORKFLOW } from "../test-guard.ts";
 
+const FLOW = { timeout: 60_000 }; // real git, many times over
 const TEST = "engine/test/sum.test.ts";
 const SUM = "engine/src/sum.ts";
 const GAP = "\n".repeat(8);
@@ -150,7 +151,7 @@ beforeEach(async () => {
   git(["checkout", "-q", "-b", "undo", "main"]);
 });
 
-describe("the exact undo of a merge that broke the base branch", () => {
+describe("the exact undo of a merge that broke the base branch", FLOW, () => {
   it("needs no label, though it takes tests back", async () => {
     revert();
     expect(await judged()).toMatchObject(passes);
@@ -175,7 +176,7 @@ describe("the exact undo of a merge that broke the base branch", () => {
   });
 });
 
-describe("the label is needed as ever", () => {
+describe("the label is needed as ever", FLOW, () => {
   it.each<[string, () => void]>([
     ["it changes one more file", () => save({ "docs/a.md": "a\n" })],
     ["it keeps some of the merge", () => save({ [SUM]: `// top\n${GAP}a + b + 1\n` })],
