@@ -152,7 +152,19 @@ describe("the verdict rule", () => {
     ["block stands with nothing found", ["block", [], met], "block"],
     ["no verdict of its own, clean: ship", [null, [{ severity: "nit" }], met], "ship"],
     ["no verdict of its own, a blocker: fix", [null, [{ severity: "blocker" }], met], "fix"],
-    ["unproven criteria alone don't stop ship", ["ship", [], [{ status: "unproven" }]], "ship"],
+    ["an unproven criterion is the user's: block", ["ship", [], [{ status: "unproven" }]], "block"],
+    ["nor is it a reason to fix by itself", ["fix", [], [{ status: "unproven" }]], "block"],
+    [
+      "unproven, with an unmet one to fix: fix",
+      ["ship", [], [{ status: "unproven" }, ...unmet]],
+      "fix",
+    ],
+    [
+      "an unproven safety fact is the user's: block",
+      ["ship", [], met, { status: "unproven" }],
+      "block",
+    ],
+    ["a proven safety fact ships", [null, [], met, { status: "proven" }], "ship"],
   ];
   it.each(cases)("%s", (_name, args, verdict) => {
     expect(verdictByRule(...args)).toBe(verdict);
@@ -221,7 +233,8 @@ describe("runReview: CI", () => {
     expect(result.findings).toEqual([
       {
         ...{ file: null, line: null, severity: "blocker", title: "CI job check ended failure" },
-        ...{ body: "Failing steps: Test", category: "ci-failure" },
+        body: expect.stringMatching(/^Failing steps: Test\nIts log couldn't be fetched/),
+        category: "ci-failure",
       },
     ]);
     expectNothingJudged(result);

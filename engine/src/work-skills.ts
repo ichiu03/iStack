@@ -67,8 +67,9 @@ const BLAST_RADIUS = [
   "Look where search stops: the JSON an API returns, stored data, other readers of the same bytes,",
   "feature flags, teardown and timing, code a few calls away. A search that finds nothing is an",
   "answer; never make up a caller. The summary's third line is that fact with its file and line, or",
-  'says it is unproven. If it is unproven, also file a major "Spec: " finding naming the case you',
-  "couldn't rule out and what would prove it. Never drop that one for lack of proof.",
+  "says it is unproven. Record it in `safety` too: proven, with the line that shows it, or unproven,",
+  "with the case you couldn't rule out and what would prove it. Unproven is an honest answer: file no",
+  "finding for it and don't answer fix because of it, since iStack holds the PR for the user.",
 ];
 
 /**

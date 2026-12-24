@@ -41,23 +41,38 @@ function define(count: number, proven: number) {
 const reportSays = async () => (await m.catchUp()).waiting[0]?.why ?? "nothing";
 
 const PASSED = "Its checks and its review passed";
-const DONE = "the definition of done";
 
-it.each([
-  [1, 1, `${PASSED}.`, `${PASSED} when iStack last looked.`],
-  [1, 0, "but its definition of done isn't proven.", "wasn't proven when iStack last looked."],
-  [3, 2, `but 1 of 3 parts of ${DONE} isn't proven.`, "wasn't proven when iStack last looked."],
-  [3, 1, `but 2 of 3 parts of ${DONE} aren't proven.`, "weren't proven when iStack last looked."],
-])("of %i parts, %i proven, they say the same", FLOW, async (count, proven, now, last) => {
+it("of 1 parts, 1 proven, they say the same", FLOW, async () => {
   m = await mergeWorld();
-  define(count, proven);
+  define(1, 1);
   await m.w.review();
   const said = await reportSays();
-  expect(said).toContain(now);
+  expect(said).toContain(`${PASSED}.`);
   const ticket = await ticketSays(await m.w.evidence());
   expect(ticket).toBe(`Explain it. ${said}`); // the pull request's title first
   m.offline();
   const before = await reportSays();
-  expect(before).toContain(last);
+  expect(before).toContain(`${PASSED} when iStack last looked.`);
   expect(await ticketSays(null)).toBe(before);
 });
+
+it.each([
+  [1, 0, ["C1"]],
+  [3, 2, ["C3"]],
+  [3, 1, ["C2", "C3"]],
+])(
+  "of %i parts, %i proven, both stop it for the user and name the rest",
+  FLOW,
+  async (count, proven, open) => {
+    m = await mergeWorld();
+    define(count, proven);
+    await m.w.review();
+    const board = await m.w.board();
+    const [ticket] = board.tickets;
+    expect(ticket).toMatchObject({ category: "needs_yes", state: "needs_user" });
+    expect(await ticketSays(await m.w.evidence())).toBeNull(); // it isn't finished work
+    for (const said of [await reportSays(), ticket?.route?.reason ?? ""]) {
+      expect(said.match(/C\d is unproven/g)).toEqual(open.map((id) => `${id} is unproven`));
+    }
+  },
+);

@@ -178,7 +178,7 @@ function leadingIds(row: string): string[] {
 
 /**
  * The row marks its criterion inconclusive: the word anywhere in it, in any markup. A false
- * inconclusive only flags the PR; a missed one could let unclear proof count as proven.
+ * inconclusive only holds the PR for the user; a missed one could let unclear proof count as proven.
  */
 export const markedInconclusive = (row: string) => /inconclusive/i.test(row);
 
@@ -186,7 +186,7 @@ export const markedInconclusive = (row: string) => /inconclusive/i.test(row);
  * Each criterion's row: the rows that start with its number (`C2`) when any row starts with one,
  * else the row in the same place (the first row for C1). `byId` says which.
  */
-export function matchRows(criteria: Criterion[], rows: string[]) {
+export function matchRows(criteria: Pick<Criterion, "id">[], rows: string[]) {
   const named = leadingIds;
   const ids = new Set(criteria.map((c) => c.id));
   const byId = rows.some((row) => named(row).some((id) => ids.has(id)));

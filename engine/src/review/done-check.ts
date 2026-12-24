@@ -1,7 +1,7 @@
 // Layer 6's done check (docs/plans/reviewer-v1.md, section 4): plain code, no model. A PR is done,
 // ready for the user, only when on its head commit CI and `test-guard` pass, every done criterion
-// has proof or is shown as unproven, the review verdict (when there is one) is `ship` with no unmet
-// criterion, and CI's proof comment is for that commit. A guard failing only for want of the
+// is proven (unproven, inconclusive and unmet all stop it), the review verdict is `ship` with nothing
+// it couldn't prove, and CI's proof comment is for that commit. A guard failing only for want of the
 // user's `tests-approved` label still reaches the user, flagged. The verdict is read, never trusted
 // for CI, the guard or the proof: those come from GitHub's own records.
 
@@ -101,7 +101,7 @@ function proofComment({ comments, number, head, run }: PrFacts, link: Links) {
 }
 
 /** The step of `job` that runs `command`, as GitHub names unnamed steps ("Run pnpm test"). */
-const runs = (step: Step, command: string) =>
+export const runs = (step: Pick<Step, "name">, command: string) =>
   step.name === command ||
   step.name === `Run ${command}` ||
   (command.includes(" ") && step.name.endsWith(` ${command}`));
@@ -177,8 +177,10 @@ function proofFor(claim: string, facts: PrFacts, link: Links): Proof[] {
   ];
 }
 
-/** The status of a criterion with this claim and proof, and why, before the reviewer's word. */
-function judged(claim: string | null, proof: Proof[]): Pick<CriterionEvidence, "status" | "why"> {
+type Judged = Pick<CriterionEvidence, "status" | "why">;
+
+/** Why a criterion's row can't prove it, whatever else holds; null when it names proof to look at. */
+export function rowProblem(claim: string | null, namesProof: boolean): Judged | null {
   if (claim === null) {
     return {
       status: "unproven",
@@ -187,12 +189,27 @@ function judged(claim: string | null, proof: Proof[]): Pick<CriterionEvidence, "
   }
   if (markedInconclusive(claim))
     return { status: "inconclusive", why: "the PR marks it inconclusive" };
-  if (proof.length === 0) {
-    return { status: "unproven", why: "its row names no test file, CI step or screenshot" };
-  }
+  return namesProof
+    ? null
+    : { status: "unproven", why: "its row names no test file, CI step or screenshot" };
+}
+
+/** The status of a criterion with this claim and proof, and why, before the reviewer's word. */
+function judged(claim: string | null, proof: Proof[]): Judged {
+  const problem = rowProblem(claim, proof.length > 0);
+  if (problem) return problem;
   const failed = proof.find((one) => !one.ok);
   if (failed) return { status: "unproven", why: `${failed.name}: ${failed.note}` };
   return { status: "proven", why: "every proof its row names checks out" };
+}
+
+/** That status with the reviewer's word on it, which can only take proof away. */
+function withReview(own: Judged, review: ReviewResult["criteria"][number] | undefined): Judged {
+  const status = review?.status;
+  const takes = status === "unmet" || (status === "unproven" && own.status === "proven");
+  return takes
+    ? { status, why: `the reviewer marks it ${status}: ${plain(review?.why ?? "")}` }
+    : own;
 }
 
 function criterionEvidence(
@@ -205,10 +222,7 @@ function criterionEvidence(
   const proof = claim === null ? [] : proofFor(claim, facts, link);
   const review = verdict?.criteria.find((one) => one.id === criterion.id);
   const reviewLine = review ? plain(`${review.status}: ${review.why}`) : null;
-  const status =
-    review?.status === "unmet"
-      ? { status: "unmet" as const, why: `the reviewer marks it unmet: ${plain(review.why)}` }
-      : judged(claim, proof);
+  const status = withReview(judged(claim, proof), review);
   return {
     ...plainCriterion(criterion),
     ...status,
@@ -244,7 +258,11 @@ function verdictProblem(verdict: ReviewResult | string, head: string): string | 
   if (verdict.reviewedHead !== head) {
     return `the review verdict is stale: it judged ${short(verdict.reviewedHead)}, the head is ${short(head)}`;
   }
-  return verdict.verdict === "ship" ? null : `the review verdict is ${verdict.verdict}, not ship`;
+  if (verdict.verdict !== "ship") return `the review verdict is ${verdict.verdict}, not ship`;
+  const { safety } = verdict;
+  return safety?.status === "unproven"
+    ? `what makes it safe is unproven: ${plain(safety.why)}`
+    : null;
 }
 
 function gateProblems(ci: Gate, guard: Gate, comment: EvidencePage["proofComment"]): string[] {
@@ -278,16 +296,13 @@ export function doneCheck(
   const gateReasons = [
     ...gateProblems(ci, guard, comment),
     ...[ticketProblem(facts, criteria)].filter((one) => one !== null),
-    ...evidence.filter((c) => c.status === "unmet").map((c) => `${c.id} is unmet: ${c.why}`),
+    ...evidence.filter((c) => c.status !== "proven").map((c) => `${c.id} is ${c.status}: ${c.why}`),
   ];
   // Plan rule 4: a given verdict must be ship on the head, and with none the PR isn't done.
   const reviewReason = verdict === null ? NO_VERDICT : verdictProblem(verdict, head);
   const reasons = reviewReason === null ? gateReasons : [...gateReasons, reviewReason];
   const flags = [
     ...(guard.state === "needs-label" ? [`needs your test approval: ${guard.summary}`] : []),
-    ...evidence
-      .filter((c) => c.status === "unproven" || c.status === "inconclusive")
-      .map((c) => `${c.id} is ${c.status}: ${c.why}`),
     ...(criteria.length > 0 && rows.length > 0 && !byId
       ? [
           "the PR names no criterion numbers (C1, C2, …), so its rows were matched to criteria by order",
