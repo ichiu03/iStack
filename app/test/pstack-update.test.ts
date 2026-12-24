@@ -89,7 +89,7 @@ describe("a newer pstack with something odd in it", () => {
 });
 
 it("one that can't be used leaves nothing to choose: the user only puts it away", async () => {
-  const why = ["one of its agents asks for more than a model"];
+  const why = ["one of its agents asks for more than iStack lets it"];
   const { given, open, press, view } = await windowWith({ ...ODD, usable: false, why });
   await open();
   expect(view().notice).toMatchObject({ action: "Got it", other: null });

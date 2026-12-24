@@ -27,12 +27,26 @@ const NEEDED = [
 ];
 const LOG_TEMPLATE = "skills/show-me-your-work/references/decision-log-template.tsv";
 
-/** What a plugin's manifest and an agent's file may say. Anything else could load or allow something. */
+/**
+ * What a plugin's manifest and the heads of its agents' and skills' files may say. Anything else, such as `hooks`,
+ * `tools` or `allowed-tools`, could load or allow something.
+ */
 const MANIFEST = new Set([
   ...["$schema", "name", "version", "description", "author", "homepage", "repository"],
   ...["license", "keywords"],
 ]);
-const AGENT = new Set(["name", "description", "model", "is_background", "readonly", "color"]);
+const HEADS = new Map([
+  ["agent", new Set(["name", "description", "model", "is_background", "readonly", "color"])],
+  [
+    "skill",
+    new Set([
+      ...["name", "description", "disable-model-invocation", "icon", "color", "paths", "license"],
+      ...["version", "argument-hint"],
+    ]),
+  ],
+]);
+/** A command in a skill's text that Claude Code runs as it loads the skill. */
+const COMMAND = /(?:^|\s)!`[^`\n]+`|^\s*```+!/m;
 /** Where a plugin keeps what Claude Code runs or loads by itself. */
 const RUNS =
   /^(?:hooks|commands|monitors|bin|output-styles|themes)\/|(?:^|\/)(?:\.mcp|\.lsp|hooks|settings[\w.]*)\.json$/;
@@ -130,11 +144,30 @@ export async function readCopy(source: Source, at: Pick<Copy, "commit" | "tree">
   return { ...at, files };
 }
 
-/** The keys at the start of a skill's or an agent's file. */
-const frontMatter = (text: string) => {
-  const [, head = ""] = /^---\n([\s\S]*?)\n---\n/.exec(text) ?? [];
-  return [...head.matchAll(/^([\w-]+):/gm)].map(([, key = ""]) => key);
+/** Whether the head of a file says no more than `may`. One that isn't plainly a key a line is more, since YAML has other ways to say one. */
+function headFits(text: string, may: ReadonlySet<string>): boolean {
+  if (!/^[\s\uFEFF]*---/.test(text)) return true; // it has none
+  const [, head] = /^---\n([\s\S]*?)\n---\n/.exec(text) ?? [];
+  // Below a key at the start of its line, an indented line is part of what that key says.
+  const lines = head?.split("\n").filter((line, at) => at === 0 || !/^\s+\S/.test(line));
+  const keyOf = (line: string) => /^([A-Za-z][\w-]*):(?: |$)/.exec(line)?.[1] ?? "";
+  return lines?.every((line) => may.has(keyOf(line))) ?? false;
+}
+
+/** The files Claude Code loads by itself, by what they are. */
+const kindOf = (path: string) => {
+  if (path.startsWith("agents/")) return "agent";
+  return /(?:^|\/)SKILL\.md$/i.test(path) ? "skill" : "";
 };
+
+/** The kind of the first file in it that asks for more than a text to read. */
+const asksMore = ({ files }: Copy): string | undefined =>
+  [...HEADS.keys()].find((kind) =>
+    [...files].some(([path, { text }]) => {
+      const may = kindOf(path) === kind && HEADS.get(kind);
+      return may && (!headFits(text, may) || COMMAND.test(text));
+    }),
+  );
 
 const version = (copy: Copy): string =>
   JSON.parse(copy.files.get(".claude-plugin/plugin.json")?.text ?? "{}").version ?? "";
@@ -152,16 +185,16 @@ function manifestWrong(text: string): string | null {
 }
 
 /** Why a run couldn't work with it, or would run something outside its sandbox; null when neither. */
-export function wrongWith({ files }: Copy): string | null {
+export function wrongWith(copy: Copy): string | null {
+  const { files } = copy;
   const missing = NEEDED.find((path) => !files.has(path));
   if (missing) return `${missing}, which iStack uses, isn't in it any more`;
   if ([...files.keys()].some((path) => RUNS.test(path)))
     return "it brings something Claude Code would run by itself, outside the agents' limits";
   if (files.get(LOG_TEMPLATE)?.text.split("\n")[0] !== DECISIONS_HEADER)
     return "its decision log has other columns than iStack reads";
-  const agents = [...files].filter(([path]) => path.startsWith("agents/"));
-  if (agents.some(([, { text }]) => frontMatter(text).some((key) => !AGENT.has(key))))
-    return "one of its agents asks for more than a model";
+  const more = asksMore(copy);
+  if (more) return `one of its ${more}s asks for more than iStack lets it`;
   return manifestWrong(files.get(".claude-plugin/plugin.json")?.text ?? "");
 }
 

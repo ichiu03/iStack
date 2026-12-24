@@ -1716,7 +1716,8 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   are the ones in use. A run never gets anything from GitHub itself.
 - **Whether runs would work by it** (`wrongWith`, `loadWrong`), which asks no model: plain text files only, no
   link, all the files iStack leads an agent to, the decision log's columns, and nothing Claude Code would run or load by
-  itself (hooks, servers, commands, more in the manifest or in an agent's file). Then Claude Code is started on it up to the
+  itself (hooks, servers, commands, also one in a skill's text; more in the manifest, or in the head of an agent's or
+  a skill's file, than a list of harmless keys). Then Claude Code is started on it up to the
   list of what it loaded, with no login and an address that leads nowhere. One that fails is `broken`: never used, and the
   user is told why.
 - **What changed** (`judge.ts`): a fresh agent with only Read, Glob and Grep gets git's diff against the version in use and both

@@ -98,8 +98,11 @@ export class Newest extends Watch<NewestDeps> {
     const source = { home: this.#home, url: this.deps.url, env, signal: this.#abort.signal };
     const at = await newest(source);
     const { commit: shipped } = await readVendored();
-    const known = (await rowsIn(storeFile)).filter(({ outcome }) => outcome !== "unknown");
-    if (known.some(({ tree }) => tree === at.tree)) return true;
+    const known = (await rowsIn(storeFile)).find(({ tree }) => tree === at.tree);
+    if (known && known.outcome !== "unknown") return true;
+    // Its check never ended, and each costs: again a day after that, however often the engine starts.
+    const ago = this.#now().getTime() - Date.parse(known?.started_at ?? "");
+    if (ago < EVERY.look) return false;
     const { pid, started } = await this.deps.runner.owner();
     const update: NewUpdate = {
       ...{ tree: at.tree, commit_id: at.commit, version: "", manifest: "", shipped },
@@ -175,7 +178,7 @@ export class Newest extends Watch<NewestDeps> {
       this.#end(id, { outcome: why.length ? "waiting" : "taken", changed, why, usd });
     } catch (error) {
       this.#end(id, { outcome: "unknown", why: [message(error)], usd: null });
-      this.#say(message(error)); // looked at again tomorrow, as each time costs
+      this.#say(message(error));
     }
   }
 
