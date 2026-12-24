@@ -79,7 +79,7 @@ describe("a pass", FLOW, () => {
     [
       "was left to run where nobody sees it end",
       [OLD, { background: checkRun("K1", "after") }],
-      "failed on the new version",
+      "never ended by itself on the new version",
     ],
   ])("isn't one for a line whose check %s", async (_name, acts, text) => {
     expect(await lines([...SECOND, ...acts])).toEqual({
@@ -116,7 +116,12 @@ process.exit(existsSync(\`\${process.argv[2]}/README.md\`) ? 0 : 1);
 
   it.each<[string, PlannedCheck["before"], string, unknown]>([
     ["it fails, and it passes", "fails", READS, why("passes on the old version too")],
-    ["it holds, and it does", "holds", READS, MET],
+    [
+      "it holds, and it does",
+      "holds",
+      READS,
+      ["met", "It greeted. Its checks pass on the old version too, as they should."],
+    ],
     [
       "it holds, and it fails",
       "holds",

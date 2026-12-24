@@ -32,7 +32,7 @@ process calls the engine.
   `workers.ts` (the adapters this engine has: `WORKERS`, `ADAPTERS`), `claude-adapter.ts` (the
   Claude Code adapter: clone, launch, log, stop, PR, usage), `check.ts` (the registry check),
   `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
-  checks and push of its branch), `secrets.ts` (the secret scan of what a run pushes),
+  checks and push of its branch), `drop-tree.ts` (deletes what agents' code wrote), `secrets.ts` (the secret scan of what a run pushes),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
   `brief.ts` (the worker's brief), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
@@ -71,6 +71,7 @@ process calls the engine.
   fixed verdict rule), `reviewers.ts` (the reviewers the engine offers: the fresh agent alone; add
   one there), `fresh-agent.ts` (its two steps), `check-words.ts` (what it is told), `check-answer.ts`
   (what it answers), `check-place.ts` (`CheckPlace`, where it runs: this machine, for now),
+  `check-packages.ts` (keeps the packages it runs on out of the change's reach),
   `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving),
   `claude.ts` (the reader it replaced, which still judges benchmark attempts, and how both ask
   claude), `fake.ts`, `gather.ts` and `clone.ts` (the input
@@ -1091,14 +1092,19 @@ even a line nothing reads now, like the `effort=` an older version saved.
     is killed with its process group past a timeout.
   - The run's temp folder beside its log (`.tmp/`, 0700): its TMPDIR, XDG folders, npm cache,
     pnpm store, an empty npm user config, a git config with only the user's name and email
-    (`GIT_CONFIG_GLOBAL`), and `bin/pnpm`, which runs the repo's pinned pnpm through `npm exec`
-    (the worker's PATH has no pnpm of the user's).
+    (`GIT_CONFIG_GLOBAL`), and `bin/pnpm`, which runs the repo's pinned pnpm (the worker's PATH has no
+    pnpm of the user's): the one the pre-install left in `npm/`, else through `npm exec`. What the run
+    is given there to run on, nothing in its sandbox may write (`RUN_TEMP_DENIED`): `bin/`, `npm/`, both
+    configs and pnpm's settings folder. PATH has only whole paths, so none means the clone.
   - Claude Code's own temp folder for the run, `/tmp/ist-<session prefix>` (`claudeTemp`, 0700,
     refused if it exists), as `CLAUDE_CODE_TMPDIR`: its sandboxed commands' TMPDIR lands there,
     not in the shared `/tmp/claude-<uid>`. It must be short: with a long one Claude Code falls
     back to the shared folder (probe 10).
   After every run (and for each run a restarted engine takes over) the engine deletes the
-  incoming ref, the clone and both temp folders by path, the clone only under `work/`.
+  incoming ref, the clone and both temp folders by path, the clone only under `work/`. A program that
+  survived may still work in them, so `dropTree` (`drop-tree.ts`) moves each to `<name>.gone` beside it,
+  where no sandbox lets it write, and only then deletes it, with the system's `rm`: Node's goes by path,
+  and deleted the user's files when a folder became a link as it went. The next go takes a `.gone` along.
   Branches and saved work are left for the user to remove.
 - Saved work (`saveWork`, `isolation.ts`): before the clone of a run that handed in no PR goes, however
   it ended, what it had done is kept in the mirror as `refs/istack/saved/<n>-<attempt>`: its commits, by
@@ -1407,7 +1413,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
 
 ## Reviewer
 - `pnpm review --pr <n> [--adapter fake|fresh-agent] [--post] [--model] [--effort] [--transcript]`
-  reviews one PR of the registry's repo and prints the `ReviewResult` as JSON, by hand.
+  reviews one PR of the registry's repo and prints the `ReviewResult` as JSON, by hand. Stopped (Ctrl-C, a
+  `kill`, the terminal closed), it stops its claude too, waits for that, and posts nothing.
 - In the conductor (`Reviews`, `conductor/reviews.ts`): the engine polls gh at start and every 30 s
   for each `in_review` ticket's PR, and runs the adapter `review.adapter` names (`review:` in
   `.istack/agents.yaml`, read at each poll; also `enabled`, `max_review_rounds`, `concurrency` and
@@ -1525,22 +1532,37 @@ even a line nothing reads now, like the `effort=` an older version saved.
     on each version (`commandOf`, whole paths).
   - Where (`CheckPlace`): a room of its own, `~/.istack/checks/<pid>-<session>` (short, or
     Claude Code's sandbox can't make its sockets there and refuses every command), denied to workers and
-    deleted at the end, or by the next review if its engine died, once what still runs in it is stopped
-    (`sweep`: by what it holds open, or the room's own temp folder in its environment). A folder that
-    can't be deleted, its modes and flags put right, is logged and left; it costs no answer. Step 2 runs as a worker does: the
+    deleted at the end (`dropTree`), once what still runs in it is stopped (`sweep`: by what it holds
+    open, or the room's own temp folder in its environment). The rooms of an engine that died go as the next one
+    starts, whether it reviews or not, or as a review opens (`dropLeft`); whose a room is, its pid and
+    its `owner` file (when that process started) say. A folder that can't be deleted, its modes and
+    flags put right, is logged and left; it costs no answer. Step 2 runs as a worker does: the
     same sandbox, allowlisted environment and `dontAsk` rules (`claudeArgs`, `sandboxFor`, `runEnv`),
     with no web, no agents, no skills and no background commands (their end is never in the record). It
     may write its own programs only with its file tools, in `run.out/own`: nothing that runs can alter them.
     A `CLAUDE.md`, rule, skill or hook in the change isn't loaded: `--restricted` sees to it. The engine installs the old version's packages from the base's lockfile and
     runs no script but Electron's own download; the new version gets a copy only if its lockfile is the same. A
     PR that changes packages therefore can't be run whole, and waits for the user.
+  - The change's code runs in the same sandbox as the checks that judge it, so what a check runs on is out
+    of its reach: the programs and settings of the temp folder, as a worker's; the check programs; and
+    each version's packages (`lockPackages`), whole, since pnpm's are links and a link is locked only by
+    what it leads to. The caches builds keep there (`.vite`, `.vite-temp`, `.vitest-cache`, `.cache`) are links
+    to a folder beside. Packages or settings put nearer the code, or above both versions, are a change to
+    them. A check runs as `node --disable-sigusr1`: with that signal another program can have Node
+    open its debugger, and end the check as it likes.
   - What counts (`provenAnswer`) is Claude Code's own record of what ran, never the agent's word. A
     ticket line is met only if every check step 1 wrote for it ran by its exact command on both
     versions, did on the old one what step 1 said, and never failed on the new one. Otherwise it is
-    unproven, as is a line the answer leaves out. Anything else it says (a finding, an unmet line,
+    unproven, as is a line the answer leaves out. Only an exit code of the check's own is a failure: a run
+    with no answer, cancelled, stopped at its time or by a signal, or whose program wasn't found, is no
+    proof on either version. A `holds` check that fails on the old version too is no proof against the
+    change: its line is unproven, and no try is used up. When no check failed on the old version, nothing
+    shows that the change did anything, so it is a `block`, unless the ticket is a refactor (its title, or
+    `type:refactor`); and a line met by `holds` checks alone says so. Anything else it says (a finding, an unmet line,
     a `proven` safety fact) needs one plain command, nothing joined to it, that names the new version and
     printed the words quoted; a finding without one is dropped and counted. A run that failed for want of a
-    package its version lists, and the engine didn't install, shows nothing: the line waits for the user. One
+    package its version's own `package.json` lists, and the engine didn't install, shows nothing: the line
+    waits for the user. One
     major problem shown is a `fix`, whatever it answered. FAIL with nothing
     shown is a `block`. If either version's own files changed while it ran, nothing counts as met;
     they are read as a worker's files are (`readUntrusted`: no links, pipes or devices, no more bytes than
@@ -1549,21 +1571,30 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - Text the change (or the PR's own text) brought that tells it what to do is quoted in `planted` and
     filed as a major `prompt-injection` finding; what the repo already held isn't. It isn't pasted into either prompt.
   - What it says leaves only through `outgoing`, before anything is cut or quoted: any line that holds
-    a line of a program it wrote, typed into the shell or gave to `-e` or `-p`, or 16 letters of one with a
-    sign of code in them, and those programs' paths; and secrets and home folders too (`quotable`). What a
+    a line of a program it wrote, typed into the shell (also after `<<<`) or gave to `-e` or `-p`, or 16 letters of one with a
+    sign of code in them, and those programs' paths; any line with 65 letters or more without a space, which
+    could be a check encoded (`withoutEncoded`); and secrets and home folders too (`quotable`). A finding's command is
+    shown only when it is `node` or `pnpm` with plain arguments (`isShowable`). What a
     check feeds the change or expects of it isn't code, and stays. So the
     comment, the log, the store and a fix's brief hold what it did, what happened and what should have,
     with the command and output, and none of its code. A shorter piece of a line can stay.
   - Known gaps: a check that loads the change's code into itself could be ended by it with exit code 0, and count
     as held (step 1 is told to run it as a program of its own); and step 1's checks can be wrong, which
-    leaves the line to the user.
+    leaves the line to the user. The change's code can read the checks while it runs, so one that means to can
+    print them in a form nobody knows them by (split up, or turned into words), and what it printed is
+    quoted to its author. It can change files beside the packages and put them back before the engine
+    looks, and write in the caches a version's own tools read. A room whose packages the engine couldn't install has
+    its `pnpm` from npm's cache, which it can write. On a Mac there is no process namespace: a program that
+    left and dropped its environment and holds nothing there outlives the review, though its sandbox stays
+    with it.
   - The comment says PASS, PASS+NOTES, FAIL or "not a pass: it waits for you", with how many commands
     ran and how many findings were dropped. A missing, cut-short or malformed answer from either step
     is an `error`.
   - On Linux its sandbox needs `linuxSandbox` (`PlaceOptions.confine`). `.github/workflows/fresh-agent.yml`
-    runs it there with the real Claude Code and a pretend API: a hunt for planted logins, and iStack's
-    window, orders planted where Claude Code would look for them, and what the change's code leaves
-    behind. There the sandbox lets no program make a Unix socket (`EPERM`), which is how one reaches a
+    runs it there with the real Claude Code and a pretend API: a hunt for planted logins, the change's code
+    going for what the next check runs on, iStack's build and some of its tests on the locked packages,
+    orders planted where Claude Code would look for them, and what the change's code leaves
+    behind. There (a trial, since removed, found it out) the sandbox lets no program make a Unix socket (`EPERM`), which is how one reaches a
     display, so a window on a display doesn't open; one with none does (`--ozone-platform=headless`), and
     Playwright can use and picture it. The agent is told so. The verify-istack skill's own `launch.ts`
     can't run there: it talks to its window over a Unix socket. On a Mac nobody has tried a window yet.

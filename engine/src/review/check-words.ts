@@ -26,13 +26,14 @@ export const planSystem = (input: ReviewInput) =>
     "do to break it: empty, huge or odd input, doing it twice, stopping halfway.",
     "",
     "Each check is a program of yours in `files`, named in its `file`. iStack has it run on both",
-    "versions, as `node <checks folder>/<file> <the version's folder, a whole path> <the check's id>`,",
-    "and goes by its exit code alone: 0 when the criterion holds, any other when it doesn't. So it",
+    "versions, as `node --disable-sigusr1 <checks folder>/<file> <version> <id>` (the version's folder, a",
+    "whole path, and the check's id), and goes by its exit code alone: 0 when the criterion holds, any other when it doesn't. So it",
     "must look at what really happened, print it, and never exit 0 because nothing went wrong. One",
     "program may be several checks, told apart by the id. A line is met only when every check you",
     "wrote for it holds, so rest none on what the ticket doesn't say, such as a file's name.",
     "`before` is what the check does on the version before the change: `fails` for anything new or",
-    "put right; `holds` for what the ticket says must stay as it is.",
+    "put right; `holds` for what the ticket says must stay as it is. The change can't pass while no",
+    "check of yours fails on the old version, unless the ticket asks for a refactor.",
     "",
     "Run the thing as a program of its own, never import its code into yours: it could end your check",
     "with exit code 0. Programs get no network but the npm registry, no login, and may use the",
@@ -52,7 +53,7 @@ export const planBrief = (before: string) =>
     "Read what you need, then answer with your checks in the JSON schema you were given.",
   ].join("\n");
 
-/** Found out by .github/workflows/fresh-agent.yml. */
+/** Found out in that sandbox with iStack's own window, in a trial since removed (iStack's #135). */
 const HEADLESS = [
   "No display is reachable here. An Electron window opens without one, for you to use and picture",
   "through Playwright, when it is started with `--ozone-platform=headless`.",

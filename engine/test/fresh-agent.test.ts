@@ -64,7 +64,7 @@ describe("the fresh agent", FLOW, () => {
     const room = check?.cwd.replace(/\/work$/, "");
     for (const version of ["before", "after"])
       expect(check?.brief).toContain(
-        `node ${room}/run.given/checks/greets.mjs ${room}/work/${version} K1\n`,
+        `node --disable-sigusr1 ${room}/run.given/checks/greets.mjs ${room}/work/${version} K1\n`,
       );
     expect(result.verdict).toBe("ship");
   });
@@ -250,7 +250,9 @@ describe("what a change can't reach or do", FLOW, () => {
     );
     const room = cwd.replace(/\/work$/, "");
     expect(denyWrite).toEqual(expect.arrayContaining([`${room}/run.given`, `${room}/run.out/own`]));
-    expect(allowWrite).toEqual([`${room}/run.tmp`]);
+    // Its working folder is the two versions': they are named so that neither can be moved away.
+    const versions = ["before", "after"].map((one) => `${room}/work/${one}`);
+    expect(allowWrite).toEqual([`${room}/run.tmp`, ...versions]);
     expect(args).toContain(`Write(/${room}/run.given/**)`);
     expect(flag(args, "--tools")).toBe("Read,Edit,Write,Glob,Grep,Bash");
     expect(flag(args, "--permission-mode")).toBe("dontAsk");

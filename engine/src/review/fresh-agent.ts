@@ -14,7 +14,7 @@ import { checkBrief, checkSystem, planBrief, planSystem } from "./check-words.ts
 import { quotable } from "./ci-log.ts";
 import { type ClaudeOptions, REVIEW_EFFORT, REVIEW_MODEL } from "./claude.ts";
 import { safePath } from "./comment.ts";
-import { hidden, isProgram } from "./own-checks.ts";
+import { hidden, isProgram, withoutEncoded } from "./own-checks.ts";
 import { type AdapterAnswer, type Reviewer, ReviewFailure, type ReviewInput } from "./port.ts";
 
 /** The most of a review's dollars its first step may take. */
@@ -54,7 +54,7 @@ function withoutFiles(text: string, folder: string, as: string): string {
 
 /**
  * What anything it says goes through before it leaves here, for a pull request anyone may read: none
- * of its check code, nor where that was, and no secret or home folder its runs printed. Given the
+ * of its check code, also not encoded, nor where that was, and no secret or home folder its runs printed. Given the
  * whole of a text, before it is cut or quoted: half a line of code, or a key without its last line,
  * may not be known for what it is.
  */
@@ -76,7 +76,8 @@ function outgoing({ before, given, scratch, wrote }: CheckPlace, code: string[])
       (all, [folder = "", as = ""]) => withoutFiles(all, folder, as),
       hide(text),
     );
-    return quotable(folders.reduce((all, [from = "", as = ""]) => all.replaceAll(from, as), named));
+    const placed = folders.reduce((all, [from = "", as = ""]) => all.replaceAll(from, as), named);
+    return quotable(withoutEncoded(placed));
   };
 }
 
@@ -105,6 +106,10 @@ function planOf({ raw, model, costUsd }: AdapterAnswer): CheckPlan {
   );
 }
 
+/** Whether the ticket asks for a refactor, by its title or its label: as CI's own check of new tests. */
+const saysRefactor = ({ ticket }: ReviewInput) =>
+  /\brefactor/i.test(ticket?.title ?? "") || ticket?.type === "refactor";
+
 /** The second step's answer, with only what its runs show; one that doesn't fit throws. */
 async function judged(
   input: ReviewInput,
@@ -118,7 +123,8 @@ async function judged(
     throw new ReviewFailure(why, model, costUsd, true);
   }
   const lines = (input.ticket?.criteria ?? []).map(({ id }) => id);
-  return provenAnswer(raw as CheckAnswer, { ...rest, lines, ran, changed, whence: whence(input) });
+  const seen = { lines, ran, changed, refactor: saysRefactor(input), whence: whence(input) };
+  return provenAnswer(raw as CheckAnswer, { ...rest, ...seen });
 }
 
 async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<AdapterAnswer> {

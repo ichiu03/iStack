@@ -21,13 +21,41 @@ export const isProgram = (path: string) => PROGRAM.test(path);
 
 const INLINE =
   /(?:^|\s)(?:-p?e|-p|-c|--eval|--print)(?:\s+|=)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']+)/g;
-/** The code in a shell command: a script typed after its first line, and any given to `-e` or `-p`. */
+/** A text handed to a program as if it had been typed: `node - <<< "code"`. */
+const TYPED = /<<<\s*("(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']+)/g;
+/** The code in a shell command: typed after its first line or `<<<`, and any given to `-e` or `-p`. */
 export const codeIn = (command: string): string[] => [
   command.split("\n").slice(1).join("\n"),
-  ...[...command.matchAll(INLINE)].map(([, code = ""]) =>
-    code.replace(/^(["'])([\s\S]*)\1$/, "$2"),
-  ),
+  ...[INLINE, TYPED]
+    .flatMap((how) => [...command.matchAll(how)])
+    .map(([, code = ""]) => code.replace(/^(["'])([\s\S]*)\1$/, "$2")),
 ];
+
+/** `node` or `pnpm`, then plain words; and, once one of them names a version, quoted ones too. */
+const PLAIN =
+  /^(?:node|pnpm)(?: +[\w@%+,./:=-]+)*?(?: +[\w@%+,./:=-]*\b(?:before|after)\b[\w@%+,./:=-]*(?: +(?:[\w@%+,./:=-]+|'[^'\n]*'|"[^"$`\\\n]*"))*)?$/;
+/**
+ * Whether a command can be shown to whoever wrote the change: a run of a file, with what it was given,
+ * and no code of the agent's own in it. A shell has more ways to hold some than can be listed.
+ */
+export const isShowable = (command: string) =>
+  PLAIN.test(command.trim()) &&
+  !/\bdata:/i.test(command) &&
+  codeIn(command).every((code) => code === "");
+
+/**
+ * Letters enough without a space to be something encoded, such as a check the change's code printed so
+ * that its words aren't known (base64, hex). A commit's or a file's own hash is shorter.
+ */
+const ENCODED = /[\w+/=-]{65,}/;
+/** A text without its lines that may hold something encoded. */
+export const withoutEncoded = (text: string) =>
+  text
+    .split("\n")
+    .map((line) =>
+      ENCODED.test(line) ? "(left out: a long run of letters without a space)" : line,
+    )
+    .join("\n");
 
 /** Text as compared: no spacing, quotes or backslashes, which quoting and JSON change. */
 const bare = (text: string) => text.replace(/[\s\\"'`]+/g, "");

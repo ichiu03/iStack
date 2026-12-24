@@ -142,7 +142,7 @@ describe("after a FAIL", FLOW, () => {
       "What was done: Asked the page to greet Ada.",
       "What happened: It doesn't greet at all.",
       "What should have happened: Hello, Ada!",
-      "Command: node (its own check) after K1",
+      "Command: node --disable-sigusr1 (its own check) after K1",
       "Cannot find module",
     ])
       expect(brief).toContain(part);

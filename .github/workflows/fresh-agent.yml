@@ -1,8 +1,8 @@
 name: Fresh agent
 
 # The fresh agent (engine/src/review/fresh-agent.ts) with the real Claude Code, in the sandbox its
-# commands get, on iStack's own code: what a pull request's code can reach from there, and whether
-# iStack's window opens. It asks a pretend API with a made-up login: no model, no secrets.
+# commands get, on iStack's own code: what a pull request's code can reach from there, and that iStack
+# builds and its tests run. It asks a pretend API with a made-up login: no model, no secrets.
 
 on:
   pull_request:
@@ -10,7 +10,10 @@ on:
       - engine/src/review/**
       - engine/src/conductor/claude-*.ts
       - engine/src/conductor/isolation.ts
+      - engine/src/conductor/drop-tree.ts
       - test-support/confined/**
+      - engine/src/bench/container.ts
+      - test-support/check-world.ts
       - test-support/fake-anthropic.ts
       - .github/actions/cloud-machine/**
       - .github/workflows/fresh-agent.yml

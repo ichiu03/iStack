@@ -15,6 +15,7 @@ import { runGh } from "./gh.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
 import { loadPrices } from "./ledger/prices.ts";
 import { readRepo, registryPath } from "./registry.ts";
+import { dropLeft } from "./review/check-place.ts";
 import { reviewers } from "./review/reviewers.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
 import { Tries } from "./try/runner.ts";
@@ -118,6 +119,10 @@ try {
     }),
   });
   reviews.start();
+  // Likewise, whether it reviews or not: what the fresh agent of an engine that died left behind.
+  void dropLeft(checksDir).catch((error: Error) =>
+    console.error(`istack engine: the checks' folder: ${error.message}`),
+  );
   // Likewise: starts the work of approvals that asked for it, those left by the last engine too.
   const starts = new Starts({ ...runs, repo });
   starts.start();

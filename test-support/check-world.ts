@@ -39,7 +39,7 @@ export const ADA = "node after/greet.mjs Ada";
 
 /** The engine's command for a check, as the pretend claude is told it (fake-checker.ts). */
 export const checkRun = (id: string, version: "before" | "after", file = "greets.mjs") =>
-  `node $GIVEN/checks/${file} $WORK/${version} ${id}`;
+  `node --disable-sigusr1 $GIVEN/checks/${file} $WORK/${version} ${id}`;
 /** Runs a check on both versions. */
 export const both = (id: string, file?: string) => [
   { run: checkRun(id, "before", file) },
@@ -68,6 +68,8 @@ export interface CheckedPr {
   files?: Record<string, string>;
   body?: string;
   risk?: string;
+  /** What else its ticket says, by its title or its `type:` label. */
+  ticket?: { title?: string; type?: string };
   signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
   /** The engine's home, in the test's own folder. */
@@ -92,7 +94,7 @@ export async function checkWorld(how: CheckerScript, given: CheckedPr = {}) {
     transcript: "THE BUILDER'S TRANSCRIPT",
     budgetFor: () => ({ minutes: 5, usd: 4 }),
   };
-  const ticket = { ...TICKET, risk: given.risk ?? "low" };
+  const ticket = { ...TICKET, risk: given.risk ?? "low", ...given.ticket };
   const dir = join(root, "copy");
   const input = await gatherInput({ ...from, ...told, ticket, dir, signal, env: process.env });
   const { command, calls } = await checkerBin(join(root, "bin"), how);

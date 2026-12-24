@@ -16,6 +16,8 @@ export type Act =
   | { refused: string }
   /** One left to run in the background: answered at once, as Claude Code 2.1.358 does. */
   | { background: string }
+  /** One that never ends by itself, and what Claude Code says of it: an error, or no answer at all. */
+  | { unended: string; says: string | null }
   | { write: string; text: string };
 
 export interface CheckerScript {
@@ -79,7 +81,7 @@ function told(
   id: number,
   name: string,
   input: object,
-  content: string,
+  content: string | null,
   is_error: boolean,
   tool_use_result: object = {},
 ) {
@@ -87,6 +89,7 @@ function told(
   const message = (role: string, block: object) => ({ role, content: [block] });
   const use = { type: "tool_use", id: at, name, input };
   say({ type: "assistant", message: message("assistant", use) });
+  if (content === null) return;
   const answered = { type: "tool_result", tool_use_id: at, content, is_error };
   say({ type: "user", message: message("user", answered), tool_use_result });
 }
@@ -100,6 +103,8 @@ function act(one: Act, id: number, folders: (text: string) => string): void {
     const command = folders(one.refused);
     denied.push({ tool_name: "Bash", tool_use_id: `toolu_${id}`, tool_input: { command } });
     told(id, "Bash", { command }, "Permission to use Bash has been denied", true);
+  } else if ("unended" in one) {
+    told(id, "Bash", { command: folders(one.unended) }, one.says, true);
   } else if ("background" in one) {
     const command = folders(one.background);
     const how = "Command running in background with ID: b1.";

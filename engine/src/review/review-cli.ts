@@ -22,6 +22,9 @@ import { reviewerNamed, reviewers } from "./reviewers.ts";
 const USAGE =
   "Usage: pnpm review --pr <n> [--adapter fake|fresh-agent] [--post] [--model <id>] [--effort <level>] [--transcript <file>]";
 
+/** How a user stops it: Ctrl-C, a `kill`, or the terminal closed. */
+const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
 /** The engine's state files that ISTACK_* moves out of `~/.istack`, denied to the reviewer. */
 const engineFiles = (env: NodeJS.ProcessEnv) => [
   ...["ISTACK_SETTINGS", "ISTACK_LEDGER", "ISTACK_DB"].flatMap((name) => env[name] ?? []),
@@ -72,17 +75,23 @@ export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
   const budgetFor = (size: string | null) => reviewBudget(settings, size);
   const transcript = values.transcript ? await readFile(values.transcript, "utf8") : null;
   const dir = await mkdtemp(join(tmpdir(), "istack-review-"));
+  const stopping = new AbortController();
+  const { signal } = stopping;
+  // The reviewer's claude is no part of this program's group: left alone it goes on, and spends.
+  const stop = () => stopping.abort(new Error("Stopped: nothing was posted."));
+  for (const name of STOPS) process.on(name, stop);
   try {
-    const signal = new AbortController().signal;
     const url = process.env.ISTACK_REMOTE_URL; // tests: a local repository standing in for GitHub
     const request = { gh, repo, pr, dir, url, env: process.env, transcript, budgetFor, signal };
     const input = await gatherInput(request);
     if (values.post) await markStale(gh, repo, pr, input.pr.head);
     const result = await runReview(reviewer, input);
+    signal.throwIfAborted();
     const posted = values.post ? await post(gh, input, result) : "Not posted (no --post).";
     return `${JSON.stringify(result, null, 2)}\n${posted}`;
   } finally {
     await rm(dir, { recursive: true, force: true });
+    for (const name of STOPS) process.off(name, stop);
   }
 }
 

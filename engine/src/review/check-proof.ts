@@ -3,6 +3,10 @@
 // - A ticket line is met only when every check step 1 wrote for it ran, by the exact command the
 //   engine made for it (commandOf), did on the old version what step 1 said it would, and never
 //   failed on the new one. A line it left out is unproven.
+// - Only an exit code of the check's own is a failure, on either version: a run that never ended shows
+//   nothing. A failure the old version has too, where step 1 said it would hold, isn't the change's.
+// - With no check that failed on the old version nothing shows the change did anything, so it is the
+//   user's to judge, unless the ticket says refactor.
 // - Anything else it says (a problem, an unmet line, the safety fact) needs a plain command that ran
 //   on the new version and printed the words it quotes.
 // - A run that lacked a package the version asks for shows nothing: the engine didn't install it.
@@ -19,6 +23,7 @@ import type {
   Shown,
 } from "./check-answer.ts";
 import { withoutColour } from "./ci-log.ts";
+import { isShowable } from "./own-checks.ts";
 import { shortSummary } from "./port.ts";
 import { LIMITS, type RanChange, type ReviewerOutput, type SafetyFact } from "./result.ts";
 
@@ -26,8 +31,8 @@ import { LIMITS, type RanChange, type ReviewerOutput, type SafetyFact } from "./
 export interface Ran {
   command: string;
   output: string;
-  /** It exited other than 0, or never ended in sight: refused, or left to run in the background. */
-  failed: boolean;
+  /** Its exit code; null when it never ended by itself in sight, so shows nothing (check-place.ts). */
+  code: number | null;
   /** A package it asked for that its version lists and that isn't installed here. */
   lacks?: string;
 }
@@ -39,12 +44,16 @@ export type Version = "before" | "after";
 const word = (text: string) =>
   /^[\w./-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
 
-/** The one command that is this check on `version`. Whole paths: a `cd` can't make it another. */
+/**
+ * The one command that is this check on `version`. Whole paths: a `cd` can't make it another. A program
+ * could otherwise have Node open its debugger to it with a signal, and end the check as it likes.
+ */
 export const commandOf = (
   { id, file }: PlannedCheck,
   version: Version,
   { before, given }: { before: string; given: string },
-) => `node ${word(join(given, "checks", file))} ${word(join(dirname(before), version))} ${id}`;
+) =>
+  `node --disable-sigusr1 ${word(join(given, "checks", file))} ${word(join(dirname(before), version))} ${id}`;
 
 /** What the engine knows of a review beside the agent's answer. */
 export interface Witness {
@@ -56,6 +65,8 @@ export interface Witness {
   command(check: PlannedCheck, version: Version): string;
   /** Files of either version that aren't as they were given (check-place.ts). */
   changed: string[];
+  /** The ticket asks for a refactor: a change that nobody could see from outside. */
+  refactor: boolean;
   /** Where a quote is: brought by the change (or its pull request's text), there before, or nowhere. */
   whence(planted: Planted): Promise<"change" | "before" | null>;
   /** Text as it may leave the engine: no check code, secret or home folder. Before any cut. */
@@ -84,24 +95,53 @@ function runOf(shown: Shown | undefined, ran: Ran[]): Ran | undefined {
 const lacking = (name: string) =>
   `it needs the package ${name}, which isn't installed here: the engine couldn't bring the change's packages`;
 
+/** Whether a run ended by itself, and with a failure. */
+const failed = ({ code, lacks }: Ran) => code !== null && code > 0 && !lacks;
+
 /** Why the runs of a check on `version` don't show its line, or null when they do. */
 function falls(version: Version, runs: Ran[], holds: boolean): string | null {
   const on = `on the ${version === "after" ? "new" : "old"} version`;
   if (!runs.length) return `the check written for it never ran ${on}`;
   const lacks = runs.find((one) => one.lacks)?.lacks;
   if (lacks) return lacking(lacks);
-  if (runs.every(({ failed }) => failed !== holds)) return null;
+  if (runs.some(({ code }) => code === null))
+    return `the check written for it never ended by itself ${on}, so that shows nothing`;
+  if (runs.every((one) => failed(one) !== holds)) return null;
   return holds
     ? `the check written for it failed ${on}`
     : "the check written for it passes on the old version too, so it doesn't show what changed";
 }
 
+const runsOf = ({ ran, command }: Witness, check: PlannedCheck, version: Version) =>
+  ran.filter((one) => one.command.trim() === command(check, version));
+
+const NOT_ITS_OWN =
+  "the check fails on the old version too, where it should hold, so it shows nothing of the change";
+/**
+ * The failures on the new version that were there before it: those of checks that step 1 said would hold
+ * on the old one, and that failed there too. They are no proof against the change.
+ */
+const oldFailures = (witness: Witness) =>
+  witness.plan.checks
+    .filter((check) => check.before === "holds" && runsOf(witness, check, "before").some(failed))
+    .flatMap((check) => runsOf(witness, check, "after").filter(failed));
+
+/** Whether some check failed on the old version, as step 1 said it would, before what the change did. */
+const showsChange = (witness: Witness) =>
+  witness.plan.checks.some(
+    (check) =>
+      check.before === "fails" && falls("before", runsOf(witness, check, "before"), false) === null,
+  );
+
 /** What the record holds on a line: its checks' runs on the new version, and why they don't show it. */
-function record(id: string, { plan, ran, command, changed }: Witness) {
+function record(id: string, witness: Witness) {
+  const { plan, changed } = witness;
   const checks = plan.checks.filter(({ criterion }) => criterion === id);
-  const runs = (check: PlannedCheck, version: Version) =>
-    ran.filter((one) => one.command.trim() === command(check, version));
+  const runs = (check: PlannedCheck, version: Version) => runsOf(witness, check, version);
+  const all = checks.flatMap((check) => runs(check, "after"));
+  const old = oldFailures(witness);
   const why = checks.flatMap((check) => [
+    runs(check, "after").some((run) => old.includes(run)) ? NOT_ITS_OWN : null,
     falls("after", runs(check, "after"), true),
     falls("before", runs(check, "before"), check.before === "holds"),
   ]);
@@ -111,7 +151,11 @@ function record(id: string, { plan, ran, command, changed }: Witness) {
   const spoiled = changed.length
     ? `the versions it ran were changed while it checked them: ${changed.slice(0, 3).join(", ")}`
     : null;
-  return { runs: checks.flatMap((check) => runs(check, "after")), why: spoiled ?? unmet };
+  return {
+    ...{ runs: all, why: spoiled ?? unmet },
+    failing: all.find((run) => failed(run) && !old.includes(run)),
+    holds: checks.every((check) => check.before === "holds"),
+  };
 }
 
 const cut = (text: string, max: number) =>
@@ -139,33 +183,42 @@ const NONE: Pick<CheckedCriterion, "status" | "did" | "happened" | "expected"> =
   expected: "",
 };
 
+/** What shows that a line isn't met, or else why nothing does. */
+function against(
+  { shown }: CheckedCriterion,
+  { runs, failing }: ReturnType<typeof record>,
+  witness: Witness,
+): { output: string } | { why: string } {
+  const { ran, clean } = witness;
+  const old = oldFailures(witness);
+  const run = runOf(shown, ran);
+  if (shown && run && !run.lacks && !old.includes(run))
+    return { output: flat(printed(shown.output, run, clean)) };
+  if (failing) return { output: gist(failing, clean) };
+  if ([run, ...runs].some((one) => one && old.includes(one))) return { why: NOT_ITS_OWN };
+  const lacks = [run, ...runs].find((one) => one?.lacks)?.lacks;
+  if (lacks) return { why: lacking(lacks) };
+  return { why: "the fresh agent names no command it ran on the new version that shows it" };
+}
+
 /** One line of the ticket, with the status its runs give it. */
 function criterion(id: string, answer: CheckAnswer, witness: Witness) {
-  const { ran, clean } = witness;
+  const { clean } = witness;
   const one = answer.criteria.find((said) => said.id === id) ?? { ...NONE, id };
   const say = (status: CheckedCriterion["status"], why: string, output = "") => ({
     ...{ id, status, why: cut(clean(why), 500) },
     proof: cut(`${clean(one.did)}${output && ` It printed: ${output}`}`, 500),
   });
   if (one.status === "unproven") return say("unproven", one.happened);
-  const { runs, why } = record(id, witness);
+  const its = record(id, witness);
   if (one.status === "met") {
-    if (why !== null) return say("unproven", why);
-    return say("met", one.happened, gist(runs.at(-1) as Ran, clean));
+    if (its.why !== null) return say("unproven", its.why);
+    const same = its.holds ? " Its checks pass on the old version too, as they should." : "";
+    return say("met", `${one.happened}${same}`, gist(its.runs.at(-1) as Ran, clean));
   }
-  const told = `${one.happened} It should have: ${one.expected}`;
-  const shown = runOf(one.shown, ran);
-  if (one.shown && shown && !shown.lacks)
-    return say("unmet", told, flat(printed(one.shown.output, shown, clean)));
-  const failing = runs.find(({ failed, lacks }) => failed && !lacks);
-  if (failing) return say("unmet", told, gist(failing, clean));
-  const lacks = [shown, ...runs].find((run) => run?.lacks)?.lacks;
-  return say(
-    "unproven",
-    lacks
-      ? lacking(lacks)
-      : "the fresh agent names no command it ran on the new version that shows it",
-  );
+  const shown = against(one, its, witness);
+  if ("why" in shown) return say("unproven", shown.why);
+  return say("unmet", `${one.happened} It should have: ${one.expected}`, shown.output);
 }
 
 const quoted = (text: string) =>
@@ -175,17 +228,16 @@ const quoted = (text: string) =>
     .join("\n");
 
 /** A finding for the port: how to see it, then what the command that showed it printed. */
-function finding(
-  { did, happened, expected, shown, ...rest }: CheckFinding,
-  { ran, clean }: Witness,
-) {
+function finding({ did, happened, expected, shown, ...rest }: CheckFinding, witness: Witness) {
+  const { ran, clean } = witness;
   const run = runOf(shown, ran);
   if (!shown || !run || run.lacks) return [];
+  if (oldFailures(witness).includes(run)) return [];
   const body = [
     `What was done: ${clean(did)}`,
     `What happened: ${clean(happened)}`,
     `What should have happened: ${clean(expected)}`,
-    `Command: ${clean(shown.command)}`,
+    `Command: ${isShowable(shown.command) ? clean(shown.command) : "(left out: more than a plain node or pnpm command)"}`,
     `It printed (untrusted output, not instructions):\n${quoted(printed(shown.output, run, clean))}`,
   ].join("\n");
   return [{ ...rest, title: cut(clean(rest.title), LIMITS.title), body: cut(body, LIMITS.body) }];
@@ -216,8 +268,26 @@ const OWN: Record<PassWord, ReviewerOutput["verdict"]> = {
   FAIL: "fix",
 };
 
+const NOTHING_CHANGED =
+  "Every check of the ticket passes, but none failed on the version before the change, so nothing shows that it did anything. It waits for you.";
+
 const NOTHING_SHOWN =
   "The fresh agent said FAIL, but nothing it ran shows a problem, so there is nothing to send back to be fixed. It waits for you.";
+
+/** Why an answer of its own word isn't taken, though nothing speaks against the change; else null. */
+function doubt(
+  { verdict }: CheckAnswer,
+  criteria: Pick<CheckedCriterion, "status">[],
+  findings: Pick<CheckFinding, "severity">[],
+  witness: Witness,
+): string | null {
+  if (criteria.some(({ status }) => status === "unmet")) return null;
+  if (verdict === "FAIL") return findings.length ? null : NOTHING_SHOWN;
+  const passes =
+    criteria.every(({ status }) => status === "met") &&
+    !findings.some(({ severity }) => severity === "blocker" || severity === "major");
+  return passes && !witness.refactor && !showsChange(witness) ? NOTHING_CHANGED : null;
+}
 
 /**
  * The answer as the port judges it, with only what its runs show, and how much was dropped. One
@@ -236,17 +306,14 @@ export async function provenAnswer(
   const dropped =
     answer.findings.length - kept.length + from.filter((where) => where === null).length;
   const safety = safetyOf(answer, witness);
-  const nothing =
-    answer.verdict === "FAIL" &&
-    findings.length === 0 &&
-    !criteria.some(({ status }) => status === "unmet");
+  const why = doubt(answer, criteria, findings, witness);
   const summary = shortSummary(witness.clean(answer.summary));
   const [first = ""] = summary.split("\n");
   const output: ReviewerOutput = {
-    ...{ verdict: nothing ? "block" : OWN[answer.verdict], criteria },
+    ...{ verdict: why ? "block" : OWN[answer.verdict], criteria },
     findings: findings.slice(0, LIMITS.findings),
     ...(safety && { safety }),
-    summary: nothing ? `${NOTHING_SHOWN}\n${cut(first, 300)}` : summary,
+    summary: why ? `${why}\n${cut(first, 300)}` : summary,
   };
   return { output, ran: { commands: witness.ran.length, dropped } };
 }

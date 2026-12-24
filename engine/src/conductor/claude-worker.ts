@@ -3,7 +3,7 @@
 // reads in the run log. Flags checked against Claude Code 2.1.347 and
 // https://code.claude.com/docs/en/cli-reference, /headless and /permissions.
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import type { Attempt } from "../api.ts";
 import { ghPath } from "../gh.ts";
 import { SAID_ALL } from "./last-words.ts";
@@ -89,7 +89,8 @@ export const HOME_SECRETS = [
 
 /**
  * The run's sandbox: besides its clone (its working folder) and outbox, it may write and read
- * only its own temp folder `tmp`; never the clone's CLONE_GIT_DENIED; and it can neither read nor
+ * only its own temp folder `tmp`, but for what its programs are found and told by there
+ * (RUN_TEMP_DENIED); never the clone's CLONE_GIT_DENIED; and it can neither read nor
  * write the engine's own state (`engineFiles`: the mirrors, the ticket store, the ledger, the
  * settings), wherever it is, nor read HOME_SECRETS. Nor Claude Code's shared temp folder
  * (SHARED_TEMP), which holds the user's own sessions' files: the run's Claude Code has its own
@@ -106,6 +107,7 @@ export function sandboxFor(
     allowWrite: [tmp],
     denyWrite: [
       ...CLONE_GIT_DENIED.map((name) => `${clone}/.git/${name}`),
+      ...RUN_TEMP_DENIED.map((name) => `${tmp}/${name}`),
       ...engineFiles,
       ...SHARED_TEMP,
       ...readOnly,
@@ -372,6 +374,9 @@ export function workerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...Object.fromEntries(kept), NODE_USE_ENV_PROXY: "1" };
 }
 
+/** The folders of a PATH that mean the same wherever a program is run: an empty one is that place. */
+const wholePaths = (path = "") => path.split(delimiter).filter(isAbsolute);
+
 /**
  * The claude process's environment (workerEnv) for a run whose temp folder is `tmp` and clone
  * `clone`: temp, npm's and pnpm's caches and store and corepack all there, never the user's;
@@ -390,7 +395,7 @@ export function runEnv(
   return {
     ...base,
     CLAUDE_CODE_TMPDIR: claudeTemp(session),
-    PATH: [join(tmp, "bin"), base.PATH].join(delimiter),
+    PATH: [join(tmp, "bin"), ...wholePaths(base.PATH)].join(delimiter),
     pnpm_config_workspace_dir: clone,
     TMPDIR: join(tmp, "tmp"),
     XDG_CACHE_HOME: join(tmp, "cache"),
@@ -420,7 +425,15 @@ export const RUN_TEMP_DIRS = [
   "corepack",
   "npm-cache",
   "pnpm-store",
+  "config/pnpm",
 ];
+
+/**
+ * What the engine puts in a run's temp folder for it to run on, and nothing in the sandbox may write:
+ * the programs first on its PATH, the folder npm runs in, and what npm, git and pnpm are told by. The
+ * code of the change could otherwise plant a `node` there, for the next command to run.
+ */
+const RUN_TEMP_DENIED = ["bin", "npm", "npmrc", "gitconfig", "config/pnpm"];
 
 interface Block {
   type?: string;

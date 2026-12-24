@@ -307,7 +307,8 @@ class Work {
 
 /** The agent's own folders, the clone at the request's base, on its branch, and its program. */
 async function prepare({ base, branch }: CloudRequest, agent: string): Promise<string[]> {
-  const folders = [outbox(log), temp, ...RUN_TEMP_DIRS.map((name) => join(temp, name))];
+  const inTemp = [...RUN_TEMP_DIRS, "bin", "npm"].map((name) => join(temp, name));
+  const folders = [outbox(log), temp, ...inTemp];
   const make = 'umask 077; mkdir "$@"';
   await run(home, [TOOLS.sh, "-c", make, "sh", ...folders, claudeTemp(session)]);
   const write = (path: string, input: string) =>
