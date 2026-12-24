@@ -50,7 +50,7 @@ process calls the engine.
   `cloud-words.ts` (a conversation cut to its words), `needs-mac.ts` (how a ticket says it needs the Mac), `cloud-rows.ts` (the `cloud_runs` and `cloud_refusals` tables), `cloud-run.ts` (GitHub
   asked to start, find, stop and hand over a run), `cloud-job.ts` (the script GitHub runs), `cloud-result.ts`
   and `cloud-seal.ts` (what the two send each other, and its encryption), `brief-again.ts` (the brief of a run that goes on with one, and of a last
-  look), `pr-waits.ts` (what makes a PR the user's own to settle), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
+  look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `commit-words.ts` (a run's commit messages, with no mention), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
   `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
   issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
@@ -1370,7 +1370,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   trusts") and `conductor-isolation.test.ts`, with a hostile fake worker and real git.
 - Known gap: Bash rules match command text, not what a script does; the sandbox is what limits
   `pnpm` scripts and `node`. What remains: WebFetch and WebSearch run outside the sandbox and can
-  put data in a URL (and the brief's issue text could ask for that); a sandboxed command can
+  put data in a URL (and the brief's issue text could ask for that), or have a site act by reading an
+  address of it: only the known ones that deploy or message are denied (`GET_HOOKS`); a sandboxed command can
   publish through the npm registry if it finds a token; a process that detaches and holds no file in the clone or temp
   folder outlives the run (probe 9: a detached `sleep` did); and `pnpm install` fails inside the
   sandbox (pnpm can't take its file locks there), so the engine installs the packages before the
@@ -1765,11 +1766,13 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   file). The rules are read from the package the engine runs from, not from GitHub: a PR can't bring its
   own, and a change to them counts once the engine runs a version that has it. `*` in a path
   also matches `/`, as in `file-drafts.sh`. The rules' `areas:` are words, so no code judges them.
-- A change that can't be undone waits for the user whatever its risk. `cantBeUndone` (`risk.ts`) is the
-  one function that says so, for every way of merging by itself. It goes by the `**Door:**` line
-  of the ticket (as approved, or as it is now) or of the PR's description, and by new lines in the
-  changed files that delete data, deploy or publish, force-push, or message other people. Those are
-  patterns for the plain cases, not a proof; prose and tests are left out. Reading Door errs to one-way:
+- A change that can't be undone waits for the user whatever its risk ("What always asks the user").
+  `cantBeUndone` (`risk.ts`) goes by the `**Door:**` line
+  of the ticket (as approved, or as it is now) or of the PR's description, and by what each part of a
+  changed file, with the lines around it, does that it didn't, word for word: delete data, deploy or publish,
+  force-push, or message other people. So an act spread over lines counts, one that loses its `WHERE`, and
+  one put in the place of another.
+  Those are patterns for the plain cases, not a proof; prose and tests are left out. Reading Door errs to one-way:
   a line with the word that says one-way or irreversible anywhere, or an answer to `Door:` that isn't
   plainly two-way. "Two-way, not one-way" and `BUILDER_RULES`' unmade choice don't count. The first
   reason found is kept per PR (`one_ways`, made when missing) and nothing takes it back: the user merges
@@ -1883,6 +1886,33 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   there is nothing to say. The catch-up report opens with the same words (`mainStands`, `undo-words.ts`), is
   never empty while main is broken, and doesn't list a merge being undone as merged. Only when the user has to
   act does it wait for them, before all else (`for: "main"`, made in `forYou`), with the undo as its PR.
+
+## What always asks the user
+- Deleting data, deploys, force-pushing a shared branch, messages to other people, and changes to
+  existing tests wait for the user whatever the switches say (`docs/plans/istack-plus-pstack.md`, Layer 6).
+- One function decides it for a finished PR: `alwaysAsks` (`conductor/pr-waits.ts`), by the test guard's
+  rule, `cantBeUndone`, and whether GitHub shows all the PR changes (`leftOut`): what it doesn't show
+  waits too, as nobody can tell what it does. Merging by itself asks it through `readiness`, and fixing by
+  itself through `prWaits`, which lets a fix go on when all it changes of the guarded files are tests its
+  ticket names. The merge of those still waits for the label.
+- Risk is apart from it. A switch that lets high-risk work merge, as autopilot will, asks `readiness` too: it
+  may pass over a `why` that is only the risk (`risky`), and never a PR whose `always` isn't null.
+- The undo of a merge that broke `main` isn't asked it: it only gives back what stood before a merge that
+  was ("When main breaks"), and the guard passes it only when it is exact.
+- The ticket, the PR's description and the finished change can each mark a PR, and none can take that back.
+  The user can, by merging it.
+- While it runs, a worker can't do them. Its sandbox reaches only the npm registry and writes only its own
+  folders, and it has no login but Claude's; `git push`, `gh`, `curl` and `pnpm publish` are denied before
+  that. The engine pushes for it, never forced, to the run's own branch alone. Proof:
+  `docs/proof/always-asks/`. "Known gap" under "Runs" says what is left.
+- What it hands in messages nobody either: a mention in its PR's title or body (`public-text.ts`) or in a
+  commit's message (`commit-words.ts`, which makes that commit again, the same but for those words) has a
+  zero-width space after its `@`.
+- The brief (`forTheUser`, `brief.ts`) has the agent finish the rest and leave that part in `drafts.md` as
+  `## Needs your yes: <what>`, with its criterion inconclusive in the PR. Work that is itself such an act
+  is built, never run, and marked one-way in the PR. Alfred makes a draft of that part as of any problem an
+  agent lists (`problems/`), never called the same as its own ticket (`NEEDS_YES`), and it is filed on the
+  user's yes. Only a ticket of which nothing stands without that part is one the agent says can't be done.
 
 ## The main page
 Every look shows one page with four parts, in this order in the markup too, each a named region: Needs
