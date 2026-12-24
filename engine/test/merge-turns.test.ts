@@ -6,6 +6,7 @@ import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
 import { type QueueWorld, queueWorld } from "../../test-support/queue-world.ts";
 import type { Ticket } from "../src/api.ts";
+import { later } from "../src/conductor/merges.ts";
 import { withLock } from "../src/settings.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // real git, on a Mac that may be busy
@@ -96,9 +97,11 @@ describe("one that can't go in holds up no other", () => {
   it("when GitHub never updates its branch: after two hours, and then it goes last", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     q = await queueWorld([8, 9]);
+    let asked = 0;
     q.hooks.before = async (args) => {
-      if (args.some((one) => one.endsWith("/pulls/108/update-branch")))
-        throw Object.assign(new Error("Command failed"), { killed: true });
+      if (!args.some((one) => one.endsWith("/pulls/108/update-branch"))) return;
+      asked += 1;
+      throw Object.assign(new Error("Command failed"), { killed: true });
     };
     await q.review();
     await q.look();
@@ -106,9 +109,7 @@ describe("one that can't go in holds up no other", () => {
     expect([q.updated, q.why(109)]).toEqual([[], behind(108)]);
     q.m.pass(120 * MINUTE);
     await q.look();
-    await q.look(); // #109's look came after #108's, which had no other to wait for yet
-    expect(q.why(108)).toBe(behind(109));
-    expect(q.updated).toEqual([109]);
+    expect([q.why(108), asked, q.updated]).toEqual([behind(109), 2, [109]]);
   });
 
   it("when its ticket is closed, in its turn or before it", async () => {
@@ -122,6 +123,16 @@ describe("one that can't go in holds up no other", () => {
     expect(q.updated).toEqual([108, 109, 110]);
     await goesOn();
     expect(merged()).toEqual([107, 110]);
+  });
+
+  it("when its ticket is closed while it waits for its turn", async () => {
+    await started([8, 9, 10]);
+    close(9);
+    await goesOn();
+    expect([merged(), q.updated]).toEqual([
+      [107, 108],
+      [108, 110],
+    ]);
   });
 
   it("when a later review of it doesn't pass it, though it was ready", async () => {
@@ -141,6 +152,18 @@ describe("one that can't go in holds up no other", () => {
     await q.look();
     expect(q.updated).toEqual([108, 110]);
   });
+});
+
+it("the one opened first goes first, though a later one is looked at sooner", async () => {
+  await started([8, 9, 10]);
+  q.w.inStore((store) => {
+    const row = store.merge(FAKE_REPO, 109);
+    if (row) store.putMerge({ ...row, next_at: later(q.m.now(), 8 * MINUTE) });
+  });
+  await goesOn();
+  expect([merged(), q.updated, q.why(110)]).toEqual([[107, 108], [108], behind(109)]);
+  await q.look();
+  expect(q.updated).toEqual([108, 109]);
 });
 
 it("two engines never have two of them checked again at once", async () => {
