@@ -74,6 +74,31 @@ export const CI_TABLE = `CREATE TABLE ci_results (
 /** In migration 8: the branch the review judged the PR against; null for one from before it. */
 export const REVIEW_BASE = "ALTER TABLE reviews ADD COLUMN base TEXT";
 
+/**
+ * What a commit was sent back for before it was reviewed again: with the proof its review asked for and no new
+ * commit, whose review takes the place of its row. `place` is that row's. Made when missing as a store is
+ * opened, as `sent_back` is: an engine without it opens the store.
+ */
+export const EARLIER_ROUNDS_TABLE = `CREATE TABLE IF NOT EXISTS earlier_rounds (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    result TEXT NOT NULL,
+    counted INTEGER NOT NULL DEFAULT 1,
+    started_at TEXT NOT NULL,
+    ended_at TEXT NOT NULL,
+    place INTEGER NOT NULL,
+    PRIMARY KEY (repo, number, head, attempt),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT`;
+
+/** Every `fix` verdict, also one whose commit was reviewed again since. */
+export const SENT_BACK = `(SELECT repo, number, head, attempt, result, counted, started_at, ended_at,
+    rowid AS place FROM reviews WHERE verdict = 'fix'
+  UNION ALL SELECT repo, number, head, attempt, result, counted, started_at, ended_at, place
+    FROM earlier_rounds) AS reviews`;
+
 export type ReviewKey = TicketKey & { head: string };
 
 /** A review as it is claimed: the PR's head, the run that opened or fixed it, and its owner engine. */
@@ -172,6 +197,11 @@ export interface ReviewStore {
    * requeued or sent back.
    */
   clashes(repo: string, number: number): number[];
+  /**
+   * Has this head reviewed again, in full: its `fix` verdict no longer stands, but stays the round it was
+   * (EARLIER_ROUNDS_TABLE).
+   */
+  reviewAnew(key: ReviewKey): void;
   /** Stops counting this head's review: its verdict no longer stands, nor is it a fix round. */
   withdrawReview(key: ReviewKey): void;
   /** Stops counting every review of the ticket, failures included: the user asked for that. */
@@ -264,6 +294,13 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const forget = db.prepare(
     `UPDATE reviews SET counted = 0, failures = 0, stops = 0 WHERE ${ticket}`,
   );
+  const forgetEarlier = db.prepare(`UPDATE earlier_rounds SET counted = 0 WHERE ${ticket}`);
+  const keepRound = db.prepare(
+    `INSERT OR REPLACE INTO earlier_rounds (repo, number, head, attempt, result, started_at, ended_at, place)
+      SELECT repo, number, head, attempt, result, started_at, ended_at, rowid FROM reviews
+      ${at} AND verdict = 'fix' AND counted = 1`,
+  );
+  const anew = db.prepare(`UPDATE reviews SET counted = 0, failures = 0, stops = 0 ${at}`);
   const pause = db.prepare("SELECT why, paused_at FROM review_pauses WHERE repo = :repo");
   const putPause = db.prepare("INSERT OR REPLACE INTO review_pauses VALUES (:repo, :why, :at)");
   const dropPause = db.prepare("DELETE FROM review_pauses WHERE repo = :repo");
@@ -286,16 +323,16 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const passed = `EXISTS (SELECT 1 FROM reviews AS before WHERE before.repo = reviews.repo
     AND before.number = reviews.number AND before.attempt = reviews.attempt AND before.counted = 1
     AND before.verdict = 'ship' AND before.started_at < reviews.started_at)`;
-  const asked = `FROM reviews WHERE ${ticket} AND verdict = 'fix' AND counted = 1
+  const asked = `FROM ${SENT_BACK} WHERE ${ticket} AND counted = 1
     AND EXISTS (SELECT 1 FROM own_commits AS own WHERE own.repo = reviews.repo
       AND own.number = reviews.number AND own.sha = reviews.head)`;
   const sentBack = `${asked} AND NOT ${passed} AND ${SINCE_PICK}`;
   const fixes = db.prepare(`SELECT count(DISTINCT attempt) AS n ${sentBack}`);
   const askedOf = db.prepare(
-    `SELECT attempt, result, max(rowid) AS last ${sentBack} GROUP BY attempt
+    `SELECT attempt, result, max(place) AS last ${sentBack} GROUP BY attempt
       ORDER BY attempt`,
   );
-  const clashes = db.prepare(`SELECT attempt ${asked} AND ${passed} ORDER BY rowid`);
+  const clashes = db.prepare(`SELECT attempt ${asked} AND ${passed} ORDER BY place, started_at`);
   const key = ({ repo, number, head }: ReviewKey) => ({ repo, number, head });
   const owned = (review: NewReview) => ({
     ...key(review),
@@ -331,7 +368,14 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     clashes: (repo, number) =>
       (clashes.all({ repo, number }) as { attempt: number }[]).map(({ attempt }) => attempt),
     withdrawReview: (of) => withdraw.run(key(of)),
-    forgetReviews: (repo, number) => forget.run({ repo, number }),
+    reviewAnew(of) {
+      keepRound.run(key(of));
+      anew.run(key(of));
+    },
+    forgetReviews(repo, number) {
+      forget.run({ repo, number });
+      forgetEarlier.run({ repo, number });
+    },
     reviewPause: (repo) => why(pause.get({ repo })),
     reviewsPausedAt: (repo) =>
       (pause.get({ repo }) as { paused_at: string } | undefined)?.paused_at,

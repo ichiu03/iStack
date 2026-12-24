@@ -210,7 +210,10 @@ const STOPPED: [RegExp, CatchUpPick][] = [
   ],
   [
     /size [^;]+: too big: split it$/,
-    pick("Split it into smaller tickets.", "No agent takes one this big."),
+    pick(
+      "Take its size label off on GitHub, then try again.",
+      "Only that label stops it, whatever its size. Split it only if it holds more than one result.",
+    ),
   ],
   [
     /no size: too big: split it$/,
@@ -431,7 +434,7 @@ const PRESS: [RegExp, Press][] = [
   [/^(?:Leave it|Don't merge it yet|File it again yourself)\./, "none"],
   [/^Switch that check back on,/, "none"],
   [/^(?:Send it back|Answer it on the ticket|Change what its ticket asks for),/, "change"],
-  [/^(?:Split it into smaller tickets\.|Correct what its issue says)/, "change"],
+  [/^Correct what its issue says/, "change"],
   [/^Ask for another review\./, "review_again"],
   [/^(?:Look at what isn't proven|Check the pull request for|Update its branch on)/, "open_pr"],
   [/^Close or merge #/, "open_first"],

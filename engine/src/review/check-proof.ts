@@ -10,9 +10,11 @@
 // - Anything else it says (a problem, an unmet line, the safety fact) needs a plain command that ran
 //   on the new version and printed the words it quotes.
 // - Text that tells its checker what to do is the user's to judge, never a pass or a builder's to fix.
-// - Whether the proof the user wants to see was handed in, or no agent could make it, is the one thing
-//   taken at its word: no command could show it. The first missing is a builder's to fix, the second
-//   the user's to weigh (port.ts, `judge`).
+// - Whether the proof the user wants to see is there: a file the pull request names that iStack didn't keep
+//   of the ticket's runs is none, whatever the agent says (shown-files.ts). Whether what is there is the kind
+//   asked for, or no agent could make that, is the one thing taken at its word: no command could show it.
+//   Proof that is missing or of another kind is a builder's to fix, one nobody could make the user's to
+//   weigh (port.ts, `judge`).
 // - A run that lacked a package the version asks for shows nothing: the engine didn't install it.
 // What is left is a ReviewerOutput, which the port judges as it does any reviewer's (port.ts).
 import { dirname, join } from "node:path";
@@ -31,6 +33,7 @@ import { withoutColour } from "./ci-log.ts";
 import { isShowable } from "./own-checks.ts";
 import { shortSummary } from "./port.ts";
 import { LIMITS, type RanChange, type ReviewerOutput, type SafetyFact } from "./result.ts";
+import { PROOF_ASKED } from "./shown-files.ts";
 
 /** A shell command the agent ran, and what that answered. */
 export interface Ran {
@@ -66,6 +69,8 @@ export interface Witness {
   lines: string[];
   /** The proof the user wants to see, when the ticket says. */
   wanted?: string;
+  /** The evidence files the pull request names that weren't kept; left out when that isn't known. */
+  missing?: string[];
   plan: CheckPlan;
   ran: Ran[];
   /** As commandOf, in this review's room. */
@@ -259,17 +264,26 @@ function finding({ did, happened, expected, shown, ...rest }: CheckFinding, witn
   return [{ ...rest, title: cut(clean(rest.title), LIMITS.title), body: cut(body, LIMITS.body) }];
 }
 
+/** What was handed in where it isn't the proof the user wants to see, or names files nobody made; else null. */
+function handedInstead({ proof }: CheckAnswer, { missing = [] }: Witness): string | null {
+  if (!missing.length) return proof?.status === "other" ? proof.why : null;
+  const [files, them] = missing.length === 1 ? ["a file", "it"] : ["files", "them"];
+  return `the pull request names ${files} that iStack didn't keep, as no run of this ticket left ${them}: ${missing.join(", ")}`;
+}
+
 /** That what was handed in isn't the kind of proof the user wants to see. */
-const otherProof = ({ proof }: CheckAnswer, { wanted, clean }: Witness) =>
-  wanted && proof?.status === "other"
-    ? [
-        {
-          ...{ file: null, line: null, severity: "major" as const, category: "proof" },
-          title: "The proof the user wants to see wasn't handed in",
-          body: `The user wants: ${cut(clean(wanted), 500)}\nWhat was handed in: ${clean(proof.why)}`,
-        },
-      ]
-    : [];
+function otherProof(answer: CheckAnswer, witness: Witness) {
+  const { wanted, clean } = witness;
+  const instead = wanted ? handedInstead(answer, witness) : null;
+  if (!wanted || instead === null) return [];
+  return [
+    {
+      ...{ file: null, line: null, severity: "major" as const, category: PROOF_ASKED },
+      title: "The proof the user wants to see wasn't handed in",
+      body: `The user wants: ${cut(clean(wanted), 500)}\nWhat was handed in: ${clean(instead)}`,
+    },
+  ];
+}
 
 /** Reported, for the user: a builder can't put right a test's honest sample of such text. */
 const planted = ({ file, quote }: Planted, { clean }: Witness) => ({
@@ -341,19 +355,19 @@ export async function provenAnswer(
 ): Promise<{ output: ReviewerOutput; ran: RanChange; cant?: string }> {
   const criteria = witness.lines.map((id) => criterion(id, answer, witness));
   const kept = answer.findings.flatMap((one) => finding(one, witness));
+  const sentBack = [...otherProof(answer, witness), ...kept];
   const from = await Promise.all(answer.planted.map((one) => witness.whence(one)));
   const brought = answer.planted.filter((_, at) => from[at] === "change");
   const lost = answer.planted.filter((_, at) => from[at] === null);
   const findings = [
     ...brought.map((one) => planted(one, witness)),
     ...lost.map((one) => placeless(one, witness)),
-    ...otherProof(answer, witness),
-    ...kept,
+    ...sentBack,
   ];
   const dropped = answer.findings.length - kept.length;
   const orders = brought.length ? TOLD_TO : lost.length ? TOLD_SOMEWHERE : null;
   const safety = safetyOf(answer, witness);
-  const why = doubt(answer, criteria, kept, { ...witness, orders });
+  const why = doubt(answer, criteria, sentBack, { ...witness, orders });
   const summary = shortSummary(witness.clean(answer.summary));
   const [first = ""] = summary.split("\n");
   const output: ReviewerOutput = {
@@ -363,7 +377,7 @@ export async function provenAnswer(
     summary: why ? `${why}\n${cut(first, 300)}` : summary,
   };
   const cant =
-    witness.wanted && answer.proof?.status === "can't"
+    witness.wanted && !witness.missing?.length && answer.proof?.status === "can't"
       ? witness.clean(answer.proof.why)
       : undefined;
   return { output, ran: { commands: witness.ran.length, dropped }, ...(cant && { cant }) };

@@ -31,7 +31,7 @@ const UNSIZED = DOCS_TICKET.filter((label) => !label.startsWith("size:"));
 const TOO_BIG: [string, string[], string] = [
   "it is too big by now",
   [...UNSIZED, "size:L"],
-  "It is too big for one run now: split it.",
+  "Its size label stops it: take that off on GitHub and try again, unless it holds more than one result.",
 ];
 
 const agentOff = async () => {

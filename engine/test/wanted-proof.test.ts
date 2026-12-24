@@ -17,11 +17,14 @@ import { answer, PR } from "../../test-support/review-world.ts";
 import { systemPrompt } from "../src/alfred/prompt.ts";
 import { readRules, rulesPath } from "../src/alfred/rules.ts";
 import type { Attempt } from "../src/api.ts";
-import { buildBrief } from "../src/conductor/brief.ts";
+import { type BriefInput, buildBrief } from "../src/conductor/brief.ts";
+import { resumedBrief } from "../src/conductor/brief-again.ts";
+import { cantStart } from "../src/conductor/last-try.ts";
 import { facts } from "../src/problems/draft.ts";
 import { system } from "../src/problems/prompt.ts";
 import type { CheckAnswer } from "../src/review/check-answer.ts";
 import { ticketText } from "../src/review/claude.ts";
+import { reviewTicket } from "../src/review/gather.ts";
 import { ticketBrief } from "../src/review/markdown.ts";
 
 const VIDEO = "A video of the title as a ticket is approved.";
@@ -55,14 +58,14 @@ async function filed(fixtureName: string) {
   return { now, ticket, text: issue?.body ?? "", labels: issue?.labels };
 }
 
-const briefFor = (body: string) =>
-  buildBrief({
-    attempt: {
-      ...{ repo: "owner/repo", number: 41, attempt: 1, branch: "istack/41/claude-code/1" },
-      ...{ effort: "medium", minutes: 120, usd_budget: 25, log: "/runs/issue-41-1.log" },
-    } as Attempt,
-    ...{ title: "Count what waits", body, agents: null, hardMultiplier: 1.5, scripts: [] },
-  });
+const inputFor = (body: string): BriefInput => ({
+  attempt: {
+    ...{ repo: "owner/repo", number: 41, attempt: 1, branch: "istack/41/claude-code/1" },
+    ...{ effort: "medium", minutes: 120, usd_budget: 25, log: "/runs/issue-41-1.log" },
+  } as Attempt,
+  ...{ title: "Count what waits", body, agents: null, hardMultiplier: 1.5, scripts: [] },
+});
+const briefFor = (body: string) => buildBrief(inputFor(body));
 
 /** What the fresh agent is given and told of a pull request for that ticket, and what came of it. */
 async function check(body: string, proof?: CheckAnswer["proof"], more: Partial<CheckAnswer> = {}) {
@@ -109,12 +112,65 @@ describe("a ticket that says what proof the user wants", () => {
   });
 });
 
+describe("what a ticket says of its proof is kept whole", () => {
+  const bare = "### Goal\nG\n\n### Why\nW\n\n### Done criteria\n- [ ] D";
+  const asking = (wanted: string) =>
+    `${bare}\n\n### Proof wanted\n${wanted}\n\n### Limits\nNone.\n`;
+
+  it.each([
+    ["only a code block", "```sh\nnode count.mjs --all\n```"],
+    ["words and a code block", "The real output of:\n\n~~~\nnode count.mjs\n### done\n~~~"],
+    ["a heading of its own", "# The title\nA video of it.\n## And\n#### then\na picture"],
+  ])("with %s", (_name, wanted) => {
+    const body = asking(wanted);
+    const facts = { number: 41, title: "", risk: "low", size: null, body };
+    expect(reviewTicket(facts).wanted).toBe(wanted);
+    expect(ticketBrief(body)).toMatchObject({ proof_wanted: wanted, reasoning: "W" });
+    expect(briefFor(body)).toContain(TOLD);
+  });
+
+  it("and told again to a run that goes on once the ticket is another one", () => {
+    const news = {
+      resume: { attempt: 1, file: "", log: "", since: [], planned: false },
+      ...{ dir: "/w", playbooks: "/p", steps: "", changed: "" },
+    };
+    const again = (body: string, rewritten: boolean) =>
+      resumedBrief(inputFor(body), { ...news, rewritten });
+    expect(again(asking(VIDEO), true)).toContain(TOLD);
+    expect(again(asking(VIDEO), false)).not.toContain(TOLD);
+    expect(again(bare, true)).not.toContain(TOLD);
+  });
+});
+
+it("neither Alfred nor his help with an agent's problem may split a result into steps", async () => {
+  const skill = join(import.meta.dirname, "../../.claude/skills/alfred/SKILL.md");
+  const flat = (text: string) => text.replace(/\s+/g, " ");
+  expect(flat(await readFile(skill, "utf8"))).toContain(
+    "Never split a result into steps, or into a smaller first version and the rest, however big it is",
+  );
+  const rules = await readRules(rulesPath(import.meta.dirname));
+  const changed = flat(system(rules, true));
+  expect(changed).toContain("Draft that ticket again, whole, so that an agent can do it");
+  const beside = flat(system(rules, false));
+  expect(beside).toContain("Draft one new ticket for it, whole, never a step of it.");
+  for (const told of [changed, beside]) expect(told).not.toMatch(/split (?:it )?into steps/i);
+});
+
+it("an old ticket stopped only for having no size is said to need none", () => {
+  const stopped = (reason: string) => cantStart(`attempt 1 failed; ${reason}: too big: split it`);
+  expect(stopped("no size")).toBe("It had no size, which tickets no longer need: try again.");
+  expect(stopped("size L")).toMatch(/^Its size label stops it: take that off on GitHub/);
+});
+
 describe("the fresh agent's check", { timeout: 60_000 }, () => {
   it("is given the proof the user wants, what they know and the limits, and passes that kind", async () => {
     const proof = { status: "as asked", why: "greet/video.webm" } as const;
     const { result, ticket, told } = await check(await fixture("ticket-short.md"), proof);
     expect(ticket).toContain(`## Proof the user wants to see\n${VIDEO}`);
-    expect(ticket).toMatch(/## Decisions already made\nDecided: the number is left out/);
+    expect(ticket).toMatch(
+      /## Already known \(a guess is Alfred's, not a decision\)\nDecided: the number is left out/,
+    );
+    expect(ticket).not.toContain("Decisions already made");
     expect(ticket).toContain("## Scope\nThe Dock badge and notifications stay as they are.");
     expect(told).toContain(ASKED);
     expect(result).toMatchObject({ verdict: "ship", findings: [] });

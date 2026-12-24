@@ -382,8 +382,11 @@ export interface RunShown {
 
 /** What a PR names as proof of a done criterion, and whether GitHub bears it out. */
 export interface Proof {
-  /** A test file at the head, a CI job or step, or a screenshot in CI's `e2e-results`. */
-  kind: "test" | "ci" | "screenshot";
+  /**
+   * A test file at the head, a CI job or step, a screenshot in CI's `e2e-results`, or a file iStack kept of
+   * what a run showed, for a ticket that says what proof the user wants.
+   */
+  kind: "test" | "ci" | "screenshot" | "shown";
   name: string;
   ok: boolean;
   /** What was checked, in words: "at the head; `Run pnpm test` passed". */

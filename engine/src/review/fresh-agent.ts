@@ -124,7 +124,7 @@ const saysRefactor = ({ ticket }: ReviewInput) =>
 async function judged(
   input: ReviewInput,
   { answer, ran, changed }: Checked,
-  rest: Pick<Witness, "plan" | "command" | "clean">,
+  rest: Pick<Witness, "plan" | "command" | "clean" | "missing">,
 ) {
   const { raw, model, costUsd } = answer;
   const wanted = input.ticket?.wanted;
@@ -152,13 +152,22 @@ async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<Adapter
     code = plan.files.flatMap(({ name, text }) => (isProgram(name) ? [text] : []));
     spent = planned.costUsd;
     const packages = await place.bring(plan.files);
+    const { shown } = input.proof;
     const checked = await place.check({
-      ...{ system: checkSystem(input), brief: checkBrief(input, plan, { ...place, packages }) },
+      ...{
+        system: checkSystem(input),
+        brief: checkBrief(input, plan, { ...place, packages, shown }),
+      },
       usd: usd - (spent ?? usd * PLAN_SHARE),
     });
     const command: Witness["command"] = (check, version) => commandOf(check, version, place);
     const clean = outgoing(place, code);
-    const { output, ...found } = await judged(input, checked, { plan, command, clean });
+    const { output, ...found } = await judged(input, checked, {
+      plan,
+      command,
+      clean,
+      missing: shown?.missing,
+    });
     const { model, costUsd } = checked.answer;
     return { raw: output, model, costUsd: plus(spent, costUsd), ...found };
   } catch (error) {

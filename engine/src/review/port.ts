@@ -19,6 +19,7 @@ import {
   type SafetyFact,
   type Verdict,
 } from "./result.ts";
+import { isKept, type ShownFacts, shownNames } from "./shown-files.ts";
 
 export interface CiStep {
   number: number;
@@ -63,6 +64,8 @@ export interface ReviewTicket {
   scope: string;
   /** What the user already decided, so the reviewer doesn't ask for it to be otherwise; often none. */
   decisions?: string;
+  /** What else is known: the user's words, their decisions and Alfred's guesses, each marked as what it is. */
+  known?: string;
   /** The proof the user wants to see; left out for a ticket that doesn't say. */
   wanted?: string;
   /** Its `type:` label, where whoever asks knows it. */
@@ -98,6 +101,11 @@ export interface ReviewInput {
     testGuard: string | null;
     /** The PR body's sections, as the worker's claims. */
     claims: { criteria: string | null; testChanges: string | null };
+    /**
+     * The evidence files, for a ticket that says what proof the user wants; left out where nobody can say what
+     * was kept, as in `pnpm review`.
+     */
+    shown?: ShownFacts;
   };
   /** The worker's transcript tail, untrusted; adapters may ignore it. */
   transcript: string | null;
@@ -282,9 +290,15 @@ export function ciRedResult(input: ReviewInput): ReviewResult {
   };
 }
 
-/** Whether a proof row names a test file, a screenshot, or a job or step of this CI run. */
-function namesProof(row: string, { jobs }: CiResult): boolean {
+/**
+ * Whether a proof row names a test file, a screenshot, or a job or step of this CI run; or, for a ticket that
+ * says what proof the user wants, a file kept of what its runs showed.
+ */
+function namesProof(row: string, proof: ReviewInput["proof"]) {
   const { tests, screenshots, spans } = proofRefs(row);
+  const { jobs } = proof.ci;
+  const kept = proof.shown?.kept ?? [];
+  if (shownNames(row).some((name) => isKept(name, kept))) return true;
   const inCi = (span: string) =>
     jobs.some((job) => job.name === span || job.steps.some((step) => runs(step, span)));
   return tests.length > 0 || screenshots.length > 0 || spans.some(inCi);
@@ -319,7 +333,7 @@ function lineUpCriteria(
     if (left.has(id)) return { ...one, status: "unproven", why: "the PR leaves it for your yes" };
     if (["unmet", "unproven"].includes(one.status) || isBenchmark(proof.ci)) return one;
     const row = claims.get(id) ?? null;
-    const problem = rowProblem(row, row !== null && namesProof(row, proof.ci), section);
+    const problem = rowProblem(row, row !== null && namesProof(row, proof), section);
     return problem ? { ...one, status: "unproven", why: problem.why } : one;
   });
 }

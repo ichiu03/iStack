@@ -164,7 +164,10 @@ const RETRY = /^retry after attempt /;
 
 /** Why nothing can take a ticket, by how its reason ends (route.ts, `decideRoute`). */
 const NOT_TAKEN: [RegExp, string][] = [
-  [/(?:^|; )size [^;]+: too big: split it$/, "It is too big for one run now: split it."],
+  [
+    /(?:^|; )size [^;]+: too big: split it$/,
+    "Its size label stops it: take that off on GitHub and try again, unless it holds more than one result.",
+  ],
   [
     /(?:^|; )no size: too big: split it$/,
     "It had no size, which tickets no longer need: try again.",

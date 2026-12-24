@@ -266,8 +266,8 @@ process calls the engine.
     a stop as a note and any other end as a problem (`calm`), and its Approve reads "Try again". It has one too when it came to the user as its run ended: its runs
     failed too often, or nothing can take the retry (no agent it may go to is on, its labels make it
     too big by now, or no rule matches). `reason` is plain then (`plainReason`):
-    "It failed twice, so it came back to you.", "No agent can take it now.", "It is too big for one
-    run now: split it." The `reason` of a retry that an agent takes, which the window shows as why
+    "It failed twice, so it came back to you.", "No agent can take it now.", "Its size label stops it: take
+    that off on GitHub and try again, unless it holds more than one result." The `reason` of a retry that an agent takes, which the window shows as why
     this model once it is approved, is "Another try: " and the route's facts, without how the run
     before ended. The stored reasons are as they were.
   - `again`, `yes_again` and `last_look` (`last-try.ts`, `board.ts`): that the ticket goes on by itself,
@@ -492,7 +492,8 @@ process calls the engine.
   Size and Complexity among them, with a label for each: they still open, change, run and show.
   `### Proof wanted` is the kind of proof the user asked for. It reaches the worker's brief
   (`conductor/wanted-proof.ts`) and the fresh agent ("What counts" under "Reviewer"); a ticket without
-  it has neither told anything of it. A ticket that can't be undone has a line `**Door:** one-way: <what>` under Risk
+  it has neither told anything of it. What stands under a heading is kept whole (`saidUnder`), with a code block and
+  other headings in it. A ticket that can't be undone has a line `**Door:** one-way: <what>` under Risk
   reason, and no other ticket has it. One that changes existing tests names each there too, in a line
   ``**Changes tests:** `path`: why; `path`: why``; `file-drafts.sh` refuses a path that isn't a file on
   the default branch, asking GitHub (`namedTests` in `conductor/named-tests.ts` reads the same line, and
@@ -936,6 +937,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   that came to nothing), `stops` (runs cut short by their engine quitting), the reviewer's `pid` and `pid_started`, the rendered `comment` and its
   `comment_id` (null until posted), `stale` (2 until its comment says so too), `counted` (0 once requeued or sent back for another
   review), and the done check after `ship` (`done`, `notes`, `checked_at`).
+- `earlier_rounds` (made when missing), one per commit and run whose `fix` asked for nothing but proof, once that
+  proof was handed in with no new commit: that verdict, while the commit's own row holds the review made since.
 - `review_pauses` (migration 6), one per repo while its automatic reviews are paused: why and when.
   `review_waits` (migration 6), one per ticket in review: why its review hasn't started.
 - `starts` (migration 7), one per approval that starts the work, until its run is claimed: a random
@@ -1684,6 +1687,11 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   An engine that takes over a run whose evidence was kept already finds nothing more to take: it changes only the notes (`renote`).
   `Starts` deletes what is older than 90 days, or over 2 GB in all, the oldest first, by `dropTree`,
   and a `.new` an hour old, which an engine that stopped left.
+- What a PR names of it (`review/shown-files.ts`): `<proof>/<file>`, any video and `output.txt`, in its parts for
+  proof. For a ticket with `### Proof wanted` that is compared with what was kept (`keptFiles`): a file that wasn't, and that
+  is neither the repo's own nor a picture CI took, is one nobody made ("What counts" under "Reviewer").
+  In the done check of such a ticket a kept file a row names is proof named for it (`shownProof`); the review
+  says whether it shows the line. In a ticket without that heading nothing of this counts.
 - Bugs (`type:bugfix`): the brief has the agent do its playbook's first step on the version it starts from, as
   `bug-before`, which must fail, then exactly the same steps on its fix, as `bug-after`. `showsFix` looks for such
   a pair in all the ticket's runs. The failing one must be on a commit that a run which wasn't changing a PR started from
@@ -1776,6 +1784,13 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
     in review, with no review running and no standing verdict on that head. So two engines never
     review one ticket at once. A row whose owner engine is gone is discarded and run again, after
     killing the reviewer it left (`pid`, only if that process still has the start time stored).
+  - Sent back for nothing but proof (`asksOnlyProof` in `wanted-proof.ts`: every blocker or major finding is of
+    category `proof`, and no criterion is unmet), a fix run may hand in with no commit, here or in the cloud. Its brief says so.
+    Its evidence is kept and the PR's text updated, which must work, as that is all it hands in; nothing is
+    pushed, and the head isn't noted as the run's own. The same head is then reviewed again, in full: `reviewAnew`, in the
+    transaction that ends the run, puts the `fix` in `earlier_rounds` and has the row's verdict count no more. Fix rounds, tries and
+    the report read both (`SENT_BACK`), so it counts as a round like any other. For any other review a run
+    with no commit fails, as ever.
   - Before the claim: the limits, the routing rules a verdict needs, and a secret scan of the PR's
     diff and body, whoever pushed the head. A secret sends the ticket to `needs_user`. Anything
     that can't be read only waits.
@@ -1913,9 +1928,11 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
     package its version's own `package.json` lists, and the engine didn't install, shows nothing: the line
     waits for the user. On a version that got none of the packages it lists, every failed run shows nothing,
     whatever it printed: it needn't say what it lacked. One
-    major problem shown is a `fix`, whatever it answered. One thing is taken at its word: on a ticket with
-    `### Proof wanted` it must say whether the PR shows or names that kind of proof (`proof`), and another
-    kind is a major finding, so a `fix`. When the PR says why no agent could make that kind (the user's own
+    major problem shown is a `fix`, whatever it answered. On a ticket with
+    `### Proof wanted` a file the PR names as proof that iStack didn't keep of the ticket's runs is a major
+    finding, whatever the agent says; it gets the list of what was kept, and what wasn't, as the engine's own. Output
+    quoted in the PR's text needs no file. One thing is taken at its word: whether the PR shows or names
+    the kind of proof asked for (`proof`), and another kind is a major finding too, so a `fix`, also with FAIL. When the PR says why no agent could make that kind (the user's own
     recording, their phone, a paid service) and the fresh agent finds it true, it answers `can't`: a pass
     becomes a `block` with that sentence first, so it costs no try, never merges by itself, and waits for the
     user on the ticket and in the report as work that isn't all proven. FAIL with nothing

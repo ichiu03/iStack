@@ -7,6 +7,7 @@ import { PROVING_SKILL } from "../work-skills.ts";
 import type { CheckPlan } from "./check-answer.ts";
 import { commandOf } from "./check-proof.ts";
 import type { ReviewInput } from "./port.ts";
+import type { ShownFacts } from "./shown-files.ts";
 
 const quoted = (name: string, text: string | null) =>
   `<${name}>${text ? `\n${text}\n` : "(none)"}</${name}>`;
@@ -144,7 +145,9 @@ export const checkSystem = (input: ReviewInput) =>
 const wantedProof = [
   "ticket.md says what proof the user wants to see. Say in `proof` whether pr.md hands in that kind, by",
   "showing it or by naming its file: `as asked`, or `other`, with what it hands in instead as `why`. A test",
-  "that passes is no video, and words about a result are neither its output nor its numbers.",
+  "that passes is no video, and words about a result are neither its output nor its numbers. Of files, only",
+  "those iStack kept count, which you are given below: you can't open them, and a named one it didn't keep",
+  "is `other`. What pr.md quotes itself needs no file.",
   "`can't` is only for a pull request that itself says what it hands in instead and why no agent could make",
   "the kind asked for (it takes the user's own recording, their phone, a paid service), when you find that",
   "true: `why` is then both, in one sentence to the user. That it takes long, that the tests cover it, or no",
@@ -162,10 +165,17 @@ const numbered = ({ checks }: CheckPlan, place: { before: string; given: string 
     ].join("\n"),
   );
 
+const evidenceFacts = ({ kept, missing }: ShownFacts) => [
+  "Evidence files, by iStack's own record and not the author's word:",
+  `- kept of this ticket's runs: ${kept.slice(0, 60).join(", ") || "none"}`,
+  `- named in pr.md, but nobody made them: ${missing.join(", ") || "none"}`,
+  "",
+];
+
 export const checkBrief = (
   { pr }: ReviewInput,
   plan: CheckPlan,
-  place: { before: string; given: string; scratch: string; packages: string },
+  place: { before: string; given: string; scratch: string; packages: string; shown?: ShownFacts },
 ) =>
   [
     `Check pull request #${pr.number} of ${pr.repo}.`,
@@ -179,6 +189,7 @@ export const checkBrief = (
     "- diff.patch: the change",
     "- ci.json: CI's jobs and steps, and test-guard's status",
     "",
+    ...(place.shown ? evidenceFacts(place.shown) : []),
     `Your scratch folder: ${place.scratch}`,
     `For the programs you write, which nothing that runs can change: ${place.scratch}/own`,
     place.packages,

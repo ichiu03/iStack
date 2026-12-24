@@ -45,28 +45,30 @@ export function withoutComments(text: string): string {
   }
 }
 
-/** The lines outside fenced code blocks (``` or ~~~, closed by a fence of the same kind and length or more). */
-function withoutFences(all: string[]): string[] {
-  const kept: string[] = [];
+/** Whether each line is in a fenced code block, its marks included (``` or ~~~, closed by a fence of the same kind and length or more). */
+function inFences(all: string[]): boolean[] {
   let fence: string | null = null;
-  for (const line of all) {
+  return all.map((line) => {
     const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence === null && mark) fence = mark;
-    else if (
-      fence !== null &&
-      mark?.[0] === fence[0] &&
-      mark.length >= fence.length &&
-      line.trim() === mark
-    )
-      fence = null;
-    else if (fence === null) kept.push(line);
-  }
-  return kept;
+    if (fence === null) {
+      fence = mark ?? null;
+      return mark !== undefined;
+    }
+    const closes = mark?.[0] === fence[0] && mark.length >= fence.length && line.trim() === mark;
+    if (closes) fence = null;
+    return true;
+  });
 }
 
+const uncommented = (body: string): string[] =>
+  withoutComments(body).replace(/\r\n?/g, "\n").split("\n");
+
 /** The body as lines, without HTML comments or fenced code blocks. */
-export const lines = (body: string): string[] =>
-  withoutFences(withoutComments(body).replace(/\r\n?/g, "\n").split("\n"));
+export function lines(body: string): string[] {
+  const all = uncommented(body);
+  const inFence = inFences(all);
+  return all.filter((_, i) => !inFence[i]);
+}
 
 /** The lines under `heading` (`### Goal`), up to the next heading at its level or above; null if none. */
 export function section(body: string, heading: string): string[] | null {
@@ -166,9 +168,22 @@ export const plainCriterion = ({ id, text, check }: Criterion): Criterion => ({
   check: check === null ? null : plain(check),
 });
 
-/** What a ticket says under `### <name>`; null for nothing, as GitHub's form or a person puts it. */
+/**
+ * What a ticket says under `### <name>`, up to the next such heading: all of it, also a code block and any
+ * other heading in it. Null for nothing, as GitHub's form or a person puts it.
+ */
 export function saidUnder(issueBody: string, name: string): string | null {
-  const said = (section(issueBody, `### ${name}`) ?? []).join("\n").trim();
+  const all = uncommented(issueBody);
+  const inFence = inFences(all);
+  const heads = all.flatMap((line, i) => (!inFence[i] && /^###\s/.test(line) ? [i] : []));
+  const at = heads.findIndex((i) => all[i]?.trim().toLowerCase() === `### ${name}`.toLowerCase());
+  const said =
+    at < 0
+      ? ""
+      : all
+          .slice((heads[at] ?? 0) + 1, heads[at + 1])
+          .join("\n")
+          .trim();
   return /^(?:none\.?|_No response_)?$/i.test(said) ? null : said;
 }
 

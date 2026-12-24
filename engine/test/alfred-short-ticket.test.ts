@@ -153,8 +153,9 @@ it("a short ticket is filed, routed, and read with its goal, reasons and checks"
   expect(reviewed.criteria).toHaveLength(2);
   for (const part of [/Decided: the number/, /Guesses: failed tickets/]) {
     expect(brief.reasoning).toMatch(part);
-    expect(reviewed.decisions).toMatch(part);
+    expect(reviewed.known).toMatch(part);
   }
+  expect(reviewed.decisions).toBeUndefined();
   expect(brief.reasoning).toMatch(/The Dock badge/);
   expect(reviewed.scope).toMatch(/The Dock badge/);
 });
@@ -180,6 +181,6 @@ it("what a call settled is on its ticket for good: answers, words, big decisions
   const filed = (await a.github()).issues[0]?.body ?? "";
   expect(ticketBrief(filed).reasoning).toContain(words); // what the window shows
   expect(
-    reviewTicket({ number: 41, title: "", risk: "low", size: null, body: filed }).decisions,
+    reviewTicket({ number: 41, title: "", risk: "low", size: null, body: filed }).known,
   ).toContain(words);
 });

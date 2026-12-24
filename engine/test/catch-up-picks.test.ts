@@ -153,7 +153,10 @@ describe("another try", () => {
 describe("one that stopped", () => {
   it.each([
     ["2 failed attempts, the last at high effort", /^Change what its ticket asks for/],
-    ["type docs, size L: too big: split it", /^Split it/],
+    [
+      "type docs, size L: too big: split it",
+      /^Take its size label off on GitHub, then try again\.$/,
+    ],
     ["type docs, no size: too big: split it", /^Try again\.$/],
     ["type docs → no agent available", /^Switch an agent on/],
     [
