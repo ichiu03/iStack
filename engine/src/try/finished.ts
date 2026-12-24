@@ -1,11 +1,13 @@
 // The page of a finished ticket's pull request: the done check's evidence with what the user can see
 // of it. While the ticket is ready, the page is kept in a file beside the ticket store, because
 // GitHub deletes a run's pictures after a while: once the ticket has shipped, how each part was
-// checked and what came out still shows, with the pictures that prove a part.
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+// checked and what came out still shows, with the pictures that prove a part and those the fresh agent
+// took (kept-pictures.ts).
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { EvidencePage } from "../api.ts";
 import type { Gh } from "../gh.ts";
+import { picturesOf, proofsFolder, swapIn } from "./kept-pictures.ts";
 import { lockWords } from "./lock.ts";
 import { provenPictures } from "./pictures.ts";
 import { confirm, readToSee } from "./see.ts";
@@ -23,8 +25,8 @@ export interface PageRequest {
 }
 
 /** `proofs/<owner>/<name>/pr-<n>.json`; the repo is the registry's, checked when that was read. */
-const pageFile = ({ ticketsFile, repo, pr }: PageRequest) =>
-  join(dirname(ticketsFile), "proofs", repo, `pr-${pr}.json`);
+const pageFile = (request: PageRequest) =>
+  join(proofsFolder(request), request.repo, `pr-${request.pr}.json`);
 
 async function readKept(file: string): Promise<EvidencePage | null> {
   const text = await readFile(file, "utf8").catch(() => null);
@@ -35,13 +37,11 @@ async function readKept(file: string): Promise<EvidencePage | null> {
   }
 }
 
-/** Swapped in whole. A page that can't be kept is still shown. */
+/** A page that can't be kept is still shown. */
 async function keep(file: string, page: EvidencePage): Promise<void> {
-  const next = `${file}.${process.pid}`;
   try {
     await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-    await writeFile(next, JSON.stringify(page), { mode: 0o600 });
-    await rename(next, file);
+    await swapIn(file, JSON.stringify(page));
   } catch (error) {
     console.error(`istack engine: ${file} not kept: ${(error as Error).message}`);
   }
@@ -79,8 +79,22 @@ const today = (kept: EvidencePage): EvidencePage => ({
   ...(kept.see && { see: { ...kept.see, risk: kept.see.risk && lockWords() } }),
 });
 
+/** `page` with what the fresh agent pictured of each line it says it checked, kept apart from it. */
+async function withChecks(request: PageRequest, page: EvidencePage): Promise<EvidencePage> {
+  const seen = await picturesOf(request, page.pr.head);
+  const criteria = page.criteria.map((one) => {
+    const pictures = one.checked === undefined ? undefined : seen.get(one.id);
+    return { ...one, ...(pictures && { pictures }) };
+  });
+  return { ...page, criteria };
+}
+
+/** The page of a finished ticket: what GitHub bears out, and what the fresh agent saw. */
+export const finishedPage = async (request: PageRequest): Promise<EvidencePage> =>
+  withChecks(request, await pageOf(request));
+
 /** The page from GitHub; for a shipped ticket, the kept one when GitHub fails or says less now. */
-export async function finishedPage(request: PageRequest): Promise<EvidencePage> {
+async function pageOf(request: PageRequest): Promise<EvidencePage> {
   const { gh, repo, pr, shipped, read } = request;
   const file = pageFile(request);
   const kept = await readKept(file);

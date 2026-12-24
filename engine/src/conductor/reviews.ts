@@ -23,6 +23,7 @@ import type { Reviewer } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { readNames } from "../settings.ts";
+import { keepPictures } from "../try/kept-pictures.ts";
 import { NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
@@ -788,6 +789,9 @@ export class Reviews {
     const systemic = this.#systemic(claimed, judged, bill);
     if (systemic) return this.#broke(review, systemic, bill);
     const held = await this.#held(review, judged.result);
+    // Before its verdict shows, or the page would be read without them.
+    const { storeFile: ticketsFile } = this.#deps.runner.deps;
+    await keepPictures({ ...review, ticketsFile }, judged.pictures ?? []);
     const kept = this.#withStore((store) =>
       store.transaction(() => {
         const works = trial && bill.ran && judged.result.verdict !== "error";

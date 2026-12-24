@@ -335,6 +335,10 @@ export interface CriterionEvidence {
   proof: Proof[];
   /** The reviewer's status and line for it, or null with no verdict. */
   review: string | null;
+  /** How the fresh agent checked it on this commit by running it, and what came out; only once met. */
+  checked?: string;
+  /** What it pictured then, as `data:` addresses, on a finished ticket's page (try/finished.ts). */
+  pictures?: string[];
 }
 
 /** A gate on the head commit: CI, or `test-guard` (which may fail only for want of the label). */

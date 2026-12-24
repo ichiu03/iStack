@@ -190,7 +190,7 @@ async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<Adapter
       known: await knownOf(input, plan),
     };
     spent = planned.costUsd;
-    const packages = await place.bring(plan.files);
+    const packages = await place.bring(plan);
     const checked = await place.check({
       ...{ system: checkSystem(input), brief: checkBrief(input, plan, { ...place, packages }) },
       usd: usd - (spent ?? usd * PLAN_SHARE),
@@ -199,7 +199,7 @@ async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<Adapter
     const clean = outgoing(place, secret);
     const { output, ran } = await judged(input, checked, { plan, command, clean });
     const { model, costUsd } = checked.answer;
-    return { raw: output, model, costUsd: plus(spent, costUsd), ran };
+    return { raw: output, model, costUsd: plus(spent, costUsd), ran, pictures: checked.pictures };
   } catch (error) {
     throw failed(error, spent, hide);
   }

@@ -80,6 +80,8 @@ process calls the engine.
   (what it answers), `check-place.ts` (`CheckPlace`, where it runs: this machine, for now),
   `check-alone.ts` (runs each check with nothing carried over), `check-packages.ts` (keeps the packages it runs on out of the change's reach),
   `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving),
+  `dodges.ts` (work made to look done, and what of it a pattern finds for certain), `check-pictures.ts` (what its
+  checks pictured),
   `claude.ts` (the reader it replaced, which still judges benchmark attempts, and how both ask
   claude), `fake.ts`, `gather.ts` and `clone.ts` (the input
   from gh and git), `ci-log.ts` (what a failed CI step printed, made safe to quote), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
@@ -93,7 +95,8 @@ process calls the engine.
   `pull.ts` (which ones it takes), `app.ts` (the copy, its environment, opening and deleting it),
   `lock.ts` (what its code is kept from), `page.ts`, `pictures.ts` and `notes.ts` (the page). For the
   window: `runner.ts` (runs that command for the button), `see.ts` (what there is to see, from the
-  PR's description) and `finished.ts` (a finished ticket's page, and keeping it). See "Trying a pull
+  PR's description) `finished.ts` (a finished ticket's page, and keeping it) and
+  `kept-pictures.ts` (the fresh agent's pictures of its lines, and the limit on all of them). See "Trying a pull
   request" below.
 - `engine/src/alfred/`: Alfred, the intake agent, for the app. `alfred.ts` (`Alfred`: his requests,
   limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
@@ -1650,7 +1653,7 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     them. Each run of a check starts from nothing (`check-alone.ts`): a read-only program of the engine's,
     which `commandOf` names, gives it empty folders of its own (`TMPDIR` and the `XDG_*` ones), under a name
     nobody can guess, and deletes them as it ends. So a file the old version saved can't pass a change that saves
-    nothing, nor trip up an honest one. Only what a check puts in `PICTURES` stays. A check runs as `node --disable-sigusr1`: with that signal another program can have Node
+    nothing, nor trip up an honest one. Only what a check puts in `PICTURES` stays, a folder for each check and version. A check runs as `node --disable-sigusr1`: with that signal another program can have Node
     open its debugger, and end the check as it likes.
   - What counts (`provenAnswer`) is Claude Code's own record of what ran, never the agent's word. A
     ticket line is met only if every check step 1 wrote for it ran by its exact command on both
@@ -1675,6 +1678,12 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     filed as a `prompt-injection` finding; what the repo already held isn't. With nothing worse shown it is
     a `block`: an honest test may hold such text, which its builder can't put right, so no try is used and
     the user decides. It isn't pasted into either prompt.
+  - It hunts for dodges (`dodges.ts`): a hand-written answer, behaviour only under test, a hidden error, a skipped
+    test. Each is a FAIL, titled "Dodge: …". What a pattern can find for certain the engine finds itself,
+    from the diff: a test newly skipped, or run alone, by no condition (`skippedTests`), unless the ticket asks for that.
+    The rest the agent must show with a program of its own that fails when it finds one (a run that ended well
+    drops the finding), so an honest constant or a fair `try`/`catch` passes. The user hears of each on the
+    ticket and in the catch-up, also after it was put right (`dodgesFound`).
   - What it says leaves only through `outgoing`, before anything is cut or quoted: any line that holds
     a line of a program it wrote, typed into the shell (also after `<<<`) or gave to `-e` or `-p`, or 16 letters of one with a
     sign of code in them, and those programs' paths; any line with 65 letters or more without a space, which
@@ -1799,6 +1808,14 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   - Else the check from "**Before:**" and from "**After:**", in a line or in the blocks under them.
 - A done item proven by a screenshot has the picture itself under its line (`picture`, a `data:` address,
   which the window's CSP allows for images).
+- Each line of what done means also shows how iStack checked it and what came out, first of all: the fresh
+  agent's own words and output (`checked`, from the stored review of this commit, once met) and up to four
+  pictures its checks took of it (`pictures`). The words are the review's, already on the PR. The pictures never
+  go to GitHub: `kept-pictures.ts` keeps those of a PR's last review in `proofs/<owner>/<repo>/pr-<n>.pictures/`, before its
+  verdict shows. A picture is a PNG of 4 MB at most, never one a link leads to; a page has 24 MB of them. Once all that is
+  kept comes to 300 MB, the oldest pictures go (`dropTree`; a kept page stays, without its pictures) and the words
+  stay. Step 1 is told to print what it saw and to use made-up sample data only. Not shown: a video. Known gap: the
+  change's code runs beside the checks and could put a picture of its own in their place; no verdict rests on one.
 - A finished ticket's page is kept, pictures included, in `proofs/<owner>/<repo>/pr-<n>.json` beside
   the ticket store each time it is read (`finished.ts`), since GitHub deletes a run's pictures after a while. Once the
   ticket has shipped, the kept page is shown when GitHub can't be read or proves less of the same

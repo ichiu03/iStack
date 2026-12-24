@@ -3,6 +3,7 @@
 // adapter's answer is checked against the schema, the fixed verdict rule is applied, and anything
 // that goes wrong is `error`, never `ship`. Nothing outside an adapter knows which reviewer ran.
 import { readFile } from "node:fs/promises";
+import type { LinePicture } from "./check-pictures.ts";
 import { changedLines } from "./diff.ts";
 import { rowProblem, runs } from "./done-check.ts";
 import { proofRefs, readProof } from "./markdown.ts";
@@ -112,6 +113,8 @@ export interface AdapterAnswer {
   costUsd: number | null;
   /** From one that ran the change (fresh-agent.ts). */
   ran?: RanChange;
+  /** What that one pictured of the lines it checked, for this Mac alone: the result has none. */
+  pictures?: LinePicture[];
 }
 
 /**
@@ -378,6 +381,8 @@ export async function runReview(
 export interface Tried {
   result: ReviewResult;
   broken: boolean;
+  /** As the adapter gave them; none with an answer that can't be used. */
+  pictures?: LinePicture[];
 }
 
 /** As runReview, also answering whether the reviewer can review at all (see ReviewFailure). */
@@ -400,8 +405,8 @@ export async function tryReview(
     const answer = await reviewer.review({ ...input, signal }, started);
     const diff = await readFile(input.pr.diff, "utf8");
     const judged = judge(input, reviewer.name, answer, diff, minutesSince(start, now()));
-    if (typeof judged !== "string") return sound(judged);
-    const { model, costUsd } = answer;
+    const { model, costUsd, pictures = [] } = answer;
+    if (typeof judged !== "string") return { ...sound(judged), pictures };
     return sound({ ...errorResult(input, reviewer.name, judged), model, costUsd });
   } catch (error) {
     const why = timeout.aborted
