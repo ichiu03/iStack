@@ -37,7 +37,11 @@ process calls the engine.
   `brief.ts` (the worker's brief), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
-  made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `reviews.ts` (`Reviews`: the watch that has each in-review PR
+  made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
+  part on the two pstack skills every run follows), `public-text.ts` (a PR's text made public),
+  `decision-log.ts` (a run's decision log: taken, checked and read), `decision-rows.ts` (its
+  `decision_logs` table),
+  `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
   `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
@@ -243,7 +247,8 @@ process calls the engine.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
     as seen) and `core-report-view.ts` (its words and order); the looks share `looks/report-parts.ts`
-    and its layout in `app/static/base.css`. The report as the app quits is `app/src/session-end.ts`.
+    and its layout in `app/static/base.css`. A ticket's decision log (Runs, below) borrows that
+    layout: `core-decisions.ts` in the window, `looks/decision-parts.ts` in the looks. The report as the app quits is `app/src/session-end.ts`.
   - Agents' name tags (below, Name tags): `GET`/`PUT /settings/names`, the list, and `builder` and
     `reviewer` on a board's ticket. The window's part is `app/src/window/core-tags.ts`; the looks
     draw its fields, and share `looks/name-form.ts`.
@@ -1096,6 +1101,23 @@ even a line nothing reads now, like the `effort=` an older version saved.
     too, whatever the files' modes. So the folder is in the sandbox's `denyWrite` (without it a
     script run with `node` rewrote the copy, on Linux and on a Mac; an `Edit` denial alone doesn't
     stop that), and `Edit` and `Write` rules deny it to the file tools.
+- Comment step: the brief (`pstack-steps.ts`) has the worker follow pstack's `no-comments`, unedited, from
+  its copy, before it hands in, with Comment Sicko as a subagent. That spawn is required, whatever the
+  ticket's size: the step says it wins over AGENTS.md, where a subagent never is. The scope is the run's
+  diff (`git diff <the commit it started from>`), and pstack's rules alone say what stays in it, by the
+  user's choice (`docs/plans/istack-plus-pstack.md`): what an outside system forces, a public API's docs,
+  licences, lint notes and links to an issue. A comment on a surprise in our own code goes, even one on a lock or a race, unless it is one
+  of those. Nobody is there to approve, so it takes the skill's unattended way, and the PR lists what it
+  may not delete and what it left open. Only the brief asks for all this; the engine can't check it.
+- Decision log: the brief has the worker follow pstack's `show-me-your-work`, unedited, with its TSV at
+  `decisions.tsv` in the outbox (`log.sh` can't run there, so it writes the rows with its file tools).
+  - `Runner` takes it (`takeDecisions`) once the run is settled, however it ended, and keeps it with the
+    attempt in `decision_logs`, a table made when missing. Read as untrusted (`readOutboxFile`), at most
+    128 KB; one that holds a secret is dropped whole; paths in the clone are given as in the repo and
+    others of this Mac are taken out; lines that aren't pstack's six columns are left out and counted.
+  - It never fails a run: with none that can be kept, the note says why, and the ticket shows it.
+  - `decisions` on a board's ticket says whether there is any; `GET /conductor/decisions?number=` has
+    every run's, the last one's first.
 - PR bodies: the brief (`BUILDER_RULES`) asks for the template's sections plus `## Evidence`, a before
   and after. It has its own heading so the output it quotes never lands in the proof rows the done
   check reads.
@@ -1177,7 +1199,12 @@ even a line nothing reads now, like the `effort=` an older version saved.
      snapshot's commit.
   2. The outbox, read as untrusted (`readOutboxFile`: `O_NOFOLLOW`, regular files with one
      link only, the title at most 1 KB and the body 64 KB, else the run fails with the reason).
-  3. Checks: the title and body hold no secret (`findSecret`); then `checkIncoming`: at least
+  3. Checks: the title and body hold no secret (`findSecret`), and are made public (`publicText`: files
+     of the clone as in the repo and `~` for the home folder, also percent-encoded or escaped for a
+     shell; the words alone of an inline markdown link to a file on this machine or a local server,
+     outside code, which is quoted as it is: fences, code spans, and lines set off by a blank line and
+     indentation, but not those in a list). It leaves other paths, like `/private/tmp`, a bare local
+     address, reference links and HTML; then `checkIncoming`: at least
      one commit past the base, the tip descending from it, no merge (a second parent could bring
      a whole other history), at most 100 commits and 20 MB of new objects (`rev-list
      --disk-usage`), and no secret in anything pushed: every object the range adds, read whole

@@ -135,6 +135,7 @@ handle("conductor:board", async () => {
   return board;
 });
 handle("conductor:log", async (key: TicketKey) => readRunLog(logs, key));
+handle("conductor:decisions", async (key: TicketKey) => engine.getDecisions(await url(), key));
 handle("conductor:sync", async () => engine.syncTickets(await url()));
 handle("conductor:resume", async () => engine.resumeReviews(await url()));
 handle("conductor:decide", async (decision: engine.Decision, key: TicketKey, extra?: object) =>
