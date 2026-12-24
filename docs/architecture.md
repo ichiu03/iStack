@@ -33,6 +33,9 @@ process calls the engine.
   Claude Code adapter: clone, launch, log, stop, PR, usage), `check.ts` (the registry check),
   `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
   checks and push of its branch), `drop-tree.ts` (deletes what agents' code wrote), `secrets.ts` (the secret scan of what a run pushes),
+  `electron.ts` (Electron's download for a copy of a repo), `evidence.ts` (what a run showed, taken and checked),
+  `evidence-kept.ts` (where it is kept, and for how long), `proof-brief.ts` (the brief's part that asks for it),
+  `proof-desk.ts` (opens the app for a worker on a Mac),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
   `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
@@ -180,11 +183,11 @@ process calls the engine.
   `bench-host-check.ts` is `run.sh check`.
 - `.claude/skills/verify-istack/`: runs the real app on the tests' fakes and drives it by command, for
   agents and QA passes. `features/` maps what a user can do; each run's evidence is in `.verify/`
-  (not committed). Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
+  (not committed). `prove.ts` does all of it in one command, for a run's own proof. Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
 - `.github/`: `workflows/` (`ci.yml`: `code`, then the window tests shared by three machines, then the
   required `check`, which passes only if all of them did and joins Playwright's output into the one
   `e2e-results` artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
-  test-change guard; `new-tests.yml`, the new-tests check),
+  test-change guard; `new-tests.yml`, the new-tests check; `shown.yml`, the app opened in an agent's run),
   `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and `pull_request_template.md` (the
   seven-section PR body from Layer 5; CI, not the agent, supplies the proof table and screenshots,
   through the CI proof comment).
@@ -1101,7 +1104,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   clone, on the base tree, outside Claude's sandbox (pnpm's file locks are denied inside it), and on
   a Mac behind the lock of a tried pull request (`try/lock.ts`), with the clone and the run's temp
   folder as its own. npm runs in an empty folder of the engine's, not in the clone, so no `.npmrc` or
-  `node_modules/.bin` there chooses what runs; pnpm stays the version the engine named, whatever the
+  `node_modules/.bin` there chooses what runs. Electron's own download follows, where it is used (`getElectron`); pnpm stays the version the engine named, whatever the
   clone's `packageManager` says. `conductor-preinstall.test.ts` tries each.
   - Only a lockfile whose every `resolution:` is pnpm's one-line integrity-pinned form from the
     npm registry (`lockfileRefusal`): a tarball from another host, a git repo, a local folder or
@@ -1528,6 +1531,36 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   (https://code.claude.com/docs/en/cli-reference).
 - Engines: any engine still running takes over what one that is gone left (`Runner.recover`, every 30 s from
   `Starts`): an open run, and a run whose end was recorded but whose ticket hadn't moved.
+
+## Proof on the real app
+Before it hands in, a run shows that its work works: on iStack's own window with sample data, or, with nothing
+on screen, by running what changed. What it showed is kept on the user's Mac.
+- One command (`prove.ts`, in the verify-istack skill; its `SKILL.md`, "Proof in one command"): it opens the
+  window, does the steps in a file, films them and closes it. One, since on a GitHub machine every program
+  of a command ends with it. `--run` keeps what a command printed; `--at <commit>` does either on the files of an earlier commit.
+- The brief (`proof-brief.ts`) asks for it, in full where the repo has that tool, else in words alone. A run that
+  can't show something says so in the PR and marks it inconclusive; that never fails the run.
+- The app runs the run's own code, so it is kept from the login:
+  - On a GitHub machine it runs inside the agent's own sandbox, as the agent's user, who never has the login
+    (Runs in the cloud). `test-support/cloud-app-proof.ts` has an app hunt for a made-up one in `/proc`, environments,
+    memory, files, parents and debugger ports, beside decoys it does find.
+  - On a Mac Claude Code's sandbox lets nothing register a service with the system, which Electron does as it
+    starts. So `prove.ts` leaves its steps in the outbox, and the engine (`Desk`, `proof-desk.ts`) runs the same
+    script of the run's clone behind the lock of a tried pull request (`try/lock.ts`): no login in its
+    environment, the clone to read, one room of its own to write, and only this Mac's own ports, the engine's not among them.
+    What is left running is ended by `endLeft`. The answers are in `<log>.desk/answers` (`$PROVE_DESK`),
+    which the agent may only read. `ISTACK_NO_FOCUS=1` keeps the window off the screen. At most 60 asks a run, 5 minutes each.
+    `node test-support/shown/mac-proof.ts` proves it on a Mac.
+  - `.github/workflows/shown.yml` runs both proofs, with the real Claude Code, a pretend API and a made-up login.
+- Evidence (`evidence.ts`): a folder for each proof in `$EVIDENCE` (`<outbox>/evidence`), with its files and
+  `proof.json` (`Shown`, `api.ts`). A PR's criterion points at one by `<name>/<file>` and its kind: video, picture or output.
+  Once the run ended, however it did, `takeShown` renames the folder out of its reach and reads it as untrusted: names,
+  first bytes and sizes (`SHOWN_LIMITS`: 12 MB a run, 30 proofs) are checked, words are cleaned, and an output with a
+  secret isn't kept. A picture or a video can't be scanned: they are of sample data only.
+- From the cloud it comes back in the sealed result (`CloudEvidence`), and is left out, with a note, when that would be too big.
+- Kept (`evidence-kept.ts`) in `evidence/<owner>/<name>/<ticket>/<attempt>/` beside the store, `shown.json`
+  (`RunShown`) written last. No worker, reviewer or tried pull request may read it, and nothing puts it on GitHub.
+  `Starts` deletes what is older than 90 days, or over 2 GB in all, the oldest first, by `dropTree`.
 
 ## High risk: a plan first
 - A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,

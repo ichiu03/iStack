@@ -1,0 +1,119 @@
+// What a real run's agent shows, here and on GitHub's machines: that it is told how, that its commands
+// have $EVIDENCE, and that what it leaves there comes back. The real adapters and job, a pretend GitHub, and an agent that is a shell script.
+import { readFileSync, writeFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { KEY } from "../../test-support/cant-do-world.ts";
+import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
+import { PROVE } from "../src/conductor/evidence.ts";
+import { evidenceIn } from "../src/conductor/evidence-kept.ts";
+
+const SLOW = 60_000;
+let world: CloudWorld;
+afterEach(() => world.close());
+
+/** Claude Code's last line, for one that went well. */
+const DONE = `echo '{"type":"result","subtype":"success","is_error":false}'`;
+const ASKS = `echo page > page.md; commit 'Page'
+echo 'Its title' > "$box/pr-title.txt"; echo 'Its body' > "$box/pr-body.md"`;
+const COMMIT = "$(git rev-parse HEAD)";
+
+/** Shell that leaves a proof with one output, as prove.ts does. `steps` are its lines, each with whether it worked. */
+const proof = (
+  name: string,
+  steps: [string, boolean][],
+  more = `echo "it says so" > "$at/output.txt"`,
+) => {
+  const all = {
+    ...{ v: 1, name, at: "2026-12-24T08:00:00.000Z", commit: "COMMIT", changed: false },
+    steps: steps.map(([line, ok]) => ({ line, ok, answer: "" })),
+    ok: steps.every(([, ok]) => ok),
+    files: [{ file: "output.txt", kind: "output", says: "" }],
+  };
+  return `at="$EVIDENCE/${name}"; mkdir -p "$at"
+${more}
+sed "s/COMMIT/${COMMIT}/" > "$at/proof.json" <<'EOF'
+${JSON.stringify(all)}
+EOF`;
+};
+
+/** A world whose agent does `script`, on GitHub's machines or here; `bug`: its ticket is one, in a repo with the tool. */
+async function worldThat(script: string, { cloud = true, bug = false } = {}) {
+  world = await cloudWorld({ script: `${script}\n${DONE}` });
+  if (!cloud) writeFileSync(world.file("settings"), "");
+  if (bug) {
+    const labels = world.github.issue.labels.filter((name) => !name.startsWith("type:"));
+    world.github.issue.labels = [...labels, "type:bugfix"];
+    await mkdir(join(world.w.checkout, dirname(PROVE)), { recursive: true });
+    await writeFile(join(world.w.checkout, PROVE), "");
+    await world.merges(PROVE, "Add the tool");
+  }
+  await world.sync();
+  await world.approve();
+  await world.go();
+  return world;
+}
+const evidence = () => evidenceIn(world.file("evidence"));
+const brief = () =>
+  readFileSync((world.attempts()[0]?.log ?? "").replace(/\.log$/, ".brief.md"), "utf8");
+
+const PLACES: [string, { cloud: boolean }][] = [
+  ["on GitHub's machines", { cloud: true }],
+  ["on this Mac", { cloud: false }],
+];
+
+describe.each(PLACES)("what an agent showed %s", (_, where) => {
+  it(
+    "is kept here, with the files of its clone named as in the repo",
+    async () => {
+      // The pretend GitHub's machine has its agent in another home than the real one's.
+      const clone = where.cloud ? "/home/agent/repo" : "$PWD";
+      const more = `echo "in ${clone}/page.md" > "$at/output.txt"`;
+      await worldThat(`${proof("page", [["node page.mjs", true]], more)}\n${ASKS}`, where);
+      expect(world.runs()).toHaveLength(where.cloud ? 1 : 0);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", reason: null }]);
+      expect(brief()).toContain("run the changed thing itself, on made-up data");
+      const [kept] = await evidence().of(KEY);
+      expect(kept).toMatchObject({ notes: [], shown: [{ name: "page", ok: true }] });
+      const file = await evidence().file({ ...KEY, attempt: 1 }, "page", "output.txt");
+      expect(String(file)).toBe("in page.md");
+      expect(world.public()).not.toContain("in page.md");
+    },
+    SLOW,
+  );
+});
+
+describe("what an agent on GitHub's machines showed", () => {
+  it(
+    "comes back without what is no proof, a link or too large, and says how much isn't there",
+    async () => {
+      const more = `echo "it says so" > "$at/output.txt"
+echo no > "$at/page.html"; ln -s /etc/hostname "$at/link.txt"
+head -c 20000000 /dev/zero > "$at/long.txt"; mkdir "$EVIDENCE/unfinished"`;
+      await worldThat(`${proof("page", [["node page.mjs", true]], more)}\n${ASKS}`);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr" }]);
+      const [kept] = await evidence().of(KEY);
+      expect(kept?.shown.map(({ files }) => files.map(({ file }) => file))).toEqual([
+        ["output.txt"],
+      ]);
+      const log = readFileSync(world.attempts()[0]?.log ?? "", "utf8");
+      expect(log).toContain("1 files it showed were too large to bring back.");
+    },
+    SLOW,
+  );
+
+  it(
+    "stays behind when the run's work leaves it no room, and the work comes",
+    async () => {
+      const big = `head -c 7000000 /dev/urandom > "$at/one.webm"; head -c 5000000 /dev/urandom > "$at/two.webm"`;
+      const work = `head -c 19000000 /dev/urandom > big.bin; head -c 6000000 /dev/zero | tr '\\0' x; echo`;
+      await worldThat(`${proof("page", [["node page.mjs", true]], big)}\n${work}\n${ASKS}`);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", reason: null }]);
+      const log = readFileSync(world.attempts()[0]?.log ?? "", "utf8");
+      expect(log).toContain("What it showed had no room beside the rest of its work.");
+      expect(await evidence().of(KEY)).toEqual([]);
+    },
+    SLOW,
+  );
+});

@@ -46,6 +46,8 @@ import {
   toolEnv,
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
+import { ELECTRON, electronVars } from "./electron.ts";
+import { evidenceDir, PROVE } from "./evidence.ts";
 import {
   bringSaved,
   type Clone,
@@ -68,6 +70,8 @@ import {
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
 import { placePlaybooks, playbookSection } from "./playbooks.ts";
+import { type ProofInput, proofAgain, proofSection } from "./proof-brief.ts";
+import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
@@ -304,12 +308,6 @@ export function lockfileRefusal(text: string): string | null {
 /** From the lockfile alone, running nothing of the project's or a package's. */
 export const INSTALL = ["install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
 
-/**
- * Electron's own download, the one install script that is run: from the package the lockfile pins, and
- * it checks what it gets. Without it a run's app can't be opened.
- */
-export const ELECTRON = "node_modules/electron/install.js";
-
 /** Runs `command` in `dir` with `env` until it ends; `signal` kills it and everything it started. */
 function runIn(dir: string, command: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
@@ -381,6 +379,26 @@ export async function preinstall(
   return "the engine installed the packages from pnpm-lock.yaml before you started (no scripts, no pnpmfile).";
 }
 
+/**
+ * Gets Electron for a clone whose packages use it (electron.ts), behind the same lock: a worker's sandbox
+ * reaches only the npm registry. Answers what to tell the worker: "" when it is there or isn't used.
+ */
+export async function getElectron(
+  { dir, tmp }: { dir: string; tmp: string },
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!(await lstat(join(dir, ELECTRON)).catch(() => null))?.isFile()) return "";
+  const own = { env: { ...process.env, PATH: env.PATH }, own: [dir, tmp] };
+  try {
+    const vars = { ...preinstallEnv(env, tmp), ...(await electronVars(tmp)) };
+    await runIn(dir, locked(["node", join(dir, ELECTRON)], own), vars, signal);
+    return "";
+  } catch (error) {
+    return ` It couldn't get Electron, so the app can't be opened in this run: ${message(error)}.`;
+  }
+}
+
 /** Whether `pid` is still the worker of this session: its command line names the session id. */
 async function isWorker(pid: number, session: string): Promise<boolean> {
   const line = await command("ps", ["-o", "command=", "-p", String(pid)], process.env).catch(
@@ -411,6 +429,8 @@ const readNote = (log: string): Promise<StartNote> =>
 export class ClaudeRun implements WorkerRun {
   protected readonly context: WorkerContext;
   #child?: ChildProcess;
+  /** What opens the app for it, on a Mac. */
+  #desk?: Desk;
   /** Stops its pre-install and the question of its ticket's type; aborted by stop(), after which claude never starts. */
   protected readonly install = new AbortController();
   protected clone?: Clone;
@@ -449,23 +469,32 @@ export class ClaudeRun implements WorkerRun {
     const fix = await this.fixToMake(clone);
     const saved = await this.savedWork(clone);
     const scripts = scriptsOf(await packageJson(clone.dir));
-    const env = runEnv(deps.env, clone.tmp, clone.dir, attempt.session);
+    const env: NodeJS.ProcessEnv = {
+      ...runEnv(deps.env, clone.tmp, clone.dir, attempt.session),
+      EVIDENCE: evidenceDir(attempt.log),
+    };
     const unsafe = fix ? await unsafeToInstall(clone, tools) : null;
     const packages = unsafe
       ? `the engine installed no packages: ${unsafe}.`
       : await preinstall(clone, env, this.install.signal).catch(
           (error) => `the engine couldn't install the packages: ${message(error).split("\n")[0]}.`,
         );
-    this.context.log(`pre-install: ${packages}`);
+    const app = unsafe ? "" : await getElectron(clone, env, this.install.signal);
+    this.context.log(`pre-install: ${packages}${app}`);
     const playbooks = playbooksDir(attempt.log);
     await placePlaybooks(playbooks);
     const seen = { dir: clone.dir, log: attempt.log };
-    const { news, brief } = await this.briefs(clone, seen, { scripts, packages, fix, saved });
+    const { news, brief } = await this.briefs(clone, seen, {
+      ...{ scripts, packages: `${packages}${app}`, fix, saved },
+    });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
     const { resume } = this.context;
     const look = this.onlyLooks;
     const readOnly = [playbooks, ...(look ? [clone.dir] : [])];
-    const sandbox = sandboxFor(clone.dir, clone.tmp, this.context.engineFiles, readOnly);
+    const desk = process.platform === "darwin" && !look ? await this.#openDesk(clone) : [];
+    if (desk[0]) env.PROVE_DESK = desk[0];
+    const { engineFiles } = this.context;
+    const sandbox = sandboxFor(clone.dir, clone.tmp, engineFiles, readOnly, desk);
     const start = async (told?: News) => {
       const text = await brief(told);
       const options = { playbooks, look, resume: told && resume?.file };
@@ -476,6 +505,15 @@ export class ClaudeRun implements WorkerRun {
     if (!news) return { ended };
     this.context.resumed?.(true);
     return { ended: ended.then(() => this.#orAfresh(() => start())) };
+  }
+
+  /** Has the app opened for its agent, whose own sandbox can't on a Mac (proof-desk.ts); where it reads the answers. */
+  async #openDesk({ dir }: Clone): Promise<string[]> {
+    const { attempt, deps, log } = this.context;
+    const places = { log: attempt.log, clone: dir, session: attempt.session, env: deps.env };
+    this.#desk = new Desk({ ...places, say: log });
+    await this.#desk.open();
+    return [answersDir(attempt.log)];
   }
 
   /** Makes its private clone. */
@@ -506,6 +544,9 @@ export class ClaudeRun implements WorkerRun {
     const findings = fix && "review" in fix ? fix.review.findings : [];
     const files = findings.map(({ file }) => file ?? "");
     const touched = [title, body, ...files].join("\n");
+    const type = await this.#ticketType();
+    const tool = (await lstat(join(clone.dir, PROVE)).catch(() => null))?.isFile() === true;
+    const proof: ProofInput = { log: seen.log, tool };
     const input: BriefInput = {
       ...{ attempt: { ...attempt, log: seen.log }, title, body, hardMultiplier: hard, ...found },
       ...{ okayed, left },
@@ -515,10 +556,10 @@ export class ClaudeRun implements WorkerRun {
         touched,
         this.context.corrected?.(),
       ),
-      playbook: await playbookSection(await this.#ticketType(), playbooks),
-      steps: pstackSteps({ dir: playbooks, log: seen.log, base: clone.base }),
+      playbook: await playbookSection(type, playbooks),
+      steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: clone.base })}\n${proofSection(proof)}`,
     };
-    const news = await this.#news(clone, seen, playbooks);
+    const news = await this.#news(clone, seen, playbooks, proof);
     const brief = async (told?: News) => {
       const text = this.#brief(input, told);
       await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), text, { mode: 0o600 });
@@ -563,6 +604,7 @@ export class ClaudeRun implements WorkerRun {
     clone: Clone,
     seen: { dir: string; log: string },
     playbooks: string,
+    proof: ProofInput,
   ): Promise<News | undefined> {
     const { attempt, deps, title, body, resume, log } = this.context;
     const env = toolEnv(deps.env);
@@ -581,7 +623,7 @@ export class ClaudeRun implements WorkerRun {
     const mine = then.pushed ?? then.base ?? "";
     return {
       ...{ resume, dir: seen.dir, playbooks },
-      steps: stepsAgain({ dir: playbooks, log: seen.log, base: clone.base }),
+      steps: `${stepsAgain({ dir: playbooks, log: seen.log, base: clone.base })}\n${proofAgain(proof)}`,
       changed: await changedSince(clone, then.main ?? "", env),
       ...(attempt.fix_pr && { onPr: await changedSince(clone, mine, env, clone.base) }),
       rewritten: then.ticket !== ticket,
@@ -816,6 +858,7 @@ export class ClaudeRun implements WorkerRun {
    * temp folder.
    */
   async settle(): Promise<void> {
+    await this.#desk?.close();
     const pid = this.#child?.pid;
     if (pid) signal([], "SIGTERM", [pid]); // anything it left running in its group
     this.kill();
@@ -1025,7 +1068,7 @@ export class ClaudeRun implements WorkerRun {
     const { attempt, deps } = this.context;
     const left = await discard(deps.isolation, attempt, toolEnv(deps.env));
     const copy = rm(playbooksDir(attempt.log), { recursive: true, force: true });
-    const kept = await copy.then(() => null, message);
+    const kept = await copy.then(() => dropDesk(attempt.log)).then(() => null, message);
     return left ?? kept;
   }
 

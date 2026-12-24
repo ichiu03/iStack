@@ -23,6 +23,9 @@ import { type Conversations, conversationsBeside, conversationsIn } from "./conv
 import { takeDecisions } from "./decision-log.ts";
 import type { KeptLog } from "./decision-rows.ts";
 import type { CloudRoom, Owner } from "./dispatch.ts";
+import { dropTree } from "./drop-tree.ts";
+import { takenDir, takeShown } from "./evidence.ts";
+import { type Evidence, evidenceBeside, evidenceIn } from "./evidence-kept.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
 import { plainWhy, triesOf } from "./last-try.ts";
@@ -70,6 +73,8 @@ export interface RunnerDeps {
   gh: Gh;
   /** Where tickets' conversations are kept; beside the store by default. */
   conversations?: Conversations;
+  /** Where what runs showed is kept; beside the store by default. */
+  evidence?: Evidence;
   /** The environment the worker starts from (see workerEnv). */
   env: NodeJS.ProcessEnv;
   /** The engine's mirrors and its runs' clones (isolation.ts). */
@@ -228,6 +233,11 @@ export class Runner {
     return this.deps.conversations ?? conversationsIn(conversationsBeside(this.deps.storeFile));
   }
 
+  /** Where what runs showed is kept. */
+  get evidence(): Evidence {
+    return this.deps.evidence ?? evidenceIn(evidenceBeside(this.deps.storeFile));
+  }
+
   /** Where what is asked of GitHub's machines is kept (cloud-kept.ts). */
   get #cloudFolder(): string {
     return cloudBeside(this.deps.storeFile);
@@ -364,6 +374,7 @@ export class Runner {
         deps.settingsFile,
         join(dirname(store), "checks"), // the fresh agent's checks, which no builder may see
         this.conversations.folder,
+        this.evidence.folder,
         this.#cloudFolder,
       ],
       deps: {
@@ -714,6 +725,7 @@ export class Runner {
     const outcome = exit.unstarted || !work ? { denied: [] } : work.outcome();
     await this.#said(live);
     const decisions = await this.#decisions(live, exit);
+    await this.#keepShown(live);
     const pr = await this.#pr(live, exit, outcome);
     const verdict = withSecret(live, judge(live, exit, outcome, pr));
     const picked = await this.#picksMade(live, pr);
@@ -787,6 +799,32 @@ export class Runner {
     const kept = await takeDecisions(live.attempt);
     if (kept.log === null) this.#write(live, `no decision log: ${kept.note}`);
     return kept;
+  }
+
+  /**
+   * Keeps what it showed, however it ended.
+   * Never throws: evidence is no part of whether a run went well.
+   */
+  async #keepShown(live: Live): Promise<void> {
+    const { attempt } = live;
+    try {
+      const { taken, notes } = await takeShown(attempt);
+      if (taken.length || notes.length) {
+        await this.evidence.save(keyOf(attempt), taken, notes, this.now());
+        const names = taken.map(({ shown }) => shown.name).join(", ") || "nothing";
+        this.#write(live, `kept what it showed: ${names}`, ...notes);
+      }
+    } catch (error) {
+      this.#write(live, `couldn't keep what it showed: ${message(error)}`);
+    }
+    await dropTree(takenDir(attempt.log)).catch(() => {});
+  }
+
+  /** Deletes evidence that is old (evidence-kept.ts). Never throws. */
+  async tidyEvidence(): Promise<void> {
+    await this.evidence.tidy(this.now()).catch((error) => {
+      console.error(`istack engine: couldn't delete old evidence (${error.code ?? "unknown"})`);
+    });
   }
 
   /** Has its adapter save the work of a run that handed in no PR, before its clone goes. */

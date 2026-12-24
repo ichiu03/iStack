@@ -119,7 +119,12 @@ export class Starts {
     const now = runner.now().getTime();
     if (now - this.#tidied < TIDY_MS) return;
     this.#tidied = now;
-    this.#track(runner.recover().then(() => runner.dropConversations()));
+    this.#track(
+      runner
+        .recover()
+        .then(() => runner.dropConversations())
+        .then(() => runner.tidyEvidence()),
+    );
   }
 
   #say(what: string): void {

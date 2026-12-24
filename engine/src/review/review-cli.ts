@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { runCli } from "../cli-run.ts";
 import { conversationsBeside } from "../conductor/conversations.ts";
+import { evidenceBeside } from "../conductor/evidence-kept.ts";
 import { storePath } from "../conductor/store.ts";
 import { type Gh, runGh } from "../gh.ts";
 import { readRepo, readReviewSettings, registryPath, reviewBudget } from "../registry.ts";
@@ -29,6 +30,7 @@ const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const engineFiles = (env: NodeJS.ProcessEnv) => [
   ...["ISTACK_SETTINGS", "ISTACK_LEDGER", "ISTACK_DB"].flatMap((name) => env[name] ?? []),
   conversationsBeside(storePath(env)),
+  evidenceBeside(storePath(env)),
 ];
 
 function adapter(name: string, model?: string, effort?: string): Reviewer {
