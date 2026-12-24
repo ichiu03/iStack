@@ -33,7 +33,11 @@ for (const look of LOOKS) {
   }) => {
     const s = await open({ look, issues: [{ ...issue(21, DOCS_TICKET), body: BODY }], seed });
     await s.page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(s.card(21)).toBeVisible();
+    // The merged ticket it is about needs the user, so it is first, with its undo to open.
+    await expect(s.cardIn("needs_yes", 33)).toContainText("Main needs you");
+    await expect(s.by(IDS.ticket)).toContainText(OFF);
+    await expect(s.action("openPr")).toBeVisible();
+    await s.select(21);
     await expect(s.by(IDS.notice)).toContainText(OFF);
     await s.by(IDS.openSettings).click();
     await s.option(IDS.toggle, "auto_merge").click();
