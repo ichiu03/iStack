@@ -37,10 +37,27 @@ describe("the worker's brief", () => {
       // prove-it-works
       "Check the real thing directly: run the feature, read the actual value, inspect the diff",
       "Proxies (",
-      // diagnosing-bugs
-      "If the ticket is a bug fix, get a failing repro first.",
-      "goes red on this bug",
-      "Make that the regression test, fix the cause, watch it pass",
+      // the six rules every agent works by (docs/plans/istack-plus-pstack.md, layer 4)
+      "Fix the cause, not the symptom.",
+      "Make the smallest change that does the job.",
+      "Ship no fix that only might help.",
+      "Take small steps, each one working.",
+      "Delete what the change replaces.",
+      "When it touches data, running it twice does no harm.",
+      // the rest of the build plan's 3.3
+      "Test what a user would notice, not how the code is built.",
+      "If a choice can be undone, make it and write down why in the PR.",
+      "In the PR, name the pstack rules you followed where they changed a decision.",
+      // pstack's bug-fix, step 1, and diagnosing-bugs
+      "Force a hard bug to show before giving up on it.",
+      "don't pass a guess off as a fix",
+      // what wins over a playbook's steps
+      "This wins over any playbook step:",
+      "you do the fix yourself, even where a step hands it to a subagent",
+      "is there to use, never required",
+      "The engine pushes, opens the PR and merges.",
+      "Skip a step that needs a tool you don't have",
+      "The PR headings below win over a playbook's.",
       // pr
       "the smallest visual that makes the key point clear",
       "**Before:** and **After:**",
