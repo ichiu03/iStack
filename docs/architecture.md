@@ -1343,8 +1343,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
     model is no longer there. Looked at as it is queued and again, on GitHub's newest facts, at the claim;
   - its PR waits for the user (`prWaits`, by merging by itself's own rules: their label, high or unknown
     risk, or what can't be undone). Looked at with the verdict, so the window says it at once, and again
-    by `launch` before the claim, which never goes on without GitHub's answer; A PR that changes only
-    existing tests its ticket names doesn't wait for the label here: that yes was given, and only the merge needs it.
+    by `launch` before the claim, which never goes on without GitHub's answer. A PR that changes only
+    existing tests its ticket names doesn't wait for the label here: that yes was given, and only the merge needs it;
   - the fix would go on top of commits iStack didn't put on the PR (`onOthers`, below);
   - the PR holds what looks like a secret: at once, and with no last look, for someone must replace it.
     However the run ended: the finding comes first in the reason its end is kept with (`withSecret`), so a
