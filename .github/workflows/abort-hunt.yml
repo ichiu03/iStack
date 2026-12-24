@@ -1,0 +1,69 @@
+# Temporary: finds out why a test worker aborts. Taken out again before this branch is done.
+name: Abort hunt
+on:
+  push:
+    branches: [claude/happy-ptolemy-v7dfls]
+    paths: [.github/workflows/abort-hunt.yml]
+permissions:
+  contents: read
+concurrency:
+  group: abort-hunt
+  cancel-in-progress: true
+jobs:
+  hunt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [pair, whole]
+        n: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          sudo apt-get install -y -q gdb >/dev/null 2>&1 || true
+          sudo mkdir -p /cores && sudo chmod 777 /cores
+          echo '/cores/core.%e.%p.%t' | sudo tee /proc/sys/kernel/core_pattern
+          sudo sysctl -w fs.suid_dumpable=1; which gdb; nproc; uname -r
+      - name: Loop
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          ulimit -c unlimited
+          mkdir -p /tmp/hunt; END=$((SECONDS + 45 * 60))
+          once() { # name files...
+            local k=$1 i=0; shift
+            while [ $SECONDS -lt $END ]; do
+              i=$((i + 1)); local log=/tmp/hunt/$k.$i.log
+              rm -rf /tmp/istack-test-compile-cache
+              node node_modules/vitest/vitest.mjs run "$@" > $log 2>&1; local code=$?
+              if grep -q "exited unexpectedly" $log; then echo died >> /tmp/hunt/tally
+              else [ $code = 0 ] && echo ok >> /tmp/hunt/tally || { echo failed >> /tmp/hunt/tally; grep -a " FAIL " $log | sort -u | head -5; }; rm $log; fi
+            done
+          }
+          if [ $KIND = whole ]; then once whole; else
+            for k in 1 2 3; do once pair$k engine/test/conductor-dispatch.test.ts engine/test/conductor-review-safety.test.ts & done; wait
+          fi
+          sort /tmp/hunt/tally | uniq -c
+      - name: What the cores say
+        if: always()
+        run: |
+          sort /tmp/hunt/tally | uniq -c; ls -la /cores | head -40; N=$(readlink -f $(which node))
+          for c in $(ls /cores/* 2>/dev/null | head -6); do
+            echo "=== $c"; file $c | cut -c1-400
+            timeout 240 gdb -q -batch -ex "bt 40" -ex "info threads" -ex "thread apply all bt 12" $N $c 2>&1 | grep -v "^\[New LWP\|^warning" | cut -c1-260 | head -160
+          done
+          for l in /tmp/hunt/*.log; do [ -f $l ] && { echo "=== $l"; grep -a "exited unexpectedly" $l; grep -a -B30 "Unhandled Errors" $l | tail -40; }; done; true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: hunt-${{ matrix.kind }}-${{ matrix.n }}
+          path: |
+            /tmp/hunt/
+          if-no-files-found: ignore
