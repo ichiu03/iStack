@@ -8,6 +8,7 @@ import {
   type CatchUpAnswer,
   type CatchUpReason,
   type CloudSetting,
+  type DailyLimitSetting,
   ENGINE_NAME,
   type EvidencePage,
   type Health,
@@ -193,6 +194,9 @@ export const getCloud = (url: string) => call<CloudSetting>(url, ROUTES.cloud);
 
 export const putCloud = (url: string, cloud: Voice) =>
   call<CloudSetting>(url, ROUTES.cloud, { cloud });
+
+export const putDailyLimit = (url: string, daily_limit: Voice) =>
+  call<DailyLimitSetting>(url, ROUTES.dailyLimit, { daily_limit });
 
 /** The last catch-up report made. */
 export const getCatchUp = (url: string) => call<CatchUpAnswer>(url, ROUTES.catchUp);

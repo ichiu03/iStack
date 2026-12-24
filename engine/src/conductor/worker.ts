@@ -33,6 +33,9 @@ export class Outside extends Error {}
 /** Thrown by a cloud run that GitHub clearly won't start: nothing ran, and the ticket can run here. */
 export class NoCloud extends Error {}
 
+/** Thrown for the usage of a run that can't have cost anything: no agent was ever started or asked for. */
+export class NothingRan extends Error {}
+
 /** What a run on GitHub's machines gets besides (cloud-adapter.ts). */
 export interface CloudPlaces {
   /** Where the engine keeps what it asked GitHub for, and the key to the answer: for the user alone. */
@@ -156,6 +159,8 @@ export interface WorkerOutcome {
   cause?: "outside" | "budget" | "crash";
   /** Each action it was denied, once, in words. */
   denied: string[];
+  /** The dollars the agent itself says it cost, for when its usage can't be read or priced. */
+  usd?: number;
 }
 
 /** One run of an agent, from start (or takeover) to its PR and cleanup. */

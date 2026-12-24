@@ -20,7 +20,8 @@ const seven = { repo: REPO, number: 7 };
 describe("a try that failed", () => {
   let w: StartsWorld;
   beforeEach(async () => {
-    w = await startsWorld(...[7, 8, 9].map((number) => issue(number, DOCS_TICKET)));
+    const issues = [7, 8, 9].map((number) => issue(number, DOCS_TICKET));
+    w = await startsWorld(...issues);
   });
   afterEach(() => w.close());
 

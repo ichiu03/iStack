@@ -7,6 +7,7 @@ import type {
   Board,
   CatchUpAnswer,
   CloudSetting,
+  DailyLimitSetting,
   Effort,
   EvidencePage,
   Look,
@@ -45,6 +46,8 @@ export interface IstackBridge extends AlfredBridge {
   setAutoMerge(on: Voice): Promise<AutoMergeSetting>;
   getCloud(): Promise<CloudSetting>;
   setCloud(on: Voice): Promise<CloudSetting>;
+  /** The board has the setting itself. */
+  setDailyLimit(on: Voice): Promise<DailyLimitSetting>;
   /** The last report of what the user missed. */
   catchUp(): Promise<CatchUpAnswer>;
   /** Makes a new one, which can take half a minute. The one as the app quits is main's to ask for. */
@@ -104,6 +107,7 @@ export type Channel =
   | "auto-merge:set"
   | "cloud:get"
   | "cloud:set"
+  | "daily-limit:set"
   | "catch-up:get"
   | "catch-up:make"
   | "catch-up:seen"

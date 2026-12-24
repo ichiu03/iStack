@@ -1,5 +1,5 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
-// Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`,
+// Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`,
 // `cloud=on|off`, `cloud_at_once=<1 to 99>`,
 // `names=Bob,Ricky,…`, `agent.<name>=on|off`. Unknown lines are kept, like the `effort=`
 // an older version saved.
@@ -162,6 +162,15 @@ export async function readCloud(file: string): Promise<CloudSetting> {
 }
 
 export const writeCloud = (file: string, on: Voice) => writeSetting(file, "cloud", on);
+
+/**
+ * Whether the daily money limit holds: only a valid `off` lifts it, so it holds too while the file
+ * can't be read.
+ */
+export const readDailyLimit = (file: string): Promise<Voice> =>
+  readOneOf<Voice>(file, "daily_limit", ["on", "off"], "on").catch(() => "on");
+
+export const writeDailyLimit = (file: string, on: Voice) => writeSetting(file, "daily_limit", on);
 
 /** The names agents go by. A name in the file the engine wouldn't save is passed over. */
 export async function readNames(file: string): Promise<NamesSetting> {

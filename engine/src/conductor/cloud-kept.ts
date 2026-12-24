@@ -3,11 +3,11 @@
 // asked for, the private key the answer is sealed to, and how far it got. In a folder beside the store
 // that no worker may read, each file for the user alone, written whole or not at all, and deleted once
 // the run's end is recorded.
-import { randomUUID } from "node:crypto";
-import { chmod, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readdir, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import type { TicketKey } from "../api.ts";
 import type { CloudRequest } from "./cloud-result.ts";
+import { writePrivate } from "./private-file.ts";
 
 export interface KeptRun {
   request: CloudRequest;
@@ -38,22 +38,6 @@ export const transcriptFile = (folder: string, of: AttemptOf) =>
 /** Where a call too long for an argument stands while gh reads it. */
 export const callFile = (folder: string, of: AttemptOf) =>
   join(dirOf(folder, of), `${nameOf(of)}.call`);
-
-/** Writes a file whole, for the user alone. */
-export async function writePrivate(folder: string, file: string, text: string | Buffer) {
-  const dir = dirname(file);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  for (const one of [folder, dirname(dir), dir]) await chmod(one, 0o700);
-  const partial = join(dir, `.${randomUUID()}`);
-  const to = await open(partial, "wx", 0o600);
-  try {
-    await to.writeFile(text);
-    await to.sync();
-  } finally {
-    await to.close();
-  }
-  await rename(partial, file);
-}
 
 export const keepRun = (folder: string, of: AttemptOf, kept: KeptRun) =>
   writePrivate(folder, fileOf(folder, of), JSON.stringify(kept));

@@ -2,6 +2,8 @@
 import type {
   AutoMergeSetting,
   CloudSetting,
+  CostKind,
+  DailyLimitSetting,
   Effort,
   Look,
   ReportWindow,
@@ -91,6 +93,27 @@ const cloudHint = ({ cloud, at_once }: CloudSetting): string =>
     ? `Up to ${at_once} tickets at once on GitHub's machines. Those that need the Mac run here, and so does one that GitHub won't run`
     : "Every ticket runs on this Mac";
 
+const COSTS: Record<CostKind, string> = {
+  plan: "Claude plan usage at API prices, not a charge",
+  charge: "These are real charges",
+  mixed: "Part Claude plan usage at API prices, part real charges",
+  unknown: "iStack can't tell whether this is plan usage or real charges",
+};
+
+const dollars = (usd: number) => `$${usd.toFixed(2)}`;
+
+/** The limit's amount, what today has spent and set aside, and what those dollars are. */
+function limitHint({ daily_limit, limit_usd, today_usd, held_usd, cost }: DailyLimitSetting) {
+  const limit = dollars(limit_usd);
+  const spent = dollars(today_usd);
+  const today =
+    daily_limit === "on"
+      ? `${spent} of ${limit} spent today`
+      : `Off: nothing waits at ${limit}. ${spent} spent today`;
+  const held = held_usd > 0 ? `, ${dollars(held_usd)} set aside for work going on` : "";
+  return `${today}${held}. ${COSTS[cost]}`;
+}
+
 function toggles({
   voice,
   autoMerge,
@@ -104,6 +127,7 @@ function toggles({
     if (!on) return "Off: gets no work";
     return !board || connected.has(name) ? "Takes work" : "Not connected yet";
   };
+  const limit = board?.daily_limit;
   return [
     {
       ...{ id: "voice", label: "Voice mode", hint: voice && VOICE[voice] },
@@ -112,6 +136,10 @@ function toggles({
     {
       ...{ id: "auto_merge", label: "Merge by itself", hint: autoMerge && mergeHint(autoMerge) },
       ...{ on: autoMerge?.auto_merge === "on", disabled: saving || autoMerge === null },
+    },
+    {
+      ...{ id: "daily_limit", label: "Daily money limit", hint: limit ? limitHint(limit) : null },
+      ...{ on: limit?.daily_limit !== "off", disabled: saving || !limit },
     },
     ...(cloud
       ? [

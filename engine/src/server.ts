@@ -5,6 +5,7 @@ import { wordsOf } from "./alfred/words.ts";
 import {
   type AgentSwitches,
   type AlfredState,
+  type Board,
   CATCH_UP_REASONS,
   type CatchUpAnswer,
   type CatchUpReason,
@@ -34,6 +35,7 @@ import {
 } from "./conductor/approval.ts";
 import { readBoard, runView } from "./conductor/board.ts";
 import { makeCatchUp } from "./conductor/catch-up.ts";
+import { dailyLimitSetting } from "./conductor/dispatch.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
 import { evidence } from "./conductor/reviews.ts";
@@ -41,6 +43,7 @@ import { type RoutingInput, requeue, routeTickets, routingInput } from "./conduc
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
+import { ADAPTERS } from "./conductor/workers.ts";
 import type { Gh } from "./gh.ts";
 import { errorWords, inWords } from "./gh-words.ts";
 import { readLedger } from "./ledger/ledger.ts";
@@ -57,6 +60,7 @@ import {
   writeAgent,
   writeAutoMerge,
   writeCloud,
+  writeDailyLimit,
   writeLook,
   writeNames,
   writeVoice,
@@ -255,11 +259,19 @@ async function getQueue(_req: IncomingMessage, res: ServerResponse, options: Eng
   });
 }
 
+/** The daily limit, with what the agents this engine can run count toward it. */
+const dailyLimit = (store: TicketStore, options: EngineOptions) =>
+  dailyLimitSetting(store, options, options.dispatch?.runner.agents ?? ADAPTERS, clock(options));
+
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const input = await routing(options);
   const { ticketsFile, repo, registryFile } = options;
   await withStore(ticketsFile, async (store) => {
-    send(res, 200, await readBoard(store, repo, input, registryFile, clock(options)));
+    const [board, daily_limit] = await Promise.all([
+      readBoard(store, repo, input, registryFile, clock(options)),
+      dailyLimit(store, options).catch(() => undefined),
+    ]);
+    send(res, 200, { ...board, ...(daily_limit && { daily_limit }) } satisfies Board);
   });
 }
 
@@ -449,6 +461,11 @@ const getAutoMerge: Handler = (_req, res, options) =>
 const getCloud: Handler = async (_req, res, { settingsFile }) =>
   send(res, 200, await readCloud(settingsFile));
 
+const getDailyLimit: Handler = (_req, res, options) =>
+  withStore(options.ticketsFile, async (store) => {
+    send(res, 200, await dailyLimit(store, options));
+  });
+
 const getCatchUp: Handler = (_req, res, { ticketsFile, repo }) =>
   withStore(ticketsFile, async (store) => {
     send(res, 200, { report: store.lastCatchUp(repo) ?? null } satisfies CatchUpAnswer);
@@ -533,6 +550,11 @@ const HANDLERS: Record<string, Handler> = {
   [`PUT ${ROUTES.cloud}`]: plainly(
     "save that setting",
     putOneOf("cloud", ["on", "off"], writeCloud, getCloud),
+  ),
+  [`GET ${ROUTES.dailyLimit}`]: plainly("read that setting", getDailyLimit),
+  [`PUT ${ROUTES.dailyLimit}`]: plainly(
+    "save that setting",
+    putOneOf("daily_limit", ["on", "off"], writeDailyLimit, getDailyLimit),
   ),
   [`GET ${ROUTES.catchUp}`]: plainly("read its last report", getCatchUp),
   [`POST ${ROUTES.catchUp}`]: plainly("make a report", postCatchUp),

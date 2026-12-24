@@ -4,9 +4,8 @@
 // its row inside its own transaction, so one approval never starts two runs. See
 // docs/architecture.md, "Starts".
 import { errorWords } from "../gh-words.ts";
-import { readRunLimits } from "../registry.ts";
 import { plain } from "../review/plain.ts";
-import { type Limit, limitReached, misfit } from "./dispatch.ts";
+import { type Limit, limitReached, misfit, moneyWords, startLimits } from "./dispatch.ts";
 import { launch, type Workers } from "./launch.ts";
 import { routingInput } from "./route.ts";
 import type { QueuedStart, StartWait } from "./start-rows.ts";
@@ -27,6 +26,12 @@ const TIDY_MS = 30_000;
 /** How many starts are tried aside at once: each asks GitHub, in processes of its own. */
 const MOST_ASIDE = 4;
 
+const STARTS = {
+  never: "it can't start while the limit is on",
+  tomorrow: "it starts tomorrow",
+  sooner: "it starts when there is room, or tomorrow",
+};
+
 /** A limit as what a start waits for, in plain words. */
 function waitFor(limit: Limit): StartWait {
   if ("slots" in limit) {
@@ -35,8 +40,8 @@ function waitFor(limit: Limit): StartWait {
       limit.slots === 1 ? `1 run is going${where}` : `${limit.slots} runs are going${where}`;
     return { wait: "slot", why: `${going}, the most at once; it starts when one ends` };
   }
-  const spent = `$${limit.spent.toFixed(2)} is spent today and the daily limit is $${limit.cap}`;
-  return { wait: "daily_limit", why: `${spent}; it starts tomorrow` };
+  const { why, room } = moneyWords(limit);
+  return { wait: "daily_limit", why: `${why}; ${STARTS[room]}` };
 }
 
 export class Starts {
@@ -200,7 +205,7 @@ export class Starts {
     const { runner } = this.#deps;
     const { registryFile, settingsFile } = runner.deps;
     const [limits, cloud, input] = await Promise.all([
-      readRunLimits(registryFile),
+      startLimits(runner.deps),
       runner.cloudRoom(),
       routingInput(registryFile, settingsFile, runner.agents),
     ]);

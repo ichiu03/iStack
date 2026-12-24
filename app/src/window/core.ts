@@ -578,13 +578,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     });
   }
 
-  const other = (now: Voice | "unset" | undefined): Voice => (now === "on" ? "off" : "on");
+  const other = (now: string | null | undefined): Voice => (now === "on" ? "off" : "on");
 
-  /** The switches that aren't an agent's, by their ids. */
+  /** The switches that aren't an agent's, each to the other way. */
   const SWITCHES: Record<string, () => Promise<void>> = {
     voice: () =>
       save(
-        () => bridge.setVoice(other(state.voice ?? undefined)),
+        () => bridge.setVoice(other(state.voice)),
         ({ voice }) => {
           state.voice = voice;
         },
@@ -603,10 +603,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
           state.cloud = saved;
         },
       ),
+    daily_limit: () =>
+      save(
+        // The board has it, with what today has spent.
+        () => bridge.setDailyLimit(other(state.board?.daily_limit?.daily_limit)).then(refresh),
+        () => {},
+      ),
   };
 
   function toggle(id: string): Promise<void> {
-    const own = Object.hasOwn(SWITCHES, id) && SWITCHES[id];
+    const own = SWITCHES[id];
     if (own) return own();
     const on = state.agents.find((agent) => agent.name === id)?.enabled;
     return save(
@@ -688,7 +694,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
     ...names,
-    syncNow: sync,
+    // What GitHub said may be longer than the line it replaces, and end out of view.
+    syncNow: () => sync().then(() => reveal(`:has(> ${byTestId(IDS.sync)})`)),
     makeReport: report.make,
     showTicket: ({ ticket }) => {
       state.report.left = Date.now();

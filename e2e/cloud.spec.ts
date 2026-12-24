@@ -3,16 +3,17 @@
 import { rm, writeFile } from "node:fs/promises";
 import { cloudGhBin } from "../test-support/cloud-gh-cli.ts";
 import { busyFile, type CloudHub, hubRuns } from "../test-support/cloud-github.ts";
+import { issue } from "../test-support/github-fake.ts";
 import { DOCS_TICKET, type RunIssue } from "../test-support/worker-fake.ts";
 import { FITS, legible, misfits } from "./checks.ts";
 import { BODY, expect, IDS, LOOKS, REPO, type Shown, test } from "./window.ts";
 
 /** The cloud is asked every 15 seconds where a run is, and a slow machine is given twice that. */
 const SOON = { timeout: 60_000 };
-const ticket = (number: number, title: string, waits: string): RunIssue => ({
-  ...{ number, title, labels: DOCS_TICKET, state: "OPEN", createdAt: "2026-12-01T00:00:00Z" },
-  body: `${BODY}\n### Waits for\n${waits}\n`,
-});
+const ticket = (number: number, title: string, waits: string): RunIssue => {
+  const body = `${BODY}\n### Waits for\n${waits}\n`;
+  return { ...issue(number, DOCS_TICKET, { title }), body };
+};
 const ISSUES = [
   ticket(21, "Say what the app does", "none"),
   ticket(22, "Sign the app", "needs the Mac: Xcode"),

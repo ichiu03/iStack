@@ -24,7 +24,6 @@ import {
   keepRun,
   keptRun,
   transcriptFile,
-  writePrivate,
 } from "./cloud-kept.ts";
 import { PARCEL_BYTES, type Parcel, pack, send } from "./cloud-parcel.ts";
 import {
@@ -60,9 +59,11 @@ import {
   saveWork,
   serial,
 } from "./isolation.ts";
+import { writePrivate } from "./private-file.ts";
 import {
   type CloudPlaces,
   NoCloud,
+  NothingRan,
   type Saved,
   type WorkerContext,
   type WorkerOutcome,
@@ -425,9 +426,10 @@ class CloudRun extends ClaudeRun {
   }
 
   /** What the job says of its end, else what claude does. */
+  /** As on the Mac, but without what the agent says it cost, which the job can't vouch for. */
   override outcome(): WorkerOutcome {
     const got = this.#got;
-    const said = super.outcome();
+    const { usd: _, ...said } = super.outcome();
     const { denied } = said;
     if (!got) {
       const failure = `its work couldn't be fetched from GitHub: ${this.#lost ?? "it never ran"}`;
@@ -479,7 +481,7 @@ class CloudRun extends ClaudeRun {
    */
   override async usage(): Promise<WorkerUsage> {
     const kept = this.#kept;
-    if (!kept?.asked) throw new Error("nothing ran on GitHub");
+    if (!kept?.asked) throw new NothingRan("nothing ran on GitHub");
     const { models, effort, sessions, tokens } = this.totals;
     const usd = this.#got?.costUsd ?? Number(kept.request.usd);
     const { model } = this.context.attempt;
