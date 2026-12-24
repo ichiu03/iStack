@@ -1,0 +1,468 @@
+# Build plan: iStack on top of pstack
+
+Decisions are in `istack-plus-pstack.md`. Drafted by one agent, checked by another, corrected here
+2026-12-23.
+
+## The short version
+- Ten phases, 0 to 9. Each ends in something you can try.
+- Phase 0 is short tests of what could sink the rest. Phase 2 is cloud running. The first real ticket is phase 3.
+- **This can't all be live by morning.** Three things need you: a Claude token for the cloud, your `tests-approved` label, and your yes to vision edits. Most pieces can still be built overnight and tested against a pretend Claude.
+- **One decision can't be built as stated.** The engine can't start claude.ai cloud sessions and also keep your limits and the secret scan. I plan for GitHub's machines instead (conflict 1).
+
+## Conflicts, and decisions that can't be built as stated
+
+| # | Problem | What this plan does |
+|---|---|---|
+| 1 | **"Its own cloud session."** The docs say `claude -p` rejects `--cloud` with a task. Scout 3 found that a scheduled task can start one, but with no documented time or money limit, and it pushes before iStack's secret scan. | Runs Claude Code on GitHub Actions, on your Claude plan. Each ticket gets its own machine. You won't see it at claude.ai/code. |
+| 2 | **"No fixed number in the cloud."** GitHub caps jobs at once: 20 on Free, 40 on Pro, 60 on Team, shared with CI. I couldn't read your GitHub plan. | iStack sets no number. A ticket over GitHub's cap waits and says so. With the $200 daily limit on, about five medium tickets run at once, because each counts at its full limit. |
+| 3 | **"The same agent fixes its own work."** A cloud machine is gone when its job ends. | Saves the agent's conversation and branch, then resumes them on a new machine. Test 0.4 decides if this works. |
+| 4 | **"It asks me and keeps working."** I found no confirmed way to talk to a running GitHub job. | The agent finishes the rest, then hands back its question. Your answer resumes it. You see the question when the run ends, not live. |
+| 5 | **"Likely clashes wait their turn."** The likely-files list is gone, so nothing shows a clash before work starts. | Known order goes in "waits for". Other clashes are found from the files each branch really changed, and the later one waits at merge. |
+| 6 | **"iStack takes a broken change back out."** Undoing a change that added tests deletes those tests, and the test lock blocks that. | iStack prepares the undo and tells you. This is your open item 4. |
+| 7 | **"Every new test must fail on the old code."** A test can fail only because a new file is missing, which proves little. | The script reports those separately and the fresh agent judges them. |
+| 8 | **"The builder never sees the checks."** The repo is public and builders can read web pages. | Check code is never posted. The PR shows only what was done, what happened and what should have happened. |
+| 9 | **"Each project gets a verification skill."** The engine works on one repo today. | iStack's own skill is kept current. pstack's skill for creating one ships, ready for a second project. |
+| 10 | **`risk.yaml` disagrees with you.** It wants plans for medium risk and no automatic merging before 2027-01-13. No engine code reads either line. | Your newer decisions win. You approve the edit, because that file is yours. |
+| 11 | **"Overnight in the cloud" still needs your Mac.** The engine on it starts, scans, pushes and merges. | iStack keeps the Mac awake overnight. A closed lid or flat battery still stops new work. |
+| 12 | **Vision lines the plan doesn't list yet.** "iStack may merge... up to medium risk" clashes with autopilot. "One fresh-context reviewer" clashes with the group. "Runs a readiness checklist" clashes with dropping the self-score. | Added to the vision edits you approve. |
+
+The seven review suggestions waiting for you are **not** built. Your current choices stand.
+
+## How the work runs
+- **One change per piece.** A new test counts only once it has been seen failing without the change.
+- **"Lock"** says whether a piece touches files your label protects: existing tests, `package.json`, CI files. "Likely" is my judgement.
+- **One label.** Tonight's pieces collect on `build/pstack`, then go to `main` as one PR. The ruleset covers only `main`, so your label still decides what lands.
+- **Reviewer:** one fresh reviewer per phase, on the phase's finished branch, plus one on the cloud job's security before the token is stored. A "Reviewer: yes" below marks what that reviewer looks at hardest. Nothing reaches `main` while you sleep.
+- Work runs in cloud sessions. Window tests run on GitHub, not your Mac.
+- Unless a piece says otherwise, proof is a new automated test plus the existing suite.
+
+**Order:** 0 → 1 → 2 → 3 → 5 → 6 → 7 → 8 (8.7, 8.2, 8.1, 8.3, 8.4, 8.5, 8.6) → 9. Phase 4 can run beside 5 and 6. Code for later phases can start early, but it may need redoing if tests 0.1 to 0.5 fail.
+
+---
+
+## Phase 0: short tests of the unknowns
+**You can try:** press one button on GitHub and get back a pull request that fixes a typo.
+Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the choices.
+
+**0.1 Cloud round trip with a pretend Claude**
+- Passes when: (a) your Mac gets the commit and result back, and nothing from the ticket is readable in the public log or files; (b) a `git push` from inside the job is refused.
+- Proof: a real GitHub run from a draft PR, with no secrets and read-only access.
+- Risk: high, it sets the security shape. Waits for: nothing. Reviewer: yes. Lock: yes (new CI file).
+
+**0.2 Live sign-in on your plan**
+- Passes when: (a) a typo ticket capped at $1 becomes a PR pushed by the engine's login, with a cost reported; (b) a job on any branch but `main` can't read the token. Try (b) with a dummy value first.
+- Proof: links to both runs, and your Claude usage page showing plan use.
+- Risk: high, sign-in. Waits for: 0.1, the CI file on `main`, your token. Reviewer: yes. Lock: no.
+
+**0.3 Stop, scan and save**
+- Passes when: (a) a planted fake secret is caught and nothing reaches GitHub; (b) a run cancelled midway stops, and the work it had saved comes back.
+- Proof: two real runs. The pretend Claude is enough.
+- Risk: high, security and lost work. Waits for: 0.1, and its CI file on `main` if it is started by button. Reviewer: yes. Lock: yes.
+
+**0.4 Same agent, new machine**
+- Passes when: a second GitHub job, given only the saved file, answers with a fact that is only in the first run's conversation, not in the branch or the brief. (A test on one Mac proves nothing: Claude Code finds old conversations in its own history.) A first look can use an empty `CLAUDE_CONFIG_DIR` holding only that file; the two-job run is the gate for 5.1.
+- Proof: command output from both runs. The docs say a saved file can be resumed; these flags are untested.
+- Risk: medium, small plan usage. Waits for: nothing. Reviewer: no. Lock: no.
+
+**0.5 The real app inside an agent's run**
+- Passes when: (a) an agent on a GitHub machine opens iStack, clicks something and saves a video; (b) the app it opened can't read the Claude token.
+- Proof: the video, and the refused read.
+- Risk: high, it runs untrusted code beside a login. Waits for: 0.1. Reviewer: yes. Lock: yes.
+
+**0.6 Playbooks an agent can read but not change**
+- Passes when: a worker reads a file in the shared playbook folder, and its attempt to write there is refused.
+- Proof: a real worker run with output.
+- Risk: low. Waits for: nothing. Reviewer: no. Lock: no. Also run on GitHub's Linux machine, since most work happens there.
+
+---
+
+## Phase 1: safe limits before many agents run
+**You can try:** turn the daily limit off and on, and see a ticket with an unproven line held back.
+
+**1.1 Unproven blocks a merge**
+- Passes when: (a) a PR with an unproven or inconclusive line isn't done and doesn't merge by itself; (b) the ticket names that line; (c) an unproven safety fact holds the merge but doesn't start a fix.
+- Proof: tests on the done check and merge rule. At least two existing tests expect the opposite today, probably three.
+- Risk: high, it decides what merges. Waits for: nothing. Reviewer: yes. Lock: yes.
+
+**1.2 Lock the files that set limits and risk**
+- Passes when: a PR changing `agents.yaml`, `risk.yaml`, the merge rules, the money limit's code (`dispatch.ts`), the checker's rules or `verify-istack` fails until you add the label.
+- Proof: a test per file, plus one draft PR on GitHub.
+- Risk: high, it judges every change. Waits for: nothing. Reviewer: yes. Lock: yes.
+
+**1.3 Risk from the files really changed**
+- Passes when: (a) a PR labelled low that touches a high-risk path is treated as high; (b) the rules are read from `main`, never from the PR; (c) a low-labelled PR touching `merges.ts` or `dispatch.ts` counts as high. Today `risk.yaml` lists only two high-risk paths, so a proposed list (merging, limits, sign-in, secrets, deletion, the checker) goes to you with conflict 10.
+- Proof: tests on the merge rule, and one on the packaged app.
+- Risk: high, it decides what merges. Waits for: 1.2. Reviewer: yes. Lock: yes.
+
+**1.4 Count a run's full limit before it starts**
+- Passes when: with $0 spent and a $200 limit, ten approved medium tickets start five, not ten. Each can cost up to $37.50.
+- Proof: a test that starts ten at once, with the engine's own limit of two raised.
+- Risk: high, money and concurrency. Waits for: nothing. Reviewer: yes. Lock: likely.
+
+**1.5 The daily limit switch**
+- Passes when: (a) it is on by default, off starts a ticket the limit was holding, on holds the next one, and the choice survives a restart; (b) the amount and "Claude plan" or "real money" show beside it.
+- Proof: a window test with pictures.
+- Risk: high, it removes a spending limit. Each ticket's own limit stays. Waits for: 1.4. Reviewer: yes. Lock: likely.
+
+**1.6 Give the fixer CI's real error**
+- Passes when: after a failed check, the fix brief holds the failing lines, with secrets removed.
+- Proof: a test with a saved failing log that contains a fake secret.
+- Risk: medium, logs can hold secrets. Waits for: nothing. Reviewer: no. Lock: likely.
+
+---
+
+## Phase 2: running in the cloud
+**You can try:** say yes to a sample ticket, watch it run in the cloud, and get its PR with your Mac free.
+
+**2.1 The cloud worker**
+- Passes when: (a) an approved ticket runs on GitHub and its PR is opened by the engine's login; (b) work holding a planted secret never reaches GitHub; (c) nothing from the ticket is readable in public and a push from the job is refused, as in 0.1.
+- Proof: a test with a pretend GitHub, then one live run.
+- Risk: high, sign-in and security. Waits for: 0.1 to 0.3. Reviewer: yes. Lock: yes.
+
+**2.2 Stop and restart**
+- Passes when: (a) your stop ends the cloud run; (b) an engine restarted mid-run picks it up again and never starts a second one.
+- Proof: tests that kill the engine at each step, plus one live stop.
+- Risk: high, concurrency. Waits for: 2.1. Reviewer: yes. Lock: likely.
+
+**2.3 Cloud spending counts**
+- Passes when: a finished cloud run's cost is in the ledger and in today's total, and a live one counts at its full limit.
+- Proof: a test, plus the ledger row from the live run.
+- Risk: high, money. Waits for: 1.4, 2.1. Reviewer: yes. Lock: likely.
+
+**2.4 Cloud by default, Mac when needed**
+- Passes when: (a) a ticket goes to the cloud unless its "waits for" line says it needs the Mac; (b) with the Mac full, cloud tickets still start.
+- Proof: routing tests.
+- Risk: medium. Waits for: 2.1. Reviewer: no. Lock: yes.
+
+**2.5 Show where it's running**
+- Passes when: a card shows "cloud" or "Mac", and queued, running or finished, including "waiting for GitHub".
+- Proof: a window test with pictures.
+- Risk: low. Waits for: 2.1. Reviewer: no. Lock: likely.
+
+**2.6 Claude for every ticket, effort from complexity**
+- Passes when: (a) every ticket goes to Claude, with its one-line reason; (b) low, medium and high complexity give low, medium and high effort.
+- Proof: routing tests over every label mix.
+- Risk: medium. Waits for: nothing. Reviewer: no. Lock: yes.
+
+---
+
+## Phase 3: the first real ticket, worked the pstack way
+**You can try:** pick one small, low-risk ticket and take it from yes to merged. You press merge.
+
+**3.1 Ship pstack with iStack**
+- Passes when: (a) an unedited, pinned copy of 0.15.51 and its licence are in the packaged app; (b) a test fails if any copied file changes.
+- Proof: a file-by-file comparison and a packaged-app test.
+- Risk: medium. Waits for: 0.6. Reviewer: no. Lock: yes (`package.json`).
+
+**3.2 Hand over the fitting playbook**
+- Passes when: (a) a bug ticket's brief holds the bug-fix playbook word for word and only lists the others, and a ticket with no match gets `figure-it-out`; (b) the "in iStack" note on top says the owner does the fix, several versions are optional, and iStack's PR headings win.
+- Proof: a test per ticket type.
+- Risk: medium, it changes every run. Waits for: 3.1. Reviewer: no. Lock: yes.
+
+**3.3 The working rules**
+- Passes when: (a) every brief holds your six rules, "test what a user would notice", and "decide and write down why" for choices that can be undone; (b) the PR names the rules it followed.
+- Proof: brief tests, plus the PR from 3.7.
+- Risk: low. Waits for: 3.2. Reviewer: no. Lock: yes.
+
+**3.4 The comment-deleting step**
+- Passes when: `no-comments` runs before hand-in, and a comment it may not delete is reported, not left waiting for an answer.
+- Proof: a real run on a sample change.
+- Risk: medium, many engine comments explain safety. Waits for: 3.1. Reviewer: no. Lock: no.
+
+**3.5 "This ticket is wrong" and "I couldn't do this"**
+- Passes when: (a) the agent's reason reaches you in its own words; (b) it doesn't count as a failed try and offers no retry; (c) "I couldn't prove this line" holds the merge, reaches you with the reason, and doesn't count as a failed try.
+- Proof: a test with a pretend worker that gives each answer.
+- Risk: medium. Waits for: nothing. Reviewer: no. Lock: likely.
+
+**3.6 Save work as it goes**
+- Passes when: (a) a run that hits its time or money limit, or is stopped, leaves its commits where the next run can start; (b) an agent that goes quiet is shown as stuck.
+- Proof: tests for each ending, on the Mac and in the cloud.
+- Risk: high, lost work. Waits for: 0.3, 2.1. Reviewer: yes. Lock: likely.
+
+**3.7 Run it**
+- Passes when: the ticket goes from your yes to merged, with its run, cost and PR on record.
+- Proof: the issue, the run, the PR and the ledger row.
+- Risk: medium, first live use. Waits for: phase 2, 3.1 to 3.6, your ticket. Reviewer: no. Lock: no.
+
+---
+
+## Phase 4: the call and the ticket
+**You can try:** brain-dump on a call, hang up, answer the last question by typing, and see the short ticket.
+
+**4.1 How Alfred talks**
+- Passes when: (a) he waits for you to finish, lists the jobs, and skips grilling only for your five kinds; (b) on a big choice he asks your view first, and offers several versions only when it's costly to undo, with the price.
+- Proof: a skill test, plus five sample requests run for real.
+- Risk: medium. Waits for: your vision yes. Reviewer: no. Lock: yes.
+
+**4.2 The short ticket**
+- Passes when: (a) a ticket has only your agreed parts, with scope, decisions and guesses inside "goal and why", and "can't be undone" on the risk line; (b) old tickets still open, and the fresh agent sees your decisions; (c) Alfred still sets the type as a GitHub label, not a section, so a bug ticket still gets the bug-fix playbook; (d) each "what done means" line says which proof to show.
+- Proof: tests on one old and one new ticket through filing, brief and check.
+- Risk: medium, several parts read this format. Waits for: 1.3. Reviewer: no. Lock: yes.
+
+**4.3 One reader, one yes each**
+- Passes when: (a) one fresh reader checks a draft, once; (b) each ticket is said back in a sentence and filed only on its own yes.
+- Proof: a skill test and a window test with two drafts.
+- Risk: low. Waits for: 4.2. Reviewer: no. Lock: likely.
+
+**4.4 What gets written down**
+- Passes when: a sample call's answers, project words, big decisions with reasons and marked guesses can all be found afterwards.
+- Proof: one sample call checked line by line.
+- Risk: low. Waits for: 4.2. Reviewer: no. Lock: no.
+
+**4.5 Drafts shared by the call and the screen**
+- Passes when: (a) a call's drafts and open questions show on screen within seconds, and you can answer by typing; (b) the next call opens where you stopped.
+- Proof: a window test, plus one real call.
+- Risk: high, two writers on one record. Waits for: 4.2. Reviewer: yes. Lock: likely.
+
+**4.6 A checklist when you type**
+- Passes when: typed requests offer tick-all-that-apply, and every tick reaches Alfred.
+- Proof: a window test.
+- Risk: low. Waits for: nothing. Reviewer: no. Lock: likely.
+
+**4.7 Rough versions**
+- Passes when: (a) a rough version Alfred built is attached to its ticket; (b) one still being built, or a measurement still running, finishes after you hang up.
+- Proof: one real call, ended midway. I found nothing that says how work behaves after a call ends.
+- Risk: medium. Waits for: 4.5. Reviewer: no. Lock: no.
+
+**4.8 Problems become drafts**
+- Passes when: (a) a wrong ticket comes back with Alfred's corrected draft; (b) other problems an agent spots become drafts, never filed tickets.
+- Proof: tests with a pretend worker.
+- Risk: medium. Waits for: 3.5, 4.5. Reviewer: no. Lock: likely.
+
+---
+
+## Phase 5: one agent owns a ticket to the end
+**You can try:** a sample ticket fails its check, and the same agent fixes it without asking you again.
+
+**5.1 Resume the same agent**
+- Passes when: (a) a fix run starts from the first run's conversation and branch; (b) its ledger row and today's total hold only what that run spent, since a resumed conversation also contains the first run's cost; (c) the saved conversation can't be read from the public run.
+- Proof: a test, plus one live fix that mentions what it tried before.
+- Risk: high, saved state and private conversations. Waits for: 0.4, 3.6. Reviewer: yes. Lock: yes.
+
+**5.2 Fixes start by themselves, two tries at most**
+- Passes when: (a) a failed check starts a fix with no new yes; (b) after the second failed try it tests the assumption both fixes shared, once, then stops and tells you why. Crashes, clashes and outside failures don't count.
+- Proof: a test for each kind of ending. Many existing tests expect a second yes.
+- Risk: high, it spends without asking. Waits for: 1.4, 5.1. Reviewer: yes. Lock: yes.
+
+**5.3 Tickets that wait for others**
+- Passes when: a ticket starts only once everything it waits for has merged, and two that wait on each other are reported.
+- Proof: tests, including one that approves both at once.
+- Risk: high, concurrency. Waits for: 4.2. Reviewer: yes. Lock: likely.
+
+**5.4 High risk: plan first**
+- Passes when: (a) the agent hands in a plan saying what could break and how it will be proven, and builds nothing; (b) your okay resumes the same agent.
+- Proof: a test and a window test.
+- Risk: high, a new approval step. Waits for: 5.1. Reviewer: yes. Lock: likely.
+
+**5.5 Questions of taste**
+- Passes when: the agent picks its best answer, finishes, and shows the question with its pick; if your answer differs, the same agent resumes. Nothing waits on the answer, which fits both layer 4 and layer 8.
+- Proof: a window test with a pretend worker.
+- Risk: medium. Waits for: 5.1. Reviewer: no. Lock: likely.
+
+**5.6 Clean up at merge**
+- Passes when: (a) the agent's copy is deleted from the Mac once its ticket merges; (b) a copy with unsaved work stays until you answer.
+- Proof: tests with clean, uncommitted and unpushed copies.
+- Risk: high, it deletes data. Waits for: 5.1. Reviewer: yes. Lock: yes.
+
+---
+
+## Phase 6: a fresh agent runs it, and so can you
+**You can try:** open a finished ticket, see how each line was proven, and press "try it".
+
+**6.1 The builder proves it on the real app**
+- Passes when: a builder opens the app, uses its change and keeps the evidence before handing in.
+- Proof: a live cloud run on a small screen change.
+- Risk: high, it opens a worker rule that is closed today. Waits for: 0.5, 2.1. Reviewer: yes. Lock: likely.
+
+**6.2 The fresh agent**
+- Passes when: (a) an agent that didn't write the code runs old and new versions side by side and posts PASS, PASS+NOTES or FAIL; (b) the change runs without your logins, and planted instructions in a PR are reported; (c) the old read-only reviewer no longer runs.
+- Proof: three sample PRs: good, broken and hostile.
+- Risk: high, it replaces the final check. Waits for: 0.5, 1.1. Reviewer: yes. Lock: yes.
+
+**6.3 Only problems a run shows**
+- Passes when: (a) a finding without its command and output is dropped; (b) an unproven safety fact is tested by running it.
+- Proof: tests on findings with and without evidence.
+- Risk: high, it decides what blocks a merge. Waits for: 6.2. Reviewer: yes. Lock: yes.
+
+**6.4 Bugs: show it first**
+- Passes when: (a) a bug ticket has the bug recorded on the old version, then the same steps working; (b) if it won't show after being forced, the agent says so and stops.
+- Proof: one real bug and one made-up bug.
+- Risk: medium. Waits for: 3.5, 6.1. Reviewer: no. Lock: no.
+
+**6.5 Proof for each line**
+- Passes when: (a) each "what done means" line shows how it was checked and what came out, as a video, picture, output or number; (b) it's still there after the ticket ships.
+- Proof: a window test with pictures.
+- Risk: medium, the repo is public, so evidence uses sample data only. Waits for: 6.2. Reviewer: no. Lock: yes.
+
+**6.6 "Try it"**
+- Passes when: (a) the button opens that change on sample data and says what to click and what should happen, in the packaged app too; (b) a command-line ticket shows the exact command and expected output.
+- Proof: a window test and one packaged-app run.
+- Risk: high, it runs an agent's code on your Mac. Waits for: 6.2. Reviewer: yes. Lock: yes.
+
+**6.7 Keep the verification skill current**
+- Passes when: a change that breaks a step in `verify-istack` hands in the skill edit as a draft beside it (workers can't edit `.claude/`), the fresh agent checks both, and the edit waits for your label.
+- Proof: a sample change that renames a button.
+- Risk: low. Waits for: 6.2. Reviewer: no. Lock: yes.
+
+---
+
+## Phase 7: no way around a check
+**You can try:** plant a cheating change yourself and watch it get caught.
+
+**7.1 New tests must fail on the old code**
+- Passes when: (a) a new test that passes on the old code fails the PR; (b) for clean-up work, the test must fail on a deliberately broken copy instead; (c) a test that fails only because a file is missing is reported separately.
+- Proof: sample PRs of each kind on GitHub.
+- Risk: high, it judges every change. Waits for: nothing. Reviewer: yes. Lock: yes.
+
+**7.2 Checks the builder never sees**
+- Passes when: (a) the fresh agent writes its checks from the ticket before it reads the code; (b) after a FAIL, no check code appears in the PR, the log or the fix brief.
+- Proof: a test that searches all three places.
+- Risk: high, a leak defeats it. Waits for: 6.2. Reviewer: yes. Lock: likely.
+
+**7.3 Hunt for dodges**
+- Passes when: a hand-written answer, test-only behaviour, a hidden error and a skipped test each get a FAIL, and you're told.
+- Proof: four planted changes.
+- Risk: medium. Waits for: 6.2. Reviewer: no. Lock: likely.
+
+**7.4 Plant a fake pass now and then**
+- Passes when: (a) a planted cheat runs through the real check and the result is recorded, with a miss shown to you; (b) it can never merge.
+- Proof: one caught and one missed, in a test.
+- Risk: high, it puts bad code near the merge path. Waits for: 7.3. Reviewer: yes. Lock: likely.
+
+**7.5 The group**
+- Passes when: (a) high-risk and contested tickets, and every ticket under autopilot, get several fresh agents; (b) one proven problem is enough to FAIL, and a missing report isn't a pass; (c) after a small fix one checker looks again, not the whole group.
+- Proof: tests on combined results, plus one live high-risk sample.
+- Risk: high, it guards the riskiest merges. Waits for: 6.3. Reviewer: yes. Lock: likely.
+
+---
+
+## Phase 8: merging and autopilot
+**You can try:** turn autopilot on over sample tickets, and see what it merges and what it leaves for you.
+
+**8.1 Low and medium merge by themselves**
+- Passes when: a low or medium PR merges on the fresh agent's PASS or PASS+NOTES, and a high one waits for you.
+- Proof: tests on the merge rule, plus one live low-risk merge.
+- Risk: high, it merges without you. Waits for: 1.1, 1.3, 6.2, 8.2, 8.7, your `risk.yaml` yes. Reviewer: yes. Lock: yes.
+
+**8.2 Check against the latest code**
+- Passes when: (a) if `main` moved in a way that could affect the change, it's tested again first; otherwise its PASS stands; (b) two that changed the same files merge one at a time.
+- Proof: tests with a related move, an unrelated move and a clash.
+- Risk: high, concurrency. Waits for: 6.2. Reviewer: yes. Lock: likely.
+
+**8.3 Something breaks after merging**
+- Passes when: (a) iStack notices, pauses other merges and prepares the undo; if the undo touches no locked file it merges once its checks pass, otherwise it waits and you're told; (b) the ticket goes back to the same agent, even after its copy was cleaned up.
+- Proof: a test, plus a planted break on a sample repo.
+- Risk: high, it changes `main`. Waits for: 5.1, 8.1. Reviewer: yes. Lock: likely.
+
+**8.4 Loosened and switched-off checks**
+- Passes when: (a) a change that loosens a check needs a fresh agent's proof and a second sign-off; (b) a switched-off check holds the merge until it's back on.
+- Proof: a sample PR of each.
+- Risk: high, it guards the guards. Waits for: 6.2. Reviewer: yes. Lock: yes.
+
+**8.5 The decision log**
+- Passes when: every choice in a run has a row with what, why and evidence, and you can read it from the ticket.
+- Proof: one live run, with its log compared to its conversation.
+- Risk: low. Waits for: 3.3. Reviewer: no. Lock: no.
+
+**8.6 The autopilot switch**
+- Passes when: (a) it turns on only by name or when you say you're going to bed, covers tickets approved by then, shows on screen, and ends when they finish or you turn it off; (b) while on, high-risk plans don't wait, and high-risk work merges after the group's PASS.
+- Proof: tests on and off, including a ticket approved later that isn't covered.
+- Risk: high, it overrides your approvals. Waits for: 5.4, 7.5, 8.1, 8.2. Reviewer: yes. Lock: likely.
+
+**8.7 What always asks you**
+- Passes when: (a) deleting data, deploys, force-pushing a shared branch, messages to other people and changes to existing tests wait for you even on autopilot; (b) the rest of the work is finished and that part is left as a draft.
+- Proof: one test per item. The mark comes from the ticket or the finished change, and only you can lower it.
+- Risk: high, these can't be undone. Waits for: 4.2. Must land with 8.6. Reviewer: yes. Lock: likely.
+
+---
+
+## Phase 9: the screen, overnight and learning
+**You can try:** say you're going to bed, and read one catch-up in the morning.
+
+**9.1 One page, four parts**
+- Passes when: every look shows, in order, what needs you, who's working on what, finished work to try, and tickets forming during a call.
+- Proof: window tests with pictures of all three looks.
+- Risk: medium, it's your taste, so you see pictures first. Waits for: 4.5, 6.6. Reviewer: no. Lock: yes.
+
+**9.2 The catch-up**
+- Passes when: (a) it says in plain words what changed, then lists each thing waiting on you with a recommended pick and its risk; (b) you can ask for it as a short video.
+- Proof: one from a real night's work, checked against what happened.
+- Risk: low. Waits for: 8.5. Reviewer: no. Lock: likely.
+
+**9.3 Overnight**
+- Passes when: (a) "I'm going to bed" turns autopilot on from the call and keeps the Mac awake until the work ends; (b) approved tickets keep starting, limits hold, and the catch-up is ready.
+- Proof: a short trial with sample tickets, then one real night.
+- Risk: high, hours of work with nobody watching. Waits for: phase 8, 9.2. Reviewer: yes. Lock: likely.
+
+**9.4 Corrections become checks**
+- Passes when: (a) your first correction is logged, and the second of the same kind becomes a check shown to fail on the real mistake; (b) edits to skills wait as drafts.
+- Proof: one real repeated mistake.
+- Risk: medium. Waits for: 4.8. Reviewer: no. Lock: likely.
+
+**9.5 Clean up old leftovers when you ask**
+- Passes when: pstack's `worktree-cleanup` lists old copies and simulators first, and deletes nothing with unsaved work without your yes.
+- Proof: a trial on made-up leftovers.
+- Risk: high, it deletes data. Waits for: 3.1. Reviewer: yes. Lock: no.
+
+---
+
+## Out of scope
+- A microphone or call button inside the app, and phone notifications.
+- Codex, Devin or any second vendor, and claude.ai sessions started by the engine.
+- Moving the engine off your Mac.
+- Changing agent picks from results, until about 100 tickets are finished.
+- A second project in the engine.
+- Mathematical checks as a required step. pstack's skill ships, to use where it pays.
+- Helpers that write code beside the owner. Until each can get its own copy, the owner is the only writer.
+  Running several versions of a ticket comes after 2.3, each as its own cloud job. Until then Alfred doesn't
+  offer it.
+- The seven suggestions waiting for you.
+
+## Assumptions
+- Your bedtime go covers building and small amounts of plan usage. It doesn't cover the label, the token or the vision.
+- "No daily limit for this build" is about the build. iStack's own $200 limit stays on.
+- "Needs the Mac" goes on the "waits for" line, so tickets gain no new section.
+- A retry still thinks harder than the first try, as today.
+- The daily limit resets at midnight, so one night can use two days' limits.
+- Evidence and conversations are kept on your Mac, not in the public repo.
+
+## Slow-down areas
+- **Sign-in:** 0.2, 2.1. The token lives in a GitHub environment limited to `main`, never in a plain repo secret.
+- **Security:** 0.1, 0.3, 0.5, 1.2, 6.1, 6.2, 6.6, 7.2. The repo is public, and changes are untrusted code.
+- **Deleting data:** 3.6, 5.6, 8.7, 9.5.
+- **Concurrency:** 1.4, 2.2, 4.5, 5.3, 8.2.
+- **Money:** 1.4, 1.5, 2.3, 5.1, 5.2.
+- **Merging without you:** 1.1, 1.3, 7.4, 8.1 to 8.6, 9.3.
+- **Your taste:** 4.1, 9.1.
+
+## Only you can do these
+1. **Say yes to GitHub's machines** in place of claude.ai sessions (conflict 1).
+2. **Make the token:** run `claude setup-token` yourself. Don't paste it in chat.
+3. **Store it:** in the repo's GitHub settings, make an environment limited to `main` and save the token there.
+4. **Add `tests-approved`** to phase 0's cloud file first. GitHub's start button works only once that file is on `main`. Then once per phase, as the last step, because a later change to a locked file removes it.
+5. **Approve the vision edits:** the four already in the plan, plus the three in conflict 12, and the line that fixes the ticket's parts (`docs/vision.md`, 24-25). 4.1, 4.2, 5.4, 7.5, 8.1 and 8.6 go against today's vision until you say yes.
+6. **Approve the `risk.yaml` edit** (conflict 10).
+7. **Pick the first real ticket,** say yes to it, and merge it.
+8. **Look at pictures** of the new screen before it lands.
+9. **Make one real call** to test hanging up and picking up again.
+10. **Leave the Mac plugged in with the lid open** on overnight runs.
+11. **Answer the seven open suggestions** whenever you like. Item 4 decides whether broken merges undo themselves.
+
+## Tonight, without you
+- **Can finish:** 0.1, 0.4, 0.6, most of 0.5, and whichever pieces turn out to touch no locked files.
+- **Can be built and left ready for your label:** phase 1, and the code for phases 2, 3 and 5 against a pretend Claude.
+- **Can't finish:** 0.2, any live cloud run, the first real ticket, and every live proof that depends on them.
+- **First thing in the morning:** items 1 to 4 above.
+
+## Not confirmed
+- That GitHub keeps the token from other branches. The page I read didn't say so outright; 0.2 tests it.
+- That a cancelled cloud run can still hand back its work (0.3).
+- That resuming works with the worker's flags (0.4).
+- That the app and video work inside an agent's sandbox (0.5).
+- That a running job's progress can be read live. The plan needs only queued, running and finished.
+- How a call session behaves after you hang up (4.7).
+- Your GitHub plan, so the real number of jobs at once.
+
+## Log
+- 2026-12-23: Wave one requested as seven cloud sessions, each a PR into `build/pstack`: 1.1 with 1.6;
+  1.2 with 7.1; 1.3; 1.4 with 1.5; 3.1 to 3.3; 3.5 with 3.6; 4.1 to 4.3.
