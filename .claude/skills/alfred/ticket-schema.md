@@ -37,8 +37,9 @@ Guesses: <what you settled yourself, for the user to correct>
 <The rule that matched.> <"Can be undone.", or the next line, only when it deletes data, deploys or
 publishes, force-pushes, or messages other people. The engine looks for its first words:>
 **Door:** one-way: <what can't be undone>
-<Only when existing tests have to change, in one line. The user's yes covers exactly the ones named
-here, and the agent leaves every other alone. Put all of them in this line, with "; " between two:>
+<Only when existing tests have to change, in one line. The user's yes covers a change to what is in
+the files named here, and nothing else: no other test, and none deleted or renamed. Put all of them in
+this line, each file by itself (no folder or pattern), with "; " between two:>
 **Changes tests:** `<path from the repo's root>`: <why what it expects changes>; `<path>`: <why>
 
 ### Depends on

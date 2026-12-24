@@ -45,8 +45,9 @@ subst() {  # body file -> stdout, #T<NN> replaced for every draft filed so far
 named_tests() {  # body file -> the paths its "Changes tests" line names; fails when it can't be read
   # The engine reads the same line (namedTests in engine/src/conductor/named-tests.ts).
   perl -0777 -ne '
+    utf8::decode($_);
     s/<!--.*?(?:-->|\z)//gs; s/\r\n?/\n/g;
-    my $said = () = /^[^\w\n]*changes tests[^\w\n]*:/gim;
+    my $said = () = /^[^A-Za-z0-9_\n]*changes[^\S\n]+tests[^A-Za-z0-9_\n]*:/gim;
     exit 0 unless $said;
     s/^ {0,3}(`{3,}+|~{3,}+).*?(?:^ {0,3}\1[`~]*[ \t]*$|\z)//gms;
     my $another = qr/`[^`\s]+`[\s*_]*:|(?:^|\s)[^\s`\/]+\/[^\s`]+:(?=\s|\z)/;
@@ -55,9 +56,11 @@ named_tests() {  # body file -> the paths its "Changes tests" line names; fails 
     exit 1 if $said > 1 or $rest =~ $another;
     $list =~ s/\s+/ /g; $list =~ s/^ | $//g;
     for (split /;\s+(?=`)/, $list, -1) {
-      m{^`(?!/)((?!(?:[^`\s]*/)?\.{0,2}(?:/|`))[^`\s]+)`: +(\S.*)$} or exit 1;
-      push @paths, $1;
-      exit 1 if $2 =~ $another;
+      m{^`(?!/)((?!(?:[^`\s]*/)?\.{0,2}(?:/|`))[^`\s*?{}|<>\\,;:"]*[^`\s*?{}|<>\\,;:"/]\.[A-Za-z0-9_-]+)`: +(\S.*)$} or exit 1;
+      my ($path, $why) = ($1, $2);
+      exit 1 if $why =~ $another or length $path > 300 or $path =~ /[\p{Cc}\x{202a}-\x{202e}\x{2066}-\x{2069}]/;
+      utf8::encode($path);
+      push @paths, $path;
     }
     exit 1 unless @paths;
     print "$_\n" for @paths' "$1"
@@ -65,7 +68,7 @@ named_tests() {  # body file -> the paths its "Changes tests" line names; fails 
 check_tests() {  # draft, body file: every test it names is a file on the default branch
   local path at type
   named_tests "$2" > "$tmp/tests" || {
-    echo "$1: \"**Changes tests:**\" has to be one line under ### Risk reason, only when there are any, with every test in it and \"; \" between them: \`path\`: why; \`path\`: why" >&2; exit 1; }
+    echo "$1: \"**Changes tests:**\" has to be one line under ### Risk reason, only when there are any, with the path of each test's file in it and \"; \" between them: \`path\`: why; \`path\`: why" >&2; exit 1; }
   while read -r path; do
     at="$(printf '%s' "$path" | perl -pe 's/([^A-Za-z0-9_.\/~-])/sprintf "%%%02X", ord $1/ge')"
     if type="$(gh api "repos/{owner}/{repo}/contents/$at" --jq 'if type == "array" then "dir" else .type end' 2> "$tmp/err" < /dev/null)"; then

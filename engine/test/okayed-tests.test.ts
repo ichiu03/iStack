@@ -16,14 +16,17 @@ import {
 import { TICKET, TICKET_BODY } from "../../test-support/review-world.ts";
 import type { Attempt } from "../src/api.ts";
 import { buildBrief } from "../src/conductor/brief.ts";
-import { namedTests } from "../src/conductor/named-tests.ts";
-import { guardedPaths } from "../src/conductor/okayed-tests.ts";
+import { namedTests, withoutComments } from "../src/conductor/named-tests.ts";
+import { guardedFiles } from "../src/conductor/okayed-tests.ts";
+import { section } from "../src/review/markdown.ts";
 
 const A = "engine/test/a.test.ts";
 const B = "e2e/b.spec.ts";
 const WORKFLOW = ".github/workflows/w.yml";
 const ONE = `**Changes tests:** \`${A}\`: it counts now`;
 const BOTH = `${ONE}; \`${B}\`: the button moved`;
+/** A test's path of this length. */
+const path = (length: number) => `e2e/${"a".repeat(length - 12)}.spec.ts`;
 /** A ticket with this under Risk reason. */
 const ticket = (reason: string) =>
   `### Risk\nlow\n\n### Risk reason\nDocs. Can be undone.\n${reason}\n\n### Complexity\nlow\n\n### Size\nS\n`;
@@ -44,7 +47,7 @@ describe("the ticket's line", () => {
       return execFileSync("bash", args, { env, stdio: "pipe" }).includes("would file");
     } catch (error) {
       expect(String((error as { stderr: Buffer }).stderr)).toContain(
-        'with every test in it and "; " between them: `path`: why; `path`: why',
+        'with the path of each test\'s file in it and "; " between them: `path`: why; `path`: why',
       );
       return false;
     }
@@ -56,6 +59,9 @@ describe("the ticket's line", () => {
     ["two, wrapped", BOTH.replace("; ", ";\n").replace(": the", ":\nthe"), [A, B]],
     ["before another line", `${ONE}\n**Door:** one-way: old \`${B}\` rows`, [A]],
     ["with a test only its reason mentions", `${ONE}, as \`${B}\` does`, [A]],
+    ["one with brackets in its name", ONE.replace(A, "app/[b].test.ts"), ["app/[b].test.ts"]],
+    ["one with as long a path as is shown", ONE.replace(A, path(300)), [path(300)]],
+    ["one, with another line in a comment", `${ONE}\n<!--> ${BOTH}\n${BOTH} -->`, [A]],
     ["with one mentioned after it", `${ONE}\n\nThe same as \`${B}\`, and/or a colon: this.`, [A]],
   ])("names %s", (_, reason, paths) => {
     expect(namedTests(ticket(reason))).toEqual(paths);
@@ -71,6 +77,18 @@ describe("the ticket's line", () => {
     ["has a path through a parent", "**Changes tests:** `src/../a.test.ts`: it counts"],
     ["has a path from the disk's root", `**Changes tests:** \`/${A}\`: it counts`],
     ["is there twice", `${ONE}\n${ONE.replace(A, B)}`],
+    ["is under another heading too", `${ONE}\n\n### Why\n${ONE.replace(A, B)}`],
+    ["is there again after a comment", `${ONE}\n<!-- <!-- a --> ${ONE.replace(A, B)}`],
+    ["has two spaces in its mark", ONE.replace("Changes tests", "Changes  tests")],
+    ["has a non-breaking space in its mark", ONE.replace("Changes tests", "Changes\u00a0tests")],
+    ["has a pattern for a path", ONE.replace(A, "e2e/*.spec.ts")],
+    ["has a pattern of choices for a path", ONE.replace(A, "e2e/{a,b}.spec.ts")],
+    ["has a folder for a path", ONE.replace(A, "e2e")],
+    ["has a deeper folder for a path", ONE.replace(A, "engine/test")],
+    ["has a line's number on a path", ONE.replace(A, `${A}:12`)],
+    ["has two paths in one mark", ONE.replace(A, `${A},${B}`)],
+    ["has a longer path than is shown", ONE.replace(A, path(301))],
+    ["has a path that shows as another", ONE.replace(A, "e2e/\u202eb.spec.ts")],
     ["is marked another way", ONE.replace(":**", "**:")],
     ["is in a list", `- ${ONE}`],
     ["is in a code block", `\`\`\`\n${ONE}\n\`\`\``],
@@ -112,14 +130,32 @@ describe("the worker's brief", () => {
 
   it("lists the tests it may change, and keeps every other as it is", () => {
     const said = brief(ticket(BOTH));
-    expect(said).toContain(`okayed changing only \`${A}\`, \`${B}\`, for the reason`);
+    expect(said).toContain(`okayed changing only what is in \`${A}\`, \`${B}\`, for the reason`);
+    expect(said).toContain("don't rename or delete those either");
     expect(said).toContain("Every other one stays as it is: don't edit, rename or delete it.");
+  });
+
+  it("gives a path as whole as the window shows it", () => {
+    expect(brief(ticket(ONE.replace(A, path(300))))).toContain(`\`${path(300)}\``);
   });
 
   it("keeps every one as it is when the ticket names none", () => {
     const said = brief(ticket(""));
     expect(said).toContain("names none to change, so every one stays as it is");
   });
+});
+
+it("reads comments as the sections are read", () => {
+  // engine/src/review/markdown.ts keeps its own reading of them to itself; what it leaves of a section
+  // is what it makes of the comments in it.
+  const texts = [
+    ...["a <!-- b --> c", "a <!-- b\nc --> d", "a <!-- b\nc", "a <!--", "a <!-- b --", "a --> b"],
+    ...["a <!-- b <!-- c --> d --> e", "a <!-- b --> c <!-- d --> e", "a <!-- b --> c <!-- d"],
+    ...["a <!--> b --> c", "a <!--> b", "a <!---> b --> c", "a <!----> b --> c", "a <!---->\nb"],
+  ];
+  for (const text of texts) {
+    expect(withoutComments(text), text).toBe(section(`## H\n${text}`, "## H")?.join("\n"));
+  }
 });
 
 it("counts what the guard protects, each name of a rename by itself", () => {
@@ -131,8 +167,12 @@ it("counts what the guard protects, each name of a rename by itself", () => {
     { status: "renamed", previous_filename: "a.yml", filename: ".github/workflows/a.yml" },
     { status: "removed", filename: "test-support/helpers.ts" },
   ];
-  expect(guardedPaths(files)).toEqual([
-    ...[A, B, ".github/workflows/b.yml", ".github/workflows/a.yml", "test-support/helpers.ts"],
+  expect(guardedFiles(files, []).map(({ path, did }) => [did, path])).toEqual([
+    ["renames", A],
+    ["renames", B],
+    ["adds", ".github/workflows/b.yml"],
+    ["adds", ".github/workflows/a.yml"],
+    ["deletes", "test-support/helpers.ts"],
   ]);
 });
 
@@ -142,6 +182,7 @@ describe("a finished PR", { timeout: 60_000 }, () => {
     m = await mergeWorld();
     Object.assign(m.w.runner.deps, { gh: m.gh }); // so the review watch asks this GitHub too
     m.wantLabel();
+    holds([A, B]);
   });
   afterEach(() => m.close());
 
@@ -157,6 +198,14 @@ describe("a finished PR", { timeout: 60_000 }, () => {
       store.setBody(FAKE_REPO, TICKET, body(now));
     });
     m.w.github.issue.body = body(now);
+  }
+  /** The branch the PR goes into holds these files; GitHub gives them all unless `truncated`. */
+  function holds(files: string[], truncated = false) {
+    m.github.answer = async (args) => {
+      if (!args.some((arg) => arg.endsWith("/git/trees/main?recursive=1"))) return undefined;
+      const tree = files.map((path) => ({ path, type: "blob" }));
+      return { tree: [{ path: "e2e", type: "tree" }, ...tree], truncated };
+    };
   }
   type Changed = [status: string, filename: string, previous_filename?: string];
   /** Has it reviewed with these files, and answers why it isn't merged. */
@@ -176,7 +225,7 @@ describe("a finished PR", { timeout: 60_000 }, () => {
   it("that changes only the tests they okayed says so, everywhere, and still waits for the label", async () => {
     approved(BOTH);
     const okayed = `it changes only existing tests you okayed on its ticket (${A}, ${B})`;
-    expect(await why(["modified", A], ["removed", B], ["added", "c.md"])).toBe(
+    expect(await why(["modified", A], ["modified", B], ["added", "c.md"])).toBe(
       `${okayed}, ${LABEL}`,
     );
     expect(await seen()).toMatchObject({
@@ -199,17 +248,60 @@ describe("a finished PR", { timeout: 60_000 }, () => {
 
   const old = "medium: any test change";
   it.each<[string, string, Changed, string]>([
-    ["deletes one they didn't name", ONE, ["removed", B], B],
-    ["changes one they didn't name", ONE, ["modified", B], B],
-    ["renames one they didn't name", ONE, ["renamed", "e2e/c.spec.ts", B], B],
-    ["makes a workflow of one they named", BOTH, ["renamed", WORKFLOW, B], WORKFLOW],
-    ["changes a check they didn't name", ONE, ["modified", "package.json"], "package.json"],
-    ["is of an old ticket with no such line", old, ["removed", B], `${A}, ${B}`],
-  ])("that %s waits, and names it", async (_, reason, file, named) => {
+    ["deletes one they didn't name", ONE, ["removed", B], `deletes ${B}`],
+    ["deletes one they named", BOTH, ["removed", B], `deletes ${B}`],
+    ["changes one they didn't name", ONE, ["modified", B], `changes ${B}`],
+    ["renames one they didn't name", ONE, ["renamed", "e2e/c.spec.ts", B], `renames ${B}`],
+    ["renames one they named", BOTH, ["renamed", "e2e/c.spec.ts", B], `renames ${B}`],
+    ["makes a link of one they named", BOTH, ["changed", B], `changes the kind of ${B}`],
+    [
+      "adds a workflow they named",
+      `${ONE}; \`${WORKFLOW}\`: x`,
+      ["added", WORKFLOW],
+      `adds ${WORKFLOW}`,
+    ],
+    [
+      "makes a workflow of one they named",
+      BOTH,
+      ["renamed", WORKFLOW, B],
+      `renames ${B} and adds ${WORKFLOW}`,
+    ],
+    ["changes a check they didn't name", ONE, ["modified", "package.json"], "changes package.json"],
+    ["is of an old ticket with no such line", old, ["removed", B], `changes ${A} and deletes ${B}`],
+    [
+      "adds a file a Mac takes for one they named",
+      ONE,
+      ["added", A.toUpperCase()],
+      `adds ${A.toUpperCase()}`,
+    ],
+    [
+      "adds a file a Mac takes for a helper",
+      ONE,
+      ["added", "engine/test/DATA.json"],
+      "adds engine/test/DATA.json",
+    ],
+  ])("that %s waits, and names it", async (_, reason, file, does) => {
+    holds([A, B, "engine/test/data.json"]);
     approved(reason);
-    expect(await why(["modified", A], file)).toBe(`it changes ${named}, ${OTHER}, ${LABEL}`);
-    expect((await seen())?.review?.notes).toContain(`it changes ${named}, ${OTHER}`);
+    expect(await why(["modified", A], file)).toBe(`it ${does}, ${OTHER}, ${LABEL}`);
+    expect((await seen())?.review?.notes).toContain(`it ${does}, ${OTHER}`);
   });
+
+  it.each<[string, () => void]>([
+    ["can't be read", () => Object.assign(m.github, { answer: async () => undefined })],
+    ["is cut short", () => holds([A], true)],
+  ])(
+    "isn't said to change only okayed tests when the list of its base's files %s",
+    async (_, list) => {
+      list();
+      approved(ONE);
+      const unsure = `it changes existing tests you okayed on its ticket (${A}), but iStack couldn't check whether it changes others`;
+      expect(await why(["modified", A], ["added", "engine/test/DATA.json"])).toBe(
+        `${unsure}, ${LABEL}`,
+      );
+      expect((await seen())?.review?.notes).toContain(unsure);
+    },
+  );
 
   it("goes by the ticket they approved, not a later edit of it, nor what the PR says", async () => {
     approved(ONE, BOTH);
@@ -225,6 +317,14 @@ describe("a finished PR", { timeout: 60_000 }, () => {
     const { review } = (await seen()) ?? {};
     expect(review?.verdict).toBe("ship"); // the done check has said all it had to
     expect(review?.notes.filter((note) => note.includes("okay"))).toEqual([]);
+  });
+
+  it("waits for a file a Mac takes for a test's helper, whatever the guard's status says", async () => {
+    holds(["engine/test/data.json"]);
+    m.github.guard = { ...NEEDS_LABEL, state: "success" };
+    approved(ONE);
+    const file = "engine/test/DATA.json";
+    expect(await why(["added", file])).toBe(`it adds ${file}, ${OTHER}, ${LABEL}`);
   });
 
   it("says nothing of okayed when the guard asks and GitHub lists no test", async () => {

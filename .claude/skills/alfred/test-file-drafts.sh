@@ -11,7 +11,7 @@ log="$GHLOG"
 case "$1 $2" in
   "api repos/{owner}/{repo}/contents/"*)
     [ -n "${API_FAIL:-}" ] && { echo "error connecting to api.github.com" >&2; exit 1; }
-    p="${2#*contents/}"; [ "$p" = e2e ] && { echo dir; exit 0; }
+    p="${2#*contents/}"; [ "$p" = e2e/old.d ] && { echo dir; exit 0; }
     case " ${FAKE_FILES:-} " in *" $p "*) echo file; exit 0 ;; esac
     echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
   "label list") [ -n "${LABEL_FAIL:-}" ] && exit 1; printf '%s\n' ${FAKE_LABELS:-}; cat "${MORE_LABELS:-/dev/null}"; exit 0 ;;
@@ -137,9 +137,9 @@ check "tests that are there are filed as the ticket names them" '[ $rc -eq 0 ] &
 short "$t/d/02-b.md" Second low none
 out="$(run "$t/log" "$t/d" --file --only 02)"; rc=$?
 check "a test an earlier ticket has since deleted doesn't hold up the next" '[ $rc -eq 0 ] && [ "$(grep -c "^CREATE" "$t/log")" = 2 ]'
-fresh; short "$t/d/01-a.md" First low none; LINE='**Changes tests:** `e2e`: all of it' names "$t/d/01-a.md"
+fresh; short "$t/d/01-a.md" First low none; LINE='**Changes tests:** `e2e/old.d`: all of it' names "$t/d/01-a.md"
 out="$(run "$t/log" "$t/d")"; rc=$?
-check "a folder is no test" '[ $rc -ne 0 ] && grep -q "names a folder, not a test: e2e" <<< "$out"'
+check "a folder is no test" '[ $rc -ne 0 ] && grep -q "names a folder, not a test: e2e/old.d" <<< "$out"'
 for bad in "--only" "--only x" "--only 09"; do
   out="$(FAKE_LABELS="$all" run "$t/log2" "$t/d" --file $bad)"; rc=$?
   check "'$bad' files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log2" ] && grep -Eq "needs a draft.s number|no draft 09" <<< "$out"'

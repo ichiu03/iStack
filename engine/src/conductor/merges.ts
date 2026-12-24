@@ -19,7 +19,7 @@ import { prOf } from "./approval.ts";
 import { clashOf, earlierThan } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import type { MergeRow } from "./merge-rows.ts";
-import { guardedPaths, listed, testsWhy } from "./okayed-tests.ts";
+import { guardedChanges, listed, testsWhy } from "./okayed-tests.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr } from "./reviews.ts";
 import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk, MOST_FILES } from "./risk.ts";
@@ -119,9 +119,10 @@ async function byPerson(gh: Gh, repo: string, pr: number): Promise<boolean> {
  * What a PR with these files needs the label for, by the guard's own rule, and whether a person put it
  * on last. Whether it is still on is for the last look at the PR.
  */
-async function needsLabel(gh: Gh, repo: string, pr: number, files: ChangedFile[]) {
-  const guarded = guardedPaths(files);
-  return { guarded, person: guarded.length > 0 && (await byPerson(gh, repo, pr)) };
+async function needsLabel(gh: Gh, repo: string, pr: number, base: string, files: ChangedFile[]) {
+  const changes = await guardedChanges(gh, repo, base, files);
+  const needs = changes.guarded.length > 0;
+  return { changes, needs, person: needs && (await byPerson(gh, repo, pr)) };
 }
 
 /** Why a ticket that is no longer the user's open work isn't merged, by what GitHub says of it. */
@@ -216,13 +217,13 @@ export async function readiness(
     fetchIssue(forRepo(gh, repo), repo, number),
   ]);
   const base = named.trim();
-  const { guarded, person } = await needsLabel(gh, repo, pr, files);
+  const { changes, needs, person } = await needsLabel(gh, repo, pr, base, files);
   const risk = await changeRisk(facts.risk, files, riskFile);
   const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, earlier, filesOf);
   const view = await viewMerge(gh, repo, pr);
   const approved = person && view.labels.some(({ name }) => name === APPROVAL_LABEL);
-  const label = page.guard.state === "needs-label" || (guarded.length > 0 && !approved);
-  const label_why = guarded.length ? `${testsWhy(guarded, agreed)}, ${FOR_LABEL}` : LABEL_WHY;
+  const label = page.guard.state === "needs-label" || (needs && !approved);
+  const label_why = needs ? `${testsWhy(changes, agreed)}, ${FOR_LABEL}` : LABEL_WHY;
   const one_way = cantBeUndone(
     store,
     { repo, pr },

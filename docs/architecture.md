@@ -363,8 +363,9 @@ process calls the engine.
   reason, and no other ticket has it. One that changes existing tests names each there too, in a line
   ``**Changes tests:** `path`: why; `path`: why``; `file-drafts.sh` refuses a path that isn't a file on
   the default branch, asking GitHub (`namedTests` in `conductor/named-tests.ts` reads the same line, and
-  a test holds the two together). Both refuse the whole line when any part of it can't be read, such as a
-  second test after a comma instead of "; ". The window shows the tests it names, with why, wherever the
+  a test holds the two together). Both refuse the whole line when any part of it can't be read: a second
+  test after a comma instead of "; ", a pattern or a folder, a path too long to show whole, or a second
+  such line anywhere in the ticket. The window shows the tests it names, with why, wherever the
   user says yes: on the ticket, from the text approving locks, and on Alfred's drafts (`tests` in
   `engine/src/api.ts`, from `shownTests`; drawn by `app/src/looks/tests-part.ts` in every look). It warns
   when the line can't be read. The type is only a label, from the draft's front matter; a
@@ -1455,8 +1456,11 @@ even a line nothing reads now, like the `effort=` an older version saved.
   protected changes merges only while `tests-approved` is on it and a person put it there last. Which
   commit they approved is still only the guard's to say. The reason it waits says whether those files are
   all ones the user okayed: named in the `**Changes tests:**` line of the ticket as they approved it
-  (`testsWhy`, `conductor/okayed-tests.ts`), never of a later edit or the PR. If not, it names the others.
-  A rename counts by each of its names that needs approval alone. A line that can't be read okays
+  (`testsWhy`, `conductor/okayed-tests.ts`), never of a later edit or the PR. If not, it names the others
+  and what the PR does to each. A named test is okayed for a change to what is in it, never for being
+  deleted, renamed or replaced by a link. A rename counts by each of its names that needs approval alone.
+  A new file that differs only in case from one of the base branch's counts too, so that branch's files
+  are read when the PR brings new names; if GitHub doesn't give them all, the reason doesn't say "only". A line that can't be read okays
   nothing. Okayed or not, the label stays the user's to add: iStack never does. The done check's notes
   say the same, so the ticket in the window does while merging by itself is off. A PR of 3000 files or more, GitHub's limit
   for that list, waits.
