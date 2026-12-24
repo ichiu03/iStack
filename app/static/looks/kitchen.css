@@ -1878,3 +1878,63 @@
     transition: transform 0.15s ease;
   }
 }
+
+/* A plan is its agent's: a note of its own pinned to the slip. */
+[data-look="kitchen"] .plan {
+  margin-top: 12px;
+  padding: 10px 14px 14px;
+  border: 2px solid #8a7a6c;
+  border-radius: 4px;
+  background: #fff;
+}
+[data-look="kitchen"] .plan h3 {
+  font: 800 20px / 24px var(--slip);
+}
+[data-look="kitchen"] .plan-says {
+  color: #5b4d43;
+}
+[data-look="kitchen"] .plan-part h4 {
+  margin: 8px 0 0;
+  color: #a5230f;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 20px;
+}
+[data-look="kitchen"] .plan :is(li, .plan-asked) {
+  overflow-wrap: anywhere;
+}
+[data-look="kitchen"] .plan li + li {
+  margin-top: 4px;
+}
+[data-look="kitchen"] .plan-missing {
+  color: #7c1a0a;
+}
+[data-look="kitchen"] .plan-asked {
+  margin-top: 8px;
+}
+[data-look="kitchen"] .plan-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 10px;
+}
+[data-look="kitchen"] .plan-form label {
+  flex: 1 1 320px;
+  font-weight: 700;
+}
+[data-look="kitchen"] .plan-text {
+  display: block;
+  width: 100%;
+  padding: 7px 12px;
+  border: 2px solid #5b4d43;
+  border-radius: 7px;
+  background: #fffefa;
+  color: #221a15;
+  font-weight: 400;
+  resize: none;
+}
+[data-look="kitchen"] .plan-text::placeholder {
+  color: #6b5c50;
+  opacity: 1;
+}

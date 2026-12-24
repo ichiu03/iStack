@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PLAN_FILE } from "./plan-file.ts";
 
 /** What the one-owner world's claude does in a call. */
 export type Act =
@@ -34,17 +35,6 @@ export type Act =
 export const MARKER = "marker-only-the-conversation-holds";
 /** The tokens a call's own message costs: 1,000 in and 100,000 out. */
 export const OUTPUT = 100_000;
-
-/** A plan as an agent may write one: with markup, paths, a login and an address. */
-export const PLAN_FILE = `# Plan
-## What will change
-The **saved settings** in \`engine/src/settings.ts\` are locked with a key, as @octocat asked.
-- Old files still open, see [the notes](docs/notes.md).
-## What could break
-- A file from before can't be read any more. <b>You</b> would notice at once.
-## How it will be proven
-1. You see the old file open, and the new one unreadable in /Users/someone/.istack/settings.
-`;
 
 const args = process.argv.slice(2);
 const flag = (name: string) => (args.includes(name) && args[args.indexOf(name) + 1]) || "";

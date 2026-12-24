@@ -11,6 +11,7 @@ import type {
   TicketState,
 } from "../../../engine/src/api.ts";
 import { modelLine, plainText } from "./core-names.ts";
+import { aboutToStart, planning, planningWords } from "./core-plan.ts";
 import { idOf, proofOf, type State } from "./core-state.ts";
 import type { ActionButton, Card, TicketAction, TicketView } from "./view.ts";
 
@@ -103,6 +104,10 @@ function waiting(ticket: BoardTicket): Said {
   const line = modelLine(ticket) ?? "Needs your yes";
   const actions: TicketAction[] = ["approve", "sendBack"];
   const held = newYes(ticket);
+  if (ticket.plan?.step === "waits") {
+    const what = "Its plan waits for your okay";
+    return said(what, { tag: "Plan ready", actions, mainLabel: "Okay the plan" });
+  }
   if (last) {
     const { because, ...how } = lastEnded(last);
     const why = [because, held].filter(Boolean).join(" ");
@@ -207,12 +212,13 @@ function approved(ticket: BoardTicket, _state: State, now: number): Said {
     return said("Approved", { because, actions: ["run", "undo"] });
   }
   const left = Math.ceil((Date.parse(start.at) - now) / 1000);
+  const { done, what } = aboutToStart(ticket);
   if (start.state === "undo" && left > 0) {
-    const note = `Approved. Work starts in ${seconds(left)}.`;
+    const note = `${done} ${what} starts in ${seconds(left)}.`;
     return said("Starts in a moment", { note, actions: ["undo"] });
   }
   if (start.state === "undo" || start.state === "starting")
-    return said("Starting", { note: "Starting work…" });
+    return said("Starting", { note: what === "Work" ? "Starting work…" : "Starting its plan…" });
   const tag = HELD[start.state];
   return said(tag, { tag, because: sentence(start.why ?? `${tag}.`), actions: ["undo"] });
 }
@@ -223,7 +229,7 @@ const OPENING =
 const INTERNAL = /^(?:stderr:|snapshot:|stdin:|can't (?:count this message|price this run):)/;
 /** What it logs once the worker is done or stopped (run.ts, claude-adapter.ts): commands and paths. */
 const CLOSING =
-  /^(?:couldn't (?:open its PR|(?:push to|check its|update) PR #\d+|remove its clone)\b|its PR #\d+ holds |PR #\d+ .*so nothing was pushed$|(?:opened its|pushed its fixes to) PR\b|killed \d+ process|stopping: (?:you stopped it|past its|the engine)|ended(?:: \w+(?: \(|$)| elsewhere$)|it says the ticket has a problem$|it listed \d+ other problems?\b|(?:saved|couldn't save all) its work: |kept its conversation for |couldn't keep its conversation: |ledger: \$|no ledger row: )/;
+  /^(?:couldn't (?:open its PR|(?:push to|check its|update) PR #\d+|remove its clone)\b|its PR #\d+ holds |PR #\d+ .*so nothing was pushed$|(?:opened its|pushed its fixes to) PR\b|killed \d+ process|stopping: (?:you stopped it|past its|the engine)|ended(?:: \w+(?: \(|$)| elsewhere$)|it says the ticket has a problem$|it handed in its plan$|it committed changes too\b|it listed \d+ other problems?\b|(?:saved|couldn't save all) its work: |kept its conversation for |couldn't keep its conversation: |ledger: \$|no ledger row: )/;
 
 /** The last thing the worker's log says, without its time; a tool call given JSON is only named. */
 function latestLine(state: State, run: BoardRun | null): string {
@@ -265,6 +271,7 @@ function running(ticket: BoardTicket, state: State, now: number): Said {
     tone: "live",
     latest,
     spent,
+    ...(planning(ticket) && { tag: "Planning", because: planningWords(ticket), calm: true }),
     ...goesOn(ticket),
     actions: ["stop"],
     ...(stopping && { mainLabel: "Stopping…" }),

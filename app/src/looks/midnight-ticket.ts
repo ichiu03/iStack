@@ -10,6 +10,7 @@ import {
 } from "../window/view.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
+import { planPart } from "./plan-parts.ts";
 
 /** Longer than this and the title is set smaller, so it stays at two or three lines. */
 const LONG_TITLE = 56;
@@ -167,6 +168,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       "div",
       { class: "scroll" },
       ...top(ticket, act),
+      planPart(ticket.plan, act, "soft small"),
       written("What was done", IDS.finished, ticket.finished ?? null),
       ticket.goal !== null &&
         part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),

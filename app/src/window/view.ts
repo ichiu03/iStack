@@ -25,6 +25,10 @@ export type Intent =
   | { do: "toggleWhy" }
   | { do: "assign"; choice: string }
   | { do: "ticketEffort"; effort: Effort }
+  /** Every keystroke in the box that says what to change in a plan: the core keeps the text. */
+  | { do: "typePlan"; text: string }
+  /** Sends that text to the plan's agent. */
+  | { do: "changePlan" }
   | { do: "openLog" }
   /** Opens the selected ticket's issue on GitHub. */
   | { do: "openIssue" }
@@ -148,6 +152,8 @@ export interface TicketView {
   /** "Opus 5.5, low effort"; null when no model is chosen. */
   model: string | null;
   why: WhyView | null;
+  /** On a high-risk ticket until it is built: the plan the user okays first. Left out for none. */
+  plan?: PlanSection | null;
   /** Who builds or built it, then who reviews or reviewed it; empty when nobody named has. */
   agents: AgentView[];
   /** The latest log line while it works; null otherwise. The full log is `openLog`. */
@@ -162,6 +168,31 @@ export interface TicketView {
   note: string | null;
   /** A write is on its way: buttons are disabled. */
   busy: boolean;
+}
+
+/** A plan and what is asked about it. Its okay is the ticket's Approve. */
+export interface PlanSection {
+  /** "Molly's plan, in its own words", or "Plan first" while there is none. */
+  label: string;
+  /** What iStack says of it, a line each; never its agent's words. */
+  says: string[];
+  /** Its agent's own words; empty while there are none. */
+  parts: PlanPart[];
+  /** What the user asked to change, while its agent is at that. */
+  asked: string | null;
+  /** The box to say what to change; null unless the plan waits for the user. */
+  form: { text: string; canSend: boolean; busy: boolean } | null;
+}
+
+/** The longest change the box takes: the engine's MOST_PLAN_CHANGE, as the page loads none of its code. */
+export const MOST_PLAN_TEXT = 4_000;
+
+export interface PlanPart {
+  id: "changes" | "breaks" | "proof";
+  label: string;
+  lines: string[];
+  /** What to say in place of `lines` when there are none; else null. */
+  missing: string | null;
 }
 
 export interface AgentView {
@@ -408,6 +439,15 @@ export const IDS = {
   effort: "ticket-effort",
   /** One per agent, with `data-id`, its role; its label, then its name. */
   ticketAgent: "ticket-agent",
+  /** The plan's part of the ticket: one `planSays` per line of iStack's, and its agent's parts. */
+  plan: "ticket-plan",
+  planSays: "ticket-plan-says",
+  /** With `data-id`: "changes", "breaks" or "proof". */
+  planPart: "ticket-plan-part",
+  planAsked: "ticket-plan-asked",
+  /** A labelled <textarea> in a <form> whose submit asks for the change. */
+  planText: "ticket-plan-text",
+  planChange: "ticket-plan-change",
   latest: "ticket-latest",
   /** Beside `latest`: the time and money so far. */
   spent: "ticket-spent",

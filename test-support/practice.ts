@@ -87,7 +87,7 @@ const env: Record<string, string> = world.env;
 const dir = dirname(env.ISTACK_DB ?? "");
 const file = (name: string) => join(dir, name);
 
-const plan = { 901: ["pr"], 902: ["pr"], 903: ["fail", "pr"], 904: ["denied", "pr"] };
+const plan = { 901: ["pr"], 902: ["pr"], 903: ["fail", "pr"], 904: ["pr", "denied", "pr"] };
 await writeFile(file("plan.json"), JSON.stringify(plan));
 await writeFile(file("proof.json"), JSON.stringify(greenWorld(repo)));
 const github = { issues: file("world.json"), prs: file("prs.json"), proof: file("proof.json") };

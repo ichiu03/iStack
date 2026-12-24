@@ -19,6 +19,7 @@ import {
   toTop,
 } from "./core-focus.ts";
 import { plainLog } from "./core-names.ts";
+import { planPart } from "./core-plan.ts";
 import { reportPart } from "./core-report.ts";
 import { stand } from "./core-stand.ts";
 import {
@@ -597,6 +598,14 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     save: (list, keep) => save(() => bridge.setNames(list), keep, "namesError"),
   });
 
+  const plan = planPart({
+    ...{ state, changed: draw, ticket: () => selectedTicket(state) },
+    ask: (ticket, version, text) => {
+      turnedTo(idOf(ticket));
+      return write(ticket, "change the plan of", () => bridge.changePlan(ticket, version, text));
+    },
+  });
+
   function resumeReviews(): Promise<void> {
     state.failed = null;
     draw();
@@ -663,6 +672,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
     ...names,
+    ...plan,
     syncNow: sync,
     makeReport: report.make,
     showTicket: ({ ticket }) => {

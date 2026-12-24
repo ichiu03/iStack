@@ -6,8 +6,10 @@ import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ATTACKS } from "./fake-attacks.ts";
+import { PLAN_FILE } from "./plan-file.ts";
 
-// "pr" commits and asks for a PR in its outbox (the engine opens it); "held-pr" does so once the
+// "pr" commits and asks for a PR in its outbox (the engine opens it), or hands in a plan when that is
+// what it is asked for; "held-pr" does so once the
 // file `${FAKE_CLAUDE_PLAN}.go` exists, so a test can see it running; "empty-pr" asks for a PR
 // without committing anything; "fail-pr" and "slow-pr" ask for one, then fail or hang;
 // "stubborn" hangs and ignores SIGTERM. The `Attack`s ask for one as a worker that got past its
@@ -133,6 +135,11 @@ function askForPr(commit = true, ends: boolean | "error" = true) {
   if (ends !== false) result(ends === "error");
 }
 
+function handInPlan() {
+  writeFileSync(join(flag("--add-dir"), "plan.md"), PLAN_FILE);
+  result(false);
+}
+
 const git = (...rest: string[]) =>
   execFileSync("git", ["-c", "user.name=fake", "-c", "user.email=fake@example.com", ...rest], {
     encoding: "utf8",
@@ -149,7 +156,8 @@ function attack(name: string): void {
 }
 
 if (behaviour === "pr") {
-  askForPr();
+  if (/plan it, and build nothing/.test(brief)) handInPlan();
+  else askForPr();
 } else if (behaviour === "fail-pr") {
   askForPr(true, "error");
   process.exitCode = 1;
