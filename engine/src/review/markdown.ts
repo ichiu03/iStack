@@ -218,6 +218,9 @@ const SHORT = String.raw`\b(?:do|does|did|is|are|was|were|ca|could|wo|would|has|
 const NOT = String.raw`(?:\b(?:not|never|cannot|nothing|nobody|no one|unable to)|${SHORT})`;
 const SHOWN = "(?:prove|proves|proved|proven|proof|tested|verified|verify|confirmed|confirm)";
 
+/** A text's words, without the marks around them. */
+export const bare = (text: string) => squash(text.replace(/[*_~`]/g, ""));
+
 /** Words that say something isn't proven. */
 const DOUBTS = [
   /inconclusive/i,
@@ -240,10 +243,15 @@ const FAIL =
  * false hit only holds the PR for the user; a miss could let what nobody proved count as proven.
  */
 export function doubt(text: string): string | null {
-  const bare = text.replace(/[*_~`]/g, "").replace(/\s+/g, " ");
-  const found = DOUBTS.map((pattern) => pattern.exec(bare)?.[0]).find(Boolean);
-  return found ?? FAIL.exec(bare)?.[1] ?? null;
+  const said = bare(text);
+  const found = DOUBTS.map((pattern) => pattern.exec(said)?.[0]).find(Boolean);
+  return found ?? FAIL.exec(said)?.[1] ?? null;
 }
+
+/** Whether a criterion's row says its part is left for the user's yes, as a worker's brief has it said. */
+export const leftForYes = (row: string) =>
+  /inconclusive/i.test(row) &&
+  /\b(?:waits? for|needs?) (?:the user['\u2019]s|your) yes\b/i.test(bare(row));
 
 /**
  * Each criterion's row: the rows that start with its number (`C2`) when any row starts with one,
