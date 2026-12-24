@@ -3,17 +3,14 @@
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
-import { logFile, offFile, unlistedFile } from "../../test-support/cloud-github.ts";
-import {
-  CLOUD_TIMING,
-  type CloudWorld,
-  cloudWorld,
-  ghFails,
-  isAsk,
-} from "../../test-support/cloud-world.ts";
+import { deafFile, logFile, offFile, unlistedFile } from "../../test-support/cloud-github.ts";
+import { type CloudWorld, cloudWorld, ghFails, isAsk } from "../../test-support/cloud-world.ts";
 import { lastTry } from "../src/conductor/last-try.ts";
 
 const SLOW = 60_000;
+/** An agent that hands in a page. */
+const WORKS = `echo page > page.md; commit 'Page'; echo T > "$box/pr-title.txt"; echo B > "$box/pr-body.md"
+echo '{"type":"result","subtype":"success","is_error":false}'`;
 const DAY = 24 * 60 * 60_000;
 let world: CloudWorld;
 afterEach(() => world.close());
@@ -31,13 +28,31 @@ function loseFirst(): void {
   };
 }
 const list = () => rmSync(unlistedFile(world.hub));
+/** Two runs of one request with an agent at work in each; the older ends once it is let go. */
+async function twoAtWork() {
+  const wait = "while [ ! -e GO ]; do sleep 0.1; done";
+  const script = `case "$HOME" in */m-1002/*) ${wait.replace("GO", "NEVER")};; esac\n${wait}\n${WORKS}`;
+  world = await cloudWorld({ script });
+  const go = world.file("go");
+  const agent = readFileSync(world.hub.agent, "utf8").replace("GO", `'${go}'`);
+  writeFileSync(world.hub.agent, agent, { mode: 0o755 });
+  loseFirst();
+  await world.approve();
+  await world.begin();
+  // By then the newer has looked for an older one of its request, and was told of none.
+  await expect.poll(() => logOf(1002), { timeout: SLOW }).toContain("The agent is running.");
+  return {
+    newer: () => world.runs().find(({ id }) => id === 1002),
+    letGo: () => writeFileSync(go, ""),
+  };
+}
+/** What anyone can read of a run on GitHub. */
+function logOf(id: number): string {
+  const file = logFile(world.hub, id);
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+}
 /** An engine that waits this long before it asks again. */
-const patient = (againMs: number) => {
-  const { timing } = world.runner.deps;
-  return world.engine({
-    timing: { ...(timing as NonNullable<typeof timing>), cloud: { ...CLOUD_TIMING, againMs } },
-  });
-};
+const patient = (againMs: number) => world.timed({ againMs });
 /** What is kept of the run says that GitHub was asked a day ago. */
 function aDayLater(): string {
   const [kept = ""] = world.kept();
@@ -91,21 +106,17 @@ describe("a start GitHub may have taken", () => {
     async () => {
       world = await cloudWorld({ plan: ["pr", "pr"] });
       loseFirst();
-      const newer = () => {
-        const file = logFile(world.hub, 1002);
-        return existsSync(file) ? readFileSync(file, "utf8") : "";
-      };
       const itself = "An older run has the same request, so this one ends.";
       world.faults.before = async (args) => {
         if (isAsk(args) && world.runs().length) list();
         // The engine's stop doesn't get through before the job has looked for itself.
         const stops = args.some((arg) => arg.endsWith("/1002/cancel"));
-        if (stops && !newer().includes(itself)) throw ghFails("gh: Bad Gateway (HTTP 502)");
+        if (stops && !logOf(1002).includes(itself)) throw ghFails("gh: Bad Gateway (HTTP 502)");
       };
       await world.approve();
       await world.go();
       expect(asks()).toBe(2);
-      expect(newer()).toContain(itself);
+      expect(logOf(1002)).toContain(itself);
       expect(world.runs()).toHaveLength(2);
       expect(await world.calls()).toHaveLength(1);
       expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 30 }]);
@@ -118,22 +129,11 @@ describe("a start GitHub may have taken", () => {
   it(
     "has the engine stop the newer of two that both work",
     async () => {
-      const script = `while [ ! -e GO ]; do sleep 0.1; done
-echo page > page.md; commit 'Page'; echo T > "$box/pr-title.txt"; echo B > "$box/pr-body.md"
-echo '{"type":"result","subtype":"success","is_error":false}'`;
-      world = await cloudWorld({ script });
-      const go = world.file("go");
-      const agent = readFileSync(world.hub.agent, "utf8").replace("GO", `'${go}'`);
-      writeFileSync(world.hub.agent, agent, { mode: 0o755 });
-      loseFirst();
-      await world.approve();
-      await world.begin();
-      const newer = () => world.runs().find(({ id }) => id === 1002);
-      await expect.poll(() => newer()?.status, { timeout: SLOW }).toBe("in_progress");
+      const { newer, letGo } = await twoAtWork();
       list();
       await expect.poll(() => newer()?.conclusion, { timeout: SLOW }).toBe("cancelled");
       expect(world.attempts()).toMatchObject([{ ended_at: null }]);
-      writeFileSync(go, "");
+      letGo();
       await world.runner.idle();
       expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 30 }]);
     },
@@ -141,9 +141,34 @@ echo '{"type":"result","subtype":"success","is_error":false}'`;
   );
 
   it(
+    "has the newer one stopped later when GitHub doesn't show it, and takes the older's work in meanwhile",
+    async () => {
+      const { newer, letGo } = await twoAtWork();
+      let shown = false;
+      world.faults.before = async (args) => {
+        const about = args.some((arg) => /runs\/1002(\/cancel)?$/.test(arg));
+        if (about && !shown) throw ghFails("gh: Not Found (HTTP 404)");
+      };
+      list();
+      letGo();
+      await world.runner.idle();
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 30 }]);
+      expect(newer()?.status).toBe("in_progress");
+      expect(world.kept()).toHaveLength(1);
+      shown = true;
+      await world.recover();
+      await expect.poll(() => newer()?.conclusion, { timeout: SLOW }).toBe("cancelled");
+      expect(world.kept()).toEqual([]);
+    },
+    SLOW,
+  );
+
+  it(
     "has the older one stopped and counted, though GitHub lists it only after the newer has done the work",
     async () => {
-      world = await cloudWorld({ plan: ["hangs", "pr"] });
+      // Which of the two starts first is GitHub's to say; the older is the one that never ends.
+      const script = `case "$HOME" in */m-1001/*) while :; do sleep 0.1; done;; esac\n${WORKS}`;
+      world = await cloudWorld({ script });
       loseFirst();
       await world.approve();
       await world.begin();
@@ -231,14 +256,115 @@ describe("the user's stop of a run GitHub hasn't listed", () => {
   );
 
   it(
+    "goes on looking until it has found as many as GitHub was asked for",
+    async () => {
+      world = await cloudWorld({ plan: ["hangs", "hangs"] });
+      const [deaf, unlisted] = [deafFile(world.hub), unlistedFile(world.hub)];
+      writeFileSync(deaf, "");
+      writeFileSync(unlisted, "1001\n1002");
+      world.faults.before = async (args) => {
+        if (isAsk(args) && world.runs().length === 2) throw ghFails("gh: Forbidden (HTTP 403)");
+      };
+      await world.approve();
+      await world.begin();
+      const working = () => world.runs().map(({ status }) => status);
+      const both = ["in_progress", "in_progress"];
+      await expect.poll(working, { timeout: SLOW }).toEqual(both);
+      expect(await world.runner.stopRun(KEY)).toBe(true);
+      await world.runner.idle();
+      rmSync(deaf);
+      const ended = (id: number) => () => world.runs().find((run) => run.id === id)?.conclusion;
+      for (const [id, still, usd] of [
+        [1002, "1001", 15],
+        [1001, "", 30],
+      ] as const) {
+        writeFileSync(unlisted, still);
+        await world.recover();
+        await expect.poll(ended(id), { timeout: SLOW }).toBe("cancelled");
+        expect(words()).toMatchObject({ cloud: { state: still ? "unlisted" : "finished" }, usd });
+        expect(world.kept()).toHaveLength(still ? 1 : 0);
+      }
+    },
+    SLOW,
+  );
+
+  it(
     "gives up on one that GitHub hasn't listed a day later",
     async () => {
       await stoppedUnlisted();
       const kept = aDayLater();
       await world.recover();
       expect(existsSync(kept)).toBe(false);
-      list(); // so the test's end finds it
-      writeFileSync(`${world.hub.dir}/run-1001.cancel`, "");
+    },
+    SLOW,
+  );
+});
+
+describe("a run GitHub named and doesn't show", () => {
+  const isAbout = (args: string[]) => args.some((arg) => /runs\/1001(\/cancel)?$/.test(arg));
+  const isCancel = (args: string[]) => args.some((arg) => arg.endsWith("/cancel"));
+  const gone = () => ghFails("gh: Not Found (HTTP 404)");
+  const newest = () => world.runs()[0];
+  /** GitHub shows nothing of it, for as long as `hidden` says of a call. */
+  const hide = (hidden: (args: string[]) => boolean) => {
+    world.faults.before = async (args) => {
+      if (isAbout(args) && hidden(args)) throw gone();
+    };
+  };
+
+  it(
+    "goes on, and its work is taken in once GitHub shows it again",
+    async () => {
+      world = await cloudWorld({ plan: ["pr", "pr"] });
+      let looked = 0;
+      hide(() => ++looked <= 12);
+      await world.approve();
+      await world.go(2);
+      expect(looked).toBeGreaterThan(12);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 15 }]);
+      expect(world.runs()).toHaveLength(1);
+      expect(await world.calls()).toHaveLength(1);
+    },
+    SLOW,
+  );
+
+  it(
+    "is sent the user's stop all the same",
+    async () => {
+      world = await cloudWorld({ plan: ["hangs"] });
+      hide((args) => !isCancel(args));
+      await world.approve();
+      await world.begin();
+      await expect.poll(() => newest()?.status, { timeout: SLOW }).toBe("in_progress");
+      expect(await world.runner.stopRun(KEY)).toBe(true);
+      await expect.poll(() => newest()?.conclusion, { timeout: SLOW }).toBe("cancelled");
+      await world.runner.idle();
+      expect(world.attempts()).toMatchObject([{ outcome: "stopped", usd: 15 }]);
+    },
+    SLOW,
+  );
+
+  it(
+    "is stopped once GitHub shows it again, also after it was given up on",
+    async () => {
+      world = await cloudWorld({ plan: ["hangs"] });
+      let shown = false;
+      hide(() => !shown);
+      await world.approve();
+      const engine = world.timed({ goneMs: 1000 });
+      await world.begin(engine);
+      await expect.poll(() => newest()?.status, { timeout: SLOW }).toBe("in_progress");
+      await engine.runner.idle();
+      expect(world.attempts()).toMatchObject([{ outcome: "outside", usd: 15 }]);
+      expect(world.place()).toMatchObject({ state: "unlisted" });
+      await world.recover(); // GitHub still doesn't show it
+      expect(world.kept()).toHaveLength(1);
+      expect(newest()?.status).toBe("in_progress");
+      shown = true;
+      await world.recover(world.engine()); // another engine, after a restart
+      await expect.poll(() => newest()?.conclusion, { timeout: SLOW }).toBe("cancelled");
+      expect(world.kept()).toEqual([]);
+      expect(world.place()).toMatchObject({ state: "finished" });
     },
     SLOW,
   );

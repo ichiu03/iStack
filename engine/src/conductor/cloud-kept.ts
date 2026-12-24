@@ -31,9 +31,10 @@ export interface KeptRun {
   stop: boolean;
   /**
    * The ticket's run it was, once that ended though GitHub was asked for more runs than it had listed: it
-   * may still start one, so this is kept, without the key, to find and stop it (cloud-strays.ts).
+   * may still start one, or though one GitHub named may still work (`loose`): so this is kept, without the
+   * key, to find and stop them (cloud-strays.ts). `since`: when the ticket's run ended.
    */
-  stray?: AttemptOf;
+  stray?: AttemptOf & { since: string; loose: number[] };
 }
 
 /** The most a run may cost, as GitHub is told: what it counts for until it is over, and after. */
@@ -81,7 +82,7 @@ export async function forgetRun(folder: string, of: AttemptOf): Promise<void> {
 /**
  * Deletes what is kept of runs that are over: an engine may stop before it does. `open` is asked for
  * only once the files are listed, so one that starts meanwhile keeps its own. Answers those that GitHub
- * may still start (`stray`), which stay.
+ * may still start or work on (`stray`), which stay.
  */
 export async function forgetOthers(folder: string, open: () => AttemptOf[]): Promise<KeptRun[]> {
   const strays: KeptRun[] = [];

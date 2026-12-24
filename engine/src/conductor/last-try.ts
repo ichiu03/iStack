@@ -182,7 +182,7 @@ export const workWords = (store: TicketStore, run: Attempt): string =>
 const ended = ({ outcome, reason }: Attempt): string | null =>
   outcome === "ticket_problem" ? reason : (plainWhy(reason) ?? `${ERROR}.`);
 
-/** What may still come of a run in the cloud that was stopped before GitHub listed it. */
+/** What may still come of a run in the cloud that ended here while GitHub didn't list or show it. */
 const mayRun = (store: TicketStore, run: Attempt) =>
   store.cloudRun(run)?.state === "unlisted" &&
   "GitHub may still be running it: iStack stops it there as soon as GitHub lists it.";

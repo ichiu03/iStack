@@ -48,10 +48,20 @@ const isText: Check = (value) => typeof value === "string";
 const isSaved: Check = (value) =>
   typeof value === "object" && Object.values(value ?? {}).every(isText);
 
-/** Opens the parcel the inputs name, with the job's private key. */
+/** The job's key doesn't open a parcel's: it isn't the other half of the one the engine has. */
+export class OtherKey extends Error {}
+
+const openKey = ({ parcel_key, request_id }: CloudInputs, privateKey: string) => {
+  try {
+    return open(Buffer.from(parcel_key, "base64").toString(), privateKey, before(request_id));
+  } catch (error) {
+    throw new OtherKey((error as Error).message);
+  }
+};
+
+/** Opens the parcel the inputs name, with the job's private key; OtherKey when that isn't its. */
 export function unpack(file: Buffer, inputs: CloudInputs, privateKey: string): Parcel {
-  const sealed = Buffer.from(inputs.parcel_key, "base64").toString();
-  const key = open(sealed, privateKey, before(inputs.request_id));
+  const key = openKey(inputs, privateKey);
   const text = gunzipSync(unlock(file, key), { maxOutputLength: UNPACKED }).toString();
   const parcel = checked<Parcel>("parcel", JSON.parse(text), {
     request: (value) => checkRequest(value).request_id === inputs.request_id,

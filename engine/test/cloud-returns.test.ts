@@ -1,10 +1,14 @@
 // What comes back from GitHub's machine, when it isn't what an honest run hands back: refused as the
 // run's own failure, never in the ledger or the next conversation, and read without holding the engine up.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
-import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
+import { keyFile } from "../../test-support/cloud-github.ts";
+import { type CloudWorld, cloudWorld, isAsk } from "../../test-support/cloud-world.ts";
+import { apiFailure, prFiles, type ResultEvent } from "../src/conductor/claude-worker.ts";
+import { newKeys } from "../src/conductor/cloud-seal.ts";
 import { causeOf, plainWhy } from "../src/conductor/last-try.ts";
 import { appendRow, readLedger } from "../src/ledger/ledger.ts";
 
@@ -19,6 +23,8 @@ const says = (id: string, model: string, input: unknown) =>
     type: "assistant",
     message: { id, model, content: [], usage: { input_tokens: input, output_tokens: 1 } },
   });
+const isFetch = (args: string[]) => args.some((arg) => arg.endsWith("/zip"));
+const REFUSED = "the engine refused what came back from GitHub: ";
 const why = () => world.attempts()[0]?.reason ?? "";
 
 describe("work the engine doesn't take in", () => {
@@ -30,7 +36,7 @@ describe("work the engine doesn't take in", () => {
       await world.approve();
       await world.go();
       expect(world.attempts()).toMatchObject([{ outcome: "failed", usd: 15 }]);
-      expect(why()).toContain("the engine refused what came back from GitHub: ");
+      expect(why()).toContain(REFUSED);
       expect(world.read((store) => store.failedAttempts(KEY.repo, KEY.number))).toBe(1);
       expect(world.read((store) => store.spotted(KEY.repo))).toMatchObject([{ title: "A typo" }]);
       expect(await world.log(1)).toContain("working, call 1");
@@ -48,8 +54,7 @@ describe("work the engine doesn't take in", () => {
       await world.approve();
       await world.go();
       expect(world.attempts()).toMatchObject([{ outcome: "failed" }]);
-      const fetched = world.ghCalls.filter((args) => args.some((arg) => arg.endsWith("/zip")));
-      expect(fetched).toHaveLength(1);
+      expect(world.ghCalls.filter(isFetch)).toHaveLength(1);
     },
     SLOW,
   );
@@ -60,7 +65,7 @@ describe("work the engine doesn't take in", () => {
       world = await cloudWorld({ plan: ["pr"] });
       const gone = Object.assign(new Error("Command failed"), { stderr: "gh: HTTP 404" });
       world.faults.before = async (args) => {
-        if (args.some((arg) => arg.endsWith("/zip"))) throw gone;
+        if (isFetch(args)) throw gone;
       };
       await world.approve();
       await world.go();
@@ -69,6 +74,109 @@ describe("work the engine doesn't take in", () => {
     },
     SLOW,
   );
+
+  it(
+    "is a failed try too when the engine can't put it in place, fetched once",
+    async () => {
+      world = await cloudWorld({ plan: ["pr"] });
+      world.faults.before = async (args) => {
+        if (!isFetch(args)) return;
+        const { title } = prFiles(world.attempts()[0]?.log ?? "");
+        mkdirSync(title, { recursive: true }); // where its PR's title is to go
+      };
+      await world.approve();
+      await world.go();
+      expect(why()).toContain(REFUSED);
+      expect(world.attempts()).toMatchObject([{ outcome: "failed", usd: 15 }]);
+      expect(world.ghCalls.filter(isFetch)).toHaveLength(1);
+      expect(await world.calls()).toHaveLength(1);
+    },
+    SLOW,
+  );
+
+  const odd: [string, object][] = [
+    ["a message with nothing in it", { type: "assistant", message: { content: [null] } }],
+    ["a result that is no text", { type: "result", subtype: "success", result: 5 }],
+    ["a cost that is no number", { type: "result", subtype: "success", total_cost_usd: "5" }],
+    ["a denial of nothing", { type: "result", subtype: "success", permission_denials: [null] }],
+  ];
+  it.each(odd)(
+    "isn't lost to one odd line it printed: %s",
+    async (_name, line) => {
+      world = await cloudWorld({ script: `${ASKS}\necho '${JSON.stringify(line)}'` });
+      await world.approve();
+      await world.go(2);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 15 }]);
+      expect(await world.log(1)).toContain("passed over a line it printed: ");
+      expect(world.runs()).toHaveLength(1);
+    },
+    SLOW,
+  );
+});
+
+describe("a run whose job can't open what it was sent", () => {
+  const cases: [string, string, () => void][] = [
+    [
+      "the key on GitHub isn't this Mac's",
+      "the key on GitHub isn't this Mac's: run pnpm cloud-key again",
+      () => writeFileSync(keyFile(world.hub), newKeys().privateKey),
+    ],
+    [
+      "GitHub has no key",
+      "the key on GitHub isn't this Mac's: run pnpm cloud-key again",
+      () => writeFileSync(keyFile(world.hub), ""),
+    ],
+    [
+      "it is another one than was sent",
+      "the job on GitHub couldn't make out what it was sent: it and this iStack aren't of one version",
+      () => {
+        world.faults.before = async (args) => {
+          if (!isAsk(args)) return;
+          const blobs = join(world.hub.dir, "blobs");
+          for (const name of readdirSync(blobs)) writeFileSync(join(blobs, name), "another");
+        };
+      },
+    ],
+  ];
+  it.each(cases)(
+    "goes to the Mac after one try, which cost nothing, and says why: %s",
+    async (_name, reason, make) => {
+      world = await cloudWorld({ plan: ["pr"] });
+      await world.approve();
+      make();
+      await world.go(3);
+      expect(world.runs()).toHaveLength(1);
+      expect(world.attempts()).toMatchObject([{ attempt: 1, outcome: "pr" }]);
+      expect(world.place()).toBeUndefined();
+      expect(world.attempts()[0]?.usd).toBeLessThan(15);
+      expect(world.read((store) => store.cloudRefusal(KEY.repo, KEY.number))).toBe(reason);
+      expect(await world.calls()).toHaveLength(1); // the Mac's
+      expect(world.kept()).toEqual([]);
+    },
+    SLOW,
+  );
+
+  it(
+    "cost nothing either when the user stopped it meanwhile",
+    async () => {
+      world = await cloudWorld({ plan: ["pr"] });
+      writeFileSync(keyFile(world.hub), newKeys().privateKey);
+      world.faults.before = async (args) => {
+        if (isFetch(args)) await world.runner.stopRun(KEY);
+      };
+      await world.approve();
+      await world.go(2);
+      expect(world.attempts()).toMatchObject([{ outcome: "stopped", usd: 0 }]);
+      expect(await readLedger(world.runner.deps.ledgerFile).catch(() => [])).toEqual([]);
+    },
+    SLOW,
+  );
+});
+
+it("reads why the API ended a run whatever the words with it are", () => {
+  const event = { type: "result", is_error: true, terminal_reason: "api_error", result: 5 };
+  const result = { ...event, api_error_status: 429 } as unknown as ResultEvent;
+  expect(apiFailure(result)).toBe("a usage limit: 5");
 });
 
 describe("what a run says it used", () => {

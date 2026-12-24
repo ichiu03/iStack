@@ -247,7 +247,7 @@ const IN_CLOUD: Record<CloudRunView["state"], string> = {
   waiting: "Waiting for GitHub",
   running: "Running on GitHub",
   finished: "Finished, handing in its work",
-  unlisted: "Stopped before GitHub listed it",
+  unlisted: "GitHub may still be running it",
 };
 /** The same once the user stopped it: GitHub is asked until it has. */
 const STOPPING = "Stopping: iStack keeps asking GitHub to end it";

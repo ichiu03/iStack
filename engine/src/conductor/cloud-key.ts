@@ -39,7 +39,12 @@ async function main(): Promise<string> {
   await saveSecret(repo, privateKey).catch(() => {
     throw new Error("GitHub didn't take the secret, so nothing was changed here.");
   });
-  await writeCloudKey(settingsPath(process.env), publicKey);
+  const settings = settingsPath(process.env);
+  await writeCloudKey(settings, publicKey).catch((error: Error) => {
+    throw new Error(
+      `GitHub has the new key already, but its other half couldn't be written in ${settings}: ${error.message}. Until it is, no ticket runs on GitHub's machines. Put that right, then run this again: it makes a new pair.`,
+    );
+  });
   return `Done. GitHub has the private half as ${SECRET} in ${ENVIRONMENT}; it was not shown or kept here. The public half is in your settings: ${publicKey}`;
 }
 

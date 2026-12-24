@@ -93,6 +93,21 @@ export interface OpenedResult extends CloudResult {
   costUsd: number;
 }
 
+/**
+ * What the job hands back instead of a result when it can't open the parcel, so no agent was started:
+ * its key isn't the one the parcel's is sealed to (`key`), or it can't make out what is in it (`words`).
+ */
+const UNOPENED = {
+  key: "the key on GitHub isn't this Mac's: run pnpm cloud-key again",
+  words:
+    "the job on GitHub couldn't make out what it was sent: it and this iStack aren't of one version",
+};
+export const unopened = (what: keyof typeof UNOPENED) => JSON.stringify({ unopened: what });
+
+/** Why no agent was started, in plain words, when that is what a decrypted file says; else undefined. */
+export const whyUnopened = (json: string): string | undefined =>
+  Object.entries(UNOPENED).find(([what]) => json === unopened(what as keyof typeof UNOPENED))?.[1];
+
 /** The most the conversation's own file may weigh in a result, zipped: a longer one stays behind. */
 export const TRANSCRIPT_BYTES = 8 * 1024 * 1024;
 /** The most of the agent's output a result carries: its last bytes. */

@@ -1376,29 +1376,36 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - Stop: `stopping` is kept in the store at the press, which is then answered, and in the run's file; then the run
   is cancelled. The window says that it is asked for until GitHub has ended the run. An engine killed
   meanwhile leaves a stop the next one carries out.
-- A stray (`cloud-strays.ts`): a run that ends while GitHub was asked for more runs than it had listed leaves
-  its file, without the key. Every tidying (`recover`) looks for those runs, and stops and counts what turns up; after a
-  day it gives up. When the user stopped the ticket's own run so, its state is `unlisted`, and the
+- A run GitHub named and then doesn't show (a 404, an answer that can't be read) isn't taken to be over: it is
+  looked for until it would have ended by itself (`GONE_MS`, 4 hours; the job may take 3.5), and a stop is sent
+  whatever the look says. Given up on, or once stopped for as long as an unlisted one, it is left as a stray.
+- A stray (`cloud-strays.ts`): a run that ends while GitHub was asked for more runs than it had listed, or while
+  one it named may still work (`loose`), leaves
+  its file, without the key. Every tidying (`recover`) looks for those runs, and stops and counts what turns up,
+  until as many are found as were asked for, or a day has passed. When the user stopped the ticket's own run so, or the run was given up on, its state is `unlisted`, and the
   ticket says that GitHub may still be running it, with a button to the repo's Actions page.
 - Work the engine refuses (`WorkRefused`, `takeIn`): a pack that isn't one, commits that fail the checks, or a
   result that can't be opened is the run's own failure, so it uses up a try as on the Mac; what the
-  agent said is kept, its commits aren't. GitHub not handing the result over is `outside`, no failed try.
+  agent said is kept, its commits aren't. So is anything that goes wrong once the result is here: it is never
+  fetched, or done, again. A line of its output that isn't as Claude Code writes them is passed over. GitHub not handing the result over is `outside`, no failed try.
   A login refused on GitHub's machine stops the ticket at once: the user renews it there.
 - What it says it used is untrusted: tokens count only as whole numbers from 0, for 20 models at most, are
   priced once, and a ledger row is checked before it is appended (`appendRow`).
 - Money: a cloud run counts at its hard limit (`usd × hard_multiplier`) from its claim on, ended or not, once
   for each run GitHub started for it. In the
   daily money limit all of it is spent, not set aside: none comes back as the run ends. Only
-  one GitHub was never asked for counts nothing. A stray found after its ticket's run ended is added to that run in the
+  one GitHub was never asked for, or whose job couldn't open what it was sent, counts nothing. A stray found after its ticket's run ended is added to that run in the
   store, so to the day's money, but not to its ledger row. What its transcript comes to is an estimate, shown as one
   (`about_usd`): the agent could have written that file.
 - Falling back: what isn't ready (above), a parcel too big, or a clear refusal of the parcel or the first ask (no
   such workflow, no login, inputs it won't take) undoes the claim, so no
   try is used up, and the ticket starts on the Mac. `cloud_refusals` keeps it there, and says why on the
-  ticket (`not_cloud`), until the user's next yes.
+  ticket (`not_cloud`), until the user's next yes. So does a job that can't open its parcel, since `CLOUD_JOB_KEY`
+  isn't the other half of `cloud_key` or the two are of different versions: it starts no agent, and hands back which
+  of the two it was (`unopened`), sealed as a result is.
 - Trust: a conversation that comes back is the agent's to write, and a later run on the Mac may go on with it.
   Only what was said comes back (`onlyWords`): `user`, `assistant` and `system` entries, linked past the ones left
-  out and without a permission mode. That run has the Mac's own sandbox and allowed list, as any run has with text it reads.
+  out and without a permission mode; one with a line that isn't JSON, but for a last one cut off, isn't kept. That run has the Mac's own sandbox and allowed list, as any run has with text it reads.
 
 ## One agent per ticket
 - The user's one yes covers a ticket until it merges or comes back to them: after a try that came to

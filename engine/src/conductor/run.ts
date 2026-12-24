@@ -513,13 +513,21 @@ export class Runner {
         this.#withStore((store) => store.setAttemptUsd(keyOf(live.attempt), saved));
       }
     }, this.#timing.tickMs);
-    await ended;
-    clearInterval(ticker);
-    await this.#end(live, {});
+    const noCloud = await ended
+      .then(
+        () => null,
+        (error) => {
+          if (error instanceof NoCloud) return error;
+          throw error;
+        },
+      )
+      .finally(() => clearInterval(ticker));
+    if (noCloud) await this.#toMac(live, noCloud.message);
+    else await this.#end(live, {});
   }
 
   /**
-   * GitHub clearly won't run it, and nothing has: the claim is taken back, as if it had never been, and
+   * GitHub clearly won't run it, or its job couldn't open what it was sent, and nothing has run: the claim is taken back, as if it had never been, and
    * the ticket goes on by itself on the Mac, once there is room there. It says so once: the ticket
    * keeps why, and GitHub isn't asked again for it before the user's next yes.
    */
@@ -946,7 +954,7 @@ export class Runner {
     return taken;
   }
 
-  /** Stops the runs GitHub listed only after the user's stop of them had ended the ticket's run. */
+  /** Stops the runs that GitHub listed, or showed again, only after their ticket's run had ended. */
   async #endStrays(): Promise<void> {
     const strays = await forgetOthers(this.#cloudFolder, () => this.openAttempts());
     for (const kept of strays) {

@@ -21,6 +21,7 @@ import {
   orNull,
   RESULT_BYTES,
   readResult,
+  whyUnopened,
 } from "./cloud-result.ts";
 import { open } from "./cloud-seal.ts";
 import { ghProblem } from "./gh-problem.ts";
@@ -35,6 +36,7 @@ import {
   serial,
 } from "./isolation.ts";
 import { findSecret } from "./secrets.ts";
+import { NoCloud } from "./worker.ts";
 
 const WORKFLOW = "cloud-run.yml";
 
@@ -335,7 +337,10 @@ export interface StartedRun {
   privateKey: string;
 }
 
-/** Fetches and opens what a run that is done handed back, or saved before it was stopped. */
+/**
+ * Fetches and opens what a run that is done handed back, or saved before it was stopped. NoCloud when its
+ * job couldn't open what it was sent, so it never started an agent.
+ */
 export async function fetchResult(gh: Gh, repo: string, run: StartedRun): Promise<OpenedResult> {
   const { state, conclusion, attempt } = await runState(gh, repo, run.id);
   if (state !== "done") throw new Error(`run ${run.id} is still ${state}`);
@@ -353,8 +358,12 @@ export async function fetchResult(gh: Gh, repo: string, run: StartedRun): Promis
   const sealed = await ask(gh, `repos/${repo}/actions/artifacts/${found.id}/zip`);
   const from = { run: run.id, attempt, request: run.request.request_id };
   try {
-    return readResult(open(sealed, run.privateKey, from), run.request);
+    const text = open(sealed, run.privateKey, from);
+    const why = whyUnopened(text);
+    if (why) throw new NoCloud(why);
+    return readResult(text, run.request);
   } catch (error) {
+    if (error instanceof NoCloud) throw error;
     throw new WorkRefused((error as Error).message);
   }
 }

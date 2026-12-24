@@ -1,5 +1,6 @@
 // One run on the pretend GitHub (cloud-github.ts), in a process of its own: it waits for a machine, runs
-// the real job, passes on a cancel as GitHub does, and hands back what the job sealed.
+// the real job, passes on a cancel as GitHub does, and hands back what the job sealed. Its machine's folder
+// is named by the run (`m-<id>`), so an agent can tell which it is in, and goes once nothing works in it.
 // cloud-github-job.ts <the hub, as JSON> <the run's id>.
 import { spawn } from "node:child_process";
 import {
@@ -7,7 +8,6 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   openSync,
   readFileSync,
   rmSync,
@@ -21,6 +21,7 @@ import {
   busyFile,
   type CloudHub,
   cancelFile,
+  goneFile,
   type HubRun,
   hubRuns,
   isListed,
@@ -52,8 +53,8 @@ const api = createServer((req, res) => {
 });
 
 async function work(): Promise<void> {
-  // Short: the agent's temp folder is in here.
-  const dir = mkdtempSync(join(hub.dir, "m-"));
+  const dir = join(hub.dir, `m-${id}`); // short: the agent's temp folder is in here
+  mkdirSync(dir);
   const [home, out] = [join(dir, "home"), join(dir, "out")];
   mkdirSync(home);
   writeFileSync(join(dir, "event.json"), JSON.stringify({ inputs: run.inputs }));
@@ -63,6 +64,7 @@ async function work(): Promise<void> {
   const log = openSync(logFile(hub, id), "w");
   const job = spawn(process.execPath, [script, hub.agent], {
     stdio: ["ignore", log, log],
+    detached: true, // at the head of a group of its own, to know when all of it has gone
     env: {
       ...{ PATH: process.env.PATH, GITHUB_EVENT_PATH: join(dir, "event.json") },
       ...{ GITHUB_RUN_ID: idText, GITHUB_RUN_ATTEMPT: "1", CLOUD_JOB_SAVE_MS: "200" },
@@ -84,9 +86,23 @@ async function work(): Promise<void> {
   api.close();
   const sealed = join(out, "cloud-run-1.sealed");
   if (existsSync(sealed)) copyFileSync(sealed, sealedFile(hub, id));
-  rmSync(dir, { recursive: true, force: true });
+  // Said first: whatever becomes of the machine, GitHub has the run's end.
   end(cancelled() ? "cancelled" : code === 0 ? "success" : "failure");
+  while (isGoing(job.pid as number)) await sleep(20);
+  rmSync(dir, { recursive: true, force: true });
 }
+
+/** Whether anything of a process group still runs. */
+function isGoing(group: number): boolean {
+  try {
+    process.kill(-group, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+process.on("exit", () => writeFileSync(goneFile(hub, id), ""));
 
 while (existsSync(busyFile(hub)) && !cancelled()) await sleep(50);
 if (cancelled()) end("cancelled");

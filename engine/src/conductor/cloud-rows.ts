@@ -36,8 +36,8 @@ export interface CloudStore {
   setCloudEstimate(run: AttemptOf, usd: number): void;
   /** Notes the user's stop of it, as it is pressed. */
   setCloudStopping(run: AttemptOf): void;
-  /** One GitHub hadn't listed as its ticket's run ended is over now, and counts at `usd`. */
-  endStray(run: AttemptOf & { usd: number }): void;
+  /** All found of a run that may still have worked on GitHub counts at `usd`; `over`: nothing of it does now. */
+  endStray(run: AttemptOf & { usd: number; over: boolean }): void;
   /** Runs of `agent` that haven't ended, in the cloud or on the Mac. */
   runningIn(place: "cloud" | "mac", agent: string): number;
   /**
@@ -93,8 +93,8 @@ export function cloudStore(db: DatabaseSync): CloudStore {
     setCloudState: (of, now) => state.run({ ...key(of), state: now }),
     setCloudEstimate: (of, usd) => about.run({ ...key(of), usd }),
     setCloudStopping: (of) => stopping.run(key(of)),
-    endStray({ usd, ...of }) {
-      state.run({ ...key(of), state: "finished" });
+    endStray({ usd, over, ...of }) {
+      if (over) state.run({ ...key(of), state: "finished" });
       counts.run({ ...key(of), usd });
     },
     runningIn(place, agent) {

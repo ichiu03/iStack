@@ -46,6 +46,7 @@ import {
   GithubError,
   hasRealJob,
   pause,
+  type RunState,
   runState,
   StartRefused,
   StartUnknown,
@@ -83,14 +84,19 @@ import {
 
 const message = (error: unknown) => (error as Error).message;
 
-const TIMING = { findMs: 3_000, finds: 20, pollMs: 15_000, againMs: AGAIN_MS };
-/** How often something that isn't GitHub's being out of reach may go wrong before it counts. */
+/** GitHub ends the job after 3.5 hours (cloud-run.yml), so by then a run that was working is over. */
+const GONE_MS = 4 * 60 * 60_000;
+const TIMING = { findMs: 3_000, finds: 20, pollMs: 15_000, againMs: AGAIN_MS, goneMs: GONE_MS };
+/** How often the work of a run that is over may not be had before it counts as lost. */
 const TRIES = 4;
 /** How many lines of what a run printed are read before anything else gets a turn. */
 const LINES = 500;
 
 /** Thrown to leave what is being done: the user stopped the run, or its engine is going. */
 class Halt extends Error {}
+
+/** GitHub doesn't show a run it named, or not so that it can be read. That is no word of its end. */
+class Unseen extends Error {}
 
 class CloudRun extends ClaudeRun {
   readonly #places: CloudPlaces;
@@ -105,6 +111,12 @@ class CloudRun extends ClaudeRun {
   /** Its engine is going, and it goes on. */
   #left = false;
   #stopping = false;
+  /** Since when GitHub hasn't shown the run, and how many looks after the user's stop didn't. */
+  #unseen: { since: number; stopped: number } | null = null;
+  /** It was given up on, unseen: it may still work there. */
+  #loose = false;
+  /** The job there couldn't open what it was sent, so no agent ran. */
+  #unopened = false;
   /** The runs GitHub took a stop of. */
   readonly #ended = new Set<number>();
   /** When GitHub last turned down another ask for a run it may have started. */
@@ -252,11 +264,12 @@ class CloudRun extends ClaudeRun {
     this.#places.state("unlisted");
   }
 
-  /** Nothing of it will be read, so its key goes. */
-  async #leaveStray(kept: KeptRun): Promise<void> {
+  /** Nothing of it will be read, so its key goes. `loose`: its runs that may still work there. */
+  async #leaveStray(kept: KeptRun, loose: number[] = []): Promise<void> {
     const { repo, number, attempt } = this.context.attempt;
-    await this.#keep(Object.assign(kept, { privateKey: "", stray: { repo, number, attempt } }));
-    this.context.log("GitHub may still start one: iStack goes on looking for it, and stops it");
+    const stray = { repo, number, attempt, since: new Date().toISOString(), loose };
+    await this.#keep(Object.assign(kept, { privateKey: "", stray }));
+    this.context.log("GitHub may still run one: iStack goes on looking for it, and stops it");
   }
 
   /**
@@ -336,18 +349,36 @@ class CloudRun extends ClaudeRun {
     }
     if (this.#left) return;
     this.#over = true;
-    this.#places.state("finished");
+    this.#places.state(this.#loose ? "unlisted" : "finished");
   }
 
   /** What a look that went wrong was: one GitHub couldn't answer now, or one that may never work. */
   #missed(error: unknown): "going" | "failed" | "over" {
+    if (error instanceof NoCloud) {
+      [this.#over, this.#unopened] = [true, true];
+      throw error;
+    }
     if (error instanceof WorkRefused) {
       this.#refuses(error);
       return "over";
     }
     this.#trouble(error);
     this.#lost = message(error);
+    if (error instanceof Unseen) return this.#isGivenUp() ? "over" : "going";
     return error instanceof GithubError && !error.gone ? "going" : "failed";
+  }
+
+  /**
+   * Whether a run GitHub doesn't show has been looked for long enough: until it would have been over; once
+   * the user stopped it, as long as one GitHub never listed, since nothing of it is wanted.
+   */
+  #isGivenUp(): boolean {
+    this.#unseen ??= { since: Date.now(), stopped: 0 };
+    if (this.#stopping) this.#unseen.stopped += 1;
+    const { finds, goneMs } = this.#timing;
+    const { since, stopped } = this.#unseen;
+    this.#loose = stopped >= finds || Date.now() - since > goneMs;
+    return this.#loose;
   }
 
   #refuses(error: unknown): void {
@@ -378,7 +409,12 @@ class CloudRun extends ClaudeRun {
       );
       this.#count(this.#whole(kept));
     }
-    for (const one of extra) await this.#cancel(one);
+    for (const one of extra) {
+      await this.#cancel(one).catch((error) => {
+        if (!(error instanceof GithubError && error.gone)) throw error;
+        this.#trouble(error); // it is looked for once this run is over (forget)
+      });
+    }
   }
 
   /** Has GitHub stop a run, once. */
@@ -388,27 +424,44 @@ class CloudRun extends ClaudeRun {
     this.#ended.add(run);
   }
 
+  /** Where GitHub says the run is; Unseen when it is there to be asked, and doesn't show it. */
+  async #seen(kept: KeptRun): Promise<RunState["state"]> {
+    try {
+      if ((kept.asked?.times ?? 0) > 1) await this.#onlyOldest(kept);
+      const { state } = await runState(this.#gh, this.context.attempt.repo, kept.run as number);
+      this.#unseen = null;
+      return state;
+    } catch (error) {
+      if (error instanceof GithubError && !error.gone) throw error;
+      throw new Unseen(message(error));
+    }
+  }
+
   /** One look: passes on a stop, notes where the run is, and once it is over takes in its work. */
   async #look(kept: KeptRun): Promise<"going" | "over"> {
-    const { repo } = this.context.attempt;
-    if ((kept.asked?.times ?? 0) > 1) await this.#onlyOldest(kept);
-    const run = kept.run as number;
-    const { state } = await runState(this.#gh, repo, run);
-    if (state === "done") {
-      const { request, privateKey } = kept;
-      await this.#take(await fetchResult(this.#gh, repo, { id: run, request, privateKey }));
-      return "over";
+    const { attempt, deps } = this.context;
+    // Whether or not GitHub shows it, and again at the next look when it didn't hear.
+    if (kept.stop) await this.#cancel(kept.run as number).catch((error) => this.#trouble(error));
+    const state = await this.#seen(kept);
+    if (state !== "done") {
+      this.#places.state(state === "running" ? "running" : "waiting");
+      return "going";
     }
-    this.#places.state(state === "running" ? "running" : "waiting");
-    if (kept.stop) await this.#cancel(run);
-    return "going";
+    const { request, privateKey } = kept;
+    const { isolation } = deps;
+    // Before its work is fetched: this may need GitHub too, and what goes wrong after is the work's fault.
+    this.clone ??= await isolatedClone(isolation, attempt, toolEnv(deps.env), request.base);
+    const run = { id: kept.run as number, request, privateKey };
+    const result = await fetchResult(this.#gh, attempt.repo, run);
+    await this.#take(this.clone, result).catch((error) => {
+      throw new WorkRefused(message(error));
+    });
+    return "over";
   }
 
   /** Puts what the job handed back where a local agent would have left it. */
-  async #take(result: OpenedResult): Promise<void> {
+  async #take(clone: Clone, result: OpenedResult): Promise<void> {
     const { attempt, deps, log, resumed, resume } = this.context;
-    const tools = toolEnv(deps.env);
-    this.clone ??= await isolatedClone(deps.isolation, attempt, tools, result.base);
     const box = outbox(attempt.log);
     await mkdir(box, { recursive: true, mode: 0o700 });
     const files: [string, string | null | undefined][] = [
@@ -420,7 +473,7 @@ class CloudRun extends ClaudeRun {
       [decisionsFile(attempt.log), result.decisions],
     ];
     for (const [file, text] of files) {
-      if (typeof text === "string") await writePrivate(box, file, asHere(text, this.clone.dir));
+      if (typeof text === "string") await writePrivate(box, file, asHere(text, clone.dir));
     }
     const old = result.resumed && resume ? await messageIds(resume.file).catch(() => null) : null;
     await this.goOnWith(old ?? undefined);
@@ -432,7 +485,8 @@ class CloudRun extends ClaudeRun {
     this.#got = result;
     await this.#estimate();
     // Last, so all it said is here though its commits aren't taken.
-    await takeIn(this.clone, attempt, result, tools).catch((error) => this.#refuses(error));
+    const taking = takeIn(clone, attempt, result, toolEnv(deps.env));
+    await taking.catch((error) => this.#refuses(error));
   }
 
   /**
@@ -456,7 +510,7 @@ class CloudRun extends ClaudeRun {
     try {
       const options = { maxOutputLength: MOST_BYTES };
       const text = await promisify(gunzip)(Buffer.from(zipped, "base64"), options);
-      const words = onlyWords((text as Buffer).toString());
+      const words = await onlyWords((text as Buffer).toString());
       await writePrivate(folder, transcriptFile(folder, this.context.attempt), words);
     } catch {
       this.context.log("its conversation can't be read, so the ticket's next run starts over");
@@ -506,7 +560,7 @@ class CloudRun extends ClaudeRun {
   override kill(): void {}
   override async recover(): Promise<void> {}
   override async settle(): Promise<void> {
-    if (!this.#kept?.asked) this.#count(0); // nothing can have run
+    if (!this.#kept?.asked || this.#unopened) this.#count(0); // nothing can have run
   }
 
   leave(): "left" | "over" | null {
@@ -529,13 +583,19 @@ class CloudRun extends ClaudeRun {
   }
 
   /**
-   * Deletes what is kept of it, unless GitHub may still start it (#strays), or another run for it: it was
-   * asked for it more often than it listed one.
+   * Deletes what is kept of it, unless GitHub may still start it (#strays), or another run for it, asked
+   * for it more often than it listed one; or one it named may still work: it didn't show it, or took no
+   * stop of it. A run that can't open what it was sent does nothing, whenever it starts.
    */
   async forget(): Promise<void> {
     const kept = this.#kept;
-    const times = kept?.asked?.times ?? 0;
-    if (kept?.run && times > 1 + kept.extra.length) await this.#leaveStray(kept);
+    if (kept?.run && !this.#unopened) {
+      const { run, extra, asked } = kept;
+      const loose = extra.filter((one) => !this.#ended.has(one));
+      if (this.#loose) loose.push(run);
+      const unlisted = (asked?.times ?? 0) > 1 + extra.length;
+      if (unlisted || loose.length) await this.#leaveStray(kept, loose);
+    }
     if (kept?.stray) return forgetWork(this.#places.folder, this.context.attempt);
     await forgetRun(this.#places.folder, this.context.attempt);
   }
@@ -546,7 +606,7 @@ class CloudRun extends ClaudeRun {
    */
   override outcome(): WorkerOutcome {
     const got = this.#got;
-    const { usd: _, ...said } = super.outcome();
+    const { usd: _, ...said } = this.#ownOutcome();
     const { denied } = said;
     if (this.#refused) {
       return { failure: `the engine refused what came back from GitHub: ${this.#refused}`, denied };
@@ -570,6 +630,16 @@ class CloudRun extends ClaudeRun {
     }
     if (said.failure || !got.problem) return said;
     return { failure: `some of its work is missing: ${got.problem}`, denied };
+  }
+
+  /** What claude does says, unless what it said of its end isn't as claude says it. */
+  #ownOutcome(): WorkerOutcome {
+    try {
+      return super.outcome();
+    } catch (error) {
+      this.#refuses(error);
+      return { denied: [] };
+    }
   }
 
   /** What it left uncommitted came as a commit; when that can't be saved, its own commits alone are. */
@@ -604,7 +674,7 @@ class CloudRun extends ClaudeRun {
    */
   override async usage(): Promise<WorkerUsage> {
     const kept = this.#kept;
-    if (!kept?.asked) throw new NothingRan("nothing ran on GitHub");
+    if (!kept?.asked || this.#unopened) throw new NothingRan("nothing ran on GitHub");
     const { models, effort, sessions, tokens } = this.totals;
     const usd = this.#whole(kept);
     const { model } = this.context.attempt;

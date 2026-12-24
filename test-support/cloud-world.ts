@@ -3,7 +3,7 @@
 // another process with the same fake `claude`, or one that does what a test's shell script says.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { approve, waitingOn } from "../engine/src/conductor/approval.ts";
 import { unpack } from "../engine/src/conductor/cloud-parcel.ts";
@@ -18,13 +18,17 @@ import type { Gh } from "../engine/src/gh.ts";
 import { KEY } from "./cant-do-world.ts";
 import type { EngineIn } from "./cloud-engine.ts";
 import {
+  busyFile,
   type CloudHub,
   cloudGithub,
+  deafFile,
+  endRuns,
   type HubRun,
   hubRuns,
   keyFile,
   logFile,
   sealedFile,
+  unlistedFile,
 } from "./cloud-github.ts";
 import type { Act } from "./fake-resuming-claude.ts";
 import { FAKE_REPO, world as githubWorld, issue } from "./github-fake.ts";
@@ -32,7 +36,7 @@ import { filesUnder, oneOwnerWorld } from "./one-owner-world.ts";
 import { DOCS_TICKET, fakeRunGh, REGISTRY, type RunIssue } from "./worker-fake.ts";
 
 const PRICES = join(import.meta.dirname, "..", ".istack", "prices.yaml");
-export const CLOUD_TIMING = { findMs: 20, finds: 5, pollMs: 50, againMs: 300 };
+export const CLOUD_TIMING = { findMs: 20, finds: 5, pollMs: 50, againMs: 300, goneMs: 60_000 };
 
 /** Shell that finds the outbox, `$box`, and has git know who commits, before a test's own. */
 const agentOf = (script: string) => `#!/bin/sh
@@ -45,6 +49,9 @@ ${script}
 /** What gh fails with when GitHub answers this. */
 export const ghFails = (stderr: string) =>
   Object.assign(new Error("Command failed: gh"), { stderr });
+
+/** A file on its way in (writePrivate), which may be gone by the time it is read. */
+const isPartial = (path: string) => basename(path).startsWith(".");
 
 /** Whether a call asks GitHub for a run. */
 export const isAsk = (args: string[]) => args.some((arg) => arg.endsWith("/dispatches"));
@@ -101,6 +108,12 @@ export async function cloudWorld({ script, plan = [] }: { script?: string; plan?
   return {
     ...world,
     ...{ hub, faults, engine, runs, ghCalls: calls, runner: one.runner, starts: one.starts },
+    /** An engine with other waits of the cloud's. */
+    timed(more: Partial<typeof CLOUD_TIMING>) {
+      const { timing } = one.runner.deps;
+      const cloud = { ...CLOUD_TIMING, ...more };
+      return engine({ timing: { ...(timing as NonNullable<typeof timing>), cloud } });
+    },
     /** What is due a while later, each run to its end. */
     async go(times = 1, { runner, starts } = one) {
       for (let i = 0; i < times; i++) {
@@ -188,11 +201,12 @@ export async function cloudWorld({ script, plan = [] }: { script?: string; plan?
       while (!commits()) await sleep(50);
     },
     /** What the engine keeps on disk of its cloud runs. Only listed: files come and go as one is saved. */
-    kept: () =>
+    kept: (): string[] =>
       existsSync(file("cloud"))
         ? readdirSync(file("cloud"), { recursive: true, withFileTypes: true })
             .filter((entry) => entry.isFile())
             .map((entry) => join(entry.parentPath, entry.name))
+            .toSorted((a, b) => Number(isPartial(a)) - Number(isPartial(b)))
         : [],
     /** All a run was asked, as only the job can read it. */
     asked({ inputs }: HubRun) {
@@ -204,7 +218,7 @@ export async function cloudWorld({ script, plan = [] }: { script?: string; plan?
       faults.before = async (args) => {
         if (!args.some((arg) => arg.endsWith("/zip"))) return;
         const [{ id, inputs }] = runs() as [HubRun];
-        const kept = JSON.parse(readFileSync(filesUnder(file("cloud"), [])[0] ?? "", "utf8"));
+        const kept = JSON.parse(readFileSync(this.kept()[0] ?? "", "utf8"));
         const from = { run: id, attempt: 1, request: inputs.request_id ?? "" };
         const sealed = readFileSync(sealedFile(hub, id), "utf8");
         const made = change(JSON.parse(open(sealed, kept.privateKey, from)) as CloudResult);
@@ -228,7 +242,12 @@ export async function cloudWorld({ script, plan = [] }: { script?: string; plan?
           readFileSync(sealedFile(hub, id), "utf8"),
         ])
         .join("\n"),
+    /** Whatever a test left going, runs GitHub doesn't list too, ends before their folders go. */
     async close() {
+      if (!existsSync(hub.dir)) return; // closed before
+      faults.before = async () => {};
+      faults.after = async () => {};
+      for (const file of [unlistedFile, deafFile, busyFile]) rmSync(file(hub), { force: true });
       for (const { runner, starts } of engines) {
         for (const live of runner.live.values()) {
           void runner.stopRun(live.attempt).catch(() => {});
@@ -237,6 +256,7 @@ export async function cloudWorld({ script, plan = [] }: { script?: string; plan?
         await starts.stop();
       }
       await world.close();
+      await endRuns(hub);
       rmSync(w.dir, { recursive: true, force: true });
     },
   };

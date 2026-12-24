@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Gh } from "../engine/src/gh.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -40,6 +41,8 @@ const runFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.json`);
 /** What the run hands back, once it has. */
 export const sealedFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.sealed`);
 export const cancelFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.cancel`);
+/** There once nothing of the run is left: its process, its machine's folder. */
+export const goneFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.gone`);
 /** All GitHub shows anyone of a run: its log. */
 export const logFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.log`);
 /** The private half of the job's key, a secret of its environment. */
@@ -71,6 +74,15 @@ export function hubRuns(hub: CloudHub): HubRun[] {
     .filter((name) => /^run-\d+\.json$/.test(name))
     .map((name) => JSON.parse(readFileSync(join(hub.dir, name), "utf8")) as HubRun)
     .toSorted((a, b) => b.id - a.id);
+}
+
+/** Stops every run, one GitHub doesn't list too, and waits until nothing of any is left. */
+export async function endRuns(hub: CloudHub): Promise<void> {
+  const runs = hubRuns(hub);
+  for (const { id, status } of runs) {
+    if (status !== "completed") writeFileSync(cancelFile(hub, id), "");
+  }
+  while (runs.some(({ id }) => !existsSync(goneFile(hub, id)))) await sleep(20);
 }
 
 const refused = (status: string) =>

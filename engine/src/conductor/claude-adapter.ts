@@ -639,7 +639,16 @@ export class ClaudeRun implements WorkerRun {
     );
   }
 
+  /** Takes one line it printed. One that isn't as Claude Code writes them is passed over, and logged. */
   protected onLine(line: string): void {
+    try {
+      this.#onLine(line);
+    } catch (error) {
+      this.context.log(`passed over a line it printed: ${message(error)}`);
+    }
+  }
+
+  #onLine(line: string): void {
     const event = parseEvent(line);
     if (!event) {
       this.log(line);

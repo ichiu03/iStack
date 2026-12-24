@@ -9,18 +9,26 @@ const NO_TEXT = `*, *::before, *::after, *::first-letter {
   text-shadow: none !important; caret-color: transparent !important; }
 *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; }`;
 
+// Without it a text whose colour has a transition would come back slowly, and be measured on its way.
+const AT_ONCE = "*, *::before, *::after { transition: none !important; }";
+
 export async function contrasts(page: Page): Promise<{ what: string; ratio: number }[]> {
   // A constructed sheet: the window's CSP blocks the one Playwright's own option would add.
-  await page.evaluate((css) => {
-    const sheet = new CSSStyleSheet();
-    sheet.replaceSync(css);
-    document.adoptedStyleSheets = [sheet];
-  }, NO_TEXT);
+  await page.evaluate(
+    (all) => {
+      document.adoptedStyleSheets = all.map((css) => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(css);
+        return sheet;
+      });
+    },
+    [AT_ONCE, NO_TEXT],
+  );
   const behind = await page.screenshot({ scale: "css", animations: "disabled" });
   await page.evaluate(() => {
-    document.adoptedStyleSheets = [];
+    document.adoptedStyleSheets = document.adoptedStyleSheets.slice(0, 1);
   });
-  return page.evaluate(async (base64) => {
+  const measured = await page.evaluate(async (base64) => {
     type Rgb = [number, number, number];
     const canvasOf = (width: number, height: number) => {
       const canvas = document.createElement("canvas");
@@ -135,4 +143,8 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
     const fields = [...document.querySelectorAll<Field>(holdsText)];
     return [...all, ...fields.flatMap(field)];
   }, behind.toString("base64"));
+  await page.evaluate(() => {
+    document.adoptedStyleSheets = [];
+  });
+  return measured;
 }

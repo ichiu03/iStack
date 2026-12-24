@@ -23,13 +23,13 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("pnpm cloud-key", () => {
   /** Runs it with a gh that knows these branch limits, and keeps what it is given. */
-  async function command(limits: string) {
+  async function command(limits: string, settings = join(dir, "settings")) {
     const gh = `#!/bin/sh
 echo "$@" >> '${dir}/calls'
 if [ "$1" = api ]; then echo '${limits}'; else cat > '${dir}/secret'; fi`;
     writeFileSync(join(dir, "gh"), gh);
     chmodSync(join(dir, "gh"), 0o755);
-    const env = { PATH: `${dir}:${process.env.PATH}`, ISTACK_SETTINGS: join(dir, "settings") };
+    const env = { PATH: `${dir}:${process.env.PATH}`, ISTACK_SETTINGS: settings };
     const script = join(root, "engine", "src", "conductor", "cloud-key.ts");
     const run = promisify(execFile)(process.execPath, [script], { env });
     const { stdout, stderr } = await run.catch((error) => error);
@@ -56,6 +56,17 @@ if [ "$1" = api ]; then echo '${limits}'; else cat > '${dir}/secret'; fi`;
     expect(`${printed}${calls}${readFileSync(join(dir, "settings"), "utf8")}`).not.toContain(
       secret,
     );
+  });
+
+  it("says that GitHub has the new key already when the settings can't be written", async () => {
+    writeFileSync(join(dir, "file"), "");
+    const main = '{"branch_policies":[{"name":"main"}]}';
+    const { printed } = await command(main, join(dir, "file", "settings"));
+    const secret = readFileSync(join(dir, "secret"), "utf8");
+    expect(printed).toContain("GitHub has the new key already");
+    expect(printed).toContain("run this again");
+    expect(printed).not.toContain("Done.");
+    expect(printed).not.toContain(secret);
   });
 
   it.each([
@@ -105,7 +116,7 @@ it("keeps cloud runs' files from the benchmark's agents, wherever the store is",
   expect(files).toContain("/elsewhere/cloud");
 });
 
-it("links what was said past anything left out of a conversation", () => {
+it("links what was said past anything left out of a conversation", async () => {
   const line = (type: string, uuid: string, parentUuid: string | null) =>
     JSON.stringify({ type, uuid, parentUuid });
   const text = [
@@ -117,10 +128,39 @@ it("links what was said past anything left out of a conversation", () => {
     line("system", "f", "e"),
     '{"type":"assistant","uuid":"g","par',
   ].join("\n");
-  const kept = onlyWords(text).trim().split("\n");
+  const kept = (await onlyWords(text)).trim().split("\n");
   expect(kept.map((one) => JSON.parse(one))).toEqual([
     { type: "user", uuid: "b", parentUuid: null },
     { type: "assistant", uuid: "e", parentUuid: "b" },
     { type: "system", uuid: "f", parentUuid: "e" },
   ]);
+});
+
+describe("a conversation as long as its writer liked", () => {
+  /** How many turns the rest of the engine gets while `work` goes on. */
+  async function turnsDuring(work: Promise<unknown>): Promise<number> {
+    let [turns, over] = [0, false];
+    const spin = () => {
+      turns += 1;
+      if (!over) setImmediate(spin);
+    };
+    setImmediate(spin);
+    await work.finally(() => {
+      over = true;
+    });
+    return turns;
+  }
+
+  it("lets the engine go on while it is read", async () => {
+    const text = `${JSON.stringify({ type: "user", uuid: "a" })}\n`.repeat(30_000);
+    expect(await turnsDuring((async () => onlyWords(text))())).toBeGreaterThan(100);
+  });
+
+  it("is given up on at the first line that isn't one of Claude Code's", async () => {
+    const text = `${JSON.stringify({ type: "user", uuid: "a" })}\n${"not JSON\n".repeat(900_000)}`;
+    const reading = (async () => onlyWords(text))();
+    const failed = expect(reading).rejects.toThrow("isn't a conversation");
+    expect(await turnsDuring(reading.catch(() => {}))).toBeLessThan(20);
+    await failed;
+  });
 });

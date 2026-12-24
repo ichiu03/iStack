@@ -30,7 +30,10 @@ export class Superseded extends Error {}
  */
 export class Outside extends Error {}
 
-/** Thrown by a cloud run that GitHub clearly won't start: nothing ran, and the ticket can run here. */
+/**
+ * Thrown by a cloud run that GitHub clearly won't start, also through its end when the job there couldn't
+ * open what it was sent: no agent ran, and the ticket can run here.
+ */
 export class NoCloud extends Error {}
 
 /** Thrown for the usage of a run that can't have cost anything: no agent was ever started or asked for. */
@@ -46,9 +49,10 @@ export interface CloudPlaces {
   estimate(usd: number): void;
   /**
    * Shorter in tests: between looks for the run as it is started, how many, between looks at it, and
-   * how long GitHub must have listed none before it is asked again.
+   * how long GitHub must have listed none before it is asked again, or not shown one it had named before
+   * that is given up on.
    */
-  timing?: { findMs: number; finds: number; pollMs: number; againMs: number };
+  timing?: Record<"findMs" | "finds" | "pollMs" | "againMs" | "goneMs", number>;
   /** The job's own public key, which what it is sent is sealed to; undefined until it is set up. */
   jobKey(): Promise<string | undefined>;
 }

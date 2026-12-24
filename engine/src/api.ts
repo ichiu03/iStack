@@ -700,8 +700,8 @@ export function plainName(id: string): string {
 export const modelName = (id: string): string => plainName(id.replace(/^claude-(?=[a-z])/, ""));
 
 /**
- * Where a run on GitHub's machines is: waiting for one of them, running, or finished; or, once the user
- * stopped it before GitHub listed it, `unlisted`: GitHub may still start it, and iStack then stops it.
+ * Where a run on GitHub's machines is: waiting for one of them, running, or finished; or `unlisted`, once
+ * it ended here while GitHub didn't list or show it: GitHub may still run it, and iStack then stops it.
  */
 export type CloudState = "waiting" | "running" | "finished" | "unlisted";
 

@@ -45,7 +45,7 @@ import {
   sandboxFor,
   scriptsOf,
 } from "./claude-worker.ts";
-import { PARCEL_BYTES, type Parcel, unpack } from "./cloud-parcel.ts";
+import { OtherKey, PARCEL_BYTES, type Parcel, unpack } from "./cloud-parcel.ts";
 import { type LoginProxy, loginProxy, PLACEHOLDER } from "./cloud-proxy.ts";
 import {
   agentPlaces,
@@ -56,9 +56,10 @@ import {
   RESULT_BYTES,
   requestIn,
   TRANSCRIPT_BYTES,
+  unopened,
 } from "./cloud-result.ts";
 import { resultName, runTitle } from "./cloud-run.ts";
-import { seal } from "./cloud-seal.ts";
+import { type RunIdentity, seal } from "./cloud-seal.ts";
 import { MOST_BYTES } from "./conversations.ts";
 import { DECISIONS_LIMIT, decisionsFile } from "./decision-log.ts";
 import {
@@ -130,9 +131,29 @@ function asAgent(dir: string, command: string[], vars: Vars): [string, string[]]
   return user ? [TOOLS.sudo, ["-n", "-u", user, "--", TOOLS.env, ...line]] : [TOOLS.env, line];
 }
 
+/** The programs started here that haven't ended, each with its end. */
+const going = new Map<ChildProcess, Promise<void>>();
+/** Set once this process is about to end: nothing more is started or handed back. */
+let ending = false;
+
 /** Starts it at the head of a process group of its own, with none of this process's environment. */
-const start = (dir: string, command: string[], vars: Vars = {}) =>
-  spawn(...asAgent(dir, command, vars), { cwd: "/", env: {}, detached: true });
+function start(dir: string, command: string[], vars: Vars = {}) {
+  if (ending) throw new Unread("the job is ending");
+  const started = spawn(...asAgent(dir, command, vars), { cwd: "/", env: {}, detached: true });
+  const over = new Promise<void>((resolve) =>
+    started.once("error", () => resolve()).once("exit", () => resolve()),
+  );
+  going.set(started, over);
+  void over.then(() => going.delete(started));
+  return started;
+}
+
+/** Leaves nothing of what was started here running, as this process ends in the middle of it. */
+async function endAll(): Promise<void> {
+  ending = true;
+  const all = [...going].map(([one, over]) => killGroup(one).then(() => over));
+  await Promise.all(all);
+}
 
 /**
  * Runs one of TOOLS as this user (sudo's as root) to its end, whatever that is. Tried again for a
@@ -316,10 +337,25 @@ async function transcript(): Promise<string | null> {
 
 type End = Partial<Pick<CloudResult, "finished" | "exit" | "problem" | "outOfTime">>;
 
+/** This run, as its sealed file names it. */
+const identity = (request: string): RunIdentity => ({
+  run: Number(need("GITHUB_RUN_ID")),
+  attempt: Number(need("GITHUB_RUN_ATTEMPT")),
+  request,
+});
+
+/** Puts the sealed file in place. Renamed there, so it is always a whole one, however this process ends. */
+async function handBack(sealed: string, { attempt }: RunIdentity): Promise<void> {
+  if (ending) return; // the last save stands
+  const file = join(out, resultName(attempt));
+  await writeFile(`${file}.new`, sealed);
+  await rename(`${file}.new`, file);
+}
+
 /** The run's sealed file: what it holds so far, and how it is written. */
 class Work {
   readonly #request: CloudRequest;
-  readonly #from: { run: number; attempt: number; request: string };
+  readonly #from: RunIdentity;
   readonly conversation = new Conversation();
   /** Whether it goes on with the conversation it was sent, once it is started. */
   resumed = false;
@@ -337,8 +373,7 @@ class Work {
   constructor(request: CloudRequest) {
     this.#request = request;
     this.#commits = { tip: request.base, pack: "", rest: request.base };
-    const [run, attempt] = [Number(need("GITHUB_RUN_ID")), Number(need("GITHUB_RUN_ATTEMPT"))];
-    this.#from = { run, attempt, request: request.request_id };
+    this.#from = identity(request.request_id);
   }
 
   /** Saves what there is now, after any save still going; skipped when nothing changed. */
@@ -393,10 +428,7 @@ class Work {
       const conversation = lastBytes(Buffer.from(result.conversation), most);
       sealed = seal(JSON.stringify({ ...result, conversation }), public_key, this.#from);
     }
-    // Renamed into place, so the file is always a whole one, however this process ends.
-    const file = join(out, resultName(this.#from.attempt));
-    await writeFile(`${file}.new`, sealed);
-    await rename(`${file}.new`, file);
+    await handBack(sealed, this.#from);
   }
 
   /** Reads the branch's commits into #commits, which stay as they were when it can't. */
@@ -458,13 +490,23 @@ const github = (url: string, accept: string) =>
     signal: AbortSignal.timeout(CLONE_MS),
   });
 
-/** What the engine left on GitHub for this run (cloud-parcel.ts). */
-async function parcelOf(inputs: CloudInputs): Promise<Parcel> {
+/**
+ * What the engine left on GitHub for this run (cloud-parcel.ts); null when this job can't open it, which
+ * it then hands back instead of any work.
+ */
+async function parcelOf(inputs: CloudInputs): Promise<Parcel | null> {
   const url = `${need("CLOUD_JOB_PARCELS")}/${inputs.parcel}`;
   const answer = await github(url, "application/vnd.github.raw+json");
   const bytes = Buffer.from(await answer.arrayBuffer());
   if (!answer.ok || bytes.length > PARCEL_BYTES) throw new Error("the parcel can't be had");
-  return unpack(bytes, inputs, jobKey ?? "");
+  try {
+    return unpack(bytes, inputs, jobKey ?? "");
+  } catch (error) {
+    const from = identity(inputs.request_id);
+    const why = unopened(error instanceof OtherKey ? "key" : "words");
+    await handBack(seal(why, inputs.public_key, from), from);
+    return null;
+  }
 }
 
 /** How often GitHub is asked for the workflow's runs before the job gives up, and how far apart. */
@@ -695,6 +737,7 @@ async function work(
       () => "The work so far is saved.",
       () => "The last save stands.",
     );
+    await endAll(); // such as a clone still on its way
     console.log(`Stopped. ${kept}`);
     process.exit(130);
   };
@@ -744,9 +787,14 @@ async function main(): Promise<number> {
     console.log("An older run has the same request, so this one ends.");
     return 0;
   }
-  const { request, ...parcel }: Partial<Parcel> & Pick<Parcel, "request"> =
-    "parcel" in asked ? await parcelOf(asked) : { request: asked };
   await mkdir(out, { recursive: true, mode: 0o700 });
+  const sent: (Partial<Parcel> & Pick<Parcel, "request">) | null =
+    "parcel" in asked ? await parcelOf(asked) : { request: asked };
+  if (!sent) {
+    console.log("The job can't open what it was sent, so it started no agent.");
+    return 1;
+  }
+  const { request, ...parcel } = sent;
   const saved = new Work(request);
   try {
     await work(request, parcel, saved, agent);
