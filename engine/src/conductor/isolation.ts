@@ -9,6 +9,7 @@ import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from "node:fs/prom
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
 import { claudeTemp, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
+import { checkPaths } from "./commit-paths.ts";
 import { findSecret, isSecretFile } from "./secrets.ts";
 import type { Saved } from "./worker.ts";
 
@@ -591,13 +592,44 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
   if (bytes > PUSH_LIMITS.bytes)
     throw new Error(`its commits add ${bytes} bytes, over ${PUSH_LIMITS.bytes}`);
   if ((await g("rev-list", "--merges", range)).trim()) throw new Error("its branch has a merge");
+  await countPaths(clone.mirror, clone.base, tip, env); // first: what follows lists every path
+  await refuseGithubFiles(clone.mirror, range, env);
   const secret = await scanObjects(clone.mirror, range, env);
   if (secret) throw new Error(`its commits hold what looks like a secret: ${secret}`);
 }
 
+/** Refuses commits that change more paths than git can be asked to list (checkPaths). */
+async function countPaths(mirror: string, base: string, tip: string, env: NodeJS.ProcessEnv) {
+  const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], hardened(env));
+  const start = await g("rev-parse", "--verify", `${base}^{tree}`);
+  // No merges and all from `base` (checkIncoming), so in this order each one's parent is before it.
+  const each = ["rev-list", "--reverse", "--topo-order", "--no-commit-header", "--format=%T"];
+  const trees = `${start}${await g(...each, `${base}..${tip}`)}`.split("\n").filter(Boolean);
+  await checkPaths(trees, async (ids) => {
+    const batch = ["-C", mirror, ...SAFE, "cat-file", "--batch"];
+    const out = await gitBytes(batch, hardened(env), 120_000, `${ids.join("\n")}\n`);
+    return Array.from(objects(out), ({ body }) => body);
+  });
+}
+
+/**
+ * Refuses a range in which any commit touches `.github/`, though a later one undoes it. A workflow
+ * on a branch runs as soon as it is pushed, before anyone has looked at it, and can give itself
+ * the right to push, to pass the required checks or to start a run that holds the Claude login.
+ */
+async function refuseGithubFiles(mirror: string, range: string, env: NodeJS.ProcessEnv) {
+  const log = ["log", "-z", "--format=", "--name-only", "--no-renames", "--full-history", range];
+  const args = ["-C", mirror, ...SAFE, ...log, "--", ":(top,icase).github"];
+  const [path] = (await git(args, hardened(env))).split("\0");
+  if (!path) return;
+  throw new Error(
+    `it changes ${path}. GitHub can run what is in .github as soon as it is pushed, before you have seen it, so nothing was pushed. Make that change yourself`,
+  );
+}
+
 /**
  * The first secret in what `range` would push, or null: every file name any of its commits
- * touches (isSecretFile), and every object it adds, read whole as bytes (not a diff, so a token
+ * touches (isSecretFile), every folder name, and every object it adds, read whole as bytes (not a diff, so a token
  * added in one commit and removed in the next still counts; commits with their messages).
  */
 export async function scanObjects(mirror: string, range: string, env: NodeJS.ProcessEnv) {
@@ -606,7 +638,9 @@ export async function scanObjects(mirror: string, range: string, env: NodeJS.Pro
   const paths = names.toString("utf8").split("\0");
   const file = paths.find(isSecretFile);
   if (file) return `a credentials file, ${file}`;
-  const named = findSecret(paths.join("\n")); // trees aren't scanned: their names are here
+  // Trees aren't scanned: their names are here. `-t` for folders, which an empty one needs.
+  const folders = await g("log", "-z", "-t", "--format=", "--name-only", "--no-renames", range);
+  const named = findSecret(folders.toString("utf8").replaceAll("\0", "\n"));
   if (named) return `${named} in a file name`;
   // One object a line, with the path it was found at (cut at a newline in it), for the reason.
   const listed = (await g("rev-list", "--objects", range)).toString("utf8").split("\n");

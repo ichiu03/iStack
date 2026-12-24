@@ -42,11 +42,12 @@ export async function requireContainer(): Promise<void> {
  * empty, unreadable file there for the mount, and git refuses a repository with one at
  * `commondir`: every git command fails. So the clone's git files that don't exist yet aren't
  * denied, except that `objects/info` is denied whole. Harvest refuses a clone that gained any of
- * them (checkCloneGit, isolation.ts), so an attempt that makes one still can't use it.
+ * them (checkCloneGit, isolation.ts), so an attempt that makes one still can't use it. `exists` is
+ * for a clone this process can't see into: one taken for absent would be left open to writes.
  */
-export function linuxSandbox(sandbox: Sandbox, clone: string): Sandbox {
+export function linuxSandbox(sandbox: Sandbox, clone: string, exists = existsSync): Sandbox {
   const absent = CLONE_GIT_DENIED.map((name) => `${clone}/.git/${name}`).filter(
-    (path) => !existsSync(path),
+    (path) => !exists(path),
   );
   const denyWrite = sandbox.denyWrite.filter((path) => !absent.includes(path));
   return { ...sandbox, denyWrite: [...denyWrite, `${clone}/.git/objects/info`] };

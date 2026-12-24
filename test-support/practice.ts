@@ -130,12 +130,18 @@ const sentence = (text: string) => {
 
 /** What the pretend Alfred says next: one question about a short request, else a draft. */
 function reply({ messages, revises }: AlfredState): Reply {
-  const said = messages.filter((one) => one.from === "user").map((one) => one.text);
+  const said = messages
+    .filter((one) => one.from === "user")
+    .map(({ text, ticked = [] }) => [...ticked, text].filter(Boolean).join("; "));
   const first = said[0] ?? "";
   const asked = messages.some((one) => one.from === "alfred");
   if (!asked && !revises && first.split(/\s+/).length < 5) {
     const choices = ["That it's fast", "That it's simple", "That it never breaks"];
-    return { ask: "Practice question: what matters most here?", choices };
+    const all = /tick/i.test(first) && {
+      kind: "tick_all" as const,
+      recommended: choices.slice(0, 1),
+    };
+    return { ask: "Practice question: what matters most here?", choices, ...all };
   }
   const change = said.length > 1 ? ` (${said.at(-1)})` : "";
   const reasoning =
