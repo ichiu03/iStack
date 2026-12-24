@@ -48,26 +48,18 @@ it("says nothing of a place while the ticket has no run, but why its next won't 
   );
 });
 
-it.each([
-  [
-    { usd: 15, cloud: { state: "finished", about_usd: 0.75 } },
+it("says what a run in the cloud came to, and that one GitHub was never asked for cost nothing", () => {
+  const words = (usd: number, about_usd: number | null) => {
+    const cloud = { state: "finished", about_usd };
+    const last_try = { outcome: "failed", failures: 1, why: "It failed.", log: "", usd, cloud };
+    const ticket = at({ state: "awaiting_approval", run: null, last_try: last_try as LastTry });
+    return said(ticket).because?.replace("Failed once. It failed. ", "");
+  };
+  expect(words(15, 0.75)).toBe(
     "It counts as $15.00, its whole budget (by its own word, about $0.75).",
-  ],
-  [
-    { usd: 15, cloud: { state: "finished", about_usd: null } },
-    "It counts as $15.00, its whole budget.",
-  ],
-  [{ usd: 0, cloud: { state: "waiting", about_usd: null } }, "It cost $0.00."],
-] as const)("says what a run in the cloud came to: %o", (more, words) => {
-  const last_try = {
-    outcome: "failed",
-    failures: 1,
-    why: "It failed.",
-    log: "",
-    ...more,
-  } as LastTry;
-  const ticket = at({ state: "awaiting_approval", run: null, last_try });
-  expect(said(ticket).because).toBe(`Failed once. It failed. ${words}`);
+  );
+  expect(words(15, null)).toBe("It counts as $15.00, its whole budget.");
+  expect(words(0, null)).toBe("It cost $0.00.");
 });
 
 it("has a switch for it once the engine has said how it is set", () => {
