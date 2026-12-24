@@ -24,6 +24,7 @@ import type { ReviewResult } from "../review/result.ts";
 import { readNames } from "../settings.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { startLimits } from "./dispatch.ts";
+import { testsNote } from "./okayed-tests.ts";
 import { noteUpdate, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
@@ -457,7 +458,8 @@ export class Reviews {
     const store = openStore(this.#deps.runner.deps.storeFile);
     try {
       const page = await evidence(store, this.#gh, repo, pr);
-      const notes = [...page.reasons, ...page.flags];
+      const tests = await testsNote(store, this.#gh, review, page);
+      const notes = [...page.reasons, ...page.flags, ...tests];
       store.setReviewDone(review, page.done, notes, now.toISOString());
     } finally {
       store.close();

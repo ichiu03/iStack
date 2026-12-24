@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { ALFRED_KINDS, type AlfredQuestion } from "../api.ts";
+import { shownTests } from "../conductor/named-tests.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import type { Row } from "../mistakes.ts";
 import { section, ticketBrief } from "../review/markdown.ts";
@@ -283,6 +284,7 @@ export function shownDraft(request: AlfredRequest, index: number) {
   const { goal, reasoning, done } = ticketBrief(body);
   return {
     ...{ title, goal: goal ?? "", reasoning: reasoning ?? "", done, body },
+    ...shownTests(body),
     number: request.revises,
   };
 }
