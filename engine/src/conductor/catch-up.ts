@@ -35,6 +35,7 @@ import { clockTime, plainNames, readBoard } from "./board.ts";
 import {
   byUrgency,
   checkPick,
+  hasPick,
   isUnproven,
   type Known,
   labelPick,
@@ -45,6 +46,7 @@ import {
   todoFor,
   WHAT,
   waitsBehind,
+  YOUR_PICK,
 } from "./catch-up-picks.ts";
 import type { Basis, Made, Payer, Whose } from "./catch-up-rows.ts";
 import { settlesItself } from "./clashes.ts";
@@ -55,6 +57,7 @@ import { firstSentences, lastWords } from "./last-words.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
+  MISSED,
   type Readiness,
   readiness,
   SETTLE_MS,
@@ -559,11 +562,15 @@ function whyYes(
 
 /** What a yes to a ticket is to: another try, its plan, the fixes its review asked for, or its start. */
 function yesTo(ticket: BoardTicket, fix: string | null) {
+  if (hasPick(ticket, "queued")) return "pick";
   if (ticket.last_try) return ticket.last_try.saved ? "saved" : "again";
   if (planWaits(ticket)) return "plan";
   return fix ? "fix" : "yes";
 }
-const TODO_OF = { saved: "again", again: "again", plan: "plan", fix: "yes", yes: "yes" } as const;
+const TODO_OF = {
+  ...({ saved: "again", again: "again", plan: "plan", fix: "yes", yes: "yes" } as const),
+  pick: "pick",
+} as const;
 
 /** A ticket that waits for a yes, to start or to go on. */
 function toStart(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
@@ -625,9 +632,23 @@ function toResume(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   };
 }
 
+/** Finished work with an answer the user picked that couldn't be made: it merges only once they settle that. */
+function toSettle(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
+  const why = ticket.taste?.flatMap((one) => (one.went === "missed" ? (one.why ?? []) : []));
+  return {
+    ...{ ...entryOf(reading, ticket), for: "check", what: WHAT.missed },
+    ...{ todo: todoFor("missed", "open"), recommended: YOUR_PICK },
+    why: [...new Set(why)].join(" ") || null,
+    not_merged: `Not merged: ${MISSED}.`,
+  };
+}
+
 /** What the ticket waits on the user for, if it does; or a PR that passed, for them to try. */
 function yours(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpReady | null {
-  if (finished(ticket, reading.live.get(ticket.number))) return toCheck(reading, ticket);
+  const live = reading.live.get(ticket.number);
+  const open = ticket.state === "in_review" && (live?.state ?? "OPEN") === "OPEN";
+  if (open && hasPick(ticket, "missed")) return toSettle(reading, ticket);
+  if (finished(ticket, live)) return toCheck(reading, ticket);
   if (held(reading, ticket)) return toResume(reading, ticket);
   if (ticket.category !== "needs_yes") return null;
   return ticket.state === "needs_user" ? withUser(reading, ticket) : toStart(reading, ticket);
@@ -675,8 +696,11 @@ function setbacks(reading: Reading) {
     number,
     Omit<CatchUpSetback, "doing" | keyof CatchUpTicket> & { list: Setback }
   >();
-  for (const { ticket, run, at } of ended(reading)) {
-    if (!FAILED.includes(run.outcome)) continue;
+  // A ticket is as finished as before when the run that was to change it to the user's pick failed.
+  const failed = ended(reading).filter(
+    ({ run }) => FAILED.includes(run.outcome) && !store.isTasteRun(run),
+  );
+  for (const { ticket, run, at } of failed) {
     const why = `${modelName(run.model)}: ${whyFailed(run, ticket, input)}`;
     const said = saidBy(reading, run);
     all.set(ticket.number, { list: "stuck", at, why, said, reviewer_said: null });

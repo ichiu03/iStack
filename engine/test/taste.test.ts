@@ -6,12 +6,17 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { issue } from "../../test-support/github-fake.ts";
-import { type OneOwnerWorld, oneOwnerWorld } from "../../test-support/one-owner-world.ts";
+import {
+  asLeftByADeadEngine,
+  type OneOwnerWorld,
+  oneOwnerWorld,
+  sqlOn,
+} from "../../test-support/one-owner-world.ts";
 import { BRANCH } from "../../test-support/review-world.ts";
 import { TASTE, TASTE_FILE } from "../../test-support/taste-file.ts";
 import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
 import { MOST_TASTE, type TastePick } from "../src/api.ts";
-import { unapprove } from "../src/conductor/approval.ts";
+import { sendBack, unapprove } from "../src/conductor/approval.ts";
 import { settlePr } from "../src/conductor/reviews.ts";
 import { pickTaste, readTastes } from "../src/conductor/taste.ts";
 
@@ -227,21 +232,121 @@ describe("a question of taste", { timeout: 60_000 }, () => {
     });
   });
 
-  it("on a ticket that turned out risky is planned first, with only that change, and then made", async () => {
-    await finished("plans", "pr");
+  it("needs no plan on a ticket that turned out risky: what the user wants is said by the pick", async () => {
+    await finished("pr");
     w.read((store) => store.raiseRisk(KEY, "It changed how people sign in."));
     theyPush("Theirs.\n");
     pick();
+    const waiting = await w.shown();
+    expect([waiting.state, waiting.plan]).toEqual(["approved", undefined]);
+    await w.go();
+    expect(outcomes()).toEqual(["pr", "pr"]);
+    expect(await w.shown()).toMatchObject({ state: "in_review", taste: [{ current: 1 }] });
+    const [, second] = await w.calls();
+    expect(second?.brief).toMatch(/Commits that aren't yours[^#]*What someone else did/);
+  });
+
+  it("isn't handed to the user when its agent finds a problem: the reason is beside the question", async () => {
+    await finished("problem");
+    pick();
+    await w.go(3);
+    expect(outcomes()).toEqual(["pr", "ticket_problem"]);
+    expect(await w.shown()).toMatchObject({
+      ...{ state: "in_review", pr: 107 },
+      taste: [
+        { current: 0, went: "missed", why: "Its agent says: “The page it names isn't there.”" },
+      ],
+    });
+    expect(w.ghCalls.filter(([noun, verb]) => noun === "issue" && verb === "edit")).toEqual([]);
+  });
+
+  /** A pick that comes to wait for a yes, as the ticket's text changed before its run began. */
+  async function waitsForYes(...acts: Parameters<typeof oneOwnerWorld>) {
+    await finished(...acts);
+    pick();
+    w.github.issue = { ...w.github.issue, body: "Another thing altogether." };
+    await w.go();
+    expect(outcomes()).toEqual(["pr"]);
+    expect(await w.shown()).toMatchObject({
+      ...{ state: "awaiting_approval", taste: [{ went: "queued" }] },
+      yes_again: "the issue changed since you approved it",
+    });
+  }
+
+  it("that comes to wait for a yes can be let go: the finished work is in review again, as it was", async () => {
+    await waitsForYes("pr");
+    w.read((store) => sendBack(store, KEY, w.clock.now));
     await w.go(2);
-    expect(outcomes()).toEqual(["pr", "planned"]);
-    expect(await w.shown()).toMatchObject({ state: "awaiting_approval", plan: { step: "waits" } });
-    const [, planner] = await w.calls();
-    expect(planner?.brief).toContain("Plan only this change");
-    expect(planner?.brief).toContain("The user picked: Green");
-    expect(planner?.brief).toMatch(/Commits that aren't yours[^#]*What someone else did/);
+    const { state, taste: left } = await w.shown();
+    expect([state, left?.[0]?.current, left?.[0]?.picked]).toEqual(["in_review", 0, undefined]);
+    expect(outcomes()).toEqual(["pr"]);
+  });
+
+  it("that comes to wait for a yes is made on the same pull request once it has one", async () => {
+    await waitsForYes("pr");
     await w.approve();
     await w.go();
+    expect(w.attempts()[1]).toMatchObject({ outcome: "pr", fix_pr: 107 });
     expect(await w.shown()).toMatchObject({ state: "in_review", taste: [{ current: 1 }] });
+  });
+
+  describe("made on GitHub by a run that never got to say so", () => {
+    /** The pick's run as an engine that died after its push left it. */
+    async function pushedThenDied() {
+      await finished("pr", "pr");
+      pick();
+      await w.go();
+      asLeftByADeadEngine(w.file("conductor.db"), 2);
+      sqlOn(w.file("conductor.db"), "UPDATE tastes SET current = 0, picked = 1, went = 'queued'");
+    }
+    const recovered = async () => {
+      const { runner } = w.newEngine();
+      await runner.recover();
+      await w.go();
+    };
+
+    it("counts as made after a crash: its commit is what the pull request holds", async () => {
+      await pushedThenDied();
+      await recovered();
+      expect(outcomes()).toEqual(["pr", "orphaned"]);
+      expect(await w.shown()).toMatchObject({ state: "in_review", taste: [{ current: 1 }] });
+    });
+
+    it("doesn't when the pull request doesn't hold that commit: it is made then", async () => {
+      await pushedThenDied();
+      w.git("fetch", "-q", "origin", BRANCH);
+      w.git("push", "-qf", "origin", `FETCH_HEAD~1:refs/heads/${BRANCH}`);
+      await recovered();
+      expect(outcomes()).toEqual(["pr", "orphaned", "pr"]);
+      expect(await w.shown()).toMatchObject({ state: "in_review", taste: [{ current: 1 }] });
+    });
+  });
+
+  it("isn't open again when a later run leaves it once more, and every later run is told its answer", async () => {
+    await finished("asks", "refuses", "asks");
+    pick();
+    await w.go();
+    expect(await taste()).toMatchObject([{ current: 1 }]);
+    pick({ choice: 2 });
+    await w.go();
+    expect(await taste()).toMatchObject([{ attempt: 1, current: 2 }]);
+    const [first, second, resumed, whole] = await w.calls();
+    expect(first?.brief).not.toContain("Already left");
+    expect(second?.brief).toMatch(/Already left[^#]*> .*save\.ts\?\n> It is: Blue\n/);
+    for (const call of [resumed, whole]) {
+      expect(call?.brief).toMatch(
+        /Already left[^#]*> .*save\.ts\?\n> It is: Green, as the user picked\n/,
+      );
+    }
+    expect(whole?.args).not.toContain("--resume");
+  });
+
+  it("is never what only looks like one: the brief says what isn't", async () => {
+    await finished();
+    const [first] = await w.calls();
+    for (const no of ["a check that fails", "a changed test", "a line of the ticket", "undone"]) {
+      expect(first?.brief.split("taste.json")[1]).toContain(no);
+    }
   });
 
   it("isn't asked about work that failed or was planned: only what a pull request holds has any", async () => {

@@ -116,7 +116,7 @@ ${news.steps}
   ${minutes * hard} min or $${(usd * hard).toFixed(2)}.
 ${packages ? `- Packages: ${packages}\n` : ""}${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
 - A problem with the ticket goes in \`${said.problem}\`, and other problems you spot in \`${said.drafts}\`.
-${askTaste(said.taste)}
+${askTaste(said.taste, input.left)}
 ${saved ? useSaved(saved) : ""}
 ${fix ? fixSection(fix) : ""}${news.rewritten ? `## The ticket, which has changed\n${theTicket(input)}\n` : ""}`;
 }

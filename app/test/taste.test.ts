@@ -55,7 +55,7 @@ describe.each(LOOKS)("a question of taste, in %s", (look) => {
   it("marks an answer the user picked as theirs once it is made, and says when it wasn't", () => {
     expect(drawn(look, "in_review", { current: 1 }).text(IDS.tasteNow)).toEqual(["GreenYour pick"]);
     const missed = drawn(look, "in_review", picked("missed"));
-    expect(missed.note).toContain("it couldn't be made, so nothing changed. Pick it again");
+    expect(missed.note).toContain("it couldn't be made, so nothing changed. Pick again, or");
     expect(missed.able).toEqual(["Green", "Red"]);
   });
 
@@ -74,8 +74,43 @@ describe.each(LOOKS)("a question of taste, in %s", (look) => {
     expect(drawnTicket(look, NOW, "in_review", { pr: 5 }).by(IDS.taste)).toEqual([]);
   });
 
-  it("waits with its buttons for a plan that comes first", () => {
-    const plan = { step: "waits", words: null, asked: null };
-    expect(drawn(look, "awaiting_approval", picked("queued"), { plan }).able).toEqual([]);
+  it("that couldn't be changed says why, and holds the merge until the user settles it", () => {
+    const why = "Its agent says: “There is no green here.”";
+    const one = { ...picked("missed"), why };
+    const at = drawn(look, "in_review", one, { category: "needs_yes" });
+    expect(at.note).toBe(
+      `You picked "Green", but it couldn't be made, so nothing changed. ${why} Pick again, or keep it as it is.`,
+    );
+    expect(at.text(IDS.because)[0]).toMatch(
+      /isn't merged until you pick again or keep it as it is/,
+    );
+    expect(at.text(IDS.card).join()).toContain("Your pick");
+    const [keep] = at.by(IDS.action).filter((node) => words(node).includes("Keep it as it is"));
+    expect(at.press(keep)).toEqual([{ do: "ticket", action: "keep" }]);
+  });
+
+  it("that waits for a yes says so, and can be let go", () => {
+    const more = { category: "needs_yes", yes_again: "the issue changed since you approved it" };
+    const at = drawn(look, "awaiting_approval", picked("queued"), more);
+    const labels = at.text(IDS.action);
+    expect(labels.filter((one) => /Make the change/.test(one))).toHaveLength(1);
+    expect(labels.filter((one) => /Keep it as it is/.test(one))).toHaveLength(1);
+    expect(labels.join()).not.toContain("Send back");
+    expect(at.text(IDS.because)[0]).toMatch(/^The change to your pick .*: the issue changed since/);
+    expect(at.text(IDS.card).join()).toContain("Your pick");
+  });
+
+  it("says beside the answers that others put commits there, which a change goes on top of", () => {
+    const others =
+      "Its pull request also holds commits iStack didn't make. The change goes on top of them.";
+    const says = (state: TicketState, one: Partial<TasteView>, more: object) =>
+      drawn(look, state, one, more).text(IDS.tasteSays).join();
+    expect(says("in_review", {}, { others_commits: true })).toContain(others);
+    const waits = { others_commits: true, category: "working", start };
+    expect(says("approved", picked("queued"), waits)).toContain(others);
+    expect(says("in_review", {}, {})).not.toContain("commits");
+    expect(says("merged", {}, { others_commits: true, category: "shipped" })).not.toContain(
+      "commits",
+    );
   });
 });

@@ -48,11 +48,17 @@ export const FOR_LABEL = "so it waits for your tests-approved label";
 /** Why a PR waits for the label: the guard says so, or its status says otherwise and is wrong. */
 export const LABEL_WHY = `it changes existing tests, ${FOR_LABEL}`;
 
+/** Notes whether the PR's newest commit, `head`, is one iStack didn't put there. Throws as `noteUpdate`. */
+export async function noteHead(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
+  await noteUpdate(store, gh, key, head);
+  store.setOthers(key, !store.isOwnCommit(key, head));
+}
+
 /**
  * Notes the PR's commit `head` as iStack's own when it is GitHub's update of the branch that iStack asked
  * for on top of a commit of its own (merges.ts). Throws when GitHub can't be read: nobody knows then.
  */
-export async function noteUpdate(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
+async function noteUpdate(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
   const asked = store.updatedCommits(key);
   if (!asked.length || store.isOwnCommit(key, head)) return;
   const { parents } = JSON.parse(await gh(["api", `repos/${key.repo}/commits/${head}`])) as {

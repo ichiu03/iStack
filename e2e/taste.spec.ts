@@ -4,7 +4,7 @@
 import { writeFile } from "node:fs/promises";
 import { issue } from "../test-support/github-fake.ts";
 import { TASTE } from "../test-support/taste-file.ts";
-import { seedShipped } from "../test-support/window-seed.ts";
+import { seedReady, seedShipped } from "../test-support/window-seed.ts";
 import { DOCS_TICKET } from "../test-support/worker-fake.ts";
 import { readable } from "./readable.ts";
 import { BODY, expect, IDS, LOOKS, REPO, type Shown, test } from "./window.ts";
@@ -60,6 +60,37 @@ for (const look of LOOKS) {
       ["pr", runs[0]?.pr],
       ["pr", runs[0]?.pr],
     ]);
+  });
+
+  test(`${look}: a pick that couldn't be made waits for the user, who may keep it as it is`, async ({
+    open,
+  }) => {
+    const key = { repo: REPO, number: 33 };
+    const s = await open({
+      ...{ look, reviews: false },
+      seed(store, dir) {
+        seedReady(REPO, 33, "a".repeat(40), "Give Save a button")(store, dir);
+        store.keepTastes({ ...key, attempt: 1 }, [TASTE]);
+        store.setOthers(key, true);
+        const [one] = store.tastes(REPO, 33);
+        if (one) store.pickTaste(key, one, 1, "queued");
+        store.missTastes(key, "Its agent says: “There is no green here.”");
+      },
+    });
+    await s.page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(s.cardIn("needs_yes", 33)).toContainText("Your pick");
+    await s.select(33);
+    await expect(s.by(IDS.because)).toContainText(
+      "It isn't merged until you pick again or keep it",
+    );
+    await expect(s.by(IDS.tasteNote)).toContainText("There is no green here.");
+    await expect(s.by(IDS.tasteSays)).toContainText("commits iStack didn't make");
+    await seen(s, "taste-missed");
+    await s.action("keep").click();
+    await expect(s.cardIn("ready", 33)).toBeVisible();
+    await expect(s.by(IDS.tasteNote)).toHaveCount(0);
+    await expect(s.panel("alfred")).toHaveCount(0);
+    expect(s.stored(33)?.state).toBe("in_review");
   });
 
   test(`${look}: a pick on shipped work is a draft for a new ticket, which waits for a yes`, async ({

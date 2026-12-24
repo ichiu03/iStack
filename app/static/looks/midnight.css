@@ -1537,6 +1537,23 @@
 [data-look="midnight"] .plan-asked {
   margin-top: 12px;
 }
+[data-look="midnight"] .plan-whole {
+  margin-top: 10px;
+}
+[data-look="midnight"] .plan-whole summary {
+  cursor: pointer;
+}
+[data-look="midnight"] .plan-whole pre {
+  max-height: 40vh;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+  font-size: var(--small);
+  background: #0f1721;
+}
 [data-look="midnight"] .plan-form {
   margin-top: 14px;
   display: flex;

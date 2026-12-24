@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Act } from "../../test-support/fake-resuming-claude.ts";
 import { FAKE_REPO, issue } from "../../test-support/github-fake.ts";
 import { type OneOwnerWorld, oneOwnerWorld } from "../../test-support/one-owner-world.ts";
+import { PLAN_FILE } from "../../test-support/plan-file.ts";
 import { DOCS_TICKET, REGISTRY } from "../../test-support/worker-fake.ts";
 import { changePlan, unapprove, waitingOn } from "../src/conductor/approval.ts";
 import { routingInput } from "../src/conductor/route.ts";
@@ -24,6 +25,7 @@ const WORDS = {
   ],
   breaks: ["A file from before can't be read any more. You would notice at once."],
   proof: ["You see the old file open, and the new one unreadable in a local file"],
+  whole: PLAN_FILE.trim().replace(/\/Users\/\S+/, "a local file"),
 };
 
 let w: OneOwnerWorld;
@@ -34,6 +36,14 @@ async function start(...acts: Act[]) {
   w.github.issue = HIGH;
   await w.sync();
   await w.approve();
+}
+/** The same, once its agent has written its plan and goes on for ever. */
+async function plansAndHangs(...after: Act[]) {
+  await start("plans-and-hangs", ...after);
+  w.pass(60_000);
+  await w.starts.poll();
+  const written = `${w.file(`runs/${KEY.repo}/issue-7-1.out`)}/plan.md`;
+  await vi.waitFor(() => expect(existsSync(written)).toBe(true), { timeout: 20_000 });
 }
 const outcomes = () => w.attempts().map(({ outcome }) => outcome);
 const plan = async () => (await w.shown()).plan;
@@ -103,7 +113,7 @@ describe("a high-risk ticket", { timeout: 60_000 }, () => {
     expect(second?.args).toContain("--resume");
     expect(second?.before).toContain("plan it, and build nothing"); // its own conversation
     expect(flagOf(second?.args, "--model")).toBe(flagOf(first?.args, "--model"));
-    expect(second?.brief).toContain(WORDS.breaks[0]);
+    expect(second?.brief).toContain(WORDS.whole.split("\n").at(-1)); // all of it
     expect(second?.brief).toContain("The engine pushes, opens the PR and merges.");
     expect(second?.brief).toContain(second?.cwd);
     // The decision log is asked of the run that builds, and only that one is said to have left none.
@@ -123,7 +133,7 @@ describe("a high-risk ticket", { timeout: 60_000 }, () => {
     const [, second] = await w.calls();
     expect(second?.args).toContain("--resume");
     expect(second?.brief).toContain("> Keep a copy of the old file.");
-    expect(second?.brief).toContain(WORDS.breaks[0]);
+    expect(second?.brief).toContain(WORDS.whole.split("\n").at(-1)); // all of it
     await w.approve();
     await w.go();
     expect(w.state()).toBe("in_review");
@@ -206,9 +216,10 @@ describe("a run that plans", { timeout: 60_000 }, () => {
   it("has a small budget of its own, counts toward the day, and isn't one of the tries", async () => {
     await start("plans", "nothing", "nothing", "looks");
     await w.go();
+    const [call] = await w.calls();
+    expect(Number(flagOf(call?.args, "--max-budget-usd"))).toBeCloseTo(3);
+    expect(call?.brief).toContain("It is stopped at 15 min or $3.00.");
     const [first] = w.attempts();
-    expect(first?.minutes).toBeLessThanOrEqual(15);
-    expect(first?.usd_budget).toBeLessThanOrEqual(3);
     const { route } = await w.shown();
     expect([first?.minutes, first?.usd_budget]).not.toEqual([route?.minutes, route?.usd]);
     expect(w.read((store) => store.spentSince("2026-01-01"))).toBeGreaterThan(0);
@@ -221,6 +232,21 @@ describe("a run that plans", { timeout: 60_000 }, () => {
     expect((await w.shown()).last_look?.tries).toHaveLength(2);
   });
 
+  it("is stopped at 15 minutes, with what it had written by then", async () => {
+    await plansAndHangs();
+    const real = Date.now;
+    let ahead = 13 * 60_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + ahead);
+    try {
+      expect(outcomes()).toEqual(["running"]);
+      ahead = 15.1 * 60_000;
+      await vi.waitFor(() => expect(outcomes()).toEqual(["planned"]), { timeout: 20_000 });
+    } finally {
+      clock.mockRestore();
+      await w.runner.stopAll();
+    }
+  });
+
   /** Has the plan's run have cost `usd`. */
   const spent = (usd: number) => {
     const db = new DatabaseSync(w.file("conductor.db"));
@@ -231,7 +257,7 @@ describe("a run that plans", { timeout: 60_000 }, () => {
   it("takes what is left of the day when only it fits: the build waits, with its own cost", async () => {
     await start("plans", "plans", "pr");
     await w.go();
-    spent(190); // of $200, and the plan may take $4.50
+    spent(196.9); // of $200, and the plan may take $3
     await change("Do less.");
     await w.go();
     expect(outcomes()).toEqual(["planned", "planned"]);
@@ -327,11 +353,7 @@ describe("a plan and an engine that stops", { timeout: 60_000 }, () => {
   });
 
   it("is kept when the engine stops while its agent is still going, and not made twice", async () => {
-    await start("plans-and-hangs", "pr");
-    w.pass(60_000);
-    await w.starts.poll();
-    const written = `${w.file(`runs/${KEY.repo}/issue-7-1.out`)}/plan.md`;
-    await vi.waitFor(() => expect(existsSync(written)).toBe(true), { timeout: 20_000 });
+    await plansAndHangs("pr");
     await w.runner.stopAll();
     await w.runner.idle();
     await poll();

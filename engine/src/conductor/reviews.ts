@@ -25,7 +25,7 @@ import { readNames } from "../settings.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { startLimits } from "./dispatch.ts";
 import { testsNote } from "./okayed-tests.ts";
-import { noteUpdate, prWaits } from "./pr-waits.ts";
+import { noteHead, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
 import { cantBeUndone } from "./risk.ts";
@@ -33,7 +33,7 @@ import { routingInput, toUser } from "./route.ts";
 import { ownerRuns, processStart, type Runner } from "./run.ts";
 import { secretInPr } from "./secrets.ts";
 import { inStore, openStore, type TicketStore } from "./store.ts";
-import { changeOf } from "./taste.ts";
+import { changeOf, queuedTastes } from "./taste.ts";
 import {
   applyVerdict,
   type ClaimTerms,
@@ -339,6 +339,7 @@ export class Reviews {
     const last = await this.#lastReview(ticket, number, head);
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);
     if (running) return;
+    await this.#noteHead(ticket, head, last);
     await this.#noteCi(ticket, number, head);
     const stands = last?.head === head && !last.stale && !this.#otherBase(last, pr);
     if (stands) return this.#judgedAlready(ticket, last);
@@ -378,18 +379,21 @@ export class Reviews {
 
   /**
    * A ticket waiting on a fix goes back to review once its PR has commits the review never saw, or
-   * once CI, whose failure asked for the fix, passes on the same commit; then it wasn't a round.
+   * once CI, whose failure asked for the fix, passes on the same commit; then it wasn't a round. One that
+   * waits to be changed to an answer the user picked isn't for this, whatever that review said.
    */
   async #fixWaiting(ticket: RoutedTicket, last: Review | undefined, pr: PrView): Promise<void> {
     const { repo, number } = ticket;
     const head = pr.headRefOid;
-    if (this.#withStore((store) => !store.pendingFix(repo, number))) return; // looked at for its merge only
+    const waits = (store: TicketStore) =>
+      store.pendingFix(repo, number) !== null && !queuedTastes(store, ticket).length;
+    if (!this.#withStore(waits)) return; // looked at for its merge only
     const same = last?.head === head;
     if (same && last.result?.adapter !== "ci") return;
     if (same && (await readCi(this.#gh, repo, head)).state !== "green") return;
     this.#withStore((store) =>
       store.transaction(() => {
-        if (!store.pendingFix(repo, number)) return;
+        if (!waits(store)) return;
         const state = store.ticket(repo, number)?.state;
         if (state !== "awaiting_approval" && state !== "approved") return;
         if (same) store.withdrawReview({ repo, number, head });
@@ -440,11 +444,12 @@ export class Reviews {
     }
   }
 
-  /** Settles whose commit the PR's head is, before its verdict counts as a try of the agent's. */
-  async #noteUpdate(ticket: TicketKey, head: string): Promise<void> {
+  /** Settles whose commit the PR's head is: before its verdict counts as a try, and for the window. */
+  async #noteHead(ticket: TicketKey, head: string, last: Review | undefined): Promise<void> {
+    if (last?.head === head) return;
     const store = openStore(this.#deps.runner.deps.storeFile);
     try {
-      await noteUpdate(store, this.#gh, ticket, head);
+      await noteHead(store, this.#gh, ticket, head);
     } finally {
       store.close();
     }
@@ -523,7 +528,6 @@ export class Reviews {
     const ci = green ? "green" : "red";
     const asked = green ? this.#toAsk(settings.adapter) : { reviewer: NONE, trial: false };
     if (!asked || this.#running.size >= settings.concurrency) return;
-    await this.#noteUpdate(watched.ticket, pr.headRefOid);
     const [owner, context, { names }] = await Promise.all([
       this.#deps.runner.owner(),
       this.#verdictContext(),

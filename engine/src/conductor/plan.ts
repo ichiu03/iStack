@@ -5,9 +5,10 @@
 import type { PlanView, RoutedTicket, RunOutcome, TicketKey, TicketState } from "../api.ts";
 import type { Plan } from "./plan-rows.ts";
 import type { TicketStore } from "./store.ts";
+import { queuedTastes } from "./taste.ts";
 
-/** The most a run that plans may use, whatever the ticket's own budget. */
-export const PLAN = { minutes: 15, usd: 3 };
+/** The most a run that plans may use, whatever the ticket's own budget: it is stopped there. */
+const PLAN = { minutes: 15, usd: 3 };
 
 /** How a run that planned ended by itself: no try at the ticket's work. */
 export const PLANNED: readonly RunOutcome[] = ["planned", "unplanned"];
@@ -17,9 +18,16 @@ export type PlanStep = "plan" | "okay" | "build";
 
 type Rated = TicketKey & Pick<RoutedTicket, "risk">;
 
-/** Whether the ticket is high risk, by its label or by what a pull request of it changed. */
-const highRisk = (store: TicketStore, { repo, number, risk }: Rated) =>
-  risk === "high" || store.raisedRisk(repo, number) !== null;
+/**
+ * Whether what is next on the ticket needs a plan: it is high risk, by its label or by what a pull request of
+ * it changed. Not a last look, which builds nothing, nor an answer the user picked: they just said what they
+ * want, and it goes through the same checks and the same yes to merge.
+ */
+function needsPlan(store: TicketStore, ticket: Rated): boolean {
+  const { repo, number, risk } = ticket;
+  if (risk !== "high" && store.raisedRisk(repo, number) === null) return false;
+  return !store.lastLook(repo, number) && !queuedTastes(store, ticket).length;
+}
 
 /**
  * What the ticket's next run may do. An okay is for one plan of the ticket as it was then, so another
@@ -27,18 +35,20 @@ const highRisk = (store: TicketStore, { repo, number, risk }: Rated) =>
  */
 export function planStep(store: TicketStore, ticket: Rated): PlanStep {
   const { repo, number } = ticket;
-  // A last look builds nothing.
-  if (!highRisk(store, ticket) || store.lastLook(repo, number)) return "build";
+  if (!needsPlan(store, ticket)) return "build";
   const plan = store.plan(repo, number);
   if (!plan?.same || plan.asked !== null) return "plan";
   return plan.okayed ? "build" : "okay";
 }
 
-/** What the ticket's next run may use: its route's budget, or for one that only plans at most a plan's. */
-export function nextBudget(store: TicketStore, ticket: RoutedTicket) {
+/**
+ * What the ticket's next run may use: its route's budget, or for one that only plans at most what comes to a
+ * plan's once `hard` (`hard_multiplier`), past which any run is stopped, is added to it.
+ */
+export function nextBudget(store: TicketStore, ticket: RoutedTicket, hard: number) {
   const [minutes, usd] = [ticket.route?.minutes as number, ticket.route?.usd as number];
   if (planStep(store, ticket) !== "plan") return { minutes, usd };
-  return { minutes: Math.min(minutes, PLAN.minutes), usd: Math.min(usd, PLAN.usd) };
+  return { minutes: Math.min(minutes, PLAN.minutes / hard), usd: Math.min(usd, PLAN.usd / hard) };
 }
 
 /** What of the plan step the user approves with the ticket, for its version; none for no plan. */
@@ -86,9 +96,7 @@ function shownPlan(store: TicketStore, ticket: TicketKey, plan: Plan | undefined
 /** Where a waiting, queued or running ticket stands with its plan; none for one that needs none. */
 export function planView(store: TicketStore, ticket: RoutedTicket): { plan?: PlanView } {
   const { repo, number, state } = ticket;
-  if (!BEFORE.includes(state) || !highRisk(store, ticket) || store.lastLook(repo, number)) {
-    return {};
-  }
+  if (!BEFORE.includes(state) || !needsPlan(store, ticket)) return {};
   const plan = store.plan(repo, number);
   const raised = store.raisedRisk(repo, number);
   const step = viewStep(store, ticket, plan?.okayed === true);

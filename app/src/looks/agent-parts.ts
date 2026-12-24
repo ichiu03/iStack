@@ -76,6 +76,13 @@ export const planPart = (plan: PlanSection | null | undefined, act: Act, button:
       h("p", { key: line, class: "plan-says", "data-testid": IDS.planSays }, line),
     ),
     plan.parts.map(partOf),
+    plan.whole !== null &&
+      h(
+        "details",
+        { key: "whole", class: "plan-whole", "data-testid": IDS.planWhole },
+        h("summary", null, "The whole plan"),
+        h("pre", { tabindex: "0", "aria-label": "The whole plan" }, plan.whole),
+      ),
     plan.asked !== null &&
       h(
         "p",

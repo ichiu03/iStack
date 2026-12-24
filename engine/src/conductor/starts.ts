@@ -216,7 +216,7 @@ export class Starts {
       this.#waits(store, start, { wait: "ticket", why: waits.why });
       return true;
     }
-    const run = { ...ticket.route, ...nextBudget(store, ticket) };
+    const run = { ...ticket.route, ...nextBudget(store, ticket, limits.hard_multiplier) };
     const limit = limitReached(store, run, limits, runner.now());
     if (limit) this.#waits(store, start, waitFor(limit));
     return limit !== null;

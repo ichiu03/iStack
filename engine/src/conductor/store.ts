@@ -578,7 +578,7 @@ export function openStore(file: string): TicketStore {
       if (to !== "running") agains.dropLastLook({ repo, number });
       if (USERS.includes(to)) {
         agains.dropYes({ repo, number });
-        tastes.endTastes({ repo, number }, false);
+        tastes.missTastes({ repo, number }, null);
       }
       const at = now.toISOString();
       catchUps.noteMove({ repo, number, state: to, at });

@@ -32,7 +32,7 @@ import { planView } from "./plan.ts";
 import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
-import { tasteView } from "./taste.ts";
+import { missedPick, tasteView } from "./taste.ts";
 import { reviewsState, reviewView } from "./verdict.ts";
 
 /** A running or in-review ticket's last run, with its review; null for one with no attempt. */
@@ -180,7 +180,8 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
   const run = await boardRun(store, ticket, reviews);
   const { review = null, ci = null } = run ?? {};
   const body = bodyOf(store, ticket);
-  const category = ticketCategory({ state, review, ci, reviews });
+  const missed = missedPick(store, ticket);
+  const category = ticketCategory({ state, review, ci, reviews, missed });
   if (!category) return [];
   const named = (text: string) => plain(route ? plainNames(text, route, input) : text, BLOCK, true);
   const waiting = state === "awaiting_approval" ? waitingOn(store, ticket, input) : null;

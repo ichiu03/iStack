@@ -2,7 +2,14 @@
 // over what the engine already knows, no model. Each rule names the fact it goes by. Where nothing
 // known speaks for one answer, there is no pick, and it says so. See docs/architecture.md, "Catch-up
 // report".
-import type { BoardTicket, CatchUpPick, CatchUpWaiting, GithubStatus, LastTry } from "../api.ts";
+import type {
+  BoardTicket,
+  CatchUpPick,
+  CatchUpWaiting,
+  GithubStatus,
+  LastTry,
+  TasteView,
+} from "../api.ts";
 import { settlesItself } from "./clashes.ts";
 import type { Cause } from "./last-try.ts";
 import type { Readiness } from "./merges.ts";
@@ -337,6 +344,11 @@ export function labelPick(one_way: string | null): CatchUpPick {
 /** Whether what a ticket waits for is the user's okay to its plan (plan.ts). */
 export const planWaits = ({ last_try, plan }: BoardTicket) => !last_try && plan?.step === "waits";
 
+/** Whether an answer the user picked on finished work went so (TasteView). */
+export const hasPick = ({ taste }: BoardTicket, how: TasteView["went"]): boolean =>
+  taste?.some(({ went }) => went === how) ?? false;
+export const YOUR_PICK = none("It is a question of taste, so only you know which answer you want.");
+
 /** The pick for a ticket with no pull request to check; `fix` says what its review asked for. */
 export function ticketPick(
   what: "yes" | "stopped" | "sent_back",
@@ -349,6 +361,7 @@ export function ticketPick(
   if (what === "stopped") return stopped(ticket, known);
   if (known.agentOff) return pick("Give it another model, then say yes.", sentence(known.agentOff));
   if (ticket.last_try) return AGAIN[known.cause ?? "own"](ticket.last_try, known);
+  if (hasPick(ticket, "queued")) return YOUR_PICK;
   if (planWaits(ticket))
     return none("Its work is high risk, so whether that plan is right is yours to weigh.");
   return fix ? pick("Say yes to the fix.", fix) : start(ticket, known);
@@ -356,12 +369,21 @@ export function ticketPick(
 
 /** What the user can do about each thing that waits. */
 const TODO: Record<
-  CatchUpWaiting["for"] | "again" | "unproven" | "problem" | "corrected" | "plan",
+  | CatchUpWaiting["for"]
+  | "again"
+  | "unproven"
+  | "problem"
+  | "corrected"
+  | "plan"
+  | "pick"
+  | "missed",
   string
 > = {
   yes: "Say yes to it, or send it back.",
   plan: "Read its plan, then okay it or say what to change.",
   again: "Try again, or send it back.",
+  pick: "Say yes to the change, or keep it as it is.",
+  missed: "Pick again on its page, or keep it as it is.",
   stopped: "Try again, or change its ticket first.",
   problem: "Change its ticket, then try again.",
   corrected: "Say yes to Alfred's corrected ticket, or change it yourself, then try again.",
@@ -381,7 +403,8 @@ export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
 
 /** What each thing that waits is, in a sentence. */
 export const WHAT: Record<
-  CatchUpWaiting["for"] | "again" | "saved" | "fix" | "problem" | "corrected" | "plan",
+  | CatchUpWaiting["for"]
+  | ("again" | "saved" | "fix" | "problem" | "corrected" | "plan" | "pick" | "missed"),
   string
 > = {
   yes: "It is ready to start and needs your yes.",
@@ -390,6 +413,8 @@ export const WHAT: Record<
   saved: "Its last try ended before it was finished, so it needs your yes to go on.",
   problem: "Its agent couldn't do it, and left it for you to settle.",
   corrected: "Its agent couldn't do it, and Alfred has written it again for you to say yes to.",
+  pick: "It is finished, and changing it to the answer you picked needs your yes.",
+  missed: "It is finished, but the answer you picked couldn't be made.",
   fix: "Its pull request was sent back for fixes, and making them needs your yes.",
   stopped: "Work on it stopped, and it came back to you.",
   check: "It is finished, and waits for you to try and merge it.",

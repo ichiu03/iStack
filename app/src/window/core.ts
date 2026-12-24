@@ -28,7 +28,7 @@ import {
   toTop,
 } from "./core-focus.ts";
 import { plainLog } from "./core-names.ts";
-import { planPart } from "./core-plan.ts";
+import { planPart, planUndone } from "./core-plan.ts";
 import { problemsPart } from "./core-problems.ts";
 import { reportPart } from "./core-report.ts";
 import { stand } from "./core-stand.ts";
@@ -461,12 +461,15 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       state.sentBack = { id: idOf(ticket), until: Date.now() + SENT_BACK_MS };
       askChange(ticket);
     },
+    keep: (ticket) => write(ticket, "keep", () => bridge.sendBack(ticket)),
     change: askChange,
     async undo(ticket) {
       if (state.last === idOf(ticket)) state.last = null;
       if (state.panel === "alfred") showPanel(null); // it was asking what to change
-      if (ticket.state === "approved") await write(ticket, "undo", () => bridge.unapprove(ticket));
-      else await tryAgain(ticket);
+      if (ticket.state !== "approved") return tryAgain(ticket);
+      const undone = await write(ticket, "undo", () => bridge.unapprove(ticket));
+      if (undone) planUndone(ticket, state);
+      draw();
     },
     run: (ticket) => write(ticket, "start", () => bridge.dispatch(ticket)),
     stop: (ticket) => write(ticket, "stop", () => bridge.stop(ticket)),
@@ -488,7 +491,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   function doAction(action: TicketAction): void {
     const ticket = selectedTicket(state);
     if (!ticket || state.busy.has(idOf(ticket)) || !offers(ticket, action)) return;
-    const decides = action === "approve" || action === "sendBack";
+    const decides = ["approve", "sendBack", "keep"].includes(action);
     if (decides && Date.now() - swapped < UNREAD_MS) return;
     turnedTo(idOf(ticket));
     actions[action](ticket);

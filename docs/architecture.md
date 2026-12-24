@@ -1433,7 +1433,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   write to, as a last look. Neither its adapter nor the Runner takes a PR from it. Commits it leaves all the
   same are not pushed, saved or gone on from, and the ticket says that they were thrown away. After a
   restart in the middle of a plan, whether it left any isn't known: none is pushed then either.
-- Its budget is a plan's (`PLAN`), or the ticket's where that is smaller, and counts toward the day like any
+- It is stopped at a plan's budget (`PLAN`, $3 and 15 minutes: the row holds what comes to that once the hard
+  multiplier is added), or the ticket's where that is smaller, and counts toward the day like any
   run's (`nextBudget`). Its outcome is `planned`, or `unplanned` when it handed in none; neither is a try.
 - The okay is the ticket's Approve: the route's version covers the plan (`planPart`), and its row in `plans`
   keeps the ticket's title, text and labels as they were. Another plan, another text or a raised risk needs
@@ -1441,8 +1442,10 @@ even a line nothing reads now, like the `effort=` an older version saved.
   its conversation, plans again and shows it. After the okay the same agent builds, with the plan and the
   user's own changes in its brief.
 - **Autopilot** (8.6) has one place to skip the wait: `afterPlan`, where a plan starts to wait.
-- What the agent wrote is shown as its own words (`agent-words.ts`): no markup, path of this Mac, login or
-  address, and nothing of a file that holds what looks like a secret.
+- What the agent wrote is shown as its own words (`agent-words.ts`): no markup, path, login or
+  address, and nothing of a file that holds what looks like a secret. Every line with a word in it is there,
+  whatever its markup, under the part it was written in. When the parts still leave something out (code, a
+  comment, a picture, what is too long), the plan says so and has the whole text to open (`PlanWords.whole`).
 
 ## Questions of taste
 - An agent that meets a question of looks or taste answers it itself, finishes, and hands in `taste.json`:
@@ -1453,13 +1456,24 @@ even a line nothing reads now, like the `effort=` an older version saved.
   merged, as the store may not have heard.
   - Open: the ticket goes to `approved`, its start queued with the time to undo, for the same agent to change
     the same PR (`changeOf` gives a fix's or a pick's). More picks while it waits go with it. The ticket is
-    then not in review, so nothing merges until the change is made; it is reviewed anew after.
+    then not in review, so nothing merges until the change is made; it is reviewed anew after. The review
+    watch leaves it alone meanwhile, whatever its last review said.
+  - It needs no plan, whatever the risk: the user just said what they want, and the change goes through the
+    same checks and the same yes to merge.
+  - When the PR ends in commits iStack didn't make (`others_heads`, noted by the watch and at the press), the
+    window says so beside the answers; picking one is then the yes to build on them.
   - Merged: nothing there changes. Alfred holds a draft of a new ticket (`tasteDraft`, no model call), filed
     only on the user's yes; 409 while he is on another request.
-- A pick that can't be made (the run failed, was stopped, or the PR merged first) leaves the finished work
-  as it was, in review, and is marked `missed`; the user may pick again. It is no try and no fix round. One
-  that was only cut short goes on by itself, as any run.
-- On a high-risk ticket the change is planned first too.
+- A pick that can't be made (the run failed, was stopped, its agent found a problem, or the PR merged first)
+  leaves the finished work as it was, in review, and is marked `missed`, with why beside the question. It is
+  no try, no fix round and no setback. Nothing merges by itself with the answer the user turned down: the
+  ticket needs them (`ticketCategory`, `readiness`) until they pick again or keep it as it is. One that was
+  only cut short goes on by itself, as any run; one that comes to wait for a yes can be kept as it is too.
+  "Keep it as it is" is `POST /conductor/send-back`, which drops the pick and leaves the ticket in review.
+- A pick is made once the PR's head is a commit its run pushed (`#picksMade`), also when the engine died
+  before it could say so.
+- Every later run is told the questions already left and their answers (`leftOf`). One the user has answered
+  isn't kept again when a run leaves it once more, however it is spelled (`keepLeft`).
 
 ## Reviewer
 - `pnpm review --pr <n> [--adapter fake|claude] [--post] [--model] [--effort] [--transcript]`
@@ -1780,8 +1794,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - A high-risk ticket whose plan is ready is in `waiting`, with words of its own: the yes is to that plan. iStack
   has no pick for it, as the risk is the user's to weigh.
 - A question of taste is on its ticket's one entry (`taste`), wherever that is, as its agent's own words, and
-  never puts it in `waiting`. One the user has picked another answer to is left out, also when they do so
-  after the report was made.
+  puts it in `waiting` only when an answer the user picked needs their yes or couldn't be made. One the user
+  has picked another answer to is left out, also when they do so after the report was made.
 - An agent's own reason (`said`) is the first sentences of its final message in the run's log, which
   `SAID_ALL` closes there, so no line the engine writes later is taken for the agent's; or what it said is
   wrong with its ticket. Paths are hidden before either is cut short. The

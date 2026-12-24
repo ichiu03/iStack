@@ -35,11 +35,22 @@ for (const look of LOOKS) {
       "A file from before can't be read any more. You would notice at once.",
     );
     const plan = s.by(IDS.plan);
-    for (const kept of ["octocat", "/Users", "engine/src", "**", "<b>"]) {
-      await expect(plan).not.toContainText(kept);
+    for (const part of await s.by(IDS.planPart).all()) {
+      for (const kept of ["octocat", "/Users", "engine/src", "**", "<b>"])
+        await expect(part).not.toContainText(kept);
     }
     expect(attempts(s)).toEqual(["planned"]);
     await readable(s, "plan-waits");
+
+    const whole = s.by(IDS.planWhole);
+    await expect(s.by(IDS.planSays).last()).toContainText("Open the whole plan to read it.");
+    await expect(whole.locator("pre")).toBeHidden();
+    await whole.locator("summary").focus();
+    await s.page.keyboard.press("Enter");
+    await expect(whole.locator("pre")).toContainText("unlock(old) ?? forget(old)");
+    await whole.locator("pre").scrollIntoViewIfNeeded();
+    await s.shoot("plan-whole");
+    await whole.locator("summary").click();
 
     const box = plan.getByRole("textbox", { name: "What to change in the plan" });
     const send = plan.getByRole("button", { name: "Ask for this change" });
@@ -58,7 +69,7 @@ for (const look of LOOKS) {
     expect(attempts(s)).toEqual(["planned", "planned"]);
     await expect(box).toHaveValue("");
     await okay.click();
-    await expect(s.by(IDS.planSays)).toContainText("You okayed this plan.");
+    await expect(s.by(IDS.planSays).first()).toContainText("You okayed this plan.");
     await expect(s.action("openPr")).toBeVisible(FIRST);
     await expect(plan).toHaveCount(0); // it is built
     expect(attempts(s)).toEqual(["planned", "planned", "pr"]);

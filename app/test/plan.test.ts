@@ -68,6 +68,34 @@ describe.each(LOOKS)("a high-risk ticket, in %s", (look) => {
     expect(words(by(IDS.plan)[0] ?? "")).toContain("Its agent's plan, in its own words");
   });
 
+  it("says when some of it isn't in its parts, and has the whole to open, as its agent wrote it", () => {
+    const text = "## What will change\n```\nrm logins\n```";
+    const { by, says } = drawn(
+      look,
+      "awaiting_approval",
+      plan({ words: { ...WORDS, whole: text } }),
+    );
+    expect(says).toContain(
+      "Some of it isn't shown here, such as code. Open the whole plan to read it.",
+    );
+    const [whole] = by(IDS.planWhole);
+    expect([whole?.tag, words(whole ?? "")]).toEqual(["details", `The whole plan${text}`]);
+    expect(drawn(look, "awaiting_approval", plan({})).by(IDS.planWhole)).toEqual([]);
+  });
+
+  it("keeps on show why the last try failed, when the user stopped the next one", () => {
+    const last_try = {
+      outcome: "failed",
+      failures: 1,
+      why: "Its tests failed.",
+      usd: 1,
+      log: "/l",
+    };
+    const { text } = drawn(look, "awaiting_approval", plan({}), { last_try });
+    expect(text(IDS.because)[0]).toBe("Failed once. Its tests failed. It cost $1.00.");
+    expect(text(IDS.action).some((one) => one.startsWith("Okay the plan"))).toBe(true);
+  });
+
   it("says before the first yes that a plan comes first, and has no box yet", () => {
     const none = plan({ step: "plans", words: null });
     const { by, says, text } = drawn(look, "awaiting_approval", none);

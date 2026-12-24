@@ -60,7 +60,10 @@ const WENT = {
   approved: "hasn't started yet",
 };
 
-/** The PR a run would change, as GitHub has it now; what the user picked waits for nothing there. */
+/**
+ * The PR a run would change, as GitHub has it now. What the user picked waits for nothing there: the window
+ * says beside the answers when others have put commits on it, so their press was a yes to those too.
+ */
 async function changedPr(store: TicketStore, gh: Gh, key: TicketKey): Promise<FixedPr | null> {
   const change = changeOf(store, key);
   if (!change) return null;

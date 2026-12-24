@@ -1936,6 +1936,22 @@
 [data-look="kitchen"] .plan-asked {
   margin-top: 8px;
 }
+[data-look="kitchen"] .plan-whole {
+  margin-top: 10px;
+}
+[data-look="kitchen"] .plan-whole summary {
+  cursor: pointer;
+}
+[data-look="kitchen"] .plan-whole pre {
+  max-height: 40vh;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  background: #fffefa;
+}
 [data-look="kitchen"] .plan-form {
   display: flex;
   flex-wrap: wrap;

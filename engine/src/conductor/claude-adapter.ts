@@ -420,7 +420,7 @@ class ClaudeRun implements WorkerRun {
     await placePlaybooks(playbooks);
     const input: BriefInput = {
       ...{ attempt, title, body, agents, scripts, packages, fix, saved, hardMultiplier: hard },
-      okayed: this.#context.okayed,
+      ...{ okayed: this.#context.okayed, left: this.#context.left },
       playbook: await playbookSection(await this.#ticketType(), playbooks),
       steps: pstackSteps({ dir: playbooks, log: attempt.log, base: clone.base }),
     };

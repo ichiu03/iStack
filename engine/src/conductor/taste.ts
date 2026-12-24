@@ -20,7 +20,7 @@ import type { RoutingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
 import type { Asked, Taste } from "./taste-rows.ts";
-import type { Picked } from "./worker.ts";
+import type { Left, Picked } from "./worker.ts";
 
 /** The most characters kept of a question, and of an answer. */
 const LONG = { question: 300, option: 120 };
@@ -77,14 +77,41 @@ export const picksOf = (store: TicketStore, key: TicketKey): Picked[] =>
     ...{ question, now: options[current] as string, wanted: options[picked as number] as string },
   }));
 
+/** A question as two runs may both put it. */
+const same = (question: string) =>
+  question
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
 /** The questions behind what the ticket's pull request holds; one asked again counts as its later run has it. */
 function tastesNow(store: TicketStore, key: TicketKey): Taste[] {
   const pr = lastBuilt(store, key)?.pr;
   const runs = store.attempts(key.repo, key.number).filter((run) => run.pr === pr);
   const from = new Set(runs.map(({ attempt }) => attempt));
   const left = store.tastes(key.repo, key.number).filter(({ attempt }) => from.has(attempt));
-  return [...new Map(left.map((one) => [one.question, one])).values()];
+  return [...new Map(left.map((one) => [same(one.question), one])).values()];
 }
+
+/** Those questions with their answers, for the ticket's next run to know. */
+export const leftOf = (store: TicketStore, key: TicketKey): Left[] =>
+  tastesNow(store, key).map(({ question, options, current }) => ({
+    ...{ question, answer: options[current] as string, theirs: current !== 0 },
+  }));
+
+/** Keeps the questions a run left, but for those the user has answered: what they picked stands. */
+export function keepLeft(store: TicketStore, run: Attempt, asked: readonly Asked[]): void {
+  const theirs = tastesNow(store, run).filter((one) => one.current !== 0 || one.picked !== null);
+  const had = new Set(theirs.map(({ question }) => same(question)));
+  store.keepTastes(
+    run,
+    asked.filter(({ question }) => !had.has(same(question))),
+  );
+}
+
+/** Whether an answer the user picked couldn't be made, and they haven't said what then. */
+export const missedPick = (store: TicketStore, key: TicketKey): boolean =>
+  tastesNow(store, key).some(({ went }) => went === "missed");
 
 const SHOWN = ["in_review", "merged"];
 
@@ -92,20 +119,22 @@ const SHOWN = ["in_review", "merged"];
 export function tasteView(
   store: TicketStore,
   ticket: TicketKey & Pick<RoutedTicket, "state">,
-): { taste?: TasteView[] } {
+): { taste?: TasteView[]; others_commits?: true } {
   const { repo, number, state } = ticket;
   if (!SHOWN.includes(state) && !queuedTastes(store, ticket).length) return {};
   const taste = tastesNow(store, ticket).map((one): TasteView => {
-    const { attempt, place, question, options, current, picked, went } = one;
+    const { attempt, place, question, options, current, picked, went, why } = one;
     const by = store.agentName({ repo, number, attempt });
     return {
       ...{ attempt, place, question, options, current },
       ...(picked !== null && { picked }),
       ...(went && { went }),
+      ...(went === "missed" && why && { why }),
       ...(by && { by }),
     };
   });
-  return taste.length ? { taste } : {};
+  if (!taste.length) return {};
+  return { taste, ...(store.hasOthers(ticket) && { others_commits: true as const }) };
 }
 
 /** Whether its agent's own answer stands, and the user has picked no other. */
@@ -136,7 +165,8 @@ export function pickTaste(
   now: Date,
 ): { start: StartView } {
   const at = new Date(now.getTime() + UNDO_MS).toISOString();
-  const waits = store.ticket(key.repo, key.number)?.state === "approved" && picksWait(store, key);
+  const state = store.ticket(key.repo, key.number)?.state;
+  const waits = state === "approved" && queuedTastes(store, key).length > 0;
   const only = "only an in_review ticket can be changed to another answer";
   onTicket(store, key, waits ? "approved" : "in_review", only, () => {
     store.pickTaste(key, pickedOne(store, key, pick), pick.choice, "queued");
@@ -150,15 +180,10 @@ export function pickTaste(
   return { start: { state: "undo", at, why: null } };
 }
 
-/** Whether the ticket waits to be changed to what the user picked, and not for the okay to a plan of that. */
-export function picksWait(store: TicketStore, key: TicketKey): boolean {
-  const last = store.attempts(key.repo, key.number).at(-1);
-  return queuedTastes(store, key).length > 0 && !(last && store.isPlanRun(last));
-}
-
-/** How a run that was to change the pull request to the user's picks ended; `built` when it changed it. */
+/** How a run that was to change the pull request to the user's picks ended: `built` when it changed it, else why not. */
 interface Ended {
   built: boolean;
+  why: string | null;
   input: RoutingInput;
   now: Date;
 }
@@ -170,27 +195,33 @@ interface Ended {
 export function afterTaste(
   store: TicketStore,
   ticket: RoutedTicket,
-  { built, input, now }: Ended,
+  { built, why, input, now }: Ended,
 ): void {
   const { repo, number } = ticket;
   if (!built && goesOn(store, ticket, input, now)) return;
-  store.endTastes(ticket, built);
+  if (built) store.madeTastes(ticket);
+  else store.missTastes(ticket, why);
   const last = store.attempts(repo, number).at(-1);
   if (!built && last) store.forgetFailure(last);
   store.setState(repo, number, "in_review", now);
 }
 
 /**
- * The ticket that changes merged work to the answer the user picked, as Alfred drafts one; `ticket` is the one
- * its question came from.
+ * The ticket that changes merged work to the answer the user picked, as Alfred drafts one; `from` is the one
+ * its question came from, with the risk its work turned out to have and why that can't be undone, or null.
  */
-export function tasteDraft(ticket: RoutedTicket, one: Taste, choice: number, pr: number): Draft {
+function tasteDraft(
+  from: { number: number; risk: string | null; oneWay: string | null; pr: number },
+  one: Taste,
+  choice: number,
+): Draft {
+  const { number, risk, oneWay, pr } = from;
   const [now, wanted] = [one.options[one.current], one.options[choice]];
   const body = `### Goal
 Where it is now "${now}", it is "${wanted}". The question it answers: ${one.question}
 
 ### Why
-#${ticket.number} left this question of taste to its agent, and pull request #${pr} merged with its answer.
+#${number} left this question of taste to its agent, and pull request #${pr} merged with its answer.
 Out of scope: anything that question isn't about.
 Decided: "${wanted}", picked by the user.
 
@@ -198,10 +229,10 @@ Decided: "${wanted}", picked by the user.
 - [ ] It is "${wanted}" everywhere it was "${now}". Check: a run of the app, or the test that covers it, shows it
 
 ### Risk
-${ticket.risk ?? "medium"}
+${risk ?? "medium"}
 
 ### Risk reason
-It changes what #${ticket.number} made, so it is rated as that was. Can be undone.
+It changes what #${number} made, so it is rated as that was. ${oneWay ? `Can't be undone: ${oneWay}.` : "Can be undone."}
 
 ### Depends on
 none
@@ -220,5 +251,7 @@ export function draftedTaste(store: TicketStore, key: TicketKey, pick: TastePick
   const pr = lastBuilt(store, key)?.pr;
   if (!ticket || !pr) throw new Refusal(404, `no finished ticket ${key.repo}#${key.number}`);
   const one = pickedOne(store, key, pick);
-  return { one, draft: tasteDraft(ticket, one, pick.choice, pr) };
+  const risk = store.raisedRisk(key.repo, key.number) === null ? ticket.risk : "high";
+  const from = { number: key.number, risk, oneWay: store.oneWay(key.repo, pr), pr };
+  return { one, draft: tasteDraft(from, one, pick.choice) };
 }

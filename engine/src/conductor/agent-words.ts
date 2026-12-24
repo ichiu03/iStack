@@ -2,15 +2,20 @@
 // markup, no paths and no logins. Still untrusted: the window shows it only as text, and as the agent's
 // own words.
 import type { PlanWords } from "../api.ts";
-import { plainly } from "../review/prose.ts";
-import { inRepo } from "./handed-in.ts";
+import { lines } from "../review/markdown.ts";
+import { words } from "../review/prose.ts";
+import { handedText, inRepo } from "./handed-in.ts";
 import { noPaths } from "./review-words.ts";
 
 /** The most paragraphs of one part that are kept, and the length each is cut to. */
 const MOST = 40;
 const LONG = 600;
+/** The most of one paragraph that is read. */
+const READ = 2_000;
+/** The most of a whole plan that is kept. */
+const WHOLE = 64_000;
 
-/** A web address: `plainly` takes it out whole. */
+/** A web address: `words` takes it out whole. */
 const LINK = String.raw`https?:\/\/[^\s"'\`<>]+`;
 /** A path in the repo: with an ending, from here or up, or under a folder that repos have. */
 const REPO_PATH = new RegExp(
@@ -36,38 +41,106 @@ const LOGIN = /(?<![\w@])@[a-z\d](?:[a-z\d-]{0,38})(?![\w@/-])/gi;
 const noLogins = (text: string) =>
   text.replace(EMAIL, "an email address").replace(LOGIN, "someone on GitHub");
 
-/** The first of these sections of an agent's file, as plain paragraphs. */
-export function agentWords(text: string, headings: string[], clone: string): string[] {
-  const safe = noFolders(noPaths(inRepo(text, clone)));
-  const said = plainly(safe, headings).map((one) => {
-    const bare = noLogins(one);
-    return bare.length > LONG ? `${bare.slice(0, LONG - 1)}…` : bare;
-  });
-  return said.length > MOST ? [...said.slice(0, MOST), "…"] : said;
+/**
+ * A paragraph as its words alone. An address, a path or a login that markup hid ("ht**tps**://") shows only
+ * once the markup is gone, so they are looked for again then.
+ */
+function plainly(text: string, clone: string): string {
+  const byName = (one: string) => noFolders(noPaths(inRepo(one, clone)));
+  const bare = words(byName(text)).replace(/\bhttps?:\/\/\S+/gi, "(link)");
+  return noLogins(byName(bare));
 }
+
+const cutTo = (text: string, most: number) =>
+  text.length > most ? `${text.slice(0, most - 1)}…` : text;
 
 /** One line of an agent's own words, plain, cut to `most` characters. */
-export function agentLine(text: string, clone: string, most: number): string {
-  // As an item under a heading, what it begins with is read as words.
-  const [said = ""] = agentWords(`## Said\n- ${text.replace(/\s+/g, " ")}`, ["## Said"], clone);
-  return said.length > most ? `${said.slice(0, most - 1)}…` : said;
-}
+export const agentLine = (text: string, clone: string, most: number): string =>
+  cutTo(plainly(text.replace(/\s+/g, " "), clone), most);
+
+type Part = "changes" | "breaks" | "proof";
 
 /** The headings of a plan's parts, as its agent is asked to write them. */
-export const PLAN_PARTS: Record<keyof PlanWords, string> = {
+export const PLAN_PARTS: Record<Part, string> = {
   changes: "## What will change",
   breaks: "## What could break",
   proof: "## How it will be proven",
 };
 
-/** A plan's three parts; null when none of them holds a word. */
+/** A heading's words, however it is marked, ended or put in capitals. */
+const spelled = (line: string) =>
+  line
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+/** Which part a heading starts; a title that only says "Plan" leads in to the first. */
+const PART_OF = new Map<string, Part>([
+  ["plan", "changes"],
+  [spelled(PLAN_PARTS.changes), "changes"],
+  [spelled(PLAN_PARTS.breaks), "breaks"],
+  [spelled(PLAN_PARTS.proof), "proof"],
+]);
+
+const QUOTE = /^\s*(?:>\s?)+/;
+const ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/;
+/** A line that is a paragraph of its own: a heading, or a table's row. */
+const ALONE = /^\s*(?:#{1,6}\s|\|)/;
+/** What goes with its marks and may say something: a picture, a link's own title, and all but the plainest tags. */
+const HIDES =
+  /!\[|\]\([^()]*\s|<(?!\/?(?:[biups]|em|strong|br|hr|code|pre|[uo]l|li|div|span|h[1-6])\s?\/?>)\/?[a-z][^<>]{0,500}>/i;
+
+/** A line without what makes it an item, a heading or a table's row. */
+const unlisted = (line: string) =>
+  /^\s*\|/.test(line)
+    ? line
+        .split("|")
+        .map((cell) => cell.trim())
+        .filter(Boolean)
+        .join(", ")
+    : line
+        .replace(ALONE, "")
+        .replace(/\s#+\s*$/, "")
+        .replace(ITEM, "");
+
+/**
+ * Every line of a plan that holds a word, joined to paragraphs, under the part it was written in; what comes
+ * before any part is with the first.
+ */
+function readParts(shown: string[]): Record<Part, string[]> {
+  const parts: Record<Part, string[]> = { changes: [], breaks: [], proof: [] };
+  let into = parts.changes;
+  let open = false; // the next line may go on with the last paragraph
+  for (const line of shown.map((one) => one.replace(QUOTE, ""))) {
+    const part = PART_OF.get(spelled(line));
+    if (part) into = parts[part];
+    const said = !part && /[\p{L}\p{N}]/u.test(line);
+    const alone = ALONE.test(line);
+    if (said && open && !alone && !ITEM.test(line)) into.push(`${into.pop()} ${line.trim()}`);
+    else if (said) into.push(unlisted(line));
+    open = said && !alone;
+  }
+  return parts;
+}
+
+/**
+ * What a plan says, under its three parts; null when it holds no word. Nothing goes missing from it without a
+ * word: when its parts can't show all of it, it comes with the whole text too.
+ */
 export function planWords(text: string, clone: string): PlanWords | null {
-  const part = (heading: string) => agentWords(text, [heading], clone);
-  const words = {
-    changes: part(PLAN_PARTS.changes),
-    breaks: part(PLAN_PARTS.breaks),
-    proof: part(PLAN_PARTS.proof),
+  const shown = lines(text);
+  const parts = readParts(shown);
+  const read = Object.values(parts);
+  if (!read.flat().length) return null;
+  const all = shown.length === text.split(/\r\n?|\n/).length && !/<!--/.test(text);
+  const fits = read.every(
+    (part) => part.length <= MOST && part.every(({ length }) => length <= LONG),
+  );
+  const said = (part: string[]) => {
+    const kept = part.slice(0, MOST).map((one) => cutTo(plainly(one.slice(0, READ), clone), LONG));
+    return part.length > MOST ? [...kept, "…"] : kept;
   };
-  const said = Object.values(words).flat().join("");
-  return /[\p{L}\p{N}]/u.test(said) ? words : null;
+  return {
+    ...{ changes: said(parts.changes), breaks: said(parts.breaks), proof: said(parts.proof) },
+    ...(!(all && fits && !HIDES.test(text)) && { whole: handedText(text, clone, WHOLE) }),
+  };
 }

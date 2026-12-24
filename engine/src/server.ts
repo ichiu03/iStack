@@ -44,6 +44,7 @@ import { runDecisions } from "./conductor/decision-log.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
+import { noteHead } from "./conductor/pr-waits.ts";
 import { evidence } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
@@ -384,6 +385,8 @@ const postTaste = decision(async (store, key, { attempt, place, choice }, option
   if (view?.state === "CLOSED") throw new Refusal(409, `PR #${pr} was closed without merging`);
   if (!over && view?.state !== "MERGED") {
     canRun(options.dispatch);
+    // Said beside the answers from now on; what GitHub can't say now, the review watch does.
+    if (view) await noteHead(store, options.gh, key, view.headRefOid).catch(() => {});
     return pickTaste(store, key, pick, clock(options)) satisfies TasteAnswer;
   }
   const { one, draft } = draftedTaste(store, key, pick);

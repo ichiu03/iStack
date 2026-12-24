@@ -4,7 +4,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { TicketKey } from "../api.ts";
 
-/** Made when missing as a store is opened, as `sent_back` is: an engine without it opens the store. */
+/**
+ * `missed` is the answer the user picked that couldn't be made, and `why`; `taste_runs` has the runs that
+ * were for picks, and `others_heads` the tickets whose pull request ends in commits iStack didn't make.
+ * Made when missing as a store is opened, as `sent_back` is: an engine without it opens the store.
+ */
 export const TASTE_TABLES = `CREATE TABLE IF NOT EXISTS tastes (
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
@@ -15,8 +19,21 @@ export const TASTE_TABLES = `CREATE TABLE IF NOT EXISTS tastes (
     current INTEGER NOT NULL DEFAULT 0,
     picked INTEGER,
     went TEXT,
+    missed INTEGER,
+    why TEXT,
     PRIMARY KEY (repo, number, attempt, place),
     FOREIGN KEY (repo, number, attempt) REFERENCES attempts (repo, number, attempt)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS taste_runs (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    PRIMARY KEY (repo, number, attempt)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS others_heads (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    PRIMARY KEY (repo, number)
   ) STRICT`;
 
 type RunKey = TicketKey & { attempt: number };
@@ -34,6 +51,7 @@ export interface Taste extends Asked {
   current: number;
   picked: number | null;
   went: "queued" | "missed" | "drafted" | null;
+  why: string | null;
 }
 
 export interface TasteStore {
@@ -43,10 +61,20 @@ export interface TasteStore {
   tastes(repo: string, number: number): Taste[];
   /** Notes the answer the user picked to one, and what becomes of it. */
   pickTaste(key: TicketKey, one: Taste, picked: number, went: "queued" | "drafted"): void;
-  /** Ends the ticket's picks that are queued: `built`, so they are the answers now, or not. */
-  endTastes(key: TicketKey, built: boolean): void;
-  /** Takes back its picks that are queued, as if nothing had been picked. */
+  /** The ticket's queued picks are the answers now. */
+  madeTastes(key: TicketKey): void;
+  /** They couldn't be made, and why, if that is for the user to read. */
+  missTastes(key: TicketKey, why: string | null): void;
+  /** Takes them back: one that is another go at a pick that couldn't be made leaves that as it was. */
+  undoTastes(key: TicketKey): void;
+  /** Lets go of every pick that isn't made, as if nothing had been picked. */
   dropTastes(key: TicketKey): void;
+  /** Notes a run as one that makes the user's picks. */
+  noteTasteRun(run: RunKey): void;
+  isTasteRun(run: RunKey): boolean;
+  /** Notes whether the newest commit of the ticket's pull request is one iStack didn't put there. */
+  setOthers(key: TicketKey, others: boolean): void;
+  hasOthers(key: TicketKey): boolean;
 }
 
 /** The store's methods for them, on its connection. */
@@ -58,18 +86,29 @@ export function tasteStore(db: DatabaseSync): TasteStore {
       VALUES (:repo, :number, :attempt, :place, :question, :options)`,
   );
   const all = db.prepare(
-    `SELECT attempt, place, question, options, current, picked, went FROM tastes WHERE ${ticket}
+    `SELECT attempt, place, question, options, current, picked, went, why FROM tastes WHERE ${ticket}
       ORDER BY attempt, place`,
   );
   const pick = db.prepare(
     `UPDATE tastes SET picked = :picked, went = :went
       WHERE ${ticket} AND attempt = :attempt AND place = :place`,
   );
-  const built = db.prepare(
-    `UPDATE tastes SET current = picked, picked = NULL, went = NULL WHERE ${queued}`,
+  const none = "picked = NULL, went = NULL, missed = NULL, why = NULL";
+  const made = db.prepare(`UPDATE tastes SET current = picked, ${none} WHERE ${queued}`);
+  const miss = db.prepare(
+    `UPDATE tastes SET went = 'missed', missed = picked, why = :why WHERE ${queued}`,
   );
-  const missed = db.prepare(`UPDATE tastes SET went = 'missed' WHERE ${queued}`);
-  const drop = db.prepare(`UPDATE tastes SET picked = NULL, went = NULL WHERE ${queued}`);
+  const undo = db.prepare(
+    `UPDATE tastes SET picked = missed, went = iif(missed IS NULL, NULL, 'missed') WHERE ${queued}`,
+  );
+  const drop = db.prepare(
+    `UPDATE tastes SET ${none} WHERE ${ticket} AND went IN ('queued', 'missed')`,
+  );
+  const note = db.prepare("INSERT OR IGNORE INTO taste_runs VALUES (:repo, :number, :attempt)");
+  const noted = db.prepare(`SELECT 1 FROM taste_runs WHERE ${ticket} AND attempt = :attempt`);
+  const theirs = db.prepare("INSERT OR IGNORE INTO others_heads VALUES (:repo, :number)");
+  const ours = db.prepare(`DELETE FROM others_heads WHERE ${ticket}`);
+  const others = db.prepare(`SELECT 1 FROM others_heads WHERE ${ticket}`);
   const only = ({ repo, number }: TicketKey) => ({ repo, number });
   return {
     keepTastes({ attempt, ...key }, asked) {
@@ -84,7 +123,13 @@ export function tasteStore(db: DatabaseSync): TasteStore {
       }),
     pickTaste: (key, { attempt, place }, picked, went) =>
       pick.run({ ...only(key), attempt, place, picked, went }),
-    endTastes: (key, done) => (done ? built : missed).run(only(key)),
+    madeTastes: (key) => made.run(only(key)),
+    missTastes: (key, why) => miss.run({ ...only(key), why }),
+    undoTastes: (key) => undo.run(only(key)),
     dropTastes: (key) => drop.run(only(key)),
+    noteTasteRun: ({ attempt, ...key }) => note.run({ ...only(key), attempt }),
+    isTasteRun: ({ attempt, ...key }) => noted.get({ ...only(key), attempt }) !== undefined,
+    setOthers: (key, is) => (is ? theirs : ours).run(only(key)),
+    hasOthers: (key) => others.get(only(key)) !== undefined,
   };
 }

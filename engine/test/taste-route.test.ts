@@ -110,6 +110,20 @@ describe("a pick once the pull request has merged", () => {
     }
   });
 
+  it("takes the risk its work turned out to have, and promises no way back there isn't", async () => {
+    await start();
+    a.store((store) => {
+      store.raiseRisk({ repo: REPO, number: 7 }, "It changes how people sign in.");
+      store.setOneWay(REPO, 107, "it deletes the old settings");
+    });
+    await pick();
+    expect((await a.fileIt()).now).toMatchObject({ phase: "filed", error: null });
+    const [issue] = (await a.github()).issues;
+    expect(issue?.labels).toContain("risk:high");
+    expect(issue?.body).toContain("Can't be undone");
+    expect(issue?.body).not.toContain("Can be undone");
+  });
+
   it("can be changed with Alfred before it is filed, as any draft of his", async () => {
     await start({ answer: drafts("Another title") });
     await pick();

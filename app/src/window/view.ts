@@ -93,6 +93,8 @@ export type Panel = "alfred" | "results" | "settings" | "log" | "decisions" | "r
 export type TicketAction =
   | "approve"
   | "sendBack"
+  /** Lets go of an answer they picked on finished work that waits for them. */
+  | "keep"
   | "undo"
   | "run"
   | "stop"
@@ -280,6 +282,8 @@ export interface PlanSection {
   says: string[];
   /** Its agent's own words; empty while there are none. */
   parts: PlanPart[];
+  /** The plan as it wrote it, to open, while `parts` leave some of it out; null else. */
+  whole: string | null;
   /** What the user asked to change, while its agent is at that. */
   asked: string | null;
   /** The box to say what to change; null unless the plan waits for the user. */
@@ -290,7 +294,7 @@ export interface PlanSection {
 export interface TasteSection {
   /** "A question of taste, in Molly's own words". */
   label: string;
-  /** What iStack says a pick comes to; null while one is on its way. */
+  /** What iStack says a pick comes to, or would go on top of; null for nothing. */
   says: string | null;
   questions: TasteQuestion[];
   /** Whether another answer may be picked now. */
@@ -643,6 +647,7 @@ export const IDS = {
   /** With `data-id`: "changes", "breaks" or "proof". */
   planPart: "ticket-plan-part",
   planAsked: "ticket-plan-asked",
+  planWhole: "ticket-plan-whole",
   /** A labelled <textarea> in a <form> whose submit asks for the change. */
   planText: "ticket-plan-text",
   planChange: "ticket-plan-change",

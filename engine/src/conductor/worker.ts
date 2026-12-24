@@ -29,6 +29,13 @@ export interface Picked {
   wanted: string;
 }
 
+/** A question of taste on the ticket's work, with the answer it has now, which may be the user's. */
+export interface Left {
+  question: string;
+  answer: string;
+  theirs: boolean;
+}
+
 /**
  * Thrown by `pr()` for a fix run whose PR was merged, closed or pushed to while it ran: nothing
  * was pushed, the ticket goes back to review, and it isn't the worker's failure.
@@ -83,6 +90,8 @@ export interface WorkerContext {
   fix?: Fix;
   /** The work an earlier try of the ticket left without handing it in, for this one to use. */
   saved?: SavedWork;
+  /** The questions of taste already left on what the ticket's PR holds: none is to be left again. */
+  left?: Left[];
   /**
    * The conversation to go on with, told only what is new. An agent that can't takes the whole brief
    * instead, and the log says so.

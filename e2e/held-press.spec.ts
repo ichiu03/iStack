@@ -10,12 +10,14 @@ for (const look of LOOKS) {
     await bar.fill("Search is slow on my longest list. ".repeat(12));
     const tall = () => bar.evaluate((one) => one.clientHeight);
     const before = await tall();
-    const move = (clientX: number) =>
-      s.page.evaluate(async (at) => {
-        const none = { clientX: at, clientY: 90, buttons: 0 };
-        document.dispatchEvent(new PointerEvent("pointermove", none));
-        await new Promise((later) => setTimeout(later)); // the bar is refitted a moment later
-      }, clientX);
+    const move = (clientX: number, buttons = 0) =>
+      s.page.evaluate(
+        async (how) => {
+          document.dispatchEvent(new PointerEvent("pointermove", { ...how, clientY: 90 }));
+          await new Promise((later) => setTimeout(later)); // the bar is refitted a moment later
+        },
+        { clientX, buttons },
+      );
     await s.page.evaluate((action) => {
       const down = { clientX: 80, clientY: 90, buttons: 1 };
       document.dispatchEvent(new PointerEvent("pointerdown", down));
@@ -23,7 +25,10 @@ for (const look of LOOKS) {
     }, IDS.action);
     await move(80);
     expect(await tall()).toBe(before);
-    await move(81); // a real one, after a release that something else took
+    await move(81, 1); // the hand drifts while it holds
+    await move(81);
+    expect(await tall()).toBe(before);
+    await move(82); // a real one, after a release that something else took
     expect(await tall()).toBeLessThan(before);
   });
 }

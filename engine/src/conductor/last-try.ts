@@ -256,13 +256,21 @@ export function lastLookView(
   return { last_look: { tries: triesOf(store, ticket), found } };
 }
 
+/**
+ * Whether a ticket is with the user for another try, or could be. Finished work that waits to be changed to
+ * the user's pick isn't.
+ */
+function waitsForTry(store: TicketStore, ticket: RoutedTicket): boolean {
+  const { state, route } = ticket;
+  if (state === "awaiting_approval") return !queuedTastes(store, ticket).length;
+  const cameBack = [FAILURES, RETRY, PROBLEM].some((one) => one.test(route?.reason ?? ""));
+  return state === "needs_user" && cameBack;
+}
+
 /** The run a ticket waits for the user after (LastTry); none when it waits for another reason. */
 export function lastTry(store: TicketStore, ticket: RoutedTicket): { last_try?: LastTry } {
-  const { repo, number, state, route } = ticket;
-  const reason = route?.reason ?? "";
-  const cameBack = [FAILURES, RETRY, PROBLEM].some((pattern) => pattern.test(reason));
-  const waits = state === "awaiting_approval" || (state === "needs_user" && cameBack);
-  const newest = waits ? store.lastAttempt(repo, number) : undefined;
+  const { repo, number } = ticket;
+  const newest = waitsForTry(store, ticket) ? store.lastAttempt(repo, number) : undefined;
   const last =
     newest?.outcome === "looked"
       ? store.attempts(repo, number).findLast((run) => run.outcome !== "looked")

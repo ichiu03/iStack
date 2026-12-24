@@ -214,7 +214,7 @@ export async function dailyLimitSetting(
 function nextAttempt(
   store: TicketStore,
   ticket: RoutedTicket,
-  { places, owner }: ClaimInput,
+  { places, owner, limits }: ClaimInput,
   now: Date,
 ) {
   const { repo, number } = ticket;
@@ -223,7 +223,7 @@ function nextAttempt(
   const attempt = (store.attempts(repo, number).at(-1)?.attempt ?? 0) + 1;
   const fix = changeOf(store, ticket);
   const slug = `issue-${number}-${attempt}`;
-  const { minutes, usd } = nextBudget(store, ticket);
+  const { minutes, usd } = nextBudget(store, ticket, limits.hard_multiplier);
   const made: NewAttempt = {
     repo,
     number,
@@ -262,7 +262,7 @@ interface Moved {
   withdraw?: string;
 }
 
-/** Why a PR can't be changed to what the user picked: any commit of it may be, while it is open. */
+/** Why a PR can't be changed to what the user picked: while it is open, it can at any commit (launch.ts). */
 const picksMoved = (pr?: FixedPr | null): Moved | undefined =>
   pr?.state === "OPEN"
     ? undefined
@@ -353,7 +353,7 @@ function waitAgain(store: TicketStore, ticket: RoutedTicket, why: string, now: D
   if (look) return giveToUser(store, ticket, look.why, now);
   const again = isAgain(store, ticket);
   sendBack(store, ticket, why, now);
-  if (again) store.setYesWaits(ticket, why);
+  if (again || queuedTastes(store, ticket).length) store.setYesWaits(ticket, why);
   return { back: why, to: "awaiting_approval" };
 }
 
@@ -363,7 +363,7 @@ function putBack(store: TicketStore, ticket: RoutedTicket, moved: Moved, now: Da
   // It asked for a fix of nothing: not a round, and the commit still needs its review.
   if (withdraw) store.withdrawReview({ repo: ticket.repo, number: ticket.number, head: withdraw });
   if (to !== "in_review") return waitAgain(store, ticket, back, now);
-  store.endTastes(ticket, false);
+  store.missTastes(ticket, null);
   backToReview(store, ticket, now);
   return { back, to };
 }
@@ -426,11 +426,13 @@ export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, no
       return;
     }
     const plans = planStep(store, ticket) === "plan";
-    checkLimits(store, { ...(route as Route), ...nextBudget(store, ticket) }, run.limits, now);
+    const budget = nextBudget(store, ticket, run.limits.hard_multiplier);
+    checkLimits(store, { ...(route as Route), ...budget }, run.limits, now);
     const next = nextAttempt(store, ticket, run, now);
     const before = sameAgent(store, ticket);
     store.startAttempt(next);
     if (plans) store.startPlan(next);
+    if (queuedTastes(store, ticket).length) store.noteTasteRun(next);
     store.nameAgent(next, run.names ?? [], before);
     store.claimLastLook(next);
     store.setState(repo, number, "running", now);

@@ -4,26 +4,33 @@ import type { BoardTicket, TasteAnswer, TastePick, TasteView } from "../../../en
 import { idOf, type State } from "./core-state.ts";
 import type { Handlers, TasteOption, TasteQuestion, TasteSection } from "./view.ts";
 
-const queued = ({ taste }: BoardTicket) => taste?.some(({ went }) => went === "queued") ?? false;
-
-/** The ticket is only changed to what the user picked: nothing plans that first, or did. */
-export const changesTaste = (ticket: BoardTicket): boolean => queued(ticket) && !ticket.plan;
+/** The ticket is only changed to what the user picked, once that starts. */
+export const queued = ({ taste }: BoardTicket) =>
+  taste?.some(({ went }) => went === "queued") ?? false;
+/** Finished work with an answer the user picked that couldn't be made: they settle that before it merges. */
+export const missed = ({ state, taste }: BoardTicket) =>
+  state === "in_review" && (taste?.some(({ went }) => went === "missed") ?? false);
 
 /** While such a change waits to start, one more pick goes with it. */
 const canPick = (ticket: BoardTicket) =>
-  ["in_review", "merged"].includes(ticket.state) ||
-  (ticket.state === "approved" && changesTaste(ticket));
+  ["in_review", "merged"].includes(ticket.state) || (ticket.state === "approved" && queued(ticket));
 
-/** What the section says of itself: what a pick comes to; null while one is on its way. */
+const OTHERS =
+  "Its pull request also holds commits iStack didn't make. The change goes on top of them.";
+
+/** What the section says of itself: what a pick comes to, unless one is on its way, and what it goes on. */
 function saysOf(ticket: BoardTicket): string | null {
   if (ticket.state === "merged")
     return "This has shipped. Pick another answer, and Alfred drafts a new ticket for it.";
-  if (queued(ticket)) return null;
-  return "Nothing waits for you here. Pick another answer, and the same agent makes the change.";
+  const picks = "Pick another answer, and the same agent makes the change.";
+  const says = missed(ticket) ? picks : `Nothing waits for you here. ${picks}`;
+  return (
+    [!queued(ticket) && says, ticket.others_commits && OTHERS].filter(Boolean).join(" ") || null
+  );
 }
 
 /** What became of the user's pick of `wanted`; null when they picked none that isn't made. */
-function noteOf({ state }: BoardTicket, { went }: TasteView, wanted: string): string | null {
+function noteOf({ state }: BoardTicket, { went, why }: TasteView, wanted: string): string | null {
   switch (went) {
     case "queued":
       if (state === "running") return `You picked "${wanted}". Its agent is on it.`;
@@ -31,7 +38,7 @@ function noteOf({ state }: BoardTicket, { went }: TasteView, wanted: string): st
     case "missed":
       return state === "merged"
         ? `You picked "${wanted}", but this shipped before it was made. Pick it again for a new ticket.`
-        : `You picked "${wanted}", but it couldn't be made, so nothing changed. Pick it again to try again.`;
+        : `You picked "${wanted}", but it couldn't be made, so nothing changed. ${why ? `${why} ` : ""}Pick again, or keep it as it is.`;
     case "drafted":
       return `You picked "${wanted}", and Alfred drafted a new ticket for it.`;
     default:

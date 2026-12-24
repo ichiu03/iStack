@@ -12,7 +12,7 @@ import { type AttemptRow, appendLine, SCHEMA_VERSION } from "../ledger/ledger.ts
 import type { PriceTable } from "../ledger/prices.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
 import { afterLastLook, nextTry } from "./again.ts";
-import { planWords } from "./agent-words.ts";
+import { agentLine, planWords } from "./agent-words.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
 import { type Conversations, conversationsBeside, conversationsIn } from "./conversations.ts";
 import { takeDecisions } from "./decision-log.ts";
@@ -26,10 +26,11 @@ import { afterPlan, PLANNED } from "./plan.ts";
 import { routingInput, toUser } from "./route.ts";
 import { findSecret, secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
-import { afterTaste, picksOf, queuedTastes, readTastes } from "./taste.ts";
+import { afterTaste, keepLeft, leftOf, picksOf, queuedTastes, readTastes } from "./taste.ts";
 import type { Asked } from "./taste-rows.ts";
 import {
   type Fix,
+  type Left,
   Outside,
   type PlanAgain,
   type Resume,
@@ -132,6 +133,8 @@ interface Live {
   tastes: Asked[];
   /** The work an earlier try left, for this one. */
   saved?: SavedWork;
+  /** The questions of taste already left on what its ticket's PR holds. */
+  left?: Left[];
   /** What it changes its PR for, for a fix run. */
   fix?: Fix;
   /** The conversation it goes on with. */
@@ -311,6 +314,7 @@ export class Runner {
       hard: live.hard,
       fix: live.fix,
       saved: live.saved,
+      left: live.left,
       resume: live.resume,
       resumed: (yes) => this.#withStore((s) => s.setResumed(attempt, yes)),
       pushing: (commit) =>
@@ -362,6 +366,7 @@ export class Runner {
       live.fix = this.#withStore((s) => changeFor(s, attempt));
     }
     live.saved = this.#withStore((store) => savedFor(store, attempt));
+    live.left = this.#withStore((store) => leftOf(store, attempt));
     Object.assign(
       live,
       this.#withStore((store) => asked(store, attempt)),
@@ -597,6 +602,7 @@ export class Runner {
     const decisions = await this.#decisions(live, exit);
     const pr = await this.#pr(live, exit, outcome);
     const verdict = withSecret(live, judge(live, exit, outcome, pr));
+    const picked = await this.#picksMade(live, pr);
     const saved = verdict.outcome === "pr" ? null : await this.#save(live);
     await this.#keepConversation(live);
     const left = (await work?.discard()) ?? null;
@@ -607,9 +613,7 @@ export class Runner {
     const claimed = this.#withStore((store) =>
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
-        if (decisions) store.keepDecisions(keyOf(attempt), decisions);
-        keepSaid(store, live, end.outcome);
-        if (saved) store.keepSaved(attempt, saved);
+        keepSaid(store, live, { outcome: end.outcome, picked, decisions, saved });
         return true;
       }),
     );
@@ -715,17 +719,35 @@ export class Runner {
     return this.#withStore((store) => store.hasPushed(attempt)) ? (attempt.fix_pr ?? null) : null;
   }
 
+  /** The PR's newest commit, as GitHub has it now; undefined when it can't say. */
+  #headOf(repo: string, pr: number): Promise<string | undefined> {
+    const view = ["pr", "view", String(pr), "--json", "headRefOid"];
+    return forRepo(
+      this.deps.gh,
+      repo,
+    )(view)
+      .then((text) => (JSON.parse(text) as { headRefOid?: string }).headRefOid)
+      .catch(() => undefined);
+  }
+
   /** Notes the PR's commit as the run's own, for an adapter that didn't say what it pushed. */
   async #notePushed({ attempt }: Live, pr: number): Promise<void> {
     if (this.#withStore((store) => store.hasPushed(attempt))) return;
-    const view = ["pr", "view", String(pr), "--json", "headRefOid"];
-    const head = await forRepo(
-      this.deps.gh,
-      attempt.repo,
-    )(view)
-      .then((text) => (JSON.parse(text) as { headRefOid?: string }).headRefOid)
-      .catch(() => undefined); // then a fix of it waits for the user (onOthers)
+    const head = await this.#headOf(attempt.repo, pr); // without it a fix waits for the user (onOthers)
     if (head) this.#withStore((s) => s.keepOwnCommit(attempt, head, attempt.attempt));
+  }
+
+  /**
+   * Whether the run put the user's picks on its PR: it says so, or the PR ends in the commit it pushed though
+   * it never got to say so, as after a crash. Not when that PR holds a secret, which comes first.
+   */
+  async #picksMade({ attempt, superseded, secret }: Live, pr: number | null): Promise<boolean> {
+    const { repo, fix_pr } = attempt;
+    if (secret || !fix_pr || !this.#withStore((store) => store.isTasteRun(attempt))) return false;
+    if (pr !== null && !superseded) return true;
+    if (!this.#withStore((store) => store.hasPushed(attempt))) return false;
+    const head = await this.#headOf(repo, fix_pr);
+    return head !== undefined && this.#withStore((store) => store.hasPushed(attempt, head));
   }
 
   /**
@@ -936,7 +958,7 @@ const unsettled = (store: TicketStore): Attempt[] =>
 const ticketId = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 
 /** How the engine's reason starts for a run whose PR, on GitHub already, holds a secret (withSecret). */
-const SECRET_IN_PR = /^its PR #\d+ holds what looks like a secret/;
+const SECRET_IN_PR = /^its PR #\d+ holds what looks like a secret/m;
 const SECRET_STOPS =
   "its pull request on GitHub holds something that looks like a password or a key, so replace that one and close the pull request first";
 
@@ -955,6 +977,7 @@ function lookFor(store: TicketStore, attempt: Attempt): Live["look"] {
 function asked(store: TicketStore, attempt: Attempt): Pick<Live, "look" | "plan" | "okayed"> {
   const look = lookFor(store, attempt);
   if (look) return { look };
+  if (store.isTasteRun(attempt)) return {};
   const { words, asked: change, okayed, same } = store.plan(attempt.repo, attempt.number) ?? {};
   if (store.isPlanRun(attempt)) {
     return { plan: words ? { before: { words, asked: change ?? null } } : {} };
@@ -1004,11 +1027,23 @@ function lookEnd(
   return { outcome: "looked", reason: live.found ?? null };
 }
 
+/** How a run ended, for what it leaves: whether it made the user's picks, and its log and unfinished work. */
+interface Leaves {
+  outcome: RunOutcome;
+  picked: boolean;
+  decisions: KeptLog | null;
+  saved: Saved | null;
+}
+
 /** Keeps what a run handed in besides its work, by how it ended. */
-function keepSaid(store: TicketStore, live: Live, outcome: RunOutcome): void {
+function keepSaid(store: TicketStore, live: Live, how: Leaves): void {
   const { attempt, drafts, tastes, planned } = live;
+  const { outcome, picked, decisions, saved } = how;
+  if (picked) store.madeTastes(attempt);
+  if (decisions) store.keepDecisions(keyOf(attempt), decisions);
+  if (saved) store.keepSaved(attempt, saved);
   store.keepSpotted(attempt, drafts);
-  if (outcome === "pr") store.keepTastes(attempt, tastes);
+  if (outcome === "pr") keepLeft(store, attempt, tastes);
   if (outcome === "planned" && planned?.words) {
     store.keepPlan(attempt, planned.words, planned.committed);
   }
@@ -1085,23 +1120,32 @@ interface Context {
   now: Date;
 }
 
+/** Why a run didn't make the user's picks, for them to read; null when there is nothing plain to say. */
+function whyMissed({ outcome, reason }: Verdict): string | null {
+  if (outcome === "ticket_problem") return `Its agent says: “${agentLine(reason ?? "", "", 400)}”`;
+  if (outcome === "superseded") return "Other commits came into its pull request meanwhile.";
+  return plainWhy(reason) ?? null;
+}
+
 /**
  * Whether a run that ended was to change its PR to the answers the user picked, and that is all that
- * comes of it. Not when the PR holds a secret, which the user must see to first.
+ * comes of it: a problem its agent has with that is no problem with finished work. Not when the PR holds a
+ * secret, which the user must see to first.
  */
 function tasteSettles(
   store: TicketStore,
   ticket: RoutedTicket,
-  end: Verdict & { pr: number | null },
+  attempt: Attempt,
+  end: Verdict,
   { input, now }: Pick<Context, "input" | "now">,
 ): boolean {
-  if (PLANNED.includes(end.outcome) || !queuedTastes(store, ticket).length) return false;
+  if (!store.isTasteRun(attempt)) return false;
   if (stopsBy(end)) {
-    store.endTastes(ticket, false);
+    store.missTastes(ticket, null);
     return false;
   }
-  const built = end.pr !== null && end.outcome !== "superseded";
-  afterTaste(store, ticket, { built, input, now });
+  const built = !queuedTastes(store, ticket).length;
+  afterTaste(store, ticket, { built, why: whyMissed(end), input, now });
   return true;
 }
 
@@ -1114,12 +1158,12 @@ function nextState(
   { limits, input, now }: Context,
 ): boolean {
   const { repo, number } = ticket;
+  if (tasteSettles(store, ticket, attempt, end, { input, now })) return false;
   if (end.outcome === "ticket_problem") {
     const says = `attempt ${attempt.attempt} says the ticket is wrong, unclear or impossible`;
     toUser(store, ticket, `${says}: ${end.reason}`, now);
     return true;
   }
-  if (tasteSettles(store, ticket, end, { input, now })) return false;
   if (end.outcome === "pr" || end.pr !== null) {
     // A PR is there to review, however the run ended.
     store.setState(repo, number, "in_review", now);

@@ -8,7 +8,7 @@ import { PLAN_PARTS } from "./agent-words.ts";
 import { prFiles, saidFiles } from "./claude-worker.ts";
 import { SAVED_TAG } from "./isolation.ts";
 import { testsRule } from "./named-tests.ts";
-import type { Fix, Picked, ReviewFix, SavedWork } from "./worker.ts";
+import type { Fix, Left, Picked, ReviewFix, SavedWork } from "./worker.ts";
 
 export interface BriefInput {
   attempt: Attempt;
@@ -30,18 +30,24 @@ export interface BriefInput {
   fix?: Fix & { body: string };
   /** An earlier try's work, which the clone has as the tag SAVED_TAG. */
   saved?: SavedWork;
+  /** The questions of taste already left on the ticket's work, with the answers it has now. */
+  left?: Left[];
   /** The plan the user okayed, for the run to build. */
   okayed?: PlanWords;
   /** Where the run is now, for one that goes on with the conversation that made the plan. */
   planned?: string;
 }
 
-/** A plan's words with its headings, quoted. */
+/** What the user read of a plan, with its headings, quoted. */
 export const quotedPlan = (words: PlanWords) => {
-  const parts = Object.entries(PLAN_PARTS).map(([part, heading]) =>
-    [heading, ...words[part as keyof PlanWords].map((one) => `- ${one}`)].join("\n"),
-  );
-  return quoted(parts.join("\n\n"), 64_000);
+  const part = (heading: string, lines: string[]) =>
+    [heading, ...lines.map((one) => `- ${one}`)].join("\n");
+  const parts = [
+    part(PLAN_PARTS.changes, words.changes),
+    part(PLAN_PARTS.breaks, words.breaks),
+    part(PLAN_PARTS.proof, words.proof),
+  ];
+  return quoted(words.whole ?? parts.join("\n\n"), 64_000);
 };
 
 const buildThis = (words: PlanWords) => `## The plan you build
@@ -81,20 +87,12 @@ ${quoted(body, 64_000)}
 
 `;
 
-/** What the user picked instead of an answer of its agent's, quoted: the words are the agent's own. */
-export const picksQuoted = (picks: Picked[]) =>
-  picks
-    .map(({ question, now, wanted }) =>
-      quoted(`${question}\nIt is now: ${now}\nThe user picked: ${wanted}`, 2_000),
-    )
-    .join("\n\n");
-
-/** What a run does that changes finished work to what the user picked. */
+/** What a run does that changes finished work to what the user picked, quoted: the words are its agent's own. */
 const picksSection = (pr: number, picks: Picked[], body: string) => `## The change this run makes
 This ticket's work is done, in pull request #${pr}, and you are on its branch at its newest commit. The user
 read the questions of taste you left and picked another answer:
 
-${picksQuoted(picks)}
+${picks.map((one) => quoted(`${one.question}\nIt is now: ${one.now}\nThe user picked: ${one.wanted}`, 2_000)).join("\n\n")}
 
 Change it to what they picked everywhere it shows, with the tests and pictures that show it, as new commits
 on this branch, and change nothing else. Don't rewrite or amend the commits already there, and don't leave
@@ -119,13 +117,25 @@ ${quoted(findings(fix), 60_000)}
 
 ${bodyNow(fix.body, "your fixes")}`;
 
+/** The questions of taste already left, quoted: the words are an agent's own. "" for none. */
+export const alreadyLeft = (left: Left[] = []) =>
+  left.length
+    ? `
+- Already left as questions of taste, each with the answer it has now, quoted. Keep that answer, but for
+  what this run is asked to change, and leave none of them again:
+
+${left.map(({ question, answer, theirs }) => quoted(`${question}\nIt is: ${answer}${theirs ? ", as the user picked" : ""}`, 2_000)).join("\n\n")}
+`
+    : "";
+
 /** How a question of looks or taste is left for the user instead of asked, in the file at `path`. */
-export const askTaste = (path: string) =>
+export const askTaste = (path: string, left?: Left[]) =>
   `- A question of looks or taste, such as a color, a word or an order, is no gap and never stops you: pick
   the best answer, build it and finish. List the few the user would care about in \`${path}\`, at most
   ${MOST_TASTE.questions}, as \`[{"question": "...", "pick": "your answer", "others": ["...", "..."]}]\`: a
   short question and answers of a few words, all in plain words, with no code or file names. They may pick
-  another answer later.`;
+  another answer later. Never list there a check that fails, a changed test, a line of the ticket that isn't
+  done, or something that can't be undone: say those in the PR body.${alreadyLeft(left)}`;
 
 export const askForPr = (pr: ReturnType<typeof prFiles>, number: number) =>
   `- To ask for the PR when you're done: commit everything, then with the Write tool write its
@@ -195,7 +205,7 @@ ${testsRule(body)}
   your words, and it doesn't count as a failed try.
 - If you can't prove a done criterion, say so: mark it inconclusive in the PR body, with the reason in
   the same row. That is an honest answer, not a failed try.
-${askTaste(said.taste)}
+${askTaste(said.taste, input.left)}
 - Other problems you spot, outside this ticket: don't fix them. List them in \`${said.drafts}\`, each
   as \`## <title>\` and a few lines on what is wrong and where. They become draft tickets.
 ${saved ? useSaved(saved) : ""}

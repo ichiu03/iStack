@@ -106,21 +106,25 @@ function watchBar(): void {
     });
   document.addEventListener("focusin", fitBar);
   document.addEventListener("focusout", ({ relatedTarget }) => relatedTarget || fitBar());
+  const held = ({ clientX, clientY }: PointerEvent) => {
+    at = [clientX, clientY];
+  };
   document.addEventListener(
     "pointerdown",
-    ({ clientX, clientY }) => {
+    (event) => {
       pressing = true;
-      at = [clientX, clientY];
+      held(event);
     },
     true,
   );
   document.addEventListener("pointerup", released, true);
   document.addEventListener("pointercancel", released, true);
-  // A menu or another window may take the release. A move that goes nowhere is the browser's own: it sends
-  // one, with no button in it, when what is under a held pointer shifts.
-  document.addEventListener("pointermove", ({ buttons, clientX, clientY }) => {
-    const moved = clientX !== at[0] || clientY !== at[1];
-    if (pressing && !buttons && moved) released();
+  // A menu or another window may take the release. A move that goes nowhere from where the button was last
+  // held is the browser's own: it sends one, with no button in it, when what is under a held pointer shifts.
+  document.addEventListener("pointermove", (event) => {
+    const { buttons, clientX, clientY } = event;
+    if (buttons) return held(event);
+    if (pressing && (clientX !== at[0] || clientY !== at[1])) released();
   });
 }
 

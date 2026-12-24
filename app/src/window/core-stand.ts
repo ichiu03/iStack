@@ -14,7 +14,7 @@ import { modelLine, plainText } from "./core-names.ts";
 import { aboutToStart, planning, planningWords } from "./core-plan.ts";
 import { tryActions } from "./core-see.ts";
 import { idOf, proofOf, type State } from "./core-state.ts";
-import { changesTaste } from "./core-taste.ts";
+import { missed, queued } from "./core-taste.ts";
 import type { ActionButton, Card, TicketAction, TicketView } from "./view.ts";
 
 type Said = Pick<Card, "line" | "tag" | "tone"> &
@@ -27,6 +27,7 @@ type Said = Pick<Card, "line" | "tag" | "tone"> &
 const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
   approve: { label: "Approve", key: "A" },
   sendBack: { label: "Send back", key: "S" },
+  keep: { label: "Keep it as it is", key: null },
   undo: { label: "Undo", key: "Z" },
   run: { label: "Start work", key: null },
   stop: { label: "Stop", key: null },
@@ -103,18 +104,30 @@ function lastEnded(last: LastTry): Pick<Said, "tag" | "tone" | "because" | "calm
   return { tag, tone: calm ? "normal" : "problem", because, calm };
 }
 
+/** Finished work whose change to the user's pick didn't start by itself, though they had picked it. */
+const pickWaits = ({ yes_again: why, pr }: BoardTicket): Said =>
+  said("Your pick needs your yes", {
+    tag: "Your pick",
+    because: `The change to your pick didn't start${why ? `: ${why}` : ""}.`,
+    actions: ["approve", "keep", ...(pr ? (["openPr"] as const) : [])],
+    mainLabel: "Make the change",
+  });
+
 function waiting(ticket: BoardTicket): Said {
   const { last_try: last } = ticket;
   const line = modelLine(ticket) ?? "Needs your yes";
   const actions: TicketAction[] = ["approve", "sendBack"];
+  if (queued(ticket)) return pickWaits(ticket);
   const held = newYes(ticket);
+  const ended = last && lastEnded(last);
+  const why = [ended?.because, held].filter(Boolean).join(" ") || null;
   if (ticket.plan?.step === "waits") {
-    const what = "Its plan waits for your okay";
-    return said(what, { tag: "Plan ready", actions, mainLabel: "Okay the plan" });
+    const okay = { tag: "Plan ready", actions, mainLabel: "Okay the plan" };
+    const log = last && { hasLog: true, calm: ended?.calm };
+    return said("Its plan waits for your okay", { ...okay, because: why, ...log });
   }
-  if (last) {
-    const { because, ...how } = lastEnded(last);
-    const why = [because, held].filter(Boolean).join(" ");
+  if (ended) {
+    const { because: _, ...how } = ended;
     return said(line, { ...how, because: why, actions, hasLog: true, mainLabel: "Try again" });
   }
   return said(line, { actions, ...(held && { tag: "Needs a new yes", because: held }) });
@@ -283,7 +296,7 @@ function running(ticket: BoardTicket, state: State, now: number): Said {
     latest,
     spent,
     ...(planning(ticket) && { tag: "Planning", because: planningWords(ticket), calm: true }),
-    ...(changesTaste(ticket) && { tag: "Your pick", because: TO_PICK, calm: true }),
+    ...(queued(ticket) && { tag: "Your pick", because: TO_PICK, calm: true }),
     ...goesOn(ticket),
     actions: ["stop"],
     ...(stopping && { mainLabel: "Stopping…" }),
@@ -327,8 +340,15 @@ function flags(ticket: BoardTicket, state: State): string | null {
   return [`${checks}, and nobody has reviewed it.`, ...left].join(" ");
 }
 
+const TO_SETTLE =
+  "Its work is done, but the answer you picked couldn't be made. It isn't merged until you pick again or keep it as it is.";
+
 function inReview(ticket: BoardTicket, state: State): Said {
   const actions = openPr(ticket);
+  if (missed(ticket)) {
+    const what = { tag: "Your pick", because: TO_SETTLE, hasLog: true };
+    return said("Your pick couldn't be made", { ...what, actions: ["keep", ...actions] });
+  }
   if (ticket.category !== "ready") {
     return said("In review", { because: plainText(state, reviewWait(ticket, state)), actions });
   }

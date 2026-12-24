@@ -20,7 +20,7 @@ import { isAgain } from "./again.ts";
 import { okayPlan, planPart, planStep, planView } from "./plan.ts";
 import { explainRoute, type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
-import { picksOf, picksWait, queuedTastes } from "./taste.ts";
+import { missedPick, picksOf, queuedTastes } from "./taste.ts";
 import { fixesAsked } from "./verdict.ts";
 
 const waiting = (store: TicketStore, key: TicketKey, work: (ticket: RoutedTicket) => void) =>
@@ -204,7 +204,7 @@ export function changePlan(
  * that iStack queued by itself: the yes is taken back, with what it said to a plan, and it says again why it
  * waited for that yes. One whose tries are used up, and that only waits for its last look, goes to the user,
  * as it would after that; and one whose PR waits to be changed to an answer the user picked goes back to
- * review, with that pick taken back.
+ * review, with that pick undone.
  */
 export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
   onTicket(store, key, "approved", "only an approved ticket can be un-approved", (ticket) =>
@@ -214,13 +214,13 @@ export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
 function takeBack(store: TicketStore, ticket: RoutedTicket, now: Date): void {
   const { repo, number } = ticket;
   const look = store.lastLook(repo, number);
-  const picks = picksWait(store, ticket);
+  const picks = queuedTastes(store, ticket).length > 0;
   const used = isAgain(store, ticket);
   store.setState(repo, number, "awaiting_approval", now);
   if (used) store.dropYes(ticket);
   else store.undoYes(ticket);
   if (picks) {
-    store.dropTastes(ticket);
+    store.undoTastes(ticket);
     store.setState(repo, number, "in_review", now);
     return;
   }
@@ -282,9 +282,22 @@ export const changeEffort = (store: TicketStore, key: TicketKey, effort: Effort)
     });
   });
 
-/** Sends a waiting ticket to the user, keeping its route, for `undoSendBack`, and that one's reason. */
-export const sendBack = (store: TicketStore, key: TicketKey, now: Date) =>
-  waiting(store, key, ({ route }) => {
+/**
+ * Sends a waiting ticket to the user, keeping its route, for `undoSendBack`, and that one's reason. Of
+ * finished work whose pick waits for a yes, or couldn't be made, it lets that go instead: the work is in
+ * review as it is.
+ */
+export function sendBack(store: TicketStore, key: TicketKey, now: Date): RoutedTicket {
+  if (store.ticket(key.repo, key.number)?.state === "in_review" && missedPick(store, key)) {
+    const only = "only an in_review ticket is kept as it is";
+    return onTicket(store, key, "in_review", only, () => store.dropTastes(key));
+  }
+  return waiting(store, key, ({ route }) => {
+    if (queuedTastes(store, key).length) {
+      store.dropTastes(key);
+      store.setState(key.repo, key.number, "in_review", now);
+      return;
+    }
     store.keepRoute(key.repo, key.number);
     store.setRoute(key.repo, key.number, {
       agent: null,
@@ -297,6 +310,7 @@ export const sendBack = (store: TicketStore, key: TicketKey, now: Date) =>
     });
     store.setState(key.repo, key.number, "needs_user", now);
   });
+}
 
 /** Whether the ticket is with the user because they sent it back, and not since a run or a route. */
 export const isSentBack = ({ state, route }: Pick<RoutedTicket, "state" | "route">) =>

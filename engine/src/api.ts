@@ -513,7 +513,7 @@ export interface LastLookView {
 /**
  * What an agent means to do on a high-risk ticket, in its own words as paragraphs: plain text with no
  * markup, paths or logins, still untrusted, so show it only as text and as the agent's. A part it said
- * nothing of is empty.
+ * nothing of is empty; what it wrote under other headings is with the part before it.
  */
 export interface PlanWords {
   /** What will change. */
@@ -522,6 +522,11 @@ export interface PlanWords {
   breaks: string[];
   /** How it will be proven. */
   proof: string[];
+  /**
+   * The plan as its agent wrote it, in markdown and still untrusted, when the parts above leave some of it
+   * out, such as code; else left out.
+   */
+  whole?: string;
 }
 
 /**
@@ -567,10 +572,12 @@ export interface TasteView {
   picked?: number;
   /**
    * What became of that pick. `queued`: its agent makes the change next, or is at it; `missed`: it wasn't
-   * made, and the user may pick again; `drafted`: the pull request had merged, so it is a draft for a new
+   * made, so nothing merges by itself until the user picks again or keeps it as it is; `drafted`: the pull request had merged, so it is a draft for a new
    * ticket, with Alfred.
    */
   went?: "queued" | "missed" | "drafted";
+  /** For `missed`: why, which may quote its agent; left out when there is nothing plain to say. */
+  why?: string;
   /** The name of the agent whose question it is; left out when it had none. */
   by?: string;
 }
@@ -737,6 +744,8 @@ export interface CategoryFacts {
   review: Pick<ReviewView, "done"> | null;
   ci: CiFinished | null;
   reviews: ReviewsState["state"];
+  /** In review, with an answer the user picked that couldn't be made: theirs to settle. */
+  missed?: boolean;
 }
 
 const CATEGORY: Record<Exclude<TicketState, "in_review">, Category | null> = {
@@ -753,8 +762,10 @@ const CATEGORY: Record<Exclude<TicketState, "in_review">, Category | null> = {
  * One in review is ready once the done check passes, or, with automatic reviews off, once CI has
  * finished (passed or not); paused reviews aren't off.
  */
-export function ticketCategory({ state, review, ci, reviews }: CategoryFacts): Category | null {
+export function ticketCategory(facts: CategoryFacts): Category | null {
+  const { state, review, ci, reviews, missed } = facts;
   if (state !== "in_review") return CATEGORY[state];
+  if (missed) return "needs_yes";
   return review?.done || (reviews === "off" && ci) ? "ready" : "working";
 }
 
@@ -833,6 +844,8 @@ export interface BoardTicket extends RoutedTicket {
   plan?: PlanView;
   /** The questions of taste behind what its PR holds, once that is in review or merged; else left out. */
   taste?: TasteView[];
+  /** With those: its PR ends in commits iStack didn't put there, which a change would go on top of. */
+  others_commits?: true;
   /** Whether a run of it that ended left a decision log (conductorDecisions); left out before one has. */
   decisions?: TicketDecisions;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
@@ -1310,7 +1323,9 @@ export interface AgentDraftPick {
  *   - POST conductorReassign {repo, number, agent, model?}: the agent and its model (a key under
  *     its `models:`, default "default"); 400 unless it is one of the queue's `choices`
  *   - POST conductorEffort {repo, number, effort}: low, medium or high, never higher
- *   - POST conductorSendBack {repo, number}: to `needs_user`, keeping why in the reason
+ *   - POST conductorSendBack {repo, number}: to `needs_user`, keeping why in the reason. Finished work
+ *     whose pick (conductorTaste) waits for a yes is kept as it is instead: the pick is let go, and it is
+ *     back `in_review`; so is an `in_review` ticket's pick that couldn't be made
  *   On others:
  *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`, its
  *     start cancelled; one that waits to be changed as conductorTaste says, back to `in_review` instead

@@ -1881,6 +1881,22 @@
 [data-look="arcade"] .plan-asked {
   margin-top: 8px;
 }
+[data-look="arcade"] .plan-whole {
+  margin-top: 10px;
+}
+[data-look="arcade"] .plan-whole summary {
+  cursor: pointer;
+}
+[data-look="arcade"] .plan-whole pre {
+  max-height: 40vh;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  background: var(--paper);
+}
 [data-look="arcade"] .plan-form {
   display: flex;
   flex-wrap: wrap;
