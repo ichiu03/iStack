@@ -19,6 +19,8 @@ const REMARK = /\([^()]*\)/g;
 const EXCEPTION = /\b(?:except|unless|until|but|besides|apart|only|after|before|first)\b/i;
 /** Goes on the same line, but names no ticket (docs/plans/istack-plus-pstack-build.md). */
 const NEEDS_MAC = /\bneeds (?:the|a|my|your|this) mac\b/gi;
+/** That with what for, "needs the Mac: Xcode", to the end of the sentence: no ticket, unless it names one. */
+const MAC_FOR = /\bneeds (?:the|a|my|your|this) mac\b(?:[\s*]*[:(](?:\.(?!\s|$)|[^.;])*)?/gi;
 const LINK =
   /https?:\/\/(?:www\.)?github\.com\/([\w.-]{1,100}\/[\w.-]{1,100})\/(?:issues|pull)\/(\d{1,9})(?!\w)[^\s)>\]]*/gi;
 const SHORT = /(?:(?<![\w./-])([\w.-]{1,100}\/[\w.-]{1,100}))?#(\d{1,9})(?!\w)/g;
@@ -58,7 +60,7 @@ function readSection(lines: string[], repo: string): Named {
     const rest = line.replace(NEEDS_MAC, "").replace(LINK, take).replace(SHORT, take);
     if (elsewhere || [RANGE.test(line), OTHER_NAME.test(rest), BARE.test(rest)].includes(true))
       unread ??= line;
-    words += rest;
+    words += line.replace(MAC_FOR, "").replace(LINK, "").replace(SHORT, "");
   }
   if (!numbers.length && /\w/.test(words)) unread ??= said.join(" ");
   return { numbers, unread: unread ?? null };

@@ -50,11 +50,13 @@ import { readRegistry } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
 import {
   readAgentChoices,
+  readCloud,
   readLook,
   readNames,
   readVoice,
   writeAgent,
   writeAutoMerge,
+  writeCloud,
   writeLook,
   writeNames,
   writeVoice,
@@ -444,6 +446,9 @@ const getAutoMerge: Handler = (_req, res, options) =>
     send(res, 200, await autoMergeSetting(store, options.repo, options));
   });
 
+const getCloud: Handler = async (_req, res, { settingsFile }) =>
+  send(res, 200, await readCloud(settingsFile));
+
 const getCatchUp: Handler = (_req, res, { ticketsFile, repo }) =>
   withStore(ticketsFile, async (store) => {
     send(res, 200, { report: store.lastCatchUp(repo) ?? null } satisfies CatchUpAnswer);
@@ -523,6 +528,11 @@ const HANDLERS: Record<string, Handler> = {
   [`PUT ${ROUTES.autoMerge}`]: plainly(
     "save that setting",
     putOneOf("auto_merge", ["on", "off"], writeAutoMerge, getAutoMerge),
+  ),
+  [`GET ${ROUTES.cloud}`]: plainly("read that setting", getCloud),
+  [`PUT ${ROUTES.cloud}`]: plainly(
+    "save that setting",
+    putOneOf("cloud", ["on", "off"], writeCloud, getCloud),
   ),
   [`GET ${ROUTES.catchUp}`]: plainly("read its last report", getCatchUp),
   [`POST ${ROUTES.catchUp}`]: plainly("make a report", postCatchUp),

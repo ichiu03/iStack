@@ -68,6 +68,8 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
       h("h1", { "data-testid": IDS.ticketTitle }, title),
     ),
     drawCooks(ticket),
+    ticket.place &&
+      h("p", { key: "place", class: "k-cooks", "data-testid": IDS.place }, ticket.place),
     because !== null &&
       h(
         "div",

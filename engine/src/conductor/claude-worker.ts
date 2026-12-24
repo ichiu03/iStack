@@ -213,6 +213,10 @@ const ENGINE_SCRIPTS = new Set([
 export const workerScripts = (scripts: string[]) =>
   scripts.filter((name) => !ENGINE_SCRIPTS.has(name));
 
+/** Those of a project's `package.json`, by its `scripts`. */
+export const scriptsOf = ({ scripts = {} }: { scripts?: Record<string, string> }) =>
+  workerScripts(Object.keys(scripts).filter((name) => /^[\w:.-]+$/.test(name)));
+
 /** Running the project's scripts and files. */
 const runsScripts = (scripts: string[]) => [
   ...workerScripts(scripts).flatMap((name) => [`Bash(pnpm ${name} *)`, `Bash(pnpm run ${name} *)`]),

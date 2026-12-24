@@ -1,6 +1,7 @@
 // The results and settings panels' part of the View.
 import type {
   AutoMergeSetting,
+  CloudSetting,
   Effort,
   Look,
   ReportWindow,
@@ -84,7 +85,20 @@ const MERGES =
 const mergeHint = ({ auto_merge, held }: AutoMergeSetting): string =>
   auto_merge === "on" ? (held ?? MERGES) : "You merge each pull request";
 
-function toggles({ voice, autoMerge, agents, saving, board }: State): SettingsView["toggles"] {
+/** Where tickets run. That GitHub has to be ready for it is said here; that it wasn't, on the ticket. */
+const cloudHint = ({ cloud, at_once }: CloudSetting): string =>
+  cloud === "on"
+    ? `Up to ${at_once} tickets at once on GitHub's machines. Those that need the Mac run here, and so does one that GitHub won't run`
+    : "Every ticket runs on this Mac";
+
+function toggles({
+  voice,
+  autoMerge,
+  cloud,
+  agents,
+  saving,
+  board,
+}: State): SettingsView["toggles"] {
   const connected = new Set(board?.choices.map((choice) => choice.agent));
   const hint = (name: string, on: boolean) => {
     if (!on) return "Off: gets no work";
@@ -99,6 +113,14 @@ function toggles({ voice, autoMerge, agents, saving, board }: State): SettingsVi
       ...{ id: "auto_merge", label: "Merge by itself", hint: autoMerge && mergeHint(autoMerge) },
       ...{ on: autoMerge?.auto_merge === "on", disabled: saving || autoMerge === null },
     },
+    ...(cloud
+      ? [
+          {
+            ...{ id: "cloud", label: "Run in the cloud", hint: cloudHint(cloud) },
+            ...{ on: cloud.cloud === "on", disabled: saving },
+          },
+        ]
+      : []),
     ...agents.map(({ name, label, enabled }) => ({
       ...{ id: name, label, hint: hint(name, enabled), on: enabled, disabled: saving },
     })),

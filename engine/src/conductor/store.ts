@@ -18,6 +18,7 @@ import type {
 import type { ReviewResult } from "../review/result.ts";
 import { AGAIN_TABLES, type AgainStore, againStore } from "./again-rows.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
+import { CLOUD_TABLES, type CloudStore, cloudStore } from "./cloud-rows.ts";
 import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
 import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
@@ -255,7 +256,8 @@ export interface TicketStore
     OneWayStore,
     CatchUpStore,
     KeptStore,
-    AgainStore {
+    AgainStore,
+    CloudStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
@@ -290,8 +292,6 @@ export interface TicketStore
   setAttemptUsd(key: AttemptKey, usd: number): void;
   /** Ends an attempt that is still open; false when it had already ended. */
   endAttempt(key: AttemptKey, end: AttemptEnd): boolean;
-  /** Runs of `agent` that haven't ended. */
-  runningCount(agent: string): number;
   /**
    * Dollars of the attempts, reviews and Alfred's runs started at or after `since` (ISO): a running
    * attempt's so far, and a running review's or Alfred's whole budget, as for one whose cost was
@@ -402,6 +402,7 @@ function connect(file: string): DatabaseSync {
     db.exec(KEPT_TABLES);
     db.exec(ONE_WAYS_TABLE);
     db.exec(AGAIN_TABLES);
+    db.exec(CLOUD_TABLES);
     return db;
   } catch (error) {
     db.close();
@@ -456,9 +457,6 @@ export function openStore(file: string): TicketStore {
     `UPDATE attempts SET ended_at = :ended_at, outcome = :outcome, reason = :reason, pr = :pr,
       usd = :usd ${attemptKey} AND ended_at IS NULL`,
   );
-  const running = db.prepare(
-    "SELECT count(*) AS n FROM attempts WHERE ended_at IS NULL AND agent = :agent",
-  );
   const spent = db.prepare(
     `SELECT coalesce(sum(usd), 0) AS usd FROM (SELECT usd, started_at FROM attempts
       UNION ALL SELECT usd, started_at FROM reviews
@@ -491,7 +489,6 @@ export function openStore(file: string): TicketStore {
       const { counted, ...attempt } = row as Attempt & { counted: number };
       return attempt;
     });
-  const count = (row: unknown) => (row as { n: number }).n;
   const ticket = (repo: string, number: number) => one.get({ repo, number }) as Ticket | undefined;
   /** A routes row as a Route: without its key and the labels it was decided on. */
   const asRoute = (row: unknown): Route => {
@@ -523,6 +520,7 @@ export function openStore(file: string): TicketStore {
     ...nameStore(db),
     ...keptStore(db),
     ...agains,
+    ...cloudStore(db),
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {
@@ -571,7 +569,6 @@ export function openStore(file: string): TicketStore {
     setAttemptUsd: (at, usd) => spend.run({ ...keyOf(at), usd }),
     endAttempt: (at, how) =>
       Number(end.run({ ...keyOf(at), ...pick(how, ATTEMPT_END) }).changes) === 1,
-    runningCount: (agent) => count(running.get({ agent })),
     spentSince: (since) => (spent.get({ since }) as { usd: number }).usd,
     failedAttempts: (repo, number) => failed.all({ repo, number }).length,
     failedTries: (repo, number) =>

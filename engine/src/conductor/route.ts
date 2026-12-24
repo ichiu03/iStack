@@ -292,8 +292,8 @@ const macNeeds = (line: string): MacNeed[] =>
 
 /**
  * Whether the ticket says, where it lists what it waits for, that it can only run on the Mac; null
- * when it doesn't, or its body was never synced. For choosing between the cloud and the Mac: nothing
- * reads it yet.
+ * when it doesn't, or its body was never synced. It chooses between the cloud and the Mac (inCloud
+ * in dispatch.ts).
  */
 export function macNeed(store: TicketStore, { repo, number }: TicketKey): MacNeed | null {
   const body = store.body(repo, number)?.text ?? "";

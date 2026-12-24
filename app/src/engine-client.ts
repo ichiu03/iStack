@@ -7,6 +7,7 @@ import {
   type Board,
   type CatchUpAnswer,
   type CatchUpReason,
+  type CloudSetting,
   ENGINE_NAME,
   type EvidencePage,
   type Health,
@@ -187,6 +188,11 @@ export const getAutoMerge = (url: string) => call<AutoMergeSetting>(url, ROUTES.
 
 export const putAutoMerge = (url: string, auto_merge: Voice) =>
   call<AutoMergeSetting>(url, ROUTES.autoMerge, { auto_merge });
+
+export const getCloud = (url: string) => call<CloudSetting>(url, ROUTES.cloud);
+
+export const putCloud = (url: string, cloud: Voice) =>
+  call<CloudSetting>(url, ROUTES.cloud, { cloud });
 
 /** The last catch-up report made. */
 export const getCatchUp = (url: string) => call<CatchUpAnswer>(url, ROUTES.catchUp);

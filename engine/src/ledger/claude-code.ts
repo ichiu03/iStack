@@ -218,10 +218,16 @@ export class Totals {
     addTokens(this.byModel[model], tokensOf(usage));
   }
 
-  result(query: TranscriptQuery): AttemptUsage {
-    if (this.seen.size === 0) throw new Error(noUsageMessage(query));
+  /** Every model's together. */
+  get tokens(): Tokens {
     const tokens = zero();
     for (const used of Object.values(this.byModel)) addTokens(tokens, used);
+    return tokens;
+  }
+
+  result(query: TranscriptQuery): AttemptUsage {
+    if (this.seen.size === 0) throw new Error(noUsageMessage(query));
+    const { tokens } = this;
     const { models, effort, byModel, sessions } = this;
     const startedAt = new Date(this.first).toISOString();
     const endedAt = new Date(this.last).toISOString();

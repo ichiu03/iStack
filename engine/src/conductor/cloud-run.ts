@@ -3,10 +3,10 @@
 // local run's would be, in the private clone the engine made for the attempt (isolatedClone). From
 // there they go the way every worker's work goes: snapshot (harvest), secret scan (checkIncoming),
 // push by the engine (pushIncoming). The job can't push, and nothing it returns is trusted.
-//
-// Not wired in yet: no worker uses it (docs/plans/istack-plus-pstack-build.md, 2.1).
+// cloud-adapter.ts is the worker that uses it.
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Attempt } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import { checkPack } from "./cloud-pack.ts";
@@ -37,7 +37,9 @@ import { findSecret } from "./secrets.ts";
 
 const WORKFLOW = "cloud-run.yml";
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Waits, or until `signal` aborts. */
+export const pause = (ms: number, signal?: AbortSignal): Promise<void> =>
+  sleep(ms, undefined, { signal }).catch(() => {});
 
 /** The sealed file's name, which is also its artifact's: one per attempt of a run. */
 export const resultName = (attempt: number) => `cloud-run-${attempt}.sealed`;
@@ -45,17 +47,31 @@ export const resultName = (attempt: number) => `cloud-run-${attempt}.sealed`;
 /** A run's title on GitHub (the workflow's `run-name`), which says whose it is. */
 export const runTitle = (requestId: string) => `Cloud run ${requestId}`;
 
-/** Something GitHub didn't do, in plain words. `sure`: it turned it down, so nothing happened. */
-class GithubError extends Error {
+/**
+ * Something GitHub didn't do, in plain words. `sure`: it turned it down, so nothing happened. `gone`: it
+ * has no such thing, or none it shows this login.
+ */
+export class GithubError extends Error {
   readonly sure: boolean;
-  constructor(why: string, sure: boolean) {
+  readonly gone: boolean;
+  constructor(why: string, sure: boolean, gone = false) {
     super(why);
     this.sure = sure;
+    this.gone = gone;
   }
 }
 
 /** It isn't known whether GitHub started a run: look again (findRun) before asking for another. */
 export class StartUnknown extends Error {}
+
+/** GitHub turned the start down, so there is no run and won't be one. */
+export class StartRefused extends Error {}
+
+/** What GitHub says of something it doesn't have, and of inputs it won't take. */
+const TURNED_DOWN: [RegExp, string][] = [
+  [/HTTP 404/, "it has no such workflow or run, or none this login may use"],
+  [/HTTP 422/, "it doesn't take what was asked"],
+];
 
 /**
  * gh's answer. A failure is put in our own words (ghProblem): gh's message is its whole command
@@ -64,6 +80,8 @@ export class StartUnknown extends Error {}
 async function ask(gh: Gh, ...args: string[]): Promise<string> {
   return gh(["api", ...args]).catch((error: Error & { stderr?: string }) => {
     const command = !error.stderr && /^Command failed/.test(error.message);
+    const down = TURNED_DOWN.find(([pattern]) => pattern.test(error.stderr ?? ""));
+    if (down) throw new GithubError(down[1], true, down === TURNED_DOWN[0]);
     const { why, sure } = ghProblem(command ? Object.assign(error, { message: "" }) : error);
     throw new GithubError(why, sure);
   });
@@ -123,6 +141,17 @@ export async function findRun(gh: Gh, repo: string, requestId: string): Promise<
   return ours.length ? Math.min(...ours.map((run) => run.id)) : null;
 }
 
+export interface StartOptions {
+  tries?: number;
+  everyMs?: number;
+  /** Ends the looks at once; the start is then unknown, unless its run was found. */
+  signal?: AbortSignal;
+  /** Called just before GitHub is asked for a run. When it throws, GitHub isn't asked. */
+  asking?: () => Promise<void>;
+  /** It may have been asked before, so that GitHub can't say now doesn't mean that there is no run. */
+  asked?: boolean;
+}
+
 /** The starts going on, by request: a second call for one joins the first. */
 const starting = new Map<string, Promise<number>>();
 
@@ -138,12 +167,12 @@ export function startRun(
   repo: string,
   ref: string,
   request: CloudRequest,
-  { tries = 20, everyMs = 3000 } = {},
+  options: StartOptions = {},
 ): Promise<number> {
   const id = request.request_id;
   const going = starting.get(id);
   if (going) return going;
-  const start = startOnce(gh, repo, ref, request, { tries, everyMs });
+  const start = startOnce(gh, repo, ref, request, options);
   const started = start.finally(() => starting.delete(id));
   starting.set(id, started);
   return started;
@@ -154,7 +183,7 @@ async function startOnce(
   repo: string,
   ref: string,
   request: CloudRequest,
-  { tries, everyMs }: { tries: number; everyMs: number },
+  { tries = 20, everyMs = 3000, signal, asking, asked = false }: StartOptions,
 ): Promise<number> {
   const chars = JSON.stringify(request).length;
   if (chars > INPUT_CHARS) {
@@ -162,14 +191,16 @@ async function startOnce(
       `the brief is too long for a cloud run: ${chars} characters, over ${INPUT_CHARS}`,
     );
   }
-  const search = { gh, repo, id: request.request_id, tries, everyMs };
-  const before = await lookFor({ ...search, until: "answered" });
+  const search = { gh, repo, id: request.request_id, tries, everyMs, signal };
+  const before = await lookFor({ ...search, until: asked ? "answered" : "sure" });
   if (before.id) return before.id;
+  if (before.refused && !asked) throw new StartRefused(`GitHub started no run: ${before.why}`);
   if (!before.answered) throw new StartUnknown(`${NOT_KNOWN}: ${before.why}`);
+  await asking?.();
   const started = await dispatch(gh, repo, ref, request).catch((error: Error) => error);
   if (typeof started === "number") return started;
   if ((started as Partial<GithubError>).sure) {
-    throw new Error(`GitHub started no run: ${started.message}`);
+    throw new StartRefused(`GitHub started no run: ${started.message}`);
   }
   const after = await lookFor({ ...search, until: "found" });
   if (after.id) return after.id;
@@ -185,18 +216,26 @@ interface Search {
   id: string;
   tries: number;
   everyMs: number;
-  /** Ends at GitHub's first answer, or only once the run is listed. */
-  until: "answered" | "found";
+  signal?: AbortSignal;
+  /** Ends at GitHub's first answer, that or a clear refusal, or only once the run is listed. */
+  until: "answered" | "sure" | "found";
 }
 
 /** Looks for a request's run, past errors; says whether GitHub ever answered, and what went wrong. */
-async function lookFor({ gh, repo, id, tries, everyMs, until }: Search) {
-  const seen = { id: null as number | null, answered: false, why: "" };
-  for (let i = 0; i < tries && !(until === "answered" ? seen.answered : seen.id); i += 1) {
-    if (i > 0) await pause(everyMs);
+async function lookFor({ gh, repo, id, tries, everyMs, until, signal }: Search) {
+  const seen = { id: null as number | null, answered: false, refused: false, why: "" };
+  const done = {
+    answered: () => seen.answered,
+    sure: () => seen.answered || seen.refused,
+    found: () => seen.id !== null,
+  }[until];
+  for (let i = 0; i < tries && !done(); i += 1) {
+    if (i > 0) await pause(everyMs, signal);
+    if (signal?.aborted) break;
     await findRun(gh, repo, id).then(
       (found) => Object.assign(seen, { id: found, answered: true }),
-      (error: Error) => Object.assign(seen, { why: error.message }),
+      (error: Partial<GithubError>) =>
+        Object.assign(seen, { why: error.message, refused: error.sure === true }),
     );
   }
   return seen;

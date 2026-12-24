@@ -211,6 +211,11 @@ export function lastLookView(
   return { last_look: { tries: triesOf(store, ticket), found } };
 }
 
+const inCloud = (store: TicketStore, run: Attempt) => {
+  const cloud = store.cloudRun(run);
+  return cloud ? { cloud } : {};
+};
+
 /** The run a ticket waits for the user after (LastTry); none when it waits for another reason. */
 export function lastTry(store: TicketStore, ticket: RoutedTicket): { last_try?: LastTry } {
   const { repo, number, state, route } = ticket;
@@ -233,6 +238,7 @@ export function lastTry(store: TicketStore, ticket: RoutedTicket): { last_try?: 
       ...{ outcome, failures, why, usd, log },
       ...(work?.further && { saved: true as const }),
       ...(changed && { changed: true as const }),
+      ...inCloud(store, last),
     },
   };
 }

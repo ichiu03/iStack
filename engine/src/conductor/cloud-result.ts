@@ -3,6 +3,7 @@
 // strictly: the job is given its request by whoever starts it, and the engine trusts nothing an
 // agent on another machine wrote.
 
+import { join } from "node:path";
 import type { Attempt } from "../api.ts";
 import { readPublicKey } from "./cloud-seal.ts";
 import { PR_LIMITS, PUSH_LIMITS } from "./isolation.ts";
@@ -22,6 +23,13 @@ export interface CloudRequest {
   usd: string;
   /** The agent's brief. Never printed by the job. */
   brief: string;
+  /** How long the agent may work, in minutes, from when it starts: the job stops it there. */
+  minutes?: string;
+  /** "yes" for a ticket's last look, which may change nothing (claude-worker.ts). */
+  look?: string;
+  /** What is too long or too private for an input (cloud-parcel.ts): its blob on GitHub, and its key. */
+  parcel?: string;
+  parcel_key?: string;
 }
 
 /** What a run hands back. */
@@ -45,6 +53,20 @@ export interface CloudResult {
   conversation: string;
   /** What the agent says it cost. Only its word, and it can say 0: never for counting money. */
   agentSaysUsd: number | null;
+  /** The job stopped the agent at its time limit. */
+  outOfTime?: boolean;
+  /** The commit, on `tip`, of what the agent left uncommitted, in `pack` too; `tip` when nothing. */
+  rest?: string;
+  /** Why what it left uncommitted isn't all there, in the job's words. */
+  restProblem?: string | null;
+  /** What it said besides its PR (saidFiles), and what a last look found (lookFile). */
+  ticketProblem?: string | null;
+  drafts?: string | null;
+  looked?: string | null;
+  /** Claude Code's own file of the conversation, to go on from (conversations.ts): gzip, in base64. */
+  transcript?: string | null;
+  /** It went on with the conversation it was sent. */
+  resumed?: boolean;
 }
 
 /** A result as the engine takes it, with what the run counts for. */
@@ -56,12 +78,22 @@ export interface OpenedResult extends CloudResult {
   costUsd: number;
 }
 
+/** The most the conversation's own file may weigh in a result, zipped: a longer one stays behind. */
+export const TRANSCRIPT_BYTES = 8 * 1024 * 1024;
 /** The most of the agent's output a result carries: its last bytes. */
 export const CONVERSATION_BYTES = 8 * 1024 * 1024;
 /** The most a sealed file may weigh. The job cuts the conversation until its file fits. */
 export const RESULT_BYTES = 60 * 1024 * 1024;
 /** GitHub's limit on a dispatch's inputs, in characters (docs.github.com, workflow_dispatch). */
 export const INPUT_CHARS = 65_535;
+
+/** The agent's home on GitHub's machine (CLOUD_JOB_HOME in cloud-run.yml), which its brief speaks of. */
+export const AGENT_HOME = "/home/agent";
+/** Where in its home the agent works: its clone, and the "log" its outbox and temp are beside. */
+export const agentPlaces = (home: string) => ({
+  dir: join(home, "repo"),
+  log: join(home, "run.log"),
+});
 
 const COMMIT = /^[0-9a-f]{40}$/;
 const BRANCH = /^(?!.*(?:\.\.|\/\/|\.lock(?:\/|$)))[A-Za-z0-9][\w./-]{0,199}(?<![./])$/;
@@ -88,6 +120,12 @@ const base64 =
     return bytes.length <= most && bytes.toString("base64") === value;
   };
 
+/** For a field older engines and jobs don't send: GitHub gives an input nobody named as "" or null. */
+const optional =
+  (check: Check): Check =>
+  (value) =>
+    value === undefined || value === null || value === "" || check(value);
+
 const isKey: Check = (value) => {
   try {
     return readPublicKey(String(value)).type === "public";
@@ -105,6 +143,10 @@ const REQUEST: Record<keyof CloudRequest, Check> = {
   effort: matches(/^(?:low|medium|high)$/),
   usd: matches(/^\d{1,3}(?:\.\d{1,2})?$/),
   brief: text(INPUT_CHARS * 4),
+  minutes: optional(matches(/^\d{1,4}(?:\.\d{1,3})?$/)),
+  look: optional(matches(/^yes$/)),
+  parcel: optional(matches(COMMIT)),
+  parcel_key: optional(matches(/^[A-Za-z0-9+/]{43}=$/)),
 };
 
 const RESULT: Record<keyof CloudResult, Check> = {
@@ -119,6 +161,14 @@ const RESULT: Record<keyof CloudResult, Check> = {
   body: orNull(text(PR_LIMITS.body)),
   conversation: text(CONVERSATION_BYTES),
   agentSaysUsd: orNull((value) => Number.isFinite(value) && (value as number) >= 0),
+  outOfTime: optional((value) => typeof value === "boolean"),
+  rest: optional(matches(COMMIT)),
+  restProblem: optional(text(1024)),
+  ticketProblem: optional(text(PR_LIMITS.body)),
+  drafts: optional(text(PR_LIMITS.body)),
+  looked: optional(text(PR_LIMITS.body)),
+  transcript: optional(base64(TRANSCRIPT_BYTES)),
+  resumed: optional((value) => typeof value === "boolean"),
 };
 
 /** `value`'s fields named in `checks`, each checked; throws naming the first that fails, never its value. */

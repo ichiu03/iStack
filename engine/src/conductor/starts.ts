@@ -30,7 +30,9 @@ const MOST_ASIDE = 4;
 /** A limit as what a start waits for, in plain words. */
 function waitFor(limit: Limit): StartWait {
   if ("slots" in limit) {
-    const going = limit.slots === 1 ? "1 run is going" : `${limit.slots} runs are going`;
+    const where = limit.cloud ? " in the cloud" : "";
+    const going =
+      limit.slots === 1 ? `1 run is going${where}` : `${limit.slots} runs are going${where}`;
     return { wait: "slot", why: `${going}, the most at once; it starts when one ends` };
   }
   const spent = `$${limit.spent.toFixed(2)} is spent today and the daily limit is $${limit.cap}`;
@@ -197,8 +199,9 @@ export class Starts {
   async #held(store: TicketStore, start: QueuedStart): Promise<boolean> {
     const { runner } = this.#deps;
     const { registryFile, settingsFile } = runner.deps;
-    const [limits, input] = await Promise.all([
+    const [limits, cloud, input] = await Promise.all([
       readRunLimits(registryFile),
+      runner.cloudRoom(),
       routingInput(registryFile, settingsFile, runner.agents),
     ]);
     const ticket = store.routedTicket(start.repo, start.number);
@@ -210,7 +213,7 @@ export class Starts {
       this.#waits(store, start, { wait: "ticket", why: waits.why });
       return true;
     }
-    const limit = limitReached(store, ticket.route.agent, limits, runner.now());
+    const limit = limitReached(store, ticket, { limits, cloud }, runner.now());
     if (limit) this.#waits(store, start, waitFor(limit));
     return limit !== null;
   }

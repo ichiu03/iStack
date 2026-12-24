@@ -104,6 +104,8 @@ handle("auto-merge:get", async () => keepAutoMerge(await engine.getAutoMerge(awa
 handle("auto-merge:set", async (on: Voice) =>
   keepAutoMerge(await engine.putAutoMerge(await url(), on)),
 );
+handle("cloud:get", async () => engine.getCloud(await url()));
+handle("cloud:set", async (on: Voice) => engine.putCloud(await url(), on));
 
 /** The last report of what the user missed that the window was given: its pull requests may open. */
 let report: CatchUp | null = null;

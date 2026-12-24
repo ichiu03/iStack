@@ -91,12 +91,13 @@ export async function launch(
   const issue = await fetchIssue(forRepo(deps.gh, repo), repo, number);
   store.upsert(issue.facts, runner.now());
   store.setBody(repo, number, issue.body);
-  const [input, limits, owner, login, { names }] = await Promise.all([
+  const [input, limits, owner, login, { names }, cloud] = await Promise.all([
     routingInput(deps.registryFile, deps.settingsFile, runner.agents),
     readRunLimits(deps.registryFile),
     runner.owner(),
     runner.login(),
     readNames(deps.settingsFile),
+    runner.cloudRoom(),
   ]);
   const trusted = [repo.split("/")[0] as string, ...(login ? [login] : [])];
   const bodyHash = bodyFacts(issue.body).hash;
@@ -106,7 +107,7 @@ export async function launch(
   await askAwaited(store, deps.gh, key, asking);
   if (signal?.aborted) return null;
   const { author } = issue;
-  const run = { input, limits, places, owner, author, trusted, bodyHash, pr, start, names };
+  const run = { input, limits, places, owner, author, trusted, bodyHash, pr, start, names, cloud };
   const claim = claimRun(store, key, run, runner.now());
   if ("back" in claim) {
     throw new Refusal(409, `ticket ${repo}#${number} ${WENT[claim.to]}: ${claim.back}`);

@@ -293,6 +293,18 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     draw();
   }
 
+  async function readCloud(): Promise<void> {
+    const was = state.cloud;
+    try {
+      const now = await bridge.getCloud();
+      if (state.saving || state.cloud !== was) return; // saved meanwhile
+      state.cloud = now;
+      draw();
+    } catch {
+      // What they show stays, and they ask again as they open.
+    }
+  }
+
   async function readResults(): Promise<void> {
     const { window } = state.results;
     const keep = (more: Partial<State["results"]>) => {
@@ -475,8 +487,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   // --- Panels and settings
 
+  const readSwitches = () => Promise.all([readAutoMerge(), readCloud()]);
+
   const OPENED: Record<Panel, () => unknown> = {
-    ...{ alfred: () => {}, settings: readAutoMerge, results: readResults, log: readLog },
+    ...{ alfred: () => {}, settings: readSwitches, results: readResults, log: readLog },
     report: report.opened,
   };
 
@@ -564,25 +578,36 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     });
   }
 
-  function toggle(id: string): Promise<void> {
-    if (id === "voice") {
-      const next: Voice = state.voice === "on" ? "off" : "on";
-      return save(
-        () => bridge.setVoice(next),
+  const other = (now: Voice | "unset" | undefined): Voice => (now === "on" ? "off" : "on");
+
+  /** The switches that aren't an agent's, by their ids. */
+  const SWITCHES: Record<string, () => Promise<void>> = {
+    voice: () =>
+      save(
+        () => bridge.setVoice(other(state.voice ?? undefined)),
         ({ voice }) => {
           state.voice = voice;
         },
-      );
-    }
-    if (id === "auto_merge") {
-      const next: Voice = state.autoMerge?.auto_merge === "on" ? "off" : "on";
-      return save(
-        () => bridge.setAutoMerge(next),
+      ),
+    auto_merge: () =>
+      save(
+        () => bridge.setAutoMerge(other(state.autoMerge?.auto_merge)),
         (saved) => {
           state.autoMerge = saved;
         },
-      );
-    }
+      ),
+    cloud: () =>
+      save(
+        () => bridge.setCloud(other(state.cloud?.cloud)),
+        (saved) => {
+          state.cloud = saved;
+        },
+      ),
+  };
+
+  function toggle(id: string): Promise<void> {
+    const own = Object.hasOwn(SWITCHES, id) && SWITCHES[id];
+    if (own) return own();
     const on = state.agents.find((agent) => agent.name === id)?.enabled;
     return save(
       () => bridge.setAgent(id, !on),
@@ -750,6 +775,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       load(bridge.getNames(), (saved) => {
         state.names = saved;
       }),
+      readCloud(),
     ]);
   }
 

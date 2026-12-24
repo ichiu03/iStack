@@ -51,6 +51,14 @@ on:
       brief:
         description: The agent's brief
         required: true
+      minutes:
+        description: How long the agent may work, in minutes
+      look:
+        description: '"yes" for a last look, which may change nothing'
+      parcel:
+        description: The git blob with what is too long for an input, encrypted (cloud-parcel.ts)
+      parcel_key:
+        description: The key that blob is encrypted with
   # The proof, before then: a request in the PR's description starts one (requestComment in
   # engine/src/conductor/cloud-result.ts), and editing the description starts another. Without a
   # request the job does nothing.
@@ -72,7 +80,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 210
     # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,16 +91,22 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: ./.github/actions/cloud-machine
-      # `exec`, so GitHub's cancel signals the script itself, not a shell around it. Shorter than
-      # the job's own time limit, so a run out of time still has its saved work uploaded.
+      # `exec`, so GitHub's cancel signals the script itself, not a shell around it. The script stops
+      # the agent at the request's own `minutes`. This is longer than the most a ticket may take
+      # (`budgets:` in .istack/agents.yaml, times hard_multiplier), and shorter than the job's own
+      # limit, so a run out of time still has its saved work uploaded.
       - name: Run the agent
-        timeout-minutes: 30
+        timeout-minutes: 200
         run: exec /opt/istack/bin/node engine/src/conductor/cloud-job.ts test-support/pretend-cloud-claude.ts
         env:
           CLOUD_JOB_USER: agent
           CLOUD_JOB_HOME: /home/agent
           CLOUD_JOB_REPO: ${{ github.server_url }}/${{ github.repository }}
           CLOUD_JOB_OUT: ${{ runner.temp }}/cloud-run
+          # The job's own token may only read the repo. The script asks GitHub for the parcel with
+          # it, and never hands it on: the agent gets no login to GitHub.
+          CLOUD_JOB_PARCELS: ${{ github.api_url }}/repos/${{ github.repository }}/git/blobs
+          CLOUD_JOB_TOKEN: ${{ github.token }}
       # Also after a cancel, which is how a stopped run's saved work gets out. Not zipped, so the
       # artifact is the file itself, named for the run's attempt.
       - name: Hand back the sealed work
@@ -118,7 +132,7 @@ jobs:
   #     github.triggering_actor == github.repository_owner
   #   environment: istack-agents
   #   runs-on: ubuntu-latest
-  #   timeout-minutes: 40
+  #   timeout-minutes: 210
   #   steps:
   #     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
   #       with:
@@ -130,7 +144,7 @@ jobs:
   #       with:
   #         claude: "true"
   #     - name: Run the agent
-  #       timeout-minutes: 30
+  #       timeout-minutes: 200
   #       run: exec /opt/istack/bin/node engine/src/conductor/cloud-job.ts /opt/istack/bin/claude
   #       env:
   #         CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -138,6 +152,8 @@ jobs:
   #         CLOUD_JOB_HOME: /home/agent
   #         CLOUD_JOB_REPO: ${{ github.server_url }}/${{ github.repository }}
   #         CLOUD_JOB_OUT: ${{ runner.temp }}/cloud-run
+  #         CLOUD_JOB_PARCELS: ${{ github.api_url }}/repos/${{ github.repository }}/git/blobs
+  #         CLOUD_JOB_TOKEN: ${{ github.token }}
   #     - name: Hand back the sealed work
   #       if: always()
   #       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

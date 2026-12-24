@@ -140,6 +140,7 @@ export const approve = (
     store.approveBody(key.repo, key.number);
     store.setState(key.repo, key.number, "approved", now);
     store.keepYes(key);
+    store.allowCloud(key); // a new yes asks GitHub again
     if (start) store.queueStart({ ...key, id: randomUUID(), due_at: at });
   });
   return start ? { ...approved, start: { state: "undo", at, why: null } } : approved;

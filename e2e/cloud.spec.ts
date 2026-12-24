@@ -1,0 +1,110 @@
+// The window with the cloud switched on: a card says "Cloud" or "Mac" and where its run is, in every
+// look, and a ticket GitHub won't run says once that it runs here after all.
+import { rm, writeFile } from "node:fs/promises";
+import { cloudGhBin } from "../test-support/cloud-gh-cli.ts";
+import { busyFile, type CloudHub, hubRuns } from "../test-support/cloud-github.ts";
+import { DOCS_TICKET, type RunIssue } from "../test-support/worker-fake.ts";
+import { FITS, legible, misfits } from "./checks.ts";
+import { BODY, expect, IDS, LOOKS, REPO, type Shown, test } from "./window.ts";
+
+/** The cloud is asked every 15 seconds where a run is, and a slow machine is given twice that. */
+const SOON = { timeout: 60_000 };
+const ticket = (number: number, title: string, waits: string): RunIssue => ({
+  ...{ number, title, labels: DOCS_TICKET, state: "OPEN", createdAt: "2026-12-01T00:00:00Z" },
+  body: `${BODY}\n### Waits for\n${waits}\n`,
+});
+const ISSUES = [
+  ticket(21, "Say what the app does", "none"),
+  ticket(22, "Sign the app", "needs the Mac: Xcode"),
+];
+
+const hubOf = (s: Shown): CloudHub => ({
+  ...{ dir: s.file("hub"), origin: s.w.origin, agent: s.file("cloud-agent") },
+});
+
+/** An agent that works until the test lets it go, then asks for its PR. */
+async function pretend(s: Shown): Promise<void> {
+  await cloudGhBin(s.w.bin, hubOf(s));
+  const script = `#!/bin/sh
+cat > /dev/null
+while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && box=$2; shift; done
+echo Said > said.md
+git add . && git -c user.name=w -c user.email=w@example.com commit -qm 'Say it'
+while [ ! -e '${s.file("go")}' ]; do sleep 0.2; done
+echo 'Say what the app does' > "$box/pr-title.txt"
+echo 'It says it.' > "$box/pr-body.md"
+echo '{"type":"result","subtype":"success","is_error":false}'
+`;
+  await writeFile(s.file("cloud-agent"), script, { mode: 0o755 });
+  await s.w.plan({ 21: ["held-pr"], 22: ["held-pr"] });
+}
+
+const place = (s: Shown, category: string, n: number) =>
+  s.cardIn(category, n).locator(`[data-testid="${IDS.cardPlace}"]`);
+
+async function approve(s: Shown, number: number): Promise<void> {
+  await s.select(number);
+  await s.action("approve").click();
+  await expect(s.by(IDS.note)).toContainText("Approved");
+}
+
+for (const look of LOOKS) {
+  test(`${look}: a card says where its run is, from GitHub's queue to its pull request`, async ({
+    open,
+  }) => {
+    test.setTimeout(240_000);
+    const s = await open({ look, issues: ISSUES, reviews: false, before: pretend });
+    await s.page.emulateMedia({ reducedMotion: "reduce" });
+    await writeFile(busyFile(hubOf(s)), "");
+
+    await s.by(IDS.openSettings).click();
+    const cloud = s.option(IDS.toggle, "cloud");
+    await expect(cloud).toHaveAttribute("aria-checked", "false");
+    await expect(s.panel("settings")).toContainText("Every ticket runs on this Mac");
+    await cloud.click();
+    await expect(cloud).toHaveAttribute("aria-checked", "true");
+    await expect(s.panel("settings")).toContainText("Up to 5 tickets at once on GitHub's machines");
+    await s.shoot("cloud-setting");
+    await s.page.keyboard.press("Escape");
+
+    await approve(s, 22);
+    await approve(s, 21);
+    await expect(place(s, "working", 22)).toHaveText("Mac", SOON);
+    await expect(place(s, "working", 21)).toHaveText("Cloud", SOON);
+    await expect(s.cardIn("working", 21)).toContainText("Waiting for GitHub");
+    await expect(s.by(IDS.place)).toHaveText("In the cloud, on GitHub's machines");
+    await expect(s.by(IDS.spent)).toContainText("counts as $15.00, its whole budget");
+    expect(await misfits(s.page)).toEqual(FITS);
+    await legible(s.page, "cloud-waiting");
+    await s.shoot("cloud-waiting");
+
+    await rm(busyFile(hubOf(s)));
+    await expect(s.cardIn("working", 21)).toContainText("Running on GitHub", SOON);
+    await s.shoot("cloud-running");
+
+    await writeFile(s.file("go"), "");
+    await expect(s.cardIn("working", 21)).toContainText("In review", SOON);
+    await expect(place(s, "working", 21)).toHaveText("Cloud");
+    await s.shoot("cloud-finished");
+    expect(hubRuns(hubOf(s))).toHaveLength(1);
+  });
+
+  test(`${look}: a ticket GitHub won't run says that it runs on the Mac, and why`, async ({
+    open,
+  }) => {
+    test.setTimeout(120_000);
+    const before = async (s: Shown) => {
+      await pretend(s);
+      await writeFile(s.file("hub/off"), "");
+      await writeFile(s.file("settings"), `look=${look}\ncloud=on\n`);
+    };
+    const s = await open({ look, issues: ISSUES, reviews: false, before });
+    await approve(s, 21);
+    await expect(place(s, "working", 21)).toHaveText("Mac", SOON);
+    await expect(s.by(IDS.place)).toHaveText(
+      "On this Mac, because GitHub started no run: it has no such workflow or run, or none this login may use.",
+    );
+    await s.shoot("cloud-refused");
+    expect(s.store((store) => store.attempts(REPO, 21))).toHaveLength(1);
+  });
+}

@@ -1,0 +1,151 @@
+// GitHub's machines, pretended: the `gh api` calls a cloud run makes (cloud-run.ts, cloud-parcel.ts),
+// answered from a folder, so any process can ask, a second engine too. A run it is asked for really
+// happens: the real job (cloud-job.ts) on a local repo, with the agent the test gives, in a process of
+// its own (cloud-github-job.ts), as GitHub's outlives an engine. Nothing here touches the network.
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import type { Gh } from "../engine/src/gh.ts";
+
+const root = join(import.meta.dirname, "..");
+const WORKFLOW = join(root, ".github", "workflows", "cloud-run.yml");
+
+/** Where the pretend GitHub keeps all of it. */
+export interface CloudHub {
+  /** A folder of its own, which must be there. */
+  dir: string;
+  /** The repo the job clones. */
+  origin: string;
+  /** The agent's program. */
+  agent: string;
+}
+
+export interface HubRun {
+  id: number;
+  display_title: string;
+  status: "queued" | "in_progress" | "completed";
+  conclusion: string | null;
+  inputs: Record<string, string>;
+}
+
+const runFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.json`);
+/** What the run hands back, once it has. */
+export const sealedFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.sealed`);
+export const cancelFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.cancel`);
+/** All GitHub shows anyone of a run: its log. */
+export const logFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.log`);
+/** While it is there, no run gets a machine. */
+export const busyFile = ({ dir }: CloudHub) => join(dir, "busy");
+
+export function writeRun(hub: CloudHub, run: HubRun): void {
+  const file = runFile(hub, run.id);
+  writeFileSync(`${file}.new`, JSON.stringify(run));
+  renameSync(`${file}.new`, file); // never half-written to a reader
+}
+
+/** Every run asked for, the newest first, as GitHub lists them. */
+export function hubRuns(hub: CloudHub): HubRun[] {
+  return readdirSync(hub.dir)
+    .filter((name) => /^run-\d+\.json$/.test(name))
+    .map((name) => JSON.parse(readFileSync(join(hub.dir, name), "utf8")) as HubRun)
+    .toSorted((a, b) => b.id - a.id);
+}
+
+const refused = (status: string) =>
+  Object.assign(new Error(`Command failed: gh api\ngh: ${status}`), { stderr: `gh: ${status}` });
+
+/** The inputs the real workflow takes: GitHub refuses any other. */
+const INPUTS = new Set(
+  [...readFileSync(WORKFLOW, "utf8").matchAll(/^ {6}(\w+):$/gm)].map(([, name]) => name),
+);
+
+const fieldsOf = (args: string[]) =>
+  args.flatMap((arg, i) => {
+    if (!["-f", "-F"].includes(args[i - 1] ?? "")) return [];
+    const at = arg.indexOf("=");
+    return [[arg.slice(0, at), arg.slice(at + 1)] as [string, string]];
+  });
+
+function dispatch(hub: CloudHub, args: string[]): string {
+  const fields = fieldsOf(args);
+  const inputs = Object.fromEntries(
+    fields.flatMap(([name, value]) => {
+      const input = /^inputs\[(\w+)\]$/.exec(name)?.[1];
+      return input ? [[input, value]] : [];
+    }),
+  );
+  const odd = Object.keys(inputs).some((name) => !INPUTS.has(name));
+  if (odd || JSON.stringify(inputs).length > 65_535) throw refused("Unprocessable (HTTP 422)");
+  if (Object.fromEntries(fields).ref !== "main") throw refused("No ref found (HTTP 422)");
+  const id = 1000 + hubRuns(hub).length + 1;
+  const title = `Cloud run ${inputs.request_id}`;
+  writeRun(hub, { id, display_title: title, status: "queued", conclusion: null, inputs });
+  const job = join(import.meta.dirname, "cloud-github-job.ts");
+  const options = { detached: true, stdio: "ignore" } as const;
+  spawn(process.execPath, [job, JSON.stringify(hub), String(id)], options).unref();
+  return JSON.stringify({ workflow_run_id: id });
+}
+
+function keepBlob(hub: CloudHub, args: string[]): string {
+  const body = readFileSync(args[args.indexOf("--input") + 1] as string, "utf8");
+  const bytes = Buffer.from(JSON.parse(body).content, "base64");
+  const sha = createHash("sha1").update(bytes).digest("hex");
+  mkdirSync(join(hub.dir, "blobs"), { recursive: true });
+  writeFileSync(join(hub.dir, "blobs", sha), bytes);
+  return `${sha}\n`;
+}
+
+const artifacts = (hub: CloudHub, id: number) => {
+  const file = sealedFile(hub, id);
+  if (!existsSync(file)) return { artifacts: [] };
+  const size_in_bytes = readFileSync(file).length;
+  return { artifacts: [{ id, name: "cloud-run-1.sealed", expired: false, size_in_bytes }] };
+};
+
+const shown = (run: HubRun) => ({
+  ...run,
+  inputs: undefined,
+  path: ".github/workflows/cloud-run.yml",
+  run_attempt: 1,
+});
+
+/** What GitHub answers of one run, by the rest of its path. */
+function aboutRun(hub: CloudHub, id: number, what: string): string {
+  const run = hubRuns(hub).find((one) => one.id === id);
+  if (!run) throw refused("Not Found (HTTP 404)");
+  if (what === "/artifacts") return JSON.stringify(artifacts(hub, id));
+  if (what !== "/cancel") return JSON.stringify(shown(run));
+  if (run.status === "completed") throw refused("Cannot cancel (HTTP 409)");
+  writeFileSync(cancelFile(hub, id), "");
+  return "";
+}
+
+/** What GitHub answers to a call of `path`, which is under the repo's own. */
+function answer(hub: CloudHub, path: string, args: string[]): string {
+  if (path === "git/blobs") return keepBlob(hub, args);
+  if (path.endsWith("/dispatches")) return dispatch(hub, args);
+  if (path.endsWith("cloud-run.yml/runs")) {
+    return JSON.stringify({ workflow_runs: hubRuns(hub).map(shown) });
+  }
+  const [, kind, id, what = ""] = /^actions\/(runs|artifacts)\/(\d+)(\/\w+)?$/.exec(path) ?? [];
+  if (kind === "artifacts") return readFileSync(sealedFile(hub, Number(id)), "utf8");
+  return aboutRun(hub, Number(id), what);
+}
+
+const OURS = /^repos\/[^/]+\/[^/]+\/(actions\/[^?]*|git\/blobs)/;
+
+/** `gh` with those calls answered here, and every other by `rest`. */
+export function cloudGithub(hub: CloudHub, rest: Gh): Gh {
+  return async (args, signal) => {
+    const path = args.map((arg) => OURS.exec(arg)?.[1]).find(Boolean);
+    return args[0] === "api" && path ? answer(hub, path, args) : rest(args, signal);
+  };
+}

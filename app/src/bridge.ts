@@ -6,6 +6,7 @@ import type {
   AutoMergeSetting,
   Board,
   CatchUpAnswer,
+  CloudSetting,
   Effort,
   EvidencePage,
   Look,
@@ -42,6 +43,8 @@ export interface IstackBridge extends AlfredBridge {
   setNames(names: string[]): Promise<NamesSetting>;
   getAutoMerge(): Promise<AutoMergeSetting>;
   setAutoMerge(on: Voice): Promise<AutoMergeSetting>;
+  getCloud(): Promise<CloudSetting>;
+  setCloud(on: Voice): Promise<CloudSetting>;
   /** The last report of what the user missed. */
   catchUp(): Promise<CatchUpAnswer>;
   /** Makes a new one, which can take half a minute. The one as the app quits is main's to ask for. */
@@ -99,6 +102,8 @@ export type Channel =
   | "names:set"
   | "auto-merge:get"
   | "auto-merge:set"
+  | "cloud:get"
+  | "cloud:set"
   | "catch-up:get"
   | "catch-up:make"
   | "catch-up:seen"

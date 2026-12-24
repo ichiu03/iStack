@@ -35,6 +35,16 @@ export interface LookSetting {
   look: Look;
 }
 
+/**
+ * Whether tickets run on GitHub's machines, unless they say that they need the Mac. Off unless a valid
+ * `on` is saved: it needs the repo's cloud workflow switched on too (.github/workflows/cloud-run.yml).
+ */
+export interface CloudSetting {
+  cloud: Voice;
+  /** The most runs there at once: `cloud_at_once` in the settings file. The Mac's have their own. */
+  at_once: number;
+}
+
 /** Whether the engine merges by itself a PR that passed everything. Off when nothing valid is saved. */
 export interface AutoMergeSetting {
   auto_merge: Voice;
@@ -402,6 +412,8 @@ export interface LastTry {
   /** Its `ticket_problem` was about the issue as it was: the issue has changed since; else left out. */
   changed?: true;
   usd: number;
+  /** Where it was, when it ran in the cloud; else left out. */
+  cloud?: CloudRunView;
   /** The run's log file, as Attempt has it. */
   log: string;
 }
@@ -587,6 +599,19 @@ export function plainName(id: string): string {
 /** A model id as the window says it: "claude-opus-5-5" is "Opus 5.5"; any other id in words. */
 export const modelName = (id: string): string => plainName(id.replace(/^claude-(?=[a-z])/, ""));
 
+/** Where a run on GitHub's machines is: waiting for one of them, running, or finished. */
+export type CloudState = "waiting" | "running" | "finished";
+
+/** A run in the cloud, on GitHub's machines. */
+export interface CloudRunView {
+  state: CloudState;
+  /**
+   * What its conversation says it cost, once it is finished: only an estimate, since its agent could
+   * have written it. The daily limit counts the run's whole budget instead (`attempt.usd`).
+   */
+  about_usd: number | null;
+}
+
 /** A run as the window shows it, for a ticket running or in review; RunView has the raw names. */
 export interface BoardRun extends Pick<RunView, "attempt" | "log_tail" | "review" | "review_wait"> {
   /**
@@ -604,6 +629,8 @@ export interface BoardRun extends Pick<RunView, "attempt" | "log_tail" | "review
    * ticket with no `review` is one nobody reviewed, and its CI may have failed.
    */
   ci: CiFinished | null;
+  /** Left out for a run on the Mac. */
+  cloud?: CloudRunView;
 }
 
 /** A run or a review by its agent's name, for people. */
@@ -620,6 +647,8 @@ export interface AgentTag {
 export interface BoardTicket extends RoutedTicket {
   category: Category;
   brief: TicketBrief;
+  /** Why it runs on the Mac though it would have run in the cloud, in plain words; else left out. */
+  not_cloud?: string;
   /** The route's model in plain words ("Opus 5.5"); null for a ticket with none. */
   model: string | null;
   /** The route's reason with plain names: for `needs_user`, why it stopped. */
@@ -904,6 +933,8 @@ export interface AlfredCancel {
  * - GET agents: AgentSwitches. PUT `${agents}/<name>` {enabled: boolean}: AgentSwitches; 404
  *   for a name not in the registry
  * - GET look: LookSetting. PUT look {look}: LookSetting
+ * - GET cloud: CloudSetting. PUT cloud {cloud: "on" | "off"}: CloudSetting. It holds for runs that start
+ *   from then on
  * - GET autoMerge: AutoMergeSetting. PUT autoMerge {auto_merge: "on" | "off"}: AutoMergeSetting. Once
  *   turning it off has answered, no merge starts; one already with GitHub still ends
  * - GET catchUp: CatchUpAnswer, the last report made, also after a restart. POST catchUp {reason?}:
@@ -988,6 +1019,7 @@ export const ROUTES = {
   agents: "/settings/agents",
   look: "/settings/look",
   autoMerge: "/settings/auto-merge",
+  cloud: "/settings/cloud",
   catchUp: "/catch-up",
   catchUpSeen: "/catch-up/seen",
   names: "/settings/names",
