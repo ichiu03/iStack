@@ -30,6 +30,7 @@ describe("the required check", () => {
   });
 
   it("fails unless each of them succeeded", () => {
+    expect(text).not.toContain("continue-on-error"); // with it a job that failed counts as passed
     const [, ...asked] = check.split(/^ {6}- name: /m);
     const results = asked.map((step) => step.match(/needs\.([a-z]+)\.result/)?.[1]);
     expect(results).toEqual(["windows", "units", "code"]);
@@ -45,7 +46,8 @@ describe("the done check", () => {
     for (const command of ["pnpm e2e", "pnpm test"]) expect(running(command)).toEqual(["check"]);
   });
 
-  it("finds lint and the duplicate check", () => {
+  it("finds the unit tests, lint and the duplicate check", () => {
+    expect(running("pnpm test")).toEqual(["check"]);
     for (const command of ["pnpm lint", "pnpm dupes"]) {
       expect(running(command)).toEqual(["code"]);
     }
@@ -53,9 +55,9 @@ describe("the done check", () => {
 });
 
 it.each([
-  ["windows", "pnpm e2e"],
-  ["units", "pnpm test"],
-])("every part of the tests in %s has a machine", (name, command) => {
+  ["window", "windows", "pnpm e2e"],
+  ["unit", "units", "pnpm test"],
+])("every part of the %s tests has a machine", (_kind, name, command) => {
   const job = jobs.get(name) ?? "";
   const parts = job.match(/part: \[(.+)\]/)?.[1]?.split(", ") ?? [];
   expect(parts).toEqual(parts.map((_, i) => String(i + 1)));
