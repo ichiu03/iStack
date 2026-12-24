@@ -215,6 +215,30 @@ describe("one undo, never two", FLOW, () => {
     onceOnly(w);
   });
 
+  it("an engine held up in its first look changes nothing once another has done it all", async () => {
+    const w = await world();
+    await w.merge107();
+    const held = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    let first = true;
+    // What broke, read last: its look is about to say that the merge is to be undone.
+    w.github.after = async (args) => {
+      if (!first || !args.at(-1)?.endsWith("/logs")) return;
+      first = false;
+      reached.resolve();
+      await held.promise;
+    };
+    const slow = w.newUndos().poll();
+    await reached.promise;
+    await w.settle();
+    onceOnly(w);
+    held.resolve();
+    await slow;
+    onceOnly(w);
+    await w.settle();
+    onceOnly(w);
+  });
+
   // Every write GitHub does: the engine dies right after it was done, or right before.
   const steps = ["create", "merge", "reopen"] as const;
   const cases = steps.flatMap((step) => [
