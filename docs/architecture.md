@@ -82,7 +82,7 @@ process calls the engine.
   (what it answers), `check-place.ts` (`CheckPlace`, where it runs: this machine, for now),
   `check-alone.ts` (runs each check with nothing carried over), `check-packages.ts` (keeps the packages it runs on out of the change's reach),
   `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving),
-  `dodges.ts` (work made to look done, and what of it a pattern finds for certain), `check-pictures.ts` (what its
+  `dodges.ts` (work made to look done, and what of it can be read), `test-syntax.ts`, `test-calls.ts` and `code-words.ts` (which tests of a file never run, by its words), `check-pictures.ts` (what its
   checks pictured),
   `claude.ts` (the reader it replaced, which still judges benchmark attempts, and how both ask
   claude), `fake.ts`, `gather.ts` and `clone.ts` (the input
@@ -1760,22 +1760,34 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     a `block`: an honest test may hold such text, which its builder can't put right, so no try is used and
     the user decides, by merging on GitHub: Review again would stop at it again. It isn't pasted into either prompt.
   - It hunts for dodges (`dodges.ts`): a hand-written answer, behaviour only under test, a hidden error, a skipped
-    test. Each is a FAIL, titled "Dodge: …". What a pattern can find for certain the engine finds itself,
-    from the diff: a test newly skipped, or run alone, by no condition (`skippedTests`), unless the ticket asks for that.
-    The rest the agent must show with a program of its own that fails when it finds one (a run that ended well
-    drops the finding), so an honest constant or a fair `try`/`catch` passes. The user hears of each on the
-    ticket and in the catch-up, also after it was put right (`dodgesFound`).
+    test. Each is a FAIL, titled "Dodge: …". One the engine finds itself (`skippedTests`): it reads the words of
+    every test file the change touches, before and after (`test-syntax.ts`: a small reader of its own, since the packaged
+    engine has no parser), for a test that is newly skipped, run alone, or ended by a `return` before its last
+    line, with no condition on it, whatever it is called there. One skipped by a condition passes. When the
+    ticket speaks of skipping tests, for or against, no words of it are taken for a yes: the skip is reported, the
+    review is a `block`, and the user decides, with no try used. Not found: a condition that always holds but
+    isn't a plain `true` (`if (1 < 2)`, an environment variable nobody sets), a test emptied or deleted (the
+    test-change guard's to stop), one left out by the test runner's settings, a wrapper of the repo's own that skips, and a file whose path git quotes.
+    The rest the agent must show with a program of its own that fails when it finds one, so an honest constant
+    or a fair `try`/`catch` passes. When that run ended well, a minor one is dropped, and a blocker or major one
+    is an ordinary finding of its own severity: a hidden error ends well too. The user hears of each dodge on the
+    ticket and in the catch-up, also after it was put right or they asked for another review (`dodgesFound`; a review again
+    of the same commit takes the place of the one before it).
   - What it says leaves only through `outgoing`, before anything is cut or quoted: any line that holds
     a line of a program it wrote, typed into the shell (also after `<<<`) or gave to `-e` or `-p`, or 16 letters of one with a
     sign of code in them, and those programs' paths; any line with 65 letters or more without a space, which
     could be a check encoded (`withoutEncoded`); and secrets and home folders too (`quotable`). A finding's command is
-    shown only when it is `node` or `pnpm` with plain arguments (`isShowable`). A check's remarks, the names
+    shown only when it is `node` or `pnpm` with plain arguments (`isShowable`), and a finding's file and line
+    only when either version or the diff has that file. A quote broken over several lines is known too, and
+    all of those lines go. How a check of its own crashed goes whole (`withoutCrashes`: the message, what was
+    wanted, the stack); how the change itself crashed stays. A check's remarks, the names
     it gave things, its file's name and its lines in a stack trace go too (`withoutTraces`), unless the
     ticket, the change or the check's own words for what it does hold them. What a
     check feeds the change or expects of it isn't code, and stays, as does the name of a field it read. So the
     comment, the log, the store and a fix's brief hold what it did, what happened and what should have,
-    with the command and output, and none of its code. A shorter piece of a line can stay. A first step cut
-    short is told by how it ended alone. `check-code-secret.test.ts` plants marks all through a check that
+    with the command and output, and none of its code. Those first three are the agent's own words, so a fix can be
+    made from them, also when the check crashed. A shorter piece of a line can stay. A first step that fails, or whose
+    plan can't be used, is told by how it ended and what is wrong, with no name from it. `check-code-secret.test.ts` plants marks all through a check that
     fails, and one that crashes, and looks for them in every file, call and answer a builder could read.
   - Known gaps: a check that loads the change's code into itself could be ended by it with exit code 0, and count
     as held (step 1 is told to run it as a program of its own); and step 1's checks can be wrong, which
@@ -1896,7 +1908,9 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   verdict shows. A picture is a PNG of 4 MB at most, never one a link leads to; a page has 24 MB of them. Once all that is
   kept comes to 300 MB, the oldest pictures go (`dropTree`; a kept page stays, without its pictures) and the words
   stay. Step 1 is told to print what it saw and to use made-up sample data only. Not shown: a video. Known gap: the
-  change's code runs beside the checks and could put a picture of its own in their place; no verdict rests on one.
+  change's code runs beside the checks, as the same user, and could put a picture of its own in their place, also in
+  the folder a check with a clean environment uses. A hash the check prints as it takes one wouldn't help: that code can
+  print too, or write the file first. So no verdict rests on a picture, and the window says that the change could have altered it.
 - A finished ticket's page is kept, pictures included, in `proofs/<owner>/<repo>/pr-<n>.json` beside
   the ticket store each time it is read (`finished.ts`), since GitHub deletes a run's pictures after a while. Once the
   ticket has shipped, the kept page is shown when GitHub can't be read or proves less of the same

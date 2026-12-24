@@ -14,6 +14,7 @@ import { type AttemptRow, appendRow, SCHEMA_VERSION } from "../ledger/ledger.ts"
 import type { PriceTable } from "../ledger/prices.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
+import { proofsFolder } from "../try/kept-pictures.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, readPlan } from "./agent-words.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
@@ -363,6 +364,7 @@ export class Runner {
         deps.ledgerFile,
         deps.settingsFile,
         join(dirname(store), "checks"), // the fresh agent's checks, which no builder may see
+        proofsFolder({ ticketsFile: store }), // nor what they pictured
         this.conversations.folder,
         this.#cloudFolder,
       ],

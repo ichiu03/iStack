@@ -4,7 +4,9 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ADA,
   both,
+  checked,
   checkRun,
   checkWorld,
   PASS,
@@ -16,7 +18,7 @@ import type { CheckerScript } from "../../test-support/fake-checker.ts";
 import { freshAgentWorld, PRIVATE } from "../../test-support/fresh-agent-world.ts";
 import type { MergeWorld } from "../../test-support/merge-world.ts";
 import { fixClaude, PR_BODY } from "../../test-support/review-world.ts";
-import type { CheckPlan } from "../src/review/check-answer.ts";
+import type { CheckAnswer, CheckPlan } from "../src/review/check-answer.ts";
 import type { OpenPlace } from "../src/review/check-place.ts";
 import { freshAgent } from "../src/review/fresh-agent.ts";
 import { withoutTraces } from "../src/review/own-checks.ts";
@@ -31,10 +33,11 @@ afterEach(async () => {
 });
 
 /** What is planted; every part of the check holds one. */
-const MARK = /quartz|zebra/i;
+const MARK = /quartz|zebra|okapi|quokka/i;
 const FILE = "zebraQuartz.mjs";
 /** Its check, which prints its own insides when the page is wrong, and stops there or crashes. */
-const check = (end: string) => `import { spawnSync } from "node:child_process";
+const check = (end: string) => `import assert from "node:assert";
+import { spawnSync } from "node:child_process";
 // quartz: looks whether the page tells what it is for
 /* zebra: and whether it says so in plain words */
 class QuartzError extends Error {}
@@ -58,13 +61,36 @@ const plan = (end: string): CheckPlan => ({
 });
 
 /** What Node prints of a check that throws, as an agent copies it. */
-const CRASH = `file://$GIVEN/checks/${FILE}:8
+const CRASH = `file://$GIVEN/checks/${FILE}:9
   if (!zebraText.includes("what it is for")) ${CRASHES}
                                              ^
 
 QuartzError: the page never says what it is for
-    at quartzLooksAt (file://$GIVEN/checks/${FILE}:8:52)
-    at file://$GIVEN/checks/${FILE}:10:1`;
+    at quartzLooksAt (file://$GIVEN/checks/${FILE}:9:52)
+    at file://$GIVEN/checks/${FILE}:11:1`;
+/** Ways a check's own crash prints what it wanted, or what it calls things, and what is copied of that. */
+const OTHERS: [string, string, string][] = [
+  [
+    "crashes by node:assert",
+    'assert.strictEqual(zebraText.trim(), "It says: Quokka-77!");',
+    "  actual: 'The page.',\n  expected: 'It says: Quokka-77!',\n  operator: 'strictEqual'",
+  ],
+  ["crashes by node:assert, copied in part", 'assert.equal(1, "Quokka-77!");', "'Quokka-77!'"],
+  ["crashes on a name", "okapi();", "ReferenceError: okapi is not defined"],
+  ["crashes on what is none", "zebraText.okapi();", "okapi is not a function"],
+  [
+    "tells an error it caught",
+    'try { assert.equal(1, "Quokka-77!"); } catch (error) { console.log(error); process.exit(1); }',
+    "expected: 'Quokka-77!'",
+  ],
+];
+/** Its first lines, broken so that none is long enough to know by itself. */
+const BROKEN =
+  check("0")
+    .slice(30, 170)
+    .replace(/\s+/g, " ")
+    .match(/.{1,7}/g)
+    ?.join("\n") ?? "";
 
 /** An agent that finds the page wrong, and tells it with all it can of its check. */
 const tells = (end: string, output: string): CheckerScript => ({
@@ -80,7 +106,7 @@ const tells = (end: string, output: string): CheckerScript => ({
     ],
     findings: [
       problem({
-        ...{ file: "page-1.md", severity: "blocker", title: "The page says too little" },
+        ...{ file: FILE, line: 1, severity: "blocker", title: "The page says too little" },
         did: `Opened the page.\nquartzLooksAt in ${FILE} read it.`,
         happened: "It never says what it is for.\nzebra: and whether it says so in plain words",
         expected: "It says what it is for.\nThen quartzLooksAt wouldn't have thrown.",
@@ -110,9 +136,10 @@ describe("after a FAIL, with marks planted all through the check", FLOW, () => {
       vi.spyOn(console, how).mockImplementation(() => {}),
     );
 
-  it.each([
+  it.each<[string, string, string]>([
     ["fails", STOPS, "The page holds: The page."],
     ["crashes", CRASHES, CRASH],
+    ...OTHERS,
   ])(
     "a check that %s leaves none in the pull request, the log, a comment, the fix brief or the ticket",
     async (_how, end, output) => {
@@ -152,12 +179,78 @@ describe("after a FAIL, with marks planted all through the check", FLOW, () => {
       };
       for (const [path, text] of await written(w.dir)) places[path.slice(w.dir.length)] = text;
       expect(Object.keys(places).some((name) => name.endsWith("conductor.db"))).toBe(true);
+      expect(w.github.comments[0]?.body).not.toContain("null");
       const found = Object.entries(places).flatMap(([place, text]) =>
         marked(text).map((line) => `${place}: ${line.slice(0, 200)}`),
       );
       expect(found).toEqual([]);
     },
   );
+
+  it("a check quoted in lines too short to know leaves none", async () => {
+    expect(BROKEN.split("\n").length).toBeGreaterThan(15);
+    const told = tells(STOPS, "The page holds: The page.");
+    const answer = told.answer as CheckAnswer;
+    const findings = answer.findings.map((one) => ({ ...one, happened: BROKEN }));
+    const given = { files: { "show.mjs": SHOW, "page-1.md": "The page.\n" } };
+    const { result } = await checked({ ...told, answer: { ...answer, findings } }, given);
+    expect(result.verdict).toBe("fix");
+    const said = result.findings[0]?.body.replace(/\s+/g, "") ?? "";
+    expect(said).toContain("Whathappened:");
+    expect(said).not.toMatch(/quartz|zebra|child_process|spawnSync|looks|importas/i);
+  });
+
+  it("a place in a check is told with no name of what was running there", async () => {
+    const at = `at okapi (file://$GIVEN/checks/${FILE}:9:52)`;
+    const told = tells(STOPS, "The page holds: The page.");
+    const answer = told.answer as CheckAnswer;
+    const findings = answer.findings.map((one) => ({
+      ...one,
+      happened: `It stopped ${at}, twice.`,
+    }));
+    const given = { files: { "show.mjs": SHOW, "page-1.md": "The page.\n" } };
+    const { result } = await checked({ ...told, answer: { ...answer, findings } }, given);
+    expect(result.findings[0]?.body).toContain("It stopped at (its own check), twice.");
+    expect(marked(JSON.stringify(result))).toEqual([]);
+  });
+
+  it("how the change itself crashed stays, for whoever fixes it", async () => {
+    const crash = "TypeError: okapi.greet is not a function";
+    const files = { "greet.mjs": 'const okapi = {};\nokapi.greet("Ada");\n' };
+    const shown = { command: ADA, output: crash };
+    const answer = { ...PASS, verdict: "FAIL" as const, findings: [problem({ shown })] };
+    const { result } = await checked({ answer }, { files });
+    expect(result.findings[0]).toMatchObject({ file: "greet.mjs", line: 1 });
+    expect(result.findings[0]?.body).toContain(crash);
+  });
+
+  it.each([
+    ["a check's name", { ...plan(STOPS), files: [] }],
+    ["the name of a file", { ...plan(STOPS), files: [...plan("").files, ...plan("").files] }],
+    ["a field it made up", { ...plan(STOPS), zebraPage: 1 }],
+  ])("a plan that can't be used is told with none of its names: %s", async (_what, bad) => {
+    const { result } = await checked({ plan: bad });
+    expect(result.verdict).toBe("error");
+    expect(result.summary).toMatch(/checks can't be used: \w/);
+    expect(marked(JSON.stringify(result))).toEqual([]);
+  });
+
+  it.each([
+    [`claude ended error_during_execution: ${check(STOPS)}`, "claude ended error_during_execution"],
+    [`claude exited 1: at quartzLooksAt / ${FILE}`, "claude exited 1"],
+    [`claude ended success: Invalid API key, in ${FILE}`, "claude ended success: Invalid API key"],
+  ])("a first step that fails says only how it ended", async (why, said) => {
+    const w = await checkWorld(script());
+    const place: OpenPlace = async () => ({
+      ...{ before: "/w/before", given: "/w/given", scratch: "/w/scratch", wrote: [], stuck: null },
+      plan: () => Promise.reject(new ReviewFailure(why, "fake-1", 0.5)),
+      bring: () => Promise.reject(new Error("not reached")),
+      check: () => Promise.reject(new Error("not reached")),
+      close: async () => {},
+    });
+    const result = await runReview(freshAgent({ checksDir: w.checksDir, place }), w.input);
+    expect(result.summary.split("\n")[0]).toBe(`the review failed: ${said}`);
+  });
 
   it("a first step that ends early leaves none of a check it had begun in what is said of it", async () => {
     const w = await checkWorld(script());

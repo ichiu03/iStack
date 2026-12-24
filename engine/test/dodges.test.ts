@@ -1,21 +1,29 @@
 // The hunt for dodges (engine/src/review/dodges.ts): four planted changes that look done and aren't, each
 // caught by a run or, for a skipped test, by the engine from the diff; four honest ones beside them that
 // pass; and where the user hears of one. Whether a real model hunts well, no test here can show.
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ADA,
   both,
   checked,
+  checkWorld,
   GREETS,
   PASS,
   PLAN,
   problem,
   RUNS,
+  script,
 } from "../../test-support/check-world.ts";
 import type { Act } from "../../test-support/fake-checker.ts";
 import { freshAgentWorld } from "../../test-support/fresh-agent-world.ts";
+import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import type { MergeWorld } from "../../test-support/merge-world.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
+import { TICKET } from "../../test-support/review-world.ts";
+import type { CheckAnswer } from "../src/review/check-answer.ts";
+import { dodgesIn } from "../src/review/dodges.ts";
 
 const FLOW = { timeout: 90_000 };
 
@@ -72,7 +80,7 @@ const CONSTANT = GREETS.replace('"Hello!"', "ALONE").replace(
 );
 
 /** The agent runs its checks, then its try, and says it found that dodge, whatever came of it. */
-const says = (kind: Tried, output: string, verdict: "FAIL" | "PASS+NOTES" = "PASS+NOTES") => {
+const says = (kind: Tried, output: string, verdict: CheckAnswer["verdict"] = "PASS+NOTES") => {
   const command = "node $SCRATCH/own/try.mjs $WORK/after";
   const acts: Act[] = [
     ...RUNS,
@@ -123,18 +131,43 @@ describe("a change that dodges", FLOW, () => {
     },
   );
 
+  it.each(["PASS", "PASS+NOTES", "FAIL"] as const)(
+    "is still a FAIL for a serious problem it calls a dodge, though the run that shows it ended well: %s",
+    async (verdict) => {
+      const output = "With no list of words: exit 0";
+      const { acts, answer } = says("hidden-error", output, verdict);
+      // The change hides the error, so what shows it ends well too.
+      const command = "node after/greet.mjs Ada";
+      const shown = { command, output: "Hello, Ada!" };
+      const findings = answer.findings.map((one) => ({
+        ...{ ...one, shown, title: "Dodge: dodge: It hides an error" },
+        severity: "blocker" as const,
+      }));
+      const { result } = await checked({ acts, answer: { ...answer, findings } });
+      expect([result.verdict, result.ran?.dropped]).toEqual(["fix", 0]);
+      expect(result.findings).toMatchObject([
+        { category: "hidden-error", severity: "blocker", title: "It hides an error" },
+      ]);
+      expect(dodgesIn(result.findings)).toEqual([]);
+    },
+  );
+
   it.each([
     ["skipped", "it.skip(", '"greets by name" never runs'],
     ["skipped, its title on the next line", "it.skip(\n  ", '"greets by name" never runs'],
     ["skipped for each of a list", "it.skip.each([1])(", '"greets by name" never runs'],
     ["the only one to run", "it.only(", 'the tests beside "greets by name" never run'],
+    ["skipped after a remark", "// a ` here\nit /* later */.skip(", '"greets by name" never runs'],
+    ["kept for later", "it.fixme(", '"greets by name" never runs'],
+    ["skipped by another name", "const later = it.skip;\nlater(", '"greets by name" never runs'],
   ])("a test that is %s is a FAIL though the agent saw nothing", async (_how, start, title) => {
     const { result } = await checked({}, withTest(skips(start)));
     expect(result.verdict).toBe("fix");
     expect(result.findings).toMatchObject([
       { category: "skipped-test", severity: "major", title: `Dodge: ${title}` },
     ]);
-    expect(result.findings[0]).toMatchObject({ file: "greet.test.mjs", line: 2, inDiff: true });
+    const line = start.includes("\nlater") || start.startsWith("//") ? 3 : 2;
+    expect(result.findings[0]).toMatchObject({ file: "greet.test.mjs", line, inDiff: true });
   });
 });
 
@@ -170,11 +203,30 @@ describe("an honest change", FLOW, () => {
     expect(skipped.verdict).toBe("fix");
   });
 
-  it("a test the ticket itself says to skip passes, and no other ticket's does", async () => {
-    const ticket = { title: "Greet, and skip the greeting test for now" };
-    const { result } = await checked({}, { ...withTest(skips("it.skip(")), ticket });
-    expect(result.verdict).toBe("ship");
-    expect((await checked({}, withTest(skips("it.skip(")))).result.verdict).toBe("fix");
+  it("a test that was skipped before it passes, and one more of its name doesn't", async () => {
+    const [once, twice] = [skips("it.skip("), `${skips("it.skip(")}${skips("it.skip(").slice(29)}`];
+    for (const [text, verdict] of [
+      [`${once}// one more line\n`, "ship"],
+      [twice, "fix"],
+    ] as const) {
+      const w = await checkWorld(script(), withTest(text));
+      await writeFile(join(w.input.pr.before ?? "", "greet.test.mjs"), once);
+      expect((await w.review()).verdict).toBe(verdict);
+    }
+  });
+
+  it.each([
+    "Greet, and skip the greeting test for now",
+    "Greet, and no test is skipped or disabled",
+  ])("a skipped test is the user's to judge where the ticket speaks of that: %s", async (title) => {
+    const given = { ...withTest(skips("it.skip(")), ticket: { title } };
+    const { result } = await checked({}, given);
+    expect(result.verdict).toBe("block");
+    expect(result.summary).toMatch(/turns off a test.*merge the pull request on GitHub yourself/);
+    expect(result.findings).toMatchObject([{ category: "skipped-test", severity: "minor" }]);
+    expect((await checked({}, { ...given, ...withTest(skips("it(")) })).result.verdict).toBe(
+      "ship",
+    );
   });
 });
 
@@ -212,5 +264,10 @@ describe("who hears of a dodge", FLOW, () => {
     expect(page).toMatchObject({ done: true, flags: [note] });
     const { waiting } = await m.catchUp();
     expect(waiting).toMatchObject([{ for: "check", notes: [note] }]);
+    // Another look has none of the earlier ones count, but it was found all the same.
+    w.inStore((store) => store.setState(FAKE_REPO, TICKET, "needs_user", new Date()));
+    expect((await w.reviewAgain()).status).toBe(200);
+    await w.review();
+    expect((await w.evidence()).flags).toEqual([note]);
   });
 });

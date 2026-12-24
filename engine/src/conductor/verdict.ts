@@ -35,9 +35,12 @@ export function fixesAsked({ adapter, findings, criteria }: ReviewResult): strin
   return dodges.length ? `${asked}; it found a dodge: ${dodges.join("; ")}` : asked;
 }
 
-/** The dodges the ticket's PR was sent back for, in words: the user hears of them also once they are gone. */
+/**
+ * The dodges the ticket's PR was ever sent back for, in words: the user hears of them also once they are
+ * gone, and after a Review again, which has earlier reviews no longer count.
+ */
 export function dodgesFound(store: TicketStore, { repo, number }: TicketKey): string[] {
-  const all = store.fixesAskedOf(repo, number).flatMap(({ result }) => dodgesIn(result.findings));
+  const all = store.allSentBack(repo, number).flatMap(({ findings }) => dodgesIn(findings));
   return [...new Set(all)].map(
     (words) => `the fresh agent found a dodge on the way, and sent it back: ${words}`,
   );

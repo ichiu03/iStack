@@ -53,3 +53,10 @@ export const changedLines = (diff: string): Map<string, Set<number>> =>
       path === null ? [] : [[path, new Set(put.map(({ line }) => line))] as const],
     ),
   );
+
+/** The path `file` had before the change, by git's diff. */
+export function movedFrom(diff: string, file: string): string {
+  const to = `\nrename to ${file}\n`;
+  const [before = "", ...rest] = `${diff}\n`.split(to);
+  return rest.length ? (/\nrename from (.*)$/.exec(before)?.[1] ?? file) : file;
+}

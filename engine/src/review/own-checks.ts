@@ -126,28 +126,104 @@ export function withoutTraces(code: string[], files: string[], known: string) {
   };
 }
 
-/** A function that takes every line that quotes `code`, whole or in part, out of a text. */
+/** Whether a line is code, and no text or remark alone. */
+const isCode = (line: string) => SIGN.test(line.replace(LITERAL, "")) || KEYWORD.test(line);
+
+/** Every quote of the code of one program: runs of PART letters, also over the end of a line. */
+function quotesOf(code: string): string[] {
+  const lines = code.split("\n");
+  const blocks = lines.map((line) => (isCode(line) ? bare(line) : "\n")).join("");
+  const texts = lines.flatMap((line) => [...line.matchAll(LITERAL)].map(([, , text = ""]) => text));
+  const said = new Set(texts.flatMap((text) => parts(bare(text))));
+  return blocks
+    .split("\n")
+    .flatMap(parts)
+    .filter((part) => !said.has(part));
+}
+
+/** A text's letters as compared, all on one line, with the line each is on. */
+function onOneLine(lines: string[]) {
+  const all = lines.map(bare);
+  return {
+    letters: all.join(""),
+    at: all.flatMap((line, n) => Array<number>(line.length).fill(n)),
+  };
+}
+
+/** Every place where `one` starts in `text`. */
+function places(text: string, one: string): number[] {
+  const found: number[] = [];
+  for (let at = text.indexOf(one); at !== -1; at = text.indexOf(one, at + 1)) found.push(at);
+  return found;
+}
+
+/**
+ * A function that takes every line that quotes `code`, whole or in part, out of a text; also a quote
+ * broken over several lines, with all of those.
+ */
 export function hidden(code: string[]): (text: string) => string {
   const lines = [...new Set(code.flatMap((text) => text.split("\n")))];
-  const isCode = (line: string) => SIGN.test(line.replace(LITERAL, "")) || KEYWORD.test(line);
-  const whole = [...new Set(lines.filter(isCode).map(bare))].filter(
-    ({ length }) => length >= SHORTEST,
-  );
-  const quoted = new Set(whole.flatMap(parts));
-  for (const line of lines)
-    for (const [, , text = ""] of line.matchAll(LITERAL))
-      for (const part of parts(bare(text))) quoted.delete(part);
-  const starts = [...new Set(remarksIn(code).map((text) => bare(text).slice(0, PART)))].filter(
-    ({ length }) => length >= REMARK_START,
-  );
-  const isOwn = (line: string) => {
-    const said = bare(line);
-    if (starts.some((one) => REMARK_SIGNS.some((sign) => said.includes(`${sign}${one}`))))
-      return true;
-    return whole.some((one) => said.includes(one)) || parts(said).some((one) => quoted.has(one));
-  };
+  const whole = lines
+    .filter(isCode)
+    .map(bare)
+    .filter(({ length }) => length >= SHORTEST);
+  const starts = remarksIn(code)
+    .map((text) => bare(text).slice(0, PART))
+    .filter(({ length }) => length >= REMARK_START)
+    .flatMap((one) => REMARK_SIGNS.map((sign) => `${sign}${one}`));
+  const quotes = [...new Set([...whole, ...starts])];
+  const quoted = new Set(code.flatMap(quotesOf));
   return (text) => {
-    const kept = text.split("\n").map((line) => (isOwn(line) ? LEFT_OUT : line));
-    return kept.filter((line, at) => line !== LEFT_OUT || kept[at - 1] !== LEFT_OUT).join("\n");
+    const said = text.split("\n");
+    const { letters, at } = onOneLine(said);
+    const own = new Set<number>();
+    const leaveOut = (from: number, length: number) => {
+      for (let n = at[from] ?? 0; n <= (at[from + length - 1] ?? -1); n += 1) own.add(n);
+    };
+    for (const one of quotes) for (const from of places(letters, one)) leaveOut(from, one.length);
+    for (let from = 0; from <= letters.length - PART; from += 1)
+      if (quoted.has(letters.slice(from, from + PART))) leaveOut(from, PART);
+    const kept = said.map((line, n) => (own.has(n) ? LEFT_OUT : line));
+    return kept.filter((line, n) => line !== LEFT_OUT || kept[n - 1] !== LEFT_OUT).join("\n");
   };
+}
+
+/** Where Node says a program stopped: a place, a line of its code, and a caret under it. */
+const STOPPED = /^(?:.*:\d+)\n(?:.*\n){0,2}? *\^+ *$/gm;
+const NODES_NAME = /^Node\.js v\d.*$/m;
+/** An error with where it was thrown, and what Node adds of it: a check's own `actual` and `expected`. */
+const THROWN =
+  /^(?:.*(?:Error|Exception)\b.*\n(?:(?!.*(?:Error|Exception)\b| +at ).*\n){0,40}?|[\w$.]+: .*\n)(?: +at .*(?:\n|$))+(?:(?<=\{\n)[\s\S]*?^\}$)?/gm;
+const CRASHED = "(left out: how a check of its own crashed)";
+
+/** The spans of a text that are an uncaught error as Node prints it, or an error printed whole. */
+function crashesIn(text: string): [number, number][] {
+  const stops = [...text.matchAll(STOPPED)].map(({ index }) => index);
+  const uncaught = stops.map((from, n): [number, number] => {
+    const next = stops[n + 1] ?? text.length;
+    const end = NODES_NAME.exec(text.slice(from, next));
+    return [from, end ? from + end.index + end[0].length : next];
+  });
+  const thrown = [...text.matchAll(THROWN)].map(({ index, 0: all }): [number, number] => [
+    index,
+    index + all.trimEnd().length,
+  ]);
+  const isIn = ([from]: [number, number]) => uncaught.some(([a, b]) => a <= from && from < b);
+  return [...uncaught, ...thrown.filter((one) => !isIn(one))];
+}
+
+/**
+ * A function that takes out of a text how a program of the agent's own crashed: Node prints what was
+ * wanted, and where. How the change itself did stays: what names a file of `theirs`, and none of `own`.
+ */
+export function withoutCrashes(own: string[], theirs: string[]) {
+  const names = (text: string, folders: string[]) => folders.some((one) => text.includes(one));
+  return (text: string) =>
+    crashesIn(text)
+      .toSorted(([a], [b]) => b - a)
+      .reduce((left, [from, to]) => {
+        const crash = left.slice(from, to);
+        const isTheirs = names(crash, theirs) && !names(crash, own);
+        return isTheirs ? left : `${left.slice(0, from)}${CRASHED}${left.slice(to)}`;
+      }, text);
 }

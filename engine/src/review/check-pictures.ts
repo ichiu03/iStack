@@ -1,6 +1,7 @@
 // What a fresh agent's checks pictured, read out of its room before that goes: PNGs in the folder each run
 // had for them (check-alone.ts), named after its check. The change's code ran there too, so nothing here is
-// what a link leads to, nor anything but a picture.
+// what a link leads to, nor anything but a picture. It may still be one the change put there: whatever a
+// check prints of a picture it took, that code could print as well. So the window says so.
 import { readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { readUntrusted } from "../conductor/isolation.ts";

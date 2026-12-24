@@ -166,6 +166,8 @@ export interface ReviewStore {
   fixRounds(repo: string, number: number): number;
   /** Those runs, oldest first, each with the last such verdict on it. */
   fixesAskedOf(repo: string, number: number): { attempt: number; result: ReviewResult }[];
+  /** Every review that sent the ticket's PR back, also one that no longer counts. */
+  allSentBack(repo: string, number: number): ReviewResult[];
   /**
    * The runs whose PR passed its review, and was then sent back all the same: what it clashes with came
    * in as iStack brought its branch up to date since. One entry for each such verdict, since it was last
@@ -295,6 +297,9 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     `SELECT attempt, result, max(rowid) AS last ${sentBack} GROUP BY attempt
       ORDER BY attempt`,
   );
+  const everSentBack = db.prepare(
+    `SELECT result FROM reviews WHERE ${ticket} AND verdict = 'fix' ORDER BY rowid`,
+  );
   const clashes = db.prepare(`SELECT attempt ${asked} AND ${passed} ORDER BY rowid`);
   const key = ({ repo, number, head }: ReviewKey) => ({ repo, number, head });
   const owned = (review: NewReview) => ({
@@ -323,6 +328,10 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       checked.run({ ...key(of), done: Number(done), notes: JSON.stringify(notes), checked_at }),
     staleReviews: (of, marked) => stale.run({ ...key(of), stale: marked ? 1 : 2 }),
     fixRounds: (repo, number) => (fixes.get({ repo, number }) as { n: number }).n,
+    allSentBack: (repo, number) =>
+      everSentBack
+        .all({ repo, number })
+        .map((row) => JSON.parse((row as { result: string }).result) as ReviewResult),
     fixesAskedOf: (repo, number) =>
       (askedOf.all({ repo, number }) as { attempt: number; result: string }[]).map((row) => ({
         attempt: row.attempt,

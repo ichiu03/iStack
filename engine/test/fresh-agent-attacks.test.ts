@@ -277,7 +277,8 @@ describe("what it says where the builder reads it", FLOW, () => {
   });
 
   it("holds no path of its programs, as Node prints one with a space in it", async () => {
-    const throws = `${CHECK_CODE}if (check === "K1") throw new Error("not greeted");\n`;
+    const says = 'console.log("stopped at", import.meta.url);\n  process.exit(1);';
+    const throws = `${CHECK_CODE}if (check === "K1") {\n  ${says}\n}\n`;
     const plan = { ...PLAN, files: [{ name: "greets.mjs", text: throws }] };
     const own = 'import "./none.mjs";\n';
     const acts = [

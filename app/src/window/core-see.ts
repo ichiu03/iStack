@@ -101,11 +101,14 @@ const claimWords = (claim: string) =>
 
 type Checked = Pick<CriterionEvidence, "proof"> & Partial<CriterionEvidence>;
 
-/** What iStack's own check of it did and what came out, then each picture it took. */
+/**
+ * What iStack's own check of it did and what came out, then each picture it took. The change's code ran in
+ * the same place, and check-pictures.ts can't tell a picture that code put there, so the words say so.
+ */
 const ownCheck = ({ checked, pictures = [] }: Checked) => [
   ...(checked ? [{ text: `iStack tried it on this version. ${checked}` }] : []),
   ...pictures.map((picture, at) => ({
-    ...{ text: `What iStack saw then, picture ${at + 1} of ${pictures.length}:`, picture },
+    ...{ text: `Picture ${at + 1} of ${pictures.length} from that try, where the change ran too and could have altered it:`, picture },
   })),
 ];
 

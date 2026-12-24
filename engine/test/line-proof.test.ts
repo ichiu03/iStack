@@ -14,8 +14,10 @@ import type { MergeWorld } from "../../test-support/merge-world.ts";
 import { PR, TICKET } from "../../test-support/review-world.ts";
 import { type EvidencePage, ROUTES } from "../src/api.ts";
 import type * as trees from "../src/conductor/drop-tree.ts";
+import type { Gh } from "../src/gh.ts";
 import type { CheckPlan } from "../src/review/check-answer.ts";
 import { tryReview } from "../src/review/port.ts";
+import { finishedPage } from "../src/try/finished.ts";
 import { keepPictures, picturesOf } from "../src/try/kept-pictures.ts";
 
 const dropped = vi.hoisted(() => [] as string[]);
@@ -158,6 +160,23 @@ describe("the folder of kept pictures", () => {
     expect((await picturesOf(of(file, 1), "b".repeat(40))).size).toBe(0);
     await keepPictures({ ...of(file, 1), head: "b".repeat(40) }, []);
     expect((await picturesOf(of(file, 1), HEAD)).size).toBe(0);
+  });
+
+  it("gives a page none for a line it says nothing of", async () => {
+    const file = await home();
+    const both = ["C1", "C2"].map((criterion) => ({ criterion, png }));
+    await keepPictures({ ...of(file, 1), head: HEAD }, both);
+    const criteria = [
+      { id: "C1", checked: "Ran it.", proof: [] },
+      { id: "C2", proof: [] },
+    ];
+    const page = JSON.stringify({ pr: { head: HEAD }, criteria });
+    await writeFile(join(file, "..", "proofs", "o/r", "pr-1.json"), page);
+    const offline = () => Promise.reject(new Error("offline"));
+    const read = { gh: { api: offline } as unknown as Gh, read: offline, shipped: true };
+    const [first, second] = (await finishedPage({ ...of(file, 1), ...read })).criteria;
+    expect(first?.pictures).toHaveLength(1);
+    expect(second).not.toHaveProperty("pictures");
   });
 
   it("costs no review its verdict when it can't be written", async () => {
