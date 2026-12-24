@@ -52,7 +52,7 @@ function ticketOf([number, state]: [number, TicketState]) {
 /** Answers what the core asks at its start, and fails what `failing` names. */
 const engine = () => {
   const answers: Record<string, unknown> = {
-    ...{ getLook: { look }, getNames: { names: [] }, getEffort: { effort: "low" }, getAgents: [] },
+    ...{ getLook: { look }, getNames: { names: [] }, getAgents: [] },
     ...{ getAutoMerge: { auto_merge: "off", held: null }, catchUp: { report: null } },
     ...{ getSettings: { voice: "off" }, connection: { ok: true, url: "" }, sync: {}, log: "" },
   };

@@ -1,6 +1,6 @@
 // The kitchen look's bar and the panels over it: Alfred, the results, a log, what the user
 // missed and settings. Markup only.
-import type { Effort, Look, ReportWindow } from "../../../engine/src/api.ts";
+import type { Look, ReportWindow } from "../../../engine/src/api.ts";
 import type { Child, Props, VNode } from "../window/h.ts";
 import { h } from "../window/h.ts";
 import {
@@ -229,9 +229,8 @@ function drawFigure({ id, label, value, compared }: Figure): VNode {
 }
 
 function drawSettings(settings: SettingsView, act: Act): Child {
-  const { looks, toggles, efforts, names, synced, syncing, error } = settings;
+  const { looks, toggles, names, synced, syncing, error } = settings;
   const look = (id: string) => act({ do: "setLook", look: id as Look });
-  const effort = (id: string) => act({ do: "defaultEffort", effort: id as Effort });
   return h(
     "div",
     { class: "k-settings" },
@@ -244,12 +243,6 @@ function drawSettings(settings: SettingsView, act: Act): Child {
       choices(IDS.look, "Look", looks, look),
     ),
     toggles.map((toggle) => drawToggle(toggle, act)),
-    h(
-      "div",
-      { class: "k-setting-block" },
-      h("h3", null, "Usual effort"),
-      choices(IDS.defaultEffort, "Usual effort", efforts, effort),
-    ),
     h(
       "div",
       { class: "k-setting" },

@@ -22,14 +22,9 @@ export interface Settings {
   voice: VoiceSetting;
 }
 
-/** Effort is low, medium or high, never higher; medium when nothing is saved. */
+/** How hard an agent works on a ticket: low, medium or high, never higher. */
 export const EFFORTS = ["low", "medium", "high"] as const;
 export type Effort = (typeof EFFORTS)[number];
-export const DEFAULT_EFFORT: Effort = "medium";
-
-export interface EffortSetting {
-  effort: Effort;
-}
 
 /** How the one-page window looks: one app, three skins. Midnight when nothing valid is saved. */
 export const LOOKS = ["arcade", "kitchen", "midnight"] as const;
@@ -833,7 +828,6 @@ export interface AlfredCancel {
  * - GET settings: Settings. PUT settings {voice: "on" | "off"}: Settings
  * - GET agents: AgentSwitches. PUT `${agents}/<name>` {enabled: boolean}: AgentSwitches; 404
  *   for a name not in the registry
- * - GET effort: EffortSetting. PUT effort {effort}: EffortSetting
  * - GET look: LookSetting. PUT look {look}: LookSetting
  * - GET autoMerge: AutoMergeSetting. PUT autoMerge {auto_merge: "on" | "off"}: AutoMergeSetting. Once
  *   turning it off has answered, no merge starts; one already with GitHub still ends
@@ -914,7 +908,6 @@ export const ROUTES = {
   health: "/health",
   settings: "/settings",
   agents: "/settings/agents",
-  effort: "/settings/effort",
   look: "/settings/look",
   autoMerge: "/settings/auto-merge",
   catchUp: "/catch-up",
