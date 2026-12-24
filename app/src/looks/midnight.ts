@@ -13,7 +13,7 @@ import {
 } from "../window/view.ts";
 import { changing, field, filedNews } from "./alfred-parts.ts";
 import { callCard } from "./call-parts.ts";
-import { groupHeading } from "./group-parts.ts";
+import { groupBox, groupHeading, parts } from "./group-parts.ts";
 import { dial, icon, light } from "./midnight-art.ts";
 import { page, sheet } from "./midnight-panels.ts";
 import { button } from "./midnight-parts.ts";
@@ -51,6 +51,7 @@ const card = (one: Card, lit: boolean, act: Act): VNode =>
         h("span", { class: "number" }, one.number),
         one.agent !== null &&
           h("span", { class: "agent", "data-testid": IDS.cardAgent }, one.agent),
+        one.place && h("span", { class: "place", "data-testid": IDS.cardPlace }, one.place),
         one.tag !== null && h("span", { class: "tag" }, one.tag),
         one.line !== one.tag && h("span", { class: "says" }, one.line),
       ),
@@ -75,12 +76,9 @@ const resultsRow = (view: View, act: Act): VNode => {
 };
 
 const group = (one: Group, view: View, act: Act): VNode =>
-  h(
-    "section",
-    {
-      ...{ key: one.category, class: "group", "aria-label": one.label },
-      ...{ "data-testid": IDS.group, "data-category": one.category },
-    },
+  groupBox(
+    one,
+    { class: "group" },
     groupHeading(
       one,
       "head",
@@ -88,6 +86,13 @@ const group = (one: Group, view: View, act: Act): VNode =>
       h("span", { class: "count", "data-testid": IDS.groupCount }, one.count),
       h("span", null, one.label),
     ),
+    !one.cards.length &&
+      one.elsewhere &&
+      h(
+        "p",
+        { key: "elsewhere", class: "elsewhere" },
+        `${one.elsewhere} finished, waiting for you under Needs you`,
+      ),
     h(
       "ul",
       null,
@@ -227,8 +232,8 @@ export const midnight: LookModule = {
       ),
       h(
         "nav",
-        { class: "list", "aria-label": "Tickets by category" },
-        view.groups.map((one) => group(one, view, act)),
+        { class: "list", "aria-label": "Tickets" },
+        parts(view.groups, (one) => group(one, view, act)),
       ),
       callCard(view.call, act, "soft small"),
       stage(view, act),

@@ -39,6 +39,11 @@ New people can't tell what it is for.
 - [ ] The first line says it. Check: \`engine/test/answer.test.ts\`
 - [ ] The window shows it. Check: an e2e test with a screenshot
 `;
+/** A docs ticket with all its sections, for a test that needs its own. */
+export const docsIssue = (n: number, title: string): fakes.RunIssue => ({
+  ...issue(n, fakes.DOCS_TICKET, { title }),
+  body: BODY,
+});
 const FEATURE = ["status:triage", "type:feature", "risk:medium"];
 /** A docs ticket with all its sections, a feature with none, and one too big to route. */
 export const TICKETS: fakes.RunIssue[] = [
@@ -65,6 +70,8 @@ export class Shown {
   readonly w: fakes.RunWorld;
   readonly port: number;
   readonly env: Record<string, string>;
+  /** What the app is opened with besides. */
+  readonly args: string[] = [];
   app!: ElectronApplication;
   page!: Page;
 
@@ -124,7 +131,7 @@ export class Shown {
 
   /** Opens the app; `look` is the one it should come up in. */
   async launch(look = this.look): Promise<void> {
-    this.app = await launchApp(this.env);
+    this.app = await launchApp(this.env, this.args);
     this.page = await this.app.firstWindow();
     // Links are recorded, never opened in a real browser.
     await this.app.evaluate(({ shell, BrowserWindow }) => {
@@ -165,11 +172,23 @@ export class Shown {
   }
 
   /** Where a test's screenshot goes: its output, or ISTACK_PROOF_DIR when set. */
-  async shoot(name: string): Promise<void> {
+  #picture(name: string): string {
     const proof = process.env.ISTACK_PROOF_DIR;
     const file = `${this.look}-${name}.png`;
-    const path = proof ? join(resolve(proof), file) : test.info().outputPath(file);
-    await this.page.screenshot({ path });
+    return proof ? join(resolve(proof), file) : test.info().outputPath(file);
+  }
+
+  async shoot(name: string): Promise<void> {
+    await this.page.screenshot({ path: this.#picture(name) });
+  }
+
+  /** The same of a window whose text is zoomed, of which Playwright's own picture shows only a part. */
+  async shootZoomed(name: string): Promise<void> {
+    const png = await this.app.evaluate(async ({ BrowserWindow }) => {
+      const shot = await BrowserWindow.getAllWindows()[0]?.webContents.capturePage();
+      return shot?.toPNG().toString("base64") ?? "";
+    });
+    await writeFile(this.#picture(name), Buffer.from(png, "base64"));
   }
 }
 

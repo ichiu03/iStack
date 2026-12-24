@@ -34,12 +34,14 @@ import {
   unapprove,
   undoSendBack,
 } from "./conductor/approval.ts";
-import { readBoard, runView } from "./conductor/board.ts";
+import { runView } from "./conductor/board.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { runDecisions } from "./conductor/decision-log.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
+import { liveReads } from "./conductor/live-reads.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
+import { readPage } from "./conductor/page.ts";
 import { evidenceShown } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
@@ -56,11 +58,13 @@ import { readRegistry } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
 import {
   readAgentChoices,
+  readCloud,
   readLook,
   readNames,
   readVoice,
   writeAgent,
   writeAutoMerge,
+  writeCloud,
   writeDailyLimit,
   writeLook,
   writeNames,
@@ -248,7 +252,9 @@ const clock = ({ dispatch }: EngineOptions) => dispatch?.runner.now() ?? new Dat
 async function postSync(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   if (!(await readJson(req, res))) return;
   await withStore(options.ticketsFile, async (store) => {
-    send(res, 200, await syncTickets(store, inWords(options.gh), options.repo, new Date()));
+    const synced = await syncTickets(store, inWords(options.gh), options.repo, new Date());
+    liveReads(catchUpSource(options)).checked();
+    send(res, 200, synced);
   });
 }
 
@@ -272,11 +278,10 @@ const dailyLimit = (store: TicketStore, options: EngineOptions) =>
   dailyLimitSetting(store, options, options.dispatch?.runner.agents ?? ADAPTERS, clock(options));
 
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
-  const input = await routing(options);
-  const { ticketsFile, repo, registryFile, tries } = options;
+  const { ticketsFile, tries } = options;
   await withStore(ticketsFile, async (store) => {
     const [board, daily_limit] = await Promise.all([
-      readBoard(store, repo, input, registryFile, clock(options)),
+      readPage(catchUpSource(options)),
       dailyLimit(store, options).catch(() => undefined),
     ]);
     const more = {
@@ -503,6 +508,9 @@ const getAutoMerge: Handler = (_req, res, options) =>
     send(res, 200, await autoMergeSetting(store, options.repo, options));
   });
 
+const getCloud: Handler = async (_req, res, { settingsFile }) =>
+  send(res, 200, await readCloud(settingsFile));
+
 /** What a report is made from, as this engine has it. */
 const catchUpSource = (options: EngineOptions): CatchUpSource => ({
   ...{ repo: options.repo, storeFile: options.ticketsFile, gh: options.gh },
@@ -512,6 +520,7 @@ const catchUpSource = (options: EngineOptions): CatchUpSource => ({
 
 const getCatchUp: Handler = async (_req, res, options) =>
   send(res, 200, await lastCatchUp(catchUpSource(options)));
+
 const getDailyLimit: Handler = (_req, res, options) =>
   withStore(options.ticketsFile, async (store) => {
     send(res, 200, await dailyLimit(store, options));
@@ -611,6 +620,11 @@ const HANDLERS: Record<string, Handler> = {
   [`PUT ${ROUTES.autoMerge}`]: plainly(
     "save that setting",
     putOneOf("auto_merge", ["on", "off"], writeAutoMerge, getAutoMerge),
+  ),
+  [`GET ${ROUTES.cloud}`]: plainly("read that setting", getCloud),
+  [`PUT ${ROUTES.cloud}`]: plainly(
+    "save that setting",
+    putOneOf("cloud", ["on", "off"], writeCloud, getCloud),
   ),
   [`GET ${ROUTES.dailyLimit}`]: plainly("read that setting", getDailyLimit),
   [`PUT ${ROUTES.dailyLimit}`]: plainly(

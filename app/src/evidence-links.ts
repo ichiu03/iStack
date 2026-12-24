@@ -1,5 +1,5 @@
 // The links the window may open in the user's browser besides a ticket's issue (issue-link.ts): the
-// repo's own page, and the pull requests of the board and the catch-up report the engine last gave,
+// repo's own page, the list of its runs while one may be there that iStack can't find yet, and the pull requests of the board and the catch-up report the engine last gave,
 // each only if it is one of the repo's GitHub pages. The main process keeps them and opens nothing
 // else, so the window can't add a link.
 import type { Board, CatchUp } from "../../engine/src/api.ts";
@@ -34,9 +34,20 @@ function pullsOf(repo: string, tickets: readonly { pr: number | null }[]): strin
     .filter((link) => isRepoLink(link, repo));
 }
 
-/** The pull requests on the board. */
-export const pullLinks = ({ repo, tickets }: Pick<Board, "repo" | "tickets">): string[] =>
-  pullsOf(repo, tickets);
+/** The pull requests on the board, and of what waits: one with a secret in it is named only there. */
+export const pullLinks = ({
+  repo,
+  tickets,
+  waiting = [],
+}: Pick<Board, "repo" | "tickets"> & Partial<Pick<Board, "waiting">>): string[] => [
+  ...new Set(pullsOf(repo, [...tickets, ...waiting])),
+];
+
+/** The list of the repo's runs, once a ticket's run was stopped that GitHub hadn't listed; else none. */
+export const runsLinks = ({ repo, tickets }: Pick<Board, "repo" | "tickets">): string[] =>
+  REPO.test(repo) && tickets.some((ticket) => ticket.last_try?.cloud?.state === "unlisted")
+    ? [`https://github.com/${repo}/actions`]
+    : [];
 
 /**
  * The pull requests a catch-up report names, on `repo`, the board's: only their numbers are taken

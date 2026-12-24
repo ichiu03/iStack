@@ -13,6 +13,27 @@ body,
   overflow: hidden;
 }
 
+/* A look is laid out for a window of at least 1100 by 720, the smallest the app allows, in these. With
+   the text made larger (View, Zoom In) fewer pixels than that fit: then the page keeps that size and
+   scrolls, so that nothing is out of reach. */
+:root {
+  --vh: max(1vh, 7.2px);
+  --vw: max(1vw, 11px);
+}
+@media (max-width: 1099px), (max-height: 719px) {
+  html {
+    overflow: auto;
+  }
+  body {
+    overflow: visible;
+  }
+  #app {
+    width: max(100%, 1100px);
+    height: max(100%, 720px);
+    contain: layout; /* so what a look fixes to the window is fixed to this */
+  }
+}
+
 button,
 input {
   font: inherit;
@@ -21,6 +42,21 @@ input {
 /* A double click on a button is a press, not a wish to copy its words. */
 button {
   user-select: none;
+}
+
+/* What only a screen reader is to have. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Finished work is one part of the page: its two groups lie where each look puts them. */
+.finished {
+  display: contents;
 }
 
 /* A group's heading that goes to its first ticket: looks like the heading, and answers the pointer. */
@@ -221,6 +257,73 @@ button {
 }
 /* --- end of what you missed --- */
 
+/* --- See it for yourself --- the layout every look shares; its colours and type are the look's. */
+.see {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.see :is(p, pre, ol) {
+  margin: 0;
+}
+.see .see-steps {
+  display: grid;
+  gap: 6px;
+  padding-left: 22px;
+  list-style: decimal;
+}
+.see .see-steps span {
+  display: block;
+}
+.see-check {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 8px 20px;
+}
+.see-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 4px;
+}
+.see :is(code, pre) {
+  display: block;
+  padding: 6px 10px;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+  font:
+    14px / 1.45 ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+}
+.see pre {
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.see-results {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+/* A list in a done item: not laid out as the items around it, which each look styles. */
+[data-look] li .see-results li {
+  display: list-item;
+  padding: 0;
+  color: inherit;
+}
+.see-picture {
+  display: block;
+  max-width: 100%;
+  margin: 6px 0;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+}
+/* --- end of see it for yourself --- */
+
 /* --- What the calls saved --- open it has a place of its own in each look, which makes room for it;
    folded it stands in the corner beside the bar. */
 .call {
@@ -341,73 +444,6 @@ button {
   font-weight: 700;
 }
 /* --- end of what the calls saved --- */
-
-/* --- See it for yourself --- the layout every look shares; its colours and type are the look's. */
-.see {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  overflow-wrap: anywhere;
-}
-.see :is(p, pre, ol) {
-  margin: 0;
-}
-.see .see-steps {
-  display: grid;
-  gap: 6px;
-  padding-left: 22px;
-  list-style: decimal;
-}
-.see .see-steps span {
-  display: block;
-}
-.see-check {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
-  gap: 8px 20px;
-}
-.see-run {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  gap: 4px;
-}
-.see :is(code, pre) {
-  display: block;
-  padding: 6px 10px;
-  border: 1px solid currentcolor;
-  border-radius: 4px;
-  font:
-    14px / 1.45 ui-monospace,
-    "SF Mono",
-    Menlo,
-    monospace;
-}
-.see pre {
-  max-height: 12em;
-  overflow: auto;
-  white-space: pre-wrap;
-}
-.see-results {
-  margin: 2px 0 0;
-  padding-left: 16px;
-  list-style: disc;
-  overflow-wrap: anywhere;
-}
-/* A list in a done item: not laid out as the items around it, which each look styles. */
-[data-look] li .see-results li {
-  display: list-item;
-  padding: 0;
-  color: inherit;
-}
-.see-picture {
-  display: block;
-  max-width: 100%;
-  margin: 6px 0;
-  border: 1px solid currentcolor;
-  border-radius: 4px;
-}
-/* --- end of see it for yourself --- */
 
 /* Scrolled into view when a save fails: not flush against the edge, where rounding clips it. */
 [role="alert"] {

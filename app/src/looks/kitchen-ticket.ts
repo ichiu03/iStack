@@ -13,6 +13,7 @@ import {
 } from "../window/view.ts";
 import { CHECKS, checksBody } from "./checks-part.ts";
 import { decisionLine } from "./decision-parts.ts";
+import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
@@ -74,6 +75,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
       h("h1", { "data-testid": IDS.ticketTitle }, title),
     ),
     drawCooks(ticket),
+    drawPlace(ticket),
     because !== null &&
       h(
         "div",
@@ -81,7 +83,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
         h("p", { "data-testid": IDS.because }, because),
         ticket.hasLog && openLog(act),
       ),
-    toDrafts(ticket, act, "k-soft to-drafts"),
+    toDrafts(ticket, act, "k-soft", "k-go"),
     drawFinished(ticket),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
@@ -117,6 +119,10 @@ function drawCooks({ agents }: TicketView): Child {
     ),
   );
 }
+
+/** Where its run is. */
+const drawPlace = ({ place }: TicketView): Child =>
+  place && h("p", { key: "place", class: "k-cooks", "data-testid": IDS.place }, place);
 
 function drawDone({ id, text, check, proof, results }: DoneRow): VNode {
   const state = proof?.state ?? "none";
@@ -203,12 +209,14 @@ function drawWhy({ text, choices: models, efforts }: WhyView, busy: boolean, act
   );
 }
 
-function drawFoot({ note, actions, busy, category }: TicketView, act: Act): Child {
-  if (note === null && actions.length === 0) return null;
+function drawFoot(ticket: TicketView, act: Act): Child {
+  const { note, actions, busy, category } = ticket;
+  if (noFoot({ ...ticket, latest: null })) return null; // what it is at now is in its text
   return h(
     "footer",
     { class: "k-ticket-foot", "data-category": category },
-    note !== null && h("p", { "data-testid": IDS.note, class: "k-note", role: "status" }, note),
+    noteLine(ticket, "k-note"),
+    adviceLine(ticket, "k-advice"),
     actions.map((action) => drawAction(action, busy, note !== null, act)),
   );
 }
@@ -219,6 +227,7 @@ function drawAction(one: ActionButton, busy: boolean, beside: boolean, act: Act)
     "button",
     {
       ...{ key: action, type: "button", "data-testid": IDS.action, "data-action": action },
+      "data-main": main || null,
       ...{ class: main && !beside ? "k-go" : "k-other", disabled: busy, "aria-keyshortcuts": key },
       onclick: () => act({ do: "ticket", action }),
     },

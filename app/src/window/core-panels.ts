@@ -1,6 +1,7 @@
 // The results and settings panels' part of the View.
 import type {
   AutoMergeSetting,
+  CloudSetting,
   CostKind,
   DailyLimitSetting,
   Effort,
@@ -87,6 +88,12 @@ const MERGES =
 const mergeHint = ({ auto_merge, held }: AutoMergeSetting, state: State): string =>
   auto_merge === "on" ? (held ?? checksOffWords(state) ?? MERGES) : "You merge each pull request";
 
+/** Where tickets run. That GitHub has to be ready for it is said here; that it wasn't, on the ticket. */
+const cloudHint = ({ cloud, at_once }: CloudSetting): string =>
+  cloud === "on"
+    ? `Up to ${at_once} tickets at once on GitHub's machines. Those that need the Mac run here, and so does one that GitHub won't run`
+    : "Every ticket runs on this Mac";
+
 const COSTS: Record<CostKind, string> = {
   plan: "Claude plan usage at API prices, not a charge",
   charge: "These are real charges",
@@ -109,7 +116,7 @@ function limitHint({ daily_limit, limit_usd, today_usd, held_usd, cost }: DailyL
 }
 
 function toggles(state: State): SettingsView["toggles"] {
-  const { voice, autoMerge, agents, saving, board } = state;
+  const { voice, autoMerge, cloud, agents, saving, board } = state;
   const connected = new Set(board?.choices.map((choice) => choice.agent));
   const hint = (name: string, on: boolean) => {
     if (!on) return "Off: gets no work";
@@ -133,6 +140,14 @@ function toggles(state: State): SettingsView["toggles"] {
       ...{ id: "daily_limit", label: "Daily money limit", hint: limit ? limitHint(limit) : null },
       ...{ on: limit?.daily_limit !== "off", disabled: saving || !limit },
     },
+    ...(cloud
+      ? [
+          {
+            ...{ id: "cloud", label: "Run in the cloud", hint: cloudHint(cloud) },
+            ...{ on: cloud.cloud === "on", disabled: saving },
+          },
+        ]
+      : []),
     ...agents.map(({ name, label, enabled }) => ({
       ...{ id: name, label, hint: hint(name, enabled), on: enabled, disabled: saving },
     })),

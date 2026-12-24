@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { commitFiles, gitIn, type RunClone, runClone } from "../../test-support/run-clone.ts";
-import type { CloudRequest, CloudResult } from "../src/conductor/cloud-result.ts";
+import type { CloudInputs, CloudRequest, CloudResult } from "../src/conductor/cloud-result.ts";
 import {
   cancelRun,
   fetchResult,
@@ -39,6 +39,12 @@ const request: CloudRequest = {
   effort: "low",
   usd: "1.5",
   brief: "Fix the typo.",
+};
+const inputs: CloudInputs = {
+  request_id: request.request_id,
+  public_key: keys.publicKey,
+  parcel: "c".repeat(40),
+  parcel_key: "c2VhbGVk",
 };
 const started = { id: RUN, request, privateKey: keys.privateKey };
 const from = { run: RUN, attempt: 1, request: request.request_id };
@@ -195,23 +201,26 @@ describe("a run on GitHub", () => {
       (isStart ? asked : looked).push(args);
       return answered(args, isStart ? start : next());
     };
-    return { asked, start: (one = request) => startRun(gh, REPO, "main", one, quick) };
+    return { asked, start: (one = inputs) => startRun(gh, REPO, "main", one, quick) };
   }
   const yes = JSON.stringify({ workflow_run_id: RUN });
   const late = { gh: "gh: Bad Gateway (HTTP 502)" };
 
-  it("is asked for with the request as inputs, and known by the id GitHub gives", async () => {
+  it("is asked for with ids and keys as inputs and nothing else, and known by the id GitHub gives", async () => {
     const { asked, start } = starting(yes, []);
     expect(await start()).toBe(RUN);
     expect(asked).toHaveLength(1);
     const [call] = asked;
     expect(call).toContain(`repos/${REPO}/actions/workflows/cloud-run.yml/dispatches`);
     expect(call).toContain("ref=main");
-    expect(call).toContain("inputs[brief]=Fix the typo.");
-    expect(call).toContain("inputs[usd]=1.5");
-    expect(call).toContain(`inputs[public_key]=${keys.publicKey}`);
-    const long = { ...request, brief: "x".repeat(66_000) };
-    await expect(start(long)).rejects.toThrow("the brief is too long");
+    const given = call?.filter((arg) => arg.startsWith("inputs["));
+    expect(given).toEqual(
+      Object.entries(inputs).map(([name, value]) => `inputs[${name}]=${value}`),
+    );
+    const all = starting(yes, []);
+    await all.start({ ...request, ...inputs });
+    expect(all.asked.flat().join()).not.toMatch(/typo|istack\/7|claude-sonnet/);
+    await expect(start({ ...inputs, parcel: "Fix the typo." })).rejects.toThrow("not well formed");
   });
 
   it("is started once for a request, asked again later or at the same time", async () => {
@@ -257,12 +266,13 @@ describe("a run on GitHub", () => {
   it("fails in a few words of ours, never gh's own, which hold the brief and the key", async () => {
     // Words a reason is known by, in the brief: they mustn't be taken for GitHub's.
     const brief = `Fix the rate limit conflict. HTTP 403. ${"x".repeat(30_000)}`;
+    const all = { ...request, ...inputs, brief };
     for (const start of [late, { gh: "" }, "<html><h1>Unicorn!</h1></html>", '{"message":"x"}']) {
       const { start: go } = starting(start, []);
-      const error: Error = await go({ ...request, brief }).then(String, (thrown) => thrown);
+      const error: Error = await go(all).then(String, (thrown) => thrown);
       expect(error).toBeInstanceOf(StartUnknown);
       expect(error.message.length).toBeLessThan(200);
-      expect(error.message).not.toMatch(/Command failed|gh api|rate limit|xxx|Unicorn/);
+      expect(error.message).not.toMatch(/Command failed|gh api|rate limit|xxx|c2VhbGVk|Unicorn/);
     }
   });
 
@@ -379,6 +389,50 @@ describe("a run's commits", () => {
       expect(run.refs()).toEqual([`refs/heads/${BRANCH}`, "refs/heads/main"]);
       expect(gitIn(run.origin, "rev-parse", BRANCH)).toBe(result.tip);
       expect(gitIn(run.origin, "show", `${BRANCH}:b.md`)).toBe("two");
+    },
+    GIT_HEAVY,
+  );
+
+  it(
+    "are pushed with no mention in their messages, which would message someone",
+    async () => {
+      const { machine, origin } = run;
+      await commitFiles(machine, [["a.md", "one\n"]]);
+      const says = "Thank @octocat\n\nFor `@octo-org/core`, from a@example.com";
+      gitIn(machine, "commit", "-q", "--amend", "-m", says);
+      const result = await made({ "b.md": "two\n" });
+      const tip = await push(result);
+      expect(gitIn(origin, "rev-parse", BRANCH)).toBe(tip);
+      expect(gitIn(origin, "log", "-2", "--format=%B", BRANCH)).toBe(
+        "Change b.md\n\nThank @\u200boctocat\n\nFor `@\u200bocto-org/core`, from a@example.com",
+      );
+      // All else is as it was made: the work, its authors and dates, and what it stands on.
+      const facts = ["log", "-2", "--format=%T %an %ae %ad %cn %cd"];
+      expect(gitIn(origin, ...facts, BRANCH)).toBe(gitIn(machine, ...facts, result.tip));
+      expect(gitIn(origin, "rev-parse", `${BRANCH}~2`)).toBe(run.clone.base);
+    },
+    GIT_HEAVY,
+  );
+
+  it(
+    "keep every other byte of a message that isn't UTF-8, and no signature of what it was",
+    async () => {
+      const { machine, origin } = run;
+      await commitFiles(machine, [["a.md", "one\n"]]);
+      const lines = gitIn(machine, "cat-file", "commit", "HEAD").split("\n");
+      const head = lines
+        .filter((line) => /^(?:tree|parent|author|committer) /.test(line))
+        .join("\n");
+      const old = `${head}\nencoding ISO-8859-1\ngpgsig -----BEGIN\n a\n -----END\n\ncaf\xe9 @a\n`;
+      const write = ["-C", machine, "hash-object", "-t", "commit", "-w", "--stdin"];
+      const input = Buffer.from(old, "latin1");
+      const tip = execFileSync("git", write, { input, encoding: "utf8" }).trim();
+      gitIn(machine, "reset", "-q", "--hard", tip);
+      const pushed = await push(await made({ "b.md": "two\n" }));
+      const raw = execFileSync("git", ["-C", origin, "cat-file", "commit", `${pushed}~1`]);
+      expect(raw.toString("latin1")).toBe(
+        `${head}\nencoding ISO-8859-1\n\ncaf\xe9 @\xe2\x80\x8ba\n`,
+      );
     },
     GIT_HEAVY,
   );

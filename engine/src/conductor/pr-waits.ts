@@ -1,11 +1,12 @@
-// What makes a PR the user's own to settle: it changes tests or checks only they may approve, it is
-// risky by the files it really changes, or it can't be undone. Merging by itself (merges.ts) and fixing
-// by itself (reviews.ts) both stop there. See docs/architecture.md, "Merging by itself".
+// What makes a PR the user's own to settle: it changes tests or checks only they may approve, it can't
+// be undone (`alwaysAsks`: both whatever the switches say), or it is risky by the files it really
+// changes. Merging by itself (merges.ts) and fixing by itself (reviews.ts) both stop there. See
+// docs/architecture.md, "What always asks the user".
 import { APPROVAL_LABEL, type LabelEvent } from "../../../ci/test-guard.ts";
 import type { TicketKey } from "../api.ts";
 import { forRepo, type Gh, listed } from "../gh.ts";
 import { changedFiles, guardedChanges, testsWhy, unokayed } from "./okayed-tests.ts";
-import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk } from "./risk.ts";
+import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk, leftOut } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
 /** Whether a person put `tests-approved` on last: a workflow of the PR's own could add it too. */
@@ -41,12 +42,57 @@ export function risky({ level, raised }: ChangeRisk): string | null {
   return "its ticket has no risk label iStack knows, so it waits for you";
 }
 
-export const undoable = (oneWay: string | null) =>
-  oneWay && `it can't be undone (${oneWay}), so it waits for you`;
-
 export const FOR_LABEL = "so it waits for your tests-approved label";
 /** Why a PR waits for the label: the guard says so, or its status says otherwise and is wrong. */
 export const LABEL_WHY = `it changes existing tests, ${FOR_LABEL}`;
+
+/** What `alwaysAsks` goes by. */
+export interface Asked {
+  repo: string;
+  pr: number;
+  tests: Awaited<ReturnType<typeof guarded>>;
+  labels: { name: string }[];
+  /** The guard's own status asks for the label, whatever the files say. */
+  guard?: boolean;
+  /** The ticket as the user approved it, and as it is now. */
+  agreed: string | null | undefined;
+  now: string | null | undefined;
+  /** The PR's description. */
+  body: string;
+  files: ChangedFile[];
+}
+
+export interface AlwaysAsks {
+  /** Why the PR waits for the user, whatever else is on: the first of the reasons below, or null. */
+  why: string | null;
+  /** It waits for the user's `tests-approved` label. */
+  label: boolean;
+  /** Why it does, or would. */
+  label_why: string;
+  /** Why it can't be undone (`cantBeUndone`), or null. */
+  one_way: string | null;
+  /** Why it waits for that, or because nobody can tell; null for neither. */
+  final: string | null;
+}
+
+/**
+ * The one place that says a PR waits for the user whatever the switches say: it changes existing tests,
+ * deletes data, deploys, force-pushes or messages other people, or GitHub doesn't show enough of it to
+ * tell. Everything that settles a PR without the user asks this first. A switch may pass over what is
+ * `risky`, never this.
+ */
+export function alwaysAsks(store: TicketStore, asked: Asked): AlwaysAsks {
+  const { repo, pr, tests, labels, guard = false, agreed, now, body, files } = asked;
+  const approved = tests.person && labels.some(({ name }) => name === APPROVAL_LABEL);
+  const label = guard || (tests.needs && !approved);
+  const label_why = tests.needs ? `${testsWhy(tests.changes, agreed)}, ${FOR_LABEL}` : LABEL_WHY;
+  const one_way = cantBeUndone(store, { repo, pr }, { tickets: [agreed, now], body, files });
+  const left = leftOut(files);
+  const unknown =
+    left && `${left}, and iStack can't tell whether it can be undone, so it waits for you`;
+  const final = one_way ? `it can't be undone (${one_way}), so it waits for you` : unknown;
+  return { why: label ? label_why : final, label, label_why, one_way, final };
+}
 
 /**
  * Notes the PR's commit `head` as iStack's own when it is GitHub's update of the branch that iStack asked
@@ -76,7 +122,7 @@ export async function prWaits(
 ): Promise<string | null> {
   const label = store.ticket(repo, number)?.risk ?? null;
   const agreed = store.approvedBody(repo, number)?.text;
-  const tickets = [agreed, store.body(repo, number)?.text];
+  const now = store.body(repo, number)?.text;
   const files = await changedFiles(gh, repo, pr);
   const view = await forRepo(
     gh,
@@ -91,11 +137,10 @@ export async function prWaits(
     body: string;
     labels?: { name: string }[];
   };
-  const { changes, needs, person } = await guarded(gh, repo, pr, baseRefName, files);
-  const approved = person && labels.some(({ name }) => name === APPROVAL_LABEL);
-  const one_way = cantBeUndone(store, { repo, pr }, { tickets, body, files });
+  const tests = await guarded(gh, repo, pr, baseRefName, files);
+  const asks = alwaysAsks(store, { repo, pr, tests, labels, agreed, now, body, files });
   // Tests the ticket names are okayed for its agent to change; only the merge still needs the label.
-  const okayed = changes.all && unokayed(changes, agreed).length === 0;
-  if (needs && !approved && !okayed) return `${testsWhy(changes, agreed)}, ${FOR_LABEL}`;
-  return undoable(one_way) ?? risky(await changeRisk(label, files));
+  const okayed = tests.changes.all && unokayed(tests.changes, agreed).length === 0;
+  if (asks.label && !okayed) return asks.label_why;
+  return asks.final ?? risky(await changeRisk(label, files));
 }

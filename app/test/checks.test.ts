@@ -102,7 +102,8 @@ const CI = { what: "the workflow “CI” is disabled", since: AT };
 
 function told(checks_off: ChecksOff | undefined, autoMerge: Partial<AutoMergeSetting> | null) {
   const reviews = { state: "on", why: null };
-  const board = { repo: "o/r", tickets: [], shipped: 0, choices: [], reviews, checks_off };
+  const lists = { tickets: [], waiting: [], ready: [], choices: [] };
+  const board = { repo: "o/r", ...lists, shipped: 0, reviews, checks_off };
   const setting = autoMerge && { auto_merge: "on" as const, held: null, ...autoMerge };
   const state = { ...firstState(), board: board as Board, autoMerge: setting };
   const hint = settingsView(state, 0).toggles.find((one) => one.id === "auto_merge")?.hint;

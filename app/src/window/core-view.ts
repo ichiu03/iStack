@@ -11,67 +11,41 @@ import { checksOffWords, checksView } from "./core-checks.ts";
 import { decisionsOf, decisionsView } from "./core-decisions.ts";
 import { finished } from "./core-finished.ts";
 import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts";
+import { CATEGORIES, ordered, partOf, selectedTicket } from "./core-order.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
-import { hasNews, reportPanelView } from "./core-report-view.ts";
+import { adviceOf, hasNews, reportPanelView } from "./core-report-view.ts";
 import { results, seeView } from "./core-see.ts";
-import { buttons, reasonOf, stand } from "./core-stand.ts";
+import { buttons, placeOf, placeSaid, reasonOf, stand, waitsFor } from "./core-stand.ts";
 import { idOf, isFinished, type ProofRead, proofOf, type State } from "./core-state.ts";
 import { agentsOn, atWork } from "./core-tags.ts";
 import { testsView } from "./named-tests.ts";
 import type { Card, DoneRow, Group, TicketView, View, WhyView } from "./view.ts";
 
-/** The categories in order, with their labels. */
+/** What each part is called; finished work has two. */
 const LABELS: Record<Category, string> = {
-  needs_yes: "Needs your yes",
+  needs_yes: "Needs you",
   working: "Working",
-  ready: "Ready to check",
+  ready: "Ready to try",
   shipped: "Shipped",
 };
-const CATEGORIES = Object.keys(LABELS) as Category[];
-
-const lastFirst = (a: BoardTicket, b: BoardTicket) => b.updated_at.localeCompare(a.updated_at);
-
-/** By category, then number; the last shipped first. */
-function inOrder(board: Board | null, categories: Category[]): BoardTicket[] {
-  return categories.flatMap((category) => {
-    const tickets = board?.tickets.filter((one) => one.category === category) ?? [];
-    return category === "shipped" ? tickets.sort(lastFirst) : tickets;
-  });
-}
-
-/**
- * The categories as they are on screen. Midnight's are one list, where finished work would end up
- * under everything that waits, so it goes first. The other looks show all four at once.
- */
-function shownOrder({ board, look }: State): Category[] {
-  const done = look === "midnight" && board?.tickets.some((one) => one.category === "ready");
-  return done ? ["ready", ...CATEGORIES.filter((one) => one !== "ready")] : CATEGORIES;
-}
-
-/** Every ticket in the order the window lists it. */
-export const listed = (state: State): BoardTicket[] => inOrder(state.board, shownOrder(state));
-
-/** The ticket on show: the user's choice, or the one to say yes to first when it is none or gone. */
-export function selectedTicket({ board, selected }: State): BoardTicket | null {
-  const all = inOrder(board, CATEGORIES);
-  return all.find((one) => idOf(one) === selected) ?? all[0] ?? null;
-}
-
 function groups(state: State, now: number): Group[] {
-  const tickets = listed(state);
   const on = selectedTicket(state);
-  return shownOrder(state).map((category) => {
-    const cards = tickets
-      .filter((one) => one.category === category)
-      .map((one): Card => {
-        const { line, tag, tone } = stand(one, state, now);
-        const names = { id: idOf(one), number: `#${one.number}`, title: one.title };
-        return { ...names, selected: one === on, line, tag, tone, agent: atWork(one) };
-      });
+  return CATEGORIES.map((category) => {
+    const cards = ordered(state, category).map((one): Card => {
+      const { line, tag, tone } = stand(one, state, now);
+      const names = { id: idOf(one), number: `#${one.number}`, title: one.title };
+      const at = { place: placeOf(one), agent: atWork(one) };
+      return { ...names, selected: one === on, line, tag, tone, ...at };
+    });
     const count = category === "shipped" ? (state.board?.shipped ?? 0) : cards.length;
-    return { category, label: LABELS[category], count, cards };
+    const elsewhere = category === "ready" ? finishedWaits(state) : 0;
+    return { category, label: LABELS[category], count, cards, ...(elsewhere && { elsewhere }) };
   });
 }
+
+/** How many finished tickets wait for the user. */
+const finishedWaits = ({ board }: State): number =>
+  board?.waiting.filter((one) => one.for === "check" || one.for === "label").length ?? 0;
 
 /** What the PR's proof says of one criterion; anything not proven says so. */
 function verdict(found: CriterionEvidence | undefined): NonNullable<DoneRow["proof"]> {
@@ -123,20 +97,30 @@ function why(ticket: BoardTicket, state: State): WhyView | null {
   };
 }
 
-function ticketView(ticket: BoardTicket, state: State, now: number): TicketView {
+/** What iStack would do about a ticket that waits for the user; null for one they just sent back. */
+function advice(ticket: BoardTicket, state: State): TicketView["advice"] {
+  const one = waitsFor(ticket, state);
+  if (!one || one.for === "sent_back") return null;
+  const { pick, why } = adviceOf(one);
+  return { pick, why: plainText(state, why) };
+}
+
+function ticketView(ticket: BoardTicket, board: Board, state: State, now: number): TicketView {
   const said = stand(ticket, state, now);
-  const { because, calm = false, latest, note, spent = null, hasLog = false } = said;
+  const category = partOf(ticket, board);
+  const { because, calm = false, latest, note, still, spent = null, hasLog = false } = said;
   const { goal, reasoning, text } = ticket.brief; // the engine gives `text` when a section is missing
   return {
     ...{ id: idOf(ticket), number: `#${ticket.number}`, title: ticket.title },
-    ...{ category: ticket.category, where: LABELS[ticket.category], goal, reasoning },
+    ...{ category, where: LABELS[category], goal, reasoning, advice: advice(ticket, state) },
     ...{ done: doneRows(ticket, state), ...testsView(ticket), text },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
     checks: checksView(ticket, state),
     see: seeView(ticket, state),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     decisions: decisionsOf(ticket),
-    ...{ spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
+    ...{ still, spent, place: placeSaid(ticket), hasLog, actions: buttons(said) },
+    busy: state.busy.has(idOf(ticket)),
   };
 }
 
@@ -194,7 +178,7 @@ export function noticeOf(state: State): {
 function statusOf({ status, board, sync }: State): View["status"] {
   if (status || !board || sync.at !== null || sync.error) return status;
   // Saved tickets show at once, but until GitHub answers, "nothing waits for you" is only a guess.
-  if (board.tickets.some((one) => one.category === "needs_yes")) return null;
+  if (board.waiting.length) return null;
   return { state: "connecting", text: "Checking GitHub for tickets…" };
 }
 
@@ -206,7 +190,7 @@ export function buildView(state: State, part: ReturnType<AlfredPart["view"]>, no
     repo: state.board?.repo, // the last board stays when a later read fails
     ...{ look: state.look, status: statusOf(state), notice: noticeOf(state)?.notice ?? null },
     groups: groups(state, now),
-    ticket: ticket && ticketView(ticket, state, now),
+    ticket: ticket && state.board && ticketView(ticket, state.board, state, now),
     panel: state.panel,
     // An open chat says itself what was filed.
     ...{ alfred: part.alfred, bar: open ? { ...part.bar, filed: null } : part.bar },

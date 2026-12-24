@@ -214,6 +214,10 @@ const ENGINE_SCRIPTS = new Set([
 export const workerScripts = (scripts: string[]) =>
   scripts.filter((name) => !ENGINE_SCRIPTS.has(name));
 
+/** Those of a project's `package.json`, by its `scripts`. */
+export const scriptsOf = ({ scripts = {} }: { scripts?: Record<string, string> }) =>
+  workerScripts(Object.keys(scripts).filter((name) => /^[\w:.-]+$/.test(name)));
+
 /** Running the project's scripts and files. */
 const runsScripts = (scripts: string[]) => [
   ...workerScripts(scripts).flatMap((name) => [`Bash(pnpm ${name} *)`, `Bash(pnpm run ${name} *)`]),
@@ -250,6 +254,20 @@ export function allowedTools(scripts: string[], outboxDir: string, web = true): 
 }
 
 /**
+ * Services that deploy or message people when an address is only read, which is all WebFetch does. It
+ * runs outside the sandbox, whose network rules stop the rest. A net for the known ones: any site may.
+ */
+const GET_HOOKS = [
+  "api.vercel.com",
+  "api.render.com",
+  "hooks.zapier.com",
+  ...["eu1", "eu2", "us1", "us2"].map((zone) => `hook.${zone}.make.com`),
+  "maker.ifttt.com",
+  "api.telegram.org",
+  "ntfy.sh",
+];
+
+/**
  * Denied even where an allow rule would match: sending data out, pushing and gh (the engine
  * pushes and opens the PR), git writing files anywhere (`--output`), editing Claude
  * Code's or git's own files in the clone, and running code that isn't a project file. Bash
@@ -269,6 +287,7 @@ export const DENIED = [
   "Bash(pnpm exec *)",
   "Bash(pnpm dlx *)",
   "Bash(pnpm publish *)",
+  ...GET_HOOKS.map((host) => `WebFetch(domain:${host})`),
   "Edit(/.claude/**)",
   "Edit(/.git)",
   "Edit(/.git/**)",
@@ -464,7 +483,7 @@ const API_FAILURES: [(status: number, error?: string) => boolean, string][] = [
 export function apiFailure(result: ResultEvent | undefined): string | null {
   if (!result?.is_error || result.terminal_reason !== "api_error") return null;
   const why = API_FAILURES.find(([is]) => is(result.api_error_status ?? 0, result.api_error))?.[1];
-  return why ? `${why}: ${result.result?.split("\n")[0] ?? "no message"}` : null;
+  return why ? `${why}: ${String(result.result ?? "no message").split("\n")[0]}` : null;
 }
 
 const short = (text: string, most = 300) => (text.length > most ? `${text.slice(0, most)}…` : text);
