@@ -62,14 +62,14 @@ const requestFor = (brief: string): CloudRequest => ({
 });
 
 /** The job on the event `event`: its process, and a promise of its exit code and all it printed. */
-async function job(event: object, vars: Record<string, string> = {}, openFiles = "unlimited") {
+async function job(event: object, vars: Record<string, string> = {}, openFiles = "") {
   const eventFile = join(dir, "event.json");
   await writeFile(eventFile, JSON.stringify(event));
   const agent = join(root, "test-support", "pretend-cloud-claude.ts");
   const child = spawn(
     "/bin/sh",
     [
-      ...["-c", `ulimit -n ${openFiles} && exec "$@"`, "sh", process.execPath],
+      ...["-c", `${openFiles && `ulimit -n ${openFiles} && `}exec "$@"`, "sh", process.execPath],
       ...[join(root, "engine", "src", "conductor", "cloud-job.ts"), agent],
     ],
     {
