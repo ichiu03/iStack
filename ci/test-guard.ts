@@ -1,10 +1,11 @@
 // The test-change guard, Layer 5's anti-gaming hook: a PR that modifies, renames or deletes a
-// protected file on the base branch (a test, or a check that judges the tests) fails until the user
-// adds the tests-approved label. Added files pass freely, except a few that could fake a check.
-// Approval is tied to a commit: the head the PR had when a person last added the label, worked out
-// afresh on every run from the label events and the trigger's runs. The PR passes only while
-// nothing protected changes after that commit. The bot notes the approved head in a comment for
-// people to read; the guard never reads it back, since any workflow can post as the bot.
+// protected file on the base branch (a test, a check that judges the tests, or a rule that limits
+// or judges the agents) fails until the user adds the tests-approved label. Added files pass
+// freely, except a few that could fake a check. Approval is tied to a commit: the head the PR had
+// when a person last added the label, worked out afresh on every run from the label events and the
+// trigger's runs. The PR passes only while nothing protected changes after that commit. The bot
+// notes the approved head in a comment for people to read; the guard never reads it back, since
+// any workflow can post as the bot.
 //
 // `.github/workflows/test-guard.yml` runs this from the default branch (`ci/run-test-guard.ts`)
 // after each run of the PR-side trigger workflow, and reports a `test-guard` commit status on the
@@ -42,7 +43,10 @@ const ALWAYS = [
 /**
  * Protected: tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what
  * judges them: test, lint and type config, `package.json`, the review rules, the fast-test hook,
- * the CI scripts in `ci/` (this guard and the proof comment), and everything in ALWAYS.
+ * the CI scripts in `ci/` (this guard, the new-tests check and the proof comment), and everything
+ * in ALWAYS. Also what sets the limits on agents and judges their work: the registry with its
+ * budgets, the risk rules, `AGENTS.md`, the merge rules, the reviewer and the skill that proves a
+ * change in the real app.
  */
 const PROTECTED = [
   /\.test\.ts$/,
@@ -53,6 +57,11 @@ const PROTECTED = [
   /^(\.jscpd\.json|tsconfig[^/]*\.json|package\.json|REVIEW\.md)$/,
   /^\.claude\/hooks\/fast-tests\.sh$/,
   /^ci\//,
+  /^\.istack\/(agents|risk)\.yaml$/,
+  /^AGENTS\.md$/,
+  /^engine\/src\/conductor\/merges\.ts$/,
+  /^engine\/src\/review\//,
+  /^\.claude\/skills\/verify-istack\//,
   ...ALWAYS,
 ];
 
