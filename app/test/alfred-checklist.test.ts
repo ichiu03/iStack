@@ -140,11 +140,11 @@ test("ticks he had before the answer was lost aren't sent again", async () => {
 test("ticks changed after an answer was lost aren't taken for the ones he has", async () => {
   await asked(WHERE, SEARCH);
   await press(tick("In a list"));
-  const real = fake.alfredSend.bind(fake);
-  vi.spyOn(fake, "alfredSend").mockImplementationOnce(async (body) => {
-    await real(body); // he has it, but his answer is lost
-    throw new Error("fetch failed");
-  });
+  const heard = fake.alfredSend.bind(fake);
+  const lost = new Error("fetch failed"); // he has it, but his answer never comes
+  vi.spyOn(fake, "alfredSend").mockImplementationOnce((said) =>
+    heard(said).then(() => Promise.reject(lost)),
+  );
   await press(SEND);
   expect(shown.alfred.error).toContain("may not have arrived");
   await press(tick("Across lists"), SEND);
