@@ -6,6 +6,7 @@ import type { IstackBridge } from "../bridge.ts";
 import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
 import { active, cancellable } from "./alfred-view.ts";
+import { callPart } from "./core-call.ts";
 import {
   byTestId,
   fitBar,
@@ -90,11 +91,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   });
 
   const report = reportPart({ state, bridge, changed: () => draw() });
+  const calls = callPart({ bridge, changed: () => draw() });
 
   function draw(): void {
     document.documentElement.dataset.look = state.look;
     // Alfred's part takes its view as what the user now sees, so it is asked for only here.
-    const view: View = buildView(state, alfred.view(), Date.now());
+    const now = Date.now();
+    const view: View = { ...buildView(state, alfred.view(), now), call: calls.view(now) };
     render(root, looks[state.look].render(view, act));
     fitBar();
     openOnDrafts(view);
@@ -663,6 +666,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
     ...names,
+    ...calls.handlers,
     syncNow: sync,
     makeReport: report.make,
     showTicket: ({ ticket }) => {
@@ -754,7 +758,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   async function poll(): Promise<void> {
-    await Promise.all([refresh(), alfred.poll(), readLog()]);
+    await Promise.all([refresh(), alfred.poll(), readLog(), calls.poll()]);
     readProof();
     setTimeout(poll, POLL_MS);
   }

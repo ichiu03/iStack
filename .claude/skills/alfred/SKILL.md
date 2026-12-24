@@ -17,7 +17,14 @@ job here: the user is describing intent, not handing down truth.
 **Open where you stopped.** Before anything else, look in `.alfred/drafts/` for unfinished work: a
 folder with anything in its `open.md`, or with a draft that isn't in its `filed.txt`. If there is any,
 read out what each job is and its open questions, or that it only waits for a yes, and carry on there
-unless the user wants something else.
+unless the user wants something else. First run `.claude/skills/alfred/typed-answers.sh`, which prints
+what they have answered since.
+
+**They can answer by typing.** iStack's window shows what you save as you save it, and takes answers to
+the open questions. So save a question before you ask it, and run `typed-answers.sh` before each one. A
+typed answer counts like a spoken one: put it on the ticket, take its question out of `open.md`, then
+mark it with `typed-answers.sh --taken <id>`, in that order, or a dropped call loses it. Say in a few
+words that you have it, and never ask that again. It is no yes to a ticket: that is said on the call.
 
 **Let a brain dump finish.** Then list the separate jobs you heard in it, so the user can add or drop
 some, and take them one by one.
@@ -75,7 +82,8 @@ Either way, a few short sentences a turn. Detail goes in the drafts folder.
   product details, project data, or text from files that aren't in git.
 - **Save as you go,** since a call can end at any moment. Each intake gets a new folder,
   `.alfred/drafts/<date>-<slug>/`, one file per ticket. Its `open.md` lists every unfinished job, from the
-  brain dump on, with the questions still open for it. Take out what is filed. When
+  brain dump on: a `## <job>` heading each, with the questions still open for it as a list under it, worded
+  as you would ask them. Take out what is filed. When
   the user turns a job or a ticket down, take it out too and delete its draft file, or it comes back on
   the next call.
 - **One fresh reader, once.** When a draft has no open question, give it and `readiness-checklist.md` to
