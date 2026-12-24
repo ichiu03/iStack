@@ -10,12 +10,23 @@ import type { PriceTable } from "../ledger/prices.ts";
 import type { ReviewResult } from "../review/result.ts";
 import type { IsolationPlaces } from "./isolation.ts";
 
-/** The review a fix run answers (attempt.fix_pr): its PR, and what the reviewer found at `head`. */
-export interface Fix {
-  pr: number;
+/**
+ * What a fix run (attempt.fix_pr) changes its PR for: what a review found, or the answers the user picked to
+ * its questions of taste, on whatever its branch holds.
+ */
+export type Fix = { pr: number } & (ReviewFix | { picks: Picked[] });
+
+export interface ReviewFix {
   /** The PR's head the review judged, and the commit the run must start from. */
   head: string;
   review: ReviewResult;
+}
+
+/** Another answer the user picked to a question of taste, all in the agent's own words. */
+export interface Picked {
+  question: string;
+  now: string;
+  wanted: string;
 }
 
 /**
@@ -139,6 +150,8 @@ export interface Said {
   problem: string | null;
   /** Other problems it spotted (readDrafts). */
   drafts: string | null;
+  /** Questions of taste it answered itself (readTastes). */
+  taste?: string | null;
 }
 
 /** What a run's usage was, for its ledger row. */

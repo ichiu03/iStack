@@ -24,6 +24,8 @@ import { afterPlan, PLANNED } from "./plan.ts";
 import { routingInput, toUser } from "./route.ts";
 import { findSecret, secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
+import { afterTaste, picksOf, queuedTastes, readTastes } from "./taste.ts";
+import type { Asked } from "./taste-rows.ts";
 import {
   type Fix,
   Outside,
@@ -122,9 +124,11 @@ interface Live {
   problem?: string;
   /** Other problems it spotted. */
   drafts: Draft[];
+  /** Questions of taste it answered itself. */
+  tastes: Asked[];
   /** The work an earlier try left, for this one. */
   saved?: SavedWork;
-  /** The review it answers, for a fix run. */
+  /** What it changes its PR for, for a fix run. */
   fix?: Fix;
   /** The conversation it goes on with. */
   resume?: Resume;
@@ -265,7 +269,17 @@ export class Runner {
   #newLive(attempt: Attempt, title: string): Live {
     const over = Promise.withResolvers<void>();
     const started = Date.now();
-    return { attempt, title, usd: 0, hard: 1, worked: false, started, over, drafts: [] };
+    return {
+      attempt,
+      title,
+      usd: 0,
+      hard: 1,
+      worked: false,
+      started,
+      over,
+      drafts: [],
+      tastes: [],
+    };
   }
 
   /** Opens the run's log, private to the user. */
@@ -342,7 +356,7 @@ export class Runner {
     const live = this.#newLive(attempt, ticket.title);
     if (this.#stopping) live.stopped = ENGINE_STOPPED;
     if (attempt.fix_pr) {
-      live.fix = this.#withStore((s) => s.pendingFix(attempt.repo, attempt.number)) ?? undefined;
+      live.fix = this.#withStore((s) => changeFor(s, attempt));
     }
     live.saved = this.#withStore((store) => savedFor(store, attempt));
     Object.assign(
@@ -558,9 +572,8 @@ export class Runner {
     const claimed = this.#withStore((store) =>
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
-        store.keepSpotted(attempt, live.drafts);
+        keepSaid(store, live, end.outcome);
         if (saved) store.keepSaved(attempt, saved);
-        if (end.outcome === "planned") keepPlan(store, live);
         return true;
       }),
     );
@@ -580,13 +593,14 @@ export class Runner {
   async #said(live: Live): Promise<void> {
     if (live.look) return this.#looked(live);
     const { worktree } = live.attempt;
-    const { problem = null, drafts = null } = (await live.work?.said?.()) ?? {};
+    const { problem = null, drafts = null, taste = null } = (await live.work?.said?.()) ?? {};
     if (problem !== null) {
       live.problem = problemText(problem, worktree);
       this.#write(live, "it says the ticket has a problem");
     }
     const listed = drafts === null ? [] : readDrafts(drafts, worktree);
     live.drafts = listed.slice(0, MOST_DRAFTS);
+    live.tastes = readTastes(taste, worktree);
     if (live.plan) await this.#planned(live);
     if (listed.length) {
       const most = listed.length > MOST_DRAFTS ? `, of which ${MOST_DRAFTS} are kept` : "";
@@ -612,7 +626,8 @@ export class Runner {
   /** Has its adapter save the work of a run that handed in no PR, before its clone goes. */
   async #save(live: Live): Promise<Saved | null> {
     const { attempt, work } = live;
-    if (live.look || live.plan) return null;
+    // Half of a change of taste is of no use to a later run.
+    if (live.look || live.plan || (live.fix && "picks" in live.fix)) return null;
     const saved = await Promise.resolve(work?.save?.()).then(
       (one) => one ?? null,
       (error): Saved => ({ saved: null, lost: message(error), further: false }),
@@ -875,6 +890,13 @@ function asked(store: TicketStore, attempt: Attempt): Pick<Live, "look" | "plan"
   return okayed && same ? { okayed: words } : {};
 }
 
+/** What a fix run that starts changes its PR for. */
+function changeFor(store: TicketStore, attempt: Attempt): Fix | undefined {
+  const picks = picksOf(store, attempt);
+  if (!picks.length) return store.pendingFix(attempt.repo, attempt.number) ?? undefined;
+  return { pr: attempt.fix_pr as number, picks };
+}
+
 /** The saved work the ticket's next run gets, and how the run that left it ended. */
 function savedFor(store: TicketStore, { repo, number }: TicketKey): SavedWork | undefined {
   const attempt = store.lastSaved(repo, number);
@@ -908,8 +930,14 @@ function lookEnd(
   return { outcome: "looked", reason: live.found ?? null };
 }
 
-function keepPlan(store: TicketStore, { attempt, planned }: Live): void {
-  if (planned?.words) store.keepPlan(attempt, planned.words, planned.committed);
+/** Keeps what a run handed in besides its work, by how it ended. */
+function keepSaid(store: TicketStore, live: Live, outcome: RunOutcome): void {
+  const { attempt, drafts, tastes, planned } = live;
+  store.keepSpotted(attempt, drafts);
+  if (outcome === "pr") store.keepTastes(attempt, tastes);
+  if (outcome === "planned" && planned?.words) {
+    store.keepPlan(attempt, planned.words, planned.committed);
+  }
 }
 
 /** What a plan's file holds for the user, or why it is no plan they can okay. */
@@ -982,6 +1010,11 @@ function nextState(
     const says = `attempt ${attempt.attempt} says the ticket is wrong, unclear or impossible`;
     toUser(store, ticket, `${says}: ${end.reason}`, now);
     return true;
+  }
+  if (!PLANNED.includes(end.outcome) && queuedTastes(store, ticket).length) {
+    const built = end.pr !== null && end.outcome !== "superseded";
+    afterTaste(store, ticket, { built, input, now });
+    return false;
   }
   if (end.outcome === "pr" || end.pr !== null) {
     // A PR is there to review, however the run ended.

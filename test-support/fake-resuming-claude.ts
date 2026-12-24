@@ -6,11 +6,14 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PLAN_FILE } from "./plan-file.ts";
+import { TASTE_FILE } from "./taste-file.ts";
 
 /** What the one-owner world's claude does in a call. */
 export type Act =
   /** Commits a page and asks for its PR. */
   | "pr"
+  /** The same, and leaves a question of taste with its answer and two others. */
+  | "asks"
   /** Ends without a PR, having said `spent` tokens' worth. */
   | "nothing"
   /** Ends as cut short by the plan's usage limit, before a word. */
@@ -53,7 +56,8 @@ function handIn(act: Act, call: number) {
     const key = act === "plans-a-secret" ? `AKIA${"Q7".repeat(8)}` : "";
     writeFileSync(join(box, "plan.md"), PLAN_FILE + key);
   }
-  if (!["pr", "looks", "plans-and-commits"].includes(act)) return;
+  if (act === "asks") writeFileSync(join(box, "taste.json"), TASTE_FILE);
+  if (!["pr", "asks", "looks", "plans-and-commits"].includes(act)) return;
   writeFileSync(`page-${call}.md`, "The page.\n");
   const who = ["-c", "user.name=f", "-c", "user.email=f@example.com"];
   execFileSync("git", ["add", "."]);

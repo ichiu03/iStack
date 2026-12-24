@@ -32,6 +32,7 @@ import { routingInput, toUser } from "./route.ts";
 import { ownerRuns, processStart, type Runner } from "./run.ts";
 import { secretInPr } from "./secrets.ts";
 import { inStore, openStore, type TicketStore } from "./store.ts";
+import { changeOf } from "./taste.ts";
 import {
   applyVerdict,
   type ClaimTerms,
@@ -89,10 +90,10 @@ const id = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 const headId = (review: NewReview) => `${id(review)}@${review.head}`;
 const message = (error: unknown) => (error as Error).message;
 
-/** The PR the watch follows for a ticket: its last run's, or the one it waits to fix. */
+/** The PR the watch follows for a ticket: its last run's, or the one it waits to change. */
 function prToWatch(store: TicketStore, { repo, number, state }: RoutedTicket): number | null {
   if (state === "awaiting_approval" || state === "approved") {
-    return store.pendingFix(repo, number)?.pr ?? null;
+    return changeOf(store, { repo, number })?.pr ?? null;
   }
   if (state !== "in_review" && state !== "needs_user") return null;
   return store.attempts(repo, number).findLast((one) => one.pr !== null)?.pr ?? null;
@@ -381,6 +382,7 @@ export class Reviews {
   async #fixWaiting(ticket: RoutedTicket, last: Review | undefined, pr: PrView): Promise<void> {
     const { repo, number } = ticket;
     const head = pr.headRefOid;
+    if (this.#withStore((store) => !store.pendingFix(repo, number))) return; // looked at for its merge only
     const same = last?.head === head;
     if (same && last.result?.adapter !== "ci") return;
     if (same && (await readCi(this.#gh, repo, head)).state !== "green") return;

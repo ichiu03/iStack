@@ -9,6 +9,7 @@ import { changedSinceYes, isAgain } from "./again.ts";
 import { nextBudget, planStep } from "./plan.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
+import { changeOf, queuedTastes } from "./taste.ts";
 import { judgeWaits } from "./waits.ts";
 
 /** Where runs go: private clones under `workDir` (isolation.ts), logs under `runsDir`. */
@@ -220,7 +221,7 @@ function nextAttempt(
   const route = ticket.route as NonNullable<RoutedTicket["route"]>;
   const agent = route.agent as string;
   const attempt = (store.attempts(repo, number).at(-1)?.attempt ?? 0) + 1;
-  const fix = store.pendingFix(repo, number);
+  const fix = changeOf(store, ticket);
   const slug = `issue-${number}-${attempt}`;
   const { minutes, usd } = nextBudget(store, ticket);
   const made: NewAttempt = {
@@ -261,6 +262,12 @@ interface Moved {
   withdraw?: string;
 }
 
+/** Why a PR can't be changed to what the user picked: any commit of it may be, while it is open. */
+const picksMoved = (pr?: FixedPr | null): Moved | undefined =>
+  pr?.state === "OPEN"
+    ? undefined
+    : { back: `its PR is ${pr?.state.toLowerCase() ?? "gone"}`, to: "in_review" };
+
 /**
  * Why an approved fix can't run on its PR, and where its ticket goes, or undefined when it can: in
  * review again when the PR merged, has commits the review never saw, or CI passes after all;
@@ -272,6 +279,8 @@ function fixMoved(
   { repo, number }: TicketKey,
   pr?: FixedPr | null,
 ): Moved | undefined {
+  const picks = queuedTastes(store, { repo, number }).length > 0;
+  if (picks) return picksMoved(pr);
   const fix = store.pendingFix(repo, number);
   if (!fix) return undefined;
   const name = `PR #${fix.pr}`;
@@ -354,6 +363,7 @@ function putBack(store: TicketStore, ticket: RoutedTicket, moved: Moved, now: Da
   // It asked for a fix of nothing: not a round, and the commit still needs its review.
   if (withdraw) store.withdrawReview({ repo: ticket.repo, number: ticket.number, head: withdraw });
   if (to !== "in_review") return waitAgain(store, ticket, back, now);
+  store.endTastes(ticket, false);
   backToReview(store, ticket, now);
   return { back, to };
 }
@@ -384,10 +394,11 @@ function keptBack(
   return waits && (waits.stuck ? giveToUser : hold)(store, ticket, waits.why, now);
 }
 
-/** The run whose agent goes on under the name it had: the last try's, or the one's that planned the work. */
+/** The run whose agent goes on under the name it had: the last try's, or the one's that planned or built the work. */
 function sameAgent(store: TicketStore, ticket: RoutedTicket): Attempt | undefined {
   const last = store.attempts(ticket.repo, ticket.number).at(-1);
-  return last && (isAgain(store, ticket) || store.isPlanRun(last)) ? last : undefined;
+  const same = isAgain(store, ticket) || queuedTastes(store, ticket).length > 0;
+  return last && (same || store.isPlanRun(last)) ? last : undefined;
 }
 
 /**

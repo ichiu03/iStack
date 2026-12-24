@@ -15,6 +15,7 @@ import { isAgain, lastClashed } from "./again.ts";
 import { PLANNED } from "./plan.ts";
 import { reviewWords } from "./review-words.ts";
 import type { PendingFix, TicketStore } from "./store.ts";
+import { queuedTastes } from "./taste.ts";
 import { fixesAsked } from "./verdict.ts";
 import type { Saved } from "./worker.ts";
 
@@ -191,6 +192,7 @@ export function againView(
 ): { again?: AgainView } {
   const { repo, number, state } = ticket;
   const running = state === "running";
+  if (queuedTastes(store, ticket).length) return {}; // a change to finished work is no other try at it
   const first = store.lastAttempt(repo, number); // none since it was last put through routing again
   if (!first || !(running || (state === "approved" && isAgain(store, ticket)))) return {};
   const runs = store.attempts(repo, number);

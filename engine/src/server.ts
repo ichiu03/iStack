@@ -21,6 +21,7 @@ import {
   ROUTES,
   type Runs,
   type Settings,
+  type TasteAnswer,
   type TicketKey,
 } from "./api.ts";
 import { isAgain } from "./conductor/again.ts";
@@ -29,6 +30,7 @@ import {
   approve,
   changeEffort,
   changePlan,
+  prOf,
   reassign,
   sendBack,
   unapprove,
@@ -43,6 +45,7 @@ import { evidence } from "./conductor/reviews.ts";
 import { type RoutingInput, requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
+import { draftedTaste, pickTaste, type Pick as TastePick } from "./conductor/taste.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
 import { ADAPTERS } from "./conductor/workers.ts";
 import type { Gh } from "./gh.ts";
@@ -337,6 +340,29 @@ const postPlanChange = decision(async (store, key, { version, text }, options) =
   return changePlan(store, key, { version, text }, await routing(options), clock(options));
 });
 
+/**
+ * The user's pick of another answer to a question of taste. GitHub says whether its PR is still open, as it
+ * may have merged since the store last heard.
+ */
+const postTaste = decision(async (store, key, { attempt, place, choice }, options) => {
+  if (![attempt, place, choice].every(Number.isInteger)) {
+    throw new Refusal(400, "attempt and place must name a question, and choice one of its options");
+  }
+  const pick = { attempt, place, choice } as TastePick;
+  const pr = prOf(store, key);
+  const over = store.ticket(key.repo, key.number)?.state === "merged";
+  const view = over || !pr ? null : await viewPr(inWords(options.gh), key.repo, pr);
+  if (view?.state === "CLOSED") throw new Refusal(409, `PR #${pr} was closed without merging`);
+  if (!over && view?.state !== "MERGED") {
+    canRun(options.dispatch);
+    return pickTaste(store, key, pick, clock(options)) satisfies TasteAnswer;
+  }
+  const { one, draft } = draftedTaste(store, key, pick);
+  const alfred = await alfredOf(options).draft(draft);
+  store.pickTaste(key, one, pick.choice, "drafted");
+  return { alfred } satisfies TasteAnswer;
+});
+
 const postReassign = decision(async (store, key, { agent, model = "default" }, options) => {
   if (typeof agent !== "string" || typeof model !== "string") {
     throw new Refusal(400, "agent and model must be names from .istack/agents.yaml");
@@ -574,6 +600,7 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.conductorBoard}`]: getBoard,
   [`POST ${ROUTES.conductorApprove}`]: postApprove,
   [`POST ${ROUTES.conductorPlanChange}`]: postPlanChange,
+  [`POST ${ROUTES.conductorTaste}`]: postTaste,
   [`POST ${ROUTES.conductorUnapprove}`]: decision(async (store, key) =>
     unapprove(store, key, new Date()),
   ),

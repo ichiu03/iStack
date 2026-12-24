@@ -288,6 +288,19 @@ export class Alfred {
     });
   }
 
+  /** Holds a ticket that iStack drafted itself, for the user to file or to have him change. */
+  async draft(one: Draft): Promise<AlfredState> {
+    await this.start();
+    this.#transact((store, current) => {
+      const at = this.#now().toISOString();
+      const text = "I drafted a ticket for your pick. File it, or tell me what to change.";
+      const messages = [{ from: "alfred" as const, text, at }];
+      const drafted = { phase: "drafted" as const, messages, drafts: [one], drafted: 1 };
+      store.putAlfredRequest({ ...this.#fresh(current, null), ...drafted }, at);
+    });
+    return this.state();
+  }
+
   /** Refuses a ticket that isn't waiting for the user's change. */
   #sentBack(store: TicketStore, number: number): void {
     const state = store.ticket(this.#deps.repo, number)?.state;

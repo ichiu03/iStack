@@ -178,10 +178,11 @@ export const prFiles = (log: string) => ({
   title: `${outbox(log)}/pr-title.txt`,
   body: `${outbox(log)}/pr-body.md`,
 });
-/** What else it may hand in there: why its ticket can't be done, and other problems it spotted. */
+/** What else it may hand in there: why its ticket can't be done, other problems, and questions of taste. */
 export const saidFiles = (log: string) => ({
   problem: `${outbox(log)}/ticket-problem.md`,
   drafts: `${outbox(log)}/drafts.md`,
+  taste: `${outbox(log)}/taste.json`,
 });
 /** Where a last look says what it found. */
 export const lookFile = (log: string) => `${outbox(log)}/last-look.md`;

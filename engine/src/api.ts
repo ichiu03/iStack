@@ -494,6 +494,38 @@ export interface PlanView {
   raised?: string;
 }
 
+/**
+ * A question of looks or taste an agent met, answered by itself and left for the user, who may pick another
+ * answer (conductorTaste); nothing waits for that. The question and its options are the agent's own words:
+ * plain text with no markup, paths or logins, still untrusted, so show them only as text and as its.
+ */
+export interface TasteView {
+  /** The run that left it, and which of its questions it is, from 0: they name it. */
+  attempt: number;
+  place: number;
+  question: string;
+  /** The answers, what its agent picked first. */
+  options: string[];
+  /** Which of them the ticket's pull request holds. */
+  current: number;
+  /** The one the user picked instead, if any that the pull request doesn't hold. */
+  picked?: number;
+  /**
+   * What became of that pick. `queued`: its agent makes the change next, or is at it; `missed`: it wasn't
+   * made, and the user may pick again; `drafted`: the pull request had merged, so it is a draft for a new
+   * ticket, with Alfred.
+   */
+  went?: "queued" | "missed" | "drafted";
+  /** The name of the agent whose question it is; left out when it had none. */
+  by?: string;
+}
+
+/** The most questions of taste one run may leave, and the most answers to one, its own included. */
+export const MOST_TASTE = { questions: 5, options: 6 };
+
+/** What POST conductorTaste answers: the change's start, or for merged work the draft Alfred holds. */
+export type TasteAnswer = { start: StartView } | { alfred: AlfredState };
+
 /** The most characters the user may write to say what to change in a plan. */
 export const MOST_PLAN_CHANGE = 4000;
 
@@ -706,6 +738,8 @@ export interface BoardTicket extends RoutedTicket {
   last_look?: LastLookView;
   /** For a high-risk ticket that waits, is approved or runs: its plan; else left out. */
   plan?: PlanView;
+  /** The questions of taste behind what its PR holds, once that is in review or merged; else left out. */
+  taste?: TasteView[];
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
   sent_back?: true;
   /** The PR its runs opened, if any. */
@@ -1019,7 +1053,12 @@ export interface AlfredCancel {
  *   - POST conductorSendBack {repo, number}: to `needs_user`, keeping why in the reason
  *   On others:
  *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`, its
- *     start cancelled
+ *     start cancelled; one that waits to be changed as conductorTaste says, back to `in_review` instead
+ *   - POST conductorTaste {repo, number, attempt, place, choice}: another answer, by its place in the
+ *     `options`, to a question of taste (TasteView): TasteAnswer. On an `in_review` ticket whose PR is
+ *     open: to `approved`, its start queued as with `start: true`, for the same agent to change that PR;
+ *     also while such a start waits. Once the PR has merged it changes nothing there: it is drafted with
+ *     Alfred as a new ticket, filed only on the user's yes; 409 while he is on another request
  *   - POST conductorRequeue {repo, number, undo?}: a `needs_user` ticket back to `new`, for routing
  *     again, its failures forgotten. `undo: true` undoes a Send back instead: straight back to
  *     `awaiting_approval`, its route and failures as they were; 409 when the user didn't send it back
@@ -1082,6 +1121,7 @@ export const ROUTES = {
   conductorBoard: "/conductor/board",
   conductorApprove: "/conductor/approve",
   conductorPlanChange: "/conductor/plan-change",
+  conductorTaste: "/conductor/taste",
   conductorReassign: "/conductor/reassign",
   conductorEffort: "/conductor/effort",
   conductorSendBack: "/conductor/send-back",

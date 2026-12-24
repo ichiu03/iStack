@@ -30,6 +30,7 @@ import { planView } from "./plan.ts";
 import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
+import { tasteView } from "./taste.ts";
 import { reviewsState, reviewView } from "./verdict.ts";
 
 /** A running or in-review ticket's last run, with its review; null for one with no attempt. */
@@ -196,6 +197,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...yesAgain(store, ticket),
     ...lastLookView(store, ticket),
     ...planView(store, ticket),
+    ...tasteView(store, ticket),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),
   };

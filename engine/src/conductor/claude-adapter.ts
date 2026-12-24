@@ -526,11 +526,11 @@ class ClaudeRun implements WorkerRun {
     this.#context.log(...lines);
   }
 
-  /** For a fix run: the review it answers, its clone checked to start at the commit reviewed. */
+  /** For a fix run: what it changes its PR for, its clone checked to start at the commit reviewed, if one was. */
   async #fixToMake(clone: Clone): Promise<(Fix & { body: string }) | undefined> {
     const { attempt, deps, fix } = this.#context;
     if (!fix) return undefined;
-    if (clone.base !== fix.head) {
+    if ("review" in fix && clone.base !== fix.head) {
       throw new Error(`PR #${fix.pr}'s branch is at ${clone.base}, not the ${fix.head} reviewed`);
     }
     const gh = forRepo(deps.gh, attempt.repo);
@@ -703,7 +703,8 @@ class ClaudeRun implements WorkerRun {
         (error) => `${what} iStack couldn't read: ${message(error)}`,
       );
     const problem = await read(files.problem, "It gave a reason");
-    return { problem, drafts: await read(files.drafts, "It listed problems") };
+    const taste = await readOutboxFile(files.taste, PR_LIMITS.body).catch(() => null);
+    return { problem, drafts: await read(files.drafts, "It listed problems"), taste };
   }
 
   async looked(): Promise<string | null> {

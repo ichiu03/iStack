@@ -19,6 +19,7 @@ import { plain } from "../review/plain.ts";
 import { okayPlan, planPart, planStep, planView } from "./plan.ts";
 import { explainRoute, type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
+import { picksOf, picksWait, queuedTastes } from "./taste.ts";
 import { fixesAsked } from "./verdict.ts";
 
 const waiting = (store: TicketStore, key: TicketKey, work: (ticket: RoutedTicket) => void) =>
@@ -45,13 +46,17 @@ const bodyPart = (store: TicketStore, { repo, number }: TicketKey) =>
   store.body(repo, number)?.hash.slice(0, 8) ?? "00000000";
 
 const routePart = (store: TicketStore, ticket: RoutedTicket) => {
+  const picks = picksOf(store, ticket).map((one) => JSON.stringify(one));
   const { head } = store.pendingFix(ticket.repo, ticket.number) ?? {};
-  const more = [...(head ? [head] : []), ...planPart(store, ticket)];
+  const more = [...(picks.length ? picks : head ? [head] : []), ...planPart(store, ticket)];
   return routeVersion(ticket.route, ...more).slice(0, 8);
 };
 
 /** For a ticket waiting on a fix: what the run would do, before why its agent was picked. */
 function fixNote(store: TicketStore, { repo, number }: TicketKey): string {
+  if (queuedTastes(store, { repo, number }).length) {
+    return "Changes its pull request to the answer you picked, not a new run. ";
+  }
   const fix = store.pendingFix(repo, number);
   if (!fix) return "";
   return `Fixes PR #${fix.pr}, not a new run: ${fixesAsked(fix.review)}. `;
@@ -196,13 +201,20 @@ export function changePlan(
 /**
  * Moves an approved ticket back to waiting, its route as it was and any start of it cancelled, also one
  * that iStack queued by itself: the yes is taken back, with what it said to a plan. One whose tries are
- * used up, and that only waits for its last look, goes to the user, as it would after that.
+ * used up, and that only waits for its last look, goes to the user, as it would after that; and one whose
+ * PR waits to be changed to an answer the user picked goes back to review, with that pick taken back.
  */
 export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
   onTicket(store, key, "approved", "only an approved ticket can be un-approved", (ticket) => {
     const look = store.lastLook(key.repo, key.number);
+    const picks = picksWait(store, key);
     store.setState(key.repo, key.number, "awaiting_approval", now);
     store.dropYes(key);
+    if (picks) {
+      store.dropTastes(key);
+      store.setState(key.repo, key.number, "in_review", now);
+      return;
+    }
     store.takePlanBack(key);
     if (look) toUser(store, ticket, look.why, now);
   });

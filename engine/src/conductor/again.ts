@@ -187,6 +187,23 @@ export function nextTry(store: TicketStore, ticket: RoutedTicket, next: Next): b
 }
 
 /**
+ * Queues the same run once more when the last one was only cut short, and the yes still covers it. Answers
+ * whether it did: for a run that is none of its ticket's tries.
+ */
+export function goesOn(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  input: RoutingInput,
+  now: Date,
+): boolean {
+  const run = lastOf(store, ticket) as Attempt;
+  if (!wasCutShort(store, run) || run.outcome === "superseded") return false;
+  if (noYes(store, ticket, input) ?? cutShortTooOften(store, ticket)) return false;
+  queue(store, ticket, run, now);
+  return true;
+}
+
+/**
  * Moves on a ticket whose last look ended: to the user, whatever it came to, or to the same look once
  * more when it was cut short. Answers whether the user has it now.
  */

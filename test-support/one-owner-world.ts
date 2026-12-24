@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { routingInput } from "../engine/src/conductor/route.ts";
 import { Runner } from "../engine/src/conductor/run.ts";
 import { Starts } from "../engine/src/conductor/starts.ts";
+import type { Gh } from "../engine/src/gh.ts";
 import { loadPrices } from "../engine/src/ledger/prices.ts";
 import { KEY, storeAt } from "./cant-do-world.ts";
 import type { Act } from "./fake-resuming-claude.ts";
@@ -42,9 +43,25 @@ export async function oneOwnerWorld(...plan: Act[]) {
   const own = `FAKE_PLAN='${file("plan.json")}' FAKE_CALLS='${file("calls.jsonl")}'`;
   const shim = `#!/bin/sh\n${own} exec '${process.execPath}' '${script}' "$@"\n`;
   await writeFile(join(w.bin, "claude"), shim, { mode: 0o755 });
-  const github = { issue: issue(7, DOCS_TICKET) as RunIssue };
+  const git = (dir: string, ...args: string[]) =>
+    execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
+  const github = { issue: issue(7, DOCS_TICKET) as RunIssue, pr: "OPEN" };
   const calls: string[][] = [];
-  const gh = fakeRunGh(() => world(github.issue), w.prsFile, calls);
+  const answer = fakeRunGh(() => world(github.issue), w.prsFile, calls);
+  /** The ticket's PR as GitHub has it: at the newest commit of the branch pushed. */
+  const gh: Gh = async (args) => {
+    const said = await answer(args);
+    if (!args.join(" ").startsWith("pr view")) return said;
+    const [branch = ""] = Object.keys(JSON.parse(await readFile(w.prsFile, "utf8")));
+    const headRefOid = git(w.origin, "rev-parse", branch);
+    const facts = { state: github.pr, headRefOid, body: "The page.", mergeable: "MERGEABLE" };
+    return JSON.stringify({
+      ...facts,
+      headRefName: branch,
+      baseRefName: "main",
+      title: "Its page",
+    });
+  };
   const clock = { now: new Date(2026, 11, 21, 12) };
   const store = storeAt(file("conductor.db"));
   const { read, attempts } = store;
@@ -64,8 +81,6 @@ export async function oneOwnerWorld(...plan: Act[]) {
   const engine = newEngine();
   const input = () => routingInput(REGISTRY, file("settings"), engine.runner.agents);
   const sync = async () => store.syncTicket(await input(), gh, clock.now);
-  const git = (dir: string, ...args: string[]) =>
-    execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
   await sync();
 
   return {

@@ -46,6 +46,13 @@ export function agentWords(text: string, headings: string[], clone: string): str
   return said.length > MOST ? [...said.slice(0, MOST), "…"] : said;
 }
 
+/** One line of an agent's own words, plain, cut to `most` characters. */
+export function agentLine(text: string, clone: string, most: number): string {
+  // As an item under a heading, what it begins with is read as words.
+  const [said = ""] = agentWords(`## Said\n- ${text.replace(/\s+/g, " ")}`, ["## Said"], clone);
+  return said.length > most ? `${said.slice(0, most - 1)}…` : said;
+}
+
 /** The headings of a plan's parts, as its agent is asked to write them. */
 export const PLAN_PARTS: Record<keyof PlanWords, string> = {
   changes: "## What will change",
