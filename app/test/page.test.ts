@@ -49,6 +49,24 @@ describe("what needs the user", () => {
     expect(view.ticket).toMatchObject({ number: "#3", category: "needs_yes", where: "Needs you" });
   });
 
+  it("isn't a ticket that goes on by itself, and says why another didn't", () => {
+    const again = { try: 2, most: 2, why: "It broke.", same: null };
+    const start = { state: "starting", at: new Date(NOW).toISOString(), why: null };
+    const on = ticket(1, "approved", { again, start, category: "working" });
+    const held = ticket(2, "awaiting_approval", { yes_again: "its text changed" });
+    const { groups, ticket: page } = viewOf(stateOf(boardOf([on, held])));
+    expect(groups.map(({ cards }) => cards.map((card) => card.number))).toEqual([
+      ["#2"],
+      ["#1"],
+      [],
+      [],
+    ]);
+    expect(page).toMatchObject({
+      number: "#2",
+      because: "It didn't go on by itself: its text changed.",
+    });
+  });
+
   it("says what iStack would do and why, or that it can't say", () => {
     const one = ticket(1, "awaiting_approval");
     const said = (pick: string | null) => {
@@ -70,11 +88,19 @@ describe("the button that stands out", () => {
   };
   const stopped = ticket(1, "needs_user", { reason: "it failed", pr: 101 });
   const asked = ticket(1, "awaiting_approval");
+  const secret = ticket(1, "awaiting_approval", {
+    ...{ pr: 101, yes_again: "its pull request holds what looks like a password" },
+    last_try: { outcome: "failed", failures: 1, why: "It broke.", usd: 1 },
+  });
 
   it.each<[string, BoardTicket, Press | null, string[]]>([
     ["the first, with no rule", asked, null, ["[Approve]", "Send back"]],
     ["to send it back", asked, "change", ["Approve", "[Send back]"]],
     ["none", asked, "none", ["Approve", "Send back"]],
+    [
+      ...(["to look at the pull request of one that needs a new yes", secret, "open_pr"] as const),
+      ["[Open pull request]", "Try again", "Send back"],
+    ],
     [
       ...(["to change its ticket, which comes first", stopped, "change"] as const),
       ["[Say what to change]", "Try again", "Review again", "Open pull request"],

@@ -4,7 +4,9 @@ import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { readCi, viewPr } from "../review/gather.ts";
 import { readNames } from "../settings.ts";
+import { isAgain } from "./again.ts";
 import { claimRun, type FixedPr, type RunPlaces, startLimits } from "./dispatch.ts";
+import { prWaits } from "./pr-waits.ts";
 import { routingInput } from "./route.ts";
 import type { Runner } from "./run.ts";
 import { bodyFacts, type PendingFix, Refusal, type TicketStore } from "./store.ts";
@@ -58,10 +60,16 @@ const WENT = {
 };
 
 /** The PR a fix would run on, as GitHub has it now. */
-async function fixedPr(gh: Gh, repo: string, { pr, head, review }: PendingFix): Promise<FixedPr> {
-  const view = await viewPr(gh, repo, pr);
-  const ciPassed = review.adapter === "ci" && (await readCi(gh, repo, head)).state === "green";
-  return { ...view, ciPassed };
+async function fixedPr(
+  store: TicketStore,
+  gh: Gh,
+  key: TicketKey,
+  { pr, head, review }: PendingFix,
+): Promise<FixedPr> {
+  const view = await viewPr(gh, key.repo, pr);
+  const ciPassed = review.adapter === "ci" && (await readCi(gh, key.repo, head)).state === "green";
+  const waits = isAgain(store, key) && view.state === "OPEN" && !ciPassed;
+  return { ...view, ciPassed, waits: waits ? await prWaits(store, gh, key, pr) : null };
 }
 
 /**
@@ -92,7 +100,7 @@ export async function launch(
   const bodyHash = bodyFacts(issue.body).hash;
   // A fix runs on its PR's branch: only while GitHub has the PR open at the commit reviewed.
   const fix = store.pendingFix(repo, number);
-  const pr = fix && (await fixedPr(deps.gh, repo, fix));
+  const pr = fix && (await fixedPr(store, deps.gh, key, fix));
   await askAwaited(store, deps.gh, key, asking);
   const limits = await startLimits(deps); // last: the user may have switched the daily limit on since
   if (signal?.aborted) return null;

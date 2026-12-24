@@ -30,7 +30,7 @@ import type { Gh } from "../gh.ts";
 import { readCostKinds } from "../registry.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
-import { type BoardTickets, plainNames, readBoard } from "./board.ts";
+import { type BoardTickets, clockTime, plainNames, readBoard } from "./board.ts";
 import {
   byUrgency,
   checkPick,
@@ -48,13 +48,12 @@ import type { Basis, Made, Move, Payer, Whose } from "./catch-up-rows.ts";
 import { settlesItself } from "./clashes.ts";
 import { type StartLimits, startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
-import { CANT_DO, causeOf, plainWhy, workWords } from "./last-try.ts";
+import { CANT_DO, causeOf, plainWhy, secretPr, workWords } from "./last-try.ts";
 import { firstSentences, lastWords } from "./last-words.ts";
 import { type LiveReads, liveReads } from "./live-reads.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
-  LABEL_WHY,
   type Readiness,
   readiness,
   SETTLE_MS,
@@ -62,6 +61,7 @@ import {
   waitsForLabel,
   withdrawn,
 } from "./merges.ts";
+import { LABEL_WHY } from "./pr-waits.ts";
 import { noHome, noPaths } from "./review-words.ts";
 import { type RoutingInput, routingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
@@ -164,7 +164,7 @@ function about(
   store: TicketStore,
   { repo, number, title }: TicketKey & { title: string },
 ): CatchUpTicket {
-  const pr = prOf(store, { repo, number });
+  const pr = secretPr(store, { repo, number }) ?? prOf(store, { repo, number });
   const site = `https://github.com/${repo}`;
   return {
     ...{ number, title: plain(title), link: `${site}/issues/${number}` },
@@ -248,6 +248,8 @@ function triedWhy(store: TicketStore, { last_try }: BoardTicket, run: Attempt | 
 function saidBy({ words, input }: Reading, run: Attempt | undefined): string | null {
   if (!run) return null;
   const of = { agent: run.agent, model: run.model, reason: "" };
+  // What a last look found is kept as its reason; it is the agent's own words all the same.
+  if (run.outcome === "looked") return run.reason && quoted(run.reason, input, of, PROBLEM);
   const problem = run.outcome === "ticket_problem" ? (run.reason ?? "") : null;
   if (problem !== null) return UNSAID.test(problem) ? null : quoted(problem, input, of, PROBLEM);
   const said = words.get(run.log);
@@ -292,10 +294,6 @@ function finished(ticket: BoardTicket, live: Readiness | undefined): boolean {
   // With reviews off no review makes it done: CI's result does (ticketCategory).
   return live && !ticket.run?.ci ? live.page.done : ready;
 }
-
-/** When iStack looks at a PR again, on this Mac's clock. */
-const clockTime = (at: string) =>
-  new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
 const NEXT = "It passed everything: iStack merges it next.";
 const ASKED = "iStack asked GitHub to merge it and is waiting for the answer.";
@@ -535,6 +533,18 @@ function fixOf({ store }: Reading, { repo, number, last_try }: BoardTicket): str
   return fix && sentence(fixesAsked(fix.review));
 }
 
+/** Why a ticket that waits for a yes does: how its last try ended, and why no next one started by itself. */
+function whyYes(
+  store: TicketStore,
+  ticket: BoardTicket,
+  run: Attempt | undefined,
+  fix: string | null,
+) {
+  const { yes_again } = ticket;
+  const alone = yes_again && `It didn't go on by itself: ${yes_again}.`;
+  return [triedWhy(store, ticket, run) ?? fix, alone].filter(Boolean).join(" ") || null;
+}
+
 /** A ticket that waits for a yes, to start or to go on. */
 function toStart(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const { last_try } = ticket;
@@ -545,7 +555,7 @@ function toStart(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
     what: WHAT[last_try ? (last_try.saved ? "saved" : "again") : fix ? "fix" : "yes"],
     todo: todoFor(last_try ? "again" : "yes", ticket.github),
     recommended: ticketPick("yes", ticket, known(reading, ticket, run), fix),
-    ...{ why: triedWhy(reading.store, ticket, run) ?? fix, said: saidBy(reading, run) },
+    ...{ why: whyYes(reading.store, ticket, run, fix), said: saidBy(reading, run) },
     ...(last_try && { again: true }),
   };
 }
@@ -597,7 +607,13 @@ function yours(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpR
 }
 
 /** Where an approved ticket is. */
-function starting({ start }: BoardTicket, input: RoutingInput): string {
+function starting({ start, again }: BoardTicket, input: RoutingInput): string {
+  if (again && start) {
+    const next = again.look ? "Its last look" : "Its next try";
+    return start.why
+      ? `${next} starts by itself. Waiting: ${told(start.why, input)}.`
+      : `${next} is about to start by itself.`;
+  }
   if (!start) return "Approved. It starts when you press Run.";
   if (!start.why) return "Approved. It is about to start.";
   const why = told(start.why, input);

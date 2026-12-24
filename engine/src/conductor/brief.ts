@@ -31,14 +31,14 @@ export interface BriefInput {
 }
 
 /** Untrusted text as a markdown quote: plain characters only, every line of it behind `> `. */
-const quoted = (text: string, max: number) =>
+export const quoted = (text: string, max: number) =>
   plain(text.replace(/\r\n?|[\u2028\u2029]/g, "\n"), max, true)
     .split("\n")
     .map((line) => `> ${line}`)
     .join("\n");
 
 /** The review's findings and criteria in words, for quoting. */
-function findings({ review }: Fix): string {
+export function findings({ review }: Fix): string {
   const found = review.findings.map((one, i) => {
     const place = one.file ? ` ${one.file}${one.line ? `:${one.line}` : ""}` : "";
     const criterion = one.criterion ? ` (${one.criterion})` : "";
@@ -51,7 +51,7 @@ function findings({ review }: Fix): string {
 }
 
 /** What a fix run does: the PR it continues, and the review as quoted data. */
-const fixSection = (fix: Fix & { body: string }) => `## The fix this run makes
+export const fixSection = (fix: Fix & { body: string }) => `## The fix this run makes
 This ticket already has a pull request, #${fix.pr}, and you are on its branch at the commit reviewed,
 ${fix.head}. A review asked for fixes. Fix the problems it found that are real and inside the ticket's
 scope, as new commits on this branch; if one is wrong, leave it and say why in the PR body. Don't
@@ -69,14 +69,14 @@ ${quoted(fix.body, 64_000)}
 
 `;
 
-const askForPr = (pr: ReturnType<typeof prFiles>, number: number) =>
+export const askForPr = (pr: ReturnType<typeof prFiles>, number: number) =>
   `- To ask for the PR when you're done: commit everything, then with the Write tool write its
   title (one line) to \`${pr.title}\` and its body to \`${pr.body}\`, filled in from
   \`.github/pull_request_template.md\` with "Closes #${number}" in it. Once you finish, the engine
   pushes your branch and opens the PR from those two files, without labels. Nobody can edit it
   afterwards (this overrides \`AGENTS.md\`'s "open the PR, then fill in").`;
 
-const askForPush = (pr: number, body: string) =>
+export const askForPush = (pr: number, body: string) =>
   `- To ask for your fixes to be pushed when you're done: commit everything, then with the Write tool
   write PR #${pr}'s whole updated body to \`${body}\`. Once you finish, the engine pushes your commits
   to the same PR and updates its body from that file.`;
@@ -86,7 +86,7 @@ const TAKE = `\`git restore --source=${SAVED_TAG} -- <path>\` takes a file from 
 const REDO = `Its files are older than this branch, which has moved on since: make only the changes that
   diff shows, by hand, and never take a whole file from the tag, for that would undo what was merged since.`;
 
-const useSaved = ({ attempt, why, moved }: SavedWork) =>
+export const useSaved = ({ attempt, why, moved }: SavedWork) =>
   `- Attempt ${attempt} on this ticket left work it never handed in. ${why} It is the tag
   \`${SAVED_TAG}\`: \`git diff HEAD...${SAVED_TAG}\` shows it.
   ${moved ? REDO : TAKE} Keep what is right, check it as your own, and leave the rest.

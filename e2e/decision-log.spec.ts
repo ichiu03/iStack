@@ -32,10 +32,11 @@ async function leave(s: Shown): Promise<void> {
   await writeFile(join(box, "decisions.tsv"), header + rows.join(""));
 }
 
-/** Approves #21 and waits until its run has failed `times`. */
-async function fail(s: Shown, times: string): Promise<void> {
-  await s.action("approve").click();
-  await expect(s.by(IDS.because)).toContainText(times, { timeout: 40_000 });
+/** Stops #21's run once it is held there, its outbox written: it waits for a yes again. */
+async function stop(s: Shown): Promise<void> {
+  await expect.poll(async () => (await s.w.pids()).length, { timeout: 40_000 }).toBe(2);
+  await s.action("stop").click();
+  await expect(s.cardIn("needs_yes", 21)).toContainText("You stopped it", { timeout: 30_000 });
 }
 
 async function readable(s: Shown, where: string): Promise<void> {
@@ -51,11 +52,12 @@ for (const look of LOOKS) {
     test.setTimeout(120_000);
     const s = await open({ look, issues: TICKETS, reviews: false });
     await s.page.emulateMedia({ reducedMotion: "reduce" });
-    await s.w.plan({ 21: ["denied", "denied"] });
+    await s.w.plan({ 21: ["denied", "slow", "denied", "denied"] });
     await s.select(21);
     await expect(s.by(IDS.openDecisions).or(s.by(IDS.noDecisions))).toHaveCount(0); // no run yet
 
-    await fail(s, "Failed once");
+    await s.action("approve").click();
+    await stop(s); // its second try, which started by itself
     const none = s.by(IDS.noDecisions);
     await expect(none).toHaveText("No decision log. The run left none.");
     await none.scrollIntoViewIfNeeded();
@@ -63,9 +65,11 @@ for (const look of LOOKS) {
     await readable(s, "no-decision-log");
 
     await leave(s);
-    await fail(s, "It failed twice");
+    await s.action("approve").click();
+    await expect(s.by(IDS.because)).toContainText("It failed twice", { timeout: 90_000 });
     const button = s.by(IDS.openDecisions);
-    await button.scrollIntoViewIfNeeded();
+    // In the middle: more is said above it by now, and "if needed" leaves its edge just past the list's.
+    await button.evaluate((one) => one.scrollIntoView({ block: "center" }));
     await expect(button).toBeInViewport({ ratio: 0.99 });
     await readable(s, "decision-log-button");
     await button.click();
@@ -78,7 +82,7 @@ for (const look of LOOKS) {
     await s.by(IDS.decisions).focus();
     await s.page.keyboard.press("End");
     await expect(s.panel("decisions")).toContainText("Run 1");
-    await expect(s.panel("decisions").getByText("The run left none.")).toBeInViewport();
+    await expect(s.panel("decisions").getByText("The run left none.").last()).toBeInViewport();
     await s.page.keyboard.press("Escape");
     await expect(button).toBeFocused();
   });
@@ -89,10 +93,11 @@ test("a ticket closed on GitHub with its log open gives way to the next one's lo
 }) => {
   test.setTimeout(120_000);
   const s = await open({ look: "midnight", issues: TICKETS, reviews: false });
-  await s.w.plan({ 21: ["denied"] });
+  await s.w.plan({ 21: ["slow"] });
   await s.select(21);
   await leave(s);
-  await fail(s, "Failed once"); // so it waits for a yes again, and leaves once its issue closes
+  await s.action("approve").click();
+  await stop(s); // so it leaves once its issue closes
   await s.by(IDS.openDecisions).click();
   const panel = s.panel("decisions");
   await expect(panel.locator(s.by(IDS.decision))).toHaveCount(12);

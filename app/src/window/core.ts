@@ -23,7 +23,7 @@ import {
 import { plainLog } from "./core-names.ts";
 import { listed, ordered, selectedTicket, takeOrder } from "./core-order.ts";
 import { reportPart } from "./core-report.ts";
-import { stand } from "./core-stand.ts";
+import { stand, waitsFor } from "./core-stand.ts";
 import {
   firstState,
   hasTicket,
@@ -457,7 +457,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     closeTry: (ticket) => write(ticket, "close the sample app of", () => bridge.tryStop()),
     resume: (ticket) => write(ticket, "resume the review of", () => bridge.resumeReviews()),
-    openPr: ({ repo, pr }) => window.open(`https://github.com/${repo}/pull/${pr}`),
+    openPr(ticket) {
+      const pr = waitsFor(ticket, state)?.pr ?? ticket.pr; // of one with a secret, only the first has it
+      window.open(`https://github.com/${ticket.repo}/pull/${pr}`);
+    },
   };
 
   const offers = (ticket: BoardTicket | null | undefined, action: TicketAction) =>
@@ -660,6 +663,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     sync,
     paused: resumeReviews,
     report: () => showPanel("report"),
+    left: () => {},
     off: () => {},
   };
 

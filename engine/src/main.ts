@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { Alfred } from "./alfred/alfred.ts";
 import { rulesPath } from "./alfred/rules.ts";
 import { buildId, enginePort, settingsPath } from "./api.ts";
+import { conversationsBeside } from "./conductor/conversations.ts";
 import { Merges } from "./conductor/merges.ts";
 import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
@@ -25,7 +26,10 @@ const registryFile = process.env.ISTACK_REGISTRY || registryPath(import.meta.dir
 const ticketsFile = storePath(process.env);
 const ledgerFile = ledgerPath(process.env);
 /** The engine's own files, which no reviewer may read. */
-const engineFiles = [settingsFile, ledgerFile, ticketsFile, `${ticketsFile}-wal`];
+const engineFiles = [
+  ...[settingsFile, ledgerFile, ticketsFile, `${ticketsFile}-wal`],
+  conversationsBeside(ticketsFile),
+];
 
 /**
  * What runs workers. Beside the ticket store (`~/.istack`): `mirrors/` (the engine's own mirror

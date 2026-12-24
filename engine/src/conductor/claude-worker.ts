@@ -11,17 +11,23 @@ import { SAID_ALL } from "./last-words.ts";
 /** The built-in tools the worker has at all; every other tool is absent, not just denied. */
 const TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Agent"];
 const WEB = ["WebSearch", "WebFetch"];
+/** Those a last look has: `Write` only for its outbox. */
+const LOOK_TOOLS = ["Read", "Write", "Glob", "Grep", "Bash"];
 
 /**
  * What a benchmark run changes (engine/src/bench/): no web tools at all (`web` false), and no
  * `--effort`, so Claude Code's default applies (`effort` false). The conductor uses neither.
  * `playbooks` is the run's copy of pstack (playbooksDir), which the conductor gives: its file tools
- * may read it, never write it. Its shell needs sandboxFor's `readOnly` for that too.
+ * may read it, never write it. Its shell needs sandboxFor's `readOnly` for that too. `resume` is the
+ * file of the conversation to go on with, as a copy under the run's own session. `look` is for the last
+ * look: nothing but its outbox to write with any tool, and its clone needs sandboxFor's `readOnly`.
  */
 export interface WorkerOptions {
   web?: boolean;
   effort?: boolean;
   playbooks?: string;
+  resume?: string;
+  look?: boolean;
 }
 
 /**
@@ -177,9 +183,18 @@ export const saidFiles = (log: string) => ({
   problem: `${outbox(log)}/ticket-problem.md`,
   drafts: `${outbox(log)}/drafts.md`,
 });
+/** Where a last look says what it found. */
+export const lookFile = (log: string) => `${outbox(log)}/last-look.md`;
+/**
+ * What the engine notes beside a run's log as it starts: the default branch's commit and the ticket's
+ * text then (a hash), to tell a later run what changed since.
+ */
+export const startFile = (log: string) => log.replace(/\.log$/, ".start.json");
 
 /** Read-only git, and commits to the worker's own branch. The engine pushes, never the worker. */
 const GIT = ["status", "diff", "log", "show", "add", "commit", "restore", "rm", "mv", "rev-parse"];
+
+const GIT_READS = ["status", "diff", "log", "show", "rev-parse"];
 
 /**
  * `package.json` scripts a worker never runs: they start the app or engine, or package it, or
@@ -199,6 +214,19 @@ const ENGINE_SCRIPTS = new Set([
 export const workerScripts = (scripts: string[]) =>
   scripts.filter((name) => !ENGINE_SCRIPTS.has(name));
 
+/** Running the project's scripts and files. */
+const runsScripts = (scripts: string[]) => [
+  ...workerScripts(scripts).flatMap((name) => [`Bash(pnpm ${name} *)`, `Bash(pnpm run ${name} *)`]),
+  "Bash(node *)",
+];
+
+/** What a last look may do: read, run the project's scripts and files, and write in its outbox. */
+const lookTools = (scripts: string[], outboxDir: string) => [
+  `Write(/${outboxDir}/**)`,
+  ...runsScripts(scripts),
+  ...GIT_READS.map((command) => `Bash(git ${command} *)`),
+];
+
 /**
  * What the worker may do without asking; in `dontAsk` mode everything else is denied. File reads
  * and the built-in read-only commands in the clone need no rule. Writes name their folders,
@@ -215,11 +243,7 @@ export function allowedTools(scripts: string[], outboxDir: string, web = true): 
     ...(web ? WEB : []),
     "Agent",
     "Bash(pnpm install *)",
-    ...workerScripts(scripts).flatMap((name) => [
-      `Bash(pnpm ${name} *)`,
-      `Bash(pnpm run ${name} *)`,
-    ]),
-    "Bash(node *)",
+    ...runsScripts(scripts),
     ...GIT.map((command) => `Bash(git ${command} *)`),
     "Bash(git branch --show-current)",
   ];
@@ -263,9 +287,12 @@ export function claudeArgs(
   hardUsd: number,
   scripts: string[],
   sandbox: Sandbox,
-  { web = true, effort = true, playbooks }: WorkerOptions = {},
+  { web = true, effort = true, playbooks, resume, look = false }: WorkerOptions = {},
 ): string[] {
-  const tools = TOOLS.filter((tool) => web || !WEB.includes(tool));
+  const tools = look ? LOOK_TOOLS : TOOLS.filter((tool) => web || !WEB.includes(tool));
+  const allowed = look
+    ? lookTools(scripts, outbox(run.log))
+    : allowedTools(scripts, outbox(run.log), web);
   return [
     "-p",
     "--output-format",
@@ -287,12 +314,14 @@ export function claudeArgs(
     "--model",
     run.model,
     ...(effort ? ["--effort", run.effort] : []),
+    // A copy, so the one kept stays as it was; Claude Code takes a session id of ours only for one.
+    ...(resume ? ["--resume", resume, "--fork-session"] : []),
     "--session-id",
     run.session,
     "--max-budget-usd",
     hardUsd.toFixed(2),
     "--allowedTools",
-    ...allowedTools(scripts, outbox(run.log), web),
+    ...allowed,
     "--disallowedTools",
     ...DENIED,
     ...(playbooks ? [`Edit(/${playbooks}/**)`, `Write(/${playbooks}/**)`] : []),
@@ -494,15 +523,16 @@ const content = (event: StreamEvent) => {
   return Array.isArray(blocks) ? blocks.flatMap(blockLines) : [];
 };
 
-function resultLines(event: StreamEvent): string[] {
+function resultLines(event: StreamEvent, resumed: boolean): string[] {
   const cost = event.total_cost_usd?.toFixed(2) ?? "?";
-  const end = `result: ${event.subtype}${event.is_error ? " (error)" : ""}, $${cost} estimated`;
+  const whole = resumed ? " for the whole conversation, its earlier runs included" : "";
+  const end = `result: ${event.subtype}${event.is_error ? " (error)" : ""}, $${cost} estimated${whole}`;
   const denied = deniedActions(event, []).map((action) => `DENIED: ${action}`);
   return [...denied, end, ...(event.result ? event.result.split("\n") : []), SAID_ALL];
 }
 
 /** The log lines of each kind of event, by `type` or `type/subtype`; other events add none. */
-const LINES: Record<string, (event: StreamEvent) => string[]> = {
+const LINES: Record<string, (event: StreamEvent, resumed: boolean) => string[]> = {
   "system/init": (event) => [`started: ${event.model}, session ${event.session_id}`],
   "system/permission_denied": (event) => [`DENIED: ${short(denial(event))}`],
   assistant: content,
@@ -510,8 +540,11 @@ const LINES: Record<string, (event: StreamEvent) => string[]> = {
   result: resultLines,
 };
 
-/** What a stream event adds to the plain-text run log: nothing for most bookkeeping events. */
-export function logLines(event: StreamEvent): string[] {
+/**
+ * What a stream event adds to the plain-text run log: nothing for most bookkeeping events. A `resumed`
+ * run's Claude Code reports the cost of the whole conversation, so the log says that.
+ */
+export function logLines(event: StreamEvent, resumed = false): string[] {
   const lines = LINES[`${event.type}/${event.subtype}`] ?? LINES[String(event.type)];
-  return lines?.(event) ?? [];
+  return lines?.(event, resumed) ?? [];
 }

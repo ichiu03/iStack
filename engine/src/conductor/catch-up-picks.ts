@@ -110,6 +110,12 @@ function failedPick(last: LastTry, { mostFailures }: Known): CatchUpPick {
   return pick("Try again.", `${said}${goesOn(last)}`);
 }
 
+/** One whose PR on GitHub holds what looks like a secret: another try leaves it there. */
+const SECRET = pick(
+  "Check the pull request for a password or a key first.",
+  "If it is a real one, change it: anyone may have read it.",
+);
+
 /** Another yes, after a run that opened no pull request: by what ended it (last-try.ts). */
 const AGAIN: Record<Cause, (last: LastTry, known: Known) => CatchUpPick> = {
   user: () => none("You stopped it yourself, so only you know whether it should go on."),
@@ -140,6 +146,7 @@ const AGAIN: Record<Cause, (last: LastTry, known: Known) => CatchUpPick> = {
           "The agent stopped by itself and said why; another try gets the same ticket.",
         )
       : failedPick(last, known),
+  secret: () => SECRET,
   own: failedPick,
 };
 
@@ -187,13 +194,7 @@ const STOPPED: [RegExp, CatchUpPick][] = [
     /^PR #\d+ was closed without merging$/,
     none("Its pull request was closed by hand, so only you know whether it should go on."),
   ],
-  [
-    /^PR #\d+ holds what looks like a secret: /,
-    pick(
-      "Check the pull request for a password or a key first.",
-      "If it is a real one, change it: anyone may have read it.",
-    ),
-  ],
+  [/^PR #\d+ holds what looks like a secret: /, SECRET],
   [
     /; correct that on its issue, then try again$/, // waits.ts, `judgeWaits`
     pick(
@@ -217,6 +218,7 @@ function unproven({ one_way }: Known): CatchUpPick {
 
 function stopped({ last_try }: BoardTicket, known: Known): CatchUpPick {
   if (last_try && known.cause === "problem") return answered(last_try);
+  if (known.cause === "secret") return SECRET;
   if (isUnproven(known.reason)) return unproven(known);
   const found = STOPPED.find(([pattern]) => pattern.test(known.reason))?.[1];
   return found ?? none("iStack has no rule for why this one stopped.");

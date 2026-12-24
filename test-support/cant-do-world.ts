@@ -9,7 +9,12 @@ import type { Attempt, BoardTicket } from "../engine/src/api.ts";
 import { approve, waitingOn } from "../engine/src/conductor/approval.ts";
 import { readBoard } from "../engine/src/conductor/board.ts";
 import { launch } from "../engine/src/conductor/launch.ts";
-import { requeue, routeTickets, routingInput } from "../engine/src/conductor/route.ts";
+import {
+  type RoutingInput,
+  requeue,
+  routeTickets,
+  routingInput,
+} from "../engine/src/conductor/route.ts";
 import { Runner } from "../engine/src/conductor/run.ts";
 import { inStore, openStore, type TicketStore } from "../engine/src/conductor/store.ts";
 import { syncTickets } from "../engine/src/conductor/sync.ts";
@@ -34,6 +39,45 @@ export const OUT_OF_MONEY = `${ends({ subtype: "error_max_budget_usd", is_error:
 /** Shell that asks for a PR. */
 export const ASKS = `echo 'Its title' > "$box/pr-title.txt"\necho 'Its body' > "$box/pr-body.md"\n`;
 
+/** The store at `file`: opened for `read` alone, or for what takes a while (`using`). */
+export function storeAt(file: string) {
+  const read = <T>(work: (store: TicketStore) => T) => inStore(file, work);
+  const using = async <T>(work: (store: TicketStore) => Promise<T>) => {
+    const store = openStore(file);
+    try {
+      return await work(store);
+    } finally {
+      store.close();
+    }
+  };
+  return {
+    ...{ read, using },
+    /** The ticket synced and routed, as the window does by itself. */
+    async syncTicket(routing: RoutingInput, gh: Gh, now: Date) {
+      await using((store) => syncTickets(store, gh, KEY.repo, now));
+      read((store) => routeTickets(store, KEY.repo, routing, now));
+    },
+    attempts: (): Attempt[] => read((store) => store.attempts(KEY.repo, KEY.number)),
+    /** The user's yes to what the ticket waits with, and nothing for one that goes on by itself. */
+    sayYes: (routing: RoutingInput, now: Date, start = false) =>
+      read((store) => {
+        const ticket = store.routedTicket(KEY.repo, KEY.number);
+        if (!ticket) throw new Error("no ticket");
+        if (ticket.state === "approved") return;
+        approve(store, KEY, waitingOn(store, ticket, routing).version, routing, now, start);
+      }),
+    /** The user has it tried again. */
+    tryAgain: (now: Date) => read((store) => requeue(store, KEY.repo, KEY.number, now)),
+    /** What the window gets. */
+    board: (routing: RoutingInput, now: Date) =>
+      using((store) => readBoard(store, KEY.repo, routing, REGISTRY, now)),
+    /** The ticket as the window gets it. */
+    async ticketShown(routing: RoutingInput, now: Date): Promise<BoardTicket> {
+      return (await this.board(routing, now)).tickets[0] as BoardTicket;
+    },
+  };
+}
+
 export async function cantDoWorld() {
   const w = await runWorld();
   const file = (name: string) => join(w.dir, name);
@@ -52,25 +96,14 @@ export async function cantDoWorld() {
     ...{ ledgerFile: file("ledger.jsonl"), claudeProjects: w.claudeProjects, gh, env: w.env },
     ...{ prices: async () => ({}) as never, isolation, timing, sandbox: true },
   });
-  const read = <T>(work: (store: TicketStore) => T) => inStore(file("conductor.db"), work);
+  const store = storeAt(file("conductor.db"));
+  const { read, using, attempts } = store;
   const input = () => routingInput(REGISTRY, file("settings"), runner.agents);
-  const attempts = (): Attempt[] => read((s) => s.attempts(KEY.repo, KEY.number));
-  /** As `read`, for work that takes a while. */
-  const using = async <T>(work: (store: TicketStore) => Promise<T>) => {
-    const store = openStore(file("conductor.db"));
-    try {
-      return await work(store);
-    } finally {
-      store.close();
-    }
-  };
-  /** The ticket synced and routed, as the window does by itself. */
-  const sync = async () => {
-    const [routing, now] = [await input(), new Date()];
-    await using((s) => syncTickets(s, gh, KEY.repo, now));
-    read((s) => routeTickets(s, KEY.repo, routing, now));
-  };
-  /** Starts the ticket's next run, whose `claude` does `script` in its clone. */
+  const sync = async () => store.syncTicket(await input(), gh, new Date());
+  /**
+   * Starts the ticket's next run, whose `claude` does `script` in its clone: the user says yes to it,
+   * but for one that goes on by itself.
+   */
   const start = async (script: string) => {
     const claude = `#!/bin/sh
 here='${w.dir}'
@@ -79,12 +112,7 @@ while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && box=$2; shift; done
 ${script}`;
     await writeFile(join(w.bin, "claude"), claude, { mode: 0o755 });
     await sync();
-    const routing = await input();
-    read((s) => {
-      const ticket = s.routedTicket(KEY.repo, KEY.number);
-      if (!ticket) throw new Error("no ticket");
-      approve(s, KEY, waitingOn(s, ticket, routing).version, routing, new Date());
-    });
+    store.sayYes(await input(), new Date());
     const places = { workDir: file("work"), runsDir: file("runs") };
     const run = await using((s) => launch(s, KEY, { ...runner.deps, runner, places }));
     if (!run) throw new Error("not launched");
@@ -102,14 +130,10 @@ ${script}`;
       return attempts().at(-1) as Attempt;
     },
     /** The ticket as the window gets it. */
-    async shown(): Promise<BoardTicket> {
-      const routing = await input();
-      const board = await using((s) => readBoard(s, KEY.repo, routing, REGISTRY, new Date()));
-      return board.tickets[0] as BoardTicket;
-    },
+    shown: async () => store.ticketShown(await input(), new Date()),
     failures: () => read((s) => s.failedAttempts(KEY.repo, KEY.number)),
     /** The user has it tried again. */
-    requeue: () => read((s) => requeue(s, KEY.repo, KEY.number, new Date())),
+    requeue: () => store.tryAgain(new Date()),
     /** git in the engine's mirror. */
     inMirror: (...args: string[]) => git(mirror, ...args),
     /** The files of an attempt's saved work, by `git ls-tree`. */
