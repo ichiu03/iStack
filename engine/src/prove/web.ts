@@ -15,7 +15,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { Browser, BrowserType, Locator, Page } from "@playwright/test";
 import { dropped, Inconclusive, NotUp, type Opened, onStop, picture, type Verb } from "./proof.ts";
 import { STUDIO } from "./video.ts";
-import { freePort, SETTING, webSetting } from "./web-setting.ts";
+import { freePort, SETTING, type WebSetting, webSetting } from "./web-setting.ts";
 
 /** How long the app may take to answer on its port, and a page to open: a first build can be slow. */
 const UP_MS = 90_000;
@@ -24,6 +24,9 @@ const ACT_MS = 8_000;
 /** The most of what it printed that is kept, and the last lines that are told. */
 const PRINTED = 64 * 1024;
 const LAST_LINES = 20;
+
+const taken = (port: number) =>
+  new Inconclusive(`another program is on port ${port}, which this app needs`);
 
 /** Whether something answers on a port of this machine. */
 const answers = (port: number): Promise<boolean> =>
@@ -101,7 +104,7 @@ class Server {
         throw this.notUp(`nothing answered on port ${port}, which it was told as PORT`);
       await sleep(100);
     }
-    if (this.#ended) throw this.notUp(this.#ended); // another program took the port first
+    if (this.#ended) throw taken(port); // what answers isn't this app
   }
 
   #signal(name: NodeJS.Signals | 0): boolean {
@@ -224,14 +227,22 @@ async function startBrowser(): Promise<Browser> {
   });
 }
 
+/** What the version in `root` says of its app; one with a package.json that says nothing usable can't be started. */
+async function settingOf(root: string): Promise<WebSetting> {
+  const text = await readFile(join(root, "package.json"), "utf8").catch(() => null);
+  try {
+    return webSetting(text ?? "{}");
+  } catch (error) {
+    throw text === null ? error : new NotUp((error as Error).message, "");
+  }
+}
+
 /** Opens the app in `root`; its pictures go in `evidence`. */
 export async function openWeb(root: string, evidence: string): Promise<Opened> {
-  const text = await readFile(join(root, "package.json"), "utf8").catch(() => "{}");
-  const setting = webSetting(text);
+  const setting = await settingOf(root);
   // The one the engine's lock lets it have, when it is opened behind that.
   const port = Number(process.env.PROVE_PORT) || setting.port || (await freePort());
-  if (await answers(port))
-    throw new Inconclusive(`another program is on port ${port}, which this app needs`);
+  if (await answers(port)) throw taken(port);
   const temp = await mkdtemp(join(tmpdir(), "istack-web-"));
   let server: Server | undefined;
   let browser: Browser | undefined;
@@ -244,6 +255,7 @@ export async function openWeb(root: string, evidence: string): Promise<Opened> {
   try {
     browser = await startBrowser();
     await copyApp(root, join(temp, "app"));
+    if (await answers(port)) throw taken(port); // since: a browser and a copy take a while
     const app = new Server(join(temp, "app"), setting.script, port);
     server = app;
     await app.up(port);

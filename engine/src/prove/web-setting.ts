@@ -1,6 +1,17 @@
 // What a repo's package.json says of its web app, and a port for one that says nothing: for the tool that
-// opens it (web.ts), and for the engine, which has to know the port before (conductor/proof-desk.ts).
+// opens it (web.ts), and for the engine, which has to know the port before (conductor/proof-desk.ts); and what else both have to know.
+import { createHash } from "node:crypto";
 import { type AddressInfo, createServer } from "node:net";
+
+/**
+ * How the tool ends when the app never came up, so none of the steps was tried: a fresh agent's check that ends
+ * so on the old version shows nothing, nor on the new one then (review/check-proof.ts).
+ */
+export const NOT_UP = 125;
+
+/** An ask of the engine's Desk by its name and what it says, so neither side takes another for it. */
+export const askId = (name: string, text: string) =>
+  `${name}-${createHash("sha256").update(text).digest("hex").slice(0, 32)}`;
 
 /** How it is said, for whoever has to. */
 export const SETTING = `"istack": { "script": "<its script>", "port": <its port> } in package.json`;

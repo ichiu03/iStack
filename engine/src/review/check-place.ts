@@ -450,7 +450,8 @@ class Room implements CheckPlace {
     for (const { name, text } of files) await writeFile(join(checks, name), text, { mode: 0o400 });
     await writeFile(join(this.given, ALONE), ALONE_CODE, { mode: 0o400 });
     await placeTool(this.given);
-    if (process.platform === "darwin") await this.#openDesk();
+    const opens = [this.before, this.#after].some(opensApp);
+    if (process.platform === "darwin" && opens) await this.#openDesk();
     const said = this.#noPackages ?? (await this.#share());
     // Before that puts an empty folder where a version has none.
     const versions: Version[] = ["before", "after"];

@@ -65,7 +65,7 @@ const onScreen = ({ log, tool: { command, guide, web } }: ProofInput) =>
     ? `- Something on screen of a web app changed: read ${guide}. Write the steps with the Write tool to a file in
   \`"${outbox(log)}"\`, short lines (\`.txt\`) or a Playwright script (\`.mjs\`), then \`${command} <name> "<steps file>"\`.
   It starts the app in \`package.json\` on sample data of its own, does them in a real browser, films them and
-  closes it. No window shows. End with a check of what came of it (\`see\`), and take a picture (\`shot <name>\`)
+  closes it. No window shows. Give that command a timeout of 10 minutes. End with a check of what came of it (\`see\`), and take a picture (\`shot <name>\`)
   of each thing the ticket promises. If this repo has a skill of its own for running its app, read that too.`
     : `- Something on screen changed: read ${guide}. Write the steps
   with the Write tool to a file in \`"${outbox(log)}"\`, then \`${command} <name> "<steps file>"\`. It opens the real

@@ -1740,8 +1740,13 @@ in Playwright's headless Chromium, does the steps, films them and ends the app's
   is the fresh agent's own run, which has the same tool (`$PROVE_TOOL`) for both versions, and on a Mac a Desk of its own.
 - `package.json` says how the app starts: `dev`, else `start`, or `"istack": { "script", "port" }`. Without a port there it
   gets a free one as `PORT`; the tool never looks for the app on another.
-- It never came up: the proof says so with the last it printed (`output.txt`), which `takeShown` keeps only
-  without a secret. No browser, or the port taken: `unstarted`, "inconclusive" with the reason, never a failed run.
+- It never came up: exit code 125, and the proof says so with the last it printed (`output.txt`), which `takeShown`
+  keeps only without a secret. For a fresh agent that shows nothing on the old version, and on the new one it counts only
+  when the old one came up (`withOpened` in `check-proof.ts`). No browser, the port taken, a script that couldn't be loaded, or an app
+  closed at the Desk's time: 126, "inconclusive" with the reason, never a failed run.
+- Whose tool the Desk runs is settled as it opens, from the base's files: a `prove.ts` that a change or its app puts
+  there later is never taken for it. An ask is named by the hash of what it says, so another can't be put in its place.
+  A port is one app's at a time, for all runs of the engine: another run waits a minute for it, then is told to ask again.
 - Playwright and Chromium are iStack's (`browser.ts`): two files pinned by version and hash, downloaded by the engine
   the first time a repo needs them, to `browser/<versions>` beside the store: 231 MB on a
   Mac (a download of about 105 MB). An older one goes once the new one is in.

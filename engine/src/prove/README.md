@@ -11,7 +11,8 @@ node "<this folder>/prove.ts" <name> [--at <commit>] --run "<program>" ["<word>"
 
 Run it from the app's folder, or name that first: `--dir "<folder>"`. A name is small letters, numbers and
 dashes, and is used once. It exits 0 only when every step
-worked, and 126 when nothing was shown either way.
+worked, 125 when the app never came up, and 126 when nothing was shown either way. Give the command a timeout of
+10 minutes: a first start can be slow.
 
 ## Steps, the short way
 

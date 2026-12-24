@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { enginePort, LOOKS } from "../api.ts";
-import { freePort, webSetting } from "../prove/web-setting.ts";
+import { askId, freePort, webSetting } from "../prove/web-setting.ts";
 import { endLeft } from "../try/left.ts";
 import { locked } from "../try/lock.ts";
 import { preinstallEnv } from "./claude-adapter.ts";
@@ -37,15 +37,21 @@ const roomOf = (log: string) => join(deskDir(log), "in", "room");
 /** Where the room goes once its programs are ended, which none of them may change. */
 const endedOf = (log: string) => join(deskDir(log), "ended");
 
-/** How often it looks for an ask, how long one may take, and how many a run may have. */
-const TIMING = { lookMs: 300, mostMs: 5 * 60_000 };
+/** How often it looks for an ask, how long one may take and may wait for a port, and how many a run may have. */
+const TIMING = { lookMs: 300, mostMs: 5 * 60_000, portMs: 60_000 };
 const MOST_ASKS = 60;
 const ASK_BYTES = 128 * 1024;
 /** The most of what it printed that is passed on. */
 const SAID = 64 * 1024;
 
-/** How long an ask waits for the browser, when it is still being fetched. */
-const BROWSER_MS = 3 * 60_000;
+/** How long an ask waits for the browser, when it is still being fetched: less than an agent's command may take. */
+const BROWSER_MS = 45_000;
+
+/**
+ * The ports of the web apps that are open, for all runs of this engine: an app may reach the one it has, so
+ * two that ask for the same are never open together.
+ */
+const HELD = new Set<number>();
 
 /**
  * What prove.ts asks: the proof's name, an earlier commit if it is on one, the steps, what the file of them
@@ -88,6 +94,18 @@ function readAsk(text: string | null): Ask {
   return { name, at, steps, script, look, root } as Ask;
 }
 
+/** What came of an ask; `late`: it was closed at its time. */
+interface Answer {
+  status: number;
+  said: string;
+  late?: true;
+}
+
+/** Throws when an ask no longer says what its name was made of (askId). */
+function sameAsk(id: string, { name }: Ask, text: string): void {
+  if (id !== askId(name, text)) throw new Refused("the ask was changed after it was made");
+}
+
 export interface DeskPlaces {
   log: string;
   clone: string;
@@ -121,6 +139,8 @@ export class Desk {
   readonly #roots = new Map<string, string>();
   /** The real paths of what opens a web app, from then too: the lock knows no other. */
   #tools = { playbooks: "", tmp: "" };
+  /** Whether the repo's own prove.ts opens its app: as it was before its agent started, whatever is there since. */
+  #own = false;
   /** Set once something it opened couldn't be ended: what the room is then can't be trusted again. */
   #shut = "";
 
@@ -133,6 +153,7 @@ export class Desk {
   async open(): Promise<void> {
     const { log, clone, more = [], web } = this.#places;
     for (const one of [clone, ...more]) this.#roots.set(await realpath(one), one);
+    this.#own = (await lstat(join(clone, PROVE)).catch(() => null))?.isFile() === true;
     if (web)
       this.#tools = { playbooks: await realpath(web.playbooks), tmp: await realpath(web.tmp) };
     await dropDesk(log); // what a crashed engine left there
@@ -178,34 +199,42 @@ export class Desk {
     }
   }
 
+  /** Throws when a folder it opens an app from has been put elsewhere. */
+  async #inPlace(): Promise<void> {
+    for (const [real, clone] of this.#roots) {
+      if ((await realpath(clone).catch(() => "")) !== real)
+        throw new Refused("the clone isn't where it was");
+    }
+  }
+
   /** What is asked, and the folder of the version it is for; throws why it won't be opened. */
   async #asked(id: string): Promise<{ ask: Ask; root: string }> {
     if (this.#seen.size > MOST_ASKS)
       throw new Refused(`a run may ask for it ${MOST_ASKS} times, and this one has`);
     if (this.#shut) throw new Refused(this.#shut);
-    for (const [real, clone] of this.#roots) {
-      if ((await realpath(clone).catch(() => "")) !== real)
-        throw new Refused("the clone isn't where it was");
-    }
+    await this.#inPlace();
     const file = join(asksDir(this.#places.log), `${id}.json`);
-    const ask = readAsk(await readOutboxFile(file, ASK_BYTES));
+    const text = await readOutboxFile(file, ASK_BYTES);
+    const ask = readAsk(text);
+    if (!this.#own) sameAsk(id, ask, text ?? "");
     const roots = [...this.#roots.keys()];
     const root = ask.root ?? (roots.length === 1 ? roots[0] : undefined);
     if (!root || !roots.includes(root)) throw new Refused("it doesn't say for which version");
     return { ask, root };
   }
 
-  async #answer(id: string): Promise<{ status: number; said: string }> {
+  async #answer(id: string): Promise<Answer> {
     const { log, say } = this.#places;
     const { ask, root } = await this.#asked(id);
     const room = roomOf(log);
     await dropTree(room);
     for (const dir of ["", ...RUN_TEMP_DIRS, "evidence"])
       await mkdir(join(room, dir), { recursive: true, mode: 0o700 });
-    const { command, vars } = await this.#command(ask, root);
+    const { command, vars, port } = await this.#command(ask, root);
     say(`opens the app for it: ${ask.name}`);
     const ran = await this.#run(command, vars, root);
     const left = await endLeft(markOf(log));
+    if (port && !left) HELD.delete(port);
     if (left) {
       say(left);
       this.#shut = "something it opened before couldn't be closed";
@@ -223,8 +252,7 @@ export class Desk {
     const steps = join(deskDir(log), "in", `steps${ends}`);
     await dropTree(steps);
     await writeFile(steps, ask.steps, { mode: 0o600, flag: "wx" });
-    const own = (await lstat(join(root, PROVE)).catch(() => null))?.isFile() === true;
-    const web = own ? null : await this.#web(root);
+    const web = this.#own ? null : await this.#web(root);
     const base = preinstallEnv(runEnv(env, room, root, session), room);
     const vars: NodeJS.ProcessEnv = {
       ...base,
@@ -242,7 +270,7 @@ export class Desk {
       ...{ fixed: [root, ...(web?.reads ?? [])], mark: markOf(log), local: true },
       ...(web && { only: web.port }),
     });
-    return { command, vars };
+    return { command, vars, port: web?.port };
   }
 
   /**
@@ -258,8 +286,8 @@ export class Desk {
     const said = await Promise.resolve(text ?? "{}")
       .then(webSetting)
       .catch(() => null);
-    const port = said?.port ?? (await freePort());
-    if (port === enginePort(env)) throw new Refused(`port ${port} is iStack's own`);
+    if (said?.port && said.port === enginePort(env))
+      throw new Refused(`port ${said.port} is iStack's own`);
     const late = "it is still being downloaded: ask again in a few minutes";
     const found = await Promise.race([
       web.browser().then(
@@ -269,6 +297,7 @@ export class Desk {
       sleep(BROWSER_MS, { PROVE_NO_BROWSER: late }, { ref: false, signal: this.#end.signal }),
     ]);
     const bin = join(tmp, "bin");
+    const port = await this.#hold(said?.port ?? null); // last: whoever has it gives it back
     return {
       ...{ port, bin, tool: toolProgram(playbooks) },
       vars: { PROVE_PORT: `${port}`, ...found },
@@ -277,6 +306,21 @@ export class Desk {
         ...("PROVE_BROWSER" in found ? [found.PROVE_BROWSER] : []),
       ],
     };
+  }
+
+  /** Takes the port its app has to have, once no other run's app is on it, or any that is free. */
+  async #hold(fixed: number | null): Promise<number> {
+    const until = Date.now() + this.#timing.portMs;
+    for (;;) {
+      const port = fixed ?? (await freePort());
+      if (!HELD.has(port) && port !== enginePort(this.#places.env)) {
+        HELD.add(port);
+        return port;
+      }
+      if (Date.now() > until)
+        throw new Refused(`another run's app is on port ${port}: ask again in a few minutes`);
+      await sleep(this.#timing.lookMs, null, { signal: this.#end.signal });
+    }
   }
 
   /**
@@ -296,11 +340,7 @@ export class Desk {
   }
 
   /** Runs it to its end, its time limit, or the desk's; answers what it printed. */
-  #run(
-    command: string[],
-    env: NodeJS.ProcessEnv,
-    cwd: string,
-  ): Promise<{ status: number; said: string }> {
+  #run(command: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<Answer> {
     const [file = "", ...args] = command;
     const signal = AbortSignal.any([this.#end.signal, AbortSignal.timeout(this.#timing.mostMs)]);
     return new Promise((resolve, reject) => {
@@ -324,8 +364,14 @@ export class Desk {
       // At its exit: what it left may hold its output open, and is ended next.
       child.once("exit", (code) => {
         signal.removeEventListener("abort", kill);
-        const late = signal.aborted ? "\nIt took too long, so iStack closed it." : "";
-        resolve({ status: code ?? 1, said: `${stripVTControlCharacters(said)}${late}` });
+        const all = stripVTControlCharacters(said);
+        // What it did until then shows nothing, and prove.ts says so.
+        if (signal.aborted)
+          resolve({
+            ...{ status: code ?? 1, late: true },
+            said: `${all}\nIt took too long, so iStack closed it.`,
+          });
+        else resolve({ status: code ?? 1, said: all });
       });
     });
   }

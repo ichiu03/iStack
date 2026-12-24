@@ -65,15 +65,17 @@ export function pinsFor(machine = `${process.platform}-${process.arch}`): Pins {
   };
 }
 
-/** The most a download may take: far less than a run. */
-const GET_MS = 10 * 60_000;
+/** The most a download may take: far less than a run, and on a machine whose run waits for it, a moment of one. */
+const GET_MS = { beside: 10 * 60_000, before: 80_000 };
 export type Get = (url: string) => Promise<Buffer>;
 
-const fromNet: Get = async (url) => {
-  const answer = await fetch(url, { signal: AbortSignal.timeout(GET_MS) });
-  if (!answer.ok) throw new Error(`${new URL(url).host} answered ${answer.status}`);
-  return Buffer.from(await answer.arrayBuffer());
-};
+const fromNet =
+  (ms: number): Get =>
+  async (url) => {
+    const answer = await fetch(url, { signal: AbortSignal.timeout(ms) });
+    if (!answer.ok) throw new Error(`${new URL(url).host} answered ${answer.status}`);
+    return Buffer.from(await answer.arrayBuffer());
+  };
 
 /** The file at a pin's address, once it is the one pinned. */
 async function getPinned({ url, hash }: Pin, get: Get): Promise<Buffer> {
@@ -91,7 +93,11 @@ async function getPinned({ url, hash }: Pin, get: Get): Promise<Buffer> {
 const run = promisify(execFile);
 
 /** Puts both in `to`, whole or not at all: `playwright-core/`, and `browser/` with the program. */
-export async function install(to: string, get: Get = fromNet, pins = pinsFor()): Promise<void> {
+export async function install(
+  to: string,
+  get = fromNet(GET_MS.beside),
+  pins = pinsFor(),
+): Promise<void> {
   const part = `${to}.part-${process.pid}`;
   await rm(part, { recursive: true, force: true });
   await mkdir(part, { recursive: true });
@@ -114,6 +120,16 @@ export async function install(to: string, get: Get = fromNet, pins = pinsFor()):
 export const browserDir = (env: NodeJS.ProcessEnv) =>
   join(dirname(storePath(env)), "browser", `${PLAYWRIGHT.version}-${CHROMIUM}`);
 
+/** Whether a folder there is of no use now: not one that another engine is filling (install). */
+function isOver(name: string): boolean {
+  const filling = /\.part-(\d+)$/.exec(name)?.[1];
+  try {
+    return !filling || !process.kill(Number(filling), 0);
+  } catch {
+    return true;
+  }
+}
+
 /** Those being fetched, by folder: asked for twice, they are fetched once. */
 const going = new Map<string, Promise<string>>();
 
@@ -125,7 +141,8 @@ export function getBrowser(env: NodeJS.ProcessEnv, get?: Get): Promise<string> {
     (async () => {
       if (!existsSync(dir)) await install(dir, get);
       const others = (await readdir(dirname(dir))).filter((name) => name !== basename(dir));
-      for (const old of others) await rm(join(dirname(dir), old), { recursive: true, force: true });
+      for (const old of others.filter(isOver))
+        await rm(join(dirname(dir), old), { recursive: true, force: true }).catch(() => {}); // next time
       return dir;
     })().finally(() => going.delete(dir));
   going.set(dir, got);
@@ -140,7 +157,11 @@ export const browserHere = ({ PROVE_BROWSER: dir }: NodeJS.ProcessEnv): NodeJS.P
   dir ? { PROVE_BROWSER: dir } : {};
 
 /** Puts both in `to`, or why they can't be had, which the tool then says (prove/web.ts): a run goes on without. */
-export async function installOrSay(to: string, get?: Get, pins?: Pins): Promise<void> {
+export async function installOrSay(
+  to: string,
+  get = fromNet(GET_MS.before),
+  pins?: Pins,
+): Promise<void> {
   await install(to, get, pins).catch(async ({ message }: Error) => {
     await mkdir(to, { recursive: true });
     await writeFile(join(to, "why.txt"), message);

@@ -22,4 +22,9 @@ jobs:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile
       - run: node node_modules/electron/install.js
+      - run: npm install --global --prefix "$RUNNER_TEMP/claude" --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.354
+      - run: pnpm vitest run engine/test/lock-port.test.ts engine/test/proof-desk.test.ts
+      - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/web-mac-proof.ts "$RUNNER_TEMP/shown/web"
+        if: always()
       - run: pnpm exec playwright test --trace off e2e/prove-web.spec.ts
+        if: always()

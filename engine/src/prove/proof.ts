@@ -39,11 +39,12 @@ import { stripVTControlCharacters } from "node:util";
 import type { Page } from "@playwright/test";
 import type { Shown, ShownFile } from "../api.ts";
 import { Film, type Frame, type Studio } from "./video.ts";
+import { askId, NOT_UP } from "./web-setting.ts";
 
 /** The most of a command's output that is kept: its end, where what went wrong is. */
 const OUTPUT = 64 * 1024;
 /** How long the engine may take to open the app for an agent: longer than it gives itself. */
-const ASK_MS = 6 * 60_000;
+const ASK_MS = 8 * 60_000;
 const USE =
   "Use: prove.ts <name> [--at <commit>] <steps file> [words], or … --run <program> [words]";
 /** What a steps file that is a script ends in. */
@@ -195,37 +196,47 @@ function onOldVersion(app: App, { name, what, words, folder }: Asked, commit: st
   process.exit(status ?? 1);
 }
 
+/** Leaves an ask for the engine in `asks`; answers its name, which is made of what it says. */
+async function leave(asks: string, root: string, asked: Asked): Promise<string> {
+  const { name, at, what, words } = asked;
+  const text = JSON.stringify({
+    ...{ name, at: at ? commitOf(root, at) : null, root: realpathSync(root) },
+    steps: readFileSync(what, "utf8"),
+    script: SCRIPT.test(extname(what)) ? extname(what) : null,
+    look: words[0] ?? null,
+    once: randomUUID(),
+  });
+  // The app's code may write where asks are left, and could put another in its place.
+  const id = askId(name, text);
+  mkdirSync(asks, { recursive: true });
+  await writeFile(join(asks, `${id}.part`), text);
+  renameSync(join(asks, `${id}.part`), join(asks, `${id}.json`));
+  return id;
+}
+
 /**
  * Has the engine open the app and do the steps, where this command's own sandbox can't: an agent's on a
  * Mac (engine/src/conductor/proof-desk.ts). What came of it is in `desk`, which this may only read.
  */
 async function ask(app: App, asked: Asked, desk: string, evidence: string): Promise<never> {
-  const { name, at, what, words, folder } = asked;
+  const { at, folder } = asked;
   if (!at) app.build?.(); // the engine's run may change nothing here
-  const id = `${name}-${randomUUID()}`;
-  const asks = process.env.PROVE_ASKS ?? join(evidence, "..", "asks");
-  const commit = at ? commitOf(app.root, at) : null;
-  const steps = readFileSync(what, "utf8");
-  const script = SCRIPT.test(extname(what)) ? extname(what) : null;
-  const root = realpathSync(app.root);
-  mkdirSync(asks, { recursive: true });
-  const text = JSON.stringify({ name, at: commit, steps, script, look: words[0] ?? null, root });
-  await writeFile(join(asks, `${id}.part`), text);
-  renameSync(join(asks, `${id}.part`), join(asks, `${id}.json`));
+  const id = await leave(process.env.PROVE_ASKS ?? join(evidence, "..", "asks"), app.root, asked);
   const answer = join(desk, `${id}.json`);
   const until = Date.now() + ASK_MS;
   while (!existsSync(answer)) {
     if (Date.now() > until) stop("iStack didn't open the app in time.", NOTHING_SHOWN);
     await sleep(200);
   }
-  const { status, said } = JSON.parse(readFileSync(answer, "utf8")) as {
+  const { status, said, late } = JSON.parse(readFileSync(answer, "utf8")) as {
     status: number;
     said: string;
+    late?: boolean;
   };
   const made = existsSync(join(desk, id));
   if (made) cpSync(join(desk, id), folder, { recursive: true });
   console.log(said.trimEnd());
-  if (!made) process.exit(NOTHING_SHOWN);
+  if (!made || late) process.exit(NOTHING_SHOWN);
   console.log(`(iStack opened it for you: its files are in ${folder})`);
   process.exit(status);
 }
@@ -260,8 +271,8 @@ class Proof {
   readonly #asked: Asked;
   readonly #folder: string;
   readonly shown: Shown;
-  /** The app couldn't be opened through no fault of its own. */
-  #inconclusive = false;
+  /** How it ends when that isn't by whether the steps worked. */
+  #ends?: number;
 
   constructor(app: App, asked: Asked) {
     this.#app = app;
@@ -350,8 +361,11 @@ class Proof {
       const says = script
         ? await this.#script(opened, film, file, text)
         : await this.#lines(opened, film, commands);
-      await film.stop();
-      const video = await film.video(() => opened.studio());
+      // What the steps showed stands without it.
+      const video = await film
+        .stop()
+        .then(() => film.video(() => opened.studio()))
+        .catch((error: unknown) => console.error(`There is no video: ${firstLine(error)}`));
       if (video) {
         await writeFile(join(this.#folder, "video.webm"), video);
         this.#add("video.webm", "video", says);
@@ -428,6 +442,7 @@ class Proof {
     const { run, why = "" } = await load(file);
     if (!run) {
       Object.assign(whole, { answer: why, unstarted: true });
+      this.#ends = NOTHING_SHOWN;
       console.log(`The script never ran: ${why}. So this shows nothing.`);
       return whole.line;
     }
@@ -467,12 +482,13 @@ class Proof {
   /** Why the app never opened, as this proof's one step. */
   async broke(error: unknown): Promise<void> {
     const none = error instanceof Inconclusive;
-    this.#inconclusive = none;
+    if (none) this.#ends = NOTHING_SHOWN;
     const answer = `${none ? "inconclusive: " : ""}${firstLine(error)}`;
     const step = { line: "open the app", ok: false, answer };
     this.shown.steps.push({ ...step, ...(none && { unstarted: true as const }) });
     this.shown.ok = false;
     if (error instanceof NotUp) {
+      this.#ends = NOT_UP;
       console.log(`${error.message}\n${error.printed}`);
       await this.#output(`${error.printed}\n(${error.message})\n`, "the last the app printed");
     } else console.error(none ? answer : error);
@@ -485,8 +501,7 @@ class Proof {
     console.log(
       `\n${ok ? "It worked" : "It didn't work"}. Kept in ${this.#folder}: ${kept.join(", ") || "nothing"}`,
     );
-    if (this.#inconclusive) process.exit(NOTHING_SHOWN);
-    process.exit(ok ? 0 : 1);
+    process.exit(this.#ends ?? (ok ? 0 : 1));
   }
 }
 

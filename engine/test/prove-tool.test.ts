@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
@@ -13,21 +13,21 @@ import { evidenceIn } from "../src/conductor/evidence-kept.ts";
 import { opensApp, placeTool, toolDir } from "../src/conductor/prove-tool.ts";
 import { provingSkill } from "../src/work-skills.ts";
 
-const folder = () => mkdtemp(join(tmpdir(), "istack-tool-"));
+const folder = () => mkdtemp(path.join(tmpdir(), "istack-tool-"));
 
 describe("the copy a run gets", () => {
   it("is whole, can't be changed, and needs nothing outside it", async () => {
     const dir = await folder();
     await placeTool(dir);
     const names = (await readdir(toolDir(dir))).sort();
-    const from = await readdir(join(import.meta.dirname, "../src/prove"));
+    const from = await readdir(path.join(import.meta.dirname, "../src/prove"));
     expect(names).toEqual([...from, "package.json"].sort());
     for (const name of names) {
-      const path = join(toolDir(dir), name);
-      expect((await stat(path)).mode & 0o777).toBe(0o400);
+      const file = path.join(toolDir(dir), name);
+      expect((await stat(file)).mode & 0o777).toBe(0o400);
       if (!name.endsWith(".ts")) continue;
       // Types are gone once node runs it.
-      const code = (await readFile(path, "utf8")).replace(/^import type [\s\S]*?;$/gm, "");
+      const code = (await readFile(file, "utf8")).replace(/^import type [\s\S]*?;$/gm, "");
       for (const [, needs = ""] of code.matchAll(/^(?:import|export) [^;]*? from "([^"]+)";$/gm))
         expect(needs).toMatch(/^(node:[\w/]+|\.\/[\w-]+\.ts)$/);
     }
@@ -38,8 +38,8 @@ describe("the app it opens", () => {
   const withFiles = async (files: Record<string, string>) => {
     const dir = await folder();
     for (const [name, text] of Object.entries(files)) {
-      await mkdir(dirname(join(dir, name)), { recursive: true });
-      await writeFile(join(dir, name), text);
+      await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+      await writeFile(path.join(dir, name), text);
     }
     return dir;
   };
@@ -62,7 +62,7 @@ describe("the app it opens", () => {
 
   it("is none by a package.json that is a link", async () => {
     const [to, dir] = [await withFiles(json({ scripts: { dev: "x" } })), await folder()];
-    await symlink(join(to, "package.json"), join(dir, "package.json"));
+    await symlink(path.join(to, "package.json"), path.join(dir, "package.json"));
     expect(opensApp(dir)).toBe(false);
   });
 });

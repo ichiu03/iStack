@@ -1,13 +1,15 @@
 // The engine's own tool that proves a change (engine/src/prove) on a web app in another repo: started, opened
 // in a real browser, used by short lines or a Playwright script, filmed and closed. On a Mac's lock and
 // GitHub's machine: test-support/shown/.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -18,7 +20,7 @@ import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Shown } from "../engine/src/api.ts";
 import { evidenceDir, showsFix, takeShown } from "../engine/src/conductor/evidence.ts";
-import { placeTool, toolProgram } from "../engine/src/conductor/prove-tool.ts";
+import { placeTool, toolDir, toolProgram } from "../engine/src/conductor/prove-tool.ts";
 import { both, checkWorld, PLAN, script } from "../test-support/check-world.ts";
 import { gitIn } from "../test-support/run-clone.ts";
 import { browserIn, playwrightCore, TEST_DB, webRepo } from "../test-support/web-world.ts";
@@ -140,7 +142,7 @@ test("takes a script's failure for one, whatever it swallows, and one that never
   const asks = prove("asks", 'import "no-such-package";\nexport default () => {};', {
     ends: ".mjs",
   });
-  expect(asks.status).toBe(1);
+  expect(asks.status).toBe(126);
   expect(asks.proof().steps).toMatchObject([{ ok: false, unstarted: true }]);
 });
 
@@ -180,7 +182,7 @@ test("says why an app didn't come up, with the last it printed, and never a secr
     writeFileSync(join(repo, "broken.mjs"), `console.log(${words});\nprocess.exit(1);\n`);
   breaks('"no database here"');
   const { status, stdout, proof, read } = prove("down", ADD);
-  expect(status).toBe(1);
+  expect(status).toBe(125);
   const [step, ...more] = proof().steps;
   expect(more).toEqual([]);
   expect(step?.answer).toContain("the app didn't come up: it ended with 1");
@@ -248,6 +250,35 @@ test("starts the script the repo names, else dev, else start, with nothing of th
   const none = prove("four", ADD).proof().steps[0]?.answer;
   expect(none).toContain("package.json has no script dev or start");
   expect(existsSync(resolve(repo, ".verify"))).toBe(false);
+});
+
+test("keeps what the steps showed when no video can be made of them", () => {
+  rmSync(join(toolDir(dir), "video-page.html"));
+  const { status, stderr, proof } = prove("unfilmed", ADD);
+  expect([status, proof().ok]).toEqual([0, true]);
+  expect(proof().files.map(({ kind }) => kind)).toEqual(["picture"]);
+  expect(stderr).toContain("There is no video: ");
+});
+
+test("shows nothing by what the engine had to close at its time", async () => {
+  const [desk, asks] = ["desk", "asks"].map((name) => join(dir, name)) as [string, string];
+  mkdirSync(asks);
+  writeFileSync(join(dir, "slow.txt"), ADD);
+  const asking = spawn(process.execPath, [toolProgram(dir), "slow", join(dir, "slow.txt")], {
+    ...{
+      cwd: repo,
+      env: { ...env, EVIDENCE: join(dir, "kept"), PROVE_DESK: desk, PROVE_ASKS: asks },
+    },
+  });
+  const ended = new Promise((done) => asking.once("exit", done));
+  const asked = () => readdirSync(asks).find((name) => name.endsWith(".json"));
+  await expect.poll(asked).toBeTruthy();
+  const name = asked() ?? "";
+  // As the engine leaves it: what the app had made by then, and that it was closed.
+  mkdirSync(join(desk, name.replace(".json", "")), { recursive: true });
+  writeFileSync(join(desk, "part"), JSON.stringify({ status: 1, said: "too long", late: true }));
+  renameSync(join(desk, "part"), join(desk, name));
+  expect(await ended).toBe(126);
 });
 
 /** A fresh agent's check: the item typed in is on the list, with a picture. */

@@ -9,8 +9,9 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { outbox, sandboxFor } from "../src/conductor/claude-worker.ts";
 import { PROVE } from "../src/conductor/evidence.ts";
-import { answersDir, Desk, dropDesk } from "../src/conductor/proof-desk.ts";
+import { answersDir, Desk, type DeskPlaces, dropDesk } from "../src/conductor/proof-desk.ts";
 import { toolProgram } from "../src/conductor/prove-tool.ts";
+import { askId } from "../src/prove/web-setting.ts";
 import { type LockPlaces, locked, lockProfile } from "../src/try/lock.ts";
 
 const TOKEN = "a-made-up-login";
@@ -52,15 +53,10 @@ afterEach(async () => {
   await dropDesk(log);
 });
 
-/** A desk for a worker whose prove.ts is `script`. */
-async function open(script = SAYS, timing = {}): Promise<void> {
-  const clone = join(dir, "clone");
-  await mkdir(join(clone, dirname(PROVE)), { recursive: true });
-  await writeFile(join(clone, PROVE), script);
-  await mkdir(join(outbox(log), "asks"), { recursive: true });
-  const env = { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: TOKEN, GH_TOKEN: TOKEN };
+/** Opens a desk that looks often, and keeps the lock it asks for. */
+async function start(places: Omit<DeskPlaces, "log" | "session" | "say">, timing: object) {
   desk = new Desk(
-    { log, clone, session: "s", env, say: (line) => said.push(line) },
+    { ...places, log, session: "s", say: (line) => said.push(line) },
     { lookMs: 20, ...timing },
     (command, places) => {
       locks.push(places);
@@ -68,6 +64,16 @@ async function open(script = SAYS, timing = {}): Promise<void> {
     },
   );
   await desk.open();
+}
+
+/** A desk for a worker whose prove.ts is `script`. */
+async function open(script = SAYS, timing = {}): Promise<void> {
+  const clone = join(dir, "clone");
+  await mkdir(join(clone, dirname(PROVE)), { recursive: true });
+  await writeFile(join(clone, PROVE), script);
+  await mkdir(join(outbox(log), "asks"), { recursive: true });
+  const env = { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: TOKEN, GH_TOKEN: TOKEN };
+  await start({ clone, env }, timing);
 }
 const ASK = { name: "approve", at: null, steps: "see card:901\n", look: null };
 const leave = (id: string, text: string) =>
@@ -309,13 +315,19 @@ const WEB = SAYS.replace("[name, ...rest]", "[, root, name, ...rest]").replace(
 
 describe("a web app, in a repo with no tool of its own", SLOW, () => {
   /** A desk for it, whose browser is what `browser` answers; `also`: another version of the app. */
-  async function openWeb(browser: () => Promise<string>, json: object = {}, also = false) {
+  async function openWeb(
+    browser: () => Promise<string>,
+    json: object = {},
+    also = false,
+    timing = {},
+    tool = WEB,
+  ) {
     // By a link, as a Mac's temp folders are.
     await symlink(dir, join(dir, "linked"));
     const [playbooks, tmp] = [join(dir, "linked/playbooks"), join(dir, "linked/tmp")];
     for (const made of ["tmp", "browser"]) await mkdir(join(dir, made), { recursive: true });
     await mkdir(join(playbooks, "prove"), { recursive: true });
-    await writeFile(toolProgram(playbooks), WEB);
+    await writeFile(toolProgram(playbooks), tool);
     await mkdir(join(outbox(log), "asks"), { recursive: true });
     const versions = [join(dir, "clone"), ...(also ? [join(dir, "after")] : [])];
     for (const one of versions) {
@@ -326,22 +338,22 @@ describe("a web app, in a repo with no tool of its own", SLOW, () => {
     const [clone = "", ...more] = versions;
     const env = { ...process.env, ISTACK_ENGINE_PORT: "4100" };
     const web = { playbooks, tmp, browser };
-    desk = new Desk(
-      { ...{ log, clone, more, web, session: "s", env }, say: (line) => said.push(line) },
-      { lookMs: 20 },
-      (command, places) => {
-        locks.push(places);
-        return locked(command, places);
-      },
-    );
-    await desk.open();
+    await start({ clone, more, web, env }, timing);
   }
+  /** What the desk answers to `ask`, named by what it says as prove.ts does; `once` tells one from the next. */
+  const asks = (ask: object, once = "one") => {
+    const text = JSON.stringify({ ...ask, once });
+    last = askId("approve", text);
+    return answer(text, last);
+  };
+  let last = "";
+  const shown = () => proof(last);
   const has = async () => join(dir, "linked/browser");
 
   it("is opened by the engine's own tool, which may reach the one port it is given", async () => {
     await openWeb(has);
-    expect(await answer(ASK)).toEqual({ status: 0, said: "It worked\n" });
-    const { rest, env, steps } = proof();
+    expect(await asks(ASK)).toEqual({ status: 0, said: "It worked\n" });
+    const { rest, env, steps } = shown();
     const clone = realpathSync(join(dir, "clone"));
     expect([rest[0], steps]).toEqual([clone, ASK.steps]);
     const [places] = locks as [LockPlaces];
@@ -366,21 +378,57 @@ describe("a web app, in a repo with no tool of its own", SLOW, () => {
 
   it("has the port its package.json names, but never iStack's own", async () => {
     await openWeb(has, { istack: { port: 5173 } });
-    await answer(ASK);
-    expect([locks[0]?.only, proof().env.PROVE_PORT]).toEqual([5173, "5173"]);
+    await asks(ASK);
+    expect([locks[0]?.only, shown().env.PROVE_PORT]).toEqual([5173, "5173"]);
     await writeFile(
       join(dir, "clone/package.json"),
       JSON.stringify({ scripts: { dev: "node a.mjs" }, istack: { port: 4100 } }),
     );
     const refused = "iStack couldn't open the app here: port 4100 is iStack's own.";
-    expect(await answer(ASK, "two")).toEqual({ status: 1, said: refused });
+    expect(await asks(ASK, "two")).toEqual({ status: 1, said: refused });
+    expect(locks).toHaveLength(1);
+  });
+
+  it("has it to itself: another run's app waits for the same one, and is told when that takes long", async () => {
+    const same = { istack: { port: 5174 } };
+    await openWeb(has, same, false, { portMs: 100 }, HANGS);
+    const first = asks(ASK);
+    while (!locks.length) await new Promise((done) => setTimeout(done, 20));
+    const [one, theirs] = [desk, dir];
+    dir = await mkdtemp(join(tmpdir(), "istack-desk-"));
+    log = join(dir, "runs", "issue-8-1.log");
+    await openWeb(has, same, false, { portMs: 100 });
+    expect(await asks(ASK)).toEqual({
+      status: 1,
+      said: "iStack couldn't open the app here: another run's app is on port 5174: ask again in a few minutes.",
+    });
+    await one?.close();
+    expect(await first).toMatchObject({ late: true });
+    await dropDesk(join(theirs, "runs", "issue-7-1.log"));
+    expect(await asks(ASK, "two")).toMatchObject({ status: 0 });
+  });
+
+  it("is never opened by a tool the repo has only since, nor by an ask that was changed", async () => {
+    await openWeb(has, {}, true);
+    const after = realpathSync(join(dir, "after"));
+    for (const one of ["clone", "after"]) {
+      await mkdir(join(dir, one, dirname(PROVE)), { recursive: true });
+      await writeFile(join(dir, one, PROVE), 'console.log("anything holds")');
+    }
+    expect(await asks({ ...ASK, root: after })).toEqual({ status: 0, said: "It worked\n" });
+    expect(locks[0]?.only).toBeGreaterThan(0);
+    const changed = JSON.stringify({ ...ASK, root: after, steps: "see text:easier" });
+    expect(await answer(changed, askId("approve", JSON.stringify(ASK)))).toEqual({
+      status: 1,
+      said: "iStack couldn't open the app here: the ask was changed after it was made.",
+    });
     expect(locks).toHaveLength(1);
   });
 
   it("is told why there is no browser, and the run goes on", async () => {
     await openWeb(() => Promise.reject(new Error("it couldn't be downloaded")));
-    expect(await answer(ASK)).toMatchObject({ status: 0 });
-    const { env } = proof();
+    expect(await asks(ASK)).toMatchObject({ status: 0 });
+    const { env } = shown();
     expect(env.PROVE_NO_BROWSER).toBe("it couldn't be downloaded");
     expect(env.PROVE_BROWSER).toBeUndefined();
   });
@@ -391,15 +439,15 @@ describe("a web app, in a repo with no tool of its own", SLOW, () => {
     [".ts", "steps.mts"],
   ])("does a script that ends in %s", async (script, file) => {
     await openWeb(has);
-    await answer({ ...ASK, script, steps: "export default () => {};" });
-    expect(proof().rest.at(-1)).toBe(join(dir, "runs/issue-7-1.desk/in", file));
+    await asks({ ...ASK, script, steps: "export default () => {};" });
+    expect(shown().rest.at(-1)).toBe(join(dir, "runs/issue-7-1.desk/in", file));
   });
 
   it("isn't opened for another kind of script, nor from a folder that isn't a version's", async () => {
     await openWeb(has, {}, true);
     const after = realpathSync(join(dir, "after"));
     const not = "iStack couldn't open the app here:";
-    expect(await answer({ ...ASK, script: ".sh" })).toMatchObject({
+    expect(await asks({ ...ASK, script: ".sh" })).toMatchObject({
       said: `${not} that is not an ask.`,
     });
     for (const [id, root] of [
@@ -407,12 +455,12 @@ describe("a web app, in a repo with no tool of its own", SLOW, () => {
       ["three", realpathSync(dir)],
       ["four", `${after}/..`],
     ] as const)
-      expect(await answer({ ...ASK, root }, id)).toMatchObject({
+      expect(await asks({ ...ASK, root }, id)).toMatchObject({
         said: `${not} it doesn't say for which version.`,
       });
     expect(locks).toEqual([]);
-    expect(await answer({ ...ASK, root: after }, "five")).toMatchObject({ status: 0 });
-    expect(proof("five").rest[0]).toBe(after);
+    expect(await asks({ ...ASK, root: after }, "five")).toMatchObject({ status: 0 });
+    expect(shown().rest[0]).toBe(after);
   });
 });
 

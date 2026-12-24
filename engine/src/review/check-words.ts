@@ -1,7 +1,7 @@
 // What the fresh agent is told (fresh-agent.ts), a step at a time. The steps are pstack's: its shipping
 // playbook's verifier (one per pull request, who didn't write it, runs parent against head and answers
 // PASS, PASS+NOTES or FAIL) and `principle-prove-it-works` (vendor/pstack/, MIT, Lauren Tan).
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { opensApp } from "../conductor/prove-tool.ts";
 import { provingSkill } from "../work-skills.ts";
@@ -115,7 +115,8 @@ const skillWords = (skill: string) => [
 function skillIn({ pr: { before, clone } }: ReviewInput): string | undefined {
   const skills = ".claude/skills";
   const found = [before, clone].flatMap((dir) => {
-    if (!dir || !existsSync(join(dir, skills))) return [];
+    // The change may have put a file there, or a link that leads nowhere.
+    if (!dir || !statSync(join(dir, skills), { throwIfNoEntry: false })?.isDirectory()) return [];
     const pages = readdirSync(join(dir, skills)).map((name) => `${skills}/${name}/SKILL.md`);
     return provingSkill(pages.filter((page) => existsSync(join(dir, page)))) ?? [];
   });
@@ -130,8 +131,9 @@ const webWords = (versions: (string | null | undefined)[], guide: string) =>
         "A web app's pages are used through iStack's own tool, never a browser of yours, which can't start here:",
         '`node "$PROVE_TOOL" --dir "<the version\'s folder>" <name> "<steps file>"`. It starts that version\'s app,',
         "does the steps, short lines or a Playwright script, in a real browser, and closes it. It exits 0 when all",
-        "held, 1 when one didn't, and 126 when it couldn't show it either way, which is no fault of the change's:",
-        "a check that uses it ends with that same exit code. Pictures are in `$EVIDENCE/<name>/`: copy the one",
+        "held, 1 when one didn't, 125 when the app never came up, and 126 when it couldn't show it either way,",
+        "which is no fault of the change's: a check that uses it ends with that same exit code. An app that comes up on",
+        "neither version is no fault of the change's either. Give a command that uses it a timeout of 10 minutes. Pictures are in `$EVIDENCE/<name>/`: copy the one",
         `that shows the line to \`PICTURES\`. ${guide}`,
         "",
       ];

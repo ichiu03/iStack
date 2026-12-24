@@ -15,13 +15,21 @@ export const toolDir = (playbooks: string) => join(playbooks, "prove");
 export const toolProgram = (playbooks: string) => join(toolDir(playbooks), "prove.ts");
 export const toolGuide = (playbooks: string) => join(toolDir(playbooks), "README.md");
 
+/** Whether a file is there itself, whatever is in the place of its folders. */
+function isFile(path: string): boolean {
+  try {
+    return lstatSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Whether it is what opens the app in `dir`: a web app its package.json says how to start (web-setting.ts),
  * in a repo with no tool of its own. A link there is followed nowhere.
  */
 export function opensApp(dir: string): boolean {
-  const isFile = (path: string) => lstatSync(join(dir, path), { throwIfNoEntry: false })?.isFile();
-  if (isFile(PROVE) || !isFile("package.json")) return false;
+  if (isFile(join(dir, PROVE)) || !isFile(join(dir, "package.json"))) return false;
   try {
     webSetting(readFileSync(join(dir, "package.json"), "utf8"));
     return true;

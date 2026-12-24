@@ -145,6 +145,14 @@ describe("what an engine has for its runs", () => {
     expect([existsSync(old), existsSync(now)]).toEqual([false, true]);
   });
 
+  it("leaves alone what another engine is filling", async () => {
+    const now = await has(basename(browserDir(env)));
+    const filling = await has(`2.0.0-2.0.part-${process.pid}`);
+    const crashed = await has("2.0.0-2.0.part-999999999");
+    expect(await getBrowser(env)).toBe(now);
+    expect([existsSync(filling), existsSync(crashed)]).toEqual([true, false]);
+  });
+
   it("leaves an older one there until the new one is in, and is asked for again the next time", async () => {
     const old = await has("1.0.0-1.0");
     let asked = 0;
