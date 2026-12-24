@@ -367,6 +367,50 @@ export interface NamedTest {
   why: string;
 }
 
+/** What a file a run kept as evidence is: a video or a picture of the real window, or what a command printed. */
+export type ShownKind = "video" | "picture" | "output";
+
+/** One file of a Shown, in its folder. */
+export interface ShownFile {
+  file: string;
+  kind: ShownKind;
+  /** What it shows, in a few words: the steps filmed, the picture's name, the command. */
+  says: string;
+}
+
+/**
+ * What a run showed once with `prove.ts` (.claude/skills/verify-istack): the real window used on sample
+ * data, or a command run. The run's own word for it, since its agent could write any of it.
+ */
+export interface Shown {
+  v: 1;
+  /** Its folder's name, by which a done criterion can point at a file: `<name>/<file>`. */
+  name: string;
+  /** ISO time. */
+  at: string;
+  /** The commit of the code it ran; `changed` when there were changes on top not committed yet. */
+  commit: string;
+  changed: boolean;
+  /**
+   * What was done, in order, and what each answered; a word with a space is quoted. A failed one is the
+   * last; `unstarted`: its program couldn't be started or found, so its failing shows nothing.
+   */
+  steps: { line: string; ok: boolean; answer: string; unstarted?: true }[];
+  /** Every step worked. */
+  ok: boolean;
+  files: ShownFile[];
+}
+
+/** What one run of a ticket showed, as it is kept on this Mac (conductor/evidence-kept.ts). */
+export interface RunShown {
+  attempt: number;
+  /** ISO time it was kept. */
+  at: string;
+  /** What it left that isn't kept, and why, in plain words. */
+  notes: string[];
+  shown: Shown[];
+}
+
 /** What a PR names as proof of a done criterion, and whether GitHub bears it out. */
 export interface Proof {
   /** A test file at the head, a CI job or step, or a screenshot in CI's `e2e-results`. */

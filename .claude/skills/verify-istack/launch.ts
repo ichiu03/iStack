@@ -1,9 +1,9 @@
 // Opens a practice iStack and waits until it can be used. node launch.ts [look]
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { LOOKS } from "../../../engine/src/api.ts";
-import { ROOT, RUNS, readRun, said, stop } from "./run-files.ts";
+import { isBuilt, ROOT, RUNS, readRun, said, stop } from "./run-files.ts";
 
 const [look = "midnight"] = process.argv.slice(2);
 if (!LOOKS.includes(look as never)) stop(`There is no look "${look}": ${LOOKS.join(", ")}.`);
@@ -13,15 +13,7 @@ const pointed = Object.keys(process.env).filter(
 if (pointed.length)
   stop(`Refused: unset ${pointed.join(", ")} first; a practice run sets its own.`);
 
-const newest = (folder: string) =>
-  Math.max(
-    ...readdirSync(folder, { recursive: true, withFileTypes: true })
-      .filter((one) => one.isFile())
-      .map((one) => statSync(join(one.parentPath, one.name)).mtimeMs),
-  );
-const built = join(ROOT, "dist");
-const sources = ["engine/src", "app/src"].map((folder) => newest(join(ROOT, folder)));
-if (!existsSync(built) || newest(built) < Math.max(...sources)) {
+if (!isBuilt()) {
   stop("The build is missing or older than the code. Build it: SKILL.md, Launch, step 1.");
 }
 
