@@ -2120,20 +2120,28 @@ A mistake the user corrects is kept, and the second of its kind is offered as a 
   PR that added a row at the end of the file would clash with the others. The user drops one by telling him
   (`drop`).
 - All that wait go in one low-risk docs ticket when the user says "log this" (`log`; with drafts, right
-  after these are filed), or when ten new ones wait (`MOST_ROWS`, which is also the most of one ticket and of
-  one answer). Its draft is the engine's own, made anew from the list, never his text; what the user takes
-  out of the list is dropped, and with an empty list the request ends. Cancel leaves them waiting, and only
-  ten newer ones make iStack offer again.
+  after these are filed, the newest first in line), or when ten new ones wait (`MOST_ROWS`, which is also
+  the most of one ticket and of one answer). Its draft is the engine's own, made anew from the list, never his text; what the user takes
+  out of the list is dropped, and with an empty list the request ends. Cancel leaves them waiting: unasked,
+  iStack offers only rows it hasn't offered before (`offered`), once there are ten of those.
 - A second of its kind has one ticket, for its check, which also adds those of the two rows that wait, with
   its own number as their check, and puts that in the row that is logged. Either ticket waits for every open
   one of both kinds, so one at a time writes at the end of the file. One closed without merging puts the
-  rows it was to add back to waiting (`tickets`).
+  rows it was to add back to waiting (`tickets`); one that only lost its label is still open. A PR merged
+  outside iStack looks the same as none, so each time Alfred reads the file, the kept rows that are in it
+  are marked (`logged`) and wait no more.
+- When the user has him change a check's ticket, the engine writes its rows and the done criteria for the
+  log in it again (`withRows`), from the request's `mistakes` as in a log ticket: a row can be reworded or
+  dropped there, not lost. An answer that would hide a row from the user goes back to him.
+- A request cancelled after a filing that failed keeps its corrections when it had a ticket, or may have:
+  GitHub can't say, or the engine died as it asked.
 - What a row may hold is checked in `answer.ts`: a secret, a path of a machine or a text too long to be
   shown whole goes back to him; only files the default branch has are named, no link followed; what would
   be markup, a link, a mention or another repo's issue is made harmless (`inert`). No code can tell a
   person's or a company's name: his rules forbid them, and the user's look at each row is the check.
 - He gets the file's rows and the kept ones that aren't in it yet, numbered and cut, and may name one as the
-  same kind (`like`). A row never says so. Once the request is filed, the same transaction puts a new one
+  same kind (`like`). A row never says so. A match with a row of the same request, which he isn't shown
+  among those, stays as he rewords either. Once the request is filed, the same transaction puts a new one
   after it (`nextOffer`) that asks the user, once a match, with both cases one under the other and the
   check's draft. File it is their yes to the match; Cancel leaves the row waiting. The draft asks for a lint
   rule, hook or test shown to fail on the second case, and puts the words of rules, skills and playbooks, and
@@ -2149,8 +2157,8 @@ A mistake the user corrects is kept, and the second of its kind is offered as a 
 - A worker's brief quotes at most three rows, the newest whose paths meet one its ticket (or the review it
   fixes) names, each cut short, and says to search the file for what it changed
   (`conductor/past-mistakes.ts`). They come from the default branch, never a PR's own copy, and from the
-  store. A ticket that
-  names no path gets only that line.
+  store. A ticket that names no path gets only that line. A run on GitHub's machines gets them in its
+  sealed parcel.
 
 ### Alfred in the window
 - `app/src/window/alfred.ts` holds the bar and the chat, `alfred-view.ts` what they show, and
