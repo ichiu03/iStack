@@ -1610,7 +1610,12 @@
 
 /* The board: the results, and a log */
 [data-look="kitchen"]
-  .k-panel:is([data-panel="results"], [data-panel="log"], [data-panel="report"]) {
+  .k-panel:is(
+    [data-panel="results"],
+    [data-panel="log"],
+    [data-panel="decisions"],
+    [data-panel="report"]
+  ) {
   z-index: 6;
   top: 66px;
   right: -8px;
@@ -1627,7 +1632,7 @@
     inset 0 0 0 2px #5b2410;
 }
 [data-look="kitchen"]
-  :is([data-panel="results"], [data-panel="log"], [data-panel="report"])
+  :is([data-panel="results"], [data-panel="log"], [data-panel="decisions"], [data-panel="report"])
   .k-close:hover:enabled {
   background: #46564f;
 }

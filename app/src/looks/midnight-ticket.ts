@@ -8,6 +8,7 @@ import {
   type TicketView,
   type WhyView,
 } from "../window/view.ts";
+import { decisionLine } from "./decision-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
@@ -176,6 +177,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
         part("Definition of done", h("ul", { class: "done" }, ticket.done.map(doneRow))),
       ticket.tests && part(TESTS, testsPart(ticket.tests)),
       written("Ticket", IDS.text, ticket.text),
+      decisionLine(ticket, act, "soft small"),
       model(ticket, act),
     ),
     foot(ticket, act),

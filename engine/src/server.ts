@@ -33,6 +33,7 @@ import {
 } from "./conductor/approval.ts";
 import { readBoard, runView } from "./conductor/board.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
+import { runDecisions } from "./conductor/decision-log.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
@@ -269,6 +270,20 @@ async function getBoard(_req: IncomingMessage, res: ServerResponse, options: Eng
     ]);
     send(res, 200, { ...board, ...(daily_limit && { daily_limit }) } satisfies Board);
   });
+}
+
+/** The decision logs of ticket `?number=` of the engine's repo. */
+async function getDecisions(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  { ticketsFile, repo }: EngineOptions,
+  url: URL,
+) {
+  const number = Number(url.searchParams.get("number"));
+  if (!Number.isSafeInteger(number) || number <= 0) {
+    return send(res, 400, { error: "number must be an issue number" });
+  }
+  await withStore(ticketsFile, async (store) => send(res, 200, runDecisions(store, repo, number)));
 }
 
 type Decide = (
@@ -550,6 +565,7 @@ const HANDLERS: Record<string, Handler> = {
   ),
   [`GET ${ROUTES.conductorQueue}`]: getQueue,
   [`GET ${ROUTES.conductorBoard}`]: getBoard,
+  [`GET ${ROUTES.conductorDecisions}`]: getDecisions,
   [`POST ${ROUTES.conductorApprove}`]: postApprove,
   [`POST ${ROUTES.conductorUnapprove}`]: decision(async (store, key) =>
     unapprove(store, key, new Date()),

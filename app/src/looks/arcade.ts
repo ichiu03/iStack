@@ -18,6 +18,7 @@ import {
 } from "../window/view.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
+import { decisionLine } from "./decision-parts.ts";
 import { groupHeading } from "./group-parts.ts";
 import { repoName } from "./repo-name.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
@@ -53,7 +54,7 @@ export const arcade: LookModule = {
 };
 
 /** Panels that take the board's place; the others stand on the bar. */
-const ON_BOARD = new Set<View["panel"]>(["results", "log", "report"]);
+const ON_BOARD = new Set<View["panel"]>(["results", "log", "decisions", "report"]);
 
 function alerts({ status, notice }: View, act: Act): VNode | null {
   if (!status && !notice) return null;
@@ -296,6 +297,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
       sections(ticket),
       ticket.tests && section(TESTS, "arc-tests", testsPart(ticket.tests)),
+      decisionLine(ticket, act, "arc-button arc-small"),
       ticket.model || ticket.why ? footer(ticket, act) : null,
     ),
   );

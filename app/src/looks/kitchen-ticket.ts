@@ -10,6 +10,7 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
+import { decisionLine } from "./decision-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
@@ -83,6 +84,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),
     tests && part(TESTS, testsPart(tests)),
     text !== null && h("p", { "data-testid": IDS.text, class: "k-text" }, text),
+    decisionLine(ticket, act, "k-soft"),
     drawLatest(ticket, act),
     drawModel(ticket, act),
   ];
