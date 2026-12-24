@@ -4,7 +4,7 @@ import { forRepo, type Gh, ticketLabels } from "../gh.ts";
 import type { TranscriptReader } from "./claude-code.ts";
 import {
   type AttemptRow,
-  appendLine,
+  appendRow,
   foldAttempts,
   type Outcome,
   type OutcomeRow,
@@ -83,7 +83,7 @@ export async function recordAttempt(options: RecordOptions, deps: RecordDeps): P
     review_minutes: reviewMinutes ?? null,
     sessions: priced.sessions,
   };
-  await appendLine(deps.ledger, row);
+  await appendRow(deps.ledger, row);
   return row;
 }
 
@@ -103,6 +103,6 @@ export async function markOutcome(
     pr,
     outcome,
   };
-  await appendLine(deps.ledger, line);
+  await appendRow(deps.ledger, line);
   return line;
 }

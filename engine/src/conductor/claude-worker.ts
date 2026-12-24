@@ -214,6 +214,10 @@ const ENGINE_SCRIPTS = new Set([
 export const workerScripts = (scripts: string[]) =>
   scripts.filter((name) => !ENGINE_SCRIPTS.has(name));
 
+/** Those of a project's `package.json`, by its `scripts`. */
+export const scriptsOf = ({ scripts = {} }: { scripts?: Record<string, string> }) =>
+  workerScripts(Object.keys(scripts).filter((name) => /^[\w:.-]+$/.test(name)));
+
 /** Running the project's scripts and files. */
 const runsScripts = (scripts: string[]) => [
   ...workerScripts(scripts).flatMap((name) => [`Bash(pnpm ${name} *)`, `Bash(pnpm run ${name} *)`]),
@@ -479,7 +483,7 @@ const API_FAILURES: [(status: number, error?: string) => boolean, string][] = [
 export function apiFailure(result: ResultEvent | undefined): string | null {
   if (!result?.is_error || result.terminal_reason !== "api_error") return null;
   const why = API_FAILURES.find(([is]) => is(result.api_error_status ?? 0, result.api_error))?.[1];
-  return why ? `${why}: ${result.result?.split("\n")[0] ?? "no message"}` : null;
+  return why ? `${why}: ${String(result.result ?? "no message").split("\n")[0]}` : null;
 }
 
 const short = (text: string, most = 300) => (text.length > most ? `${text.slice(0, most)}…` : text);

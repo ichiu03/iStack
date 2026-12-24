@@ -125,3 +125,21 @@ export function open(file: string, privateKey: string, expected: RunIdentity): s
     throw new Error("the result was changed after the run sealed it");
   }
 }
+
+/** `bytes` encrypted to a key of their own, which goes to the job as an input, never with them. */
+export function lock(bytes: Buffer): { file: Buffer; key: string } {
+  const key = randomBytes(32);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: TAG_BYTES });
+  const file = Buffer.concat([iv, cipher.update(bytes), cipher.final(), cipher.getAuthTag()]);
+  return { file, key: key.toString("base64") };
+}
+
+/** What `lock` was given; throws when the file or the key isn't the one it made. */
+export function unlock(file: Buffer, key: string): Buffer {
+  const iv = file.subarray(0, 12);
+  const own = Buffer.from(key, "base64");
+  const decipher = createDecipheriv("aes-256-gcm", own, iv, { authTagLength: TAG_BYTES });
+  decipher.setAuthTag(file.subarray(-TAG_BYTES));
+  return Buffer.concat([decipher.update(file.subarray(12, -TAG_BYTES)), decipher.final()]);
+}
