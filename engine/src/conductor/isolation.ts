@@ -5,11 +5,12 @@
 // worker's config. See docs/architecture.md, "Runs".
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { chmod, lstat, mkdir, open, readFile, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
 import { claudeTemp, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
 import { checkPaths } from "./commit-paths.ts";
+import { type Place, remove, removeCopy } from "./delete.ts";
 import { findSecret, isSecretFile } from "./secrets.ts";
 import type { Saved } from "./worker.ts";
 
@@ -383,13 +384,18 @@ async function checkCloneGit(clone: Clone): Promise<void> {
   if (!same) throw new Error("its clone's .git was replaced");
   const config = await readOutboxFile(join(clone.gitDir, "config"), 64 * 1024).catch(() => null);
   if (config !== clone.config) throw new Error("its clone's git config was changed");
+  await checkGitFiles(clone.gitDir);
+}
+
+/** Refuses a clone's git folder with anything in it that points git elsewhere, or could hang it. */
+export async function checkGitFiles(gitDir: string): Promise<void> {
   for (const name of NEVER_IN_CLONE_GIT) {
-    if (await lstat(join(clone.gitDir, name)).catch(() => null)) {
+    if (await lstat(join(gitDir, name)).catch(() => null)) {
       throw new Error(`its clone has .git/${name}`);
     }
   }
   // git makes only folders and regular files there; a link or a FIFO could hang or redirect it.
-  const odd = await findFirst(clone.gitDir, [
+  const odd = await findFirst(gitDir, [
     "(",
     "-type",
     "l",
@@ -427,14 +433,24 @@ export async function harvest(
   await checkCloneGit(clone);
   const safe = hardened(env);
   const ref = incomingRef(attempt);
+  await fetchFrom(clone, [`+refs/heads/${attempt.branch}:${ref}`], env, timeoutMs);
+  return (await git(["-C", clone.mirror, "rev-parse", "--verify", `${ref}^{commit}`], safe)).trim();
+}
+
+/** One hardened fetch from a clone's checked git folder into `mirror` (harvest says how). */
+export async function fetchFrom(
+  { mirror, gitDir }: Pick<Clone, "mirror" | "gitDir">,
+  refspecs: string[],
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<void> {
+  const safe = hardened(env);
   const fetch = ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
   const quiet = ["--no-write-fetch-head", "--no-auto-maintenance"];
   const pack = `--upload-pack=${await gitUploadPack(safe)} --strict --timeout=60`;
-  const refspec = `+refs/heads/${attempt.branch}:${ref}`;
   const checked = ["-c", "transfer.fsckObjects=true"];
-  const args = ["-C", clone.mirror, ...SAFE, ...checked, ...fetch, ...quiet, pack];
-  await git([...args, clone.gitDir, refspec], safe, timeoutMs);
-  return (await git(["-C", clone.mirror, "rev-parse", "--verify", `${ref}^{commit}`], safe)).trim();
+  const args = ["-C", mirror, ...SAFE, ...checked, ...fetch, ...quiet, pack];
+  await git([...args, gitDir, ...refspecs], safe, timeoutMs);
 }
 
 /** The ref a run's saved work stands on in the mirror (saveWork). */
@@ -456,17 +472,21 @@ const SAVER = Object.fromEntries(
 const quarantineOf = (mirror: string, attempt: Attempt) =>
   join(mirror, `saving-${attempt.number}-${attempt.attempt}`);
 
+/** Makes a throwaway bare repo at `dir` that reads the mirror's objects and writes only its own. */
+export async function besideMirror(dir: string, mirror: string, env: NodeJS.ProcessEnv) {
+  await git([...SAFE, "init", "--quiet", "--bare", "--template=", dir], hardened(env));
+  await mkdir(join(dir, "objects", "info"), { recursive: true });
+  await writeFile(join(dir, "objects", "info", "alternates"), `${join(mirror, "objects")}\n`);
+}
+
 /**
  * The clone, its `mirror` a throwaway repo that reads the real one's objects and writes only its own:
  * what is refused there is deleted with it (saveWork; discard, after a crash).
  */
 async function quarantine(clone: Clone, attempt: Attempt, env: NodeJS.ProcessEnv): Promise<Clone> {
   const mirror = quarantineOf(clone.mirror, attempt);
-  await rm(mirror, { recursive: true, force: true });
-  await git([...SAFE, "init", "--quiet", "--bare", "--template=", mirror], hardened(env));
-  await mkdir(join(mirror, "objects", "info"), { recursive: true });
-  const objects = `${join(clone.mirror, "objects")}\n`;
-  await writeFile(join(mirror, "objects", "info", "alternates"), objects);
+  await remove(mirror, { in: clone.mirror });
+  await besideMirror(mirror, clone.mirror, env);
   return { ...clone, mirror };
 }
 
@@ -574,7 +594,7 @@ export async function saveWork(
       return await keep(tip, lost).catch(() => ({ saved: null, lost, further: false }));
     }
   } finally {
-    await rm(apart.mirror, { recursive: true, force: true });
+    await remove(apart.mirror, { in: clone.mirror });
   }
 }
 
@@ -712,37 +732,50 @@ export async function pushIncoming(
 }
 
 /**
- * Removes what a run left: its incoming ref and quarantine in the mirror, its clone and its temp folder, by
- * path, and only under the engine's own folders. A failure is answered, not thrown.
+ * Removes what a run left: its incoming ref and quarantine in the mirror, its clone unless `keepCopy`, and
+ * its temp folder, by path, and only under the engine's own folders. A failure is answered, not thrown.
  */
 export async function discard(
   places: IsolationPlaces,
   attempt: Attempt,
   env: NodeJS.ProcessEnv,
+  keepCopy = false,
 ): Promise<string | null> {
   const mirror = mirrorOf(places, attempt.repo);
   try {
     if (await lstat(join(mirror, "HEAD")).catch(() => null)) {
       const drop = ["-C", mirror, "update-ref", "-d", incomingRef(attempt)];
       await serial(mirror, () => git(drop, hardened(env)).catch(() => ""));
-      await rm(quarantineOf(mirror, attempt), { recursive: true, force: true });
+      await remove(quarantineOf(mirror, attempt), { in: mirror });
     }
-    await removeRunFiles(places, attempt);
+    if (keepCopy) await removeRunTemp(places, attempt);
+    else await removeRunFiles(places, attempt);
     return null;
   } catch (error) {
     return (error as Error).message;
   }
 }
 
-/** Removes a run's clone and temp folder, by path; a clone outside `workDir` is refused. */
+/** The folder of runs' logs, briefs, outboxes and temp folders: beside their clones'. */
+export const runsDirOf = ({ workDir }: Pick<IsolationPlaces, "workDir">) =>
+  join(dirname(workDir), "runs");
+
+/** Where Claude Code's temp folder of a run or a try is (claudeTemp). */
+export const CLAUDE_TEMP: Place = { in: "/tmp", named: /^ist-[0-9a-f]{8}$/ };
+
+/** Removes a run's clone and temp folder, by path; one outside the engine's own folders is refused. */
 async function removeRunFiles(places: IsolationPlaces, attempt: Attempt): Promise<void> {
-  const inside = relative(places.workDir, attempt.worktree);
-  if (!inside || inside.startsWith("..") || isAbsolute(inside)) {
-    throw new Error(`its clone ${attempt.worktree} isn't in ${places.workDir}`);
-  }
-  await rm(attempt.worktree, { recursive: true, force: true });
-  await rm(runTemp(attempt.log), { recursive: true, force: true });
-  await rm(claudeTemp(attempt.session), { recursive: true, force: true });
+  await removeCopy(attempt.worktree, { in: places.workDir });
+  await removeRunTemp(places, attempt);
+}
+
+/** Removes a run's temp folders: its own and Claude Code's. */
+export async function removeRunTemp(
+  places: Pick<IsolationPlaces, "workDir">,
+  attempt: Pick<Attempt, "log" | "session">,
+): Promise<void> {
+  await remove(runTemp(attempt.log), { in: runsDirOf(places) });
+  await remove(claudeTemp(attempt.session), CLAUDE_TEMP);
 }
 
 /** The most the engine reads of the PR the worker asks for. */

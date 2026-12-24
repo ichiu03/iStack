@@ -42,6 +42,7 @@ import {
   toolEnv,
   workerScripts,
 } from "./claude-worker.ts";
+import { remove } from "./delete.ts";
 import {
   bringSaved,
   type Clone,
@@ -57,6 +58,7 @@ import {
   packageJson,
   pushIncoming,
   readOutboxFile,
+  runsDirOf,
   saveWork,
   serial,
   unsafeToInstall,
@@ -818,10 +820,10 @@ class ClaudeRun implements WorkerRun {
     return pr;
   }
 
-  async discard(): Promise<string | null> {
+  async discard(keepCopy = false): Promise<string | null> {
     const { attempt, deps } = this.#context;
-    const left = await discard(deps.isolation, attempt, toolEnv(deps.env));
-    const copy = rm(playbooksDir(attempt.log), { recursive: true, force: true });
+    const left = await discard(deps.isolation, attempt, toolEnv(deps.env), keepCopy);
+    const copy = remove(playbooksDir(attempt.log), { in: runsDirOf(deps.isolation) });
     const kept = await copy.then(() => null, message);
     return left ?? kept;
   }

@@ -18,6 +18,7 @@ import type {
 import type { ReviewResult } from "../review/result.ts";
 import { AGAIN_TABLES, type AgainStore, againStore } from "./again-rows.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
+import { CLEANUP_TABLES, type CleanupStore, cleanupStore } from "./cleanup-rows.ts";
 import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
 import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
@@ -249,6 +250,7 @@ export interface TicketStore
     StartStore,
     WaitStore,
     SentBackStore,
+    CleanupStore,
     AlfredStore,
     NameStore,
     MergeStore,
@@ -403,6 +405,7 @@ function connect(file: string): DatabaseSync {
     db.exec(SENT_BACK_TABLE);
     db.exec(AWAITED_TABLE);
     db.exec(KEPT_TABLES);
+    db.exec(CLEANUP_TABLES);
     db.exec(ONE_WAYS_TABLE);
     db.exec(AGAIN_TABLES);
     return db;
@@ -530,6 +533,7 @@ export function openStore(file: string): TicketStore {
     ...alfredStore(db),
     ...nameStore(db),
     ...keptStore(db),
+    ...cleanupStore(db),
     ...agains,
     tickets: () => all.all() as unknown as Ticket[],
     ticket,

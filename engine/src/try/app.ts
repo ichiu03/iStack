@@ -7,13 +7,14 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync, openSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { preinstall, preinstallEnv } from "../conductor/claude-adapter.ts";
 import { claudeTemp, runEnv } from "../conductor/claude-worker.ts";
-import { makeTemp } from "../conductor/isolation.ts";
+import { remove, removeTemp } from "../conductor/delete.ts";
+import { CLAUDE_TEMP, makeTemp } from "../conductor/isolation.ts";
 import type { Gh } from "../gh.ts";
 import { copyPr } from "../review/clone.ts";
 import { TRY_LOOK } from "./pictures.ts";
@@ -169,9 +170,8 @@ export function appCopy({ gh, repo, pull, url, env, dir, signal, say }: CopyRequ
       return copy;
     },
     async clean(): Promise<void> {
-      const gone = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
-      await rm(claudeTemp(session), gone);
-      await rm(dir, gone);
+      await remove(claudeTemp(session), CLAUDE_TEMP);
+      await removeTemp(dir, dirname(dir));
     },
   };
 }

@@ -13,6 +13,7 @@ import type { PriceTable } from "../ledger/prices.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
+import { toolEnv } from "./claude-worker.ts";
 import { type Conversations, conversationsIn } from "./conversations.ts";
 import type { Owner } from "./dispatch.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
@@ -22,6 +23,7 @@ import { isOutside } from "./outside.ts";
 import { routingInput, toUser } from "./route.ts";
 import { secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
+import { unsavedIn } from "./unsaved.ts";
 import {
   type Fix,
   Outside,
@@ -535,8 +537,7 @@ export class Runner {
     const verdict = judge(live, exit, outcome, pr);
     const saved = verdict.outcome === "pr" ? null : await this.#save(live);
     await this.#keepConversation(live);
-    const left = (await work?.discard()) ?? null;
-    if (left) this.#write(live, `couldn't remove its clone: ${left}`);
+    const holds = await this.#clear(live, exit);
     const cost = await this.#cost(live, outcome);
     const ended_at = this.now().toISOString();
     const end = { ...verdict, pr, usd: cost.usd, ended_at };
@@ -545,6 +546,7 @@ export class Runner {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
         store.keepSpotted(attempt, live.drafts);
         if (saved) store.keepSaved(attempt, saved);
+        if (holds) store.askAboutCopy(attempt, holds);
         return true;
       }),
     );
@@ -581,6 +583,35 @@ export class Runner {
   async #looked(live: Live): Promise<void> {
     const said = await live.work?.looked?.();
     if (said) live.found = handedText(said, live.attempt.worktree) || undefined;
+  }
+
+  /**
+   * What an ended run's copy holds that is neither on GitHub nor, while that stays (`saved`), saved in the
+   * mirror (unsavedIn), whichever adapter it had. Throws when that can't be told now.
+   */
+  unsavedIn(attempt: Attempt, saved: boolean, begun = true): Promise<string | null> {
+    const { isolation: places, env, gh } = this.deps;
+    const { fetchMs: timeoutMs = TIMING.fetchMs } = this.#timing;
+    return unsavedIn({ places, attempt, env: toolEnv(env), gh, saved, begun, timeoutMs });
+  }
+
+  /**
+   * Removes what an ended run leaves on this machine, but its copy only when that holds nothing that is
+   * nowhere else. Answers what it holds, for the user to decide on.
+   */
+  async #clear(live: Live, { unstarted }: Exit): Promise<string | null> {
+    let what: string | null = null;
+    let stays = false;
+    try {
+      if (!unstarted) what = await this.unsavedIn(live.attempt, true, live.worked);
+      if (what) this.#write(live, `its copy stays, for it holds ${what}: ${live.attempt.worktree}`);
+    } catch (error) {
+      stays = true;
+      this.#write(live, `its copy stays, as iStack couldn't check it: ${message(error)}`);
+    }
+    const left = await live.work?.discard(stays || what !== null);
+    if (left) this.#write(live, `couldn't remove its clone: ${left}`);
+    return what;
   }
 
   /** Has its adapter save the work of a run that handed in no PR, before its clone goes. */
@@ -824,7 +855,7 @@ const unsettled = (store: TicketStore): Attempt[] =>
   });
 
 /** Whether nothing more is to be done on a ticket. */
-const isOver = ({ state, github }: Ticket) =>
+export const isOver = ({ state, github }: Ticket) =>
   state === "merged" ||
   (github !== "open" && !["approved", "running", "in_review"].includes(state));
 

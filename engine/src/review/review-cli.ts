@@ -3,11 +3,13 @@
 // GitHub: it marks an older review comment stale, then posts or edits the one review comment, and
 // never when the PR's head moved during the review. `ISTACK_REMOTE_URL` overrides where git fetches
 // the PR from (tests). See docs/plans/reviewer-v1.md.
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { runCli } from "../cli-run.ts";
+import { removeTemp } from "../conductor/delete.ts";
 import { type Gh, runGh } from "../gh.ts";
 import { readRepo, readReviewSettings, registryPath, reviewBudget } from "../registry.ts";
 import { linkablePaths, markStale, postReview, renderReview } from "./comment.ts";
@@ -77,7 +79,7 @@ export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
     const posted = values.post ? await post(gh, input, result) : "Not posted (no --post).";
     return `${JSON.stringify(result, null, 2)}\n${posted}`;
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeTemp(dir);
   }
 }
 

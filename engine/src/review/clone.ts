@@ -7,8 +7,9 @@
 // prompt, no lazy fetch, every fetched object checked, only https and local transports, and a
 // timeout that kills the process group.
 // git itself and its base environment are the conductor's (`conductor/isolation.ts`).
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { remove } from "../conductor/delete.ts";
 import { hardened as isolated, NO_MAINTENANCE, git as runGit } from "../conductor/isolation.ts";
 
 const SAFE = [
@@ -71,7 +72,7 @@ async function fetchInto({ url, dir, env: from, signal }: CopyPlace, refs: strin
   /** Leaves only the files of `commit`: checked out, and the git folder removed. */
   const keepFiles = async (commit: string) => {
     await git(["checkout", "--quiet", "--detach", commit]);
-    await rm(join(clone, ".git"), { recursive: true, force: true });
+    await remove(join(clone, ".git"), { in: clone });
   };
   return { clone, git, keepFiles };
 }
