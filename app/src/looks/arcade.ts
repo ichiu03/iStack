@@ -26,7 +26,7 @@ import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
 import { PART, readingOrder, testsPart } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
-import { doneResults, seeBody } from "./see-parts.ts";
+import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
 export const arcade: LookModule = {
   id: "arcade",
@@ -293,7 +293,9 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
     h(
       "div",
       { class: "arc-body", tabindex: "0", role: "group", "aria-label": "Ticket text" },
-      ...readingOrder(ticket, text(ticket, act), (name, body) => section(name, "arc-risky", body)),
+      ...readingOrder(ticket, text(ticket, act), act, (name, body) =>
+        section(name, "arc-risky", body),
+      ),
     ),
     // Read first, then pressed.
     ticket.review &&
@@ -301,15 +303,27 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
   );
 }
 
-/** All that is said of it under its title. */
-const text = (ticket: TicketView, act: Act): Child[] => [
-  ticket.finished &&
+/** On finished work: what was done, and what it does to the tests and checks. */
+const finishedParts = ({ finished, checks }: TicketView, act: Act): Child[] => [
+  finished &&
     h(
       "div",
       { key: PART.built, class: "arc-because arc-finished" },
       h("h3", null, PART.built),
-      h("p", { "data-testid": IDS.finished }, ticket.finished),
+      h("p", { "data-testid": IDS.finished }, finished),
     ),
+  checks &&
+    h(
+      "div",
+      { key: PART.checks, class: "arc-because arc-checks" },
+      h("h3", null, PART.checks),
+      checksBody(checks, act),
+    ),
+];
+
+/** All that is said of it under its title. */
+const text = (ticket: TicketView, act: Act): Child[] => [
+  ...finishedParts(ticket, act),
   ticket.because &&
     h(
       "div",

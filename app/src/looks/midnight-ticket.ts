@@ -17,7 +17,7 @@ import { button, part, segments } from "./midnight-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { PART, readingOrder, testsPart } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
-import { doneResults, seeBody } from "./see-parts.ts";
+import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
 /** Longer than this and the title is set smaller, so it stays at two or three lines. */
 const LONG_TITLE = 56;
@@ -184,6 +184,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
           toDrafts(ticket, act, "soft small", "go"),
           planPart(ticket.plan, act, "soft small"),
           written(PART.built, IDS.finished, ticket.finished ?? null),
+          ticket.checks && part(PART.checks, checksBody(ticket.checks, act)),
           ticket.see && part(PART.see, seeBody(ticket.see)),
           tastePart(ticket.taste, act, "soft small"),
           ...toRough(ticket, act, "soft small"),
@@ -197,6 +198,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
           decisionLine(ticket, act, "soft small"),
           model(ticket, act),
         ],
+        act,
         part,
       ),
     ),

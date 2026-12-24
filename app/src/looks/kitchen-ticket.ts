@@ -18,7 +18,7 @@ import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { PART, readingOrder, testsPart } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
-import { doneResults, seeBody } from "./see-parts.ts";
+import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
 export function drawTicket({ ticket, status }: View, act: Act): VNode {
   if (!ticket) {
@@ -77,7 +77,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     ),
     drawCooks(ticket),
     drawPlace(ticket),
-    ...readingOrder(ticket, drawText(ticket, act), part),
+    ...readingOrder(ticket, drawText(ticket, act), act, part),
   ];
 }
 
@@ -93,8 +93,7 @@ function drawText(ticket: TicketView, act: Act): Child[] {
       ),
     planPart(ticket.plan, act, "k-soft"),
     toDrafts(ticket, act, "k-soft", "k-go"),
-    ticket.finished && part(PART.built, h("p", { "data-testid": IDS.finished }, ticket.finished)),
-    ticket.see && part(PART.see, seeBody(ticket.see)),
+    ...drawFinished(ticket, act),
     tastePart(ticket.taste, act, "k-soft"),
     ...toRough(ticket, act, "k-soft"),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
@@ -107,6 +106,13 @@ function drawText(ticket: TicketView, act: Act): Child[] {
     drawModel(ticket, act),
   ];
 }
+
+/** On finished work: what was done, what it does to the tests and checks and how to see it for oneself. */
+const drawFinished = ({ finished, checks, see }: TicketView, act: Act): Child[] => [
+  finished && part(PART.built, h("p", { "data-testid": IDS.finished }, finished)),
+  checks && part(PART.checks, checksBody(checks, act)),
+  see && part(PART.see, seeBody(see)),
+];
 
 /** Who cooked it and who tasted it, written on the slip as a waiter's name would be. */
 function drawCooks({ agents }: TicketView): Child {

@@ -64,13 +64,16 @@ for (const look of LOOKS) {
 
     it("has all that is risky in one place, once", () => {
       const shown = view({ notes: [NOTE], risky: ["It is high risk."] }, { tests: TESTS });
-      const { by } = drawn(look, shown);
+      const checks = { intro: "It asks about:", files: [], says: null, link: "" };
+      const { by } = drawn(look, shown, { checks });
       const [risky, ...more] = by(IDS.risky);
       expect(more).toEqual([]);
       const text = words(risky ?? "");
-      for (const one of [NOTE, "It is high risk.", "e2e/a.spec.ts"]) expect(text).toContain(one);
+      for (const one of [NOTE, "It is high risk.", "e2e/a.spec.ts", checks.intro])
+        expect(text).toContain(one);
       expect(by(IDS.because)).toHaveLength(1);
       expect(by(IDS.test)).toHaveLength(1);
+      expect(by(IDS.checks)).toHaveLength(1);
     });
 
     it("says so when nothing is, and has no such part on any other ticket", () => {

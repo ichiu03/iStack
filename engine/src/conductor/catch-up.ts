@@ -47,6 +47,7 @@ import {
   pickOf,
   planWaits,
   resumePick,
+  sentence,
   ticketPick,
   todoFor,
   unproven,
@@ -55,6 +56,7 @@ import {
   YOUR_PICK,
 } from "./catch-up-picks.ts";
 import type { Basis, Made, Move, Payer, Whose } from "./catch-up-rows.ts";
+import { changesChecks, checkNotes } from "./check-lines.ts";
 import { CONFLICTS, leftOpenBy, NO_CHECKS, settlesItself } from "./clashes.ts";
 import { NEVER_FITS, type StartLimits, startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
@@ -86,6 +88,7 @@ import { riskyWords } from "./risky.ts";
 import { type RoutingInput, routingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import { openStore, type TicketStore } from "./store.ts";
+import { checksOff, heldByChecks, isHeldByChecks } from "./switched-off.ts";
 import { isOpen, tasteView } from "./taste.ts";
 import { mainStands } from "./undo-words.ts";
 import { fixesAsked } from "./verdict.ts";
@@ -142,8 +145,6 @@ function quoted(words: string, input: RoutingInput, of: Named, most = SAID): str
   const all = plain(hidden(words, input, of), BLOCK, true);
   return firstSentences(all, most.sentences, most.characters);
 }
-
-const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 
 /** Any text for the user: nothing that looks like a secret, nor this Mac's home folder. */
 function scrub(text: string): string {
@@ -332,7 +333,8 @@ const onIt = (reading: Reading, said: string) =>
 const TURNED_DOWN = "iStack asked GitHub to merge it, but it didn't: ";
 /** Whether what holds a merge up is soon over with nobody doing anything, while iStack merges. */
 const passes = (said: string) =>
-  settlesItself(said) || said.includes(WORKING_IT_OUT) || said.startsWith(TURNED_DOWN);
+  !isHeldByChecks(said) &&
+  (settlesItself(said) || said.includes(WORKING_IT_OUT) || said.startsWith(TURNED_DOWN));
 
 /** What came of asking GitHub to merge a PR at its reviewed head, if it was and it hasn't merged it. */
 function asked(row: MergeRow | undefined): string | null {
@@ -346,7 +348,7 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   const now = reading.live.get(ticket.number);
   // What came of asking GitHub is told as that, not as why it wasn't asked.
   const kept = row?.claimed_at ? null : row?.why;
-  const why = now ? now.why : (withdrawn(ticket.github) ?? kept);
+  const why = andChecks(reading, now ? now.why : (withdrawn(ticket.github) ?? kept ?? null));
   if (why) return `Not merged: ${why}.`;
   return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
@@ -362,7 +364,17 @@ function unlabelled(reading: Reading, ticket: BoardTicket): string {
   const live = reading.live.get(ticket.number);
   const why = live?.why ?? mergeRow(reading, ticket)?.why ?? LABEL_WHY;
   const stays = settlesItself(why) && !merges(reading);
-  return `Not merged: ${stays ? (live?.label_why ?? LABEL_WHY) : why}.`;
+  return `Not merged: ${andChecks(reading, stays ? (live?.label_why ?? LABEL_WHY) : why)}.`;
+}
+
+/** A PR's own reason for not being merged, then that nothing is for a check that is switched off or that
+ * GitHub couldn't tell about; null for neither. */
+function andChecks(reading: Reading, own: string | null): string | null {
+  const off = merges(reading) ? checksOff(reading.store, reading.board.repo) : null;
+  if (!off) return own;
+  const isSame = !off.off.length && own === off.unread?.why; // GitHub can't be read, for either
+  const others = own && isHeldByChecks(own) ? null : own; // kept when they were first seen off
+  return [others, !isSame && heldByChecks(off)].filter(Boolean).join("; and ") || null;
 }
 
 const OFF = "Merging by itself is off, so it waits for you to merge it.";
@@ -471,9 +483,10 @@ function afterThat(
   one_way: string | null,
 ) {
   if (!passes(not_merged)) return "";
-  if (label) return " After that it needs your tests-approved label.";
   const theirs = one_way !== null || (risk !== "low" && risk !== "medium");
-  return theirs ? " After that it waits for you to merge it." : "";
+  const merge = theirs ? "waits for you to merge it" : "";
+  const needs = [label && "needs your tests-approved label", merge].filter(Boolean).join(", then ");
+  return needs && ` After that it ${needs}.`;
 }
 
 /**
@@ -482,7 +495,10 @@ function afterThat(
  */
 function flags(reading: Reading, ticket: BoardTicket) {
   const now = reading.live.get(ticket.number);
-  if (now) return { notes: [...now.page.reasons, ...now.page.flags], label: now.label };
+  if (now) {
+    const { reasons, flags, ...page } = now.page;
+    return { notes: [...reasons, ...flags, ...checkNotes(page)], label: now.label };
+  }
   return { notes: ticket.run?.review?.notes ?? [], label: waitedForLabel(reading, ticket) };
 }
 
@@ -509,11 +525,15 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
   };
   if (!label) {
     const first = mergesFirst(reading, now);
-    const recommended = checkPick({ now, passed, one_way, merges: merges(reading), first, asking });
+    const off = merges(reading) ? checksOff(reading.store, reading.board.repo) : null;
+    const recommended = checkPick({
+      ...{ now, passed, one_way, merges: merges(reading), first, off, asking },
+    });
     return { ...entry, recommended, why: passed };
   }
-  const changes = now ? "It changes existing tests or checks." : CHANGED;
-  return { ...entry, recommended: labelPick(one_way), why: `${changes} ${ONLY_YOU}` };
+  const tests = changesChecks(now?.page.checks);
+  const says = now ? `${tests ? "It changes tests or checks: the" : "The"} ${ASKS}.` : GUARD_ASKED;
+  return { ...entry, recommended: labelPick(one_way, tests), why: `${says} ${ONLY_YOU}` };
 }
 
 /** Whether a PR waits for another that is one to merge itself: opened earlier, so this ends. */
@@ -528,7 +548,9 @@ function mergesFirst(reading: Reading, now: Readiness | undefined): boolean {
 const keptOneWay = ({ store, board }: Reading, { pr }: BoardTicket) =>
   pr === null ? null : store.oneWay(board.repo, pr);
 
-const CHANGED = "It changed existing tests or checks when iStack last looked.";
+/** What is known of any PR that waits for the label. */
+const ASKS = "test-change guard asks for your yes";
+const GUARD_ASKED = "The test-change guard asked for your yes when iStack last looked.";
 
 /** Whether a PR in review can't go on until the user resumes automatic reviews. */
 function held({ board, live }: Reading, { number, state, run }: BoardTicket): boolean {

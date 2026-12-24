@@ -49,7 +49,7 @@ function later() {
 
 /** Its check: that the page shows. */
 const LOOKS = `import { spawnSync } from "node:child_process";
-const looked = spawnSync("node", [\`\${process.argv[2]}/show.mjs\`], { encoding: "utf8" });
+const looked = spawnSync("node", [\`\${process.argv[2]}/app/show.mts\`], { encoding: "utf8" });
 console.log(looked.stdout || looked.stderr);
 process.exit(looked.status === 0 ? 0 : 1);
 `;
@@ -61,7 +61,7 @@ const met = (over: Partial<CheckAnswer["criteria"][number]> = {}): CheckAnswer["
 ];
 /** The pull request brings a way to see its page. */
 const SHOW = `import { readFileSync } from "node:fs";
-console.log(readFileSync(new URL("page-1.md", import.meta.url), "utf8"));
+console.log(readFileSync(new URL("../page-1.md", import.meta.url), "utf8"));
 `;
 const [K1] = PLAN.checks;
 const plan = {
@@ -124,7 +124,7 @@ describe("after a FAIL", FLOW, () => {
     const agent = later();
     open = m = await mergeWorld([], { reviewers: [agent.reviewer], realFixes: true });
     const { w } = m;
-    await w.push({ "show.mjs": SHOW });
+    await w.push({ "app/show.mts": SHOW });
     await agent.place(w, fails);
     await w.review();
     // Its check really ran and really failed, printing a line of itself.
@@ -176,7 +176,7 @@ describe("the old reader", FLOW, () => {
     const agent = later();
     const all: Reviewer[] = [reader.reviewer];
     open = m = await mergeWorld([], { reviewers: all });
-    await m.w.push({ "show.mjs": SHOW });
+    await m.w.push({ "app/show.mts": SHOW });
     await m.w.review();
     expect(m.w.ticket().state).toBe("in_review");
     await agent.place(m.w, script);
@@ -223,7 +223,7 @@ describe("the old reader", FLOW, () => {
     open = m = await mergeWorld([], { reviewers: [agent.reviewer] });
     const settings = await readFile(m.w.file("agents.yaml"), "utf8");
     expect(settings).toMatch(/^ {2}adapter: claude$/m);
-    await m.w.push({ "show.mjs": SHOW });
+    await m.w.push({ "app/show.mts": SHOW });
     await agent.place(m.w, { plan, acts, answer: pass });
     await m.w.review();
     const budgets = agent.calls().map(({ args }) => args[args.indexOf("--max-budget-usd") + 1]);
