@@ -2,10 +2,10 @@
 // nothing but that is ever touched, whatever stops it, and who is told of a miss.
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
 import { onPlant, type PlantedWorld, plantedWorld } from "../../test-support/planted-world.ts";
@@ -364,12 +364,15 @@ describe("the room a planted check leaves", FLOW, () => {
 describe("an engine that stops", FLOW, () => {
   it("before it is claimed leaves nothing of it", async () => {
     p = await plantedWorld([onPlant("fix")]);
-    const temp = async () => (await readdir(tmpdir())).filter((one) => /^istack-review-/.test(one));
-    const [was, had] = [p.everythingElse(), await temp()];
+    // A place of its own: every test file's checks are made in the shared one.
+    const own = await mkdtemp(join(tmpdir(), "planted-own-"));
+    vi.stubEnv("TMPDIR", own);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const was = p.everythingElse();
     await p.plants.poll(); // it is being made
     await p.plants.stop();
     expect([p.rows(), p.everythingElse()]).toEqual([[], was]);
-    expect((await temp()).filter((one) => !had.includes(one))).toEqual([]);
+    expect(await readdir(own)).toEqual([]);
     await p.plant(p.newPlants()); // and the next engine plants it
     expect(outcomes()).toEqual(["caught"]);
   });

@@ -183,6 +183,7 @@ test("an answer to a question that has changed is refused, the new one shown wit
 test("Cancel gives the typed words back, never the ticks", async () => {
   await asked();
   await press(tick("Across lists"), SEND);
+  expect(answers()).toMatchObject([{ ticked: ["Across lists"] }]);
   await press({ do: "cancelAlfred" });
   expect(shown.bar.text).toBe("Make search work");
 });
