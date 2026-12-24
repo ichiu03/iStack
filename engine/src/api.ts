@@ -567,6 +567,12 @@ export const modelName = (id: string): string => plainName(id.replace(/^claude-(
 
 /** A run as the window shows it, for a ticket running or in review; RunView has the raw names. */
 export interface BoardRun extends Pick<RunView, "attempt" | "log_tail" | "review" | "review_wait"> {
+  /**
+   * Why the engine hasn't merged its reviewed PR by itself, in plain words: what makes it risky, that it
+   * can't be undone, or which PR it waits for. From its last look, so only worth showing while
+   * `auto_merge` is on; null when it hasn't looked.
+   */
+  merge_wait: string | null;
   /** The attempt's model, in plain words. */
   model: string;
   /** When its log last got a line, for one running: how long nothing was heard from it. */
@@ -690,7 +696,10 @@ export interface CatchUpWaiting extends CatchUpTicket {
   notes: string[];
   /** For `check` and `label`: why the engine hasn't merged it; else null. */
   not_merged: string | null;
-  /** The engine is about to merge it, or has asked GitHub to: there is nothing for the user to do. */
+  /**
+   * There is nothing for the user to do: the engine is about to merge it, has asked GitHub to, or
+   * will once a PR that changes the same files has merged and it has been checked again.
+   */
   merging: boolean;
 }
 

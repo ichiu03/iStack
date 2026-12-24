@@ -45,6 +45,8 @@ process calls the engine.
   the watch of those approvals), `start-rows.ts` (their `starts` table), `watch.ts` (the watches'
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
+  `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
+  (its `one_ways` table), `clashes.ts` (open PRs that changed the same file),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
@@ -1284,8 +1286,37 @@ process calls the engine.
   protected changes merges only while `tests-approved` is on it and a person put it there last. Which
   commit they approved is still only the guard's to say. A PR of 3000 files or more, GitHub's limit
   for that list, waits.
-- A ticket with `risk:high`, or no `risk:` label it knows, waits for the user (`docs/vision.md`), and so
-  does one whose issue was closed or lost `status:triage`, by the store or by GitHub now.
+- A change that is high risk, or whose ticket has no `risk:` label it knows, waits for the user
+  (`docs/vision.md`), and so does one whose issue was closed or lost `status:triage`, by the store or
+  by GitHub now.
+- Its risk (`changeRisk`, `conductor/risk.ts`) is the higher of the ticket's label and what
+  `.istack/risk.yaml`'s `paths:` make of the files GitHub lists for the PR, a rename by both its names.
+  The files only raise it, and `why` names the one that did. It is high when the rules can't be read
+  (anything in `levels:` the reader doesn't know counts: a glob it can't read, a missing level), when
+  the list is empty or has 3000 files, and when GitHub doesn't show what changed in a file that could
+  do something: a diff too big to show, or an added or changed binary (not a picture, a font or an empty
+  file). The rules are read from the package the engine runs from, not from GitHub: a PR can't bring its
+  own, and a change to them counts once the engine runs a version that has it. `*` in a path
+  also matches `/`, as in `file-drafts.sh`. The rules' `areas:` are words, so no code judges them.
+- A change that can't be undone waits for the user whatever its risk. `cantBeUndone` (`risk.ts`) is the
+  one function that says so, for every way of merging by itself. It goes by the `**Door:**` line
+  of the ticket (as approved, or as it is now) or of the PR's description, and by new lines in the
+  changed files that delete data, deploy or publish, force-push, or message other people. Those are
+  patterns for the plain cases, not a proof; prose and tests are left out. Reading Door errs to one-way:
+  a line with the word that says one-way or irreversible anywhere, or an answer to `Door:` that isn't
+  plainly two-way. "Two-way, not one-way" and `BUILDER_RULES`' unmade choice don't count. The first
+  reason found is kept per PR (`one_ways`, made when missing) and nothing takes it back: the user merges
+  it. The review watch reads the description at each poll too, before a fix run can rewrite it.
+- Clashes (`conductor/clashes.ts`) are between the PRs iStack's runs opened, by the files each changed.
+  While an open PR with a lower number shares a file with it, whatever that PR's ticket waits for, a PR
+  waits. With none in its way, GitHub is always asked what the base has gained that its head lacks, as
+  the user merges by hand too. If that touches one of its files, iStack asks GitHub to update its branch
+  (`update-branch`, only at the head it looked at, under the settings lock like a merge). The new head
+  drops the review, so CI, the review and the done check all pass again on both changes before it merges.
+- The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
+  the reviewed head) while merging by itself is on; the report says what was raised with it off too.
+  A clash is nothing for the user to do only while it is on and not held; else the report asks for the
+  label the PR needs.
 - So nothing is merged while automatic reviews are off or paused. The setting's answer says so
   (`held`).
 - The command is `gh pr merge <n> --merge --match-head-commit <head> -R <repo>`: never `--admin` or
@@ -1548,8 +1579,8 @@ process calls the engine.
   They never start a real `claude`: run tests put `test-support/fake-claude.ts` first on PATH,
   with `CLAUDE_CONFIG_DIR` in a temp folder and `ISTACK_REMOTE_URL` naming a temp bare repo as
   the repo's origin.
-- The engine reads `.istack/prices.yaml` at run time to price runs, and `vendor/pstack/` to brief
-  them, so both are in electron-builder's `files` list too.
+- The engine reads `.istack/prices.yaml` at run time to price runs, `.istack/risk.yaml` to rate
+  changes, and `vendor/pstack/` to brief runs, so all three are in electron-builder's `files` list too.
 - `vendor/pstack/` is never edited: `playbooks.test.ts` checks every file against its git id and
   `vendored.json` against a hash written in the test. To take a newer pstack, copy the same folders at
   the new commit, write their `git ls-tree -r` ids to `vendored.json` and update that hash. Leave out

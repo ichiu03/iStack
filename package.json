@@ -47,6 +47,7 @@
       "app/static/**/*",
       ".istack/agents.yaml",
       ".istack/prices.yaml",
+      ".istack/risk.yaml",
       ".claude/skills/alfred/SKILL.md",
       ".claude/skills/alfred/ticket-schema.md",
       ".claude/skills/alfred/readiness-checklist.md",

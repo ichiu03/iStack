@@ -221,10 +221,19 @@ function reviewWait({ run }: BoardTicket, { board }: State): string {
   return REVIEWS[board?.reviews.state ?? "on"];
 }
 
+/** Why iStack hasn't merged a ready ticket by itself, while it may; null when it has nothing to say. */
+function notMerged({ run }: BoardTicket, { autoMerge }: State): string | null {
+  const on = autoMerge?.auto_merge === "on" && !autoMerge.held;
+  return on && run?.merge_wait ? `Not merged: ${run.merge_wait}.` : null;
+}
+
 /** What to look at on a ready ticket: its review's notes, or what its proof is short of. */
 function flags(ticket: BoardTicket, state: State): string | null {
   const { review = null, ci = null } = ticket.run ?? {};
-  if (review) return review.notes.length ? `Look at: ${review.notes.join("; ")}` : null;
+  if (review) {
+    const notes = review.notes.length ? `Look at: ${review.notes.join("; ")}` : null;
+    return [notes, notMerged(ticket, state)].filter(Boolean).join(". ") || null;
+  }
   const checks = ci?.passed === false ? "Its checks failed" : "Its checks passed";
   const page = proofOf(state, ticket)?.page;
   const left = page?.reasons.filter((reason) => reason !== "no review verdict yet") ?? [];

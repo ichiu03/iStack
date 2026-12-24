@@ -20,6 +20,7 @@ import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-row
 import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
 import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
+import { ONE_WAYS_TABLE, type OneWayStore, oneWayStore } from "./one-way-rows.ts";
 import {
   CI_TABLE,
   REVIEW_BASE,
@@ -245,6 +246,7 @@ export interface TicketStore
     AlfredStore,
     NameStore,
     MergeStore,
+    OneWayStore,
     CatchUpStore,
     KeptStore {
   /** Every ticket, by repo, then number. */
@@ -382,6 +384,7 @@ function connect(file: string): DatabaseSync {
     db.exec(NAMES_TABLE);
     db.exec(SENT_BACK_TABLE);
     db.exec(KEPT_TABLES);
+    db.exec(ONE_WAYS_TABLE);
     return db;
   } catch (error) {
     db.close();
@@ -494,6 +497,7 @@ export function openStore(file: string): TicketStore {
     ...reviews,
     ...starts,
     ...sentBackStore(db),
+    ...oneWayStore(db),
     ...mergeStore(db),
     ...catchUps,
     ...alfredStore(db),
