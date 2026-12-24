@@ -5,24 +5,19 @@
 // is claimed in a transaction of its own, so a restart or a second engine never writes or files one
 // twice. Nothing waits for any of it. See docs/architecture.md, "Problems become drafts".
 import { randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
 import type { AlfredDeps } from "../alfred/alfred.ts";
+import { ByItself, inFolder, leftBehind, payFrom } from "../alfred/by-itself.ts";
+import { CallFile } from "../alfred/call-file.ts";
 import type { FilingRun } from "../alfred/filing.ts";
 import { Edited } from "../alfred/issues.ts";
-import { clearFolder, newFolder, removeFolder } from "../alfred/leftovers.ts";
-import { readRules } from "../alfred/rules.ts";
-import { claudeFailure, log, Shown, wordsOf } from "../alfred/words.ts";
+import { newFolder } from "../alfred/leftovers.ts";
+import { wordsOf } from "../alfred/words.ts";
 import type { AgentDrafts } from "../api.ts";
 import { type MoneyLimit, moneyLimit, moneyWords, startLimits } from "../conductor/dispatch.ts";
-import { stopLeft } from "../conductor/reviews.ts";
-import { ownerRuns, processStart } from "../conductor/run.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
-import { watch } from "../conductor/watch.ts";
-import type { Gh } from "../gh.ts";
-import { type AdapterAnswer, ReviewFailure } from "../review/port.ts";
 import { versionOf } from "./draft.ts";
 import { fileDraft } from "./file.ts";
-import { CallFile } from "./for-call.ts";
+import { callFilePath, forCall } from "./for-call.ts";
 import { ENDED, gatherProblems } from "./gather.ts";
 import type { Problem, ProblemState } from "./rows.ts";
 import { earlier } from "./same.ts";
@@ -31,10 +26,7 @@ import { type Draftable, writeDraft } from "./write.ts";
 
 /** What one draft may take: its time and dollars, with a second answer when the first fails the checks. */
 export const DRAFT_LIMITS = { ms: 5 * 60_000, usd: 1 };
-/** Fewer dollars than this left are too little for another answer. */
-const LEAST_USD = 0.05;
 const FILING_MS = 5 * 60_000;
-const POLL_MS = 1_000;
 /** How long after a failure that cost nothing, such as GitHub being out of reach, he tries again. */
 const RETRY_MS = 5 * 60_000;
 /** After iStack closed or died this often while he wrote one, it is left to the user: each may cost. */
@@ -79,79 +71,37 @@ function words(body: Body, name: string): string {
   return value;
 }
 
-export class Problems {
+export class Problems extends ByItself {
   readonly #deps: ProblemsDeps;
   readonly #limits: typeof DRAFT_LIMITS;
-  readonly #closing = new AbortController();
-  /** What this engine is at, by its work. */
-  readonly #running = new Map<string, { abort: AbortController; end: Promise<void> }>();
   readonly #callFile: CallFile;
-  #loop: Promise<void> = Promise.resolve();
-  /** The last failure of a whole look, so one that keeps failing is logged once. */
-  #said = "";
 
   constructor(deps: ProblemsDeps) {
+    super(deps);
     this.#deps = deps;
     this.#limits = deps.limits ?? DRAFT_LIMITS;
-    this.#callFile = new CallFile(deps.settingsFile);
-  }
-
-  #now = () => this.#deps.now?.() ?? new Date();
-
-  #transact = <T>(work: (store: TicketStore) => T): T =>
-    inStore(this.#deps.storeFile, (store) => store.transaction(() => work(store)));
-
-  /** Looks now, and each second from then on, until it is stopped. */
-  start(): void {
-    this.#loop = watch(this.#closing.signal, POLL_MS, () => this.poll());
-  }
-
-  /** Starts nothing more from this call on, stops what is under way, and resolves once that has ended. */
-  async stop(): Promise<void> {
-    this.#closing.abort();
-    for (const { abort } of this.#running.values()) abort.abort();
-    await this.#loop;
-    await this.idle();
-  }
-
-  /** Resolves once nothing is under way. */
-  async idle(): Promise<void> {
-    for (const { end } of this.#running.values()) await end;
+    this.#callFile = new CallFile(callFilePath(deps.settingsFile));
   }
 
   /** One look: what agents reported since, what an engine that died left, and the next one to write. */
-  async poll(): Promise<void> {
-    try {
-      await this.#recover();
-      this.#transact((store) => gatherProblems(store, this.#deps.repo, this.#now()));
-      await this.#next();
-      await this.#callFile.write(this.look());
-      this.#said = "";
-    } catch (error) {
-      const what = (error as Error).message;
-      if (this.#said !== what) log(error);
-      this.#said = what;
-    }
+  protected async round(): Promise<void> {
+    await this.#recover();
+    this.transact((store) => gatherProblems(store, this.#deps.repo, this.now()));
+    await this.#next();
+    await this.#callFile.write(forCall(this.look()));
   }
 
   /** The drafts there are, for the window. */
   look(): AgentDrafts {
-    return inStore(this.#deps.storeFile, (store) =>
-      draftsView(store, this.#deps.repo, this.#now()),
-    );
+    return inStore(this.#deps.storeFile, (store) => draftsView(store, this.#deps.repo, this.now()));
   }
 
   /** Ends the work of an engine that is gone, or that this one couldn't write the end of. */
   async #recover(): Promise<void> {
     const all = inStore(this.#deps.storeFile, (store) => store.problems(this.#deps.repo));
-    const me = await this.#deps.owner();
-    for (const left of all.filter(({ work }) => work && !this.#running.has(work))) {
-      const mine = left.owner_pid === me.pid && left.owner_started === me.started;
-      if (!mine && (await ownerRuns(left))) continue;
-      await stopLeft(left);
-      if (left.dir) await clearFolder(left.dir).catch(log);
+    for await (const left of leftBehind(all, this.running, await this.#deps.owner())) {
       this.#settle(left, (now, store) => {
-        store.endAlfredRuns(spendOf(now), this.#now().toISOString());
+        store.endAlfredRuns(spendOf(now), this.now().toISOString());
         if (now.state === "filing") return { state: "ready", note: STOPPED_FILING };
         return cutShort(now);
       });
@@ -162,7 +112,7 @@ export class Problems {
   async #next(): Promise<void> {
     const { repo } = this.#deps;
     const due = (all: Problem[]) => {
-      const now = this.#now().toISOString();
+      const now = this.now().toISOString();
       const waiting = all.filter(({ state, later }) => state === "waiting" && (later ?? "") <= now);
       return waiting.find(({ n }) => n === 0) ?? waiting[0];
     };
@@ -172,10 +122,10 @@ export class Problems {
       const all = store.problems(repo);
       const next = due(all);
       if (!next || all.some(({ state }) => state === "writing")) return null;
-      const over = moneyLimit(store, this.#limits.usd, day, this.#now());
+      const over = moneyLimit(store, this.#limits.usd, day, this.now());
       if (!over) return { ...next, writes: next.writes + 1 };
       const note = limitNote(over);
-      const at = this.#now().toISOString();
+      const at = this.now().toISOString();
       for (const one of all.filter((one) => one.state === "waiting" && one.note !== note))
         store.putProblem({ ...one, note }, at);
       return null;
@@ -191,65 +141,47 @@ export class Problems {
     pick: (store: TicketStore) => Problem | null,
   ): Promise<void> {
     const [owner, dir, work] = [await this.#deps.owner(), await newFolder(), randomUUID()];
-    if (this.#closing.signal.aborted) return;
-    const claimed = this.#transact((store) => {
+    if (this.closing.signal.aborted) return;
+    const claimed = this.transact((store) => {
       const picked = pick(store);
       if (!picked) return null;
       const by = { owner_pid: owner.pid, owner_started: owner.started };
       const problem = { ...picked, ...ENDED, ...by, state, work, dir, note: null, later: null };
-      store.putProblem(problem, this.#now().toISOString());
+      store.putProblem(problem, this.now().toISOString());
       return problem;
     });
     if (!claimed) return;
-    const abort = new AbortController();
-    const signal = AbortSignal.any([
-      abort.signal,
-      AbortSignal.timeout(state === "writing" ? this.#limits.ms : FILING_MS),
-    ]);
-    const end = (state === "writing" ? this.#write(claimed, signal) : this.#file(claimed, signal))
-      .then((how) => this.#settle(claimed, how))
-      .catch(log)
-      .finally(() => this.#running.delete(work));
-    this.#running.set(work, { abort, end });
+    const writes = state === "writing";
+    this.begin(work, writes ? this.#limits.ms : FILING_MS, async (signal) =>
+      this.#settle(
+        claimed,
+        await (writes ? this.#write(claimed, signal) : this.#file(claimed, signal)),
+      ),
+    );
   }
 
   /** Ends a piece of work as `how` says, unless the problem has moved on without it (dropped). */
   #settle(was: Problem, how: End): void {
-    this.#transact((store) => {
+    this.transact((store) => {
       const now = store.problem(was.id);
       if (!now || now.work !== was.work) return;
-      store.putProblem({ ...now, ...ENDED, ...how(now, store) }, this.#now().toISOString());
+      store.putProblem({ ...now, ...ENDED, ...how(now, store) }, this.now().toISOString());
     });
   }
 
   /** Changes a problem while `was.work` is still its work. */
   #note(was: Problem, change: (now: Problem) => Partial<Problem>): void {
-    this.#transact((store) => {
+    this.transact((store) => {
       const now = store.problem(was.id);
       if (now?.work === was.work)
-        store.putProblem({ ...now, ...change(now) }, this.#now().toISOString());
+        store.putProblem({ ...now, ...change(now) }, this.now().toISOString());
     });
   }
 
-  /** Does `work` in the problem's private temp folder, its processes noted for the next engine to stop. */
-  async #inTemp<T>(problem: Problem, signal: AbortSignal, work: (run: FilingRun) => Promise<T>) {
-    const dir = problem.dir as string;
-    const noting: Promise<void>[] = [];
-    const started = (pid: number) => {
-      this.#note(problem, () => ({ pid, pid_started: null }));
-      const note = (at: string | null) =>
-        this.#note(problem, (now) => (now.pid === pid ? { pid_started: at } : {}));
-      noting.push(processStart(pid).then(note).catch(log));
-    };
-    const gh: Gh = (args, stop) => this.#deps.gh(args, stop, started);
-    await mkdir(dir, { mode: 0o700, recursive: true });
-    try {
-      const rules = await readRules(this.#deps.rulesDir);
-      return await work({ dir, rules, gh, env: this.#deps.env, signal, started });
-    } finally {
-      await Promise.all(noting);
-      await removeFolder(dir).catch(log);
-    }
+  /** Does `work` in the problem's private temp folder. */
+  #inTemp<T>(problem: Problem, signal: AbortSignal, work: (run: FilingRun) => Promise<T>) {
+    const note = (change: (now: Problem) => Partial<Problem>) => this.#note(problem, change);
+    return inFolder(this.#deps, { dir: problem.dir as string, signal, note }, work);
   }
 
   async #write(problem: Problem, signal: AbortSignal): Promise<End> {
@@ -259,7 +191,12 @@ export class Problems {
         from: store.ticket(repo, problem.number)?.title ?? "",
         earlier: earlier(store.problems(repo), problem),
       }));
-      const deps = { repo, url, command, engineFiles, paid: this.#paying(problem, signal) };
+      const purse = {
+        ...{ key: spendOf(problem), usd: this.#limits.usd },
+        over: "it cost more than one draft may.",
+      };
+      const paid = payFrom(this.#deps, purse, signal, this.now);
+      const deps = { repo, url, command, engineFiles, paid };
       const written = await this.#inTemp(problem, signal, (run) =>
         writeDraft(problem, around, deps, run),
       );
@@ -284,53 +221,25 @@ export class Problems {
     error: unknown,
     signal: AbortSignal,
   ): Partial<Problem> {
-    if (this.#closing.signal.aborted) return cutShort(now);
+    if (this.closing.signal.aborted) return cutShort(now);
     const why = signal.aborted
       ? "he took too long."
       : wordsOf(error).replace(/ (?:Try again|Say it another way)\.$/, "");
     const note = `Alfred couldn't write this up: ${why.replace(/\.?$/, ".")} ${OWN_WORDS}`;
     if (store.alfredSpend(spendOf(now)).charged > 0) return { state: "raw", note };
-    const later = new Date(this.#now().getTime() + RETRY_MS).toISOString();
+    const later = new Date(this.now().getTime() + RETRY_MS).toISOString();
     return { state: "waiting", later, note: `${note} iStack tries again by itself.` };
   }
 
-  /** Runs claude with what the draft may still take, counted toward the daily limit however it ends. */
-  #paying(problem: Problem, signal: AbortSignal) {
-    const key = spendOf(problem);
-    const at = () => this.#now().toISOString();
-    return async (ask: (usd: number) => Promise<AdapterAnswer>) => {
-      const day = await startLimits(this.#deps);
-      signal.throwIfAborted();
-      const { usd, run } = this.#transact((store) => {
-        const usd = this.#limits.usd - store.alfredSpend(key).charged;
-        if (usd < LEAST_USD) throw new Shown("it cost more than one draft may.");
-        const over = moneyLimit(store, usd, day, this.#now());
-        if (over) throw new Shown(`${moneyWords(over).why}.`);
-        return { usd, run: store.startAlfredRun(key, usd, at()) };
-      });
-      let cost: number | null = null;
-      try {
-        const answer = await ask(usd);
-        cost = answer.costUsd;
-        return answer.raw;
-      } catch (error) {
-        if (error instanceof ReviewFailure) cost = error.costUsd;
-        throw signal.aborted ? error : claudeFailure(error);
-      } finally {
-        inStore(this.#deps.storeFile, (store) => store.endAlfredRun(run, cost, at()));
-      }
-    };
-  }
-
   async #file(problem: Problem, signal: AbortSignal): Promise<End> {
-    const deps = { ...this.#deps, now: this.#now };
+    const deps = { ...this.#deps, now: this.now };
     try {
       const said = await this.#inTemp(problem, signal, (run) =>
         fileDraft(problem, deps, run, (filed) => this.#note(problem, () => ({ filed }))),
       );
-      return () => ({ state: "filed", note: said, done: this.#now().toISOString() });
+      return () => ({ state: "filed", note: said, done: this.now().toISOString() });
     } catch (error) {
-      if (this.#closing.signal.aborted) return () => ({ state: "ready", note: STOPPED_FILING });
+      if (this.closing.signal.aborted) return () => ({ state: "ready", note: STOPPED_FILING });
       if (error instanceof Edited) {
         const edited = `#${problem.number} was edited on GitHub since Alfred read it, so nothing was changed.`;
         return () => ({
@@ -375,31 +284,31 @@ export class Problems {
 
   /** Turns a draft down for good: it never comes back, whichever run reports it again. */
   drop(body: Body): AgentDrafts {
-    const { work } = this.#transact((store) => {
+    const { work } = this.transact((store) => {
       const problem = this.#named(store, body, ["waiting", "writing", "ready", "raw"]);
-      const at = this.#now().toISOString();
+      const at = this.now().toISOString();
       store.putProblem({ ...problem, state: "dropped", work: null }, at);
       return problem;
     });
-    this.#running.get(work ?? "")?.abort.abort();
+    this.running.get(work ?? "")?.abort.abort();
     return this.look();
   }
 
   /** The user has seen that a ticket covers this one already, so it needn't show any more. */
   seen(body: Body): AgentDrafts {
-    this.#transact((store) => {
+    this.transact((store) => {
       const problem = this.#named(store, body, ["same"]);
-      store.putProblem({ ...problem, seen: true }, this.#now().toISOString());
+      store.putProblem({ ...problem, seen: true }, this.now().toISOString());
     });
     return this.look();
   }
 
   /** Has Alfred try again on one he wrote no draft of, or has him read a ticket edited since again. */
   retry(body: Body): AgentDrafts {
-    this.#transact((store) => {
+    this.transact((store) => {
       const problem = this.#named(store, body, ["raw"]);
       const fresh = { state: "waiting", note: null, later: null, draft: null, cuts: 0 } as const;
-      store.putProblem({ ...problem, ...fresh }, this.#now().toISOString());
+      store.putProblem({ ...problem, ...fresh }, this.now().toISOString());
     });
     return this.look();
   }

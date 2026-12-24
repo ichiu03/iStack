@@ -19,6 +19,7 @@ import {
   readRoutingTable,
 } from "../registry.ts";
 import { section } from "../review/markdown.ts";
+import { roughOn } from "../rough/on-ticket.ts";
 import { readAgentChoices } from "../settings.ts";
 import { NEEDS_MAC } from "./needs-mac.ts";
 import { onTicket, type TicketStore } from "./store.ts";
@@ -294,14 +295,18 @@ const macNeeds = (line: string): MacNeed[] =>
     )
     .map((said) => ({ why: said[1]?.trim() || null }));
 
+/** A rough version to look at stays on the Mac, so the agent that is to learn from it runs there. */
+const ROUGH_NEED: MacNeed = { why: "the rough version it names" };
+
 /**
- * Whether the ticket says, where it lists what it waits for, that it can only run on the Mac; null
- * when it doesn't, or its body was never synced. It chooses between the cloud and the Mac (inCloud
+ * Whether the ticket says, where it lists what it waits for, that it can only run on the Mac, or names a
+ * rough version that is there; null when it doesn't, or its body was never synced. It chooses between the cloud and the Mac (inCloud
  * in dispatch.ts).
  */
 export function macNeed(store: TicketStore, { repo, number }: TicketKey): MacNeed | null {
   const body = store.body(repo, number)?.text ?? "";
-  return WAITS_FOR.flatMap((at) => section(body, at) ?? []).flatMap(macNeeds)[0] ?? null;
+  const said = WAITS_FOR.flatMap((at) => section(body, at) ?? []).flatMap(macNeeds)[0];
+  return said ?? (roughOn(store, { repo, number }, body).rough ? ROUGH_NEED : null);
 }
 
 /** An approved ticket whose issue isn't open or whose labels changed goes back to waiting. */
