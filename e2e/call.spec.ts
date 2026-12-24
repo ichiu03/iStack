@@ -4,12 +4,32 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { callIn, draftText } from "../test-support/call-fake.ts";
+import { issue } from "../test-support/github-fake.ts";
+import { HEAD } from "../test-support/pr-fake.ts";
+import { seedInReview } from "../test-support/review-seed.ts";
+import { seedReady, seedShipped } from "../test-support/window-seed.ts";
+import { DOCS_TICKET } from "../test-support/worker-fake.ts";
 import { FITS, legible, misfits } from "./checks.ts";
-import { expect, IDS, LOOKS, REPO, type Shown, TICKETS, test } from "./window.ts";
+import { BODY, expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
 
 const THEME = "2026-12-24-theme";
 const FOLLOW = "Should it follow the Mac's setting? I'd say yes: the other apps do.";
 const OPEN = `## Dark theme\n- ${FOLLOW}\n- Which screens first?\n\n## Faster search\n- What feels slow?\n`;
+
+const TITLE =
+  "Let the weekly summary email leave out projects nobody has touched since the last one";
+const twelve = (from: number) => Array.from({ length: 12 }, (_, i) => from + i);
+/** Twelve tickets in each of the four categories. */
+const CROWD: Pick<Setup, "issues" | "seed"> = {
+  issues: [100, 200, 300]
+    .flatMap(twelve)
+    .map((n) => ({ ...issue(n, DOCS_TICKET, { title: TITLE }), body: BODY })),
+  seed(store, dir) {
+    for (const n of twelve(200)) seedInReview(store, REPO, dir, n, TITLE);
+    for (const n of twelve(300)) seedReady(REPO, n, HEAD, TITLE)(store, dir);
+    for (const n of twelve(400)) seedShipped(REPO, n, TITLE)(store, dir);
+  },
+};
 
 const focused = (page: Page) =>
   page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.testid ?? "none");
@@ -116,6 +136,27 @@ for (const look of LOOKS) {
       await s.shoot("call-folded");
       await call.save("2026-12-25-search", { "open.md": "## Faster search\n" });
       await expect(s.by(IDS.callJob)).toHaveCount(2);
+    });
+
+    test("a full board stays within reach beside it", async ({ open }) => {
+      const s = await open({ look, ...CROWD });
+      await s.page.emulateMedia({ reducedMotion: "reduce" });
+      const call = await callIn(REPO, s.file("settings"));
+      await call.typedAnswers();
+      await call.save(THEME, { "open.md": OPEN });
+      await expect(s.by(IDS.callQuestion)).toHaveCount(3);
+      await expect(s.action("approve")).toBeInViewport({ ratio: 0.99 });
+      expect(await misfits(s.page)).toEqual(FITS);
+      await legible(s.page, "a full board");
+      await s.shoot("call-full-board");
+      for (const n of [111, 211, 311, 411]) await s.card(n).click({ timeout: 5_000 });
+      await s.page.keyboard.press("k");
+      await expect(s.card(411)).not.toHaveAttribute("aria-current", "true");
+      const inSight = await s.by(IDS.card, '[aria-current="true"]').evaluate((card) => {
+        const { x, y, width, height } = card.getBoundingClientRect();
+        return card.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+      expect(inSight, "the card a key moves to").toBe(true);
     });
 
     test("a long call fits, scrolls, and covers no panel", async ({ open }) => {

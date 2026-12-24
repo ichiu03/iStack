@@ -1475,6 +1475,25 @@
 }
 [data-look="midnight"].midnight:has(> .call[data-open="true"]) .list {
   height: calc(100vh - 11.5vh - var(--bar) - 40vh - 14px);
+  scroll-padding: 0;
+}
+/* So short a list shows about one ticket between its headings: a ticket brought into view, by a key
+   or a tab, has to land there, clear of the headings stuck above and under it. */
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group {
+  --above: 1;
+}
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group:nth-child(2) {
+  --above: 2;
+}
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group:nth-child(3) {
+  --above: 3;
+}
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group:nth-child(4) {
+  --above: 4;
+}
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group .card {
+  scroll-margin: calc(var(--above) * var(--head) + 4px) 0
+    calc((4 - var(--above)) * var(--head) + 4px);
 }
 [data-look="midnight"] .call-fold {
   color: #dce6f0;
