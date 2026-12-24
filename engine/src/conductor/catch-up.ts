@@ -28,12 +28,14 @@ import {
 } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import { readCostKinds } from "../registry.ts";
+import { staysUndone } from "../review/done-check.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
 import { type BoardTickets, clockTime, plainNames, readBoard } from "./board.ts";
 import {
   byUrgency,
   checkPick,
+  closeFirst,
   hasPick,
   isForeign,
   isUnproven,
@@ -46,12 +48,13 @@ import {
   resumePick,
   ticketPick,
   todoFor,
+  unproven,
   WHAT,
   waitsBehind,
   YOUR_PICK,
 } from "./catch-up-picks.ts";
 import type { Basis, Made, Move, Payer, Whose } from "./catch-up-rows.ts";
-import { NO_CHECKS, settlesItself } from "./clashes.ts";
+import { CONFLICTS, leftOpenBy, NO_CHECKS, settlesItself } from "./clashes.ts";
 import { NEVER_FITS, type StartLimits, startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import {
@@ -177,6 +180,8 @@ interface Reading {
   moves: Move[];
 }
 
+const prLink = (repo: string, pr: number) => `https://github.com/${repo}/pull/${pr}`;
+
 function about(
   store: TicketStore,
   ticket: Pick<RoutedTicket, "repo" | "number" | "title" | "state">,
@@ -187,7 +192,7 @@ function about(
   const site = `https://github.com/${repo}`;
   return {
     ...{ number, title: plain(title), link: `${site}/issues/${number}` },
-    ...{ pr, pr_link: pr === null ? null : `${site}/pull/${pr}` },
+    ...{ pr, pr_link: pr === null ? null : prLink(repo, pr) },
     ...(taste.length && { taste }),
   };
 }
@@ -669,25 +674,70 @@ function toSettle(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   };
 }
 
-/** Why work that isn't over goes no further until the user does something: a clash, or the daily limit. */
-function heldUp({ state, start, run }: BoardTicket): "clash" | "limit" | null {
-  if (state === "approved") return start?.why?.endsWith(NEVER_FITS) ? "limit" : null;
-  if (state !== "in_review" || run?.review) return null;
-  if (run?.review_wait === NO_CHECKS) return "clash";
-  return run?.review_wait?.endsWith(NEVER_FITS) ? "limit" : null;
+/** Whether work that isn't over can never start under the daily limit. */
+function neverFits({ state, start, run }: BoardTicket): boolean {
+  const waits = state === "in_review" && !run?.review ? run?.review_wait : null;
+  return ((state === "approved" ? start?.why : waits) ?? "").endsWith(NEVER_FITS);
 }
 
-/** A PR whose checks can't run while it clashes: iStack can't settle that, as GitHub can't by itself. */
-const toUpdate = (reading: Reading, ticket: BoardTicket): CatchUpWaiting => ({
-  ...{
-    ...entryOf(reading, ticket),
-    for: "clash",
-    what: WHAT.clash,
-    todo: todoFor("clash", "open"),
-  },
-  recommended: pickOf("clash"),
-  why: null,
-});
+/** Whether a PR's checks can't run on it, before its first review, as it clashes. */
+const unchecked = ({ state, run }: BoardTicket) =>
+  state === "in_review" && !run?.review && run?.review_wait === NO_CHECKS;
+
+/** What is in the way of a PR: its own conflicts, or a pull request nobody works on any more. */
+type InItsWay = "conflicts" | NonNullable<ReturnType<typeof leftOpenBy>>;
+
+/**
+ * The clash of a PR in review that is the user's to settle, however far it got; null for none, or for one
+ * that iStack settles. By what GitHub shows, else by the engine's last look. Whatever else can settle one
+ * without the user is asked before this.
+ */
+function clashFor(reading: Reading, ticket: BoardTicket): InItsWay | null {
+  const { number, state, github } = ticket;
+  if (unchecked(ticket)) return "conflicts";
+  if (state !== "in_review" || github !== "open") return null;
+  const now = reading.live.get(number);
+  const why = now ? now.why : (mergeRow(reading, ticket)?.why ?? null);
+  const conflicts = now ? now.conflicts && !settlesItself(why ?? "") : why === CONFLICTS;
+  return leftOpenBy(why) ?? (conflicts ? "conflicts" : null);
+}
+
+/** A PR with a clash that only the user can settle: GitHub can't by itself, and no agent is told to. */
+function toUnclash(reading: Reading, ticket: BoardTicket, clash: InItsWay): CatchUpWaiting {
+  const own = unchecked(ticket) ? "clash" : "clash_late";
+  const kind = clash === "conflicts" ? own : "clash_left";
+  const live = reading.live.get(ticket.number);
+  const entry = {
+    ...{ ...entryOf(reading, ticket), for: "clash" as const, risk: riskNow(ticket, live) },
+    ...{ what: WHAT[kind], todo: todoFor(kind, "open") },
+  };
+  if (clash === "conflicts") return { ...entry, recommended: pickOf(own) };
+  const first = { pr: clash.pr, link: prLink(ticket.repo, clash.pr) };
+  return { ...entry, first, recommended: closeFirst(clash) };
+}
+
+/** Why a PR whose review passed will never be done by itself: what isn't proven; empty when it may be. */
+function unprovenOf({ state, run }: BoardTicket, live?: Readiness): string[] {
+  const { review } = run ?? {};
+  if (state !== "in_review" || review?.verdict !== "ship" || review.done) return [];
+  const all = live?.page.reasons ?? review.notes;
+  return staysUndone(all);
+}
+
+/** A PR whose review passed, with something nothing will prove by itself. */
+function toProve(reading: Reading, ticket: BoardTicket, left: string[]): CatchUpWaiting {
+  const live = reading.live.get(ticket.number);
+  const one_way = live?.one_way ?? keptOneWay(reading, ticket);
+  return {
+    ...{ ...entryOf(reading, ticket), for: "unproven", risk: riskNow(ticket, live) },
+    ...{
+      what: WHAT.unproven,
+      todo: "Look at its pull request on GitHub, and merge it there if that is enough.",
+    },
+    ...{ recommended: unproven({ one_way }), notes: warnings(live, one_way) },
+    why: `Its review passed, but it isn't ready: ${left.join("; ")}.`,
+  };
+}
 
 /** Work whose most dollars are more than the daily limit: `todo` says how to take back a yes. */
 function toFit(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
@@ -701,19 +751,25 @@ function toFit(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   };
 }
 
-const HELD_UP = { clash: toUpdate, limit: toFit };
+/** What work the user has said yes to waits on them for: only what goes no further by itself. */
+function heldUp(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpReady | null {
+  const live = reading.live.get(ticket.number);
+  if (isUnsettled(ticket)) return toSettle(reading, ticket);
+  const clash = clashFor(reading, ticket);
+  if (clash) return toUnclash(reading, ticket, clash);
+  if (finished(ticket, live)) return toCheck(reading, ticket);
+  if (neverFits(ticket)) return toFit(reading, ticket);
+  const left = unprovenOf(ticket, live);
+  if (left.length) return toProve(reading, ticket, left);
+  return held(reading, ticket) ? toResume(reading, ticket) : null;
+}
 
 /** What the ticket waits on the user for, if it does; or a PR that passed, for them to try. */
 function yours(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpReady | null {
-  const live = reading.live.get(ticket.number);
-  const open = (live?.state ?? "OPEN") === "OPEN";
-  if (open && isUnsettled(ticket)) return toSettle(reading, ticket);
-  if (finished(ticket, live)) return toCheck(reading, ticket);
-  const by = open ? heldUp(ticket) : null;
-  if (by) return HELD_UP[by](reading, ticket);
-  if (held(reading, ticket)) return toResume(reading, ticket);
-  if (ticket.category !== "needs_yes") return null;
-  return ticket.state === "needs_user" ? withUser(reading, ticket) : toStart(reading, ticket);
+  if (ticket.state === "needs_user") return withUser(reading, ticket);
+  if (ticket.state === "awaiting_approval") return toStart(reading, ticket);
+  const state = reading.live.get(ticket.number)?.state ?? "OPEN";
+  return state === "OPEN" ? heldUp(reading, ticket) : null;
 }
 
 /** Where an approved ticket is. */
@@ -931,7 +987,7 @@ function waitsWords(all: CatchUpWaiting[]): string[] {
     all.filter((one) => kinds.includes(one.for)).length;
   const kinds = [
     ...count(of("main"), "about main", "about main"),
-    ...count(of("resume", "clash", "limit"), "held up", "held up"),
+    ...count(of("resume", "clash", "limit", "unproven"), "held up", "held up"),
     ...count(of("check", "label"), "finished", "finished"),
     ...count(of("stopped"), "stopped", "stopped"),
     ...count(of("yes"), "for your yes", "for your yes"),
@@ -1029,6 +1085,10 @@ function spentSince(
   return { usd, by };
 }
 
+/** Whether a ticket waits for the user by what the board has of it alone. */
+const isHeldUp = (ticket: BoardTicket) =>
+  unchecked(ticket) || neverFits(ticket) || unprovenOf(ticket).length > 0;
+
 /**
  * Where the board has each ticket that hasn't shipped, why the engine hasn't merged it, and whether it is
  * held up: what may change with no ticket moving, such as a PR that becomes finished or gains conflicts.
@@ -1040,7 +1100,7 @@ function stands({ store, board, until }: Lately & { board: BoardTickets }): stri
     .filter(({ state }) => state !== "merged")
     .map((ticket) => {
       const { number, category, run } = ticket;
-      return [number, category, run?.merge_wait ?? null, ...(heldUp(ticket) ? ["held up"] : [])];
+      return [number, category, run?.merge_wait ?? null, ...(isHeldUp(ticket) ? ["held up"] : [])];
     });
   return JSON.stringify(main ? [...tickets, main] : tickets);
 }

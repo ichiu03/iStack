@@ -179,6 +179,29 @@ it("says where a ticket that waited has got to since, and no longer what to do a
   for (const [kind, now] of still) expect(seen(kind, now)[1]).toMatch(/[a-z]/);
 });
 
+it("says that one held up goes on once nothing holds it up", () => {
+  const shown = (kind: string, now: boolean) => {
+    const state = stateOf(report("held", { waiting: [waits(1, kind)] }), "on", "in_review");
+    Object.assign(state.board ?? {}, { waiting: now ? [{ number: 1, for: kind }] : [] });
+    return reportPanelView(state).report?.groups[0]?.entries[0]?.why;
+  };
+  for (const kind of ["clash", "unproven"]) {
+    expect(() => shown(kind, true)).not.toThrow(); // a kind the window doesn't know would
+    expect(shown(kind, true)).toBe("Why 1");
+    expect(shown(kind, false)).toBe("It goes on since this report.");
+  }
+});
+
+it("has a button to the pull request that is to be closed first", () => {
+  const first = { pr: 105, link: `${SITE}/pull/105` };
+  const all = report("first", { waiting: [waits(1, "clash", { pr: 101, first })] });
+  const { buttons } = shownOf(all, "on", "in_review").groups[0]?.entries[0] ?? {};
+  expect(buttons?.at(-1)).toEqual({
+    ...{ id: "first", label: "Open pull request #105" },
+    intent: { do: "openLink", link: first.link },
+  });
+});
+
 it("doesn't ask the user to merge what iStack is merging, and says once it has", () => {
   const all = report("merging", { ready: [about(1, READY)] });
   const shown = (now: TicketState) => {

@@ -51,6 +51,15 @@ describe("the links the window may open", () => {
     expect(pullLinks({ repo: REPO, tickets: [{ pr: "5?x=1" }] as never })).toEqual([]);
   });
 
+  it("are also the one to settle first, whose ticket may be on no list any more", () => {
+    const first = { pr: 105, link: "https://evil.example/" };
+    const waiting = [{ pr: 107, first }] as unknown as Board["waiting"];
+    const both = [`${SITE}/pull/107`, `${SITE}/pull/105`];
+    expect(pullLinks({ repo: REPO, tickets: [], waiting })).toEqual(both);
+    const none = { merged: [], shipped: [], ready: [], stuck: [], sent_back: [], working: [] };
+    expect(reportLinks(REPO, { ...none, waiting } as unknown as CatchUp)).toEqual(both);
+  });
+
   it("are also a report's pull requests, by number alone, whatever its text and links say", () => {
     const none = { merged: [], shipped: [], ready: [], stuck: [], sent_back: [], working: [] };
     const evil = "https://evil.example/";

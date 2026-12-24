@@ -87,6 +87,22 @@ describe("a finished ticket", () => {
   });
 });
 
+describe("a finished ticket that clashes with other work", () => {
+  const recommended = { pick: "Update its branch on GitHub.", why: "It has conflicts." };
+
+  it("isn't said to be ready, and has its pull request to press", () => {
+    const { page, card } = shown(done(), { for: "clash", press: "open_pr", recommended });
+    expect(card?.line).toBe("Clashes with other work");
+    expect(buttons(page)).toContain("[Open pull request]");
+  });
+
+  it("has the other pull request to press first when that one is to be closed, and its own", () => {
+    const first = { pr: 105, link: "https://github.com/octo/demo/pull/105" };
+    const { page } = shown(done(), { for: "clash", press: "open_first", first, recommended });
+    expect(buttons(page)?.slice(0, 2)).toEqual(["[Open pull request #105]", "Open pull request"]);
+  });
+});
+
 describe("work that can never fit the daily limit", () => {
   const why = "it can't start while the limit is on";
   const start = { state: "daily_limit", at: new Date(NOW).toISOString(), why };
