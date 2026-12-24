@@ -119,7 +119,8 @@ ${script}`;
     merges(path: string, text: string) {
       writeFileSync(join(w.checkout, path), text);
       git(w.checkout, "add", ".");
-      git(w.checkout, "commit", "-qm", `Change ${path}`);
+      const by = ["-c", "user.name=t", "-c", "user.email=t@example.com"]; // CI's git has no user
+      git(w.checkout, ...by, "commit", "-qm", `Change ${path}`);
       git(w.checkout, "push", "-q", "origin", "main");
     },
     brief: () => readFile(file("brief.md"), "utf8"),
