@@ -276,6 +276,8 @@ process calls the engine.
   agent could run too. Pinning the ruleset's `test-guard` check to the GitHub Actions app as its
   source blocks that route; what's left is a workflow with `statuses: write`, which a same-repo PR
   could add (`ALWAYS` makes that a protected change, but the added workflow runs before review).
+  An engine run can't bring one: `checkIncoming` (`isolation.ts`) refuses work in which any commit
+  touches `.github/`, and tells the user to make that change themselves.
   If the guard later moves to a GitHub App, keep its key in an environment limited to `main`, not
   in a repo secret that any workflow could read.
 - Attempt ledger: `engine/src/ledger/`, see below.
