@@ -8,7 +8,7 @@ import type {
 } from "../../../engine/src/api.ts";
 import type { AlfredPart } from "./alfred.ts";
 import { finished } from "./core-finished.ts";
-import { modelLine, plainProof, plainText } from "./core-names.ts";
+import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { hasNews, reportPanelView } from "./core-report-view.ts";
 import { buttons, reasonOf, stand } from "./core-stand.ts";
@@ -72,6 +72,8 @@ function groups(state: State, now: number): Group[] {
 /** What the PR's proof says of one criterion; anything not proven says so. */
 function verdict(found: CriterionEvidence | undefined): NonNullable<DoneRow["proof"]> {
   if (!found) return { state: "unproven", text: "Not proven: nothing names it as proven" };
+  const said = found.status === "inconclusive" && saidUnproven(found.claim ?? "");
+  if (said) return { state: "unproven", text: `Not proven. Its agent says: ${said}` };
   if (found.status !== "proven")
     return { state: "unproven", text: `Not proven: ${plainProof(found.why)}` };
   const names = found.proof.map((one) => one.name).join(", ");
