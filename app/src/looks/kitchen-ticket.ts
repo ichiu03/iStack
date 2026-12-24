@@ -18,8 +18,7 @@ import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { toRough } from "./rough-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
-import { TESTS, testsPart } from "./tests-part.ts";
-import { WANTED, wantedPart } from "./wanted-part.ts";
+import { askedParts } from "./wanted-part.ts";
 
 export function drawTicket({ ticket, status }: View, act: Act): VNode {
   if (!ticket) {
@@ -67,12 +66,6 @@ export function drawTicket({ ticket, status }: View, act: Act): VNode {
   );
 }
 
-/** What the user asked to see, and what their yes lets it change. */
-const yours = ({ wanted, tests }: TicketView): Child[] => [
-  wanted && part(WANTED, wantedPart(wanted)),
-  tests && part(TESTS, testsPart(tests)),
-];
-
 function drawBody(ticket: TicketView, act: Act): Child[] {
   const { title, goal, reasoning, done, text, because } = ticket;
   return [
@@ -101,7 +94,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),
-    ...yours(ticket),
+    ...askedParts(ticket, part),
     text !== null && h("p", { "data-testid": IDS.text, class: "k-text" }, text),
     decisionLine(ticket, act, "k-soft"),
     drawLatest(ticket, act),

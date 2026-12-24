@@ -19,8 +19,7 @@ import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, reportBody } from "./report-parts.ts";
-import { TESTS, testsPart } from "./tests-part.ts";
-import { WANTED, wantedPart } from "./wanted-part.ts";
+import { askedParts } from "./wanted-part.ts";
 
 /** A tick each for up to this many shipped tickets; more would be wallpaper. */
 const TICKS = 24;
@@ -205,7 +204,7 @@ const settings = (view: SettingsView, act: Act): VNode =>
     ),
   );
 
-const draft = ({ id, title, goal, reasoning, wanted, done, tests }: DraftView): VNode =>
+const draft = ({ id, title, goal, reasoning, done, ...asked }: DraftView): VNode =>
   h(
     "article",
     { key: id, class: "draft", "data-testid": IDS.draft },
@@ -232,8 +231,7 @@ const draft = ({ id, title, goal, reasoning, wanted, done, tests }: DraftView): 
         ),
       ),
     ),
-    wanted && part(WANTED, wantedPart(wanted)),
-    tests && part(TESTS, testsPart(tests)),
+    ...askedParts(asked, part),
   );
 
 /** What was said, Alfred's last line the largest. */
