@@ -122,6 +122,12 @@ function viewStep(
 const wasBuilt = (store: TicketStore, plan: Plan, { repo, number }: TicketKey): boolean =>
   store.attempts(repo, number).some((run) => run.attempt > plan.attempt && !store.isPlanRun(run));
 
+/** Whether the ticket's work was built by a plan the user never okayed. */
+export function builtUnread(store: TicketStore, key: TicketKey): boolean {
+  const plan = store.plan(key.repo, key.number);
+  return plan !== undefined && !plan.okayed && wasBuilt(store, plan, key);
+}
+
 /** The plan a run that isn't for planning builds, and whether the user never read it. */
 export function builtPlan(plan: Plan | undefined): BuiltPlan | undefined {
   if (!plan?.same || plan.asked !== null) return undefined;

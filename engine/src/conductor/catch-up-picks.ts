@@ -15,6 +15,7 @@ import { type leftOpenBy, settlesItself } from "./clashes.ts";
 import { NO_GROUP } from "./group.ts";
 import type { Cause } from "./last-try.ts";
 import type { Readiness } from "./merges.ts";
+import { PUSHED } from "./pr-waits.ts";
 import { TRIAGE_LABEL } from "./sync.ts";
 
 /** What the rules go by. */
@@ -283,11 +284,11 @@ export function resumePick(paused: string): CatchUpPick {
 
 const FOR_YOU = ", so it waits for you";
 
-/** Whether all that holds a PR back is that its risk, or that it can't be undone, is the user's call. */
+/** Whether all that holds a PR back is the user's call: its risk, that it can't be undone, or their own commit. */
 function onlyTheirs({ why, risk, one_way }: Readiness): boolean {
   const high = risk.raised ?? HIGH;
   const calls = [undone(one_way), high, `${high}${NO_GROUP}`, NO_RISK];
-  return calls.some((call) => call && why === `${call}${FOR_YOU}`);
+  return why === PUSHED || calls.some((call) => call && why === `${call}${FOR_YOU}`);
 }
 
 const HIGH = "it is high risk";

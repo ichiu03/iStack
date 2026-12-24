@@ -48,9 +48,17 @@ export const LABEL_WHY = `it changes existing tests, ${FOR_LABEL}`;
 
 /** Notes whether the PR's newest commit, `head`, is one iStack didn't put there. Throws as `noteUpdate`. */
 export async function noteHead(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
-  await noteUpdate(store, gh, key, head);
-  store.setOthers(key, !store.isOwnCommit(key, head));
+  store.setOthers(key, !(await isOurs(store, gh, key, head)));
 }
+
+/** Whether the PR's commit `head` is iStack's own, GitHub's update that iStack asked for included. Throws as `noteUpdate`. */
+export async function isOurs(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
+  await noteUpdate(store, gh, key, head);
+  return store.isOwnCommit(key, head);
+}
+
+/** Why a PR that ends in a commit iStack didn't put there is the user's to merge. */
+export const PUSHED = "you pushed to it, so merging waits for your yes";
 
 /** What `alwaysAsks` goes by. */
 export interface Asked {

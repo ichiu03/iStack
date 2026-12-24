@@ -35,7 +35,7 @@ export interface WorkFacts {
 
 const GONE: readonly TicketState[] = ["new", "awaiting_approval", "needs_user"];
 /** How merges.ts says that a pull request is the user's to merge. */
-const YOURS = /waits for (?:you|your tests-approved label)$/;
+const YOURS = /waits for (?:you|your yes|your tests-approved label)$/;
 const BEHIND = /\(ticket #(\d+)\) was opened first .*waits for that one to merge$/;
 
 function limited(limit: limits.Limit | null): Standing {

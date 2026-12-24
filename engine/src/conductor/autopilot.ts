@@ -9,6 +9,7 @@ import type {
   AutopilotOffer,
   AutopilotTicket,
   AutopilotView,
+  MergeProof,
   RoutedTicket,
   TicketKey,
   TicketState,
@@ -18,7 +19,7 @@ import { prOf } from "./approval.ts";
 import type { AutopilotEnd } from "./autopilot-rows.ts";
 import { groupPassed } from "./group.ts";
 import { namedTests } from "./named-tests.ts";
-import { needsOkay } from "./plan.ts";
+import { builtUnread, needsOkay } from "./plan.ts";
 import { FOR_LABEL } from "./pr-waits.ts";
 import { isLevel, saysOneWay } from "./risk.ts";
 import { Refusal, type TicketStore } from "./store.ts";
@@ -26,6 +27,27 @@ import { Refusal, type TicketStore } from "./store.ts";
 /** Whether autopilot merges the ticket's pull request, whatever merging by itself is set to. */
 export const autopilotMerges = (store: TicketStore, key: TicketKey): boolean =>
   store.isCovered(key) && store.autopilot(key.repo)?.merges === true;
+
+/** What is kept with a merge of what the user never okayed: the merge itself, when only autopilot lets it, and the plan. */
+export function unasked(
+  store: TicketStore,
+  key: TicketKey,
+  { by, autopilot }: { by: "setting" | "autopilot"; autopilot: boolean },
+): Pick<MergeProof, "autopilot"> {
+  const merge = by === "autopilot" || autopilot;
+  const plan = builtUnread(store, key);
+  if (!merge && !plan) return {};
+  return { autopilot: { ...(merge && { merge: true }), ...(plan && { plan: true }) } };
+}
+
+/** The same in words, for the report and the ticket's page. */
+export function unaskedWords(proof: MergeProof | null | undefined): { unasked?: string } {
+  const { merge, plan } = proof?.autopilot ?? {};
+  if (merge && plan)
+    return { unasked: "Merged on autopilot: you okayed neither its plan nor this merge." };
+  if (merge) return { unasked: "Merged on autopilot: you didn't okay this merge." };
+  return plan ? { unasked: "Built on autopilot: you didn't okay its plan." } : {};
+}
 
 /** The states in which the user's yes to a ticket is being used. */
 const APPROVED: readonly TicketState[] = ["approved", "running", "in_review"];
@@ -173,6 +195,23 @@ function getGoing(store: TicketStore, key: TicketKey, at: string): void {
   const pr = prOf(store, key);
   // Why it wasn't merged was before this: gone, so that it is asked again now.
   if (pr !== null && store.merge(repo, pr)?.state === "waiting") store.dropMerge(repo, pr);
+}
+
+/** What goes on once it is off, for the user who turns it off now: merges GitHub has, and runs of its tickets. */
+export function stillGoes(store: TicketStore, repo: string): { still?: string } {
+  const on = store.autopilot(repo);
+  const covered = on ? store.coveredBy(on.id).filter((one) => !one.ended) : [];
+  const runs = covered.filter(({ number }) => store.ticket(repo, number)?.state === "running");
+  const asked = store.openMerges(repo);
+  const of = (all: TicketKey[]) => list.format(all.map(({ number }) => `#${number}`));
+  const still = [
+    asked.length &&
+      `GitHub was already asked to merge ${of(asked)}, so ${asked.length > 1 ? "those" : "that"} may still go in.`,
+    runs.length &&
+      `${of(runs)} ${runs.length > 1 ? "are" : "is"} still being built, and that goes on until you press Stop there.`,
+  ];
+  const said = still.filter(Boolean).join(" ");
+  return said ? { still: said } : {};
 }
 
 /** Turns off the one that was looked at (`id`), or whichever is on; false when it was off already. */

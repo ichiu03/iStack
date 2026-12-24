@@ -7,8 +7,9 @@ import type { Act } from "../../test-support/fake-resuming-claude.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { PLAN_FILE } from "../../test-support/plan-file.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
+import type { MergeProof } from "../src/api.ts";
 import { nextTry } from "../src/conductor/again.ts";
-import { autopilotView, turnOff } from "../src/conductor/autopilot.ts";
+import { autopilotView, turnOff, unasked, unaskedWords } from "../src/conductor/autopilot.ts";
 import { planWaits } from "../src/conductor/catch-up-picks.ts";
 import { routingInput } from "../src/conductor/route.ts";
 
@@ -67,6 +68,15 @@ describe("a high-risk ticket's plan on autopilot", { timeout: 60_000 }, () => {
     expect(build?.brief).not.toContain("okayed it");
     expect(on()?.tickets).toMatchObject([{ number: 7, over: null, waits: null, group: true }]);
     expect(on()?.says).not.toContain("okay to the plan");
+    const words = (by: "autopilot" | "setting") =>
+      w.read((store) => {
+        const kept = unasked(store, { repo: FAKE_REPO, number: 7 }, { by, autopilot: false });
+        return unaskedWords(kept as MergeProof).unasked;
+      });
+    expect(words("autopilot")).toBe(
+      "Merged on autopilot: you okayed neither its plan nor this merge.",
+    );
+    expect(words("setting")).toBe("Built on autopilot: you didn't okay its plan.");
   });
 
   it("waits after all once autopilot is off, also when its build was about to start", async () => {

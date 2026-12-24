@@ -124,6 +124,13 @@ it("says what a merge went by, and what in it wasn't proven", () => {
   });
 });
 
+it("says of a merge what the user never okayed", () => {
+  const unasked = "Merged on autopilot: you didn't okay this merge.";
+  const [one] = FULL.merged;
+  const { groups } = shownOf(report("a", { merged: [{ ...one, unasked }, one] }));
+  expect(groups[0]?.entries.map(({ notes }) => notes)).toEqual([[unasked], []]);
+});
+
 it("says what to do about each ticket that waits, and why it wasn't merged", () => {
   const kinds = ["yes", "stopped", "check", "label", "resume"];
   const more = { notes: ["a flag"], not_merged: "Not merged: high risk." };

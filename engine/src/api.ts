@@ -891,6 +891,8 @@ export interface BoardTicket extends RoutedTicket {
   last_look?: LastLookView;
   /** For a high-risk ticket that waits, is approved or runs: its plan; else left out. */
   plan?: PlanView;
+  /** Once merged by iStack: what of it the user never okayed, in a sentence; left out for nothing. */
+  unasked?: string;
   /** The questions of taste behind what its PR holds, once that is in review or merged; else left out. */
   taste?: TasteView[];
   /** With those: its PR ends in commits iStack didn't put there, which a change would go on top of. */
@@ -992,6 +994,8 @@ export interface AutopilotView {
   offer: AutopilotOffer | null;
   /** Why nothing would merge all the same, in plain words, such as paused reviews; else null. */
   held: string | null;
+  /** Only in the answer to turning it off: what goes on all the same, in plain words; left out for nothing. */
+  still?: string;
 }
 
 /**
@@ -1056,11 +1060,15 @@ export interface MergeProof {
   review: { verdict: "ship"; summary: string; findings: { severity: string; title: string }[] };
   /** What the done check would have flagged to the user, such as a criterion without proof. */
   notes: string[];
+  /** What autopilot did without the user's okay: this merge, and building the plan. Left out for neither. */
+  autopilot?: { merge?: true; plan?: true };
 }
 
 /** A PR the engine merged by itself. */
 export interface CatchUpMerged extends CatchUpTicket, MergeProof {
   at: string;
+  /** What of it the user never okayed, in a sentence; left out for nothing. */
+  unasked?: string;
   /** The ticket's `risk:` label. */
   risk: string | null;
 }

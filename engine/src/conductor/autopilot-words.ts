@@ -19,7 +19,7 @@ const JUST = "(?:(?:just|now|really|finally|actually|also) )*";
 const TO_BED = "(?:to|for) (?:bed|sleep)";
 /** Going to bed, of themselves: "I'm off to bed", never "the kids are". */
 const BED = whole(
-  `(?:(?:${WHO} )?${JUST}(?:(?:going|heading|headed|off)(?: (?:off|up|back|straight|over))?(?: now)? ${TO_BED}|(?:going to|gonna|about to) (?:go|head|get)(?: off)?(?: now)? ${TO_BED}|turning in|calling it a night|hitting the (?:hay|sack))|(?:i'?ll|i will|i (?:${JUST})?(?:have to|need to|gotta)|i'?ve got to) ${JUST}(?:go|head)(?: off)? ${TO_BED}|(?:it'?s |it is )?${JUST}(?:bed ?time|time (?:for bed|to (?:go|head) ${TO_BED}))(?: for me)?|good ?night)(?: now| for the night| tonight)?`,
+  `(?:(?:${WHO} )?${JUST}(?:(?:going|heading|headed|off)(?: (?:off|up|back|straight|over))?(?: now)? ${TO_BED}|(?:going to|gonna|about to) (?:go|head|get)(?: off)?(?: now)? ${TO_BED}|turning in|calling it a night|hitting the (?:hay|sack))|(?:i'?ll|i will|i (?:${JUST})?(?:have to|need to|gotta)|i'?ve got to) ${JUST}(?:go|head)(?: off)? ${TO_BED}|(?:it'?s |it is )?${JUST}(?:bed ?time|time (?:for bed|to (?:go|head) ${TO_BED}))(?: for me)?)(?: now| for the night| tonight)?`,
 );
 /** What may stand beside either and changes nothing of it. */
 const BESIDE = whole(
@@ -33,7 +33,10 @@ const ASKS = /^(?:(?:ok|okay|alfred|please)\W+)*(?:can|could|would|will) you\b/;
 const NAMED = /\b(?:auto[- ]?pilot|bed|bed ?time|sleep|good ?night)\b/;
 const MOST_WORDS = 300;
 
-/** What they said, in parts: at each mark and each "and", "so" and "then". */
+/**
+ * What they said, in parts: at each mark and each "and", "so" and "then". Quote marks stay in, so what is in
+ * them, someone else's words, is none of the phrases above.
+ */
 const partsOf = (words: string) =>
   words
     .split(/[.,;:!?\n\u2013\u2014]+|\b(?<!go ahead )(?:and|so|then)\b/)
@@ -45,10 +48,7 @@ const says = (part: string, what: RegExp) => what.test(part) || what.test(part.r
 /** What the user said on a call, if that plainly asks for autopilot; else why it can't count as their yes. */
 export function readWords(said: string): { words: string; bed: boolean } {
   const words = plain(said, said.length).trim();
-  const read = words
-    .toLowerCase()
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/["\u201c\u201d]/g, "");
+  const read = words.toLowerCase().replace(/[\u2018\u2019]/g, "'");
   const parts = partsOf(read);
   const bed = parts.some((part) => says(part, BED));
   const asked = bed || parts.some((part) => says(part, ASKED));

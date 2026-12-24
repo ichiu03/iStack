@@ -742,6 +742,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       state.failed = null;
       draw();
     },
+    told: () => {
+      state.told = null;
+      draw();
+    },
     proof: () => readProof(true),
     sync,
     paused: resumeReviews,
@@ -874,11 +878,20 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     ...{ a: unlessHidden("approve"), s: unlessHidden("sendBack") },
   };
 
-  /** A button may swap for another under the pointer, so a double-click must not press both. */
+  /** The buttons that go, or swap for another under the pointer, once they are pressed. */
+  const ONCE = [
+    ...[IDS.action, IDS.noticeAction, IDS.tastePick],
+    ...[IDS.autopilotAction, IDS.autopilotOff],
+  ];
+  /** The click before this one was on one of those. */
+  let pressedOnce = false;
+
+  /** So a double-click must not press what came in the button's place too. */
   function dropSecondClick(event: Event): void {
     const again = (event as MouseEvent).detail > 1;
-    const pressed = [IDS.action, IDS.noticeAction, IDS.tastePick].map((id) => byTestId(id)).join();
-    if (again && (event.target as Element).closest(pressed)) event.stopPropagation();
+    const on = (event.target as Element).closest(ONCE.map((id) => byTestId(id)).join()) !== null;
+    if (again && (on || pressedOnce)) event.stopPropagation();
+    if (!again) pressedOnce = on;
   }
 
   // --- Start

@@ -14,11 +14,16 @@ import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
 import { answer, rate, TICKET, type WorldOptions } from "../../test-support/review-world.ts";
 import { ROUTES } from "../src/api.ts";
+import { autopilotMerges } from "../src/conductor/autopilot.ts";
 import { riskWaits } from "../src/conductor/group.ts";
+import { isOurs } from "../src/conductor/pr-waits.ts";
 import { withLock } from "../src/settings.ts";
 
 // Spied on only to act between a look at a pull request and the claim of its merge.
 vi.mock("../src/conductor/group.ts", { spy: true });
+vi.mock("../src/conductor/autopilot.ts", { spy: true });
+vi.mock("../src/conductor/pr-waits.ts", { spy: true });
+vi.mock("../src/settings.ts", { spy: true });
 
 const FLOW = { timeout: 60_000 };
 const key = (number: number) => ({ repo: FAKE_REPO, number });
@@ -187,7 +192,8 @@ describe("what autopilot covers", FLOW, () => {
     ["would you please start autopilot?", false],
     ["yes please, autopilot", false],
     ["turn on autopilot, I'm off", false],
-    ["Good night, see you tomorrow", true],
+    ["I'm going to bed, good night", true],
+    ["Good night. Turn on autopilot.", false],
     ["Time to go to bed", true],
     ["I'm really going to bed", true],
     ["I have to go to bed", true],
@@ -221,6 +227,12 @@ describe("what autopilot covers", FLOW, () => {
     "could you tell me what autopilot does?",
     "would you recommend autopilot?",
     "would you use autopilot?",
+    "Okay, thanks Alfred. Good night.",
+    "Good night, see you tomorrow",
+    '"use autopilot"',
+    "\u201cturn on autopilot\u201d",
+    "I'm off, \u201cI'm going to bed\u201d",
+    "'use autopilot'",
     "will you use autopilot tonight?",
     "can you go on autopilot",
     "skip autopilot",
@@ -290,12 +302,15 @@ describe("what autopilot merges", FLOW, () => {
 
   const turnOn = async () => expect((await m.turnOn()).status).toBe(200);
   /** The ticket's pull request open and passed, merging by itself off. */
-  const ready = async (options: WorldOptions = {}) => {
-    const all = options.risk === "high" ? 3 : 1; // the group's three, each asked
+  const ready = async (options: WorldOptions = {}, times = 1) => {
+    const all = times * (options.risk === "high" ? 3 : 1); // the group's three, each asked
     m = await prWorld(Array(all).fill(answer("ship", [], SAFE)), options);
     await m.w.review();
   };
-  afterEach(() => vi.mocked(riskWaits).mockReset());
+  afterEach(() => {
+    for (const spied of [riskWaits, autopilotMerges, isOurs, withLock])
+      vi.mocked(spied).mockReset();
+  });
   const look = async (merges = m.merges) => {
     m.pass(5 * MINUTE);
     await merges.poll();
@@ -454,27 +469,141 @@ describe("what autopilot merges", FLOW, () => {
     waiting();
   });
 
-  it.each(["low", "high"])(
-    "is a claim of %s risk only while it still covers the ticket",
-    async (risk) => {
-      await ready({ risk });
+  it("is a claim of low risk only while it still covers the ticket", async () => {
+    await ready();
+    await turnOn();
+    let asked = 0;
+    vi.mocked(autopilotMerges).mockImplementation((store) => {
+      asked += 1; // whether to look at it, then whether to merge it: the claim is right after that
+      if (asked === 2) store.dropYes(key(TICKET));
+      return true;
+    });
+    await look(m.newMerges());
+    expect([asked, m.w.inStore((store) => store.isCovered(key(TICKET)))]).toEqual([2, false]);
+    waiting();
+  });
+
+  it("is nothing the look before it was for the setting, and GitHub has the ticket otherwise", async () => {
+    await ready();
+    await m.set("on");
+    m.w.github.issue.body += "\nAnd more.";
+    // As it is about to merge by the setting, the user turns that off and autopilot on.
+    vi.mocked(withLock).mockImplementationOnce(async (...args) => {
+      await m.set("off");
       await turnOn();
-      if (risk === "high") await m.set("on");
-      // Another engine takes the user's yes back just as this one is about to claim the merge.
-      let looked = false;
-      vi.mocked(riskWaits).mockImplementation(() => {
-        looked = true;
-        return { waits: null, autopilot: risk === "high" };
-      });
-      const { deps } = m.w.runner;
-      const now = () => {
-        if (looked) m.w.inStore((store) => store.dropYes(key(TICKET)));
-        return m.now();
-      };
-      Object.assign(deps, { now });
-      await look(m.newMerges());
-      expect(looked).toBe(true);
+      return withLock(...args);
+    });
+    await look(m.newMerges());
+    expect(await m.isOn()).toBe(true);
+    waiting();
+  });
+
+  it.each(["low", "high"])(
+    "is nothing of %s risk that ends in a commit someone else pushed",
+    async (risk) => {
+      await ready({ risk }, 2);
+      await turnOn();
+      await m.w.push({ "mine.md": "By hand.\n" });
+      await m.w.review();
+      expect(await look()).toBe("you pushed to it, so merging waits for your yes");
       waiting();
+      const { ready: next, waiting: waits } = await m.catchUp();
+      expect([next.length, waits[0]?.not_merged]).toEqual([
+        0,
+        "Not merged: you pushed to it, so merging waits for your yes.",
+      ]);
+      expect(waits[0]?.recommended?.pick).toBe(
+        risk === "low" ? "Merge it." : "Try it, then merge it.",
+      );
+      await m.night.poll();
+      expect(await m.isOn()).toBe(false);
+      if (risk !== "low") return;
+      await m.set("on"); // which is the user's yes to that
+      await look();
+      expect(m.state()).toBe("merged");
     },
   );
+
+  it("is a pull request whose branch GitHub brought up to date because iStack asked", async () => {
+    await ready({}, 2);
+    await turnOn();
+    const before = m.w.github.head;
+    m.w.inStore((store) => store.setUpdated(m.w.key, before));
+    const head = await m.w.push({ "main.md": "Main moved on.\n" });
+    m.github.answer = async (args) =>
+      args.at(-1)?.endsWith(`/commits/${head}`)
+        ? { parents: [{ sha: before }, { sha: "f".repeat(40) }] }
+        : undefined;
+    await m.w.review();
+    await look();
+    expect(m.state()).toBe("merged");
+  });
+
+  it("asks again as it claims the merge whether the commit is iStack's own", async () => {
+    await ready({ risk: "high" });
+    await turnOn();
+    const db = new DatabaseSync(m.w.file("conductor.db"));
+    vi.mocked(riskWaits).mockImplementation(() => {
+      db.exec("DELETE FROM own_commits");
+      return { waits: null, autopilot: true };
+    });
+    vi.mocked(isOurs).mockResolvedValue(true);
+    await look(m.newMerges());
+    db.close();
+    waiting();
+  });
+
+  it("keeps with the merge that the user never okayed it, for the report and the ticket's page", async () => {
+    await ready();
+    await turnOn();
+    await look();
+    const words = "Merged on autopilot: you didn't okay this merge.";
+    const report = await m.catchUp();
+    expect(report.merged).toMatchObject([{ number: TICKET, unasked: words }]);
+    expect(report.summary).toContain("1 merged by iStack on autopilot;");
+    expect((await m.w.board()).tickets[0]?.unasked).toBe(words);
+  });
+
+  it("says nothing of that for a merge the user's own setting let in", async () => {
+    await ready();
+    await m.set("on");
+    await look();
+    const report = await m.catchUp();
+    expect(report.merged).toMatchObject([{ number: TICKET }]);
+    expect(report.merged[0]).not.toHaveProperty("unasked");
+    expect(report.summary).toContain("1 merged by iStack;");
+  });
+
+  it("is said to go on when it is turned off after GitHub was asked", async () => {
+    await ready();
+    await turnOn();
+    m.github.merge = async () => {}; // it took that, and hasn't done it yet
+    await look();
+    const { body } = await m.turnOff();
+    expect(body).toMatchObject({
+      still: "GitHub was already asked to merge #7, so that may still go in.",
+    });
+    expect((await m.view()).still).toBeUndefined();
+  });
+
+  it("is a claim of high risk only while it still covers the ticket", async () => {
+    await ready({ risk: "high" });
+    await turnOn();
+    await m.set("on");
+    // Another engine takes the user's yes back just as this one is about to claim the merge.
+    let looked = false;
+    vi.mocked(riskWaits).mockImplementation(() => {
+      looked = true;
+      return { waits: null, autopilot: true };
+    });
+    const { deps } = m.w.runner;
+    const now = () => {
+      if (looked) m.w.inStore((store) => store.dropYes(key(TICKET)));
+      return m.now();
+    };
+    Object.assign(deps, { now });
+    await look(m.newMerges());
+    expect(looked).toBe(true);
+    waiting();
+  });
 });

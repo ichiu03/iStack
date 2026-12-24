@@ -391,6 +391,20 @@ test("the second click of a double-click presses no ticket or notice button", as
   expect([0, 1].map((detail) => click(detail, IDS.action))).toEqual([0, 0]); // a key, a click
 });
 
+test("a double-click that began on autopilot's switch presses nothing that took its place", async () => {
+  await open(10);
+  const click = (detail: number, id: string) => {
+    const stopPropagation = vi.fn();
+    const closest = (selector: string) => (selector.includes(`"${id}"`) ? {} : null);
+    clicked({ detail, target: { closest }, stopPropagation });
+    return stopPropagation.mock.calls.length;
+  };
+  for (const id of [IDS.autopilotAction, IDS.autopilotOff]) {
+    expect([click(1, id), click(2, id), click(2, IDS.card)]).toEqual([0, 1, 1]);
+    expect([click(1, IDS.card), click(2, IDS.card)]).toEqual([0, 0]);
+  }
+});
+
 test("the ticket the window opened on isn't swapped for one A would approve unread", async () => {
   const github = holdGithub();
   await open(10, 11);

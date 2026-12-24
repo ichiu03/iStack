@@ -334,7 +334,7 @@ process calls the engine.
   `risk.ts`, `verdict.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts` (it runs the secret scan), `pr-waits.ts`,
   `group.ts`, `awake.ts` and every `cloud-*.ts` and `autopilot*.ts`), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
-  off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
+  off a check or steer an agent (all of `.github/`, `.node-version`; `.gitignore` and
   `.ignore`, Biome config, `tsconfig*.json` and `jsconfig*.json`, in any folder, since the nearest one counts;
   `REVIEW.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and `.claude/`; pnpm's `pnpm-workspace.yaml`, `.npmrc` and `.pnpmfile.cjs`, any script in `ci/` outside
   `ci/test/`, and anything under a `node_modules/`, which a script beside it would load first), and
@@ -2071,7 +2071,8 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   `POST /autopilot/on` needs that version, so it is refused (409) once the tickets are others. With it comes
   the button pressed in the window (`bed` or not), or the `words` the user said on a call, which must
   be, part by part, one of a short list of whole phrases that ask for autopilot or say that they're going
-  to bed, or a word such as "okay" beside them (`readWords`, `autopilot-words.ts`). Anything else in them,
+  to bed, or a word such as "okay" beside them (`readWords`, `autopilot-words.ts`). "Good night" is only such
+  a word: alone it ends a call, and turns nothing on. Words in quote marks are someone else's and match nothing. Anything else in them,
   such as a limit ("only #7"), a later or a question, is asked about again: a yes refused by mistake costs
   one more question, a no taken for a yes costs a merge. The words are kept and shown. An approved ticket nothing would start is queued.
 - **Who can reach that.** The two routes are the only code that turns it on. Nothing in a ticket, an issue, a
@@ -2087,9 +2088,16 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   only once the group of fresh agents has passed its very commit (`riskWaits` asks `groupPassed`, "The
   group"). While it hasn't, as when one fresh agent passed it before it was known to be high risk, the PR
   waits for the user and says why: one agent's pass never counts as the group's. A PR whose ticket has no risk
-  label waits too, whatever its files are rated. The claim asks for the cover, and for high risk the group's pass, again in its own
+  label waits too, whatever its files are rated. A PR whose
+  newest commit isn't iStack's own (`isOurs`: an agent's run pushed it, or GitHub did as iStack asked it to update
+  the branch) waits for the user too, whatever its risk, when only autopilot would let it in (`whyNot`): for low and medium risk
+  the setting "Merge by itself" is their yes to that, as before. The claim asks for the cover, whose commit it is, and for high risk the group's pass, again in its own
   transaction, and Turn off waits for the settings lock, so once it has answered no merge starts. Turning
   "Merge by itself" off keeps an autopilot that is on from merging as well.
+- **What it did without them** is kept with the merge (`MergeProof.autopilot`, `unasked`): that they didn't okay the
+  merge, the plan, or either. The report and the shipped ticket's page say it (`unaskedWords`).
+- **Turning it off** answers what goes on all the same (`still`, `stillGoes`): merges GitHub was already asked for, and
+  covered tickets that are still being built. The window shows that until it is dismissed; the script prints it.
 - **When main breaks** after a merge, autopilot merges nothing more, as any merge ("When main breaks"). It waits
   while iStack undoes that, which it does only while merging by itself is on: autopilot is no yes to an undo.
   Else that is the user's, and its finished work counts as over. A merge of the night is watched to its end
@@ -2115,8 +2123,10 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   empty battery; the window and the call say the first.
 - **On screen** the header says while it is on for which tickets, with "Turn off". The settings hold the
   sentence with the two buttons, "Turn autopilot on" and "I'm going to bed", and each ticket and what
-  becomes of it. An offer that changed in the last second takes no yes. On a call it is
-  `.claude/skills/alfred/autopilot.sh`.
+  becomes of it. An offer that changed in the last second takes no yes, nor does anything in the
+  second after it was turned off, and the second press of a double-click never lands on what took a button's place.
+  On a call it is `.claude/skills/alfred/autopilot.sh`, which also offers a night in bed, or tickets approved since,
+  while it is on.
 
 ## When main breaks
 - `Undos` (`conductor/undo.ts`) watches what each merge the engine made does to the default branch. The
@@ -2734,7 +2744,7 @@ through Alfred on its ticket, or on GitHub once it is filed.
   from this repo (not a fork) whose head is still the run's commit. It updates only a marked
   comment written by `github-actions[bot]`, but that check isn't authentication: a same-repo PR's
   own workflow can post as `github-actions[bot]` too, and a PR can change `ci.yml` itself. The
-  real controls are the test-change guard, which also protects `.github/workflows/**`, and a
+  real controls are the test-change guard, which also protects `.github/**`, and a
   required check on `main`.
   `workflow_run` fires only for workflow files on the default branch, so a change to `proof.yml`
   can't run from its own PR.

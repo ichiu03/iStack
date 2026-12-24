@@ -17,13 +17,13 @@ import { leftToUser } from "../review/done-check.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
-import { autopilotMerges } from "./autopilot.ts";
+import { autopilotMerges, unasked } from "./autopilot.ts";
 import { CONFLICTS, clashOf, earlierThan, leftBefore } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import { groupPassed, riskWaits } from "./group.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import { listed } from "./okayed-tests.ts";
-import { type AlwaysAsks, alwaysAsks, FOR_LABEL, guarded } from "./pr-waits.ts";
+import { type AlwaysAsks, alwaysAsks, FOR_LABEL, guarded, isOurs, PUSHED } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr, unproven } from "./reviews.ts";
 import { type ChangedFile, type ChangeRisk, changeRisk, isLevel, MOST_FILES } from "./risk.ts";
@@ -159,6 +159,8 @@ export interface Readiness extends Pick<AlwaysAsks, "label" | "label_why" | "one
   edited: boolean;
   /** Only autopilot lets it merge: it is high risk, and would wait for the user without it. */
   autopilot: boolean;
+  /** Its newest commit is iStack's own (`isOurs`): what only autopilot lets in waits for the user otherwise. */
+  ours: boolean;
   /** What `why` says is that it has to be checked again, with its base's newest changes. */
   recheck: boolean;
   /** Why it isn't merged by itself as it stands, in plain words; null when it could be. */
@@ -235,6 +237,7 @@ export async function readiness(
     [label, label_why],
     [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
   ]);
+  const ours = await isOurs(store, gh, ticket, head);
   const now = { ...facts, hash: bodyFacts(body).hash };
   const covered = store.coveredAs(ticket, now);
   // One without a risk label stays the user's, whatever its files say: nobody rated it.
@@ -247,11 +250,15 @@ export async function readiness(
   return {
     conflicts: view.mergeable === "CONFLICTING",
     ...{ page, base, state: view.state, label, label_why, risk, one_way, always: asks.why },
-    ...{ covered, edited: !covered && store.isCovered(ticket), autopilot },
+    ...{ covered, edited: !covered && store.isCovered(ticket), autopilot, ours },
     ...{ recheck: why !== null && why === clash.recheck },
     why: why ?? blocked(view) ?? asks.final ?? waits,
   };
 }
+
+/** Why a PR isn't merged by what lets it (`by`): autopilot alone never merges what ends in someone else's commit. */
+export const whyNot = ({ why, ours, autopilot }: Readiness, by: LetsIn): string | null =>
+  why ?? (!ours && (autopilot || by === "autopilot") ? PUSHED : null);
 
 /** What the merge went by, for the catch-up report. */
 function proofOf(
@@ -325,24 +332,28 @@ const notOurs = (store: TicketStore, { repo, number, pr }: MergeRow) =>
     if (store.ticket(repo, number)?.state === "merged") store.dropYes({ repo, number });
   });
 
+/** What lets iStack merge a PR by itself: the user's setting, or autopilot alone. */
+type LetsIn = "setting" | "autopilot";
+
 /** What a merge that is ready goes by, and the branch it goes into. */
 interface Ready extends Pick<Readiness, "base" | "covered" | "autopilot"> {
   proof: MergeProof;
 }
 
-type Claiming = Ready & { by: "setting" | "autopilot" };
+type Claiming = Ready & { by: LetsIn };
 
 /**
- * Whether autopilot, when only that lets a PR merge, still covers its ticket; and for a high-risk one
- * (`autopilot`), whether the group's pass of this very commit still counts.
+ * Whether autopilot, when only that lets a PR merge, still covers its ticket, and the commit is iStack's own;
+ * and for a high-risk one (`autopilot`), whether the group's pass of this very commit still counts.
  */
 function stillMay(
   store: TicketStore,
   { pr, head, ...of }: Candidate,
   { autopilot, by }: Pick<Claiming, "autopilot" | "by">,
 ): boolean {
-  if (autopilot) return store.isCovered(of) && groupPassed(store, of, { pr, head });
-  return by === "setting" || store.isCovered(of);
+  if (!autopilot && by === "setting") return true;
+  if (!store.isCovered(of) || !store.isOwnCommit(of, head)) return false;
+  return !autopilot || groupPassed(store, of, { pr, head });
 }
 
 /**
@@ -370,7 +381,8 @@ function claim(
     const had = store.merge(repo, pr);
     if ((had && had.state !== "waiting") || !holds()) return null;
     const row: MergeRow = {
-      ...{ repo, number, pr, head, state: "merging", why: null, proof },
+      ...{ repo, number, pr, head, state: "merging", why: null },
+      proof: { ...proof, ...unasked(store, of, ready) },
       ...{ tries: had?.head === head ? had.tries : 0, claimed_at: now.toISOString() },
       next_at: later(now, SETTLE_LOOK_MS),
     };
@@ -417,7 +429,8 @@ export class Merges extends Watch<MergesDeps> {
       }
       for (const candidate of this.#inStore((store) => this.#candidates(store))) {
         if (this.stopped) return;
-        if ((await this.#may(candidate)) !== null) await this.#look(candidate);
+        const by = await this.#may(candidate);
+        if (by !== null) await this.#look(candidate, by);
       }
     } catch (error) {
       this.#say(repo, (error as Error).message);
@@ -428,7 +441,7 @@ export class Merges extends Watch<MergesDeps> {
    * What lets it merge this one: the user's setting, or autopilot; null for neither, or while reviews,
    * which every merge rests on, are off.
    */
-  async #may(candidate: Candidate): Promise<"setting" | "autopilot" | null> {
+  async #may(candidate: Candidate): Promise<LetsIn | null> {
     const store = openStore(this.#with.storeFile);
     try {
       const [{ repo, runner }, options] = [this.deps, this.#with];
@@ -461,7 +474,7 @@ export class Merges extends Watch<MergesDeps> {
   }
 
   /** Merges one PR if everything holds now, else keeps why not. */
-  async #look(candidate: Candidate): Promise<void> {
+  async #look(candidate: Candidate, by: LetsIn): Promise<void> {
     const store = openStore(this.#with.storeFile);
     try {
       const { gh } = this.#with;
@@ -469,7 +482,7 @@ export class Merges extends Watch<MergesDeps> {
       const { base, covered, autopilot } = now;
       const mine = covered || (await this.#may(candidate)) === "setting";
       if (!mine && !now.edited) return; // autopilot went off meanwhile
-      const why = mine ? now.why : EDITED;
+      const why = mine ? whyNot(now, by) : EDITED;
       const proof = proofOf(store, candidate, now);
       if (why === null) return await this.#merge(candidate, { base, proof, covered, autopilot });
       this.#waits(candidate, why, why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS);
@@ -534,7 +547,7 @@ export class Merges extends Watch<MergesDeps> {
   }
 
   /** Starts something on GitHub under the settings lock; null once it may not merge it, or stops. */
-  #whileMay<T>(candidate: Candidate, start: (by: "setting" | "autopilot") => T): Promise<T | null> {
+  #whileMay<T>(candidate: Candidate, start: (by: LetsIn) => T): Promise<T | null> {
     return withLock(this.#with.settingsFile, async () => {
       const by = await this.#may(candidate);
       return by && !this.stopped ? start(by) : null;

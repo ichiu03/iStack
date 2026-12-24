@@ -62,7 +62,7 @@ Run all four before you push; CI runs the same ones.
   (inconclusive is not a pass). Try it on your commits with `node ci/new-tests/run.ts <base>`.
 - A change may not edit the checks that judge it. Editing or deleting an existing test needs the
   user's approval: CI's test-change guard fails until the user adds the `tests-approved` label.
-  The same goes for test helpers and config, `package.json`, CI workflows (new ones too), the guard
+  The same goes for test helpers and config, `package.json`, anything in `.github/` (new files too), the guard
   itself, and the rules you work under: this file, `REVIEW.md`, `.istack/` `agents.yaml`,
   `risk.yaml` and `prices.yaml`, the code that applies them (`engine/src/registry.ts` and the
   conductor's `dispatch.ts`, `merges.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`, `risk.ts`,

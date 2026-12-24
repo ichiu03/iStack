@@ -40,7 +40,7 @@ import {
   unapprove,
   undoSendBack,
 } from "./conductor/approval.ts";
-import { autopilotView, turnOff, turnOn } from "./conductor/autopilot.ts";
+import { autopilotView, stillGoes, turnOff, turnOn } from "./conductor/autopilot.ts";
 import type { AutopilotWatch } from "./conductor/autopilot-watch.ts";
 import { readWords } from "./conductor/autopilot-words.ts";
 import { runView } from "./conductor/board.ts";
@@ -618,15 +618,19 @@ const postAutopilotOn: Handler = async (req, res, options) => {
 };
 
 /** Once this has answered, autopilot starts no merge any more, as for the setting's switch. */
-const postAutopilotOff: Handler = async (req, res, options, url) => {
+const postAutopilotOff: Handler = async (req, res, options) => {
   if (!(await readJson(req, res))) return;
+  let still = {};
   await whileNothingStarts(options.settingsFile, () =>
     withStore(options.ticketsFile, async (store) => {
+      still = stillGoes(store, options.repo);
       turnOff(store, options.repo, "user", clock(options));
     }),
   );
   options.autopilot?.turned(false);
-  await getAutopilot(req, res, options, url);
+  await withStore(options.ticketsFile, async (store) =>
+    send(res, 200, { ...(await viewAutopilot(store, options)), ...still } satisfies AutopilotView),
+  );
 };
 
 const getCloud: Handler = async (_req, res, { settingsFile }) =>

@@ -82,6 +82,8 @@ export function autopilotPart(deps: AutopilotDeps) {
   const { bridge, state, changed, refresh, now = Date.now } = deps;
   let busy = false;
   let error: string | null = null;
+  /** When the user last turned it off: a press meant for that must not turn it on again. */
+  let stopped = Number.NEGATIVE_INFINITY;
   /** The offer the board last had, and when it became another. */
   let offered: { version: string | undefined; at: number } = { version: undefined, at: 0 };
 
@@ -112,25 +114,51 @@ export function autopilotPart(deps: AutopilotDeps) {
     else state.failed = why;
   }
 
-  async function press(action: AutopilotAction): Promise<void> {
-    const { version } = offered;
-    if (busy || (action !== "off" && version === undefined)) return;
-    error = null;
-    if (action !== "off" && now() - offered.at < UNREAD_MS) {
-      error = "The tickets just changed. Read it, then press again.";
-      return changed();
-    }
-    busy = true;
-    changed();
-    await (action === "off"
-      ? bridge.autopilotOff()
-      : bridge.autopilotOn({ version: version as string, bed: action === "bed" })
-    ).catch((why) =>
-      failed(`Couldn't turn autopilot ${action === "off" ? "off" : "on"}: ${whyNot(why)}`),
+  /** Why a press that turns it on may have been meant for what was there a moment ago; else null. */
+  function tooSoon(): string | null {
+    if (now() - stopped < UNREAD_MS) return "You just turned it off. Press again to turn it on.";
+    const changes = now() - offered.at < UNREAD_MS;
+    return changes ? "The tickets just changed. Read it, then press again." : null;
+  }
+
+  const turnOn = (version: string, bed: boolean) =>
+    bridge
+      .autopilotOn({ version, bed })
+      .catch((why) => failed(`Couldn't turn autopilot on: ${whyNot(why)}`));
+
+  /** What still goes on is told in the one notice, as neither the header nor the settings have it then. */
+  const turnOff = () =>
+    bridge.autopilotOff().then(
+      ({ still }) => {
+        if (still) state.told = `Autopilot is off. ${still}`;
+      },
+      (why) => failed(`Couldn't turn autopilot off: ${whyNot(why)}`),
     );
+
+  /** Asks the engine, with the buttons off until the board shows what came of it. */
+  async function during(work: () => Promise<unknown>): Promise<void> {
+    busy = true;
+    state.told = null;
+    changed();
+    await work();
     await refresh();
     busy = false;
     changed();
+  }
+
+  async function press(action: AutopilotAction): Promise<void> {
+    if (busy) return;
+    error = null;
+    if (action === "off") {
+      await during(turnOff);
+      stopped = now();
+      return;
+    }
+    const { version } = offered;
+    if (version === undefined) return;
+    error = tooSoon();
+    if (error !== null) return changed();
+    await during(() => turnOn(version, action === "bed"));
   }
 
   const handlers = { autopilot: ({ action }) => press(action) } satisfies Handlers;

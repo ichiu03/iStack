@@ -24,6 +24,7 @@ import { ticketBrief } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { isAgain } from "./again.ts";
 import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
+import { unaskedWords } from "./autopilot.ts";
 import { ticketDecisions } from "./decision-log.ts";
 import { checkersView } from "./group.ts";
 import { againView, lastLookView, lastTry, notStarted, reasonWords } from "./last-try.ts";
@@ -185,6 +186,13 @@ interface Reading {
   now: Date;
 }
 
+/** What of its merge by iStack the user never okayed. */
+function mergedUnasked(store: TicketStore, ticket: RoutedTicket): { unasked?: string } {
+  const pr = ticket.state === "merged" ? prOf(store, ticket) : null;
+  const row = pr === null ? undefined : store.merge(ticket.repo, pr);
+  return row?.state === "merged" ? unaskedWords(row.proof) : {};
+}
+
 /** One ticket as the board shows it; none for a `new` one. */
 async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<BoardTicket[]> {
   const { store, input, reviews, most, now } = reading;
@@ -218,6 +226,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...tasteView(store, ticket),
     ...ticketDecisions(store, ticket),
     ...checkersView(store, ticket),
+    ...mergedUnasked(store, ticket),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),
   };

@@ -7,8 +7,8 @@ const SKILL = resolve(import.meta.dirname, "../.claude/skills/alfred");
 const run = promisify(execFile);
 
 /** Its exit code, and all it said. */
-export async function runSkillScript(script: string, args: string[], port: number) {
-  const env = { ...process.env, ISTACK_ENGINE_PORT: `${port}` };
+export async function runSkillScript(script: string, args: string[], port: number, more = {}) {
+  const env = { ...process.env, ISTACK_ENGINE_PORT: `${port}`, ...more };
   const ended = await run(resolve(SKILL, script), args, { env }).then(
     (said) => ({ ...said, code: 0 }),
     (failed: { stdout: string; stderr: string; code: number }) => failed,

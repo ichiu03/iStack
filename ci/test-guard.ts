@@ -37,12 +37,12 @@ export const TRIGGER_WORKFLOW = ".github/workflows/test-guard-trigger.yml";
 
 const APPROVAL = /^<!-- test-guard approved ([0-9a-f]{40}) -->/;
 
-/** Workflows, actions, ignore rules, lint and type settings (in any folder: the nearest one counts),
+/** Workflows, actions and the rest of `.github/` (who reviews, what bots may open), ignore rules, lint and type settings (in any folder: the nearest one counts),
  * packages committed as files (a script in `ci/` would load those first) and any new script in `ci/`
  * could fake or switch off a check, and every later agent follows the review rules, `CLAUDE.md`,
  * `.mcp.json` and what is in `.claude/`, so even adding one needs approval. */
 const ALWAYS = [
-  /^\.github\/(workflows|actions)\//,
+  /^\.github\//,
   /(^|\/)\.(git)?ignore$/,
   /(^|\/)\.?biome\.jsonc?$/,
   /(^|\/)(ts|js)config[^/]*\.json$/,

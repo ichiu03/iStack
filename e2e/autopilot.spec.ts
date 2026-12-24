@@ -1,10 +1,11 @@
 // Autopilot in the real window, in every look: the settings say in a sentence what the press would do;
 // while it is on the header says for which tickets, with the button that stops it; a ticket approved later
 // isn't covered; and a high-risk one that only one fresh agent passed says why it still waits. The Mac's caffeinate is a pretend one.
+import type { MergeProof } from "../engine/src/api.ts";
 import { fakeCaffeinate } from "../test-support/caffeinate-fake.ts";
 import { issue } from "../test-support/github-fake.ts";
 import { greenWorld, HEAD } from "../test-support/pr-fake.ts";
-import { seedReady } from "../test-support/window-seed.ts";
+import { seedReady, seedShipped } from "../test-support/window-seed.ts";
 import { DOCS_TICKET } from "../test-support/worker-fake.ts";
 import * as checks from "./checks.ts";
 import * as win from "./window.ts";
@@ -31,6 +32,19 @@ const seed: win.Setup["seed"] = (store, dir) => {
   store.setBody(REPO, 32, win.BODY);
   store.approveBody(REPO, 32);
   store.keepYes(key);
+
+  // And one it merged on a night before.
+  seedShipped(REPO, 33, "Lock the settings")(store, dir);
+  const proof = {
+    done: [],
+    review: { verdict: "ship", summary: "Fine.", findings: [] },
+    notes: [],
+  };
+  store.putMerge({
+    ...{ repo: REPO, number: 33, pr: 133, head: HEAD, state: "merged", why: null, tries: 0 },
+    proof: { ...proof, autopilot: { merge: true, plan: true } } as MergeProof,
+    ...{ next_at: "2099-01-01T00:00:00Z", claimed_at: null },
+  });
 };
 
 /** GitHub has its pull request, with nothing in the way of a merge but its risk. */
@@ -116,10 +130,37 @@ for (const look of win.LOOKS) {
       await caffeinate.gone(pid);
       const again = await caffeinate.running();
 
-      await s.by(IDS.autopilotOff).click();
+      // A double-click, whose second press comes once the button that turns it on has taken its place.
+      await expect.poll(() => s.stored(21)?.state, { timeout: 20_000 }).toBe("running");
+      await s.openPanel(IDS.openSettings, "Autopilot is on");
+      await press(s, "off").scrollIntoViewIfNeeded();
+      await press(s, "off").click();
+      await expect(press(s, "on")).toBeEnabled();
+      await expect(s.by(IDS.notice)).toContainText("Autopilot is off."); // all of it is drawn
+      await press(s, "on").hover();
+      await s.page.mouse.down({ clickCount: 2 });
+      await s.page.mouse.up({ clickCount: 2 });
+      await expect(s.by(IDS.autopilot)).not.toContainText("ress again"); // it wasn't even refused
+      await expect(s.by(IDS.autopilot)).toHaveAttribute("data-on", "false");
+      await s.by(IDS.autopilot).scrollIntoViewIfNeeded();
+      await check(s, "autopilot-off-settings");
+      await s.page.keyboard.press("Escape");
+      await expect(s.by(IDS.notice)).toContainText(
+        "Autopilot is off. #21 is still being built, and that goes on until you press Stop there.",
+      );
+      await check(s, "autopilot-off");
+      await s.by(IDS.noticeAction).click();
+      await expect(s.by(IDS.notice)).toHaveCount(0);
       await expect(pill()).toHaveCount(0);
       await caffeinate.gone(again.pid);
       expect(s.store((store) => store.autopilot(REPO))).toBeUndefined();
+
+      await s.select(33);
+      await expect(s.by(IDS.because)).toHaveText(
+        "Merged on autopilot: you okayed neither its plan nor this merge.",
+      );
+      await expect(s.by(IDS.notice)).toContainText("read the proof of #33");
+      await check(s, "autopilot-merged");
     },
   );
 }

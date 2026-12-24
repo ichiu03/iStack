@@ -31,7 +31,7 @@ import { readCostKinds } from "../registry.ts";
 import { staysUndone } from "../review/done-check.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
-import { autopilotMerges } from "./autopilot.ts";
+import { autopilotMerges, unaskedWords } from "./autopilot.ts";
 import { type BoardTickets, clockTime, plainNames, readBoard } from "./board.ts";
 import {
   byUrgency,
@@ -79,6 +79,7 @@ import {
   SETTLE_MS,
   WORKING_IT_OUT,
   waitsForLabel,
+  whyNot,
   withdrawn,
 } from "./merges.ts";
 import { LABEL_WHY } from "./pr-waits.ts";
@@ -231,7 +232,7 @@ function shipped({ store, board, tickets, since, until }: Reading) {
     const entry = { ...about(store, ticket), at };
     if (broke(store, board.repo, entry.pr)) continue;
     const proof = proofOf(store, board.repo, entry.pr, at);
-    if (proof) merged.push({ ...entry, risk: ticket.risk, ...proof });
+    if (proof) merged.push({ ...entry, risk: ticket.risk, ...proof, ...unaskedWords(proof) });
     else byUser.push(entry);
   }
   return { merged, shipped: byUser };
@@ -326,6 +327,22 @@ const ON_IT: readonly string[] = [NEXT, ASKED];
 /** Whether autopilot would merge this ticket's PR, but for the ticket having changed on GitHub. */
 const edited = ({ store, live }: Reading, ticket: BoardTicket) =>
   live.get(ticket.number)?.edited === true && autopilotMerges(store, ticket);
+
+/** What GitHub showed of the PRs, with why each isn't merged as things are set now. */
+function letIn(
+  store: TicketStore,
+  { auto_merge }: AutoMergeSetting,
+  { live, asking }: Pick<Reading, "live" | "asking">,
+  repo: string,
+): Pick<Reading, "live" | "asking"> {
+  const by = (number: number) => auto_merge !== "on" && autopilotMerges(store, { repo, number });
+  const now = [...live].map(([number, one]): [number, Readiness] => [
+    number,
+    { ...one, why: whyNot(one, by(number) ? "autopilot" : "setting") },
+  ]);
+  return { live: new Map(now), asking };
+}
+
 /** Whether the engine may merge this ticket's PR: the user's setting says so, or autopilot covers it. */
 const mayMerge = (reading: Reading, ticket: BoardTicket) =>
   reading.auto.auto_merge === "on" ||
@@ -1018,6 +1035,13 @@ function waitsWords(all: CatchUpWaiting[]): string[] {
 const summed = (parts: Parts, usd: number, period: Period) =>
   [period.main, counted(parts, usd, period)].filter(Boolean).join(" ");
 
+/** How many of the merges the user never okayed, or whose plan they didn't. */
+function withoutYou(merged: CatchUpMerged[]): string {
+  const on = merged.filter((one) => one.unasked).length;
+  if (!on) return "";
+  return on === merged.length ? " on autopilot" : ` (${on} on autopilot)`;
+}
+
 function counted(parts: Parts, usd: number, { empty, first, paused }: Period) {
   const waits = waitsWords(parts.waiting);
   const going = count(parts.working.length, "in progress", "in progress");
@@ -1026,7 +1050,9 @@ function counted(parts: Parts, usd: number, { empty, first, paused }: Period) {
     return `${[nothing, ...waits, ...going].join("; ")}.`;
   }
   const happened = [
-    ...count(parts.merged.length, "merged by iStack", "merged by iStack"),
+    ...count(parts.merged.length, "merged by iStack", "merged by iStack").map(
+      (one) => `${one}${withoutYou(parts.merged)}`,
+    ),
     ...count(parts.shipped.length, "merged by you", "merged by you"),
     ...count(parts.ready.length, "ready to try", "ready to try"),
     ...count(parts.stuck.length, "got stuck", "got stuck"),
@@ -1176,7 +1202,7 @@ export async function readAll(
       auto,
       limits,
       words,
-      ...shown(board.tickets),
+      ...letIn(store, auto, shown(board.tickets), repo),
     },
     moves: store.moves(repo, null, until),
   };

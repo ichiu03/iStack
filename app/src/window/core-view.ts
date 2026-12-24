@@ -134,7 +134,7 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
 }
 
 interface Notice {
-  kind: "failed" | "proof" | "sync" | "paused" | "main" | "left" | "report" | "off";
+  kind: "failed" | "told" | "proof" | "sync" | "paused" | "main" | "left" | "report" | "off";
   notice: View["notice"];
 }
 
@@ -156,6 +156,10 @@ function leftNotice({ board }: State): Notice | null {
   return { kind: "left", notice: { text, tone: "error", action: null } };
 }
 
+/** What came of what the user did, once nothing is wrong with that. */
+const toldNotice = ({ told }: State): Notice | null =>
+  told === null ? null : { kind: "told", notice: { text: told, tone: "info", action: "OK" } };
+
 /** The notices of what is no trouble now, or not much. */
 function lesserNotice(state: State, because: string | null): Notice | null {
   if (hasNews(state)) {
@@ -176,6 +180,8 @@ export function noticeOf(state: State): Notice | null {
     ...{ text: plainText(state, text), tone: "error" as const, action },
   });
   if (state.failed) return { kind: "failed", notice: error(state.failed, "OK") };
+  const told = toldNotice(state);
+  if (told) return told;
   if (proof?.state === "failed") {
     const text = `Couldn't read the proof of #${ticket?.number}: ${proof.error}`;
     return { kind: "proof", notice: error(text, "Try again") };

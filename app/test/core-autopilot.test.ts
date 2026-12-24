@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import type { AutopilotOn, AutopilotTicket, AutopilotView } from "../../engine/src/api.ts";
 import { autopilotPart, onAutopilot } from "../src/window/core-autopilot.ts";
 import { firstState } from "../src/window/core-state.ts";
+import { noticeOf } from "../src/window/core-view.ts";
 import type { View } from "../src/window/view.ts";
 
 const ticket = (number: number, waits: string | null = null): AutopilotTicket => ({
@@ -33,7 +34,7 @@ function open(view: AutopilotView) {
     ...{ bridge, state, changed: () => {}, refresh: async () => {}, now: () => clock.now },
   });
   const board = (autopilot: AutopilotView) => {
-    state.board = { autopilot, tickets: [] } as never;
+    state.board = { autopilot, tickets: [], waiting: [], ready: [] } as never;
     part.took();
   };
   board(view);
@@ -54,6 +55,40 @@ it("turns on what the user has had on show for a second, and not what just took 
   await w.press("bed");
   expect(w.bridge.autopilotOn.mock.calls).toEqual([[{ version: "b", bed: true }]]);
   expect(w.shown().settings.autopilot?.error).toBeNull();
+});
+
+it("isn't turned on again by a press that comes within a second of turning it off", async () => {
+  const w = open({ ...going([null]), offer: offering("a", ticket(1)).offer });
+  w.clock.now += 5_000;
+  w.bridge.autopilotOff.mockImplementation(async () => {
+    w.clock.now += 5_000; // however long that took
+    return offering("a", ticket(1));
+  });
+  await w.press("off");
+  w.board(offering("a", ticket(1)));
+  for (const again of ["on", "bed"] as const) {
+    w.clock.now += 400;
+    await w.press(again);
+    expect(w.shown().settings.autopilot?.error).toMatch(/You just turned it off/);
+  }
+  expect(w.bridge.autopilotOn).not.toHaveBeenCalled();
+  w.clock.now += 300;
+  await w.press("on");
+  expect(w.bridge.autopilotOn).toHaveBeenCalledTimes(1);
+});
+
+it("says what still goes on once it is off, until the user has read it", async () => {
+  const w = open(going([null]));
+  const still = "GitHub was already asked to merge #1, so that may still go in.";
+  w.bridge.autopilotOff.mockResolvedValue({ ...offering("a"), still });
+  await w.press("off");
+  expect(noticeOf(w.state)?.notice).toEqual({
+    ...{ text: `Autopilot is off. ${still}`, tone: "info", action: "OK" },
+  });
+  await w.press("off");
+  w.bridge.autopilotOff.mockResolvedValue(offering("a"));
+  await w.press("off");
+  expect(noticeOf(w.state)).toBeNull();
 });
 
 it("has nothing to press while no ticket is approved, and says what to do", async () => {

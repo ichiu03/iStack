@@ -189,6 +189,11 @@ describe("the undo waits", FLOW, () => {
     await undoOpen({ ".github/CODEOWNERS": "* @someone\n" });
     await undoPasses();
     expect(undo().state).toBe("OPEN");
+    expect(await says()).toContain("add the tests-approved label to pull request #201 to undo it");
+    // Also when a guard from before it knew of all of .github lets it through.
+    u.github.guard = { state: "success", description: "No existing tests changed." };
+    await u.settle();
+    expect(undo().state).toBe("OPEN");
     expect(await says()).toContain("it changes files in .github, so look at it and merge it");
     const description = `Approved by the user at ${undo().head}.`;
     u.github.guard = { state: "success", description };

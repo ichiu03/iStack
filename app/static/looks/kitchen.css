@@ -2144,3 +2144,6 @@
   background: #221a15;
   color: #fffaf0;
 }
+[data-look="kitchen"] .k-soft.autopilot-main:hover:enabled {
+  background: #46564f;
+}

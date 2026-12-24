@@ -459,7 +459,7 @@ function inReview(ticket: BoardTicket, state: State): Said {
 function shipped(ticket: BoardTicket, state: State): Said {
   const actions = [...openPr(ticket), ...tryActions(ticket, state)];
   const main = waitsFor(ticket, state);
-  if (!main) return said("Shipped", { actions });
+  if (!main) return said("Shipped", { because: ticket.unasked ?? null, calm: true, actions });
   const because = plainText(state, main.what);
   return said("Main needs you", { tag: "Main needs you", tone: "problem", because, actions });
 }

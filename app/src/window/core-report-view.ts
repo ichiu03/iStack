@@ -224,7 +224,10 @@ function groups(state: State, report: CatchUp): ReportGroup[] {
     },
     {
       ...{ id: "merged", label: "Merged by itself" },
-      entries: of(merged, "merged", (one) => ({ tag: mergedTag(one), proof: proof(one) })),
+      entries: of(merged, "merged", (one) => ({
+        ...{ tag: mergedTag(one), proof: proof(one) },
+        ...(one.unasked && { notes: [one.unasked] }),
+      })),
     },
     {
       ...{ id: "shipped", label: "Merged by you" },
