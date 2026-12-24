@@ -42,6 +42,13 @@ async function look() {
   await m.merges.poll();
   return m.row()?.why ?? null;
 }
+/** Its branch is brought up to date, passes there, and goes in. */
+async function updated() {
+  m.w.github.update();
+  await m.w.review();
+  expect(await look()).toBeNull();
+  expect(m.state()).toBe("merged");
+}
 const notes = async () => (await m.catchUp()).merged[0]?.notes ?? [];
 const inReport = async () => {
   const { waiting, ready } = await m.catchUp();
@@ -134,10 +141,7 @@ describe("main moved after a PR passed", { timeout: 60_000 }, () => {
     expect([updates, m.asked()]).toEqual([3, []]);
     expect(await inReport()).toMatchObject({ recommended: { pick: null } });
 
-    m.w.github.update(); // the user's
-    await m.w.review();
-    expect(await look()).toBeNull();
-    expect(m.state()).toBe("merged");
+    await updated(); // by the user
   });
 });
 
@@ -150,10 +154,7 @@ describe("bringing a branch up to date", { timeout: 60_000 }, () => {
       expect([updates, retests().length]).toEqual([times, 1]);
     }
     expect(m.asked()).toEqual([]);
-    m.w.github.update();
-    await m.w.review();
-    expect(await look()).toBeNull();
-    expect(m.state()).toBe("merged");
+    await updated();
   });
 
   it("refused: it waits with what GitHub said, is asked for again, and counts as no round", async () => {
@@ -204,15 +205,35 @@ describe("one at a time", { timeout: 60_000 }, () => {
     expect(m.asked()).toHaveLength(1);
   });
 
-  it("one that others kept overtaking goes first, for two hours at most", async () => {
+  it("nor is anything checked again then, on code that is about to move", async () => {
+    m.w.github.gain(used(1));
+    other({ state: "merging", next_at: "2999-01-01T00:00:00.000Z" });
+    await look();
+    expect([updates, retests()]).toEqual([0, []]);
+    other();
+    await look();
+    expect(updates).toBe(1);
+  });
+
+  /** PR #120, checked again twice; `theirs`: only the user can merge it. */
+  const overtaken = (theirs: boolean) =>
     m.w.inStore((store) => {
-      seedInReview(store, FAKE_REPO, m.w.dir, 20, "The overtaken"); // PR #120
+      seedInReview(store, FAKE_REPO, m.w.dir, 20, "The overtaken");
       for (const head of ["1", "2"])
         store.keepRetest({
           ...{ repo: FAKE_REPO, pr: 120, number: 20, attempt: 1, head, tip: "t", why: "changes" },
-          ...{ theirs: false, at: m.now().toISOString() },
+          ...{ theirs, at: m.now().toISOString() },
         });
     });
+
+  it("one that waits for the user holds nothing up, however often it was checked again", async () => {
+    overtaken(true);
+    expect(await look()).toBeNull();
+    expect(m.asked()).toHaveLength(1);
+  });
+
+  it("one that others kept overtaking goes first, for two hours at most", async () => {
+    overtaken(false);
     expect(await look()).toBe(
       "PR #120 (ticket #20) had to be checked again more than once because others went in before it, so it waits for that one to merge",
     );

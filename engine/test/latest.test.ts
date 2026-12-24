@@ -1,7 +1,7 @@
 // Whether a verdict still stands on the newest `main`, over a real git repo and its mirror: each case is
 // what `main` had, what the change did, what `main` gained since, and what is said of it.
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -234,6 +234,18 @@ describe("a verdict still stands when main gained", () => {
     expect(await ask(head)).toEqual({ tip, moved: null, gained: 0 });
     await expect(rm(`${dir}-mirrors`, { recursive: true })).rejects.toThrow(/ENOENT/);
   });
+});
+
+it("can't be told when main gained a link, whatever it is called", async () => {
+  await commit({ "src/a.ts": A });
+  git("checkout", "-q", "-b", "work");
+  const head = await commit({ "src/a.ts": A2 });
+  git("checkout", "-q", "main");
+  await mkdir(join(dir, "docs"));
+  await symlink("../src/a.ts", join(dir, "docs/a.md"));
+  await commit({});
+  const said = "other changes, and iStack can't tell what docs/a.md uses";
+  expect((await ask(head)).moved).toBe(said);
 });
 
 it("is judged by what main gained since the change last had it, and by its newest commit each time", async () => {
