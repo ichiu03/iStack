@@ -15,6 +15,7 @@ import { costUsd } from "../ledger/prices.ts";
 import { type LockPlaces, locked } from "../try/lock.ts";
 import { buildBrief } from "./brief.ts";
 import {
+  apiFailure,
   claudeArgs,
   claudeTemp,
   denial,
@@ -27,11 +28,13 @@ import {
   runEnv,
   runTemp,
   type StreamEvent,
+  saidFiles,
   sandboxFor,
   toolEnv,
   workerScripts,
 } from "./claude-worker.ts";
 import {
+  bringSaved,
   type Clone,
   checkIncoming,
   defaultRules,
@@ -43,13 +46,19 @@ import {
   packageJson,
   pushIncoming,
   readOutboxFile,
+  saveWork,
   serial,
   unsafeToInstall,
 } from "./isolation.ts";
+import { isOutside } from "./outside.ts";
 import { placePlaybooks, playbookSection } from "./playbooks.ts";
 import { findSecret } from "./secrets.ts";
 import {
   type Fix,
+  Outside,
+  type Said,
+  type Saved,
+  type SavedWork,
   Superseded,
   type WorkerAdapter,
   type WorkerContext,
@@ -59,6 +68,12 @@ import {
 } from "./worker.ts";
 
 const message = (error: unknown) => (error as Error).message;
+
+/** The engine's own call to GitHub, its failure an Outside one when it says so (isOutside). */
+const github = <T>(call: Promise<T>): Promise<T> =>
+  call.catch((error) => {
+    throw isOutside(error) ? new Outside(message(error), { cause: error }) : error;
+  });
 
 /** Runs a command to its end and answers its output. */
 export const command = async (file: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string) =>
@@ -346,6 +361,7 @@ class ClaudeRun implements WorkerRun {
     const clone = await isolatedClone(deps.isolation, attempt, tools);
     this.#clone = clone;
     const fix = await this.#fixToMake(clone);
+    const saved = await this.#savedWork(clone);
     const scripts = workerScripts(await scriptsIn(clone.dir));
     const env = runEnv(deps.env, clone.tmp, clone.dir, attempt.session);
     const unsafe = fix ? await unsafeToInstall(clone, tools) : null;
@@ -368,6 +384,7 @@ class ClaudeRun implements WorkerRun {
       packages,
       playbook: await playbookSection(await this.#ticketType(), playbooks),
       fix,
+      saved,
     });
     await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief, { mode: 0o600 });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
@@ -397,6 +414,21 @@ class ClaudeRun implements WorkerRun {
     const gh = forRepo(deps.gh, attempt.repo);
     const view = JSON.parse(await gh(["pr", "view", String(fix.pr), "--json", "body"]));
     return { ...fix, body: (view as { body: string }).body };
+  }
+
+  /** The work an earlier try left, once it is in the clone; without it, the run starts afresh. */
+  async #savedWork(clone: Clone): Promise<SavedWork | undefined> {
+    const { attempt, deps, saved, log } = this.#context;
+    if (!saved) return undefined;
+    const { repo, number } = attempt;
+    const from = { repo, number, attempt: saved.attempt };
+    return bringSaved(clone, from, toolEnv(deps.env)).then(
+      (moved) => ({ ...saved, moved }),
+      (error) => {
+        log(`couldn't get attempt ${saved.attempt}'s saved work: ${message(error)}`);
+        return undefined;
+      },
+    );
   }
 
   /**
@@ -516,14 +548,42 @@ class ClaudeRun implements WorkerRun {
   outcome(): WorkerOutcome {
     const denied = deniedActions(this.#result, this.#denials);
     const result = this.#result;
+    const cutOff = apiFailure(result);
+    if (cutOff) return { failure: `cut short by ${cutOff}`, cause: "outside", denied };
+    if (result?.is_error && result.subtype === "error_max_budget_usd") {
+      return { failure: "past its dollar budget, by Claude Code's count", cause: "budget", denied };
+    }
     if (result?.is_error) {
       return { failure: `the run ended in an error (${result.subtype})`, denied };
     }
     const exit = this.#exit;
+    if (exit?.signal && !result && !this.#tree) {
+      return { failure: `claude crashed (${exit.signal})`, cause: "crash", denied };
+    }
     if (exit && exit.code !== 0) {
       return { failure: `claude exited with ${exit.code ?? exit.signal}`, denied };
     }
     return { denied };
+  }
+
+  /** What it wrote in its outbox (saidFiles); a file that can't be read says why in its place. */
+  async said(): Promise<Said> {
+    const files = saidFiles(this.#context.attempt.log);
+    const read = (path: string, what: string) =>
+      readOutboxFile(path, PR_LIMITS.body).then(
+        (text) => text?.trim() || null, // an emptied file takes it back
+        (error) => `${what} iStack couldn't read: ${message(error)}`,
+      );
+    const problem = await read(files.problem, "It gave a reason");
+    return { problem, drafts: await read(files.drafts, "It listed problems") };
+  }
+
+  /** Its work, saved in the mirror (saveWork), once claude has run. */
+  async save(): Promise<Saved | null> {
+    const clone = this.#clone;
+    const { attempt, deps } = this.#context;
+    if (!clone || !this.#child) return null;
+    return serial(clone.mirror, () => saveWork(clone, attempt, toolEnv(deps.env), deps.fetchMs));
   }
 
   async pr(opened: boolean): Promise<number | null> {
@@ -544,7 +604,7 @@ class ClaudeRun implements WorkerRun {
     const gh = forRepo(deps.gh, attempt.repo);
     const fields = "number,isCrossRepository,author";
     const args = ["pr", "list", "--head", attempt.branch, "--state", "all", "--json", fields];
-    const found = JSON.parse(await gh(args)) as {
+    const found = JSON.parse(await github(gh(args))) as {
       number: number;
       isCrossRepository: boolean;
       author?: { login?: string };
@@ -579,7 +639,7 @@ class ClaudeRun implements WorkerRun {
         throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
       await checkIncoming(clone, tip, env);
       await ready(clone);
-      await pushIncoming(clone, attempt, tip, env);
+      await github(pushIncoming(clone, attempt, tip, env));
       return { title, body };
     });
     if (!asked) return null;
@@ -596,7 +656,7 @@ class ClaudeRun implements WorkerRun {
     const title = (asked.title.split("\n")[0]?.trim() || this.#context.title).slice(0, 256);
     const gh = forRepo(deps.gh, attempt.repo);
     const body = ["--body-file", asked.sent];
-    await gh(["pr", "create", "--head", attempt.branch, "--title", title, ...body]);
+    await github(gh(["pr", "create", "--head", attempt.branch, "--title", title, ...body]));
     log(`opened its PR: ${title}`);
     return this.#findPr();
   }
@@ -611,7 +671,7 @@ class ClaudeRun implements WorkerRun {
     const gh = forRepo(deps.gh, attempt.repo);
     const still = async (clone: Clone) => {
       const args = ["pr", "view", String(pr), "--json", "state,headRefOid"];
-      const now = JSON.parse(await gh(args)) as { state: string; headRefOid: string };
+      const now = JSON.parse(await github(gh(args))) as { state: string; headRefOid: string };
       const moved =
         now.state !== "OPEN"
           ? `was ${now.state.toLowerCase()}`

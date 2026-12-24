@@ -1,5 +1,6 @@
 // The board: everything the one-page window shows of the conductor's repo, read at once, each ticket
 // with what it is for, its category and plain names (api.ts, Board).
+import { stat } from "node:fs/promises";
 import {
   type AgentTag,
   type Board,
@@ -121,14 +122,10 @@ async function boardRun(
   const review_wait = view.review_wait && reviewWords(view.review_wait);
   const ci = state === "in_review" && reviews === "off" ? store.ciResult(repo, number) : null;
   const merge_wait = mergeWait(store, ticket);
+  const heard = state === "running" ? await stat(attempt.log).catch(() => null) : null;
   return {
-    attempt,
-    log_tail,
-    review,
-    review_wait,
-    merge_wait,
-    model: modelName(attempt.model),
-    ci,
+    ...{ attempt, log_tail, review, review_wait, merge_wait, model: modelName(attempt.model), ci },
+    ...(heard && { last_word: heard.mtime.toISOString() }),
   };
 }
 
