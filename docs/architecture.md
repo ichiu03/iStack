@@ -1757,8 +1757,12 @@ never talks to it and can't tell whether one is on: it reads the drafts folders 
   only reads that. It uses the copy when a remote of it is the engine's repo, with the worktrees git
   has noted in it (`.git/worktrees/*/gitdir`; it runs no git there), and otherwise the window says why
   not. One copy is noted: calls in two separate clones show the last one's. The script covers the same
-  folders, the main copy's and every worktree's (`git worktree list`), so a call in one worktree gets what
-  was typed for another; `--folders` lists them, for the call to look for unfinished work in.
+  folders, the main copy's and every worktree's (`git worktree list`, so not one whose path has a line
+  break), so a call in one worktree gets what was typed for another; `--folders` lists them, for the call
+  to look for unfinished work in. It always reads the call's own copy too: one git has lost track of since
+  it was moved, or whose `.alfred` is a link, which the engine doesn't follow. An answer is taken once, by
+  whichever call does so first, so the skill has a call leave those of another copy unless it picked that
+  work up.
 - **Who owns which file.** The call owns `open.md`, the drafts, `filed.txt` and `taken.txt`; the engine
   owns `answers.md` and writes nothing else. It only adds to it, one whole entry in one write at the end
   of the file. An entry is read, by the engine and by the script, once its last line (`End <id>`) is in,
@@ -1779,7 +1783,9 @@ never talks to it and can't tell whether one is on: it reads the drafts folders 
   Folded, it stays so until a call saves in a new folder. What the user is typing keeps its question on
   show, and the part open, when the call drops it or is done with its whole folder. The last saved folder
   comes first, but while something is typed and not sent each stays in its place and a new one goes last,
-  so no save moves the field. When the field with focus goes, focus goes to the part as a whole, where
+  so another folder's save never changes its place in the list; more questions in a folder above it still
+  push it down. Once a folder is done with, the engine takes no answer for it, and the part says to say it
+  on the call. When the field with focus goes, focus goes to the part as a whole, where
   no key says yes to a ticket.
 - **No yes here.** Filing is still one spoken yes per ticket, on the call; the window says so where a
   button would be.

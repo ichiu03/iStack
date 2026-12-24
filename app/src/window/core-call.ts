@@ -11,6 +11,8 @@ import type { CallIntakeView, CallQuestionView, CallView, Handlers } from "./vie
 const FRESH_MS = 24 * 60 * 60_000;
 
 const MOVED = "Your call no longer asks this. Send it if it still counts.";
+/** The engine takes no answer for it: nothing there would have the call look. */
+const DONE = "Your call is done with this. Say it on the call if it still counts.";
 
 /** What the user is typing to one question, which stays on show for it when the call drops it. */
 interface Typing extends CallAnswer {
@@ -28,7 +30,7 @@ const idOf = ({ intake, job, question }: Asked) => JSON.stringify([intake, job, 
 
 const some = (n: number, what: string) => (n ? [`${n} ${what}${n === 1 ? "" : "s"}`] : []);
 
-function summaryOf({ intakes }: CallsView, error: string | null): string {
+function summaryOf({ intakes }: CallsView, unsent: number, error: string | null): string {
   const jobs = intakes.flatMap((one) => one.jobs);
   const open = jobs.flatMap((job) => job.questions).filter((one) => one.answer === null);
   const drafts = intakes.flatMap((one) => one.drafts);
@@ -37,20 +39,32 @@ function summaryOf({ intakes }: CallsView, error: string | null): string {
   if (jobs.length) return some(jobs.length, "job").join();
   const answered = intakes.flatMap((one) => one.answered);
   if (answered.length) return `${some(answered.length, "answer").join()} waiting`;
+  if (unsent) return `${some(unsent, "answer").join()} not sent`;
   return error ? "Can't be read" : "Nothing to show";
 }
 
-/** One question as drawn; `gone`: the call doesn't ask it any more. */
-function questionView(asked: Asked, answer: string | null, typing?: Typing, gone = false) {
+/** One question as drawn; `gone`: what to say when the call doesn't ask it any more. */
+function questionView(
+  asked: Asked,
+  answer: string | null,
+  typing?: Typing,
+  gone: string | null = null,
+) {
   const view: CallQuestionView = {
     ...{ id: idOf(asked), text: asked.question, answer },
     ...{ typed: typing?.answer ?? "", sending: typing?.sending ?? false },
-    problem: typing?.error ?? (gone ? MOVED : null),
+    problem: typing?.error ?? gone,
   };
   return view;
 }
 
-function intakeView(intake: CallIntake, typing: Map<string, Typing>, now: number): CallIntakeView {
+/** One folder as drawn; `isHere`: the engine still has it as unfinished. */
+function intakeView(
+  intake: CallIntake,
+  isHere: boolean,
+  typing: Map<string, Typing>,
+  now: number,
+): CallIntakeView {
   const left = new Map([...typing].filter(([, one]) => one.intake === intake.id));
   const jobs = intake.jobs.map(({ title, note, questions }) => ({
     ...{ id: title, title, note },
@@ -62,7 +76,7 @@ function intakeView(intake: CallIntake, typing: Map<string, Typing>, now: number
     }),
   }));
   for (const one of left.values()) {
-    const row = questionView(one, null, one, true);
+    const row = questionView(one, null, one, isHere ? MOVED : DONE);
     const job = jobs.find(({ title }) => title === one.job);
     if (job) job.questions.push(row);
     else jobs.push({ id: one.job, title: one.job, note: null, questions: [row] });
@@ -121,8 +135,11 @@ export function callPart({ bridge, changed }: CallDeps) {
     if (!intakes.length && !passed.length && !error) return null;
     open = isOpen(now);
     return {
-      ...{ open, summary: summaryOf(calls, error), error, passed },
-      intakes: intakes.map((one) => intakeView(one, typing, now)),
+      ...{ open, summary: summaryOf(calls, typing.size, error), error, passed },
+      intakes: intakes.map((one) => {
+        const isHere = calls.intakes.some(({ id }) => id === one.id);
+        return intakeView(one, isHere, typing, now);
+      }),
     };
   }
 

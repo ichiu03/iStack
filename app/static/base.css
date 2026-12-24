@@ -230,6 +230,7 @@ button {
   min-height: 0;
   padding: 4px 14px 12px;
   overflow: hidden auto;
+  scrollbar-gutter: stable; /* a bar that comes takes no room from the field being typed in */
 }
 .call-body ul {
   margin: 0;
