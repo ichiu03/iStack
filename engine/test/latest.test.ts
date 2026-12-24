@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CompareFailed, stillStands } from "../src/conductor/latest.ts";
+import type { SeenTip } from "../src/conductor/retest-rows.ts";
 import type { Gh } from "../src/gh.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // real git, on a Mac that may be busy
@@ -50,15 +51,15 @@ const github: Gh = async (args) => {
   return JSON.stringify({ ahead_by, merge_base_commit: { sha: git("merge-base", from, "main") } });
 };
 
-const ask = (head: string, gh = github) =>
+const ask = (head: string, gh = github, seen: SeenTip[] = []) =>
   stillStands(
     gh,
     { isolation: isolation(), env: process.env },
-    { repo: "o/r", head, base: "main" },
+    { repo: "o/r", head, base: "main", seen },
   );
 
 /** What is said of a change after `main` gained something. */
-async function after(had: Files, mine: Files, gained: Files) {
+async function since(had: Files, mine: Files, gained: Files) {
   await commit({ "README.md": "hello\n", ...had });
   git("checkout", "-q", "-b", "work");
   const head = await commit(mine);
@@ -67,6 +68,8 @@ async function after(had: Files, mine: Files, gained: Files) {
   return (await ask(head)).moved;
 }
 
+/** An expression in a text that is built. */
+const put = (code: string) => `$\{${code}}`;
 const uses = (path: string) => `import { a } from "${path}";\nexport const b = a;\n`;
 const A = "export const a = 1;\n";
 const A2 = "export const a = 2;\n";
@@ -163,6 +166,15 @@ describe("a verdict no longer stands once main gained", () => {
       { [path]: "{ }\n" },
       `changes to ${path}, which reaches everything`,
     ]),
+    ...["tool.ts", "src/setup.ts", "test/global-setup.ts", "src/__mocks__/x.ts"].map(
+      (path): [string, Files, Files, Files, string] => [
+        `a new ${path}, which something may run by where it is`,
+        {},
+        { "src/b.ts": A },
+        { [path]: A },
+        `changes to ${path}, which reaches everything`,
+      ],
+    ),
     [
       "changes to what tests share",
       { "test-support/world.ts": A },
@@ -199,12 +211,217 @@ describe("a verdict no longer stands once main gained", () => {
       "other changes, and iStack can't tell what src/raw.ts uses",
     ],
   ])("%s", async (_, had, mine, gained, said) => {
-    expect(await after(had, mine, gained)).toBe(said);
+    expect(await since(had, mine, gained)).toBe(said);
+  });
+});
+
+/** `main` gains a new `src/a.ts` while the change is to `src/b.ts`, which has what each case says. */
+describe("a verdict isn't taken to stand on what can't be read to its end:", () => {
+  const LINK = '{ "name": "root", "devDependencies": { "lib": "workspace:*", "vitest": "1" } }';
+  const PACKAGE = '{ "name": "root", "devDependencies": { "vitest": "1", "globby": "1" } }';
+  const read = 'import { readFile, readdir } from "node:fs/promises";\n';
+  it.each<[string, string, Files?]>([
+    ["an import of a name put together", 'export const a = (n: string) => import("./" + n);'],
+    ["one built in a text", `export const a = (n: string) => import(\`./${put("n")}.ts\`);`],
+    [
+      "one hidden in a text that is built",
+      `export const a = (n: string) => \`${put("await import(n)")}\`;`,
+    ],
+    ["a require by a built name", 'export const a = require("./" + process.argv[2]);'],
+    ["a require by another name", 'const load = require;\nexport const a = load("./" + 1);'],
+    [
+      "a module's address by a built name",
+      "export const a = (n: string) => import.meta.resolve(n);",
+    ],
+    ["an address by a built name", "export const a = (n: string) => new URL(n, import.meta.url);"],
+    ["a folder read by a built name", `${read}export const a = (n: string) => readdir(n);`],
+    ["a file read by a built name", `${read}export const a = (n: string) => readFile(n + ".ts");`],
+    ["what reads files, handed on", `${read}export const a = [readFile];`],
+    ["Node's files by a name for them all", 'import * as fs from "fs";\nexport const a = fs;'],
+    ["Node's files, imported as it runs", 'export const a = await import("node:fs");'],
+    ["Node's files, passed on", 'export * from "node:fs";'],
+    ["a program", 'import { execFile } from "node:child_process";\nexport const a = execFile;'],
+    ["a way to require", 'import { createRequire } from "node:module";\nexport const a = 1;'],
+    ["code run from a text", "export const a = eval;"],
+    ["a module of Node's, asked of the process", "export const a = process.getBuiltinModule;"],
+    ["a package that may open files", uses("globby"), { "package.json": PACKAGE }],
+    ["a package nobody declares", uses("vitest")],
+    ["a package of the repo's own", uses("lib"), { "package.json": LINK, "src/lib.ts": A }],
+    ["the repo by its own name", uses("root/src/c.ts"), { "package.json": PACKAGE }],
+    [
+      "a name that settings may point at a file",
+      uses("vitest"),
+      { "package.json": PACKAGE, "tsconfig.json": '{ "paths": { "vitest": ["./src/a.ts"] } }' },
+    ],
+    [
+      "a package kept in the repo",
+      uses("vitest"),
+      { "package.json": PACKAGE, "lib/node_modules/vitest/index.js": A },
+    ],
+    ["a name of the package's own", uses("#a")],
+    ["a file that isn't there", uses("./gone.ts")],
+    ["a file outside the repo", uses("../../c.ts")],
+    ["a file by its place on the disk", uses("/src/c.ts")],
+    ["a mock of a built name", 'import { vi } from "vitest";\nvi.mock(process.argv[2] ?? "");'],
+    ["an order to TypeScript", `/// <reference path="./a.ts" />\n${A}`],
+    ["an order to the test runner", `// @vitest-environment ./src/a.ts\n${A}`],
+    ["types that are everyone's", "declare global { var a: number }\nexport {};"],
+    ["names that are everyone's", "const a = 1;"],
+    ["a sign that is no code", `export const a = <p>it's</p>;`],
+    ["a text that never ends", 'export const a = "one;'],
+  ])("%s", async (_, text, had = {}) => {
+    const said = await since(had, { "src/b.ts": `${text}\n` }, { "src/a.ts": A });
+    expect(said).toBe("other changes, and iStack can't tell what src/b.ts uses");
+  });
+
+  it.each<[string, Files, Files, Files, string]>([
+    [
+      "a script in a language with tags",
+      {},
+      { "src/b.tsx": A },
+      { "src/a.ts": A },
+      "can't tell what src/b.tsx uses",
+    ],
+    [
+      "a program that names another as it runs",
+      { "tools/go.sh": "echo 1\n" },
+      { "tools/all.sh": 'bash "$1.sh"\n' },
+      { "tools/go.sh": "echo 2\n" },
+      "can't tell what tools/all.sh uses",
+    ],
+    [
+      "a style",
+      { "src/a.css": "a {}\n" },
+      { "src/b.ts": A },
+      { "src/a.css": "b {}\n" },
+      "src/a.css uses",
+    ],
+    [
+      "a list of packages that is written as a text",
+      {},
+      { "src/b.ts": A },
+      { "tools/requirements-dev.txt": "a\n" },
+      "what tools/requirements-dev.txt uses",
+    ],
+    [
+      "the loss of one",
+      { "src/a.sql": "a\n" },
+      { "src/b.ts": A },
+      { "src/a.sql": null },
+      "what uses src/a.sql",
+    ],
+    [
+      "a script that a program nobody changed starts",
+      { "src/a.ts": A, "tools/go.sh": "node src/a.ts\n" },
+      { "src/b.ts": A },
+      { "src/a.ts": A2 },
+      "can't tell what uses src/a.ts",
+    ],
+  ])("%s", async (_, had, mine, gained, said) => {
+    expect(await since(had, mine, gained)).toContain(said);
+  });
+
+  it("a link on the way", async () => {
+    await commit({ "src/a.ts": A, "src/c.ts": A });
+    await symlink("a.ts", join(dir, "src/mid.ts"));
+    await commit({});
+    git("checkout", "-q", "-b", "work");
+    const head = await commit({ "src/b.ts": uses("./mid.ts") });
+    git("checkout", "-q", "main");
+    await commit({ "src/a.ts": A2 });
+    expect((await ask(head)).moved).toContain("can't tell what src/mid.ts uses");
+  });
+});
+
+describe("a verdict no longer stands on a file it uses", () => {
+  /** What the change to `src/b.ts` says, and the file `main` changed. */
+  it.each<[string, string, string]>([
+    ["by the folder above", uses(".."), "index.ts"],
+    ["by its own folder", uses("."), "src/index.ts"],
+    ["by a name with a space", uses("./my a.ts"), "src/my a.ts"],
+    ["by a name with a plus", uses("./a+b.ts"), "src/a+b.ts"],
+    ["by a name with an accent, written another way", uses("./e\u0301.ts"), "src/\u00e9.ts"],
+    ["by a name in signs for its letters", uses("./\\x61.ts"), "src/a.ts"],
+    [
+      "by a name written as an address",
+      'export const b = new URL("./my%20a.md", import.meta.url);\n',
+      "src/my a.md",
+    ],
+    [
+      "after a comment that ends on its line",
+      ` */ ${uses("./a.ts")}`.replace(/^/, "/*\n"),
+      "src/a.ts",
+    ],
+    ["in a line of others", `export const c = 1; ${uses("./a.ts")}`, "src/a.ts"],
+    [
+      "by an import as it runs",
+      `export const b = \`${put('await import("./a.ts")')}\`;\n`,
+      "src/a.ts",
+    ],
+    [
+      "by its types, with only those imported",
+      'import type { a } from "./a.js";\nexport type B = a;\n',
+      "src/a.ts",
+    ],
+    ["by the folder it is in", 'export const b = list("src/lib/deep");\n', "src/lib/deep/a.ts"],
+    ["by a pattern", 'export const b = list("src/lib/**/*.ts");\n', "src/lib/deep/a.ts"],
+    [
+      "by a name begun with its folder",
+      `export const b = (n: string) => list(\`src/lib/${put("n")}.ts\`);\n`,
+      "src/lib/a.ts",
+    ],
+    [
+      "by a read in full",
+      'import { readFileSync } from "node:fs";\nexport const b = readFileSync("src/a.md");\n',
+      "src/a.md",
+    ],
+  ])("%s", async (_, text, file) => {
+    // One of no other name beside it, so what is there but not used says nothing.
+    const said = await since({ [file]: A }, { "src/b.ts": text }, { [file]: A2 });
+    expect(said).toBe(
+      file.includes("/")
+        ? `changes to ${file}, which src/b.ts here uses`
+        : `changes to ${file}, which reaches everything`,
+    );
+  });
+
+  it("whose types alone are beside it, which are everyone's", async () => {
+    const had = { "src/a.js": "export const a = 1;\n", "src/a.d.ts": "export const a: 1;\n" };
+    const said = await since(had, { "src/b.ts": A }, { "src/a.d.ts": "export const a: 2;\n" });
+    expect(said).toBe("changes to src/a.d.ts, which reaches everything");
+  });
+
+  it("which a file nobody changed names, when it is a text", async () => {
+    const had = { "docs/a.md": "one\n", "src/c.ts": 'export const c = "docs/a.md";\n' };
+    const said = await since(had, { "src/b.ts": A }, { "docs/a.md": "two\n" });
+    expect(said).toBe("changes to docs/a.md, which src/c.ts uses");
   });
 });
 
 describe("a verdict still stands when main gained", () => {
+  const PACKAGE = '{ "name": "root", "devDependencies": { "vitest": "1", "globby": "1" } }';
+  const READ_WHOLE = [
+    'import { expect, vi } from "vitest";',
+    'import type { Options } from "globby";',
+    'import { readFileSync } from "node:fs";',
+    'import { join } from "node:path";',
+    'import { a } from "./c.js";',
+    'vi.mock("./c.ts", () => ({ a: 2 }));',
+    'const page = (path: string) => new URL(path, "https://example.com");',
+    `export const b = (o: Options) => [join(\`${put("a")}\`, "x"), o, page, expect, /["']/.test("")];`,
+    'export const text = [readFileSync("src/c.md"), readFileSync(new URL("./c.md", import.meta.url))];',
+    'export const later = async () => (await import("./c")).a;',
+    "",
+  ].join("\n");
   it.each<[string, Files, Files, Files]>([
+    [
+      "a file nothing here uses, of which every import, address and read is in full",
+      { "package.json": PACKAGE, "src/a.ts": A, "src/c.ts": A, "src/c.md": "c\n" },
+      { "src/b.ts": READ_WHOLE },
+      { "src/a.ts": A2 },
+    ],
+    ["a text nobody names", { "notes/x.md": "1\n" }, { "src/b.ts": A }, { "notes/x.md": "2\n" }],
+    ["a plain text at the top", {}, { "docs/a.md": "1\n" }, { "others.txt": "2\n" }],
     ["a file nothing here uses", { "src/a.ts": A }, { "src/b.ts": A }, { "src/a.ts": A2 }],
     [
       "code while it changed only text, though that names it",
@@ -225,7 +442,7 @@ describe("a verdict still stands when main gained", () => {
       { "src/a.ts": A2 },
     ],
   ])("%s", async (_, had, mine, gained) => {
-    expect(await after(had, mine, gained)).toBeNull();
+    expect(await since(had, mine, gained)).toBeNull();
   });
 
   it("nothing: no git is asked", async () => {
@@ -233,7 +450,7 @@ describe("a verdict still stands when main gained", () => {
     git("checkout", "-q", "-b", "work");
     const head = await commit({ "a.ts": A2 });
     const tip = git("rev-parse", "main");
-    expect(await ask(head)).toEqual({ tip, moved: null, gained: 0 });
+    expect(await ask(head)).toEqual({ tip, moved: null, gained: 0, takenBack: false });
     await expect(rm(`${dir}-mirrors`, { recursive: true })).rejects.toThrow(/ENOENT/);
   });
 });
@@ -264,9 +481,45 @@ it("is judged by what main gained since the change last had it, and by its newes
   expect(await ask(head)).toMatchObject({ moved: null, gained: 0 });
   git("checkout", "-q", "main");
   const tip = await commit({ "src/c.ts": A2 });
-  expect(await ask(head)).toEqual({ tip, moved: null, gained: 1 });
+  expect(await ask(head)).toEqual({ tip, moved: null, gained: 1, takenBack: false });
   await commit({ "src/a.ts": A });
   expect((await ask(head)).moved).toMatch(/^changes to src\/a\.ts/);
+});
+
+describe("a branch that was taken back", () => {
+  /** `main` at its first commit and its second, and a change made on the second. */
+  async function built() {
+    const first = await commit({ "src/a.ts": A });
+    const second = await commit({ "src/a.ts": A2 });
+    git("checkout", "-q", "-b", "work");
+    const head = await commit({ "src/b.ts": A });
+    git("checkout", "-q", "main");
+    git("reset", "-q", "--hard", first);
+    return { first, second, head };
+  }
+
+  it("lacks what the change was checked with, though GitHub says it is behind it in nothing", async () => {
+    const { first, second, head } = await built();
+    expect(await ask(head, github, [{ head, tip: second }])).toMatchObject({ takenBack: true });
+    expect(await ask(head, github, [{ head, tip: first }])).toMatchObject({ takenBack: false });
+  });
+
+  it("still lacks what a change brought up to date since has from before", async () => {
+    const { second, head } = await built();
+    await commit({ "src/c.ts": A });
+    git("checkout", "-q", "work");
+    git("merge", "-q", "--no-edit", "main");
+    const now = git("rev-parse", "HEAD");
+    expect(await ask(now, github, [{ head, tip: second }])).toMatchObject({ takenBack: true });
+  });
+
+  it("is no matter to a change that has none of what was dropped", async () => {
+    const { first, second } = await built();
+    git("checkout", "-q", "-b", "clean", first);
+    const head = await commit({ "src/d.ts": A });
+    const seen = [{ head: "e".repeat(40), tip: second }];
+    expect(await ask(head, github, seen)).toMatchObject({ takenBack: false });
+  });
 });
 
 it("never says it stands when it can't be told: no common past, or no answer", async () => {

@@ -511,7 +511,7 @@ export const savedRef = ({ number, attempt }: TicketKey & { attempt: number }) =
 /** The tag an earlier try's saved work has in a run's clone. */
 export const SAVED_TAG = "saved-work";
 
-/** Who the commits the engine makes itself are by: a run's uncommitted work, and an undo. */
+/** Who the commits the engine makes itself are by: a run's uncommitted work, its skill edit, and an undo. */
 export const SAVER = Object.fromEntries(
   ["AUTHOR", "COMMITTER"].flatMap((who) => [
     [`GIT_${who}_NAME`, "iStack"],

@@ -25,6 +25,7 @@ import {
   prFiles,
   saidFiles,
   scriptsOf,
+  skillEditFile,
   toolEnv,
 } from "./claude-worker.ts";
 import {
@@ -482,6 +483,7 @@ class CloudRun extends ClaudeRun {
       [saidFiles(attempt.log).problem, result.ticketProblem],
       [saidFiles(attempt.log).drafts, result.drafts],
       [saidFiles(attempt.log).taste, result.taste],
+      [skillEditFile(attempt.log), result.skill],
       [lookFile(attempt.log), result.looked],
       [planFile(attempt.log), result.plan],
       [decisionsFile(attempt.log), result.decisions],

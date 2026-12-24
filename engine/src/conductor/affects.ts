@@ -1,8 +1,11 @@
 // Whether what the default branch gained could affect a change, by plain rules over git's own objects and
-// no model: they changed the same file, one side changed a file that reaches everything, or a file one
-// side changed uses one the other changed, directly or through others. What these rules can't read counts
-// as affecting it. See docs/architecture.md, "Checked against the newest code".
+// no model. It couldn't only when that is shown: no way leads from a file one side changed to one the other
+// changed, and every way there is could be read to its end (affects-code.ts). All else counts as affecting
+// it, so what these rules don't know costs a check and never lets one go. See docs/architecture.md,
+// "Checked against the newest code".
 import { plain } from "../review/plain.ts";
+import { readScript, type Script } from "./affects-code.ts";
+import { fold, namesOf, Places, SCRIPT, SETS_NAMES } from "./affects-places.ts";
 
 /** A file as git lists it: `status` is git's letter, with a rename as a removed and an added file. */
 export interface Touched {
@@ -17,17 +20,18 @@ export interface Side {
   touched: Touched[];
   /** Every file it has. */
   files: string[];
-  /** The text of files it has; null for one that can't be read as text. */
+  /** The text of files it has; null for one that isn't plain text. */
   read: (paths: string[]) => Promise<Map<string, string | null>>;
 }
 
-/** Text for people, pictures and fonts: they use no other file, though code may use them. */
+/**
+ * Text for people, pictures and fonts: they use no other file, though code may use them. The texts that tools
+ * look for by those names are settings.
+ */
 const INERT =
-  /\.(?:md|txt|png|jpe?g|gif|webp|avif|bmp|ico|icns|svg|pdf|log|woff2?|ttf|otf|eot|mp[34]|webm)$/i;
-const SCRIPT = /\.(?:[cm]?[jt]sx?|vue|svelte|astro)$/i;
-/** Languages that name the files they use in full. */
-const NAMES_IN_FULL =
-  /(?:^|\/)\.[^./]+$|\.(?:sh|bash|zsh|css|scss|less|html?|jsonc?|jsonl|ya?ml|toml|xml|plist|sql|graphql|csv)$/i;
+  /^(?!.*(?:CMakeLists|requirements|constraints)[^/]*\.txt$).*\.(?:md|txt|png|jpe?g|gif|webp|avif|bmp|ico|icns|woff2?|ttf|otf|eot)$/i;
+/** Beyond this many files a look through all of them would take too long. */
+const MOST_LOOKED = 20_000;
 
 /** Settings, packages and CI: what they change is felt in every file. */
 const REACHES_ALL = [
@@ -35,6 +39,7 @@ const REACHES_ALL = [
   /(?:^|\/)(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?)$/i,
   /(?:^|\/)(?:[tj]sconfig[^/]*\.json|[^/]+\.config\.[^/]+|\.npmrc|\.node-version|\.nvmrc|\.tool-versions|\.env[^/]*)$/i,
   /^(?:\.github|\.circleci|\.husky|ci)\//i,
+  /\.d\.(?:\w+\.)?[cm]?ts$/i, // its types may be everyone's
 ];
 /** What tests share. A new one changes no test that doesn't name it, but for those run unnamed. */
 const TEST_HELPERS =
@@ -47,98 +52,9 @@ const reachesAll = ({ path, status }: Touched): boolean =>
     RUN_UNNAMED.test(path) ||
     (status !== "A" && TEST_HELPERS.test(path)));
 
-/** Whether nobody here can say what a changed file uses. */
-const unreadable = ({ path, odd }: Touched): boolean =>
-  odd || !(INERT.test(path) || SCRIPT.test(path) || NAMES_IN_FULL.test(path));
-
-const fold = (name: string) => name.normalize("NFC").toLowerCase();
-const lastPart = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-/** A script's name in full, one for all the ways its ending may be written: `./a.js` may be `a.ts`. */
-const inFull = (name: string) => fold(name).replace(/\.[cm]?[jt]sx?$/, ".js");
-
-/** What a file may be called where it is used: by its name, and in a path without its ending. */
-function calledBy(path: string): string[] {
-  const folders = path.split("/").slice(0, -1);
-  const name = lastPart(path);
-  const short = fold(name).replace(/(?:\.d)?\.[^.]+$/, "");
-  // A folder's own name stands for its index, and for its package.
-  const whole = /^(?:index|main|mod)$/.test(short) || name === "package.json";
-  return [inFull(name), ...[short, ...(whole ? folders.map(fold) : [])].map((one) => `/${one}`)];
-}
-
-/** Lines that are only a comment, in which code is often named and never used. */
-const COMMENTS = /^[ \t]*(?:\/\/|\*[ /]|\*$|\/\*(?!.*\*\/[ \t]*\S)).*$/gm;
-const HASH_COMMENTS = /^[ \t]*#(?!!).*$/gm;
-const uncommented = (path: string, text: string) => {
-  if (SCRIPT.test(path)) return text.replace(COMMENTS, "");
-  return /\.(?:sh|bash|zsh|ya?ml|toml)$/i.test(path) ? text.replace(HASH_COMMENTS, "") : text;
-};
-
-/** Every name in a text that could be a file's, as `calledBy` writes them. */
-function namesIn(text: string): Set<string> {
-  const names = new Set<string>();
-  for (const [word] of text.matchAll(/[\w.@$[\]-]*[\w\])-]\.\w+/g)) names.add(inFull(word));
-  for (const [, quoted = ""] of text.matchAll(/["'`]([^"'`\s]*\/[^"'`\s]*)["'`]/g))
-    names.add(`/${fold(lastPart(quoted.replace(/\/+$/, "")))}`);
-  return names;
-}
-
-/** Whether a script loads a file whose name is only known as it runs. */
-const LOADS_UNNAMED =
-  /\b(?:import|require)\s{0,9}\(\s{0,99}(?:[^\s"'`)]|`[^`]{0,500}\$\{)|\bimport\.meta\.glob\b/;
-
-/** The names a file may be used by, each with the files it stands for. */
-function callable(paths: Iterable<string>): Map<string, string[]> {
-  const called = new Map<string, string[]>();
-  for (const path of paths)
-    for (const name of calledBy(path)) called.set(name, [...(called.get(name) ?? []), path]);
-  return called;
-}
-
-/** What a file uses, by the names in its text; null when that can't be told. */
-function usedBy(path: string, text: string | null, called: Map<string, string[]>): string[] | null {
-  if (text === null || !(SCRIPT.test(path) || NAMES_IN_FULL.test(path))) return null;
-  const code = uncommented(path, text);
-  if (SCRIPT.test(path) && LOADS_UNNAMED.test(code)) return null;
-  return [...namesIn(code)].flatMap((name) => called.get(name) ?? []);
-}
-
-/** A changed file (`user`), and what it uses that the other side changed: null when it can't be told. */
-interface Use {
-  user: string;
-  used: string | null;
-}
-
-/** The first use of one of `others` by one of `from`, directly or through files nobody changed; or null. */
-async function uses(
-  { files, read }: Side,
-  from: string[],
-  others: Set<string>,
-): Promise<Use | null> {
-  const called = callable(new Set([...files, ...others]));
-  /** Every file reached, with the changed one it was reached from. */
-  const reached = new Map(from.map((path) => [path, path]));
-  /** Looks into one file: the use it shows, or null after adding what it uses to what is reached. */
-  const look = (path: string, text: string | null): Use | null => {
-    const found = usedBy(path, text, called);
-    if (!found) return { user: path, used: null };
-    const user = reached.get(path) as string;
-    const used = found.find((one) => others.has(one));
-    for (const one of found) if (!reached.has(one)) reached.set(one, user);
-    return used === undefined ? null : { user, used };
-  };
-  for (let done = 0; done < reached.size; ) {
-    const wave = [...reached.keys()].slice(done);
-    done += wave.length;
-    for (const [path, text] of await read(wave.filter((one) => !INERT.test(one)))) {
-      const use = look(path, text);
-      if (use) return use;
-    }
-  }
-  return null;
-}
-
 const named = (path: string) => plain(path, 120);
+const uses = (path: string) => `other changes, and iStack can't tell what ${named(path)} uses`;
+const usedBy = (path: string) => `other changes, and iStack can't tell what uses ${named(path)}`;
 const pathsOf = ({ touched }: Side) => touched.map(({ path }) => path);
 /** What a side changed and still has: a removed file uses nothing, and who still names it shows from there. */
 const left = ({ touched }: Side) =>
@@ -154,26 +70,125 @@ function byName(mine: Side, gained: Side): string | null {
   const own = mine.touched.find(reachesAll);
   if (own)
     return `other changes, and this one changes ${named(own.path)}, which reaches everything`;
-  const odd = [...mine.touched, ...gained.touched].find(unreadable);
-  return odd ? cantTell(odd.path) : null;
+  const odd = [...mine.touched, ...gained.touched].find((one) => one.odd);
+  return odd ? uses(odd.path) : null;
 }
 
-const cantTell = (path: string) => `other changes, and iStack can't tell what ${named(path)} uses`;
+const isScript = (path: string) => SCRIPT.test(path);
+/** Lines that are only a comment, in a language that marks them so. */
+const HASHED = /\.(?:sh|bash|zsh|ya?ml|toml)$/i;
+const uncommented = (path: string, text: string) =>
+  HASHED.test(path) ? text.replace(/^[ \t]*#(?!!).*$/gm, "") : text;
 
-/** Why what is in the files says so: one side uses what the other changed. */
+/** What the texts of a file say, which may name others. */
+const wordsOf = (path: string, text: string): string[] =>
+  isScript(path) ? readScript(path, text).names : [uncommented(path, text)];
+
+/** A look from the files one side changed along all they use, in its own version of the repo. */
+class Way {
+  readonly #side: Side;
+  readonly #others: Set<string>;
+  readonly #places: Places;
+  /** Every file reached, with the changed one it was reached from. */
+  readonly #reached: Map<string, string>;
+  /** A use of one the other side changed, and a file nobody can tell the uses of. */
+  found: { user: string; used: string } | null = null;
+  unknown: string | null = null;
+
+  constructor(side: Side, others: string[], places: Places) {
+    this.#side = side;
+    this.#others = new Set(others);
+    this.#places = places;
+    this.#reached = new Map(left(side).map((path) => [path, path]));
+  }
+
+  async walk(): Promise<this> {
+    for (let done = 0; done < this.#reached.size && !this.found; ) {
+      const wave = [...this.#reached.keys()].slice(done);
+      done += wave.length;
+      const texts = await this.#side.read(wave.filter((one) => !INERT.test(one)));
+      for (const [path, text] of texts) this.#look(path, text);
+    }
+    return this;
+  }
+
+  #look(path: string, text: string | null): void {
+    const used = text === null ? null : this.#usedBy(path, text);
+    if (!used?.sure) this.unknown ??= path;
+    for (const one of used?.files ?? []) {
+      const user = this.#reached.get(path) as string;
+      if (this.#others.has(one)) this.found ??= { user, used: one };
+      if (!this.#reached.has(one)) this.#reached.set(one, user);
+    }
+  }
+
+  #usedBy(path: string, text: string): { files: string[]; sure: boolean } {
+    const byText = (words: string[]) => words.flatMap((one) => this.#places.named(one));
+    if (!isScript(path)) return { files: byText(wordsOf(path, text)), sure: false };
+    const { sure, loads, names, ambient }: Script = readScript(path, text);
+    const asked = loads.map((one) => this.#places.asked(one, path));
+    const isRead = sure && !asked.includes(null) && !(ambient && this.#reached.get(path) === path);
+    return { files: [...asked.flatMap((one) => one ?? []), ...byText(names)], sure: isRead };
+  }
+}
+
+/** Which file of either side, other than those they changed, names one of `paths`, and which one it names. */
+async function namer(
+  { files, read }: Side,
+  paths: string[],
+  { among, filesOnly = false }: { among: (path: string) => boolean; filesOnly?: boolean },
+): Promise<{ user: string; used: string } | null> {
+  if (!paths.length) return null;
+  const places = new Places(paths);
+  for (const [user, text] of await read(files.filter((path) => !INERT.test(path) && among(path)))) {
+    for (const word of text === null ? [] : wordsOf(user, text)) {
+      const [used] = places.named(word, filesOnly);
+      if (used !== undefined) return { user, used };
+    }
+  }
+  return null;
+}
+
+/** Why what is in the files says so: one side uses what the other changed, or nobody can tell. */
 async function byUse(mine: Side, gained: Side): Promise<string | null> {
-  const ours = await uses(mine, left(mine), new Set(pathsOf(gained)));
-  if (ours?.used) return `changes to ${named(ours.used)}, which ${named(ours.user)} here uses`;
-  const theirs = ours ?? (await uses(gained, left(gained), new Set(pathsOf(mine))));
-  if (!theirs) return null;
-  return theirs.used === null
-    ? cantTell(theirs.user)
-    : `changes to ${named(theirs.user)}, which uses ${named(theirs.used)}`;
+  const all = new Set([...mine.files, ...gained.files, ...pathsOf(mine), ...pathsOf(gained)]);
+  if (all.size > MOST_LOOKED)
+    return "other changes, and the repo is too big for iStack to look through";
+  const settings = await mine.read(mine.files.filter((path) => SETS_NAMES.test(path)));
+  const names = namesOf(settings);
+  // A package kept in the repo is a file of it like any other.
+  names.renamed ||= [...all].some((path) => /(?:^|\/)node_modules\//.test(path));
+  const places = new Places(all, names);
+  const ours = await new Way(mine, pathsOf(gained), places).walk();
+  if (ours.found)
+    return `changes to ${named(ours.found.used)}, which ${named(ours.found.user)} here uses`;
+  const theirs = await new Way(gained, pathsOf(mine), places).walk();
+  if (theirs.found)
+    return `changes to ${named(theirs.found.user)}, which uses ${named(theirs.found.used)}`;
+  const unknown = ours.unknown ?? theirs.unknown;
+  return unknown === null ? await byOthers(mine, gained) : uses(unknown);
+}
+
+/** Why a file that neither side changed says so: it names a text, a picture or a script that one of them did. */
+async function byOthers(mine: Side, gained: Side): Promise<string | null> {
+  const changed = [...pathsOf(gained), ...pathsOf(mine)];
+  const texts = changed.filter((path) => INERT.test(path));
+  const kinds = changed.filter((path) => !INERT.test(path));
+  const other = kinds.find((path) => !isScript(path)); // one that was taken away: the rest is known by now
+  if (other) return usedBy(other);
+  for (const side of [mine, gained]) {
+    const text = await namer(side, texts, { among: () => true });
+    if (text) return `changes to ${named(text.used)}, which ${named(text.user)} uses`;
+    const among = (path: string) => !isScript(path) || SETS_NAMES.test(path);
+    const run = await namer(side, kinds, { among, filesOnly: true });
+    if (run) return usedBy(run.used);
+  }
+  return null;
 }
 
 /**
  * Why what the default branch gained could affect the change, in words that go on from "it gained "; null
- * when it couldn't. Not looked for: a file neither changed that uses one from each side.
+ * when it couldn't. Not looked for: a script neither changed that uses one from each side.
  */
 export async function affects(mine: Side, gained: Side): Promise<string | null> {
   if (!mine.touched.length || !gained.touched.length) return null;

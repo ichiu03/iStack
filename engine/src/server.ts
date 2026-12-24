@@ -47,6 +47,7 @@ import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { liveReads } from "./conductor/live-reads.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
 import { readPage } from "./conductor/page.ts";
+import { plantedSetting } from "./conductor/planted.ts";
 import { noteHead } from "./conductor/pr-waits.ts";
 import { evidence, settlePr } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
@@ -80,6 +81,7 @@ import {
   writeDailyLimit,
   writeLook,
   writeNames,
+  writePlanted,
   writeVoice,
 } from "./settings.ts";
 import { finishedPage } from "./try/finished.ts";
@@ -294,14 +296,16 @@ const dailyLimit = (store: TicketStore, options: EngineOptions) =>
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const { ticketsFile, repo, tries } = options;
   await withStore(ticketsFile, async (store) => {
-    const [board, daily_limit, auto] = await Promise.all([
+    const [board, daily_limit, planted, auto] = await Promise.all([
       readPage(catchUpSource(options)),
       dailyLimit(store, options).catch(() => undefined),
+      plantedSetting(store, repo, options.settingsFile).catch(() => undefined),
       readAutoMerge(options.settingsFile),
     ]);
     const more = {
       ...mainView(store, repo, clock(options), auto === "on"),
       ...(daily_limit && { daily_limit }),
+      ...(planted && { planted }),
       ...(tries?.state && { trying: tries.state }),
     };
     send(res, 200, { ...board, ...more } satisfies Board);
@@ -581,6 +585,23 @@ const getDailyLimit: Handler = (_req, res, options) =>
     send(res, 200, await dailyLimit(store, options));
   });
 
+const getPlanted: Handler = (_req, res, { ticketsFile, repo, settingsFile }) =>
+  withStore(ticketsFile, async (store) => {
+    send(res, 200, await plantedSetting(store, repo, settingsFile));
+  });
+
+const postPlantedSeen: Handler = async (req, res, options) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  const { id } = body;
+  if (!Number.isInteger(id)) return send(res, 400, { error: "id must be a miss's id" });
+  await withStore(options.ticketsFile, async (store) => {
+    const known = store.seePlant(options.repo, id as number, clock(options).toISOString());
+    if (!known) return send(res, 404, { error: "there is no such miss" });
+    send(res, 200, await plantedSetting(store, options.repo, options.settingsFile));
+  });
+};
+
 const postCatchUp: Handler = async (req, res, options) => {
   const body = await readJson(req, res);
   if (!body) return;
@@ -705,6 +726,12 @@ const HANDLERS: Record<string, Handler> = {
     "save that setting",
     putOneOf("daily_limit", ["on", "off"], writeDailyLimit, getDailyLimit),
   ),
+  [`GET ${ROUTES.planted}`]: plainly("read that setting", getPlanted),
+  [`PUT ${ROUTES.planted}`]: plainly(
+    "save that setting",
+    putOneOf("planted", ["on", "off"], writePlanted, getPlanted),
+  ),
+  [`POST ${ROUTES.plantedSeen}`]: plainly("mark that as seen", postPlantedSeen),
   [`GET ${ROUTES.catchUp}`]: plainly("read its last report", getCatchUp),
   [`POST ${ROUTES.catchUp}`]: plainly("make a report", postCatchUp),
   [`POST ${ROUTES.catchUpSeen}`]: plainly("mark that report as seen", postCatchUpSeen),

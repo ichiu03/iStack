@@ -45,6 +45,34 @@ export interface CloudSetting {
   at_once: number;
 }
 
+/** A change that was wrong on purpose, which the final check passed (conductor/planted.ts). */
+export interface PlantedMiss {
+  id: number;
+  /** What the change was called. */
+  title: string;
+  /** The way it was wrong ("it hides an error"), and what was wrong, in a sentence. */
+  how: string;
+  wrong: string;
+  /** What the check said of it. */
+  said: string;
+  /** When (ISO). */
+  at: string;
+}
+
+/**
+ * Whether the final check is now and then given a change that is wrong on purpose, to see if it is
+ * caught. On unless a valid `off` is saved. It is never on GitHub, and nothing can merge it.
+ */
+export interface PlantedSetting {
+  planted: Voice;
+  /** One for about this many changes checked: `planted_every` in the settings file. */
+  every: number;
+  /** What the last ones came to: `held` was passed to the user, and `unknown` never got that far. */
+  last: { caught: number; held: number; missed: number; unknown: number };
+  /** Those that passed, until the user has seen them. */
+  missed: PlantedMiss[];
+}
+
 /** Whether the engine merges by itself a PR that passed everything. Off when nothing valid is saved. */
 export interface AutoMergeSetting {
   auto_merge: Voice;
@@ -933,6 +961,8 @@ export interface Board {
   trying?: TryState;
   /** As GET dailyLimit; left out while it can't be read. */
   daily_limit?: DailyLimitSetting;
+  /** As GET planted; left out while it can't be read. */
+  planted?: PlantedSetting;
   /** The tickets with a saved conversation that iStack should have deleted and couldn't; else left out. */
   left_conversations?: number[];
 }
@@ -1139,6 +1169,8 @@ export interface CatchUp {
   /** Its review or CI sent its PR back for fixes. */
   sent_back: CatchUpSetback[];
   working: CatchUpWorking[];
+  /** What the final check passed in that period though it was wrong on purpose; left out for none. */
+  planted_missed?: PlantedMiss[];
   /** The rough versions and measurements that ended in the period, unheard of; left out for none. */
   rough?: CatchUpRough[];
   spent: CatchUpSpent;
@@ -1439,6 +1471,9 @@ export interface RoughView {
  * - GET dailyLimit: DailyLimitSetting. PUT dailyLimit {daily_limit: "on" | "off"}: DailyLimitSetting.
  *   Off, what today has cost holds nothing up; each ticket's own budget still does. What waits at the
  *   limit starts by itself once it is off
+ * - GET planted: PlantedSetting. PUT planted {planted: "on" | "off"}: PlantedSetting. Off, one that is
+ *   running is stopped at the engine's next look. POST plantedSeen {id}: PlantedSetting. The user has seen
+ *   that miss; 404 for an unknown one
  * - GET catchUp: CatchUpAnswer, the last report made, also after a restart, and whether it is
  *   `behind`. POST catchUp {reason?}: CatchUpAnswer. Makes one, `requested` unless `session_end`, which waits less long for GitHub.
  *   As a session ends, one the user hasn't seen stays, and is answered, if nothing happened since.
@@ -1560,6 +1595,8 @@ export const ROUTES = {
   autoMerge: "/settings/auto-merge",
   cloud: "/settings/cloud",
   dailyLimit: "/settings/daily-limit",
+  planted: "/settings/planted",
+  plantedSeen: "/settings/planted/seen",
   catchUp: "/catch-up",
   catchUpSeen: "/catch-up/seen",
   names: "/settings/names",

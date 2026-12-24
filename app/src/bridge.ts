@@ -17,6 +17,7 @@ import type {
   Look,
   LookSetting,
   NamesSetting,
+  PlantedSetting,
   ReportWindow,
   Results,
   ReviewsState,
@@ -57,6 +58,10 @@ export interface IstackBridge extends AlfredBridge {
   setCloud(on: Voice): Promise<CloudSetting>;
   /** The board has the setting itself. */
   setDailyLimit(on: Voice): Promise<DailyLimitSetting>;
+  /** Whether the final check is tested now and then; the board has this too. */
+  setPlanted(on: Voice): Promise<PlantedSetting>;
+  /** The user has seen that the check passed mistake `id`. */
+  seePlanted(id: number): Promise<PlantedSetting>;
   /** The last report of what the user missed. */
   catchUp(): Promise<CatchUpAnswer>;
   /** Makes a new one, which can take half a minute. The one as the app quits is main's to ask for. */
@@ -134,6 +139,8 @@ export interface IstackBridge extends AlfredBridge {
 export type Channel =
   | "engine:connection"
   | "settings:get"
+  | "planted:set"
+  | "planted:seen"
   | "settings:voice"
   | "agents:get"
   | "agents:set"

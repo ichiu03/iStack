@@ -13,6 +13,8 @@ describe("the test-change guard on the rules agents work under", () => {
     "AGENTS.md",
     "engine/src/registry.ts",
     "engine/src/conductor/affects.ts",
+    "engine/src/conductor/affects-code.ts",
+    "engine/src/conductor/affects-places.ts",
     "engine/src/conductor/claude-worker.ts",
     "engine/src/conductor/cloud-job.ts",
     "engine/src/conductor/cloud-pack.ts",

@@ -10,6 +10,7 @@ import type {
   ResultNumbers,
   VoiceSetting,
 } from "../../../engine/src/api.ts";
+import { plantedToggle } from "./core-planted.ts";
 import type { State } from "./core-state.ts";
 import { namesView } from "./core-tags.ts";
 import type { Figure, Option, ResultsView, SettingsView } from "./view.ts";
@@ -114,14 +115,8 @@ function limitHint({ daily_limit, limit_usd, today_usd, held_usd, cost }: DailyL
   return `${today}${held}. ${COSTS[cost]}`;
 }
 
-function toggles({
-  voice,
-  autoMerge,
-  cloud,
-  agents,
-  saving,
-  board,
-}: State): SettingsView["toggles"] {
+function toggles(state: State): SettingsView["toggles"] {
+  const { voice, autoMerge, cloud, agents, saving, board } = state;
   const connected = new Set(board?.choices.map((choice) => choice.agent));
   const hint = (name: string, on: boolean) => {
     if (!on) return "Off: gets no work";
@@ -141,6 +136,7 @@ function toggles({
       ...{ id: "daily_limit", label: "Daily money limit", hint: limit ? limitHint(limit) : null },
       ...{ on: limit?.daily_limit !== "off", disabled: saving || !limit },
     },
+    ...plantedToggle(state),
     ...(cloud
       ? [
           {

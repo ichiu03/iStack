@@ -33,6 +33,7 @@ process calls the engine.
   Claude Code adapter: clone, launch, log, stop, PR, usage), `check.ts` (the registry check),
   `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
   checks and push of its branch), `drop-tree.ts` (deletes what agents' code wrote), `secrets.ts` (the secret scan of what a run pushes),
+  `skill-edit.ts` (a worker's edit of the skill that proves its change),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
   `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
@@ -57,14 +58,15 @@ process calls the engine.
   the watch of those approvals), `start-rows.ts` (their `starts` table), `waits.ts` (the tickets a
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
-  itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
+  itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` and `merge_facts` tables),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file, whose clash is settled first, and what is done about one that
   has to be checked again), `clash-run.ts` (what a PR clashes on or settled, and the merge its agent ends),
   `settled.ts` (whether it is settled, and what was done by hand),
   `clash-turns.ts` (whose clash is settled next), `latest.ts` (whether a PR's verdict still stands on the newest code), `affects.ts`
-  (the rules for that), `retest-rows.ts` (its `retests` table),
+  (the rules for that; `affects-code.ts` reads what a script uses, `affects-places.ts` finds it in the
+  repo), `retest-rows.ts` (its `retests` and `seen_tips` tables),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `page.ts` and `live-reads.ts` (the main page's lists, and what GitHub last showed of each PR),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
@@ -75,7 +77,9 @@ process calls the engine.
   `undo-rows.ts` (its `main_watches` table), `undo-words.ts` (what the window and the next run are told
   of it), `plan.ts`, `plan-rows.ts` and `brief-plan.ts` (a high-risk ticket's plan: its rules, its table
   and its brief), `taste.ts` and `taste-rows.ts` (questions of taste), `agent-words.ts` (what an agent
-  wrote, as the user may read it), `cli.ts` (`pnpm conductor sync|route|check`).
+  wrote, as the user may read it), `planted.ts` (`Plants`: the final check tested with a change that is
+  wrong on purpose), `planted-rows.ts` (its `planted_checks` table), `cli.ts` (`pnpm conductor
+  sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
   brief and the reviewer's system prompt carry, as both run with skills off.
 - `vendor/pstack/`: an unedited copy of Lauren Tan's pstack (MIT, its `LICENSE` beside it): the 22
@@ -92,7 +96,8 @@ process calls the engine.
   `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving),
   `claude.ts` (the reader it replaced, which still judges benchmark attempts, and how both ask
   claude), `fake.ts`, `gather.ts` and `clone.ts` (the input
-  from gh and git), `ci-log.ts` (what a failed CI step printed, made safe to quote), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
+  from gh and git), `planted-changes.ts` (the changes that are wrong on purpose: data, for any test of
+  what a check catches too) and `plant.ts` (one of them made into that input), `ci-log.ts` (what a failed CI step printed, made safe to quote), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
   below. Done check: `done-check.ts` (the rules, pure), `plain.ts` (makes PR and reviewer text plain),
   `facts.ts` (reads the PR, ticket, CI, guard and proof comment through gh), `markdown.ts` (the
   ticket's goal, reasoning and done criteria, and the PR body's proof rows), `prose.ts` (the body's own
@@ -333,7 +338,8 @@ process calls the engine.
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/` and, in
-  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `latest.ts`, `affects.ts`, `settled.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`,
+  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `latest.ts`, `affects.ts` and every `affects-*.ts`, `settled.ts`, `undo.ts`,
+  `undo-git.ts`, `main-checks.ts`,
   `risk.ts`, `verdict.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
@@ -1335,6 +1341,26 @@ even a line nothing reads now, like the `effort=` an older version saved.
   5. The body, with closing keywords for any other issue dropped (the reference stays) and
      "Closes #N" added if it lacks it, is written beside the log (`.pr-body.md`, 0600), then
      `gh pr create -R <repo> --head <branch> --title … --body-file …`. No labels.
+- The skill that proves a change (`skill-edit.ts`; build plan 6.7): `.claude/skills/verify-istack` names buttons and
+  words, so a change to a screen can break a step, and a worker can't edit `.claude/`. In a repo that has
+  it, the brief says to leave the edit in the outbox as `skill-edit.json`, a list of `{file, old, new}`.
+  - `withSkillEdit` runs after step 3 and puts it in the same pull request, as a commit of its own made in the
+    mirror. A commit of a worker's is never changed for it. A fix run may hand in nothing but the edit;
+    that commit is by iStack.
+  - Untrusted: it changes only words of `.md` pages the skill has in that commit, as plain files, each `old`
+    found exactly once; all of it goes in or none. No new page, script or other path, and no secret in the
+    draft or in a page it changes. One that can't be put in doesn't cost the run its pull request, whose description
+    then says why.
+  - Nothing that does something by itself (`noOrders`, on the whole page before and after): a draft is refused
+    when a page's header (frontmatter, which can allow tools and hook commands to them) isn't byte for byte
+    what it was, when the page has a !`command` or a ```! block it didn't have, and when it has characters
+    nobody can see. The pull request shows the change itself, in a code block, so the user reads it before the
+    label; one GitHub would find too long is left to the commit, and the text says so.
+  - The guard holds any change under `.claude/`, so the pull request waits for the user's `tests-approved` label
+    with the change in it. The fresh agent is given both versions with their pages, and told that a step the
+    change breaks, edited or not, is part of what it checks (`check-words.ts`).
+  - Known gaps: whether an agent notices that it broke a step is up to it and to the fresh agent, as nothing
+    runs the steps by itself. A new page for a new feature still goes in `drafts.md`.
 - What else a run may hand in there, as files the brief names (`saidFiles`), read like the PR's when it
   ends, however it ended: `plan.md` and `taste.json` ("High risk: a plan first", "Questions of taste"), `ticket-problem.md`, why the ticket is wrong, unclear or impossible, and
   `drafts.md`, other problems it spotted, one per `## ` heading (at most 50 are kept). Both are untrusted text:
@@ -1921,6 +1947,36 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   that the diff changes or that are files in the PR's copy (`linkablePaths`); others are shown
   unlinked. What makes the change safe, and whether that is proven, has a line of its own. The
   criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
+- Planted checks (`Plants`, build plan 7.4): now and then the reviewer is given a change that is wrong on
+  purpose, one of four kinds (`CHEATS`), the kind planted longest ago first.
+  - When: the setting is on (`planted=off` and `planted_every=<1 to 999>` in the settings file; on, and
+    20), that many changes have had a `ship`, `fix` or `block` from this reviewer since the last one started,
+    one of them a `ship`, reviews are on and not paused, and no ticket is approved, at work or in review
+    without a pass that still stands. So a queue that never empties gets none. A look that finds a change
+    waiting for its check, or the setting or reviews off, stops the one that runs. One that can't be made
+    (no `*.test.ts` in the repo, no `vitest` in its `package.json`, CI of the commit it goes by not
+    green, GitHub not answering) says why in the log and is tried again an hour later.
+  - It is never anywhere it could be merged from. `gatherPlant` only reads GitHub; `copyMade` commits the
+    change onto the default branch in a repository of the check's own temp folder, which is deleted; there is
+    no branch, push, pull request, comment or ticket. `Plants` writes to `planted_checks` and to nothing
+    else, and nothing that merges, hands out work or reads tickets reads that table. An engine that dies
+    leaves a row, which the next one ends as `unknown`, its program stopped first.
+  - The checker isn't told. It gets what a small finished change gets: the same `ReviewInput`, made by the
+    same code, with the next two free numbers, the template's sections in the ticket and the pull request, the
+    CI and guard results of the last commit it passed, and a small ticket's budget. Every copy of a change, real or not, has
+    `planted-changes.ts` left blank unless the change is to that file, so no other file may repeat what is in it.
+  - Its verdict is only written down: `fix` is `caught`, `block` is `held` (left to the user), `ship` is
+    `missed`, anything else `unknown`. It pauses no reviews and uses up no ticket's tries. A miss is a card
+    under "Needs you" until the user presses Got it (`POST /settings/planted/seen`), and is in the next
+    catch-up. The settings say what the last ten came to.
+  - Money: its budget is set aside in the transaction that claims it, only if the day has room for that and
+    the dearest real check after it (`mostCost`, from the same `mayCost` a real one's claim counts), and what
+    it cost counts as a review's does. None starts while main is broken (`mainHolds`): its copy is main's
+    newest commit, so a check could fail it for what isn't its own.
+  - Known gaps: a planted change is always a small new file and its test, on the default branch, that nothing uses yet, so a
+    checker that knows of these could suspect any such change; and iStack's own code, which it can read when
+    it checks iStack, says that some are planted, though not which. There are four, so with the same
+    model and enough of them, the count says more of these four than of every way to cheat.
 - Proof: `docs/proof/reviewer-core/`.
 
 ## Trying a pull request
@@ -2061,33 +2117,57 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   one function that says whether what was found of a head still stands on the default branch's newest
   commit. GitHub is always asked what that branch has that the head lacks, as the user merges by hand too.
   When it lacks nothing, it stands. Else git in the engine's mirror says what each side changed since they
-  parted, and `affects` (`conductor/affects.ts`) judges it by plain rules, with no model.
+  parted, and `affects` (`conductor/affects.ts`) judges it by plain rules, with no model: a move is
+  harmless only when that is shown, and all else counts as one that could affect the change.
   - It could affect the change when both changed a file; when either changed one that reaches everything
-    (anything at the repo's top but text, packages and lockfiles, `tsconfig`, `*.config.*`, `.github/`,
-    `ci/`, or a test helper that was there before); or when a file one changed uses one the other changed,
-    directly or through files nobody changed.
-  - What a file uses is read from the names in its text, comments left out, so it errs to yes: a file of the
-    same name in another folder counts. What it can't read counts as yes too: a language it doesn't know, a
-    link, another repo, an `import()` of a name only known as it runs.
-  - Not looked for: a file neither changed that uses one from each side.
+    (anything at the repo's top but plain text (`.md`, `.txt`), pictures and fonts, packages and
+    lockfiles, `tsconfig`,
+    `*.config.*`, `.github/`, `ci/`, a `.d.ts`, a setup file or `__mocks__/`, or a test helper that was
+    there before); or when a file one changed uses one the other changed, directly or through files nobody
+    changed. A text, picture or font that anything in the repo names counts as used too.
+  - It is shown harmless when none of that holds and every file on the way, both ways, is a script read to
+    its end (`affects-code.ts`): each import, `export from`, `require`, `import.meta.resolve`, `new URL`
+    and `vi.mock` has one plain text, which `affects-places.ts` finds in the repo; it reads files only by
+    `fs`'s reading calls with one; and what it imports from outside opens no file by itself (the parts of
+    Node and the packages listed there, no others). A package has to be declared in a `package.json`, with
+    no setting that gives names another meaning.
+  - All else is "iStack can't tell", which checks again: a name put together as it runs, a program started,
+    a link, a file that isn't there, JSX, an order in a comment (`/// <reference>`), types that are
+    everyone's (`declare global`, a changed script with no import or export). So is any kind of file that is
+    no script, plain text, picture or font once it is changed or used: a shell script, SQL, CSS, JSON or
+    settings may be picked up by a program that names no file, so nothing here can show it isn't. So is a
+    changed script that such a file names.
+  - Texts in a script that may name a file count as a use, by the file's own name, a path, a pattern or a
+    folder (then all under it), so a file of the same name in another folder counts.
+  - Not looked for: a script neither changed that uses one from each side, and checks that read the whole
+    repo, such as the duplicate check.
   - Then iStack asks GitHub to update the branch (`update-branch`, only at the head it looked at, under the
     settings lock like a merge). The new head drops the review, so CI, the review and the done check all
-    pass again on both changes before it merges. A check that fails goes to the ticket's own agent as any
-    does, on a branch that has the newest code. A branch with conflicts can't be updated: it waits.
+    have to pass again on both changes before it merges. A check that fails goes to the ticket's own agent as
+    any does, on a branch that has the newest code. A branch with conflicts can't be updated: it waits. So
+    does one whose newest commit isn't iStack's (`isOwnCommit`): the user pushed to it, so it is theirs to
+    update.
   - It is checked again before what it leaves unproven sends it to the user (`leftToUser`): the newest code
     may settle that.
-  - Each is kept (`retests`, one row per head) with why. A merge's `notes` in the report say each one, or
-    that it wasn't checked again, how many files the branch gained and up to which commit.
+  - Each is kept (`retests`, one row per head) with why, before GitHub is asked, so one that timed out or
+    that the engine died on counts too; it is taken back only when GitHub surely did nothing. A merge's
+    `notes` in the report say each one that counted, or that it wasn't checked again, how many files the
+    branch gained and up to which commit.
+  - A branch that was taken back: where it was at each check of the PR is kept (`seen_tips`). Once its history
+    lacks the commit this head was checked with, or one the PR's branch still has from it, the PR waits for
+    the user, since merging it would bring in again what was dropped. GitHub alone would say it is
+    behind in nothing. A review from before that was kept isn't known of until the next look.
   - No endless round: a run's work is checked again at most 3 times, then it waits for the user. From the
-    second on it goes before all others (`goesFirst`) for 2 hours, so quick merges can't keep it out,
-    unless only the user can merge it or it waits for another itself. One with conflicts, or behind a PR
-    nobody works on, holds up no other either.
+    second on it goes before all others (`goesFirst`) for 2 hours after the last, so other merges by the
+    engine can't keep it out; the user's own still can. One that waits for the user or for another PR
+    (`MergeRow.held`: its three checks are used, it has conflicts, it needs the label) holds up no other.
   - A PR behind one nobody works on isn't checked again while it waits: only once the user has ended that
     one, and only if what they merged could affect it.
-- One at a time: the claim refuses a merge when any other PR's was asked for since this one was compared
-  (`mergingSince`), whichever engine asked, and nothing is looked at while GitHub hasn't said what became
-  of one. So the second of two that passed is always compared with the first one's code in. Left over: a
-  push or a merge by hand in the second between the look and the merge.
+- One at a time: the claim refuses a merge when any other PR's was asked for since this one was compared, is
+  still unanswered, or was seen to be answered since (`mergingSince`, `merge_facts.ended_at`), whichever
+  engine asked; and no PR is looked at while GitHub hasn't said what became of one. So of two that the
+  engines on this Mac merge, the second was compared with the first one's code in. Left over: a push or a
+  merge by hand, or by an engine on another Mac, between the look and the merge.
 - So nothing is merged while automatic reviews are off or paused, nor while the default branch fails its
   checks since something the engine merged ("When main breaks"). The setting's answer says so (`held`).
 - The command is `gh pr merge <n> --merge --match-head-commit <head> -R <repo>`: never `--admin` or

@@ -42,13 +42,20 @@ export interface Recheck {
   again: boolean;
 }
 
-/** What to do about a PR at `head`, since `base` gained what could affect it (`moved`). */
+/**
+ * What to do about a PR at `head`, since `base` gained what could affect it (`moved`). Its branch is brought
+ * up to date only on top of a commit of iStack's: on one the user pushed, the next step is theirs.
+ */
 export function recheckOf(
   store: TicketStore,
-  { repo, pr, head, attempt }: { repo: string; pr: number; head: string; attempt: number },
+  { repo, number, pr, head, attempt }: TicketKey & { pr: number; head: string; attempt: number },
   { base, moved }: { base: string; moved: string },
 ): Recheck {
   const what = `since it was checked, ${base} gained ${moved}`;
+  if (!store.isOwnCommit({ repo, number }, head)) {
+    const why = `${what}, and you pushed to its branch, which iStack then leaves alone. Update it on GitHub to have it checked again, so it waits for you`;
+    return { why, again: false };
+  }
   const had = store.retests(repo, pr).filter((one) => one.attempt === attempt);
   // One GitHub was asked for and hasn't made yet is asked for again: it is no new round.
   if (had.length < MOST_RETESTS || had.some((one) => one.head === head))
@@ -58,13 +65,9 @@ export function recheckOf(
 }
 
 /**
- * Whether a PR isn't merged, by `why`, for something that another going in first won't help: one it waits
- * for itself, which would wait for it in turn, or what only the user can end.
+ * Why another PR goes in before this one: `main` kept moving under it. Null when none does, or when going
+ * first won't help it: it waits for the user, or for another, which would wait for it in turn (`held`).
  */
-const isHeld = (why: string) =>
-  why.includes(FIRST) || why === CONFLICTS || leftOpenBy(why) !== null;
-
-/** Why another PR goes in before this one: `main` kept moving under it. Null when none does. */
 export function goesFirst(store: TicketStore, repo: string, pr: number, now: Date): string | null {
   const since = new Date(now.getTime() - FIRST_MS).toISOString();
   const first = store.lastRetests(repo, since).find((one) => {
@@ -72,7 +75,7 @@ export function goesFirst(store: TicketStore, repo: string, pr: number, now: Dat
     if (one.theirs || times.length < RETESTS_TO_GO_FIRST) return false;
     const ticket = store.ticket(repo, one.number);
     const goes = ticket?.state === "in_review" && ticket.github === "open";
-    return goes && !isHeld(store.merge(repo, one.pr)?.why ?? "");
+    return goes && !store.merge(repo, one.pr)?.held;
   });
   if (!first || first.pr === pr) return null;
   return `PR #${first.pr} (ticket #${first.number}) had to be checked again more than once because others went in before it, ${FIRST}`;

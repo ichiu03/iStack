@@ -17,6 +17,14 @@ export const RETESTS_TABLE = `CREATE TABLE IF NOT EXISTS retests (
     theirs INTEGER NOT NULL,
     at TEXT NOT NULL,
     PRIMARY KEY (repo, pr, head)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS seen_tips (
+    repo TEXT NOT NULL,
+    pr INTEGER NOT NULL,
+    base TEXT NOT NULL,
+    head TEXT NOT NULL,
+    tip TEXT NOT NULL,
+    PRIMARY KEY (repo, pr, base, head, tip)
   ) STRICT`;
 
 export interface Retest extends TicketKey {
@@ -35,9 +43,21 @@ export interface Retest extends TicketKey {
   at: string;
 }
 
+/** The commit `tip` that the branch a PR goes into was at when the PR was checked at its commit `head`. */
+export interface SeenTip {
+  head: string;
+  tip: string;
+}
+
 export interface RetestStore {
-  /** Keeps one; asked again for the same commit, the first stands. */
-  keepRetest(retest: Retest): void;
+  /** Keeps one, and answers whether it is new: asked again for the same commit, the first stands. */
+  keepRetest(retest: Retest): boolean;
+  /** Takes one back that GitHub surely didn't do. */
+  dropRetest(repo: string, pr: number, head: string): void;
+  /** Notes where the branch `base` was as a PR into it was checked. */
+  seeTip(repo: string, pr: number, base: string, seen: SeenTip): void;
+  /** All of those of a PR into that branch. */
+  seenTips(repo: string, pr: number, base: string): SeenTip[];
   /** Those of a PR, the first first. */
   retests(repo: string, pr: number): Retest[];
   /** The last of each of the repo's PRs since `at`, by PR. */
@@ -59,8 +79,16 @@ export function retestStore(db: DatabaseSync): RetestStore {
   const last = db.prepare(
     `SELECT *, max(at) FROM retests WHERE repo = :repo AND at >= :at GROUP BY pr ORDER BY pr`,
   );
+  const drop = db.prepare("DELETE FROM retests WHERE repo = :repo AND pr = :pr AND head = :head");
+  const see = db.prepare("INSERT OR IGNORE INTO seen_tips VALUES (:repo, :pr, :base, :head, :tip)");
+  const seen = db.prepare(
+    "SELECT head, tip FROM seen_tips WHERE repo = :repo AND pr = :pr AND base = :base",
+  );
   return {
-    keepRetest: ({ theirs, ...row }) => keep.run({ ...row, theirs: Number(theirs) }),
+    keepRetest: ({ theirs, ...row }) => keep.run({ ...row, theirs: Number(theirs) }).changes === 1,
+    dropRetest: (repo, pr, head) => drop.run({ repo, pr, head }),
+    seeTip: (repo, pr, base, { head, tip }) => see.run({ repo, pr, base, head, tip }),
+    seenTips: (repo, pr, base) => seen.all({ repo, pr, base }) as unknown as SeenTip[],
     retests: (repo, pr) => of.all({ repo, pr }).map(asRetest),
     lastRetests: (repo, at) =>
       last.all({ repo, at }).map((row) => {
