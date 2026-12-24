@@ -21,16 +21,21 @@ const filesFail = () => {
 const back = () => {
   m.w.github.fail = () => {};
 };
-/** What its review asks to fix is high risk by its files, which GitHub didn't show when that was asked. */
+/** What its review asks to fix is high risk by its files, of which GitHub showed one that isn't before the
+ * review, and none when a fix was asked for. */
 async function unseen() {
   m = await mergeWorld([
     () => {
+      Object.assign(m.w.runner.deps, { gh });
       filesFail();
       return answer("fix", ["major"]);
     },
   ]);
   await mkdir(join(m.w.file("author"), "ci"));
   await m.w.push({ "ci/judge.ts": "export {};\n" });
+  const { gh } = m.w.runner.deps;
+  Object.assign(m.w.runner.deps, { gh: m.gh }); // which shows these files until its review has begun
+  m.github.files = [{ filename: "page-1.md", status: "added" }];
   await m.w.review();
   const { state, plan } = await shown();
   expect([state, plan]).toEqual(["awaiting_approval", undefined]); // it waits as a fix on others' commits

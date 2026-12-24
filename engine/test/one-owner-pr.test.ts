@@ -177,10 +177,15 @@ describe("a PR that was sent back", { timeout: 60_000 }, () => {
   });
 
   it("starts nothing while GitHub can't say whether it waits for the user", async () => {
-    await opened([FIX]);
-    w.github.fail = (args) => {
+    const fails = (args: string[]) => {
       if (args.some((one) => one.includes(`pulls/${PR}/files`))) throw new Error("HTTP 502");
     };
+    await opened([
+      () => {
+        w.github.fail = fails; // from its review on, which asks GitHub that too before it starts
+        return FIX;
+      },
+    ]);
     await look();
     expect([w.runs.length, w.ticket().state]).toEqual([1, "approved"]);
     expect((await shown())?.start?.state).toBe("retrying");

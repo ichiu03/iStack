@@ -108,7 +108,10 @@ type Checked = Pick<CriterionEvidence, "proof"> & Partial<CriterionEvidence>;
 const ownCheck = ({ checked, pictures = [] }: Checked) => [
   ...(checked ? [{ text: `iStack tried it on this version. ${checked}` }] : []),
   ...pictures.map((picture, at) => ({
-    ...{ text: `Picture ${at + 1} of ${pictures.length} from that try, where the change ran too and could have altered it:`, picture },
+    ...{
+      text: `Picture ${at + 1} of ${pictures.length} from that try, where the change ran too and could have altered it:`,
+      picture,
+    },
   })),
 ];
 

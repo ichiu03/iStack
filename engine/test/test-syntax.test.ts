@@ -24,6 +24,7 @@ const OFF = [
   'it["skip"]("t", f)',
   'it?.skip("t", f)',
   'it.skip.each([1,2])("t", f)',
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: a file's own text
   'it.skip.each`a|b\n${1}|${2}`("t", f)',
   'it.each<[string, () => void]>([[1]]).skip("t", f)',
   '(it.skip)("t", f)',
@@ -55,6 +56,7 @@ const OFF = [
   'describe.only("t", f)',
   'it("t", { only: true }, f)',
   "it.skip(`t`, f)",
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: a file's own text
   'const s = `${`a`}`; it.skip("t", f)',
   'await it.skip("t", f)',
   'it.concurrent.skip("t", f)',

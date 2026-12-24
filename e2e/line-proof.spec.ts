@@ -59,7 +59,9 @@ for (const look of LOOKS) {
       await expect(line("C2").first()).toContainText("It printed: 3 cards");
       for (const [at, width] of [160, 320].entries()) {
         const picture = line("C2").nth(at + 1);
-        await expect(picture).toContainText(`Picture ${at + 1} of 2 from that try, where the change ran too`);
+        await expect(picture).toContainText(
+          `Picture ${at + 1} of 2 from that try, where the change ran too`,
+        );
         await expect(picture.locator("img")).toHaveJSProperty("naturalWidth", width);
         await picture.evaluate((one) => one.scrollIntoView({ block: "center" }));
         await expect(picture.locator("img")).toBeInViewport();

@@ -127,6 +127,19 @@ async function written(dir: string): Promise<[string, string][]> {
   ).then((read) => read.map(([path, text]) => [path, text]));
 }
 
+/** A review whose first step ends by `error`. */
+async function endsEarly(error: ReviewFailure) {
+  const w = await checkWorld(script());
+  const place: OpenPlace = async () => ({
+    ...{ before: "/w/before", given: "/w/given", scratch: "/w/scratch", wrote: [], stuck: null },
+    plan: () => Promise.reject(error),
+    bring: () => Promise.reject(new Error("not reached")),
+    check: () => Promise.reject(new Error("not reached")),
+    close: async () => {},
+  });
+  return runReview(freshAgent({ checksDir: w.checksDir, place }), w.input);
+}
+
 /** The lines of a place that hold a mark. */
 const marked = (text: string) => text.split("\n").filter((line) => MARK.test(line));
 
@@ -240,31 +253,13 @@ describe("after a FAIL, with marks planted all through the check", FLOW, () => {
     [`claude exited 1: at quartzLooksAt / ${FILE}`, "claude exited 1"],
     [`claude ended success: Invalid API key, in ${FILE}`, "claude ended success: Invalid API key"],
   ])("a first step that fails says only how it ended", async (why, said) => {
-    const w = await checkWorld(script());
-    const place: OpenPlace = async () => ({
-      ...{ before: "/w/before", given: "/w/given", scratch: "/w/scratch", wrote: [], stuck: null },
-      plan: () => Promise.reject(new ReviewFailure(why, "fake-1", 0.5)),
-      bring: () => Promise.reject(new Error("not reached")),
-      check: () => Promise.reject(new Error("not reached")),
-      close: async () => {},
-    });
-    const result = await runReview(freshAgent({ checksDir: w.checksDir, place }), w.input);
+    const result = await endsEarly(new ReviewFailure(why, "fake-1", 0.5));
     expect(result.summary.split("\n")[0]).toBe(`the review failed: ${said}`);
   });
 
   it("a first step that ends early leaves none of a check it had begun in what is said of it", async () => {
-    const w = await checkWorld(script());
-    const place: OpenPlace = async () => ({
-      ...{ before: "/w/before", given: "/w/given", scratch: "/w/scratch", wrote: [], stuck: null },
-      plan: async () => {
-        const why = `claude ended error_max_budget_usd: ${check(STOPS)}`;
-        throw new ReviewFailure(why, "fake-1", 0.5, true);
-      },
-      bring: () => Promise.reject(new Error("not reached")),
-      check: () => Promise.reject(new Error("not reached")),
-      close: async () => {},
-    });
-    const result = await runReview(freshAgent({ checksDir: w.checksDir, place }), w.input);
+    const why = `claude ended error_max_budget_usd: ${check(STOPS)}`;
+    const result = await endsEarly(new ReviewFailure(why, "fake-1", 0.5, true));
     expect(result).toMatchObject({ verdict: "error", costUsd: 0.5 });
     expect(result.summary).toContain("error_max_budget_usd");
     expect(marked(JSON.stringify(result))).toEqual([]);

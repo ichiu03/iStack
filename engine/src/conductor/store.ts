@@ -28,6 +28,7 @@ import { ONE_WAYS_TABLE, type OneWayStore, oneWayStore } from "./one-way-rows.ts
 import { PLAN_TABLES, type PlanStore, planStore } from "./plan-rows.ts";
 import {
   CI_TABLE,
+  CONTESTED_TABLE,
   REVIEW_BASE,
   REVIEWS_MIGRATION,
   type ReviewStore,
@@ -428,6 +429,7 @@ function connect(file: string): DatabaseSync {
     db.exec(UNDO_TABLES);
     db.exec(AGAIN_TABLES);
     db.exec(PLAN_TABLES);
+    db.exec(CONTESTED_TABLE);
     db.exec(TASTE_TABLES);
     db.exec(PROBLEM_TABLE);
     db.exec(CLOUD_TABLES);

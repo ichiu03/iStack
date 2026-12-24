@@ -52,3 +52,13 @@ export async function linePictures(
   }
   return all;
 }
+
+/** As many of `pictures`, in their order, as one page takes. */
+export function onOnePage(pictures: LinePicture[]): LinePicture[] {
+  let left = MOST_ON_PAGE;
+  return pictures.filter(({ png }) => {
+    const fits = png.length <= left;
+    if (fits) left -= png.length;
+    return fits;
+  });
+}

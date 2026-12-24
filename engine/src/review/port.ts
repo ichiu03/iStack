@@ -104,6 +104,18 @@ export interface ReviewInput {
   rules: { review: string | null; agents: string | null };
   budget: { minutes: number; usd: number };
   signal: AbortSignal;
+  /** For one of a group (group.ts): what it looks for besides. */
+  angle?: Angle;
+}
+
+/** What one fresh agent of a group is told, that the others aren't. */
+export interface Angle {
+  /** As it writes its checks, before it knows of any change. */
+  checks: string[];
+  /** As it runs the change. */
+  runs: string[];
+  /** The problems found in an earlier commit, quoted, for the one that looks at their fix. */
+  earlier?: string;
 }
 
 /** An adapter's answer, before the engine checks it: `raw` should fit REVIEWER_OUTPUT_SCHEMA. */
