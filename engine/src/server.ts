@@ -8,7 +8,6 @@ import {
   type Board,
   CATCH_UP_REASONS,
   type CatchUpAnswer,
-  type CatchUpReason,
   EFFORTS,
   type Effort,
   ENGINE_NAME,
@@ -34,12 +33,12 @@ import {
   undoSendBack,
 } from "./conductor/approval.ts";
 import { readBoard, runView } from "./conductor/board.ts";
-import { makeCatchUp } from "./conductor/catch-up.ts";
+import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
 import { evidence } from "./conductor/reviews.ts";
-import { type RoutingInput, requeue, routeTickets, routingInput } from "./conductor/route.ts";
+import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
@@ -443,43 +442,35 @@ const plainly =
     }
   };
 
-/** What a report names agents and models by: none of the registry's when it can't be read. */
-const NO_ROUTING: RoutingInput = {
-  table: { models: {}, strengths: {}, fallbackOnly: [], budgets: {}, rules: [] },
-  unavailable: new Map(),
-};
-
 const getAutoMerge: Handler = (_req, res, options) =>
   withStore(options.ticketsFile, async (store) => {
     send(res, 200, await autoMergeSetting(store, options.repo, options));
   });
 
+/** What a report is made from, as this engine has it. */
+const catchUpSource = (options: EngineOptions): CatchUpSource => ({
+  ...{ repo: options.repo, storeFile: options.ticketsFile, gh: options.gh },
+  ...{ registryFile: options.registryFile, settingsFile: options.settingsFile },
+  ...{ now: () => clock(options), agents: options.dispatch?.runner.agents },
+});
+
+const getCatchUp: Handler = async (_req, res, options) =>
+  send(res, 200, await lastCatchUp(catchUpSource(options)));
 const getDailyLimit: Handler = (_req, res, options) =>
   withStore(options.ticketsFile, async (store) => {
     send(res, 200, await dailyLimit(store, options));
-  });
-
-const getCatchUp: Handler = (_req, res, { ticketsFile, repo }) =>
-  withStore(ticketsFile, async (store) => {
-    send(res, 200, { report: store.lastCatchUp(repo) ?? null } satisfies CatchUpAnswer);
   });
 
 const postCatchUp: Handler = async (req, res, options) => {
   const body = await readJson(req, res);
   if (!body) return;
   const { reason = "requested" } = body;
-  if (!CATCH_UP_REASONS.includes(reason as CatchUpReason)) {
+  const known = CATCH_UP_REASONS.find((one) => one === reason);
+  if (!known) {
     return send(res, 400, { error: `reason must be ${CATCH_UP_REASONS.join(" or ")}` });
   }
-  const deps = {
-    ...options,
-    input: await routing(options).catch(() => NO_ROUTING),
-    now: () => clock(options),
-  };
-  await withStore(options.ticketsFile, async (store) => {
-    const report = await makeCatchUp(store, reason as CatchUpReason, deps);
-    send(res, 200, { report } satisfies CatchUpAnswer);
-  });
+  const report = await catchUp(catchUpSource(options), known);
+  send(res, 200, { report } satisfies CatchUpAnswer);
 };
 
 const postCatchUpSeen: Handler = async (req, res, options) => {

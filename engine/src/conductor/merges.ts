@@ -94,7 +94,7 @@ const BLOCKED: Record<string, string> = {
   DIRTY: "it has conflicts with the branch it goes into",
   UNSTABLE: "a check on it failed or is still running",
 };
-const WORKING_IT_OUT = "GitHub is still working out whether it can merge";
+export const WORKING_IT_OUT = "GitHub is still working out whether it can merge";
 
 /** Why GitHub wouldn't merge it now, or null. */
 function blocked({ mergeable, mergeStateStatus }: MergeView): string | null {

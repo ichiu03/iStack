@@ -300,6 +300,12 @@ export async function readRunLimits(file: string): Promise<RunLimits> {
   return parseRunLimits(await readFile(file, "utf8"));
 }
 
+/** Each agent's `cost_kind:`, as its entry says it. */
+export async function readCostKinds(file: string): Promise<Record<string, string | undefined>> {
+  const agents = agentFields(section(yamlLines(await readFile(file, "utf8")), "agents"));
+  return Object.fromEntries([...agents].map(([agent, fields]) => [agent, fields.get("cost_kind")]));
+}
+
 /** The `review:` section: which reviewer runs, how much it may spend, and how many fix rounds. */
 export interface ReviewSettings {
   /** Whether the engine reviews on its own. Off, it starts no review and posts nothing. */

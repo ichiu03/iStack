@@ -44,6 +44,6 @@ export const pullLinks = ({ repo, tickets }: Pick<Board, "repo" | "tickets">): s
  */
 export function reportLinks(repo: string, report: CatchUp | null): string[] {
   if (!report) return [];
-  const { waiting, merged, shipped, stopped, failed, working } = report;
-  return pullsOf(repo, [waiting, merged, shipped, stopped, failed, working].flat());
+  const { waiting, merged, shipped, ready, stuck, sent_back, working } = report;
+  return pullsOf(repo, [waiting, merged, shipped, ready, stuck, sent_back, working].flat());
 }
