@@ -2,6 +2,7 @@
 // log says so. A real engine and a fake claude, in every look, at 1100×720.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { ROUTES } from "../engine/src/api.ts";
 import { PSTACK } from "../engine/src/conductor/playbooks.ts";
 import { FITS, legible, misfits } from "./checks.ts";
 import { expect, IDS, LOOKS, type Shown, TICKETS, test } from "./window.ts";
@@ -82,3 +83,25 @@ for (const look of LOOKS) {
     await expect(button).toBeFocused();
   });
 }
+
+test("a ticket closed on GitHub with its log open gives way to the next one's log", async ({
+  open,
+}) => {
+  test.setTimeout(120_000);
+  const s = await open({ look: "midnight", issues: TICKETS, reviews: false });
+  await s.w.plan({ 21: ["denied"] });
+  await s.select(21);
+  await leave(s);
+  await fail(s, "Failed once"); // so it waits for a yes again, and leaves once its issue closes
+  await s.by(IDS.openDecisions).click();
+  const panel = s.panel("decisions");
+  await expect(panel.locator(s.by(IDS.decision))).toHaveCount(12);
+  await s.issues(...TICKETS.slice(1));
+  // As the window checks GitHub by itself, every two minutes.
+  for (const step of [ROUTES.conductorSync, ROUTES.conductorRoute]) await s.engine(step);
+  await expect(panel.getByRole("heading", { level: 2 })).toHaveText(/^#2[23] decision log$/, {
+    timeout: 20_000,
+  });
+  await expect(panel).toContainText("No run has left a decision log yet.");
+  await expect(panel.locator(s.by(IDS.decision))).toHaveCount(0);
+});

@@ -4,9 +4,12 @@ import type {
   BoardTicket,
   CatchUp,
   CatchUpMerged,
-  CatchUpStopped,
+  CatchUpReady,
+  CatchUpSetback,
+  CatchUpSpent,
   CatchUpTicket,
   CatchUpWaiting,
+  PaidBy,
   TicketState,
 } from "../../../engine/src/api.ts";
 import { plainProof } from "./core-names.ts";
@@ -20,22 +23,13 @@ import type {
   ReportView,
 } from "./view.ts";
 
-/** What to do about what waits, by what it waits for. */
-const TODO: Record<CatchUpWaiting["for"], string> = {
-  yes: "Say yes to it, or send it back.",
-  stopped: "Look at why it stopped, then try again or say what to change.",
-  check: "Check the pull request, then merge it on GitHub.",
-  label: "Look at the test changes, then add the tests-approved label on GitHub.",
-  resume: "Resume the automatic reviews.",
-};
-
 /** The state a ticket waits in, by what it waits for: with any other, it has moved on. */
 const WAITS_IN: Record<CatchUpWaiting["for"], TicketState> = {
-  ...{ yes: "awaiting_approval", stopped: "needs_user" },
+  ...{ yes: "awaiting_approval", stopped: "needs_user", sent_back: "needs_user" },
   ...{ check: "in_review", label: "in_review", resume: "in_review" },
 };
 
-/** Where a ticket that waited has got to since the report. */
+/** Where a ticket that waited, or was ready to merge, has got to since the report. */
 const SINCE: Record<TicketState, string> = {
   new: "It has gone back in line since this report.",
   awaiting_approval: "It waits for your yes now.",
@@ -63,9 +57,27 @@ const when = (at: string): string =>
 
 const usd = (dollars: number): string => `$${dollars.toFixed(2)}`;
 
-function spent({ spent: { usd: spent, today_usd, daily_limit_usd } }: CatchUp): string {
+/** What dollars are, in words. */
+const PAID: Record<PaidBy, string> = {
+  plan: "plan usage, not real money",
+  money: "real money",
+  unknown: "iStack can't tell if this is plan usage or real money",
+};
+
+/** Money that was spent, and whether it is plan usage or real money. */
+function paid({ usd: all, by }: CatchUpSpent): string {
+  const parts = (["plan", "money", "unknown"] as const).filter((one) => usd(by[one]) !== usd(0));
+  const [only] = parts;
+  if (!only) return `Spent: ${usd(all)} in this time.`;
+  if (parts.length === 1) return `Spent: ${usd(all)} in this time (${PAID[only]}).`;
+  const each = parts.map((one) => `${usd(by[one])} ${PAID[one]}`);
+  return `Spent: ${usd(all)} in this time (${each.join("; ")}).`;
+}
+
+function spent({ spent: all }: CatchUp): string {
+  const { today_usd, daily_limit_usd } = all;
   const limit = daily_limit_usd === null ? "" : `, of your ${usd(daily_limit_usd)} daily limit`;
-  return `Spent: ${usd(spent)} in this time. Today so far: ${usd(today_usd)}${limit}.`;
+  return `${paid(all)} Today so far: ${usd(today_usd)}${limit}.`;
 }
 
 const onBoard = (state: State, { number }: CatchUpTicket): BoardTicket | undefined =>
@@ -90,37 +102,53 @@ function buttons(state: State, one: CatchUpTicket): ReportButton[] {
   return all;
 }
 
-type Told = Partial<Pick<ReportEntry, "tag" | "todo" | "why" | "notes" | "proof" | "buttons">>;
+type Told = Partial<Omit<ReportEntry, "id" | "number" | "title">>;
 
 const entry = (state: State, one: CatchUpTicket, id: string, more: Told): ReportEntry => ({
-  ...{ id, number: `#${one.number}`, title: one.title, tag: null, todo: null, why: null },
-  ...{ notes: [], proof: null, buttons: buttons(state, one), ...more },
+  ...{ id, number: `#${one.number}`, title: one.title, tag: null, what: null, advice: null },
+  ...{ risk: null, todo: null, why: null, said: null, notes: [], proof: null },
+  ...{ buttons: buttons(state, one), ...more },
+});
+
+/** What an agent or a reviewer said, never as iStack's own words. */
+function quoted({ said, reviewer_said }: Pick<CatchUpSetback, "said" | "reviewer_said">) {
+  if (said) return `The agent's own words: “${said}”`;
+  return reviewer_said && `The reviewer's own words: “${reviewer_said}”`;
+}
+
+/** What iStack would do about something that waits, and why. */
+const advice = ({ recommended: { pick, why } }: CatchUpWaiting) => ({
+  pick: pick === null ? "No recommendation:" : `Recommended: ${pick}`,
+  why,
 });
 
 /** What waited when the report was made, as the board has it now: the report itself never changes. */
 function waiting(state: State, one: CatchUpWaiting, id: string): ReportEntry {
-  const { for: wants, not_merged, merging } = one;
+  const { for: wants, not_merged, what, goal, risk, why, todo } = one;
   const now = onBoard(state, one)?.state;
   if (now && now !== WAITS_IN[wants]) return entry(state, one, id, { why: SINCE[now] });
-  if (wants === "resume") return paused(state, one, id);
-  // The engine's reason there is why it would go to that model, which its ticket tells.
-  const why = wants === "yes" && !one.again ? "It is ready to start and needs your yes." : one.why;
-  const notes = not_merged === null ? one.notes : [...one.notes, not_merged];
-  const todo = one.again ? "Try again, or send it back." : TODO[wants];
-  return entry(state, one, id, { todo: merging ? null : todo, why, notes });
-}
-
-/** A ticket whose review waits until the user resumes them. */
-function paused(state: State, one: CatchUpWaiting, id: string): ReportEntry {
-  if (state.board?.reviews.state !== "paused") {
+  if (wants === "resume" && state.board?.reviews.state !== "paused") {
     return entry(state, one, id, { why: "Its review waited while automatic reviews were paused." });
   }
-  const resume: ReportButton = {
-    ...{ id: "resume", label: `Resume reviews, for #${one.number}` },
-    intent: { do: "resumeReviews" },
-  };
-  const all = [resume, ...buttons(state, one)];
-  return entry(state, one, id, { todo: TODO.resume, why: one.why, buttons: all });
+  return entry(state, one, id, {
+    ...{ what: goal ? `${what} ${goal}` : what, advice: advice(one), todo: `You can: ${todo}` },
+    ...{ risk: `Risk: ${risk ?? "not known, as its ticket has no risk label"}` },
+    ...{ why: why === one.recommended.why ? null : why, said: quoted(one) },
+    notes: not_merged === null ? one.notes : [...one.notes, not_merged],
+    ...(wants === "resume" && { buttons: [resume(one), ...buttons(state, one)] }),
+  });
+}
+
+const resume = ({ number }: CatchUpWaiting): ReportButton => ({
+  ...{ id: "resume", label: `Resume reviews, for #${number}` },
+  intent: { do: "resumeReviews" },
+});
+
+/** A PR iStack merges by itself, or where it has got to since. */
+function ready(state: State, one: CatchUpReady): Told {
+  const now = onBoard(state, one)?.state;
+  if (now && now !== "in_review") return { why: SINCE[now] };
+  return { tag: one.risk && `${one.risk} risk`, why: one.why, notes: [one.next] };
 }
 
 function proof({ done, review, notes }: CatchUpMerged): ReportProof {
@@ -139,15 +167,15 @@ function proof({ done, review, notes }: CatchUpMerged): ReportProof {
 const mergedTag = ({ at, risk }: CatchUpMerged): string =>
   risk ? `${when(at)}, ${risk} risk` : when(at);
 
-const ended = (state: State, all: CatchUpStopped[], what: string, id: string) =>
-  all.map((one, i) =>
-    entry(state, one, `${id}-${i}`, { tag: `${what} ${when(one.at)}`, why: one.why }),
-  );
+/** What went wrong with a ticket, and where it is now. */
+const setback = (one: CatchUpSetback): Told => ({
+  ...{ tag: when(one.at), why: one.why, said: quoted(one), notes: [`Now: ${one.doing}`] },
+});
 
 function groups(state: State, report: CatchUp): ReportGroup[] {
   const of = <T extends CatchUpTicket>(all: T[], id: string, more: (one: T) => Told) =>
     all.map((one, i) => entry(state, one, `${id}-${i}`, more(one)));
-  const { merged, shipped, stopped, failed, working } = report;
+  const { merged, shipped, stuck, sent_back, working } = report;
   const all: ReportGroup[] = [
     {
       ...{ id: "waiting", label: "Waits for you" },
@@ -162,11 +190,13 @@ function groups(state: State, report: CatchUp): ReportGroup[] {
       entries: of(shipped, "shipped", ({ at }) => ({ tag: when(at) })),
     },
     {
-      ...{ id: "stopped", label: "Stopped or failed" },
-      entries: [
-        ...ended(state, stopped, "Stopped", "stopped"),
-        ...ended(state, failed, "Run failed", "failed"),
-      ],
+      ...{ id: "ready", label: "Ready to try" },
+      entries: of(report.ready, "ready", (one) => ready(state, one)),
+    },
+    { ...{ id: "stuck", label: "Got stuck" }, entries: of(stuck, "stuck", setback) },
+    {
+      ...{ id: "sent_back", label: "Sent back for fixes" },
+      entries: of(sent_back, "sent_back", setback),
     },
     {
       ...{ id: "working", label: "Being worked on" },

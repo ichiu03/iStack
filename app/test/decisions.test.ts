@@ -83,6 +83,33 @@ it("its button opens every run's log, and has the focus back once it is closed",
   expect(w.has(IDS.openDecisions)).toBe(true);
 });
 
+it("follows to the ticket that takes the place of the one on show", async () => {
+  const eleven: RunDecisions[] = [{ attempt: 1, rows: [], note: "Of #11." }];
+  const w = await withLogs(KEPT, async ({ number }) => {
+    if (number === 11) await new Promise((done) => setTimeout(done, 5_000));
+    return { 11: eleven, 12: [] }[number] ?? RUNS;
+  });
+  await w.press({ do: "openDecisions" });
+  w.engine.tickets.delete(10); // closed on GitHub
+  await wait(4_000);
+  const waiting = { title: "#11 decision log", waiting: "Loading…", error: null, runs: [] };
+  expect(w.view().decisions).toEqual(waiting);
+  await wait(5_000);
+  const runs = [{ id: "1", label: "Run 1", note: "No decision log. Of #11.", rows: [] }];
+  expect(w.view().decisions).toEqual({ ...waiting, waiting: null, runs });
+  w.engine.tickets.set(12, "awaiting_approval"); // which has never run
+  w.engine.tickets.delete(11);
+  await wait(4_000);
+  const never = "No run has left a decision log yet.";
+  expect(w.view().decisions).toEqual({
+    ...{ title: "#12 decision log", waiting: never, error: null, runs: [] },
+  });
+  w.engine.tickets.delete(12);
+  await wait(4_000);
+  const none = { title: "Decision log", waiting: null, error: null, runs: [] };
+  expect(w.view().decisions).toEqual(none);
+});
+
 it("one that can't be read says so, and one that comes late never shows on another ticket", async () => {
   const w = await withLogs(KEPT, async ({ number }) => {
     if (number === 10) await new Promise((done) => setTimeout(done, 500));

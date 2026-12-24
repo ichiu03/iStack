@@ -124,7 +124,8 @@ const gitEnv = {
   GIT_COMMITTER_NAME: "t",
   GIT_COMMITTER_EMAIL: "t@example.com",
 };
-const git = (cwd: string, ...args: string[]) =>
+/** git with no config of this computer's, in `cwd`. */
+export const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, env: gitEnv, encoding: "utf8" }).trim();
 
 /** The base branch's rules in originWithPr. */

@@ -2,7 +2,6 @@
 // the PR a run asks for links nothing private: with the real adapter and the fake claude.
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fakeRunGh, runWorld } from "../../test-support/worker-fake.ts";
@@ -10,7 +9,7 @@ import type { Attempt } from "../src/api.ts";
 import { claudeCode } from "../src/conductor/claude-adapter.ts";
 import { DECISIONS_LIMIT, decisionsFile } from "../src/conductor/decision-log.ts";
 import { PSTACK, readVendored } from "../src/conductor/playbooks.ts";
-import { pstackSteps, publicText } from "../src/conductor/pstack-steps.ts";
+import { pstackSteps } from "../src/conductor/pstack-steps.ts";
 
 /** Text on one line, so a rule is found however it is wrapped. */
 const flat = (text: string) => text.replace(/\s+/g, " ");
@@ -45,11 +44,14 @@ describe("the brief's steps", () => {
     }
   });
 
-  it("have the comments dealt with before hand-in, on the run's own lines, waiting for nobody", () => {
+  it("have the comments dealt with before hand-in, on the run's diff, waiting for nobody", () => {
     const step = part("Before you hand in");
     for (const rule of [
       "follow `/pb/skills/no-comments/SKILL.md`",
-      "The scope is only the lines this run wrote: `git diff abc123`",
+      "The scope is this run's diff: `git diff abc123`. - Spawn", // and nothing narrower
+      "This one spawn is required, on a ticket of any size",
+      "this brief wins over what `AGENTS.md` says of subagents",
+      "over you being the only one who edits",
       "Its rules say what stays",
       "never wait for an answer",
       "list each comment it may not delete",
@@ -57,24 +59,11 @@ describe("the brief's steps", () => {
     ]) {
       expect(step).toContain(rule);
     }
+    expect(step).not.toMatch(/no other comment|lines this run wrote/i);
   });
 
   it("have the PR link nothing private", () => {
     expect(part("The PR is public")).toContain("Link nothing only the user can open");
-  });
-});
-
-describe("a PR's text", () => {
-  it.each([
-    ["see /w/c/src/a.ts:3", "see src/a.ts:3"],
-    [`in ${homedir()}/notes`, "in ~/notes"],
-    ["[the log](/Users/ann/runs/decisions.tsv)", "the log"],
-    ["![a picture](/private/tmp/a.png)", "a picture"],
-    ["[it](file:///tmp/x.md) and [app](http://localhost:3000/a)", "it and app"],
-    ["[it](<~/a b.md>)", "it"],
-    ["[docs](https://example.test/tmp/x) [here](docs/a.md)", null],
-  ])("%s becomes public", (text, wanted) => {
-    expect(publicText(text, "/w/c")).toBe(wanted ?? text);
   });
 });
 
@@ -86,6 +75,7 @@ it("a run is briefed with the steps, and its PR goes out with no link to this ma
   await mkdir(join(w.dir, "plan.json.outbox"));
   const body = `## What and why\nIt is in ${worktree}/a.md, [as decided](${log}).\n`;
   await writeFile(join(w.dir, "plan.json.outbox/pr-body.md"), body);
+  await writeFile(join(w.dir, "plan.json.outbox/pr-title.txt"), `Fix ${worktree}/a.md\n`);
   const attempt = {
     ...{ repo: "owner/repo", number: 7, attempt: 1, branch: "istack/7/claude-code/1", log },
     ...{ worktree, model: "m", effort: "low", session: randomUUID(), fix_pr: null },
@@ -106,7 +96,7 @@ it("a run is briefed with the steps, and its PR goes out with no link to this ma
   await run.settle();
   const [call] = await w.calls();
   const dir = log.replace(/\.log$/, ".playbooks");
-  const base = /The scope is only the lines this run wrote: `git diff ([0-9a-f]{40})`/;
+  const base = /The scope is this run's diff: `git diff ([0-9a-f]{40})`/;
   const [, commit = ""] = base.exec(call?.brief ?? "") ?? [];
   expect(call?.brief).toContain(pstackSteps({ dir, log, base: commit }));
   expect(
@@ -116,6 +106,8 @@ it("a run is briefed with the steps, and its PR goes out with no link to this ma
   ).toBe(true);
 
   await run.pr(true);
+  const create = calls.find((args) => args.includes("create")) ?? [];
+  expect(create[create.indexOf("--title") + 1]).toBe("Fix a.md");
   const sent = await readFile(log.replace(/\.log$/, ".pr-body.md"), "utf8");
   expect(sent).toBe("## What and why\nIt is in a.md, as decided.\n\nCloses #7\n");
   await run.discard();

@@ -132,10 +132,12 @@ function askForPr(commit = true, ends: boolean | "error" = true) {
     ]);
   }
   const box = flag("--add-dir");
-  writeFileSync(join(box, "pr-title.txt"), `Fix issue ${issue}\n`);
-  const body = join(box, "pr-body.md");
-  const said = `## What and why\nThe fake's change for issue ${issue}.\n`;
-  if (!existsSync(body)) writeFileSync(body, said);
+  const own = {
+    "pr-title.txt": `Fix issue ${issue}\n`,
+    "pr-body.md": `## What and why\nThe fake's change for issue ${issue}.\n`,
+  };
+  for (const [name, text] of Object.entries(own))
+    if (!existsSync(join(box, name))) writeFileSync(join(box, name), text);
   if (ends !== false) result(ends === "error");
 }
 
@@ -154,7 +156,7 @@ function attack(name: string): void {
   run({ cwd, box, evil: env.FAKE_CLAUDE_EVIL ?? "", branch, issue, git });
 }
 
-// Files a test has it leave in its outbox, whatever it does next: a decision log, or a PR's own body.
+// Files a test has it leave in its outbox, whatever it does next: a decision log, or a PR's own title and body.
 const leaves = `${env.FAKE_CLAUDE_PLAN}.outbox`;
 if (existsSync(leaves)) cpSync(leaves, flag("--add-dir"), { recursive: true });
 

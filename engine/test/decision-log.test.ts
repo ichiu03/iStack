@@ -10,6 +10,7 @@ import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
 import { ROUTES, type RunDecisions, UNDO_MS } from "../src/api.ts";
 import { DECISIONS_LIMIT, decisionsFile } from "../src/conductor/decision-log.ts";
 import { PSTACK } from "../src/conductor/playbooks.ts";
+import type { WorkerAdapter } from "../src/conductor/worker.ts";
 
 let w: StartsWorld;
 beforeEach(async () => {
@@ -150,6 +151,22 @@ describe("a run's decision log", () => {
       [2, 0],
       [1, 1],
     ]);
+  });
+
+  it("isn't spoken of for a run that couldn't start", async () => {
+    const { deps } = w.runner;
+    const adapters = (deps.adapters ?? []).map((one): WorkerAdapter => {
+      const start = () => Promise.reject(new Error("no VM free"));
+      return { ...one, run: (context) => ({ ...one.run(context), start }) };
+    });
+    Object.assign(deps, { adapters });
+    await w.approve(7);
+    w.pass(UNDO_MS);
+    await w.poll();
+    await w.runner.idle();
+    expect(w.attempts(7)).toMatchObject([{ outcome: "unstarted" }]);
+    expect(await onBoard()).toBeUndefined();
+    expect(await logs()).toEqual([]);
   });
 
   it.each(["", "?number=0", "?number=x"])("is refused for no ticket (%s)", async (query) => {

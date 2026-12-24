@@ -16,7 +16,15 @@ export const HEAD = "a".repeat(40);
 
 export interface PrWorld {
   repo: string;
-  pr: { number: number; title: string; body: string; headRefOid: string; closes: string[] };
+  /** `merge` is what `gh pr view` says of merging it, for a test that has that read (merges.ts). */
+  pr: {
+    number: number;
+    title: string;
+    body: string;
+    headRefOid: string;
+    closes: string[];
+    merge?: object;
+  };
   issues: { number: number; title: string; body: string }[];
   runs: Run[];
   jobs: Record<string, Job[]>;
@@ -128,6 +136,9 @@ const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][]
   ],
   [/^commits\/\w+\/status$/, (world) => ({ statuses: world.statuses })],
   [/^issues\/\d+\/comments/, (world) => [world.comments]],
+  // What the PR changes, and that its base has gained nothing since (conductor/clashes.ts).
+  [/^pulls\/\d+\/files/, () => [[{ filename: "README.md", status: "modified", patch: "+ x" }]]],
+  [/^compare\/\w+\.\.\.main$/, () => ({ files: [] })],
   [
     /^git\/trees\/\w+\?recursive=1$/,
     (world) => ({ tree: world.files.map((path) => ({ path, type: "blob" })), truncated: false }),
@@ -143,18 +154,32 @@ function api(world: PrWorld, endpoint: string): unknown {
   throw new Error(`unexpected gh api endpoint: ${endpoint}`);
 }
 
+/** What every screenshot in the artifact shows: a blue bar over two lines, 240 by 135. */
+const PICTURE = Buffer.from(
+  [
+    "iVBORw0KGgoAAAANSUhEUgAAAPAAAACHCAIAAACnEEO8AAABT0lEQVR42u3bMQ0AIAxFQYw0CMAMshHDwMyECZbCJa",
+    "egeeNvaX3AM4oTIGgQNAgaBI2gQdAgaBA0CBpBg6BB0CBoEDSCBkGDoEHQIGgEDYIGQcOloOfa8AxBI2gQNAgaBI2g",
+    "QdAgaBA0CBpBg6BB0CBoEDSCBkGDoEHQIGgEDYIGQYOg4X7QEZW8BC1oQQsaQQsaQQsaQQta0IIWtKAFjaAFjaAFja",
+    "AFLWhBC1rQgkbQ1nYgaAQNggZBg6BB0AgaBA2CBkGDoBE0CBoEDYIGQSNoEDQkDNpb3rffe4IWNIIWNIIWtKAFLWhB",
+    "C1rQghY0ghY0gha0oAUtaEEjaEELGkELGms7BA2CBkGDoEHQCBoEDYIGQYOgETQIGgQNggZBI2gQNAgaBA2CRtAgaB",
+    "A0CBpBg6BB0CBoEDSCBkGDoEHQIGgEDYIGQYOgQdAIGhI6gP47xYu9DZ0AAAAASUVORK5CYII=",
+  ].join(""),
+  "base64",
+);
+
 async function download(world: PrWorld, args: string[]): Promise<string> {
   const dir = args[args.indexOf("-D") + 1] ?? "";
   for (const file of world.artifact?.files ?? []) {
     await mkdir(dirname(join(dir, file)), { recursive: true });
-    await writeFile(join(dir, file), "");
+    await writeFile(join(dir, file), file.endsWith(".png") ? PICTURE : "");
   }
   return "";
 }
 
 function view(world: PrWorld, kind: string, number: number): unknown {
   if (kind === "pr" && number === world.pr.number) {
-    return { ...world.pr, closingIssuesReferences: closing(world) };
+    const { merge, ...pr } = world.pr;
+    return { ...pr, closingIssuesReferences: closing(world), ...merge };
   }
   const found = kind === "issue" && world.issues.find((one) => one.number === number);
   if (found) return found;
@@ -165,6 +190,7 @@ function view(world: PrWorld, kind: string, number: number): unknown {
 
 /** `gh api <endpoint>`, refused unless the endpoint names the world's repo. */
 function answerApi(world: PrWorld, args: string[]): string {
+  if (args.join(" ") === `api repos/${world.repo} --jq .default_branch`) return "main\n";
   const endpoint = args.at(-1) ?? "";
   const prefix = `repos/${world.repo}/`;
   if (!endpoint.startsWith(prefix)) throw new Error(`gh api on another repo: ${endpoint}`);

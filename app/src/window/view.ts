@@ -80,7 +80,10 @@ export type TicketAction =
   | "tryAgain"
   | "change"
   | "reviewAgain"
-  | "openPr";
+  | "openPr"
+  /** Opens its pull request's own version on sample data, and closes it. */
+  | "tryIt"
+  | "closeTry";
 
 export interface View {
   look: Look;
@@ -145,6 +148,8 @@ export interface TicketView {
   text: string | null;
   /** On finished work: what was done, and how far its checks, review and proof got. */
   finished?: string | null;
+  /** On finished work: how to see it for oneself; null or left out until that has been read. */
+  see?: SeeView | null;
   /** Why it stopped, or what it waits for; null otherwise. */
   because: string | null;
   /** `because` is the user's own doing, so it is said as a note, not as a problem. */
@@ -172,7 +177,7 @@ export interface TicketView {
 
 export interface DecisionsView {
   title: string;
-  /** What stands in for them until they are read. */
+  /** What stands in for them until they are read, or when no run has left any. */
   waiting: string | null;
   error: string | null;
   /** The last run's first. `note`: why it has no log, or what is missing from it. */
@@ -204,6 +209,31 @@ export interface DoneRow {
   check: string | null;
   /** Null until it is ready to check. `unproven` always says so in `text`. */
   proof: { state: "proved" | "unproven" | "loading"; text: string } | null;
+  /** On finished work: how it was checked and what came out, a line for each, with its picture. */
+  results?: { text: string; picture?: string }[];
+}
+
+/** What to click, type or read to see what finished work does. All its text is text only. */
+export interface SeeView {
+  lead: string | null;
+  /** Whose steps they are, when they are the pull request's own. */
+  stepsBy: string | null;
+  steps: { do: string; see: string }[];
+  /** Commands, each with what it should print. */
+  runs: RunView[];
+  /** `confirmed`: that GitHub ran it too, in words; null when nobody but the pull request says so. */
+  checks: { before: RunView | null; after: RunView | null; confirmed: string | null }[];
+  /** What the pull request doesn't say. */
+  missing: string | null;
+  /** What pressing Try it means, in one line; null when there is nothing to try. */
+  risk: string | null;
+  /** How far trying it is, or why it didn't open; null when nobody tried. */
+  trying: { text: string; tone: "normal" | "live" | "problem" } | null;
+}
+
+export interface RunView {
+  command: string | null;
+  output: string;
 }
 
 /** "Why this model": closed until the user opens it. */
@@ -355,7 +385,7 @@ export interface ReportView {
 }
 
 export interface ReportGroup {
-  id: "waiting" | "merged" | "shipped" | "stopped" | "working";
+  id: "waiting" | "merged" | "shipped" | "ready" | "stuck" | "sent_back" | "working";
   label: string;
   entries: ReportEntry[];
 }
@@ -366,12 +396,19 @@ export interface ReportEntry {
   /** "#12" */
   number: string;
   title: string;
-  /** Beside the title: "Run failed, Dec 21, 9:14 AM"; null for none. */
+  /** Beside the title: "Dec 21, 9:14 AM"; null for none. */
   tag: string | null;
-  /** What the user is to do; only on what waits for them. */
+  /** What it is, in a sentence or two; only on what waits for the user, as the next three are. */
+  what: string | null;
+  /** What iStack would do, "Recommended: Merge it.", or that it has no recommendation; and why. */
+  advice: { pick: string; why: string } | null;
+  risk: string | null;
+  /** All the user can do about it. */
   todo: string | null;
   /** Why it is there. */
   why: string | null;
+  /** The agent's own last words. */
+  said: string | null;
   notes: string[];
   /** What a merge went by, folded away until the user opens it. */
   proof: ReportProof | null;
@@ -423,6 +460,11 @@ export const IDS = {
   done: "ticket-done",
   text: "ticket-text",
   finished: "ticket-finished",
+  /** How to see finished work for oneself, and in it how far trying it is, with `data-tone`. */
+  see: "ticket-see",
+  trying: "ticket-trying",
+  /** With `data-id`, the done item's: how it was checked and what came out. */
+  doneResults: "ticket-done-results",
   because: "ticket-because",
   model: "ticket-model",
   /** A button with `aria-expanded`; `whyText`, `choice` and `effort` exist only while it is open. */
@@ -520,6 +562,9 @@ export const IDS = {
   /** With `data-id`; holds its entries. */
   reportGroup: "report-group",
   reportEntry: "report-entry",
+  /** The recommendation, and why. */
+  reportAdvice: "report-advice",
+  reportRisk: "report-risk",
   reportTodo: "report-todo",
   /** The <summary> of a merge's proof, with `data-id`, its entry's. */
   reportProof: "report-proof",
