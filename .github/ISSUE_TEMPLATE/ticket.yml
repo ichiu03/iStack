@@ -7,6 +7,7 @@ body:
       value: |
         State outcomes, not methods. The agent gets this ticket plus `AGENTS.md`, nothing else.
         Alfred files bodies with the same `###` sections, and labels are derived from Risk, Complexity and Size.
+        By hand, set those labels yourself, and a `type:` label, which picks the agent's playbook.
   - type: textarea
     id: goal
     attributes:
@@ -49,7 +50,7 @@ body:
     id: depends
     attributes:
       label: Depends on
-      description: What has to merge first, as issue numbers, or none.
+      description: 'What has to merge first, as issue numbers, or none. "needs the Mac: <what for>" when only the Mac will do.'
       value: none
     validations:
       required: true

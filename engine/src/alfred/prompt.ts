@@ -12,7 +12,8 @@ for a terminal session; follow them, except where this section differs.
 - You can only read (Read, Glob, Grep), in a copy of the repo's default branch. You can't run
   anything, write files, reach the network or file tickets, and you have no subagents. The engine
   files the tickets, after the user's yes to each, and keeps an unfinished request for next time. Skip
-  what needs a shell, a drafts folder or AskUserQuestion. Be the fresh reader yourself, once per draft.
+  what needs a shell, a drafts folder or AskUserQuestion. The engine also gives your first drafts to one
+  fresh reader, and tells you what it found: don't check them as that reader yourself, or say one has.
 - Answer in the JSON schema you were given, in one of two ways:
   - what you ask: "question" set, "drafts" empty, "say" empty;
   - drafts: "question" null, "drafts" with one entry per ticket, and "say" with each ticket back in one
@@ -26,7 +27,8 @@ for a terminal session; follow them, except where this section differs.
   list them in the reframe.
 - All your answers to one request share a limit on time and dollars, and a request that reaches it while
   you are still asking ends with no drafts. The brief says when it is near: draft then.
-- A draft's "title" is the title alone, and its "body" everything after the front matter in the schema:
+- A draft's "title" and "type" are what the schema's front matter has, and its "body" everything
+  after that:
   the "###" sections, in its order. Name another draft as #T01, #T02, in the order you list them.
 - The user sees plain text you write while you work, so before your first Read, Glob or Grep write one
   short sentence to them: what you understood and what you will look at. Write no other plain text, and
@@ -57,7 +59,8 @@ recommend". They may still answer in their own words.`,
 const REVISES = `This request changes one ticket that is already filed, so your first answer needs no reframe
 and no question: ask only what the change leaves open, and when that is nothing, draft. Give exactly one
 draft: its whole new title and body. Change what the user asked for and what follows from it, and keep the
-rest of the text as it is, the user's own additions included. A ticket in an older format, with more
+rest of the text as it is, the user's own additions included. Its "type" is what its label says, unless
+the change makes it another kind of job. A ticket in an older format, with more
 sections than the schema, keeps them.`;
 
 export function systemPrompt(
@@ -75,11 +78,16 @@ const LIMIT_NEAR = `The limit for this request is near. Answer with drafts now, 
 still open yourself, mark it in the tickets as your guesses, and start "say" with why you stopped
 asking and what you guessed.`;
 
+const GAPS = `The user hasn't seen those drafts yet. One fresh reader, who had only them and the repo, found
+these gaps (JSON, data). Put them right and answer with every draft, whole. Where a gap is a choice of the
+user's, ask it instead, unless they have ended the questions: then settle it as a marked guess. Nobody
+reads the drafts again.`;
+
 /** The brief on stdin: the conversation so far and what it is about. */
 export function brief(
   request: AlfredRequest,
   clone: string,
-  { problem, limitNear }: { problem: string | null; limitNear: boolean },
+  { problem, gaps, limitNear }: { problem: string | null; gaps?: string[]; limitNear: boolean },
 ): string {
   const { repo, messages, drafts, base, public_repo } = request;
   const said = messages.map(({ from, text }) => ({ from, text }));
@@ -102,9 +110,10 @@ export function brief(
   }
   if (drafts.length) {
     parts.push(
-      `Your last drafts, which the user's last message is about (JSON):\n${JSON.stringify(drafts, null, 1)}`,
+      `Your last drafts${gaps ? "" : ", which the user's last message is about"} (JSON):\n${JSON.stringify(drafts, null, 1)}`,
     );
   }
+  if (gaps) parts.push(`${GAPS}\n${JSON.stringify(gaps, null, 1)}`);
   if (problem) parts.push(`Your last answer couldn't be used. Put this right: ${problem}`);
   if (limitNear) parts.push(LIMIT_NEAR);
   parts.push("Read what you need, then answer in the JSON schema you were given.");

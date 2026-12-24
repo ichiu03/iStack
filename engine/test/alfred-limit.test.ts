@@ -67,6 +67,9 @@ it("a change to a filed ticket is asked only what it leaves open, with no refram
 it('"just file it" is the yes to one ticket once the user has heard it, and not before', async () => {
   await a.say("a thing");
   expect(await told()).toContain(
+    '"Go", "just file it", "your call" or the like ends the questions, even in the first message',
+  );
+  expect(await told()).toContain(
     "It isn't a yes to a ticket they haven't heard; once they have, it is, for that one ticket.",
   );
 });

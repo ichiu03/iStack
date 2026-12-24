@@ -277,10 +277,10 @@ process calls the engine.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
   `.claude/skills/alfred/ticket-schema.md` (same sections; the engine finds Goal, Why, Done criteria and
   the label sections by name). Labels: `risk:`, `complexity:`, `size:` (derived from those sections by
-  `file-drafts.sh`) and `status:triage`. Tickets from before 2026-12-24 have more sections, which still
-  work, and a `type:` label. A ticket that can't be undone has a line `**Door:** one-way: <what>` under
-  Risk reason, and no other ticket has it. New tickets have no type, so rules in `agents.yaml` that
-  match a type skip them.
+  `file-drafts.sh`), `type:` and `status:triage`. Tickets from before 2026-12-24 have more sections,
+  which still work. A ticket that can't be undone has a line `**Door:** one-way: <what>` under Risk
+  reason, and no other ticket has it. The type is only a label, from the draft's front matter; a
+  `type:research` ticket's done criteria name the report that is its result.
 - CI proof comment (Layer 5): when CI finishes on a PR, `.github/workflows/proof.yml` runs
   `ci/post-proof.ts`, which posts one comment on the PR, starting with the marker
   `<!-- istack:ci-proof -->`, and on every later run updates that comment instead of adding one.
@@ -1358,6 +1358,11 @@ process calls the engine.
   shows), then a dry run of `file-drafts.sh`, which checks labels and sections. A failure goes back to
   him once. Risk is only what the ticket states: tickets list no files, so the script says it is checked
   against the files the finished change touches.
+- One fresh reader (`reader.ts`) reads a request's first drafts: a claude of its own, run as he is, that
+  gets only the drafts, the repo and `readiness-checklist.md`, for at most 3 minutes and $0.75 of what the
+  request has left. What it finds goes back to him once: he puts it right, or asks the user while the
+  drafts wait in the row. Drafts are never lost to it: when it can't run, or he can't answer it, the user
+  gets them as he wrote them, and his words say so. Later changes aren't read again.
 - Filing (`filing.ts`) runs only from `POST /alfred/file`, for the version (a hash of the drafts) the
   user saw. New tickets go through `file-drafts.sh`, copied to a private temp folder: `GH_REPO` names
   the repo and `filed.txt` what is filed already. Each body ends with an HTML comment naming the
@@ -1369,7 +1374,7 @@ process calls the engine.
   can't fail its checks. To link `#T<NN>` references it reads the issue's text just before writing it.
 - A change to a `needs_user` ticket is written by `gh issue edit` (title, body, labels) only while the
   issue's title, body and `type:`, `risk:`, `size:` and `complexity:` labels are what he read. A label
-  changes only when the draft changes its section, or it is missing, so one the user set by hand
+  changes only when the draft changes its section or its type, or it is missing, so one the user set by hand
   stays; he is told when a label and the text differ. GitHub has no conditional edit, so an edit in the second
   between that check and the write is kept only in the issue's history on GitHub. Then the ticket is
   requeued.

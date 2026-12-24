@@ -6,7 +6,7 @@ t="$(mktemp -d "${TMPDIR:-/tmp}/alfred.XXXXXX")"; trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/bin"
 cat > "$t/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-# Fake gh. FAKE_LABELS: labels that exist. FAIL_CREATE_AT: fail the Nth issue create. LABEL_FAIL: fail label list.
+# Fake gh. An issue reads as it was last written. FAKE_LABELS: labels that exist. FAIL_CREATE_AT: fail the Nth issue create. LABEL_FAIL: fail label list.
 log="$GHLOG"
 case "$1 $2" in
   "label list") [ -n "${LABEL_FAIL:-}" ] && exit 1; printf '%s\n' ${FAKE_LABELS:-}; exit 0 ;;
@@ -19,9 +19,11 @@ case "$1 $2" in
     while [ $# -gt 0 ]; do case "$1" in
       --title) title="$2"; shift 2;; --body-file) body="$(cat "$2")"; shift 2;;
       --label) labels="$labels $2"; shift 2;; *) shift;; esac; done
+    printf '%s\n' "$body" > "$log.$n"
     { echo "CREATE #$n title=[$title] labels=[$labels]"; echo "$body" | sed 's/^/  | /'; } >> "$log"
     echo "https://github.com/x/y/issues/$n"; exit 0 ;;
-  "issue edit") n="$3"; shift 3; [ "$1" = "--body-file" ] && { echo "EDIT #$n"; sed 's/^/  | /' "$2"; } >> "$log"; exit 0 ;;
+  "issue view") cat "$log.$3" 2>/dev/null || { echo "Could not resolve to an Issue" >&2; exit 1; }; exit 0 ;;
+  "issue edit") n="$3"; shift 3; [ "$1" = "--body-file" ] && cp "$2" "$log.$n" && { echo "EDIT #$n"; sed 's/^/  | /' "$2"; } >> "$log"; exit 0 ;;
 esac
 exit 1
 EOF
@@ -83,22 +85,31 @@ check "draft without Complexity files nothing and names it" '[ $rc -ne 0 ] && [ 
 fresh; printf -- '---\ntitle: Hard\n---\n### Type\nfeature\n\n### Risk\nlow\n\n### Complexity\nhigh\n\n### Complexity reason\nA, B, D, E (5)\n\n### Size\nM\n' > "$t/d/01-a.md"
 out="$(FAKE_LABELS="type:feature risk:low complexity:high size:M status:triage" run "$t/log" "$t/d" --file)"
 check "draft with Complexity high is labelled complexity:high" 'grep -q "^CREATE #41 title=\[Hard\] labels=\[.* complexity:high .*\]" "$t/log"'
-# The short format: no type, and nothing to check the risk against.
+# The short format: its type is in the front matter alone, and there is nothing to check the risk against.
 short() {  # short <file> <title> <risk> <depends on>
-  printf -- '---\ntitle: %s\n---\n### Goal\nX.\n\n### Why\nY.\n\n### Done criteria\n- [ ] X. Check: `x`\n\n### Risk\n%s\n\n### Risk reason\nDocs. Can be undone.\n\n### Depends on\n%s\n\n### Size\nS\n\n### Complexity\nlow\n' "$2" "$3" "$4" > "$1"
+  printf -- '---\ntitle: %s\ntype: bugfix\n---\n### Goal\nX.\n\n### Why\nY.\n\n### Done criteria\n- [ ] X. Check: `x`\n\n### Risk\n%s\n\n### Risk reason\nDocs. Can be undone.\n\n### Depends on\n%s\n\n### Size\nS\n\n### Complexity\nlow\n' "$2" "$3" "$4" > "$1"
 }
-all="risk:low risk:high complexity:low size:S status:triage"
+all="type:bugfix risk:low risk:high complexity:low size:S status:triage"
 fresh; short "$t/d/01-a.md" First high none
 out="$(FAKE_LABELS="$all" run "$t/log" "$t/d")"; rc=$?
 check "a dry run says risk is stated here, and checked against the finished change" '[ $rc -eq 0 ] && grep -q "^risk: .*not checked here.*the finished change" <<< "$out"'
 out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"; rc=$?
-check "a short ticket is filed with its labels, and none for a type" '[ $rc -eq 0 ] && grep -qF "CREATE #41 title=[First] labels=[ risk:high complexity:low size:S status:triage]" "$t/log"'
+check "a short ticket is filed with its labels, its type one of them and not in its text" '[ $rc -eq 0 ] && grep -qF "CREATE #41 title=[First] labels=[ type:bugfix risk:high complexity:low size:S status:triage]" "$t/log" && ! grep -Eqi "\| .*(type|bugfix)" "$t/log"'
+sed -i.bak '/^type:/d' "$t/d/01-a.md"; rm "$t/d/01-a.md.bak"
+out="$(FAKE_LABELS="$all" run "$t/log2" "$t/d" --file)"; rc=$?
+check "a draft that says no type files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log2" ] && grep -q "no type in front matter" <<< "$out"'
 
 fresh; short "$t/d/01-a.md" First low none; short "$t/d/02-b.md" Second low '#T01'; printf 'Not a draft yet: what about phones?\n' > "$t/d/03-c.md"
 out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file --only 01)"; rc=$?
 check "--only files the one ticket that has its yes, whatever state the others are in" '[ $rc -eq 0 ] && [ "$(grep -c "^CREATE" "$t/log")" = 1 ] && grep -qF "title=[First]" "$t/log"'
 out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file --only 02)"; rc=$?
 check "the next one names the issue of the one before" '[ $rc -eq 0 ] && [ "$(grep -c "^CREATE" "$t/log")" = 2 ] && tail -20 "$t/log" | grep -q "| #41$"'
+fresh; short "$t/d/01-a.md" First low '#T02'; short "$t/d/02-b.md" Second low none
+FAKE_LABELS="$all" run "$t/log" "$t/d" --file --only 01 > /dev/null
+check "one filed first says which draft it means until that is filed" 'grep -qx "#T02" "$t/log.41"'
+echo "What the user added." >> "$t/log.41"
+out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file --only 02)"; rc=$?
+check "--only links an earlier ticket to it, and keeps what it says on GitHub" '[ $rc -eq 0 ] && grep -q "linked references in #41" <<< "$out" && grep -qx "#42" "$t/log.41" && grep -q "What the user added." "$t/log.41"'
 for bad in "--only" "--only x" "--only 09"; do
   out="$(FAKE_LABELS="$all" run "$t/log2" "$t/d" --file $bad)"; rc=$?
   check "'$bad' files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log2" ] && grep -Eq "needs a draft.s number|no draft 09" <<< "$out"'

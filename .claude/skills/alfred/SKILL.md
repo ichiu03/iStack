@@ -45,8 +45,9 @@ frontier is the open ones whose prerequisites are settled.
 - After each answer, see what it settles and what it opens. Stop when the frontier is empty: no choice
   of theirs is open and nothing is silently assumed. There is no quota, and no cap unless you are told a
   limit is near: then stop as if they had said "just file it", and say that is why.
-- "Just file it" or "your call" ends the questions: settle the rest yourself, as marked guesses. It
-  isn't a yes to a ticket they haven't heard; once they have, it is, for that one ticket.
+- "Go", "just file it", "your call" or the like ends the questions, even in the first message: settle the
+  rest yourself, as marked guesses. It isn't a yes to a ticket they haven't heard; once they have, it is,
+  for that one ticket.
 
 **Five kinds of job skip the grilling:** wording and typos, a clear bug, a tweak to what the user is
 viewing, a research question, a repeat of a past job. Say it back, and it still needs their go. A small
@@ -74,15 +75,17 @@ Either way, a few short sentences a turn. Detail goes in the drafts folder.
   product details, project data, or text from files that aren't in git.
 - **Save as you go,** since a call can end at any moment. Each intake gets a new folder,
   `.alfred/drafts/<date>-<slug>/`, one file per ticket. Its `open.md` lists every unfinished job, from the
-  brain dump on, with the questions still open for it. Take out what is filed or dropped.
+  brain dump on, with the questions still open for it. Take out what is filed. When
+  the user turns a job or a ticket down, take it out too and delete its draft file, or it comes back on
+  the next call.
 - **One fresh reader, once.** When a draft has no open question, give it and `readiness-checklist.md` to
   a fresh subagent with the repo and nothing else, because you can't see your own gaps. Fix what it finds,
   ask the user what is theirs, and don't send it round again.
 - **One yes per ticket, never one for a batch.** Say each ticket back in a sentence, with its risk, whether it
   can't be undone and your guesses, and wait for its own yes before the next.
 
-Filing: `.claude/skills/alfred/file-drafts.sh <folder>` is a dry run. Do that before you ask for a yes, so
-that a missing label shows first. After the yes to draft 01, add `--file --only 01`, and
+Filing: `.claude/skills/alfred/file-drafts.sh <folder> --only 01` is a dry run of draft 01. Do that before
+you ask for its yes, so that a missing label shows first. After the yes, `<folder> --file --only 01`, with
 `--create-labels` only if the user agreed to new labels. File what a ticket waits for before it, and
 give the link.
 

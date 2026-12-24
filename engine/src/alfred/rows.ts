@@ -30,6 +30,8 @@ export const ALFRED_TABLES = `CREATE TABLE IF NOT EXISTS alfred_requests (
 export interface Draft {
   title: string;
   body: string;
+  /** What becomes its `type:` label, which its text doesn't say; none in the format before this one. */
+  type?: string;
 }
 
 /** What an issue's `type:`, `risk:`, `size:` and `complexity:` labels say, each null when missing. */

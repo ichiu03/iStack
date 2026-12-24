@@ -4,7 +4,8 @@ A ticket has these sections and no others, under the headings of `.github/ISSUE_
 The agent gets it plus `AGENTS.md`, nothing else, and "done" locks at the user's yes.
 
 One file per ticket, `NN-<slug>.md`. `#T01` stands for draft 01 of the same folder until it is filed.
-`file-drafts.sh` makes the labels from these two lines:
+`file-drafts.sh` makes the labels from the draft's `type:`, which picks the agent's playbook and stays out
+of the text, and from these two lines:
 
 Label sections: Risk=risk, Complexity=complexity, Size=size
 Fixed labels: status:triage
@@ -12,6 +13,7 @@ Fixed labels: status:triage
 ```markdown
 ---
 title: <imperative, names the outcome, e.g. Add rate limit to /login>
+type: <feature | bugfix | refactor | chore | test | docs | research | migration>
 ---
 ### Goal
 <One or two sentences: the end state someone sees.>
@@ -25,7 +27,8 @@ Guesses: <what you settled yourself, for the user to correct>
 
 ### Done criteria
 - [ ] <Observable outcome>. Check: <the one command, test or real run that shows it. If the agent can't
-  run it from its own branch, say who does and when>
+  run it from its own branch, say who does and when. Research: the report, in `research_notes/`, and
+  what it answers, as the agent is to write that instead of code>
 
 ### Risk
 <low | medium | high: the highest match in `.istack/risk.yaml`; when unsure, go up a level>
@@ -36,7 +39,7 @@ publishes, force-pushes, or messages other people. The engine looks for its firs
 **Door:** one-way: <what can't be undone>
 
 ### Depends on
-<What has to merge first: #T01, #123, or none.>
+<What has to merge first: #T01, #123, or none. "needs the Mac: <what for>" when only the user's Mac will do.>
 
 ### Size
 <S | M: S is under an hour of human work, M a few hours; split anything bigger>

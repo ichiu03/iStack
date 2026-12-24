@@ -4,7 +4,10 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { type AlfredWorld, alfredWorld } from "../../test-support/alfred-world.ts";
+import { TYPES } from "../src/alfred/answer.ts";
 import { rulesPath } from "../src/alfred/rules.ts";
+import { playbookSection } from "../src/conductor/playbooks.ts";
+import { ticketLabels } from "../src/gh.ts";
 import { reviewTicket } from "../src/review/gather.ts";
 import { ticketBrief } from "../src/review/markdown.ts";
 
@@ -41,6 +44,32 @@ it("complexity is one plain sentence per level, the same in the schema and the f
   }
 });
 
+it("a ticket that only the user's Mac can do says so where it says what it waits for", async () => {
+  const schema = await readFile(join(skill, "ticket-schema.md"), "utf8");
+  const form = await readFile(join(root, ".github/ISSUE_TEMPLATE/ticket.yml"), "utf8");
+  expect(schema).toMatch(/### Depends on\n<[^>]*"needs the Mac: <what for>"/);
+  expect(form).toMatch(/label: Depends on\n +description: .*"needs the Mac: <what for>"/);
+});
+
+it("its type is a label that picks the playbook, one of the schema's, and he must give one", async () => {
+  const schema = await readFile(join(skill, "ticket-schema.md"), "utf8");
+  expect(schema).toContain(`\ntype: <${TYPES.join(" | ")}>\n`);
+  expect(schema).toContain("Research: the report, in `research_notes/`");
+  const body = await readFile(join(import.meta.dirname, "fixtures/ticket-short.md"), "utf8");
+  const answer = (type?: string) => ({
+    answer: { say: "One ticket.", question: null, drafts: [{ title: "Look into it", type, body }] },
+  });
+  a = await alfredWorld([answer(), answer("research")]);
+  expect(await a.say("look into it")).toMatchObject({ phase: "drafted" });
+  expect((await a.claudeCalls())[1]?.stdin).toContain('draft 1 has no "type"');
+  await a.fileIt();
+  const [filed] = (await a.github()).issues;
+  const label = filed?.labels.find((one) => one.startsWith("type:"));
+  expect(label).toBe("type:research");
+  const { type } = ticketLabels((filed?.labels ?? []).map((name) => ({ name })));
+  expect(await playbookSection(type, "/pstack")).toContain("# Investigation");
+});
+
 it("a ticket that can't be undone is filed with the one-way line, and no other ticket has it", async () => {
   const form = await readFile(join(root, ".github/ISSUE_TEMPLATE/ticket.yml"), "utf8");
   const schema = await readFile(join(skill, "ticket-schema.md"), "utf8");
@@ -51,7 +80,11 @@ it("a ticket that can't be undone is filed with the one-way line, and no other t
   const body = usual.replace("Can be undone.", `\n${line}old rows are deleted.`);
   a = await alfredWorld([
     {
-      answer: { say: "One ticket.", question: null, drafts: [{ title: "Delete old rows", body }] },
+      answer: {
+        say: "One ticket.",
+        question: null,
+        drafts: [{ title: "Delete old rows", type: "feature", body }],
+      },
     },
   ]);
   await a.say("delete the old rows");
@@ -65,13 +98,16 @@ it("a short ticket is filed, routed, and read with its goal, reasons and checks"
   const body = (
     await readFile(join(import.meta.dirname, "fixtures/ticket-short.md"), "utf8")
   ).trim();
-  const draft = { title: "Show how many tickets wait in the title", body };
+  const draft = { title: "Show how many tickets wait in the title", type: "feature", body };
   a = await alfredWorld([{ answer: { say: "One ticket.", question: null, drafts: [draft] } }]);
   expect(await a.say("show what waits in the title")).toMatchObject({ phase: "drafted" });
   expect((await a.fileIt()).now).toMatchObject({ phase: "filed", filed: [41], error: null });
 
   const [filed] = (await a.github()).issues;
-  expect(filed?.labels).toEqual(["risk:medium", "complexity:low", "size:S", "status:triage"]);
+  expect(filed?.labels).toEqual([
+    ...["type:feature", "risk:medium", "complexity:low", "size:S", "status:triage"],
+  ]);
+  expect(filed?.body).not.toMatch(/type/i);
   const [ticket] = a.store((store) => store.routedTickets());
   expect(ticket).toMatchObject({ state: "awaiting_approval", route: { agent: "claude-code" } });
 

@@ -4,8 +4,8 @@
 #   --file           create the issues (only after the user's yes to each)
 #   --only <NN>      check and file draft NN alone; the others may still be unfinished
 #   --create-labels  create labels the repo doesn't have yet (otherwise missing labels are an error)
-# Each draft NN-<slug>.md has front matter with `title:`, then the issue body. Labels are derived
-# from body sections, per the "Label sections:" line in ticket-schema.md, plus its "Fixed labels:". `#T<NN>` in a body
+# Each draft NN-<slug>.md has front matter with `title:` and `type:`, then the issue body. The type
+# becomes a label; the others are derived from body sections, per the "Label sections:" line in ticket-schema.md, plus its "Fixed labels:". `#T<NN>` in a body
 # becomes the issue number of draft NN, in any order. Progress is kept in <dir>/filed.txt, so a
 # rerun after a failure skips what was already filed instead of filing it twice.
 set -euo pipefail
@@ -68,8 +68,10 @@ for f in "${drafts[@]}"; do
     case "$all_nn" in *" $ref "*) ;; *) echo "$f: refers to #T$ref, but there is no draft $ref" >&2; exit 1;; esac
   done
   : > "$tmp/$nn.labels"
-  # Tickets in the format before this one say their type, which still becomes a label.
-  if grep -qx '### Type' "$tmp/$nn.body"; then pairs="Type=type,$sections"; else pairs="$sections"; fi
+  type="$(awk '$1=="type:" {print $2; exit}' "$tmp/$nn.front")"; pairs="$sections"
+  if [ -n "$type" ]; then echo "type:$type" >> "$tmp/$nn.labels"; wanted="${wanted}type:$type"$'\n'
+  elif grep -qx '### Type' "$tmp/$nn.body"; then pairs="Type=type,$sections"   # the format before this one
+  else echo "$f: no type in front matter (needed for the type label)" >&2; exit 1; fi
   IFS=',' read -ra pairs <<< "$pairs"
   for p in "${pairs[@]}"; do
     sec="$(echo "${p%%=*}" | xargs)"; prefix="$(echo "${p#*=}" | xargs)"

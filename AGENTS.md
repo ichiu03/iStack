@@ -27,7 +27,7 @@ Run all four before you push; CI runs the same ones.
   (`test-support/worker-fake.ts`), so they never launch real Claude Code.
 - Launch the app only with `ISTACK_NO_FOCUS=1`, so it never pulls the user off their window.
 
-## Working a ticket (defaults; the ticket's Working setup overrides)
+## Working a ticket (defaults; what the ticket says comes first)
 - **Effort:** low for mechanical edits, medium by default, high for design-heavy work or slow-down
   areas in `CLAUDE.md`.
 - **Time and spend:** S tickets 45 min and $10, M tickets 2 h and $25 (from `.istack/agents.yaml`).
@@ -40,7 +40,8 @@ Run all four before you push; CI runs the same ones.
 - **Subagents:** your call, never required (forced delegation added ~55% cost in Anthropic's
   harness tests). Worth it for wide reading or searching; you stay the one writer on the ticket, so
   edits never collide. Not worth it on an S ticket.
-- **Research tickets** return a report in `research_notes/` instead of code.
+- **Research tickets** (`type:research`; their done criteria name the report) return a report in
+  `research_notes/` instead of code.
 - **Push back:** if the ticket is wrong, unclear or clashes with `docs/vision.md`, say so before
   building. The done criteria locked at the user's yes: if one clashes with the goal, stop and report.
 - **Quality:** clean code, no duplicated functions or needless helpers; fit existing patterns.

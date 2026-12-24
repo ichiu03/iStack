@@ -43,8 +43,11 @@ it("he is told to let the user finish, reframe, grill until nothing is open, the
     "**One change per ticket:**",
     "Every answer goes on the ticket,",
     "Never say how to build it, unless the user decided that",
+    "turns a job or a ticket down, take it out too and delete its draft file",
     "**One fresh reader, once.**",
     "**One yes per ticket, never one for a batch.**",
+    "`.claude/skills/alfred/file-drafts.sh <folder> --only 01` is a dry run",
+    "After the yes, `<folder> --file --only 01`",
   ];
   const at = steps.map((step) => prompt.indexOf(step));
   expect(at).not.toContain(-1);
