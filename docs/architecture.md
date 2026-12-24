@@ -617,7 +617,7 @@ process calls the engine.
   Watched like a conductor run: live dollars from the stream, stopped at its time or dollar cap
   (SIGTERM to its tree, SIGKILL after 10 s). When claude ends, before anything is read or graded,
   the conductor's sweep (`sweep` in `claude-adapter.ts`) kills its tree and any process with a file open in
-  its clone, outbox or temp folders (lsof, asked again by pid for the paths), so a daemon it left
+  its clone, outbox or temp folders (`holders.ts`), so a daemon it left
   can't change what is graded.
   Known gap: a daemon that leaves those folders and closes every file in them survives on macOS; on
   Linux each command's processes end with its sandbox. An
@@ -1282,10 +1282,12 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - The PR: the worker commits on its branch and writes the PR's title and body to its outbox
   (`pr-title.txt`, `pr-body.md`). When the run ends the engine first kills what it left: the
   recorded process tree, then any process with a file open under the clone or temp folders
-  (`lsof +D`; best effort), each passed only if it is still a real folder at its path (not a
-  link, which could name `/`), and acting only on lsof's own answer (exit 0 or 1, never a
-  timeout's partial output, nor if a folder stopped being real while lsof ran). `+D` matches by
-  device and inode, and Linux gives a deleted file's inode to the next new file, so it can list a
+  (`holders.ts`; best effort), each passed only if it is still a real folder at its path (not a
+  link, which could name `/`); if one stops being real during the look, the answer is dropped. On Linux it reads the
+  links and maps in `/proc` itself and never starts lsof: lsof reads `/proc/<pid>/fdinfo` of every
+  process of the user, which can abort any running Node program (libuv 1.52, in Node 26; the head of
+  `holders.ts` says how), as it did test workers in CI. On macOS it asks lsof (`+D`), and acts only on its own answer (exit 0
+  or 1, never a timeout's partial output). `+D` matches by device and inode, so it can list a
   process with nothing there: only one that lsof, asked again by pid, names a path under a folder
   for is killed. After a clean exit (code 0, no error result, not stopped), in this
   order, one run per mirror at a time:

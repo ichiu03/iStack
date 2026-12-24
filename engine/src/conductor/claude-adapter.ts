@@ -46,6 +46,7 @@ import {
   toolEnv,
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
+import { type Holders, holders } from "./holders.ts";
 import {
   bringSaved,
   type Clone,
@@ -135,43 +136,33 @@ async function isRealFolder(path: string): Promise<boolean> {
 
 /**
  * Kills what a run left running: its process tree (`tree`, SIGKILL), and any process of this user
- * with a file or folder open in `dirs` (`lsof +D`), which finds a daemon that left the tree. Only
- * folders that are still the real folders at those paths (a worker could swap one for a link to
- * `/`, and lsof would list every process), and only on lsof's own answer (exit 0, or 1 for none),
- * never a timeout's partial one. And only a process that lsof, asked again by pid, names a path
- * in or below a folder for (holding): `+D` matches by device and inode, so it also lists a process
- * whose own file took the inode of one deleted there, or that holds a hard link to one. (macOS
- * doesn't reuse inodes so, but its lsof may name a hard-linked file by the folder's link, and that
- * process is killed.) And any whose environment says that its Claude Code's own temp folder is one
- * of `dirs` (marked), which finds one that left and holds nothing. Answers how many it killed. Best
- * effort: a process that holds nothing there and dropped its environment survives until runs get a
- * container.
+ * with a file or folder open in `dirs` (holders.ts), which finds a daemon that left the tree. Only
+ * folders that are still the real folders at those paths: a worker could swap one for a link to
+ * `/`, and every process would be found. And any whose environment says that its Claude Code's own
+ * temp folder is one of `dirs` (marked), which finds one that left and holds nothing. Answers how
+ * many it killed. Best effort: a process that holds nothing there and dropped its environment
+ * survives until runs get a container.
  */
-export async function sweep(dirs: string[], tree: number[] = []): Promise<number> {
+export async function sweep(dirs: string[], tree: number[] = [], look = holders): Promise<number> {
   if (tree.length) signal(tree, "SIGKILL", tree);
   const ours = await marked(dirs);
   signal(ours, "SIGKILL");
-  return ours.length + (await sweepHolders(dirs, ours));
+  return ours.length + (await sweepHolders(dirs, ours, look));
 }
 
 /** The part of sweep that goes by what a process has open. `gone` are those already killed. */
-async function sweepHolders(dirs: string[], gone: number[]): Promise<number> {
+async function sweepHolders(dirs: string[], gone: number[], look: Holders): Promise<number> {
   const real = await realFolders(dirs);
   if (!real.length) return 0;
-  // Their real paths, as lsof names files (macOS's `/private/var`), before any swap below.
-  const roots = await Promise.all(real.map((dir) => realpath(dir).catch(() => dir)));
-  const folders = real.flatMap((dir) => ["+D", dir]);
-  // One lsof for every folder, the user's own processes only, no name lookups: lsof reads
-  // every process's files, which takes seconds on a busy machine.
-  const user = ["-a", "-u", String(process.getuid?.() ?? "")];
-  const pids = await lsof(["-t", "-n", "-P", "-w", ...user, ...folders]);
-  // A folder swapped for a link while lsof ran: its answer may name anything, so drop it.
+  // Their real paths, as open files are named (macOS's `/private/var`). Only the parent is looked up:
+  // the folder itself could be a link to `/` by now, and every process has something open there.
+  const parents = await Promise.all(real.map((dir) => realpath(dirname(dir)).catch(() => null)));
+  if (parents.includes(null)) return 0;
+  const roots = real.map((dir, i) => join(parents[i] as string, basename(dir)));
+  const holding = await look(real, roots);
+  // A folder swapped for a link meanwhile: the answer may name anything, so drop it.
   if ((await realFolders(real)).length !== real.length) return 0;
-  const listed = pids
-    .split("\n")
-    .map(Number)
-    .filter((one) => one && one !== process.pid && !gone.includes(one));
-  const found = await holding(listed, roots);
+  const found = holding.filter((one) => one !== process.pid && !gone.includes(one));
   signal(found, "SIGKILL");
   return found.length;
 }
@@ -203,46 +194,6 @@ async function marked(dirs: string[]): Promise<number[]> {
     pid && pid !== process.pid && ours.some((one) => ` ${environment} `.includes(one)) ? [pid] : [],
   );
 }
-
-/**
- * lsof's own answer: its output on exit 0, or 1 (none, or a pid gone), never a timeout's, nor one
- * cut off past maxBuffer (a process with thousands of files open names each).
- */
-const lsof = (args: string[]) =>
-  promisify(execFile)("lsof", args, { timeout: 15_000, maxBuffer: 256 * 1024 * 1024 }).then(
-    (out) => out.stdout,
-    (error) => (error.code === 1 && !error.killed ? String(error.stdout ?? "") : ""),
-  );
-
-/**
- * Those of `pids` with a file or folder open at or below one of `roots` (real paths), by the path
- * lsof names for each (a deleted file keeps its path, with ` (deleted)` after it). Outside a UTF-8
- * locale lsof writes each byte of a non-ASCII character as `\xNN`, so each folder also matches in
- * that form (lsofName). Control characters and backslashes it escapes otherwise: a folder with one
- * in its path matches nothing, so a process there is spared, never killed.
- */
-async function holding(pids: number[], roots: string[]): Promise<number[]> {
-  if (!pids.length) return [];
-  const answer = await lsof(["-n", "-P", "-w", "-F", "pn", "-p", pids.join(",")]);
-  const forms = [...new Set([...roots, ...roots.map(lsofName)])];
-  const within = (name: string) =>
-    forms.some((root) => name === root || name.startsWith(`${root}/`));
-  const inside = new Set<number>();
-  let pid = 0;
-  for (const line of answer.split("\n")) {
-    if (line.startsWith("p")) pid = Number(line.slice(1));
-    else if (line.startsWith("n") && within(line.slice(1))) inside.add(pid);
-  }
-  return pids.filter((one) => inside.has(one));
-}
-
-/** `path` as lsof names it outside a UTF-8 locale: each byte past ASCII as `\xNN`. */
-const lsofName = (path: string) =>
-  [...Buffer.from(path)]
-    .map((byte) =>
-      byte < 0x80 ? String.fromCharCode(byte) : `\\x${byte.toString(16).padStart(2, "0")}`,
-    )
-    .join("");
 
 /** Every process below `pid`, by parent pid: Claude Code's Bash commands sit in other groups. */
 export async function descendants(pid: number): Promise<number[]> {
