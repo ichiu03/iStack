@@ -1,14 +1,15 @@
 // Routing: each new ticket gets an agent, model, effort and budget from `.istack/agents.yaml`, with
 // a plain reason, and waits for the user's approval. Rules: docs/architecture.md, "Conductor".
-import type {
-  AgentSwitch,
-  Effort,
-  Route,
-  RoutedTicket,
-  RouteResult,
-  Ticket,
-  TicketKey,
-  TicketState,
+import {
+  type AgentSwitch,
+  EFFORTS,
+  type Effort,
+  type Route,
+  type RoutedTicket,
+  type RouteResult,
+  type Ticket,
+  type TicketKey,
+  type TicketState,
 } from "../api.ts";
 import {
   MATCH_KEYS,
@@ -17,7 +18,8 @@ import {
   readRegistry,
   readRoutingTable,
 } from "../registry.ts";
-import { readAgentChoices, readEffort } from "../settings.ts";
+import { section } from "../review/markdown.ts";
+import { readAgentChoices } from "../settings.ts";
 import { onTicket, type TicketStore } from "./store.ts";
 import { ADAPTERS } from "./workers.ts";
 
@@ -25,8 +27,6 @@ export interface RoutingInput {
   table: RoutingTable;
   /** Each agent that can't take work, with why, in words. */
   unavailable: Map<string, string>;
-  /** The user's default effort (`effort=` in settings), for tickets no effort rule covers. */
-  effort: Effort;
 }
 
 type Labels = Pick<Ticket, "type" | "risk" | "size" | "complexity">;
@@ -55,51 +55,56 @@ export function unavailableAgents(
   return why;
 }
 
-/** Reads the routing table, the user's agent switches and default effort. */
+/** Reads the routing table and the user's agent switches. */
 export async function routingInput(
   registryFile: string,
   settingsFile: string,
   adapters: readonly string[] = ADAPTERS,
 ) {
-  const [table, registry, choices, effort] = await Promise.all([
+  const [table, registry, choices] = await Promise.all([
     readRoutingTable(registryFile),
     readRegistry(registryFile),
     readAgentChoices(settingsFile),
-    readEffort(settingsFile),
   ]);
   const input: RoutingInput = {
     table,
     unavailable: unavailableAgents(registry, choices, adapters),
-    effort,
   };
   return input;
 }
 
+/** The ticket's complexity, when its label is one the ticket format allows. */
+const rated = (ticket: Labels) => EFFORTS.find((level) => level === ticket.complexity);
+
+/** What rules match on: the ticket's labels, a missing or unknown complexity counting as medium. */
+const matchable = (ticket: Labels): Labels => ({
+  ...ticket,
+  complexity: rated(ticket) ?? "medium",
+});
+
 const matches = (rule: Rule, ticket: Labels) =>
   MATCH_KEYS.every((key) => {
     const wanted = rule.match[key];
-    return !wanted || wanted.includes(ticket[key] ?? "");
+    return !wanted || wanted.includes(matchable(ticket)[key] ?? "");
   });
 
 /** The ticket's labels the rule matched on, e.g. "type docs, size S". */
 function facts(rule: Rule, ticket: Labels): string {
-  const used = MATCH_KEYS.filter((key) => rule.match[key]).map((key) => `${key} ${ticket[key]}`);
+  const has = matchable(ticket);
+  const used = MATCH_KEYS.filter((key) => rule.match[key]).map((key) => `${key} ${has[key]}`);
   return used.join(", ") || "any ticket";
 }
 
 /**
- * High for high risk and retries; low for risk low and complexity low, at any routable size (a
- * missing `complexity:` label is not low); else the user's default, except that low never applies
- * outside risk low and complexity low, from any source (the user, 2026-12-17). Never above high.
+ * How hard the agent thinks: as hard as the ticket is complex, a missing or unknown complexity
+ * counting as medium, and one step harder on a retry, up to high (the user, 2026-12-23). Risk, size
+ * and type don't change it.
  */
-function effortFor(ticket: Labels, retry: boolean, fallback: Effort): [Effort, string] {
-  if (retry) return ["high", "retry"];
-  if (ticket.risk === "high") return ["high", "high risk"];
-  if (ticket.risk === "low" && ticket.complexity === "low") {
-    return ["low", "risk low, complexity low"];
-  }
-  if (fallback === "low") return ["medium", "default low is only for risk low, complexity low"];
-  return [fallback, "default"];
+function effortFor(ticket: Labels, retry: boolean): [Effort, string] {
+  const first = rated(ticket) ?? "medium";
+  if (!retry) return [first, rated(ticket) ? `complexity ${first}` : "no complexity set"];
+  const harder = EFFORTS[EFFORTS.indexOf(first) + 1];
+  return harder ? [harder, `retry, one step up from ${first}`] : [first, "retry, already high"];
 }
 
 /** The budget for a size, from the table's own keys only: `size:constructor` finds nothing. */
@@ -139,10 +144,10 @@ export function decideRoute(ticket: Labels, input: RoutingInput, retry = false):
     const fallbackOff = unavailable.get(fallback.agent);
     if (fallbackOff) return userDecision(`${reason}; ${fallbackOff} → no agent available`);
     pick = fallback;
-  } else {
+  } else if (!unavailable.has(fallback.agent)) {
     reason += `; fallback ${fallback.agent}/${fallback.model}`;
   }
-  const [effort, why] = effortFor(ticket, retry, input.effort);
+  const [effort, why] = effortFor(ticket, retry);
   reason += `; effort ${effort} (${why}); budget ${budget.minutes} min, $${budget.usd}`;
   const model = table.models[pick.agent]?.[pick.model] ?? null;
   return {
@@ -153,16 +158,20 @@ export function decideRoute(ticket: Labels, input: RoutingInput, retry = false):
 
 const SIZES: Record<string, string> = { S: "small", M: "medium-sized" };
 
-/** What the rule matched the ticket as, in words: "a small docs ticket", "a high-risk ticket". */
-function kind(rule: Rule, ticket: Labels): string {
-  const { size, risk, type } = rule.match;
+/**
+ * What the rule matched the ticket as, in words: "a small docs ticket", "a high-risk ticket". A rule
+ * for any ticket says which are left for it when rules come before it (`first` is false).
+ */
+function kind(rule: Rule, ticket: Labels, first: boolean): string {
+  const { size, risk, type, complexity } = rule.match;
   const words = [
     size && ticket.size ? (SIZES[ticket.size] ?? `size ${ticket.size}`) : "",
     risk ? `${ticket.risk}-risk` : "",
+    complexity ? `${matchable(ticket).complexity}-complexity` : "",
     type ? ticket.type : "",
   ].filter(Boolean);
-  if (!words.length) return `a ${ticket.type ?? "unlabelled"} ticket no earlier rule covers`;
-  const what = `${words.join(" ")} ticket`;
+  const any = `${ticket.type ?? "unlabelled"} ticket${first ? "" : " no earlier rule covers"}`;
+  const what = words.length ? `${words.join(" ")} ticket` : any;
   return `${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
 }
 
@@ -207,7 +216,7 @@ function pickedBecause(
   const { table } = input;
   const route = ticket.route as Route;
   const agent = route.agent as string;
-  const what = kind(rule, ticket);
+  const what = kind(rule, ticket, rule === table.rules[0]);
   const is = ({ agent: one, model }: { agent: string; model: string }) =>
     one === agent && table.models[one]?.[model] === route.model;
   const pick = (choice: { agent: string; model: string }) =>
@@ -215,7 +224,9 @@ function pickedBecause(
   const strength = strengthOf(table, agent, ticket);
   const { fallback } = rule;
   if (!route.reason.includes(REASSIGNED) && is(rule)) {
-    return `${what} → ${pick(rule)}, by rule ${rule.name}; ${strength}. ${pick(fallback)} is the fallback, used only if ${rule.agent} can't take work.`;
+    const why = `${what} → ${pick(rule)}, by rule ${rule.name}; ${strength}.`;
+    if (input.unavailable.has(fallback.agent)) return why;
+    return `${why} ${pick(fallback)} is the fallback, used only if ${rule.agent} can't take work.`;
   }
   if (!route.reason.includes(REASSIGNED) && is(fallback)) {
     const off =
@@ -237,8 +248,32 @@ export function explainRoute(ticket: Labels & Pick<RoutedTicket, "route">, input
   const agent = ticket.route?.agent;
   if (!rule || !agent) return "";
   const why = pickedBecause(ticket, rule, input);
-  const text = [why, ...others(input, rule, [agent, rule.agent, rule.fallback.agent])].join(" ");
+  const { fallback } = rule;
+  const told = [agent, rule.agent, input.unavailable.has(fallback.agent) ? "" : fallback.agent];
+  const text = [why, ...others(input, rule, told)].join(" ");
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
+
+/** A ticket's need for the Mac, and what for ("Xcode"), when it says. */
+export interface MacNeed {
+  why: string | null;
+}
+
+/** Where a ticket says what it waits for: the plan's name for the section, and today's form's. */
+const WAITS_FOR = ["### Waits for", "### Depends on"];
+/** "needs the Mac: Xcode" as an entry of its own, so "no longer needs the Mac" isn't one. */
+const NEEDS_MAC = /(?:^|[,;]|\band\b)[\s*+-]*needs the mac\b[\s*:]*([^;]*)/i;
+
+/**
+ * Whether the ticket says, where it lists what it waits for, that it can only run on the Mac; null
+ * when it doesn't, or its body was never synced. For choosing between the cloud and the Mac: nothing
+ * reads it yet.
+ */
+export function macNeed(store: TicketStore, { repo, number }: TicketKey): MacNeed | null {
+  const body = store.body(repo, number)?.text ?? "";
+  const lines = WAITS_FOR.flatMap((heading) => section(body, heading) ?? []);
+  const found = lines.map((line) => NEEDS_MAC.exec(line)).find((one) => one !== null);
+  return found ? { why: found[1]?.trim().replace(/\.$/, "") || null } : null;
 }
 
 /** An approved ticket whose issue isn't open or whose labels changed goes back to waiting. */

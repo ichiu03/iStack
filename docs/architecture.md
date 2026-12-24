@@ -420,7 +420,7 @@ process calls the engine.
   Caps per ticket: the size's budget × `hard_multiplier`, across its attempts; `--attempt-*`
   lower each attempt's. Up to `max_failed_attempts` (2) attempts per arm: a retry only when the
   run itself failed by what the pipeline sees (no clean end, no commit, or no PR file), never by
-  the hidden tests. iStack's retry is routed again with effort high; the control's prompt gets
+  the hidden tests. iStack's retry is routed again, one effort step up; the control's prompt gets
   "The previous attempt failed: <reason>". The run cap is never overspent by what it schedules:
   a block starts only if the cap, less what's spent and what running attempts may still spend
   (their caps), covers both arms' first attempts at full cap; a retry only if it covers the
@@ -587,8 +587,9 @@ process calls the engine.
 `~/.istack/settings`, or `ISTACK_SETTINGS`: one `key=value` per line, shared with Alfred's
 `voice-mode.sh`. Every writer replaces only its own key's line and keeps the rest.
 - `voice=on|off`: Alfred's voice mode. Missing or other values read as unset.
-- `effort=low|medium|high`: the default effort, never higher. Missing or other values read as
-  medium. The engine refuses to write anything else (400).
+- `effort=low|medium|high`: the usual effort, never higher. Missing or other values read as
+  medium. The engine refuses to write anything else (400). Routing doesn't read it: a ticket's
+  complexity sets its effort.
 - `look=arcade|kitchen|midnight`: how the one-page window looks. Missing or other values read as
   midnight; the engine refuses to write anything else (400).
 - `auto_merge=on|off`: whether the engine merges by itself. Only a valid `on` turns it on; the
@@ -717,29 +718,34 @@ process calls the engine.
     ticket to the rule's fallback: switched off in settings (`agent.<name>=off`), off in the
     registry with no setting, or with no adapter (`ADAPTERS` in `workers.ts`, or the runner's
     `adapters`; only `claude-code` today). If the fallback can't either, the ticket goes to
-    `needs_user`.
-  - Effort: high for a retry or high risk; low only for risk low and complexity low, at any
-    routable size (no `complexity:` label is not low); otherwise the user's `effort=` (medium
-    when unset), except that a default of low gives medium there: low never applies outside risk
-    low and complexity low. No rule raises effort for high complexity; that is a judgment call
-    (the user raises it at approval). Never above high. A retry (`decideRoute`'s `retry`) is
-    routed by the Runner after a counted failure (see "Runs", End).
+    `needs_user`. Rules match on type, risk, size and complexity; for a rule, a missing or unknown
+    complexity is medium.
+  - Claude does every ticket for now (the user, 2026-12-23): the repo's one rule sends any ticket
+    to `claude-code`. Codex and Devin stay registered but off, and get no work.
+  - Effort (`effortFor`): the ticket's complexity, low, medium or high; medium with no
+    `complexity:` label. A retry gets one step more than the first try, never above high. Risk,
+    type, size and the settings' `effort=` don't change it; the user can, at approval. A retry
+    (`decideRoute`'s `retry`) is routed by the Runner after a counted failure (see "Runs", End), or
+    after a `fix` verdict.
+  - Needing the Mac (`macNeed`): whether the ticket's body, as last synced, has the entry "needs the
+    Mac", with what for ("needs the Mac: Xcode"), under `### Waits for` (or `### Depends on`, as
+    today's form has it). Nothing reads it yet: it is for choosing between the cloud and the Mac.
   - The reason says it all in one line: the labels the rule matched, the rule and its pick, why
-    an agent was passed over, the fallback, the effort and why, and the budget. E.g. "type docs,
-    size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet → fallback
-    claude-code/default; effort medium (default); budget 45 min, $10".
+    an agent was passed over, the fallback if it can take work, the effort and why, and the budget.
+    E.g. "any ticket → claude-code/default (rule default); effort low (complexity low); budget 45
+    min, $10".
   - The approval queue adds `why` to each waiting ticket (`explainRoute`): in plain words, what
     the rule matched the ticket as, the pick and the rule, the agent's strength (its
-    `strengths:`), the fallback, and why each other agent got nothing. E.g. "A small docs ticket →
-    claude-code/default (claude-opus-5-5), the fallback of rule small-mechanical-to-cheap: that
-    rule prefers codex/cheap (sol), but codex has no adapter yet. docs is one of claude-code's
-    strengths. Not devin: devin is off in the registry." Worked out when the queue is read, never
+    `strengths:`), the fallback if it can take work, and why each other agent got nothing. E.g. "A
+    docs ticket → claude-code/default (claude-opus-5-5), by rule default; docs is one of
+    claude-code's strengths. Not codex: codex is off in the registry. Not devin: devin is off in
+    the registry." Worked out when the queue is read, never
     stored; a reassigned ticket says "You picked …". The app shows it above the reason.
   - The registry check (`pnpm conductor check`, `checkRegistry` in `check.ts`; a test runs it
     on the repo's registry): every agent lists `strengths:`; every enabled agent has a rule that
     sends it work, or says `fallback_only: true` and a rule falls back to it; every rule names
     known agents and models (the loader's own check). An enabled agent with no adapter is a
-    warning (its tickets fall back, as today: codex), and a failure when one of its rules falls
+    warning (its tickets fall back), and a failure when one of its rules falls
     back to an agent that can't run either.
   - Stale routes: in the same pass, an `awaiting_approval` ticket whose type, risk, size or
     complexity differs from its route's `labels` (or whose route has none, from before migration
@@ -790,11 +796,11 @@ process calls the engine.
   | `approved` | `running` | a run starts, within concurrency and the daily cap (4) |
   | `approved` | `awaiting_approval` | the user un-approves it (3), or rerouted before it starts, e.g. its agent was switched off (4) |
   | `running` | `in_review` | the run's branch has a PR, however it ended (4) |
-  | `in_review` | `awaiting_approval` | a `fix` verdict: a run on the same PR, at high effort |
+  | `in_review` | `awaiting_approval` | a `fix` verdict: a run on the same PR, one effort step up |
   | `in_review` | `needs_user` | the `fix` past `max_review_rounds`, `block` or `error`; its PR was closed unmerged, or holds a secret |
   | `awaiting_approval` | `in_review` | the PR it would fix merged or got commits its review never saw, or CI, whose failure asked for the fix, now passes |
   | `needs_user` | `in_review` | the user's Review again, while its PR is open; or its PR merged (then `merged`, in one transaction) |
-  | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, at high effort after a failed or killed run (4) |
+  | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, one effort step up after a failed or killed run (4) |
   | `running` | `awaiting_approval` | the user's Stop (4) |
   | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
   | `running` | `needs_user` | a run that ended without a PR, the user's Stop included, when no agent can take the retry (4) |
@@ -1022,7 +1028,7 @@ process calls the engine.
   error result, no PR asked for, or the PR couldn't be opened), `killed`, `orphaned` or
   `unstarted` (it couldn't start: GitHub unreachable, no `claude`), its reason naming any denied
   action; `stopped` by the user comes before all of these. Only `failed` and `killed` count toward `max_failed_attempts`. The ticket reroutes to
-  `awaiting_approval` for the user to approve again, at effort high only after a counted
+  `awaiting_approval` for the user to approve again, one effort step up only after a counted
   failure; the attempt that reaches `max_failed_attempts` sends it to `needs_user` with no
   agent, and the engine labels the issue `status:needs-user` (`gh issue edit --add-label`; a
   failure there is logged, not fatal). The ledger row comes from the session's transcript

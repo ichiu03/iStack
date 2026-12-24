@@ -144,9 +144,8 @@ describe(`GET ${ROUTES.conductorBoard}`, () => {
     ]);
     expect(tickets[0]?.model).toBe("Opus 5.5");
     expect(tickets[0]?.waiting?.why).toBe(
-      "A small docs ticket → Opus 5.5, the fallback of rule small-mechanical-to-cheap: that rule" +
-        " prefers Sol, but Codex has no adapter yet. docs is one of Claude Code's strengths." +
-        " Not Devin: Devin is off in the registry.",
+      "A docs ticket → Opus 5.5, by rule default; docs is one of Claude Code's strengths." +
+        " Not Codex: Codex is off in the registry. Not Devin: Devin is off in the registry.",
     );
     for (const { waiting, reason } of tickets) {
       for (const id of ["claude-", "codex", "astra", "sol)", "devin", "/default", "/cheap"]) {

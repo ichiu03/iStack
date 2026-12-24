@@ -71,7 +71,7 @@ export async function readRepo(file: string): Promise<string> {
   return parseRepo(await readFile(file, "utf8"));
 }
 
-export const MATCH_KEYS = ["type", "risk", "size"] as const;
+export const MATCH_KEYS = ["type", "risk", "size", "complexity"] as const;
 type MatchKey = (typeof MATCH_KEYS)[number];
 
 export interface Budget {

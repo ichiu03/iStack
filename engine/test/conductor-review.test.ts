@@ -77,9 +77,9 @@ describe("a ticket entering review", FLOW, () => {
     await w.review();
     expect(seen).toHaveLength(0);
     const ticket = w.ticket();
-    expect(ticket).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
+    expect(ticket).toMatchObject({ state: "awaiting_approval", route: { effort: "medium" } });
     expect(ticket.route?.reason).toMatch(
-      /^CI failed: 1 failing job \(PR #107, fix round 1 of 2\); type docs/,
+      /^CI failed: 1 failing job \(PR #107, fix round 1 of 2\); any ticket/,
     );
     expect((await w.waiting())?.why).toMatch(
       /^Fixes PR #107, not a new run: CI failed: 1 failing job\./,

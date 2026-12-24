@@ -236,7 +236,7 @@ describe("a ticket whose last run failed", () => {
     await w.end(7);
     await note();
     const again = expect.stringMatching(
-      /^Another try: type docs, size S → Sol \(rule small-mechanical-to-cheap\); (?!.*(?:Command failed|\/Users|attempt))/,
+      /^Another try: any ticket → Opus 5\.5 \(rule default\); (?!.*(?:Command failed|\/Users|attempt))/,
     );
     expect(reasons).toEqual({ approved: again, running: again, in_review: again });
   });

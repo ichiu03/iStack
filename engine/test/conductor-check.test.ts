@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { checkRegistry } from "../src/conductor/check.ts";
+import { parseRegistry, parseRoutingTable } from "../src/registry.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const REGISTRY = join(ROOT, ".istack", "agents.yaml");
@@ -24,19 +25,18 @@ const rule = (name: string, agent: string, fallback: string, model = "default") 
 const both = ["a", "b"];
 
 describe("checkRegistry", () => {
-  it("passes the repo's own registry, warning that codex has no adapter yet", async () => {
-    expect(checkRegistry(await readFile(REGISTRY, "utf8"))).toEqual({
-      failures: [],
-      warnings: [
-        "codex is enabled but has no adapter yet: its rules' tickets go to their fallbacks",
-      ],
-    });
+  it("passes the repo's own registry, with nothing to warn of", async () => {
+    expect(checkRegistry(await readFile(REGISTRY, "utf8"))).toEqual({ failures: [], warnings: [] });
   });
 
-  it("keeps codex registered, with strengths and its own rules", async () => {
+  it("keeps codex registered, with strengths but off, and fails it switched on with no rule", async () => {
     const text = await readFile(REGISTRY, "utf8");
-    expect(text).toMatch(/\n {2}codex:\n {4}enabled: true\n/);
-    expect(text).toMatch(/agent: codex\n/);
+    expect(parseRegistry(text)).toContainEqual({ name: "codex", enabled: false });
+    expect(parseRoutingTable(text).strengths.codex).not.toEqual([]);
+    const on = text.replace(/(\n {2}codex:\n {4}enabled: )false/, "$1true");
+    expect(checkRegistry(on).failures).toEqual([
+      "codex is enabled but no routing rule sends it work: add a rule naming it, or `fallback_only: true`",
+    ]);
   });
 
   it("fails an enabled agent no rule sends work, unless it says fallback only", () => {
@@ -91,10 +91,10 @@ describe("checkRegistry", () => {
 });
 
 describe("pnpm conductor check", () => {
-  it("prints the warnings and exits 0 on the repo's registry", async () => {
+  it("prints no warning and exits 0 on the repo's registry", async () => {
     const cli = join(ROOT, "engine", "src", "conductor", "cli.ts");
     const { stdout } = await promisify(execFile)("node", [cli, "check"]);
     expect(stdout).toContain("every agent says why it should get work");
-    expect(stdout).toContain("warning: codex is enabled but has no adapter yet");
+    expect(stdout).not.toContain("warning");
   });
 });
