@@ -4,9 +4,9 @@
 // Reviews over them. Any gh call it doesn't know throws, so a label, status, review or merge fails.
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   type ApprovalQueue,
   type Board,
@@ -79,6 +79,8 @@ export class ReviewGithub {
   pr = { title: "Explain it", body: PR_BODY, state: "OPEN", mergeable: "MERGEABLE" };
   /** CI's result for a commit; `ci` for one not named. */
   ci: Ci = "green";
+  /** Whether CI's proof comment is on the PR. */
+  proofPosted = true;
   readonly ciOf = new Map<string, Ci>();
   /** What the reviews and the conductor wrote; CI's own proof comment is made per head. */
   readonly comments: Comment[] = [];
@@ -243,7 +245,10 @@ export class ReviewGithub {
       };
     }
     const lists: Record<string, () => unknown[]> = {
-      [`issues/${PR}/comments`]: () => [this.#proofComment(), ...this.comments],
+      [`issues/${PR}/comments`]: () => [
+        ...(this.proofPosted ? [this.#proofComment()] : []),
+        ...this.comments,
+      ],
       [`pulls/${PR}/files`]: () => this.#changed(),
       [`issues/${PR}/events`]: () =>
         this.labels.map(({ name, by }) => ({
@@ -251,6 +256,10 @@ export class ReviewGithub {
           created_at: "2026-12-18T00:00:00Z",
         })),
     };
+    if (path === `git/trees/${sha}?recursive=1`) {
+      const files = this.git("ls-tree", "-r", "--name-only", sha).split("\n");
+      return { truncated: false, tree: files.map((name) => ({ path: name, type: "blob" })) };
+    }
     const list = lists[path.replace("?per_page=100", "")];
     return list && [list()];
   }
@@ -363,6 +372,12 @@ export interface WorldOptions {
 /** agents.yaml's text with automatic reviews on or off, whatever the repo has now. */
 export const switchReviews = (text: string, on: boolean) =>
   text.replace(/^(review:\n {2}enabled: )\w+/m, `$1${on}`);
+/** And with two at a time: a test's second pull request is reviewed at the same look as its first. */
+const twoReviews = (text: string) =>
+  text.replace(
+    /^(review:\n(?: {2}.*\n)*? {2}concurrency: )\d+/m,
+    (_, before: string) => `${before}2`,
+  );
 
 /** The engine on this world, its ticket not yet synced. */
 export async function reviewWorld(options: WorldOptions = {}) {
@@ -372,7 +387,9 @@ export async function reviewWorld(options: WorldOptions = {}) {
   github.issue.body = TICKET_BODY;
   await writeFile(
     file("agents.yaml"),
-    (options.registry ?? ((text) => text))(switchReviews(await readFile(REGISTRY, "utf8"), true)),
+    (options.registry ?? ((text) => text))(
+      twoReviews(switchReviews(await readFile(REGISTRY, "utf8"), true)),
+    ),
   );
   const work = file("author");
   const git = (...args: string[]) =>
@@ -386,7 +403,10 @@ export async function reviewWorld(options: WorldOptions = {}) {
     git("fetch", "-q", "--prune", "origin");
     const there = git("branch", "-r", "--list", `origin/${BRANCH}`) !== "";
     git("checkout", "-q", "-B", "author", there ? `origin/${BRANCH}` : "origin/main");
-    for (const [name, text] of Object.entries(files)) await writeFile(join(work, name), text);
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(dirname(join(work, name)), { recursive: true });
+      await writeFile(join(work, name), text);
+    }
     git("add", ".");
     git("commit", "-qm", "a change");
     git("push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`);

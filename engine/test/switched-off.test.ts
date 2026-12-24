@@ -159,15 +159,18 @@ describe("a check that is switched off on GitHub", FLOW, () => {
     const ofFirst = (arg: string) =>
       arg.replace(/\b111\b/, "107").replace(/^11$|(?<=issues\/)11\b/, "7");
     const files = JSON.stringify([[{ filename: "page-2.md", status: "added", changes: 0 }]]);
+    const merge = (pr: string) => {
+      merged.push(pr);
+      switches().required = ["check"];
+      return "";
+    };
     const gh: Gh = async (args) => {
-      if (args.at(-1)?.includes("pulls/111/files")) return files;
+      if (args.join(" ").includes("pulls/111/files")) return files;
+      if (args.slice(0, 2).join(" ") === "pr merge") return merge(String(args[2]));
       const first = args.map(ofFirst);
       const isTwin = first.join() !== args.join();
       m.github.view.headRefName = isTwin ? "istack/11/claude-code/1" : headRefName;
-      if (args[0] !== "pr" || args[1] !== "merge") return m.gh(first);
-      merged.push(args[2] ?? "");
-      switches().required = ["check"];
-      return "";
+      return m.gh(first);
     };
     m.pass(5 * MINUTE);
     await m.newMerges({ gh }).poll();
