@@ -713,11 +713,15 @@ async function removeRunFiles(places: IsolationPlaces, attempt: Attempt): Promis
 /** The most the engine reads of the PR the worker asks for. */
 export const PR_LIMITS = { title: 1024, body: 64 * 1024 };
 
+/** readUntrusted, as text. */
+export const readOutboxFile = async (path: string, limit: number): Promise<string | null> =>
+  (await readUntrusted(path, limit))?.toString("utf8") ?? null;
+
 /**
  * A file the worker could have written, read without trusting it: never through a symlink, only
  * a regular file with no other link to it, at most `limit` bytes. Null when there is none.
  */
-export async function readOutboxFile(path: string, limit: number): Promise<string | null> {
+export async function readUntrusted(path: string, limit: number): Promise<Buffer | null> {
   const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
   const file = await open(path, flags).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
@@ -732,7 +736,7 @@ export async function readOutboxFile(path: string, limit: number): Promise<strin
     if (info.size > limit) throw new Error(`${basename(path)} is over ${limit} bytes`);
     const { buffer, bytesRead } = await file.read(Buffer.alloc(limit + 1), 0, limit + 1, 0);
     if (bytesRead > limit) throw new Error(`${basename(path)} is over ${limit} bytes`);
-    return buffer.toString("utf8", 0, bytesRead);
+    return buffer.subarray(0, bytesRead);
   } finally {
     await file.close();
   }

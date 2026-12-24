@@ -1,13 +1,15 @@
 // Tries to open iStack's own window where it runs, and says what refused it: the fresh agent runs it
 // in its sandbox (prove.ts). Prints WINDOW and, as JSON, how each way
-// ended. node window.mjs <version> <temp>. On Linux a window needs a display; it starts its own.
+// ended. node window.mjs <version>. On Linux a window needs a display; it starts its own.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { connect, createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const [, , version = "", temp = ""] = process.argv;
+const [, , version = ""] = process.argv;
+const temp = tmpdir();
 const app = resolve(version);
 const require = createRequire(join(app, "package.json"));
 const { _electron: electron } = require("@playwright/test");

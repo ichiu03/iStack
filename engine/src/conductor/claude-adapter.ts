@@ -5,7 +5,7 @@
 // it asked for opened by the engine. A stop reaches its whole process tree: Claude Code starts
 // its Bash commands in process groups of their own. See docs/architecture.md, "Runs".
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -124,11 +124,20 @@ async function isRealFolder(path: string): Promise<boolean> {
  * in or below a folder for (holding): `+D` matches by device and inode, so it also lists a process
  * whose own file took the inode of one deleted there, or that holds a hard link to one. (macOS
  * doesn't reuse inodes so, but its lsof may name a hard-linked file by the folder's link, and that
- * process is killed.) Answers how many it killed. Best effort: a process that holds nothing there
- * survives until runs get a container.
+ * process is killed.) And any whose environment says that its Claude Code's own temp folder is one
+ * of `dirs` (marked), which finds one that left and holds nothing. Answers how many it killed. Best
+ * effort: a process that holds nothing there and dropped its environment survives until runs get a
+ * container.
  */
 export async function sweep(dirs: string[], tree: number[] = []): Promise<number> {
   if (tree.length) signal(tree, "SIGKILL", tree);
+  const ours = await marked(dirs);
+  signal(ours, "SIGKILL");
+  return ours.length + (await sweepHolders(dirs, ours));
+}
+
+/** The part of sweep that goes by what a process has open. `gone` are those already killed. */
+async function sweepHolders(dirs: string[], gone: number[]): Promise<number> {
   const real = await realFolders(dirs);
   if (!real.length) return 0;
   // Their real paths, as lsof names files (macOS's `/private/var`), before any swap below.
@@ -143,10 +152,38 @@ export async function sweep(dirs: string[], tree: number[] = []): Promise<number
   const listed = pids
     .split("\n")
     .map(Number)
-    .filter((one) => one && one !== process.pid);
+    .filter((one) => one && one !== process.pid && !gone.includes(one));
   const found = await holding(listed, roots);
   signal(found, "SIGKILL");
   return found.length;
+}
+
+/** The variable every program of a run inherits, naming a folder that is that run's alone (runEnv). */
+const MARK = "CLAUDE_CODE_TMPDIR";
+
+/** Every process of this user as its pid and its environment, as far as this machine shows it. */
+async function environments(): Promise<[pid: number, environment: string][]> {
+  if (process.platform === "linux") {
+    const pids = (await readdir("/proc")).map(Number).filter(Boolean);
+    const read = (pid: number) => readFile(`/proc/${pid}/environ`, "latin1").catch(() => "");
+    return Promise.all(pids.map(async (pid) => [pid, (await read(pid)).replaceAll("\0", " ")]));
+  }
+  // macOS: `-E` prints it after the command, but not for Apple's own programs.
+  const user = String(process.getuid?.() ?? "");
+  const table = await promisify(execFile)(
+    "ps",
+    ["-E", "-ww", "-U", user, "-o", "pid=", "-o", "command="],
+    { timeout: 15_000, maxBuffer: 256 * 1024 * 1024 },
+  ).catch(() => ({ stdout: "" }));
+  return table.stdout.split("\n").map((line) => [Number.parseInt(line, 10), line]);
+}
+
+/** The processes started in a run whose own Claude Code temp folder is one of `dirs`. */
+async function marked(dirs: string[]): Promise<number[]> {
+  const ours = dirs.flatMap((dir) => [` ${MARK}=${dir} `, ` ${MARK}=${dir}/`]);
+  return (await environments()).flatMap(([pid, environment]) =>
+    pid && pid !== process.pid && ours.some((one) => ` ${environment} `.includes(one)) ? [pid] : [],
+  );
 }
 
 /**

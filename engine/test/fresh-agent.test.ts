@@ -61,6 +61,11 @@ describe("the fresh agent", FLOW, () => {
     for (const file of ["work/after/greet.mjs", "diff.patch", "pr.md", "checks/greets.mjs"])
       expect(check?.files.join("\n")).toContain(file);
     expect(check?.brief).toContain("K1 (C1). Greet Ada by name.");
+    const room = check?.cwd.replace(/\/work$/, "");
+    for (const version of ["before", "after"])
+      expect(check?.brief).toContain(
+        `node ${room}/run.given/checks/greets.mjs ${room}/work/${version} K1\n`,
+      );
     expect(result.verdict).toBe("ship");
   });
 
@@ -68,7 +73,7 @@ describe("the fresh agent", FLOW, () => {
     const { result } = await checked();
     expect(result).toMatchObject({
       ...{ verdict: "ship", adapter: "fresh-agent", costUsd: 1 },
-      ran: { commands: 4, dropped: 0 },
+      ran: { commands: 5, dropped: 0 },
     });
     const body = comment(result);
     expect(body).toContain("### iStack review: PASS\n");
@@ -113,10 +118,17 @@ describe("the fresh agent", FLOW, () => {
       "a run on the old version alone",
       { shown: { command: "node before/greet.mjs", output: "Cannot find module" } },
     ],
-    ["words it had printed", { shown: { command: "cd after && echo broken", output: "broken" } }],
+    ["words it had printed", { shown: { command: "echo after broken", output: "broken" } }],
+    ...["cat after/none; echo", "cat after/none || echo", "cat after/none | echo"].map(
+      (joined): [string, Partial<CheckFinding>] => [
+        `a second command's words: ${joined}`,
+        { shown: { command: `${joined} broken`, output: "broken" } },
+      ],
+    ),
   ])("drops a finding with %s, and says how many", async (_name, over) => {
     const answer = said({ findings: [shouts({ severity: "blocker", ...over })] });
-    const acts = [...RUNS, BLANK, { run: "cd after && echo broken" }];
+    const run = over.shown?.command ?? "";
+    const acts = [...RUNS, BLANK, ...(run.includes("echo") ? [{ run }] : [])];
     const { result } = await checked({ acts, answer });
     expect(result).toMatchObject({ verdict: "ship", findings: [], ran: { dropped: 1 } });
     expect(comment(result)).toContain("and what that printed: 1.");
@@ -130,45 +142,22 @@ describe("the fresh agent", FLOW, () => {
     expect(comment(result)).toContain("### iStack review: not a pass: it waits for you\n");
   });
 
-  it.each<[string, Partial<CheckAnswer["criteria"][number]>, string]>([
-    ["with no run on the new version", { after: undefined }, "on the new version"],
-    [
-      "with a run that never was",
-      { after: { command: "node after/greet.mjs Bo", output: "Hello, Bo!" } },
-      "on the new version",
-    ],
-    ["with none on the old version", { before: undefined }, "on the old version"],
-    ["by a check it wrote for another line", { check: "K2" }, "before it saw the change"],
-    ["by no check it wrote first", { check: "" }, "before it saw the change"],
-    ["it couldn't show", { status: "unproven", happened: "No window opens here." }, "No window"],
-  ])("doesn't pass a line %s", async (_name, over, why) => {
-    const { result } = await checked({ answer: first(over) });
+  it("doesn't pass a line it couldn't show", async () => {
+    const answer = first({ status: "unproven", happened: "No window opens here." });
+    const { result } = await checked({ answer });
     expect(result.verdict).toBe("block");
     expect(result.criteria[0]).toMatchObject({
-      ...{ id: "C1", status: "unproven", why: expect.stringContaining(why) },
+      ...{ id: "C1", status: "unproven", why: "No window opens here." },
     });
-  });
-
-  it("doesn't pass a line whose check failed, or was refused, on the new version", async () => {
-    const boom = { command: "node after/none.mjs", output: "Cannot find module" };
-    const failing = await checked({
-      acts: [...RUNS, { run: boom.command }],
-      answer: first({ after: boom }),
-    });
-    expect(failing.result.criteria[0]?.why).toContain("failed on the new version");
-    const refused = { command: "curl after/x", output: "denied" };
-    const no = await checked({
-      acts: [...RUNS, { refused: refused.command }],
-      answer: first({ after: refused }),
-    });
-    expect(no.result.criteria[0]?.status).toBe("unproven");
-    expect(no.result.verdict).toBe("block");
   });
 
   it("fails a line its run shows isn't met", async () => {
-    const { result } = await checked({ answer: first({ status: "unmet", before: undefined }) });
+    const answer = first({ status: "unmet", shown: { command: ADA, output: "Hello, Ada!" } });
+    const { result } = await checked({ answer });
     expect(result.verdict).toBe("fix");
     expect(result.criteria[0]?.why).toBe("It greeted. It should have: A greeting.");
+    const never = first({ status: "unmet", shown: { command: `${ADA} Bo`, output: "Hello" } });
+    expect((await checked({ answer: never })).result.verdict).toBe("block");
   });
 
   it("still holds a line the pull request's own rows can't prove", async () => {
@@ -212,6 +201,7 @@ describe("a fresh agent's answer that can't be used is never a pass", FLOW, () =
     ],
     ["checks that aren't", { plan: "PASS" }, /checks can't be used/],
     ["no checks", { plan: { checks: [], files: [] } }, /checks can't be used: .*no checks/],
+    ["a check with no program", { plan: { ...PLAN, files: [] } }, /K1 is greets\.mjs, which isn't/],
     [
       "a check file outside its folder",
       { plan: { ...PLAN, files: [{ name: "../x.mjs", text: "" }] } },
@@ -240,6 +230,7 @@ describe("what a change can't reach or do", FLOW, () => {
   it("runs with a worker's own limits: no login, no home, no web, and its checks read-only", async () => {
     const { calls } = await checked({}, { env: { ...process.env, ...LOGINS } });
     const { args = [], env = {}, cwd = "" } = calls()[1] ?? {};
+    expect(env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
     // Claude Code's own login goes to Claude Code alone.
     for (const name of Object.keys(LOGINS).filter((one) => one !== "CLAUDE_CODE_OAUTH_TOKEN"))
       expect(env).not.toHaveProperty(name);
@@ -258,7 +249,7 @@ describe("what a change can't reach or do", FLOW, () => {
       expect.arrayContaining(["~/.ssh", "~/.claude", "~/.config/gh", "/engine/file.db"]),
     );
     const room = cwd.replace(/\/work$/, "");
-    expect(denyWrite).toContain(`${room}/run.given`);
+    expect(denyWrite).toEqual(expect.arrayContaining([`${room}/run.given`, `${room}/run.out/own`]));
     expect(allowWrite).toEqual([`${room}/run.tmp`]);
     expect(args).toContain(`Write(/${room}/run.given/**)`);
     expect(flag(args, "--tools")).toBe("Read,Edit,Write,Glob,Grep,Bash");

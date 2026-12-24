@@ -6,70 +6,77 @@
 // (claude.ts): the same port, budget and setting (`review.adapter: claude`).
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { answerProblem, type CheckAnswer, type CheckPlan, planProblem } from "./check-answer.ts";
 import { type Checked, type CheckPlace, type OpenPlace, onThisMachine } from "./check-place.ts";
-import { provenAnswer, type TextOf } from "./check-proof.ts";
+import { commandOf, provenAnswer, type Witness } from "./check-proof.ts";
 import { checkBrief, checkSystem, planBrief, planSystem } from "./check-words.ts";
 import { quotable } from "./ci-log.ts";
 import { type ClaudeOptions, REVIEW_EFFORT, REVIEW_MODEL } from "./claude.ts";
 import { safePath } from "./comment.ts";
-import { hidden } from "./own-checks.ts";
-import {
-  type AdapterAnswer,
-  type Reviewer,
-  ReviewFailure,
-  type ReviewInput,
-  shortSummary,
-} from "./port.ts";
-import { LIMITS, type ReviewerOutput } from "./result.ts";
+import { hidden, isProgram } from "./own-checks.ts";
+import { type AdapterAnswer, type Reviewer, ReviewFailure, type ReviewInput } from "./port.ts";
 
 /** The most of a review's dollars its first step may take. */
 const PLAN_SHARE = 0.25;
 
-/** The change's own text: a file of the new version, or the pull request's title and body. */
-const textOf =
-  ({ pr }: ReviewInput): TextOf =>
-  async (file) => {
-    if (file === null) return `${pr.title}\n${pr.body}`;
-    if (!pr.clone || !safePath(file)) return "";
-    return readFile(join(pr.clone, file), "utf8").catch(() => "");
+const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+const times = (text: string, words: string) => (words ? flat(text).split(words).length - 1 : 0);
+
+/** A file of a version, by its path there; "" when there is none. */
+const textIn = async (version: string | null | undefined, path: string) =>
+  version && safePath(path) ? readFile(join(version, path), "utf8").catch(() => "") : "";
+
+/** Where a quote is: in what the change (or its pull request's text) brought, or there before it. */
+const whence =
+  ({ pr }: ReviewInput): Witness["whence"] =>
+  async ({ file, quote }) => {
+    const words = flat(quote);
+    if (file === null) return times(`${pr.title}\n${pr.body}`, words) ? "change" : null;
+    const now = times(await textIn(pr.clone, file), words);
+    if (!now) return null;
+    const old = movedFrom(await readFile(pr.diff, "utf8"), file);
+    return now > times(await textIn(pr.before, old), words) ? "change" : "before";
   };
+
+/** The path `file` had before the change, by git's diff. */
+function movedFrom(diff: string, file: string): string {
+  const to = `\nrename to ${file}\n`;
+  const [before = "", ...rest] = `${diff}\n`.split(to);
+  return rest.length ? (/\nrename from (.*)$/.exec(before)?.[1] ?? file) : file;
+}
 
 /** `text` with `as` for each file named in `folder`. */
 function withoutFiles(text: string, folder: string, as: string): string {
   const [start = "", ...rest] = text.split(folder);
-  return start + rest.map((after) => as + after.replace(/^[\w./-]+/, "")).join("");
+  return start + rest.map((after) => as + after.replace(/^[\w./%-]+/, "")).join("");
 }
 
 /**
  * What anything it says goes through before it leaves here, for a pull request anyone may read: none
- * of its check code, nor where that was, and no secret or home folder its runs printed.
+ * of its check code, nor where that was, and no secret or home folder its runs printed. Given the
+ * whole of a text, before it is cut or quoted: half a line of code, or a key without its last line,
+ * may not be known for what it is.
  */
 function outgoing({ before, given, scratch, wrote }: CheckPlace, code: string[]) {
   const hide = hidden([...code, ...wrote]);
   const work = dirname(before);
+  // Also as Node prints them in a stack trace, with a space as %20.
+  const both = (folder: string) => [folder, pathToFileURL(folder).pathname];
+  const files = [
+    ...both(`${given}/checks/`).map((folder) => [folder, "(its own check)"]),
+    ...both(`${scratch}/`).map((folder) => [folder, "(a script of its own)"]),
+  ];
+  const folders = [
+    ...both(`${work}/`).map((folder) => [folder, ""]),
+    ...both(dirname(work)).map((folder) => [folder, "(its folder)"]),
+  ];
   return (text: string) => {
-    const named = [
-      [`${given}/checks/`, "(its own check)"],
-      [`${scratch}/`, "(a script of its own)"],
-    ].reduce((all, [folder = "", as = ""]) => withoutFiles(all, folder, as), hide(text));
-    return quotable(named.replaceAll(`${work}/`, "").replaceAll(dirname(work), "(its folder)"));
-  };
-}
-
-/** `output` with `hide` made to all it says; what it answers in fixed words stays. */
-function hiding(output: ReviewerOutput, hide: (text: string) => string): ReviewerOutput {
-  const { findings, criteria, safety, summary } = output;
-  return {
-    ...output,
-    findings: findings.map((one) => ({
-      ...{ ...one, title: hide(one.title), body: hide(one.body).slice(0, LIMITS.body) },
-    })),
-    criteria: criteria.map((one) => ({
-      ...{ ...one, proof: hide(one.proof).slice(0, 500), why: hide(one.why).slice(0, 500) },
-    })),
-    ...(safety && { safety: { ...safety, fact: hide(safety.fact), why: hide(safety.why) } }),
-    summary: shortSummary(hide(summary)),
+    const named = files.reduce(
+      (all, [folder = "", as = ""]) => withoutFiles(all, folder, as),
+      hide(text),
+    );
+    return quotable(folders.reduce((all, [from = "", as = ""]) => all.replaceAll(from, as), named));
   };
 }
 
@@ -99,14 +106,19 @@ function planOf({ raw, model, costUsd }: AdapterAnswer): CheckPlan {
 }
 
 /** The second step's answer, with only what its runs show; one that doesn't fit throws. */
-async function judged(input: ReviewInput, plan: CheckPlan, { answer, ran, changed }: Checked) {
+async function judged(
+  input: ReviewInput,
+  { answer, ran, changed }: Checked,
+  rest: Pick<Witness, "plan" | "command" | "clean">,
+) {
   const { raw, model, costUsd } = answer;
   const problem = answerProblem(raw);
   if (problem !== null) {
     const why = `the fresh agent's answer can't be used: ${problem}`;
     throw new ReviewFailure(why, model, costUsd, true);
   }
-  return provenAnswer(raw as CheckAnswer, plan, { ran, changed, textOf: textOf(input) });
+  const lines = (input.ticket?.criteria ?? []).map(({ id }) => id);
+  return provenAnswer(raw as CheckAnswer, { ...rest, lines, ran, changed, whence: whence(input) });
 }
 
 async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<AdapterAnswer> {
@@ -119,16 +131,18 @@ async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<Adapter
       ...{ system: planSystem(input), brief: planBrief(place.before), usd: usd * PLAN_SHARE },
     });
     const plan = planOf(planned);
-    code = plan.files.map(({ text }) => text);
+    code = plan.files.flatMap(({ name, text }) => (isProgram(name) ? [text] : []));
     spent = planned.costUsd;
     const packages = await place.bring(plan.files);
     const checked = await place.check({
       ...{ system: checkSystem(input), brief: checkBrief(input, plan, { ...place, packages }) },
       usd: usd - (spent ?? usd * PLAN_SHARE),
     });
-    const { output, ran } = await judged(input, plan, checked);
+    const command: Witness["command"] = (check, version) => commandOf(check, version, place);
+    const clean = outgoing(place, code);
+    const { output, ran } = await judged(input, checked, { plan, command, clean });
     const { model, costUsd } = checked.answer;
-    return { raw: hiding(output, hide), model, costUsd: plus(spent, costUsd), ran };
+    return { raw: output, model, costUsd: plus(spent, costUsd), ran };
   } catch (error) {
     throw failed(error, spent, hide);
   }

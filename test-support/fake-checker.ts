@@ -9,11 +9,13 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { CheckAnswer, CheckPlan } from "../engine/src/review/check-answer.ts";
 
-/** Something the second step does; `$GIVEN` and `$SCRATCH` stand for those folders. */
+/** Something the second step does; `$GIVEN`, `$SCRATCH` and `$WORK` stand for those folders. */
 export type Act =
   | { run: string }
   /** One Claude Code refuses. */
   | { refused: string }
+  /** One left to run in the background: answered at once, as Claude Code 2.1.358 does. */
+  | { background: string }
   | { write: string; text: string };
 
 export interface CheckerScript {
@@ -73,13 +75,20 @@ const result = (structured_output: unknown, over: object = {}): void => {
 const denied: object[] = [];
 
 /** One tool call and its answer, in the stream. */
-function told(id: number, name: string, input: object, content: string, is_error: boolean) {
+function told(
+  id: number,
+  name: string,
+  input: object,
+  content: string,
+  is_error: boolean,
+  tool_use_result: object = {},
+) {
   const at = `toolu_${id}`;
   const message = (role: string, block: object) => ({ role, content: [block] });
   const use = { type: "tool_use", id: at, name, input };
   say({ type: "assistant", message: message("assistant", use) });
   const answered = { type: "tool_result", tool_use_id: at, content, is_error };
-  say({ type: "user", message: message("user", answered) });
+  say({ type: "user", message: message("user", answered), tool_use_result });
 }
 
 function act(one: Act, id: number, folders: (text: string) => string): void {
@@ -91,6 +100,10 @@ function act(one: Act, id: number, folders: (text: string) => string): void {
     const command = folders(one.refused);
     denied.push({ tool_name: "Bash", tool_use_id: `toolu_${id}`, tool_input: { command } });
     told(id, "Bash", { command }, "Permission to use Bash has been denied", true);
+  } else if ("background" in one) {
+    const command = folders(one.background);
+    const how = "Command running in background with ID: b1.";
+    told(id, "Bash", { command }, how, false, { backgroundTaskId: "b1" });
   } else {
     const command = folders(one.run);
     const { status, stdout, stderr } = spawnSync("sh", ["-c", command], { encoding: "utf8" });
@@ -121,7 +134,10 @@ function play([file = "", calls = "", ...args]: string[]): void {
 function check(script: CheckerScript, added: string[]): void {
   const [scratch = "", given = ""] = added;
   const folders = (text: string) =>
-    text.replaceAll("$GIVEN", given).replaceAll("$SCRATCH", scratch);
+    text
+      .replaceAll("$GIVEN", given)
+      .replaceAll("$SCRATCH", scratch)
+      .replaceAll("$WORK", process.cwd());
   for (const [id, one] of script.acts.entries()) act(one, id, folders);
   if (script.ends === "hangs") spawnSync("sleep", ["300"]);
   if (script.ends === "hangs" || script.ends === "no result") return;

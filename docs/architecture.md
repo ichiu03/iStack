@@ -1296,8 +1296,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - Known gap: Bash rules match command text, not what a script does; the sandbox is what limits
   `pnpm` scripts and `node`. What remains: WebFetch and WebSearch run outside the sandbox and can
   put data in a URL (and the brief's issue text could ask for that); a sandboxed command can
-  publish through the npm registry if it finds a token; a process that detaches and holds no file in the clone or temp
-  folder outlives the run (probe 9: a detached `sleep` did); and `pnpm install` fails inside the
+  publish through the npm registry if it finds a token; a process that detaches, holds no file in the clone or temp
+  folder and drops its environment outlives the run (probe 9: a detached `sleep` did; `sweep` now finds one
+  by the `CLAUDE_CODE_TMPDIR` it inherits, though macOS doesn't show that of Apple's own programs); and `pnpm install` fails inside the
   sandbox (pnpm can't take its file locks there), so the engine installs the packages before the
   worker starts (Start, the pre-install) and a worker can't change them (in the real run on #59,
   before the pre-install, `pnpm lint` found no `biome`). The secret scan catches mistakes and the obvious, not a determined worker.
@@ -1311,7 +1312,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   for each `in_review` ticket's PR, and runs the adapter `review.adapter` names (`review:` in
   `.istack/agents.yaml`, read at each poll; also `enabled`, `max_review_rounds`, `concurrency` and
   the budgets by size). It waits while CI is pending, cancelled or missing.
-  - Off (`enabled: false`, as the repo ships it): no review starts, CI red included, and nothing is
+  - The repo ships them on (`enabled: true`). Off (`enabled: false`): no review starts, CI red included, and nothing is
     written to GitHub; a comment still to post or to mark stale waits until reviews are on. The
     next poll (30 s) stops a review that is running: its full charge stays, its ticket stays
     `in_review`, and it is no failure. A merged or closed PR is still noticed. In review says so
@@ -1416,34 +1417,52 @@ even a line nothing reads now, like the `effort=` an older version saved.
   merges; other stored verdicts stay, and read as they did.
   - Two steps, each a claude of its own, so the order is real. Step 1 gets the ticket and the old
     version, with Read, Glob and Grep confined to those two folders, and writes its checks: one or more
-    for each criterion, and any programs they need. The change is in no folder it can read, and nothing
+    for each criterion, each a program that says by its exit code whether the criterion holds, and
+    whether the old version should fail it (`fails`) or already pass (`holds`). The change is in no folder it can read, and nothing
     it is told mentions it. It may spend a quarter of the budget. Step 2 gets both versions, the diff,
-    the PR's text, and its checks, which it can no longer change.
+    the PR's text, and its checks, which it can no longer change, with the exact command for each
+    on each version (`commandOf`, whole paths).
   - Where (`CheckPlace`): a room of its own, `~/.istack/checks/<pid>-<session>` (short, or
     Claude Code's sandbox can't make its sockets there and refuses every command), denied to workers and
-    deleted at the end, or by the next review if its engine died. Step 2 runs as a worker does: the
+    deleted at the end, or by the next review if its engine died, once what still runs in it is stopped
+    (`sweep`: by what it holds open, or the room's own temp folder in its environment). A folder that
+    can't be deleted, its modes and flags put right, is logged and left; it costs no answer. Step 2 runs as a worker does: the
     same sandbox, allowlisted environment and `dontAsk` rules (`claudeArgs`, `sandboxFor`, `runEnv`),
-    with no web, no agents and no skills. The engine installs the old version's packages from the base's lockfile and
+    with no web, no agents, no skills and no background commands (their end is never in the record). It
+    may write its own programs only with its file tools, in `run.out/own`: nothing that runs can alter them.
+    A `CLAUDE.md`, rule, skill or hook in the change isn't loaded: `--restricted` sees to it. The engine installs the old version's packages from the base's lockfile and
     runs no script but Electron's own download; the new version gets a copy only if its lockfile is the same. A
     PR that changes packages therefore can't be run whole, and waits for the user.
-  - What counts (`provenAnswer`): only a command in Claude Code's own record of what ran, naming the
-    version (`before`, `after`), whose output holds the words quoted. A finding without one is dropped and
-    counted; so is a printed quote (`echo`). `met` needs a check step 1 wrote for that criterion, run
-    on both versions, and no failure on the new one; otherwise the criterion is unproven. `proven`
-    safety needs a run. One major problem shown is a `fix`, whatever it answered. FAIL with nothing
-    shown is a `block`. If either version's own files changed while it ran, nothing counts as met.
-  - Text in the change that tells it what to do is quoted in `planted`, checked to be there, and
-    filed as a major `prompt-injection` finding. It isn't pasted into either prompt.
-  - What it says leaves only through `outgoing`: any line of a program it wrote, or typed into the
-    shell, and those files' names are taken out, and secrets and home folders too (`quotable`). So the
+  - What counts (`provenAnswer`) is Claude Code's own record of what ran, never the agent's word. A
+    ticket line is met only if every check step 1 wrote for it ran by its exact command on both
+    versions, did on the old one what step 1 said, and never failed on the new one. Otherwise it is
+    unproven, as is a line the answer leaves out. Anything else it says (a finding, an unmet line,
+    a `proven` safety fact) needs one plain command, nothing joined to it, that names the new version and
+    printed the words quoted; a finding without one is dropped and counted. A run that failed for want of a
+    package its version lists, and the engine didn't install, shows nothing: the line waits for the user. One
+    major problem shown is a `fix`, whatever it answered. FAIL with nothing
+    shown is a `block`. If either version's own files changed while it ran, nothing counts as met;
+    they are read as a worker's files are (`readUntrusted`: no links, pipes or devices, no more bytes than
+    before). The engine doesn't run the checks itself: it has no sandbox of its own to run them in, only
+    Claude Code's.
+  - Text the change (or the PR's own text) brought that tells it what to do is quoted in `planted` and
+    filed as a major `prompt-injection` finding; what the repo already held isn't. It isn't pasted into either prompt.
+  - What it says leaves only through `outgoing`, before anything is cut or quoted: any line that holds
+    a line of a program it wrote, typed into the shell or gave to `-e` or `-p`, or 16 letters of one with a
+    sign of code in them, and those programs' paths; and secrets and home folders too (`quotable`). What a
+    check feeds the change or expects of it isn't code, and stays. So the
     comment, the log, the store and a fix's brief hold what it did, what happened and what should have,
-    with the command and output, and none of its code. A quoted line shorter than 8 letters can stay.
+    with the command and output, and none of its code. A shorter piece of a line can stay.
+  - Known gaps: a check that loads the change's code into itself could be ended by it with exit code 0, and count
+    as held (step 1 is told to run it as a program of its own); and step 1's checks can be wrong, which
+    leaves the line to the user.
   - The comment says PASS, PASS+NOTES, FAIL or "not a pass: it waits for you", with how many commands
     ran and how many findings were dropped. A missing, cut-short or malformed answer from either step
     is an `error`.
   - On Linux its sandbox needs `linuxSandbox` (`PlaceOptions.confine`). `.github/workflows/fresh-agent.yml`
     runs it there with the real Claude Code and a pretend API: a hunt for planted logins, and iStack's
-    window. There the sandbox lets no program make a Unix socket (`EPERM`), which is how one reaches a
+    window, orders planted where Claude Code would look for them, and what the change's code leaves
+    behind. There the sandbox lets no program make a Unix socket (`EPERM`), which is how one reaches a
     display, so a window on a display doesn't open; one with none does (`--ozone-platform=headless`), and
     Playwright can use and picture it. The agent is told so. The verify-istack skill's own `launch.ts`
     can't run there: it talks to its window over a Unix socket. On a Mac nobody has tried a window yet.

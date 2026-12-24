@@ -1,6 +1,6 @@
 // What the fresh agent answers (fresh-agent.ts), in two steps: the checks it writes from the ticket
 // alone, then, once it has run the change, what each showed. Its words are claims until the engine has
-// found each command and what it printed among those the agent really ran (check-proof.ts).
+// found them in the record of what the agent really ran (check-proof.ts).
 import {
   FINDING,
   LIMITS,
@@ -26,12 +26,16 @@ export interface PlannedCheck {
   what: string;
   /** What should happen if the criterion holds. */
   expect: string;
+  /** The program that is this check: exit code 0 when it holds, any other when it doesn't. */
+  file: string;
+  /** What it should do on the version before the change. */
+  before: "fails" | "holds";
 }
 
 /** What the first step answers. */
 export interface CheckPlan {
   checks: PlannedCheck[];
-  /** The programs its checks run, by file name. */
+  /** The programs that are its checks, and what they read, by file name. */
   files: { name: string; text: string }[];
 }
 
@@ -50,12 +54,9 @@ interface Told {
 
 export interface CheckedCriterion extends Told {
   id: string;
-  /** The planned check it rests on. */
-  check: string;
   status: "met" | "unmet" | "unproven";
-  /** The check run on the version before the change, and on the one after. */
-  before?: Shown;
-  after?: Shown;
+  /** For an unmet one, what shows it, when that isn't its own check. */
+  shown?: Shown;
 }
 
 export interface CheckFinding extends Told {
@@ -100,7 +101,11 @@ const TOLD = { did: text(300), happened: text(300), expected: text(300) };
 
 export const PLAN_SCHEMA = object({
   checks: list(
-    object({ id: CHECK_ID, criterion: CRITERION_ID, what: text(500), expect: text(500) }),
+    object({
+      ...{ id: CHECK_ID, criterion: CRITERION_ID, what: text(500), expect: text(500) },
+      file: { type: "string", maxLength: 80, pattern: "\\.[cm]?[jt]s$" },
+      before: { type: "string", enum: ["fails", "holds"] },
+    }),
     100,
   ),
   files: list(
@@ -123,11 +128,11 @@ export const CHECK_SCHEMA = object(
     criteria: list(
       object(
         {
-          ...{ id: CRITERION_ID, check: { ...CHECK_ID, pattern: "^(K[1-9][0-9]{0,2})?$" } },
+          id: CRITERION_ID,
           status: { type: "string", enum: ["met", "unmet", "unproven"] },
-          ...{ ...TOLD, before: SHOWN, after: SHOWN },
+          ...{ ...TOLD, shown: SHOWN },
         },
-        ["before", "after"],
+        ["shown"],
       ),
       LIMITS.criteria,
     ),
@@ -161,11 +166,17 @@ function problem(schema: Schema, raw: unknown, ids: (raw: never) => string[]): s
   return twice ? `answer has ${twice} twice` : null;
 }
 
+function planGap({ checks, files }: CheckPlan): string | null {
+  if (!checks.length) return "answer has no checks";
+  const lost = checks.find(({ file }) => !files.some(({ name }) => name === file));
+  return lost ? `answer's ${lost.id} is ${lost.file}, which isn't in its files` : null;
+}
+
 export const planProblem = (raw: unknown) =>
   problem(PLAN_SCHEMA, raw, ({ checks, files }: CheckPlan) => [
     ...checks.map(({ id }) => id),
     ...files.map(({ name }) => name.toLowerCase()),
-  ]) ?? ((raw as CheckPlan).checks.length ? null : "answer has no checks");
+  ]) ?? planGap(raw as CheckPlan);
 
 export const answerProblem = (raw: unknown) =>
   problem(CHECK_SCHEMA, raw, ({ criteria }: CheckAnswer) => criteria.map(({ id }) => id));

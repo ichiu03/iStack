@@ -4,7 +4,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHECK_CODE, PASS, PLAN } from "../../test-support/check-world.ts";
+import { both, CHECK_CODE, checkRun, PASS, PLAN } from "../../test-support/check-world.ts";
 import { type CheckerScript, checkerBin } from "../../test-support/fake-checker.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
 import {
@@ -39,13 +39,16 @@ function later() {
   return { reviewer, place, calls: () => real.calls?.() ?? [] };
 }
 
-const SHOWS = "node after/show.mjs";
+/** Its check: that the page shows. */
+const LOOKS = `import { spawnSync } from "node:child_process";
+const looked = spawnSync("node", [\`\${process.argv[2]}/show.mjs\`], { encoding: "utf8" });
+console.log(looked.stdout || looked.stderr);
+process.exit(looked.status === 0 ? 0 : 1);
+`;
 const met = (over: Partial<CheckAnswer["criteria"][number]> = {}): CheckAnswer["criteria"] => [
   {
-    ...{ id: "C1", check: "K1", status: "met", did: "Opened it.", happened: "It explains it." },
-    ...{ expected: "The page explains it.", after: { command: SHOWS, output: "The page." } },
-    before: { command: "node before/show.mjs", output: "Cannot find module" },
-    ...over,
+    ...{ id: "C1", status: "met", did: "Opened it.", happened: "It explains it." },
+    ...{ expected: "The page explains it.", ...over },
   },
 ];
 /** The pull request brings a way to see its page. */
@@ -53,8 +56,11 @@ const SHOW = `import { readFileSync } from "node:fs";
 console.log(readFileSync(new URL("page-1.md", import.meta.url), "utf8"));
 `;
 const [K1] = PLAN.checks;
-const plan = { ...PLAN, checks: K1 ? [K1] : [] };
-const acts = [{ run: "node before/show.mjs" }, { run: SHOWS }];
+const plan = {
+  checks: K1 ? [{ ...K1, file: "looks.mjs" }] : [],
+  files: [{ name: "looks.mjs", text: LOOKS }],
+};
+const acts = both("K1", "looks.mjs");
 const pass: CheckAnswer = { ...PASS, criteria: met() };
 
 /** A script it writes as it goes, and one it types into the shell. */
@@ -64,7 +70,7 @@ const TYPED = "const typedThird = 'the third thing it looks for';";
 /** An answer that finds a problem, and quotes its own code wherever it can say something. */
 function leaky(): CheckAnswer {
   const [, , line = "", thrown = "", throws = ""] = CHECK_CODE.split("\n");
-  const command = "node $GIVEN/checks/greets.mjs after";
+  const command = checkRun("K1", "after");
   const finding = {
     ...{ file: "page-1.md", line: 1, severity: "blocker" as const, category: "missing" },
     ...{ title: `It fails: ${line}`.slice(0, 200), did: "Asked the page to greet Ada." },
@@ -101,12 +107,11 @@ describe("after a FAIL", FLOW, () => {
     const { w } = m;
     await w.push({ "show.mjs": SHOW });
     const own = [
-      ...acts,
-      { run: "node $GIVEN/checks/greets.mjs after" },
+      ...both("K1"),
       { write: "$SCRATCH/more.mjs", text: SCRATCH },
       { run: `node $SCRATCH/more.mjs after <<'END'\n${TYPED}\nEND` },
     ];
-    await agent.place(w, { plan, acts: own, answer: leaky() });
+    await agent.place(w, { plan: { ...PLAN, checks: K1 ? [K1] : [] }, acts: own, answer: leaky() });
     await w.review();
     // Its check really ran and really failed, printing a line of itself.
     expect(agent.calls().map(({ step }) => step)).toEqual(["plan", "check"]);
@@ -123,7 +128,7 @@ describe("after a FAIL", FLOW, () => {
       "What was done: Asked the page to greet Ada.",
       "What happened: It doesn't greet at all.",
       "What should have happened: Hello, Ada!",
-      "Command: node (its own check) after",
+      "Command: node (its own check) after K1",
       "Cannot find module",
     ])
       expect(brief).toContain(part);

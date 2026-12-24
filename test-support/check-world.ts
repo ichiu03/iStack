@@ -12,18 +12,20 @@ import { fakePrGh, prWorld } from "./github-pr-fake.ts";
 import { originWithPr, REPO } from "./review-fixtures.ts";
 
 /** The agent's own check program; its text must never reach whoever wrote the change. */
-export const CHECK_CODE = `import { execFileSync } from "node:child_process";
-const [, , version] = process.argv;
+export const CHECK_CODE = `import { spawnSync } from "node:child_process";
+const [, , version, check] = process.argv;
 const wantedOfAda = ["Hello,", "Ada!"].join(" ");
-const said = execFileSync("node", [\`\${version}/greet.mjs\`, "Ada"], { encoding: "utf8" });
-if (said.trim() !== wantedOfAda) throw new Error(\`it said \${said}\`);
-console.log("it greets Ada");
+const names = check === "K1" ? ["Ada"] : [];
+const ran = spawnSync("node", [\`\${version}/greet.mjs\`, ...names], { encoding: "utf8" });
+console.log(ran.stdout || ran.stderr);
+if (ran.stdout.trim() !== (names[0] ? wantedOfAda : "Hello!")) process.exit(1);
 `;
 
+const GREETING = { file: "greets.mjs", before: "fails" as const };
 export const PLAN: CheckPlan = {
   checks: [
-    { id: "K1", criterion: "C1", what: "Greet Ada by name.", expect: "Hello, Ada!" },
-    { id: "K2", criterion: "C2", what: "Greet nobody.", expect: "Hello!" },
+    { id: "K1", criterion: "C1", what: "Greet Ada by name.", expect: "Hello, Ada!", ...GREETING },
+    { id: "K2", criterion: "C2", what: "Greet nobody.", expect: "Hello!", ...GREETING },
   ],
   files: [{ name: "greets.mjs", text: CHECK_CODE }],
 };
@@ -34,34 +36,28 @@ console.log(name ? \`Hello, \${name}!\` : "Hello!");
 
 const DID = { did: "Ran it.", happened: "It greeted.", expected: "A greeting." };
 export const ADA = "node after/greet.mjs Ada";
-export const NOBODY = "node after/greet.mjs";
-const BROKEN = "Cannot find module";
-const before = (command: string) => ({
-  command: command.replace("after", "before"),
-  output: BROKEN,
-});
+
+/** The engine's command for a check, as the pretend claude is told it (fake-checker.ts). */
+export const checkRun = (id: string, version: "before" | "after", file = "greets.mjs") =>
+  `node $GIVEN/checks/${file} $WORK/${version} ${id}`;
+/** Runs a check on both versions. */
+export const both = (id: string, file?: string) => [
+  { run: checkRun(id, "before", file) },
+  { run: checkRun(id, "after", file) },
+];
 
 /** What an agent that ran both and found all well answers. */
 export const PASS: CheckAnswer = {
   verdict: "PASS",
   criteria: [
-    {
-      ...{ id: "C1", check: "K1", status: "met", ...DID, before: before(ADA) },
-      after: { command: ADA, output: "Hello, Ada!" },
-    },
-    {
-      ...{ id: "C2", check: "K2", status: "met", ...DID, before: before(NOBODY) },
-      after: { command: NOBODY, output: "Hello!" },
-    },
+    { id: "C1", status: "met", ...DID },
+    { id: "C2", status: "met", ...DID },
   ],
   ...{ findings: [], planted: [], summary: "Both greetings work." },
 };
 
-/** The commands that show it. */
-export const RUNS = [ADA, NOBODY].flatMap((run) => [
-  { run: run.replace("after", "before") },
-  { run },
-]);
+/** The commands that show it, and one more a user would give. */
+export const RUNS = [...both("K1"), ...both("K2"), { run: ADA }];
 
 export const script = (over: Partial<CheckerScript> = {}): CheckerScript => ({
   ...{ plan: PLAN, acts: RUNS, answer: PASS, ...over },
@@ -74,6 +70,8 @@ export interface CheckedPr {
   risk?: string;
   signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
+  /** The engine's home, in the test's own folder. */
+  home?: string;
 }
 
 const BODY =
@@ -98,7 +96,7 @@ export async function checkWorld(how: CheckerScript, given: CheckedPr = {}) {
   const dir = join(root, "copy");
   const input = await gatherInput({ ...from, ...told, ticket, dir, signal, env: process.env });
   const { command, calls } = await checkerBin(join(root, "bin"), how);
-  const checksDir = join(root, "home", "checks");
+  const checksDir = join(root, given.home ?? "home", "checks");
   const agent = freshAgent({
     ...{ command, checksDir, env: given.env ?? process.env, engineFiles: ["/engine/file.db"] },
   });
