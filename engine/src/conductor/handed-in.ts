@@ -1,9 +1,8 @@
 // What a worker hands in besides its PR, as the engine keeps it: why its ticket can't be done, and the
 // other problems it spotted. Untrusted text that the user reads and that may become a public issue, so
 // plain, length capped, with no path of this Mac and nothing that looks like a secret.
-import { homedir } from "node:os";
 import { BLOCK, plain } from "../review/plain.ts";
-import { noPaths } from "./review-words.ts";
+import { noHome, noPaths } from "./review-words.ts";
 import { findSecret } from "./secrets.ts";
 
 /** A problem a worker spotted outside its ticket, for a draft ticket. */
@@ -14,14 +13,6 @@ export interface Draft {
 
 /** The most of a run's list that is kept. */
 export const MOST_DRAFTS = 50;
-
-/** `text` with `~` for the home folder, whose name can hold a space, where noPaths ends a path. */
-function noHome(text: string): string {
-  const home = homedir();
-  if (home.length < 2) return text;
-  const here = new RegExp(`${home.replace(/[^\w/]/g, "\\$&")}(?![\\w-])`, "g");
-  return text.replace(here, "~");
-}
 
 /** `text` with a file in the run's folder by its path in the repo, and no home folder. */
 export const inRepo = (text: string, clone: string) => noHome(text.replaceAll(`${clone}/`, ""));

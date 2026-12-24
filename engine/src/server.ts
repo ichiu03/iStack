@@ -8,7 +8,6 @@ import {
   type Board,
   CATCH_UP_REASONS,
   type CatchUpAnswer,
-  type CatchUpReason,
   EFFORTS,
   type Effort,
   ENGINE_NAME,
@@ -25,7 +24,6 @@ import {
   type TastePick,
   type TicketKey,
 } from "./api.ts";
-import { isAgain } from "./conductor/again.ts";
 import {
   approvalQueue,
   approve,
@@ -34,16 +32,17 @@ import {
   prOf,
   reassign,
   sendBack,
+  stopTicket,
   unapprove,
   undoSendBack,
 } from "./conductor/approval.ts";
 import { readBoard, runView } from "./conductor/board.ts";
-import { makeCatchUp } from "./conductor/catch-up.ts";
+import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
 import { evidence } from "./conductor/reviews.ts";
-import { type RoutingInput, requeue, routeTickets, routingInput } from "./conductor/route.ts";
+import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { draftedTaste, pickTaste } from "./conductor/taste.ts";
@@ -418,16 +417,12 @@ const postDispatch = decision(async (store, key, _body, options) => {
 
 /** The user's Stop: answers once the run's end is recorded, with the ticket as that left it. */
 const postStop = decision(async (store, key, _body, { dispatch }) => {
-  const { repo, number } = key;
-  const state = store.ticket(repo, number)?.state;
-  if (!state) throw new Refusal(404, `no ticket ${repo}#${number}`);
-  // Between two tries: the next one, which iStack queued by itself, is what there is to stop.
-  if (state === "approved" && isAgain(store, key)) return unapprove(store, key, new Date());
-  if (state !== "running") throw new Refusal(409, "no work is going on it now");
+  const ticket = stopTicket(store, key, new Date());
+  if (ticket.state !== "running") return ticket; // between two tries: the next one was all there was
   if (!(await dispatch?.runner.stopRun(key))) {
     throw new Refusal(409, "another copy of iStack is working on it, or it is just ending");
   }
-  return store.routedTicket(repo, number);
+  return store.routedTicket(key.repo, key.number);
 });
 
 async function getRuns(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
@@ -482,43 +477,35 @@ const plainly =
     }
   };
 
-/** What a report names agents and models by: none of the registry's when it can't be read. */
-const NO_ROUTING: RoutingInput = {
-  table: { models: {}, strengths: {}, fallbackOnly: [], budgets: {}, rules: [] },
-  unavailable: new Map(),
-};
-
 const getAutoMerge: Handler = (_req, res, options) =>
   withStore(options.ticketsFile, async (store) => {
     send(res, 200, await autoMergeSetting(store, options.repo, options));
   });
 
+/** What a report is made from, as this engine has it. */
+const catchUpSource = (options: EngineOptions): CatchUpSource => ({
+  ...{ repo: options.repo, storeFile: options.ticketsFile, gh: options.gh },
+  ...{ registryFile: options.registryFile, settingsFile: options.settingsFile },
+  ...{ now: () => clock(options), agents: options.dispatch?.runner.agents },
+});
+
+const getCatchUp: Handler = async (_req, res, options) =>
+  send(res, 200, await lastCatchUp(catchUpSource(options)));
 const getDailyLimit: Handler = (_req, res, options) =>
   withStore(options.ticketsFile, async (store) => {
     send(res, 200, await dailyLimit(store, options));
-  });
-
-const getCatchUp: Handler = (_req, res, { ticketsFile, repo }) =>
-  withStore(ticketsFile, async (store) => {
-    send(res, 200, { report: store.lastCatchUp(repo) ?? null } satisfies CatchUpAnswer);
   });
 
 const postCatchUp: Handler = async (req, res, options) => {
   const body = await readJson(req, res);
   if (!body) return;
   const { reason = "requested" } = body;
-  if (!CATCH_UP_REASONS.includes(reason as CatchUpReason)) {
+  const known = CATCH_UP_REASONS.find((one) => one === reason);
+  if (!known) {
     return send(res, 400, { error: `reason must be ${CATCH_UP_REASONS.join(" or ")}` });
   }
-  const deps = {
-    ...options,
-    input: await routing(options).catch(() => NO_ROUTING),
-    now: () => clock(options),
-  };
-  await withStore(options.ticketsFile, async (store) => {
-    const report = await makeCatchUp(store, reason as CatchUpReason, deps);
-    send(res, 200, { report } satisfies CatchUpAnswer);
-  });
+  const report = await catchUp(catchUpSource(options), known);
+  send(res, 200, { report } satisfies CatchUpAnswer);
 };
 
 const postCatchUpSeen: Handler = async (req, res, options) => {

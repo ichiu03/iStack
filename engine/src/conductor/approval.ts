@@ -16,6 +16,7 @@ import {
   type WaitingTicket,
 } from "../api.ts";
 import { plain } from "../review/plain.ts";
+import { isAgain } from "./again.ts";
 import { okayPlan, planPart, planStep, planView } from "./plan.ts";
 import { explainRoute, type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
@@ -205,18 +206,38 @@ export function changePlan(
  * PR waits to be changed to an answer the user picked goes back to review, with that pick taken back.
  */
 export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
-  onTicket(store, key, "approved", "only an approved ticket can be un-approved", (ticket) => {
-    const look = store.lastLook(key.repo, key.number);
-    const picks = picksWait(store, key);
-    store.setState(key.repo, key.number, "awaiting_approval", now);
-    store.dropYes(key);
-    if (picks) {
-      store.dropTastes(key);
-      store.setState(key.repo, key.number, "in_review", now);
-      return;
-    }
-    store.takePlanBack(key);
-    if (look) toUser(store, ticket, look.why, now);
+  onTicket(store, key, "approved", "only an approved ticket can be un-approved", (ticket) =>
+    takeBack(store, ticket, now),
+  );
+
+function takeBack(store: TicketStore, ticket: RoutedTicket, now: Date): void {
+  const { repo, number } = ticket;
+  const look = store.lastLook(repo, number);
+  const picks = picksWait(store, ticket);
+  store.setState(repo, number, "awaiting_approval", now);
+  store.dropYes(ticket);
+  if (picks) {
+    store.dropTastes(ticket);
+    store.setState(repo, number, "in_review", now);
+    return;
+  }
+  store.takePlanBack(ticket);
+  if (look) toUser(store, ticket, look.why, now);
+}
+
+/**
+ * The user's Stop, in one step, so that no next try is queued between the look and the act: the yes is
+ * taken back, and with it the next try iStack queued by itself. Answers the ticket: one still `running`
+ * has a run to stop.
+ */
+export const stopTicket = (store: TicketStore, { repo, number }: TicketKey, now: Date) =>
+  store.transaction(() => {
+    const ticket = store.routedTicket(repo, number);
+    if (!ticket) throw new Refusal(404, `no ticket ${repo}#${number}`);
+    if (ticket.state === "running") store.dropYes(ticket);
+    else if (ticket.state === "approved" && isAgain(store, ticket)) takeBack(store, ticket, now);
+    else throw new Refusal(409, "no work is going on it now");
+    return store.routedTicket(repo, number) as RoutedTicket;
   });
 
 /** The model id of `agent`'s `model`, if the user may reassign a ticket to it. */

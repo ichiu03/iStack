@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { issue } from "../../test-support/github-fake.ts";
 import { type OneOwnerWorld, oneOwnerWorld } from "../../test-support/one-owner-world.ts";
+import { BRANCH } from "../../test-support/review-world.ts";
 import { TASTE, TASTE_FILE } from "../../test-support/taste-file.ts";
 import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
 import { MOST_TASTE, type TastePick } from "../src/api.ts";
@@ -191,7 +192,7 @@ describe("a question of taste", { timeout: 60_000 }, () => {
   it("never changes work that merged before the change started: it says it wasn't made", async () => {
     await finished("pr");
     pick();
-    w.github.pr = "MERGED";
+    w.github.pr.state = "MERGED";
     await w.go();
     expect(outcomes()).toEqual(["pr"]);
     w.read((store) => settlePr(store, KEY, { pr: 107, merged: true }, w.clock.now));
@@ -203,6 +204,10 @@ describe("a question of taste", { timeout: 60_000 }, () => {
   it("on a ticket that turned out risky is planned first, with only that change, and then made", async () => {
     await finished("plans", "pr");
     w.read((store) => store.raiseRisk(KEY, "It changed how people sign in."));
+    w.git("fetch", "origin", BRANCH);
+    w.git("checkout", "--detach", "FETCH_HEAD");
+    w.git("commit", "--allow-empty", "-m", "What someone else did");
+    w.git("push", "origin", `HEAD:refs/heads/${BRANCH}`);
     pick();
     await w.go(2);
     expect(outcomes()).toEqual(["pr", "planned"]);
@@ -210,6 +215,7 @@ describe("a question of taste", { timeout: 60_000 }, () => {
     const [, planner] = await w.calls();
     expect(planner?.brief).toContain("Plan only this change");
     expect(planner?.brief).toContain("The user picked: Green");
+    expect(planner?.brief).toMatch(/Commits that aren't yours[^#]*What someone else did/);
     await w.approve();
     await w.go();
     expect(await w.shown()).toMatchObject({ state: "in_review", taste: [{ current: 1 }] });

@@ -5,7 +5,7 @@
 // as the cloud job, keeps it behind the same interface. See docs/architecture.md, "One agent per ticket".
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { TicketKey } from "../api.ts";
 
 /** The conversation of a ticket's run `attempt`, as a file its agent can go on from. */
@@ -26,6 +26,9 @@ export interface Conversations {
   /** The tickets that have one. */
   tickets(): Promise<TicketKey[]>;
 }
+
+/** Where conversations are kept on this Mac: beside the ticket store. */
+export const conversationsBeside = (storeFile: string) => join(dirname(storeFile), "conversations");
 
 /** Past this one isn't kept or gone on from: it is too long for a model to read again. */
 export const MOST_BYTES = 32 * 1024 * 1024;

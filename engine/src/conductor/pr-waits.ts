@@ -64,6 +64,22 @@ export const LABEL_WHY = `it changes existing tests, ${FOR_LABEL}`;
 export const GUARDED_WHY = `it changes tests, checks or workflows that only you may approve, ${FOR_LABEL}`;
 
 /**
+ * Notes the PR's commit `head` as iStack's own when it is GitHub's update of the branch that iStack asked
+ * for on top of a commit of its own (merges.ts). Throws when GitHub can't be read: nobody knows then.
+ */
+export async function noteUpdate(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
+  const asked = store.updatedCommits(key);
+  if (!asked.length || store.isOwnCommit(key, head)) return;
+  const { parents } = JSON.parse(await gh(["api", `repos/${key.repo}/commits/${head}`])) as {
+    parents: { sha: string }[];
+  };
+  const [before] = parents;
+  if (parents.length === 2 && before && asked.includes(before.sha)) {
+    store.keepOwnCommit(key, head, null);
+  }
+}
+
+/**
  * Why a PR of the ticket's waits for the user, in plain words, so that no fix of it starts by itself;
  * null when it doesn't. Notes a ticket that turns out to be high risk though its label says less, so
  * that its next run needs a plan (plan.ts). Read from GitHub now. Throws when GitHub can't be read: nobody knows then.

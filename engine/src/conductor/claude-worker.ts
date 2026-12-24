@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { Attempt } from "../api.ts";
 import { ghPath } from "../gh.ts";
+import { SAID_ALL } from "./last-words.ts";
 
 /** The built-in tools the worker has at all; every other tool is absent, not just denied. */
 const TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Agent"];
@@ -531,7 +532,7 @@ function resultLines(event: StreamEvent, resumed: boolean): string[] {
   const whole = resumed ? " for the whole conversation, its earlier runs included" : "";
   const end = `result: ${event.subtype}${event.is_error ? " (error)" : ""}, $${cost} estimated${whole}`;
   const denied = deniedActions(event, []).map((action) => `DENIED: ${action}`);
-  return [...denied, end, ...(event.result ? event.result.split("\n") : [])];
+  return [...denied, end, ...(event.result ? event.result.split("\n") : []), SAID_ALL];
 }
 
 /** The log lines of each kind of event, by `type` or `type/subtype`; other events add none. */

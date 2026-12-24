@@ -95,7 +95,7 @@ const BLOCKED: Record<string, string> = {
   DIRTY: "it has conflicts with the branch it goes into",
   UNSTABLE: "a check on it failed or is still running",
 };
-const WORKING_IT_OUT = "GitHub is still working out whether it can merge";
+export const WORKING_IT_OUT = "GitHub is still working out whether it can merge";
 
 /** Why GitHub wouldn't merge it now, or null. */
 function blocked({ mergeable, mergeStateStatus }: MergeView): string | null {
@@ -430,6 +430,7 @@ export class Merges {
     const args = ["api", "--method", "PUT", path, "-f", `expected_head_sha=${head}`];
     const asked = await this.#whileOn(() => ({ failure: failureOf(this.#with.gh(args)) }));
     const failure = await asked?.failure;
+    if (asked && !failure) this.#inStore((store) => store.setUpdated(candidate, head));
     if (!failure) return;
     this.#say(id(candidate), (failure as Error).message);
     this.#waits(

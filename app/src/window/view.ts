@@ -394,7 +394,7 @@ export interface ReportView {
 }
 
 export interface ReportGroup {
-  id: "waiting" | "merged" | "shipped" | "stopped" | "working";
+  id: "waiting" | "merged" | "shipped" | "ready" | "stuck" | "sent_back" | "working";
   label: string;
   entries: ReportEntry[];
 }
@@ -405,12 +405,19 @@ export interface ReportEntry {
   /** "#12" */
   number: string;
   title: string;
-  /** Beside the title: "Run failed, Dec 21, 9:14 AM"; null for none. */
+  /** Beside the title: "Dec 21, 9:14 AM"; null for none. */
   tag: string | null;
-  /** What the user is to do; only on what waits for them. */
+  /** What it is, in a sentence or two; only on what waits for the user, as the next three are. */
+  what: string | null;
+  /** What iStack would do, "Recommended: Merge it.", or that it has no recommendation; and why. */
+  advice: { pick: string; why: string } | null;
+  risk: string | null;
+  /** All the user can do about it. */
   todo: string | null;
   /** Why it is there. */
   why: string | null;
+  /** The agent's own last words. */
+  said: string | null;
   notes: string[];
   /** What a merge went by, folded away until the user opens it. */
   proof: ReportProof | null;
@@ -572,6 +579,9 @@ export const IDS = {
   /** With `data-id`; holds its entries. */
   reportGroup: "report-group",
   reportEntry: "report-entry",
+  /** The recommendation, and why. */
+  reportAdvice: "report-advice",
+  reportRisk: "report-risk",
   reportTodo: "report-todo",
   /** The <summary> of a merge's proof, with `data-id`, its entry's. */
   reportProof: "report-proof",

@@ -4,15 +4,15 @@
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { KEY } from "../../test-support/cant-do-world.ts";
 import type { Act } from "../../test-support/fake-resuming-claude.ts";
-import { issue } from "../../test-support/github-fake.ts";
+import { FAKE_REPO, issue } from "../../test-support/github-fake.ts";
 import { type OneOwnerWorld, oneOwnerWorld } from "../../test-support/one-owner-world.ts";
 import { DOCS_TICKET, REGISTRY } from "../../test-support/worker-fake.ts";
 import { changePlan, unapprove, waitingOn } from "../src/conductor/approval.ts";
 import { routingInput } from "../src/conductor/route.ts";
 import { openStore } from "../src/conductor/store.ts";
 
+const KEY = { repo: FAKE_REPO, number: 7 };
 const labels = (risk: string) =>
   DOCS_TICKET.map((one) => (one.startsWith("risk:") ? `risk:${risk}` : one));
 const HIGH = issue(7, labels("high"));

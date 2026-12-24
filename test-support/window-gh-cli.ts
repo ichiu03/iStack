@@ -1,6 +1,6 @@
 // The fake GitHub of the window's e2e tests as a command (windowGhBin): issues and runs' PRs from
-// worker-fake.ts, and what the done check reads of one PR from pr-fake.ts. Each is read from its
-// file on every call, so a test changes GitHub by rewriting that file.
+// worker-fake.ts, and what the done check and the merges read of one PR from pr-fake.ts. Each is read
+// from its file on every call, so a test changes GitHub by rewriting that file.
 // window-gh-cli.ts <world.json> <prs.json> <pr-world.json> <owner/name> <gh args>.
 import { existsSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -34,7 +34,7 @@ export async function windowGhBin(bin: string, files: GithubFiles, repo: string)
 const isProof = (args: string[]) =>
   (args[0] === "api" && args[1] !== "user") ||
   args[0] === "run" ||
-  args.some((arg) => arg.includes("closingIssuesReferences"));
+  args.some((arg) => /closingIssuesReferences|mergeStateStatus/.test(arg));
 
 async function answer(): Promise<string> {
   const [issues = "", prs = "", proof = "", repo = "", ...args] = process.argv.slice(2);

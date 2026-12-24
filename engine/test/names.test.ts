@@ -284,7 +284,7 @@ describe("a review's name", { timeout: 60_000 }, () => {
     expect((await shown()).reviewer).toBeUndefined(); // nobody has seen that commit
     w.github.ci = "red"; // which asks for a fix without a reviewer
     await w.review();
-    expect(await shown()).toMatchObject({ state: "approved", builder });
+    expect(await shown()).toMatchObject({ state: "awaiting_approval", builder });
     expect((await shown()).reviewer).toBeUndefined();
   });
 

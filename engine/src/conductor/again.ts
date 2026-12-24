@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import type { Attempt, Route, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { decideRoute, type RoutingInput, toUser } from "./route.ts";
-import type { TicketStore } from "./store.ts";
+import { CRASHED, type TicketStore } from "./store.ts";
 
 /** How often a ticket goes on by itself after what is no failed try: work cut short, or a clash. */
 export const MOST_CUT_SHORT = 3;
@@ -21,7 +21,8 @@ const CUT_SHORT: readonly RunOutcome[] = ["orphaned", "unstarted", "outside", "s
 /** Whether a run was cut short: it ended without failing, and with no PR of its own. */
 const wasCutShort = (store: TicketStore, run: Attempt) =>
   CUT_SHORT.includes(run.outcome) ||
-  (run.outcome === "killed" && store.savedBy(run)?.further === true);
+  (run.outcome === "killed" &&
+    (run.reason?.startsWith(CRASHED) || store.savedBy(run)?.further === true));
 
 /** How many of the runs a yes covers were cut short. */
 function cutShort(store: TicketStore, { repo, number }: TicketKey, after: number): number {
@@ -32,11 +33,18 @@ function cutShort(store: TicketStore, { repo, number }: TicketKey, after: number
 const lastOf = (store: TicketStore, { repo, number }: TicketKey) =>
   store.attempts(repo, number).at(-1);
 
-/** Whether the ticket's PR was sent back for a clash with what came into its branch, not for its work. */
+/** Whether the ticket's PR was last sent back for a clash with what came into its branch, not for its work. */
 export function lastClashed(store: TicketStore, { repo, number }: TicketKey): boolean {
-  const clashed = store.clashes(repo, number).at(-1);
-  return clashed !== undefined && clashed === lastOf(store, { repo, number })?.attempt;
+  const last = store.latestReview(repo, number);
+  if (last?.verdict !== "fix" || !store.isOwnCommit(last, last.head)) return false;
+  return store.clashes(repo, number).at(-1) === last.attempt;
 }
+
+/** Why a fix of the PR's commit `head` waits for the user when it isn't iStack's own; else null. */
+export const onOthers = (store: TicketStore, key: TicketKey, head: string): string | null =>
+  store.isOwnCommit(key, head)
+    ? null
+    : "its pull request holds commits iStack didn't put there, so a fix on top of them waits for you";
 
 /** Whether the ticket's next run is one the user's yes already covered a run before. */
 export function isAgain(store: TicketStore, key: TicketKey): boolean {
@@ -98,6 +106,8 @@ export interface Next {
   input: RoutingInput;
   /** Why its PR waits for the user, so that no fix of it starts by itself. */
   held?: string | null;
+  /** Why the user is needed at once, so that not even a last look starts. */
+  stops?: string | null;
   now: Date;
 }
 
@@ -132,11 +142,11 @@ function queueLastLook(store: TicketStore, ticket: RoutedTicket, why: string, no
 function lastLookOrUser(
   store: TicketStore,
   ticket: RoutedTicket,
-  { what, input, now }: Next,
+  { what, input, stops, now }: Next,
   tries: number,
 ): boolean {
   const why = `${tries} failed attempts, the most before it comes back to you; ${what}`;
-  const looks = noYes(store, ticket, input) === null;
+  const looks = !stops && noYes(store, ticket, input) === null;
   if (looks) queueLastLook(store, ticket, why, now);
   else toUser(store, ticket, why, now);
   return !looks;
@@ -164,7 +174,8 @@ export function nextTry(store: TicketStore, ticket: RoutedTicket, next: Next): b
   const { what, before = "", input, held = null, now } = next;
   const tries = store.failedTries(repo, number);
   if (tries >= next.most) return lastLookOrUser(store, ticket, next, tries);
-  const waits = noYes(store, ticket, input) ?? held ?? cutShortTooOften(store, ticket);
+  const waits =
+    next.stops ?? noYes(store, ticket, input) ?? held ?? cutShortTooOften(store, ticket);
   const last = store.lastAttempt(repo, number);
   // Harder after a try that failed.
   const { route, state } = decideRoute(ticket, input, tries > 0, last?.effort);

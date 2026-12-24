@@ -41,12 +41,25 @@ function ticket(number: number, state: TicketState): BoardTicket {
 /** A report the user hasn't seen, in which ticket `number` waits for their yes. */
 function reportOn(number: number): CatchUp {
   const link = `https://github.com/${REPO}/issues/${number}`;
-  const waits = { number, title: "", link, pr: null, pr_link: null, for: "yes", why: "docs" };
+  const waits = { number, title: "", link, pr: null, pr_link: null, for: "yes", why: null };
+  const about = { what: "W.", todo: "T.", recommended: { pick: "Say yes.", why: "Y." } };
   return {
     ...{ id: "unread", since: null, made_at: "2026-12-21T12:00:00Z", seen: false, empty: false },
-    ...{ summary: "1 waits for you.", stale: null, merged: [], shipped: [], stopped: [] },
-    ...{ failed: [], working: [], waiting: [{ ...waits, notes: [], not_merged: null }] },
-    spent: { usd: 0, today_usd: 0, daily_limit_usd: null },
+    ...{ summary: "1 waits for you.", stale: null, merged: [], shipped: [], ready: [] },
+    ...{ stuck: [], sent_back: [], working: [] },
+    waiting: [
+      {
+        ...waits,
+        ...about,
+        goal: null,
+        said: null,
+        reviewer_said: null,
+        risk: "low",
+        notes: [],
+        not_merged: null,
+      },
+    ],
+    spent: { usd: 0, by: { plan: 0, money: 0, unknown: 0 }, today_usd: 0, daily_limit_usd: null },
   } as unknown as CatchUp;
 }
 

@@ -2,7 +2,7 @@
 // See docs/architecture.md, "High risk: a plan first".
 import { PLAN_PARTS } from "./agent-words.ts";
 import { type BriefInput, findings, picksQuoted, quoted, quotedPlan } from "./brief.ts";
-import { defaultBranch, type News, placeOf, theTicket, went } from "./brief-again.ts";
+import { type News, placeOf, since, theTicket, went } from "./brief-again.ts";
 import { planFile, saidFiles } from "./claude-worker.ts";
 import { SAVED_TAG } from "./isolation.ts";
 import type { Fix, PlanAgain } from "./worker.ts";
@@ -32,7 +32,7 @@ export function planBrief(input: BriefInput, before?: PlanAgain, news?: News): s
 
 This ticket is high risk, so the user reads your plan before anything is built. You run headless: nobody
 answers questions. Once they okay the plan, you go on and build it in another run.
-${news ? `\n## What happened since\n${went(news.resume)}\n\n${defaultBranch(news.changed)}\n` : ""}${before ? lastPlan(before) : ""}${fix ? openPr(fix) : ""}
+${news ? `\n## What happened since\n${went(news.resume)}\n\n${since(news)}\n` : ""}${before ? lastPlan(before) : ""}${fix ? openPr(fix) : ""}
 ## What to do
 1. Read the ticket and the code it touches until you know what will change and what depends on it.
 2. With the Write tool, write the plan in \`${planFile(attempt.log)}\`, under these three headings,
