@@ -16,6 +16,7 @@ import type {
 } from "../../../engine/src/api.ts";
 import { asksOfCopy } from "./core-leftovers.ts";
 import { quoted as inQuotes, plainProof } from "./core-names.ts";
+import { missGroup } from "./core-planted.ts";
 import { idOf, type State } from "./core-state.ts";
 import type {
   ReportButton,
@@ -247,6 +248,7 @@ function groups(state: State, report: CatchUp): ReportGroup[] {
       ...{ id: "waiting", label: "Waits for you" },
       entries: report.waiting.map((one, i) => waiting(state, one, `waiting-${i}`)),
     },
+    missGroup(report, when),
     {
       ...{ id: "merged", label: "Merged by itself" },
       entries: of(merged, "merged", (one) => ({ tag: mergedTag(one), proof: proof(one) })),

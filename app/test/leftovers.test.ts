@@ -15,13 +15,15 @@ import { sizeText } from "../src/window/core-leftovers.ts";
 import type { Intent } from "../src/window/view.ts";
 
 vi.mock("../src/looks/index.ts", async () => (await import("../../test-support/drawn.ts")).drawn);
+
+const HOLDS = "1 commit and 2 changed or new files (a.ts, b.ts)";
+
 afterEach(closeCore);
 vi.mock(
   "../src/window/h.ts",
   async () => (await import("../../test-support/drawn.ts")).nothingDrawn,
 );
 
-const HOLDS = "1 commit and 2 changed or new files (a.ts, b.ts)";
 const COPY: CopyQuestion = {
   ...{ attempt: 1, holds: HOLDS, print: "abc123", path: "/work/issue-10-1", going: false },
 };

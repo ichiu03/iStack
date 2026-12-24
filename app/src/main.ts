@@ -109,6 +109,8 @@ handle("cloud:get", async () => engine.getCloud(await url()));
 handle("cloud:set", async (on: Voice) => engine.putCloud(await url(), on));
 
 handle("daily-limit:set", async (on: Voice) => engine.putDailyLimit(await url(), on));
+handle("planted:set", async (on: Voice) => engine.putPlanted(await url(), on));
+handle("planted:seen", async (id: number) => engine.seePlanted(await url(), id));
 
 /** The last report of what the user missed that the window was given: its pull requests may open. */
 let report: CatchUp | null = null;

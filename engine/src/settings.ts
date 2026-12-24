@@ -1,6 +1,6 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
 // Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`,
-// `cloud=on|off`, `cloud_at_once=<1 to 99>`, `cloud_key=<a public key>` (`pnpm cloud-key`),
+// `planted=on|off`, `planted_every=<1 to 999>`, `cloud=on|off`, `cloud_at_once=<1 to 99>`, `cloud_key=<a public key>` (`pnpm cloud-key`),
 // `names=Bob,Ricky,…`, `agent.<name>=on|off`. Unknown lines are kept, like the `effort=`
 // an older version saved.
 import { randomUUID } from "node:crypto";
@@ -14,6 +14,7 @@ import {
   type Look,
   MOST_NAMES,
   type NamesSetting,
+  type PlantedSetting,
   STARTING_NAMES,
   type Voice,
   type VoiceSetting,
@@ -187,6 +188,20 @@ export const readDailyLimit = (file: string): Promise<Voice> =>
   readOneOf<Voice>(file, "daily_limit", ["on", "off"], "on").catch(() => "on");
 
 export const writeDailyLimit = (file: string, on: Voice) => writeSetting(file, "daily_limit", on);
+
+/** How many changes are checked for each one that is planted, unless the user says. */
+const PLANTED_EVERY = 20;
+
+/** Whether the final check is given a change that is wrong on purpose now and then, and how often. */
+export async function readPlanted(
+  file: string,
+): Promise<Pick<PlantedSetting, "planted" | "every">> {
+  const planted = await readOneOf<Voice>(file, "planted", ["on", "off"], "on");
+  const saved = (await readSetting(file, "planted_every")) ?? "";
+  return { planted, every: /^[1-9]\d{0,2}$/.test(saved) ? Number(saved) : PLANTED_EVERY };
+}
+
+export const writePlanted = (file: string, on: Voice) => writeSetting(file, "planted", on);
 
 /** The names agents go by. A name in the file the engine wouldn't save is passed over. */
 export async function readNames(file: string): Promise<NamesSetting> {

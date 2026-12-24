@@ -31,6 +31,7 @@ import { leftoversPart } from "./core-leftovers.ts";
 import { plainLog } from "./core-names.ts";
 import { listed, ordered, selectedTicket, takeOrder } from "./core-order.ts";
 import { planPart, planUndone } from "./core-plan.ts";
+import { missCards, missOf } from "./core-planted.ts";
 import { problemsPart } from "./core-problems.ts";
 import { reportPart } from "./core-report.ts";
 import { roughPart } from "./core-rough.ts";
@@ -544,7 +545,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const left = asked !== null && idOf(asked) !== id;
     if (left) alfred.leaveQuestion(true);
     if (id !== state.selected) Object.assign(state, { whyOpen: false, log: "Loading…" });
-    Object.assign(state, { selected: id, arriving: null });
+    Object.assign(state, { selected: id, arriving: null, miss: null });
     swapped = 0;
     turned = true;
     turnedTo(id);
@@ -690,6 +691,11 @@ export function startCore(root: Element, bridge: IstackBridge): void {
         () => bridge.setDailyLimit(other(state.board?.daily_limit?.daily_limit)).then(refresh),
         () => {},
       ),
+    planted: () =>
+      save(
+        () => bridge.setPlanted(other(state.board?.planted?.planted)).then(refresh),
+        () => {},
+      ),
   };
 
   function toggle(id: string): Promise<void> {
@@ -753,6 +759,29 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     });
   }
 
+  /** Opens what is said of a mistake the check passed, or closes it. */
+  function openMiss(id: number): void {
+    state.miss = state.miss === id ? null : id;
+    draw();
+    reveal(byTestId(IDS.notice));
+  }
+
+  /** The user has read it: it goes. */
+  function seeMiss(): Promise<void> | undefined {
+    const { miss } = state;
+    if (miss === null) return;
+    return bridge.seePlanted(miss).then(
+      () => {
+        state.miss = null;
+        return refresh();
+      },
+      (error) => {
+        state.failed = `Couldn't put that away: ${whyNot(error)}`;
+        draw();
+      },
+    );
+  }
+
   const NOTICES = {
     failed: () => {
       state.failed = null;
@@ -760,6 +789,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     proof: () => readProof(true),
     sync,
+    planted: seeMiss,
     paused: resumeReviews,
     main: () => {},
     report: () => showPanel("report"),
@@ -770,9 +800,14 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   // --- Intents and keys
 
   const handlers: Handlers = {
-    select: ({ ticket }) => pick(ticket),
+    select: ({ ticket }) => {
+      const miss = missOf(ticket);
+      return miss === null ? pick(ticket) : openMiss(miss);
+    },
     openGroup: ({ category }) => {
       const [first] = ordered(state, category);
+      const [miss] = category === "needs_yes" ? missCards(state) : [];
+      if (!first && miss) return focus.to(`[data-ticket="${miss.id}"]`);
       if (first) pick(idOf(first));
       focus.to(SELECTED);
     },

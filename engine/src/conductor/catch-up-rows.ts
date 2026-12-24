@@ -28,7 +28,7 @@ export interface Move extends TicketKey {
   at: string;
 }
 
-/** What one agent's runs, or one reviewer's reviews, have come to. */
+/** What one agent's runs, or one reviewer's reviews (planted ones too), have come to. */
 export interface Payer {
   kind: "run" | "review";
   name: string;
@@ -110,12 +110,15 @@ export function catchUpStore(db: DatabaseSync): CatchUpStore {
   );
   const spent = db.prepare(
     `SELECT coalesce(sum(usd), 0) AS usd FROM (SELECT repo, usd FROM attempts
-      UNION ALL SELECT repo, usd - charge AS usd FROM reviews) WHERE repo = :repo`,
+      UNION ALL SELECT repo, usd - charge AS usd FROM reviews
+      UNION ALL SELECT repo, usd - charge AS usd FROM planted_checks) WHERE repo = :repo`,
   );
   const payers = db.prepare(
     `SELECT 'run' AS kind, agent AS name, sum(usd) AS usd FROM attempts WHERE repo = :repo
       GROUP BY agent
-      UNION ALL SELECT 'review', adapter, sum(usd - charge) FROM reviews WHERE repo = :repo
+      UNION ALL SELECT 'review', adapter, sum(usd - charge) FROM (
+        SELECT repo, adapter, usd, charge FROM reviews
+        UNION ALL SELECT repo, adapter, usd, charge FROM planted_checks) WHERE repo = :repo
       GROUP BY adapter`,
   );
   // Not one that no longer counts: CI passed after all, or the user had the ticket start over.
