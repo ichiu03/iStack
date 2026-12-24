@@ -34,20 +34,17 @@ it("taxes late", async () => { const { tax } = await import("../src/price.ts"); 
   }, 60_000);
 
   it.each([
-    "throws nothing",
-    "is there",
-    "unpacks it",
-    "names it",
-    "takes it at once",
-    "loads a new file",
-  ])("needs more than a test that would pass whatever it does: %s", (test) => {
-    expect(pr.said(test)).toMatch(/^(FAILED: Proves nothing|UNPROVEN: Fails on the old code)/);
-  });
-
-  it.each(["taxes", "taxes late", "costs", "costs, with a word for it"])(
-    "is proved by a test that checks what it does: %s",
-    (test) => {
-      expect(pr.said(test)).toMatch(/^ok: /);
+    ["throws nothing", "taxes"],
+    ["is there", "costs"],
+    ["unpacks it", "taxes late"],
+    ["names it", "costs, with a word for it"],
+    ["takes it at once", "taxes late"],
+    ["loads a new file", "taxes"],
+  ])(
+    "isn't proved by one that would pass whatever it does (%s), but by one that checks it (%s)",
+    (weak, sound) => {
+      expect(pr.said(weak)).toMatch(/^(FAILED: Proves nothing|UNPROVEN: Fails on the old code)/);
+      expect(pr.said(sound)).toMatch(/^ok: /);
     },
   );
 });
@@ -63,9 +60,15 @@ describe("what a file takes from another", () => {
     ['let p; p = await import("./x.ts"); p.tax;', ["./x.ts null ./x.ts", "./x.ts tax p.tax"]],
     ['import("./x.ts").then(({ tax }) => tax);', ["./x.ts null ./x.ts", "./x.ts tax tax"]],
     ['import("./x.ts").then((m) => m.tax);', ["./x.ts null ./x.ts", "./x.ts tax m.tax"]],
-    ['(await import("node:fs")).rm; const p = {}; p.tax;', []],
   ])("reads %s", (source, found) => {
     expect(taken(source)).toEqual(expect.arrayContaining(found));
-    if (!found.length) expect(taken(source)).toEqual([]);
+  });
+
+  it("reads nothing of Node's own modules, or of an object that is no module", () => {
+    const own = '(await import("node:fs")).rm; const p = {}; p.tax;';
+    const from = 'const q = await import("./x.ts"); q.tax;';
+    expect(new Set(taken(`${own} ${from}`))).toEqual(
+      new Set(["./x.ts null ./x.ts", "./x.ts tax q.tax"]),
+    );
   });
 });

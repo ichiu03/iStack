@@ -122,8 +122,9 @@ describe("a check that is switched off on GitHub", FLOW, () => {
     expect(m.asked()).toEqual([]);
   });
 
-  it("isn't one that the older branch protection requires, or that reported lately", async () => {
+  it("isn't one that the older branch protection requires, or that one PR missed", async () => {
     switches().required = ["check"];
+    expect(await look()).toBe(holds(NOT_REQUIRED));
     switches().protection = ["test-guard"];
     for (const sha of ["b1", "b2", "b3"]) switches().ran(sha, ["check"], 0.1); // may still report
     switches().ran("b4", ["check"], 2); // one that missed it is no switch
