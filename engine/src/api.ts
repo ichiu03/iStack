@@ -364,7 +364,8 @@ export interface EvidencePage {
  * clone, no `claude`); `superseded` (a fix run whose PR was merged, closed or pushed to while it
  * ran, so nothing of it was pushed); `stopped` (by the user); `ticket_problem` (it handed in why the
  * ticket is wrong, unclear or impossible, in `reason`, so the ticket is with the user); `outside`
- * (the network, GitHub or Claude's API ended it or kept its work from being handed in). Only `failed`,
+ * (the network, GitHub or Claude's API ended it or kept its work from being handed in); `looked` (the
+ * last look after the last failed try, with what it found in `reason`). Only `failed`,
  * and `killed` with no new work saved, count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = [
@@ -378,6 +379,7 @@ export const RUN_OUTCOMES = [
   "stopped",
   "ticket_problem",
   "outside",
+  "looked",
 ] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 
@@ -402,6 +404,31 @@ export interface LastTry {
   usd: number;
   /** The run's log file, as Attempt has it. */
   log: string;
+}
+
+/**
+ * A ticket that goes on after an earlier run of it came to nothing, by itself: its agent fixes its own
+ * work, covered by the user's one yes.
+ */
+export interface AgainView {
+  /** Which try this is: one more than those that failed. */
+  try: number;
+  /** The most failed tries before it comes back to the user; null when that can't be read. */
+  most: number | null;
+  /** Why there is another, in a plain sentence. */
+  why: string;
+  /** Whether the run remembers the earlier ones; null until it has started. */
+  same: boolean | null;
+  /** Its tries are used up, and this is the last look: it changes nothing. */
+  look?: true;
+}
+
+/** What a ticket whose tries are used up came to, for the user. */
+export interface LastLookView {
+  /** How each try went, in a plain sentence each. */
+  tries: string[];
+  /** What its agent says those tries took for granted, and what it found; null when it didn't say. */
+  found: string | null;
 }
 
 /** One run of a worker on a ticket: an attempt. Times are ISO strings. */
@@ -604,6 +631,12 @@ export interface BoardTicket extends RoutedTicket {
   run: BoardRun | null;
   /** While it waits for the user after a run that opened no pull request; else left out. */
   last_try?: LastTry;
+  /** While it goes on by itself after an earlier run, queued or running; else left out. */
+  again?: AgainView;
+  /** Why it didn't go on by itself after its last run, while it waits for a new yes; else left out. */
+  yes_again?: string;
+  /** While it is with the user because its tries are used up; else left out. */
+  last_look?: LastLookView;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
   sent_back?: true;
   /** The PR its runs opened, if any. */

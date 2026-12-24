@@ -99,29 +99,30 @@ function stored() {
 }
 
 /**
- * The next engine records the run as orphaned and routes a retry, at the route's own effort (an
- * orphaned run isn't a failure); nothing is left running.
+ * The next engine goes on with the ticket by itself, once, at the route's own effort (an orphaned run
+ * isn't a failure), and to the end; nothing of the run before is left running.
  */
 async function expectRecovered(pids: number[]) {
   await startEngine();
-  // The attempt's end is recorded first, then the ticket moves on.
-  await expect.poll(() => stored().state, { timeout: 10_000 }).toBe("awaiting_approval");
+  await expect.poll(() => stored().state, { timeout: 20_000 }).toBe("in_review");
   expect(pids.filter(isAlive)).toEqual([]);
   const ticket = stored();
-  expect(ticket).toMatchObject({ attempts: [{ outcome: "orphaned" }], route: { effort: "low" } });
-  expect(ticket.route?.reason).toMatch(
-    /^retry after attempt 1 orphaned: the engine stopped or restarted mid-run/,
-  );
+  expect(ticket).toMatchObject({
+    attempts: [{ outcome: "orphaned" }, { outcome: "pr" }],
+    route: { effort: "low" },
+  });
+  expect(ticket.route?.reason).toMatch(/^retry after attempt 1 orphaned: the engine stopped/);
 }
 
 describe("an engine restart mid-run", () => {
-  it("after a crash: the next engine kills the surviving worker and its children", async () => {
+  it("after a crash: the next engine kills the surviving worker and its children, and goes on", async () => {
     const first = await startRun();
     engines[0]?.kill("SIGKILL"); // no chance to clean up
     await expect.poll(() => engineHealth(port)).toBeNull();
     expect(first.filter(isAlive)).toEqual(first); // the worker outlived its engine
     expect(stored()).toMatchObject({ state: "running", attempts: [{ outcome: "running" }] });
     await expectRecovered(first);
+    expect(stored().attempts[0]?.reason).toBe("the engine stopped or restarted mid-run");
   }, 30_000);
 
   it("after a clean stop: the engine stops its workers and records them before it exits", async () => {
@@ -134,12 +135,11 @@ describe("an engine restart mid-run", () => {
     expect(first.filter(isAlive)).toEqual([]);
     const ticket = stored();
     expect(ticket).toMatchObject({
-      state: "awaiting_approval",
+      state: "approved", // it goes on once an engine is back
       route: { effort: "low" },
       attempts: [{ outcome: "orphaned", reason: "the engine stopped" }],
     });
-    await startEngine(); // finds no open run
-    expect(stored()).toEqual(ticket);
+    await expectRecovered(first);
   }, 30_000);
 });
 
