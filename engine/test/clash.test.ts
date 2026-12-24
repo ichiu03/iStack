@@ -372,7 +372,7 @@ describe("the clash of a finished PR", { timeout: 60_000 }, () => {
     expect(said()).toBe(1); // until the next review says otherwise
     await w.look();
     const files = w.seen.map(({ pr }) => pr.settled);
-    expect(files).toEqual([[], [`${SHARED}: Changed on main by PR #55.`]]);
+    expect(files).toEqual([undefined, [`${SHARED}: Changed on main by PR #55.`]]);
   });
 });
 

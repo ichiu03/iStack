@@ -88,6 +88,9 @@ async function settledIn(
     : { lines: [], kept: [] };
 }
 
+/** What its reviewer is told of it. Nothing at all when it is none, as in a change that is wrong on purpose (plant.ts). */
+const toldOf = ({ lines }: Settled) => (lines.length ? { settled: lines } : {});
+
 /**
  * Has the reviewer judge the PR at the claimed head, as the ticket the user approved asks, keeping
  * `bill`. With CI red no reviewer runs. Throws when the input can't be gathered.
@@ -103,7 +106,7 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
     budgetFor: (size) => reviewBudget(settings, size),
   });
   const settled = await settledIn(deps, review, input.pr.body);
-  input.pr.settled = settled.lines;
+  Object.assign(input.pr, toldOf(settled));
   const { ci } = input.proof;
   const { head, baseRef } = input.pr;
   const same = head === review.head && baseRef === review.base && ci.state === job.ci;
