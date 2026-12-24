@@ -49,7 +49,7 @@ const said = (line: string, more: Partial<Said> = {}): Said => ({
 
 const openPr = ({ pr }: BoardTicket): TicketAction[] => (pr ? ["openPr"] : []);
 
-const TIMES = ["", "Failed once", "Failed twice"];
+const TIMES = ["Didn't finish", "Failed once", "Failed twice"];
 
 /** The mark of a ticket whose last run opened no pull request. */
 function triedMark({ outcome, failures, saved }: LastTry): string {

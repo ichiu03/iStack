@@ -625,6 +625,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     sync,
     paused: resumeReviews,
     report: () => showPanel("report"),
+    left: () => {},
     off: () => {},
   };
 

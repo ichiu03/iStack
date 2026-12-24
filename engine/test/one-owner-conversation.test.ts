@@ -8,16 +8,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { type Act, MARKER } from "../../test-support/fake-resuming-claude.ts";
 import {
+  approvedWorld,
   filesUnder,
   type OneOwnerWorld,
-  oneOwnerWorld,
 } from "../../test-support/one-owner-world.ts";
 import { MOST_BYTES } from "../src/conductor/conversations.ts";
 
 let w: OneOwnerWorld;
 const start = async (...plan: Act[]) => {
-  w = await oneOwnerWorld(...plan);
-  await w.approve();
+  w = await approvedWorld(...plan);
 };
 afterEach(async () => {
   vi.restoreAllMocks();

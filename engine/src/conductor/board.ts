@@ -219,6 +219,7 @@ export async function readBoard(
   const reading = { store, input, reviews: reviews.state, most, now };
   const shown = all.filter((ticket) => ticket.state !== "merged" || last.has(ticket));
   const paused = reviews.state === "paused" && reviews.why;
+  const left = store.left().flatMap((one) => (one.repo === repo ? [one.number] : []));
   const tickets = await Promise.all(shown.map((ticket) => boardTicket(ticket, reading)));
   return {
     repo,
@@ -226,5 +227,6 @@ export async function readBoard(
     shipped: merged.length,
     choices: agentChoices(input).map((one) => ({ ...one, name: modelName(one.id) })),
     reviews: { ...reviews, why: paused ? reviewWords(paused) : reviews.why },
+    ...(left.length && { left_conversations: left }),
   };
 }

@@ -239,18 +239,20 @@ export const defaultTip = async (clone: Clone, env: NodeJS.ProcessEnv): Promise<
 const MOST_NEWS = 40;
 
 /**
- * What came into the default branch after its commit `from`: the changes' titles and the files they
- * touched, the newest first and at most MOST_NEWS of each; "" for nothing, null when git can't say.
+ * What came into the default branch, or onto the commit `to` of another, after the commit `from`: the
+ * changes' titles and the files they touched, the newest first and at most MOST_NEWS of each; "" for
+ * nothing, null when git can't say.
  */
 export async function changedSince(
   clone: Clone,
   from: string,
   env: NodeJS.ProcessEnv,
+  to?: string,
 ): Promise<string | null> {
   if (!/^[0-9a-f]{40}$/.test(from)) return null;
   const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
   try {
-    const tip = await defaultTip(clone, env);
+    const tip = to ?? (await defaultTip(clone, env));
     if (tip === from) return "";
     await g("merge-base", "--is-ancestor", from, tip);
     const titles = await g("log", "--first-parent", "--format=%h %s", `${from}..${tip}`);

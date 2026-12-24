@@ -19,7 +19,7 @@ const NOW = Date.parse("2026-12-22T12:00:00Z");
 const WHY = "CI failed: 1 failing job (pull request #109).";
 
 /** #9 as a look draws it: what its page says of where it stands, its card, and its buttons. */
-function drawn(look: (typeof LOOKS)[number], state: TicketState, more: object) {
+function drawn(look: (typeof LOOKS)[number], state: TicketState, more: object, left?: number[]) {
   const ticket = {
     ...{ repo: "octo/demo", number: 9, title: "Nine", state, github: "open", pr: 109, run: null },
     ...{ category: "working", model: "Opus 5.5", start: null },
@@ -27,12 +27,15 @@ function drawn(look: (typeof LOOKS)[number], state: TicketState, more: object) {
     ...{ brief: { goal: "G", reasoning: "R", done: [], text: null }, ...more },
   } as unknown as BoardTicket;
   const reviews = { state: "on" as const, why: null };
-  const board: Board = { repo: "octo/demo", tickets: [ticket], shipped: 0, choices: [], reviews };
+  const board: Board = {
+    ...{ repo: "octo/demo", tickets: [ticket], shipped: 0, choices: [], reviews },
+    ...(left && { left_conversations: left }),
+  };
   const all: State = { ...firstState(), status: null, board };
   const base = lookViews(look).waiting;
   if (!base) throw new Error("no view to draw it in");
-  const { ticket: page, groups } = buildView(all, { bar: {}, alfred: {} } as never, NOW);
-  const view = { ...base, ticket: page, groups };
+  const { ticket: page, groups, notice } = buildView(all, { bar: {}, alfred: {} } as never, NOW);
+  const view = { ...base, ticket: page, groups, notice };
   const { by, all: nodes } = drawView(view);
   return {
     because: by(IDS.because).map(words).join(" "),
@@ -86,6 +89,13 @@ describe.each(LOOKS)("a ticket its agent goes on with, in %s", (look) => {
     const yes_again = "the ticket or its labels changed since you said yes";
     const { because } = drawn(look, "awaiting_approval", { category: "needs_yes", yes_again });
     expect(because).toBe(`It didn't go on by itself: ${yes_again}.`);
+  });
+
+  it("says that a private conversation couldn't be deleted, whatever ticket is on show", () => {
+    expect(drawn(look, "running", { run }, [3, 4]).everything).toContain(
+      "iStack couldn't delete the saved conversation of #3, #4, which is private and no longer needed.",
+    );
+    expect(drawn(look, "running", { run }).everything).not.toContain("saved conversation");
   });
 
   it("says what was tried, what the tries took for granted, and what was found", () => {

@@ -1,6 +1,7 @@
 // What the store keeps so that one yes covers a ticket's next tries (again.ts): the user's yes, with
-// what they said it to; the one last look after the last failed try; and which runs went on with an
-// earlier one's conversation (conversations.ts). See docs/architecture.md, "One agent per ticket".
+// what they said it to; the one last look after the last failed try; which runs went on with an earlier
+// one's conversation (conversations.ts), and which conversations couldn't be deleted; and the commits
+// iStack itself put on a ticket's PR. See docs/architecture.md, "One agent per ticket".
 import type { DatabaseSync } from "node:sqlite";
 import type { TicketKey } from "../api.ts";
 
@@ -27,8 +28,23 @@ export const AGAIN_TABLES = `CREATE TABLE IF NOT EXISTS yeses (
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
     attempt INTEGER NOT NULL,
+    resumed INTEGER NOT NULL,
     PRIMARY KEY (repo, number, attempt),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS own_commits (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    sha TEXT NOT NULL,
+    attempt INTEGER,
+    updated INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (repo, number, sha),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS left_conversations (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    PRIMARY KEY (repo, number)
   ) STRICT`;
 
 /** The user's yes on a ticket, while it stands. */
@@ -65,7 +81,22 @@ export interface AgainStore {
   dropLastLook(key: TicketKey): void;
   /** Notes whether a run went on with an earlier one's conversation. */
   setResumed(run: AttemptOf, resumed: boolean): void;
-  resumed(run: AttemptOf): boolean;
+  /** Whether it did; null until that is known, and for a ticket's first run. */
+  resumed(run: AttemptOf): boolean | null;
+  /** Notes a commit iStack puts on the ticket's PR: a run's (`attempt`), or an update of its branch. */
+  keepOwnCommit(key: TicketKey, sha: string, attempt: number | null): void;
+  /** Whether iStack put this commit on the ticket's PR: any other is someone else's. */
+  isOwnCommit(key: TicketKey, sha: string): boolean;
+  /** Whether a commit of the run's is noted. */
+  hasPushed(run: AttemptOf): boolean;
+  /** Notes that iStack had GitHub bring the PR's branch up to date on top of this commit of its own. */
+  setUpdated(key: TicketKey, sha: string): void;
+  /** Those commits. */
+  updatedCommits(key: TicketKey): string[];
+  /** Notes whether a conversation of the ticket's that should be gone couldn't be deleted. */
+  setLeft(key: TicketKey, left: boolean): void;
+  /** The tickets with such a conversation. */
+  left(): TicketKey[];
 }
 
 const LABELS = "json_array(type, risk, size, complexity)";
@@ -91,9 +122,21 @@ export function againStore(db: DatabaseSync): AgainStore {
   const claim = db.prepare(`UPDATE last_looks SET attempt = :attempt ${key}`);
   const dropLook = db.prepare(`DELETE FROM last_looks ${key}`);
   const run = `${key} AND attempt = :attempt`;
-  const resume = db.prepare("INSERT OR IGNORE INTO resumed_runs VALUES (:repo, :number, :attempt)");
-  const fresh = db.prepare(`DELETE FROM resumed_runs ${run}`);
-  const went = db.prepare(`SELECT 1 FROM resumed_runs ${run}`);
+  const resume = db.prepare(
+    "INSERT OR REPLACE INTO resumed_runs VALUES (:repo, :number, :attempt, :resumed)",
+  );
+  const went = db.prepare(`SELECT resumed FROM resumed_runs ${run}`);
+  const own = db.prepare(
+    "INSERT OR IGNORE INTO own_commits (repo, number, sha, attempt) VALUES (:repo, :number, :sha, :attempt)",
+  );
+  const commit = `${key} AND sha = :sha`;
+  const oneOwn = db.prepare(`SELECT 1 FROM own_commits ${commit}`);
+  const updated = db.prepare(`SELECT sha FROM own_commits ${key} AND updated = 1`);
+  const pushed = db.prepare(`SELECT 1 FROM own_commits ${run}`);
+  const update = db.prepare(`UPDATE own_commits SET updated = 1 ${commit}`);
+  const leave = db.prepare("INSERT OR IGNORE INTO left_conversations VALUES (:repo, :number)");
+  const unleave = db.prepare(`DELETE FROM left_conversations ${key}`);
+  const left = db.prepare("SELECT repo, number FROM left_conversations ORDER BY repo, number");
   const only = ({ repo, number }: TicketKey) => ({ repo, number });
   const runKey = ({ repo, number, attempt }: AttemptOf) => ({ repo, number, attempt });
   return {
@@ -108,7 +151,17 @@ export function againStore(db: DatabaseSync): AgainStore {
     lastLook: (repo, number) => oneLook.get({ repo, number }) as LastLook | undefined,
     claimLastLook: (of) => claim.run(runKey(of)),
     dropLastLook: (of) => dropLook.run(only(of)),
-    setResumed: (of, resumed) => (resumed ? resume : fresh).run(runKey(of)),
-    resumed: (of) => went.get(runKey(of)) !== undefined,
+    setResumed: (of, resumed) => resume.run({ ...runKey(of), resumed: Number(resumed) }),
+    resumed(of) {
+      const row = went.get(runKey(of)) as { resumed: number } | undefined;
+      return row ? row.resumed === 1 : null;
+    },
+    keepOwnCommit: (of, sha, attempt) => own.run({ ...only(of), sha, attempt }),
+    isOwnCommit: (of, sha) => oneOwn.get({ ...only(of), sha }) !== undefined,
+    hasPushed: (of) => pushed.get(runKey(of)) !== undefined,
+    setUpdated: (of, sha) => update.run({ ...only(of), sha }),
+    updatedCommits: (of) => (updated.all(only(of)) as { sha: string }[]).map(({ sha }) => sha),
+    setLeft: (of, is) => (is ? leave : unleave).run(only(of)),
+    left: () => left.all() as unknown as TicketKey[],
   };
 }

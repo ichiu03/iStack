@@ -64,6 +64,11 @@ export interface WorkerContext {
   /** Says whether the run did go on with `resume`. */
   resumed?(yes: boolean): void;
   /**
+   * Says which commit the run is about to push to its branch, just before it does: any other commit on
+   * its PR is someone else's. For an adapter that never says, the Runner takes the PR's as it is then.
+   */
+  pushing?(commit: string): void;
+  /**
    * The last look after the ticket's last failed try: read-only, nothing of it is pushed or saved, and
    * its answer is `looked`. How each try went, oldest first.
    */
@@ -139,7 +144,10 @@ export interface WorkerOutcome {
   cause?: "outside" | "budget" | "crash";
   /** Each action it was denied, once, in words. */
   denied: string[];
-  /** The dollars the agent itself says it cost, for when its usage can't be read or priced. */
+  /**
+   * The dollars the agent itself says it cost, for when its usage can't be read or priced. Never those
+   * of the earlier runs whose conversation it goes on with.
+   */
   usd?: number;
 }
 

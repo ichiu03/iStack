@@ -21,6 +21,8 @@ export type Act =
   | "looks"
   /** Says that the ticket is wrong. */
   | "problem"
+  /** Dies of a signal before a word. */
+  | "crashes"
   /** Never ends. */
   | "hangs";
 
@@ -86,13 +88,15 @@ function run() {
       ...{ type: "result", subtype: "success", is_error: false, result: "done" },
       ...{ total_cost_usd: 1000 * (said + 1), permission_denials: [], ...over },
     });
+  const earlier = { total_cost_usd: 1000 * said }; // nothing of its own yet
   emit({ type: "system", subtype: "init", model, session_id: session });
   keep({ type: "user", timestamp: new Date().toISOString(), message: { content: brief } });
+  if (act === "crashes") process.kill(process.pid, "SIGKILL");
   const failure = failures(before)[act];
   if (failure) {
     process.exitCode = 1;
     if ("said" in failure) process.stderr.write(failure.said as string);
-    else result({ is_error: true, ...failure });
+    else result({ is_error: true, ...earlier, ...failure });
     return;
   }
   const usage = { input_tokens: 1000, output_tokens: OUTPUT, cache_read_input_tokens: 0 };
