@@ -354,17 +354,20 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     draw();
   }
 
-  async function readCloud(): Promise<void> {
-    const was = state.cloud;
+  /** Reads what the settings show, each time they open; the cloud's switch at the start too. */
+  async function readAgain<K extends "cloud" | "roles">(what: K, read: () => Promise<State[K]>) {
+    const was = state[what];
     try {
-      const now = await bridge.getCloud();
-      if (state.saving || state.cloud !== was) return; // saved meanwhile
-      state.cloud = now;
+      const now = await read();
+      if (state.saving || state[what] !== was) return; // saved meanwhile
+      state[what] = now;
       draw();
     } catch {
       // What they show stays, and they ask again as they open.
     }
   }
+  const readCloud = () => readAgain("cloud", () => bridge.getCloud());
+  const readRoles = () => readAgain("roles", () => bridge.getRoles());
 
   async function readResults(): Promise<void> {
     const { window } = state.results;
@@ -569,7 +572,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   // --- Panels and settings
 
-  const readSwitches = () => Promise.all([readAutoMerge(), readCloud()]);
+  const readSwitches = () => Promise.all([readAutoMerge(), readCloud(), readRoles()]);
 
   const OPENED: Record<Panel, () => unknown> = {
     ...{ alfred: () => {}, settings: readSwitches, results: readResults, log: readLog },
@@ -964,9 +967,6 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       }),
       load(bridge.getNames(), (saved) => {
         state.names = saved;
-      }),
-      load(bridge.getRoles(), (saved) => {
-        state.roles = saved;
       }),
       readCloud(),
     ]);
