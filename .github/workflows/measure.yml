@@ -1,0 +1,51 @@
+# Temporary: how long the new-tests check takes on GitHub's machine. Not for merging.
+name: Measure new tests
+on:
+  push:
+    branches: [claude/relaxed-einstein-c8xz2a]
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: ${{ matrix.checker }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        checker: [origin/build/pstack]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: |
+          mkdir "$RUNNER_TEMP/checker"
+          git archive "$CHECKER" ci/new-tests | tar x -C "$RUNNER_TEMP/checker"
+          git checkout -q --detach "$HEAD"
+          rm -rf ci/new-tests && cp -r "$RUNNER_TEMP/checker/ci/new-tests" ci/new-tests
+          python3 - <<'P'
+          p = 'ci/new-tests/runs.ts'
+          s = open(p).read()
+          a = s.index('function tool(')
+          b = s.index('{\n', a) + 2
+          s = s[:b] + r'''  const t0 = Date.now(); const what = `${dir.split("/").at(-1)} ${name} ${args.filter((a) => /\.ts\$?$|^-t$|list/.test(a) && !/reporter/.test(a)).join(" ").slice(-230)}`;
+            const now = () => new Date().toISOString().slice(11, 19); console.error(now(), "start", what, `limit ${ms / 1000}s`);
+          ''' + s[b:]
+          f = s.index('const finish = (')
+          c = s.index('{\n', f) + 2
+          s = s[:c] + r'''      console.error(now(), "end", what.slice(0, 60), code, late, output.slice(-300).replaceAll("\n", " ").replace(/\S*::\S*/g, ""), `${(Date.now() - t0) / 1000}s`);
+          ''' + s[c:]
+          open(p, 'w').write(s)
+          P
+        env:
+          CHECKER: ${{ matrix.checker }}
+          HEAD: 96ecda3
+      - run: pnpm install --frozen-lockfile
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: xvfb-run --auto-servernum node ci/new-tests/run.ts origin/build/pstack 96ecda3
