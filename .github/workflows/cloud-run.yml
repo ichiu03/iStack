@@ -105,7 +105,8 @@ jobs:
         timeout-minutes: 30
         run: exec /opt/istack/bin/node engine/src/conductor/cloud-job.ts test-support/pretend-cloud-claude.ts
         env:
-          CLOUD_JOB_HOME: /home/runner
+          CLOUD_JOB_USER: agent
+          CLOUD_JOB_HOME: /home/agent
           CLOUD_JOB_REPO: ${{ github.server_url }}/${{ github.repository }}
           CLOUD_JOB_OUT: ${{ runner.temp }}/cloud-run
       # Also after a cancel, which is how a stopped run's saved work gets out. Not zipped, so the
