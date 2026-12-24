@@ -12,6 +12,7 @@ import type {
   TicketKey,
 } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
+import { leftToUser } from "../review/done-check.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
@@ -22,7 +23,7 @@ import type { MergeRow } from "./merge-rows.ts";
 import { listed } from "./okayed-tests.ts";
 import { type AlwaysAsks, alwaysAsks, FOR_LABEL, guarded, risky } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
-import { evidence, settlePr } from "./reviews.ts";
+import { evidence, settlePr, unproven } from "./reviews.ts";
 import { type ChangedFile, type ChangeRisk, changeRisk, MOST_FILES } from "./risk.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
@@ -384,6 +385,19 @@ function claim(
   });
 }
 
+/** Has the ticket go to the user when no wait will settle what its open PR leaves unproven (leftToUser). */
+function settleUnproven(store: TicketStore, candidate: Candidate, now: Readiness, at: Date): void {
+  const open = now.state === "OPEN" && now.page.pr.head === candidate.head;
+  const left = open ? leftToUser(now.page) : null;
+  if (left !== null) store.transaction(() => unproven(store, candidate, left, at));
+}
+
+/** Why a look at a PR came to nothing, for the user. */
+const couldNotLook = (error: unknown): string =>
+  error instanceof CompareFailed
+    ? "git on this Mac couldn't compare it with the newest code"
+    : ghProblem(error).why;
+
 export class Merges {
   readonly #deps: MergesDeps;
   readonly #stop = new AbortController();
@@ -489,14 +503,12 @@ export class Merges {
       if (why === null && latest)
         return await this.#merge(candidate, { base, proof, at: latest.at });
       this.#waits(candidate, why ?? WORKING_IT_OUT, why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS);
-      if (recheck && latest) await this.#refresh(candidate, now, latest);
+      // First: on the newest code it is all judged anew, so what is unproven now is no matter for the user yet.
+      if (recheck && latest) return await this.#refresh(candidate, now, latest);
+      settleUnproven(store, candidate, now, clock());
     } catch (error) {
       this.#say(id(candidate), (error as Error).message);
-      const here = error instanceof CompareFailed;
-      const why = here
-        ? "git on this Mac couldn't compare it with the newest code"
-        : ghProblem(error).why;
-      this.#waits(candidate, why, SOON_MS);
+      this.#waits(candidate, couldNotLook(error), SOON_MS);
     } finally {
       store.close();
     }

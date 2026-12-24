@@ -577,7 +577,7 @@ async function install(): Promise<string> {
   try {
     const lockfile = await asked(join(repo, "pnpm-lock.yaml"), 16 * 1024 * 1024);
     if (lockfile === null || lockfileRefusal(lockfile)) return ""; // its brief says so
-    const vars = preinstallEnv(agentVars(), temp);
+    const vars = { ...preinstallEnv(agentVars(), temp), ISTACK_KEEP_PNPM: "1" };
     await run(repo, ["pnpm", ...INSTALL], { most: 16 * 1024 * 1024, ms: INSTALL_MS }, vars);
     return "";
   } catch (error) {

@@ -159,7 +159,9 @@ describe("a PR not all of which is proven", FLOW, () => {
     expect(m.asked()).toEqual([]);
     const why = "C1 is unproven: its row names no test file, CI step or screenshot";
     expect(m.row()).toMatchObject({ state: "waiting", why: expect.stringContaining(why) });
-    expect((await m.w.ticket()).state).toBe("in_review");
+    const { state, route } = m.w.ticket();
+    expect(state).toBe("needs_user");
+    expect(route?.reason).toContain(why);
   });
 
   it("still goes back to be fixed when there is something to fix too", async () => {

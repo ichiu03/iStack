@@ -81,7 +81,7 @@ esac
     const review = { ...seededReview(repo, TICKET, HEAD), base: "main" };
     store.startReview(review, 0);
     const ship = { verdict: "ship" as const, findings: [], criteria: [], summary: "Fine." };
-    const by = { reviewedHead: HEAD, adapter: "claude", model: null, costUsd: 1, minutes: 1 };
+    const by = { reviewedHead: HEAD, adapter: "fresh-agent", model: null, costUsd: 1, minutes: 1 };
     const end = { comment: "", usd: 1, ended_at: review.started_at };
     store.endReview(review, { ...end, result: { ...ship, ...by } });
   });
