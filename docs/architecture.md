@@ -61,7 +61,7 @@ process calls the engine.
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file, and whose clash is settled first),
-  `clash-run.ts` (what a PR clashes on, and the merge its agent settles),
+  `clash-run.ts` (what a PR clashes on or settled, and the merge its agent ends),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `page.ts` and `live-reads.ts` (the main page's lists, and what GitHub last showed of each PR),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
@@ -1511,16 +1511,29 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   "Merging by itself" brings its branch up to date.
 - One at a time (`settledFirst`, checked again as the verdict is kept and at the claim), the oldest PR
   first: a PR waits while one opened before it, whose ticket iStack still works on, clashes too or changes the same files (`clashWaits`). A
-  ticket sent back to the user holds up nobody. A finished PR that waits for them to merge it does, if it changes the same files.
+  ticket sent back to the user holds up nobody, so a younger PR may be settled while an older one waits for
+  them; that one is settled on top of it later. Nor does one whose run only the daily limit holds back
+  (`lacksRoom`). A finished PR that waits for them to merge it does, if it changes the same files.
 - The run: what clashes is read again as it starts. The engine puts the newest base in the clone as the tag
   `newest-base` and begins the merge there (`startMerge`), so the agent finds git's markers in the files that clash, the rest merged,
   and a brief that names each file and the PRs that changed it. Its commit ends the merge. On GitHub's machine the job
   begins the same merge (`CloudRequest.merge`).
+- Some clashes have no markers: a file one side deleted or moved, and one git can't merge, like a picture. The
+  merge leaves one side's version, so committing it as it is undoes the other's work. `tryMerge`
+  (`isolation.ts`) tells them by the versions the merge had, and the brief says what was left of each.
 - What it may push (`checkIncoming`): one merge, of exactly that commit, on top of the PR's own; any other
   is refused. What the base brought isn't the run's, but whatever was changed by hand in the merge is
   (`--diff-merges=remerge`), so `.github` and secrets are looked for there too. It is an ordinary push:
-  never a rebase, never forced. Taking mentions out of its messages (`commit-words.ts`) leaves the base's commits as they are. Work that lacks the newest base or still holds git's markers isn't pushed (`checkSettled`), and
-  the run has failed. After the push, CI and the review run on the new head.
+  never a rebase, never forced. Taking mentions out of its messages (`commit-words.ts`) leaves the base's commits as they are. A merge writes a file both sides changed anew, so a secret-shaped string that the
+  same file has on the base already, word for word, isn't the run's (`findNewSecret`); any other is refused.
+- Not pushed, and the run has failed (`checkSettled`, `isolation.ts`): work that lacks the newest base; a file
+  with one of git's markers (any size or label, `=======` alone aside) that neither side had in it; and a
+  file with no markers handed in just as the merge left it, unless the PR's body has a line
+  `Kept <file>: <why>`.
+- After the push, CI and the review run on the new head. The reviewer is told which files the PR settled a
+  clash in (`clashesSettled`: the merges the PR holds, tried again), to look for others' work undone: a side
+  dropped whole shows in the diff only as a change taken back.
+- With reviews off or paused it is the user's: the catch-up and the page ask them to settle its conflicts.
 - Tries: the clash itself is others' doing and no failed try; a run that doesn't settle it is one of the
   two. After those comes the last look, then the user. More than `MOST_CUT_SHORT` (3) clashes and cut-short runs since
   one yes also come to the user.

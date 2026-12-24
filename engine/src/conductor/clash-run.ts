@@ -5,7 +5,16 @@
 import type { TicketKey } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { CLASH, type Finding, LIMITS, type ReviewResult } from "../review/result.ts";
-import { type Clone, git, gitBytes, hardened, SAFE, SAVER } from "./isolation.ts";
+import {
+  type Clone,
+  git,
+  hardened,
+  type Left,
+  SAFE,
+  SAVER,
+  tryMerge,
+  type Unsettled,
+} from "./isolation.ts";
 import type { TicketStore } from "./store.ts";
 
 /** The tag the newest base has in the clone of a run that settles a clash. */
@@ -19,8 +28,7 @@ export interface PrClash {
   files: ClashingFile[];
 }
 
-export interface ClashingFile {
-  file: string;
+export interface ClashingFile extends Unsettled {
   /** What changed it there since: `PR #12`, or a commit that names none. */
   by: string[];
 }
@@ -46,17 +54,12 @@ export async function prClash(
   env: NodeJS.ProcessEnv,
 ): Promise<PrClash> {
   const at = ["-C", mirror, ...SAFE];
-  // From stdin, a clash is an answer; as arguments, it would be a failure like any other.
-  const ask = [...at, "merge-tree", "--stdin", "--name-only", "--no-messages"];
-  const said = await gitBytes(ask, hardened(env), 120_000, `${head} ${commit}\n`);
-  const [clean, , ...rest] = said.toString("utf8").split("\0");
-  const names = clean === "0" ? rest.slice(0, rest.indexOf("")) : [];
   const files: ClashingFile[] = [];
-  for (const file of new Set(names)) {
+  for (const one of (await tryMerge(mirror, head, commit, env)).files) {
     const log = ["log", "--first-parent", `-n${MOST_NAMED}`, "--format=%h%x00%s"];
-    const range = [`${head}..${commit}`, "--", `:(literal)${file}`];
+    const range = [`${head}..${commit}`, "--", `:(literal)${one.file}`];
     const lines = (await git([...at, ...log, ...range], hardened(env))).split("\n");
-    files.push({ file, by: [...new Set(lines.filter(Boolean).map(changeNamed))] });
+    files.push({ ...one, by: [...new Set(lines.filter(Boolean).map(changeNamed))] });
   }
   return { branch, commit, files };
 }
@@ -67,9 +70,19 @@ export const addsTo = (base: string, merged?: string) =>
 
 const listed = (all: string[]) => all.join(", ").replace(/, ([^,]*)$/, " and $1");
 
-/** What changed a file on the branch, in a sentence. */
-export const changedBy = ({ by }: ClashingFile, branch: string): string =>
-  by.length ? `Changed on ${branch} by ${listed(by)}.` : `Changed on ${branch} too.`;
+const LEFT: Record<Left, (branch: string) => string> = {
+  "deleted there": (branch) => `deleted on ${branch}, changed here: left as it is here`,
+  "deleted here": (branch) => `deleted here, changed on ${branch}: put back as it is on ${branch}`,
+  "no text": (branch) =>
+    `changed on both, and git can't merge it: left as it is here, without what ${branch} changed`,
+  moved: (branch) => `moved or deleted here and on ${branch}, not the same way`,
+};
+
+/** What changed a file on the branch, and how the merge left one it put no markers in, in sentences. */
+export function changedBy({ by, left }: ClashingFile, branch: string): string {
+  const who = by.length ? `Changed on ${branch} by ${listed(by)}.` : `Changed on ${branch} too.`;
+  return left ? `${who} It has no markers: ${LEFT[left](branch)}.` : who;
+}
 
 /** Whether a finding may name the path (REVIEW_RESULT_SCHEMA): not when it is too long or odd. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: that is what it looks for
@@ -93,6 +106,33 @@ export function clashResult(head: string, { branch, commit, files }: PrClash): R
   };
 }
 
+/** The most merges of a PR that are looked at for clashes, the newest first. */
+const MOST_MERGES = 5;
+
+/**
+ * The files a PR's `head` settled a clash in, one line each, by the merges of `branch` it holds: how
+ * each clashed, for its reviewer. None when git settled all of it.
+ */
+export async function clashesSettled(
+  mirror: string,
+  head: string,
+  branch: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string[]> {
+  const list = ["rev-list", "--first-parent", "--merges", "--parents", `-n${MOST_MERGES}`, head];
+  const merges = await git(
+    ["-C", mirror, ...SAFE, ...list, `^refs/heads/${branch}`],
+    hardened(env),
+  );
+  const found: string[] = [];
+  for (const line of merges.split("\n").filter(Boolean)) {
+    const [, onto = "", commit = ""] = line.split(" ");
+    const { files } = await prClash(mirror, onto, { branch, commit }, env);
+    found.push(...files.map((one) => `${plain(one.file, 300)}: ${changedBy(one, branch)}`));
+  }
+  return found;
+}
+
 type State = "approved" | "running";
 
 /** Whether the ticket's next run, or the one going on, settles a clash of its PR. */
@@ -101,9 +141,14 @@ export function settles(store: TicketStore, { repo, number }: TicketKey): boolea
   return store.pendingFix(repo, number)?.review.adapter === CLASH;
 }
 
+/** Whether only the daily limit holds a ticket's approved run back, so that nobody should wait for it. */
+export const lacksRoom = (store: TicketStore, { repo, number }: TicketKey): boolean =>
+  store.start(repo, number)?.wait === "daily_limit";
+
 /**
  * The other ticket whose clash is being settled, as why this one's waits; null when none is. One at a
- * time, so that no two redo each other's work. One that waits for the user holds up nobody.
+ * time, so that no two redo each other's work. One that waits for the user, or for room in the daily
+ * limit, holds up nobody.
  */
 export function settledFirst(
   store: TicketStore,
@@ -113,6 +158,7 @@ export function settledFirst(
   const other = store
     .tickets()
     .filter((one) => one.repo === repo && one.number !== number)
+    .filter((one) => !lacksRoom(store, one))
     .find((one) => states.some((state) => state === one.state) && settles(store, one));
   return other
     ? `ticket #${other.number}'s clash is being settled, and iStack settles one at a time`
@@ -150,28 +196,4 @@ export async function startMerge(g: InClone, commit: string, index: string): Pro
   await g(["read-tree", "HEAD"], own);
   await g(["add", "-A"], own);
   return g(["write-tree"], own);
-}
-
-/**
- * Refuses the work of a run that was to settle a clash and didn't: it lacks the newest base, or still
- * holds the markers of its merge.
- */
-export async function checkSettled(clone: Clone, tip: string, env: NodeJS.ProcessEnv) {
-  const { mirror, merged } = clone;
-  if (!merged) return;
-  const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], hardened(env));
-  await g("merge-base", "--is-ancestor", merged, tip).catch(() => {
-    throw new Error("it didn't settle the clash: the newest changes aren't in its work");
-  });
-  // Named with what was merged, so never a file that only speaks of markers.
-  const ends = ["-e", `^>>>>>>> ${merged}`, "-e", `^>>>>>>> ${NEWEST_TAG}$`]; // or a merge it began again
-  const left = await g("grep", "-l", "-z", ...ends, tip).catch((error) => {
-    if ((error as Error).message === "git grep failed") return ""; // it found none, and says nothing
-    throw error;
-  });
-  const [file] = left.split("\0");
-  if (file)
-    throw new Error(
-      `it didn't settle the clash: ${file.slice(tip.length + 1)} still holds both sides`,
-    );
 }

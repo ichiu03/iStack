@@ -6,6 +6,7 @@ import { forRepo, type Gh } from "../gh.ts";
 import { viewPr } from "../review/gather.ts";
 import { plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
+import { lacksRoom } from "./clash-run.ts";
 import { listed } from "./okayed-tests.ts";
 import { type ChangedFile, MOST_FILES, pathsOf } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
@@ -118,7 +119,7 @@ export async function clashWaits(
   const { repo } = ticket;
   const going = (one: Earlier) => {
     const state = store.ticket(repo, one.number)?.state;
-    return state !== undefined && GOING.includes(state);
+    return state !== undefined && GOING.includes(state) && !lacksRoom(store, { repo, ...one });
   };
   const earlier = earlierThan(store, ticket, pr).filter(going);
   for (const one of earlier) {

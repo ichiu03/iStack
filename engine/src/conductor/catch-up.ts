@@ -463,10 +463,12 @@ const ONLY_YOU = "Only you can add the tests-approved label.";
 const SETTLES =
   "It clashes with what has merged since: its agent settles that next, in the same PR";
 
-/** What iStack does about a finished PR that clashes with what has merged since, while reviews are on. */
-function settling(reading: Reading, ticket: BoardTicket): string | null {
-  const why = reading.live.get(ticket.number)?.why ?? mergeRow(reading, ticket)?.why;
-  if (reading.board.reviews.state !== "on" || why !== CLASHES) return null;
+/** Whether a finished PR clashes with what has merged since, as GitHub says or last said. */
+const clashing = (reading: Reading, ticket: BoardTicket) =>
+  (reading.live.get(ticket.number)?.why ?? mergeRow(reading, ticket)?.why) === CLASHES;
+
+/** What iStack does about one that does, which it leaves to the user while reviews are off or paused. */
+function settling(reading: Reading, ticket: BoardTicket): string {
   const wait = ticket.run?.review_wait;
   return wait ? `${SETTLES}. Waiting: ${told(wait, reading.input)}.` : `${SETTLES}.`;
 }
@@ -479,8 +481,11 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
   const passed = whyCheck(reading, ticket, now);
   const risk = riskNow(ticket, now);
   const one_way = now?.one_way ?? keptOneWay(reading, ticket);
-  const settles = settling(reading, ticket);
-  if (settles) return { ...about(reading.store, ticket), risk, why: passed, next: settles, notes };
+  if (clashing(reading, ticket)) {
+    if (reading.board.reviews.state !== "on") return { ...toUpdate(reading, ticket), risk, notes };
+    const next = settling(reading, ticket);
+    return { ...about(reading.store, ticket), risk, why: passed, next, notes };
+  }
   if (onIt(reading, not_merged)) {
     const next = `${not_merged}${afterThat(not_merged, label, risk, one_way)}`;
     return { ...about(reading.store, ticket), risk, why: passed, next, notes };

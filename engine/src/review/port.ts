@@ -81,6 +81,8 @@ export interface ReviewInput {
     diff: string;
     /** A clean clone at the head commit, with no git folder; null for adapters that need none. */
     clone: string | null;
+    /** The files it settled a clash with the base in, by a merge it holds, one line each. */
+    settled?: string[];
   };
   ticket: ReviewTicket | null;
   proof: {

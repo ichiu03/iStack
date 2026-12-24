@@ -23,7 +23,7 @@ import { CLASH } from "../review/result.ts";
 import { type LockPlaces, locked } from "../try/lock.ts";
 import { type BriefInput, buildBrief } from "./brief.ts";
 import { lookBrief, type News, resumedBrief } from "./brief-again.ts";
-import { bringBase, checkSettled, type PrClash, prClash, startMerge } from "./clash-run.ts";
+import { bringBase, type PrClash, prClash, startMerge } from "./clash-run.ts";
 import {
   apiFailure,
   claudeArgs,
@@ -51,6 +51,7 @@ import {
   type Clone,
   changedSince,
   checkIncoming,
+  checkSettled,
   defaultRules,
   defaultTip,
   discard,
@@ -902,7 +903,7 @@ export class ClaudeRun implements WorkerRun {
         throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
       await checkIncoming(clone, made, env);
       const tip = await withoutMentions(clone, made, env);
-      await checkSettled(clone, tip, env);
+      await checkSettled(clone, tip, body, env);
       await ready(clone);
       await this.#noteStart({ pushed: tip });
       this.context.pushing?.(tip);

@@ -454,9 +454,9 @@ export class Reviews {
     const context = { ...(await this.#verdictContext()), held: await this.#held(review, result) };
     if (!(await this.#enabled())) return true; // as before a review: the user may have switched them off
     const end = { result, comment, usd: 0, ended_at: this.#now().toISOString() };
-    const first = this.#withStore((store) => keepClash(store, review, end, context));
+    const { kept, first } = this.#withStore((store) => keepClash(store, review, end, context));
     if (first) throw new Error(first);
-    await this.#post({ ...review, comment });
+    if (kept) await this.#post({ ...review, comment });
     return true;
   }
 

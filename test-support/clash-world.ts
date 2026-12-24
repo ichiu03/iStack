@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { approve, waitingOn } from "../engine/src/conductor/approval.ts";
 import { readBoard } from "../engine/src/conductor/board.ts";
 import { Merges } from "../engine/src/conductor/merges.ts";
@@ -37,7 +37,7 @@ const HANDS_IN = `${COMMITS}${ASKS}cp "$here/pr-body-$number.md" "$box/pr-body.m
 /** Shell that changes the shared file's one line to the ticket's own, and hands that in. */
 export const CHANGES = `sed -i.old "s/^two.*/two of $number/" ${SHARED} && rm -f ${SHARED}.old\n${HANDS_IN}`;
 /** Shell that settles a clash on that line, and is cut off there: both sides' words, none of git's markers. */
-export const HALF = `sed -i.old -e '/^|||||||/,/^=======/d' -e '/^<<<<<<<\\|^>>>>>>>/d' ${SHARED} && rm -f ${SHARED}.old\n${ends()}`;
+export const HALF = `sed -i.old -e '/^|||||||/,/^=======/d' -e '/^<<<<<<</d' -e '/^>>>>>>>/d' ${SHARED} && rm -f ${SHARED}.old\n${ends()}`;
 /** Shell that settles it and hands that in. */
 export const SETTLES = HALF.replace(ends(), HANDS_IN);
 /** Shell that goes on with what a cut-off try had settled. */
@@ -51,6 +51,8 @@ class ClashGithub {
   readonly #issues: Gh;
   /** The commits CI could run on: those of a PR that didn't clash. */
   readonly #ran = new Set<string>();
+  /** The PRs, by number, that it is still working out whether they clash. */
+  readonly unsure = new Set<number>();
   /** Every call it got. */
   readonly calls: string[][] = [];
 
@@ -103,6 +105,7 @@ class ClashGithub {
     const clean = this.#merged(pr.head) !== null;
     if (clean) this.#ran.add(pr.head);
     pr.pr.mergeable = clean ? "MERGEABLE" : "CONFLICTING";
+    if (this.unsure.has(pr.number)) pr.pr.mergeable = "UNKNOWN";
     if (!this.#ran.has(pr.head)) pr.ciOf.set(pr.head, "pending");
     else if (pr.ciOf.get(pr.head) === "pending") pr.ciOf.delete(pr.head);
   }
@@ -158,7 +161,12 @@ class ClashGithub {
 /** What claude does, by ticket and attempt (`7/1`), in shell; CHANGES in a first one that isn't named. */
 export type Acts = Record<string, string>;
 
-export async function clashWorld(acts: Acts, tickets = [TICKET, TICKET + 1]) {
+/** `files` are on main before any ticket. */
+export async function clashWorld(
+  acts: Acts,
+  tickets = [TICKET, TICKET + 1],
+  files: Record<string, string> = {},
+) {
   const w = await runWorld();
   const file = (name: string) => join(w.dir, name);
   const git = (...args: string[]) =>
@@ -171,12 +179,14 @@ export async function clashWorld(acts: Acts, tickets = [TICKET, TICKET + 1]) {
   const push = async (name: string, text: string, title: string, branch = "main") => {
     git("fetch", "-q", "origin", branch);
     git("switch", "-q", "--detach", "FETCH_HEAD");
+    await mkdir(dirname(join(w.checkout, name)), { recursive: true });
     await writeFile(join(w.checkout, name), text);
     git("add", ".");
     git("commit", "-qm", title);
     git("push", "-q", "origin", `HEAD:refs/heads/${branch}`);
   };
   await push(SHARED, BEFORE, "A page they share");
+  for (const [name, text] of Object.entries(files)) await push(name, text, `Add ${name}`);
 
   const github = new ClashGithub(w.origin, w.prsFile, tickets);
   await mkdir(file("briefs"));

@@ -1,8 +1,11 @@
 // A finished PR that clashes with what has merged since is settled by its own agent, in the same PR: as
 // one of its tries, one ticket at a time, and never with a rewritten branch. One that is only behind
 // starts no run, and one the user has commits on waits for them.
+import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
+import { ends } from "../../test-support/cant-do-world.ts";
 import {
+  CHANGES,
   type ClashWorld,
   clashWorld,
   GOES_ON,
@@ -11,6 +14,8 @@ import {
   SETTLES,
   SHARED,
 } from "../../test-support/clash-world.ts";
+import { FAKE_REPO } from "../../test-support/github-fake.ts";
+import { switchReviews } from "../../test-support/review-world.ts";
 
 let w: ClashWorld;
 afterEach(() => w?.close());
@@ -19,6 +24,8 @@ const CLASHES = /clashes with what has merged since: 1 file/;
 /** The commits a branch had are all still there: nothing was rebased or forced. */
 const holds = (ticket: number, commit: string, of = "main") =>
   w.github.of(ticket).git("merge-base", commit, of) === commit;
+
+const someones = (what: string) => `one\ntwo of ${what}\nthree\n`;
 
 /** Ticket 7's PR finished, and then someone else's change of the same line merged. */
 async function clashing(acts: Record<string, string>) {
@@ -73,6 +80,29 @@ describe("a finished PR that clashes with what merged since", { timeout: 60_000 
     expect(w.brief(7, 3)).toContain("`git diff newest-base...saved-work`");
   });
 
+  it("names a file git left no markers in, and takes it as it was left only with a reason", async () => {
+    const picture = (what: string) => `\u0000${what}`;
+    const draws = `printf '\\000ours' > a.png\n${LEAVES_IT}`;
+    const why = `echo 'Kept a.png: ours is the newer picture' >> "$box/pr-body.md"\n`;
+    w = await clashWorld(
+      { "7/1": draws, "7/2": LEAVES_IT, "7/3": LEAVES_IT.replace(ends(), why + ends()) },
+      [7],
+      {
+        "a.png": picture("one"),
+      },
+    );
+    await w.finish(7);
+    await w.push("a.png", picture("theirs"), "A better picture (#55)");
+    await w.looks(3);
+    expect(w.brief(7, 2)).toMatch(/> a\.png\n> Changed on main by PR #55\. It has no markers: /);
+    expect(w.brief(7, 2)).toContain("`Kept <file>: <why>`");
+    expect(w.runs(7)).toHaveLength(3);
+    expect(w.attempts(7)[1]?.reason).toMatch(/a\.png is as the merge left it, and its PR doesn't/);
+    await w.looks(2);
+    expect(w.runs(7).at(-1)).toEqual(["pr", 107]);
+    expect(w.onMain("a.png")).toBe(picture("ours"));
+  });
+
   it("comes to the user after its agent couldn't settle it twice", async () => {
     const before = await clashing({ "7/2": LEAVES_IT, "7/3": LEAVES_IT });
     await w.looks(6);
@@ -112,6 +142,114 @@ describe("a finished PR that clashes with what merged since", { timeout: 60_000 
     await w.looks(2);
     expect(w.runs(7)).toHaveLength(1);
     expect(w.state(7)).toBe("merged");
+  });
+});
+
+describe("the clash of a finished PR", { timeout: 60_000 }, () => {
+  const again = async () => {
+    const { state, yes_again } = (await w.shown(7)) ?? {};
+    return [state, yes_again];
+  };
+
+  const said = () =>
+    w.github.of(7).comments.filter(({ body }) => body.includes("1 file clashes")).length;
+
+  it.each([
+    [
+      "is high risk",
+      "mkdir -p engine/src && echo x > engine/src/settings.ts",
+      /settings\.ts, which is high risk/,
+    ],
+    ["changes a test", "echo changed > test/old.test.ts", /changes .*test/],
+  ])("waits for the user when the PR %s", async (_name, act, why) => {
+    w = await clashWorld({ "7/1": `${act}\n${CHANGES}`, "7/2": SETTLES }, [7], {
+      "test/old.test.ts": "old\n",
+    });
+    await w.finish(7);
+    await w.push(SHARED, someones("someone"), "Say it better (#55)");
+    await w.look(); // not first approved, and then held as its run would start
+    expect(await again()).toEqual(["awaiting_approval", expect.stringMatching(why)]);
+    await w.looks(2);
+    expect(w.runs(7)).toHaveLength(1);
+  });
+
+  it("waits for the user when the PR became theirs to settle just before the run", async () => {
+    await clashing({ "7/2": SETTLES });
+    await w.look();
+    expect(w.state(7)).toBe("approved");
+    w.github.of(7).pr.body += "\nOne-way door: it deletes the old records.\n";
+    await w.look();
+    expect(await again()).toEqual(["awaiting_approval", expect.stringMatching(/can't be undone/)]);
+    expect(w.runs(7)).toHaveLength(1);
+  });
+
+  it("starts no run until GitHub has worked out whether it is still there", async () => {
+    await clashing({ "7/2": SETTLES });
+    await w.look();
+    w.github.unsure.add(107);
+    await w.look();
+    expect(w.runs(7)).toHaveLength(1);
+    expect((await w.shown(7))?.start?.why).toMatch(/still working out whether PR #107 clashes/);
+    w.github.unsure.clear();
+    await w.look();
+    expect(w.runs(7)).toHaveLength(2);
+  });
+
+  it.each(["before", "after"])(
+    "is the user's while reviews are off, %s its first review",
+    async (when) => {
+      w = await clashWorld({ "7/2": SETTLES }, [7]);
+      const registry = w.file("agents.yaml");
+      const off = async () =>
+        writeFile(registry, switchReviews(await readFile(registry, "utf8"), false));
+      await w.finish(7);
+      if (when === "before") w.github.of(7).ci = "pending";
+      else await w.reviews.poll();
+      await w.reviews.idle();
+      await off();
+      await w.push(SHARED, someones("someone"), "Say it better (#55)");
+      await w.looks(3);
+      expect([w.state(7), w.runs(7), said()]).toEqual(["in_review", [["pr", null]], 0]);
+      if (when === "before") expect(w.waits(7)).toMatch(/the PR has conflicts/);
+    },
+  );
+
+  it("goes to the user once it has come back more than three times", async () => {
+    const acts = Object.fromEntries([2, 3, 4, 5].map((attempt) => [`7/${attempt}`, SETTLES]));
+    await clashing(acts);
+    await writeFile(w.file("settings"), "daily_limit=off\nauto_merge=off\n");
+    for (const nth of [1, 2, 3]) {
+      await w.looks(2);
+      expect([w.state(7), w.runs(7).length]).toEqual(["in_review", 1 + nth]);
+      await w.push(SHARED, someones(`someone, ${nth}`), "Say it another way");
+    }
+    await w.looks(2);
+    expect(await again()).toEqual([
+      "awaiting_approval",
+      expect.stringMatching(/clashed with what others merged, 4 times/),
+    ]);
+    expect(w.runs(7)).toHaveLength(4);
+  });
+
+  it("is said on the PR only once iStack has taken it on", async () => {
+    await clashing({ "7/2": SETTLES });
+    // The ticket moves on while GitHub is asked about the PR.
+    w.github.of(7).fail = (args) => {
+      if (!args.at(-1)?.includes("pulls/107/files")) return;
+      w.read((store) => store.setState(FAKE_REPO, 7, "needs_user", w.clock.now));
+    };
+    await w.reviews.poll();
+    await w.reviews.idle();
+    expect([w.state(7), said()]).toEqual(["needs_user", 0]);
+  });
+
+  it("is told to the reviewer of the PR that settled it, with the files, and to no other", async () => {
+    await clashing({ "7/2": SETTLES });
+    await w.look();
+    expect(said()).toBe(1); // until the next review says otherwise
+    await w.look();
+    const files = w.seen.map(({ pr }) => pr.settled);
+    expect(files).toEqual([[], [`${SHARED}: Changed on main by PR #55.`]]);
   });
 });
 
@@ -156,5 +294,47 @@ describe("PRs that would redo each other's work", { timeout: 60_000 }, () => {
     await w.looks(4);
     expect([w.runs(7).length, w.runs(8)]).toEqual([2, [["pr", null]]]);
     expect([w.state(7), w.state(8)]).toEqual(["merged", "merged"]);
+  });
+
+  /** Tickets 7 and 8 finished, and #8's PR, on a file of its own, taken on to be settled. */
+  async function youngerClashes() {
+    const eight = (what: string) => `echo '${what}' > eight.md\n${LEAVES_IT}`;
+    w = await clashWorld({ "7/2": SETTLES, "8/1": eight("8"), "8/2": eight("both") });
+    await w.finish(7, 8);
+    await w.push("eight.md", "someone\n", "Say eight (#55)");
+    await reviewsLook();
+    expect([w.state(7), w.state(8)]).toEqual(["in_review", "approved"]);
+  }
+  const reviewsLook = async () => {
+    w.clock.now = new Date(w.clock.now.getTime() + 11 * 60_000);
+    await w.reviews.poll();
+    await w.reviews.idle();
+  };
+
+  it("are settled one at a time, also when the younger one clashed first", async () => {
+    await youngerClashes();
+    await w.push(SHARED, someones("someone"), "Say it better (#56)");
+    await reviewsLook();
+    expect([w.state(7), w.waits(7)]).toEqual([
+      "in_review",
+      expect.stringMatching(/ticket #8's clash is being settled, and iStack settles one at a time/),
+    ]);
+    await w.looks(6);
+    expect([w.state(7), w.state(8)]).toEqual(["merged", "merged"]);
+  });
+
+  it("don't wait for one that the daily limit holds back", async () => {
+    w = await clashWorld({ "7/2": SETTLES, "8/2": SETTLES });
+    await w.finish(7, 8);
+    await w.push(SHARED, someones("someone"), "Say it better (#55)");
+    await reviewsLook();
+    await reviewsLook();
+    expect([w.state(7), w.state(8)]).toEqual(["approved", "in_review"]);
+    w.read((store) => {
+      const { id = "" } = store.start(FAKE_REPO, 7) ?? {};
+      store.setStartWait(id, { wait: "daily_limit", why: "no room today" });
+    });
+    await reviewsLook();
+    expect([w.state(7), w.state(8)]).toEqual(["approved", "approved"]);
   });
 });

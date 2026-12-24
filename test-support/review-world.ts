@@ -301,6 +301,15 @@ export class ReviewGithub {
   }
 }
 
+/** `gh` with a ticket's PR as `github` has it. */
+export const withPr =
+  (gh: Gh, github: ReviewGithub): Gh =>
+  (args, signal) => {
+    const { number } = github;
+    const about = args[1] === "view" || args.some((arg) => arg.includes(`/${number}/`));
+    return about && args[0] !== "issue" ? github.gh(args) : gh(args, signal);
+  };
+
 /** A reviewer's answer: this verdict, with findings of these severities. */
 export const answer = (
   verdict: ReviewerOutput["verdict"],

@@ -93,6 +93,25 @@ describe("a pull request that clashes before its first review", FLOW, () => {
     expect((await page(m)).waiting).toEqual([]);
   });
 
+  it.each(["on", "off"] as const)(
+    "needs the same once it had passed its review, with reviews off and merging %s",
+    async (merges) => {
+      const m = await merging();
+      await m.w.review();
+      await m.set(merges);
+      const registry = m.w.file("agents.yaml");
+      await writeFile(registry, switchReviews(await readFile(registry, "utf8"), false));
+      m.w.github.pr.mergeable = "CONFLICTING";
+      m.pass(11 * MINUTE);
+      const { waiting, ready } = await settled(m);
+      expect(waiting).toMatchObject([{ ...CLASH, not_merged: null }]);
+      expect([ready, waiting[0]?.todo]).toEqual([
+        [],
+        expect.stringMatching(/settle its conflicts there/),
+      ]);
+    },
+  );
+
   it("has an unread report made anew", async () => {
     const m = await merging();
     m.w.github.ci = "pending";

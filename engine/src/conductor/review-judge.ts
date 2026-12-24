@@ -10,6 +10,9 @@ import { linkablePaths, renderReview } from "../review/comment.ts";
 import { gatherInput, type TicketText, viewPr } from "../review/gather.ts";
 import { errorResult, type Reviewer, tryReview } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
+import { clashesSettled } from "./clash-run.ts";
+import { toolEnv } from "./claude-worker.ts";
+import { freshMirror } from "./isolation.ts";
 import type { NewReview } from "./review-rows.ts";
 import type { RunnerDeps } from "./run.ts";
 import { type ApprovedBody, bodyFacts } from "./store.ts";
@@ -72,6 +75,13 @@ export function failedReview(review: NewReview, why: string) {
   return { result, comment: renderReview(result, review.repo, null, new Set()) };
 }
 
+/** The files the PR settled a clash in, for the reviewer: none for one into another branch. */
+async function settledIn(deps: RunnerDeps, { repo, head, base }: NewReview): Promise<string[]> {
+  const env = toolEnv(deps.env);
+  const { mirror, branch } = await freshMirror(deps.isolation, repo, env);
+  return branch === base ? clashesSettled(mirror, head, branch, env) : [];
+}
+
 /**
  * Has the reviewer judge the PR at the claimed head, as the ticket the user approved asks, keeping
  * `bill`. With CI red no reviewer runs. Throws when the input can't be gathered.
@@ -83,6 +93,7 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
   const transcript = (await tail(job.attempt.log, TRANSCRIPT_LINES)).join("\n") || null;
   const input = await gatherInput({
     ...{ gh: deps.gh, repo: review.repo, pr: review.pr, dir: job.dir, env: deps.env, signal },
+    settled: await settledIn(deps, review),
     ...{ url: deps.isolation.remote?.(review.repo), ticket: approved, transcript },
     budgetFor: (size) => reviewBudget(settings, size),
   });

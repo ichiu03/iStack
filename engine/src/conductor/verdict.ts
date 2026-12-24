@@ -129,26 +129,26 @@ export function claimReview(
 
 /**
  * Keeps that the PR of a ticket in review clashes, in the place of any verdict on that commit, and moves
- * the ticket on it: in one write transaction, so that no two clashes are settled at once. Answers why it
- * waits when another is; null when it is kept, or the ticket is no longer there to be moved.
+ * the ticket on it: in one write transaction, so that no two clashes are settled at once. Answers whether
+ * it was kept: not when the ticket is no longer there to be moved, nor when another's goes first, as `first`.
  */
 export function keepClash(
   store: TicketStore,
   review: NewReview,
   end: ReviewEnd,
   context: VerdictContext,
-): string | null {
+): { kept: boolean; first: string | null } {
   const { repo, number } = review;
   return store.transaction(() => {
     const ticket = store.routedTicket(repo, number);
     const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
-    if (ticket?.state !== "in_review" || open) return null;
+    if (ticket?.state !== "in_review" || open) return { kept: false, first: null };
     const first = settledFirst(store, review);
-    if (first) return first;
+    if (first) return { kept: false, first };
     store.startReview(review, 0);
     store.endReview(review, end);
     applyVerdict(store, ticket, { ...review, result: end.result }, context);
-    return null;
+    return { kept: true, first: null };
   });
 }
 
