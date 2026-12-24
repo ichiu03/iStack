@@ -170,3 +170,28 @@ it("a short ticket is filed, routed, and read with its goal, reasons and checks"
     expect(reviewed.why).toMatch(part);
   }
 });
+
+it("what a call settled is on its ticket for good: answers, words, big decisions and why, guesses", async () => {
+  const schema = await readFile(join(skill, "ticket-schema.md"), "utf8");
+  const form = await readFile(join(root, ".github/ISSUE_TEMPLATE/ticket.yml"), "utf8");
+  const rules = (await readFile(join(skill, "SKILL.md"), "utf8")).replace(/\s+/g, " ");
+  const why = /### Why\n([\s\S]*?)\n### /.exec(schema)?.[1] ?? "";
+  const marks = [...why.matchAll(/^(\w[\w ]*): </gm)].map(([, mark]) => mark);
+  expect(marks).toEqual(["Words", "Out of scope", "Decided", "Guesses"]);
+  expect(form).toContain("what your own words for things mean");
+  expect(rules).toContain('goes under "Words", with what they mean by it');
+  expect(rules).toContain("a big choice with its reason, a guess marked as one");
+
+  const usual = await readFile(join(import.meta.dirname, "fixtures/ticket-short.md"), "utf8");
+  const words = "Words: a stray is a ticket the user filed by hand.";
+  const body = usual.replace("Out of scope:", `${words}\nOut of scope:`);
+  const draft = { title: "Leave strays out", type: "feature", body };
+  a = await alfredWorld([{ answer: { say: "One ticket.", question: null, drafts: [draft] } }]);
+  await a.say("leave strays out");
+  await a.fileIt();
+  const filed = (await a.github()).issues[0]?.body ?? "";
+  expect(ticketBrief(filed).reasoning).toContain(words); // what the window shows
+  expect(
+    reviewTicket({ number: 41, title: "", risk: "low", size: "S", body: filed }).why,
+  ).toContain(words);
+});
