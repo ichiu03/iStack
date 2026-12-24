@@ -508,7 +508,7 @@ export const WHAT: Record<
   fix: "Its pull request was sent back for fixes, and making them needs your yes.",
   stopped: "Work on it stopped, and it came back to you.",
   check: "It is finished, and waits for you to try and merge it.",
-  label: "It is finished, but it changes existing tests, which only you may approve.",
+  label: "It is finished, but the test-change guard asks for your yes to what it changes.",
   resume: "It is built, but its review waits until you resume automatic reviews.",
   clash: "It is built, but it clashes with other work, so nothing checks it.",
   clash_late: "It is built, but it clashes with other work, so it can't be merged.",

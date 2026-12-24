@@ -2,7 +2,7 @@
 // protected file on the base branch (a test, a check that judges the tests, or a rule that limits
 // or judges the agents) fails until the user adds the tests-approved label. So does one that adds a
 // line that can silence a check (`biome-ignore`, `@ts-ignore`), in any file but Markdown, a link, or
-// code where lint and the duplicate check don't look. Added files pass freely otherwise, except a few
+// code that lint, the types or the duplicate check pass over. Added files pass freely otherwise, except a few
 // that could fake a check. Approval is tied to a commit: the head
 // the PR had when a person last added the label, worked out afresh on every run from the label events
 // and the trigger's runs. The PR passes only while nothing protected changes after that commit. The bot
@@ -17,6 +17,7 @@
 // PR's head. The trigger runs the PR's own copy, so nothing from it is trusted beyond the run's
 // identity (workflow path, commit, repository); everything else is read live from the API, and the
 // PR's commits are only ever read as data (`git diff`, `diff-tree`, `rev-list`), never checked out or run.
+import { posix } from "node:path";
 import { blame, everSince, type Get } from "./broke-main.ts";
 import { isProse, leavesChecks, silencersIn } from "./check-files.ts";
 import { undoneMerge } from "./exact-undo.ts";
@@ -85,7 +86,7 @@ const PROTECTED = [
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
   /^engine\/src\/registry\.ts$/,
-  /^engine\/src\/conductor\/(claude-worker|cloud-[^/]*|check-lines|dispatch|isolation|main-checks|merges|okayed-tests|planted[^/]*|pr-waits|risk|secrets|skill-edit|switched-off|undo|undo-git|verdict)\.ts$/,
+  /^engine\/src\/conductor\/(clashes|claude-worker|cloud-[^/]*|check-lines|dispatch|isolation|main-checks|merges|named-tests|okayed-tests|planted[^/]*|pr-waits|review-judge|review-rows|reviews|risk|secrets|skill-edit|switched-off(?:-rows)?|undo|undo-git|undo-words|verdict)\.ts$/,
   /^engine\/src\/review\//,
   /^engine\/src\/try\/lock\.ts$/,
   ...ALWAYS,
@@ -99,6 +100,8 @@ interface Entry {
   /** What the file is in the PR, by git's mode; only `--raw` says it. */
   mode?: string;
   paths: string[];
+  /** Of a link, the files and folders of the PR that it leads to. */
+  leads?: string[];
 }
 
 /** Parses `git diff -z` output, `--name-status` or `--raw` (NUL-separated, so no path is quoted). */
@@ -149,14 +152,19 @@ export function protectedChanges(prDiff: string, baseFiles: string[] = []): Entr
 }
 
 /**
- * The other entries of the PR's diff that add a line that can silence a check, outside Markdown, or take
- * out one that ended that. `diffOf` gives the diff of an entry's files. One that was Markdown until now is read whole: what
- * silenced nothing there may now.
+ * The other entries of the PR's diff that add a line that can silence a check, outside Markdown that no
+ * link leads to (`isLed`), or take out one that ended that. `diffOf` gives the diff of an entry's files.
+ * One that was Markdown until now is read whole: what silenced nothing there may now.
  */
-export function silencing(prDiff: string, known: Entry[], diffOf: (paths: string[]) => string) {
+export function silencing(
+  prDiff: string,
+  known: Entry[],
+  diffOf: (paths: string[]) => string,
+  isLed = (_path: string) => false,
+) {
   return others(prDiff, known).filter(({ status, paths }) => {
     const now = paths.at(-1) ?? "";
-    if (status === "D" || isProse(now)) return false;
+    if (status === "D" || (isProse(now) && !isLed(now))) return false;
     return silencersIn(diffOf(isProse(paths[0]) ? [now] : paths)).length > 0;
   });
 }
@@ -171,7 +179,37 @@ const isLink = ({ mode }: Entry) => mode === "120000";
 export const links = (rawDiff: string, known: Entry[]): Entry[] =>
   others(rawDiff, known).filter(isLink);
 
-/** The other entries that add code where lint and the duplicate check don't look, or move it there. */
+/** Whether a path is `place`, or in it; "." is the whole repo. */
+const isIn = (path: string, place: string) =>
+  place === "." || path === place || path.startsWith(`${place}/`);
+
+/** The links of a commit, each with all it leads to in the repo: through other links too. */
+export function linksAt(git: Git, commit: string): Map<string, string[]> {
+  const files = git(["ls-tree", "-r", "-z", commit]).split("\0");
+  const next = new Map(
+    files.flatMap((line) => {
+      const [, blob = "", path = ""] = /^120000 blob (\w+)\t(.+)$/s.exec(line) ?? [];
+      if (!path) return [];
+      const to = git(["cat-file", "blob", blob]);
+      return to.startsWith("/")
+        ? []
+        : [[path, posix.join(posix.dirname(path), to).replace(/\/$/, "")]];
+    }),
+  );
+  const follow = (path: string): string[] => {
+    const seen = new Set<string>();
+    for (let at = next.get(path); at !== undefined && !seen.has(at); ) {
+      seen.add(at);
+      const now: string = at;
+      const via = [...next.keys()].find((link) => isIn(now, link));
+      at = via && `${next.get(via)}${now.slice(via.length)}`;
+    }
+    return [...seen];
+  };
+  return new Map([...next.keys()].map((path) => [path, follow(path)]));
+}
+
+/** The other entries that put code where lint, the types or the duplicate check pass over it. */
 export const unwatched = (prDiff: string, known: Entry[]): Entry[] =>
   others(prDiff, known).filter(
     ({ status, paths }) =>
@@ -185,11 +223,16 @@ function others(diff: string, known: Entry[]): Entry[] {
   return entries(diff).filter(({ paths }) => !guarded.has(paths[0]));
 }
 
-/** The protected changes a later diff touched, by base path (or a rename's new path). */
+/** The protected changes a later diff touched, by base path (or a rename's new path): what a link leads to
+ * is the link's own content to whatever reads it. */
 export function touchedChanges(changes: Entry[], sinceApproval: string): string[] {
-  const touched = new Set(entries(sinceApproval).flatMap((entry) => entry.paths));
+  const touched = entries(sinceApproval).flatMap((entry) => entry.paths);
   return changes
-    .filter((change) => change.paths.some((path) => touched.has(path)))
+    .filter(
+      ({ paths, leads = [] }) =>
+        paths.some((path) => touched.includes(path)) ||
+        leads.some((place) => touched.some((path) => isIn(path, place))),
+    )
     .map((change) => change.paths[0]);
 }
 
@@ -297,7 +340,7 @@ export function judge(changed: string[], approval: Approval, brought: Brought = 
         silencers,
       ],
       ["This PR adds links, and what a link leads to can be more than it shows", links],
-      ["This PR puts code where lint and the duplicate check don't look", unwatched],
+      ["This PR adds code that lint, the types or the duplicate check pass over", unwatched],
     ] as const
   )
     .filter(([, paths]) => paths.length > 0)
@@ -430,12 +473,20 @@ async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Pr
   const changed = protectedChanges(diff(range), baseFiles);
   // Shown whatever git takes the file for: a binary one, or what an attribute says of it.
   const shown = ["diff", "-U0", "-M", "--text", "--no-ext-diff", "--no-textconv", range, "--"];
-  const silencers = silencing(diff(range), changed, (paths) =>
-    git(["--literal-pathspecs", ...shown, ...paths]),
+  const leading = linksAt(git, head);
+  const led = [...leading.values()].flat();
+  const silencers = silencing(
+    diff(range),
+    changed,
+    (paths) => git(["--literal-pathspecs", ...shown, ...paths]),
+    (path) => led.some((place) => isIn(path, place)),
   );
   const linked = links(git(["diff", "--raw", "-z", "-M", range]), changed);
   const away = unwatched(diff(range), changed);
-  const changes = [...changed, ...silencers, ...linked, ...away];
+  const changes = [...changed, ...silencers, ...linked, ...away].map((change) => ({
+    ...change,
+    leads: leading.get(change.paths.at(-1) ?? ""),
+  }));
   const undone = changes.length > 0 ? await undoOfBroken(github, repo, pull, git) : null;
   if (undone) {
     const message = `It only undoes ${undone}, which broke ${pull.base.ref}: no label needed.`;

@@ -336,10 +336,13 @@ process calls the engine.
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/` and, in
-  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`, `pr-waits.ts`, `okayed-tests.ts`, `check-lines.ts`,
-  `switched-off.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`; and
-  `engine/src/try/lock.ts`, the sandbox a pull request is tried in on the user's Mac), listed as
-  `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
+  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `clashes.ts`, `undo.ts`, `undo-git.ts`,
+  `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
+  `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
+  `verdict.ts`, `skill-edit.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts` (it runs the secret scan)
+  and every `planted*.ts` and `cloud-*.ts`; and `engine/src/try/lock.ts`, the sandbox a pull request is
+  tried in on the user's Mac), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
+  `AGENTS.md` and `.istack/risk.yaml`, where each is high risk, to one another. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
   `.ignore`, `.gitattributes` (it can hide what changed), Biome config, `tsconfig*.json` and `jsconfig*.json`, in any folder, since the nearest one counts;
   `REVIEW.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and `.claude/`; pnpm's `pnpm-workspace.yaml`, `.npmrc` and `.pnpmfile.cjs`, any script in `ci/` outside
@@ -353,10 +356,14 @@ process calls the engine.
   on (`widens`). Taking out any other such line needs none, nor does moving a file with one in it. The
   price: a code comment, a `.txt` or an `.html` that only writes of one waits for the label too.
   - So does a link, added or changed (`links`, by the mode in `git diff --raw`): git shows only where it
-    leads, while a check reads what is there, such as a silencer in Markdown.
-  - So does code (`.ts`, `.js`, `.mjs`, `.css` and their kin) added or moved where lint and the duplicate
-    check don't look: outside `engine/`, `app/`, `ci/`, `e2e/` and `test-support/`, or in a folder git
-    ignores (`leavesChecks`; `check-files.test.ts` ties the list to those tools' own settings). Code
+    leads, while a check reads what is there, such as a silencer in Markdown. So a yes to a link ends when
+    what it leads to changes, through other links and folders too (`linksAt`), and Markdown that a link
+    leads to is read as code from then on.
+  - So does code (`.ts`, `.js`, `.mjs`, `.css` and their kin) added or moved where lint, the types or the
+    duplicate check pass over it: outside `engine/`, `app/`, `ci/`, `e2e/` and `test-support/`; at a path
+    git ignores, or one with a name that begins with a dot, as a file or a folder; or as `.js`, `.tsx` or
+    their kin, which the types or the duplicate check don't read (`leavesChecks`; `check-files.test.ts`
+    ties it to those tools' own settings, and asks git itself about every line of `.gitignore`). Code
     that was there before is free. A proof script under `docs/proof/` waits for it so: 1 of 84 merged
     PRs would have needed the label for this alone.
   - Known gap: `pnpm-lock.yaml` isn't protected, since ordinary updates touch it, though a changed one
@@ -2102,16 +2109,17 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - One thing to see before giving it: `checkLines` (`conductor/check-lines.ts`) is the one function that
   returns the list. For each such file it has every changed line, whole, as it was and as it is (`changes`,
   one per run of lines in the diff, with up to two on each side that didn't change), and `facts`. What
-  shows as nothing in a line, or breaks or turns it, is marked (`⟨U+000D⟩`): a carriage return would hide
-  live code behind a comment. It never says whether a check is looser: code that
+  shows as nothing in a line or as a plain space, or breaks or turns it, is marked (`⟨U+000D⟩`): a carriage
+  return would hide live code behind a comment. It never says whether a check is looser: code that
   guessed that missed most real cases and was wrong about most it named.
 - The facts are only: the file is gone, was elsewhere before, or is another kind of file; its tests are no
   longer where a runner looks (`isCollected`, `ci/check-files.ts`); a test is gone (its name is written
   nowhere in the PR any more), or fewer tests are there than before; it was Markdown until now; it is a
-  link; lint and the duplicate check don't look where it is; or GitHub doesn't show all that changed: no
+  link; lint, the types or the duplicate check pass over it; lines that read the same before and after
+  changed only in spaces, tabs or line endings; or GitHub doesn't show all that changed: no
   patch of an added or changed file, or fewer lines than it counts. GitHub's list doesn't say what is a
   link: when a file ends as one does, with no line break, the engine asks for the modes at the PR's head.
-  A file moved as it was between places the runners look isn't listed.
+  A file moved as it was between places the runners look isn't listed; one also changed says where it was.
 - `POST /evidence` answers it as `checks`, with `all` (whether iStack could look for every changed file)
   and `says`, what the PR's Test changes says of those files (else all of it), in quotation marks nothing in it can close
   (`quoted`, `review/plain.ts`). The window shows it under "Tests and checks it changes" on a finished
@@ -2128,20 +2136,23 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - While merging by itself is on, `switched-off.ts` says whether the checks are on, by what GitHub says
   right before each merge, else every 5 minutes. While one is off or can't be read it is asked once a
   minute, and nothing is asked for each waiting PR, however many there are. The undo of a merge that
-  broke main waits for it too (`#checksOff`, `undo.ts`), and is still made and opened.
+  broke main waits for it too (`#offFirst`, `undo.ts`), and is still made and opened. Whatever else holds
+  that undo, or keeps main from passing, comes after it, since with CI off no check ever starts.
 - Off is: `check` or `test-guard` not required on the default branch from GitHub Actions (its app's id, or
   anyone's status would do), by neither its rulesets nor its older protection; `ci.yml`, one of the guard's
   two workflows or `new-tests.yml` disabled or gone; or a required check with no result
   on the last three branches' newest commits pushed over an hour ago, whose runs have ended (one or two
-  when there are no more). Any other workflow may be off.
+  when there are no more), nor on the last five pushed since. A skipped check is no result, though GitHub
+  takes it for a pass. Any other workflow may be off.
 - Then nothing merges by itself until GitHub says it is on again. iStack only reads: only the user
   switches a check back on. `checks_off` keeps one row per repo, with when each was first noticed.
 - What can't be read holds every merge too, but is said to be unread, not off. Each check that is off is
   kept with the read that found it (`part`): only that one takes it back, once GitHub answers it.
-- The board has it as `checks_off`. The window tells it in its notice and beside "Merge by itself", and the
+- The board has it as `checks_off`, while merging by itself is on and nothing else holds all merging:
+  nobody asks GitHub otherwise. The window goes by the board alone, never by its own copy of the setting.
+  It tells it in its notice and beside "Merge by itself", and the
   report as why a PR isn't merged, after the PR's own reason. Both say that the user can still merge on
-  GitHub; one the user merges anyway keeps its own pick. While reviews hold all merging nobody asks, so the window says that
-  instead of what was last seen. A broken main comes before it in the notice, as then its words say what
+  GitHub; one the user merges anyway keeps its own pick. A broken main comes before it in the notice, as then its words say what
   its undo waits for.
 - Known limits: a check whose job was emptied but still reports passes here (that change needs the label),
   and one that stopped reporting shows only after new pull requests.

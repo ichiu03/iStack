@@ -1009,7 +1009,8 @@ export interface Board {
   trying?: TryState;
   /** As GET dailyLimit; left out while it can't be read. */
   daily_limit?: DailyLimitSetting;
-  /** Left out while the checks are all on, as far as iStack knows. */
+  /** Left out while the checks are all on, as far as iStack knows, and while nothing merges by itself
+   * anyway. */
   checks_off?: ChecksOff;
   /** As GET planted; left out while it can't be read. */
   planted?: PlantedSetting;

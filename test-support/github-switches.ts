@@ -33,6 +33,8 @@ export class Switches {
   /** The last pull requests' runs, the newest first, and what was reported on each commit. */
   runs: PullRun[] = [];
   reported: Record<string, string[]> = {};
+  /** The checks whose job was skipped, which GitHub reports too. */
+  skipped: string[] = [];
   /** How many workflows GitHub says there are, when it lists fewer. */
   total: number | null = null;
   /** The paths asked for, about any of it. */
@@ -76,9 +78,10 @@ export class Switches {
     if (path.startsWith("actions/workflows?"))
       return { total_count: this.total ?? this.workflows.length, workflows: this.workflows };
     if (path.startsWith("actions/runs?event=pull_request")) {
-      const until =
-        new URLSearchParams(path.split("?")[1]).get("created")?.replace("<=", "") ?? "9";
-      return { workflow_runs: this.runs.filter((run) => run.created_at <= until) };
+      const [, how, at = "9"] =
+        /^(<=|>)(.+)/.exec(new URLSearchParams(path.split("?")[1]).get("created") ?? "") ?? [];
+      const isAsked = (run: PullRun) => (how === ">" ? run.created_at > at : run.created_at <= at);
+      return { workflow_runs: this.runs.filter(isAsked) };
     }
     const [, sha = "", list] = /^commits\/(\w+)\/(check-runs|status)/.exec(path) ?? [];
     const names = this.reported[sha];
@@ -86,6 +89,8 @@ export class Switches {
     // As on GitHub, the guard reports a status and CI's jobs are check runs.
     const guard = names.filter((name) => name === "test-guard");
     if (list === "status") return { statuses: contexts(guard) };
-    return { check_runs: names.filter((name) => name !== "test-guard").map((name) => ({ name })) };
+    const conclusion = (name: string) => (this.skipped.includes(name) ? "skipped" : "success");
+    const jobs = names.filter((name) => name !== "test-guard");
+    return { check_runs: jobs.map((name) => ({ name, conclusion: conclusion(name) })) };
   }
 }

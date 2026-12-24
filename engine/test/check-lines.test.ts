@@ -60,15 +60,15 @@ describe("the lines a change makes to the tests and checks", () => {
     // Each of these is live code that would show as part of the comment before it.
     const flow = file(
       ".github/workflows/ci.yml",
-      `@@ -1 +1,3 @@\n a:\n+# why${cr}continue-on-error: true\n+// ok${line}return;\n+\u2029\u200b\u200e\u200f\u061c\u3164\ta`,
+      `@@ -1 +1,3 @@\n a:\n+# why${cr}continue-on-error: true\n+// ok${line}return;\n+\u2029\u200b\u200e\u200f\u061c\u3164\u00a0\ta b`,
     );
-    const marks = ["2029", "200B", "200E", "200F", "061C", "3164"].map(
+    const marks = ["2029", "200B", "200E", "200F", "061C", "3164", "00A0"].map(
       (one) => `\u27e8U+${one}\u27e9`,
     );
     expect(listed(flow)[0]?.changes[0]?.after?.split("\n")).toEqual([
       "# why\u27e8U+000D\u27e9continue-on-error: true",
       "// ok\u27e8U+2028\u27e9return;",
-      `${marks.join("")}  a`,
+      `${marks.join("")}  a b`,
     ]);
   });
 
@@ -120,6 +120,8 @@ describe("the lines a change makes to the tests and checks", () => {
 describe("the facts said of a change to the tests and checks", () => {
   const renamed = (from: string, to: string, more: Partial<ChangedFile> = {}) =>
     file(to, more.patch, { status: "renamed", previous_filename: from, ...more });
+  const SPACES =
+    "Where lines read the same before and after, only their spaces, tabs or line endings changed.";
   const factsOf = (...files: ChangedFile[]) => listed(...files).map(({ facts }) => facts);
 
   it.each<[string, ChangedFile[], string[][]]>([
@@ -144,6 +146,21 @@ describe("the facts said of a change to the tests and checks", () => {
       [["This file was “test-support/a.ts” before."]],
     ],
     ["a test's file only moved", [renamed(TEST, "app/test/b.test.ts")], []],
+    [
+      "a test's file moved and changed",
+      [renamed(TEST, "app/test/b.test.ts", { changes: 2, patch: "@@ -1 +1 @@\n-x\n+y" })],
+      [[`This file was “${TEST}” before.`]],
+    ],
+    [
+      "only the spaces of a line changed, or its ending",
+      [
+        file(TEST, "@@ -1 +1 @@\n-  a b\n+\ta  b"),
+        file("app/test/b.test.ts", "@@ -1 +1 @@\n-a\r\n+a"),
+        file("app/test/c.test.ts", "@@ -1 +1 @@\n-a b\n+a c"),
+        file("app/test/d.test.ts", "@@ -1 +0,0 @@\n-"),
+      ],
+      [[SPACES], [SPACES], [], []],
+    ],
     [
       "a test is gone",
       [file(TEST, '@@ -1,2 +0,0 @@\n-it("adds “up”", () => {\n-});')],
@@ -178,10 +195,10 @@ describe("the facts said of a change to the tests and checks", () => {
         renamed("tools/c.ts", "tools/d.ts"),
       ],
       [
-        ["Lint and the duplicate check don't look where it is."],
+        ["Lint, the types or the duplicate check pass over it."],
         [
           "This file was “engine/src/a.ts” before.",
-          "Lint and the duplicate check don't look where it is.",
+          "Lint, the types or the duplicate check pass over it.",
         ],
       ],
     ],
@@ -305,7 +322,7 @@ describe("a PR that changes the tests or checks", FLOW, () => {
   it("waits with code no check looks at, and with a link, which its page says it is", async () => {
     const away = file("tools/a.ts", "@@ -0,0 +1 @@\n+x", { status: "added" });
     expect(await fixWaits(away)).toMatch(
-      /^it adds code that lint and the duplicate check don't look at in tools\/a\.ts, which/,
+      /^it adds code that lint, the types or the duplicate check pass over in tools\/a\.ts, which/,
     );
     const patch = "@@ -0,0 +1 @@\n+../../docs/x.md\n\\ No newline at end of file";
     const [link, text] = ["x.ts", "y.ts"].map((name) =>

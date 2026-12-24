@@ -27,6 +27,8 @@ const REPORTED_BY_MS = 60 * 60_000;
 /** How many of the last pull requests must lack a check for it to have stopped: one that was pushed to
  * again at once may have missed it. */
 const LAST_PULLS = 3;
+/** How many of the pull requests pushed to since are asked whether one has it again. */
+const NEWER_PULLS = 5;
 
 /** Reads from one repo; `path` starts after its name. */
 type Read = <T>(path: string) => Promise<T>;
@@ -89,38 +91,53 @@ interface PullRun {
   head_sha: string;
   status: string;
   head_repository: { full_name: string } | null;
+  created_at: string;
 }
 
-/** The newest commit of each of the repo's branches in `runs`, which are newest first, once all its runs
- * have ended. */
-function settledHeads(runs: PullRun[], repo: string): string[] {
+/** The newest commit of each of the repo's branches in `runs`, which are newest first, and whether all its
+ * runs have ended. */
+function headsOf(runs: PullRun[], repo: string): { sha: string; ended: boolean }[] {
   const ours = runs.filter((run) => run.head_repository?.full_name === repo);
-  const heads = Map.groupBy(ours, (run) => run.head_branch).values();
-  return [...heads].flatMap((ofBranch) => {
-    const head = ofBranch[0]?.head_sha ?? "";
-    const going = ofBranch.some((run) => run.head_sha === head && run.status !== "completed");
-    return going ? [] : [head];
+  return [...Map.groupBy(ours, (run) => run.head_branch).values()].map((ofBranch) => {
+    const sha = ofBranch[0]?.head_sha ?? "";
+    const onIt = ofBranch.filter((run) => run.head_sha === sha);
+    return { sha, ended: onIt.every((run) => run.status === "completed") };
   });
 }
 
-/** The required checks that none of the last pull requests has a result from. */
-async function silent(repo: string, read: Read, now: Date): Promise<string[]> {
-  const before = new Date(now.getTime() - REPORTED_BY_MS).toISOString().slice(0, 19);
-  const { workflow_runs } = await read<{ workflow_runs: PullRun[] }>(
-    `actions/runs?event=pull_request&created=${encodeURIComponent(`<=${before}Z`)}&per_page=100`,
-  );
-  let missing = REQUIRED;
-  const heads = settledHeads(workflow_runs, repo).slice(0, LAST_PULLS);
-  for (const head of heads) {
-    const [{ check_runs }, { statuses }] = await Promise.all([
-      read<{ check_runs: { name: string }[] }>(`commits/${head}/check-runs?per_page=100`),
-      read<{ statuses: { context: string }[] }>(`commits/${head}/status?per_page=100`),
-    ]);
-    const reported = [...check_runs.map((one) => one.name), ...statuses.map((one) => one.context)];
-    missing = missing.filter((name) => !reported.includes(name));
+/** Which of `names` none of these commits has a result from. A skipped job reports, and GitHub takes that
+ * for a pass, but it checked nothing. */
+async function unreported(read: Read, names: string[], commits: string[]): Promise<string[]> {
+  let missing = names;
+  for (const sha of commits) {
     if (!missing.length) return [];
+    const [{ check_runs }, { statuses }] = await Promise.all([
+      read<{ check_runs: { name: string; conclusion: string | null }[] }>(
+        `commits/${sha}/check-runs?per_page=100`,
+      ),
+      read<{ statuses: { context: string }[] }>(`commits/${sha}/status?per_page=100`),
+    ]);
+    const ran = check_runs.filter(({ conclusion }) => conclusion !== "skipped");
+    const reported = [...ran.map((one) => one.name), ...statuses.map((one) => one.context)];
+    missing = missing.filter((name) => !reported.includes(name));
   }
-  if (!heads.length) return [];
+  return missing;
+}
+
+/** The required checks that none of the last pull requests has a result from, nor any pushed to since. */
+async function silent(repo: string, read: Read, now: Date): Promise<string[]> {
+  const runs = async (created: string) => {
+    const path = `actions/runs?event=pull_request&created=${encodeURIComponent(created)}&per_page=100`;
+    return headsOf((await read<{ workflow_runs: PullRun[] }>(path)).workflow_runs, repo);
+  };
+  const before = `${new Date(now.getTime() - REPORTED_BY_MS).toISOString().slice(0, 19)}Z`;
+  const settled = (await runs(`<=${before}`)).filter(({ ended }) => ended).slice(0, LAST_PULLS);
+  if (!settled.length) return [];
+  const shas = (heads: { sha: string }[]) => heads.map(({ sha }) => sha);
+  const old = await unreported(read, REQUIRED, shas(settled));
+  if (!old.length) return [];
+  const newer = (await runs(`>${before}`)).slice(0, NEWER_PULLS);
+  const missing = await unreported(read, old, shas(newer));
   return missing.map((name) => `the check ${quoted(name, 60)} stopped reporting on pull requests`);
 }
 

@@ -632,18 +632,71 @@ describe("the guard on a real repo", { timeout: 30_000 }, () => {
     const away = async (files: Record<string, string | null>, path: string) => {
       await push(files);
       const log = await guard();
-      expect(log).toContain("where lint and the duplicate check don't look");
+      expect(log).toContain("lint, the types or the duplicate check pass over");
       expect(log).toContain(JSON.stringify(path));
       expect(verdict()).toBe("failure");
     };
     await away({ "engine/src/a.ts": null, "tools/a.ts": LONG }, "tools/a.ts");
     await away({ "app/static/a.css": null, "app/dist/a.css": "a {}\n" }, "app/dist/a.css");
+    await away({ "tools/a.ts": null, "engine/src/a.js": LONG }, "engine/src/a.js");
+    await away({ "engine/src/a.js": null, "engine/.env/a.ts": LONG }, "engine/.env/a.ts");
     work("push", "-q", "-f", "origin", "HEAD:refs/heads/base-away");
     branch = `${branch}-next`; // the next PR, on top of what is there now
     world.prs = { 8: newPr("base-away") };
-    await commit({ "tools/a.ts": null, "tools/b.ts": `${LONG}// more\n` });
+    await commit({ "engine/.env/a.ts": null, "tools/b.ts": `${LONG}// more\n` });
     event({ pr: 8 });
     expect(await guard()).toContain("No existing tests or checks changed.");
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ["changes that code", { "tools/a.ts": `${LONG}// more\n` }],
+    ["puts more there", { "tools/b.ts": LONG }],
+  ])("resets a yes to code no check looks at when a later push %s", async (_what, later) => {
+    await push({ "tools/a.ts": LONG });
+    label();
+    expect(await guard()).toContain("Approved by the user");
+    await push(later);
+    expect(await expectReset()).toContain(JSON.stringify(Object.keys(later)[0]));
+  });
+
+  it.each([
+    ["the file", "../../docs/x.md", "engine/src/x.ts"],
+    ["the folder it is in", "../../docs", "engine/src/x"],
+    ["a link to that", "../../docs/l/x.md", "engine/src/x.ts"],
+  ])("resets a yes to a link when what it leads to changes: %s", async (_how, to, path) => {
+    const link = async (from: string, name: string) => {
+      await mkdir(dirname(join(root, "work", name)), { recursive: true });
+      await symlink(from, join(root, "work", name));
+    };
+    await write("docs/x.md", "Hi\n");
+    await link(".", "docs/l");
+    await link(to, path);
+    await push({});
+    label();
+    expect(await guard()).toContain("Approved by the user");
+    await push({ "README.md": "Hi\n" }); // nothing the link leads to
+    expect(await guard()).toContain("Approved by the user");
+    await push({ "docs/x.md": "Hi there\n" });
+    expect(await expectReset()).toContain(JSON.stringify(path));
+  });
+
+  it("reads what a link leads to as code, Markdown too, once the link is there", async () => {
+    await write("docs/x.md", "export const a = 1;\n");
+    await mkdir(join(root, "work/engine/src"), { recursive: true });
+    await symlink("../../docs/x.md", join(root, "work/engine/src/x.ts"));
+    await push({ "docs/y.md": "Hi\n" });
+    work("push", "-q", "-f", "origin", "HEAD:refs/heads/base-led");
+    branch = `${branch}-next`; // the next PR, on top of what is there now
+    world.prs = { 8: newPr("base-led") };
+    await commit({ "docs/y.md": `// @ts-${"no"}check\n` });
+    event({ pr: 8 });
+    expect(await guard()).toContain("No existing tests or checks changed.");
+    await commit({ "docs/x.md": `// @ts-${"no"}check\nexport const a: string = 1;\n` });
+    event({ pr: 8 });
+    const log = await guard();
+    expect(log).toContain("can silence a check");
+    expect(log).toContain('"docs/x.md"');
+    expect(verdict()).toBe("failure");
   });
 
   it("takes one out, moves one or writes of one without the label, but not out of prose", async () => {

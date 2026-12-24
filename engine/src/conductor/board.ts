@@ -33,7 +33,6 @@ import { planView } from "./plan.ts";
 import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
-import { checksOff } from "./switched-off.ts";
 import { missedPick, tasteView } from "./taste.ts";
 import { reviewsState, reviewView } from "./verdict.ts";
 
@@ -263,7 +262,6 @@ export async function readBoard(
   const reading = { store, input, reviews: reviews.state, most, now };
   const shown = all.filter((ticket) => ticket.state !== "merged" || last.has(ticket));
   const paused = reviews.state === "paused" && reviews.why;
-  const checks_off = checksOff(store, repo);
   const left = store.left().flatMap((one) => (one.repo === repo ? [one.number] : []));
   const tickets = await Promise.all(shown.map((ticket) => boardTicket(ticket, reading)));
   return {
@@ -272,7 +270,6 @@ export async function readBoard(
     shipped: merged.length,
     choices: agentChoices(input).map((one) => ({ ...one, name: modelName(one.id) })),
     reviews: { ...reviews, why: paused ? reviewWords(paused) : reviews.why },
-    ...(checks_off && { checks_off }),
     ...(left.length && { left_conversations: left }),
   };
 }

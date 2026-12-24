@@ -209,7 +209,7 @@ describe("what always asks the user", FLOW, () => {
     [
       "a change to an existing test",
       () => m.wantLabel(),
-      "it changes existing tests, so it waits for your tests-approved label",
+      "the test-change guard asks for your yes, so it waits for your tests-approved label",
     ],
     [
       "a change GitHub doesn't show",
@@ -243,7 +243,7 @@ describe("what always asks the user", FLOW, () => {
     m.github.view.isDraft = true;
     expect(await asks()).toMatchObject({
       why: "it is a draft",
-      always: "it changes existing tests, so it waits for your tests-approved label",
+      always: "the test-change guard asks for your yes, so it waits for your tests-approved label",
     });
   });
 });
@@ -521,7 +521,7 @@ describe("two open PRs that changed the same file", FLOW, () => {
     const waits = {
       for: "label",
       not_merged:
-        "Not merged: it changes existing tests, so it waits for your tests-approved label.",
+        "Not merged: the test-change guard asks for your yes, so it waits for your tests-approved label.",
     };
     expect(await inReport()).toMatchObject(waits);
     await firstMerges(); // and nothing updates its branch now

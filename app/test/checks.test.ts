@@ -105,7 +105,8 @@ describe("what a finished ticket's change does to the tests and checks", () => {
     const intro = "iStack couldn't read from GitHub whether this change touches tests or checks.";
     expect(view(null)).toEqual({ intro, files: [], says: null, link });
     const some = "iStack couldn't check whether it changes others.";
-    expect(view({ files: [], all: false, says: null })?.intro).toBe(some);
+    const any = "iStack couldn't check whether it changes any.";
+    expect(view({ files: [], all: false, says: null })?.intro).toBe(any);
     expect(view({ files: [LINT], all: false, says: null })?.intro).toBe(`${EVERY} ${some}`);
   });
 
@@ -140,12 +141,14 @@ function told(
   checks_off: ChecksOff | undefined,
   autoMerge: Partial<AutoMergeSetting> | null,
   main?: Board["main"],
+  more: Partial<Board> = {},
+  miss: number | null = null,
 ) {
   const reviews = { state: "on", why: null };
   const lists = { tickets: [], waiting: [], ready: [], choices: [] };
-  const board = { repo: "o/r", ...lists, shipped: 0, reviews, checks_off, main };
+  const board = { repo: "o/r", ...lists, shipped: 0, reviews, checks_off, main, ...more };
   const setting = autoMerge && { auto_merge: "on" as const, held: null, ...autoMerge };
-  const state = { ...firstState(), board: board as Board, autoMerge: setting };
+  const state = { ...firstState(), board: board as Board, autoMerge: setting, miss };
   const hint = settingsView(state, 0).toggles.find((one) => one.id === "auto_merge")?.hint;
   return { notice: noticeOf(state)?.notice ?? null, hint };
 }
@@ -183,16 +186,25 @@ describe("a check that is switched off on GitHub", () => {
     );
   });
 
-  it("isn't told while they are all on, or while the user merges everything", () => {
+  it("is told by what the board says, whatever the window last heard of the setting", () => {
     expect(told(undefined, {}).notice).toBeNull();
-    for (const setting of [null, { auto_merge: "off" as const }])
-      expect(told({ off: [GUARD], unread: null }, setting).notice).toBeNull();
+    const held = "Automatic reviews are paused";
+    for (const setting of [null, { auto_merge: "off" as const }, { held }])
+      expect(told({ off: [GUARD], unread: null }, setting).notice?.text).toContain(GUARD.what);
+    expect(told(undefined, { held }).hint).toBe(held);
   });
 
-  it("gives way to why nothing merges at all, which nobody asks GitHub about any more", () => {
-    const held = "reviews are off, so nothing merges by itself";
-    const { notice, hint } = told({ off: [GUARD], unread: null }, { held });
-    expect(notice?.text ?? "").not.toContain("switched off on GitHub");
-    expect(hint).toContain(held);
+  it("comes before conversations left behind, and after a mistake the check passed", () => {
+    const off = { off: [GUARD], unread: null };
+    const left = { left_conversations: [9] };
+    expect(told(off, {}, undefined, left).notice?.text).toContain(GUARD.what);
+    expect(told(undefined, {}, undefined, left).notice?.text).toMatch(/conversation/);
+    const miss = { id: 4, title: "Double", how: "", wrong: "Only 2.", said: "", at: AT };
+    const last = { caught: 0, held: 0, missed: 1, unknown: 0 };
+    const planted = { planted: { planted: "on" as const, every: 20, missed: [miss], last } };
+    expect(told(off, {}, undefined, planted, 4).notice).toMatchObject({
+      ...{ text: expect.stringContaining("Only 2."), action: "Got it" },
+    });
+    expect(told(off, {}, undefined, planted).notice?.text).toContain(GUARD.what); // that card not open
   });
 });

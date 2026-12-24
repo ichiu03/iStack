@@ -30,7 +30,7 @@ function fileView(one: ChangedCheck): ChecksView["files"][number] {
 
 const ASKS =
   "Your tests-approved label on its pull request is your yes to all of it. It covers the newest commit there as you add it.";
-const UNSURE = "iStack couldn't check whether it changes others.";
+const unsure = (rest: string) => `iStack couldn't check whether it changes ${rest}.`;
 const MOVES = "test files as they are, to where the tests are run from too.";
 
 /** What there is to see, in a sentence or two; "" for nothing. */
@@ -41,7 +41,7 @@ function seen({ files, moved, all }: ChecksChanged, commit: string, waits: boole
   // The guard reads the commits themselves, where iStack has only what GitHub shows of them.
   const nothing =
     waits && !some && !moves && "GitHub doesn't show what the test guard found in it.";
-  return [some, moves, nothing, !all && UNSURE].filter(Boolean).join(" ");
+  return [some, moves, nothing, !all && unsure(some ? "others" : "any")].filter(Boolean).join(" ");
 }
 
 /** What a finished ticket's change does to the tests and checks, as its proof was read; null when it
@@ -98,9 +98,7 @@ function offWords({ off, unread }: ChecksOff): string {
   return `${one} switched off on GitHub: ${named.join("; ")}${more}.${rest} Nothing merges by itself until ${back} back on.${whereOn(off)} ${BY_HAND}`;
 }
 
-/** What is switched off, while iStack may merge by itself; null while nothing is, as far as it knows.
- * While reviews hold all merging, nobody asks GitHub, so what was last found may no longer be so. */
-export function checksOffWords({ autoMerge, board }: State): string | null {
-  if (autoMerge?.auto_merge !== "on" || autoMerge.held || !board?.checks_off) return null;
-  return offWords(board.checks_off);
-}
+/** What is switched off, as the board says while iStack may merge by itself; null while nothing is. The
+ * window's own copy of that setting isn't asked: it is as old as the last time the settings were open. */
+export const checksOffWords = ({ board }: State): string | null =>
+  board?.checks_off ? offWords(board.checks_off) : null;

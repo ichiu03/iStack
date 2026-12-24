@@ -94,15 +94,21 @@ function testsGone(blocks: Block[], written: ReadonlySet<string>): string[] {
   });
 }
 
-/** What became of the file itself, as GitHub tells it. */
-function ofFile(file: ChangedFile, isLink: boolean): string[] {
+/** Whether these lines read the same once their spaces, tabs and line endings are left out. */
+const isSpaceOnly = ({ before, after }: Block) =>
+  before.length > 0 &&
+  after.length > 0 &&
+  before.join("").replace(/\s/g, "") === after.join("").replace(/\s/g, "");
+
+/** What became of the file itself, as GitHub tells it. One `edited` as well as renamed says so. */
+function ofFile(file: ChangedFile, isLink: boolean, edited: boolean): string[] {
   const { filename, previous_filename: was, status, sha } = file;
   if (status === "removed") return ["This file is gone."];
   const lost = was && isCollected(was) && !isCollected(filename);
   return [
-    was && (lost || !isCollected(filename)) && `This file was ${named(was)} before.`,
+    was && (lost || edited || !isCollected(filename)) && `This file was ${named(was)} before.`,
     lost && "It is no longer where the tests are looked for, so nothing in it is run.",
-    isAway(file) && "Lint and the duplicate check don't look where it is.",
+    isAway(file) && "Lint, the types or the duplicate check pass over it.",
     isLink && "It is a link: what is read in its place is the file it leads to.",
     !isLink && status === "changed" && "It is another kind of file now, such as a link.",
     status === "added" && sha === EMPTY && "It is new, with nothing in it.",
@@ -115,9 +121,9 @@ const wasProse = ({ previous_filename: was }: ChangedFile) =>
     ? [`This file was ${named(was)} before, where no line could silence a check.`]
     : [];
 
-/** What shows as nothing, or as a line break or a turn that isn't there, so that what stands before or
- * after it reads as something else. */
-const UNSHOWN = /(?!\t)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+/** What shows as nothing or as a plain space, or as a line break or a turn that isn't there, so that
+ * what stands before or after it reads as something else. */
+const UNSHOWN = /(?![\t ])[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
 const mark = (one: string) =>
   `\u27e8U+${one.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}\u27e9`;
 /** Text with a mark for each of those. */
@@ -129,12 +135,19 @@ const named = (name: string) => quoted(visible(name), MOST_PATH);
 /** Lines as text, whole; null for none. */
 const text = (lines: string[]) => (lines.length ? lines.map(visible).join("\n") : null);
 
+const SPACES =
+  "Where lines read the same before and after, only their spaces, tabs or line endings changed.";
+
 /** What a file's change is told by: the facts, and its lines. */
 function told(file: ChangedFile, is: Guarded, blocks: Block[], written: ReadonlySet<string>) {
   if (is.lines_only)
     return { facts: wasProse(file), blocks: blocksOf(file.patch ?? "", isSilencer) };
   const tests = file.status === "removed" ? [] : testsGone(blocks, written);
-  return { facts: [...ofFile(file, is.link === true), ...tests], blocks };
+  const spaces = blocks.some(isSpaceOnly) ? [SPACES] : [];
+  return {
+    facts: [...ofFile(file, is.link === true, blocks.length > 0), ...tests, ...spaces],
+    blocks,
+  };
 }
 
 /**

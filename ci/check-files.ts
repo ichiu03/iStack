@@ -62,21 +62,35 @@ export function silencersIn(patch: string): string[] {
     .map((line) => line.slice(1));
 }
 
-const CODE = /\.(?:[cm]?[jt]sx?|css)$/i;
 /** The folders lint, the types and the duplicate check look in (biome.json, tsconfig.json, .jscpd.json). */
 const CHECKED = /^(?:engine|app|ci|e2e|test-support)\//;
-/** What .gitignore names, which lint and the duplicate check pass over even once it is in git. */
-const IGNORED =
-  /(?:^|\/)(?:(?:node_modules|\.alfred|dist|test-results|playwright-report|out|\.worktrees)\/|\.env\.[^/]*$)/;
+/** What one of those passes over there, as a file or a folder: what .gitignore names, a package's own
+ * folder, and any name that begins with a dot, which TypeScript skips (and lint, `.yarn`). */
+const PASSED_OVER =
+  /(?:^|\/)(?:\.|(?:node_modules|dist|test-results|playwright-report|out)(?:\/|$))/;
+const CODE = /\.(?:[cm]?[jt]sx?|css)$/i;
+const SCRIPT = /\.[cm]?[jt]sx?$/i;
 
-/** Whether a file is code that lint and the duplicate check never see. */
-export const isUnchecked = (path: string) =>
-  CODE.test(path) && (!CHECKED.test(path) || IGNORED.test(path));
+/** How much of the checking a file of code gets: 3 for all of it, 2 for all but the duplicate check, 1 for
+ * lint alone, 0 for less. All there is of it for a style sheet is lint. */
+function checkedBy(path: string): number {
+  if (!CHECKED.test(path) || PASSED_OVER.test(path)) return 0;
+  if (/\.(?:[cm]?ts|css)$/.test(path)) return 3;
+  if (path.endsWith(".tsx")) return 2;
+  return /\.[cm]?jsx?$/.test(path) ? 1 : 0;
+}
 
-/** Whether a file that is added at `path`, or moved there from `from`, is code that those would have seen
- * elsewhere. */
-export const leavesChecks = (path: string, from?: string) =>
-  isUnchecked(path) && !(from !== undefined && isUnchecked(from));
+/** Whether a file is code that lint, the types or the duplicate check passes over. */
+export const isUnchecked = (path: string) => CODE.test(path) && checkedBy(path) < 3;
+
+/** Whether a file that is added at `path`, or moved there from `from`, is code that gets less of the
+ * checking than it did, or than code elsewhere gets. */
+export function leavesChecks(path: string, from?: string): boolean {
+  if (!isUnchecked(path)) return false;
+  const isSameKind =
+    from !== undefined && CODE.test(from) && SCRIPT.test(from) === SCRIPT.test(path);
+  return !isSameKind || checkedBy(from) > checkedBy(path);
+}
 
 /** Where `pnpm test` and `pnpm e2e` look for tests: vitest.config.ts, playwright.config.ts, and the
  * scripts of `test:alfred` in package.json. */

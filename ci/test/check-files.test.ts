@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -44,14 +45,31 @@ describe("where lint and the duplicate check look", () => {
     for (const folder of folders) expect(isUnchecked(`${folder}/deep/a.ts`)).toBe(false);
     for (const path of ["tools/a.ts", "a.mjs", "engines/a.css", "docs/engine/a.JS", "Engine/a.tsx"])
       expect(isUnchecked(path)).toBe(true);
+    // The types and the duplicate check read only these, and lint alone the rest.
+    const { format } = JSON.parse(await read(".jscpd.json")) as { format: string[] };
+    expect([format, "allowJs" in tsconfig.compilerOptions]).toEqual([["typescript"], false]);
+    const kinds = ["ts", "mts", "cts", "css", "tsx", "js", "mjs", "cjs", "jsx"];
+    expect(kinds.filter((kind) => !isUnchecked(`app/src/a.${kind}`))).toEqual(kinds.slice(0, 4));
     expect(isUnchecked("tools/a.py")).toBe(false); // no check here reads one
   });
 
   it("isn't in what git ignores, though a file there is in git", async () => {
-    const ignored = (await read(".gitignore")).split("\n").filter((line) => /\/$|\*/.test(line));
-    expect(ignored.length).toBeGreaterThan(4);
-    for (const line of ignored)
-      expect(isUnchecked(`engine/${line.replace("*", "ts").replace(/\/$/, "/a.ts")}`)).toBe(true);
+    const lines = (await read(".gitignore")).split("\n").filter((line) => /^[^#]/.test(line));
+    const names = lines.map((line) => line.replace(/\/$/, "").replace("*", "x.ts"));
+    const paths = names.flatMap((name) => [`engine/${name}`, `engine/deep/${name}/a.ts`]);
+    // Git's own word on each, whatever is in git already; it fails when it names none.
+    const asked = ["-C", ROOT, "check-ignore", "--no-index", ...paths, "engine/src/a.ts"];
+    const ignored = execFileSync("git", asked, { encoding: "utf8" }).trim().split("\n");
+    const code = ignored.filter((path) => path.endsWith(".ts"));
+    expect(code.length).toBeGreaterThan(lines.length - 2); // one is a path from the top
+    expect(code.filter((path) => !isUnchecked(path))).toEqual([]);
+  });
+
+  it("isn't in what the tools pass over by themselves", () => {
+    const folders = [".yarn", ".git", ".hg", ".svn", ".hidden", "node_modules"];
+    for (const folder of folders) expect(isUnchecked(`app/src/${folder}/a.ts`)).toBe(true);
+    expect(isUnchecked("app/src/.a.ts")).toBe(true);
+    expect(["app/src/outer/a.ts", "app/src/a.out.ts"].filter(isUnchecked)).toEqual([]);
   });
 
   it("is left only by code that was in it, or is new", () => {
@@ -60,5 +78,12 @@ describe("where lint and the duplicate check look", () => {
     expect(leavesChecks("tools/a.ts", "tools/a.md")).toBe(true);
     expect(leavesChecks("tools/b.ts", "tools/a.ts")).toBe(false);
     expect(leavesChecks("engine/src/a.ts", "tools/a.ts")).toBe(false);
+    // Under a name that less of the checking reads, or as code of another kind.
+    expect(leavesChecks("app/a.js", "app/a.ts")).toBe(true);
+    expect(leavesChecks("app/a.tsx", "app/a.ts")).toBe(true);
+    expect(leavesChecks("app/a.js", "app/a.css")).toBe(true);
+    expect(leavesChecks("app/a.js")).toBe(true);
+    expect(leavesChecks("app/b.tsx", "app/a.js")).toBe(false);
+    expect(leavesChecks("app/b.cts", "app/a.ts")).toBe(false);
   });
 });

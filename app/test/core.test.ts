@@ -450,6 +450,27 @@ test("Merge by itself is saved with the engine, and a failed save says why and c
   expect(view.settings.error).toBe("Couldn't save: the disk is full");
 });
 
+test("a check that goes off after Resume is told at once, though the settings were never opened", async () => {
+  const paused = { state: "paused", why: "you paused them" };
+  const now = { reviews: paused, checks_off: undefined as Board["checks_off"] };
+  const board = engine.board.bind(engine);
+  const held = () => (now.reviews === paused ? "Reviews are paused" : null);
+  Object.assign(engine, {
+    getAutoMerge: async () => ({ auto_merge: "on", held: held() }),
+    resumeReviews: async () => Object.assign(now, { reviews: { state: "on", why: null } }),
+    board: async () => ({ ...(await board()), ...now }),
+  });
+  await open(10);
+  expect(view.notice).toMatchObject({ action: "Resume" });
+  await press({ do: "notice" });
+  await wait(2_000);
+  expect(view.notice).toBeNull();
+  const what = "the workflow “CI” is disabled";
+  now.checks_off = { off: [{ what, since: "2026-12-24T07:31:00.000Z" }], unread: null };
+  await wait(2_000);
+  expect(view.notice?.text).toContain(what);
+});
+
 test("the settings ask again whether merging is held back, each time they open", async () => {
   await open(10);
   const held = "Nothing is merged while reviews are paused";

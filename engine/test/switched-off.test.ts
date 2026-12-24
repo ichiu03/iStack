@@ -3,10 +3,16 @@
 // Over a real store and the engine's routes, with a fake gh (test-support/merge-world.ts).
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
-import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
+import {
+  type MergeWorld,
+  MINUTE,
+  mergeWorld,
+  NEEDS_LABEL,
+} from "../../test-support/merge-world.ts";
 import { answer, TICKET } from "../../test-support/review-world.ts";
-import { undoWorld } from "../../test-support/undo-world.ts";
+import { type Check, type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
 import { type Board, ROUTES } from "../src/api.ts";
+import { LABEL } from "../src/conductor/undo-words.ts";
 import type { Gh } from "../src/gh.ts";
 
 const FLOW = { timeout: 60_000 };
@@ -95,6 +101,14 @@ const CASES: [string, () => void, string][] = [
     },
     "the check “test-guard” stopped reporting on pull requests",
   ],
+  [
+    "a required check is skipped each time, which GitHub takes for a pass",
+    () => {
+      for (const sha of ["a1", "a2"]) switches().ran(sha, ["check", "test-guard"]);
+      switches().skipped = ["check"];
+    },
+    "the check “check” stopped reporting on pull requests",
+  ],
 ];
 
 describe("a check that is switched off on GitHub", FLOW, () => {
@@ -129,6 +143,37 @@ describe("a check that is switched off on GitHub", FLOW, () => {
     expect(await checksOff()).toBeUndefined();
   });
 
+  it("isn't on the board while something holds all merging, as nobody looks then", async () => {
+    const shown = async () => (await checksOff())?.off.map(({ what }) => what);
+    const hold = (what: string | null) =>
+      m.w.inStore((store) =>
+        what
+          ? store.pauseReviews(FAKE_REPO, what, m.now().toISOString())
+          : store.resumeReviews(FAKE_REPO),
+      );
+    switches().required = ["check"];
+    await look();
+    expect(await shown()).toEqual([NOT_REQUIRED]);
+    hold("you paused them");
+    expect(await shown()).toBeUndefined();
+    hold(null);
+    expect(await shown()).toEqual([NOT_REQUIRED]);
+    await m.set("off");
+    expect(await shown()).toBeUndefined();
+  });
+
+  it("isn't off any more once a newer pull request has it again", async () => {
+    switches().ran("a1", ["check"], 2);
+    expect(await look()).toBe(holds("the check “test-guard” stopped reporting on pull requests"));
+    // Pushed to minutes ago, and its other runs may still be going.
+    const going = { status: "in_progress" };
+    switches().ran("b1", ["check"], 0.2, going);
+    expect(await look(0)).toContain("stopped reporting");
+    switches().ran("b2", ["test-guard"], 0.1, going);
+    expect(await look(1)).toBeNull();
+    expect(m.state()).toBe("merged");
+  });
+
   it("is told after what holds the PR itself, which the user can still merge", async () => {
     m.rate("high");
     const own = "it is high risk, so it waits for you";
@@ -150,6 +195,14 @@ describe("a check that is switched off on GitHub", FLOW, () => {
     switches().required = ["check", "test-guard"];
     await look();
     expect((await waiting())?.not_merged).toBe(`Not merged: ${own}.`);
+  });
+
+  it("never takes the place of what holds the PR itself, however often it is looked at", async () => {
+    m.rate("high");
+    switches().required = ["check"];
+    const own = "it is high risk, so it waits for you";
+    for (let looks = 0; looks < 3; looks++) expect(await look()).toBe(own);
+    expect((await checksOff())?.off).toHaveLength(1);
   });
 
   it("is looked for before each merge, as the one before it takes a while", async () => {
@@ -263,6 +316,57 @@ describe("a check that is switched off on GitHub", FLOW, () => {
 });
 
 describe("a merge that broke main, while a check is off", () => {
+  const CI_OFF = holds("the workflow “CI” is disabled");
+  const NO_CHECK = holds("the check “check” is no longer required on main");
+  const disableCi = (u: UndoWorld) => {
+    const [ci] = u.m.github.switches.workflows;
+    if (ci) ci.state = "disabled_manually";
+  };
+  const requireGuardOnly = (u: UndoWorld) => {
+    u.github.required = ["test-guard"];
+  };
+  const NOT_RUN = "none of the checks GitHub requires ran on it, so run its checks again on GitHub";
+  /** What the window says of its undo, once `set` switched something off while its checks ran. */
+  async function undoSays(onUndo: Check, set: (u: UndoWorld) => void) {
+    const u = await undoWorld();
+    try {
+      await u.withUndo();
+      u.github.onUndo = onUndo;
+      set(u);
+      await u.settle();
+      expect(u.undo()?.state).toBe("OPEN");
+      return (await u.board()).main?.says;
+    } finally {
+      await u.close();
+    }
+  }
+
+  it.each<[string, Check, (u: UndoWorld) => void, string]>([
+    ["no check ever starts on the undo", "none", disableCi, `yet: ${CI_OFF}.`],
+    ["they were cut short", "cancelled", disableCi, `yet: ${CI_OFF}; and on it, `],
+    [
+      "the undo needs a label too",
+      "success",
+      (u) => {
+        disableCi(u);
+        u.github.guard = NEEDS_LABEL;
+      },
+      `yet: ${CI_OFF}; and ${LABEL}.`,
+    ],
+    [
+      "no check of main counts any more",
+      "running",
+      requireGuardOnly,
+      `itself: ${NO_CHECK}; and ${NOT_RUN}.`,
+    ],
+  ])(
+    "is named first, before what else holds the undo: %s",
+    async (_when, onUndo, set, says) => {
+      expect(await undoSays(onUndo, set)).toContain(says);
+    },
+    60_000,
+  );
+
   it("keeps its undo from going in by itself, which says why, until the check is back on", async () => {
     const u = await undoWorld();
     try {

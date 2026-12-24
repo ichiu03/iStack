@@ -13,7 +13,7 @@ import type { EvidencePage, TicketKey } from "../api.ts";
 import { type Gh, listed } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { MOST_SHOWN, namedTests } from "./named-tests.ts";
-import { type ChangedFile, EMPTY, MOST_FILES } from "./risk.ts";
+import { type ChangedFile, EMPTY, isCut, MOST_FILES } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
 /** What a PR does to a file, by git's letter for it. A yes to a named test covers only "changes". */
@@ -26,7 +26,7 @@ const DOES = {
   S: "adds what can silence a check to",
   U: "changes what GitHub doesn't show of",
   L: "brings in a link at",
-  O: "adds code that lint and the duplicate check don't look at in",
+  O: "adds code that lint, the types or the duplicate check pass over in",
 } as const;
 
 export interface Guarded {
@@ -39,10 +39,11 @@ export interface Guarded {
 }
 
 /** Whether a PR changes more in a file than GitHub shows. GitHub always counts the lines. */
-export function isUnseen({ status, patch, changes, sha }: ChangedFile): boolean {
+export function isUnseen(file: ChangedFile): boolean {
+  const { status, patch, changes, sha } = file;
   if (changes === undefined || status === "removed") return false;
   if (patch === undefined) return changes > 0 || (status !== "renamed" && sha !== EMPTY);
-  return patch.split("\n").filter((line) => /^[-+]/.test(line)).length < changes;
+  return isCut(file);
 }
 
 /**
@@ -88,7 +89,7 @@ export function guardedFiles(
 const isLink = (links: ReadonlySet<string>, path: string) =>
   links.has(path) ? { link: true as const } : {};
 
-/** Whether a PR puts code where lint and the duplicate check don't look. */
+/** Whether a PR puts code where lint, the types or the duplicate check pass over it. */
 export const isAway = ({ filename, previous_filename: from, status }: ChangedFile) =>
   /^(?:added|copied|renamed)$/.test(status) &&
   leavesChecks(filename, status === "renamed" ? from : undefined);

@@ -43,8 +43,8 @@ export function risky({ level, raised }: ChangeRisk): string | null {
 }
 
 export const FOR_LABEL = "so it waits for your tests-approved label";
-/** Why a PR waits for the label: the guard says so, or its status says otherwise and is wrong. */
-export const LABEL_WHY = `it changes existing tests, ${FOR_LABEL}`;
+/** Why a PR waits for the label when all that is known is that the guard asks for it. */
+export const LABEL_WHY = `the test-change guard asks for your yes, ${FOR_LABEL}`;
 
 /** Notes whether the PR's newest commit, `head`, is one iStack didn't put there. Throws as `noteUpdate`. */
 export async function noteHead(store: TicketStore, gh: Gh, key: TicketKey, head: string) {

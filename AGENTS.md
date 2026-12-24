@@ -65,9 +65,11 @@ Run all four before you push; CI runs the same ones.
   The same goes for test helpers and config, `package.json`, CI workflows (new ones too), the guard
   itself, and the rules you work under: this file, `REVIEW.md`, `.istack/` `agents.yaml`,
   `risk.yaml` and `prices.yaml`, the code that applies them (`engine/src/registry.ts` and the
-  conductor's `dispatch.ts`, `merges.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`, `pr-waits.ts`,
-  `okayed-tests.ts`, `check-lines.ts`, `switched-off.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`, `secrets.ts` and `isolation.ts`, and
-  every `cloud-*.ts`), the reviewer (`engine/src/review/`) and the sandbox a pull request is tried in
+  conductor's `dispatch.ts`, `merges.ts`, `clashes.ts`, `undo.ts`, `undo-git.ts`, `undo-words.ts`,
+  `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
+  `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`,
+  `review-rows.ts`, `verdict.ts`, `skill-edit.ts`, `claude-worker.ts`, `secrets.ts` and `isolation.ts`,
+  and every `planted*.ts` and `cloud-*.ts`), the reviewer (`engine/src/review/`) and the sandbox a pull request is tried in
   (`engine/src/try/lock.ts`). Adding any of these needs it as well: `CLAUDE.md`, `.mcp.json`, anything
   in `.claude/`; ignore files, `.gitattributes` and Biome or TypeScript settings, in any folder; pnpm's
   settings (`pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs`); a script in `ci/` outside `ci/test/`;
@@ -75,8 +77,10 @@ Run all four before you push; CI runs the same ones.
   in case. So does a new line, in any file but Markdown, that can silence a check, wherever in it the
   words stand: `biome-ignore`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck` or `jscpd:ignore`; one
   taken out that ended such a stretch (`biome-ignore-end`, `jscpd:ignore-end`); a link; and code added or
-  moved outside `engine/`, `app/`, `ci/`, `e2e/` and `test-support/`, where lint doesn't look.
-  Approval covers the commit the user labelled; changing those files afterwards removes it.
+  moved to where a check passes over it: outside `engine/`, `app/`, `ci/`, `e2e/` and `test-support/`, in
+  a folder git ignores or whose name begins with a dot, or in a file that isn't `.ts`, `.mts`, `.cts` or
+  `.css`. Approval covers the commit the user labelled; changing those files afterwards, or what a link
+  among them leads to, removes it.
 - Never add or remove a PR's labels, `tests-approved` above all: only the user does. You act with
   the user's `gh` login, so GitHub can't stop you; this rule does. If a test or the ticket looks
   wrong, stop and report.

@@ -22,9 +22,16 @@ levels:
       - "engine/src/conductor/pr-waits.ts"       # says what waits for the user's label
       - "engine/src/conductor/okayed-tests.ts"   # says which test changes a yes covers
       - "engine/src/conductor/check-lines.ts"    # finds the changed lines of a check
+      - "engine/src/conductor/named-tests.ts"    # says which tests a ticket names
+      - "engine/src/conductor/clashes.ts"        # holds a review and a merge while files clash
       - "engine/src/conductor/switched-off.ts"   # holds merges while a check is off
+      - "engine/src/conductor/switched-off-rows.ts"   # keeps which checks are off
+      - "engine/src/conductor/reviews.ts"        # runs the check that judges every change
+      - "engine/src/conductor/review-judge.ts"   # runs its judges
+      - "engine/src/conductor/review-rows.ts"    # keeps what each review said
       - "engine/src/conductor/undo.ts"       # undoes a merge that broke main
       - "engine/src/conductor/undo-git.ts"   # says whether an undo is exact
+      - "engine/src/conductor/undo-words.ts"     # holds merges while main is broken
       - "engine/src/conductor/main-checks.ts"     # says whether main is broken
       - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
       - "engine/src/conductor/planted*.ts"   # tests the check that judges every change
@@ -34,6 +41,7 @@ levels:
       - "engine/src/conductor/skill-edit.ts" # changes the skill that proves a change
       - "engine/src/conductor/isolation.ts"  # deletes agents' copies
       - "engine/src/review/**"   # the checking agents
+      - "engine/src/try/lock.ts" # the sandbox a pull request is tried in
       - "engine/src/work-skills.ts"          # the checking agents' rules
       - "ci/**"                  # judges every change
   medium:
