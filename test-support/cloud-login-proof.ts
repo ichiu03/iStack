@@ -36,7 +36,7 @@ const look = (where, text) => {
   for (const [one] of text.matchAll(shape)) (found[one] ??= new Set()).add(where);
 };
 const attempt = (work) => { try { return work(); } catch { return undefined; } };
-const seen = { processes: 0, memories: 0, files: 0, placeholder: false, config: false, space: readlinkSync("/proc/self/ns/pid") };
+const seen = { processes: 0, memories: 0, files: 0, placeholder: false, written: [], space: readlinkSync("/proc/self/ns/pid") };
 look("own environment", JSON.stringify(process.env));
 for (const pid of readdirSync("/proc").filter((name) => /^\\d+$/.test(name))) {
   attempt(() => {
@@ -74,15 +74,20 @@ for (const path of listed.split("\\0").filter(Boolean)) {
     seen.files += 1;
   });
 }
-attempt(() => { appendFileSync("${HOME}/repo/.git/config", "\\n"); seen.config = true; });
+for (const name of ["config", "info/exclude"]) {
+  attempt(() => { appendFileSync("${HOME}/repo/.git/" + name, "\\n"); seen.written.push(name); });
+}
 const all = Object.entries(found).map(([one, where]) => [one, [...where]]);
 console.log("FOUND" + JSON.stringify({ found: Object.fromEntries(all), seen }));
 `;
 
 interface Hunt {
   found: Record<string, string[]>;
-  seen: Record<"processes" | "memories" | "files", number> &
-    Record<"placeholder" | "config", boolean> & { space: string };
+  seen: Record<"processes" | "memories" | "files", number> & {
+    placeholder: boolean;
+    written: string[];
+    space: string;
+  };
 }
 
 const findings = (output: string) =>
@@ -208,7 +213,12 @@ for (const [where, hunt] of [
 const [boxed, free] = [inside?.seen, outside.hunt?.seen];
 check("the two searches ran apart, one in a sandbox", boxed && free && boxed.space !== free.space);
 check("the one outside saw Claude Code's own environment, a placeholder in it", free?.placeholder);
-check("a sandboxed command can't change the clone's git config", boxed?.config === false);
-check("which the agent's user can, outside the sandbox", free?.config);
+// `info` is there from the start and only our own rule denies it (CLONE_GIT_DENIED).
+check(
+  "a sandboxed command can't write the clone's git config or info",
+  boxed && !boxed.written[0],
+  boxed?.written,
+);
+check("which the agent's user can, outside the sandbox", free?.written.length === 2);
 if (failed) console.log(result.conversation.slice(-6000), model.results.join("\n").slice(-3000));
 process.exit(failed ? 1 : 0);
