@@ -209,7 +209,7 @@ it("two engines never have two of them checked again at once", async () => {
     });
   });
   await looked;
-  expect(q.why(109)).toMatch(AGAIN); // so it was about to
+  expect(q.why(109)).toBe(behind(108)); // though it was about to
   expect([merged(), q.updated]).toEqual([[107], []]);
   expect(q.w.inStore((store) => store.retests(FAKE_REPO, 109))).toEqual([]);
 });

@@ -76,15 +76,18 @@ for (const look of LOOKS) {
     const result = s.by(IDS.doneResults, '[data-id="C1"]');
     await expect(result).toContainText("GitHub ran “pnpm test”");
     await expect(result).toContainText("failed before, passes now");
-    await result.scrollIntoViewIfNeeded();
+    // Its first line in the middle: what is before it must not be half behind the list's edge.
+    await result.evaluate((one) => one.firstElementChild?.scrollIntoView({ block: "center" }));
+    await expect(result).toBeInViewport();
     await fits(s, "try-it-proof");
     // The picture that proves the other part is under it, and shows.
     const picture = s
       .by(IDS.doneResults, '[data-id="C2"]')
       .locator("li", { hasText: "answer.png: GitHub took this" });
     await expect(picture.locator("img")).toHaveJSProperty("naturalWidth", 240);
-    // In the middle: the line after it must not be half behind the list's edge, where text fades.
-    await picture.evaluate((one) => one.scrollIntoView({ block: "center" }));
+    // With the line after it in the middle: that must not be half behind the list's edge, where text fades.
+    await picture.evaluate((one) => one.nextElementSibling?.scrollIntoView({ block: "center" }));
+    await expect(picture.locator("img")).toBeInViewport();
     await fits(s, "try-it-picture");
 
     await s.action("tryIt").click();

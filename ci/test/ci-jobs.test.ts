@@ -30,9 +30,10 @@ describe("the required check", () => {
   });
 
   it("fails unless each of them succeeded", () => {
+    expect(text).not.toContain("continue-on-error"); // with it a job that failed counts as passed
     const [, ...asked] = check.split(/^ {6}- name: /m);
     const results = asked.map((step) => step.match(/needs\.([a-z]+)\.result/)?.[1]);
-    expect(results).toEqual(["windows", "code"]);
+    expect(results).toEqual(["windows", "units", "code"]);
     for (const step of asked) {
       expect(step).toContain("\n        if: always()\n");
       expect(step.trimEnd()).toMatch(/\n {8}run: test "\$RESULT" = success$/);
@@ -41,20 +42,24 @@ describe("the required check", () => {
 });
 
 describe("the done check", () => {
-  it("reads the window tests from the step for all of them, never from one part's", () => {
-    expect(running("pnpm e2e")).toEqual(["check"]);
+  it("reads the window and the unit tests from the step for all of them, never from one part's", () => {
+    for (const command of ["pnpm e2e", "pnpm test"]) expect(running(command)).toEqual(["check"]);
   });
 
   it("finds the unit tests, lint and the duplicate check", () => {
-    for (const command of ["pnpm test", "pnpm lint", "pnpm dupes"]) {
+    expect(running("pnpm test")).toEqual(["check"]);
+    for (const command of ["pnpm lint", "pnpm dupes"]) {
       expect(running(command)).toEqual(["code"]);
     }
   });
 });
 
-it("every part of the window tests has a machine", () => {
-  const windows = jobs.get("windows") ?? "";
-  const parts = windows.match(/part: \[(.+)\]/)?.[1]?.split(", ") ?? [];
+it.each([
+  ["window", "windows", "pnpm e2e"],
+  ["unit", "units", "pnpm test"],
+])("every part of the %s tests has a machine", (_kind, name, command) => {
+  const job = jobs.get(name) ?? "";
+  const parts = job.match(/part: \[(.+)\]/)?.[1]?.split(", ") ?? [];
   expect(parts).toEqual(parts.map((_, i) => String(i + 1)));
-  expect(windows).toContain(`--shard=\${{ matrix.part }}/${parts.length}\n`);
+  expect(job).toContain(`${command} --shard=\${{ matrix.part }}/${parts.length}\n`);
 });

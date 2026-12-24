@@ -26,6 +26,8 @@ describe("the test-change guard on the rules agents work under", () => {
     "engine/src/conductor/turns.ts",
     "engine/src/conductor/main-checks.ts",
     "engine/src/conductor/merges.ts",
+    "engine/src/conductor/merge-rows.ts",
+    "engine/src/conductor/retest-rows.ts",
     "engine/src/conductor/okayed-tests.ts",
     "engine/src/conductor/pr-waits.ts",
     "engine/src/conductor/risk.ts",

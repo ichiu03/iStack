@@ -155,6 +155,9 @@ export const tastePart = (
     ),
   );
 
+/** The heading over what the group of fresh agents came to. */
+export const CHECKERS = "Fresh agents";
+
 /** What each of the group of fresh agents came to, in the look's own `section`; null for a ticket that got one. */
 export const checkersPart = (
   { checkers }: TicketView,
@@ -162,7 +165,7 @@ export const checkersPart = (
 ): VNode | null =>
   checkers
     ? section(
-        "Fresh agents",
+        CHECKERS,
         h(
           "div",
           { class: "checkers", "data-testid": IDS.checkers },

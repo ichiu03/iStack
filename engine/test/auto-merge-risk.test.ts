@@ -381,19 +381,24 @@ describe("two open PRs that changed the same file", FLOW, () => {
     leftAlone();
   });
 
-  it("don't when the first was closed, or changed other files", async () => {
+  it("don't when the first was closed, or changed other files, but are checked on what main gained", async () => {
     expect(await look()).toMatch(/^PR #105 /);
     first.state = "CLOSED";
     m.github.view.isDraft = true;
     expect(await look()).toBe("it is a draft");
     m.github.view.isDraft = false;
     Object.assign(first, { state: "OPEN", files: ["other.md"] });
+    await commit("main", { "other.md": "other\n" });
     m.w.inStore((store) => {
       seedInReview(store, FAKE_REPO, m.w.dir, 4, "Merged");
       store.setState(FAKE_REPO, 4, "merged", m.now());
     });
+    expect(await look()).toBe(
+      "since it was checked, main gained changes to other.md, so iStack updates its branch and checks it again",
+    );
+    expect(updates).toHaveLength(1);
+    await m.w.review();
     expect(await look()).toBeNull();
-    expect(updates).toEqual([]);
     expect(m.state()).toBe("merged");
   });
 

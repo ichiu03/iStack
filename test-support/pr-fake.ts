@@ -149,7 +149,7 @@ const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][]
     /^compare\/\w+\.\.\.main$/,
     () => ({
       ...{ ahead_by: 0, behind_by: 0, total_commits: 0, commits: [] },
-      merge_base_commit: { sha: "b".repeat(40), commit: { tree: { sha: "c".repeat(40) } } },
+      merge_base_commit: { sha: "b".repeat(40) },
     }),
   ],
   [

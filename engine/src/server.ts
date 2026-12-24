@@ -18,6 +18,7 @@ import {
   type NamesSetting,
   REPORT_WINDOWS,
   type ReportWindow,
+  type Results,
   ROLES,
   ROUTES,
   type RoughView,
@@ -40,16 +41,19 @@ import {
   unapprove,
   undoSendBack,
 } from "./conductor/approval.ts";
+import { approvals } from "./conductor/approvals.ts";
 import { runView } from "./conductor/board.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { runDecisions } from "./conductor/decision-log.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
+import { readHistory } from "./conductor/history.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { liveReads } from "./conductor/live-reads.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
 import { readPage } from "./conductor/page.ts";
 import { plantedSetting } from "./conductor/planted.ts";
 import { noteHead } from "./conductor/pr-waits.ts";
+import { noteLooked } from "./conductor/review-minutes.ts";
 import { evidenceShown, settlePr } from "./conductor/reviews.ts";
 import { refreshWaiting, requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
@@ -61,7 +65,7 @@ import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
 import { ADAPTERS } from "./conductor/workers.ts";
 import type { Gh } from "./gh.ts";
 import { errorWords, inWords } from "./gh-words.ts";
-import { readLedger } from "./ledger/ledger.ts";
+import { type LedgerLine, readLedger } from "./ledger/ledger.ts";
 import { buildReport, results } from "./ledger/report.ts";
 import { cleanNames, faultOf } from "./names.ts";
 import type { Problems } from "./problems/problems.ts";
@@ -239,15 +243,38 @@ async function putAgent(
   send(res, 200, await agentSwitches(options));
 }
 
+/** The ledger's results, with what became of the changes the user approved. */
+async function withApprovals(
+  lines: LedgerLine[],
+  window: ReportWindow,
+  now: Date,
+  { ticketsFile, repo, dispatch }: EngineOptions,
+): Promise<Results> {
+  const store = openStore(ticketsFile);
+  try {
+    const { isolation: places, env } = dispatch?.runner.deps ?? {};
+    const history = async (since: Date) =>
+      places && env ? readHistory({ places, env, repo }, since) : null;
+    const all = await approvals({ store, repo, lines, history }, window, now);
+    return { ...results(lines, window, now), ...(all && { approvals: all }) };
+  } finally {
+    store.close();
+  }
+}
+
 /** A GET of what `read` makes of the ledger for its `?window=`. */
-function ledgerView(read: typeof buildReport | typeof results): Handler {
+function ledgerView(read: typeof buildReport | typeof withApprovals): Handler {
   return async (_req, res, options, url) => {
     const window = url.searchParams.get("window") as ReportWindow;
     if (!REPORT_WINDOWS.includes(window)) {
       return send(res, 400, { error: `window must be ${REPORT_WINDOWS.join(", ")}` });
     }
     // A malformed ledger throws, naming the line; route() answers 500 with that message.
-    send(res, 200, read(await readLedger(options.ledgerFile), window, new Date()));
+    send(
+      res,
+      200,
+      await read(await readLedger(options.ledgerFile), window, clock(options), options),
+    );
   };
 }
 
@@ -776,7 +803,7 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.names}`]: getNames,
   [`PUT ${ROUTES.names}`]: putNames,
   [`GET ${ROUTES.ledgerReport}`]: ledgerView(buildReport),
-  [`GET ${ROUTES.ledgerResults}`]: ledgerView(results),
+  [`GET ${ROUTES.ledgerResults}`]: ledgerView(withApprovals),
   [`POST ${ROUTES.conductorSync}`]: postSync,
   [`POST ${ROUTES.conductorRoute}`]: postRoute,
   [`POST ${ROUTES.conductorRequeue}`]: decision(async (store, key, { undo }) =>
@@ -802,6 +829,9 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorReviewAgain}`]: postReviewAgain,
   [`POST ${ROUTES.conductorResumeReviews}`]: postResumeReviews,
   [`POST ${ROUTES.conductorStop}`]: postStop,
+  [`POST ${ROUTES.conductorLooked}`]: decision(async (store, key, body, options) =>
+    noteLooked(store, key, body, clock(options)),
+  ),
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
   [`POST ${ROUTES.evidence}`]: postEvidence,
   [`GET ${ROUTES.drafts}`]: async (_req, res, { problems }) =>

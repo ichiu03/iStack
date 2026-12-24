@@ -3,12 +3,11 @@
 import { describe, expect, it } from "vitest";
 import { stillStands } from "../src/conductor/latest.ts";
 
-const commit = (sha: string, tree: string) => ({ sha, commit: { tree: { sha: tree } } });
 const HEAD = "head";
-/** What main has that the change lacks, by the tree of each commit, the newest last. */
-const gained = (...trees: string[]) => ({
-  ...{ behind_by: 1, total_commits: trees.length, merge_base_commit: commit("old", "tree-old") },
-  commits: trees.map((tree, i) => commit(`new-${i + 1}`, tree)),
+/** What main has that the change lacks: so many commits, the newest last, and how many GitHub says there are. */
+const gained = (commits: number, total_commits = commits) => ({
+  ...{ behind_by: 1, total_commits, merge_base_commit: { sha: "old" } },
+  commits: Array.from({ length: commits }, (_, i) => ({ sha: `new-${i + 1}` })),
   files: [] as object[],
 });
 
@@ -25,33 +24,36 @@ const asked = (
       if (answer) return JSON.stringify(answer);
       throw Object.assign(new Error("Command failed"), { stderr: "gh: Not Found (HTTP 404)" });
     },
-    { repo: "o/r", head: HEAD, base: "main", seen, last, files: [] },
+    {
+      repo: "o/r",
+      head: HEAD,
+      base: "main",
+      seen,
+      last,
+      files: [{ filename: "mine.ts", status: "modified" }],
+    },
   );
 
 describe("whether a verdict stands", () => {
   const now = (compared: object, last?: string, more = {}) =>
     asked({ "compare/head...main": compared, ...more }, [], last);
 
-  it("goes by git's name for all the files, not by GitHub's list, which may leave some out", async () => {
+  it("doesn't once main has a commit the change lacks, whatever GitHub lists of it", async () => {
+    const said = (moved: string | null, tip = "new-1") => ({
+      tip,
+      ahead: moved !== null,
+      dropped: null,
+      moved,
+    });
+    expect(await now(gained(0))).toEqual(said(null, "old"));
+    expect(await now(gained(2))).toEqual(
+      said("main gained commits that leave its files as they were", "new-2"),
+    );
+    expect(await now(gained(1, 251))).toMatchObject({ ahead: true, moved: expect.any(String) });
     const files = [{ filename: "a.ts" }];
-    expect(await now({ ...gained("tree-new"), files })).toEqual({
-      ...{ tip: "new-1", ahead: true, dropped: null, moved: "main gained changes to a.ts" },
-    });
-    expect(await now({ ...gained("tree-old", "tree-old"), files })).toEqual({
-      ...{ tip: "new-2", ahead: true, dropped: null, moved: null },
-    });
-  });
-
-  it("goes by every commit, as it may have been checked with one that was undone since", async () => {
-    expect(await now(gained("tree-new", "tree-old"))).toMatchObject({
-      moved: "main gained changes and took them back",
-    });
-  });
-
-  it("doesn't when GitHub lists only some of the commits", async () => {
-    const some = { ...gained("tree-old"), total_commits: 251 };
-    expect(await now(some)).toMatchObject({ moved: expect.any(String) });
-    expect(await now(some, "merged")).toMatchObject({ moved: expect.any(String) });
+    expect(await now({ ...gained(1), files })).toEqual(said("main gained changes to a.ts"));
+    files.push({ filename: "mine.ts" });
+    expect(await now({ ...gained(1), files })).toEqual(said("main gained changes to mine.ts too"));
   });
 
   it("goes by one answer, about a branch by its whole name", async () => {
@@ -59,7 +61,7 @@ describe("whether a verdict stands", () => {
     await stillStands(
       async ([, path = ""]) => {
         paths.push(path);
-        return JSON.stringify(gained("tree-old"));
+        return JSON.stringify(gained(1));
       },
       { repo: "o/r", head: HEAD, base: "next/v2", seen: [], files: [] },
     );
@@ -67,20 +69,18 @@ describe("whether a verdict stands", () => {
   });
 
   it("isn't known by an answer without iStack's last merge", async () => {
-    const without = gained("tree-old");
+    const without = gained(0);
     expect(await now(without, "merged")).toBeNull();
     expect(await now(without, "merged", { "compare/merged...old": { behind_by: 1 } })).toBeNull();
-    // It is one of them, or its branch had it already.
-    const stands = { moved: null };
-    expect(await now(without, "new-1")).toMatchObject(stands);
-    expect(await now(without, "old")).toMatchObject(stands);
+    // The change had it already.
+    expect(await now(without, "old")).toMatchObject({ moved: null });
     const had = { "compare/merged...old": { behind_by: 0 } };
-    expect(await now(without, "merged", had)).toMatchObject(stands);
+    expect(await now(without, "merged", had)).toMatchObject({ moved: null });
   });
 });
 
 describe("a commit main had when it was checked, which GitHub has thrown away since", () => {
-  const same = { "compare/head...main": gained() };
+  const same = { "compare/head...main": gained(0) };
 
   it("is gone from main, and no branch has it: what it was checked with isn't there any more", async () => {
     const at = { head: HEAD, tip: "gone" };
@@ -94,7 +94,7 @@ describe("a commit main had when it was checked, which GitHub has thrown away si
   });
 
   it("is no such answer when GitHub couldn't say: nothing is known then", async () => {
-    const failed = { ...same, "compare/gone...main": new Error("HTTP 502") };
+    const failed = { ...same, "compare/gone...old": new Error("HTTP 502") };
     await expect(asked(failed, [{ head: HEAD, tip: "gone" }])).rejects.toThrow("502");
   });
 });

@@ -1754,6 +1754,13 @@
   color: #d5dedb;
   font-weight: 400;
 }
+[data-look="kitchen"] .k-approvals {
+  padding: 14px 0;
+  border-top: 2px solid #5d6f69;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 25px;
+}
 [data-look="kitchen"] .k-board-note {
   margin: 28px 0;
   font-size: 22px;

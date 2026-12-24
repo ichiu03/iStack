@@ -46,6 +46,9 @@ export const FOR_LABEL = "so it waits for your tests-approved label";
 /** Why a PR waits for the label when all that is known is that the guard asks for it. */
 export const LABEL_WHY = `the test-change guard asks for your yes, ${FOR_LABEL}`;
 
+/** Who makes the commits that GitHub makes itself. */
+const GITHUB = "web-flow";
+
 /** A PR's newest commit, and the branch it goes into. */
 export interface Head {
   headRefOid: string;
@@ -106,8 +109,8 @@ export function alwaysAsks(store: TicketStore, asked: Asked): AlwaysAsks {
   return { why: label ? label_why : final, label, label_why, one_way, final };
 }
 
-/** Whether a PR's newest commit is GitHub's update of its branch on top of one of `before`: a merge of the
- * base branch into it, not of anything else that the user has. */
+/** Whether a PR's newest commit is GitHub's update of its branch on top of one of `before`: a merge that GitHub
+ * made, not the user, of the base branch into it, not of anything else that they have. */
 export async function isUpdate(
   gh: Gh,
   repo: string,
@@ -115,9 +118,19 @@ export async function isUpdate(
   before: string[],
 ) {
   const ask = async (path: string) => JSON.parse(await gh(["api", `repos/${repo}/${path}`]));
-  const { parents } = (await ask(`commits/${headRefOid}`)) as { parents: { sha: string }[] };
+  const { parents, committer } = (await ask(`commits/${headRefOid}`)) as {
+    parents: { sha: string }[];
+    committer: { login: string } | null;
+  };
   const [first, second] = parents;
-  if (parents.length !== 2 || !first || !second || !before.includes(first.sha)) return false;
+  if (
+    committer?.login !== GITHUB ||
+    parents.length !== 2 ||
+    !first ||
+    !second ||
+    !before.includes(first.sha)
+  )
+    return false;
   const path = `compare/${second.sha}...${encodeURIComponent(baseRefName)}`;
   return ((await ask(path)) as { behind_by: number }).behind_by === 0;
 }

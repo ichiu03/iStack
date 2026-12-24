@@ -31,6 +31,7 @@ export const MERGE_FACTS_TABLE = `CREATE TABLE IF NOT EXISTS merge_facts (
     held INTEGER NOT NULL,
     ready INTEGER NOT NULL,
     ended_at TEXT,
+    merged TEXT,
     PRIMARY KEY (repo, pr)
   ) STRICT`;
 
@@ -76,13 +77,16 @@ export interface MergeStore {
    * clock that was set back since, and says nothing.
    */
   mergingSince(repo: string, pr: number, at: string, now: string): boolean;
-  /** The commit iStack merged last, by when an engine saw that it had, from `at` to `now`; or null. */
+  /** The commit GitHub merged last of those iStack asked for, by when an engine saw it, from `at` to `now`; or null. */
   lastMerged(repo: string, at: string, now: string): string | null;
   /** Writes a PR's row, over the one it had. Callers decide in a transaction. */
   putMerge(row: MergeRow): void;
   dropMerge(repo: string, pr: number): void;
-  /** Notes when an engine saw what became of a merge GitHub was asked for (ISO). It outlives the row. */
-  endMerge(repo: string, pr: number, at: string): void;
+  /**
+   * Notes when an engine saw what became of a merge GitHub was asked for (ISO), and the commit it merged,
+   * whoever that is taken for; null for none. It outlives the row.
+   */
+  endMerge(repo: string, pr: number, at: string, merged: string | null): void;
 }
 
 const asMerge = (row: unknown): MergeRow => {
@@ -109,7 +113,7 @@ export function mergeStore(db: DatabaseSync): MergeStore {
       UNION ALL SELECT 1 FROM merge_facts WHERE repo = :repo AND pr <> :pr AND ended_at BETWEEN :at AND :now`,
   );
   const last = db.prepare(
-    `SELECT head FROM merges JOIN merge_facts USING (repo, pr) WHERE repo = :repo AND state = 'merged'
+    `SELECT merged FROM merge_facts WHERE repo = :repo AND merged IS NOT NULL
       AND ended_at BETWEEN :at AND :now ORDER BY ended_at DESC LIMIT 1`,
   );
   const put = db.prepare(
@@ -121,8 +125,8 @@ export function mergeStore(db: DatabaseSync): MergeStore {
       ON CONFLICT DO UPDATE SET held = :held, ready = :ready`,
   );
   const end = db.prepare(
-    `INSERT INTO merge_facts (repo, pr, held, ready, ended_at) VALUES (:repo, :pr, 0, 0, :at)
-      ON CONFLICT DO UPDATE SET ended_at = :at`,
+    `INSERT INTO merge_facts (repo, pr, held, ready, ended_at, merged) VALUES (:repo, :pr, 0, 0, :at, :merged)
+      ON CONFLICT DO UPDATE SET ended_at = :at, merged = :merged`,
   );
   const drop = db.prepare("DELETE FROM merges WHERE repo = :repo AND pr = :pr");
   return {
@@ -133,13 +137,13 @@ export function mergeStore(db: DatabaseSync): MergeStore {
     openMerges: (repo) => open.all({ repo }).map(asMerge),
     mergingSince: (repo, pr, at, now) => since.get({ repo, pr, at, now }) !== undefined,
     lastMerged: (repo, at, now) =>
-      (last.get({ repo, at, now })?.head as string | undefined) ?? null,
+      (last.get({ repo, at, now })?.merged as string | undefined) ?? null,
     readyMerges: (repo) => ready.all({ repo }).map(asMerge),
     putMerge({ proof, held = false, ready = false, ...row }) {
       put.run({ ...row, proof: proof && JSON.stringify(proof) });
       facts.run({ repo: row.repo, pr: row.pr, held: Number(held), ready: Number(ready) });
     },
     dropMerge: (repo, pr) => drop.run({ repo, pr }),
-    endMerge: (repo, pr, at) => end.run({ repo, pr, at }),
+    endMerge: (repo, pr, at, merged) => end.run({ repo, pr, at, merged }),
   };
 }

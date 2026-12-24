@@ -80,7 +80,10 @@ process calls the engine.
   of it), `plan.ts`, `plan-rows.ts` and `brief-plan.ts` (a high-risk ticket's plan: its rules, its table
   and its brief), `taste.ts` and `taste-rows.ts` (questions of taste), `agent-words.ts` (what an agent
   wrote, as the user may read it), `planted.ts` (`Plants`: the final check tested with a change that is
-  wrong on purpose), `planted-rows.ts` (its `planted_checks` table), `cli.ts` (`pnpm conductor
+  wrong on purpose), `planted-rows.ts` (its `planted_checks` table), `look-rows.ts` (how long the user
+  looked at a finished ticket: the `looks` table), `review-minutes.ts` (`ReviewMinutes`: puts that in the
+  ledger), `approvals.ts` (which of the changes they approved went wrong later), `history.ts` (whose
+  lines each commit changed), `risky.ts` (what makes a merge risky, in words), `cli.ts` (`pnpm conductor
   sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
   brief and the reviewer's system prompt carry, as neither has the `Skill` tool.
@@ -205,7 +208,7 @@ process calls the engine.
 - `.claude/skills/verify-istack/`: runs the real app on the tests' fakes and drives it by command, for
   agents and QA passes. `features/` maps what a user can do; each run's evidence is in `.verify/`
   (not committed). `prove.ts` does all of it in one command, for a run's own proof. Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
-- `.github/`: `workflows/` (`ci.yml`: `code`, then the window tests shared by three machines, then the
+- `.github/`: `workflows/` (`ci.yml`: `code` for lint and duplicates; `units` and `windows`, the unit and the window tests, each shared by three machines; then the
   required `check`, which passes only if all of them did and joins Playwright's output into the one
   `e2e-results` artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
   test-change guard; `new-tests.yml`, the new-tests check; `shown.yml`, the app opened in an agent's run),
@@ -310,6 +313,8 @@ process calls the engine.
   - A ticket that is ready or shipped also has "See it for yourself" (`core-see.ts`, drawn for every
     look by `looks/see-parts.ts`) and, under each done item, how it was checked and what came out:
     "Trying a pull request" below.
+  - A finished ticket that waits for a yes is read from top to bottom, in one order in every look, and its
+    page is timed: "Review time and approvals" below.
   - The look: `GET`/`PUT /settings/look`.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
@@ -346,7 +351,8 @@ process calls the engine.
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/` and, in
-  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `clashes.ts`, `latest.ts`, `turns.ts`, `undo.ts`, `undo-git.ts`,
+  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `clashes.ts`, `latest.ts`, `turns.ts`, `merge-rows.ts`,
+  `retest-rows.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
   `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `proof-desk.ts`, `claude-worker.ts`, `secrets.ts`,
@@ -539,7 +545,7 @@ process calls the engine.
     the criterion numbers they start with ("C2, C3: …"; later mentions don't count), else by
     order, if there are as many as the criteria. A row's proof: a named test file at the head
     whose CI step passed (`pnpm test` for `*.test.ts` and `test-*.sh`, `pnpm e2e` for
-    `*.spec.ts`, which is `check`'s step for every part; job-level until plan phase 4), a code span naming a CI job or step that passed,
+    `*.spec.ts`, each of which is `check`'s step for every part; job-level until plan phase 4), a code span naming a CI job or step that passed,
     or a screenshot in CI's `e2e-results` (downloaded with `gh run download` only then). Every
     named proof must check out. Words of doubt anywhere in a row (`doubt`: inconclusive,
     unproven, couldn't prove, not tested, a result of fail) keep its criterion from being proven, and
@@ -891,7 +897,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
     `output`, `cache_read`, `cache_write_5m`, `cache_write_1h`), `usd`, `started_at`, `ended_at`,
     `wall_clock_s`, `outcome` (`merged`, `closed`, `open`, `reverted`, or `failed` for a run
     with no PR), `review_minutes` (or
-    null), `sessions` (transcript session ids).
+    null; "Review time and approvals" below), `sessions` (transcript session ids).
   - `outcome`: `recorded_at`, `pr`, `outcome`. A later fact, such as a revert.
 - Folding: the latest attempt line per PR, with its outcome set by the latest line about that PR.
   Rows with no PR are never merged: each is its own attempt.
@@ -2289,23 +2295,23 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   the reviewed head) while merging by itself is on; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
   label the PR needs.
-- **Checked against the newest code**: when the default branch has a commit that the PR's head lacks, the PR is
-  brought up to date and checked again. Its pass stands only when there is none, or when each of them has the
-  very files of the merge base. So a change and its revert count too: CI may have passed the PR with both.
+- **Checked against the newest code**: when the default branch has a commit that the PR's head lacks, whatever is
+  in it, the PR is brought up to date and checked again. Its pass stands only when there is none. So a change and
+  its revert count, as CI may have passed the PR with the first alone, and so does an empty commit.
   - It costs about one more check for each finished change, as every merge makes the others' checks old.
   - `stillStands` (`conductor/latest.ts`) is the one place that says so. It asks GitHub last of all before a
-    merge, as the user merges by hand too, and goes by git's own name for all the files of each commit (its
-    tree); GitHub's list of files is for the words only. All of it is from one answer, as a second one may be
-    older. When that lists only some of the commits, the branch moved.
-  - GitHub may answer as it did before iStack's last merge. So for 10 minutes after one (`lastMerged`) an answer
-    without it says nothing, and the PR is looked at again in a minute. Later the branch was taken back.
-  - A branch whose rules ask for its newest commit (`BEHIND`) gets it so too, whatever that changes.
+    merge, as the user merges by hand too. What the branch has is from one answer, as a second one may be older;
+    all else is asked by commit. GitHub's list of files is for the words only.
+  - GitHub may answer as it did before the last merge iStack asked for. So for 10 minutes after that was seen
+    (`lastMerged`, whoever the merge is credited to) an answer that says the PR lacks nothing, but doesn't have
+    it, isn't taken, and the PR is looked at again in a minute. Later the branch was taken back.
   - To check it again iStack asks GitHub to update the branch (`update-branch`, only at the head it looked at,
     under the settings lock like a merge). The new head drops the review, so CI, the review and the done check
     all have to pass again on both changes before it merges. A check that fails goes to the ticket's own agent
     as any does, on a branch that has the newest code. One whose newest commit isn't iStack's
-    (`isOwnCommit`) is the user's to update: they pushed to it. An update is told from a merge of theirs by its
-    parents: iStack's commit, and one that the default branch has.
+    (`isOwnCommit`) is the user's to update: they pushed to it. An update is told from a merge of theirs
+    (`isUpdate`): GitHub made it, of iStack's commit and one that the default branch has. One they made in
+    GitHub's own conflict editor looks the same.
   - A PR isn't updated while anything else holds it: the label, a yes, a draft, a clash, a conflict, a check that
     isn't done, proof that is missing, or a check that is switched off. A label
     stays after the update, unless that touched a protected file the PR changes too (`touchedChanges`).
@@ -2335,7 +2341,7 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
     when any other PR's merge was asked for since this one was compared, is still unanswered, or was seen to be
     answered since (`mergingSince`, `merge_facts.ended_at`), whichever engine asked, and keeps that as why; and no PR
     is looked at while GitHub hasn't said what became of one. A time later than now is from a clock that was set
-    back since, and holds nothing up.
+    back since, and holds nothing up; when it was set back since the look itself, the PR is looked at again.
 - As what iStack merges now has the very files that passed on its PR, a check that then fails on the default
   branch is one that changed its mind ("When main breaks": nobody is blamed), unless something came in
   between the last look and the merge.
@@ -2577,6 +2583,52 @@ Tickets forming, from your calls and your agents. A look only places and draws t
   in `core-focus.ts`; it stays as it is while the user is in it).
 - **Large text.** The looks are laid out for 1100 by 720, in `var(--vh)` and `var(--vw)`, never `vh` and
   `vw`. With the text zoomed fewer pixels than that fit, and the page scrolls (`base.css`).
+
+## Review time and approvals
+What the user reads before their yes, how long they look at it, and what became of what they approved. It
+measures iStack, not them, so no page shows the time while it is read.
+
+- **One read.** A finished ticket that waits for the user, or for iStack to merge it, has its page in this
+  order in every look (`readingOrder`, `looks/review-parts.ts`): why it needs the user (`because`: what the
+  done check flags and why iStack didn't merge it), in sight without a scroll, what was done, how to try it, the
+  definition of done with how iStack checked each line, what a group of fresh agents came to (`checkers`), the
+  risky parts, then the rest, with the advice and the buttons under it all and never scrolled away. A part's
+  key in `FIRST` there puts it among the first in every look. Any other ticket keeps its own order
+  (`TicketView.review` is null).
+- **The risky parts** are the rest, and don't repeat that: what can't be undone, the risk (`risky` on a
+  waiting entry, `conductor/risky.ts`), the existing tests its ticket says it changes, and what the
+  test-change guard asks about, line by line ("Changed tests and checks" above). While GitHub hasn't been
+  read, it says that there may be more.
+- **The timer** (`core-looking.ts`). A visit starts when the page comes up with the window in front
+  (`app/src/present.ts`: focused, shown, screen not locked) and no panel over it. It counts up to the user's last
+  touch of the window: a pointer that moves, a scroll, a key, a press. More than two minutes without one, or a
+  computer that slept, doesn't count. Leaving ends the visit; coming back is another.
+- The window tells the engine each second how long the visit is by now (`POST conductorLooked`), and the
+  store keeps the longest it was told (`looks`), so a retry or a restart changes nothing. Up to a second is
+  lost when the app is killed.
+- Once the user has answered (the PR merged, was closed, or gave way to another), `ReviewMinutes` adds the
+  PR's visits up and writes its attempt's line once more, with `review_minutes`. Minutes that are there stay:
+  `pnpm ledger record --review-minutes` wins.
+- **Approved** is a ticket that merged on the user's word: iStack made no merge of it, or made it after they
+  looked at a page that waited for their label. It goes by ticket: every visit since the ticket's last yes
+  counts, on whichever PR.
+- **Undone**: the ledger or the watch of main says so, or a commit titled Revert names it, its commit or
+  changed its lines.
+- **Fixed**, within 30 days: a new ticket names it or its PR, or a fix does or changed its lines. A fix is a
+  `bugfix` ticket's PR, or a commit whose title starts with "fix", "hotfix" or "revert". Any later change to
+  the same lines would be too much: in this repo, that is 59 of 74 merged PRs, as later work builds on
+  earlier.
+- `history.ts` reads the default branch from the engine's mirror (`git log -p` along the first parents) and
+  keeps who last wrote each line. It never fetches. Without it, the count is of what the store and the
+  ledger know, and the results say so.
+- The results have both numbers in one line, for the window of time asked for (`Results.approvals`), in place
+  of the ledger's bare minutes; with no approval in it, those stay.
+- **What it misses.** Time: reading the PR on GitHub, and what is read after the last touch; a yes given
+  without opening the page has no time. The count: a fix that isn't called one and names nothing; what the
+  mirror hasn't fetched since the last run; a PR whose commit doesn't carry its number (a rebase merge);
+  a change to files other than those it touched; anything after 30 days. A label given without ever opening
+  the ticket isn't counted as an approval. And it counts too much when a new ticket names an old one only to
+  build on it.
 
 ## Catch-up report
 - It opens with what waits on the user, most urgent first (`byUrgency`): a broken main, then paused

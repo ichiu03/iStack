@@ -98,6 +98,8 @@ export class ReviewGithub {
   afterView: () => Promise<unknown> = async () => {};
   readonly #runs: Gh;
   #head = "";
+  /** Where `main` was as the PR was first asked for. */
+  #opened = "";
 
   constructor(origin: string, prsFile: string, ticket = TICKET) {
     this.origin = origin;
@@ -123,8 +125,8 @@ export class ReviewGithub {
   }
 
   /** Commits a tree on `parents`, as someone does on GitHub: a branch's new head. */
-  #commit(branch: string, title: string, tree: string, ...parents: string[]): void {
-    const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+  #commit(branch: string, title: string, tree: string, parents: string[], by = "t"): void {
+    const who = ["-c", `user.name=${by}`, "-c", "user.email=t@example.com"];
     const from = parents.flatMap((one) => ["-p", one]);
     const made = this.git(...who, "commit-tree", tree, "-m", title, ...from);
     this.git("update-ref", `refs/heads/${branch}`, made);
@@ -133,12 +135,12 @@ export class ReviewGithub {
   /** `main` gains `files` (null for one it loses), as when someone merges them. */
   gain(files: Record<string, string | null>): void {
     const tree = this.#with("main", files);
-    this.#commit("main", "What someone merged", tree, this.git("rev-parse", "main"));
+    this.#commit("main", "What someone merged", tree, [this.git("rev-parse", "main")]);
   }
 
   /** The PR's branch gains `files`, as when someone pushes them. */
   commit(files: Record<string, string | null>): void {
-    this.#commit(this.#branch, "a change", this.#with(this.head, files), this.head);
+    this.#commit(this.#branch, "a change", this.#with(this.head, files), [this.head]);
   }
 
   /** The tree of `of` with `files` in it (null for one it loses). */
@@ -160,7 +162,7 @@ export class ReviewGithub {
     if (Object.keys(files).length) this.gain(files);
     const [ours, main] = [this.head, this.git("rev-parse", "main")];
     const tree = this.git("merge-tree", "--write-tree", ours, main);
-    this.#commit(this.#branch, "Merge branch 'main'", tree, ours, main);
+    this.#commit(this.#branch, "Merge branch 'main'", tree, [ours, main], "web-flow");
     return this.head;
   }
 
@@ -209,12 +211,13 @@ export class ReviewGithub {
   };
 
   #view() {
+    this.#opened ||= this.git("rev-parse", "refs/heads/main");
     const [owner, name] = FAKE_REPO.split("/");
     const repository = { name, owner: { login: owner } };
     return {
       ...{ number: this.#pr, headRefOid: this.head, baseRefName: "main", ...this.pr },
-      // As on GitHub: not where `main` is now, but where it was last brought into the branch.
-      baseRefOid: this.git("merge-base", this.head, "refs/heads/main"),
+      // As on GitHub: where `main` was as the PR was opened, not where it is now.
+      baseRefOid: this.#opened,
       labels: this.labels.map(({ name }) => ({ name })),
       closingIssuesReferences: [...this.pr.body.matchAll(/Closes #(\d+)/g)].map(([, n]) => ({
         number: Number(n),
@@ -265,8 +268,8 @@ export class ReviewGithub {
   /** A commit as GitHub shows it; a 404 for one it hasn't got. */
   #commitOf(ref: string) {
     try {
-      const [sha, tree] = this.git("rev-parse", `${ref}^{commit}`, `${ref}^{tree}`).split("\n");
-      return { sha, commit: { tree: { sha: tree } } };
+      const [sha, login] = this.git("log", "-1", "--format=%H%n%cn", ref).split("\n");
+      return { sha, committer: { login } };
     } catch {
       throw new Error("gh: Not Found (HTTP 404)");
     }
