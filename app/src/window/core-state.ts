@@ -6,6 +6,7 @@ import type {
   BoardTicket,
   CatchUp,
   EvidencePage,
+  Leftovers,
   Look,
   NamesSetting,
   ReportWindow,
@@ -52,6 +53,17 @@ export interface ReportState {
   left: number | null;
 }
 
+/** What iStack left on this Mac (core-leftovers.ts). */
+export interface LeftoversState {
+  /** As the engine last listed it; null until the user asks. */
+  found: Leftovers | null;
+  doing: "looking" | "cleaning" | null;
+  error: string | null;
+  said: string | null;
+  /** The ids the user said yes to, of those that aren't clean. */
+  ticked: Set<string>;
+}
+
 export interface State {
   look: Look;
   /** Null when all is well; else what is wrong, or that it is still connecting. */
@@ -82,6 +94,7 @@ export interface State {
   agents: NamedSwitch[];
   autoMerge: AutoMergeSetting | null;
   report: ReportState;
+  leftovers: LeftoversState;
   /** The names agents go by, once read; what the user is typing beside them, and what went wrong. */
   names: NamesSetting | null;
   nameText: string;
@@ -109,6 +122,7 @@ export const firstState = (): State => ({
   ...{ autoMerge: null, names: null, nameText: "", namesError: null },
   sync: { at: null, running: false, error: null },
   report: { last: null, read: false, making: false, error: null, left: null },
+  leftovers: { found: null, doing: null, error: null, said: null, ticked: new Set() },
   ...{ log: "Loading…", noAlfred: null },
 });
 

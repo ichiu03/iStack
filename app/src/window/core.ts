@@ -18,6 +18,7 @@ import {
   type Shortcut,
   toTop,
 } from "./core-focus.ts";
+import { leftoversPart } from "./core-leftovers.ts";
 import { plainLog } from "./core-names.ts";
 import { reportPart } from "./core-report.ts";
 import { stand } from "./core-stand.ts";
@@ -607,6 +608,18 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     save: (list, keep) => save(() => bridge.setNames(list), keep, "namesError"),
   });
 
+  const leftovers = leftoversPart({ state, bridge, changed: () => draw() });
+
+  /** The user's word on a copy of the ticket on show, as that says it is. */
+  function copy(attempt: number, choice: "keep" | "delete") {
+    const ticket = selectedTicket(state);
+    const asked = ticket?.copies?.find((one) => one.attempt === attempt && !one.going);
+    if (!ticket || !asked || Date.now() - swapped < UNREAD_MS) return;
+    turnedTo(idOf(ticket));
+    const answer = { attempt, holds: asked.holds, choice };
+    return write(ticket, `${choice} the copy of`, () => bridge.answerCopy(ticket, answer));
+  }
+
   function resumeReviews(): Promise<void> {
     state.failed = null;
     draw();
@@ -673,7 +686,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
-    ...names,
+    ...{ ...names, ...leftovers },
+    copy: ({ attempt, choice }) => copy(attempt, choice),
     // What GitHub said may be longer than the line it replaces, and end out of view.
     syncNow: () => sync().then(() => reveal(`:has(> ${byTestId(IDS.sync)})`)),
     makeReport: report.make,
@@ -735,7 +749,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** A button may swap for another under the pointer, so a double-click must not press both. */
   function dropSecondClick(event: Event): void {
     const again = (event as MouseEvent).detail > 1;
-    const pressed = `${byTestId(IDS.action)}, ${byTestId(IDS.noticeAction)}`;
+    const buttons = [IDS.action, IDS.noticeAction, IDS.copyChoice, IDS.cleanLeftovers];
+    const pressed = buttons.map((id) => byTestId(id)).join(", ");
     if (again && (event.target as Element).closest(pressed)) event.stopPropagation();
   }
 

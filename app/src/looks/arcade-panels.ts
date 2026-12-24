@@ -18,6 +18,7 @@ import {
 } from "../window/view.ts";
 import { changing, checklist, field, filedNews, withTickets } from "./alfred-parts.ts";
 import { alfredFace, box, icon } from "./arcade-art.ts";
+import { leftovers } from "./leftover-parts.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
 
@@ -205,6 +206,7 @@ function settings(view: SettingsView, act: Act): VNode {
           view.syncing ? "Checking GitHub…" : "Check GitHub now",
         ),
       ),
+      leftovers(view.leftovers, act, { button: "arc-button arc-small", error: "arc-error" }),
       crew(view.names, act), // last: it grows with the list
     ),
   );

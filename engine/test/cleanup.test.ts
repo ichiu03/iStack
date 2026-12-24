@@ -187,6 +187,8 @@ describe("a copy that holds something nowhere else", RUNS, () => {
     await look();
     expect(w.kept()).toEqual([{ ...one, choice: "keep" }]);
     await rm(join(w.copyOf(), "more.txt"));
+    x.read((store) => store.askAboutCopy({ ...KEY, attempt: 1 }, "2 commits")); // as they answered
+    expect(w.kept()).toEqual([{ ...one, choice: "keep" }]);
     onGithub();
     await newCleanups().look();
     expect(existsSync(w.copyOf())).toBe(true); // also once it holds nothing

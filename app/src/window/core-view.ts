@@ -8,6 +8,7 @@ import type {
 } from "../../../engine/src/api.ts";
 import type { AlfredPart } from "./alfred.ts";
 import { finished } from "./core-finished.ts";
+import { asksOfCopy, leftView } from "./core-leftovers.ts";
 import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { hasNews, reportPanelView } from "./core-report-view.ts";
@@ -61,8 +62,9 @@ function groups(state: State, now: number): Group[] {
       .filter((one) => one.category === category)
       .map((one): Card => {
         const { line, tag, tone } = stand(one, state, now);
+        const mark = tag ?? (asksOfCopy(one) ? "Unsaved work" : null);
         const names = { id: idOf(one), number: `#${one.number}`, title: one.title };
-        return { ...names, selected: one === on, line, tag, tone, agent: atWork(one) };
+        return { ...names, selected: one === on, line, tag: mark, tone, agent: atWork(one) };
       });
     const count = category === "shipped" ? (state.board?.shipped ?? 0) : cards.length;
     return { category, label: LABELS[category], count, cards };
@@ -129,6 +131,7 @@ function ticketView(ticket: BoardTicket, state: State, now: number): TicketView 
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     ...{ spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
+    ...leftView(ticket),
   };
 }
 

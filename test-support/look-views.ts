@@ -93,6 +93,49 @@ const stopped: TicketView = {
   ],
 };
 
+const HOLDS = "1 commit and 3 changed or new files (a.ts, src/b.ts, notes.md)";
+const KEEP_OR_DELETE = [
+  { choice: "keep" as const, label: "Keep it" },
+  { choice: "delete" as const, label: "Delete it" },
+];
+/** Merged, with copies on the Mac that hold work which is nowhere else. */
+const unsaved: TicketView = {
+  ...{ ...ready, id: "octo/demo#3", number: "#3", title: LONG, done: [], actions: [] },
+  ...{ category: "shipped", where: "Shipped" },
+  copies: [
+    {
+      ...{ attempt: 1, path: `/Users/someone/.istack/work/octo/demo/${"x".repeat(60)}/issue-3-1` },
+      text: `Not all of this ticket's work on your Mac is on GitHub: its copy holds ${HOLDS}.`,
+      buttons: KEEP_OR_DELETE,
+    },
+    {
+      ...{ attempt: 2, path: "/Users/someone/.istack/work/octo/demo/issue-3-2", buttons: [] },
+      text: "You gave up the copy that try 2 worked in. It is deleted in a moment.",
+    },
+  ],
+  notDeleted: "iStack couldn't delete all it made for this ticket on your Mac: no permission.",
+};
+
+const NO_LEFTOVERS: View["settings"]["leftovers"] = {
+  ...{ busy: null, said: null, error: null, summary: null, items: [], simulators: [] },
+  ...{ findLabel: "Clean up old leftovers", cleanLabel: null },
+};
+const leftover = (id: string, tick: boolean | null, note: string | null = null) => ({
+  ...{ id, tick, note, text: "Ticket #7, try 1: its copy of the project", size: "1.2 GB" },
+  path: `/Users/someone/.istack/work/octo/demo/${"x".repeat(60)}/${id}`,
+});
+const LEFTOVERS: View["settings"]["leftovers"] = {
+  ...{ ...NO_LEFTOVERS, said: "Deleted 2, which freed 3.0 GB.", findLabel: "Look again" },
+  summary: "4 leftovers, 4.8 GB. 40.2 GB free on this Mac.",
+  error: "Couldn't delete 1: couldn't delete /Users/someone/x: Permission denied",
+  items: [
+    leftover("clean", null),
+    leftover("unticked", false, `Not on GitHub: ${HOLDS}. It stays unless you tick it.`),
+    leftover("ticked", true, "iStack couldn't check what is in it. It stays unless you tick it."),
+  ],
+  ...{ simulators: ["iPhone 17, iOS 26.1: 3.0 GB"], cleanLabel: "Delete 2, 2.4 GB" },
+};
+
 const undo: TicketView = {
   ...{ ...working, id: waiting.id, number: waiting.number, title: waiting.title },
   ...{ latest: null, note: "Approved. Work starts in 6 seconds.", agents: [] },
@@ -184,6 +227,7 @@ function view(look: Look, more: Partial<View> = {}, cards = CARDS): View {
         { id: "codex", label: "Codex", hint: "Not connected yet", on: false, disabled: true },
       ],
       names: { list: NAMES, starting: true, text: "", canAdd: false, error: null },
+      leftovers: NO_LEFTOVERS,
       ...{ synced: "Checked GitHub 2 minutes ago", syncing: false, error: null },
     },
     report: { label: MISSED, isNew: false, waiting: null, error: null, report: null },
@@ -370,6 +414,10 @@ export function lookViews(look: Look): Record<string, View> {
     }),
     results: view(look, { panel: "results" }),
     settings: view(look, { panel: "settings" }),
+    unsaved: view(look, { ticket: unsaved }),
+    leftovers: view(look, {
+      ...{ panel: "settings", settings: { ...plain.settings, leftovers: LEFTOVERS } },
+    }),
     mergesHeld: view(look, {
       panel: "settings",
       settings: {

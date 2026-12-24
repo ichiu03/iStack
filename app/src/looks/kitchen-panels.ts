@@ -17,6 +17,7 @@ import {
 } from "../window/view.ts";
 import { changing, checklist, field, filedNews, withTickets } from "./alfred-parts.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
+import { leftovers } from "./leftover-parts.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
 
@@ -252,6 +253,7 @@ function drawSettings(settings: SettingsView, act: Act): Child {
         ...{ class: "k-soft", disabled: syncing },
       }),
     ),
+    leftovers(settings.leftovers, act, { button: "k-soft", error: "k-error" }),
     drawStaff(names, act), // last: it grows with the list
   );
 }

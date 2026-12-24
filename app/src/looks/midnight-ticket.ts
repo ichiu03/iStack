@@ -8,6 +8,7 @@ import {
   type TicketView,
   type WhyView,
 } from "../window/view.ts";
+import { copyNotes } from "./leftover-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 
@@ -167,6 +168,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       "div",
       { class: "scroll" },
       ...top(ticket, act),
+      copyNotes(ticket, act, { note: "because", button: "soft small" }),
       written("What was done", IDS.finished, ticket.finished ?? null),
       ticket.goal !== null &&
         part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),

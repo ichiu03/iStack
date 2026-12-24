@@ -19,6 +19,7 @@ import {
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { groupHeading } from "./group-parts.ts";
+import { copyNotes } from "./leftover-parts.ts";
 import { repoName } from "./repo-name.ts";
 
 export const arcade: LookModule = {
@@ -292,6 +293,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
           h("p", { "data-testid": IDS.because }, ticket.because),
           ticket.hasLog && fullLog(act),
         ),
+      copyNotes(ticket, act, { note: "arc-because", button: "arc-button arc-small" }),
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
       sections(ticket),
       ticket.model || ticket.why ? footer(ticket, act) : null,

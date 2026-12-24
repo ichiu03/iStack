@@ -6,9 +6,11 @@ import type {
   AutoMergeSetting,
   Board,
   CatchUpAnswer,
+  CleanedLeftovers,
   DailyLimitSetting,
   Effort,
   EvidencePage,
+  Leftovers,
   Look,
   LookSetting,
   NamesSetting,
@@ -74,6 +76,15 @@ export interface IstackBridge extends AlfredBridge {
   dispatch(key: TicketKey): Promise<void>;
   /** Stops the run going on a ticket; answers once that has ended, which can take a while. */
   stop(key: TicketKey): Promise<RoutedTicket>;
+  /** The user's word on a copy that holds work which is nowhere else, `holds` as the board said it. */
+  answerCopy(
+    key: TicketKey,
+    answer: { attempt: number; holds: string; choice: "keep" | "delete" },
+  ): Promise<RoutedTicket>;
+  /** What iStack left on this Mac, which can take a while to find. */
+  leftovers(): Promise<Leftovers>;
+  /** Deletes of what the user was `shown`, by id, what is clean, and what isn't only with a `yes`. */
+  cleanLeftovers(ids: { shown: string[]; yes: string[] }): Promise<CleanedLeftovers>;
   /** Ends a pause of automatic reviews. */
   resumeReviews(): Promise<ReviewsState>;
   /** The done check on PR `pr` of the engine's repo. */
@@ -113,6 +124,8 @@ export type Channel =
   | "conductor:resume"
   | "conductor:log"
   | "evidence:get"
+  | "leftovers:get"
+  | "leftovers:clean"
   | "alfred:get"
   | "alfred:write"
   | "alfred:dictate"

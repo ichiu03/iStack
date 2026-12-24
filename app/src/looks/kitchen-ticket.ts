@@ -11,6 +11,7 @@ import {
   type WhyView,
 } from "../window/view.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
+import { copyNotes } from "./leftover-parts.ts";
 
 export function drawTicket({ ticket, status }: View, act: Act): VNode {
   if (!ticket) {
@@ -75,6 +76,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
         h("p", { "data-testid": IDS.because }, because),
         ticket.hasLog && openLog(act),
       ),
+    copyNotes(ticket, act, { note: "k-because", button: "k-soft" }),
     ticket.finished &&
       part("What was done", h("p", { "data-testid": IDS.finished }, ticket.finished)),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),

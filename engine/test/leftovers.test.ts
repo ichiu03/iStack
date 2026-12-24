@@ -96,16 +96,13 @@ describe("looking for leftovers", RUNS, () => {
     await old(join(w.temp, "my-folder"));
     await old(join(w.temp, "istack-try-page-abc123")); // the user was told that it stays
     await old(join(w.temp, "istack-review-abc123"), 0); // a review going on now
-    await old(join(w.temp, "ist-0123abcd"), 0); // maybe another iStack's agent
     await old(w.copyOf(9), 0); // a run this store doesn't know, maybe another's
     expect(names(await find())).toEqual([]);
     await old(join(w.temp, "istack-review-abc123"));
-    await old(join(w.temp, "ist-0123abcd"));
     await old(w.copyOf(9));
     expect(names(await find())).toEqual(
       expect.arrayContaining([
         ["A review: temp files", "clean", null],
-        ["An agent: temp files", "clean", null],
         [
           COPY.replace("try 1", "try 9"),
           "unsaved",

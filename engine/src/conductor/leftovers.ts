@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdir, stat, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { Attempt, CleanedLeftovers, LeftoverItem, Leftovers, Simulator } from "../api.ts";
 import { plain } from "../review/plain.ts";
@@ -24,8 +24,6 @@ export interface LeftoversDeps {
   runner: Runner;
   /** The system's temp folder, unless a test says. */
   temp?: string;
-  /** Where Claude Code's temp folders of unknown runs are looked for: `/tmp`, unless a test says. */
-  shared?: string;
   /** What `xcrun simctl list devices --json` prints; only a Mac has it. */
   simctl?: () => Promise<string>;
 }
@@ -130,19 +128,16 @@ class Scan {
     return found;
   }
 
-  /** Claude Code's temp folders of runs that are over, and old ones that nobody knows. */
+  /**
+   * Claude Code's temp folders of runs that are over. One of a run this store doesn't know may be of
+   * another iStack on this Mac, so it isn't listed: macOS empties `/tmp` by itself.
+   */
   async #claudeTemps(): Promise<Candidate[]> {
     const found: Candidate[] = [];
-    const known = new Set(this.#attempts.map(({ session }) => basename(claudeTemp(session))));
     for (const run of this.#attempts) {
       const path = claudeTemp(run.session);
       if (run.ended_at !== null && (await isThere(path)))
         found.push(temp(path, ofRun(run), CLAUDE_TEMP));
-    }
-    const place = { ...CLAUDE_TEMP, in: this.#deps.shared ?? CLAUDE_TEMP.in };
-    for (const path of await matching(place)) {
-      if (known.has(basename(path)) || !(await this.#isOver(undefined, path))) continue;
-      found.push(temp(path, "An agent", place));
     }
     return found;
   }

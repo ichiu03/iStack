@@ -9,6 +9,7 @@ import type {
   ResultNumbers,
   VoiceSetting,
 } from "../../../engine/src/api.ts";
+import { leftoversView } from "./core-leftovers.ts";
 import type { State } from "./core-state.ts";
 import { namesView } from "./core-tags.ts";
 import type { Figure, Option, ResultsView, SettingsView } from "./view.ts";
@@ -137,6 +138,7 @@ export const settingsView = (state: State, now: number): SettingsView => ({
   looks: options(LOOKS, state.look),
   toggles: toggles(state),
   names: namesView(state),
+  leftovers: leftoversView(state),
   synced: synced(state, now),
   syncing: state.sync.running,
   error: state.settingsError,

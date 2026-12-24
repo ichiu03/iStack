@@ -13,6 +13,7 @@ import {
   type View,
 } from "../window/view.ts";
 import { checklist, withTickets } from "./alfred-parts.ts";
+import { leftovers } from "./leftover-parts.ts";
 import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
 import { nameForm } from "./name-form.ts";
@@ -183,6 +184,7 @@ const settings = (view: SettingsView, act: Act): VNode =>
           view.syncing ? "Checking GitHub…" : "Check GitHub now",
         ),
       ),
+      leftovers(view.leftovers, act, { button: "soft small", error: "wrong" }),
       names(view.names, act), // last: it grows with the list
     ),
   );

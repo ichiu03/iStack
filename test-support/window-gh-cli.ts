@@ -29,9 +29,12 @@ export async function windowGhBin(bin: string, files: GithubFiles, repo: string)
   await writeFile(join(bin, "gh"), `#!/bin/sh\nexec ${command} "$@"\n`, { mode: 0o755 });
 }
 
+/** Whether GitHub has a commit: of the runs' work, not of the PR the done check reads. */
+const IS_THERE = /\/commits\/[0-9a-f]{40}$/;
+
 /** The done check's own reads: the rest of GitHub's API, and a PR with the issues it closes. */
 const isProof = (args: string[]) =>
-  (args[0] === "api" && args[1] !== "user") ||
+  (args[0] === "api" && args[1] !== "user" && !IS_THERE.test(args[1] ?? "")) ||
   args[0] === "run" ||
   args.some((arg) => arg.includes("closingIssuesReferences"));
 
