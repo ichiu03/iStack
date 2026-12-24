@@ -1721,9 +1721,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
   zero-width space after its `@`.
 - The brief (`forTheUser`, `brief.ts`) has the agent finish the rest and leave that part in `drafts.md` as
   `## Needs your yes: <what>`, with its criterion inconclusive in the PR. Work that is itself such an act
-  is built, never run, and marked one-way in the PR. Such a draft is kept in `spotted` like the others, cleaned
-  as they are; until a screen shows those, the user reads of that part in the PR. Only a ticket of which nothing stands without that
-  part is one the agent says can't be done.
+  is built, never run, and marked one-way in the PR. Alfred makes a draft of that part as of any problem an
+  agent lists (`problems/`), never called the same as its own ticket (`NEEDS_YES`), and it is filed on the
+  user's yes. Only a ticket of which nothing stands without that part is one the agent says can't be done.
 
 ## Catch-up report
 - It opens with what waits on the user, most urgent first (`byUrgency`): paused reviews, which hold up

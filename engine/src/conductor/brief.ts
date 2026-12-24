@@ -5,6 +5,7 @@ import type { Attempt } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { BUILDER_RULES } from "../work-skills.ts";
 import { prFiles, saidFiles } from "./claude-worker.ts";
+import { NEEDS_YES } from "./handed-in.ts";
 import { SAVED_TAG } from "./isolation.ts";
 import { testsRule } from "./named-tests.ts";
 import type { Fix, SavedWork } from "./worker.ts";
@@ -102,7 +103,7 @@ Never in this run, even if the ticket asks for it: deleting data, deploying or p
 force-pushing, messaging other people, and changing an existing test beyond what is allowed above. If
 part of the ticket needs one, that is no reason to stop, whatever AGENTS.md says of such acts:
 - Finish the rest, so that it stands and passes without that part.
-- Write that part in \`${drafts}\` as \`## Needs your yes: <what>\`: what to do and why, complete enough
+- Write that part in \`${drafts}\` as \`## ${NEEDS_YES} <what>\`: what to do and why, complete enough
   to be done from it alone, on a yes. For a test, its path and what it should expect instead. For the
   others, with a line \`**Door:** one-way: <what can't be undone>\`. No other line of it may start with
   \`## \`, and a path outside the repo is hidden from the user, so say in words what it is.
