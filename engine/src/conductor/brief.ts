@@ -8,7 +8,6 @@ import { prFiles, saidFiles } from "./claude-worker.ts";
 import { NEEDS_YES } from "./handed-in.ts";
 import { SAVED_TAG } from "./isolation.ts";
 import { testsRule } from "./named-tests.ts";
-import { POTETO_MODE } from "./playbooks.ts";
 import type { Undone } from "./undo-words.ts";
 import type { Fix, Left, Picked, ReviewFix, SavedWork } from "./worker.ts";
 
@@ -24,7 +23,7 @@ export interface BriefInput {
   scripts: string[];
   /** What the engine's pre-install did (see preinstall), in words. */
   packages?: string;
-  /** How pstack works here (see pstackSection). With it the brief starts in pstack's poteto mode. */
+  /** How pstack works in this run (see pstackSection, pstackReading). */
   pstack?: string;
   /** The pstack skills every run follows (see pstackSteps). */
   steps?: string;
@@ -217,9 +216,6 @@ Only a ticket of which nothing stands without that part is impossible: say so as
 /** A part of a brief that isn't in every one. */
 export const part = (text?: string) => (text ? `${text}\n` : "");
 
-/** The first words of a brief that starts pstack: only there does Claude Code read a slash command. */
-const startsPstack = (pstack?: string) => (pstack ? `${POTETO_MODE} ` : "");
-
 export function buildBrief(input: BriefInput): string {
   const { attempt, title, body, agents, hardMultiplier: hard, scripts, packages } = input;
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
@@ -233,7 +229,7 @@ export function buildBrief(input: BriefInput): string {
   const pr = prFiles(attempt.log);
   const said = saidFiles(attempt.log);
   const pnpm = scripts.map((name) => `\`pnpm ${name}\``).join(", ");
-  return `${startsPstack(input.pstack)}# Ticket #${number} of ${repo}: ${title}
+  return `# Ticket #${number} of ${repo}: ${title}
 
 You are the worker on this ticket, attempt ${attempt.attempt}. You run headless: nobody answers
 questions or permission prompts, so finish the ticket or stop and say why.

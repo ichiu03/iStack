@@ -146,6 +146,7 @@ ${news ? `\n${went(news.resume)}\n\n${since(news)}\n` : ""}${fix && "review" in 
 Then stop. Don't fix anything: this clone is read-only, nothing in it is kept, and you can't open or
 change a pull request.
 
+${part(input.pstack)}
 ## This run
 ${placeOf(news, branch)}
 - It is stopped at ${minutes * hard} min or $${(usd * hard).toFixed(2)}.

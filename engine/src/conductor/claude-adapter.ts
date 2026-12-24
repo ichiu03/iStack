@@ -70,7 +70,7 @@ import {
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
-import { placePlaybooks, pstackSection } from "./playbooks.ts";
+import { placePlaybooks, potetoMode, pstackReading, pstackSection } from "./playbooks.ts";
 import { type ProofInput, proofAgain, proofSection } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
@@ -481,7 +481,7 @@ export class ClaudeRun implements WorkerRun {
     const app = unsafe ? "" : await getElectron(clone, env, this.install.signal);
     this.context.log(`pre-install: ${packages}${app}`);
     const playbooks = playbooksDir(attempt.log);
-    await placePlaybooks(playbooks, attempt.model);
+    await placePlaybooks(playbooks);
     // Beside them, in the one folder it may read and never write, which goes with the run.
     const rough = await this.context.rough?.(join(playbooks, "rough"));
     const seen = { dir: clone.dir, log: attempt.log };
@@ -567,13 +567,14 @@ export class ClaudeRun implements WorkerRun {
         touched,
         this.context.corrected?.(),
       ),
-      pstack: pstackSection({ dir: playbooks, type }),
+      pstack: this.onlyLooks ? pstackReading(playbooks) : pstackSection({ dir: playbooks, type }),
       steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: clone.base })}\n${proofSection(proof)}`,
       ...((await hasSkill(clone, tools)) && { skill: skillRule(seen.log) }),
     };
     const news = await this.#news(clone, seen, playbooks, proof);
     const brief = async (told?: News) => {
-      const text = [this.#brief(input, told), ...(rough ? [rough] : [])].join("\n");
+      const start = told ? "" : await potetoMode(playbooks); // a conversation has it already
+      const text = [`${start}${this.#brief(input, told)}`, ...(rough ? [rough] : [])].join("\n");
       await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), text, { mode: 0o600 });
       return text;
     };

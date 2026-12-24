@@ -78,7 +78,7 @@ process calls the engine.
   wrong on purpose), `planted-rows.ts` (its `planted_checks` table), `cli.ts` (`pnpm conductor
   sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
-  brief and the reviewer's system prompt carry, as both run with skills off.
+  brief and the reviewer's system prompt carry, as neither has the `Skill` tool.
 - `vendor/pstack/`: an unedited copy of the Claude Code build of Lauren Tan's pstack (MIT, its `LICENSE`
   beside it), a plugin Claude Code can load. Its `docs/harness/claude-code.md` maps the Cursor names in the
   skills. Left out: `poteto-mode/scripts/` (PR and worktree tools a worker can't run),
@@ -1209,18 +1209,20 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - pstack (`playbooks.ts`): each run gets its own copy of `vendor/pstack/` in `.playbooks/` beside its
   log (files 0400), as in the packaged app the original is inside `app.asar`, where Claude Code can't
   read; it is deleted with the clone. Claude Code loads the copy as a plugin (`--plugin-dir`, which
-  `--restricted` allows), so pstack's two agents and its slash commands are there. A first brief starts with
-  `/pstack:poteto-mode`: Claude Code puts the whole skill in front of it, and pstack's router picks the
-  playbook. The other skills are read as files, since Claude Code's `Skill` tool refuses nearly all of them
-  and a worker doesn't have it. `BUILDER_RULES` and `pstackSection` say what wins over pstack here.
-  - Helpers write code, one at a time, as they share the run's clone. Their model is the run's:
-    `poteto-agent.md` names one only Cursor has, so the run's copy has the run's instead (`onModel`), the
-    one line that differs from pstack's. Their effort is the run's too, by `CLAUDE_CODE_EFFORT_LEVEL` in
-    `workerSettings`, over what the lead asks for. The lead can still name another model; the brief
-    tells it not to.
+  `--restricted` allows), so pstack's two agents are there to start as helpers. A brief that starts a
+  conversation, one that plans or takes a last look included, begins with pstack's router (`potetoMode`: the
+  `poteto-mode` skill, whole), which picks the playbook. It is not started by its slash command, for which Claude Code
+  sends the brief twice. The other skills are read as files, since the `Skill` tool refuses nearly all of
+  them and a worker doesn't have it. The whole brief wins over pstack: `BUILDER_RULES` and
+  `pstackSection` (`pstackReading` for a run that changes nothing) say where they clash.
+  - Helpers write code, one at a time, as they share the run's clone; they never commit. They run on the run's
+    own model and effort, by three variables in `workerSettings`, over what the lead asks for and what
+    `poteto-agent.md` names, a model only Cursor has.
+  - No hook runs (`disableAllHooks`): one in a plugin would run outside the sandbox. pstack has none, which
+    `playbooks.test.ts` checks.
   - `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` (`runEnv`): by default Claude Code stops helpers 10 minutes
     after the lead goes quiet, and pstack's lead waits while they work. The run's time limit still ends them.
-  - A change the agent finds trivial skips pstack; its checks are the same.
+  - A change the agent finds trivial skips pstack. Its checks are the same, and the PR says so.
   - Read-only: `--add-dir` opens the folder to Claude Code's file tools, and to its shell for writing
     too, whatever the files' modes. So the folder is in the sandbox's `denyWrite` (without it a
     script run with `node` rewrote the copy, on Linux and on a Mac; an `Edit` denial alone doesn't

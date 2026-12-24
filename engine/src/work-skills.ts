@@ -1,5 +1,5 @@
 // How the worker works and the reviewer judges, from published skills, shortened to what a headless
-// run can do. They are text here because the reviewer runs with skills and slash commands off. Every run
+// run can do. They are text here because neither has the `Skill` tool. Every run
 // pays for these words. The worker has pstack whole as well (conductor/playbooks.ts).
 //
 // Credits, all MIT (the licence is at the end of this file):
@@ -37,7 +37,7 @@ what you tried and mark the criterion inconclusive.
 In the PR, name the pstack rules you followed where they changed a decision.
 
 ## In iStack
-This wins over anything pstack says:
+This whole brief wins over anything pstack says. Where they clash most:
 - You lead this ticket and own its result, whoever wrote the code: read every diff a helper made.
 - Building several versions (\`arena\`) is there to use, never required, even where a step says
   mandatory. It costs several times as much, so it pays only when a choice is costly to undo.

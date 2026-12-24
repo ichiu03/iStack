@@ -288,7 +288,9 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     const onMac = process.platform === "darwin"; // where the engine opens the app for it (proof-desk.ts)
     const desk = onMac ? [join(file("runs"), "owner", "repo", "issue-7-1.desk", "answers")] : [];
     const sandbox = sandboxFor(CLONE(), tmp, engine, readOnly, desk);
-    expect(settings).toEqual(JSON.parse(workerSettings(sandbox, "low")));
+    expect(settings).toEqual(
+      JSON.parse(workerSettings(sandbox, { model: "claude-opus-5-5", effort: "low" })),
+    );
     // The engine's Claude Code session variables and API key stay out; the plan's login stays in,
     // with the run's own temp folder for Claude Code.
     expect(call?.claudeEnv.sort()).toEqual([

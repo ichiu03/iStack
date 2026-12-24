@@ -24,35 +24,41 @@ export const readVendored = async (): Promise<Vendored> =>
 /** One of the playbooks, whole and as pstack has it. */
 export const playbookText = (name: string) => readFile(join(PSTACK, FOLDER, `${name}.md`), "utf8");
 
-/** What starts pstack's router, as the first words of a prompt: Claude Code puts the whole skill there. */
-export const POTETO_MODE = "/pstack:poteto-mode";
-
-/**
- * An agent's file with the run's model in it. pstack's own names one only Cursor has, which Claude Code
- * asks the API for whenever a helper is started without a model.
- */
-const onModel = (path: string, text: string, model: string) =>
-  path.startsWith("agents/") ? text.replace(/^model: .*$/m, `model: ${model}`) : text;
-
-/** Every vendored file, by its path in the copy of a run on `model`: as pstack has it, but for `onModel`. */
-export async function readPlaybooks(model: string): Promise<[path: string, text: string][]> {
+/** Every vendored file, by its path in a run's copy. */
+export async function readPlaybooks(): Promise<[path: string, text: string][]> {
   const paths = Object.keys((await readVendored()).files);
   return Promise.all(
-    paths.map(async (path): Promise<[string, string]> => {
-      const text = await readFile(join(PSTACK, path), "utf8");
-      return [path, onModel(path, text, model)];
-    }),
+    paths.map(
+      async (path) => [path, await readFile(join(PSTACK, path), "utf8")] as [string, string],
+    ),
   );
 }
 
-/** Puts a fresh copy of every vendored file in `dir`, for one run on `model` to read. */
-export async function placePlaybooks(dir: string, model: string): Promise<void> {
+/** Puts a fresh copy of every vendored file in `dir`, for one run to read. */
+export async function placePlaybooks(dir: string): Promise<void> {
   await rm(dir, { recursive: true, force: true }); // what a crashed engine left there
-  for (const [path, text] of await readPlaybooks(model)) {
+  for (const [path, text] of await readPlaybooks()) {
     const to = join(dir, path);
     await mkdir(dirname(to), { recursive: true, mode: 0o700 });
     await writeFile(to, text, { mode: 0o400 });
   }
+}
+
+const ROUTER = "skills/poteto-mode";
+
+/**
+ * pstack's router, the `poteto-mode` skill, as a brief starts with it: whole, but for its front matter.
+ * Not as its slash command, for which Claude Code would send the brief twice.
+ */
+export async function potetoMode(dir: string): Promise<string> {
+  const skill = await readFile(join(PSTACK, ROUTER, "SKILL.md"), "utf8");
+  return `You work in pstack's poteto mode. This is its skill, whole. Paths in it start from \`${dir}/${ROUTER}/\`.
+
+${skill.replace(/^---\n[\s\S]*?\n---\n+/, "").trim()}
+
+---
+
+`;
 }
 
 export interface PstackInput {
@@ -62,20 +68,33 @@ export interface PstackInput {
   type: string | null;
 }
 
+const place = (
+  dir: string,
+) => `pstack is in \`${dir}\`: \`<pstack>\` in its guide. Read a skill of it with
+the Read tool, at \`${dir}/skills/<name>/SKILL.md\`: you have no \`Skill\` tool.`;
+
 /** The brief's part on pstack: where it is, who picks the playbook, and what differs here for helpers. */
-export function pstackSection({ dir, type }: PstackInput): string {
-  return `## pstack
-You are in pstack's poteto mode, and pstack is in \`${dir}\`: \`<pstack>\` in its guide. Its router picks the
-playbook${type ? ` for this ticket, which is labelled ${type}` : ""}. Read another skill with the Read tool, at
-\`${dir}/skills/<name>/SKILL.md\`: you have no \`Skill\` tool.
+export const pstackSection = ({ dir, type }: PstackInput): string => `## pstack
+${place(dir)}
+- Its router picks the playbook${type ? ` for this ticket, which is labelled ${type}` : ""}. Every run here is unattended, so that alone is no
+  reason for \`figure-it-out\`: use it for large work, or when no playbook fits.
 - Give no helper a \`model\` or an \`effort\`, whatever a skill or its guide says: the user sets both, and
   every helper already has them.
 - You and your helpers share this one clone. Hand code to a helper as pstack says, but only one agent
   writes at a time, and helpers that only read can run side by side. None can have a copy of its own here,
   so give none an \`isolation\`.
 - You commit, not your helpers, once you have read the diff and seen its checks pass.
-- A helper has the same limits as you: name them, and this clone's folder, in its kickoff.
+- A helper has the same limits as you. Say so in its kickoff, with this clone's folder, that it doesn't
+  commit or open a PR, and a folder of its own in your outbox for files it throws away.
 - If the whole change is trivial, such as a typo, a word or one plain line, skip pstack: no playbook,
-  helper, decision log or comment step. Make it, run the checks and hand it in. You decide what is trivial.
+  helper, decision log or comment step. You decide what is trivial, but a change to what the code decides,
+  allows or deletes never is, however short. Say in the PR, under What and why, that you took it as
+  trivial and why. The proof and the PR's parts stay the same.
 `;
-}
+
+/** The same for a run that changes nothing: one that plans, or the last look. */
+export const pstackReading = (dir: string): string => `## pstack
+${place(dir)}
+This run changes nothing, and you have no helpers. So follow no playbook's steps: use pstack's principles, and the
+playbook that fits the ticket, to judge the work.
+`;

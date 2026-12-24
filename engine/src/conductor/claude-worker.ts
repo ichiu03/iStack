@@ -20,9 +20,9 @@ const LOOK_TOOLS = ["Read", "Write", "Glob", "Grep", "Bash"];
  * `agents` false leaves it no subagents (review/check-place.ts).
  * `playbooks` is the run's copy of pstack (playbooksDir), which the conductor gives: its file tools
  * may read it, never write it. Its shell needs sandboxFor's `readOnly` for that too. `plugin` has Claude
- * Code load that copy as a plugin, which `--restricted` still does for one named here: its agents, and
- * its skills as slash commands. Its helpers then think as hard as the run does, whatever they are
- * started with. `resume` is the
+ * Code load that copy as a plugin, which `--restricted` still does for one named here: its agents are
+ * there for the run to start as helpers, on the run's model and effort whatever they are started with.
+ * `resume` is the
  * file of the conversation to go on with, as a copy under the run's own session. `look` is for a run that
  * only looks, the last look or one that plans: nothing but its outbox to write with any tool, and its
  * clone needs sandboxFor's `readOnly`.
@@ -150,11 +150,23 @@ export const SANDBOX_HOSTS = ["registry.npmjs.org"];
  * they start run in Claude Code's sandbox (https://code.claude.com/docs/en/sandboxing): writes
  * only in the clone, the outbox and `allowWrite`, never in `denyWrite`; reads never of `denyRead`
  * or the rest of the home folder; network only to SANDBOX_HOSTS; no command excluded, no unsandboxed retry, and a run refused rather than
- * unsandboxed if the sandbox can't start. `effort` holds for its helpers too, over what each is given.
+ * unsandboxed if the sandbox can't start. No hook runs, a plugin's included, as one would run outside
+ * the sandbox. `helpers` is the model and effort every helper runs on, over what it is started with and
+ * what its own file names, which in pstack's is a model only Cursor has.
  */
-export function workerSettings(sandbox: Sandbox, effort?: string): string {
+export function workerSettings(
+  sandbox: Sandbox,
+  helpers?: Pick<Attempt, "model" | "effort">,
+): string {
   return JSON.stringify({
-    ...(effort && { env: { CLAUDE_CODE_EFFORT_LEVEL: effort } }),
+    ...(helpers && {
+      env: {
+        CLAUDE_CODE_SUBAGENT_MODEL: helpers.model,
+        CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
+        CLAUDE_CODE_EFFORT_LEVEL: helpers.effort,
+      },
+    }),
+    disableAllHooks: true,
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
@@ -348,7 +360,7 @@ export function claudeArgs(
     "none",
     "--strict-mcp-config",
     "--settings",
-    workerSettings(sandbox, plugin && effort ? run.effort : undefined),
+    workerSettings(sandbox, plugin ? run : undefined),
     "--add-dir",
     outbox(run.log),
     ...(playbooks ? [playbooks] : []),
