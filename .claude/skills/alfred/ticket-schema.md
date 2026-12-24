@@ -19,7 +19,8 @@ type: <feature | bugfix | refactor | chore | test | docs | research | migration>
 <One or two sentences: the end state someone sees.>
 
 ### Why
-<What it is for, with links the agent needs, a rough version you built included.>
+<What it is for, with links the agent needs, and the line `rough.sh` gives for each rough version or
+measurement made for it.>
 <Only when there are any, a line or list each:>
 Words: <each word of the project's, or that the user uses in their own way, and what they mean by it>
 Out of scope: <what to leave alone>

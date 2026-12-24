@@ -213,6 +213,48 @@ export async function descendants(pid: number): Promise<number[]> {
   return found;
 }
 
+/** One run of claude that is to leave nothing behind: what stops it, and the folders that are its alone. */
+export interface WholeRun {
+  signal: AbortSignal;
+  started?: ((pid: number) => void) | undefined;
+  dirs: string[];
+}
+
+/**
+ * Has `work` run claude so that nothing it started outlives it, however it ends. Its commands are in
+ * process groups of their own, which nothing can find once it is dead, so at a stop they are listed before
+ * it is killed; then, and at any other end, what is still at work in `dirs` goes (sweep).
+ */
+export async function toItsEnd<T>(
+  { signal: stopped, started, dirs }: WholeRun,
+  work: (run: { signal: AbortSignal; started(pid: number): void }) => Promise<T>,
+): Promise<T> {
+  stopped.throwIfAborted();
+  const abort = new AbortController();
+  let pid = 0;
+  let ending: Promise<void> | undefined;
+  const end = async () => {
+    const tree = pid ? await descendants(pid) : [];
+    abort.abort();
+    signal(tree, "SIGKILL", tree);
+  };
+  const stop = () => {
+    ending = end();
+  };
+  stopped.addEventListener("abort", stop, { once: true });
+  const noted = (its: number) => {
+    pid = its;
+    started?.(its);
+  };
+  try {
+    return await work({ signal: abort.signal, started: noted });
+  } finally {
+    stopped.removeEventListener("abort", stop);
+    await ending;
+    await sweep(dirs);
+  }
+}
+
 /**
  * The pre-install's own environment, from the worker's (runEnv: the allowlisted variables, the
  * empty npm config, the repo's pinned pnpm first on PATH, caches and the store in the run's temp
@@ -404,8 +446,12 @@ export class ClaudeRun implements WorkerRun {
     this.context.log(`pre-install: ${packages}`);
     const playbooks = playbooksDir(attempt.log);
     await placePlaybooks(playbooks);
+    // Beside them, in the one folder it may read and never write, which goes with the run.
+    const rough = await this.context.rough?.(join(playbooks, "rough"));
     const seen = { dir: clone.dir, log: attempt.log };
-    const { news, brief } = await this.briefs(clone, seen, { scripts, packages, fix, saved });
+    const { news, brief } = await this.briefs(clone, seen, {
+      ...{ scripts, packages, fix, saved, rough },
+    });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
     const { resume } = this.context;
     const look = this.onlyLooks;
@@ -437,12 +483,18 @@ export class ClaudeRun implements WorkerRun {
   /**
    * What the run's agent is told, given what it is `told` is new or else as a whole, and that news.
    * `seen` is where the agent has its clone and the log its other files are named after (outbox,
-   * playbooksDir), which on another machine aren't this one's. Each brief is kept beside the log.
+   * playbooksDir), which on another machine aren't this one's; `rough` says which rough versions this run
+   * has. Each brief is kept beside the log.
    */
   protected async briefs(
     clone: Clone,
     seen: { dir: string; log: string },
-    found: Pick<BriefInput, "scripts" | "packages" | "fix" | "saved">,
+    {
+      rough,
+      ...found
+    }: Pick<BriefInput, "scripts" | "packages" | "fix" | "saved"> & {
+      rough?: string | undefined;
+    },
   ): Promise<{ news?: News; brief: (told?: News) => Promise<string> }> {
     const { attempt, deps, hard, title, body, undone, okayed, left } = this.context;
     const playbooks = playbooksDir(seen.log);
@@ -465,7 +517,7 @@ export class ClaudeRun implements WorkerRun {
     };
     const news = await this.#news(clone, seen, playbooks);
     const brief = async (told?: News) => {
-      const text = this.#brief(input, told);
+      const text = [this.#brief(input, told), ...(rough ? [rough] : [])].join("\n");
       await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), text, { mode: 0o600 });
       return text;
     };

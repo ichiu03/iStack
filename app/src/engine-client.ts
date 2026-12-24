@@ -22,6 +22,7 @@ import {
   type Results,
   type ReviewsState,
   ROUTES,
+  type RoughView,
   type RoutedTicket,
   type RunDecisions,
   type Settings,
@@ -231,6 +232,21 @@ export function writeDraft(url: string, write: DraftWrite, body: object) {
   if (!DRAFT_WRITES.includes(write)) throw new Error(`a draft has no "${write}"`);
   return call<AgentDrafts>(url, ROUTES[write], body, "POST");
 }
+
+export const getRough = (url: string) => call<RoughView>(url, ROUTES.rough);
+
+const ROUGH_SAYS = { seen: "roughSeen", stop: "roughStop", again: "roughAgain" } as const;
+export type RoughSays = keyof typeof ROUGH_SAYS;
+
+/** What the user says to a rough version. */
+export function sayRough(url: string, says: RoughSays, id: string) {
+  if (!Object.hasOwn(ROUGH_SAYS, says)) throw new Error(`a rough version has no "${says}"`);
+  return call<RoughView>(url, ROUTES[ROUGH_SAYS[says]], { id }, "POST");
+}
+
+/** Where its page is on this Mac. */
+export const roughPage = (url: string, id: string) =>
+  call<{ path: string }>(url, ROUTES.roughOpen, { id }, "POST");
 
 export const getBoard = (url: string) => call<Board>(url, ROUTES.conductorBoard);
 

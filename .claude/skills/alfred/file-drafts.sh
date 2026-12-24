@@ -139,6 +139,13 @@ if [ -n "$missing" ]; then
   done
 fi
 
+# What was made for these drafts (rough.sh) and that none of them names.
+if [ -f "$dir/rough.txt" ]; then
+  while read -r id; do
+    grep -qF -- "$id" "$dir"/[0-9]*.md || echo "note: no draft names $id, which was made for them: put its line in one's Why, unless the user let it go" >&2
+  done < "$dir/rough.txt"
+fi
+
 # Pass 1: create each issue not yet filed.
 made=" "
 for f in "${drafts[@]}"; do
