@@ -2158,8 +2158,12 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   the setting "Merge by itself" is their yes to that, as before. The claim asks for the cover, whose commit it is, and for high risk the group's pass, again in its own
   transaction, and Turn off waits for the settings lock, so once it has answered no merge starts. Turning
   "Merge by itself" off keeps an autopilot that is on from merging as well.
+  The ticket is read from GitHub together with the pull request, as the last thing of a look, so an edit or a close while the
+  slower calls ran still counts. What is left is an edit after GitHub answered that and before it has the merge: a second or two,
+  longer only while something else holds the settings lock. GitHub ties a merge to a commit, never to an issue's text, so that can't be closed.
 - **What it did without them** is kept with the merge (`MergeProof.autopilot`, `unasked`): that they didn't okay the
-  merge, the plan, or either. The report and the shipped ticket's page say it (`unaskedWords`).
+  merge, the plan, or either. The report and the shipped ticket's page say it (`unaskedWords`). Of a plan they say it
+  before that too, on the page of a ticket in review or back with the user, and in the report's waiting and ready lists (`builtWords`).
 - **Turning it off** answers what goes on all the same (`still`, `stillGoes`): merges GitHub was already asked for, and
   covered tickets that are still being built. The window shows that until it is dismissed; the script prints it.
 - **When main breaks** after a merge, autopilot merges nothing more, as any merge ("When main breaks"). It waits
@@ -2188,7 +2192,7 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
 - **On screen** the header says while it is on for which tickets, with "Turn off". The settings hold the
   sentence with the two buttons, "Turn autopilot on" and "I'm going to bed", and each ticket and what
   becomes of it. An offer that changed in the last second takes no yes, nor does anything in the
-  second after it was turned off, and the second press of a double-click never lands on what took a button's place.
+  second after the window showed it going off, whoever or whatever ended it, and the second press of a double-click never lands on what took a button's place.
   On a call it is `.claude/skills/alfred/autopilot.sh`, which also offers a night in bed, or tickets approved since,
   while it is on.
 

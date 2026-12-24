@@ -919,7 +919,10 @@ export interface BoardTicket extends RoutedTicket {
   last_look?: LastLookView;
   /** For a high-risk ticket that waits, is approved or runs: its plan; else left out. */
   plan?: PlanView;
-  /** Once merged by iStack: what of it the user never okayed, in a sentence; left out for nothing. */
+  /**
+   * What the user never okayed, in a sentence: the plan its pull request was built by, and once iStack
+   * merged that, the merge. Left out for nothing.
+   */
   unasked?: string;
   /** The questions of taste behind what its PR holds, once that is in review or merged; else left out. */
   taste?: TasteView[];
@@ -1084,6 +1087,8 @@ export interface CatchUpTicket {
    * there are none. Nothing waits for them, so they never make a ticket one that waits.
    */
   taste?: TasteView[];
+  /** What the user never okayed, as `BoardTicket.unasked`: only on what waits, is ready or was merged. */
+  unasked?: string;
 }
 
 /** What a merge went by, as it was when the engine merged. */
@@ -1099,8 +1104,6 @@ export interface MergeProof {
 /** A PR the engine merged by itself. */
 export interface CatchUpMerged extends CatchUpTicket, MergeProof {
   at: string;
-  /** What of it the user never okayed, in a sentence; left out for nothing. */
-  unasked?: string;
   /** The ticket's `risk:` label. */
   risk: string | null;
 }

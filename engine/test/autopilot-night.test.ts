@@ -139,7 +139,9 @@ describe("a night of approved tickets", { timeout: 60_000 }, () => {
     await w.due(8);
     expect((await w.shown(8)).start).toMatchObject({ state: "daily_limit" });
     await turnOn();
+    const { pid: first } = await w.caffeinate.running();
     await w.night.poll();
+    await w.caffeinate.gone(first);
     const { on } = await w.view();
     expect(on?.mac).toMatch(/^Your Mac may sleep now/);
     expect(w.started()).toEqual([7]);

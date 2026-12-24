@@ -82,15 +82,18 @@ export function autopilotPart(deps: AutopilotDeps) {
   const { bridge, state, changed, refresh, now = Date.now } = deps;
   let busy = false;
   let error: string | null = null;
-  /** When the user last turned it off: a press meant for that must not turn it on again. */
+  /** Whether the board last had it on, and when it went off, whoever ended it: "Turn off" went then. */
+  let wasOn = false;
   let stopped = Number.NEGATIVE_INFINITY;
   /** The offer the board last had, and when it became another. */
   let offered: { version: string | undefined; at: number } = { version: undefined, at: 0 };
 
-  /** Notes what the board that was just read offers. */
+  /** Notes what the board that was just read offers, and whether autopilot went off since the last. */
   function took(): void {
-    const version = state.board?.autopilot?.offer?.version;
-    if (version !== offered.version) offered = { version, at: now() };
+    const { on, offer } = state.board?.autopilot ?? {};
+    if (offer?.version !== offered.version) offered = { version: offer?.version, at: now() };
+    if (wasOn && on === null) stopped = now();
+    if (on !== undefined) wasOn = on !== null;
   }
 
   /** The line in the header; none while it is off. */
@@ -116,7 +119,7 @@ export function autopilotPart(deps: AutopilotDeps) {
 
   /** Why a press that turns it on may have been meant for what was there a moment ago; else null. */
   function tooSoon(): string | null {
-    if (now() - stopped < UNREAD_MS) return "You just turned it off. Press again to turn it on.";
+    if (now() - stopped < UNREAD_MS) return "Autopilot just went off. Press again to turn it on.";
     const changes = now() - offered.at < UNREAD_MS;
     return changes ? "The tickets just changed. Read it, then press again." : null;
   }
@@ -149,11 +152,7 @@ export function autopilotPart(deps: AutopilotDeps) {
   async function press(action: AutopilotAction): Promise<void> {
     if (busy) return;
     error = null;
-    if (action === "off") {
-      await during(turnOff);
-      stopped = now();
-      return;
-    }
+    if (action === "off") return during(turnOff);
     const { version } = offered;
     if (version === undefined) return;
     error = tooSoon();

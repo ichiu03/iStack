@@ -905,7 +905,10 @@ function forMain(reading: Reading): CatchUpWaiting[] {
  * merges. The one place that works it out: for a report and for the page (page.ts).
  */
 export function forYou(reading: Reading): Pick<Now, "waiting" | "ready"> {
-  const all = reading.board.tickets.flatMap((ticket) => yours(reading, ticket) ?? []);
+  const all = reading.board.tickets.flatMap((ticket) => {
+    const one = yours(reading, ticket);
+    return one ? { ...one, ...(ticket.unasked && { unasked: ticket.unasked }) } : [];
+  });
   const main = forMain(reading);
   return {
     waiting: byUrgency([...main, ...all.filter((one) => "for" in one)]),

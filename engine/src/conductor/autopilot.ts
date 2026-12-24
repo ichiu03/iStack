@@ -46,8 +46,13 @@ export function unaskedWords(proof: MergeProof | null | undefined): { unasked?: 
   if (merge && plan)
     return { unasked: "Merged on autopilot: you okayed neither its plan nor this merge." };
   if (merge) return { unasked: "Merged on autopilot: you didn't okay this merge." };
-  return plan ? { unasked: "Built on autopilot: you didn't okay its plan." } : {};
+  return plan ? { unasked: UNREAD } : {};
 }
+const UNREAD = "Built on autopilot: you didn't okay its plan.";
+
+/** The same of a ticket whose pull request isn't merged yet: that its plan was built without their okay. */
+export const builtWords = (store: TicketStore, key: TicketKey): { unasked?: string } =>
+  builtUnread(store, key) ? { unasked: UNREAD } : {};
 
 /** The states in which the user's yes to a ticket is being used. */
 const APPROVED: readonly TicketState[] = ["approved", "running", "in_review"];

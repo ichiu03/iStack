@@ -515,5 +515,12 @@ function pressed(said: Said, ticket: BoardTicket, state: State): Said {
   return { ...said, actions: [first, ...actions], gained: first, gainedLabel: label, main: first };
 }
 
+/** With what the user never okayed of a pull request that isn't merged yet: that is said after all else. */
+function withUnasked(said: Said, { state, unasked }: BoardTicket): Said {
+  if (!unasked || state === "merged") return said; // `shipped` says it
+  if (said.because === null) return { ...said, because: unasked, calm: true };
+  return { ...said, because: `${said.because.replace(/\.$/, "")}. ${unasked}` };
+}
+
 export const stand = (ticket: BoardTicket, state: State, now: number): Said =>
-  pressed(STANDS[ticket.state](ticket, state, now), ticket, state);
+  pressed(withUnasked(STANDS[ticket.state](ticket, state, now), ticket), ticket, state);

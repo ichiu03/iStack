@@ -69,10 +69,40 @@ it("isn't turned on again by a press that comes within a second of turning it of
   for (const again of ["on", "bed"] as const) {
     w.clock.now += 400;
     await w.press(again);
-    expect(w.shown().settings.autopilot?.error).toMatch(/You just turned it off/);
+    expect(w.shown().settings.autopilot?.error).toMatch(/just went off/);
   }
   expect(w.bridge.autopilotOn).not.toHaveBeenCalled();
   w.clock.now += 300;
+  await w.press("on");
+  expect(w.bridge.autopilotOn).toHaveBeenCalledTimes(1);
+});
+
+it("isn't turned on by a press meant for a Turn off that went as autopilot ended another way", async () => {
+  const w = open({ ...going([null]), offer: offering("a", ticket(1)).offer });
+  w.clock.now += 5_000;
+  w.board(offering("a", ticket(1))); // Alfred turned it off, or it ended by itself
+  w.clock.now += 50;
+  await w.press("on");
+  expect(w.shown().settings.autopilot?.error).toMatch(/just went off/);
+  w.clock.now += 900;
+  w.board(offering("a", ticket(1))); // read again: still off, and since then
+  await w.press("bed");
+  expect(w.bridge.autopilotOn).not.toHaveBeenCalled();
+  w.clock.now += 50;
+  await w.press("on");
+  expect(w.bridge.autopilotOn).toHaveBeenCalledTimes(1);
+});
+
+it("counts from when the window shows it off, when the board couldn't be read right after", async () => {
+  const w = open({ ...going([null]), offer: offering("a", ticket(1)).offer });
+  w.clock.now += 5_000;
+  await w.press("off"); // the read after it failed: "Turn off" is still there
+  w.clock.now += 5_000;
+  w.board(offering("a", ticket(1)));
+  w.clock.now += 50;
+  await w.press("on");
+  expect(w.bridge.autopilotOn).not.toHaveBeenCalled();
+  w.clock.now += 950;
   await w.press("on");
   expect(w.bridge.autopilotOn).toHaveBeenCalledTimes(1);
 });

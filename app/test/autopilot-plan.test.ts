@@ -29,6 +29,14 @@ describe.each(LOOKS)("a plan on autopilot, in %s", (look) => {
     expect(page).not.toContain("You see the plan before any work starts");
   });
 
+  it("says while its pull request waits that the user never okayed the plan", () => {
+    const unasked = "Built on autopilot: you didn't okay its plan.";
+    const { text } = drawnTicket(look, NOW, "in_review", { unasked });
+    expect(text(IDS.because).join(" ")).toMatch(
+      /\w\. Built on autopilot: you didn't okay its plan\.$/,
+    );
+  });
+
   it("says once it is merged that the user okayed neither", () => {
     const unasked = "Merged on autopilot: you okayed neither its plan nor this merge.";
     const { text } = drawnTicket(look, NOW, "merged", { unasked });

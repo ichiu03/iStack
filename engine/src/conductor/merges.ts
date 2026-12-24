@@ -179,7 +179,7 @@ const conflicts = ({ mergeable }: MergeView): [boolean, string] => [
 
 /**
  * Whether a ticket's PR may be merged by itself, all of it read from GitHub now: the done check, then
- * the PR, so what GitHub says of it is the newest. The setting is the caller's to read. The guard's
+ * the PR and its ticket, so what GitHub says of those is the newest. The setting is the caller's to read. The guard's
  * status isn't taken at its word, since a workflow the PR brings can post one: by its own rule, a PR
  * with protected changes needs the label on now, put there by a person.
  */
@@ -200,17 +200,21 @@ export async function readiness(
   const missed = missedPick(store, ticket);
   const page = await evidence(store, gh, repo, pr);
   const filesOf = (of: number) => listed<ChangedFile>(gh, `repos/${repo}/pulls/${of}/files`);
-  const [named, files, { facts, body }] = await Promise.all([
+  const [named, files] = await Promise.all([
     gh(["api", `repos/${repo}`, "--jq", ".default_branch"]),
     filesOf(pr),
-    fetchIssue(forRepo(gh, repo), repo, number),
   ]);
   const base = named.trim();
   const { head } = page.pr;
   const tests = await guarded(gh, repo, pr, base, files);
-  const risk = await changeRisk(facts.risk, files, riskFile);
   const clash = await clashOf(gh, { repo, files, head, base }, others, filesOf);
-  const view = await viewMerge(gh, repo, pr);
+  const ours = await isOurs(store, gh, ticket, head);
+  // Last, and together: what the user did to either while the rest was read still counts.
+  const [view, { facts, body }] = await Promise.all([
+    viewMerge(gh, repo, pr),
+    fetchIssue(forRepo(gh, repo), repo, number),
+  ]);
+  const risk = await changeRisk(facts.risk, files, riskFile);
   const asks = alwaysAsks(store, {
     ...{ repo, pr, tests, labels: view.labels, guard: page.guard.state === "needs-label" },
     ...{ agreed, now: body, body: view.body, files },
@@ -237,7 +241,6 @@ export async function readiness(
     [label, label_why],
     [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
   ]);
-  const ours = await isOurs(store, gh, ticket, head);
   const now = { ...facts, hash: bodyFacts(body).hash };
   const covered = store.coveredAs(ticket, now);
   // One without a risk label stays the user's, whatever its files say: nobody rated it.

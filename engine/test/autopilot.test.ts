@@ -498,6 +498,24 @@ describe("what autopilot merges", FLOW, () => {
     waiting();
   });
 
+  it.each<[string, () => object, string]>([
+    ["changed", () => ({ body: "No, not this" }), "changed on GitHub"],
+    ["closed", () => ({ state: "CLOSED" }), "its ticket was closed on GitHub"],
+  ])("is nothing whose ticket the user %s while it was looked at", async (_, edit, why) => {
+    await ready();
+    await turnOn();
+    let done = false;
+    // What `main` gained is asked for after the rest was read, right before the last look.
+    m.github.before = async (args) => {
+      if (done || !args.at(-1)?.includes("/compare/")) return;
+      done = true;
+      Object.assign(m.w.github.issue, edit());
+    };
+    expect(await look()).toContain(why);
+    expect(done).toBe(true);
+    waiting();
+  });
+
   it.each(["low", "high"])(
     "is nothing of %s risk that ends in a commit someone else pushed",
     async (risk) => {
@@ -562,6 +580,28 @@ describe("what autopilot merges", FLOW, () => {
     expect(report.merged).toMatchObject([{ number: TICKET, unasked: words }]);
     expect(report.summary).toContain("1 merged by iStack on autopilot;");
     expect((await m.w.board()).tickets[0]?.unasked).toBe(words);
+  });
+
+  it("says from the start that nobody okayed the plan, as it waits, is ready and is merged", async () => {
+    await ready();
+    const db = new DatabaseSync(m.w.file("conductor.db"), { enableForeignKeyConstraints: false });
+    const { number } = key(TICKET); // a plan from before the run that opened its pull request
+    db.prepare(
+      "INSERT INTO plans (repo, number, attempt, title, labels, words) VALUES (?, ?, 0, 't', '[]', '{}')",
+    ).run(FAKE_REPO, number);
+    db.close();
+    const unasked = "Built on autopilot: you didn't okay its plan.";
+    const now = await m.catchUp();
+    expect([now.waiting, now.ready]).toMatchObject([[{ number, for: "check", unasked }], []]);
+    expect((await m.w.board()).tickets[0]?.unasked).toBe(unasked);
+    await turnOn();
+    const later = await m.catchUp();
+    expect([later.waiting, later.ready]).toMatchObject([[], [{ number, unasked }]]);
+    await look();
+    const words = "Merged on autopilot: you okayed neither its plan nor this merge.";
+    expect((await m.catchUp()).merged).toMatchObject([{ number, unasked: words }]);
+    m.w.inStore((store) => store.okayPlan({ ...key(TICKET), attempt: 0 }));
+    expect((await m.w.board()).tickets[0]?.unasked).toBe(words); // as it was when it merged
   });
 
   it("says nothing of that for a merge the user's own setting let in", async () => {

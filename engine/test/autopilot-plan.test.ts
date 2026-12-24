@@ -68,6 +68,8 @@ describe("a high-risk ticket's plan on autopilot", { timeout: 60_000 }, () => {
     expect(build?.brief).not.toContain("okayed it");
     expect(on()?.tickets).toMatchObject([{ number: 7, over: null, waits: null, group: true }]);
     expect(on()?.says).not.toContain("okay to the plan");
+    const unread = "Built on autopilot: you didn't okay its plan.";
+    expect((await w.shown()).unasked).toBe(unread);
     const words = (by: "autopilot" | "setting") =>
       w.read((store) => {
         const kept = unasked(store, { repo: FAKE_REPO, number: 7 }, { by, autopilot: false });
@@ -76,7 +78,7 @@ describe("a high-risk ticket's plan on autopilot", { timeout: 60_000 }, () => {
     expect(words("autopilot")).toBe(
       "Merged on autopilot: you okayed neither its plan nor this merge.",
     );
-    expect(words("setting")).toBe("Built on autopilot: you didn't okay its plan.");
+    expect(words("setting")).toBe(unread);
   });
 
   it("waits after all once autopilot is off, also when its build was about to start", async () => {

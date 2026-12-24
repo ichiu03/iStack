@@ -124,6 +124,21 @@ it("says what a merge went by, and what in it wasn't proven", () => {
   });
 });
 
+it("says of what waits or is ready that the user never okayed its plan", () => {
+  const unasked = "Built on autopilot: you didn't okay its plan.";
+  const waiting = [waits(1, "check", { unasked, not_merged: "Not merged: high risk." })];
+  const ready = [{ ...FULL.ready[0], unasked }] as CatchUp["ready"];
+  const notes = (now?: TicketState) =>
+    shownOf(report("a", { waiting, ready }), "on", now).groups.map(
+      (group) => group.entries[0]?.notes,
+    );
+  expect(notes("in_review")).toEqual([
+    ["Not merged: high risk.", unasked],
+    [NEXT, unasked],
+  ]);
+  expect(notes("merged")[0]).toEqual([]); // merged since
+});
+
 it("says of a merge what the user never okayed", () => {
   const unasked = "Merged on autopilot: you didn't okay this merge.";
   const [one] = FULL.merged;
