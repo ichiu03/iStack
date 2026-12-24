@@ -3,7 +3,7 @@
 // (verdict.ts), and posts the one review comment. Also notices a PR merged or closed while its
 // ticket waits on it. Everything that reaches GitHub is this file's plain code; the reviewer only
 // answers. See docs/architecture.md, "Reviewer".
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Attempt, EvidencePage, RoutedTicket, TicketKey } from "../api.ts";
@@ -27,7 +27,8 @@ import { readNames } from "../settings.ts";
 import { NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
-import { groupFor, type Now, noteDispute, stillEnough } from "./group.ts";
+import { withDisputes } from "./dispute.ts";
+import { groupFor, type Now, stillEnough } from "./group.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { noteHead, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
@@ -158,8 +159,8 @@ export function unproven(
 }
 
 /** The PR as GitHub has it now, for the group's rules (group.ts). */
-const asNow = (number: number, { headRefOid, baseRefName, body }: PrView): Now => ({
-  ...{ pr: number, head: headRefOid, base: baseRefName, body },
+const asNow = (number: number, { headRefOid, baseRefName }: PrView): Now => ({
+  ...{ pr: number, head: headRefOid, base: baseRefName },
 });
 
 /** All a review may cost: of a group, each asked twice, so that it never stops halfway for money. */
@@ -388,10 +389,8 @@ export class Reviews {
     if (pr.state !== "OPEN") return this.#settled(ticket, number, pr.state === "MERGED");
     // Noted before a fix run can rewrite the description.
     const said = { tickets: [], body: pr.body, files: [] };
-    this.#withStore((store) => {
-      cantBeUndone(store, { repo, pr: number }, said);
-      noteDispute(store, ticket, pr.body);
-    });
+    this.#withStore((store) => cantBeUndone(store, { repo, pr: number }, said));
+    await this.#sayDisputes({ ticket, attempt, pr: number }, pr.body);
     if (ticket.state === "needs_user") return this.#putAway(ticket); // reviewed again only when asked
     const last = await this.#lastReview(ticket, number, head);
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);
@@ -401,6 +400,23 @@ export class Reviews {
     const stands = last?.head === head && (await this.#stands(ticket, last, pr));
     if (stands) return this.#judgedAlready(ticket, last);
     await this.#begin({ ticket, attempt, pr: number }, pr);
+  }
+
+  /**
+   * Puts what the ticket's builders dispute in the PR's description, where it isn't there already. When
+   * GitHub doesn't take it the next look tries again; meanwhile the store has it, and the group is given that.
+   */
+  async #sayDisputes({ ticket, attempt, pr }: Watched, now: string): Promise<void> {
+    const disputes = this.#withStore((store) => store.disputes(ticket.repo, ticket.number));
+    const body = withDisputes(now, ticket, disputes);
+    if (body === now || !(await this.#enabled())) return;
+    const file = attempt.log.replace(/\.log$/, ".disputes.md");
+    try {
+      await writeFile(file, body, { mode: 0o600 });
+      await forRepo(this.#gh, ticket.repo)(["pr", "edit", String(pr), "--body-file", file]);
+    } catch (error) {
+      this.#say(`${id(ticket)}'s disputes`, message(error));
+    }
   }
 
   /** Whether what a review said of the PR's head still holds; one that no longer does stops counting. */
@@ -520,7 +536,7 @@ export class Reviews {
   }
 
   /**
-   * Whether a `ship` isn't enough any more, as the ticket turned high risk or contested after it: it then no
+   * Whether a `ship` isn't enough any more, as the ticket turned high risk after it, say: it then no
    * longer counts, so that the group is asked. Looked at once for each engine, commit and thing that
    * may change it; while GitHub can't say, or reviews are off, it stands.
    */
@@ -533,7 +549,8 @@ export class Reviews {
         last.started_at,
         risk,
         store.raisedRisk(last.repo, last.number),
-        pr.body,
+        store.disputes(last.repo, last.number).length,
+        store.approvedBody(last.repo, last.number)?.hash,
       ]);
     try {
       if (this.#enough.get(id(last)) === by()) return false;

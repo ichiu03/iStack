@@ -1,5 +1,5 @@
 // A plan and a question of taste made on GitHub's machines: both come back as from a run on this Mac, and
-// a run that only plans may change nothing there either.
+// a run that only plans may change nothing there either. So does what a fix run disputes.
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,8 +7,10 @@ import { KEY } from "../../test-support/cant-do-world.ts";
 import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
 import type { Act } from "../../test-support/fake-resuming-claude.ts";
 import { issue } from "../../test-support/github-fake.ts";
+import { seededReview } from "../../test-support/review-seed.ts";
 import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
 import { pickTaste } from "../src/conductor/taste.ts";
+import type { ReviewResult } from "../src/review/result.ts";
 
 let world: CloudWorld;
 afterEach(() => world.close());
@@ -24,12 +26,15 @@ const seesPr = () => {
   return world.engine({
     gh: async (args, signal) => {
       const [noun, verb] = args;
+      if (args.some((one) => one.includes("pulls/107/files")))
+        return JSON.stringify([[{ filename: "page.md", status: "added" }]]);
       if (`${noun} ${verb}` !== "pr view" || args.includes("--jq")) return gh(args, signal);
       const headRefOid = execFileSync("git", git, { encoding: "utf8" }).trim();
-      return JSON.stringify({ state: "OPEN", headRefOid, body: "" });
+      return JSON.stringify({ state: "OPEN", headRefOid, body: "", baseRefName: "main" });
     },
   });
 };
+const DONE = JSON.stringify({ type: "result", subtype: "success", is_error: false });
 const shown = async () => (await world.board()).tickets[0];
 
 /** A high-risk ticket, approved, with the cloud on. */
@@ -92,6 +97,46 @@ describe("in the cloud", { timeout: 60_000 }, () => {
     expect(world.attempts()[1]).toMatchObject({ outcome: "pr", pr: 107, fix_pr: 107 });
     expect(world.read((store) => store.cloudRun({ ...KEY, attempt: 2 }))).toBeDefined();
     expect((await shown())?.taste).toMatchObject([{ current: 1 }]);
+  });
+
+  it("what a fix run disputes comes back, and is an answer with no commit there too", async () => {
+    const asks = `echo T > "$box/pr-title.txt"; echo B > "$box/pr-body.md"`;
+    const first = `echo page > page.md; commit 'Page'; ${asks}`;
+    const fix = `echo 'The page in /home/agent/repo/page.md is right.' > "$box/disputed.md"`;
+    world = await cloudWorld({
+      script: `if [ -e page.md ]; then ${fix}\nelse ${first}\nfi\necho '${DONE}'`,
+    });
+    await world.approve();
+    await world.go();
+    const tip = ["-C", world.w.origin, "rev-parse", "istack/7/claude-code/1"];
+    const head = execFileSync("git", tip, { encoding: "utf8" }).trim();
+    const at = world.clock.now.toISOString();
+    const found = {
+      severity: "major" as const,
+      title: "The page is wrong",
+      body: "It is.",
+      category: "wrong",
+    };
+    const result: ReviewResult = {
+      ...{ verdict: "fix", findings: [{ file: null, line: null, ...found }], criteria: [] },
+      ...{ summary: "It fails.", reviewedHead: head, adapter: "fresh-agent", model: "m" },
+      ...{ costUsd: 1, minutes: 1 },
+    };
+    world.read((store) => {
+      const review = { ...seededReview(KEY.repo, KEY.number, head), pr: 107, started_at: at };
+      store.startReview(review, 0);
+      store.endReview(review, { result, comment: "", usd: 1, ended_at: at });
+      store.keepOwnCommit(KEY, head, 1);
+      store.setState(KEY.repo, KEY.number, "awaiting_approval", world.clock.now);
+    });
+    await world.approve();
+    await world.go(1, seesPr());
+    expect(world.attempts()[1]).toMatchObject({ outcome: "pr", pr: 107, fix_pr: 107 });
+    expect(world.read((store) => store.cloudRun({ ...KEY, attempt: 2 }))).toBeDefined();
+    expect(world.read((store) => store.disputes(KEY.repo, KEY.number))).toMatchObject([
+      { attempt: 2, head, words: "The page in page.md is right." },
+    ]);
+    expect(world.state()).toBe("in_review");
   });
 
   it("a login refused there while a pick is built leaves the finished work in review", async () => {

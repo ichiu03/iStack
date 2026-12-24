@@ -134,10 +134,10 @@ export interface WorkerContext {
    */
   pushing?(commit: string): void;
   /**
-   * Gives a fix run's new description of its PR, before anything of it is on GitHub: "words" when that is all
-   * it hands in, as a dispute of what a check found is (`disputes`).
+   * Says that a fix run made nothing, and answers whether it is done all the same, as it disputes what the
+   * check found (`Said.disputed`).
    */
-  describes?(body: string, with_: "commits" | "words"): void;
+  onlyDisputes?(): boolean;
   /**
    * The last look after the ticket's last failed try: read-only, nothing of it is pushed or saved, and
    * its answer is `looked`. How each try went, oldest first.
@@ -211,6 +211,8 @@ export interface Said {
   drafts: string | null;
   /** Questions of taste it answered itself (readTastes). */
   taste?: string | null;
+  /** Of a fix run: which problem of the check isn't one, and why. */
+  disputed?: string | null;
 }
 
 /** What a run's usage was, for its ledger row. */

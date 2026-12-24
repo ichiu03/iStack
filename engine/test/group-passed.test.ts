@@ -126,13 +126,19 @@ describe("a review kept as passed that shouldn't be", () => {
     ...{ angle, said, why: "" },
   });
   /** Puts a `ship` of the group in the store as it is, whatever it says inside. */
-  const kept = (head: string, base: string, group: Omit<GroupResult, "why">) =>
+  const kept = (
+    head: string,
+    base: string,
+    group: Omit<GroupResult, "why">,
+    verdict: "ship" | "fix" = "ship",
+  ) =>
     change((store) => {
-      const review = { ...seededReview(g.w.key.repo, g.w.key.number, head), pr: PR, base };
+      const { repo, number } = g.w.key;
+      const review = { ...seededReview(repo, number, head), pr: PR, base };
       const result: ReviewResult = {
-        ...{ verdict: "ship", findings: [], criteria: [], summary: "Fine.", reviewedHead: head },
+        ...{ verdict, findings: [], criteria: [], summary: "Fine.", reviewedHead: head },
         ...{ adapter: "claude", model: "m", costUsd: 1, minutes: 1 },
-        group: { why: "it is high risk", ...group },
+        group: { why: "it is high risk", ticket: store.approvedBody(repo, number)?.hash, ...group },
       };
       store.startReview(review, 0);
       store.endReview(review, { result, comment: "", usd: 1, ended_at: review.started_at });
@@ -152,16 +158,16 @@ describe("a review kept as passed that shouldn't be", () => {
     g = await groupWorld([]);
     const fix = { checkers: [checker("fix")], after: EARLIER };
     kept(g.w.github.head, "main", fix);
-    kept(EARLIER, "main", { checkers: all });
+    kept(EARLIER, "main", { checkers: all }, "fix");
     expect(passed()).toBe(true);
-    kept(EARLIER, "next", { checkers: all });
+    kept(EARLIER, "next", { checkers: all }, "fix");
     expect(passed()).toBe(false);
   });
 });
 
 describe("the code that says it", () => {
   it.each([
-    ...["group", "disputes", "reviews", "review-judge", "review-rows", "pr-waits"].map(
+    ...["group", "dispute", "reviews", "review-judge", "review-rows", "pr-waits"].map(
       (name) => `engine/src/conductor/${name}.ts`,
     ),
     "engine/src/review/group.ts",

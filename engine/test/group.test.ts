@@ -62,14 +62,14 @@ describe("who gets the group", FLOW, () => {
   it("gives one whose builder disputes a finding three, and one that disputes nothing one", async () => {
     g = await groupWorld([fail, ship, ship, ship], PLAIN);
     await g.fixed();
-    g.w.github.pr.body = `${PR_BODY}\n- **Disputed:** Problem 1. The page never said that.\n`;
+    g.disputed("Problem 1. The page never said that.");
     await g.review();
     expect(g.seen).toHaveLength(4);
     await g.close();
 
     g = await groupWorld([fail, ship], PLAIN);
     await g.fixed();
-    g.w.github.pr.body = `${PR_BODY}\n**Disputed:** none\n`;
+    g.w.github.pr.body = `${PR_BODY}\n**Disputed:** Problem 1. The page never said that.\n`;
     await g.review();
     expect(g.seen).toHaveLength(2);
   });
@@ -89,7 +89,7 @@ describe("who gets the group", FLOW, () => {
     await next.stop();
     expect(g.w.github.head).toBe(head);
     expect(g.seen).toHaveLength(5);
-    expect(g.last()?.result?.group?.why).toContain("asked again");
+    expect(g.last()?.result?.group?.why).toBe("a check failed this very code before");
   });
 
   it("gives a commit whose CI failed one, once CI passes on it, and three once that one failed it", async () => {

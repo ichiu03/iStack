@@ -46,7 +46,7 @@ import {
   toolEnv,
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
-import { disputes } from "./disputes.ts";
+import { withoutDisputes } from "./dispute.ts";
 import { ELECTRON, electronVars } from "./electron.ts";
 import { evidenceDir, PROVE } from "./evidence.ts";
 import { type Holders, holders } from "./holders.ts";
@@ -76,7 +76,7 @@ import { placePlaybooks, playbookSection } from "./playbooks.ts";
 import { type ProofInput, proofAgain, proofSection } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
-import { publicText } from "./public-text.ts";
+import { closingOnly, publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
 import { hasSkill, type SkillEdit, skillRule, withSkillEdit, withSkillNote } from "./skill-edit.ts";
 import {
@@ -730,7 +730,7 @@ export class ClaudeRun implements WorkerRun {
     }
     const gh = forRepo(deps.gh, attempt.repo);
     const view = JSON.parse(await gh(["pr", "view", String(fix.pr), "--json", "body"]));
-    return { ...fix, body: (view as { body: string }).body };
+    return { ...fix, body: withoutDisputes((view as { body: string }).body) }; // the engine puts them back
   }
 
   /** The work an earlier try left, once it is in the clone; without it, the run starts afresh. */
@@ -924,10 +924,11 @@ export class ClaudeRun implements WorkerRun {
         (error) => `${what} iStack couldn't read: ${message(error)}`,
       );
     const problem = await read(files.problem, "It gave a reason");
+    const disputed = await read(files.disputed, "It disputes what the check found, in words");
     const taste = await readHanded(this.context.attempt.log, files.taste, PR_LIMITS.body).catch(
       () => null,
     );
-    return { problem, drafts: await read(files.drafts, "It listed problems"), taste };
+    return { problem, disputed, drafts: await read(files.drafts, "It listed problems"), taste };
   }
 
   async looked(): Promise<string | null> {
@@ -1043,7 +1044,6 @@ export class ClaudeRun implements WorkerRun {
       await ready(clone);
       await this.#noteStart({ pushed: tip });
       this.context.pushing?.(tip);
-      if (attempt.fix_pr) this.context.describes?.(words.body, "commits");
       await github(pushIncoming(clone, attempt, tip, env));
       return { title: words.title, sent: await this.#toSend(words.body, note, skill) };
     });
@@ -1072,14 +1072,11 @@ export class ClaudeRun implements WorkerRun {
   }
 
   /**
-   * The body of a fix run that made nothing, as it disputes what the check found: null for any other,
-   * one that forgot to commit what it made too.
+   * Whether a run that asked for nothing, or made nothing, has answered all the same, by disputing what the
+   * check found. One that left work, committed or not, hasn't.
    */
-  async #onlyDisputes(): Promise<string | null> {
-    const { fix } = this.context;
-    const words = fix && "review" in fix ? await this.#words() : null;
-    if (!words || !disputes(words.body) || (await this.save())) return null;
-    return words.body;
+  async #onlyDisputes(): Promise<boolean> {
+    return !(await this.save()) && this.context.onlyDisputes?.() === true;
   }
 
   /** Opens the PR the run asked for: `gh pr create` with its title and body. No labels, ever. */
@@ -1096,10 +1093,10 @@ export class ClaudeRun implements WorkerRun {
   }
 
   /**
-   * Pushes a fix run's commits onto its PR's branch, then updates the PR's body: only that for a run whose
-   * answer is a dispute (#onlyDisputes). Throws Superseded,
-   * with nothing pushed, when the PR is no longer open at the commit the run started from: asked
-   * of GitHub just before the push, and again if the push is refused (pushIncoming's lease).
+   * Pushes a fix run's commits onto its PR's branch, then updates the PR's body: only that, if it wrote one,
+   * for a run whose answer is a dispute (#onlyDisputes). Throws Superseded, with nothing pushed, when the PR
+   * is no longer open at the commit the run started from: asked of GitHub just before the push, and again if
+   * the push is refused (pushIncoming's lease).
    */
   async #pushFix(pr: number, note?: string): Promise<number | null> {
     const { attempt, deps, log } = this.context;
@@ -1113,22 +1110,24 @@ export class ClaudeRun implements WorkerRun {
           : now.headRefOid !== clone.base && `got other commits (now ${now.headRefOid})`;
       if (moved) throw new Superseded(`PR #${pr} ${moved} while it ran, so nothing was pushed`);
     };
-    const asked = await this.#pushAsked(note, still).catch(async (error) => {
-      const words = error instanceof NoCommits ? await this.#onlyDisputes() : null;
-      if (words !== null && this.clone) {
-        await still(this.clone);
-        this.context.describes?.(words, "words");
-        return { sent: await this.#toSend(words, note), words };
-      }
+    let did = `pushed its fixes to PR #${pr}`;
+    const only = async () => {
+      if (!this.clone || !(await this.#onlyDisputes())) return null;
+      await still(this.clone);
+      did = `it changed nothing, and disputes what the check of PR #${pr} found`;
+      const words = await this.#words();
+      return { sent: words && (await this.#toSend(words.body, note)) };
+    };
+    const pushed = await this.#pushAsked(note, still).catch(async (error) => {
+      const answer = error instanceof NoCommits ? await only() : null;
+      if (answer) return answer;
       const moved = this.clone && (await still(this.clone).catch((one) => one));
       throw moved instanceof Superseded ? moved : error;
     });
+    const asked = pushed ?? (await only());
     if (!asked) return null;
-    log(
-      "words" in asked
-        ? `it changed nothing, and disputes what the check of PR #${pr} found`
-        : `pushed its fixes to PR #${pr}`,
-    );
+    log(did);
+    if (!asked.sent) return pr;
     // The fixes are up already: a body that can't be updated is no reason to fail the run.
     await gh(["pr", "edit", String(pr), "--body-file", asked.sent]).catch((error) =>
       log(`couldn't update PR #${pr}'s body: ${message(error)}`),
@@ -1158,27 +1157,10 @@ export class ClaudeRun implements WorkerRun {
   }
 }
 
-/** GitHub's closing keywords, then the issue they close: `#N`, `owner/repo#N` or its URL. */
-const CLOSER =
-  /\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(:?\s+)((?:[\w.-]+\/[\w.-]+)?#(\d+)|https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+))\b/gi;
-
-/**
- * The PR body to send: closing keywords for any issue but the run's own (in its repo) dropped,
- * keeping the reference, so a PR can't close other issues; then "Closes #N" if it lacks it.
- */
+/** The PR body to send: it closes the run's own issue, whether it says so or not, and no other (closingOnly). */
 export function prBody(body: string, repo: string, number: number): string {
-  let closesOwn = false;
-  const kept = body.replace(
-    CLOSER,
-    (whole, _word, _gap, ref: string, short, urlRepo, urlNumber) => {
-      const target = urlRepo ?? (ref.includes("/") ? ref.split("#")[0] : repo);
-      const own =
-        target.toLowerCase() === repo.toLowerCase() && Number(short ?? urlNumber) === number;
-      closesOwn ||= own;
-      return own ? whole : ref;
-    },
-  );
-  return `${kept.trimEnd()}${closesOwn ? "" : `\n\nCloses #${number}`}\n`;
+  const { text, closes } = closingOnly(body, repo, number);
+  return `${text.trimEnd()}${closes ? "" : `\n\nCloses #${number}`}\n`;
 }
 
 const NOTE = "## A note from iStack";

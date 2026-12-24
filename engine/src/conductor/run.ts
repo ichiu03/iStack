@@ -26,10 +26,10 @@ import { type Conversations, conversationsBeside, conversationsIn } from "./conv
 import { takeDecisions } from "./decision-log.ts";
 import type { KeptLog } from "./decision-rows.ts";
 import type { CloudRoom, Owner } from "./dispatch.ts";
+import { disputeOf, noteDispute, usersToSettle } from "./dispute.ts";
 import { dropTree } from "./drop-tree.ts";
 import { NOT_SHOWN, showsFix, takenDir, takeShown } from "./evidence.ts";
 import { type Evidence, evidenceBeside, evidenceIn } from "./evidence-kept.ts";
-import { mayDispute, noteDispute } from "./group.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
 import { plainWhy, triesOf } from "./last-try.ts";
@@ -50,6 +50,7 @@ import {
   Outside,
   type PlanAgain,
   type Resume,
+  type Said,
   type Saved,
   type SavedWork,
   Superseded,
@@ -172,8 +173,8 @@ interface Live {
   okayed?: PlanWords;
   /** What that look found, in its agent's words. */
   found?: string;
-  /** A fix run that handed in no commit, only that what the check found isn't a problem. */
-  onlyDisputes?: boolean;
+  /** It disputes what the check that it answers found; `only` once it handed in nothing else. */
+  disputes?: "too" | "only";
   /** Why a fix run's PR moved on without it (Superseded). */
   superseded?: string;
   started: number;
@@ -366,9 +367,9 @@ export class Runner {
       resumed: (yes) => this.#withStore((s) => s.setResumed(attempt, yes)),
       pushing: (commit) =>
         this.#withStore((s) => s.keepOwnCommit(attempt, commit, attempt.attempt)),
-      describes: (words, with_) => {
-        this.#withStore((s) => noteDispute(s, attempt, words));
-        live.onlyDisputes = with_ === "words";
+      onlyDisputes: () => {
+        if (live.disputes) live.disputes = "only";
+        return live.disputes === "only";
       },
       look: live.look,
       undone: this.#withStore((s) => undoneFor(s, attempt)),
@@ -760,10 +761,8 @@ export class Runner {
     const end = { ...verdict, pr, usd: cost.usd, ended_at };
     const claimed = this.#withStore((store) =>
       store.transaction(() => {
-        const failed = live.onlyDisputes && end.outcome === "pr" && mayDispute(store, attempt);
-        if (failed === null) end.reason = [DISPUTED_AGAIN, end.reason].filter(Boolean).join("; ");
         if (!store.endAttempt(keyOf(attempt), end)) return false;
-        if (failed) store.withdrawReview(failed); // checked again as it is, and no failed try
+        if (live.disputes === "only" && pr !== null) checkAgain(store, attempt);
         keepSaid(store, live, { outcome: end.outcome, picked, decisions, saved });
         return true;
       }),
@@ -785,7 +784,12 @@ export class Runner {
   async #said(live: Live): Promise<void> {
     if (live.look) return this.#looked(live);
     const { worktree } = live.attempt;
-    const { problem = null, drafts = null, taste = null } = (await live.work?.said?.()) ?? {};
+    const said = (await live.work?.said?.()) ?? {};
+    const { problem = null, drafts = null, taste = null, disputed = null }: Partial<Said> = said;
+    if (disputed !== null && this.#withStore((s) => noteDispute(s, live.attempt, disputed))) {
+      live.disputes = "too";
+      this.#write(live, "it disputes what the check found");
+    }
     if (problem !== null) {
       live.problem = problemText(problem, worktree);
       this.#write(live, "it says the ticket has a problem");
@@ -909,7 +913,7 @@ export class Runner {
     } catch (error) {
       return this.#noPr(live, error);
     }
-    if (pr !== null && !live.onlyDisputes) await this.#notePushed(live, pr);
+    if (pr !== null && live.disputes !== "only") await this.#notePushed(live, pr);
     // A fix pushed by an engine that is gone isn't this run's to hand in, but it is on GitHub.
     const scanned = pr ?? this.#pushedFix(live);
     return scanned === null || (await this.#isClean(live, scanned)) ? pr : null;
@@ -1346,9 +1350,15 @@ function builtEnd(
   return pr === null ? noPr(live, why) : { outcome: "pr", reason: why("") };
 }
 
-/** Why a run that only disputes what was found (mayDispute) leaves its ticket with the user. */
-const DISPUTED_AGAIN =
-  "it says that what was found isn't a problem, but the same work already failed its last check, so you decide";
+/**
+ * After a run that only disputes what one fresh agent found: that check no longer counts, nor as a failed try,
+ * so the group checks the same commit. Not when the dispute is the user's to settle.
+ */
+function checkAgain(store: TicketStore, attempt: Attempt): void {
+  const { head, at } = disputeOf(store, attempt) ?? {};
+  if (!head || !at || usersToSettle(store, attempt) !== null) return;
+  store.withdrawReview({ repo: attempt.repo, number: attempt.number, head, started_at: at });
+}
 
 /** Why the user is needed at once after a run that ended so (Next.stops), or null. */
 const stopsBy = ({ reason }: Verdict) =>
@@ -1408,6 +1418,10 @@ function noteUnshown(store: TicketStore, { repo, number, route }: RoutedTicket, 
   store.setRoute(repo, number, { ...route, reason: unshown ? `${own}; ${NOT_SHOWN}` : own });
 }
 
+/** Whether a run got to its own end, so that what it disputes is its last word; not when its PR holds a secret. */
+const cameToAnEnd = ({ outcome, reason, pr }: Verdict & { pr: number | null }) =>
+  pr !== null || (outcome === "failed" && !SECRET_IN_PR.test(reason ?? ""));
+
 /** Moves a ticket whose run just ended; answers whether the issue needs the needs-user label. */
 function nextState(
   store: TicketStore,
@@ -1423,9 +1437,9 @@ function nextState(
     toUser(store, ticket, `${says}: ${end.reason}`, now);
     return true;
   }
-  if (end.outcome === "pr" && end.reason?.startsWith(DISPUTED_AGAIN)) {
-    const says = `attempt ${attempt.attempt} changed nothing on PR #${end.pr}`;
-    toUser(store, ticket, `${says}: ${end.reason}`, now);
+  const disputed = cameToAnEnd(end) ? usersToSettle(store, attempt) : null;
+  if (disputed !== null) {
+    toUser(store, ticket, disputed, now);
     return true;
   }
   if (end.outcome === "pr" || end.pr !== null) {

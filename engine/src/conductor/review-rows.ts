@@ -75,16 +75,20 @@ export const CI_TABLE = `CREATE TABLE ci_results (
 export const REVIEW_BASE = "ALTER TABLE reviews ADD COLUMN base TEXT";
 
 /**
- * Made when missing as a store is opened: the tickets whose check is contested, and why (group.ts); what a
+ * Made when missing as a store is opened: what builders dispute of what a check found, a run each (dispute.ts); what a
  * running review will have cost at most once the agent that runs now ends; and what the earlier reviews of
  * a commit that is reviewed again came to, by when each started: its row's dollars hold those too; and the
  * commits a fresh agent failed whose review is no longer in `reviews`, as one after it took its row.
  */
-export const GROUP_TABLES = `CREATE TABLE IF NOT EXISTS contested (
+export const GROUP_TABLES = `CREATE TABLE IF NOT EXISTS disputes (
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
-    why TEXT NOT NULL,
-    PRIMARY KEY (repo, number),
+    attempt INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    at TEXT NOT NULL,
+    review TEXT NOT NULL,
+    words TEXT NOT NULL,
+    PRIMARY KEY (repo, number, attempt),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS review_costs (
@@ -163,6 +167,17 @@ export interface Review extends NewReview {
   ended_at: string | null;
 }
 
+/** What a fix run says isn't a problem, though a check found it. */
+export interface Dispute {
+  attempt: number;
+  /** The commit that check failed, when it started (`started_at`), and what it found. */
+  head: string;
+  at: string;
+  review: ReviewResult;
+  /** The builder's own, plain (handedText). */
+  words: string;
+}
+
 /** How a review ended. */
 export interface ReviewEnd {
   result: ReviewResult;
@@ -177,9 +192,10 @@ export interface ReviewStore {
   latestReview(repo: string, number: number): Review | undefined;
   /** All of those, newest first. */
   judgedReviews(repo: string, number: number): Review[];
-  /** Keeps why the ticket's check is contested; the first reason stands. */
-  contest(key: TicketKey, why: string): void;
-  contested(repo: string, number: number): string | null;
+  /** Keeps what a run disputes, in place of what it did before. */
+  keepDispute(key: TicketKey, dispute: Dispute): void;
+  /** What the ticket's runs dispute, first to last. */
+  disputes(repo: string, number: number): Dispute[];
   /**
    * The commits a fresh agent failed, counted or not, as a change to `base`, or to a branch the store didn't
    * keep yet. CI's failures aren't among them.
@@ -291,8 +307,12 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     `SELECT * FROM reviews WHERE ${ticket} AND verdict IS NOT NULL AND counted = 1
       ORDER BY started_at DESC, rowid DESC`,
   );
-  const contest = db.prepare("INSERT OR IGNORE INTO contested VALUES (:repo, :number, :why)");
-  const isContested = db.prepare(`SELECT why FROM contested WHERE ${ticket}`);
+  const dispute = db.prepare(
+    "INSERT OR REPLACE INTO disputes VALUES (:repo, :number, :attempt, :head, :at, :review, :words)",
+  );
+  const disputed = db.prepare(
+    `SELECT attempt, head, at, review, words FROM disputes WHERE ${ticket} ORDER BY attempt`,
+  );
   const one = db.prepare(`SELECT * FROM reviews ${at}`);
   const open = db.prepare("SELECT * FROM reviews WHERE ended_at IS NULL ORDER BY repo, number");
   const start = db.prepare(
@@ -386,8 +406,12 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     latestReview: (repo, number) => asReview(latest.get({ repo, number })),
     judgedReviews: (repo, number) =>
       latest.all({ repo, number }).flatMap((row) => asReview(row) ?? []),
-    contest: ({ repo, number }, reason) => contest.run({ repo, number, why: reason }),
-    contested: (repo, number) => why(isContested.get({ repo, number })) ?? null,
+    keepDispute: ({ repo, number }, { review, ...one }) =>
+      dispute.run({ repo, number, ...one, review: JSON.stringify(review) }),
+    disputes: (repo, number) =>
+      (disputed.all({ repo, number }) as unknown as (Dispute & { review: string })[]).map(
+        (row) => ({ ...row, review: JSON.parse(row.review) as ReviewResult }),
+      ),
     failedHeads: (repo, number, base) =>
       (failed.all({ repo, number, base }) as { head: string }[]).map(({ head }) => head),
     review: (of) => asReview(one.get(key(of))),

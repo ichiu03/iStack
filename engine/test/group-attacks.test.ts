@@ -1,6 +1,6 @@
 // Ways past the group of fresh agents that an attack on it found, each closed: a small fix of what is high
-// risk, a ticket that turns high risk after one agent passed it, a dispute written another way, and what a
-// check that crashed or was asked again counts toward the day.
+// risk, or of a ticket or a check that isn't what the group judged; a ticket that turns high risk after one
+// agent passed it; and what a check that crashed or was asked again counts toward the day.
 import { readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,7 +12,7 @@ import {
   PLAIN,
   RISKY,
 } from "../../test-support/group-world.ts";
-import { answer, hanging, PR, PR_BODY } from "../../test-support/review-world.ts";
+import { answer, hanging, PR } from "../../test-support/review-world.ts";
 import { groupPassed } from "../src/conductor/group.ts";
 import { Runner } from "../src/conductor/run.ts";
 import type { TicketStore } from "../src/conductor/store.ts";
@@ -31,11 +31,22 @@ const passed = () =>
   change((store) => groupPassed(store, g.w.key, { pr: PR, head: g.w.github.head }));
 const file = (filename: string, more: object = {}) => ({ filename, status: "modified", ...more });
 
+/** The user okays the ticket with another text. */
+const rewritten = (body: string) =>
+  change((store) => {
+    const { repo, number } = g.w.key;
+    store.setBody(repo, number, body);
+    store.approveBody(repo, number);
+  });
+const changedTo = (status: string, lines: number, name: string) => {
+  const one = changed(lines, name);
+  return { ...one, files: one.files.map((file) => ({ ...file, status })) };
+};
+
 describe("a small fix", FLOW, () => {
   /** A group that failed a change of `files`, then its fix, `fix` as GitHub compares the two. */
-  async function fixed(files: typeof RISKY, fix: unknown, body = PR_BODY) {
+  async function fixed(files: typeof RISKY, fix: unknown) {
     g = await groupWorld([ship, fail, ship, ship, ship, ship], files);
-    g.w.github.pr.body = body;
     g.since.set(g.w.github.head, fix);
     await g.fixed();
     return () => g.review();
@@ -56,13 +67,28 @@ describe("a small fix", FLOW, () => {
     expect(passed()).toBe(true);
   });
 
-  it("that makes a contested ticket high risk is looked at by the whole group", async () => {
-    const disputed = `${PR_BODY}\n**Disputed:** Problem 1 isn't one.\n`;
-    const review = await fixed(PLAIN, changed(5, "engine/src/registry.ts"), disputed);
-    expect(g.seen).toHaveLength(3);
-    g.github.files = RISKY;
+  it.each<[string, () => unknown]>([
+    ["of a ticket that says something else now", () => rewritten("Say hello in Dutch.")],
+    ["whose builder disputes what the group found", () => g.disputed("Problem 1 isn't one.")],
+  ])("%s is looked at by the whole group", async (_, then) => {
+    const review = await fixed(RISKY, changed(5, "a.ts"));
+    then();
     await review();
     expect(g.seen).toHaveLength(6);
+  });
+
+  it("is looked at by one when the only dispute was there before the group looked", async () => {
+    const review = await fixed(RISKY, changed(5, "a.ts"));
+    g.disputed("Problem 1 isn't one.", "2020-01-01T00:00:00.000Z");
+    await review();
+    expect(g.seen).toHaveLength(4);
+  });
+
+  it("no longer passes the ticket once it says something else", async () => {
+    await (await fixed(RISKY, changed(5, "a.ts")))();
+    expect(passed()).toBe(true);
+    rewritten("Say hello in Dutch.");
+    expect(passed()).toBe(false);
   });
 
   it.each([
@@ -81,6 +107,7 @@ describe("a small fix", FLOW, () => {
         files: [file("a.ts", { status: "renamed", previous_filename: "b.ts", changes: 0 })],
       },
     ],
+    ["a deleted file added back", changedTo("added", 5, "a.ts")],
     ["a changed picture", { status: "ahead", files: [file("e2e/a.png", { changes: 0 })] }],
     [
       "a deleted picture",
@@ -248,32 +275,14 @@ describe("a ticket that turns high risk after one agent passed it", FLOW, () => 
   });
 });
 
-describe("a contested check", FLOW, () => {
-  it("stays so when CI fails between the user's Review again and the check", async () => {
+describe("code a check failed", FLOW, () => {
+  it("is still the group's when CI fails between the user's Review again and the check", async () => {
     g = await groupWorld([fail, ship, ship, ship], PLAIN);
     await g.review();
     await g.again();
     await g.redThenGreen();
     expect(g.seen).toHaveLength(4);
-    expect(g.last()?.result?.group?.why).toContain("asked again");
-  });
-
-  it.each([
-    ["the colon outside", "**Disputed**: it never said that", 3],
-    ["a number", "1. **Disputed:** it never said that", 3],
-    ["a number and a bracket", "2) **Disputed**: it never said that", 3],
-    ["a quote", "> **Disputed:** it never said that", 3],
-    ["a quoted list", "> - **Disputed:** it never said that", 3],
-    ["the reason on the next line", "**Disputed:**\nit never said that", 3],
-    ["the reason after an empty line", "- **Disputed**:\r\n\r\n  it never said that", 3],
-    ["nothing", "**Disputed:**\n\n## Next heading\n", 1],
-    ["none on the next line", "**Disputed**:\n- None.", 1],
-    ["the word in a sentence", "Nothing here is disputed: all of it is fixed.", 1],
-  ])("is one whose builder's line has %s", async (_, line, asked) => {
-    g = await groupWorld([ship, ship, ship], PLAIN);
-    g.w.github.pr.body = `${PR_BODY}\n\n${line}`;
-    await g.review();
-    expect(g.seen).toHaveLength(asked);
+    expect(g.last()?.result?.group?.why).toBe("a check failed this very code before");
   });
 });
 

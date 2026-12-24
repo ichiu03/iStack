@@ -120,7 +120,7 @@ ${packages ? `- Packages: ${packages}\n` : ""}${fix ? askForPush(fix.pr, pr.body
 - A problem with the ticket goes in \`${said.problem}\`, and other problems you spot in \`${said.drafts}\`.
 ${askTaste(said.taste, input.left)}
 ${part(skill)}${saved ? useSaved(saved) : ""}
-${undone ? undoneSection(undone) : ""}${fix ? fixSection(fix) : ""}${news.rewritten ? `## The ticket, which has changed\n${theTicket(input)}\n` : ""}`;
+${undone ? undoneSection(undone) : ""}${fix ? fixSection(fix, said.disputed) : ""}${news.rewritten ? `## The ticket, which has changed\n${theTicket(input)}\n` : ""}`;
 }
 
 /**

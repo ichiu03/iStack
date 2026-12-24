@@ -99,10 +99,14 @@ describe("the group's one answer", () => {
 });
 
 describe("the builder's word on it", () => {
-  it("is asked for, on a fix, as the line that makes the check contested", () => {
+  it("is asked for, on a fix, in a file of its own, and nowhere else", () => {
     const review = { summary: "One bug.", findings: [], criteria: [] };
     const fix = { ...{ pr: 9, head: HEAD, body: "OLD" }, review } as unknown as FixGiven;
-    expect(fixSection(fix)).toMatch(/if one is wrong.*starts with `\*\*Disputed:\*\*`/s);
+    const said = fixSection(fix, "/box/disputed.md");
+    expect(said).toMatch(
+      /is wrong, leave it.*`\/box\/disputed\.md`.*nothing you write elsewhere does/s,
+    );
+    expect(said).not.toContain("**Disputed");
   });
 });
 

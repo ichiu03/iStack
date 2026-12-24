@@ -213,7 +213,7 @@ export async function readiness(
     [view.headRefOid !== page.pr.head, "new commits arrived while it was checked"],
     withdrawn(stored) ?? withdrawn(facts.github),
     unreviewed(shipped, view.headRefOid, base),
-    inDispute(store, ticket, { body: view.body, ship: shipped }),
+    inDispute(store, ticket, shipped),
     [missed, MISSED],
     [files.length >= MOST_FILES, "it changes more files than GitHub lists, so it waits for you"],
     // Before the label: checking it again moves its head, which the label is for.

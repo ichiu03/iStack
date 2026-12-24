@@ -62,16 +62,8 @@ export async function mergeWorld(
     merge();
     github.mergedAt = `${now().toISOString().slice(0, 19)}Z`;
   };
-  const STATUS: Record<string, string> = { A: "added", M: "modified", D: "removed" };
-  const changed = () => {
-    const lines = w.github.git("diff", "--name-status", "--no-renames", `main...${w.github.head}`);
-    return lines.split("\n").flatMap((line) => {
-      const [letter = "", filename] = line.split("\t");
-      return filename ? [{ filename, status: STATUS[letter] ?? "changed" }] : [];
-    });
-  };
   const lists: Record<string, () => unknown[]> = {
-    [`pulls/${PR}/files`]: () => github.files ?? changed(),
+    [`pulls/${PR}/files`]: () => github.files ?? w.github.changed(),
     [`issues/${PR}/events`]: () => github.events,
   };
   /** What `main` gained that the commit it is compared to lacks, by file; else what the test answers. */

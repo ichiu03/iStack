@@ -17,7 +17,8 @@ export const PLAIN = [{ filename: "page-1.md", status: "added" }, ...LOW];
 export const changed = (lines: number, ...names: string[]) => ({
   status: "ahead",
   files: names.map((filename) => ({
-    ...{ filename, status: "modified", changes: lines, patch: "@@ -1 +1 @@\n-a\n+b" },
+    ...{ filename, status: "modified", changes: lines },
+    patch: `@@ -0,0 +1 @@${"\n+a".repeat(lines)}`,
   })),
 });
 
@@ -73,8 +74,18 @@ export async function groupWorld(answers: unknown[], files = RISKY, options: Wor
       await w.review();
     }
   };
+  /** Its last check is disputed, as by a fix run; or one before it, at `at`. */
+  const disputed = (words: string, at?: string) =>
+    w.inStore((store) => {
+      const { repo, number } = w.key;
+      const last = store.latestReview(repo, number);
+      const { head, result: review } = last ?? {};
+      if (!head || !review) throw new Error("no check to dispute");
+      const attempt = store.attempts(repo, number).length;
+      store.keepDispute(w.key, { attempt, head, at: at ?? last?.started_at ?? "", review, words });
+    });
   return {
-    ...{ ...m, again, redThenGreen, since, fixed, offlineFiles, onlineFiles },
+    ...{ ...m, disputed, again, redThenGreen, since, fixed, offlineFiles, onlineFiles },
     review: () => w.review(),
     /** The ticket as the window shows it. */
     shown: async () => (await w.board()).tickets[0],

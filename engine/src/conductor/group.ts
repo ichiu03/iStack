@@ -1,14 +1,14 @@
 // Who gets the group of fresh agents (review/group.ts), and whether it passed. A ticket that is high risk,
-// by its label or by what its pull request changes, or whose check is contested, gets all of them; after
-// a small fix one looks again. Every other ticket gets one fresh agent. See docs/architecture.md, "The
-// group".
+// by its label or by what its pull request changes, or whose builder disputes a check, gets all of them, and
+// so does code a check failed already; after a small fix, and nothing else, one looks again. Every other
+// ticket gets one fresh agent. See docs/architecture.md, "The group".
 import type { CheckersView, TicketKey } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import { type Asked, checkerLine, GROUP } from "../review/group.ts";
 import { plain } from "../review/plain.ts";
 import type { Checker } from "../review/result.ts";
 import { findings, quoted } from "./brief.ts";
-import { disputes } from "./disputes.ts";
+import { bothSides } from "./dispute.ts";
 import { realRisk } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { reviewWords } from "./review-words.ts";
@@ -24,27 +24,42 @@ export interface Now {
   head: string;
   /** The branch it goes into. */
   base: string;
-  body: string;
 }
 
-/** Notes the ticket as contested when its pull request's description, as it is or will be, disputes something. */
-export function noteDispute(store: TicketStore, key: TicketKey, body: string): void {
-  if (disputes(body)) store.contest(key, "its builder says a problem a check found isn't one");
-}
+/** The sha git gives any empty file. */
+const EMPTY = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
 
 /**
- * Whether a fresh agent failed the very code there is now, by any commit: nothing changed since, or its
- * commits were replaced, so that GitHub can't compare the two. Throws when GitHub doesn't answer.
+ * What a commit's files hold, whatever their names and modes: two commits with the same have no line that
+ * differs. Throws when GitHub doesn't give them all.
  */
+async function contents(gh: Gh, repo: string, commit: string): Promise<string> {
+  const { tree, truncated } = JSON.parse(
+    await gh(["api", `repos/${repo}/git/trees/${commit}?recursive=1`]),
+  ) as { tree: { type: string; sha: string }[]; truncated: boolean };
+  if (truncated) throw new Error(`GitHub listed only part of ${commit}'s files`);
+  const files = tree.filter(({ type, sha }) => type !== "tree" && sha !== EMPTY);
+  return files
+    .map(({ sha }) => sha)
+    .sort()
+    .join();
+}
+
+/** Whether a fresh agent failed the very code there is now, in any commit. Throws when GitHub can't say. */
 async function failedAsIs(store: TicketStore, gh: Gh, key: TicketKey, now: Now): Promise<boolean> {
   const heads = store.failedHeads(key.repo, key.number, now.base);
-  if (heads.includes(now.head)) return true;
-  for (const head of heads) {
-    const { status, files } = await compared(gh, key.repo, head, now.head);
-    if (status !== "ahead" || !files.length) return true;
-  }
+  if (!heads.length || heads.includes(now.head)) return heads.length > 0;
+  const code = await contents(gh, key.repo, now.head);
+  for (const head of heads) if ((await contents(gh, key.repo, head)) === code) return true;
   return false;
 }
+
+/** Why the group checks this very code, whatever its ticket is; null when no check failed it. */
+const failedWhy = (store: TicketStore, gh: Gh, key: TicketKey, now: Now): Promise<string | null> =>
+  failedAsIs(store, gh, key, now).then(
+    (failed) => (failed ? "a check failed this very code before" : null),
+    () => "GitHub couldn't say whether a check failed this very code before",
+  );
 
 /** What changed from one commit to another, as GitHub says it. */
 const compared = async (gh: Gh, repo: string, from: string, to: string) =>
@@ -63,9 +78,15 @@ function isWhole({ verdict, result }: Review): boolean {
   return (verdict === "ship" || verdict === "fix") && after === undefined && done;
 }
 
-/** Whether a file's change can be counted in lines, in a file the PR had already, by its name then. */
+/**
+ * Whether a file's change can be counted in lines, in a file the PR had already, by its name then. One that is
+ * added wasn't there for the group to see, though the PR may have named it, as when it had deleted it.
+ */
 const counts = ({ filename, previous_filename, status, patch }: ChangedFile, had: string[]) =>
-  patch !== undefined && status !== "renamed" && !previous_filename && had.includes(filename);
+  patch !== undefined &&
+  ["modified", "removed"].includes(status) &&
+  !previous_filename &&
+  had.includes(filename);
 
 /**
  * Whether what came on top of the commit the whole group judged is small, as GitHub shows it: few lines, in
@@ -81,22 +102,30 @@ async function isSmall(gh: Gh, repo: string, whole: Review, to: string): Promise
   return (await changeRisk(null, files)).level !== "high"; // what GitHub leaves out counts as high too
 }
 
-/**
- * Why the ticket gets the group, or null, and what its PR changes; `asIs` says whether a fresh agent failed the
- * same code, which contests its check from then on. Throws when GitHub can't say what the PR changes.
- */
-async function whyGroup(store: TicketStore, gh: Gh, key: TicketKey, now: Now, asIs: boolean) {
-  const { level, raised, files } = await realRisk(store, gh, key, now.pr);
-  const risk = store.raisedRisk(key.repo, key.number) ?? raised;
-  if (asIs) store.contest(key, "a check failed this very code, and it was asked again");
-  const doubt = store.contested(key.repo, key.number);
+/** Why the ticket gets the group, or null, and what its PR changes. Throws when GitHub can't say what that is. */
+async function whyGroup(store: TicketStore, gh: Gh, { repo, number }: TicketKey, now: Now) {
+  const { level, raised, files } = await realRisk(store, gh, { repo, number }, now.pr);
+  const risk = store.raisedRisk(repo, number) ?? raised;
+  const doubt = store.disputes(repo, number).length
+    ? "its builder says that a problem a check found isn't one"
+    : null;
   const high = risk === null ? "its ticket says it is high risk" : `it is high risk: ${risk}`;
   return { why: risk === null && level !== "high" ? doubt : high, files };
 }
 
-/** The last commit the whole group judged, going into the same branch. */
-const lastWhole = (all: Review[], base: string) =>
-  all.find((one) => isWhole(one) && one.base === base);
+/**
+ * The whole group's check that a small fix may follow, for one of them to look at: the last one, going into the
+ * same branch, in which each of them answered and the change failed, when no fix run has disputed anything
+ * since and the ticket still says what they judged it by. Undefined after anything else.
+ */
+function toFollow(store: TicketStore, { repo, number }: TicketKey, base: string) {
+  const all = store.judgedReviews(repo, number);
+  const last = all.find(({ result }) => result?.group && result.group.after === undefined);
+  if (last?.verdict !== "fix" || last.base !== base || !isWhole(last)) return undefined;
+  if (store.disputes(repo, number).some(({ at }) => at >= last.started_at)) return undefined;
+  const text = store.approvedBody(repo, number)?.hash;
+  return text !== undefined && last.result?.group?.ticket === text ? last : undefined;
+}
 
 /**
  * What to ask of the group for the ticket's pull request as it is now; null for a ticket that gets one
@@ -109,15 +138,17 @@ export async function groupFor(
   now: Now,
 ): Promise<Asked | null> {
   const key = { repo, number };
-  const asIs = await failedAsIs(store, gh, key, now).catch(() => true); // nobody knows: ask them all
-  const { why, files } = await whyGroup(store, gh, key, now, asIs);
+  const failed = await failedWhy(store, gh, key, now);
+  const { why: always, files } = await whyGroup(store, gh, key, now);
+  const why = always ?? failed;
   if (why === null) return null;
-  const all = store.judgedReviews(repo, number);
-  const whole = lastWhole(all, now.base);
-  const fixed = whole && whole.head !== now.head && !asIs;
-  if (!fixed || !(await isSmall(gh, repo, whole, now.head).catch(() => false))) {
-    return { angles: GROUP, why, files: files.flatMap(pathsOf) };
+  const whole = failed === null ? toFollow(store, key, now.base) : undefined;
+  if (!whole || !(await isSmall(gh, repo, whole, now.head).catch(() => false))) {
+    const disputed = store.disputes(repo, number).at(-1);
+    const earlier = disputed && { earlier: bothSides(disputed) };
+    return { angles: GROUP, why, files: files.flatMap(pathsOf), ...earlier };
   }
+  const all = store.judgedReviews(repo, number);
   const review = all.find((one) => one.verdict === "fix" && one.result?.group)?.result;
   const earlier = review && quoted(findings({ review }), 20_000);
   return { angles: ["fix"], why, after: whole.head, ...(earlier && { earlier }) };
@@ -125,8 +156,8 @@ export async function groupFor(
 
 /**
  * Whether a `ship` is still enough for the ticket as it is now: one agent's isn't once the ticket is high risk
- * or contested, nor is that of the one that looked again once what it looked at isn't small. Throws when
- * GitHub can't say.
+ * or disputed, or for code another one failed, nor is that of the one that looked again once what it looked
+ * at isn't a small fix and nothing else. Throws when GitHub can't say.
  */
 export async function stillEnough(
   store: TicketStore,
@@ -136,11 +167,11 @@ export async function stillEnough(
 ): Promise<boolean> {
   if (isWhole(review)) return true;
   const { repo, number, head, result } = review;
-  const asIs = await failedAsIs(store, gh, { repo, number }, now);
-  const { why } = await whyGroup(store, gh, { repo, number }, now, asIs);
-  if (why === null || asIs) return why === null;
-  const whole = lastWhole(store.judgedReviews(repo, number), now.base);
-  return whole?.head === result?.group?.after && !!whole && isSmall(gh, repo, whole, head);
+  if (await failedAsIs(store, gh, { repo, number }, now)) return false;
+  const { why } = await whyGroup(store, gh, { repo, number }, now);
+  if (why === null) return true;
+  const whole = toFollow(store, { repo, number }, now.base);
+  return !!whole && whole.head === result?.group?.after && isSmall(gh, repo, whole, head);
 }
 
 /**
@@ -157,28 +188,14 @@ export function groupPassed(
   if (at?.verdict !== "ship" || at.pr !== pr || at.stale || !at.counted) return false;
   const { checkers = [], after } = at.result?.group ?? {};
   if (!checkers.every(passed)) return false;
-  const whole = after === undefined ? at : store.review({ repo, number, head: after });
-  return whole?.counted === true && whole.base === at.base && isWhole(whole);
+  if (after === undefined) return isWhole(at);
+  return at.base !== null && toFollow(store, { repo, number }, at.base)?.head === after;
 }
 
-/**
- * Whether the fix that was asked for may be answered with a dispute and no commit: one fresh agent failed the
- * code, so the group settles it. Not when the group did, or CI: they would only say it again.
- */
-export function mayDispute(store: TicketStore, { repo, number }: TicketKey): Review | null {
-  const last = store.latestReview(repo, number);
-  const one = last?.verdict === "fix" && last.adapter !== "ci" && !isWhole(last);
-  return one ? last : null;
-}
-
-/** Why a pull request that is contested isn't merged by itself: only the group's pass settles that. */
-export function inDispute(
-  store: TicketStore,
-  key: TicketKey,
-  { body, ship }: { body: string; ship: Review | null },
-): string | null {
-  const doubt = disputes(body) || store.contested(key.repo, key.number) !== null;
-  if (!doubt || !ship || groupPassed(store, key, ship)) return null;
+/** Why a pull request whose builder disputes a check isn't merged by itself: only the group's pass settles that. */
+export function inDispute(store: TicketStore, key: TicketKey, ship: Review | null): string | null {
+  if (!ship || !store.disputes(key.repo, key.number).length || groupPassed(store, key, ship))
+    return null;
   return "a problem a check found is in dispute, and no group of fresh agents has passed it since";
 }
 

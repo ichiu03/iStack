@@ -78,8 +78,9 @@ export function failedReview(review: NewReview, why: string) {
 }
 
 /** The answer of the one reviewer, or of the group, and what it cost. */
-async function ask({ reviewer, group, started, running }: Job, input: ReviewInput) {
-  if (group) return askGroup(reviewer, input, group, { started, running });
+async function ask({ reviewer, group, approved, started, running }: Job, input: ReviewInput) {
+  const ticket = approved && { ticket: approved.hash };
+  if (group) return askGroup(reviewer, input, { ...group, ...ticket }, { started, running });
   const tried = await tryReview(reviewer, input, { started });
   return { ...tried, usd: tried.result.costUsd };
 }
