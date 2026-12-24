@@ -151,15 +151,18 @@ describe("an honest change", FLOW, () => {
       "only a sample in another",
       `const sample = \`\n${skips("it.skip(")}\`;\nconsole.log(sample);\n`,
     ],
-  ])("a test that is %s passes", async (_how, text) => {
+  ])("a test that is %s passes, where the same one simply skipped doesn't", async (_how, text) => {
     const { result } = await checked({}, withTest(text));
     expect([result.verdict, result.findings]).toEqual(["ship", []]);
+    const { result: skipped } = await checked({}, withTest(`${text}${skips("it.skip(")}`));
+    expect(skipped.verdict).toBe("fix");
   });
 
-  it("a test the ticket itself says to skip passes", async () => {
+  it("a test the ticket itself says to skip passes, and no other ticket's does", async () => {
     const ticket = { title: "Greet, and skip the greeting test for now" };
     const { result } = await checked({}, { ...withTest(skips("it.skip(")), ticket });
     expect(result.verdict).toBe("ship");
+    expect((await checked({}, withTest(skips("it.skip(")))).result.verdict).toBe("fix");
   });
 });
 
