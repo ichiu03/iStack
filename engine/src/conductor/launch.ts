@@ -10,6 +10,7 @@ import { routingInput } from "./route.ts";
 import type { Runner } from "./run.ts";
 import { bodyFacts, type PendingFix, Refusal, type TicketStore } from "./store.ts";
 import { fetchIssue } from "./sync.ts";
+import { askAwaited } from "./waits.ts";
 
 /** What runs workers, and where. */
 export interface Workers {
@@ -40,11 +41,12 @@ export function canRun(workers: Workers | undefined): Workers {
   );
 }
 
-/** Where a ticket that couldn't start a run went, in words. */
+/** Where a ticket that couldn't start a run went, in words; one still `approved` waits for others. */
 const WENT = {
   needs_user: "went to you",
   awaiting_approval: "went back for approval",
   in_review: "went back to review",
+  approved: "hasn't started yet",
 };
 
 /** The PR a fix would run on, as GitHub has it now. */
@@ -55,8 +57,8 @@ async function fixedPr(gh: Gh, repo: string, { pr, head, review }: PendingFix): 
 }
 
 /**
- * Refreshes an approved ticket's issue from GitHub, then claims its run (claimRun, one
- * transaction); null, claiming nothing, once `signal` has aborted. `start` is the queued start the
+ * Refreshes an approved ticket's issue, and what it waits for, from GitHub, then claims its run
+ * (claimRun, one transaction); null, claiming nothing, once `signal` has aborted. `start` is the queued start the
  * run is for, if it is for one. A ticket that can't run is a `Refusal` saying where it went.
  */
 export async function launch(
@@ -83,6 +85,7 @@ export async function launch(
   // A fix runs on its PR's branch: only while GitHub has the PR open at the commit reviewed.
   const fix = store.pendingFix(repo, number);
   const pr = fix && (await fixedPr(deps.gh, repo, fix));
+  await askAwaited(store, deps.gh, key, () => runner.now(), signal);
   if (signal?.aborted) return null;
   const { author } = issue;
   const run = { input, limits, places, owner, author, trusted, bodyHash, pr, start, names };

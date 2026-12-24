@@ -348,9 +348,9 @@ function waiting(reading: Reading): CatchUpWaiting[] {
 /** Where an approved ticket is. */
 function starting({ start }: BoardTicket, input: RoutingInput): string {
   if (!start) return "Approved. It starts when you press Run.";
-  return start.why
-    ? `Approved. Waiting: ${told(start.why, input)}.`
-    : "Approved. It is about to start.";
+  if (!start.why) return "Approved. It is about to start.";
+  const why = told(start.why, input);
+  return start.state === "ticket" ? `Approved, and ${why}.` : `Approved. Waiting: ${why}.`;
 }
 
 /** Where a PR in review that isn't finished is. */

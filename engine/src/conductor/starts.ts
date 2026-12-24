@@ -11,6 +11,7 @@ import { launch, type Workers } from "./launch.ts";
 import { routingInput } from "./route.ts";
 import type { QueuedStart, StartWait } from "./start-rows.ts";
 import { openStore, Refusal, type TicketStore } from "./store.ts";
+import { askDue, judgeWaits } from "./waits.ts";
 import { watch } from "./watch.ts";
 
 export interface StartsDeps extends Workers {
@@ -35,8 +36,10 @@ function waitFor(limit: Limit): StartWait {
 export class Starts {
   readonly #deps: StartsDeps;
   readonly #stop = new AbortController();
-  /** The runs claimed here that are still starting. */
+  /** The runs claimed here that are still starting, and the starts tried aside. */
   readonly #starting = new Set<Promise<void>>();
+  /** The starts being tried aside, by their ids. */
+  readonly #aside = new Set<string>();
   /** When to try each start that failed again, by its id. */
   readonly #later = new Map<string, number>();
   /** The last failure of a whole look, so one that keeps failing is logged once. */
@@ -88,29 +91,71 @@ export class Starts {
   }
 
   /**
-   * Starts one ticket's run, or notes what it waits for. One known to wait at a limit isn't
-   * launched until the limit lifts or the store shows that it no longer fits: a launch asks GitHub.
+   * Starts one ticket's run, or notes what it waits for. One known to wait at a limit, or for other
+   * tickets, isn't launched until that is over, the store shows that it no longer fits, or it is time
+   * to ask GitHub again: a launch does.
    */
   async #look(store: TicketStore, start: QueuedStart): Promise<void> {
     const now = this.#deps.runner.now().getTime();
     if ((this.#later.get(start.id) ?? 0) > now) return;
     this.#later.delete(start.id);
-    try {
-      const waited = start.wait === "slot" || start.wait === "daily_limit";
+    await this.#orLater(store, start, async () => {
+      const waited = start.wait !== null && start.wait !== "retrying";
       if (waited && (await this.#held(store, start))) return;
-      await this.#launch(store, start).catch((error) => {
-        // Cancelled or sent back, its row gone; or a limit, which the claim checks last.
-        if (!(error instanceof Refusal && error.status === 409)) throw error;
-        return this.#held(store, start);
-      });
+      const ticket = store.ticket(start.repo, start.number);
+      if (ticket && judgeWaits(store, ticket)) this.#tryAside(start);
+      else await this.#try(store, start);
+    });
+  }
+
+  /**
+   * Tries a start that waits for other tickets without holding up the next: GitHub is asked about each
+   * of them. One at a time per start; the claim is what keeps it to one run.
+   */
+  #tryAside(start: QueuedStart): void {
+    if (this.#aside.has(start.id)) return;
+    const store = openStore(this.#deps.runner.deps.storeFile);
+    this.#aside.add(start.id);
+    this.#track(
+      this.#orLater(store, start, () => this.#try(store, start)).finally(() => {
+        this.#aside.delete(start.id);
+        store.close();
+      }),
+    );
+  }
+
+  /** Has `idle` wait for work that the next start doesn't. */
+  #track(work: Promise<unknown>): void {
+    const tracked = work
+      .then(() => {})
+      .catch((error) => this.#say((error as Error).message))
+      .finally(() => this.#starting.delete(tracked));
+    this.#starting.add(tracked);
+  }
+
+  async #try(store: TicketStore, start: QueuedStart): Promise<void> {
+    await this.#launch(store, start).catch((error) => {
+      // Cancelled or sent back, its row gone; or a limit, which the claim checks last.
+      if (!(error instanceof Refusal && error.status === 409)) throw error;
+      return this.#held(store, start);
+    });
+  }
+
+  /** Does `work` on a start, or notes why it failed and leaves it for later. */
+  async #orLater(store: TicketStore, start: QueuedStart, work: () => Promise<void>) {
+    try {
+      await work();
     } catch (error) {
-      this.#later.set(start.id, now + RETRY_MS);
+      this.#later.set(start.id, this.#deps.runner.now().getTime() + RETRY_MS);
       const why = errorWords(plain((error as Error).message), "iStack keeps trying.");
       this.#waits(store, start, { wait: "retrying", why });
     }
   }
 
-  /** Whether a limit is all that holds a start up, as far as the store knows; notes it if so. */
+  /**
+   * Whether other tickets or a limit are all that hold a start up, as far as the store knows; notes it
+   * if so. Not when GitHub should be asked about those tickets again.
+   */
   async #held(store: TicketStore, start: QueuedStart): Promise<boolean> {
     const { runner } = this.#deps;
     const { registryFile, settingsFile } = runner.deps;
@@ -121,6 +166,12 @@ export class Starts {
     const ticket = store.routedTicket(start.repo, start.number);
     const bodyHash = store.body(start.repo, start.number)?.hash ?? "";
     if (!ticket?.route?.agent || misfit(store, ticket, { input, bodyHash })) return false;
+    const waits = judgeWaits(store, ticket);
+    if (waits) {
+      if (waits.stuck || askDue(store, ticket, runner.now())) return false;
+      this.#waits(store, start, { wait: "ticket", why: waits.why });
+      return true;
+    }
     const limit = limitReached(store, ticket.route.agent, limits, runner.now());
     if (limit) this.#waits(store, start, waitFor(limit));
     return limit !== null;
@@ -141,10 +192,6 @@ export class Starts {
     );
     if (!run) return;
     // Not awaited: setting a run up takes minutes, and the next start mustn't wait for it.
-    const starting = runner
-      .start(run.attempt, run.ticket, run.body)
-      .catch((error) => this.#say((error as Error).message))
-      .finally(() => this.#starting.delete(starting));
-    this.#starting.add(starting);
+    this.#track(runner.start(run.attempt, run.ticket, run.body));
   }
 }

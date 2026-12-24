@@ -39,7 +39,8 @@ process calls the engine.
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
   `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
   issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
-  the watch of those approvals), `start-rows.ts` (their `starts` table), `watch.ts` (the watches'
+  the watch of those approvals), `start-rows.ts` (their `starts` table), `waits.ts` (the tickets a
+  ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
@@ -692,6 +693,9 @@ process calls the engine.
 - `starts` (migration 7), one per approval that starts the work, until its run is claimed: a random
   `id`, `due_at` (when its undo time ends), and what it waits for (`wait`, `why`). `setState` drops
   it on every move, so no start outlives its approval.
+- `awaited` (made when missing, like `agent_names`): what GitHub last said (`open`, `merged`,
+  `closed` or `gone`) of each issue a ticket waits for that the conductor's tickets can't answer,
+  and when it was asked. It needn't be a ticket.
 - `ci_results` (migration 7), at most one per ticket in review: CI's finished result on its PR's
   `head`, noted while automatic reviews are off. `setState` drops it on every move too, so a new
   run's PR never shows an old PR's CI.
@@ -787,7 +791,7 @@ process calls the engine.
   | `awaiting_approval` | `approved` | the user approves; reassigning agent or effort keeps the state (3) |
   | `awaiting_approval` | `needs_user` | the user sends it back, or a route pass after its labels changed finds it too big or with no agent (3) |
   | `awaiting_approval` | `new` | withdrawn: its issue closed, lost its label or is gone (2) |
-  | `approved` | `running` | a run starts, within concurrency and the daily cap (4) |
+  | `approved` | `running` | a run starts, once every ticket it waits for has merged, within concurrency and the daily cap (4) |
   | `approved` | `awaiting_approval` | the user un-approves it (3), or rerouted before it starts, e.g. its agent was switched off (4) |
   | `running` | `in_review` | the run's branch has a PR, however it ended (4) |
   | `in_review` | `awaiting_approval` | a `fix` verdict: a run on the same PR, at high effort |
@@ -805,7 +809,8 @@ process calls the engine.
   - `merged` is final. On engine restart, an orphaned `running` ticket goes back for approval;
     an orphaned, unstarted or stopped run doesn't count toward `max_failed_attempts`.
   - `approved` → `needs_user` (through `awaiting_approval`, in one transaction): Run on an issue
-    filed by someone other than the repo's owner or gh's login (4).
+    filed by someone other than the repo's owner or gh's login (4), and a start of a ticket that waits
+    for others and never could start (see "Runs", Waiting for other tickets).
   - `github` is separate from `state`, and sync never changes `state`. Routing acts on it: a `new`
     ticket that isn't `open` is not routed, and an `awaiting_approval` or `approved` one is
     withdrawn to `new`. A run checks it again as it starts. `running` and `in_review` ignore it.
@@ -832,7 +837,7 @@ process calls the engine.
   the worker gets, compared inside the transaction), its issue isn't open, its
   route has no agent, the agent can't take work, its labels changed since routing, or its size
   has no budget, it goes back to `awaiting_approval` with "not started: <why>" on its reason
-  (409). Concurrency (`concurrency` per agent in `agents.yaml`, counting `running` attempts) and
+  (409). One that waits for other tickets is held or goes to the user (below). Concurrency (`concurrency` per agent in `agents.yaml`, counting `running` attempts) and
   `daily_cap_usd` (attempts', reviews' and Alfred's `usd` since local midnight, live runs included, a
   review or Alfred that is running at its whole budget) answer
   409 and leave it `approved`. Otherwise it writes the attempt, owned by this engine (its pid
@@ -855,6 +860,29 @@ process calls the engine.
   - The rows are the only memory, so a restarted engine carries on. A stopping engine claims
     nothing more (`main.ts` stops the watch before the runs), and a run claimed but still without
     its worker never gets one: `Runner.shutdown` waits until it is recorded as `orphaned`.
+- Waiting for other tickets (`waits.ts`): a ticket starts only once every ticket its issue names under
+  "Depends on" (older tickets) or "Waits for" has merged. Everything else runs beside it.
+  - Read (`ticketsNamed`) from the body the user approved: `#12`, `owner/repo#12` and issue or pull
+    links of this repo, with any words around them. "none", "nothing", an empty section and "needs
+    the Mac" name no ticket. Text that names something else (a draft's `#T02`, a bare `12`, a range,
+    another repo) goes to the user rather than being guessed at.
+  - Judged (`judgeWaits`) from the store alone, inside `claimRun`'s transaction, after the checks that
+    send a ticket back and before the limits, so Run and an approval's start are held alike. A held
+    ticket stays `approved` with a start whose `wait` is `ticket` and whose `why` names what is left
+    ("waiting for #12; it starts by itself once that has merged"). Run queues that start when there was
+    none and answers 409, so a held ticket always starts by itself.
+  - Merged means the ticket's state is `merged`, or a merged PR closed its issue. A run or a PR under
+    way (`running`, `in_review`) is waited for as it is, since what comes of it moves the ticket.
+    About any other, `launch` asks GitHub before the claim (`askAwaited`, `fetchAwaited` in `sync.ts`)
+    and keeps the answer in `awaited`: that is how work done by hand, or an issue that is no
+    ticket, is known. The watch asks again every 5 minutes, and at once when a sync changed the ticket
+    waited for.
+  - Never startable, so to `needs_user` with the reason: a circle (named in full, by the approved
+    text of approved tickets and the synced text of the rest), itself, an issue closed with no merged
+    PR, one that doesn't exist, or text that can't be read. The user corrects the issue and tries
+    again. A ticket that waits for one that is stuck, however far down, goes on waiting and says which.
+  - The watch tries a start that waits for others aside, one try at a time each, so a slow GitHub
+    never holds up the next start. It takes no slot while it waits.
 - Approval and the body: sync stores each listed issue's body as a hash and a 280-character
   excerpt (`bodies`, migration 5). The queue shows the excerpt, and its `version` is 8 hex of
   the route's version then 8 of the body's hash, so approving after either changed is refused,
