@@ -8,12 +8,14 @@ import type {
 } from "../../../engine/src/api.ts";
 import type { AlfredPart } from "./alfred.ts";
 import { checksOffWords, loosenedView } from "./core-checks.ts";
+import { decisionsOf, decisionsView } from "./core-decisions.ts";
 import { finished } from "./core-finished.ts";
 import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { hasNews, reportPanelView } from "./core-report-view.ts";
+import { results, seeView } from "./core-see.ts";
 import { buttons, reasonOf, stand } from "./core-stand.ts";
-import { idOf, type ProofRead, proofOf, type State } from "./core-state.ts";
+import { idOf, isFinished, type ProofRead, proofOf, type State } from "./core-state.ts";
 import { agentsOn, atWork } from "./core-tags.ts";
 import type { Card, DoneRow, Group, TicketView, View, WhyView } from "./view.ts";
 
@@ -90,10 +92,11 @@ function proofRow(read: ProofRead | null, id: string): DoneRow["proof"] {
 
 function doneRows(ticket: BoardTicket, state: State): DoneRow[] {
   const read = proofOf(state, ticket);
-  const ready = ticket.category === "ready";
+  const over = isFinished(ticket);
   return ticket.brief.done.map(({ id, text, check }: DoneItem) => {
-    const proof = !ready ? null : ticket.pr ? proofRow(read, id) : verdict(undefined);
-    return { id, text, check, proof };
+    const proof = !over ? null : ticket.pr ? proofRow(read, id) : verdict(undefined);
+    const found = over && read?.page?.criteria.find((one) => one.id === id);
+    return { id, text, check, proof, ...(found && { results: results(found, state) }) };
   });
 }
 
@@ -129,7 +132,9 @@ function ticketView(ticket: BoardTicket, state: State, now: number): TicketView 
     ...{ done: doneRows(ticket, state), text },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
     loosened: loosenedView(ticket, state),
+    see: seeView(ticket, state),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
+    decisions: decisionsOf(ticket),
     ...{ spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
   };
 }
@@ -195,5 +200,6 @@ export function buildView(state: State, part: ReturnType<AlfredPart["view"]>, no
     ...{ results: resultsView(state), settings: settingsView(state, now) },
     report: reportPanelView(state),
     log: state.panel === "log" ? { title, text: state.log } : null,
+    decisions: decisionsView(state, ticket),
   };
 }

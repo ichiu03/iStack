@@ -82,6 +82,11 @@ button {
   }
 }
 
+/* On a ticket: the way to its decision log, or that there is none. */
+#app .decisions {
+  margin: 14px 0;
+}
+
 /* --- Alfred's checklist --- the layout every look shares; its colours and type are the look's. */
 .tick-all {
   display: grid;
@@ -131,7 +136,7 @@ button {
   margin: 6px 0;
 }
 
-/* --- What you missed --- the layout every look shares; its colours and type are the look's. */
+/* --- What you missed --- and a decision log: the layout every look shares; its colours and type are the look's. */
 .report-list {
   flex: 1;
   min-height: 0;
@@ -140,6 +145,11 @@ button {
 }
 .report-list :is(p, li, summary) {
   overflow-wrap: anywhere;
+}
+.report-list ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .report-list .report-entry {
   display: grid;
@@ -194,6 +204,73 @@ button {
   white-space: nowrap;
 }
 /* --- end of what you missed --- */
+
+/* --- See it for yourself --- the layout every look shares; its colours and type are the look's. */
+.see {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.see :is(p, pre, ol) {
+  margin: 0;
+}
+.see .see-steps {
+  display: grid;
+  gap: 6px;
+  padding-left: 22px;
+  list-style: decimal;
+}
+.see .see-steps span {
+  display: block;
+}
+.see-check {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 8px 20px;
+}
+.see-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 4px;
+}
+.see :is(code, pre) {
+  display: block;
+  padding: 6px 10px;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+  font:
+    14px / 1.45 ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+}
+.see pre {
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.see-results {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+/* A list in a done item: not laid out as the items around it, which each look styles. */
+[data-look] li .see-results li {
+  display: list-item;
+  padding: 0;
+  color: inherit;
+}
+.see-picture {
+  display: block;
+  max-width: 100%;
+  margin: 6px 0;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+}
+/* --- end of see it for yourself --- */
 
 /* Scrolled into view when a save fails: not flush against the edge, where rounding clips it. */
 [role="alert"] {

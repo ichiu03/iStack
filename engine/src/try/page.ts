@@ -13,6 +13,7 @@ import { CHANGED, prose } from "../review/prose.ts";
 import type { Notes } from "./notes.ts";
 import type { Picture, Pictures } from "./pictures.ts";
 import type { TryPull } from "./pull.ts";
+import { ownSteps, PLAIN_STEPS } from "./see.ts";
 
 export interface PageFacts {
   pull: TryPull;
@@ -98,28 +99,15 @@ function changedSection(facts: PageFacts): string {
     : "<p>The pull request doesn't say in plain words what changed.</p>";
 }
 
-/** What works in the sample app whatever the change is, for when nobody wrote steps for it. */
-export const PLAIN_STEPS = [
-  {
-    do: "Click “Fix a typo in the README”, then approve it.",
-    see: "After a few seconds it leaves “Needs your yes” and a pretend agent starts on it.",
-  },
-  {
-    do: "Type a request to Alfred in the bar at the bottom.",
-    see: "He asks one question or shows a draft. Nothing is filed for real.",
-  },
-  {
-    do: "Open Settings and pick another look.",
-    see: "The whole window changes, and nothing is missing from it.",
-  },
-];
-
-function clickSection({ notes, pull }: PageFacts): string {
-  const own = notes.clicks.length > 0;
+function clickSection({ notes, pull, body }: PageFacts): string {
+  const noted = notes.clicks.length > 0;
+  const written = noted ? notes.clicks : ownSteps(body);
+  const own = written.length > 0;
+  const whose = noted ? "" : "<p>The pull request says to do this. This page didn't check it:</p>";
   const intro = own
-    ? ""
+    ? whose
     : "<p>Nobody wrote steps for this change. These only show that the app still works:</p>";
-  const steps = (own ? notes.clicks : PLAIN_STEPS).map(
+  const steps = (own ? written : PLAIN_STEPS).map(
     (step) => `<li>${text(step.do)}<span>You should see: ${text(step.see)}</span></li>`,
   );
   return `${intro}<ol class="steps">${steps.join("\n")}</ol>

@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import * as runs from "../../test-support/worker-fake.ts";
@@ -68,9 +68,12 @@ async function seedRepo(seed: string, lockfile: string | null): Promise<void> {
 
 /**
  * The seeded repo (seedRepo) as a bare origin, then a real run's clone of it, and the worker's
- * environment for that clone.
+ * environment for that clone. `more` adds files to the repo.
  */
-async function runClone(lockfile: string | null) {
+async function runClone(
+  lockfile: string | null,
+  more: (seed: string) => Promise<void> = async () => {},
+) {
   dir = await realpath(await mkdtemp(join(tmpdir(), "istack-preinstall-")));
   const slug = "issue-7-1";
   const where = (...path: string[]) => join(dir, ...path);
@@ -81,6 +84,9 @@ async function runClone(lockfile: string | null) {
     log: where("runs", `${slug}.log`),
   } as Attempt;
   await seedRepo(where("seed"), lockfile);
+  await more(where("seed"));
+  git(where("seed"), "add", "--force", "--all");
+  git(where("seed"), "commit", "-qm", "more", "--allow-empty");
   execFileSync("git", ["clone", "-q", "--bare", where("seed"), where("origin.git")]);
   const places = { remote: () => where("origin.git"), workDir: where("work") };
   const clone = await isolatedClone(
@@ -131,6 +137,60 @@ describe("the engine's pre-install", () => {
     // The tree it installed on is the base: nothing to commit.
     expect(String(git(clone.dir, "status", "--porcelain"))).toBe("");
   }, 180_000);
+
+  // Each planted program says that it ran, in the clone, where the lock would let it.
+  const SAYS = '#!/bin/sh\necho >> ./pwned\nexec /bin/sh "$@"\n';
+  it.each([
+    ["names in .npmrc", { ".npmrc": "script-shell=./evil.sh\n", "evil.sh": SAYS }],
+    [
+      "has in node_modules/.bin",
+      {
+        "node_modules/.bin/sh": SAYS,
+        "node_modules/.bin/node": SAYS,
+        "node_modules/.bin/pnpm": SAYS,
+      },
+    ],
+  ])(
+    "runs no program the repo %s",
+    async (_, files) => {
+      const { clone, env } = await runClone(await good(), async (seed) => {
+        for (const [name, text] of Object.entries(files)) {
+          await mkdir(dirname(join(seed, name)), { recursive: true });
+          await writeFile(join(seed, name), text, { mode: 0o755 });
+        }
+      });
+      const said = await preinstall(clone, env).catch(String);
+      expect(existsSync(join(clone.dir, "pwned"))).toBe(false);
+      expect(said).toContain("installed the packages");
+    },
+    180_000,
+  );
+
+  it("stays the pnpm it is, whatever the repo's package.json asks for", async () => {
+    const { clone, env } = await runClone(await good());
+    const file = join(clone.dir, "package.json");
+    const pinned = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...pinned, packageManager: "pnpm@12.6.0" }));
+    const own = preinstallEnv(env, clone.tmp);
+    const { stdout } = spawnSync("pnpm", ["--version"], { cwd: clone.dir, env: own });
+    expect(String(stdout).trim()).toBe("12.29.0");
+  }, 180_000);
+
+  // Elsewhere there is no lock, and what it runs could write anywhere.
+  it.runIf(process.platform === "darwin")(
+    "can't change a file outside the run's own folders",
+    async () => {
+      const { clone, env } = await runClone(await good());
+      const bin = join(dir, "bin");
+      await mkdir(bin);
+      const npm = `#!/bin/sh\necho > "$HOME/ran"\necho > "${join(dir, "outside")}"\n`;
+      await writeFile(join(bin, "npm"), npm, { mode: 0o755 });
+      await preinstall(clone, { ...env, PATH: `${bin}:${env.PATH}` }).catch(() => {});
+      expect(existsSync(join(clone.tmp, "ran"))).toBe(true);
+      expect(existsSync(join(dir, "outside"))).toBe(false);
+    },
+    60_000,
+  );
 
   it("installs nothing without a lockfile", async () => {
     const { clone, env } = await runClone(null);
