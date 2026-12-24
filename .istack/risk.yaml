@@ -34,6 +34,7 @@ levels:
       - "engine/src/conductor/undo-words.ts"     # holds merges while main is broken
       - "engine/src/conductor/main-checks.ts"     # says whether main is broken
       - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
+      - "engine/src/conductor/group.ts"      # who several fresh agents check, and whether they passed
       - "engine/src/conductor/planted*.ts"   # tests the check that judges every change
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk
       - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do

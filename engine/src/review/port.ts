@@ -3,7 +3,8 @@
 // adapter's answer is checked against the schema, the fixed verdict rule is applied, and anything
 // that goes wrong is `error`, never `ship`. Nothing outside an adapter knows which reviewer ran.
 import { readFile } from "node:fs/promises";
-import { changedLines } from "./diff.ts";
+import type { LinePicture } from "./check-pictures.ts";
+import { type ChangedFile, changedLines } from "./diff.ts";
 import { rowProblem, runs } from "./done-check.ts";
 import { leftForYes, proofRefs, readProof } from "./markdown.ts";
 import { LINE, plain } from "./plain.ts";
@@ -82,6 +83,8 @@ export interface ReviewInput {
     head: string;
     /** The diff base...head, as a file. */
     diff: string;
+    /** The files it touches, by git's own list; none from an adapter that needs none. */
+    changed?: ChangedFile[];
     /** A clean clone at the head commit, with no git folder; null for adapters that need none. */
     clone: string | null;
     /** The same of `base`, for an adapter that runs both. */
@@ -103,6 +106,18 @@ export interface ReviewInput {
   rules: { review: string | null; agents: string | null };
   budget: { minutes: number; usd: number };
   signal: AbortSignal;
+  /** For one of a group (group.ts): what it looks for besides. */
+  angle?: Angle;
+}
+
+/** What one fresh agent of a group is told, that the others aren't. */
+export interface Angle {
+  /** As it writes its checks, before it knows of any change. */
+  checks: string[];
+  /** As it runs the change. */
+  runs: string[];
+  /** The problems found in an earlier commit, quoted, for the one that looks at their fix. */
+  earlier?: string;
 }
 
 /** An adapter's answer, before the engine checks it: `raw` should fit REVIEWER_OUTPUT_SCHEMA. */
@@ -112,6 +127,8 @@ export interface AdapterAnswer {
   costUsd: number | null;
   /** From one that ran the change (fresh-agent.ts). */
   ran?: RanChange;
+  /** What that one pictured of the lines it checked, for this Mac alone: the result has none. */
+  pictures?: LinePicture[];
 }
 
 /**
@@ -393,6 +410,8 @@ export async function runReview(
 export interface Tried {
   result: ReviewResult;
   broken: boolean;
+  /** As the adapter gave them; none with an answer that can't be used. */
+  pictures?: LinePicture[];
 }
 
 /** As runReview, also answering whether the reviewer can review at all (see ReviewFailure). */
@@ -415,8 +434,8 @@ export async function tryReview(
     const answer = await reviewer.review({ ...input, signal }, started);
     const diff = await readFile(input.pr.diff, "utf8");
     const judged = judge(input, reviewer.name, answer, diff, minutesSince(start, now()));
-    if (typeof judged !== "string") return sound(judged);
-    const { model, costUsd } = answer;
+    const { model, costUsd, pictures = [] } = answer;
+    if (typeof judged !== "string") return { ...sound(judged), pictures };
     return sound({ ...errorResult(input, reviewer.name, judged), model, costUsd });
   } catch (error) {
     const why = timeout.aborted

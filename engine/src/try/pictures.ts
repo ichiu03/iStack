@@ -5,6 +5,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { LOOKS } from "../api.ts";
 import type { Gh } from "../gh.ts";
+import { isPng, MOST_BYTES, MOST_ON_PAGE } from "../review/check-pictures.ts";
 import { type PrFacts, withScreenshots } from "../review/facts.ts";
 import type { Notes } from "./notes.ts";
 
@@ -19,8 +20,6 @@ export interface Picture {
 export type Pictures = { pictures: Picture[]; missing: null } | { pictures: []; missing: string };
 
 export const MOST_PICTURES = 4;
-const MOST_BYTES = 4 * 2 ** 20;
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 /** The look the sample app opens in, so its pictures match what the user then sees. */
 export const TRY_LOOK = "midnight";
 
@@ -58,11 +57,8 @@ async function readPng(path: string): Promise<Buffer | null> {
   const info = await lstat(path);
   if (!info.isFile() || info.size > MOST_BYTES) return null;
   const bytes = await readFile(path);
-  return bytes.subarray(0, PNG.length).equals(PNG) ? bytes : null;
+  return isPng(bytes) ? bytes : null;
 }
-
-/** What all the pictures of one page may come to, so it still goes to the window at once. */
-const MOST_ON_PAGE = 24 * 2 ** 20;
 
 /** The file of this name, wherever it is among `files`. */
 const fileOf = (files: string[], name: string) =>
