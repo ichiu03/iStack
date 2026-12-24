@@ -128,14 +128,15 @@ process calls the engine.
   (not committed). Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
 - `.github/`: `workflows/` (`ci.yml`, which uploads Playwright's output as the `e2e-results`
   artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
-  test-change guard),
+  test-change guard; `new-tests.yml`, the new-tests check),
   `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and `pull_request_template.md` (the
   seven-section PR body from Layer 5; CI, not the agent, supplies the proof table and screenshots,
   through the CI proof comment).
 - `ci/`: scripts GitHub Actions runs, outside the app and engine. `proof-comment.ts` (the proof
   comment: render, find the PR, post or update), `github.ts` (the API client and the settings read
   from the workflow's environment), `post-proof.ts` (the entry point), `test-guard.ts` and
-  `run-test-guard.ts` (the test-change guard and its entry point); tests in `ci/test/`.
+  `run-test-guard.ts` (the test-change guard and its entry point), `new-tests/` (the new-tests check;
+  `run.ts` is its entry point); tests in `ci/test/`.
 - `docs/`: `vision.md`, this file, `plans/` (work in progress), `design/` (mockups) and `proof/`
   (real runs and screenshots, one folder per feature).
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
@@ -241,7 +242,9 @@ process calls the engine.
   names can't slip past; names print JSON-quoted). A PR that modifies, renames or deletes a
   protected file fails until the user approves it with the `tests-approved` label. Protected:
   tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
-  (test, lint and type config, `package.json`, `REVIEW.md`, the fast-test hook, `ci/`), listed as
+  (test, lint and type config, `package.json`, `REVIEW.md`, the fast-test hook, `ci/`), and the rules
+  agents work under (`.istack/agents.yaml`, `.istack/risk.yaml`, `AGENTS.md`,
+  `engine/src/conductor/merges.ts`, `engine/src/review/`, `.claude/skills/verify-istack/`), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS` (workflows,
   `.github/actions/`, `.gitignore`, Biome config, `.claude/settings*.json`, `.node-version`), which
   could fake or switch off a check.
@@ -262,6 +265,29 @@ process calls the engine.
   could add (`ALWAYS` makes that a protected change, but the added workflow runs before review).
   If the guard later moves to a GitHub App, keep its key in an environment limited to `main`, not
   in a repo secret that any workflow could read.
+- New-tests check: shows that the tests a PR adds prove something. `.github/workflows/new-tests.yml`
+  runs `ci/new-tests/run.ts <base> [<head>]` (logic in `check.ts`) on each PR, as the job "New tests
+  prove something". It isn't a required check, but a red one makes the PR `UNSTABLE`, which holds
+  "Merging by itself". It runs the PR's code, so it only reads: no write token, no secrets, and the
+  tests' processes get none of GitHub's variables. It must never move into the test-change guard.
+  - It takes the tests in added files, and those in changed files whose name the old file doesn't
+    have. One whose body was only moved or retitled isn't new. An existing test that was edited is
+    the test-change guard's to stop.
+  - It makes copies of both commits (`copies.ts`) and lays the PR's tests and test helpers over the old
+    one, so only the code under test differs. A new test must fail there. The report says how: a check
+    didn't hold, what it tests isn't there yet, the file can't load, an error, or time ran out.
+  - When the PR's title says refactor, or a ticket it closes does or has `type:refactor`
+    (`says-refactor.ts`, the one step with a token, before the PR's packages are installed), a new
+    test must pass on the old code instead, then fail in a copy that can be broken: every answer,
+    condition and step gets a switch (`breaks.ts`), and the breaks each test reaches are turned on one
+    at a time (`broken-copy.ts`), up to 25. Only a check that notices counts; a crash doesn't.
+  - Skipped, focused with `.only`, without an assertion, failing on the PR's own code, or run by neither
+    Vitest nor Playwright: it proves nothing, and the check fails. A test skipped only on CI's Linux
+    counts as skipped.
+  - Results: proved (exit 0), failed (1) or inconclusive (2, red too: never a pass). Shell tests are
+    inconclusive when added, since it can't judge them.
+  - Known gaps: a new file that can't load on the old code hides what its tests check (the report
+    counts them), and a test written to fail there on purpose isn't caught. Both are for the reviewer.
 - Attempt ledger: `engine/src/ledger/`, see below.
 - Golden set and its validation: `bench/golden/`, `engine/src/bench/`. Validation spends no model
   tokens: per case, a throwaway repo under the temp folder holding only the base and fix commits

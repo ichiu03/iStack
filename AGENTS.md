@@ -50,12 +50,16 @@ Run all four before you push; CI runs the same ones.
 - Some checks can't run from a branch (issue-event workflows run only from the default branch, and
   linked files may exist only on main). Mark those inconclusive and say what step would prove them;
   agents tripped on both in Alfred's first runs.
-- Each new test must be seen failing before the change (refactors exempt: their tests pass before
-  and after).
+- Each new test must be seen failing before the change. CI's new-tests check runs it on the old code
+  to see. When the PR's title or its ticket says refactor, new tests must instead pass on the old
+  code and fail once the code they cover is broken. A test that is skipped, focused with `.only` or
+  has no assertion proves nothing and fails the check; so does one it can't judge (inconclusive is
+  not a pass). Try it on your commits with `node ci/new-tests/run.ts <base>`.
 - A change may not edit the checks that judge it. Editing or deleting an existing test needs the
   user's approval: CI's test-change guard fails until the user adds the `tests-approved` label.
-  The same goes for test helpers and config, `package.json`, CI workflows (new ones too) and the
-  guard itself. Approval covers the commit the user labelled; changing those files afterwards
+  The same goes for test helpers and config, `package.json`, CI workflows (new ones too), the guard
+  itself, and the rules you work under: this file, `.istack/agents.yaml`, `.istack/risk.yaml`, the
+  merge rules, the reviewer (`engine/src/review/`) and the `verify-istack` skill. Approval covers the commit the user labelled; changing those files afterwards
   removes it.
 - Never add or remove a PR's labels, `tests-approved` above all: only the user does. You act with
   the user's `gh` login, so GitHub can't stop you; this rule does. If a test or the ticket looks
