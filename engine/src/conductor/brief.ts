@@ -1,5 +1,6 @@
-// The worker's brief: its ticket, `AGENTS.md`, what this run allows and how to work
-// (work-skills.ts), in one prompt. A worker gets these and nothing else (Layer 4).
+// The worker's brief: its ticket, `AGENTS.md`, what this run allows, how to work (work-skills.ts)
+// and the playbook for its type (playbooks.ts), in one prompt. A worker gets these and nothing else
+// (Layer 4).
 import type { Attempt } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { BUILDER_RULES } from "../work-skills.ts";
@@ -18,6 +19,8 @@ export interface BriefInput {
   scripts: string[];
   /** What the engine's pre-install did (see preinstall), in words. */
   packages?: string;
+  /** The ticket's pstack playbook and where the others are (see playbookSection). */
+  playbook?: string;
   /** The review this run answers and its PR's body as it is now, for a fix run. */
   fix?: Fix & { body: string };
 }
@@ -76,7 +79,7 @@ const askForPush = (pr: number, body: string) =>
 export function buildBrief(input: BriefInput): string {
   const { attempt, title, body, agents, hardMultiplier: hard, scripts, packages } = input;
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
-  const { fix } = input;
+  const { fix, playbook } = input;
   const pr = prFiles(attempt.log);
   const pnpm = scripts.map((name) => `\`pnpm ${name}\``).join(", ");
   return `# Ticket #${number} of ${repo}: ${title}
@@ -106,7 +109,7 @@ ${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
   in your final message. The conductor reports it to the user.
 
 ${BUILDER_RULES}
-${fix ? fixSection(fix) : ""}## The ticket
+${playbook ? `${playbook}\n` : ""}${fix ? fixSection(fix) : ""}## The ticket
 ${body.trim() || "(the issue has no body)"}
 
 ## AGENTS.md
