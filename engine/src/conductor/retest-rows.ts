@@ -58,8 +58,8 @@ export interface RetestStore {
   seenTips(repo: string, pr: number, base: string): SeenTip[];
   /** Those of a PR, the first first. */
   retests(repo: string, pr: number): Retest[];
-  /** Those of all the repo's PRs since `at`, the first first. */
-  retestsSince(repo: string, at: string): Retest[];
+  /** Those of all the repo's PRs from `at` to `now`, the first first: one of later is from a clock since set back. */
+  retestsSince(repo: string, at: string, now: string): Retest[];
 }
 
 /** The store's methods for it, on its connection. */
@@ -70,7 +70,7 @@ export function retestStore(db: DatabaseSync): RetestStore {
   );
   const of = db.prepare("SELECT * FROM retests WHERE repo = :repo AND pr = :pr ORDER BY at, rowid");
   const since = db.prepare(
-    "SELECT * FROM retests WHERE repo = :repo AND at >= :at ORDER BY at, rowid",
+    "SELECT * FROM retests WHERE repo = :repo AND at BETWEEN :at AND :now ORDER BY at, rowid",
   );
   const drop = db.prepare("DELETE FROM retests WHERE repo = :repo AND pr = :pr AND head = :head");
   const see = db.prepare("INSERT OR IGNORE INTO seen_tips VALUES (:repo, :pr, :base, :head, :tip)");
@@ -83,6 +83,6 @@ export function retestStore(db: DatabaseSync): RetestStore {
     seeTip: (repo, pr, base, { head, tip }) => see.run({ repo, pr, base, head, tip }),
     seenTips: (repo, pr, base) => seen.all({ repo, pr, base }) as unknown as SeenTip[],
     retests: (repo, pr) => of.all({ repo, pr }) as unknown as Retest[],
-    retestsSince: (repo, at) => since.all({ repo, at }) as unknown as Retest[],
+    retestsSince: (repo, at, now) => since.all({ repo, at, now }) as unknown as Retest[],
   };
 }

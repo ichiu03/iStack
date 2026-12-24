@@ -18,7 +18,7 @@ import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
 import { checksChanged } from "./check-lines.ts";
-import { CONFLICTS, clashOf, earlierThan, leftBefore } from "./clashes.ts";
+import { CONFLICTS, clashOf, earlierThan, FIRST, leftBefore } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import { type Standing, stillStands } from "./latest.ts";
 import type { MergeRow } from "./merge-rows.ts";
@@ -47,7 +47,15 @@ import {
 } from "./switched-off.ts";
 import { fetchIssue, TRIAGE_LABEL } from "./sync.ts";
 import { missedPick } from "./taste.ts";
-import { inTurn, type Recheck, recheckOf, shipReview, stepOf, turnBefore } from "./turns.ts";
+import {
+  afterWhy,
+  inTurn,
+  type Recheck,
+  recheckOf,
+  shipReview,
+  stepOf,
+  turnBefore,
+} from "./turns.ts";
 import { mainHolds } from "./undo-words.ts";
 import { reviewsState } from "./verdict.ts";
 import { Watch } from "./watch.ts";
@@ -72,6 +80,9 @@ const MOST_AGAIN_MS = 60 * 60_000;
 /** How long an unanswered merge is only looked at: past gh's own time limit (gh.ts), and then some. */
 export const SETTLE_MS = 2 * 60_000;
 const SETTLE_LOOK_MS = 15_000;
+/** For how long after a merge GitHub's answers may still be from before it. After that, a branch that lacks it
+ * was taken back. */
+const SEEN_BY_MS = 10 * 60_000;
 /** How far GitHub's clock, in whole seconds, may be from this Mac's. */
 const SKEW_MS = 5_000;
 /** A reviewed PR of a ticket in review. */
@@ -203,19 +214,23 @@ async function compared(
   store: TicketStore,
   gh: Gh,
   review: Review | null,
-  { base, files, now }: { base: string; files: ChangedFile[]; now: () => Date },
-): Promise<{ latest: Latest | null; recheck: Recheck | null }> {
-  if (!review) return { latest: null, recheck: null };
+  { now, ...of }: { base: string; files: ChangedFile[]; behind: boolean; now: () => Date },
+): Promise<{ latest: Latest | null; recheck: Recheck | null; old: string | null }> {
+  if (!review) return { latest: null, recheck: null, old: null };
   const { repo, pr, head } = review;
-  const at = now().toISOString();
+  const { base } = of;
+  const from = now();
+  const at = from.toISOString();
+  const last = store.lastMerged(repo, later(from, -SEEN_BY_MS), at);
   // Its branch got that commit of its base each time it was brought up to date, whatever was checked since.
   const got = store.retests(repo, pr).map(({ tip }): SeenTip => ({ head: null, tip }));
   const seen = [...store.seenTips(repo, pr, base), ...got];
-  const standing = await stillStands(gh, { repo, head, base, seen, files });
+  const standing = await stillStands(gh, { ...of, repo, head, seen, last });
+  if (!standing) return { latest: null, recheck: null, old: WORKING_IT_OUT };
   const latest = { at, ...standing };
-  if (standing.moved === null) return { latest, recheck: null };
-  await noteUpdate(store, gh, review, head);
-  return { latest, recheck: recheckOf(store, review, { ...standing, base }) };
+  if (standing.moved === null) return { latest, recheck: null, old: null };
+  await noteUpdate(store, gh, review, { headRefOid: head, baseRefName: base });
+  return { latest, recheck: recheckOf(store, review, { ...standing, base }), old: null };
 }
 
 /**
@@ -275,7 +290,10 @@ export async function readiness(
     conflicts(view),
   ]);
   const judged = gone === null ? shipped : null;
-  const { latest, recheck } = await compared(store, gh, judged, { base, files, now: terms.now });
+  const behind = view.mergeStateStatus === "BEHIND";
+  const { latest, recheck, old } = await compared(store, gh, judged, {
+    ...{ base, files, behind, now: terms.now },
+  });
   const mine = { repo, number, pr, head: view.headRefOid };
   const { stuck, again, after } = stepOf(store, mine, recheck, terms.now());
   const reason = first([
@@ -285,16 +303,16 @@ export async function readiness(
     [label, label_why],
     [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
     // Being behind is what the check on the newest code settles.
-    again && view.mergeStateStatus === "BEHIND" ? null : blocked(view),
+    again && behind ? null : blocked(view),
     asks.final,
     risky(risk),
   ]);
   // Last: a check on the newest code is for one that nothing else holds, or it would soon be old again.
-  const why = reason ?? after ?? again;
+  const why = reason ?? after ?? again ?? old;
   return {
     conflicts: view.mergeable === "CONFLICTING",
     ...{ page, base, state: view.state, label, label_why, risk, one_way, always: asks.why },
-    ...{ latest, recheck: why !== null && why === again, why, alone: reason ?? again },
+    ...{ latest, recheck: why !== null && why === again, why, alone: reason ?? again ?? old },
     held: first([gone, stuck, asks.why, risky(risk)]) !== null,
     ready: reason === null,
   };
@@ -377,6 +395,9 @@ const notOurs = (store: TicketStore, { repo, number, pr }: MergeRow, at: string)
     if (store.ticket(repo, number)?.state === "merged") store.dropYes({ repo, number });
   });
 
+/** Why a PR isn't merged that was ready as another's merge came in between. */
+export const GOING_IN = `another pull request is going in, ${FIRST}`;
+
 /** What a merge that is ready goes by, and the branch it goes into. */
 interface Ready {
   base: string;
@@ -390,7 +411,8 @@ interface Ready {
  * open and still in review with that PR, whose head a finished review shipped as a change to `base`,
  * reviews aren't paused, the default branch isn't broken, no pick of the user's is left unmade, no merge
  * of it was ever asked for that GitHub hasn't answered, no other PR's turn has begun, and no merge of
- * another was asked for since its verdict was compared with that branch. So they go in one at a time.
+ * another was asked for since its verdict was compared with that branch. So they go in one at a time. Says
+ * why when it is for another PR, which is soon over.
  */
 function claim(
   store: TicketStore,
@@ -403,15 +425,20 @@ function claim(
     const ticket = store.ticket(repo, number);
     const inReview = ticket?.state === "in_review" && ticket.github === "open";
     if (!inReview || prOf(store, of) !== pr || missedPick(store, of)) return false;
-    const turn = inTurn(store, repo, now);
-    if (turn && turn.pr !== pr) return false;
     const judged = unreviewed(shipReview(store, of, pr), head, base) === null;
     return judged && store.reviewPause(repo) === undefined && mainHolds(store, repo, now) === null;
   };
-  return store.transaction((): MergeRow | null => {
+  const waitsFor = () => {
+    const turn = inTurn(store, repo, now);
+    if (turn && turn.pr !== pr) return afterWhy(turn);
+    const other = store.mergingSince(repo, pr, at, now.toISOString());
+    return other ? GOING_IN : null;
+  };
+  return store.transaction((): MergeRow | string | null => {
     const had = store.merge(repo, pr);
     if ((had && had.state !== "waiting") || !holds()) return null;
-    if (store.mergingSince(repo, pr, at)) return null; // looked at again at the next poll
+    const waits = waitsFor();
+    if (waits) return waits;
     const row: MergeRow = {
       ...{ repo, number, pr, head, state: "merging", why: null, proof },
       ...{ tries: had?.head === head ? had.tries : 0, claimed_at: now.toISOString() },
@@ -565,7 +592,7 @@ export class Merges extends Watch<MergesDeps> {
       // An update is for a check on the newest code, which is no use while nothing may go in.
       const off = goes || recheck ? await checks() : null;
       if (off) return this.#waits(candidate, off, SOON_MS, now);
-      if (goes) return await this.#merge(candidate, { base, proof, at: latest.at });
+      if (goes) return await this.#merge(candidate, { base, proof, at: latest.at }, now);
       const ms = why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS;
       this.#waits(candidate, why ?? WORKING_IT_OUT, ms, now);
       if (recheck) return await this.#refresh(candidate, now);
@@ -596,7 +623,7 @@ export class Merges extends Watch<MergesDeps> {
     if (!failure) return;
     this.#say(id(candidate), (failure as Error).message);
     const { why, sure } = ghProblem(failure);
-    if (sure && asked?.isNew && !(await this.#isUpdated(candidate)))
+    if (sure && asked?.isNew && !(await this.#isUpdated(candidate, now.base)))
       this.#inStore((store) =>
         store.transaction(() => {
           store.setUpdated(candidate, head, false);
@@ -623,11 +650,12 @@ export class Merges extends Watch<MergesDeps> {
   }
 
   /** Whether the PR's branch was brought up to date on top of this commit all the same, or nobody can tell. */
-  async #isUpdated({ repo, pr, head }: Candidate): Promise<boolean> {
+  async #isUpdated({ repo, pr, head }: Candidate, base: string): Promise<boolean> {
     const { gh } = this.#with;
     try {
       const { headRefOid } = await viewMerge(gh, repo, pr);
-      return headRefOid !== head && (await isUpdate(gh, repo, headRefOid, [head]));
+      const now = { headRefOid, baseRefName: base };
+      return headRefOid !== head && (await isUpdate(gh, repo, now, [head]));
     } catch {
       return true;
     }
@@ -670,16 +698,17 @@ export class Merges extends Watch<MergesDeps> {
    * the merge claimed and gh started under the settings lock, so once a write of `off` has ended,
    * nothing more starts.
    */
-  async #merge(candidate: Candidate, ready: Ready): Promise<void> {
+  async #merge(candidate: Candidate, ready: Ready, seen: Readiness): Promise<void> {
     const { repo, pr, head } = candidate;
     const asked = await this.#whileOn(() => {
       const now = this.deps.runner.now();
       const row = this.#inStore((store) => claim(store, candidate, ready, now));
-      if (!row) return null;
+      if (row === null || typeof row === "string") return row;
       const args = ["pr", "merge", String(pr), "--merge", "--match-head-commit", head];
       // Not awaited here: other settings mustn't wait for GitHub.
       return { row, failure: failureOf(forRepo(this.#with.gh, repo)(args)) };
     });
+    if (typeof asked === "string") return this.#waits(candidate, asked, SOON_MS, seen);
     if (!asked) return;
     const failure = await asked.failure;
     if (failure) this.#say(id(candidate), (failure as Error).message);

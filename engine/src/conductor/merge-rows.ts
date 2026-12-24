@@ -72,9 +72,12 @@ export interface MergeStore {
   readyMerges(repo: string): MergeRow[];
   /**
    * Whether another of the repo's PRs may have gone in since `at`: GitHub was asked then or hasn't answered,
-   * or an engine first saw then what became of one it was asked for before.
+   * or an engine first saw then what became of one it was asked for before. A time later than `now` is from a
+   * clock that was set back since, and says nothing.
    */
-  mergingSince(repo: string, pr: number, at: string): boolean;
+  mergingSince(repo: string, pr: number, at: string, now: string): boolean;
+  /** The commit iStack merged last, by when an engine saw that it had, from `at` to `now`; or null. */
+  lastMerged(repo: string, at: string, now: string): string | null;
   /** Writes a PR's row, over the one it had. Callers decide in a transaction. */
   putMerge(row: MergeRow): void;
   dropMerge(repo: string, pr: number): void;
@@ -102,8 +105,12 @@ export function mergeStore(db: DatabaseSync): MergeStore {
   );
   const since = db.prepare(
     `SELECT 1 FROM merges WHERE repo = :repo AND pr <> :pr
-        AND (state = 'merging' OR claimed_at >= :at)
-      UNION ALL SELECT 1 FROM merge_facts WHERE repo = :repo AND pr <> :pr AND ended_at >= :at`,
+        AND (state = 'merging' OR claimed_at BETWEEN :at AND :now)
+      UNION ALL SELECT 1 FROM merge_facts WHERE repo = :repo AND pr <> :pr AND ended_at BETWEEN :at AND :now`,
+  );
+  const last = db.prepare(
+    `SELECT head FROM merges JOIN merge_facts USING (repo, pr) WHERE repo = :repo AND state = 'merged'
+      AND ended_at BETWEEN :at AND :now ORDER BY ended_at DESC LIMIT 1`,
   );
   const put = db.prepare(
     `INSERT OR REPLACE INTO merges (repo, pr, number, head, state, why, tries, next_at, claimed_at,
@@ -124,7 +131,9 @@ export function mergeStore(db: DatabaseSync): MergeStore {
       return row && asMerge(row);
     },
     openMerges: (repo) => open.all({ repo }).map(asMerge),
-    mergingSince: (repo, pr, at) => since.get({ repo, pr, at }) !== undefined,
+    mergingSince: (repo, pr, at, now) => since.get({ repo, pr, at, now }) !== undefined,
+    lastMerged: (repo, at, now) =>
+      (last.get({ repo, at, now })?.head as string | undefined) ?? null,
     readyMerges: (repo) => ready.all({ repo }).map(asMerge),
     putMerge({ proof, held = false, ready = false, ...row }) {
       put.run({ ...row, proof: proof && JSON.stringify(proof) });

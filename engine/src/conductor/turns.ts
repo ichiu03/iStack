@@ -40,7 +40,7 @@ function goesOn(store: TicketStore, { repo, number }: TicketKey): boolean {
 export function inTurn(store: TicketStore, repo: string, now: Date): Finished | null {
   const since = new Date(now.getTime() - TURN_MS).toISOString();
   const going = store
-    .retestsSince(repo, since)
+    .retestsSince(repo, since, now.toISOString())
     .find(
       (one) =>
         goesOn(store, one) &&
@@ -68,7 +68,7 @@ export function turnBefore(store: TicketStore, mine: Finished, now: Date): Finis
   return ready && (last || ready.pr < pr) ? ready : null;
 }
 
-const afterWhy = ({ pr, number }: Finished) =>
+export const afterWhy = ({ pr, number }: Finished) =>
   `it goes in after #${pr} (ticket #${number}), whose turn it is, ${FIRST}`;
 
 /** Why a PR whose verdict no longer stands isn't merged, and whether iStack has it checked again itself. */

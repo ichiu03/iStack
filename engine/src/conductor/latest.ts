@@ -1,7 +1,7 @@
 // Whether what was found of a change still stands on the newest code of the branch it goes into: the one
-// place that says so, asked right before it merges. It stands while that branch has no file that differs from
-// where the change last had it; what kind of file is no matter. See docs/architecture.md, "Checked against
-// the newest code".
+// place that says so, asked right before it merges. It stands while that branch has no commit that the change
+// lacks, or only ones that change no file; what kind of file is no matter. See docs/architecture.md, "Checked
+// against the newest code".
 import type { Gh } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { shared } from "./clashes.ts";
@@ -31,6 +31,10 @@ export interface Checked {
   seen: SeenTip[];
   /** What it changes, which only the words go by. */
   files: ChangedFile[];
+  /** The commit iStack merged into the branch last, if that was a moment ago. */
+  last?: string | null;
+  /** GitHub merges nothing that lacks a commit of the branch, whatever that changes. */
+  behind?: boolean;
 }
 
 interface Commit {
@@ -38,34 +42,61 @@ interface Commit {
   commit: { tree: { sha: string } };
 }
 
-/** GitHub's answer to how many commits `to` has that `from` lacks (`ahead_by`), and the other way round. */
+/** GitHub's answer to what `to` has that `from` lacks, and how many commits it is `behind_by`. */
 interface Compared {
-  ahead_by: number;
   behind_by: number;
   merge_base_commit: Commit;
+  /** How many commits it has, and the most of them that GitHub lists, the newest last. */
+  total_commits: number;
+  commits: Commit[];
   files?: ChangedFile[];
 }
 
 const ask = async <T>(gh: Gh, path: string): Promise<T> => JSON.parse(await gh(["api", path]));
 
-export async function stillStands(gh: Gh, checked: Checked): Promise<Standing> {
+/** Null when GitHub has no such commit any more, so no branch of a pull request has it either. */
+const compare = (gh: Gh, repo: string, from: string, to: string) =>
+  ask<Compared>(gh, `repos/${repo}/compare/${from}...${to}`).catch((error) => {
+    if (/HTTP 404/.test(error.stderr || error.message)) return null;
+    throw error;
+  });
+
+/** Null when GitHub's answer is from before iStack's last merge, so that it says nothing of the branch now. */
+export async function stillStands(gh: Gh, checked: Checked): Promise<Standing | null> {
   const { repo, head } = checked;
   const base = encodeURIComponent(checked.base);
+  // All from one answer: a second one may be older than the first.
   const now = await ask<Compared>(gh, `repos/${repo}/compare/${head}...${base}`);
-  const had = now.merge_base_commit;
-  const ahead = now.ahead_by !== 0;
-  const newest = ahead ? await ask<Commit>(gh, `repos/${repo}/commits/${base}`) : had;
-  // By git's own name for all the files together, which misses none however many there are.
-  const same = !ahead || newest.commit.tree.sha === had.commit.tree.sha;
-  const dropped = await droppedOf(gh, { ...checked, base }, newest.sha);
+  if (await isOld(gh, checked, now)) return null;
+  const { merge_base_commit: had, commits, total_commits } = now;
+  const ahead = total_commits > 0;
+  const tip = commits.at(-1)?.sha ?? had.sha;
+  // By git's own name for all the files together, which misses none however many there are. Each commit counts,
+  // not only the newest: the change may have been checked together with one that was undone since.
+  const same =
+    commits.length === total_commits &&
+    commits.every(({ commit }) => commit.tree.sha === had.commit.tree.sha);
+  const dropped = await droppedOf(gh, { ...checked, base }, tip);
   let moved = same ? null : `${checked.base} gained ${changes(checked.files, now.files ?? [])}`;
+  if (same && ahead && checked.behind)
+    moved = `${checked.base} gained commits that change no file, but that GitHub wants its branch to have`;
   if (dropped === "kept" || (dropped && same))
     moved = `${checked.base} was taken back to before what it was checked with`;
-  return { tip: newest.sha, ahead, moved, dropped };
+  return { tip, ahead, moved, dropped };
+}
+
+/** Whether an answer lacks iStack's last merge. One that lists only some commits says enough: it moved. */
+async function isOld(gh: Gh, { repo, last }: Checked, now: Compared): Promise<boolean> {
+  const { merge_base_commit: had, commits, total_commits } = now;
+  if (!last || total_commits > commits.length) return false;
+  if ([had, ...commits].some(({ sha }) => sha === last)) return false;
+  // Between two commits, which no answer's age changes.
+  return (await compare(gh, repo, last, had.sha))?.behind_by !== 0;
 }
 
 /** Changes to `gained`, in words: the file that both changed is what the user wants to hear of. */
 function changes(files: ChangedFile[], gained: ChangedFile[]): string {
+  if (!gained.length) return "changes and took them back";
   const both = shared(files, gained);
   if (both) return `changes to ${plain(both, 120)} too`;
   const [one] = gained;
@@ -78,17 +109,11 @@ async function droppedOf(
   { repo, head, base, seen }: Checked,
   tip: string,
 ): Promise<Standing["dropped"]> {
-  /** Null when GitHub has no such commit any more, so no branch of a pull request has it either. */
-  const compare = (from: string, to: string) =>
-    ask<Compared>(gh, `repos/${repo}/compare/${from}...${to}`).catch((error) => {
-      if (/HTTP 404/.test(error.stderr || error.message)) return null;
-      throw error;
-    });
-  const lacks = async (commit: string) => (await compare(commit, base))?.behind_by !== 0;
+  const lacks = async (commit: string) => (await compare(gh, repo, commit, base))?.behind_by !== 0;
   let dropped: Standing["dropped"] = null;
   for (const one of seen) {
     if (one.tip === tip || !(await lacks(one.tip))) continue;
-    const shared = (await compare(one.tip, head))?.merge_base_commit.sha;
+    const shared = (await compare(gh, repo, one.tip, head))?.merge_base_commit.sha;
     if (shared && (await lacks(shared))) return "kept";
     if (one.head === head) dropped = "checked";
   }

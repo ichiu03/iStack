@@ -51,10 +51,17 @@ async function look() {
 /** Its branch is brought up to date, passes there, and goes in. */
 async function updated() {
   m.w.github.update();
+  await passesAgain();
+}
+/** It is reviewed on what its branch has now, and goes in. */
+async function passesAgain() {
   await m.w.review();
   expect(await look()).toBeNull();
   expect(m.state()).toBe("merged");
 }
+/** Until when it isn't looked at again is a minute at most. */
+const soon = () =>
+  expect(Date.parse(m.row()?.next_at ?? "") - m.now().getTime()).toBeLessThanOrEqual(MINUTE);
 const notes = async () => (await m.catchUp()).merged[0]?.notes ?? [];
 const inReport = async () => {
   const { waiting, ready } = await m.catchUp();
@@ -97,40 +104,47 @@ describe("main moved after a PR passed", () => {
     expect(await notes()).toContain(`It was checked again before it went in: ${USED}.`);
   });
 
-  it.each<[string, Record<string, string | null>, string]>([
+  it.each<[string, Record<string, string | null>[], string]>([
     [
       "one file it has nothing to do with",
-      { "engine/src/other.ts": "other\n" },
-      "engine/src/other.ts",
+      [{ "engine/src/other.ts": "other\n" }],
+      "to engine/src/other.ts",
     ],
-    ["a document only", { "docs/more.md": "more\n" }, "docs/more.md"],
-    ["one file less", { "engine/src/other.ts": null }, "engine/src/other.ts"],
-    ["several", { "a.txt": "a\n", "b.txt": "b\n" }, "other files"],
+    ["a document only", [{ "docs/more.md": "more\n" }], "to docs/more.md"],
+    ["one file less", [{ "engine/src/other.ts": null }], "to engine/src/other.ts"],
+    ["several", [{ "a.txt": "a\n", "b.txt": "b\n" }], "to other files"],
     [
       "a file it changes too",
-      { "engine/src/work.ts": 'export { used } from "./used.ts";\n' },
-      "engine/src/work.ts too",
+      [{ "engine/src/work.ts": 'export { used } from "./used.ts";\n' }],
+      "to engine/src/work.ts too",
     ],
-  ])("by %s: that is enough, whatever it is", async (_, files, said) => {
-    m.w.github.gain(files);
-    expect(await look()).toBe(`since it was checked, main gained changes to ${said}, ${AGAIN}`);
+    // CI may have passed it together with the first.
+    ["a commit that is undone by the next", [used(1), used(0)], "and took them back"],
+  ])("by %s: that is enough, whatever it is", async (_, gains, said) => {
+    for (const files of gains) m.w.github.gain(files);
+    expect(await look()).toBe(`since it was checked, main gained changes ${said}, ${AGAIN}`);
     expect([updates, m.asked()]).toEqual([1, []]);
-    await m.w.review();
-    expect(await look()).toBeNull();
-    expect([m.state(), m.seen.length]).toEqual(["merged", 2]);
+    await passesAgain();
+    expect(m.seen).toHaveLength(2);
   });
 
-  it.each([
-    ["changes no file", () => m.w.github.gain({})],
-    [
-      "is undone by the next",
-      () => {
-        m.w.github.gain(used(1));
-        m.w.github.gain(used(0));
-      },
-    ],
-  ])("by a commit that %s: it goes in as it passed", async (_, gain) => {
-    gain();
+  it("by a commit that changes no file, but GitHub merges only what has it: it is brought up to date", async () => {
+    m.w.github.gain({});
+    m.github.view.mergeStateStatus = "BEHIND";
+    m.wantLabel();
+    expect(await look()).toMatch(/tests-approved label$/);
+    m.github.guard = { state: "success", description: "Fine." };
+    expect(await look()).toBe(
+      `since it was checked, main gained commits that change no file, but that GitHub wants its branch to have, ${AGAIN}`,
+    );
+    m.github.view.mergeStateStatus = "CLEAN";
+    await passesAgain();
+    expect(updates).toBe(1);
+  });
+
+  it("by commits that change no file: it goes in as it passed", async () => {
+    m.w.github.gain({});
+    m.w.github.gain({});
     expect(await look()).toBeNull();
     expect([m.asked().length, m.state(), updates, m.seen.length]).toEqual([1, "merged", 0, 1]);
     expect(await notes()).toEqual([]);
@@ -253,7 +267,28 @@ describe("a branch the user pushed to", () => {
     m.w.github.gain(used(1));
     expect(await look()).toBe(PUSHED);
     expect([updates, retests(), m.asked(), m.row()?.held]).toEqual([0, [], [], true]);
+    m.wantLabel();
+    expect(await look()).toBe(PUSHED); // first: the label is for the commit they move it to
+    m.github.guard = { state: "success", description: "Fine." };
     await updated();
+  });
+
+  it("stays theirs when they merge work of their own on top of iStack's, though an update was asked for", async () => {
+    const { github } = m.w;
+    const ran = github.head;
+    update = () => {
+      throw Object.assign(new Error("Command failed"), { killed: true });
+    };
+    github.gain(used(1));
+    await look();
+    github.commit({ "engine/src/mine.ts": "export const mine = 1;\n" });
+    const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    const both = ["-p", ran, "-p", github.head];
+    const made = github.git(...who, "commit-tree", `${github.head}^{tree}`, "-m", "Mine", ...both);
+    github.git("update-ref", `refs/heads/istack/${TICKET}/claude-code/1`, made);
+    await m.w.review();
+    expect(await look()).toBe(PUSHED);
+    expect(updates).toBe(1);
   });
 
   it("is iStack's own again after an update of its own on top of its own", async () => {
@@ -328,9 +363,7 @@ describe("main taken back to before what a PR was checked with", () => {
       `since it was checked, main was taken back to before what it was checked with, ${AGAIN}`,
     );
     expect(updates).toBe(1);
-    await m.w.review();
-    expect(await look()).toBeNull();
-    expect(m.state()).toBe("merged");
+    await passesAgain();
   });
 
   it("does so once main has something its branch lacks: until then GitHub has nothing to update", async () => {
@@ -341,9 +374,8 @@ describe("main taken back to before what a PR was checked with", () => {
     expect([updates, m.asked(), m.row()?.held]).toEqual([0, [], true]);
     m.w.github.gain({ "docs/more.md": "more\n" });
     expect(await look()).toMatch(/docs\/more\.md, so iStack updates its branch/);
-    await m.w.review();
-    expect(await look()).toBeNull();
-    expect([updates, m.state()]).toEqual([1, "merged"]);
+    await passesAgain();
+    expect(updates).toBe(1);
   });
 });
 
@@ -487,38 +519,61 @@ describe("one at a time", () => {
     expect(done).toBe(true);
   }
 
+  const GOING_IN = "another pull request is going in, so it waits for that one to merge";
+
   it("another engine's merge between the look at main and this one's holds it for a new look", async () => {
-    await lookThen(() => {
-      m.w.github.gain(used(1));
-      other();
+    await lookThen(() => other());
+    expect(m.row()).toMatchObject({ state: "waiting", why: GOING_IN, claimed_at: null });
+    soon();
+    expect(await inReport()).toMatchObject({
+      next: expect.stringContaining(`Not merged: ${GOING_IN}.`),
     });
-    expect([m.row(), m.asked()]).toEqual([undefined, []]);
+    m.w.github.gain(used(1)); // which GitHub shows by then
     expect(await look()).toBe(WAITS);
     expect(m.asked()).toEqual([]);
   });
 
+  it("another engine's asked for before the look at main holds it while GitHub hasn't answered", async () => {
+    let asked = false;
+    const first = m.newMerges({
+      gh: (args) => {
+        if (!asked) other({ state: "merging" });
+        asked = true;
+        m.pass(1);
+        return m.gh(args);
+      },
+    });
+    m.pass(5 * MINUTE);
+    await first.poll();
+    expect([asked, m.row()?.why, m.asked()]).toEqual([true, GOING_IN, []]);
+  });
+
   it.each([
-    ["as it asked", "b", "merged"],
-    ["by the user, at another commit", "c", undefined],
+    ["as it asked", true, "merged"],
+    ["by the user, at another commit", false, undefined],
   ])(
     "another engine's asked for before the look at main and landing after it does too, %s",
-    async (_, at, ended) => {
+    async (_, asAsked, ended) => {
+      m.w.github.gain(used(1));
+      const theirs = m.w.github.git("rev-parse", "main");
+      takeBack();
+      const headRefOid = asAsked ? theirs : "c".repeat(40);
       const second = m.newMerges();
       await second.stop(); // it only settles what it asked for
       const reads = m.github.answer;
-      const landed = { state: "OPEN", headRefOid: at.repeat(40), mergedAt: null as string | null };
+      const landed = { state: "OPEN", headRefOid, mergedAt: null as string | null };
       m.github.answer = async (args) =>
         args.join(" ").startsWith("pr view 120 ") ? landed : reads(args);
       let [claimed, compared] = [false, false];
       const first = m.newMerges({
         gh: async (args) => {
-          if (!claimed) other({ state: "merging" });
+          if (!claimed) other({ state: "merging", head: theirs });
           claimed = true;
           m.pass(1);
           const said = await m.gh(args);
           if (compared || !args.some((one) => one.includes("/compare/"))) return said;
           compared = true;
-          m.w.github.gain(used(1));
+          m.w.github.git("update-ref", "refs/heads/main", theirs);
           Object.assign(landed, { state: "MERGED", mergedAt: m.now().toISOString() });
           await second.poll();
           return said;
@@ -611,7 +666,55 @@ describe("one at a time", () => {
       itsTurn();
     });
     await looked;
-    expect([m.row(), m.asked()]).toEqual([undefined, []]);
+    expect([m.row()?.why, m.asked()]).toEqual([
+      expect.stringMatching(/^it goes in after #120 /),
+      [],
+    ]);
+  });
+
+  /** Another's merge at `main`'s newest commit has just ended, and GitHub still answers as it did before that. */
+  async function answersAsBefore() {
+    const { github } = m.w;
+    const path = `repos/${FAKE_REPO}/compare/${github.head}...main`;
+    const before = await m.gh(["api", path]);
+    github.gain(used(1));
+    other({ head: github.git("rev-parse", "main") });
+    m.w.inStore((store) => store.endMerge(FAKE_REPO, 120, m.now().toISOString()));
+    const reads = m.github.answer;
+    m.github.answer = async (args) => (args.at(-1) === path ? JSON.parse(before) : reads(args));
+    return () => {
+      m.github.answer = reads;
+    };
+  }
+
+  it("an answer of GitHub's from before the last merge says nothing: it is asked again soon", async () => {
+    const goesOn = await answersAsBefore();
+    expect(await look()).toBe("GitHub is still working out whether it can merge");
+    expect([m.asked(), updates]).toEqual([[], 0]);
+    soon();
+    goesOn();
+    expect(await look()).toBe(WAITS);
+  });
+
+  it("a main that still lacks it ten minutes later was taken back, and holds nothing up", async () => {
+    await answersAsBefore();
+    await look();
+    expect(m.asked()).toEqual([]);
+    m.pass(6 * MINUTE);
+    expect(await look()).toBeNull();
+    expect(m.state()).toBe("merged");
+  });
+
+  it("a merge and a turn from a clock that was set back since hold nothing up", async () => {
+    m.pass(300 * MINUTE);
+    itsTurn();
+    const at = m.now().toISOString();
+    other({ claimed_at: at, head: "e".repeat(40) });
+    m.w.inStore((store) => store.endMerge(FAKE_REPO, 120, at));
+    other({ state: "waiting", why: "it is being checked again", claimed_at: at });
+    m.pass(-300 * MINUTE);
+    expect(await look()).toBeNull();
+    expect(m.state()).toBe("merged");
   });
 
   it("one that the user has sent back to its agent has no turn any more", async () => {

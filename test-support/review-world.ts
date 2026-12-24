@@ -213,7 +213,8 @@ export class ReviewGithub {
     const repository = { name, owner: { login: owner } };
     return {
       ...{ number: this.#pr, headRefOid: this.head, baseRefName: "main", ...this.pr },
-      baseRefOid: this.git("rev-parse", "refs/heads/main"),
+      // As on GitHub: not where `main` is now, but where it was last brought into the branch.
+      baseRefOid: this.git("merge-base", this.head, "refs/heads/main"),
       labels: this.labels.map(({ name }) => ({ name })),
       closingIssuesReferences: [...this.pr.body.matchAll(/Closes #(\d+)/g)].map(([, n]) => ({
         number: Number(n),
@@ -278,8 +279,10 @@ export class ReviewGithub {
     const [behind, ahead] = this.git("rev-list", "--left-right", "--count", `${from}...${to}`)
       .split("\t")
       .map(Number);
+    const news = this.git("rev-list", "--reverse", `${from}..${to}`).split("\n").filter(Boolean);
     return {
-      ...{ ahead_by: ahead, behind_by: behind, files: this.#changed(from, to) },
+      ...{ ahead_by: ahead, behind_by: behind, total_commits: ahead },
+      ...{ commits: news.map((sha) => this.#commitOf(sha)), files: this.#changed(from, to) },
       merge_base_commit: this.#commitOf(this.git("merge-base", from, to)),
     };
   }
@@ -290,7 +293,8 @@ export class ReviewGithub {
   }
 
   #about(path: string): unknown {
-    if (path === "commits/main") return this.#commitOf("main");
+    // Any other branch that a test only names is where `main` is.
+    if (/^commits\/(?![0-9a-f]{40})/.test(path)) return this.#commitOf("main");
     const sha = /[0-9a-f]{40}/.exec(path)?.[0] ?? "";
     if (path.startsWith("actions/runs?")) return { workflow_runs: [this.#run(sha)] };
     if (path.startsWith("actions/runs/900/jobs")) return { jobs: this.#jobs(this.head) };

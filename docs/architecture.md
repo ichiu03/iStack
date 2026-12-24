@@ -2147,21 +2147,26 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   the reviewed head) while merging by itself is on; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
   label the PR needs.
-- **Checked against the newest code**: when the default branch's newest commit has any file that differs from
-  where the PR's head last had it (the merge base), the PR is brought up to date and checked again. When
-  nothing came in, or only commits that change no file, its pass stands. Nobody reads what the files are.
+- **Checked against the newest code**: when the default branch has a commit that the PR's head lacks, the PR is
+  brought up to date and checked again. Its pass stands only when there is none, or when each of them has the
+  very files of the merge base. So a change and its revert count too: CI may have passed the PR with both.
   - It costs about one more check for each finished change, as every merge makes the others' checks old.
   - `stillStands` (`conductor/latest.ts`) is the one place that says so. It asks GitHub last of all before a
-    merge, as the user merges by hand too, and compares git's own names for all the files together (their
-    trees), so none is missed however many there are; GitHub's list of files is for the words only.
+    merge, as the user merges by hand too, and goes by git's own name for all the files of each commit (its
+    tree); GitHub's list of files is for the words only. All of it is from one answer, as a second one may be
+    older. When that lists only some of the commits, the branch moved.
+  - GitHub may answer as it did before iStack's last merge. So for 10 minutes after one (`lastMerged`) an answer
+    without it says nothing, and the PR is looked at again in a minute. Later the branch was taken back.
+  - A branch whose rules ask for its newest commit (`BEHIND`) gets it so too, whatever that changes.
   - To check it again iStack asks GitHub to update the branch (`update-branch`, only at the head it looked at,
     under the settings lock like a merge). The new head drops the review, so CI, the review and the done check
     all have to pass again on both changes before it merges. A check that fails goes to the ticket's own agent
     as any does, on a branch that has the newest code. One whose newest commit isn't iStack's
-    (`isOwnCommit`) is the user's to update: they pushed to it.
+    (`isOwnCommit`) is the user's to update: they pushed to it. An update is told from a merge of theirs by its
+    parents: iStack's commit, and one that the default branch has.
   - A PR isn't updated while anything else holds it: the label, a yes, a draft, a clash, a conflict, a check that
-    isn't done, proof that is missing, or a check that is switched off. A label holds for the commit it was put on, so a PR that waited for
-    one while the branch moved needs it once more after its update.
+    isn't done, proof that is missing, or a check that is switched off. A label
+    stays after the update, unless that touched a protected file the PR changes too (`touchedChanges`).
   - Each is kept (`retests`, one row per head) with why, before GitHub is asked, so one that timed out or that
     the engine died on counts too. It is taken back only when GitHub surely refused the first request for it
     and the head shows no such update: another engine's request may have done it. A merge's `notes` in the
@@ -2169,12 +2174,12 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   - At most 3 for one run's work, then it waits for the user. While it is a PR's turn nothing else of iStack's
     goes in, so these run out only when the branch moves by a push or merge of the user's, or by another PR
     once its two hours are over.
-  - A branch that was taken back: where it was at each check of the PR is kept (`seen_tips`), and what each
+  - A branch that was taken back: where it was as each review of the PR began is kept (`seen_tips`), and what each
     update brought (`retests.tip`). When it lacks such a commit now and the PR's branch still has some of what
     was dropped, the PR waits for the user, as merging would bring that in again; that ends once the
     branch has it again. When the PR was only checked with it, it is checked again on what the branch is now,
     as soon as that has a commit the PR lacks: until then GitHub has nothing to update it with, and it waits,
-    holding up no other. A review from before `seen_tips` was kept isn't known of.
+    holding up no other. A review from before `seen_tips` was kept isn't known of, nor what CI alone passed with.
   - Not looked for: a push or merge by hand, or by an engine on another Mac, between the last look and the
     merge.
 - **One at a time** (`conductor/turns.ts`): of the PRs that only have to be checked again, or wait for their
@@ -2186,8 +2191,9 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   - One whose pass still stands waits too while another has its turn, or it would make that check old.
   - The claim of a merge, and of a turn, look at this again in their own transaction. The claim also refuses
     when any other PR's merge was asked for since this one was compared, is still unanswered, or was seen to be
-    answered since (`mergingSince`, `merge_facts.ended_at`), whichever engine asked; and no PR is looked at
-    while GitHub hasn't said what became of one.
+    answered since (`mergingSince`, `merge_facts.ended_at`), whichever engine asked, and keeps that as why; and no PR
+    is looked at while GitHub hasn't said what became of one. A time later than now is from a clock that was set
+    back since, and holds nothing up.
 - As what iStack merges now has the very files that passed on its PR, a check that then fails on the default
   branch is one that changed its mind ("When main breaks": nobody is blamed), unless something came in
   between the last look and the merge.

@@ -209,24 +209,27 @@ describe("a check that is switched off on GitHub", FLOW, () => {
     m.readyToo(11);
     const { headRefName } = m.github.view;
     const merged: string[] = [];
+    const twin = { headRefName: "istack/11/claude-code/1", state: "OPEN" };
     // The other ticket and its PR are the first ones' twins but for their numbers, branch and file.
     const ofFirst = (arg: string) =>
       arg.replace(/\b111\b/, "107").replace(/^11$|(?<=issues\/)11\b/, "7");
     const files = JSON.stringify([[{ filename: "page-2.md", status: "added", changes: 0 }]]);
     const merge = (pr: string) => {
       merged.push(pr);
+      m.w.github.git("update-ref", "refs/heads/main", m.w.github.head);
       m.github.mergedAt = `${m.now().toISOString().slice(0, 19)}Z`;
       switches().required = ["check"];
       return "";
     };
+    const ask = (args: string[]) => {
+      const first = args.map(ofFirst);
+      const own = { headRefName, state: merged.length ? "MERGED" : "OPEN" };
+      Object.assign(m.github.view, first.join() === args.join() ? own : twin);
+      return m.gh(first);
+    };
     const gh: Gh = async (args) => {
       if (args.join(" ").includes("pulls/111/files")) return files;
-      if (args.slice(0, 2).join(" ") === "pr merge") return merge(String(args[2]));
-      const first = args.map(ofFirst);
-      const isTwin = first.join() !== args.join();
-      m.github.view.headRefName = isTwin ? "istack/11/claude-code/1" : headRefName;
-      Object.assign(m.github.view, { state: !isTwin && merged.length ? "MERGED" : "OPEN" });
-      return m.gh(first);
+      return args.slice(0, 2).join(" ") === "pr merge" ? merge(String(args[2])) : ask(args);
     };
     m.pass(5 * MINUTE);
     await m.newMerges({ gh }).poll();

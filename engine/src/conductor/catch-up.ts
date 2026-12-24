@@ -74,6 +74,7 @@ import { type LiveReads, liveReads } from "./live-reads.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
+  GOING_IN,
   MISSED,
   type Readiness,
   readiness,
@@ -347,7 +348,10 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   const now = reading.live.get(ticket.number);
   // What came of asking GitHub is told as that, not as why it wasn't asked.
   const kept = row?.claimed_at ? null : row?.why;
-  const why = andChecks(reading, now ? now.why : (withdrawn(ticket.github) ?? kept ?? null));
+  // Of that one GitHub shows nothing.
+  const going = kept === GOING_IN ? kept : null;
+  const live = now ? (now.why ?? going) : (withdrawn(ticket.github) ?? kept ?? null);
+  const why = andChecks(reading, live);
   if (why) return `Not merged: ${why}.`;
   return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
