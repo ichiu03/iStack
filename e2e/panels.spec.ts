@@ -71,7 +71,7 @@ for (const look of LOOKS) {
       await expect(toggle("devin")).toHaveAttribute("aria-checked", "false");
       await expect(toggle("voice")).toHaveAttribute("aria-checked", "false");
       await expect(s.by(IDS.settingsError)).toHaveCount(0);
-      await expect(s.panel("settings")).not.toContainText(/effort/i);
+      await expect(s.option(IDS.role, "builder").getByTestId(IDS.roleEffort)).toHaveValue("medium");
       await s.shoot("settings");
 
       await toggle("voice").click();

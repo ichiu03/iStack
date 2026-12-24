@@ -3,10 +3,11 @@
 
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { ALFRED_EFFORT, ALFRED_MODEL, foldersOf } from "../alfred/alfred.ts";
+import { foldersOf } from "../alfred/alfred.ts";
 import { dryRun, type FilingRun } from "../alfred/filing.ts";
 import { readBase } from "../alfred/issues.ts";
 import { orSay, Shown } from "../alfred/words.ts";
+import type { RoleTerms } from "../api.ts";
 import { workerEnv } from "../conductor/claude-worker.ts";
 import { needsYes } from "../conductor/handed-in.ts";
 import { forRepo, ghPath } from "../gh.ts";
@@ -32,6 +33,8 @@ export interface WriteDeps {
   url: string;
   command?: string | undefined;
   engineFiles: string[];
+  /** What he runs on (roles.ts). */
+  terms: RoleTerms;
   /** Runs `ask` with the dollars it may take, and counts what it cost. */
   paid: (ask: (usd: number) => Promise<AdapterAnswer>) => Promise<unknown>;
 }
@@ -98,7 +101,7 @@ export async function writeDraft(
   const ask = (usd: number, wrong: string | null): Ask => ({
     ...{ command: deps.command, cwd, usd, engineFiles: deps.engineFiles, clone },
     ...{ signal: run.signal, started: run.started, env: workerEnv(run.env) },
-    ...{ model: ALFRED_MODEL, effort: ALFRED_EFFORT, schema: DRAFT_SCHEMA },
+    ...{ ...deps.terms, schema: DRAFT_SCHEMA },
     ...{ system: system(run.rules, base !== null), stdin: brief(problem, clone, told, wrong) },
   });
   let wrong: string | null = null;

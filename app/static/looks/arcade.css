@@ -1102,6 +1102,42 @@
   height: 40px;
   padding: 0 6px;
 }
+/* What each of Claude's roles runs on: its two choices beside its name, what it covers under both. */
+[data-look="arcade"] .arc-roles {
+  padding: 8px 0 4px;
+  border-top: 2px solid #dcdaea;
+  line-height: 20px;
+}
+[data-look="arcade"] :is(.arc-roles h3, .arc-role b) {
+  font: 600 16px / 20px var(--plain);
+}
+[data-look="arcade"] .arc-role {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px 96px;
+  gap: 4px 6px;
+  align-items: center;
+  padding: 10px 0;
+}
+[data-look="arcade"] .arc-role > p {
+  grid-column: 1 / -1;
+}
+[data-look="arcade"] .arc-role select {
+  height: 36px;
+  padding: 0 4px;
+  border: 3px solid var(--ink);
+  background: #fff;
+  color: inherit;
+  font: 500 15px / 20px var(--plain);
+}
+[data-look="arcade"] .arc-role select:disabled {
+  opacity: 0.55;
+}
+[data-look="arcade"] .arc-unusual {
+  color: #8a1f4f;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
+}
 [data-look="arcade"] .arc-crew {
   padding: 8px 0 12px;
   border-top: 2px solid #dcdaea;

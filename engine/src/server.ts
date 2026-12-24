@@ -19,6 +19,7 @@ import {
   REPORT_WINDOWS,
   type ReportWindow,
   type Results,
+  ROLES,
   ROUTES,
   type RoughView,
   type Runs,
@@ -54,7 +55,7 @@ import { plantedSetting } from "./conductor/planted.ts";
 import { noteHead } from "./conductor/pr-waits.ts";
 import { noteLooked } from "./conductor/review-minutes.ts";
 import { evidenceShown, settlePr } from "./conductor/reviews.ts";
-import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
+import { refreshWaiting, requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { checksOff } from "./conductor/switched-off.ts";
 import { syncTickets } from "./conductor/sync.ts";
@@ -70,6 +71,7 @@ import { cleanNames, faultOf } from "./names.ts";
 import type { Problems } from "./problems/problems.ts";
 import { readRegistry } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
+import { rolesSetting } from "./roles.ts";
 import type { RoughSays } from "./rough/asked.ts";
 import { heardIn } from "./rough/on-ticket.ts";
 import type { Rough } from "./rough/rough.ts";
@@ -86,6 +88,7 @@ import {
   writeLook,
   writeNames,
   writePlanted,
+  writeRole,
   writeVoice,
 } from "./settings.ts";
 import { finishedPage } from "./try/finished.ts";
@@ -607,6 +610,36 @@ const catchUpSource = (options: EngineOptions): CatchUpSource => ({
   ...{ now: () => clock(options), agents: options.dispatch?.runner.agents },
 });
 
+const getRoles: Handler = async (_req, res, options) => send(res, 200, await rolesSetting(options));
+
+const putRoles: Handler = async (req, res, options, url) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  const role = ROLES.find((one) => one === body.role);
+  if (!role) return send(res, 400, { error: `role must be ${ROLES.join(", ")}` });
+  const { usual, models } = await rolesSetting(options);
+  const { model, effort } = body;
+  if ((model === undefined) === (effort === undefined)) {
+    return send(res, 400, { error: "say either a model or an effort" });
+  }
+  const may = model === undefined ? EFFORTS : models.map(({ id }) => id);
+  const value = may.find((one) => one === (model ?? effort));
+  if (!value) {
+    const what = model === undefined ? "effort must be" : "a model needs a price to be picked:";
+    return send(res, 400, { error: `${what} ${may.join(", ")}` });
+  }
+  const of = model === undefined ? "effort" : "model";
+  // The usual is saved as nothing of its own, so a role left on it follows it.
+  await writeRole(options.settingsFile, role, of, value === usual[of] ? "" : value);
+  if (role === "builder") {
+    const input = await routing(options);
+    await withStore(options.ticketsFile, async (store) =>
+      store.transaction(() => refreshWaiting(store, options.repo, input)),
+    );
+  }
+  await getRoles(req, res, options, url);
+};
+
 const getCatchUp: Handler = async (_req, res, options) =>
   send(res, 200, await lastCatchUp(catchUpSource(options)));
 
@@ -762,6 +795,8 @@ const HANDLERS: Record<string, Handler> = {
     putOneOf("planted", ["on", "off"], writePlanted, getPlanted),
   ),
   [`POST ${ROUTES.plantedSeen}`]: plainly("mark that as seen", postPlantedSeen),
+  [`GET ${ROUTES.roles}`]: plainly("read that setting", getRoles),
+  [`PUT ${ROUTES.roles}`]: plainly("save that setting", putRoles),
   [`GET ${ROUTES.catchUp}`]: plainly("read its last report", getCatchUp),
   [`POST ${ROUTES.catchUp}`]: plainly("make a report", postCatchUp),
   [`POST ${ROUTES.catchUpSeen}`]: plainly("mark that report as seen", postCatchUpSeen),

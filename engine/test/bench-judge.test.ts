@@ -140,8 +140,8 @@ describe("a real run's reviews", () => {
       for (const review of [...reviews, ...capped.reviews]) {
         expect(flag(review, "--tools")).toBe("Read,Glob,Grep");
         expect(flag(review, "--permission-mode")).toBe("dontAsk");
-        expect(flag(review, "--model")).toBe("claude-fable-5-2");
-        expect(flag(review, "--effort")).toBe("high");
+        expect(flag(review, "--model")).toBe("claude-opus-5-6");
+        expect(flag(review, "--effort")).toBe("medium");
         expect(JSON.parse(flag(review, "--settings") as string).sandbox.enabled).toBe(true);
       }
     },

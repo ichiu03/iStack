@@ -36,7 +36,7 @@ describe("explainRoute", () => {
     const off = { codex: "codex is off in the registry", devin: DEVIN_OFF };
     const routing = { ...(await input(off)), table };
     expect(explained(labels("migration", "high", "M"), routing)).toBe(
-      "A migration ticket → claude-code/default (claude-opus-5-5), by rule default; migration is" +
+      "A migration ticket → claude-code/default (claude-opus-5-6), by rule default; migration is" +
         " one of claude-code's strengths. Not codex: codex is off in the registry." +
         " Not devin: devin is off in the registry.",
     );
