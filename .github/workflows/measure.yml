@@ -17,10 +17,7 @@ jobs:
           # The old one in a space of its own as a whole, or the runner may end before its log is kept.
           - name: before
             checker: 974ea3b
-            space: unshare --user --map-current-user --pid --fork --kill-child --mount-proc --
-          - name: after
-            checker: ${{ github.sha }}
-            space: ""
+            space: unshare --user --map-current-user --pid --fork --kill-child --mount-proc -- sh -c '"$@"; exit $?' sh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
