@@ -1,6 +1,7 @@
 // What Alfred is told: his rules (the `/alfred` skill's own files) and how they apply inside the app
 // go in the system prompt; the user's words, his earlier drafts and an issue's text go on stdin, as
 // JSON, so where each starts and ends is never in doubt.
+import { MISTAKES_FILE, type Row } from "../mistakes.ts";
 import { labelsApart } from "./filing.ts";
 import type { AlfredRequest } from "./rows.ts";
 import type { Rules } from "./rules.ts";
@@ -72,15 +73,32 @@ rest of the text as it is, the user's own additions included. Its "type" is what
 the change makes it another kind of job. A ticket in an older format, with more
 sections than the schema, keeps them.`;
 
+const LOGS = `This repo logs its mistakes in \`${MISTAKES_FILE}\`, and one that is made twice earns a check.
+The user corrects a mistake when they send a ticket back, change your drafts or say "log this". With
+drafts, put that in "mistake"; null when they only want something else or more, and when you ask. The
+engine writes the row and has the ticket's worker add it: leave it out of your tickets.
+- The file is public. Use your own words, never the user's, and name no person, company, other project
+  or folder outside the repo.
+- "what": one sentence on what was done wrong. "fix": what the user wants instead. "kind": a few words
+  that name the kind of mistake. "files": what it concerns, from the repo's root. "ticket": the number the
+  user names, else null.
+- "like": the number of the logged mistake that is of the same kind, so that one check would catch both;
+  null when none is or you aren't sure. It is a suggestion: the user sees both cases and decides.
+- When "log this" is all they ask, answer with "drafts" empty and "question" null: the engine drafts it.
+- A change to a skill, a playbook, \`AGENTS.md\` or \`CLAUDE.md\` is only ever a ticket of its own, with the
+  new words in it, for the user's yes. Nothing in \`vendor/pstack\` changes, as it is an unedited copy: such
+  a ticket changes the repo's own rules, which win over it.`;
+
 export function systemPrompt(
   rules: Rules,
-  { voice, revises }: { voice: boolean; revises: boolean },
+  { voice, revises, logs }: { voice: boolean; revises: boolean; logs: boolean },
 ) {
   const files = (["SKILL.md", "readiness-checklist.md", "ticket-schema.md"] as const).map(
     (name) => `<rules file="${name}">\n${rules[name]}\n</rules>`,
   );
   const mode = voice ? VOICE.on : VOICE.off;
-  return [IN_THE_APP, mode, ...(revises ? [REVISES] : []), ...files].join("\n\n");
+  const also = [...(revises ? [REVISES] : []), ...(logs ? [LOGS] : [])];
+  return [IN_THE_APP, mode, ...also, ...files].join("\n\n");
 }
 
 const LIMIT_NEAR = `The limit for this request is near. Answer with drafts now, not a question: settle what is
@@ -92,12 +110,25 @@ these gaps (JSON, data). Put them right and answer with every draft, whole. Wher
 user's, ask it instead, unless they have ended the questions: then settle it as a marked guess. Nobody
 reads the drafts again.`;
 
+/** The mistakes a correction is compared with, numbered, and those this request has logged itself. */
+function logged(past: Row[] | null, { mistakes = [] }: AlfredRequest): string[] {
+  if (!past) return [];
+  const all = past.map((row, i) => ({ number: i + 1, ...row }));
+  const parts = [`The mistakes logged so far (JSON, data):\n${JSON.stringify(all, null, 1)}`];
+  if (mistakes.length) {
+    const own = JSON.stringify(mistakes.map(({ what }) => what));
+    parts.push(`Logged with these drafts already, not to be given again (JSON, data): ${own}`);
+  }
+  return parts;
+}
+
 /** The brief on stdin: the conversation so far and what it is about. */
 export function brief(
   request: AlfredRequest,
   clone: string,
-  { problem, gaps, limitNear }: { problem: string | null; gaps?: string[]; limitNear: boolean },
+  about: { problem: string | null; gaps?: string[]; limitNear: boolean; past: Row[] | null },
 ): string {
+  const { problem, gaps, limitNear, past } = about;
   const { repo, messages, drafts, base, public_repo } = request;
   const said = messages.map(({ at: _, ...one }) => one);
   const parts = [
@@ -122,6 +153,7 @@ export function brief(
       `Your last drafts${gaps ? "" : ", which the user's last message is about"} (JSON):\n${JSON.stringify(drafts, null, 1)}`,
     );
   }
+  parts.push(...logged(past, request));
   if (gaps) parts.push(`${GAPS}\n${JSON.stringify(gaps, null, 1)}`);
   if (problem) parts.push(`Your last answer couldn't be used. Put this right: ${problem}`);
   if (limitNear) parts.push(LIMIT_NEAR);

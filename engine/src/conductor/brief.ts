@@ -24,6 +24,8 @@ export interface BriefInput {
   playbook?: string;
   /** The pstack skills every run follows (see pstackSteps). */
   steps?: string;
+  /** The logged mistakes that bear on its files (see mistakesSection). */
+  mistakes?: string;
   /** The review this run answers and its PR's body as it is now, for a fix run. */
   fix?: Fix & { body: string };
   /** An earlier try's work, which the clone has as the tag SAVED_TAG. */
@@ -31,7 +33,7 @@ export interface BriefInput {
 }
 
 /** Untrusted text as a markdown quote: plain characters only, every line of it behind `> `. */
-const quoted = (text: string, max: number) =>
+export const quoted = (text: string, max: number) =>
   plain(text.replace(/\r\n?|[\u2028\u2029]/g, "\n"), max, true)
     .split("\n")
     .map((line) => `> ${line}`)
@@ -95,7 +97,7 @@ const useSaved = ({ attempt, why, moved }: SavedWork) =>
 export function buildBrief(input: BriefInput): string {
   const { attempt, title, body, agents, hardMultiplier: hard, scripts, packages } = input;
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
-  const { fix, playbook, steps, saved } = input;
+  const { fix, playbook, steps, saved, mistakes } = input;
   const pr = prFiles(attempt.log);
   const said = saidFiles(attempt.log);
   const pnpm = scripts.map((name) => `\`pnpm ${name}\``).join(", ");
@@ -130,9 +132,11 @@ ${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
   the same row. That is an honest answer, not a failed try.
 - Other problems you spot, outside this ticket: don't fix them. List them in \`${said.drafts}\`, each
   as \`## <title>\` and a few lines on what is wrong and where. They become draft tickets.
+- A change to a skill, a playbook, \`AGENTS.md\` or \`CLAUDE.md\` that the ticket doesn't ask for goes in
+  that list too, never in your commits: the user decides. \`vendor/pstack\` is an unedited copy: never change it.
 ${saved ? useSaved(saved) : ""}
 ${BUILDER_RULES}
-${playbook ? `${playbook}\n` : ""}${steps ? `${steps}\n` : ""}${fix ? fixSection(fix) : ""}## The ticket
+${playbook ? `${playbook}\n` : ""}${steps ? `${steps}\n` : ""}${mistakes ? `${mistakes}\n` : ""}${fix ? fixSection(fix) : ""}## The ticket
 ${body.trim() || "(the issue has no body)"}
 
 ## AGENTS.md

@@ -50,6 +50,7 @@ import {
   unsafeToInstall,
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
+import { mistakesSection, readMistakes } from "./past-mistakes.ts";
 import { placePlaybooks, playbookSection } from "./playbooks.ts";
 import { pstackSteps, publicText } from "./pstack-steps.ts";
 import { findSecret } from "./secrets.ts";
@@ -364,6 +365,8 @@ class ClaudeRun implements WorkerRun {
     const agents = await defaultRules(clone, tools);
     const playbooks = playbooksDir(attempt.log);
     await placePlaybooks(playbooks);
+    const log = await readMistakes(clone, tools);
+    const files = fix?.review.findings.map(({ file }) => file ?? "") ?? [];
     const brief = buildBrief({
       attempt,
       title,
@@ -376,6 +379,7 @@ class ClaudeRun implements WorkerRun {
       steps: pstackSteps({ dir: playbooks, log: attempt.log, base: clone.base }),
       fix,
       saved,
+      mistakes: mistakesSection(log, [title, body, ...files].join("\n")),
     });
     await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief, { mode: 0o600 });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });

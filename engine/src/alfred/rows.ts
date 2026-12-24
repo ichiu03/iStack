@@ -4,6 +4,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AlfredMessage, AlfredPhase, AlfredQuestion } from "../api.ts";
 import type { TicketLabels } from "../gh.ts";
+import type { Row } from "../mistakes.ts";
+import { numbered, type Repeat } from "./mistakes.ts";
 
 /**
  * Made when missing, each time a store is opened, and not one of its numbered migrations: they only
@@ -75,6 +77,10 @@ export interface RequestData {
    * keeps none, and missing in a row from before this.
    */
   copy?: string | null;
+  /** The corrections made in it, for its first draft's worker to log; missing in an older row. */
+  mistakes?: Row[];
+  /** Those of them that Alfred takes for a repeat: once it is filed, the user is asked. */
+  repeats?: Repeat[];
 }
 
 export interface AlfredRequest extends RequestData {
@@ -96,6 +102,8 @@ export interface AlfredStore {
   /** The repo's last request. */
   alfredRequest(repo: string): AlfredRequest | undefined;
   putAlfredRequest(request: AlfredRequest, at: string): void;
+  /** The corrections in the repo's filed requests, oldest first. */
+  filedMistakes(repo: string): Row[];
   alfredSpend(request: string): AlfredSpend;
   /** Records a run of claude as started, `charge` (its whole budget) counted until it ends. */
   startAlfredRun(request: string, charge: number, at: string): number;
@@ -115,6 +123,10 @@ export function alfredStore(db: DatabaseSync): AlfredStore {
       VALUES (:id, :repo, :phase, :data, :owner_pid, :owner_started, :at) ON CONFLICT (id) DO UPDATE
       SET phase = excluded.phase, data = excluded.data, owner_pid = excluded.owner_pid,
       owner_started = excluded.owner_started, updated_at = excluded.updated_at`,
+  );
+  const corrected = db.prepare(
+    `SELECT data FROM alfred_requests WHERE repo = :repo AND phase = 'filed'
+      AND json_array_length(data, '$.mistakes') > 0 ORDER BY rowid`,
   );
   const spend = db.prepare(
     `SELECT coalesce(sum(usd), 0) AS charged, coalesce(sum(CASE WHEN ended_at IS NULL THEN 0
@@ -139,6 +151,11 @@ export function alfredStore(db: DatabaseSync): AlfredStore {
     putAlfredRequest({ id, repo, phase, owner_pid, owner_started, ...data }, at) {
       put.run({ id, repo, phase, owner_pid, owner_started, at, data: JSON.stringify(data) });
     },
+    filedMistakes: (repo) =>
+      (corrected.all({ repo }) as { data: string }[]).flatMap(({ data }) => {
+        const { mistakes = [], filed } = JSON.parse(data) as RequestData;
+        return mistakes.map((row) => numbered(row, filed));
+      }),
     alfredSpend: (request) => ({ ...(spend.get({ request }) as unknown as AlfredSpend) }),
     startAlfredRun: (request, charge, at) =>
       Number(start.run({ request, charge, at }).lastInsertRowid),
