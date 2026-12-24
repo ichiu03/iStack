@@ -23,6 +23,7 @@ jobs:
   new-tests:
     name: New tests prove something
     runs-on: ubuntu-latest
+    # The check ends itself some minutes earlier, with what it found (MOST_MS in run.ts).
     timeout-minutes: 45
     # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
     steps:

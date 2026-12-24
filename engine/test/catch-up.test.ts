@@ -108,7 +108,8 @@ describe("the report", FLOW, () => {
     expect(await waits()).toMatchObject([{ not_merged: "Not merged: it is a draft." }]);
     m.github.view.isDraft = false;
     m.github.guard = NEEDS_LABEL;
-    const label = "it changes existing tests, so it waits for your tests-approved label";
+    const label =
+      "the test-change guard asks for your yes, so it waits for your tests-approved label";
     expect(await waits()).toMatchObject([{ for: "label", not_merged: `Not merged: ${label}.` }]);
     m.w.inStore((store) => store.pauseReviews(FAKE_REPO, "it broke", "2026-12-22"));
     m.github.guard = { state: "success", description: "" };
