@@ -79,10 +79,10 @@ export async function problemsWorld(
         s.keepSpotted({ repo: REPO, number, attempt: 1 }, drafts);
       });
     },
-    /** A ticket the user has open, as synced. */
-    opens(number: number, title: string) {
+    /** A ticket the user has, as synced. */
+    opens(number: number, title: string, github: "open" | "closed" = "open") {
       const labels = { type: "docs", risk: "low", size: "S", complexity: "low" };
-      const facts = { repo: REPO, number, title, ...labels, github: "open" as const };
+      const facts = { repo: REPO, number, title, ...labels, github };
       store((s) => s.upsert({ ...facts, filed_at: clock.now.toISOString() }, clock.now));
     },
     /** The user's yes to a draft as it now is, done to its end. */

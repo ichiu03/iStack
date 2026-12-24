@@ -650,11 +650,11 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
   [`POST ${ROUTES.evidence}`]: postEvidence,
   [`GET ${ROUTES.drafts}`]: async (_req, res, { problems }) =>
-    alfredAnswer(res, async () => problems?.look() ?? { drafts: [], already: [] }),
+    alfredAnswer(res, async () => problems?.look() ?? { drafts: [] }),
   [`POST ${ROUTES.draftFile}`]: draftWrite((problems, body) => problems.file(body)),
-  [`POST ${ROUTES.draftEdit}`]: draftWrite((problems, body) => problems.edit(body)),
   [`POST ${ROUTES.draftDrop}`]: draftWrite((problems, body) => problems.drop(body)),
   [`POST ${ROUTES.draftRetry}`]: draftWrite((problems, body) => problems.retry(body)),
+  [`POST ${ROUTES.draftSeen}`]: draftWrite((problems, body) => problems.seen(body)),
   [`POST ${ROUTES.tryStart}`]: postTryStart,
   [`POST ${ROUTES.tryStop}`]: postTryStop,
   [`GET ${ROUTES.alfred}`]: async (_req, res, { alfred }) =>

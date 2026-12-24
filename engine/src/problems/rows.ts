@@ -45,6 +45,8 @@ export interface ProblemData {
   note: string | null;
   /** What it is the same as: an open ticket's number, or another problem's id. */
   same: number | string | null;
+  /** The user has seen that an open ticket covers it; until then it shows. */
+  seen: boolean;
   /** The issue it became, or whose text it is now. */
   filed: number | null;
   /** When that was all done (ISO). */
@@ -52,6 +54,8 @@ export interface ProblemData {
   /** How often Alfred was set to write it, and filing was started. */
   writes: number;
   tries: number;
+  /** How often iStack closed or died while he wrote it, since the user last asked for it. */
+  cuts: number;
   /** When he may try again by himself (ISO), after a failure that cost nothing. */
   later: string | null;
   /** The piece of work under way, its process and its private temp folder; see AlfredRequest. */

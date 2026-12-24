@@ -1,11 +1,10 @@
 // What the /alfred skill runs as a call opens (agent-drafts.sh), against a real engine's drafts: it prints
-// them even while iStack is closed, and files, changes or drops one only through iStack.
+// them even while iStack is closed, and files or drops one only through iStack.
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { REPO } from "../../test-support/alfred-world.ts";
+import { issue, REPO } from "../../test-support/alfred-world.ts";
 import { type ProblemsWorld, problemsWorld, written } from "../../test-support/problems-world.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
 import { ROUTES } from "../src/api.ts";
@@ -79,15 +78,32 @@ it("files the draft that got the yes, and says what came of it", async () => {
   expect((await script()).said).toBe("no drafts from agents waiting");
 });
 
-it("puts the user's text in a draft's place, and drops one", async () => {
-  const { id, version, body } = await open();
-  await writeFile(x.file("mine.md"), `Répare la “page”\n\n${body}\nMine.\n`);
-  expect((await script("--edit", id, version ?? "", x.file("mine.md"))).code).toBe(0);
-  expect((await x.look()).drafts[0]).toMatchObject({
-    ...{ title: "Répare la “page”", body: `${body}\nMine.`, state: "ready" },
-  });
+it("drops one, and has Alfred try again on one with only the agent's words", async () => {
+  const { id } = await open();
+  expect((await script("--again", id)).said).toContain("Not done: "); // there is a draft
   expect(await script("--drop", id)).toEqual({ code: 0, said: "Dropped." });
   expect((await x.look()).drafts).toEqual([]);
+  x.spots(8, { title: "Search is slow", body: "" });
+  await x.answer([{ answer: written({ draft: null, what: "I can't tell." }) }]);
+  const raw = await x.first();
+  expect(raw.state).toBe("raw");
+  await x.answer([{ answer: written() }]);
+  expect(await script("--again", raw.id)).toEqual({
+    ...{ code: 0, said: "Alfred tries again. Run this again without arguments in a few minutes." },
+  });
+  expect(await x.first()).toMatchObject({ id: raw.id, state: "ready" });
+});
+
+it("marks one that a ticket covers already as seen", async () => {
+  await open();
+  x.opens(9, "Search");
+  x.spots(8, { title: "Search is slow", body: "" });
+  await x.setGithub({ issues: [issue(7), issue(9)] });
+  await x.answer([{ answer: written({ same_as: "#9", draft: null }) }]);
+  const known = (await x.look()).drafts[1];
+  expect(known).toMatchObject({ state: "known" });
+  expect(await script("--seen", known?.id ?? "")).toEqual({ code: 0, said: "Noted as seen." });
+  expect((await x.look()).drafts).toHaveLength(1);
 });
 
 it("the engine's routes answer with the drafts, and with why not in plain words", async () => {
@@ -104,7 +120,7 @@ it("the engine's routes answer with the drafts, and with why not in plain words"
   expect((await post(ROUTES.draftFile, { id }))[0]).toBe(400);
   expect((await post(ROUTES.draftRetry, { id }))[0]).toBe(409); // there is a draft
   const [status, now] = await post(ROUTES.draftDrop, { id });
-  expect([status, now]).toEqual([200, { drafts: [], already: [] }]);
+  expect([status, now]).toEqual([200, { drafts: [] }]);
   expect((await post(ROUTES.draftFile, { id, version }))[0]).toBe(409);
 });
 

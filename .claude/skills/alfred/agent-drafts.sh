@@ -2,12 +2,12 @@
 # The drafts made of what coding agents reported at work, which wait for the user: a ticket its agent says
 # can't be done, as it would read, and other problems it came across. iStack writes them to
 # ~/.istack/agent-drafts.md (beside ISTACK_SETTINGS), so this prints them even while iStack is closed.
-# iStack alone files, changes or drops one, so nothing is filed twice: for that it has to be open.
+# iStack alone files or drops one, so nothing is filed twice: for that it has to be open.
 # Usage: agent-drafts.sh                              prints the drafts, each under its id
 #        agent-drafts.sh --yes <id> <version>         files it, only on the user's own yes to that draft
-#        agent-drafts.sh --edit <id> <version> <file> puts the file's text in its place: the title on the
-#                                                     first line, then an empty line, then the body
 #        agent-drafts.sh --drop <id>                  turns it down for good
+#        agent-drafts.sh --again <id>                 has iStack's Alfred try again on one with no draft
+#        agent-drafts.sh --seen <id>                  the user has heard that a ticket covers it already
 set -euo pipefail
 
 usage() { sed -n 's/^# \(Usage: \|       \)//p' "$0" >&2; exit 2; }
@@ -41,11 +41,12 @@ case "${1:-}" in
       sleep 1; said="$(ask /drafts < /dev/null)"; now="$(came_to "$2" <<< "$said")"
     done
     printf '%s\n' "${now#* }"; [ "${now%% *}" = filed ] ;;
-  --edit) [ $# -eq 4 ] && [ -f "$4" ] || usage
-    perl -MJSON::PP -0777 -e 'my ($id, $version, $file) = @ARGV; open my $in, "<:encoding(UTF-8)", $file or die; my ($title, $body) = split /\n\s*\n/, scalar <$in>, 2;
-      print encode_json({ id => $id, version => $version, title => $title, body => $body // "" })' "$2" "$3" "$4" | ask /drafts/edit > /dev/null
-    echo "Changed. Run this again without arguments for its new version." ;;
   --drop) [ $# -eq 2 ] || usage
     json id "$2" | ask /drafts/drop > /dev/null; echo "Dropped." ;;
+  --again) [ $# -eq 2 ] || usage
+    json id "$2" | ask /drafts/retry > /dev/null
+    echo "Alfred tries again. Run this again without arguments in a few minutes." ;;
+  --seen) [ $# -eq 2 ] || usage
+    json id "$2" | ask /drafts/seen > /dev/null; echo "Noted as seen." ;;
   *) usage ;;
 esac

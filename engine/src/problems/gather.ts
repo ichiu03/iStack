@@ -35,8 +35,17 @@ const keyOf = ({ number, attempt, n }: Pick<Problem, "number" | "attempt" | "n">
   `${number}/${attempt}/${n}`;
 
 const NEW: Omit<ProblemData, "said" | "at"> = {
-  ...{ draft: null, what: "", base: null, note: null, same: null, filed: null, done: null },
-  ...{ writes: 0, tries: 0, later: null, ...ENDED },
+  ...{
+    draft: null,
+    what: "",
+    base: null,
+    note: null,
+    same: null,
+    seen: false,
+    filed: null,
+    done: null,
+  },
+  ...{ writes: 0, tries: 0, cuts: 0, later: null, ...ENDED },
 };
 
 function reported({ changed: _, ...one }: Reported, at: string): Problem {

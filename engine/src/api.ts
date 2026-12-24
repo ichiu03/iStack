@@ -1107,7 +1107,8 @@ export interface CallAnswer {
 }
 
 /** Where a draft made of what an agent reported stands (engine/src/problems/rows.ts). */
-export type AgentDraftState = "waiting" | "writing" | "ready" | "raw" | "filing" | "filed";
+export type AgentDraftState =
+  "waiting" | "writing" | "ready" | "raw" | "filing" | "filed" | "known";
 
 /** A draft Alfred made of what an agent reported, or the agent's own words until he has. */
 export interface AgentDraft {
@@ -1118,7 +1119,8 @@ export interface AgentDraft {
   changes: number | null;
   /**
    * `raw`: Alfred wrote none, so the agent's words are all there is. `filed` stays a few minutes, to say
-   * what came of the user's yes.
+   * what came of the user's yes. `known`: an open ticket covers it, by Alfred's judgement (`note` says
+   * which), so there is no draft; it stays until the user has seen that.
    */
   state: AgentDraftState;
   title: string;
@@ -1142,19 +1144,12 @@ export interface AgentDraft {
 export interface AgentDrafts {
   /** The oldest first, but what is wrong with a ticket before the rest. */
   drafts: AgentDraft[];
-  /** Problems that got no draft because a ticket for them is open already, a sentence each. */
-  already: string[];
 }
 
 /** POST draftFile. */
 export interface AgentDraftPick {
   id: string;
   version: string;
-}
-
-export interface AgentDraftEdit extends AgentDraftPick {
-  title: string;
-  body: string;
 }
 
 /**
@@ -1262,8 +1257,8 @@ export interface AgentDraftEdit extends AgentDraftPick {
  *   - GET drafts: AgentDrafts
  *   - POST draftFile AgentDraftPick: the user's yes. A new ticket is filed and waits for its own yes to
  *     start; a changed one gets its new text, which this yes approves, and starts. Twice files once
- *   - POST draftEdit AgentDraftEdit: the user's text in its place; 400 for what can't go in a public ticket
- *   - POST draftDrop {id}: never comes back. POST draftRetry {id}: Alfred tries a `raw` one again
+ *   - POST draftDrop {id}: never comes back. POST draftRetry {id}: Alfred tries a `raw` one again.
+ *     POST draftSeen {id}: the user has seen a `known` one
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {
@@ -1306,9 +1301,9 @@ export const ROUTES = {
   callAnswer: "/calls/answer",
   drafts: "/drafts",
   draftFile: "/drafts/file",
-  draftEdit: "/drafts/edit",
   draftDrop: "/drafts/drop",
   draftRetry: "/drafts/retry",
+  draftSeen: "/drafts/seen",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */

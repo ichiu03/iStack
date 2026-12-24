@@ -129,7 +129,7 @@ for (const look of LOOKS) {
       await expect(s.by(IDS.openDrafts)).toHaveCount(0);
     });
 
-    test("another problem becomes a ticket only by a yes, with the user's own words in it", async ({
+    test("another problem becomes a ticket only by a yes, which still waits to start", async ({
       open,
     }) => {
       const s = await start(open);
@@ -137,24 +137,46 @@ for (const look of LOOKS) {
       await expect(mine).toContainText("Make search fast", { timeout: 20_000 });
       await mine.getByTestId(IDS.reportedFold).click();
       await expect(mine).toContainText("A new ticket, from the agent on #22");
-      await press(s, 1, "change").click();
-      const [title, text] = [s.by(IDS.reportedTitle), s.by(IDS.reportedText)];
-      await expect(title).toBeFocused();
-      await title.fill("Make search answer at once");
-      await text.press("ControlOrMeta+End");
-      await s.page.keyboard.type("\nMine: as I type.");
-      expect(await misfits(s.page)).toEqual(FITS);
-      await legible(s.page, "changing one");
-      await s.shoot("agent-draft-change");
-      await press(s, 1, "save").click();
-      await expect(mine.getByTestId(IDS.reportedBody)).toContainText("Mine: as I type.");
       expect((await github(s)).issues).toHaveLength(2);
       await press(s, 1, "file").click();
       await expect(mine.getByTestId(IDS.reportedNote)).toContainText("#41", { timeout: 20_000 });
       const filed = (await github(s)).issues[2];
-      expect(filed).toMatchObject({ number: 41, title: "Make search answer at once" });
-      expect(filed?.body).toContain("Mine: as I type.");
+      expect(filed).toMatchObject({ number: 41, title: "Make search fast" });
       await expect(s.cardIn("needs_yes", 41)).toBeVisible({ timeout: 20_000 }); // its own yes to start
+    });
+
+    test("one that a ticket covers already says so by itself, until the user has seen it", async ({
+      open,
+    }) => {
+      const covered = { answer: { what: "It is the same.", same_as: "#21", draft: null } };
+      const only: Setup["seed"] = (store, dir) => {
+        seedRun(
+          store,
+          { repo: REPO, number: 22, title: "Show the total", at: new Date() },
+          dir,
+          {},
+        );
+        store.setState(REPO, 22, "needs_user", new Date());
+        store.keepSpotted({ repo: REPO, number: 22, attempt: 1 }, [
+          { title: "The start page says nothing", body: "New people can't tell what it is for." },
+        ]);
+      };
+      const s = await start(open, [covered], { seed: only });
+      const mine = nth(s, 0);
+      await expect(mine.getByTestId(IDS.reportedNote)).toContainText("covers this already", {
+        timeout: 20_000,
+      });
+      await expect(s.by(IDS.callFold)).toContainText("From your agents");
+      await mine.getByTestId(IDS.reportedFold).click();
+      await expect(mine.getByTestId(IDS.reportedSaid)).toContainText("New people can't tell");
+      expect(await misfits(s.page)).toEqual(FITS);
+      await legible(s.page, "one that a ticket covers");
+      await s.shoot("agent-known");
+      await press(s, 0, "seen").click();
+      await expect(s.by(IDS.reported)).toHaveCount(0);
+      await s.restart();
+      await expect(s.cardIn("needs_yes", 22)).toBeVisible({ timeout: 20_000 });
+      await expect(s.by(IDS.reported)).toHaveCount(0);
     });
 
     test("they wait through a restart, and one that is dropped stays away", async ({ open }) => {

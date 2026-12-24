@@ -74,12 +74,10 @@ export type Intent =
   | { do: "showDrafts"; number: number }
   /** Opens a draft an agent's report led to, or closes it. */
   | { do: "openDraft"; id: string }
-  | { do: "draft"; id: string; action: DraftAction }
-  /** Every keystroke in the fields of a draft being changed: the core keeps them. */
-  | { do: "typeDraft"; id: string; field: "title" | "body"; text: string };
+  | { do: "draft"; id: string; action: DraftAction };
 
-/** `file` is the yes. `change` opens its text for typing, which `save` keeps and `leave` lets go. */
-export type DraftAction = "file" | "change" | "save" | "leave" | "drop" | "retry";
+/** `file` is the yes. `drop` asks first, which `leave` turns down. `seen`: a ticket covers it already. */
+export type DraftAction = "file" | "drop" | "leave" | "retry" | "seen";
 
 /** What the core does for each intent. */
 export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
@@ -140,8 +138,6 @@ export interface CallView {
   passed: string[];
   /** The drafts Alfred made of what agents reported; what is wrong with a ticket comes first. */
   reported: ReportedView[];
-  /** Reported problems that a ticket is open for already, a sentence each. */
-  already: string[];
 }
 
 /** One draft made of what an agent reported, or that agent's words while there is none. */
@@ -163,8 +159,6 @@ export interface ReportedView {
   body: string | null;
   /** The agents' own words, always said to be theirs. */
   said: { who: string; text: string }[];
-  /** What the user is typing in its place; null while they aren't. */
-  typing: { title: string; body: string } | null;
   buttons: { action: DraftAction; label: string; main: boolean }[];
   /** Something they pressed is under way. */
   busy: boolean;
@@ -694,12 +688,8 @@ export const IDS = {
   reportedSaid: "reported-said",
   /** One per button, with `data-id` and `data-action`. */
   reportedAction: "reported-action",
-  /** The fields it is changed in, with `data-id`. */
-  reportedTitle: "reported-title",
-  reportedText: "reported-text",
   /** role="alert". */
   reportedProblem: "reported-problem",
-  reportedAlready: "reported-already",
   /** On a ticket's page: a button to the drafts its agent's report led to. */
   openDrafts: "ticket-drafts",
 } as const;

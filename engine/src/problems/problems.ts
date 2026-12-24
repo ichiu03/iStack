@@ -1,33 +1,31 @@
 // What agents report, made into drafts for the user: a ticket its agent says can't be done comes back as
 // it would read, and each other problem a run listed as a new ticket's draft. It watches the store, as
 // the other watches do (starts.ts), has Alfred write one at a time on a small budget (write.ts), and does
-// what the user then says: yes (file.ts), a change, or drop. The rows are the only memory, and each step
+// what the user then says: yes (file.ts), or drop. The rows are the only memory, and each step
 // is claimed in a transaction of its own, so a restart or a second engine never writes or files one
 // twice. Nothing waits for any of it. See docs/architecture.md, "Problems become drafts".
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { AlfredDeps } from "../alfred/alfred.ts";
-import { CAPS, clean, unquoted } from "../alfred/answer.ts";
 import type { FilingRun } from "../alfred/filing.ts";
 import { Edited } from "../alfred/issues.ts";
 import { clearFolder, newFolder, removeFolder } from "../alfred/leftovers.ts";
 import { readRules } from "../alfred/rules.ts";
-import { claudeFailure, log, orSay, Shown, wordsOf } from "../alfred/words.ts";
+import { claudeFailure, log, Shown, wordsOf } from "../alfred/words.ts";
 import type { AgentDrafts } from "../api.ts";
 import { type MoneyLimit, moneyLimit, moneyWords, startLimits } from "../conductor/dispatch.ts";
-import { noPaths } from "../conductor/review-words.ts";
 import { stopLeft } from "../conductor/reviews.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
 import { watch } from "../conductor/watch.ts";
 import type { Gh } from "../gh.ts";
 import { type AdapterAnswer, ReviewFailure } from "../review/port.ts";
-import { versionOf, wrongIn } from "./draft.ts";
-import { fileDraft, filedAs } from "./file.ts";
+import { versionOf } from "./draft.ts";
+import { fileDraft } from "./file.ts";
 import { CallFile } from "./for-call.ts";
 import { ENDED, gatherProblems } from "./gather.ts";
 import type { Problem, ProblemState } from "./rows.ts";
-import { earlier, sameAs } from "./same.ts";
+import { earlier } from "./same.ts";
 import { draftsView } from "./view.ts";
 import { type Draftable, writeDraft } from "./write.ts";
 
@@ -39,10 +37,16 @@ const FILING_MS = 5 * 60_000;
 const POLL_MS = 1_000;
 /** How long after a failure that cost nothing, such as GitHub being out of reach, he tries again. */
 const RETRY_MS = 5 * 60_000;
-/** After an engine died this often while he wrote one, it is left to the user. */
-const MOST_WRITES = 3;
+/** After iStack closed or died this often while he wrote one, it is left to the user: each may cost. */
+const MOST_CUTS = 3;
 
 const OWN_WORDS = "These are the agent's own words.";
+/** What a draft becomes when iStack closed or died while he wrote it. */
+function cutShort({ cuts }: Problem): Partial<Problem> {
+  if (cuts + 1 < MOST_CUTS) return { state: "waiting", cuts: cuts + 1 };
+  return { state: "raw", note: `iStack closed each time Alfred was at this. ${OWN_WORDS}` };
+}
+
 const STOPPED_FILING =
   "iStack closed while this was being filed. Press File it again: nothing is filed twice.";
 
@@ -73,16 +77,6 @@ function words(body: Body, name: string): string {
   const value = body[name];
   if (typeof value !== "string" || !value.trim()) throw new Refusal(400, `${name} is missing`);
   return value;
-}
-
-/** What the user typed for one part of a draft, or why it can't go into a public ticket. */
-function typed(body: Body, name: "title" | "body", known: string): string {
-  const text = clean(words(body, name), Number.POSITIVE_INFINITY, [], name === "body");
-  if (text.length > CAPS[name])
-    throw new Refusal(400, `its ${name} is over ${CAPS[name]} characters`);
-  if (noPaths(text, known) !== text)
-    throw new Refusal(400, `its ${name} names a file by its place on this Mac: leave that out`);
-  return text;
 }
 
 export class Problems {
@@ -159,8 +153,7 @@ export class Problems {
       this.#settle(left, (now, store) => {
         store.endAlfredRuns(spendOf(now), this.#now().toISOString());
         if (now.state === "filing") return { state: "ready", note: STOPPED_FILING };
-        if (now.writes < MOST_WRITES) return { state: "waiting" };
-        return { state: "raw", note: `iStack closed each time Alfred was at this. ${OWN_WORDS}` };
+        return cutShort(now);
       });
     }
   }
@@ -270,19 +263,18 @@ export class Problems {
       const written = await this.#inTemp(problem, signal, (run) =>
         writeDraft(problem, around, deps, run),
       );
-      return (now, store) => this.#written(now, store, written);
+      return () => this.#written(written);
     } catch (error) {
       return (now, store) => this.#unwritten(now, store, error, signal);
     }
   }
 
-  #written(now: Problem, store: TicketStore, written: Draftable): Partial<Problem> {
+  #written(written: Draftable): Partial<Problem> {
     if ("same" in written) return { state: "same", same: written.same };
     if ("nothing" in written)
       return { state: "raw", note: `Alfred wrote no draft of this: ${written.nothing}` };
     const { draft, what, base } = written;
-    const same = now.n > 0 && sameAs(store, store.problems(now.repo), { ...now, draft });
-    return same ? { state: "same", same } : { state: "ready", draft, what, base };
+    return { state: "ready", draft, what, base };
   }
 
   /** Why there is no draft. What cost nothing is tried again by itself; what did is the user's to repeat. */
@@ -292,7 +284,7 @@ export class Problems {
     error: unknown,
     signal: AbortSignal,
   ): Partial<Problem> {
-    if (this.#closing.signal.aborted) return { state: "waiting" };
+    if (this.#closing.signal.aborted) return cutShort(now);
     const why = signal.aborted
       ? "he took too long."
       : wordsOf(error).replace(/ (?:Try again|Say it another way)\.$/, "");
@@ -381,41 +373,6 @@ export class Problems {
     return this.look();
   }
 
-  /** The user's own text in place of Alfred's. It is no yes. */
-  async edit(body: Body): Promise<AgentDrafts> {
-    const seen = inStore(this.#deps.storeFile, (store) => this.#seen(store, body));
-    await this.#notFiled(seen);
-    this.#transact((store) => {
-      const problem = this.#seen(store, body);
-      const known = problem.base ? `${problem.base.title}\n${problem.base.body}` : "";
-      const draft = {
-        ...problem.draft,
-        title: unquoted(typed(body, "title", known)),
-        body: typed(body, "body", known),
-      };
-      const wrong = wrongIn(draft, problem.base);
-      if (wrong) throw new Refusal(400, `it can't be filed like that: ${wrong}`);
-      const note = "You changed this draft since Alfred wrote it.";
-      store.putProblem({ ...problem, draft, note }, this.#now().toISOString());
-    });
-    return this.look();
-  }
-
-  /** Refuses to change a draft of which an earlier yes, cut short, left the ticket on GitHub after all. */
-  async #notFiled(problem: Problem): Promise<void> {
-    if (problem.tries === 0) return;
-    const hands = { gh: this.#deps.gh, signal: AbortSignal.timeout(FILING_MS) };
-    const asked = problem.filed ?? (problem.base ? null : filedAs(problem, hands));
-    const filed = await orSay(
-      "GitHub couldn't be asked whether this is filed already",
-      (async () => asked)(),
-    ).catch((error: Error) => {
-      throw new Refusal(409, `${error.message}: try again`);
-    });
-    if (filed !== null)
-      throw new Refusal(409, `it is on GitHub already, as #${filed}: press File it to finish that`);
-  }
-
   /** Turns a draft down for good: it never comes back, whichever run reports it again. */
   drop(body: Body): AgentDrafts {
     const { work } = this.#transact((store) => {
@@ -428,11 +385,20 @@ export class Problems {
     return this.look();
   }
 
+  /** The user has seen that a ticket covers this one already, so it needn't show any more. */
+  seen(body: Body): AgentDrafts {
+    this.#transact((store) => {
+      const problem = this.#named(store, body, ["same"]);
+      store.putProblem({ ...problem, seen: true }, this.#now().toISOString());
+    });
+    return this.look();
+  }
+
   /** Has Alfred try again on one he wrote no draft of, or has him read a ticket edited since again. */
   retry(body: Body): AgentDrafts {
     this.#transact((store) => {
       const problem = this.#named(store, body, ["raw"]);
-      const fresh = { state: "waiting", note: null, later: null, draft: null } as const;
+      const fresh = { state: "waiting", note: null, later: null, draft: null, cuts: 0 } as const;
       store.putProblem({ ...problem, ...fresh }, this.#now().toISOString());
     });
     return this.look();

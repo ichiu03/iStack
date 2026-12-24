@@ -1,10 +1,18 @@
 // A draft on its way to GitHub, after the user's yes to it: a new ticket through the skill's own script, or
 // its ticket's new text, which that yes also approves. Any step can be run again: nothing is written twice.
-import { alreadyFiled, type FilingRun, readFiled, runScript } from "../alfred/filing.ts";
+import {
+  alreadyFiled,
+  type FilingRun,
+  labelsAfter,
+  readFiled,
+  runScript,
+} from "../alfred/filing.ts";
 import { changeIssue, type RouteDeps, routeFiled } from "../alfred/issues.ts";
-import type { AlfredRequest } from "../alfred/rows.ts";
+import type { AlfredRequest, Labels } from "../alfred/rows.ts";
 import { log, orSay, Shown, scriptFailure } from "../alfred/words.ts";
+import type { RoutedTicket } from "../api.ts";
 import { approve, waitingOn } from "../conductor/approval.ts";
+import { cantStart } from "../conductor/last-try.ts";
 import { type RoutingInput, routingInput } from "../conductor/route.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
@@ -20,7 +28,7 @@ export interface FileDeps extends RouteDeps {
 }
 
 /** The number of the issue a problem's new ticket has on GitHub, by its mark; null when it has none. */
-export async function filedAs(problem: Problem, run: Pick<FilingRun, "gh" | "signal">) {
+async function filedAs(problem: Problem, run: Pick<FilingRun, "gh" | "signal">) {
   const filed = await alreadyFiled(asRequest(problem), run.gh, run.signal);
   return filed[FIRST] ?? null;
 }
@@ -58,10 +66,20 @@ async function fileNew(problem: Problem, run: FilingRun): Promise<number> {
 
 const plainly = (text: string) => text.replace(/\r\n?/g, "\n").trimEnd();
 
-/** Whether the ticket, as just read back from GitHub, is the draft word for word. */
-function isDraft(store: TicketStore, { repo, number, draft }: Problem): boolean {
-  if (!draft || store.ticket(repo, number)?.title !== draft.title) return false;
+/** Whether the ticket, as just read back from GitHub, is the draft: word for word, and by its labels. */
+function isDraft(store: TicketStore, { repo, number, draft, base }: Problem): boolean {
+  const ticket = store.ticket(repo, number);
+  if (!draft || !base || ticket?.title !== draft.title) return false;
+  const labels = Object.entries(labelsAfter(draft, base)) as [keyof Labels, string | null][];
+  if (labels.some(([name, label]) => ticket[name] !== label)) return false;
   return plainly(store.body(repo, number)?.text ?? "") === plainly(draft.body);
+}
+
+/** Why a changed ticket doesn't even wait for a yes, in words that follow what it reads like now. */
+function whyNot(ticket: RoutedTicket | undefined): string {
+  if (ticket?.github !== "open") return ", but isn't open for work on GitHub, so it can't start.";
+  if (ticket.state !== "needs_user") return ".";
+  return `, but can't start. ${cantStart(ticket.route?.reason ?? "")}`;
 }
 
 /**
@@ -73,7 +91,7 @@ function startAgain(store: TicketStore, problem: Problem, input: RoutingInput, d
   const ticket = store.routedTicket(repo, number);
   const reads = `#${number} reads this way now`;
   if (ticket?.state === "approved") return `${reads}, and is approved.`;
-  if (ticket?.state !== "awaiting_approval") return `${reads}.`;
+  if (ticket?.state !== "awaiting_approval") return `${reads}${whyNot(ticket)}`;
   const waits = `${reads}, and waits for your yes`;
   if (!isDraft(store, problem)) return `${waits}: it was edited on GitHub just now.`;
   try {
@@ -82,8 +100,7 @@ function startAgain(store: TicketStore, problem: Problem, input: RoutingInput, d
     return `${reads}, and ${deps.starts ? "starts again" : "is approved"}.`;
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
-    log(error);
-    return `${waits}.`;
+    return `${waits}: ${error.message.replace(/^ticket \S+'s /, "its ")}.`;
   }
 }
 

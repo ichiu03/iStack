@@ -2,13 +2,7 @@
 // user has going on with one, and that no press or typed word of theirs is lost or counts twice.
 // On screen: e2e/agent-drafts.spec.ts.
 import { describe, expect, it } from "vitest";
-import {
-  type AgentDraft,
-  type AgentDraftEdit,
-  type AgentDrafts,
-  type CallsView,
-  LOOKS,
-} from "../../engine/src/api.ts";
+import { type AgentDraft, type AgentDrafts, type CallsView, LOOKS } from "../../engine/src/api.ts";
 import { lookViews } from "../../test-support/look-views.ts";
 import { drawView, words } from "../../test-support/markup.ts";
 import { callPart } from "../src/window/core-call.ts";
@@ -32,7 +26,7 @@ const RAW: Partial<AgentDraft> = {
 };
 
 function part(...first: AgentDraft[]) {
-  const answer = (...drafts: AgentDraft[]): AgentDrafts => ({ drafts, already: [] });
+  const answer = (...drafts: AgentDraft[]): AgentDrafts => ({ drafts });
   const engine = { now: answer(...first), read: null as Promise<AgentDrafts> | null };
   const sent: string[] = [];
   const clock = { now: NOW };
@@ -47,7 +41,7 @@ function part(...first: AgentDraft[]) {
     bridge: {
       drafts: () => engine.read ?? Promise.resolve(engine.now),
       ...{ draftFile: press("file"), draftDrop: press("drop"), draftRetry: press("retry") },
-      draftEdit: press("edit") as (edit: AgentDraftEdit) => Promise<AgentDrafts>,
+      draftSeen: press("seen"),
     },
     ...{ changed: () => {}, focus: (one) => focused.push(one), now: () => clock.now },
   });
@@ -55,8 +49,6 @@ function part(...first: AgentDraft[]) {
   return {
     ...{ ...mine, engine, sent, clock, does, focused, answer, shown },
     act: (action: DraftAction, id = "a") => mine.handlers.draft({ do: "draft", id, action }),
-    type: (field: "title" | "body", text: string) =>
-      mine.handlers.typeDraft({ do: "typeDraft", id: "a", field, text }),
     async read(...drafts: AgentDraft[]) {
       engine.now = answer(...drafts);
       await mine.poll();
@@ -82,10 +74,10 @@ describe("a draft an agent's report led to", () => {
         { who: "The agent on #8, in its own words", text: "Gone here too." },
       ],
     });
-    expect(offered(one)).toEqual(["file: File it and start", "change: Change it", "drop: Drop it"]);
+    expect(offered(one)).toEqual(["file: File it and start", "drop: Drop it"]);
     expect(other).toMatchObject({
       kind: "A new ticket, from the agent on #7",
-      buttons: [{ label: "File it" }, {}, {}],
+      buttons: [{ label: "File it" }, {}],
     });
   });
 
@@ -95,9 +87,7 @@ describe("a draft an agent's report led to", () => {
     expect(one.shown()[0]?.kind).toBe("#7: its agent says it can't be done as it is");
     expect(offered(one)).toEqual(["retry: Have Alfred try again", "drop: Drop it"]);
     await one.act("file");
-    await one.act("change");
     expect(one.sent).toEqual([]);
-    expect(one.shown()[0]?.typing).toBeNull();
     await one.read(draft({ ...RAW, state: "waiting" }));
     expect(offered(one)).toEqual(["drop: Drop it"]);
   });
@@ -129,62 +119,11 @@ describe("a draft an agent's report led to", () => {
     await one.act("drop");
     expect(offered(one)).toEqual(["drop: Drop it for good", "leave: Keep it"]);
     await one.act("leave");
-    expect(offered(one)).toHaveLength(3);
+    expect(offered(one)).toHaveLength(2);
     await one.act("drop");
     one.engine.now = one.answer();
     await one.act("drop");
     expect(one.sent).toEqual(["drop a"]);
-    expect(one.shown()).toEqual([]);
-  });
-});
-
-describe("changing one", () => {
-  it("starts from its text, and sends what was typed with the version it was typed over", async () => {
-    const one = part(draft());
-    await one.poll();
-    await one.act("change");
-    expect(one.focused).toEqual([`[data-testid="${IDS.reportedTitle}"][data-id="a"]`]);
-    one.type("title", "Mine");
-    expect(one.shown()[0]).toMatchObject({
-      ...{ title: "Fix the start page", typing: { title: "Mine", body: "### Goal\nIt says how." } },
-      buttons: [{ action: "save" }, { action: "leave" }],
-    });
-    one.engine.now = one.answer(draft({ title: "Mine", version: "v2" }));
-    await one.act("save");
-    expect(one.sent).toEqual(["edit a Mine ### Goal\nIt says how. v1"]);
-    expect(one.shown()[0]).toMatchObject({ title: "Mine", typing: null });
-    await one.act("file"); // their own change is no news to them
-    expect(one.sent[1]).toBe("file a v2");
-  });
-
-  it("keeps the words when it is refused, and says why", async () => {
-    const one = part(draft());
-    await one.poll();
-    await one.act("change");
-    one.type("body", "Mine");
-    const why = "this draft changed since you saw it: read it again";
-    one.does.next = () => Promise.reject(new Error(`Engine answered 409: {"error":"${why}"}`));
-    await one.read(draft({ version: "v2" }));
-    await one.act("save");
-    expect(one.shown()[0]).toMatchObject({
-      ...{ problem: `Not done: ${why}`, typing: { body: "Mine" }, busy: false },
-    });
-    // Having been told, a second save is over what it has become.
-    await one.act("save");
-    expect(one.sent[1]).toMatch(/ v2$/);
-  });
-
-  it("keeps the words when the draft goes meanwhile, until the user lets them go", async () => {
-    const one = part(draft());
-    await one.poll();
-    await one.act("change");
-    one.type("body", "Mine");
-    await one.read();
-    expect(one.shown()[0]).toMatchObject({
-      ...{ typing: { body: "Mine" }, problem: expect.stringContaining("still here to copy") },
-      buttons: [{ action: "leave" }],
-    });
-    await one.act("leave");
     expect(one.shown()).toEqual([]);
   });
 });
@@ -247,6 +186,20 @@ describe("in the card of what the calls saved", () => {
     });
   });
 
+  it("one that a ticket covers already shows by itself, until the user has seen it", async () => {
+    const note = 'Ticket #9, "The footer", covers this already, so there is no draft of it.';
+    const { view, one } = await card(NO_CALL, spotted({ ...RAW, id: "a", state: "known", note }));
+    expect(view()).toMatchObject({
+      ...{ name: "From your agents", summary: "1 problem", open: true },
+      reported: [{ kind: "A ticket covers it already, from the agent on #7", note }],
+    });
+    expect(offered(one)).toEqual(["seen: Got it"]);
+    one.engine.now = one.answer();
+    await one.act("seen");
+    expect(one.sent).toEqual(["seen a"]);
+    expect(view()).toBeNull();
+  });
+
   it("old ones wait folded, and a new one unfolds what the user folded away", async () => {
     const { view, handlers, unfold, one } = await card(NO_CALL, draft({ at: at(DAY + 1) }));
     expect(view()?.open).toBe(false);
@@ -280,7 +233,5 @@ describe("in the card of what the calls saved", () => {
     expect(press(by(IDS.reportedAction)[0])).toEqual([{ do: "draft", id: "a", action: "file" }]);
     expect(press(by(IDS.reportedFrom)[0])).toEqual([{ do: "select", ticket: "octo/demo#7" }]);
     expect(press(by(IDS.openDrafts)[0])).toEqual([{ do: "showDrafts", number: 12 }]);
-    await one.act("change");
-    for (const id of [IDS.reportedTitle, IDS.reportedText]) expect(drawn().by(id)).toHaveLength(1);
   });
 });

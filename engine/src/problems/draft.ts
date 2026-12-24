@@ -7,6 +7,7 @@ import { CAPS, clean, draftProblem, object, TYPES, text, unquoted } from "../alf
 import { labelOf, labelsAfter, PREFIXES } from "../alfred/filing.ts";
 import type { Base, Draft, Labels } from "../alfred/rows.ts";
 import { noPaths } from "../conductor/review-words.ts";
+import { saysOneWay } from "../conductor/risk.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import { ticketsNamed } from "../conductor/waits.ts";
 import { section } from "../review/markdown.ts";
@@ -53,9 +54,17 @@ export interface DraftTerms {
 
 const COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
 
-/** The text without what GitHub doesn't show, but for what the ticket has already. */
-const withoutHidden = (body: string, known: string) =>
-  body.replace(COMMENT, (one) => (known.includes(one) ? one : ""));
+/**
+ * The text without what GitHub doesn't show, but for what the ticket has already. What is left when one
+ * comment goes may make another.
+ */
+function withoutHidden(body: string, known: string): string {
+  for (let [kept, was] = [body, ""]; ; ) {
+    was = kept;
+    kept = was.replace(COMMENT, (one) => (known.includes(one) ? one : ""));
+    if (kept === was) return kept;
+  }
+}
 
 /** Untrusted text for a draft: plain, with nothing hidden and no path of this Mac. */
 function safe(raw: string, max: number, { base, folders }: DraftTerms, block = false): string {
@@ -79,7 +88,7 @@ function unclear(body: string): string | null {
 }
 
 /** What is wrong with a draft's text, or null. */
-export function wrongIn(draft: Draft, base: Base | null): string | null {
+function wrongIn(draft: Draft, base: Base | null): string | null {
   const known = draftProblem(draft, "the draft", base !== null) ?? unclear(draft.body);
   if (known) return known;
   if (/#T\d/.test(draft.body)) return "it names a draft (#T), but it is the only one";
@@ -125,11 +134,14 @@ const saying = (body: string, words: string) =>
     rest.trim(),
   );
 
-/** What can't be undone, by the ticket's own words. */
+/** What can't be undone, by the ticket's own words, without the label they may stand between. */
 const oneWay = (body: string) =>
-  saying(body, "door")
-    .filter((rest) => !/^two.?way\b/i.test(rest))
-    .map((rest) => rest.replace(/^one.?way\W+(?=\w)/i, ""));
+  saysOneWay(body).map((line) =>
+    line
+      .replace(/(?<=\S)\s+changes tests:.*$/i, "")
+      .replace(/^\W*door\W+(?=\w)/i, "")
+      .replace(/^one.?way\W+(?=\w)/i, ""),
+  );
 
 function waits(body: string, repo: string): string {
   const { numbers, unread } = ticketsNamed(body, repo);
@@ -148,17 +160,39 @@ function stated(label: string, now: string[], before: string[]): string[] {
   return before.length ? [`${label}: nothing any more (it was ${before.join("; ")})`] : [];
 }
 
-const headings = (body: string) =>
-  [...body.matchAll(/^###[ \t]+(.+?)[ \t]*$/gm)].map(([, name = ""]) => name);
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const HEADING = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+const ABOVE = "what is above its first heading";
 
-/** What of the ticket the draft changes, by its sections. */
+/** The fence of the code block that is open after `line`, given the one open before it; "" for none. */
+function fenceAfter(line: string, open: string): string {
+  const mark = FENCE.exec(line)?.[1] ?? "";
+  if (!open) return mark;
+  return mark.startsWith(open) && line.trim() === mark ? "" : open;
+}
+
+/**
+ * Every line of a text, by the heading of any level it stands under: code, comments and all, so nothing
+ * of it can change without its heading being named. A `#` in a code block is no heading.
+ */
+function parts(body: string): Map<string, string> {
+  const all = new Map<string, string>();
+  let [under, fence] = [ABOVE, ""];
+  for (const line of body.replace(/\r\n?/g, "\n").trim().split("\n")) {
+    fence = fenceAfter(line, fence);
+    under = (!fence && HEADING.exec(line)?.[1]) || under;
+    all.set(under, `${all.get(under) ?? ""}${line.trimEnd()}\n`);
+  }
+  return new Map([...all].map(([name, text]) => [name, text.trim()]));
+}
+
+/** What of the ticket the draft changes, by its headings. */
 function changed(draft: Draft, base: Base): string {
-  const text = (body: string, name: string) => section(body, `### ${name}`)?.join("\n").trim();
-  const names = [...new Set([...headings(base.body), ...headings(draft.body)])].filter(
-    (name) => text(draft.body, name) !== text(base.body, name),
-  );
-  const all = [...(draft.title === base.title ? [] : ["its title"]), ...names];
-  return `Changes: ${all.join(", ") || "its text"}`;
+  const [now, before] = [parts(draft.body), parts(base.body)];
+  const names = [...new Set([...before.keys(), ...now.keys()])];
+  const other = names.filter((name) => (now.get(name) ?? "") !== (before.get(name) ?? ""));
+  const all = [...(draft.title === base.title ? [] : ["its title"]), ...other];
+  return `Changes: ${all.join(", ") || "the order of its parts"}`;
 }
 
 /** What decides how the ticket is run, as the engine reads it: a line each, what changes with what it was. */

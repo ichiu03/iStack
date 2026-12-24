@@ -13,13 +13,18 @@ const quoted = (text: string) => text.split("\n").map((line) => `> ${line}`.trim
 /** A part with its heading; nothing when there is nothing in it. */
 const part = (heading: string, lines: string[]) => (lines.length ? [heading, ...lines, ""] : []);
 
+function kindOf({ changes, body, state }: AgentDraft): string {
+  if (state === "known") return "a ticket covers it already";
+  if (body === null) return "no draft yet, only its words";
+  return changes === null ? "a new ticket" : `new text for ticket #${changes}`;
+}
+
 function entry(draft: AgentDraft): string[] {
-  const { id, from, changes, version, title, body, what, facts, said, also, note } = draft;
-  const kind = changes === null ? "a new ticket" : `new text for ticket #${changes}`;
+  const { id, from, version, title, body, what, facts, said, also, note } = draft;
   const words = [{ number: from.number, said }, ...also];
   return [
     `## ${id}`,
-    `From the agent on #${from.number}: ${body === null ? "no draft yet, only its words" : kind}.`,
+    `From the agent on #${from.number}: ${kindOf(draft)}.`,
     ...(version ? [`Version: ${version}`] : []),
     "",
     ...part("Note:", note ? quoted(note) : []), // it may hold words of Alfred's, who read the agent's

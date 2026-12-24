@@ -1,7 +1,7 @@
 // The drafts Alfred made of what agents reported, in the card that shows what the calls saved
 // (call-parts.ts), and the button on a ticket's page that leads there: the same in every look, which
 // colour them in their CSS (the `reported-` classes). An agent's words are children here, so only text.
-import { type Child, h, type Props, type VNode } from "../window/h.ts";
+import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
   type CallView,
@@ -22,16 +22,13 @@ export const toDrafts = ({ reported, number }: TicketView, act: Act, look: strin
     reported,
   );
 
-export const reportedList = ({ reported, already }: CallView, act: Act, look: string): Child =>
+export const reportedList = ({ reported }: CallView, act: Act, look: string): Child =>
   reported.length > 0 &&
   h(
     "section",
     { key: "reported", class: "reported-all" },
     h("h3", null, "Reported by your agents"),
     reported.map((one) => drawReported(one, act, look)),
-    already.map((one) =>
-      h("p", { key: one, class: "call-note", "data-testid": IDS.reportedAlready }, one),
-    ),
   );
 
 const drawReported = (one: ReportedView, act: Act, look: string): VNode =>
@@ -70,7 +67,7 @@ const drawReported = (one: ReportedView, act: Act, look: string): VNode =>
   );
 
 const inside = (one: ReportedView, act: Act, look: string): Child[] => [
-  one.typing ? fields(one, one.typing, act) : written(one),
+  written(one),
   one.said.map(({ who, text }, i) =>
     h(
       "blockquote",
@@ -98,25 +95,6 @@ const written = ({ what, facts, body }: ReportedView): Child[] => [
       body,
     ),
 ];
-
-function fields({ id, busy }: ReportedView, typing: { title: string; body: string }, act: Act) {
-  const field = (name: "title" | "body", tag: string, label: string, more: Props): VNode =>
-    h(tag, {
-      ...{ key: name, class: "call-field", "data-id": id, "aria-label": label, ...more },
-      ...{ value: typing[name], readonly: busy, autocomplete: "off" },
-      oninput: ({ currentTarget }: Event) =>
-        act({
-          ...{ do: "typeDraft", id, field: name },
-          text: (currentTarget as HTMLInputElement).value,
-        }),
-    });
-  return h(
-    "div",
-    { key: "fields", class: "reported-fields" },
-    field("title", "input", "The ticket's title", { "data-testid": IDS.reportedTitle }),
-    field("body", "textarea", "The ticket's text", { rows: 8, "data-testid": IDS.reportedText }),
-  );
-}
 
 const buttons = ({ id, busy, title, from, ...one }: ReportedView, act: Act, look: string) => [
   one.buttons.map(({ action, label, main }) =>

@@ -217,7 +217,7 @@ export const answerCall = (url: string, answer: CallAnswer) =>
 
 export const getDrafts = (url: string) => call<AgentDrafts>(url, ROUTES.drafts);
 
-const DRAFT_WRITES = ["draftFile", "draftEdit", "draftDrop", "draftRetry"] as const;
+const DRAFT_WRITES = ["draftFile", "draftDrop", "draftRetry", "draftSeen"] as const;
 export type DraftWrite = (typeof DRAFT_WRITES)[number];
 
 /** What the user says to one of them. */
