@@ -106,6 +106,10 @@ describe("a high-risk ticket", { timeout: 60_000 }, () => {
     expect(second?.brief).toContain(WORDS.breaks[0]);
     expect(second?.brief).toContain("The engine pushes, opens the PR and merges.");
     expect(second?.brief).toContain(second?.cwd);
+    // The decision log is asked of the run that builds, and only that one is said to have left none.
+    expect(first?.brief).not.toContain("the decision log");
+    expect(second?.brief).toContain("## As you work: the decision log");
+    expect(w.read((s) => s.decisionNotes(KEY.repo, KEY.number))).toHaveLength(1);
   });
 
   it("is planned again by the same agent when the user says what to change, and shown again", async () => {

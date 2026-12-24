@@ -1,11 +1,20 @@
 // The window's core: it asks the engine, keeps what the user is in the middle of, and draws the
 // chosen look. Every change goes through the engine, and the board it answers next is what shows,
 // so a refused change shows the ticket as it really is. See view.ts for what a look gets.
-import type { Board, BoardTicket, Look, TasteAnswer, Voice } from "../../../engine/src/api.ts";
+import type {
+  Board,
+  BoardTicket,
+  Look,
+  TasteAnswer,
+  TryState,
+  Voice,
+} from "../../../engine/src/api.ts";
 import type { IstackBridge } from "../bridge.ts";
 import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
 import { active, cancellable } from "./alfred-view.ts";
+import { callPart } from "./core-call.ts";
+import { decisionsPart } from "./core-decisions.ts";
 import {
   byTestId,
   fitBar,
@@ -92,11 +101,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   });
 
   const report = reportPart({ state, bridge, changed: () => draw() });
+  const calls = callPart({ bridge, changed: () => draw() });
+  const readDecisions = decisionsPart({
+    ...{ state, bridge, ticket: () => selectedTicket(state), changed: () => draw() },
+  });
 
   function draw(): void {
     document.documentElement.dataset.look = state.look;
     // Alfred's part takes its view as what the user now sees, so it is asked for only here.
-    const view: View = buildView(state, alfred.view(), Date.now());
+    const now = Date.now();
+    const view: View = { ...buildView(state, alfred.view(), now), call: calls.view(now) };
     render(root, looks[state.look].render(view, act));
     fitBar();
     openOnDrafts(view);
@@ -161,6 +175,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     // From the first check of GitHub on, the ticket on show stays when others come before it.
     if (left === "gone" || state.sync.at || state.sync.error) pin();
     arrive();
+    followDecisions();
+  }
+
+  /** Reads the logs of the ticket on show when their panel is open on one that is gone from there. */
+  function followDecisions(): void {
+    const on = selectedTicket(state);
+    if (on && idOf(on) !== state.decisions.of) readDecisions();
   }
 
   /** Shows the ticket just filed or changed once the board has it, unless Alfred asks about another. */
@@ -240,6 +261,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     if (board !== null && typeof board === "object") keepBoard(board, read);
     else state.status = { state: "lost", text: unread(board) };
     draw();
+    proofAfterTry();
+  }
+
+  let tried: TryState["phase"] | undefined;
+  /** A pull request that wasn't opened may have changed since its proof was read: it is read again. */
+  function proofAfterTry(): void {
+    const now = state.board?.trying;
+    const failed = now?.phase === "failed" && tried !== "failed";
+    tried = now?.phase;
+    if (failed && selectedTicket(state)?.pr === now.pr) readProof(true);
   }
 
   /** What to say when the board can't be read: `why`, or null when the engine didn't answer. */
@@ -425,6 +456,12 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     stop: (ticket) => write(ticket, "stop", () => bridge.stop(ticket)),
     tryAgain,
     reviewAgain: (ticket) => write(ticket, "review", () => bridge.reviewAgain(ticket)),
+    tryIt(ticket) {
+      const { pr } = ticket;
+      const head = proofOf(state, ticket)?.page?.pr.head; // the version on show, and no other
+      if (pr && head) return write(ticket, "try", () => bridge.tryStart(pr, head));
+    },
+    closeTry: (ticket) => write(ticket, "close the sample app of", () => bridge.tryStop()),
     openPr: ({ repo, pr }) => window.open(`https://github.com/${repo}/pull/${pr}`),
   };
 
@@ -464,6 +501,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const read = ticket && state.proofs.get(proofKey(ticket) ?? "");
     readProof(!!read && Date.now() - read.at > PROOF_MS);
     readLog();
+    readDecisions();
   }
 
   /** The user picks a ticket: a chat with nothing left to do in it makes way, so A and S work. */
@@ -479,7 +517,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   const OPENED: Record<Panel, () => unknown> = {
     ...{ alfred: () => {}, settings: readAutoMerge, results: readResults, log: readLog },
-    report: report.opened,
+    ...{ report: report.opened, decisions: readDecisions },
   };
 
   /**
@@ -682,6 +720,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       pin();
       showPanel("log");
     },
+    openDecisions: () => {
+      pin();
+      showPanel("decisions");
+    },
     openIssue: () => {
       const ticket = selectedTicket(state);
       if (ticket) window.open(`https://github.com/${ticket.repo}/issues/${ticket.number}`);
@@ -702,6 +744,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     ...names,
     ...plan,
     ...taste,
+    ...calls.handlers,
     // What GitHub said may be longer than the line it replaces, and end out of view.
     syncNow: () => sync().then(() => reveal(`:has(> ${byTestId(IDS.sync)})`)),
     makeReport: report.make,
@@ -794,7 +837,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   async function poll(): Promise<void> {
-    await Promise.all([refresh(), alfred.poll(), readLog()]);
+    await Promise.all([refresh(), alfred.poll(), readLog(), calls.poll()]);
     readProof();
     setTimeout(poll, POLL_MS);
   }

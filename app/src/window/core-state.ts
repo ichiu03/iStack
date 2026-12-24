@@ -10,13 +10,14 @@ import type {
   NamesSetting,
   ReportWindow,
   Results,
+  RunDecisions,
   TicketKey,
   VoiceSetting,
 } from "../../../engine/src/api.ts";
 import type { NamedSwitch } from "../bridge.ts";
 import type { Panel } from "./view.ts";
 
-/** One read of a ready ticket's proof. While it is read again, the last page stays. */
+/** One read of a finished ticket's proof. While it is read again, the last page stays. */
 export interface ProofRead {
   state: "loading" | "read" | "failed";
   page: EvidencePage | null;
@@ -51,6 +52,17 @@ export interface ReportState {
   /** When the user left the report for a ticket in it: back soon, they find the same one. */
   left: number | null;
 }
+
+/** What the window has read of a ticket's decision logs. */
+export interface DecisionsRead {
+  /** The ticket they are of, by `idOf`. */
+  of: string | null;
+  /** The last run's first; null until read. */
+  runs: RunDecisions[] | null;
+  error: string | null;
+}
+
+export const NOT_READ: DecisionsRead = { of: null, runs: null, error: null };
 
 export interface State {
   look: Look;
@@ -92,6 +104,7 @@ export interface State {
   settingsError: string | null;
   sync: { at: number | null; running: boolean; error: string | null };
   log: string;
+  decisions: DecisionsRead;
 }
 
 export const firstState = (): State => ({
@@ -112,7 +125,7 @@ export const firstState = (): State => ({
   ...{ autoMerge: null, names: null, nameText: "", namesError: null },
   sync: { at: null, running: false, error: null },
   report: { last: null, read: false, making: false, error: null, left: null },
-  ...{ log: "Loading…", noAlfred: null },
+  ...{ log: "Loading…", decisions: NOT_READ, noAlfred: null },
 });
 
 export const hasTicket = (board: Board, id: string) =>
@@ -151,9 +164,13 @@ export function takeBoard(state: State, board: Board, read: number): "lost" | "g
 
 export const idOf = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 
-/** The PR a ready ticket's proof is read from, at the commit that made it ready; else null. */
+/** Work that is done: ready to check, or shipped. */
+export const isFinished = ({ category }: BoardTicket) =>
+  category === "ready" || category === "shipped";
+
+/** The PR a finished ticket's proof is read from, at the commit that made it ready; else null. */
 export function proofKey(ticket: BoardTicket): string | null {
-  if (ticket.category !== "ready" || !ticket.pr || !ticket.brief.done.length) return null;
+  if (!isFinished(ticket) || !ticket.pr) return null;
   const head = ticket.run?.review?.head ?? ticket.run?.ci?.head ?? "";
   return `${idOf(ticket)}/${ticket.pr}@${head}`;
 }

@@ -23,6 +23,8 @@ export interface BriefInput {
   packages?: string;
   /** The ticket's pstack playbook and where the others are (see playbookSection). */
   playbook?: string;
+  /** The pstack skills every run follows (see pstackSteps). */
+  steps?: string;
   /** The review this run answers and its PR's body as it is now, for a fix run. */
   fix?: Fix & { body: string };
   /** An earlier try's work, which the clone has as the tag SAVED_TAG. */
@@ -150,7 +152,8 @@ export const useSaved = ({ attempt, why, moved }: SavedWork) =>
 export function buildBrief(input: BriefInput): string {
   const { attempt, title, body, agents, hardMultiplier: hard, scripts, packages } = input;
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
-  const { fix, playbook, saved, okayed, planned } = input;
+  const { fix, saved, okayed, planned } = input;
+  const rules = [input.playbook, input.steps].filter(Boolean).join("\n");
   const pr = prFiles(attempt.log);
   const said = saidFiles(attempt.log);
   const pnpm = scripts.map((name) => `\`pnpm ${name}\``).join(", ");
@@ -195,7 +198,7 @@ ${askTaste(said.taste)}
   as \`## <title>\` and a few lines on what is wrong and where. They become draft tickets.
 ${saved ? useSaved(saved) : ""}
 ${BUILDER_RULES}
-${playbook ? `${playbook}\n` : ""}${okayed ? buildThis(okayed) : ""}${fix ? fixSection(fix) : ""}## The ticket
+${rules ? `${rules}\n` : ""}${okayed ? buildThis(okayed) : ""}${fix ? fixSection(fix) : ""}## The ticket
 ${body.trim() || "(the issue has no body)"}
 
 ## AGENTS.md

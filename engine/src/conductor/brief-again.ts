@@ -22,6 +22,8 @@ export interface News {
   /** The run's clone, and its copy of the playbooks. */
   dir: string;
   playbooks: string;
+  /** What is new of the pstack skills every run follows (pstack-steps.ts, `stepsAgain`). */
+  steps: string;
   /** What came into the default branch since (changedSince): "" for nothing, null for not known. */
   changed: string | null;
   /**
@@ -109,6 +111,7 @@ ${since(news)}
 
 ## This run
 ${newPlace(news, branch)}
+${news.steps}
 - Effort: ${effort}. Budget, new for this run: ${minutes} min and $${usd}. It is stopped at
   ${minutes * hard} min or $${(usd * hard).toFixed(2)}.
 ${packages ? `- Packages: ${packages}\n` : ""}${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}

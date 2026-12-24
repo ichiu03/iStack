@@ -1,6 +1,8 @@
 // Questions of looks or taste: the agent answers one itself, finishes and leaves it with the others. Nothing
 // waits for it; another answer the user picks is one more change by the same agent on the same pull request.
 // The clock is the test's; claude is a pretend one, and git is real.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { issue } from "../../test-support/github-fake.ts";
@@ -78,6 +80,16 @@ async function finished(...acts: Parameters<typeof oneOwnerWorld>) {
   w = await oneOwnerWorld("asks", ...acts);
   await w.approve();
   await w.go();
+}
+
+/** Someone else puts a file with `text` on the ticket's pull request. */
+function theyPush(text: string) {
+  w.git("fetch", "-q", "origin", BRANCH);
+  w.git("checkout", "-q", "--detach", "FETCH_HEAD");
+  writeFileSync(join(w.w.checkout, "theirs.md"), text);
+  w.git("add", ".");
+  w.git("commit", "-qm", "What someone else did");
+  w.git("push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`);
 }
 
 describe("a question of taste", { timeout: 60_000 }, () => {
@@ -165,6 +177,20 @@ describe("a question of taste", { timeout: 60_000 }, () => {
     expect((await taste())?.[0]?.current).toBe(1);
   });
 
+  it("goes to the user, and not back to review, when its pull request holds a secret", async () => {
+    await finished("pr", "pr");
+    const body = `${w.github.pr.body}\nghp_${"a".repeat(36)}\n`;
+    // Still there once the run has written the description anew.
+    Object.defineProperty(w.github.pr, "body", { get: () => body, set: () => {} });
+    pick();
+    await w.go(3);
+    expect(outcomes()).toEqual(["pr", "failed"]);
+    const shown = await w.shown();
+    expect(shown).toMatchObject({ state: "awaiting_approval", last_try: { failures: 1 } });
+    expect(shown.last_try?.why).toMatch(/looks like a password or a key/);
+    expect(w.read((s) => s.tastes(KEY.repo, KEY.number))[0]?.went).toBe("missed");
+  });
+
   it("goes on by itself when the change was only cut short", async () => {
     await finished("limit", "pr");
     pick();
@@ -204,10 +230,7 @@ describe("a question of taste", { timeout: 60_000 }, () => {
   it("on a ticket that turned out risky is planned first, with only that change, and then made", async () => {
     await finished("plans", "pr");
     w.read((store) => store.raiseRisk(KEY, "It changed how people sign in."));
-    w.git("fetch", "origin", BRANCH);
-    w.git("checkout", "--detach", "FETCH_HEAD");
-    w.git("commit", "--allow-empty", "-m", "What someone else did");
-    w.git("push", "origin", `HEAD:refs/heads/${BRANCH}`);
+    theyPush("Theirs.\n");
     pick();
     await w.go(2);
     expect(outcomes()).toEqual(["pr", "planned"]);

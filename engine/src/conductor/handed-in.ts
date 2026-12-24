@@ -2,7 +2,7 @@
 // other problems it spotted. Untrusted text that the user reads and that may become a public issue, so
 // plain, length capped, with no path of this Mac and nothing that looks like a secret.
 import { BLOCK, plain } from "../review/plain.ts";
-import { noHome, noPaths } from "./review-words.ts";
+import { anyForm, noHome, noPaths } from "./review-words.ts";
 import { findSecret } from "./secrets.ts";
 
 /** A problem a worker spotted outside its ticket, for a draft ticket. */
@@ -14,14 +14,15 @@ export interface Draft {
 /** The most of a run's list that is kept. */
 export const MOST_DRAFTS = 50;
 
-/** `text` with a file in the run's folder by its path in the repo, and no home folder. */
-export const inRepo = (text: string, clone: string) => noHome(text.replaceAll(`${clone}/`, ""));
+/** `text` with the files of the run's `clone` named as in the repo. */
+export const inRepo = (text: string, clone: string) =>
+  text.replace(new RegExp(`${anyForm(clone)}/`, "g"), "");
 
 /** `text` for the user; `clone` is the run's folder, so a file in it keeps its path in the repo. */
 export function handedText(text: string, clone: string, max = BLOCK): string {
   const secret = findSecret(text);
   if (secret) return `(left out: it holds what looks like ${secret})`;
-  return noPaths(plain(inRepo(text, clone), max, true)).trim();
+  return noPaths(plain(noHome(inRepo(text, clone)), max, true)).trim();
 }
 
 /** Why a ticket can't be done, as its worker says it; a fixed sentence when that holds no word. */

@@ -3,6 +3,7 @@
 // then clashed with what others merged isn't a failed try, but can't go on for ever either.
 import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO, issue } from "../../test-support/github-fake.ts";
+import { asLeftByADeadEngine } from "../../test-support/one-owner-world.ts";
 import {
   answer,
   openedWorld,
@@ -122,9 +123,8 @@ describe("a PR that was sent back", { timeout: 60_000 }, () => {
   const mine = () => w.push({ "mine.md": "the user's own\n" });
   const tries = () => w.inStore((store) => store.failedTries(FAKE_REPO, TICKET));
 
-  it("waits for the user when it is for commits they pushed, and is no failed try of the agent's", async () => {
-    await opened([FIX]);
-    await mine();
+  /** The review's fix never starts, and is no failed try: the PR holds the user's own commits. */
+  async function waitsForTheirs() {
     await look();
     await look();
     expect([w.runs.length, tries()]).toEqual([1, 0]);
@@ -132,6 +132,12 @@ describe("a PR that was sent back", { timeout: 60_000 }, () => {
       state: "awaiting_approval",
       yes_again: expect.stringMatching(/holds commits iStack didn't put there/),
     });
+  }
+
+  it("waits for the user when it is for commits they pushed, and is no failed try of the agent's", async () => {
+    await opened([FIX]);
+    await mine();
+    await waitsForTheirs();
   });
 
   it("goes on by itself after a try that failed, once they said yes to a fix of their commits", async () => {
@@ -185,6 +191,27 @@ describe("a PR that was sent back", { timeout: 60_000 }, () => {
     w.inStore((store) => store.setUpdated(w.key, w.github.head));
     w.github.update(files);
   };
+
+  it("waits when the user pushed after iStack brought its branch up to date", async () => {
+    await opened([FIX]);
+    updated({ "theirs.md": "merged by someone else\n" });
+    await mine();
+    await waitsForTheirs();
+  });
+
+  it("waits when its engine died in the fix, and the PR now holds a secret", async () => {
+    await opened([FIX]);
+    await look();
+    expect(w.runs).toHaveLength(2);
+    w.github.pr.body += `\nghp_${"a".repeat(36)}\n`;
+    asLeftByADeadEngine(w.file("conductor.db"), 2);
+    expect(await w.runner.recover()).toBe(1);
+    expect(w.ticket().attempts.at(-1)).toMatchObject({ attempt: 2, outcome: "orphaned" });
+    expect(await shown()).toMatchObject({
+      state: "awaiting_approval",
+      yes_again: expect.stringContaining("replace that one and close the pull request first"),
+    });
+  });
 
   it("after it had passed isn't a failed try, but goes on by itself three times at most", async () => {
     const both = [answer("ship"), FIX];

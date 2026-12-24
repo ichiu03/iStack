@@ -24,6 +24,7 @@ import {
   type TastePick,
   type TicketKey,
 } from "./api.ts";
+import { answerCall, readCalls } from "./calls/calls.ts";
 import {
   approvalQueue,
   approve,
@@ -38,6 +39,7 @@ import {
 } from "./conductor/approval.ts";
 import { readBoard, runView } from "./conductor/board.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
+import { runDecisions } from "./conductor/decision-log.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
@@ -67,6 +69,9 @@ import {
   writeNames,
   writeVoice,
 } from "./settings.ts";
+import { finishedPage } from "./try/finished.ts";
+import { COMMIT } from "./try/pull.ts";
+import type { Tries } from "./try/runner.ts";
 
 export interface EngineOptions {
   port: number;
@@ -87,6 +92,8 @@ export interface EngineOptions {
   dispatch?: Workers;
   /** Alfred; without him, his writes answer 503. */
   alfred?: Alfred;
+  /** What opens a PR's version to try; without it, that answers 503. */
+  tries?: Tries;
 }
 
 type Handler = (
@@ -267,14 +274,32 @@ const dailyLimit = (store: TicketStore, options: EngineOptions) =>
 
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const input = await routing(options);
-  const { ticketsFile, repo, registryFile } = options;
+  const { ticketsFile, repo, registryFile, tries } = options;
   await withStore(ticketsFile, async (store) => {
     const [board, daily_limit] = await Promise.all([
       readBoard(store, repo, input, registryFile, clock(options)),
       dailyLimit(store, options).catch(() => undefined),
     ]);
-    send(res, 200, { ...board, ...(daily_limit && { daily_limit }) } satisfies Board);
+    const more = {
+      ...(daily_limit && { daily_limit }),
+      ...(tries?.state && { trying: tries.state }),
+    };
+    send(res, 200, { ...board, ...more } satisfies Board);
   });
+}
+
+/** The decision logs of ticket `?number=` of the engine's repo. */
+async function getDecisions(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  { ticketsFile, repo }: EngineOptions,
+  url: URL,
+) {
+  const number = Number(url.searchParams.get("number"));
+  if (!Number.isSafeInteger(number) || number <= 0) {
+    return send(res, 400, { error: "number must be an issue number" });
+  }
+  await withStore(ticketsFile, async (store) => send(res, 200, runDecisions(store, repo, number)));
 }
 
 type Decide = (
@@ -444,20 +469,49 @@ async function getRuns(_req: IncomingMessage, res: ServerResponse, options: Engi
   });
 }
 
+/** The PR a write names, with the rest it says, or undefined once an error has been sent. */
+async function namedPr(req: IncomingMessage, res: ServerResponse) {
+  const body = await readJson(req, res);
+  if (!body) return undefined;
+  const { pr } = body;
+  if (typeof pr === "number" && Number.isSafeInteger(pr) && pr > 0) return { ...body, pr };
+  send(res, 400, { error: "pr must be a PR number" });
+}
+
 /**
  * The done check on `{pr}`, a PR of the engine's repo (evidence).
  * A POST with a JSON body, never a GET: it runs gh with the user's login, and a web page can send
  * a GET (an <img>) but not a JSON body (readJson) to 127.0.0.1.
  */
 async function postEvidence(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
-  const body = await readJson(req, res);
-  if (!body) return;
-  const { pr } = body;
-  if (typeof pr !== "number" || !Number.isSafeInteger(pr) || pr <= 0)
-    return send(res, 400, { error: "pr must be a PR number" });
-  await withStore(options.ticketsFile, async (store) => {
-    send(res, 200, await evidence(store, options.gh, options.repo, pr));
+  const named = await namedPr(req, res);
+  if (!named) return;
+  const { pr } = named;
+  const { ticketsFile, gh, repo } = options;
+  await withStore(ticketsFile, async (store) => {
+    const read = () => evidence(store, gh, repo, pr);
+    const shipped = store.ticketOfPr(repo, pr)?.state === "merged";
+    send(res, 200, await finishedPage({ ticketsFile, gh, repo, pr, shipped, read }));
   });
+}
+
+const NO_TRIES = "this engine can't open a pull request's version";
+
+async function postTryStart(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {
+  const named: { pr: number; head?: unknown } | undefined = await namedPr(req, res);
+  if (!named) return;
+  const { pr, head } = named;
+  if (typeof head !== "string" || !COMMIT.test(head)) {
+    return send(res, 400, { error: "head must be the commit the user looked at" });
+  }
+  if (!tries) return send(res, 503, { error: NO_TRIES });
+  await orRefuse(res, async () => send(res, 200, tries.start(pr, head)));
+}
+
+async function postTryStop(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {
+  if (!(await readJson(req, res))) return;
+  if (!tries) return send(res, 503, { error: NO_TRIES });
+  await orRefuse(res, async () => send(res, 200, tries.stop()));
 }
 
 // Merging by itself, and the catch-up report.
@@ -547,6 +601,15 @@ function alfredWrite(write: AlfredWrite): Handler {
   };
 }
 
+const getCalls: Handler = async (_req, res, options) => send(res, 200, await readCalls(options));
+
+/** An answer typed in the window to a question a call left open. */
+const postCallAnswer: Handler = async (req, res, options) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  await orRefuse(res, async () => send(res, 200, await answerCall(options, body, clock(options))));
+};
+
 const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.health}`]: async (_req, res, options) => {
     send(res, 200, { name: ENGINE_NAME, pid: process.pid, build: options.build } satisfies Health);
@@ -586,6 +649,7 @@ const HANDLERS: Record<string, Handler> = {
   ),
   [`GET ${ROUTES.conductorQueue}`]: getQueue,
   [`GET ${ROUTES.conductorBoard}`]: getBoard,
+  [`GET ${ROUTES.conductorDecisions}`]: getDecisions,
   [`POST ${ROUTES.conductorApprove}`]: postApprove,
   [`POST ${ROUTES.conductorPlanChange}`]: postPlanChange,
   [`POST ${ROUTES.conductorTaste}`]: postTaste,
@@ -603,6 +667,8 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorStop}`]: postStop,
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
   [`POST ${ROUTES.evidence}`]: postEvidence,
+  [`POST ${ROUTES.tryStart}`]: postTryStart,
+  [`POST ${ROUTES.tryStop}`]: postTryStop,
   [`GET ${ROUTES.alfred}`]: async (_req, res, { alfred }) =>
     alfredAnswer(res, async () => alfred?.look() ?? IDLE),
   [`POST ${ROUTES.alfredSend}`]: alfredWrite((alfred, body) => alfred.send(body)),
@@ -613,6 +679,8 @@ const HANDLERS: Record<string, Handler> = {
   }),
   [`POST ${ROUTES.alfredFile}`]: alfredWrite((alfred, body) => alfred.file(body)),
   [`POST ${ROUTES.alfredCancel}`]: alfredWrite((alfred, body) => alfred.cancel(body)),
+  [`GET ${ROUTES.calls}`]: plainly("read what your calls saved", getCalls),
+  [`POST ${ROUTES.callAnswer}`]: plainly("save that answer", postCallAnswer),
 };
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {

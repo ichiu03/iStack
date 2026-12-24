@@ -30,14 +30,22 @@ export async function windowGhBin(bin: string, files: GithubFiles, repo: string)
   await writeFile(join(bin, "gh"), `#!/bin/sh\nexec ${command} "$@"\n`, { mode: 0o755 });
 }
 
-/** The done check's own reads: the rest of GitHub's API, and a PR with the issues it closes. */
+/** What is read of the PR a finished ticket shows: its proof, what to see of it, and whose it is. */
+const PR_READS = [
+  "closingIssuesReferences",
+  "body,files",
+  "headRefOid,state,isCrossRepository,author",
+];
+
+/** The done check's own reads: the rest of GitHub's API, that PR, and whether it can merge. */
 const isProof = (args: string[]) =>
   (args[0] === "api" && args[1] !== "user") ||
   args[0] === "run" ||
-  args.some((arg) => /closingIssuesReferences|mergeStateStatus/.test(arg));
+  args.some((arg) => arg.includes("mergeStateStatus") || PR_READS.some((one) => arg.endsWith(one)));
 
 async function answer(): Promise<string> {
   const [issues = "", prs = "", proof = "", repo = "", ...args] = process.argv.slice(2);
+  if (args.includes(".default_branch")) return "main\n";
   const viewed = args.join(" ").startsWith("pr view") && existsSync(`${prs}.view`);
   if (viewed && !isProof(args)) return runPrView(prs, process.env.ISTACK_REMOTE_URL ?? "");
   if (!isProof(args)) return answerGh(issues, prs, repo, args);

@@ -2,7 +2,12 @@
 // itself, and once it is the user's, why, in iStack's words apart from the agent's.
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
-import { approvedWorld, type OneOwnerWorld } from "../../test-support/one-owner-world.ts";
+import {
+  approvedWorld,
+  asLeftByADeadEngine,
+  type OneOwnerWorld,
+} from "../../test-support/one-owner-world.ts";
+import { unapprove } from "../src/conductor/approval.ts";
 import { catchUp } from "../src/conductor/catch-up.ts";
 
 let w: OneOwnerWorld;
@@ -47,10 +52,76 @@ describe("the catch-up", { timeout: 60_000 }, () => {
     ]);
   });
 
+  const hasSecret = () => {
+    w.github.pr.body += `\nghp_${"a".repeat(36)}\n`;
+  };
+  const recommended = { pick: "Check the pull request for a password or a key first." };
+
+  /** A run whose PR holds the secret, with iStack quit while it scans the PR. */
+  async function quitsAsItLooks() {
+    hasSecret();
+    w.github.fail = (args) => {
+      if (args[1] === "diff") void w.runner.stopAll();
+    };
+    await w.go();
+  }
+
+  /** The secret is told, in the window and in the catch-up, and nothing goes on by itself. */
+  async function waitsForTheSecret() {
+    const why = expect.stringContaining("replace that one and close the pull request first");
+    expect(w.attempts()).toMatchObject([
+      { outcome: "orphaned", reason: expect.stringMatching(/a secret: .+; the engine stopped/) },
+    ]);
+    expect(await w.shown()).toMatchObject({
+      ...{ state: "awaiting_approval", yes_again: why },
+      last_try: {
+        why: expect.stringMatching(/^What it wrote holds something that looks like a password/),
+      },
+    });
+    expect((await report()).waiting).toMatchObject([{ for: "yes", why, recommended }]);
+    await w.go();
+    expect(w.attempts()).toHaveLength(1);
+  }
+
+  it("asks for the secret on a pull request to be seen to when iStack quit as it looked", async () => {
+    w = await approvedWorld("pr", "pr");
+    await quitsAsItLooks();
+    await waitsForTheSecret();
+  });
+
+  const undo = () => w.read((store) => unapprove(store, KEY, w.clock.now));
+
+  it("still asks for it after an approval that was undone, but not after a run used one", async () => {
+    w = await approvedWorld("pr", "nothing");
+    await quitsAsItLooks();
+    for (let twice = 0; twice < 2; twice++) {
+      await w.approve();
+      expect(await w.shown()).not.toHaveProperty("yes_again");
+      undo();
+      await waitsForTheSecret();
+    }
+    await w.approve();
+    await w.go(); // fails, so its next try is queued by that yes
+    undo();
+    expect(await w.shown()).toMatchObject({ state: "awaiting_approval" });
+    expect(await w.shown()).not.toHaveProperty("yes_again");
+  });
+
+  it("asks for it when the next engine finds it, in a run that an engine died in", async () => {
+    w = await approvedWorld("pr", "pr");
+    await w.go();
+    hasSecret();
+    asLeftByADeadEngine(w.file("conductor.db"), 1);
+    expect(await w.newEngine().runner.recover()).toBe(1);
+    await waitsForTheSecret();
+    asLeftByADeadEngine(w.file("conductor.db"), 1, true);
+    await w.newEngine().runner.recover();
+    await waitsForTheSecret();
+  });
+
   it("asks for the secret on a pull request to be seen to, not for another try", async () => {
     w = await approvedWorld("pr", "pr");
-    w.github.pr.body += `\nghp_${"a".repeat(36)}\n`;
-    const recommended = { pick: "Check the pull request for a password or a key first." };
+    hasSecret();
     await w.go();
     expect((await report()).waiting).toMatchObject([
       { for: "yes", why: expect.stringContaining("replace that one"), recommended },

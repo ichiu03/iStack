@@ -307,6 +307,9 @@ describe("the tries of a ticket", { timeout: 60_000 }, () => {
       found: "Both took the page for generated. It is not.",
     });
     expect(last_try).toMatchObject({ outcome: "failed", failures: 2 });
+    // Only the tries are asked for a decision log, so the look isn't said to have left none.
+    const logs = w.read((s) => s.decisionLogs(KEY.repo, KEY.number));
+    expect(logs.map(({ attempt }) => attempt)).toEqual([1, 2]);
     const labelled = w.ghCalls.filter((call) => call.includes("status:needs-user"));
     expect(labelled).toHaveLength(1);
   });

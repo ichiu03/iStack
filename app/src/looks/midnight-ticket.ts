@@ -8,9 +8,11 @@ import {
   type TicketView,
   type WhyView,
 } from "../window/view.ts";
+import { decisionLine } from "./decision-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { planPart } from "./plan-parts.ts";
+import { doneResults, SEE, seeBody } from "./see-parts.ts";
 import { tastePart } from "./taste-parts.ts";
 
 /** Longer than this and the title is set smaller, so it stays at two or three lines. */
@@ -18,7 +20,7 @@ const LONG_TITLE = 56;
 
 const MARK: Record<string, Icon> = { proved: "tick", unproven: "gap", loading: "spin" };
 
-const doneRow = ({ id, text, check, proof }: DoneRow): VNode => {
+const doneRow = ({ id, text, check, proof, results }: DoneRow): VNode => {
   const state = proof?.state ?? "none";
   return h(
     "li",
@@ -27,7 +29,13 @@ const doneRow = ({ id, text, check, proof }: DoneRow): VNode => {
     h(
       "div",
       { class: "item pair" },
-      h("div", null, h("p", null, text), check && h("p", { class: "check" }, check)),
+      h(
+        "div",
+        null,
+        h("p", null, text),
+        check && h("p", { class: "check" }, check),
+        doneResults(id, results),
+      ),
       proof && h("p", { class: "proof" }, proof.text),
     ),
   );
@@ -171,6 +179,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       ...top(ticket, act),
       planPart(ticket.plan, act, "soft small"),
       written("What was done", IDS.finished, ticket.finished ?? null),
+      ticket.see && part(SEE, seeBody(ticket.see)),
       tastePart(ticket.taste, act, "soft small"),
       ticket.goal !== null &&
         part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),
@@ -178,6 +187,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       ticket.done.length > 0 &&
         part("Definition of done", h("ul", { class: "done" }, ticket.done.map(doneRow))),
       written("Ticket", IDS.text, ticket.text),
+      decisionLine(ticket, act, "soft small"),
       model(ticket, act),
     ),
     foot(ticket, act),

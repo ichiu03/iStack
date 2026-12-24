@@ -7,6 +7,7 @@ import type { Category } from "../../../engine/src/api.ts";
 import { type Child, h, type VNode } from "../window/h.ts";
 import type { Act, Card, Group, LookModule, Panel, View } from "../window/view.ts";
 import { IDS } from "../window/view.ts";
+import { callCard } from "./call-parts.ts";
 import { groupHeading } from "./group-parts.ts";
 import { drawBar, drawPanel } from "./kitchen-panels.ts";
 import { art, button } from "./kitchen-parts.ts";
@@ -29,6 +30,7 @@ export const kitchen: LookModule = {
           drawRail(view, act),
           drawTicket(view, act),
           drawStations(view, act),
+          !BOARDS.has(view.panel) && callCard(view.call, act, "k-soft"),
           drawPanel(view, act),
         ),
         drawBar(view, act),
@@ -90,7 +92,7 @@ const EMPTY: Record<Category, string> = {
 const WHOLE: Record<Category, number> = { needs_yes: 3, working: 1, ready: 1, shipped: 0 };
 
 /** The panels that cover every station while they are open. */
-const BOARDS = new Set<Panel | null>(["results", "log", "report"]);
+const BOARDS = new Set<Panel | null>(["results", "log", "decisions", "report"]);
 
 function drawGroup(group: Group, view: View, act: Act): VNode {
   const { category, label, count, cards } = group;

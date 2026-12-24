@@ -23,7 +23,8 @@ const { REGISTRY }: typeof import("./worker-fake.ts") = await load("test-support
 const { issue, writeWorld }: typeof import("./github-fake.ts") = await load(
   "test-support/github-fake.ts",
 );
-const { greenWorld, HEAD }: typeof import("./pr-fake.ts") = await load("test-support/pr-fake.ts");
+const { greenWorld, HEAD, TICKET_BODY }: typeof import("./pr-fake.ts") =
+  await load("test-support/pr-fake.ts");
 const { windowGhBin }: typeof import("./window-gh-cli.ts") = await load(
   "test-support/window-gh-cli.ts",
 );
@@ -89,7 +90,24 @@ const file = (name: string) => join(dir, name);
 
 const plan = { 901: ["taste-pr"], 902: ["pr"], 903: ["fail", "pr"], 904: ["pr", "denied", "pr"] };
 await writeFile(file("plan.json"), JSON.stringify(plan));
-await writeFile(file("proof.json"), JSON.stringify(greenWorld(repo)));
+/** What the ready ticket's pull request gives to look at: a check from before and after. */
+const EVIDENCE = `
+## Evidence
+**Before:**
+\`\`\`text
+$ pnpm test engine/test/answer.test.ts
+1 failed
+\`\`\`
+**After:**
+\`\`\`text
+$ pnpm test engine/test/answer.test.ts
+1 passed
+\`\`\`
+`;
+const proof = greenWorld(repo);
+const files = [{ path: "engine/src/answer.ts" }];
+Object.assign(proof.pr, { number: 107, body: `${proof.pr.body}${EVIDENCE}`, files });
+await writeFile(file("proof.json"), JSON.stringify(proof));
 const github = { issues: file("world.json"), prs: file("prs.json"), proof: file("proof.json") };
 await windowGhBin(file("bin"), github, repo);
 await writeFile(`${github.prs}.view`, ""); // so a pick can change the first one's pull request
@@ -99,7 +117,7 @@ seedShipped(repo, 3, "Show the date on each item")(store, dir);
 store.close();
 // On GitHub only now: the engine would have routed it as new, and it is ready to check.
 const labels = ["status:triage", "type:feature", "risk:low", "complexity:low", "size:S"];
-tickets.push(issue(7, labels, { title: READY }));
+tickets.push({ ...issue(7, labels, { title: READY }), body: TICKET_BODY });
 await writeWorld(github.issues, ...tickets);
 
 const sentence = (text: string) => {

@@ -32,6 +32,8 @@ export type Intent =
   /** Has the shown ticket changed to another answer to a question of taste, by the option's id. */
   | { do: "pickTaste"; option: string }
   | { do: "openLog" }
+  /** Opens the decision logs of the selected ticket's runs. */
+  | { do: "openDecisions" }
   /** Opens the selected ticket's issue on GitHub. */
   | { do: "openIssue" }
   /** Opens the repository's page on GitHub. */
@@ -68,12 +70,17 @@ export type Intent =
   /** The chip's x: what is typed next is no longer about the ticket it names. */
   | { do: "leaveChange" }
   /** Leaves the chat for a ticket he filed. */
-  | { do: "showFiled"; number: number };
+  | { do: "showFiled"; number: number }
+  /** Folds what the calls saved away, or unfolds it. */
+  | { do: "foldCall" }
+  /** Every keystroke in the field of open question `id`: the core keeps the text. */
+  | { do: "typeCallAnswer"; id: string; text: string }
+  | { do: "sendCallAnswer"; id: string };
 
 /** What the core does for each intent. */
 export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
 
-export type Panel = "alfred" | "results" | "settings" | "log" | "report";
+export type Panel = "alfred" | "results" | "settings" | "log" | "decisions" | "report";
 
 export type TicketAction =
   | "approve"
@@ -84,7 +91,10 @@ export type TicketAction =
   | "tryAgain"
   | "change"
   | "reviewAgain"
-  | "openPr";
+  | "openPr"
+  /** Opens its pull request's own version on sample data, and closes it. */
+  | "tryIt"
+  | "closeTry";
 
 export interface View {
   look: Look;
@@ -106,7 +116,49 @@ export interface View {
   report: ReportPanelView;
   /** The selected ticket's full log, while the log panel is open. */
   log: { title: string; text: string } | null;
+  /** What calls with Alfred have left unfinished; null or left out for nothing. */
+  call?: CallView | null;
+  /** The decision logs of its runs, while their panel is open. */
+  decisions?: DecisionsView | null;
 }
+
+/** It comes by itself and is no panel: it never covers the ticket's buttons or takes focus. */
+export interface CallView {
+  open: boolean;
+  /** What there is in it: "2 open questions, 1 draft". */
+  summary: string;
+  /** Why it couldn't be read; what was read before may still be there. */
+  error: string | null;
+  intakes: CallIntakeView[];
+  /** What was passed over in the drafts folders, and why. */
+  passed: string[];
+}
+
+export interface CallIntakeView {
+  id: string;
+  /** "Saved 2 minutes ago". */
+  saved: string;
+  jobs: { id: string; title: string; note: string | null; questions: CallQuestionView[] }[];
+  /** Typed answers the call has yet to read, to questions it no longer has open. */
+  answered: { question: string; answer: string }[];
+  drafts: { id: string; title: string; goal: string | null }[];
+}
+
+export interface CallQuestionView {
+  id: string;
+  text: string;
+  /** What the user answered, until the call has read it: there is no field then. */
+  answer: string | null;
+  /** What the user is typing. */
+  typed: string;
+  /** It is being saved. */
+  sending: boolean;
+  /** Why it wasn't saved, or that the call no longer asks this. */
+  problem: string | null;
+}
+
+/** The most the engine takes in one answer (CALL_ANSWER_LENGTH in engine/src/api.ts). */
+export const MOST_ANSWER = 2_000;
 
 export interface Group {
   category: Category;
@@ -147,6 +199,8 @@ export interface TicketView {
   text: string | null;
   /** On finished work: what was done, and how far its checks, review and proof got. */
   finished?: string | null;
+  /** On finished work: how to see it for oneself; null or left out until that has been read. */
+  see?: SeeView | null;
   /** Why it stopped, or what it waits for; null otherwise. */
   because: string | null;
   /** `because` is the user's own doing, so it is said as a note, not as a problem. */
@@ -166,6 +220,8 @@ export interface TicketView {
   spent?: string | null;
   /** Its last run is over but has a log to read: `openLog` stands beside `because`. */
   hasLog?: boolean;
+  /** Once a run has ended: the button for its decision log (`openDecisions`), or that there is none. */
+  decisions?: { kept: boolean; text: string } | null;
   /** Its buttons in order, the main one first; empty while there is nothing to press. */
   actions: ActionButton[];
   /** What just happened ("Approved. Starts in 6 seconds."), shown beside its Undo action. */
@@ -228,6 +284,25 @@ export interface PlanPart {
   missing: string | null;
 }
 
+export interface DecisionsView {
+  title: string;
+  /** What stands in for them until they are read, or when no run has left any. */
+  waiting: string | null;
+  error: string | null;
+  /** The last run's first. `note`: why it has no log, or what is missing from it. */
+  runs: { id: string; label: string; note: string | null; rows: DecisionView[] }[];
+}
+
+/** One decision, in the order they were made. */
+export interface DecisionView {
+  id: string;
+  decision: string;
+  /** When, and in which phase of the work. */
+  tag: string;
+  /** Why, its evidence and its result. */
+  facts: { label: string; text: string }[];
+}
+
 export interface AgentView {
   role: "builder" | "reviewer";
   /** What goes before the name: "Built by", or "Being built by" while it is at work. */
@@ -243,6 +318,31 @@ export interface DoneRow {
   check: string | null;
   /** Null until it is ready to check. `unproven` always says so in `text`. */
   proof: { state: "proved" | "unproven" | "loading"; text: string } | null;
+  /** On finished work: how it was checked and what came out, a line for each, with its picture. */
+  results?: { text: string; picture?: string }[];
+}
+
+/** What to click, type or read to see what finished work does. All its text is text only. */
+export interface SeeView {
+  lead: string | null;
+  /** Whose steps they are, when they are the pull request's own. */
+  stepsBy: string | null;
+  steps: { do: string; see: string }[];
+  /** Commands, each with what it should print. */
+  runs: RunView[];
+  /** `confirmed`: that GitHub ran it too, in words; null when nobody but the pull request says so. */
+  checks: { before: RunView | null; after: RunView | null; confirmed: string | null }[];
+  /** What the pull request doesn't say. */
+  missing: string | null;
+  /** What pressing Try it means, in one line; null when there is nothing to try. */
+  risk: string | null;
+  /** How far trying it is, or why it didn't open; null when nobody tried. */
+  trying: { text: string; tone: "normal" | "live" | "problem" } | null;
+}
+
+export interface RunView {
+  command: string | null;
+  output: string;
 }
 
 /** "Why this model": closed until the user opens it. */
@@ -469,6 +569,11 @@ export const IDS = {
   done: "ticket-done",
   text: "ticket-text",
   finished: "ticket-finished",
+  /** How to see finished work for oneself, and in it how far trying it is, with `data-tone`. */
+  see: "ticket-see",
+  trying: "ticket-trying",
+  /** With `data-id`, the done item's: how it was checked and what came out. */
+  doneResults: "ticket-done-results",
   because: "ticket-because",
   model: "ticket-model",
   /** A button with `aria-expanded`; `whyText`, `choice` and `effort` exist only while it is open. */
@@ -501,6 +606,8 @@ export const IDS = {
   /** Beside `latest`: the time and money so far. */
   spent: "ticket-spent",
   openLog: "open-log",
+  openDecisions: "open-decisions",
+  noDecisions: "no-decisions",
   openIssue: "open-issue",
   /** One per action, with `data-action`. */
   action: "ticket-action",
@@ -510,6 +617,9 @@ export const IDS = {
   panel: "panel",
   panelClose: "panel-close",
   logText: "log-text",
+  decisions: "decisions",
+  /** One per row of a decision log. */
+  decision: "decision",
   /**
    * The bar: a <form> whose submit sends. Its input is a <textarea> in which Enter sends; it grows with
    * its text to six lines, and the panels over the bar make room by `--bar-more` (core-focus.ts).
@@ -588,4 +698,23 @@ export const IDS = {
   /** With `data-id`, its entry's and the button's. */
   reportButton: "report-button",
   reportSpent: "report-spent",
+  /** What the calls saved, folded or open; all of it but `callFold` exists only while it is open. */
+  call: "call",
+  /** `aria-expanded`; its text has the summary. */
+  callFold: "call-fold",
+  /** One per job of a call; holds its questions. */
+  callJob: "call-job",
+  callQuestion: "call-question",
+  /** A <textarea> in which Enter sends, with `data-id`, the question's. */
+  callInput: "call-input",
+  callSend: "call-send",
+  /** On a question: what the user answered. */
+  callAnswer: "call-answer",
+  /** role="alert", on a question. */
+  callProblem: "call-problem",
+  callDraft: "call-draft",
+  /** Where a button to file them would be: that the yes is said on the call. */
+  callYes: "call-yes",
+  callPassed: "call-passed",
+  callError: "call-error",
 } as const;

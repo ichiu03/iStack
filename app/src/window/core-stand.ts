@@ -12,6 +12,7 @@ import type {
 } from "../../../engine/src/api.ts";
 import { modelLine, plainText } from "./core-names.ts";
 import { aboutToStart, planning, planningWords } from "./core-plan.ts";
+import { tryActions } from "./core-see.ts";
 import { idOf, proofOf, type State } from "./core-state.ts";
 import { changesTaste } from "./core-taste.ts";
 import type { ActionButton, Card, TicketAction, TicketView } from "./view.ts";
@@ -33,6 +34,8 @@ const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
   change: { label: "Say what to change", key: null },
   reviewAgain: { label: "Review again", key: null },
   openPr: { label: "Open pull request", key: null },
+  tryIt: { label: "Try it", key: null },
+  closeTry: { label: "Close the sample app", key: null },
 };
 
 /** The buttons for `actions`, the first being the main one. */
@@ -329,6 +332,7 @@ function inReview(ticket: BoardTicket, state: State): Said {
   if (ticket.category !== "ready") {
     return said("In review", { because: plainText(state, reviewWait(ticket, state)), actions });
   }
+  actions.push(...tryActions(ticket, state)); // last, so no button moves when its proof comes
   const failed = ticket.run?.ci?.passed === false;
   const because = flags(ticket, state);
   return said(failed ? "Its checks failed" : "Ready to check", {
@@ -344,7 +348,8 @@ const STANDS: Record<TicketState, (ticket: BoardTicket, state: State, now: numbe
   approved,
   running,
   in_review: inReview,
-  merged: (ticket) => said("Shipped", { actions: openPr(ticket) }),
+  merged: (ticket, state) =>
+    said("Shipped", { actions: [...openPr(ticket), ...tryActions(ticket, state)] }),
 };
 
 export const stand = (ticket: BoardTicket, state: State, now: number): Said =>

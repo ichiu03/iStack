@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { routingInput } from "../engine/src/conductor/route.ts";
 import { Runner } from "../engine/src/conductor/run.ts";
 import { Starts } from "../engine/src/conductor/starts.ts";
@@ -33,6 +34,28 @@ export function filesUnder(dir: string, without: string[]): string[] {
     if (!statSync(path).isDirectory()) return [path];
     return without.includes(name) ? [] : filesUnder(path, without);
   });
+}
+
+/** Runs `text` on the store at `path`, past the engine. */
+export function sqlOn(path: string, text: string): void {
+  const db = new DatabaseSync(path);
+  db.exec(text);
+  db.close();
+}
+
+/**
+ * The ticket's run `attempt` as an engine that died in it left it: going on, or with its end recorded
+ * (`ended`) but its ticket not moved on.
+ */
+export function asLeftByADeadEngine(path: string, attempt: number, ended = false): void {
+  const open = ended ? "" : "ended_at = NULL, outcome = 'running', reason = NULL, pr = NULL,";
+  sqlOn(
+    path,
+    `UPDATE attempts SET ${open} owner_pid = ${2 ** 30}, owner_started = 'long ago'
+      WHERE attempt = ${attempt};
+    UPDATE yeses SET waits = NULL;
+    UPDATE tickets SET state = 'running'`,
+  );
 }
 
 export async function oneOwnerWorld(...plan: Act[]) {

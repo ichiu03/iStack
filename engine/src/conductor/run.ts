@@ -15,6 +15,8 @@ import { afterLastLook, nextTry } from "./again.ts";
 import { planWords } from "./agent-words.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
 import { type Conversations, conversationsBeside, conversationsIn } from "./conversations.ts";
+import { takeDecisions } from "./decision-log.ts";
+import type { KeptLog } from "./decision-rows.ts";
 import type { Owner } from "./dispatch.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
@@ -116,6 +118,8 @@ interface Live {
   handingIn?: boolean;
   /** Settles once its end is recorded. */
   over: PromiseWithResolvers<void>;
+  /** What looks like a secret in its PR, on GitHub already: told however the run ended. */
+  secret?: string;
   /** Why the engine couldn't open the PR the run asked for. */
   prError?: string;
   /** That was something outside the run, such as the network (Outside). */
@@ -590,8 +594,9 @@ export class Runner {
     await work?.settle();
     const outcome = exit.unstarted || !work ? { denied: [] } : work.outcome();
     await this.#said(live);
+    const decisions = await this.#decisions(live, exit);
     const pr = await this.#pr(live, exit, outcome);
-    const verdict = judge(live, exit, outcome, pr);
+    const verdict = withSecret(live, judge(live, exit, outcome, pr));
     const saved = verdict.outcome === "pr" ? null : await this.#save(live);
     await this.#keepConversation(live);
     const left = (await work?.discard()) ?? null;
@@ -602,6 +607,7 @@ export class Runner {
     const claimed = this.#withStore((store) =>
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
+        if (decisions) store.keepDecisions(keyOf(attempt), decisions);
         keepSaid(store, live, end.outcome);
         if (saved) store.keepSaved(attempt, saved);
         return true;
@@ -653,6 +659,17 @@ export class Runner {
     if (said) live.found = handedText(said, live.attempt.worktree) || undefined;
   }
 
+  /**
+   * The decision log it left, however it ended, or why there is none; null when it never
+   * started, or for a last look or a plan, which aren't asked for one.
+   */
+  async #decisions(live: Live, exit: Exit): Promise<KeptLog | null> {
+    if (exit.unstarted || !live.work || live.look || live.plan) return null;
+    const kept = await takeDecisions(live.attempt);
+    if (kept.log === null) this.#write(live, `no decision log: ${kept.note}`);
+    return kept;
+  }
+
   /** Has its adapter save the work of a run that handed in no PR, before its clone goes. */
   async #save(live: Live): Promise<Saved | null> {
     const { attempt, work } = live;
@@ -688,11 +705,14 @@ export class Runner {
       return this.#noPr(live, error);
     }
     if (pr !== null) await this.#notePushed(live, pr);
-    const problem = pr === null ? null : await this.#secretInPr(live, pr);
-    if (!problem) return pr;
-    live.prError = problem;
-    this.#write(live, live.prError);
-    return null;
+    // A fix pushed by an engine that is gone isn't this run's to hand in, but it is on GitHub.
+    const scanned = pr ?? this.#pushedFix(live);
+    return scanned === null || (await this.#isClean(live, scanned)) ? pr : null;
+  }
+
+  /** The PR a taken-over run may have pushed its fix to; null for any other run. */
+  #pushedFix({ attempt }: Live): number | null {
+    return this.#withStore((store) => store.hasPushed(attempt)) ? (attempt.fix_pr ?? null) : null;
   }
 
   /** Notes the PR's commit as the run's own, for an adapter that didn't say what it pushed. */
@@ -725,29 +745,32 @@ export class Runner {
   }
 
   /**
-   * Why the run's PR can't go to review: its diff or body, as GitHub has them, holds something
-   * secret-shaped (findSecret), or gh can't show them to scan; else null. Every adapter's PR gets
+   * Whether the run's PR can go to review; notes why when it can't: its diff or body, as GitHub has
+   * them, holds something secret-shaped (findSecret), or gh can't show them to scan. Every adapter's PR gets
    * this, whoever opened it; Claude Code's adapter also scans every object before it pushes. It
    * fails closed, after a few tries: an unscanned PR is never reviewed, and the review watch looks
    * every head over again itself (reviews.ts).
    */
-  async #secretInPr(live: Live, pr: number): Promise<string | null> {
+  async #isClean(live: Live, pr: number): Promise<boolean> {
     const gh = forRepo(this.deps.gh, live.attempt.repo);
     const { scanRetryMs = TIMING.scanRetryMs } = this.#timing;
-    let secret: string | null;
     for (let tries = 1; ; tries++) {
       try {
-        secret = await secretInPr(gh, pr);
-        break;
+        const secret = await secretInPr(gh, pr);
+        if (!secret) return true;
+        live.secret = `its PR #${pr} holds what looks like a secret: ${secret}`;
+        this.#write(live, live.secret);
+        return false;
       } catch (error) {
         if (tries >= SCAN_TRIES) {
           live.outside = isOutside(error);
-          return `couldn't check its PR #${pr} for secrets: ${message(error)}`;
+          live.prError = `couldn't check its PR #${pr} for secrets: ${message(error)}`;
+          this.#write(live, live.prError);
+          return false;
         }
         await sleep(scanRetryMs * tries);
       }
     }
-    return secret && `its PR #${pr} holds what looks like a secret: ${secret}`;
   }
 
   /**
@@ -912,7 +935,7 @@ const unsettled = (store: TicketStore): Attempt[] =>
 
 const ticketId = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 
-/** The engine's reason for a run whose PR, on GitHub already, holds a secret (#secretInPr). */
+/** How the engine's reason starts for a run whose PR, on GitHub already, holds a secret (withSecret). */
 const SECRET_IN_PR = /^its PR #\d+ holds what looks like a secret/;
 const SECRET_STOPS =
   "its pull request on GitHub holds something that looks like a password or a key, so replace that one and close the pull request first";
@@ -960,7 +983,9 @@ function savedFor(store: TicketStore, { repo, number }: TicketKey): SavedWork | 
 const CAUSED = { own: "failed", outside: "outside", budget: "killed", crash: "killed" } as const;
 
 /** How a run that ended well by itself, but has no PR, ended. */
-function noPr({ attempt, prError, outside, drafts }: Live, why: (main: string) => string | null) {
+function noPr(live: Live, why: (main: string) => string | null) {
+  const { attempt, secret, prError, outside, drafts } = live;
+  if (secret) return { outcome: CAUSED.own, reason: why("") };
   if (prError) return { outcome: CAUSED[outside ? "outside" : "own"], reason: why(prError) };
   const asked = attempt.fix_pr ? "its fixes to be pushed" : "a PR";
   const listed = drafts.length ? `, but listed ${problems(drafts.length)}` : "";
@@ -1043,10 +1068,41 @@ function builtEnd(
 /** Why the user is needed at once after a run that ended so (Next.stops), or null. */
 const stopsBy = ({ reason }: Verdict) => (SECRET_IN_PR.test(reason ?? "") ? SECRET_STOPS : null);
 
+/**
+ * How a run ended, with the secret in its PR told first, however it ended: the reason is what the store
+ * keeps of it, so an engine that takes the ticket over knows too, and nothing goes on by itself
+ * (SECRET_IN_PR). What a worker says is wrong with its ticket stays first: that goes to the user anyway.
+ */
+function withSecret({ secret }: Live, { outcome, reason }: Verdict): Verdict {
+  if (!secret) return { outcome, reason };
+  const said = [secret, reason].filter(Boolean).join("; ");
+  return { outcome, reason: outcome === "ticket_problem" ? `${reason}\n\n${secret}` : said };
+}
+
 interface Context {
   limits: RunLimits;
   input: Awaited<ReturnType<typeof routingInput>>;
   now: Date;
+}
+
+/**
+ * Whether a run that ended was to change its PR to the answers the user picked, and that is all that
+ * comes of it. Not when the PR holds a secret, which the user must see to first.
+ */
+function tasteSettles(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  end: Verdict & { pr: number | null },
+  { input, now }: Pick<Context, "input" | "now">,
+): boolean {
+  if (PLANNED.includes(end.outcome) || !queuedTastes(store, ticket).length) return false;
+  if (stopsBy(end)) {
+    store.endTastes(ticket, false);
+    return false;
+  }
+  const built = end.pr !== null && end.outcome !== "superseded";
+  afterTaste(store, ticket, { built, input, now });
+  return true;
 }
 
 /** Moves a ticket whose run just ended; answers whether the issue needs the needs-user label. */
@@ -1063,11 +1119,7 @@ function nextState(
     toUser(store, ticket, `${says}: ${end.reason}`, now);
     return true;
   }
-  if (!PLANNED.includes(end.outcome) && queuedTastes(store, ticket).length) {
-    const built = end.pr !== null && end.outcome !== "superseded";
-    afterTaste(store, ticket, { built, input, now });
-    return false;
-  }
+  if (tasteSettles(store, ticket, end, { input, now })) return false;
   if (end.outcome === "pr" || end.pr !== null) {
     // A PR is there to review, however the run ended.
     store.setState(repo, number, "in_review", now);
@@ -1084,6 +1136,12 @@ function nextState(
   const fixing = attempt.fix_pr ? ` (fixing PR #${attempt.fix_pr})` : "";
   const what = `attempt ${attempt.attempt}${fixing} ${end.outcome}: ${end.reason ?? "no reason given"}`;
   const most = limits.max_failed_attempts;
-  const stops = stopsBy(end);
-  return nextTry(store, ticket, { what, before: "retry after ", most, input, stops, now });
+  return nextTry(store, ticket, {
+    what,
+    before: "retry after ",
+    most,
+    input,
+    stops: stopsBy(end),
+    now,
+  });
 }

@@ -8,6 +8,7 @@ import {
   type AgentSwitches,
   type AutoMergeSetting,
   buildId,
+  type CallAnswer,
   type CatchUp,
   type CatchUpAnswer,
   engineLogPath,
@@ -120,6 +121,8 @@ handle("catch-up:seen", async (id: string) => {
   if (ending.leaving()) throw new Error("iStack is quitting");
   return engine.seenCatchUp(await url(), id);
 });
+handle("calls:get", async () => engine.getCalls(await url()));
+handle("calls:answer", async (answer: CallAnswer) => engine.answerCall(await url(), answer));
 handle("ledger:results", async (window: ReportWindow) => engine.getResults(await url(), window));
 
 // What the last board the engine gave lets the window reach: its pull requests and its runs' logs,
@@ -135,15 +138,21 @@ handle("conductor:board", async () => {
   return board;
 });
 handle("conductor:log", async (key: TicketKey) => readRunLog(logs, key));
+handle("conductor:decisions", async (key: TicketKey) => engine.getDecisions(await url(), key));
 handle("conductor:sync", async () => engine.syncTickets(await url()));
 handle("conductor:resume", async () => engine.resumeReviews(await url()));
 handle("conductor:decide", async (decision: engine.Decision, key: TicketKey, extra?: object) =>
   engine.decide(await url(), decision, key, extra),
 );
-handle("evidence:get", async (pr: number) => {
+const aPr = (pr: number) => {
   if (!Number.isSafeInteger(pr) || pr <= 0) throw new Error("pr must be a PR number");
-  return engine.getEvidence(await url(), pr);
-});
+  return pr;
+};
+handle("evidence:get", async (pr: number) => engine.getEvidence(await url(), aPr(pr)));
+handle("try:start", async (pr: number, head: string) =>
+  engine.startTry(await url(), aPr(pr), String(head)),
+);
+handle("try:stop", async () => engine.stopTry(await url()));
 
 handle("alfred:get", async () => engine.getAlfred(await url()));
 handle("alfred:write", async (write: engine.AlfredWrite, body: object) =>

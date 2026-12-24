@@ -32,7 +32,7 @@ const SCREENSHOT = new RegExp(String.raw`${PATH}[\w.-]{1,100}\.png\b`, "gi");
 const SPAN = /`([^`\n]{3,120})`/g;
 
 /** The text without HTML comments (the templates' hints); one left open runs to the end, as in HTML. */
-function withoutComments(text: string): string {
+export function withoutComments(text: string): string {
   let kept = "";
   let at = 0;
   for (;;) {

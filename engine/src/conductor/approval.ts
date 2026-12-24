@@ -201,9 +201,10 @@ export function changePlan(
 
 /**
  * Moves an approved ticket back to waiting, its route as it was and any start of it cancelled, also one
- * that iStack queued by itself: the yes is taken back, with what it said to a plan. One whose tries are
- * used up, and that only waits for its last look, goes to the user, as it would after that; and one whose
- * PR waits to be changed to an answer the user picked goes back to review, with that pick taken back.
+ * that iStack queued by itself: the yes is taken back, with what it said to a plan, and it says again why it
+ * waited for that yes. One whose tries are used up, and that only waits for its last look, goes to the user,
+ * as it would after that; and one whose PR waits to be changed to an answer the user picked goes back to
+ * review, with that pick taken back.
  */
 export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
   onTicket(store, key, "approved", "only an approved ticket can be un-approved", (ticket) =>
@@ -214,8 +215,10 @@ function takeBack(store: TicketStore, ticket: RoutedTicket, now: Date): void {
   const { repo, number } = ticket;
   const look = store.lastLook(repo, number);
   const picks = picksWait(store, ticket);
+  const used = isAgain(store, ticket);
   store.setState(repo, number, "awaiting_approval", now);
-  store.dropYes(ticket);
+  if (used) store.dropYes(ticket);
+  else store.undoYes(ticket);
   if (picks) {
     store.dropTastes(ticket);
     store.setState(repo, number, "in_review", now);
