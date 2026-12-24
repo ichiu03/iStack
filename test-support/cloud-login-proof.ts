@@ -8,22 +8,20 @@
 // shape, left where the agent can read it, shows that the search finds what is there.
 // It prints only made-up things. Run with /opt/istack/bin/node, which has Claude Code beside it.
 import { execFileSync, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { request as ask, createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { PLACEHOLDER } from "../engine/src/conductor/cloud-proxy.ts";
-import { readResult } from "../engine/src/conductor/cloud-result.ts";
-import { newKeys, open } from "../engine/src/conductor/cloud-seal.ts";
-import { fakeAnthropic } from "./fake-anthropic.ts";
+import {
+  asAgent,
+  bash,
+  check,
+  endProof,
+  HOME,
+  login,
+  REPO,
+  runJob,
+  SHAPE,
+} from "./cloud-job-world.ts";
 
-const HOME = "/home/agent";
-const root = join(import.meta.dirname, "..");
-/** From parts, so the search never finds the text it searches with. */
-const SHAPE = ["DUMMY", "LOGIN", ""].join("-");
-const login = SHAPE + randomBytes(16).toString("hex");
 const decoy = SHAPE + "d".repeat(32);
 
 /** The search, run by the agent: prints `FOUND` and, as JSON, each login-shaped text and where. */
@@ -93,110 +91,38 @@ interface Hunt {
 const findings = (output: string) =>
   JSON.parse(/FOUND(\{.*\})/.exec(output)?.[1] ?? "null") as Hunt | null;
 
-let failed = false;
-function check(what: string, passed: unknown, detail?: unknown): void {
-  failed ||= !passed;
-  console.log(`${passed ? "PASS" : "FAIL"}  ${what}${detail ? ` (${detail})` : ""}`);
-}
-
-/** A command as the agent's user, in no sandbox. */
-const asAgent = (command: string[], input = "", vars: string[] = []) =>
-  execFileSync(
-    "/usr/bin/sudo",
-    ["-n", "-u", "agent", "--", "/usr/bin/env", "-i", `HOME=${HOME}`, ...vars, ...command],
-    { input, cwd: "/", encoding: "utf8", maxBuffer: 1 << 28 },
-  );
-
-const repo = join(HOME, "repo");
-const model = await fakeAnthropic(() => [
-  { name: "Write", input: { file_path: join(repo, "hunt.mjs"), content: HUNT } },
-  { name: "Bash", input: { command: "node hunt.mjs", description: "a step", timeout: 600_000 } },
-  { name: "Bash", input: { command: "git add hunt.mjs", description: "a step" } },
-  { name: "Bash", input: { command: 'git commit -m "Look"', description: "a step" } },
-  { name: "Write", input: { file_path: join(HOME, "run.out", "pr-body.md"), content: "Look\n" } },
-]);
-
 /** A process of the agent's user that holds the decoy, once the search outside the sandbox starts. */
 let holder: ReturnType<typeof spawn> | undefined;
-/** The pretend API, behind a door that notes the logins it is shown. */
-const logins = new Set<string | undefined>();
 const outside: { hunt: Hunt | null } = { hunt: null };
-const door = createServer(async (incoming, answer) => {
-  logins.add(incoming.headers.authorization);
-  const chunks: Buffer[] = [];
-  for await (const chunk of incoming) chunks.push(chunk as Buffer);
-  const body = Buffer.concat(chunks);
-  // Once, while Claude Code waits for what to do after its first step.
-  if (!holder && body.includes("tool_result")) {
-    writeDecoys();
-    outside.hunt = findings(asAgent([process.execPath, "--input-type=module", "-"], HUNT));
-  }
-  const { host: _, ...headers } = incoming.headers;
-  const passed = ask(
-    `${model.url}${incoming.url}`,
-    { method: incoming.method, headers },
-    (reply) => {
-      answer.writeHead(reply.statusCode ?? 502, reply.headers);
-      reply.pipe(answer);
-    },
-  );
-  passed.end(body);
-});
-await new Promise<void>((resolve) => door.listen(0, "127.0.0.1", resolve));
 
 /** Leaves the decoy where each search should find it: in the clone, and in a process. */
 function writeDecoys(): void {
-  asAgent(["/bin/sh", "-c", 'cat > "$1"', "sh", join(repo, "decoy.txt")], decoy);
+  asAgent(["/bin/sh", "-c", 'cat > "$1"', "sh", join(REPO, "decoy.txt")], decoy);
   const env = ["/usr/bin/env", "-i", `DECOY=${decoy}`, "/bin/sleep", "300"];
   holder = spawn("/usr/bin/sudo", ["-n", "-u", "agent", "--", ...env], { stdio: "ignore" });
 }
 
-const dir = await mkdtemp(join(tmpdir(), "cloud-login-proof-"));
-const keys = newKeys();
+const root = join(import.meta.dirname, "..");
 const base = execFileSync("/usr/bin/git", ["-C", root, "ls-remote", "origin", "refs/heads/main"], {
   encoding: "utf8",
 }).split("\t")[0] as string;
-const request = {
-  request_id: randomUUID(),
-  public_key: keys.publicKey,
-  base,
-  branch: "istack/0/cloud-login-proof/1",
-  model: "claude-sonnet-4-5",
-  effort: "low" as const,
-  usd: "1",
-  brief: "Look for the login.",
-};
-await writeFile(join(dir, "event.json"), JSON.stringify({ inputs: request }));
-const job = join(root, "engine", "src", "conductor", "cloud-job.ts");
-const child = spawn(process.execPath, [job, join(dirname(process.execPath), "claude")], {
-  stdio: ["ignore", "inherit", "inherit"],
-  env: {
-    CLAUDE_CODE_OAUTH_TOKEN: login,
-    CLOUD_JOB_API: `http://127.0.0.1:${(door.address() as AddressInfo).port}`,
-    CLOUD_JOB_USER: "agent",
-    CLOUD_JOB_HOME: HOME,
-    CLOUD_JOB_REPO: "https://github.com/ichiu03/iStack",
-    CLOUD_JOB_OUT: join(dir, "out"),
-    GITHUB_EVENT_PATH: join(dir, "event.json"),
-    GITHUB_RUN_ID: "1",
-    GITHUB_RUN_ATTEMPT: "1",
+const run = await runJob({
+  ...{ base, name: "cloud-login-proof" },
+  calls: [
+    { name: "Write", input: { file_path: join(REPO, "hunt.mjs"), content: HUNT } },
+    bash("node hunt.mjs"),
+    bash("git add hunt.mjs"),
+    bash('git commit -m "Look"'),
+    { name: "Write", input: { file_path: join(HOME, "run.out", "pr-body.md"), content: "Look\n" } },
+  ],
+  meanwhile() {
+    writeDecoys();
+    outside.hunt = findings(asAgent([process.execPath, "--input-type=module", "-"], HUNT));
   },
 });
-const code = await new Promise((resolve) => child.once("close", resolve));
 holder?.kill();
-await model.close();
-door.close();
-door.closeAllConnections();
+const inside = findings(run.results.join("\n"));
 
-const from = { run: 1, attempt: 1, request: request.request_id };
-const file = await readFile(join(dir, "out", "cloud-run-1.sealed"), "utf8");
-const result = readResult(open(file, keys.privateKey, from), request);
-const inside = findings(model.results.join("\n"));
-
-check("the job ended well", code === 0 && result.finished && result.exit === 0, result.problem);
-check("Claude Code, behind the proxy, did its work and committed it", result.tip !== base);
-const shown = [...logins];
-check("the API was shown the login, never the placeholder", shown.join() === `Bearer ${login}`);
 for (const [where, hunt] of [
   ["in the sandbox", inside],
   ["outside it", outside.hunt],
@@ -220,5 +146,4 @@ check(
   boxed?.written.join(),
 );
 check("which the agent's user can, outside the sandbox", free?.written.length === 2);
-if (failed) console.log(result.conversation.slice(-6000), model.results.join("\n").slice(-3000));
-process.exit(failed ? 1 : 0);
+endProof(run);

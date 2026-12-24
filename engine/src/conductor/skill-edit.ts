@@ -19,7 +19,7 @@ import {
   gitBytes,
   hardened,
   PR_LIMITS,
-  readOutboxFile,
+  readHanded,
   SAFE,
   SAVER,
 } from "./isolation.ts";
@@ -205,7 +205,7 @@ export async function withSkillEdit(
 ): Promise<SkillEdit> {
   const none = { tip, pages: [], diff: "", problem: null };
   try {
-    const text = await readOutboxFile(skillEditFile(log), PR_LIMITS.body);
+    const text = await readHanded(log, skillEditFile(log), PR_LIMITS.body);
     if (!text?.trim() || !(await hasSkill(clone, env))) return none;
     const pages = await edited(clone, tip, text, env);
     const made = await commitPages(clone, tip, pages, env);

@@ -289,9 +289,9 @@ export interface WorkerRun {
    *
    * For a fix run (`attempt.fix_pr`), the PR is that one, and only if the run pushed to it: null
    * when `opened` is false or it pushed nothing; `Superseded` when the PR is no longer open at the
-   * commit the run started from.
+   * commit the run started from. `note` is what the engine has to say of the work in the PR's text.
    */
-  pr(opened: boolean): Promise<number | null>;
+  pr(opened: boolean, note?: string): Promise<number | null>;
   /** What it said besides its PR. Read once, before `pr`; absent when its agent can't say any. */
   said?(): Promise<Said>;
   /**
@@ -300,6 +300,8 @@ export interface WorkerRun {
    * when the adapter can't.
    */
   save?(): Promise<Saved | null>;
+  /** Whether it had to show its ticket's bug on the old version first (proof-brief.ts). */
+  showsBug?(): Promise<boolean>;
   /** What a last look found, in the agent's words; null when it said nothing. */
   looked?(): Promise<string | null>;
   /** What a run that only plans handed in. Absent when its agent can't plan. */

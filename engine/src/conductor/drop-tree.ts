@@ -3,7 +3,7 @@
 // still run there, and Node's own `rm` goes by path: a folder swapped for a link as it looks away has
 // it delete what the link leads to, which may be the user's.
 import { execFile } from "node:child_process";
-import { rename } from "node:fs/promises";
+import { lstat, rename } from "node:fs/promises";
 import { promisify } from "node:util";
 
 /** The name a folder is deleted under: beside it, where no sandbox lets anything in it write. */
@@ -36,9 +36,12 @@ const remove = (path: string) =>
     await tool("/bin/rm", ["-rf", path]);
   });
 
-/** Moves `dir` away; whether there was one. */
-async function moved(dir: string): Promise<boolean> {
-  const move = () => rename(dir, goneName(dir)).then(() => true);
+/**
+ * Moves `dir` to `to`; whether there was one. Of a link put in its place only the link moves, so what
+ * arrives has to be looked at (`isFolder`) before anything goes through it.
+ */
+export async function moveAway(dir: string, to: string): Promise<boolean> {
+  const move = () => rename(dir, to).then(() => true);
   const none = (error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return false;
     throw error;
@@ -53,11 +56,18 @@ async function moved(dir: string): Promise<boolean> {
     });
 }
 
+/** Whether a real folder is at `path`, not a link to one. */
+export const isFolder = async (path: string) =>
+  (await lstat(path).catch(() => null))?.isDirectory() === true;
+
+/** Deletes only what an earlier go at deleting `dir` left. */
+export const dropRest = (dir: string) => remove(goneName(dir));
+
 /**
  * Deletes a folder: first out of reach of whatever still runs in it (goneName), then for good. Takes
  * along what was left of an earlier go. One that isn't there is nothing to do; throws why it can't.
  */
 export async function dropTree(dir: string): Promise<void> {
-  await remove(goneName(dir));
-  if (await moved(dir)) await remove(goneName(dir));
+  await dropRest(dir);
+  if (await moveAway(dir, goneName(dir))) await remove(goneName(dir));
 }

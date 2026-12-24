@@ -8,9 +8,9 @@ import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
-import { claudeTemp, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
+import { claudeTemp, outbox, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
 import { checkPaths } from "./commit-paths.ts";
-import { dropTree } from "./drop-tree.ts";
+import { dropTree, isFolder, moveAway } from "./drop-tree.ts";
 import { findSecret, isSecretFile } from "./secrets.ts";
 import type { Saved } from "./worker.ts";
 
@@ -812,6 +812,27 @@ export const PR_LIMITS = { title: 1024, body: 64 * 1024 };
 /** readUntrusted, as text. */
 export const readOutboxFile = async (path: string, limit: number): Promise<string | null> =>
   (await readUntrusted(path, limit))?.toString("utf8") ?? null;
+
+/**
+ * What a run that has ended left in its outbox, out of its reach: a program of its that is still there
+ * could swap the outbox, or have swapped it, for a link to the user's files or another run's. Moved the
+ * first time it is asked for, to a name no sandbox lets anything write. A link, which moves without what
+ * it leads to, goes, and then nothing was handed in.
+ */
+export async function takenBox(log: string): Promise<string> {
+  const to = `${outbox(log)}.taken`;
+  // One that is there already was taken before, maybe by an engine that has stopped since.
+  if (await isFolder(to)) return to;
+  await moveAway(outbox(log), to);
+  if (await isFolder(to)) return to;
+  await dropTree(to);
+  await mkdir(to, { recursive: true, mode: 0o700 });
+  return to;
+}
+
+/** A file of a run that has ended, by the path it had in its outbox: readOutboxFile, from takenBox. */
+export const readHanded = async (log: string, path: string, limit: number) =>
+  readOutboxFile(join(await takenBox(log), relative(outbox(log), path)), limit);
 
 /**
  * A file the worker could have written, read without trusting it: never through a symlink, only
