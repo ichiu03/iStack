@@ -2,13 +2,14 @@
 // worker-fake.ts, and what the done check and the merges read of one PR from pr-fake.ts. Each is read
 // from its file on every call, so a test changes GitHub by rewriting that file.
 // window-gh-cli.ts <world.json> <prs.json> <pr-world.json> <owner/name> <gh args>.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type PrWorld, prFakeGh } from "./pr-fake.ts";
+import { runPrView } from "./run-pr.ts";
 import { answerGh } from "./worker-fake.ts";
 
-/** The files the fake answers from. */
+/** The files the fake answers from. A run's PR can be viewed only once `<prs>.view` exists. */
 export interface GithubFiles {
   issues: string;
   prs: string;
@@ -45,6 +46,8 @@ const isProof = (args: string[]) =>
 async function answer(): Promise<string> {
   const [issues = "", prs = "", proof = "", repo = "", ...args] = process.argv.slice(2);
   if (args.includes(".default_branch")) return "main\n";
+  const viewed = args.join(" ").startsWith("pr view") && existsSync(`${prs}.view`);
+  if (viewed && !isProof(args)) return runPrView(prs, process.env.ISTACK_REMOTE_URL ?? "");
   if (!isProof(args)) return answerGh(issues, prs, repo, args);
   return prFakeGh(() => JSON.parse(readFileSync(proof, "utf8")) as PrWorld)(args);
 }

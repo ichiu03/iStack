@@ -11,6 +11,7 @@ import { routingInput } from "./route.ts";
 import type { Runner } from "./run.ts";
 import { bodyFacts, type PendingFix, Refusal, type TicketStore } from "./store.ts";
 import { fetchIssue } from "./sync.ts";
+import { changeOf } from "./taste.ts";
 import { askAwaited } from "./waits.ts";
 
 /** What runs workers, and where. */
@@ -59,6 +60,16 @@ const WENT = {
   approved: "hasn't started yet",
 };
 
+/**
+ * The PR a run would change, as GitHub has it now. What the user picked waits for nothing there: the window
+ * says beside the answers when others have put commits on it, so their press was a yes to those too.
+ */
+async function changedPr(store: TicketStore, gh: Gh, key: TicketKey): Promise<FixedPr | null> {
+  const change = changeOf(store, key);
+  if (!change) return null;
+  return "review" in change ? fixedPr(store, gh, key, change) : viewPr(gh, key.repo, change.pr);
+}
+
 /** The PR a fix would run on, as GitHub has it now. */
 async function fixedPr(
   store: TicketStore,
@@ -100,8 +111,7 @@ export async function launch(
   const trusted = [repo.split("/")[0] as string, ...(login ? [login] : [])];
   const bodyHash = bodyFacts(issue.body).hash;
   // A fix runs on its PR's branch: only while GitHub has the PR open at the commit reviewed.
-  const fix = store.pendingFix(repo, number);
-  const pr = fix && (await fixedPr(store, deps.gh, key, fix));
+  const pr = await changedPr(store, deps.gh, key);
   await askAwaited(store, deps.gh, key, asking);
   const limits = await startLimits(deps); // last: the user may have switched the daily limit on since
   if (signal?.aborted) return null;

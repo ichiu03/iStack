@@ -16,15 +16,15 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
+import { planPart, tastePart } from "./agent-parts.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { callCard } from "./call-parts.ts";
-import { CHECKS, checksBody } from "./checks-part.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
-import { doneResults, SEE, seeBody } from "./see-parts.ts";
+import { CHECKS, checksBody, doneResults, SEE, seeBody } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
 export const arcade: LookModule = {
@@ -296,6 +296,8 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
           h("p", { "data-testid": IDS.because }, ticket.because),
           ticket.hasLog && fullLog(act),
         ),
+      planPart(ticket.plan, act, "arc-button arc-small"),
+      tastePart(ticket.taste, act, "arc-button arc-small"),
       toDrafts(ticket, act, "arc-button arc-small", "arc-button arc-main"),
       ticket.see && section(SEE, "arc-see", seeBody(ticket.see)),
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),

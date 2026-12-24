@@ -41,7 +41,9 @@ export async function mergeWorld(
       labels: [] as { name: string }[],
     },
     /** The PR's changed files as GitHub lists them; null for what its branch really changes. */
-    files: null as { filename: string; previous_filename?: string; status: string }[] | null,
+    files: null as
+      | { filename: string; previous_filename?: string; status: string; patch?: string }[]
+      | null,
     /** Who put labels on it, and when. */
     events: [] as { event: string; label: { name: string }; actor: object; created_at: string }[],
     mergedAt: null as string | null,

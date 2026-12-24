@@ -1879,6 +1879,114 @@
   }
 }
 
+/* A plan is its agent's: a card of its own on the board. */
+[data-look="arcade"] :is(.plan, .taste) {
+  margin-bottom: 14px;
+  padding: 8px 14px 12px;
+  border: 3px solid var(--ink);
+  background: #fff;
+}
+[data-look="arcade"] :is(.plan-says, .taste-says) {
+  color: var(--soft-ink);
+}
+[data-look="arcade"] :is(.plan-part, .taste-one) h4 {
+  margin: 8px 0 0;
+  color: #2450b8;
+  font: 600 18px / 22px var(--pixel);
+}
+[data-look="arcade"] .plan :is(li, .plan-asked) {
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .plan li + li {
+  margin-top: 4px;
+}
+[data-look="arcade"] .plan-missing {
+  color: #b3261c;
+}
+[data-look="arcade"] .plan-asked {
+  margin-top: 8px;
+}
+[data-look="arcade"] .plan-whole {
+  margin-top: 10px;
+}
+[data-look="arcade"] .plan-whole summary {
+  cursor: pointer;
+}
+[data-look="arcade"] .plan-whole pre {
+  max-height: 40vh;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  background: var(--paper);
+}
+[data-look="arcade"] .plan-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 10px;
+}
+[data-look="arcade"] .plan-form label {
+  flex: 1 1 320px;
+  font-weight: 500;
+}
+[data-look="arcade"] .plan-text {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 3px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+  resize: none;
+}
+[data-look="arcade"] .plan-text::placeholder {
+  color: var(--soft-ink);
+  opacity: 1;
+}
+[data-look="arcade"] .taste {
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .taste h4 {
+  color: var(--ink);
+}
+[data-look="arcade"] .taste-answers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+[data-look="arcade"] .taste-answer {
+  max-width: 100%;
+  margin: 0;
+}
+[data-look="arcade"] .taste-kept {
+  border: 3px solid var(--ink);
+  background: var(--paper);
+  padding: 3px 12px;
+}
+[data-look="arcade"] .taste-mark {
+  margin-left: 8px;
+  color: var(--soft-ink);
+}
+[data-look="arcade"] .taste-other {
+  height: auto;
+  min-height: 34px;
+  padding-block: 4px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+[data-look="arcade"] .taste-note {
+  margin-top: 8px;
+}
 [data-look="arcade"] .arc-see {
   margin-bottom: 14px;
 }

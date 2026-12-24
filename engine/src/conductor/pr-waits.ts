@@ -46,6 +46,12 @@ export const FOR_LABEL = "so it waits for your tests-approved label";
 /** Why a PR waits for the label: the guard says so, or its status says otherwise and is wrong. */
 export const LABEL_WHY = `it changes existing tests, ${FOR_LABEL}`;
 
+/** Notes whether the PR's newest commit, `head`, is one iStack didn't put there. Throws as `noteUpdate`. */
+export async function noteHead(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
+  await noteUpdate(store, gh, key, head);
+  store.setOthers(key, !store.isOwnCommit(key, head));
+}
+
 /** What `alwaysAsks` goes by. */
 export interface Asked {
   repo: string;
@@ -98,7 +104,7 @@ export function alwaysAsks(store: TicketStore, asked: Asked): AlwaysAsks {
  * Notes the PR's commit `head` as iStack's own when it is GitHub's update of the branch that iStack asked
  * for on top of a commit of its own (merges.ts). Throws when GitHub can't be read: nobody knows then.
  */
-export async function noteUpdate(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
+async function noteUpdate(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
   const asked = store.updatedCommits(key);
   if (!asked.length || store.isOwnCommit(key, head)) return;
   const { parents } = JSON.parse(await gh(["api", `repos/${key.repo}/commits/${head}`])) as {
@@ -112,7 +118,8 @@ export async function noteUpdate(store: TicketStore, gh: Gh, key: TicketKey, hea
 
 /**
  * Why a PR of the ticket's waits for the user, in plain words, so that no fix of it starts by itself;
- * null when it doesn't. Read from GitHub now. Throws when GitHub can't be read: nobody knows then.
+ * null when it doesn't. Notes a ticket that turns out to be high risk though its label says less, so
+ * that its next run needs a plan (plan.ts). Read from GitHub now. Throws when GitHub can't be read: nobody knows then.
  */
 export async function prWaits(
   store: TicketStore,
@@ -137,10 +144,12 @@ export async function prWaits(
     body: string;
     labels?: { name: string }[];
   };
+  const risk = await changeRisk(label, files);
+  if (risk.level === "high" && risk.raised) store.raiseRisk({ repo, number }, risk.raised);
   const tests = await guarded(gh, repo, pr, baseRefName, files);
   const asks = alwaysAsks(store, { repo, pr, tests, labels, agreed, now, body, files });
   // Tests the ticket names are okayed for its agent to change; only the merge still needs the label.
   const okayed = tests.changes.all && unokayed(tests.changes, agreed).length === 0;
   if (asks.label && !okayed) return asks.label_why;
-  return asks.final ?? risky(await changeRisk(label, files));
+  return asks.final ?? risky(risk);
 }
