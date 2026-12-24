@@ -34,7 +34,6 @@ export type Intent =
   | { do: "resultsWindow"; window: ReportWindow }
   | { do: "setLook"; look: Look }
   | { do: "toggle"; id: string }
-  | { do: "defaultEffort"; effort: Effort }
   /** Every keystroke in the settings' name field: the core keeps the text. */
   | { do: "typeName"; text: string }
   /** Adds the typed name to the list. */
@@ -268,7 +267,6 @@ export interface SettingsView {
   looks: Option[];
   /** Voice mode, merging by itself and each agent. */
   toggles: { id: string; label: string; hint: string | null; on: boolean; disabled: boolean }[];
-  efforts: Option[];
   names: NamesView;
   /** "Checked GitHub 2 minutes ago". */
   synced: string;
@@ -450,7 +448,6 @@ export const IDS = {
   look: "settings-look",
   /** role="switch" with `data-id` and `aria-checked`. */
   toggle: "settings-toggle",
-  defaultEffort: "settings-effort",
   /** One per name on the list, with `data-id`, the name; it holds its button to remove it. */
   name: "settings-name",
   /** With `data-id`, the name; its accessible name says which one goes. */

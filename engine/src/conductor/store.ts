@@ -30,6 +30,7 @@ import {
 } from "./review-rows.ts";
 import { SENT_BACK_TABLE, type SentBackStore, sentBackStore } from "./sent-back-rows.ts";
 import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
+import { AWAITED_TABLE, type WaitStore, waitStore } from "./wait-rows.ts";
 
 /** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
 export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
@@ -242,6 +243,7 @@ export interface PendingFix {
 export interface TicketStore
   extends ReviewStore,
     StartStore,
+    WaitStore,
     SentBackStore,
     AlfredStore,
     NameStore,
@@ -384,6 +386,7 @@ function connect(file: string): DatabaseSync {
     db.exec(NAMES_TABLE);
     db.exec(SENT_BACK_TABLE);
     db.exec(KEPT_TABLES);
+    db.exec(AWAITED_TABLE);
     db.exec(ONE_WAYS_TABLE);
     return db;
   } catch (error) {
@@ -496,6 +499,7 @@ export function openStore(file: string): TicketStore {
   return {
     ...reviews,
     ...starts,
+    ...waitStore(db),
     ...sentBackStore(db),
     ...oneWayStore(db),
     ...mergeStore(db),

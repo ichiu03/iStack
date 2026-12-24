@@ -79,7 +79,7 @@ class SmallEngine extends FakeAlfred {
   settings = {
     connection: async () => ({ ok: true, url: "" }),
     ...{ getLook: async () => ({ look: "midnight" }), getSettings: async () => ({ voice: "off" }) },
-    ...{ getAgents: async () => [], getEffort: async () => ({ effort: "low" }) },
+    getAgents: async () => [],
     ...{ getAutoMerge: async () => ({ auto_merge: "off", held: null }) },
     ...{ getNames: async () => ({ names: [] }), catchUp: async () => ({ report: null }) },
     log: async () => "",
