@@ -8,6 +8,7 @@ import { afterEach, expect, it } from "vitest";
 import { REPO } from "../../test-support/alfred-world.ts";
 import { type ProblemsWorld, problemsWorld, written } from "../../test-support/problems-world.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
+import { ROUTES } from "../src/api.ts";
 import { startEngine } from "../src/server.ts";
 
 const SCRIPT = resolve(import.meta.dirname, "../../.claude/skills/alfred/agent-drafts.sh");
@@ -85,6 +86,25 @@ it("puts the user's text in a draft's place, and drops one", async () => {
   });
   expect(await script("--drop", id)).toEqual({ code: 0, said: "Dropped." });
   expect((await x.look()).drafts).toEqual([]);
+});
+
+it("the engine's routes answer with the drafts, and with why not in plain words", async () => {
+  const { id, version } = await open();
+  const { port } = server?.address() as AddressInfo;
+  const base = `http://127.0.0.1:${port}`;
+  const post = async (path: string, body: object) => {
+    const headers = { "content-type": "application/json" };
+    const res = await fetch(base + path, { method: "POST", headers, body: JSON.stringify(body) });
+    return [res.status, await res.json()] as const;
+  };
+  expect(await (await fetch(base + ROUTES.drafts)).json()).toEqual(x.problems.look());
+  const none = { id: "0".repeat(36), version };
+  expect((await post(ROUTES.draftFile, none))[0]).toBe(404);
+  expect((await post(ROUTES.draftFile, { id }))[0]).toBe(400);
+  expect((await post(ROUTES.draftRetry, { id }))[0]).toBe(409); // there is a draft
+  const [status, now] = await post(ROUTES.draftDrop, { id });
+  expect([status, now]).toEqual([200, { drafts: [], already: [] }]);
+  expect((await post(ROUTES.draftFile, { id, version }))[0]).toBe(409);
 });
 
 it("does nothing without a draft's id", async () => {

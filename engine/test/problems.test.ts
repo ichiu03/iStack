@@ -1,6 +1,7 @@
 // What agents report, made into drafts (engine/src/problems): a ticket its agent says can't be done comes
 // back as it would read, and other problems as new tickets' drafts. The store, git, the filing script and
 // the checks are real; `claude` and `gh` are fakes that note each call.
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { issue, REPO, ticketBody } from "../../test-support/alfred-world.ts";
 import {
@@ -258,4 +259,13 @@ describe("Alfred's money for a draft", () => {
     expect(drafts[0]?.note).toBe("Alfred wrote no draft of this: It is no problem.");
     expect(drafts[11]?.note).toContain("the first 10 problems of one run");
   });
+});
+
+it("a store saved before there were drafts opens, and what its runs listed becomes drafts", async () => {
+  x = await problemsWorld([{ answer: written() }]);
+  x.spots(7, SLOW);
+  const old = new DatabaseSync(x.file("conductor.db"));
+  old.exec("DROP TABLE problem_drafts");
+  old.close();
+  expect(await x.first()).toMatchObject({ state: "ready", from: { number: 7 }, changes: null });
 });
