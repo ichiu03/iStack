@@ -400,7 +400,7 @@ describe("its words", FLOW, () => {
       "Opus 5.5: a local file and https://github.com/owner/repo/private/x, not src/home/a.ts",
       "(hidden: it holds what looks like a GitHub token)",
     ]);
-    expect(waiting).toMatchObject([{ number: 23, why: "Opus 5.5 failed at =a local file" }]);
+    expect(waiting).toMatchObject([{ number: 23, why: "Opus 5.6 failed at =a local file" }]);
   });
 
   it("leave a ticket's own title alone, but for this Mac's home folder and secrets", async () => {

@@ -101,6 +101,8 @@ function cutShortTooOften(store: TicketStore, ticket: TicketKey): string | null 
 }
 
 /** What a ticket's next try starts from. */
+type Decided = Omit<Route, "routed_at">;
+
 export interface Next {
   /** What the last one came to, for the route's reason, and what that begins with for a retry. */
   what: string;
@@ -177,6 +179,17 @@ function sameTerms(store: TicketStore, { route }: RoutedTicket, last: Attempt) {
 const pickBudget = ({ minutes, usd }: Route) => ({ minutes, usd });
 
 /**
+ * `next` with what the ticket's agent runs on now: what the user picked for this ticket holds for its next
+ * tries too, unless that model is gone.
+ */
+function asPicked(ticket: RoutedTicket, next: Decided, input: RoutingInput): Decided {
+  if (!next.agent) return next;
+  const terms = termsNow(ticket, next.agent, input);
+  if (!terms.model) return next;
+  return { ...next, ...terms, reason: `${next.reason}${pickedFor(ticket.route, next.agent).said}` };
+}
+
+/**
  * Moves on a ticket whose try came to nothing yet, still `running` or `in_review`: the same agent
  * again by itself, at the ticket's own budget; or it waits for a yes, saying why; or, after the most
  * failed tries, a last look and then the user. Answers whether the user has it now.
@@ -192,15 +205,7 @@ export function nextTry(store: TicketStore, ticket: RoutedTicket, next: Next): b
   const { route, state } = decideRoute(ticket, input);
   const goes = !waits && last !== undefined && state === "awaiting_approval";
   const same = { ...route, ...(goes && sameTerms(store, ticket, last)) };
-  const reason = `${before}${what}; ${route.reason}`;
-  // What the user picked for this ticket holds for its next tries, and what they set for the builder at once.
-  const terms = same.agent
-    ? {
-        ...same,
-        ...termsNow(ticket, same.agent, input),
-        reason: `${reason}${pickedFor(ticket.route, same.agent).said}`,
-      }
-    : { ...same, reason };
+  const terms = asPicked(ticket, { ...same, reason: `${before}${what}; ${route.reason}` }, input);
   store.setRoute(repo, number, { ...terms, routed_at: now.toISOString() });
   if (goes) {
     queue(store, ticket, last, now);

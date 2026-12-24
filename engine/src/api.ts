@@ -897,7 +897,7 @@ export function plainName(id: string): string {
   return named.join(" ");
 }
 
-/** A model id as the window says it: "claude-opus-5-5" is "Opus 5.5"; any other id in words. */
+/** A model id as the window says it: "claude-opus-5-6" is "Opus 5.6"; any other id in words. */
 export const modelName = (id: string): string => plainName(id.replace(/^claude-(?=[a-z])/, ""));
 
 /**

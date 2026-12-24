@@ -19,7 +19,8 @@ process calls the engine.
 - `engine/src/`: the engine. `api.ts` is the contract and shared configuration (types, `ROUTES`,
   port, settings and log paths, `buildId`); `server.ts` the routes; `settings.ts` the user's
   settings file; `names.ts` cleans the user's list of agents' names and picks from it; `registry.ts` reads the agent registry (`.istack/agents.yaml`: agents, the
-  `repo:` the conductor works on, budgets and routing rules); `lines.ts` reads
+  `repo:` the conductor works on, budgets and routing rules); `roles.ts` says which model and effort each
+  of Claude's roles runs on ("Models and effort"); `lines.ts` reads
   line-based files, including the small YAML files (`yamlLines`, shared with `prices.ts`);
   `main.ts` the entry point.
 - `engine/src/gh.ts`: GitHub through `gh` (the `Gh` type both the ledger and the conductor inject,
@@ -603,11 +604,12 @@ process calls the engine.
   be inside the home folder (refused otherwise), which the worker sandbox hides, so an attempt
   can't read another's clone or config, the source repo's history or the hidden tests.
 - Blocks: each (case, repeat), shuffled from the seed; a block runs both arms at once, start order
-  shuffled too; `--concurrency` blocks at a time. Model pinned (`claude-opus-5-5`) for both arms.
+  shuffled too; `--concurrency` blocks at a time. Both arms run the usual model ("Models and
+  effort") unless `--model` says another.
   Caps per ticket: the size's budget × `hard_multiplier`, across its attempts; `--attempt-*`
   lower each attempt's. Up to `max_failed_attempts` (2) attempts per arm: a retry only when the
   run itself failed by what the pipeline sees (no clean end, no commit, or no PR file), never by
-  the hidden tests. iStack's retry is routed again, one effort step up; the control's prompt gets
+  the hidden tests. iStack's retry has the same effort; the control's prompt gets
   "The previous attempt failed: <reason>". The run cap is never overspent by what it schedules:
   a block starts only if the cap, less what's spent and what running attempts may still spend
   (their caps), covers both arms' first attempts at full cap; a retry only if it covers the
@@ -770,6 +772,25 @@ process calls the engine.
   the diff, never the arm. The timer runs server-side from the latest open of a review to its
   verdict, so a reload restarts it.
 
+## Models and effort
+Every role of iStack's runs on one model and effort, the usual: `claude-code`'s `models.default` and
+`effort` in `.istack/agents.yaml`, Opus 5.6 at medium (the user, 2026-12-24). No code names a model.
+- **The roles** (`ROLES` in `api.ts`): `builder` (a ticket's tries, fixes and last look), `checker` (whoever
+  does the final check, and so also the planted changes that test it: a checker that ran on something else
+  for those could tell them apart), `alfred`, `drafts` and `rough`.
+- **Changed in settings**, one role at a time (`GET`/`PUT /settings/roles`): only a Claude model with a price
+  in `.istack/prices.yaml`. `roleTerms` (`roles.ts`) is asked as each run starts, so a change holds from
+  the next run and a restart loses nothing.
+- **Said when it isn't the usual**: beside the role in settings, and for the builder on the ticket
+  (`not_usual`).
+- **Helpers** a builder starts run on its model and effort too, whatever it, a skill or an agent's file asks
+  for (`helpersAs`: `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`,
+  `CLAUDE_CODE_EFFORT_LEVEL`).
+- **`hard_design`** in the registry stays as a model the user can give one ticket. No rule picks it.
+- Opus 5.6 needs Claude Code 2.1.354 or later: an older one asks for it with 32,000 output tokens, not
+  128,000. The cloud job, the benchmark's container and the Mac proof pin 2.1.354. It also refuses a forced
+  tool and thinking turned off; iStack asks for neither (`--json-schema` doesn't force one).
+
 ## Settings file
 `~/.istack/settings`, or `ISTACK_SETTINGS`: one `key=value` per line, shared with Alfred's
 `voice-mode.sh`. Every writer replaces only its own key's line and keeps the rest,
@@ -779,6 +800,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
   midnight; the engine refuses to write anything else (400).
 - `auto_merge=on|off`: whether the engine merges by itself. Only a valid `on` turns it on; the
   engine refuses to write anything else (400).
+- `role.<role>.model=<id>` and `role.<role>.effort=low|medium|high`: what one of Claude's roles runs on
+  instead of the usual ("Models and effort"). Missing means the usual, and so does a model with no
+  price or any other effort. The engine refuses to write those (400).
 - `cloud=on|off`: whether tickets run on GitHub's machines ("Runs in the cloud"). Only a valid `on` turns
   it on. `cloud_at_once=<1 to 99>`: the most at once there; 5 when missing or anything else.
   `cloud_key`: the public half of the job's key, written by `pnpm cloud-key`.
@@ -926,23 +950,22 @@ even a line nothing reads now, like the `effort=` an older version saved.
     complexity is medium, and a rule naming any other than low, medium or high is refused.
   - Claude does every ticket for now (the user, 2026-12-23): the repo's one rule sends any ticket
     to `claude-code`. Codex and Devin stay registered but off, and get no work.
-  - Effort (`effortFor`): the ticket's complexity, low, medium or high; medium with no
-    `complexity:` label. Risk, type and size don't change it; the user can,
-    at approval. A ticket coming back after a run never gets less than that run used (`last`), so a
-    raise by the user holds, and gets one step more, up to high, after a counted failure (see
-    "Runs", End) or a `fix` verdict (`harder`).
+  - Model and effort: what the builder runs on ("Models and effort"), whatever the ticket's labels and its
+    earlier tries. `complexity:` is still read, and changes neither. What the user picks for one ticket at
+    approval holds for all its tries (`pickedFor` reads it back from the route's reason, only after the
+    route's own words, since what comes before may quote a run). A ticket that waits follows a changed
+    setting at once (`refreshTerms`), and again as its run is claimed.
   - Needing the Mac (`macNeed`): whether the ticket's body, as last synced, says "needs the Mac", with
     what for ("needs the Mac: Xcode"), under `### Waits for` (or `### Depends on`, as today's form
     has it). "No longer needs the Mac" and "needs the Mac: none" are a no. It chooses between the cloud and the Mac
     ("Runs in the cloud").
   - The reason says it all in one line: the labels the rule matched, the rule and its pick, why
-    an agent was passed over, the fallback if it can take work, the effort and why, and the budget.
-    E.g. "any ticket → claude-code/default (rule default); effort low (complexity low); budget 45
-    min, $10".
+    an agent was passed over, the fallback if it can take work, and the budget.
+    E.g. "any ticket → claude-code/default (rule default); budget 45 min, $10".
   - The approval queue adds `why` to each waiting ticket (`explainRoute`): in plain words, what
     the rule matched the ticket as, the pick and the rule, the agent's strength (its
     `strengths:`), the fallback if it can take work, and why each other agent got nothing. E.g. "A
-    docs ticket → claude-code/default (claude-opus-5-5), by rule default; docs is one of
+    docs ticket → claude-code/default (claude-opus-5-6), by rule default; docs is one of
     claude-code's strengths. Not codex: codex is off in the registry. Not devin: devin is off in
     the registry." Worked out when the queue is read, never
     stored; a reassigned ticket says "You picked …". The app shows it above the reason.
@@ -1393,7 +1416,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   an error result, no PR asked for, or GitHub refused the PR), its reason naming any denied action.
   A failed run is a `failed` one, or a `killed` one with no new work saved, unless Claude Code crashed
   (`CRASHED`), which never counts (`FAILED` in `store.ts`).
-  The ticket then goes on ("One agent per ticket"), one effort step up only after a failed try. When it
+  The ticket then goes on ("One agent per ticket"), at the same effort. When it
   ends with the user, it has no agent and the engine labels the issue `status:needs-user` (`gh issue
   edit --add-label`; a failure there is logged, not fatal). The ledger row comes from the session's transcript
   (`findTranscript` under `CLAUDE_CONFIG_DIR`/`~/.claude` `projects/`), through the same reader
@@ -1910,8 +1933,8 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   <REVIEWER_OUTPUT_SCHEMA> --append-system-prompt <rules> --model --effort --max-budget-usd
   --no-session-persistence`, run in a fresh review folder (`ticket.md`, `pr.md`, `diff.patch`,
   `ci.json`, `transcript.txt`) with the brief on stdin; a benchmark review has a folder and brief
-  of its own, in a place of its own (`folder`, `tempDir`; "Benchmark runs"). Defaults
-  `claude-fable-5-2`, effort high. Its system prompt has it judge Spec and Standards apart, each
+  of its own, in a place of its own (`folder`, `tempDir`; "Benchmark runs"). It runs on
+  the usual model and effort unless told another. Its system prompt has it judge Spec and Standards apart, each
   finding's title starting with its axis, and check the blast radius unless the ticket's risk is
   `low` (`reviewerRules`, `work-skills.ts`); the fact the change's safety rests on is recorded in the
   result's `safety`, `proven` or `unproven`, never as a finding for want of proof. Benchmark reviews get the same prompt.

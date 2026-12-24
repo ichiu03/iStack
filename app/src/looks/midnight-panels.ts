@@ -190,7 +190,7 @@ const settings = (view: SettingsView, act: Act): VNode =>
         ),
       ),
       modelRows(view.models, act, {
-        ...{ section: "models", hint: "hint", row: "model", note: "unusual" },
+        ...{ section: "roles", hint: "covers", row: "role", note: "unusual" },
       }),
       h(
         "div",

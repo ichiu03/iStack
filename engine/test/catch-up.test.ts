@@ -183,7 +183,7 @@ describe("the report", FLOW, () => {
       const report = await m.catchUp();
       const of = <T extends { number: number }>(list: T[], number: number) =>
         list.filter((one) => one.number === number);
-      const broke = "Opus 5.5 failed; see a local file and a local file";
+      const broke = "Opus 5.6 failed; see a local file and a local file";
       expect(of(report.waiting, 20)).toMatchObject([
         { for: "stopped", why: broke, not_merged: null },
       ]);

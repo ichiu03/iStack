@@ -12,10 +12,8 @@ import { type StartsWorld, startsWorld } from "../../test-support/starts-world.t
 import { REGISTRY } from "../../test-support/worker-fake.ts";
 import { ROUTES, type RolesSetting } from "../src/api.ts";
 import { nextTry } from "../src/conductor/again.ts";
-import { claudeCode } from "../src/conductor/claude-adapter.ts";
-import { routingInput } from "../src/conductor/route.ts";
+import { type RoutingInput, routingInput } from "../src/conductor/route.ts";
 import { loadPrices } from "../src/ledger/prices.ts";
-import { freshAgent } from "../src/review/fresh-agent.ts";
 import { runReview } from "../src/review/port.ts";
 import { reviewers } from "../src/review/reviewers.ts";
 import { roleTerms } from "../src/roles.ts";
@@ -29,6 +27,7 @@ const flags = (args: string[] = []) => ({
 
 /** The labels of a small docs ticket as hard as `complexity` says. */
 const docs = (complexity: string) => [
+  "status:triage",
   "type:docs",
   "risk:low",
   `complexity:${complexity}`,
@@ -65,18 +64,37 @@ describe("the builder", () => {
     expect(ranOn()).toEqual([USUAL, USUAL, USUAL, USUAL]);
   });
 
+  /** Has #7's next run be a fix of what the final check found, on `input`. */
+  const fixes = (input: RoutingInput) =>
+    w.inStore((store) => {
+      const ticket = store.routedTicket(FAKE_REPO, 7);
+      if (!ticket) throw new Error("no ticket");
+      const next = { what: "the final check found a bug", most: 2, input, now: w.clock.now };
+      nextTry(store, ticket, next);
+      return store.routedTicket(FAKE_REPO, 7);
+    });
+  const input = () => routingInput(REGISTRY, w.file("settings"));
+
   it("fixes what the final check found on the usual too", async () => {
     await opened(issue(7, docs("low")));
     await w.start(7);
     await w.end(7);
-    const input = await routingInput(REGISTRY, w.file("settings"));
-    w.inStore((store) => {
-      const ticket = store.routedTicket(FAKE_REPO, 7);
-      if (!ticket) throw new Error("no ticket");
-      nextTry(store, ticket, { what: "the review found a bug", input, now: w.clock.now } as never);
-    });
-    expect(w.state(7)).toBe("approved");
-    expect(w.inStore((store) => store.routedTicket(FAKE_REPO, 7)?.route)).toMatchObject(USUAL);
+    expect(fixes(await input())).toMatchObject({ state: "approved", route: USUAL });
+  });
+
+  it("asks the user again only when the model they picked for the ticket is gone", async () => {
+    await opened(issue(7, docs("low")));
+    const pick = { repo: FAKE_REPO, number: 7, agent: "claude-code", model: "hard_design" };
+    await w.post(ROUTES.conductorReassign, pick);
+    await w.start(7);
+    await w.end(7);
+    const now = await input();
+    const models = { ...now.table.models, "claude-code": { default: USUAL.model } };
+    const after = fixes({ ...now, table: { ...now.table, models } });
+    expect(after).toMatchObject({ state: "awaiting_approval" });
+    expect(after?.route).toMatchObject(USUAL); // what a new yes would be for
+    const waits = w.inStore((store) => store.yes(FAKE_REPO, 7)?.waits);
+    expect(waits).toBe("its agent's model is no longer listed");
   });
 
   it("runs on what the user changed from its next run on, also for a ticket that waits already, and says it isn't the usual", async () => {
@@ -155,7 +173,6 @@ describe("everyone else", () => {
     const main = await readFile(join(ROOT, "engine/src/main.ts"), "utf8");
     expect(main.match(/reviewers: checkers/g)).toHaveLength(2);
     expect(main.match(/reviewers\(/g)).toHaveLength(1);
-    expect(freshAgent).toBeDefined();
   });
 
   it("Alfred", async () => {
@@ -270,7 +287,6 @@ describe("one place holds them", () => {
       if (/["'`]claude-(opus|fable|sonnet|haiku)-/.test(code)) named.push(name);
     }
     expect(named).toEqual([]);
-    expect(claudeCode.agent).toBe("claude-code");
   });
 
   it("the cloud job has a Claude Code that knows the usual model", async () => {

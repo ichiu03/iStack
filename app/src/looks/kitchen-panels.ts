@@ -254,9 +254,9 @@ function drawSettings(settings: SettingsView, act: Act): Child {
     toggles.map((toggle) => drawToggle(toggle, act)),
     modelRows(models, act, {
       ...{
-        section: "k-setting-block k-models",
+        section: "k-setting-block k-roles",
         hint: "k-check",
-        row: "k-model",
+        row: "k-role",
         note: "k-unusual",
       },
     }),

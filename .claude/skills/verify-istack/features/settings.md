@@ -7,6 +7,7 @@ the agents' names. Every change is saved at once and is still there after a rest
 - `look` changes the whole window at once and keeps the open ticket.
 - `switches` turns voice mode, merging by itself, the daily money limit, testing the final check and each
   agent on or off.
+- `models` changes the model and effort of each of Claude's roles.
 - `names` adds and removes agents' names, and puts the first ones back.
 - `sync` asks GitHub for tickets now.
 
@@ -29,6 +30,8 @@ Preconditions:
 - **Testing the final check.** `see panel:settings "wrong on purpose"`,
   `attr settings-toggle:planted aria-checked true`, `click settings-toggle:planted`,
   `attr settings-toggle:planted aria-checked false`. `settings` says `planted=off`.
+- **A model.** `see settings-role:builder "Building"`. Its two lists are the system's own, so changing one is
+  left to `e2e/roles.spec.ts`.
 - **A name.** `type settings-name-input "Zelda"`, `press Enter`, `see settings-name:Zelda`. Then
   `click settings-name-remove:Zelda`, `gone settings-name:Zelda`.
 - **A bad name.** `long settings-name-input 300`, `press Enter`, `see settings-names-error`. It says how

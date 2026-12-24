@@ -205,7 +205,7 @@ function settings(view: SettingsView, act: Act): VNode {
       ),
       view.toggles.map((toggle) => switchRow(toggle, act)),
       modelRows(view.models, act, {
-        ...{ section: "arc-models", hint: "arc-hint", row: "arc-model", note: "arc-unusual" },
+        ...{ section: "arc-roles", hint: "arc-hint", row: "arc-role", note: "arc-unusual" },
       }),
       h(
         "div",
