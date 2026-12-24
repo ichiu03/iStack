@@ -11,13 +11,18 @@ import type { Attempt } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import { checkPack } from "./cloud-pack.ts";
 import {
+  type Check,
   type CloudRequest,
   type CloudResult,
+  checked,
   INPUT_CHARS,
+  type OpenedResult,
+  orNull,
   RESULT_BYTES,
   readResult,
 } from "./cloud-result.ts";
 import { open } from "./cloud-seal.ts";
+import { ghProblem } from "./gh-problem.ts";
 import {
   type Clone,
   checkIncoming,
@@ -40,6 +45,46 @@ export const resultName = (attempt: number) => `cloud-run-${attempt}.sealed`;
 /** A run's title on GitHub (the workflow's `run-name`), which says whose it is. */
 export const runTitle = (requestId: string) => `Cloud run ${requestId}`;
 
+/** Something GitHub didn't do, in plain words. `sure`: it turned it down, so nothing happened. */
+class GithubError extends Error {
+  readonly sure: boolean;
+  constructor(why: string, sure: boolean) {
+    super(why);
+    this.sure = sure;
+  }
+}
+
+/** It isn't known whether GitHub started a run: look again (findRun) before asking for another. */
+export class StartUnknown extends Error {}
+
+/**
+ * gh's answer. A failure is put in our own words (ghProblem): gh's message is its whole command
+ * line, which holds the brief and the key, and those can also read like a reason.
+ */
+async function ask(gh: Gh, ...args: string[]): Promise<string> {
+  return gh(["api", ...args]).catch((error: Error & { stderr?: string }) => {
+    const command = !error.stderr && /^Command failed/.test(error.message);
+    const { why, sure } = ghProblem(command ? Object.assign(error, { message: "" }) : error);
+    throw new GithubError(why, sure);
+  });
+}
+
+/** gh's JSON answer, the fields named in `checks` only, each checked. */
+async function askFor<T>(gh: Gh, checks: Record<keyof T, Check>, ...args: string[]): Promise<T> {
+  const answer = await ask(gh, ...args);
+  let value: unknown;
+  try {
+    value = JSON.parse(answer);
+  } catch {
+    throw new GithubError("GitHub's answer isn't one this understands: it isn't JSON", false);
+  }
+  return checked<T>("answer from GitHub", value, checks);
+}
+
+const isId: Check = (value) => Number.isSafeInteger(value) && (value as number) > 0;
+const isText: Check = (value) => typeof value === "string";
+const isList: Check = Array.isArray;
+
 /**
  * Asks GitHub for a run by dispatch, which works once the workflow is on the default branch; `ref`
  * is the branch whose workflow and job script run, so always the default one. Answers the run's id
@@ -52,34 +97,64 @@ async function dispatch(gh: Gh, repo: string, ref: string, request: CloudRequest
   ]);
   const path = `repos/${repo}/actions/workflows/${WORKFLOW}/dispatches`;
   const how = ["-X", "POST", "-f", `ref=${ref}`, "-F", "return_run_details=true"];
-  const answer = await gh(["api", path, ...how, ...inputs]);
-  return answer.trim() ? (JSON.parse(answer).workflow_run_id as number | undefined) : undefined;
+  const checks = { workflow_run_id: isId };
+  const answer = await askFor<{ workflow_run_id: number }>(gh, checks, path, ...how, ...inputs);
+  return answer.workflow_run_id;
 }
 
 /**
  * The run started for `requestId`, by its title and nothing else, or null when GitHub lists none.
- * The oldest, should anyone start another under the same name: the id was no one's to know before.
+ * Only those started by dispatch: anyone's pull request can be given any title. The oldest, should
+ * anyone start another under the same name: the id was no one's to know before.
  */
 export async function findRun(gh: Gh, repo: string, requestId: string): Promise<number | null> {
   const query = "event=workflow_dispatch&per_page=100";
   const path = `repos/${repo}/actions/workflows/${WORKFLOW}/runs?${query}`;
-  const { workflow_runs } = JSON.parse(await gh(["api", path])) as { workflow_runs: Run[] };
-  const ours = workflow_runs.filter((run) => run.display_title === runTitle(requestId));
+  const { workflow_runs } = await askFor<{ workflow_runs: unknown[] }>(
+    gh,
+    { workflow_runs: isList },
+    path,
+  );
+  type Listed = Pick<Run, "id" | "display_title">;
+  const checks = { id: isId, display_title: isText };
+  const ours = workflow_runs
+    .map((run) => checked<Listed>("answer from GitHub", run, checks))
+    .filter((run) => run.display_title === runTitle(requestId));
   return ours.length ? Math.min(...ours.map((run) => run.id)) : null;
 }
 
+/** The starts going on, by request: a second call for one joins the first. */
+const starting = new Map<string, Promise<number>>();
+
 /**
- * Starts a run and answers its id. GitHub can take a request and still answer with an error, or
- * with no id, so then the run is looked for (findRun), past any error on the way, before this says
- * it didn't start. The caller keeps the request and its private key safe first: an engine that
- * stops here finds the run again by the request's id.
+ * Starts the run a request asks for, once, and answers its id: one already there is answered, not
+ * started again, so nothing is asked for until GitHub has said there is none. GitHub can take a
+ * request and still answer with an error, so unless it clearly refused, the run is looked for past
+ * any error on the way, and one not found is StartUnknown, not a failure to start. The caller keeps
+ * the request and its private key safe first: an engine that stops here finds the run again.
  */
-export async function startRun(
+export function startRun(
   gh: Gh,
   repo: string,
   ref: string,
   request: CloudRequest,
   { tries = 20, everyMs = 3000 } = {},
+): Promise<number> {
+  const id = request.request_id;
+  const going = starting.get(id);
+  if (going) return going;
+  const start = startOnce(gh, repo, ref, request, { tries, everyMs });
+  const started = start.finally(() => starting.delete(id));
+  starting.set(id, started);
+  return started;
+}
+
+async function startOnce(
+  gh: Gh,
+  repo: string,
+  ref: string,
+  request: CloudRequest,
+  { tries, everyMs }: { tries: number; everyMs: number },
 ): Promise<number> {
   const chars = JSON.stringify(request).length;
   if (chars > INPUT_CHARS) {
@@ -87,19 +162,44 @@ export async function startRun(
       `the brief is too long for a cloud run: ${chars} characters, over ${INPUT_CHARS}`,
     );
   }
-  let why = "it lists none for this request";
-  const noted = (error: Error) => {
-    why = error.message;
-    return null;
-  };
-  const id = await dispatch(gh, repo, ref, request).catch(noted);
-  if (id) return id;
-  for (let i = 0; i < tries; i += 1) {
-    const found = await findRun(gh, repo, request.request_id).catch(noted);
-    if (found) return found;
-    await pause(everyMs);
+  const search = { gh, repo, id: request.request_id, tries, everyMs };
+  const before = await lookFor({ ...search, until: "answered" });
+  if (before.id) return before.id;
+  if (!before.answered) throw new StartUnknown(`${NOT_KNOWN}: ${before.why}`);
+  const started = await dispatch(gh, repo, ref, request).catch((error: Error) => error);
+  if (typeof started === "number") return started;
+  if ((started as Partial<GithubError>).sure) {
+    throw new Error(`GitHub started no run: ${started.message}`);
   }
-  throw new Error(`GitHub started no run: ${why}`);
+  const after = await lookFor({ ...search, until: "found" });
+  if (after.id) return after.id;
+  throw new StartUnknown(`${NOT_KNOWN}: ${after.why || started.message}`);
+}
+
+const NOT_KNOWN = "it isn't known whether GitHub started a run for this";
+
+interface Search {
+  gh: Gh;
+  repo: string;
+  /** The request's id. */
+  id: string;
+  tries: number;
+  everyMs: number;
+  /** Ends at GitHub's first answer, or only once the run is listed. */
+  until: "answered" | "found";
+}
+
+/** Looks for a request's run, past errors; says whether GitHub ever answered, and what went wrong. */
+async function lookFor({ gh, repo, id, tries, everyMs, until }: Search) {
+  const seen = { id: null as number | null, answered: false, why: "" };
+  for (let i = 0; i < tries && !(until === "answered" ? seen.answered : seen.id); i += 1) {
+    if (i > 0) await pause(everyMs);
+    await findRun(gh, repo, id).then(
+      (found) => Object.assign(seen, { id: found, answered: true }),
+      (error: Error) => Object.assign(seen, { why: error.message }),
+    );
+  }
+  return seen;
 }
 
 interface Run {
@@ -120,7 +220,9 @@ export interface RunState {
 
 /** The state of run `id`, which must be of the cloud workflow. */
 export async function runState(gh: Gh, repo: string, id: number): Promise<RunState> {
-  const run = JSON.parse(await gh(["api", `repos/${repo}/actions/runs/${id}`])) as Run;
+  type State = Pick<Run, "path" | "status" | "conclusion" | "run_attempt">;
+  const checks = { path: isText, status: isText, conclusion: orNull(isText), run_attempt: isId };
+  const run = await askFor<State>(gh, checks, `repos/${repo}/actions/runs/${id}`);
   // GitHub may add `@ref` to the path.
   if (run.path.split("@")[0] !== `.github/workflows/${WORKFLOW}`) {
     throw new Error(`run ${id} is not a cloud run: it is ${run.path}`);
@@ -135,11 +237,9 @@ export async function runState(gh: Gh, repo: string, id: number): Promise<RunSta
  * a forced one: that skips the step that uploads the saved work.
  */
 export async function cancelRun(gh: Gh, repo: string, id: number): Promise<void> {
-  await gh(["api", "-X", "POST", `repos/${repo}/actions/runs/${id}/cancel`]).catch(
-    async (error) => {
-      if ((await runState(gh, repo, id)).state !== "done") throw error;
-    },
-  );
+  await ask(gh, "-X", "POST", `repos/${repo}/actions/runs/${id}/cancel`).catch(async (error) => {
+    if ((await runState(gh, repo, id)).state !== "done") throw error;
+  });
 }
 
 interface Artifact {
@@ -149,6 +249,13 @@ interface Artifact {
   size_in_bytes: number;
 }
 
+const ARTIFACT: Record<keyof Artifact, Check> = {
+  id: isId,
+  name: isText,
+  expired: (value) => typeof value === "boolean",
+  size_in_bytes: (value) => Number.isSafeInteger(value) && (value as number) >= 0,
+};
+
 /** A run the engine started: its id, what it asked, and the private key only the engine has. */
 export interface StartedRun {
   id: number;
@@ -157,19 +264,21 @@ export interface StartedRun {
 }
 
 /** Fetches and opens what a run that is done handed back, or saved before it was stopped. */
-export async function fetchResult(gh: Gh, repo: string, run: StartedRun): Promise<CloudResult> {
+export async function fetchResult(gh: Gh, repo: string, run: StartedRun): Promise<OpenedResult> {
   const { state, conclusion, attempt } = await runState(gh, repo, run.id);
   if (state !== "done") throw new Error(`run ${run.id} is still ${state}`);
-  const listed = await gh(["api", `repos/${repo}/actions/runs/${run.id}/artifacts?per_page=100`]);
-  const { artifacts } = JSON.parse(listed) as { artifacts: Artifact[] };
-  const found = artifacts.find((one) => one.name === resultName(attempt));
+  const path = `repos/${repo}/actions/runs/${run.id}/artifacts?per_page=100`;
+  const { artifacts } = await askFor<{ artifacts: unknown[] }>(gh, { artifacts: isList }, path);
+  const found = artifacts
+    .map((one) => checked<Artifact>("answer from GitHub", one, ARTIFACT))
+    .find((one) => one.name === resultName(attempt));
   if (!found) throw new Error(`run ${run.id} (${conclusion}) left no result`);
   if (found.expired) throw new Error(`run ${run.id}'s result has expired on GitHub`);
   if (found.size_in_bytes > RESULT_BYTES) {
     throw new Error(`run ${run.id}'s result is ${found.size_in_bytes} bytes, over ${RESULT_BYTES}`);
   }
   // Uploaded as it is, not zipped (`archive: false`), so this is the file itself.
-  const sealed = await gh(["api", `repos/${repo}/actions/artifacts/${found.id}/zip`]);
+  const sealed = await ask(gh, `repos/${repo}/actions/artifacts/${found.id}/zip`);
   const from = { run: run.id, attempt, request: run.request.request_id };
   return readResult(open(sealed, run.privateKey, from), run.request);
 }

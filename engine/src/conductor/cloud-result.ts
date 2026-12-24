@@ -43,8 +43,17 @@ export interface CloudResult {
   body: string | null;
   /** Everything the agent printed. */
   conversation: string;
-  /** What the agent says it cost, at most the limit it was given. Its word: nothing checks it. */
-  costUsd: number | null;
+  /** What the agent says it cost. Only its word, and it can say 0: never for counting money. */
+  agentSaysUsd: number | null;
+}
+
+/** A result as the engine takes it, with what the run counts for. */
+export interface OpenedResult extends CloudResult {
+  /**
+   * What counts against the day's and the ticket's money: the run's whole limit, until it is
+   * priced from what the job's proxy saw (docs/plans/istack-plus-pstack-build.md, 2.3).
+   */
+  costUsd: number;
 }
 
 /** The most of the agent's output a result carries: its last bytes. */
@@ -58,7 +67,7 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const BRANCH = /^(?!.*(?:\.\.|\/\/|\.lock(?:\/|$)))[A-Za-z0-9][\w./-]{0,199}(?<![./])$/;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-type Check = (value: unknown) => boolean;
+export type Check = (value: unknown) => boolean;
 const matches =
   (pattern: RegExp): Check =>
   (value) =>
@@ -67,7 +76,7 @@ const text =
   (most: number): Check =>
   (value) =>
     typeof value === "string" && Buffer.byteLength(value) <= most;
-const orNull =
+export const orNull =
   (check: Check): Check =>
   (value) =>
     value === null || check(value);
@@ -109,11 +118,11 @@ const RESULT: Record<keyof CloudResult, Check> = {
   title: orNull(text(PR_LIMITS.title)),
   body: orNull(text(PR_LIMITS.body)),
   conversation: text(CONVERSATION_BYTES),
-  costUsd: orNull((value) => Number.isFinite(value) && (value as number) >= 0),
+  agentSaysUsd: orNull((value) => Number.isFinite(value) && (value as number) >= 0),
 };
 
 /** `value`'s fields named in `checks`, each checked; throws naming the first that fails, never its value. */
-function checked<T>(what: string, value: unknown, checks: Record<keyof T, Check>): T {
+export function checked<T>(what: string, value: unknown, checks: Record<keyof T, Check>): T {
   const fields = (typeof value === "object" && value ? value : {}) as Record<string, unknown>;
   const names = Object.keys(checks) as (keyof T & string)[];
   const bad = names.find((name) => !checks[name](fields[name]));
@@ -128,7 +137,7 @@ export const checkRequest = (value: unknown) =>
 export function readResult(
   json: string,
   asked: Pick<CloudRequest, "base" | "branch" | "usd">,
-): CloudResult {
+): OpenedResult {
   let value: unknown;
   try {
     value = JSON.parse(json);
@@ -141,8 +150,7 @@ export function readResult(
       throw new Error(`the result is for other work: its ${name} is ${result[name]}`);
     }
   }
-  const { costUsd } = result;
-  return { ...result, costUsd: costUsd === null ? null : Math.min(costUsd, Number(asked.usd)) };
+  return { ...result, costUsd: Number(asked.usd) };
 }
 
 // Until the workflow is on the default branch only a pull request can start it, so there the

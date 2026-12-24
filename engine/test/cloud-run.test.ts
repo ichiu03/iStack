@@ -12,9 +12,11 @@ import type { CloudRequest, CloudResult } from "../src/conductor/cloud-result.ts
 import {
   cancelRun,
   fetchResult,
+  findRun,
   pushWork,
   runState,
   runTitle,
+  StartUnknown,
   startRun,
 } from "../src/conductor/cloud-run.ts";
 import { newKeys, seal } from "../src/conductor/cloud-seal.ts";
@@ -51,7 +53,7 @@ const work: CloudResult = {
   title: "Fix the typo",
   body: "Fixed.",
   conversation: "hello",
-  costUsd: 0.03,
+  agentSaysUsd: 0.03,
 };
 const sealed = (over: object = {}, to = keys.publicKey, by = from) =>
   seal(JSON.stringify({ ...work, ...over }), to, by);
@@ -88,7 +90,7 @@ function tampered(file: string, line: number): string {
 
 describe("what a run hands back", () => {
   it("is opened with the run's own key", async () => {
-    expect(await fetched(github(sealed()))).toEqual(work);
+    expect(await fetched(github(sealed()))).toEqual({ ...work, costUsd: 1.5 });
   });
 
   it("is refused when its sealed part was changed", async () => {
@@ -134,10 +136,13 @@ describe("what a run hands back", () => {
     await expect(fetched(github(sealed(), again))).rejects.toThrow("left no result");
   });
 
-  it("can't say it cost more than the run was allowed", async () => {
-    expect((await fetched(github(sealed({ costUsd: 1e300 })))).costUsd).toBe(1.5);
-    expect((await fetched(github(sealed({ costUsd: null })))).costUsd).toBeNull();
-  });
+  it.each([0, 0.03, 1e300, null])(
+    "counts for the run's whole limit, whatever the agent says it cost (%s)",
+    async (agentSaysUsd) => {
+      const result = await fetched(github(sealed({ agentSaysUsd })));
+      expect(result).toMatchObject({ costUsd: 1.5, agentSaysUsd });
+    },
+  );
 
   it("isn't downloaded when it is too big, or while the run still goes", async () => {
     await expect(fetched(github("", { artifact: { size_in_bytes: 1e9 } }))).rejects.toThrow(
@@ -153,7 +158,7 @@ describe("what a run hands back", () => {
     ["not JSON", seal("hi", keys.publicKey, from), "it isn't JSON"],
     ["no tip", sealed({ tip: undefined }), "not well formed: tip"],
     ["a tip that is an option", sealed({ tip: "--upload-pack=x" }), "not well formed: tip"],
-    ["a cost below zero", sealed({ costUsd: -1 }), "not well formed: costUsd"],
+    ["a cost below zero", sealed({ agentSaysUsd: -1 }), "not well formed: agentSaysUsd"],
     ["a pack that isn't base64", sealed({ pack: "!!" }), "not well formed: pack"],
     ["other work's branch", sealed({ branch: "main" }), "for other work: its branch is main"],
     ["other work's base", sealed({ base: "b".repeat(40) }), "for other work: its base is bbb"],
@@ -166,24 +171,40 @@ describe("a run on GitHub", () => {
   const quick = { tries: 4, everyMs: 1 };
   const ours = (id: number) => ({ id, display_title: runTitle(request.request_id) });
   const theirs = (id: number) => ({ id, display_title: runTitle(randomUUID()) });
-  /** A GitHub that answers the start with `start`, then each look at its runs with one of `looks`. */
-  function starting(start: string | Error, ...looks: (object[] | Error)[]) {
-    const calls: string[][] = [];
-    const gh: Gh = async (args) => {
-      calls.push(args);
-      const n = calls.length - 2;
-      const answer = n < 0 ? start : looks[Math.min(n, looks.length - 1)];
-      if (answer instanceof Error) throw answer;
-      return typeof answer === "string" ? answer : JSON.stringify({ workflow_runs: answer });
-    };
-    return { calls, start: (asked = request) => startRun(gh, REPO, "main", asked, quick) };
+  /** What `gh` fails with: its whole command line, and what it printed. */
+  const failed = (args: string[], stderr: string) =>
+    Object.assign(new Error(`Command failed: gh ${args.join(" ")}\n${stderr}`), {
+      stderr,
+      code: 1,
+    });
+  type Look = object[] | string | { gh: string };
+  function answered(args: string[], look: Look): string {
+    if (Array.isArray(look)) return JSON.stringify({ workflow_runs: look });
+    if (typeof look === "string") return look;
+    throw failed(args, look.gh);
   }
+  /**
+   * A GitHub that answers a start with `start`, and each look at its runs with the next of `looks`
+   * (the last one again and again): runs, words, or a failure of gh's.
+   */
+  function starting(start: Look, ...looks: Look[]) {
+    const [asked, looked]: string[][][] = [[], []];
+    const next = () => looks[looked.length - 1] ?? looks.at(-1) ?? [];
+    const gh: Gh = async (args) => {
+      const isStart = args.includes("POST");
+      (isStart ? asked : looked).push(args);
+      return answered(args, isStart ? start : next());
+    };
+    return { asked, start: (one = request) => startRun(gh, REPO, "main", one, quick) };
+  }
+  const yes = JSON.stringify({ workflow_run_id: RUN });
+  const late = { gh: "gh: Bad Gateway (HTTP 502)" };
 
   it("is asked for with the request as inputs, and known by the id GitHub gives", async () => {
-    const { calls, start } = starting(JSON.stringify({ workflow_run_id: RUN }));
+    const { asked, start } = starting(yes, []);
     expect(await start()).toBe(RUN);
-    expect(calls).toHaveLength(1);
-    const [call] = calls;
+    expect(asked).toHaveLength(1);
+    const [call] = asked;
     expect(call).toContain(`repos/${REPO}/actions/workflows/cloud-run.yml/dispatches`);
     expect(call).toContain("ref=main");
     expect(call).toContain("inputs[brief]=Fix the typo.");
@@ -193,21 +214,81 @@ describe("a run on GitHub", () => {
     await expect(start(long)).rejects.toThrow("the brief is too long");
   });
 
+  it("is started once for a request, asked again later or at the same time", async () => {
+    const later = starting(yes, [ours(3)]);
+    expect(await later.start()).toBe(3);
+    expect(later.asked).toHaveLength(0);
+    const twice = starting(yes, []);
+    expect(await Promise.all([twice.start(), twice.start()])).toEqual([RUN, RUN]);
+    expect(twice.asked).toHaveLength(1);
+  });
+
   it("is told from others by its request's id, whichever is listed first", async () => {
-    const { start } = starting("", [theirs(2)], [theirs(4), ours(3), theirs(2)]);
+    const { start } = starting(late, [], [theirs(2)], [theirs(4), ours(3), theirs(2)]);
     expect(await start()).toBe(3);
   });
 
   it("is found though GitHub answers the start, or a look for it, with an error", async () => {
-    const bad = new Error("HTTP 502");
-    expect(await starting(bad, bad, [theirs(2)], [ours(3)]).start()).toBe(3);
+    expect(await starting(late, late, [], late, [theirs(2)], [ours(3)]).start()).toBe(3);
   });
 
-  it("is said not to have started only once it isn't found, with why", async () => {
-    await expect(starting(new Error("HTTP 403"), [theirs(2)]).start()).rejects.toThrow(
-      "GitHub started no run: HTTP 403",
-    );
-    await expect(starting("", []).start()).rejects.toThrow("it lists none for this request");
+  it.each([
+    ["GitHub's answer is lost", starting(late, []), "GitHub couldn't be reached"],
+    ["GitHub's answer has no id", starting("{}", []), "not well formed: workflow_run_id"],
+    ["it can't be looked for after", starting(late, [], late), "GitHub couldn't be reached"],
+  ])("isn't said not to have started when that isn't known (%s)", async (_name, { start }, why) => {
+    const error: Error = await start().then(String, (thrown) => thrown);
+    expect(error).toBeInstanceOf(StartUnknown);
+    expect(error.message).toContain("it isn't known whether GitHub started a run for this: ");
+    expect(error.message).toContain(why);
+  });
+
+  it("isn't asked for while GitHub can't say whether there is one", async () => {
+    const { asked, start } = starting(yes, late);
+    await expect(start()).rejects.toBeInstanceOf(StartUnknown);
+    expect(asked).toHaveLength(0);
+  });
+
+  it("is said not to have started when GitHub refuses it", async () => {
+    const { start } = starting({ gh: "gh: Resource not accessible (HTTP 403)" }, []);
+    await expect(start()).rejects.toThrow("GitHub started no run: this login may not do it");
+  });
+
+  it("fails in a few words of ours, never gh's own, which hold the brief and the key", async () => {
+    // Words a reason is known by, in the brief: they mustn't be taken for GitHub's.
+    const brief = `Fix the rate limit conflict. HTTP 403. ${"x".repeat(30_000)}`;
+    for (const start of [late, { gh: "" }, "<html><h1>Unicorn!</h1></html>", '{"message":"x"}']) {
+      const { start: go } = starting(start, []);
+      const error: Error = await go({ ...request, brief }).then(String, (thrown) => thrown);
+      expect(error).toBeInstanceOf(StartUnknown);
+      expect(error.message.length).toBeLessThan(200);
+      expect(error.message).not.toMatch(/Command failed|gh api|rate limit|xxx|Unicorn/);
+    }
+  });
+
+  it.each([
+    ["HTML", "<html></html>", "it isn't JSON"],
+    ["no runs", '{"message":"Not Found"}', "not well formed: workflow_runs"],
+    ["a run with no title", '{"workflow_runs":[{"id":4}]}', "not well formed: display_title"],
+    ["null", "null", "not well formed: workflow_runs"],
+  ])("isn't read from an answer of another shape (%s)", async (_name, answer, why) => {
+    await expect(findRun(async () => answer, REPO, request.request_id)).rejects.toThrow(why);
+    const state = async () => '{"path":7,"status":"queued"}';
+    await expect(runState(state, REPO, RUN)).rejects.toThrow("not well formed: path");
+  });
+
+  it("is only one a dispatch started, and the oldest of two of one name", async () => {
+    const all = [
+      { ...ours(9), event: "workflow_dispatch" },
+      { ...ours(5), event: "workflow_dispatch" },
+      { ...ours(2), event: "pull_request" }, // anyone's, given our title
+    ];
+    const gh: Gh = async ([, url = ""]) => {
+      const event = new URL(url, "https://api.github.com").searchParams.get("event");
+      const listed = all.filter((run) => !event || run.event === event);
+      return JSON.stringify({ workflow_runs: listed });
+    };
+    expect(await findRun(gh, REPO, request.request_id)).toBe(5);
   });
 
   it("is read only when it is of the cloud workflow", async () => {
@@ -221,7 +302,7 @@ describe("a run on GitHub", () => {
   it("is left alone by a stop once it is done, and a stop GitHub refuses is not hidden", async () => {
     await cancelRun(github(null), REPO, RUN);
     const running = github(null, { run: { status: "in_progress" } });
-    await expect(cancelRun(running, REPO, RUN)).rejects.toThrow("unexpected call");
+    await expect(cancelRun(running, REPO, RUN)).rejects.toThrow("GitHub couldn't be reached");
   });
 
   it("is stopped by the cancel that still lets it upload its work", async () => {

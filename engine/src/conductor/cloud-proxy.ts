@@ -33,8 +33,15 @@ const DROPPED = [
   "x-api-key",
 ];
 
+/** In an answer, what says whose the login is (`anthropic-organization-id`) or could sign one in. */
+const WHOSE = /cookie|organi[sz]ation|account|workspace|user|email/;
+/** Far more than Claude Code opens. Each takes two of the job's open files, which it needs itself. */
+const CONNECTIONS = 64;
+
 const kept = (headers: IncomingHttpHeaders) =>
   Object.fromEntries(Object.entries(headers).filter(([name]) => !DROPPED.includes(name)));
+const keptOfAnswer = (headers: IncomingHttpHeaders) =>
+  Object.fromEntries(Object.entries(kept(headers)).filter(([name]) => !WHOSE.test(name)));
 
 /**
  * Where requests go: Anthropic, or, for a test, a pretend API on this machine. Nothing else, so no
@@ -64,15 +71,20 @@ export async function loginProxy(login: string, api?: string): Promise<LoginProx
     if (incoming.headers.authorization !== `Bearer ${PLACEHOLDER}`) return refuse(401);
     const headers = { ...kept(incoming.headers), authorization: `Bearer ${login}` };
     const options = { method: "POST", path: incoming.url, headers };
-    const outgoing = send(to, options, (reply) => {
-      answer.writeHead(reply.statusCode ?? 502, kept(reply.headers));
-      reply.pipe(answer);
-      reply.once("error", () => answer.destroy());
-    });
-    outgoing.once("error", () => (answer.headersSent ? answer.destroy() : refuse(502)));
-    answer.once("close", () => outgoing.destroy()); // the agent gave up, or it is all sent
-    return incoming.pipe(outgoing);
+    try {
+      const outgoing = send(to, options, (reply) => {
+        answer.writeHead(reply.statusCode ?? 502, keptOfAnswer(reply.headers));
+        reply.pipe(answer);
+        reply.once("error", () => answer.destroy());
+      });
+      outgoing.once("error", () => (answer.headersSent ? answer.destroy() : refuse(502)));
+      answer.once("close", () => outgoing.destroy()); // the agent gave up, or it is all sent
+      return incoming.pipe(outgoing);
+    } catch {
+      return refuse(502); // a header Node won't send
+    }
   });
+  server.maxConnections = CONNECTIONS;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);

@@ -62,13 +62,16 @@ const requestFor = (brief: string): CloudRequest => ({
 });
 
 /** The job on the event `event`: its process, and a promise of its exit code and all it printed. */
-async function job(event: object, vars: Record<string, string> = {}) {
+async function job(event: object, vars: Record<string, string> = {}, openFiles = "unlimited") {
   const eventFile = join(dir, "event.json");
   await writeFile(eventFile, JSON.stringify(event));
   const agent = join(root, "test-support", "pretend-cloud-claude.ts");
   const child = spawn(
-    process.execPath,
-    [join(root, "engine", "src", "conductor", "cloud-job.ts"), agent],
+    "/bin/sh",
+    [
+      ...["-c", `ulimit -n ${openFiles} && exec "$@"`, "sh", process.execPath],
+      ...[join(root, "engine", "src", "conductor", "cloud-job.ts"), agent],
+    ],
     {
       env: {
         PATH: process.env.PATH,
@@ -109,7 +112,7 @@ it(
     const { code, printed } = await (await job({ inputs: request })).ended;
     expect(code).toBe(0);
     const result = await opened(request);
-    expect(result).toMatchObject({ finished: true, exit: 0, problem: null, costUsd: 0.03 });
+    expect(result).toMatchObject({ finished: true, exit: 0, problem: null, agentSaysUsd: 0.03 });
     expect(result.tip).not.toBe(base);
     expect(result.title).toBe(`Pretend work ${mark}\n`);
     expect(result.body).toContain(mark);
@@ -265,7 +268,7 @@ describe("work that can't all be read", () => {
       const result = await done(["control-bytes"]);
       expect((await sealedFile()).length).toBeLessThanOrEqual(RESULT_BYTES);
       expect(result.conversation).toContain("total_cost_usd");
-      expect(result.costUsd).toBe(0.03);
+      expect(result.agentSaysUsd).toBe(0.03);
       expect(filesIn(result)).toEqual(["pretend-work.md"]);
     },
     SLOW,
@@ -312,6 +315,53 @@ describe("a stop", () => {
       const { printed } = await ended;
       await chmod(join(dir, "out"), 0o700);
       expect(printed).toContain("Stopped. The last save stands.");
+    },
+    SLOW,
+  );
+});
+
+describe("a job in trouble", () => {
+  const lines = "The agent is running.\nThe agent ended. Its work is sealed.\n";
+
+  it(
+    "goes on when the agent leaves it no open files, and prints nothing of its own",
+    async () => {
+      const request = requestFor("Work.\npretend: connections");
+      const vars = { CLAUDE_CODE_OAUTH_TOKEN: "made-up", CLOUD_JOB_API: "http://127.0.0.1:1" };
+      const { code, printed } = await (await job({ inputs: request }, vars, "60")).ended;
+      expect({ code, printed }).toEqual({ code: 0, printed: lines });
+      const result = await opened(request);
+      expect(result.conversation).toContain("opened its connections");
+      expect(filesIn(result)).toEqual(["pretend-work.md"]);
+    },
+    SLOW,
+  );
+
+  it(
+    "stops its agent when it breaks, and says so in fixed words",
+    async () => {
+      const request = requestFor("Take your time.\npretend: slow");
+      const late = "setTimeout(() => { throw new Error('BRIEF-1234') }, 5000)";
+      const vars = { NODE_OPTIONS: `--import "data:text/javascript,${encodeURIComponent(late)}"` };
+      const { code, printed } = await (await job({ inputs: request }, vars)).ended;
+      const broke = "The job broke, and stopped its agent. The last save stands.\n";
+      expect({ code, printed }).toEqual({ code: 1, printed: `The agent is running.\n${broke}` });
+      expect(agentProcess("pgrep")).toBe(false);
+      expect(filesIn(await opened(request))).toEqual(["pretend-work.md"]);
+    },
+    SLOW,
+  );
+
+  it(
+    "takes a login pasted with its newline, and starts nothing with any other that isn't one line",
+    async () => {
+      const request = requestFor("Work.");
+      const run = async (login: string) =>
+        (await job({ inputs: request }, { CLAUDE_CODE_OAUTH_TOKEN: login })).ended;
+      expect(await run(" made-up\n")).toEqual({ code: 0, printed: lines });
+      const refused = "The job couldn't start: its login isn't one line of plain characters.\n";
+      for (const login of ["", "\n", "made\nup", "made up", "made-\u00fcp"])
+        expect(await run(login)).toEqual({ code: 1, printed: refused });
     },
     SLOW,
   );

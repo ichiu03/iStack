@@ -56,7 +56,7 @@ const TOOLS = {
 };
 
 const { env } = process;
-const login = env.CLAUDE_CODE_OAUTH_TOKEN;
+const login = env.CLAUDE_CODE_OAUTH_TOKEN?.trim(); // pasted with its newline, often
 delete env.CLAUDE_CODE_OAUTH_TOKEN;
 const need = (name: string) => {
   const value = env[name];
@@ -96,12 +96,20 @@ function asAgent(dir: string, command: string[], vars: Vars): [string, string[]]
 const start = (dir: string, command: string[], vars: Vars = {}) =>
   spawn(...asAgent(dir, command, vars), { cwd: "/", env: {}, detached: true });
 
-/** Runs one of TOOLS as this user (sudo's as root) to its end, whatever that is. */
-const tool = (path: string, ...args: string[]) =>
-  new Promise<void>((resolve) => {
-    const child = spawn(path, args, { env: {}, stdio: "ignore" });
-    child.once("close", () => resolve()).once("error", () => resolve());
-  });
+/**
+ * Runs one of TOOLS as this user (sudo's as root) to its end, whatever that is. Tried again for a
+ * while when it can't be started: it stops the agent, which may be what holds every open file.
+ */
+async function tool(path: string, ...args: string[]): Promise<void> {
+  for (let tries = 0; tries < 50; tries += 1) {
+    const ran = await new Promise<boolean>((resolve) => {
+      const child = spawn(path, args, { env: {}, stdio: "ignore" });
+      child.once("error", () => resolve(false)).once("close", () => resolve(true));
+    });
+    if (ran) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
 
 /** SIGKILL to the process group `start` made. */
 async function killGroup({ pid }: ChildProcess): Promise<void> {
@@ -140,15 +148,16 @@ function run(dir: string, command: string[], limits: Limits = {}, vars: Vars = {
       killGroup(child);
     };
     const timer = setTimeout(() => giveUp(`it took over ${ms / 1000} s`), ms);
-    child.stdin.on("error", () => {}); // it ended without reading it all: its exit says how
-    child.stdin.end(input);
-    child.stderr.resume();
-    child.stdout.on("data", (chunk: Buffer) => {
+    // First, and `?.` after it: with no open files left, a child has no pipes, only this error.
+    child.once("error", () => giveUp("it couldn't be started"));
+    child.stdin?.on("error", () => {}); // it ended without reading it all: its exit says how
+    child.stdin?.end(input);
+    child.stderr?.resume();
+    child.stdout?.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size <= most) chunks.push(chunk);
       else giveUp(`over ${most} bytes`);
     });
-    child.once("error", () => giveUp("it couldn't be started"));
     child.once("close", (code) => {
       clearTimeout(timer);
       if (code === 0) resolve(Buffer.concat(chunks));
@@ -265,8 +274,8 @@ class Work {
     const rest = { finished: false, exit: null, ...end, problem, base, branch, title, body };
     const state = JSON.stringify([rest, this.#commits.tip, printed]);
     if (state === this.#saved) return;
-    const costUsd = costIn(conversation);
-    await this.#write({ ...rest, ...this.#commits, conversation, costUsd });
+    const agentSaysUsd = costIn(conversation);
+    await this.#write({ ...rest, ...this.#commits, conversation, agentSaysUsd });
     this.#saved = state;
   }
 
@@ -316,17 +325,25 @@ async function prepare({ base, branch }: CloudRequest, agent: string): Promise<s
   return [process.execPath, program];
 }
 
-/** Stops everything the agent started, daemons that left its process group included. */
-const stopAgent = (child: ChildProcess | undefined) =>
-  user
-    ? tool(TOOLS.sudo, "-n", TOOLS.pkill, "-KILL", "-u", user)
-    : (child && killGroup(child)) || Promise.resolve();
+/** The agent, once it is started, and what it asks the model through. */
+let child: ChildProcess | undefined;
+let proxy: LoginProxy | undefined;
+
+/**
+ * Stops everything the agent started, daemons that left its process group included, and its way to
+ * the model, whose connections give this process back open files.
+ */
+async function stopAgent(): Promise<void> {
+  proxy?.close();
+  if (user) await tool(TOOLS.sudo, "-n", TOOLS.pkill, "-KILL", "-u", user);
+  else if (child) await killGroup(child);
+}
 
 /** Removes the one thing of the run's outside its home. */
 const tidy = () => run(home, [TOOLS.rm, "-rf", claudeTemp(session)]).catch(() => {});
 
 /** The agent's environment: a local worker's (runEnv), and where to ask the model, if it may. */
-function agentVars(proxy: LoginProxy | undefined): Vars {
+function agentVars(): Vars {
   const own = { HOME: home, LANG: "C.UTF-8", ...(user ? { USER: user, LOGNAME: user } : {}) };
   const model = proxy && {
     ANTHROPIC_BASE_URL: proxy.url,
@@ -352,12 +369,11 @@ async function sandboxHere(): Promise<Sandbox> {
 
 /** Runs the agent to its end, saving as it goes. */
 async function work(request: CloudRequest, saved: Work, agent: string): Promise<void> {
-  let child: ChildProcess | undefined;
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
     stopped = true;
-    await stopAgent(child);
+    await stopAgent();
     await tidy();
     const kept = await saved.save().then(
       () => "The work so far is saved.",
@@ -370,27 +386,26 @@ async function work(request: CloudRequest, saved: Work, agent: string): Promise<
   for (const name of ["SIGINT", "SIGTERM"] as const) process.on(name, stop);
   const program = await prepare(request, agent);
   await saved.save(); // so even a run stopped at once leaves a file that says so
-  const proxy = login ? await loginProxy(login, env.CLOUD_JOB_API) : undefined;
+  proxy = login ? await loginProxy(login, env.CLOUD_JOB_API) : undefined;
   const { model, effort } = request;
   const sandbox = await sandboxHere();
   const args = claudeArgs({ model, effort, session, log }, Number(request.usd), [], sandbox);
-  const started = start(repo, [...program, ...args], agentVars(proxy));
+  const started = start(repo, [...program, ...args], agentVars());
   child = started;
-  console.log("The agent is running.");
-  started.stdin.on("error", () => {});
-  started.stdin.end(request.brief);
-  for (const stream of [started.stdout, started.stderr]) {
-    stream.on("data", (chunk: Buffer) => saved.conversation.add(chunk));
-  }
-  const timer = setInterval(() => saved.save().catch(() => {}), saveMs);
   const closed = new Promise((resolve) => started.once("close", resolve));
-  const exit = await new Promise<number | null>((resolve, reject) =>
-    started.once("exit", resolve).once("error", reject),
+  const exited = new Promise<number | null>((resolve, reject) =>
+    started.once("error", reject).once("exit", resolve),
   );
-  clearInterval(timer);
-  proxy?.close();
+  started.stdin?.on("error", () => {});
+  started.stdin?.end(request.brief);
+  for (const stream of [started.stdout, started.stderr]) {
+    stream?.on("data", (chunk: Buffer) => saved.conversation.add(chunk));
+  }
+  if (started.pid) console.log("The agent is running.");
+  const timer = setInterval(() => saved.save().catch(() => {}), saveMs);
+  const exit = await exited.finally(() => clearInterval(timer));
   if (stopped) return;
-  await stopAgent(child); // what it left running, which could hold its output open
+  await stopAgent(); // what it left running, which could hold its output open
   await closed;
   await tidy();
   await saved.save({ finished: true, exit });
@@ -398,6 +413,10 @@ async function work(request: CloudRequest, saved: Work, agent: string): Promise<
 }
 
 async function main(): Promise<number> {
+  if (login !== undefined && !/^[\x21-\x7e]+$/.test(login)) {
+    console.log("The job couldn't start: its login isn't one line of plain characters.");
+    return 1;
+  }
   const [agent] = process.argv.slice(2);
   if (!agent) throw new Error("no agent given");
   const request = requestIn(JSON.parse(await readFile(need("GITHUB_EVENT_PATH"), "utf8")));
@@ -411,12 +430,23 @@ async function main(): Promise<number> {
     await work(request, saved, agent);
     return 0;
   } catch {
+    await stopAgent();
     await tidy();
     await saved.save({ problem: "the job failed before the agent ended" });
     console.log("The job failed. What there was of its work is sealed.");
     return 1;
   }
 }
+
+// Node would print the error, which can hold a command line, and leave the agent running.
+let broken = false;
+process.on("uncaughtException", async () => {
+  if (broken) return;
+  broken = true;
+  await stopAgent().catch(() => {});
+  console.log("The job broke, and stopped its agent. The last save stands.");
+  process.exit(1);
+});
 
 process.exitCode = await main().catch(() => {
   console.log("The job couldn't start: its request or its settings aren't valid.");

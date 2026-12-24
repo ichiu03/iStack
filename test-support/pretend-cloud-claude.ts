@@ -93,7 +93,7 @@ async function reach(): Promise<string> {
 }
 
 /** What a `pretend: <name>` line adds, once the first commit is made. */
-const EXTRAS: Record<string, (box: string) => void> = {
+const EXTRAS: Record<string, (box: string) => unknown> = {
   // From parts, so no scanner takes this file for the leak.
   secret: () => commit("notes.md", `gh${"p"}_${"a1B2c3D4e5".repeat(4)}\n`),
   /** Past what a run may push. */
@@ -131,6 +131,19 @@ const EXTRAS: Record<string, (box: string) => void> = {
     const branch = execFileSync("git", ["symbolic-ref", "HEAD"], { encoding: "utf8" }).trim();
     writeFileSync(join(".git", branch), `${"1".repeat(40)}\n`);
   },
+  /**
+   * More connections to the model's address than the job may have files open, held for two seconds:
+   * from four processes, since each has the same limit as the job.
+   */
+  connections: async () => {
+    const { hostname, port } = new URL(process.env.ANTHROPIC_BASE_URL ?? "");
+    const many = `const { connect } = require("node:net");
+      for (let i = 0; i < 40; i += 1) connect(${port}, "${hostname}").on("error", () => {});
+      setTimeout(() => process.exit(), 2000);`;
+    const all = Array.from({ length: 4 }, () => spawn(process.execPath, ["-e", many]));
+    await Promise.all(all.map((one) => new Promise((resolve) => one.once("close", resolve))));
+    talk("opened its connections");
+  },
   "no-pr": () => {},
   slow: () => {},
 };
@@ -156,7 +169,7 @@ async function pretend(): Promise<void> {
   talk("saved a first commit");
   // Long enough for a save, where a test needs one before what comes next.
   if (extras.some((name) => LATER.includes(name))) await sleep(1500);
-  for (const name of extras) EXTRAS[name]?.(box);
+  for (const name of extras) await EXTRAS[name]?.(box);
   if (extras.includes("slow")) await sleep(60 * 60_000);
   if (extras.includes("no-pr")) return;
   writeFileSync(join(box, "pr-title.txt"), `Pretend work ${mark}\n`);

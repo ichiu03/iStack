@@ -1,7 +1,7 @@
 // The proxy that keeps the Claude login from a cloud run's agent (engine/src/conductor/cloud-proxy.ts),
 // between a client here and a pretend API: what reaches the API, and what never does.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect } from "node:net";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type LoginProxy, loginProxy, PLACEHOLDER } from "../src/conductor/cloud-proxy.ts";
 
@@ -80,6 +80,47 @@ it("hands an answer over as it comes, and a redirect without following it", asyn
   reply = (answer) => answer.writeHead(302, { location: `${proxy.url}/elsewhere` }).end();
   expect((await ask("/v1/messages")).status).toBe(302);
   expect(seen).toHaveLength(2);
+});
+
+it("hands no header over that says whose the login is", async () => {
+  const theirs = {
+    "anthropic-organization-id": "org-1234",
+    "set-cookie": "session=1234",
+    "x-account-uuid": "acct-1234",
+  };
+  reply = (answer) => {
+    answer.writeHead(200, { ...theirs, "request-id": "req_1", "retry-after": "3" });
+    answer.end("{}");
+  };
+  const { headers } = await ask("/v1/messages");
+  expect(headers.get("request-id")).toBe("req_1");
+  expect(headers.get("retry-after")).toBe("3");
+  expect(JSON.stringify([...headers])).not.toContain("1234");
+});
+
+it("answers 502 when the login can't be sent, and goes on", async () => {
+  const broken = await loginProxy("made\nup", `http://127.0.0.1:1`);
+  const send = { method: "POST", headers: { authorization: `Bearer ${PLACEHOLDER}` } };
+  for (let i = 0; i < 2; i += 1)
+    expect((await fetch(`${broken.url}/v1/messages`, send)).status).toBe(502);
+  broken.close();
+});
+
+it("holds only so many connections open", async () => {
+  const { hostname, port } = new URL(proxy.url);
+  let open = 0;
+  const all = Array.from({ length: 100 }, () => {
+    const one = connect(Number(port), hostname, () => {
+      open += 1;
+    });
+    return one.on("close", () => {
+      open -= 1;
+    });
+  });
+  for (const one of all) one.on("error", () => {});
+  await expect.poll(() => all.filter((one) => one.connecting).length).toBe(0);
+  await expect.poll(() => open).toBe(64);
+  for (const one of all) one.destroy();
 });
 
 it("says so when the API can't be reached, and is gone once closed", async () => {

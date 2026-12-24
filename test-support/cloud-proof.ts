@@ -173,7 +173,7 @@ const ENDS: Record<string, (result: CloudResult, conclusion: string | null) => P
       `${tip}`,
     );
     check("the commit holds the agent's file", files(clone, `${tip}`) === "pretend-work.md");
-    check("it ended well and its cost came back", result.finished && result.costUsd === 0.03);
+    check("it ended well and its cost came back", result.finished && result.agentSaysUsd === 0.03);
   },
   async secret(result) {
     const { attempt, clone, refs } = await engineSide(result.branch);
