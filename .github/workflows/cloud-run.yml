@@ -7,16 +7,17 @@ name: Cloud run
 # The repo is public, so this log and the artifact are too. Everything the run returns (commits, PR
 # text, conversation, cost) is one file encrypted to `public_key`, whose private half only the
 # engine has, and the job's script (engine/src/conductor/cloud-job.ts) prints only fixed words. Keep
-# the inputs and the PR's description out of `run-name`, `env`, `with` and every `if`: GitHub prints those in the log. The script reads
-# them from the event's file instead.
+# the inputs and the PR's description out of `run-name`, `env`, `with` and every `if`: GitHub prints
+# those in the log. The script reads them from the event's file instead.
 #
 # For now it runs a PRETEND Claude: no model, no login, no secrets.
 #
 # Not switched on: where the real Claude token goes. In a GitHub environment named `istack-agents`,
 # limited to the branch `main`, as its secret `CLAUDE_CODE_OAUTH_TOKEN`; never a plain repo secret,
 # which any branch's workflow could read and print before anyone reviewed it. Then:
-#   - `workflow_dispatch` on `main` is the only start that names the environment, in a job of its
-#     own, so a pull request's copy of this file never runs beside the token:
+#   - the environment's limit to `main` is what guards the token: a pull request's copy of this
+#     file could name the environment, and GitHub then refuses to run the job. Here only a job of
+#     its own names it, started by `workflow_dispatch` on `main`:
 #         agent:
 #           if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
 #           environment: istack-agents
