@@ -27,6 +27,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { linuxSandbox } from "../bench/container.ts";
+import { addsTo, NEWEST_TAG, startMerge } from "./clash-run.ts";
 import { INSTALL, lockfileRefusal, preinstallEnv } from "./claude-adapter.ts";
 import {
   apiFailure,
@@ -443,8 +444,8 @@ class Work {
 
   /** A pack of everything `commit` adds to the base, in base64. */
   async #packed(commit: string): Promise<string> {
-    const { base } = this.#request;
-    const limits = { input: `${commit}\n^${base}\n`, most: PUSH_LIMITS.bytes };
+    const { base, merge } = this.#request;
+    const limits = { input: `${commit}\n${addsTo(base, merge)}`, most: PUSH_LIMITS.bytes };
     const pack = await git(["pack-objects", "--revs", "--stdout", "-q"], limits);
     return commit === base ? "" : pack.toString("base64");
   }
@@ -464,13 +465,23 @@ class Work {
     await g("add", "-A", "--", ".", ":(exclude,glob)**/node_modules/**");
     const tree = await g("write-tree");
     if (tree === this.#tree) return;
-    const same = tree === (await g("rev-parse", `${tip}^{tree}`));
-    const rest = same ? tip : await g("commit-tree", tree, "-p", tip, "-m", "Unfinished work");
+    const nothing = tip === this.#request.base && tree === begun;
+    const same = nothing || tree === (await g("rev-parse", `${tip}^{tree}`));
+    const from = [tip, ...(await this.#unmerged(tip))].flatMap((one) => ["-p", one]);
+    const rest = same ? tip : await g("commit-tree", tree, ...from, "-m", "Unfinished work");
     const pack = await this.#packed(rest).catch((error) => {
       throw new Unread(`what it hadn't committed was left out: ${(error as Unread).message}`);
     });
     this.#commits = { tip, pack, rest };
     this.#tree = tree;
+  }
+
+  /** The commit the work was to merge in, while `tip` hasn't got it: what is uncommitted then ends that. */
+  async #unmerged(tip: string): Promise<string[]> {
+    const { merge } = this.#request;
+    if (!merge) return [];
+    const has = await said(["rev-list", "-n1", merge, `^${tip}`]);
+    return has ? [merge] : [];
   }
 
   /** The conversation's file, read again only once the agent has printed more. */
@@ -590,7 +601,7 @@ async function install(): Promise<string> {
 }
 
 /** The agent's own folders, the clone at the request's base, on its branch, and its program. */
-async function prepare({ base, branch }: CloudRequest, agent: string): Promise<string[]> {
+async function prepare({ base, branch, merge }: CloudRequest, agent: string): Promise<string[]> {
   const folders = [
     outbox(log),
     temp,
@@ -608,11 +619,19 @@ async function prepare({ base, branch }: CloudRequest, agent: string): Promise<s
   await write(join(temp, "npm", "package.json"), "{}");
   const pnpm = pnpmProgram(await packageJson(), join(temp, "npm"));
   await write(join(temp, "bin", "pnpm"), pnpm, "755");
+  if (merge) {
+    await git(["tag", NEWEST_TAG, merge]);
+    const g = (args: string[], vars: Vars) => said(args, { ms: CLONE_MS }, repo, vars);
+    begun = await startMerge(g, merge, join(temp, "begun.index"));
+  }
   if (!agent.endsWith(".ts")) return [agent];
   const program = join(home, "agent.ts"); // the checkout is out of the agent's reach
   await write(program, await readFile(agent, "utf8"));
   return [process.execPath, program];
 }
+
+/** The tree of its files as the merge of a clash was begun (startMerge), for work that settles one. */
+let begun: string | undefined;
 
 /** The agent, once it is started, and what it asks the model through. */
 let child: ChildProcess | undefined;

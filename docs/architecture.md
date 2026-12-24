@@ -60,7 +60,8 @@ process calls the engine.
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
-  user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file),
+  user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file, and whose clash is settled first),
+  `clash-run.ts` (what a PR clashes on, and the merge its agent settles),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
   message, from its run's log), `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts`
@@ -1414,8 +1415,9 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   such workflow, no login, inputs it won't take) undoes the claim, so no
   try is used up, and the ticket starts on the Mac. `cloud_refusals` keeps it there, and says why on the
   ticket (`not_cloud`), until the user's next yes. So does a job that can't open its parcel, since `CLOUD_JOB_KEY`
-  isn't the other half of `cloud_key` or the two are of different versions: it starts no agent, and hands back which
-  of the two it was (`unopened`), sealed as a result is.
+  isn't the other half of `cloud_key` or the two are of different versions, and one whose Claude login
+  (`CLAUDE_CODE_OAUTH_TOKEN` in `istack-agents`) is missing or isn't one line: it starts no agent, and hands back which
+  of the three it was (`unopened`), sealed as a result is.
 - Trust: a conversation that comes back is the agent's to write, and a later run on the Mac may go on with it.
   Only what was said comes back (`onlyWords`): `user`, `assistant` and `system` entries, linked past the ones left
   out and without a permission mode; one with a line that isn't JSON, but for a last one cut off, isn't kept. That run has the Mac's own sandbox and allowed list, as any run has with text it reads.
@@ -1451,7 +1453,7 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   included, so another engine that ends the run in between leaves nothing queued.
 - Tries: a failed try is a failed run, or a run whose own commits CI or its review sent back, once a run
   at most (`failedTries`). What is no failed try goes on too, up to that cap: `orphaned`, `unstarted`, `outside`,
-  `superseded`, a crash, `killed` with new work saved, and a clash (`clashes`: a `fix` on a PR whose same run had a
+  `superseded`, a crash, `killed` with new work saved, and a clash (`clashes`: a `fix` because the PR clashes with what merged since, or on a PR whose same run had a
   `ship` before, so what came into its branch since broke it). After `unstarted` or `outside` the next
   start waits 10 minutes, then 1 hour, then 5.
 - Last look: at `max_failed_attempts` one more run (`last_looks`), in `LAST_LOOK`'s fixed budget, is asked
@@ -1490,6 +1492,32 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   (https://code.claude.com/docs/en/cli-reference).
 - Engines: any engine still running takes over what one that is gone left (`Runner.recover`, every 30 s from
   `Starts`): an open run, and a run whose end was recorded but whose ticket hadn't moved.
+
+## Settling a clash
+- A finished PR that GitHub says clashes (`CONFLICTING`) with what has merged since goes back to its own
+  agent, like one CI is red on. While reviews are on, the review watch (`Reviews`, `#clashed`) looks which
+  files clash (`prClash`, `conductor/clash-run.ts`: `git merge-tree` in the engine's mirror, no checkout)
+  and which PRs changed them on the default branch, and keeps a `fix` with one blocker per file, its adapter `clash`
+  (`keepClash`). No reviewer runs, so it costs nothing. It takes the place of a `ship` on that commit.
+- From there it is any `fix`: `nextTry` has the same agent go on in the same PR, and it waits for the user
+  by the same rules (`prWaits`: high risk, changed tests; `onOthers`: the user's own commits). A PR that is only behind starts nothing:
+  "Merging by itself" brings its branch up to date.
+- One at a time (`settledFirst`, checked again as the verdict is kept and at the claim), the oldest PR
+  first: a PR waits while one opened before it, whose ticket iStack still works on, clashes too or changes the same files (`clashWaits`). A
+  ticket sent back to the user holds up nobody. A finished PR that waits for them to merge it does, if it changes the same files.
+- The run: what clashes is read again as it starts. The engine puts the newest base in the clone as the tag
+  `newest-base` and begins the merge there (`startMerge`), so the agent finds git's markers in the files that clash, the rest merged,
+  and a brief that names each file and the PRs that changed it. Its commit ends the merge. On GitHub's machine the job
+  begins the same merge (`CloudRequest.merge`).
+- What it may push (`checkIncoming`): one merge, of exactly that commit, on top of the PR's own; any other
+  is refused. What the base brought isn't the run's, but whatever was changed by hand in the merge is
+  (`--diff-merges=remerge`), so `.github` and secrets are looked for there too. It is an ordinary push:
+  never a rebase, never forced. Work that lacks the newest base or still holds git's markers isn't pushed (`checkSettled`), and
+  the run has failed. After the push, CI and the review run on the new head.
+- Tries: the clash itself is others' doing and no failed try; a run that doesn't settle it is one of the
+  two. After those comes the last look, then the user. More than `MOST_CUT_SHORT` (3) clashes and cut-short runs since
+  one yes also come to the user.
+- A clash that is gone before the run starts sends the PR back to review, with no run and no try used.
 
 ## Reviewer
 - `pnpm review --pr <n> [--adapter fake|claude] [--post] [--model] [--effort] [--transcript]`
@@ -1556,7 +1584,7 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     while the PR is open and reviews are on, with its earlier reviews, fix rounds, failures and
     stops no longer counted.
   - Why a review hasn't started (the cap, gh failing, a PR with conflicts, which CI won't run on)
-    is kept in `review_waits` and shown on the ticket's card.
+    is kept in `review_waits` and shown on the ticket's card. So is why a clash isn't settled yet.
 - Input (`gatherInput`): `gh pr view`; the ticket from the issue the body closes (`Closes #N`),
   its "Done criteria" checklist numbered `C1`, `C2`, ..., and its "Decisions already made" (a ticket
   without that section is whole); CI's latest run of `ci.yml` (by file,
@@ -1755,7 +1783,7 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
   the reviewed head) while merging by itself is on; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
-  label the PR needs.
+  label the PR needs. One GitHub can't merge is its agent's to settle, while reviews are on ("Settling a clash").
 - So nothing is merged while automatic reviews are off or paused. The setting's answer says so
   (`held`).
 - The command is `gh pr merge <n> --merge --match-head-commit <head> -R <repo>`: never `--admin` or

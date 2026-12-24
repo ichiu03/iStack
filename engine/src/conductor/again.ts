@@ -5,6 +5,7 @@
 // See docs/architecture.md, "One agent per ticket".
 import { randomUUID } from "node:crypto";
 import type { Attempt, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
+import { CLASH } from "../review/result.ts";
 import { decideRoute, type RoutingInput, toUser } from "./route.ts";
 import { CRASHED, type TicketStore } from "./store.ts";
 
@@ -37,6 +38,7 @@ const lastOf = (store: TicketStore, { repo, number }: TicketKey) =>
 export function lastClashed(store: TicketStore, { repo, number }: TicketKey): boolean {
   const last = store.latestReview(repo, number);
   if (last?.verdict !== "fix" || !store.isOwnCommit(last, last.head)) return false;
+  if (last.result?.adapter === CLASH) return true;
   return store.clashes(repo, number).at(-1) === last.attempt;
 }
 

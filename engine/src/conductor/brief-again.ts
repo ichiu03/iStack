@@ -109,7 +109,7 @@ ${news.steps}
   ${minutes * hard} min or $${(usd * hard).toFixed(2)}.
 ${packages ? `- Packages: ${packages}\n` : ""}${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
 - A problem with the ticket goes in \`${said.problem}\`, and other problems you spot in \`${said.drafts}\`.
-${saved ? useSaved(saved) : ""}
+${saved ? useSaved(saved, fix?.clash) : ""}
 ${fix ? fixSection(fix) : ""}${news.rewritten ? `## The ticket, which has changed\n${theTicket(input)}\n` : ""}`;
 }
 

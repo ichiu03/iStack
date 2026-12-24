@@ -6,6 +6,7 @@ import type { Attempt, DailyLimitSetting, Route, RoutedTicket, TicketKey } from 
 import { type RunLimits, readCostKind, readRunLimits } from "../registry.ts";
 import { readDailyLimit } from "../settings.ts";
 import { changedSinceYes, isAgain } from "./again.ts";
+import { settledFirst, settles } from "./clash-run.ts";
 import { fullUsd } from "./cloud-kept.ts";
 import { macNeed, type RoutingInput, toUser } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
@@ -80,6 +81,8 @@ export interface FixedPr {
   headRefOid: string;
   /** CI, whose failure asked for the fix, passes on that commit now. */
   ciPassed?: boolean;
+  /** The clash that asked for the fix is gone. */
+  unclashed?: boolean;
   /** Why it waits for the user (prWaits), asked for a fix that would go on by itself; null for not. */
   waits?: string | null;
 }
@@ -285,9 +288,8 @@ interface Moved {
 
 /**
  * Why an approved fix can't run on its PR, and where its ticket goes, or undefined when it can: in
- * review again when the PR merged, has commits the review never saw, or CI passes after all;
- * waiting, for the user to
- * send back and requeue, when it was closed.
+ * review again when the PR merged, has commits the review never saw, or CI passes or its clash is gone
+ * after all; waiting, for the user to send back and requeue, when it was closed.
  */
 function fixMoved(
   store: TicketStore,
@@ -302,8 +304,9 @@ function fixMoved(
     return { back, to: "awaiting_approval" };
   }
   if (pr?.state === "OPEN" && pr.headRefOid === fix.head) {
-    const back = `CI passes on ${name} now, so there is nothing to fix`;
-    return pr.ciPassed ? { back, to: "in_review", withdraw: fix.head } : undefined;
+    if (!pr.ciPassed && !pr.unclashed) return undefined;
+    const now = pr.unclashed ? `${name} no longer clashes` : `CI passes on ${name} now`;
+    return { back: `${now}, so there is nothing to fix`, to: "in_review", withdraw: fix.head };
   }
   const back = pr?.state === "MERGED" ? `${name} is merged` : `${name} changed since its review`;
   return { back, to: "in_review" };
@@ -400,8 +403,14 @@ function keptBack(
     misfit(store, ticket, run) ?? (isAgain(store, ticket) ? stopsAgain(store, ticket, run) : null);
   if (why) return waitAgain(store, ticket, why, now);
   const waits = judgeWaits(store, ticket);
-  return waits && (waits.stuck ? giveToUser : hold)(store, ticket, waits.why, now);
+  if (waits) return (waits.stuck ? giveToUser : hold)(store, ticket, waits.why, now);
+  const turn = waitsItsTurn(store, ticket);
+  return turn === null ? null : hold(store, ticket, turn, now);
 }
+
+/** Why a run that settles a clash waits for the one that does so now; null when it needn't, or is no such run. */
+export const waitsItsTurn = (store: TicketStore, ticket: TicketKey): string | null =>
+  settles(store, ticket) ? settledFirst(store, ticket, ["running"]) : null;
 
 /**
  * Moves an approved ticket to `running` and records its attempt, in one `BEGIN IMMEDIATE`
@@ -409,8 +418,8 @@ function keptBack(
  * to the user; a ticket that no longer fits its route (issue not open or edited since approval,
  * agent off, labels changed, no budget) goes back to `awaiting_approval`; both with the reason. One
  * whose run would fix a PR that has moved on (fixMoved) goes back to `in_review`. One that waits for
- * tickets that haven't merged (waits.ts) stays `approved`, with a start queued if it had none, or goes
- * to the user when it could never start.
+ * tickets that haven't merged (waits.ts), or for another's clash to be settled, stays `approved`, with a
+ * start queued if it had none, or goes to the user when it could never start.
  * Refuses (`Refusal`, nothing written) a ticket in another state or whose queued start (`run.start`)
  * is gone, an agent at its concurrency where the run would go (inCloud), and a run whose most dollars
  * don't fit in the daily limit.

@@ -3,6 +3,7 @@
 import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { readCi, viewPr } from "../review/gather.ts";
+import { CLASH } from "../review/result.ts";
 import { readNames } from "../settings.ts";
 import { isAgain } from "./again.ts";
 import { claimRun, type FixedPr, type RunPlaces, startLimits } from "./dispatch.ts";
@@ -68,8 +69,14 @@ async function fixedPr(
 ): Promise<FixedPr> {
   const view = await viewPr(gh, key.repo, pr);
   const ciPassed = review.adapter === "ci" && (await readCi(gh, key.repo, head)).state === "green";
-  const waits = isAgain(store, key) && view.state === "OPEN" && !ciPassed;
-  return { ...view, ciPassed, waits: waits ? await prWaits(store, gh, key, pr) : null };
+  const clash = review.adapter === CLASH && view.state === "OPEN" && view.headRefOid === head;
+  if (clash && !["CONFLICTING", "MERGEABLE"].includes(view.mergeable ?? "")) {
+    throw new Error(`GitHub is still working out whether PR #${pr} clashes`);
+  }
+  const unclashed = clash && view.mergeable === "MERGEABLE";
+  const waits = isAgain(store, key) && view.state === "OPEN" && !ciPassed && !unclashed;
+  const why = waits ? await prWaits(store, gh, key, pr) : null;
+  return { ...view, ciPassed, unclashed, waits: why };
 }
 
 /**

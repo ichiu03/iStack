@@ -8,6 +8,7 @@ import type { Gh } from "../gh.ts";
 import type { Tokens } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import type { ReviewResult } from "../review/result.ts";
+import type { PrClash } from "./clash-run.ts";
 import type { IsolationPlaces } from "./isolation.ts";
 
 /** The review a fix run answers (attempt.fix_pr): its PR, and what the reviewer found at `head`. */
@@ -16,6 +17,8 @@ export interface Fix {
   /** The PR's head the review judged, and the commit the run must start from. */
   head: string;
   review: ReviewResult;
+  /** What clashes as its run starts, for one that settles a clash (its adapter says so). */
+  clash?: PrClash;
 }
 
 /**

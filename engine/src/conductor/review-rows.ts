@@ -6,7 +6,7 @@
 // docs/architecture.md, "Reviewer".
 import type { DatabaseSync } from "node:sqlite";
 import type { CiFinished, TicketKey } from "../api.ts";
-import type { ReviewResult, Verdict } from "../review/result.ts";
+import { CLASH, type ReviewResult, type Verdict } from "../review/result.ts";
 
 /**
  * Migration 6: reviews and what holds them up, fix runs (`fix_pr`), and the issue body's text, as
@@ -160,15 +160,15 @@ export interface ReviewStore {
   staleReviews(key: ReviewKey, marked: boolean): void;
   /**
    * The ticket's runs whose PR got a `fix` verdict since it was last requeued or sent back for another
-   * review; but for its clashes, and verdicts on a commit that isn't iStack's (isOwnCommit).
+   * review; but for its clashes (`clashes`), and verdicts on a commit that isn't iStack's (isOwnCommit).
    */
   fixRounds(repo: string, number: number): number;
   /** Those runs, oldest first, each with the last such verdict on it. */
   fixesAskedOf(repo: string, number: number): { attempt: number; result: ReviewResult }[];
   /**
-   * The runs whose PR passed its review, and was then sent back all the same: what it clashes with came
-   * in as iStack brought its branch up to date since. One entry for each such verdict, since it was last
-   * requeued or sent back.
+   * The runs whose PR was sent back for what others merged, not for their work: it clashes with that
+   * (CLASH), or it passed its review and what it clashes with came in as iStack brought its branch up to
+   * date since. One entry for each such verdict, since it was last requeued or sent back.
    */
   clashes(repo: string, number: number): number[];
   /** Stops counting this head's review: its verdict no longer stands, nor is it a fix round. */
@@ -282,18 +282,18 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const stale = db.prepare(
     `UPDATE reviews SET stale = :stale WHERE ${ticket} AND head <> :head AND stale <> 1`,
   );
-  const passed = `EXISTS (SELECT 1 FROM reviews AS before WHERE before.repo = reviews.repo
+  const clashed = `(adapter = '${CLASH}' OR EXISTS (SELECT 1 FROM reviews AS before WHERE before.repo = reviews.repo
     AND before.number = reviews.number AND before.attempt = reviews.attempt AND before.counted = 1
-    AND before.verdict = 'ship' AND before.started_at < reviews.started_at)`;
+    AND before.verdict = 'ship' AND before.started_at < reviews.started_at))`;
   const asked = `FROM reviews WHERE ${ticket} AND verdict = 'fix' AND counted = 1
     AND EXISTS (SELECT 1 FROM own_commits AS own WHERE own.repo = reviews.repo
       AND own.number = reviews.number AND own.sha = reviews.head)`;
-  const fixes = db.prepare(`SELECT count(DISTINCT attempt) AS n ${asked} AND NOT ${passed}`);
+  const fixes = db.prepare(`SELECT count(DISTINCT attempt) AS n ${asked} AND NOT ${clashed}`);
   const askedOf = db.prepare(
-    `SELECT attempt, result, max(rowid) AS last ${asked} AND NOT ${passed} GROUP BY attempt
+    `SELECT attempt, result, max(rowid) AS last ${asked} AND NOT ${clashed} GROUP BY attempt
       ORDER BY attempt`,
   );
-  const clashes = db.prepare(`SELECT attempt ${asked} AND ${passed} ORDER BY rowid`);
+  const clashes = db.prepare(`SELECT attempt ${asked} AND ${clashed} ORDER BY rowid`);
   const key = ({ repo, number, head }: ReviewKey) => ({ repo, number, head });
   const owned = (review: NewReview) => ({
     ...key(review),

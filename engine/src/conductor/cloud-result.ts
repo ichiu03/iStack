@@ -43,6 +43,8 @@ export interface CloudRequest {
   minutes?: string;
   /** "yes" for a ticket's last look, which may change nothing (claude-worker.ts). */
   look?: string;
+  /** For work that settles a clash: the default branch's commit to merge in, which the job begins. */
+  merge?: string;
 }
 
 /** What a run hands back. */
@@ -57,7 +59,7 @@ export interface CloudResult {
   branch: string;
   /** The branch's commit; `base` when the agent committed nothing. */
   tip: string;
-  /** A git pack of what `tip` adds to `base`, in base64; empty when nothing. */
+  /** A git pack of what `tip` adds to `base`, and to `merge`, in base64; empty when nothing. */
   pack: string;
   /** The PR it asked for, as it wrote them; `body` is null when it asked for none. */
   title: string | null;
@@ -178,6 +180,7 @@ const REQUEST: Record<keyof CloudRequest, Check> = {
   brief: text(BRIEF_BYTES),
   minutes: optional(matches(/^\d{1,4}(?:\.\d{1,3})?$/)),
   look: optional(matches(/^yes$/)),
+  merge: optional(matches(COMMIT)),
 };
 
 const INPUTS: Record<keyof CloudInputs, Check> = {

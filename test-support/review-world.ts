@@ -72,10 +72,12 @@ interface Comment {
 
 const CONCLUSION = { green: "success", red: "failure", pending: null, cancelled: "cancelled" };
 
-/** GitHub, as far as a review looks: PR 107's state, CI per commit, its comments. */
+/** GitHub, as far as a review looks: one ticket's PR (107), its state, CI per commit, its comments. */
 export class ReviewGithub {
   readonly origin: string;
-  issue: RunIssue = issue(TICKET, DOCS_TICKET);
+  readonly number: number;
+  readonly branch: string;
+  issue: RunIssue;
   pr = { title: "Explain it", body: PR_BODY, state: "OPEN", mergeable: "MERGEABLE" };
   /** CI's result for a commit; `ci` for one not named. */
   ci: Ci = "green";
@@ -92,8 +94,11 @@ export class ReviewGithub {
   readonly #runs: Gh;
   #head = "";
 
-  constructor(origin: string, prsFile: string) {
+  constructor(origin: string, prsFile: string, ticket = TICKET) {
     this.origin = origin;
+    this.number = 100 + ticket; // fakeRunGh's
+    this.branch = BRANCH.replace(`/${TICKET}/`, `/${ticket}/`);
+    this.issue = issue(ticket, DOCS_TICKET);
     this.#runs = fakeRunGh(() => world(this.issue), prsFile);
   }
 
@@ -103,10 +108,10 @@ export class ReviewGithub {
 
   /** The PR branch's commit (the last one known once the branch is gone), also as its pull ref. */
   get head(): string {
-    const ref = `refs/heads/${BRANCH}`;
+    const ref = `refs/heads/${this.branch}`;
     const now = this.git("for-each-ref", "--format=%(objectname)", ref);
     if (now) this.#head = now;
-    this.git("update-ref", `refs/pull/${PR}/head`, this.#head);
+    this.git("update-ref", `refs/pull/${this.number}/head`, this.#head);
     return this.#head;
   }
 
@@ -131,14 +136,14 @@ export class ReviewGithub {
     };
     const [main, before] = [this.git("rev-parse", "refs/heads/main"), this.head];
     const theirs = Object.keys(files).length ? commit("main", "What someone merged", main) : main;
-    commit(BRANCH, "Merge branch 'main'", before, theirs);
+    commit(this.branch, "Merge branch 'main'", before, theirs);
     return this.head;
   }
 
   /** Merges the PR as the user does on GitHub: into main, its branch deleted. */
   merge(): void {
     this.git("update-ref", "refs/heads/main", this.head);
-    this.git("update-ref", "-d", `refs/heads/${BRANCH}`);
+    this.git("update-ref", "-d", `refs/heads/${this.branch}`);
     this.pr.state = "MERGED";
   }
 
@@ -163,7 +168,7 @@ export class ReviewGithub {
       return view;
     },
     "pr edit": async (args) => {
-      if (args[2] !== String(PR) || args[3] !== "--body-file" || args.length !== 7) {
+      if (args[2] !== String(this.number) || args[3] !== "--body-file" || args.length !== 7) {
         throw new Error(`unexpected pr edit: ${args.join(" ")}`);
       }
       this.pr.body = await readFile(args[4] as string, "utf8");
@@ -183,7 +188,7 @@ export class ReviewGithub {
     const [owner, name] = FAKE_REPO.split("/");
     const repository = { name, owner: { login: owner } };
     return {
-      ...{ number: PR, headRefOid: this.head, baseRefName: "main", ...this.pr },
+      ...{ number: this.number, headRefOid: this.head, baseRefName: "main", ...this.pr },
       baseRefOid: this.git("rev-parse", "refs/heads/main"),
       labels: this.labels.map(({ name }) => ({ name })),
       closingIssuesReferences: [...this.pr.body.matchAll(/Closes #(\d+)/g)].map(([, n]) => ({
@@ -222,8 +227,12 @@ export class ReviewGithub {
       found.body = body;
       return JSON.stringify(found);
     }
-    if (!args.includes("POST") || path !== `issues/${PR}/comments`) return null;
-    const made = { id: 500 + this.comments.length, body, user: { login: FAKE_LOGIN } };
+    if (!args.includes("POST") || path !== `issues/${this.number}/comments`) return null;
+    const made = {
+      id: 1000 * this.number + this.comments.length,
+      body,
+      user: { login: FAKE_LOGIN },
+    };
     this.comments.push(made);
     return JSON.stringify(made);
   }
@@ -243,9 +252,9 @@ export class ReviewGithub {
       };
     }
     const lists: Record<string, () => unknown[]> = {
-      [`issues/${PR}/comments`]: () => [this.#proofComment(), ...this.comments],
-      [`pulls/${PR}/files`]: () => this.#changed(),
-      [`issues/${PR}/events`]: () =>
+      [`issues/${this.number}/comments`]: () => [this.#proofComment(), ...this.comments],
+      [`pulls/${this.number}/files`]: () => this.#changed(),
+      [`issues/${this.number}/events`]: () =>
         this.labels.map(({ name, by }) => ({
           ...{ event: "labeled", label: { name }, actor: { type: by } },
           created_at: "2026-12-18T00:00:00Z",

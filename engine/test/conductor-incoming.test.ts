@@ -1,6 +1,8 @@
 // What no run's work may bring to GitHub, whichever machine it was done on (checkIncoming in
 // engine/src/conductor/isolation.ts): a change to what GitHub runs, and secrets where the scan used
 // to miss them.
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   commitFiles,
@@ -9,6 +11,7 @@ import {
   type RunClone,
   runClone,
 } from "../../test-support/run-clone.ts";
+import { bringBase, checkSettled, prClash } from "../src/conductor/clash-run.ts";
 import { checkPaths } from "../src/conductor/commit-paths.ts";
 import { checkIncoming, harvest } from "../src/conductor/isolation.ts";
 import { findSecret } from "../src/conductor/secrets.ts";
@@ -111,6 +114,94 @@ describe("a run's commits, on the user's Mac too", () => {
     },
     GIT_HEAVY,
   );
+});
+
+describe("the work of a run that settles a clash", { timeout: GIT_HEAVY }, () => {
+  const SECRET = "secret-from-main.md";
+  let run: RunClone;
+  let newest: string;
+  const git = (...args: string[]) => gitIn(run.clone.dir, ...args);
+  beforeEach(async () => {
+    run = await runClone("owner/repo", "istack/7/claude-code/1");
+    // Merged on GitHub since: another line for the same file, and what the run itself mustn't bring.
+    newest = await commitFiles(run.machine, [
+      ["a.md", "theirs\n"],
+      [".github/workflows/x.yml", "on: push\n"],
+      [SECRET, `${github}\n`],
+    ]);
+    gitIn(run.machine, "push", "-q", "origin", "HEAD:main");
+    gitIn(run.clone.mirror, "fetch", "-q", run.origin, "+refs/heads/main:refs/heads/main");
+    await commitFiles(run.clone.dir, [["a.md", "ours\n"]]);
+    await bringBase(run.clone, newest, process.env);
+  });
+  afterEach(() => run.close());
+
+  /** Ends the merge of `commit` with these files. */
+  async function settled(commit: string, files: [string, string][] = [["a.md", "both\n"]]) {
+    try {
+      git("merge", "-q", "--no-ff", "--no-commit", commit);
+    } catch {} // they clash
+    for (const [name, text] of files) await writeFile(join(run.clone.dir, name), text);
+    git("add", "-A");
+    git("commit", "-qm", "Merge the newest base");
+  }
+  async function checked() {
+    const tip = await harvest(run.clone, run.attempt, process.env);
+    await checkIncoming(run.clone, tip, process.env);
+    await checkSettled(run.clone, tip, process.env);
+  }
+
+  it("names the files that clash and what changed them", async () => {
+    const tip = await harvest(run.clone, run.attempt, process.env);
+    const to = { branch: "main", commit: newest };
+    expect(await prClash(run.clone.mirror, tip, to, process.env)).toEqual({
+      ...to,
+      files: [{ file: "a.md", by: [expect.stringMatching(/^commit \w+ \(Change a\.md\)$/)] }],
+    });
+  });
+
+  it("may hold one merge of the newest base, whose own files aren't the run's", async () => {
+    await settled(newest);
+    await expect(checked()).resolves.toBeUndefined();
+  });
+
+  it.each([
+    [
+      "what GitHub runs, changed in the merge",
+      ".github/workflows/x.yml",
+      "on: pull_request\n",
+      "it changes .github/",
+    ],
+    ["a secret written in the merge", "a.md", `${claude}\n`, "in a.md"],
+    [
+      "a clash left as it was",
+      "a.md",
+      null,
+      "it didn't settle the clash: a.md still holds both sides",
+    ],
+  ])("is refused with %s", async (_name, file, text, why) => {
+    const other: [string, string][] = file === "a.md" ? [] : [["a.md", "both\n"]];
+    await settled(newest, text === null ? [] : [...other, [file, text]]);
+    await expect(checked()).rejects.toThrow(why);
+  });
+
+  it("is refused with a merge of anything else, or a second one", async () => {
+    const from = git("rev-parse", "HEAD");
+    await settled(`${newest}~1`);
+    await expect(checked()).rejects.toThrow("its branch has a merge");
+    git("reset", "-q", "--hard", from);
+    await settled(newest);
+    git("switch", "-qc", "side", from);
+    const side = await commitFiles(run.clone.dir, [["side.md", "one\n"]]);
+    git("switch", "-q", "-");
+    await settled(side, []);
+    await expect(checked()).rejects.toThrow("its branch has a merge");
+  });
+
+  it("is refused without the newest base, however it looks", async () => {
+    await commitFiles(run.clone.dir, [["a.md", "both\n"]]);
+    await expect(checked()).rejects.toThrow("the newest changes aren't in its work");
+  });
 });
 
 describe("the count of paths a commit changes", () => {

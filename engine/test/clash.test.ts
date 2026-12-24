@@ -1,0 +1,160 @@
+// A finished PR that clashes with what has merged since is settled by its own agent, in the same PR: as
+// one of its tries, one ticket at a time, and never with a rewritten branch. One that is only behind
+// starts no run, and one the user has commits on waits for them.
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  type ClashWorld,
+  clashWorld,
+  GOES_ON,
+  HALF,
+  LEAVES_IT,
+  SETTLES,
+  SHARED,
+} from "../../test-support/clash-world.ts";
+
+let w: ClashWorld;
+afterEach(() => w?.close());
+
+const CLASHES = /clashes with what has merged since: 1 file/;
+/** The commits a branch had are all still there: nothing was rebased or forced. */
+const holds = (ticket: number, commit: string, of = "main") =>
+  w.github.of(ticket).git("merge-base", commit, of) === commit;
+
+/** Ticket 7's PR finished, and then someone else's change of the same line merged. */
+async function clashing(acts: Record<string, string>) {
+  w = await clashWorld(acts, [7]);
+  await w.finish(7);
+  await w.reviews.poll();
+  await w.reviews.idle();
+  expect(w.seen).toHaveLength(1);
+  await w.push(SHARED, "one\ntwo of someone\nthree\n", "Say it better (#55)");
+  return w.github.of(7).head;
+}
+
+describe("a finished PR that clashes with what merged since", { timeout: 60_000 }, () => {
+  it("is settled by its agent in the same PR, checked and reviewed again, and merges", async () => {
+    const before = await clashing({ "7/2": SETTLES });
+    await w.look();
+    expect(w.state(7)).toBe("approved");
+    expect((await w.shown(7))?.again?.why).toMatch(CLASHES);
+    await w.look();
+    expect(w.runs(7)).toEqual([
+      ["pr", null],
+      ["pr", 107],
+    ]);
+    const [first, second] = w.attempts(7);
+    expect(second).toMatchObject({
+      agent: first?.agent,
+      model: first?.model,
+      branch: first?.branch,
+    });
+    expect(w.tries(7)).toBe(0); // others' merge is no failure of its work
+    expect(w.seen.map(({ pr }) => pr.head)).toEqual([before, w.github.of(7).head]);
+    await w.look();
+    expect(w.state(7)).toBe("merged");
+    expect(w.onMain(SHARED)).toBe("one\ntwo of 7\ntwo of someone\nthree");
+    expect(holds(7, before)).toBe(true);
+    const brief = w.brief(7, 2) ?? "";
+    expect(brief).toMatch(/> shared\.md\n> Changed on main by PR #55\./);
+    expect(brief).toMatch(/pull request, #107/);
+  });
+
+  it("goes on with what a try that didn't hand it in had settled", async () => {
+    await clashing({ "7/2": HALF, "7/3": GOES_ON });
+    await w.looks(4);
+    expect(w.runs(7)).toEqual([
+      ["pr", null],
+      ["failed", 107],
+      ["pr", 107],
+    ]);
+    expect(w.tries(7)).toBe(1); // a run that came to nothing is one of its two
+    expect(w.state(7)).toBe("merged");
+    expect(w.onMain(SHARED)).toBe("one\ntwo of 7\ntwo of someone\nthree");
+    expect(w.brief(7, 3)).toContain("`git diff newest-base...saved-work`");
+  });
+
+  it("comes to the user after its agent couldn't settle it twice", async () => {
+    const before = await clashing({ "7/2": LEAVES_IT, "7/3": LEAVES_IT });
+    await w.looks(6);
+    expect(w.runs(7)).toEqual([
+      ["pr", null],
+      ["failed", 107],
+      ["failed", 107],
+      ["looked", 107],
+    ]);
+    expect(w.state(7)).toBe("needs_user");
+    expect((await w.shown(7))?.last_look?.tries).toEqual(
+      Array(2).fill(
+        expect.stringMatching(/^It didn't settle what clashes with the changes merged since\./),
+      ),
+    );
+    expect(w.github.of(7).head).toBe(before); // nothing half settled is on GitHub
+  });
+
+  it("waits for the user when it holds commits of their own", async () => {
+    await clashing({ "7/2": SETTLES });
+    await w.push("mine.md", "the user's own\n", "Mine", w.github.of(7).branch);
+    await w.looks(3);
+    expect(w.runs(7)).toEqual([["pr", null]]);
+    const { state, yes_again } = (await w.shown(7)) ?? {};
+    expect([state, yes_again]).toEqual([
+      "awaiting_approval",
+      expect.stringMatching(/holds commits iStack didn't put there/),
+    ]);
+    expect(w.tries(7)).toBe(0);
+  });
+
+  it("goes back to review with no run when the clash is gone before one starts", async () => {
+    await clashing({ "7/2": SETTLES });
+    await w.look();
+    expect(w.state(7)).toBe("approved");
+    await w.push(SHARED, "one\ntwo\nthree\n", "Take it back");
+    await w.looks(2);
+    expect(w.runs(7)).toHaveLength(1);
+    expect(w.state(7)).toBe("merged");
+  });
+});
+
+describe("PRs that would redo each other's work", { timeout: 60_000 }, () => {
+  it("are settled one at a time, the oldest first, once the one before has merged", async () => {
+    w = await clashWorld({ "7/2": SETTLES, "8/2": SETTLES });
+    await w.finish(7, 8);
+    await w.push(SHARED, "one\ntwo of someone\nthree\n", "Say it better (#55)");
+    const going: number[] = [];
+    const said = new Set<string | null>();
+    for (let i = 0; i < 12 && w.state(8) !== "merged"; i++) {
+      await w.look();
+      const now = [7, 8].filter((one) => ["approved", "running"].includes(w.state(one) ?? ""));
+      expect(now.length).toBeLessThan(2);
+      if (w.state(8) === "approved") expect(w.state(7)).toBe("merged");
+      going.push(...now);
+      said.add(w.waits(8));
+    }
+    expect([w.state(7), w.state(8)]).toEqual(["merged", "merged"]);
+    expect([w.runs(7), w.runs(8)]).toEqual([
+      [
+        ["pr", null],
+        ["pr", 107],
+      ],
+      [
+        ["pr", null],
+        ["pr", 108],
+      ],
+    ]);
+    expect([...said].join("\n")).toMatch(/PR #107 \(ticket #7\) was opened first/);
+    expect(w.onMain(SHARED).split("\n").sort()).toEqual(
+      ["one", "three", "two of 7", "two of 8", "two of someone"].sort(),
+    );
+    expect(w.brief(8, 2)).toMatch(/Changed on main by PR #107 and PR #55\./);
+  });
+
+  it("doesn't start a run for one that is only behind", async () => {
+    const elsewhere = `echo eight > eight.md\n${LEAVES_IT}`;
+    w = await clashWorld({ "7/2": SETTLES, "8/1": elsewhere });
+    await w.finish(7, 8);
+    await w.push(SHARED, "one\ntwo of someone\nthree\n", "Say it better (#55)");
+    await w.looks(4);
+    expect([w.runs(7).length, w.runs(8)]).toEqual([2, [["pr", null]]]);
+    expect([w.state(7), w.state(8)]).toEqual(["merged", "merged"]);
+  });
+});

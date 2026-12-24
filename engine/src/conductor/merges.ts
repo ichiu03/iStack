@@ -89,18 +89,21 @@ function shipReview(store: TicketStore, { repo, number }: TicketKey, pr: number)
   return ships ? last : null;
 }
 
+/** Why a PR that clashes with what has merged since isn't merged: its agent settles that (Reviews). */
+export const CLASHES = "it has conflicts with the branch it goes into";
+
 /** GitHub's word on whether it would merge, for each answer but yes (`CLEAN`, `HAS_HOOKS`). */
 const BLOCKED: Record<string, string> = {
   BEHIND: "its branch is behind the one it goes into, and GitHub wants it up to date",
   BLOCKED: "GitHub's rules for the branch aren't met: a required check or approval is missing",
-  DIRTY: "it has conflicts with the branch it goes into",
+  DIRTY: CLASHES,
   UNSTABLE: "a check on it failed or is still running",
 };
 export const WORKING_IT_OUT = "GitHub is still working out whether it can merge";
 
 /** Why GitHub wouldn't merge it now, or null. */
 function blocked({ mergeable, mergeStateStatus }: MergeView): string | null {
-  if (mergeable === "CONFLICTING") return BLOCKED.DIRTY ?? null;
+  if (mergeable === "CONFLICTING") return CLASHES;
   const open = mergeStateStatus === "CLEAN" || mergeStateStatus === "HAS_HOOKS";
   if (mergeable === "MERGEABLE" && open) return null;
   return BLOCKED[mergeStateStatus] ?? WORKING_IT_OUT;
@@ -153,7 +156,7 @@ const first = (reasons: ([boolean, string] | string | null)[]) =>
 /** Whether GitHub says a PR can't be merged as it stands, and why. */
 const conflicts = ({ mergeable }: MergeView): [boolean, string] => [
   mergeable === "CONFLICTING",
-  BLOCKED.DIRTY as string,
+  CLASHES,
 ];
 
 /**

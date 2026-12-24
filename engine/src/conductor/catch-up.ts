@@ -30,6 +30,7 @@ import {
 import type { Gh } from "../gh.ts";
 import { readCostKinds } from "../registry.ts";
 import { BLOCK, plain } from "../review/plain.ts";
+import { CLASH } from "../review/result.ts";
 import { prOf } from "./approval.ts";
 import { clockTime, plainNames, readBoard } from "./board.ts";
 import {
@@ -54,6 +55,7 @@ import { firstSentences, lastWords } from "./last-words.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
+  CLASHES,
   type Readiness,
   readiness,
   SETTLE_MS,
@@ -452,7 +454,18 @@ function flags(reading: Reading, ticket: BoardTicket) {
 
 const ONLY_YOU = "Only you can add the tests-approved label.";
 
-/** A ticket whose PR is finished: for the user to check or to label, or to try as iStack merges it. */
+const SETTLES =
+  "It clashes with what has merged since: its agent settles that next, in the same PR";
+
+/** What iStack does about a finished PR that clashes with what has merged since, while reviews are on. */
+function settling(reading: Reading, ticket: BoardTicket): string | null {
+  const why = reading.live.get(ticket.number)?.why ?? mergeRow(reading, ticket)?.why;
+  if (reading.board.reviews.state !== "on" || why !== CLASHES) return null;
+  const wait = ticket.run?.review_wait;
+  return wait ? `${SETTLES}. Waiting: ${told(wait, reading.input)}.` : `${SETTLES}.`;
+}
+
+/** A ticket whose PR is finished: for the user to check or to label, or to try as iStack goes on with it. */
 function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpReady {
   const now = reading.live.get(ticket.number);
   const { notes, label } = flags(reading, ticket);
@@ -460,6 +473,8 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
   const passed = whyCheck(reading, ticket, now);
   const risk = riskNow(ticket, now);
   const one_way = now?.one_way ?? keptOneWay(reading, ticket);
+  const settles = settling(reading, ticket);
+  if (settles) return { ...about(reading.store, ticket), risk, why: passed, next: settles };
   if (onIt(reading, not_merged)) {
     const next = `${not_merged}${afterThat(not_merged, label, risk, one_way)}`;
     return { ...about(reading.store, ticket), risk, why: passed, next };
@@ -668,7 +683,9 @@ function setbacks(reading: Reading) {
   }
   for (const { number, at, result } of store.sentBack(board.repo, since, until)) {
     if (at < (all.get(number)?.at ?? "")) continue;
-    const found = result.adapter === "ci" ? "" : quoted(result.summary, input, NOBODY);
+    const found = ["ci", CLASH].includes(result.adapter)
+      ? ""
+      : quoted(result.summary, input, NOBODY);
     const why = sentence(fixesAsked(result));
     all.set(number, { list: "sent_back", at, why, said: null, reviewer_said: found || null });
   }
@@ -887,11 +904,11 @@ const stands = ({ tickets }: Board): string =>
       .map(({ number, category, run }) => [number, category, run?.merge_wait ?? null]),
   );
 
-/** What a report has the user do, and iStack merge, to compare two by. */
+/** What a report has the user do, and iStack merge or first settle, to compare two by. */
 const asks = ({ waiting, ready }: CatchUp): string =>
   JSON.stringify([
     waiting.map((one) => [one.number, one.for, one.recommended]),
-    ready.map(({ number }) => number),
+    ready.map(({ number, next }) => [number, next.startsWith(SETTLES)]),
   ]);
 
 /** Whether the unread report still says what `made`, a new one, does: then it stands. */

@@ -5,7 +5,14 @@
 // docs/architecture.md, "Starts".
 import { errorWords } from "../gh-words.ts";
 import { plain } from "../review/plain.ts";
-import { type Limit, limitReached, misfit, moneyWords, startLimits } from "./dispatch.ts";
+import {
+  type Limit,
+  limitReached,
+  misfit,
+  moneyWords,
+  startLimits,
+  waitsItsTurn,
+} from "./dispatch.ts";
 import { launch, type Workers } from "./launch.ts";
 import { routingInput } from "./route.ts";
 import type { QueuedStart, StartWait } from "./start-rows.ts";
@@ -216,6 +223,11 @@ export class Starts {
     if (waits) {
       if (waits.stuck || askDue(store, ticket, runner.now())) return false;
       this.#waits(store, start, { wait: "ticket", why: waits.why });
+      return true;
+    }
+    const turn = waitsItsTurn(store, ticket);
+    if (turn) {
+      this.#waits(store, start, { wait: "ticket", why: turn });
       return true;
     }
     const limit = limitReached(store, ticket, { limits, cloud }, runner.now());

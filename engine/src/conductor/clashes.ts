@@ -1,10 +1,12 @@
 // Clashes between iStack's own open PRs, by the files each really changed: of two that changed the
 // same file, the one opened later waits for the first, and is then checked again with its changes.
 // See docs/architecture.md, "Merging by itself".
-import type { TicketKey } from "../api.ts";
+import type { TicketKey, TicketState } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
+import { viewPr } from "../review/gather.ts";
 import { plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
+import { listed } from "./okayed-tests.ts";
 import { type ChangedFile, MOST_FILES, pathsOf } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
@@ -74,16 +76,60 @@ export async function clashOf(
   earlier: Earlier[],
   filesOf: (pr: number) => Promise<ChangedFile[]>,
 ): Promise<Clash> {
+  const waits = await waitsForEarlier(gh, { repo, files }, earlier, filesOf);
+  return { waits, recheck: waits ? null : await behind(gh, { repo, files, head, base }) };
+}
+
+/** Which of the PRs opened before one is open and changes the same files, in plain words; null for none. */
+async function waitsForEarlier(
+  gh: Gh,
+  { repo, files }: Pick<Mine, "repo" | "files">,
+  earlier: Earlier[],
+  filesOf: (pr: number) => Promise<ChangedFile[]>,
+): Promise<string | null> {
   for (const { pr, number } of earlier) {
     const view = await forRepo(gh, repo)(["pr", "view", String(pr), "--json", "state"]);
     const { state } = JSON.parse(view) as { state: string };
     if (state === "MERGED" || state === "CLOSED") continue;
     const what = common(files, await filesOf(pr), MOST_FILES);
     if (what === null) continue;
-    const waits = `PR #${pr} (ticket #${number}) was opened first and changes ${what}, ${FIRST}`;
-    return { waits, recheck: null };
+    return `PR #${pr} (ticket #${number}) was opened first and changes ${what}, ${FIRST}`;
   }
-  return { waits: null, recheck: await behind(gh, { repo, files, head, base }) };
+  return null;
+}
+
+/** Where iStack still works on a ticket's PR by itself, so that it won't hold others up for long. */
+const GOING: readonly TicketState[] = ["in_review", "approved", "running"];
+
+/**
+ * Why the clash of a ticket's PR isn't settled yet, in plain words; null when it is its turn. The oldest
+ * PR goes first: while iStack works on one opened before that clashes too, or changes the same files,
+ * settling this one could have to be done again.
+ */
+export async function clashWaits(
+  store: TicketStore,
+  gh: Gh,
+  ticket: TicketKey,
+  pr: number,
+): Promise<string | null> {
+  const { repo } = ticket;
+  const going = (one: Earlier) => {
+    const state = store.ticket(repo, one.number)?.state;
+    return state !== undefined && GOING.includes(state);
+  };
+  const earlier = earlierThan(store, ticket, pr).filter(going);
+  for (const one of earlier) {
+    const { state, mergeable } = await viewPr(gh, repo, one.pr);
+    if (state !== "OPEN" || mergeable === "MERGEABLE") continue;
+    const what =
+      mergeable === "CONFLICTING"
+        ? "clashes too"
+        : "GitHub is still working out whether it clashes";
+    return `PR #${one.pr} (ticket #${one.number}) was opened first and ${what}, so it waits for that one`;
+  }
+  if (!earlier.length) return null;
+  const filesOf = (of: number) => listed<ChangedFile>(gh, `repos/${repo}/pulls/${of}/files`);
+  return waitsForEarlier(gh, { repo, files: await filesOf(pr) }, earlier, filesOf);
 }
 
 /** Why a PR's checks don't count for its base as it is now: that gained changes to the same files. */

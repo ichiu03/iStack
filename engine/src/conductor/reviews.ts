@@ -14,16 +14,20 @@ import {
   readRunLimits,
   reviewBudget,
 } from "../registry.ts";
-import { markStale, postReview } from "../review/comment.ts";
+import { markStale, postReview, renderReview } from "../review/comment.ts";
 import { doneCheck } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
-import type { ReviewResult } from "../review/result.ts";
+import { CLASH, type ReviewResult } from "../review/result.ts";
 import { readNames } from "../settings.ts";
+import { clashResult, prClash, settledFirst } from "./clash-run.ts";
+import { clashWaits } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
+import { toolEnv } from "./claude-worker.ts";
 import { startLimits } from "./dispatch.ts";
+import { defaultTip, freshMirror } from "./isolation.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { noteUpdate, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
@@ -37,6 +41,7 @@ import {
   applyVerdict,
   type ClaimTerms,
   claimReview,
+  keepClash,
   toReview,
   type VerdictContext,
 } from "./verdict.ts";
@@ -323,7 +328,8 @@ export class Reviews {
   }
 
   /** One ticket: what its PR is now, then whatever that makes due. */
-  async #look({ ticket, attempt, pr: number }: Watched): Promise<void> {
+  async #look(watched: Watched): Promise<void> {
+    const { ticket, pr: number } = watched;
     const { repo } = ticket;
     const pr = await viewPr(this.#gh, repo, number);
     const head = pr.headRefOid;
@@ -339,9 +345,16 @@ export class Reviews {
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);
     if (running) return;
     await this.#noteCi(ticket, number, head);
-    const stands = last?.head === head && !last.stale && !this.#otherBase(last, pr);
-    if (stands) return this.#judgedAlready(ticket, last);
-    await this.#begin({ ticket, attempt, pr: number }, pr);
+    await this.#inReview(watched, last, pr);
+  }
+
+  /** A PR in review that nothing reviews now: acts on what was said of its head, or has it reviewed. */
+  async #inReview(watched: Watched, last: Review | undefined, pr: PrView): Promise<void> {
+    const stands = last?.head === pr.headRefOid && !last.stale && !this.#otherBase(last, pr);
+    const moves = stands && last.verdict !== "ship"; // its verdict has the ticket's next step already
+    if (!moves && (await this.#clashed(watched, pr))) return;
+    if (stands) return this.#judgedAlready(watched.ticket, last);
+    await this.#begin(watched, pr);
   }
 
   /**
@@ -377,14 +390,14 @@ export class Reviews {
 
   /**
    * A ticket waiting on a fix goes back to review once its PR has commits the review never saw, or
-   * once CI, whose failure asked for the fix, passes on the same commit; then it wasn't a round.
+   * once what asked for the fix is gone on the same commit: CI's failure, or a clash; then it wasn't a
+   * round.
    */
   async #fixWaiting(ticket: RoutedTicket, last: Review | undefined, pr: PrView): Promise<void> {
     const { repo, number } = ticket;
     const head = pr.headRefOid;
     const same = last?.head === head;
-    if (same && last.result?.adapter !== "ci") return;
-    if (same && (await readCi(this.#gh, repo, head)).state !== "green") return;
+    if (same && !(await this.#gone(repo, last, pr))) return;
     this.#withStore((store) =>
       store.transaction(() => {
         if (!store.pendingFix(repo, number)) return;
@@ -394,6 +407,66 @@ export class Reviews {
         toReview(store, ticket, this.#now());
       }),
     );
+  }
+
+  /** Whether a fix that no reviewer asked for has nothing to fix any more: CI passes, or nothing clashes. */
+  async #gone(repo: string, { result, head }: Review, { mergeable }: PrView): Promise<boolean> {
+    if (result?.adapter === CLASH) return mergeable === "MERGEABLE";
+    return result?.adapter === "ci" && (await readCi(this.#gh, repo, head)).state === "green";
+  }
+
+  /**
+   * While reviews are on, takes a PR that clashes with what has merged since as one to fix, whatever was
+   * said of its commit before: CI doesn't run on it, and it can't merge. No reviewer is asked. Throws why
+   * when it waits its turn. False when it doesn't clash, as when it is only behind.
+   */
+  async #clashed(watched: Watched, pr: PrView): Promise<boolean> {
+    if (pr.mergeable !== "CONFLICTING" || !(await this.#enabled())) return false;
+    const { ticket } = watched;
+    const { repo } = ticket;
+    const { isolation, env } = this.#deps.runner.deps;
+    const { mirror, branch } = await freshMirror(isolation, repo, toolEnv(env));
+    if (branch !== pr.baseRefName) return false;
+    const commit = await defaultTip({ mirror, defaultBranch: branch }, toolEnv(env));
+    const clash = await prClash(mirror, pr.headRefOid, { branch, commit }, toolEnv(env));
+    if (!clash.files.length) return false; // GitHub hasn't caught up
+    const waits =
+      this.#withStore((store) => settledFirst(store, ticket)) ?? (await this.#clashWaits(watched));
+    if (waits) throw new Error(waits);
+    await this.#noteUpdate(ticket, pr.headRefOid);
+    if (await this.#secret(watched)) return true;
+    const review = await this.#newReview(watched, pr, CLASH);
+    const result = clashResult(pr.headRefOid, clash);
+    const files = new Set(clash.files.map(({ file }) => file));
+    const comment = renderReview(result, repo, null, files);
+    const context = { ...(await this.#verdictContext()), held: await this.#held(review, result) };
+    if (!(await this.#enabled())) return true; // as before a review: the user may have switched them off
+    const end = { result, comment, usd: 0, ended_at: this.#now().toISOString() };
+    const first = this.#withStore((store) => keepClash(store, review, end, context));
+    if (first) throw new Error(first);
+    await this.#post({ ...review, comment });
+    return true;
+  }
+
+  async #clashWaits({ ticket, pr }: Watched): Promise<string | null> {
+    const store = openStore(this.#deps.runner.deps.storeFile);
+    try {
+      return await clashWaits(store, this.#gh, ticket, pr);
+    } finally {
+      store.close();
+    }
+  }
+
+  /** The review of a PR's head as this engine claims it. */
+  async #newReview({ ticket, attempt, pr }: Watched, view: PrView, adapter: string) {
+    const { repo, number } = ticket;
+    const owner = await this.#deps.runner.owner();
+    const review: NewReview = {
+      ...{ repo, number, head: view.headRefOid, attempt: attempt.attempt, pr },
+      ...{ base: view.baseRefName, adapter, owner_pid: owner.pid, owner_started: owner.started },
+      started_at: this.#now().toISOString(),
+    };
+    return review;
   }
 
   /** This head has its verdict: `ship` gets its done check, any other still has to move the ticket. */
@@ -512,7 +585,7 @@ export class Reviews {
    * will need can't be read: nothing is spent on a review the engine couldn't act on.
    */
   async #begin(watched: Watched, pr: PrView): Promise<void> {
-    const { repo, number, size } = watched.ticket;
+    const { repo, size } = watched.ticket;
     const { registryFile } = this.#deps.runner.deps;
     const settings = await readReviewSettings(registryFile);
     if (!settings.enabled) return;
@@ -522,17 +595,11 @@ export class Reviews {
     const asked = green ? this.#toAsk(settings.adapter) : { reviewer: NONE, trial: false };
     if (!asked || this.#running.size >= settings.concurrency) return;
     await this.#noteUpdate(watched.ticket, pr.headRefOid);
-    const [owner, context, { names }] = await Promise.all([
-      this.#deps.runner.owner(),
+    const [review, context, { names }] = await Promise.all([
+      this.#newReview(watched, pr, settings.adapter),
       this.#verdictContext(),
       readNames(this.#deps.runner.deps.settingsFile),
     ]);
-    const review: NewReview = {
-      ...{ repo, number, head: pr.headRefOid, attempt: watched.attempt.attempt, pr: watched.pr },
-      base: pr.baseRefName,
-      ...{ adapter: settings.adapter, owner_pid: owner.pid, owner_started: owner.started },
-      started_at: this.#now().toISOString(),
-    };
     this.#checkLater(review);
     if (await this.#secret(watched)) return;
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
