@@ -1990,8 +1990,8 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   address, nor the keychain, the clipboard, the microphone or the camera; and it can't open apps,
   send Apple events, change settings, or signal or look into other programs. Nor does it get another
   program's environment, where a login may be (`OTHERS_ENV`, in grading's profile too): not from the kernel
-  (`KERN_PROCARGS2`, which `process-info*` doesn't cover), its memory (task ports), `launchctl`, or what one
-  that crashed left (`/cores`, `/Library/Logs`). `ps` is setuid, so it can't start there.
+  (`KERN_PROCARGS2`, which it answers when either `process-info*` or `sysctl-read` allows it, so both are
+  denied), its memory (task ports), `launchctl`, or what one that crashed left (`/cores`, `/Library/Logs`). `ps` is setuid, so it can't start there.
   - What it still can: use the network, other programs' ports on this Mac included, and read
     programs and files kept outside the home folder. So a program that listens for a debugger on this Mac
     can be asked for its environment there, and launchd, by a program that speaks to it without `launchctl`,

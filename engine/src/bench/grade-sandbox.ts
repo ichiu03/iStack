@@ -131,7 +131,6 @@ export function profile(places: GradePlaces, proxyPort: number | null): string {
     "(allow process-fork)",
     `(allow process-exec* ${runnable.join(" ")})`,
     "(allow signal (target same-sandbox))",
-    "(allow process-info* (target same-sandbox))",
     "(allow sysctl-read)",
     "(allow syscall-unix syscall-mig)",
     "(allow ipc-posix-shm-read* ipc-posix-sem)",

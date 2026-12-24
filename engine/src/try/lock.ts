@@ -104,11 +104,14 @@ export interface LockPlaces {
 }
 
 /**
- * What else hands over other programs' environments, and with them any login they were given: the kernel's
- * list of each one's words and environment (KERN_PROCARGS and KERN_PROCARGS2, which `process-info*` doesn't
- * cover), launchd's account of the programs it started, and what is left of one that crashed.
+ * What hands over other programs' environments, and with them any login they were given: the kernel's list
+ * of each one's words and environment (KERN_PROCARGS and KERN_PROCARGS2), launchd's account of the programs
+ * it started, and what is left of one that crashed. The kernel answers when either `process-info*` or
+ * `sysctl-read` allows it, so those two belong together: neither closes it alone.
  */
 export const OTHERS_ENV = [
+  "(deny process-info*)",
+  "(allow process-info* (target same-sandbox))",
   '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
   '(deny process-exec* file-read* (literal "/bin/launchctl"))',
   '(deny file-read* (subpath "/cores") (subpath "/Library/Logs") (subpath "/private/var/log"))',
@@ -180,8 +183,6 @@ export function lockProfile(places: LockPlaces): string {
     "(deny mach-priv-task-port mach-task-read mach-task-inspect)", // another program's memory
     "(deny signal)",
     "(allow signal (target same-sandbox))",
-    "(deny process-info*)",
-    "(allow process-info* (target same-sandbox))",
     ...OTHERS_ENV,
   ]
     .filter(Boolean)

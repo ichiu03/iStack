@@ -54,13 +54,15 @@ describe("what the code is kept from, in words", () => {
   it("hands over no other program's environment, nor does grading's sandbox", () => {
     const places = { env: { HOME: "/elsewhere/home" }, own: ["/copy"] };
     const graded = gradeProfile({ dir: "/copy", homes: ["/elsewhere/home"] }, null);
-    expect(OTHERS_ENV[0]).toBe('(deny sysctl-read (sysctl-name-prefix "kern.procargs"))');
+    const own = "(allow process-info* (target same-sandbox))";
+    const kernel = '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))';
+    expect(OTHERS_ENV.slice(0, 3)).toEqual(["(deny process-info*)", own, kernel]);
     for (const profile of [lockProfile(places), lockProfile({ ...places, local: true }), graded]) {
       const lines = profile.split("\n");
       expect(lines).toEqual(expect.arrayContaining(OTHERS_ENV));
       // The last word on it: a later rule wins over an earlier one.
-      const after = lines.slice(lines.indexOf(OTHERS_ENV[0] ?? ""));
-      expect(after.filter((line) => line.startsWith("(allow"))).toEqual([]);
+      const after = lines.slice(lines.lastIndexOf("(deny process-info*)"));
+      expect(after.filter((line) => line.startsWith("(allow"))).toEqual([own]);
     }
   });
 
