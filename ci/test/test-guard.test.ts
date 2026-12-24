@@ -45,11 +45,7 @@ describe("protectedChanges", () => {
       ["e2e/app.spec.ts"],
     ],
     ["type-changed", z(["T", "e2e/fixtures/data.json"]), ["e2e/fixtures/data.json"]],
-    [
-      "added",
-      z(["A", "engine/test/new.test.ts"], ["A", "e2e/new.spec.ts"], ["A", "REVIEW.md"]),
-      [],
-    ],
+    ["added", z(["A", "engine/test/new.test.ts"], ["A", "e2e/new.spec.ts"]), []],
     [
       "file renamed into the workflows folder",
       z(["R100", "docs/notes.yml", ".github/workflows/notes.yml"]),
@@ -66,13 +62,13 @@ describe("protectedChanges", () => {
         ["M", "foo-e2e/x.ts"],
         ["M", "contest/x.ts"],
         ["M", "scripts/mytest-x.sh"],
-        ["M", ".claude/skills/alfred/test-x.sh.bak"],
+        ["M", "scripts/test-x.sh.bak"],
         ["M", "app/package.json"],
         ["M", "docs/tsconfig-notes.md"],
         ["M", "docs/ci/notes.md"],
         ["A", ".gitignore.bak"],
         ["A", "docs/.node-version"],
-        ["A", ".claude/settings.jsonx"],
+        ["A", "docs/.claude.md"],
         ["A", "docs/biome.json.md"],
       ),
       [],
@@ -441,8 +437,9 @@ describe("the guard on a real repo", { timeout: 30_000 }, () => {
     return work("rev-parse", "HEAD");
   };
   /** Commits on the PR branch and pushes it, with no event (as for a closed PR). */
-  const commit = async (files: Record<string, string | null>) => {
-    world.head = await save(files);
+  const commit = async (files: Record<string, string | null>) => publish(await save(files));
+  const publish = (head: string) => {
+    world.head = head;
     const refs = Object.keys(world.prs).map((n) => `HEAD:refs/pull/${n}/head`);
     work("push", "-q", "-f", "origin", `HEAD:refs/heads/${branch}`, ...refs);
     return world.head;
@@ -547,6 +544,17 @@ describe("the guard on a real repo", { timeout: 30_000 }, () => {
     // Each name is printed JSON-quoted, so none can start a line as a workflow command.
     expect(log).toContain(JSON.stringify(EVIL));
     expect(log.split("\n").filter((line) => line.startsWith("::"))).toEqual([]);
+  });
+
+  it("blocks a new file that would take an existing test's place on a Mac's disk", async () => {
+    // Straight into git: written to a Mac's disk, it would replace the test here too.
+    const blob = work("rev-parse", "HEAD:engine/test/sum.test.ts");
+    work("update-index", "--add", "--cacheinfo", `100644,${blob},engine/test/SUM.test.ts`);
+    work("commit", "-q", "-m", "a test in another's place");
+    publish(work("rev-parse", "HEAD"));
+    event();
+    expect(await guard()).toContain('"engine/test/SUM.test.ts"');
+    expect(verdict()).toBe("failure");
   });
 
   it("approves the head the user saw when they added the label, and notes it", async () => {
