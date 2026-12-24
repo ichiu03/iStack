@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import type { MergeWorld } from "../../test-support/merge-world.ts";
 import { MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
+import { sqlOn } from "../../test-support/one-owner-world.ts";
 import { seedInReview } from "../../test-support/review-seed.ts";
 import { answer, PR, PR_BODY, TICKET } from "../../test-support/review-world.ts";
 import { type Board, ROUTES, type Ticket } from "../src/api.ts";
@@ -157,20 +158,119 @@ describe("main moved after a PR passed", () => {
       expect(await look()).toBe(WAITS);
       await m.w.review();
     }
+    expect(m.row()?.held).toBe(false);
     m.w.github.gain(used(4));
     const why = await look();
     expect(why).toBe(
       `since it was checked, main gained ${USED}, and iStack has checked it again 3 times already. Update its branch on GitHub to have it checked once more, so it waits for you`,
     );
     await look();
-    expect([updates, m.asked()]).toEqual([3, []]);
+    expect([updates, m.asked(), m.row()?.held]).toEqual([3, [], true]);
     expect(await inReport()).toMatchObject({ recommended: { pick: null } });
 
     await updated(); // by the user
   });
 });
 
+/** Three checks of the PR's, of a run's work. */
+const threeChecks = (attempt: number, heads = ["1", "2", "3"]) =>
+  m.w.inStore((store) => {
+    for (const head of heads)
+      store.keepRetest({
+        ...{ repo: FAKE_REPO, pr: PR, number: TICKET, attempt, head, tip: "t", why: "changes" },
+        ...{ theirs: false, at: m.now().toISOString() },
+      });
+  });
+
+describe("the most checks", () => {
+  it("are counted for one run's work: a later run's has its own", async () => {
+    threeChecks(9);
+    m.w.github.gain(used(1));
+    expect(await look()).toBe(WAITS);
+    expect(updates).toBe(1);
+  });
+
+  it("don't stop the last one from being asked for again, while GitHub has yet to do it", async () => {
+    threeChecks(1, ["1", "2"]);
+    update = () => {};
+    m.w.github.gain(used(1));
+    for (const times of [1, 2, 3]) {
+      expect(await look()).toBe(WAITS);
+      expect([updates, retests().length]).toEqual([times, 3]);
+    }
+  });
+});
+
+describe("a branch the user pushed to", () => {
+  const PUSHED = `since it was checked, main gained ${USED}, and you pushed to its branch, which iStack then leaves alone. Update it on GitHub to have it checked again, so it waits for you`;
+
+  it("isn't updated: it waits and says so, and goes in once they have updated it", async () => {
+    await m.w.push({ "src/mine.ts": "export const mine = 1;\n" });
+    await m.w.review();
+    m.w.github.gain(used(1));
+    expect(await look()).toBe(PUSHED);
+    expect([updates, retests(), m.asked(), m.row()?.held]).toEqual([0, [], [], true]);
+    await updated();
+  });
+
+  it("is iStack's own again after an update of its own on top of its own", async () => {
+    m.w.github.gain(used(1));
+    await look();
+    await m.w.review();
+    // As when the engine died before it noted that the commit GitHub made is its own.
+    sqlOn(m.w.file("conductor.db"), "DELETE FROM own_commits WHERE updated = 0");
+    m.w.github.gain(used(2));
+    expect(await look()).toBe(WAITS);
+    expect(updates).toBe(2);
+  });
+});
+
+describe("main taken back to before what a PR was checked with", () => {
+  const BACK =
+    "main was taken back to before the code this was checked with, and merging this would bring in again what was dropped, so it waits for you";
+
+  it("holds the PR for the user, though GitHub says main has nothing it lacks", async () => {
+    m.w.github.git("update-ref", "refs/heads/main", "main~1");
+    expect(await look()).toBe(BACK);
+    expect([updates, m.asked(), m.row()?.held]).toEqual([0, [], true]);
+  });
+
+  it("holds it after another update too: its branch still has what was dropped", async () => {
+    m.w.github.git("update-ref", "refs/heads/main", "main~1");
+    m.w.github.update({ "src/new.ts": "export const more = 2;\n" });
+    await m.w.review();
+    expect(await look()).toBe(BACK);
+    expect(m.asked()).toEqual([]);
+  });
+});
+
 describe("bringing a branch up to date", () => {
+  it("is written down before GitHub is asked, so an engine that dies on it has counted it", async () => {
+    let counted = -1;
+    update = () => {
+      counted = retests().length;
+    };
+    m.w.github.gain(used(1));
+    await look();
+    expect(counted).toBe(1);
+  });
+
+  it("counts though gh ran out of time: three times GitHub did it, then it waits for the user", async () => {
+    update = () => {
+      m.w.github.update();
+      throw Object.assign(new Error("Command failed"), { killed: true });
+    };
+    for (const n of [1, 2, 3]) {
+      m.w.github.gain(used(n));
+      expect(await look()).toBe("GitHub didn't answer in time, so its branch isn't up to date yet");
+      expect(retests()).toHaveLength(n);
+      await m.w.review();
+    }
+    m.w.github.gain(used(4));
+    expect(await look()).toContain("iStack has checked it again 3 times already");
+    expect(updates).toBe(3);
+  });
+
   it("late: nothing merges meanwhile, and asking again is no new round", async () => {
     update = () => {}; // GitHub took it, and has yet to do it
     m.w.github.gain(used(1));
@@ -184,10 +284,12 @@ describe("bringing a branch up to date", () => {
 
   it("refused: it waits with what GitHub said, is asked for again, and counts as no round", async () => {
     update = () => {
-      throw Object.assign(new Error("Command failed"), { stderr: "gh: Server Error (HTTP 502)" });
+      throw Object.assign(new Error("Command failed"), { stderr: "gh: Forbidden (HTTP 403)" });
     };
     m.w.github.gain(used(1));
+    const own = () => m.w.inStore((store) => store.updatedCommits(m.w.key));
     for (const times of [1, 2, 3, 4]) {
+      expect(own()).toEqual([]);
       expect(await look()).toMatch(/, so its branch isn't up to date yet$/);
       expect([updates, retests().length, m.asked().length]).toEqual([times, 0, 0]);
     }
@@ -208,8 +310,9 @@ describe("one at a time", () => {
     m.github.before = async (args) => {
       if (!once || !args.some((one) => one.includes("/compare/"))) return;
       once = false;
+      const sha = m.w.github.git("rev-parse", "main");
       m.w.github.gain(used(1)); // after what this look sees, as GitHub answers with what came before
-      m.github.answer = async () => ({ ahead_by: 0, merge_base_commit: { sha: "b".repeat(40) } });
+      m.github.answer = async () => ({ ahead_by: 0, merge_base_commit: { sha } });
       m.pass(1);
       other();
     };
@@ -220,6 +323,41 @@ describe("one at a time", () => {
     expect(await look()).toBe(WAITS);
     expect(m.asked()).toEqual([]);
   });
+
+  it.each([
+    ["as it asked", "b", "merged"],
+    ["by the user, at another commit", "c", undefined],
+  ])(
+    "another engine's asked for before the look at main and landing after it does too, %s",
+    async (_, at, ended) => {
+      const second = m.newMerges();
+      await second.stop(); // it only settles what it asked for
+      const reads = m.github.answer;
+      const landed = { state: "OPEN", headRefOid: at.repeat(40), mergedAt: null as string | null };
+      m.github.answer = async (args) =>
+        args.join(" ").startsWith("pr view 120 ") ? landed : reads(args);
+      let [claimed, compared] = [false, false];
+      const first = m.newMerges({
+        gh: async (args) => {
+          if (!claimed) other({ state: "merging" });
+          claimed = true;
+          m.pass(1);
+          const said = await m.gh(args);
+          if (compared || !args.some((one) => one.includes("/compare/"))) return said;
+          compared = true;
+          m.w.github.gain(used(1));
+          Object.assign(landed, { state: "MERGED", mergedAt: m.now().toISOString() });
+          await second.poll();
+          return said;
+        },
+      });
+      m.pass(5 * MINUTE);
+      await first.poll();
+      const [state] = m.w.inStore((store) => [store.merge(FAKE_REPO, 120)?.state]);
+      expect([compared, state, m.asked()]).toEqual([true, ended, []]);
+      expect(await look()).toBe(WAITS);
+    },
+  );
 
   it("nothing merges while GitHub hasn't said what became of another merge", async () => {
     other({ state: "merging", next_at: "2999-01-01T00:00:00.000Z" });
@@ -258,14 +396,9 @@ describe("one at a time", () => {
   });
 
   it.each([
-    [
-      "is still open and nobody works on",
-      "PR #105 (ticket #5) is still open and changes a.md too, though nobody works on it any more, so close or merge it first",
-      {},
-    ],
-    ["has conflicts only they can settle", "it has conflicts with the branch it goes into", {}],
-    ["whose issue they closed", "its issue isn't open for work on GitHub", { github: "closed" }],
-  ] as const)("nor does one held up by what %s", async (_, why, facts) => {
+    ["that waits for the user or another PR", true, {}],
+    ["whose issue they closed", false, { github: "closed" }],
+  ] as const)("nor does one %s", async (_, held, facts) => {
     overtaken(false);
     m.w.inStore((store) => {
       const {
@@ -276,7 +409,7 @@ describe("one at a time", () => {
       } = store.ticket(FAKE_REPO, 20) as Ticket;
       store.upsert({ ...had, ...facts }, m.now());
     });
-    other({ state: "waiting", why });
+    other({ state: "waiting", why: "whatever it says", held });
     expect(await look()).toBeNull();
     expect(m.state()).toBe("merged");
   });
@@ -290,6 +423,47 @@ describe("one at a time", () => {
     m.pass(120 * MINUTE);
     expect(await look()).toBeNull();
     expect(m.state()).toBe("merged");
+  });
+});
+
+describe("what going first won't help is kept as such", () => {
+  it("for one that waits for an earlier PR, for its conflicts, or for the user", async () => {
+    m.w.inStore((store) => seedInReview(store, FAKE_REPO, m.w.dir, 5, "The older"));
+    const reads = m.github.answer;
+    m.github.answer = async (args) => {
+      if (args.join(" ").startsWith("pr view 105 ")) return { state: "OPEN" };
+      if (args.some((one) => one.includes("/pulls/105/files")))
+        return [[{ filename: "src/work.ts", status: "added" }]];
+      return reads(args);
+    };
+    expect(await look()).toContain("so it waits for that one to merge");
+    expect(m.row()?.held).toBe(true);
+    m.github.answer = reads;
+    m.w.inStore((store) => {
+      for (const to of ["needs_user", "new"] as const) store.setState(FAKE_REPO, 5, to, m.now());
+    });
+    m.github.answer = async (args) =>
+      args.join(" ").startsWith("pr view 105 ") ? { state: "CLOSED" } : reads(args);
+    m.w.github.pr.mergeable = "CONFLICTING";
+    expect(await look()).toBe("it has conflicts with the branch it goes into");
+    expect(m.row()?.held).toBe(true);
+    m.w.github.pr.mergeable = "MERGEABLE";
+    m.github.view.mergeStateStatus = "UNSTABLE";
+    expect(await look()).toBe("a check on it failed or is still running");
+    expect(m.row()?.held).toBe(false); // that may pass by itself
+    m.wantLabel();
+    await look();
+    expect(m.row()?.held).toBe(true);
+  });
+
+  it("and with the check it needs: whether the user has to merge it anyway", async () => {
+    m.w.github.gain(used(1));
+    await look();
+    await m.w.review();
+    m.wantLabel();
+    m.w.github.gain(used(2));
+    await look();
+    expect(retests().map(({ theirs }) => theirs)).toEqual([false, true]);
   });
 });
 
@@ -347,6 +521,7 @@ it("a PR is never merged when git can't compare it, and the user is told it is t
     ...["commit-tree", "main^{tree}", "-m", "Shares no past with the PR"],
   );
   m.github.files = [{ filename: "src/work.ts", status: "added" }];
+  sqlOn(m.w.file("conductor.db"), "DELETE FROM seen_tips"); // its review is from before they were kept
   m.w.github.git("update-ref", "refs/heads/main", alone);
   m.github.answer = async (args) =>
     args.some((one) => one.includes("/compare/")) ? { ahead_by: 1 } : undefined;

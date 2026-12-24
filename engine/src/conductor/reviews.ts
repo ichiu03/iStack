@@ -605,6 +605,8 @@ export class Reviews {
     if (await this.#secret(watched)) return;
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
+    const seen = { head: pr.headRefOid, tip: pr.baseRefOid };
+    this.#withStore((store) => store.seeTip(repo, watched.pr, pr.baseRefName, seen));
     const { usd } = reviewBudget(settings, size);
     const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
     const terms = { usd, cap, hard, unpaused: !asked.trial, names };

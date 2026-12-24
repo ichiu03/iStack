@@ -111,7 +111,7 @@ export interface AgainStore {
   /** Whether a commit of the run's is noted; or this very one. */
   hasPushed(run: AttemptOf, sha?: string): boolean;
   /** Notes that iStack had GitHub bring the PR's branch up to date on top of this commit of its own. */
-  setUpdated(key: TicketKey, sha: string): void;
+  setUpdated(key: TicketKey, sha: string, updated?: boolean): void;
   /** Those commits. */
   updatedCommits(key: TicketKey): string[];
   /** Notes whether a conversation of the ticket's that should be gone couldn't be deleted. */
@@ -166,7 +166,7 @@ export function againStore(db: DatabaseSync): AgainStore {
   const oneOwn = db.prepare(`SELECT 1 FROM own_commits ${commit}`);
   const updated = db.prepare(`SELECT sha FROM own_commits ${key} AND updated = 1`);
   const pushed = db.prepare(`SELECT 1 FROM own_commits ${run} AND sha = coalesce(:sha, sha)`);
-  const update = db.prepare(`UPDATE own_commits SET updated = 1 ${commit}`);
+  const update = db.prepare(`UPDATE own_commits SET updated = :updated ${commit}`);
   const leave = db.prepare("INSERT OR IGNORE INTO left_conversations VALUES (:repo, :number)");
   const unleave = db.prepare(`DELETE FROM left_conversations ${key}`);
   const left = db.prepare("SELECT repo, number FROM left_conversations ORDER BY repo, number");
@@ -208,7 +208,8 @@ export function againStore(db: DatabaseSync): AgainStore {
     keepOwnCommit: (of, sha, attempt) => own.run({ ...only(of), sha, attempt }),
     isOwnCommit: (of, sha) => oneOwn.get({ ...only(of), sha }) !== undefined,
     hasPushed: (of, sha) => pushed.get({ ...runKey(of), sha: sha ?? null }) !== undefined,
-    setUpdated: (of, sha) => update.run({ ...only(of), sha }),
+    setUpdated: (of, sha, updated = true) =>
+      update.run({ ...only(of), sha, updated: Number(updated) }),
     updatedCommits: (of) => (updated.all(only(of)) as { sha: string }[]).map(({ sha }) => sha),
     setLeft: (of, is) => (is ? leave : unleave).run(only(of)),
     left: () => left.all() as unknown as TicketKey[],

@@ -21,6 +21,18 @@ export const MERGES_TABLE = `CREATE TABLE merges (
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT`;
 
+/**
+ * Made when missing as a store is opened: what is known of a PR's row besides, which an engine from before
+ * it neither reads nor writes.
+ */
+export const MERGE_FACTS_TABLE = `CREATE TABLE IF NOT EXISTS merge_facts (
+    repo TEXT NOT NULL,
+    pr INTEGER NOT NULL,
+    held INTEGER NOT NULL,
+    ended_at TEXT,
+    PRIMARY KEY (repo, pr)
+  ) STRICT`;
+
 export interface MergeRow extends TicketKey {
   pr: number;
   /** The reviewed commit it is about. */
@@ -42,37 +54,59 @@ export interface MergeRow extends TicketKey {
    */
   claimed_at: string | null;
   proof: MergeProof | null;
+  /**
+   * Whether it waits for the user, or for another PR: something that going in before others won't help.
+   * Left out for no.
+   */
+  held?: boolean;
 }
 
 export interface MergeStore {
   merge(repo: string, pr: number): MergeRow | undefined;
   /** The repo's PRs whose merge GitHub was asked for, with no answer seen yet. */
   openMerges(repo: string): MergeRow[];
-  /** Whether another of the repo's PRs may have gone in since `at`: GitHub was asked then, or hasn't answered. */
+  /**
+   * Whether another of the repo's PRs may have gone in since `at`: GitHub was asked then or hasn't answered,
+   * or an engine first saw then what became of one it was asked for before.
+   */
   mergingSince(repo: string, pr: number, at: string): boolean;
   /** Writes a PR's row, over the one it had. Callers decide in a transaction. */
   putMerge(row: MergeRow): void;
   dropMerge(repo: string, pr: number): void;
+  /** Notes when an engine saw what became of a merge GitHub was asked for (ISO). It outlives the row. */
+  endMerge(repo: string, pr: number, at: string): void;
 }
 
 const asMerge = (row: unknown): MergeRow => {
-  const { proof, ...kept } = row as Omit<MergeRow, "proof"> & { proof: string | null };
-  return { ...kept, proof: proof === null ? null : (JSON.parse(proof) as MergeProof) };
+  const { proof, held, ...kept } = row as Omit<MergeRow, "proof" | "held"> & {
+    proof: string | null;
+    held: number | null;
+  };
+  const read = proof === null ? null : (JSON.parse(proof) as MergeProof);
+  return { ...kept, proof: read, held: held === 1 };
 };
 
 /** The store's merge methods, on its connection. */
 export function mergeStore(db: DatabaseSync): MergeStore {
-  const one = db.prepare("SELECT * FROM merges WHERE repo = :repo AND pr = :pr");
-  const open = db.prepare(
-    "SELECT * FROM merges WHERE repo = :repo AND state = 'merging' ORDER BY claimed_at",
-  );
+  const whole = "SELECT merges.*, held FROM merges LEFT JOIN merge_facts USING (repo, pr)";
+  const one = db.prepare(`${whole} WHERE repo = :repo AND pr = :pr`);
+  const open = db.prepare(`${whole} WHERE repo = :repo AND state = 'merging' ORDER BY claimed_at`);
   const since = db.prepare(
     `SELECT 1 FROM merges WHERE repo = :repo AND pr <> :pr
-      AND (state = 'merging' OR claimed_at >= :at)`,
+        AND (state = 'merging' OR claimed_at >= :at)
+      UNION ALL SELECT 1 FROM merge_facts WHERE repo = :repo AND pr <> :pr AND ended_at >= :at`,
   );
   const put = db.prepare(
     `INSERT OR REPLACE INTO merges (repo, pr, number, head, state, why, tries, next_at, claimed_at,
       proof) VALUES (:repo, :pr, :number, :head, :state, :why, :tries, :next_at, :claimed_at, :proof)`,
+  );
+  const hold = db.prepare(
+    `INSERT INTO merge_facts (repo, pr, held) VALUES (:repo, :pr, :held)
+      ON CONFLICT DO UPDATE SET held = :held`,
+  );
+  const end = db.prepare(
+    `INSERT INTO merge_facts (repo, pr, held, ended_at) VALUES (:repo, :pr, 0, :at)
+      ON CONFLICT DO UPDATE SET ended_at = :at`,
   );
   const drop = db.prepare("DELETE FROM merges WHERE repo = :repo AND pr = :pr");
   return {
@@ -82,7 +116,11 @@ export function mergeStore(db: DatabaseSync): MergeStore {
     },
     openMerges: (repo) => open.all({ repo }).map(asMerge),
     mergingSince: (repo, pr, at) => since.get({ repo, pr, at }) !== undefined,
-    putMerge: ({ proof, ...row }) => put.run({ ...row, proof: proof && JSON.stringify(proof) }),
+    putMerge({ proof, held = false, ...row }) {
+      put.run({ ...row, proof: proof && JSON.stringify(proof) });
+      hold.run({ repo: row.repo, pr: row.pr, held: Number(held) });
+    },
     dropMerge: (repo, pr) => drop.run({ repo, pr }),
+    endMerge: (repo, pr, at) => end.run({ repo, pr, at }),
   };
 }

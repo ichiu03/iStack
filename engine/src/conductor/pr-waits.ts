@@ -104,7 +104,7 @@ export function alwaysAsks(store: TicketStore, asked: Asked): AlwaysAsks {
  * Notes the PR's commit `head` as iStack's own when it is GitHub's update of the branch that iStack asked
  * for on top of a commit of its own (merges.ts). Throws when GitHub can't be read: nobody knows then.
  */
-async function noteUpdate(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
+export async function noteUpdate(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
   const asked = store.updatedCommits(key);
   if (!asked.length || store.isOwnCommit(key, head)) return;
   const { parents } = JSON.parse(await gh(["api", `repos/${key.repo}/commits/${head}`])) as {
