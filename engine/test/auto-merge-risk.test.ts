@@ -199,7 +199,7 @@ describe("two open PRs that changed the same file", FLOW, () => {
   const update = async (args: string[]) => {
     updates.push(args);
     if (refuse) throw refuse;
-    await commit(BRANCH, {});
+    m.w.github.update();
     return {};
   };
   /** What GitHub answers about the other PR, and to an update of this one. */
@@ -221,6 +221,8 @@ describe("two open PRs that changed the same file", FLOW, () => {
     m.github.answer = answers;
     await commit("main", { "shared.md": lines({}) });
     await commit(BRANCH, { "shared.md": lines({ 20: "ours" }) });
+    // The run's own work, as if it had pushed it.
+    m.w.inStore((store) => store.keepOwnCommit(m.w.key, m.w.github.head, 1));
     m.w.inStore((store) => seedInReview(store, FAKE_REPO, m.w.dir, 5, "The first"));
     await ready();
   });
@@ -285,7 +287,12 @@ describe("two open PRs that changed the same file", FLOW, () => {
     await m.w.review();
     await look();
     expect(m.asked()).toEqual([]);
-    expect(m.state()).toBe("awaiting_approval"); // of a fix
+    expect(m.state()).toBe("approved"); // of a fix: what clashed came in as iStack asked, by itself
+    const { again } = (await onBoard()) ?? {};
+    expect(again).toMatchObject({
+      try: 1,
+      why: expect.stringMatching(/^Its work had passed, then/),
+    });
   });
 
   it("clash by the name a file had before too, and on a first PR too big to list", async () => {

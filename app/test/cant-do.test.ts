@@ -81,6 +81,7 @@ describe("a run something cut short", () => {
     expect(tag({ outcome: "outside" })).toBe("Didn't finish");
     expect(tag({ outcome: "killed", saved: true })).toBe("Didn't finish");
     expect(tag({ outcome: "killed", failures: 1 })).toBe("Failed once");
+    expect(tag({ outcome: "killed", failures: 0 })).toBe("Didn't finish"); // a crash is no failed run
   });
 
   it.each([

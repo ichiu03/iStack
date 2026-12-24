@@ -233,7 +233,7 @@ describe("a second agent through the worker port", () => {
     expect(seen.stopped).toBe(1);
     expect(attempt.outcome).toBe("killed");
     expect(attempt.reason).toBe("past its time budget, 45 min × 1.5");
-    expect(state).toBe("awaiting_approval");
+    expect(state).toBe("approved"); // the next try, by itself
   });
 
   it("fails with the reason its adapter gives, and opens no PR", async () => {
@@ -262,7 +262,7 @@ describe("a second agent through the worker port", () => {
       if (part === "diff") prDiff = failure;
       else prBody = failure;
       const { attempt, state } = await runSeven();
-      expect([attempt.outcome, attempt.pr, state]).toEqual(["outside", null, "awaiting_approval"]);
+      expect([attempt.outcome, attempt.pr, state]).toEqual(["outside", null, "approved"]);
       expect(attempt.reason).toBe("couldn't check its PR #4242 for secrets: HTTP 502: Bad Gateway");
     },
   );
