@@ -9,8 +9,10 @@ import { type Tests, testsOf } from "./test-syntax.ts";
  * How long it may take, and how long when it is asked once more: reading the biggest test file of this repo
  * takes a hundredth of a second, but a Mac with a lot to do may not even start a program in the first.
  */
-const LIMITS_MS = [10_000, 60_000];
+export const LIMITS_MS = [10_000, 60_000];
 const MOST_ANSWERED = 64 * 2 ** 20;
+/** So many letters, at most, are handed over at a time, unless one file is longer. */
+const MOST_AT_ONCE = 4 * 2 ** 20;
 
 const read = (source: string): Tests | null => {
   try {
@@ -27,41 +29,57 @@ interface Asked {
 }
 
 /**
- * What each of `sources` holds, null for one that can't be read. One that takes too long is asked about once
- * more, with what came after it; then those are null too.
+ * What each of `sources` holds, null for one that can't be read. What there was no time for is asked about
+ * once more, from the one it was at; then those are null too. It never throws.
  */
 export async function readTests(sources: string[], { signal, limits = LIMITS_MS }: Asked = {}) {
   const read: (Tests | null)[] = [];
   for (const most of limits) {
-    if (read.length === sources.length || signal?.aborted) break;
-    read.push(...(await answers(sources.slice(read.length), most, signal)));
+    const end = Date.now() + most;
+    for (let isDone = true; isDone && read.length < sources.length && !signal?.aborted; ) {
+      const some = batch(sources, read.length);
+      const left = Math.max(1, end - Date.now());
+      const said = await answers(some, left, signal).catch(() => []);
+      read.push(...said);
+      isDone = said.length === some.length;
+    }
   }
   return sources.map((_, at) => read[at] ?? null);
 }
 
-/** What the program says of each of `sources`, up to where it ended. */
-function answers(sources: string[], most: number, signal?: AbortSignal): Promise<(Tests | null)[]> {
+/** The next of `sources` that are handed over together: at least one. */
+function batch(sources: string[], from: number): string[] {
+  let [to, size] = [from, 0];
+  while (
+    to < sources.length &&
+    (to === from || size + (sources[to] ?? "").length <= MOST_AT_ONCE)
+  ) {
+    size += (sources[to] ?? "").length;
+    to += 1;
+  }
+  return sources.slice(from, to);
+}
+
+/** What the program says of each of `sources`, up to where it ended. Rejects when it can't be asked. */
+async function answers(sources: string[], most: number, signal?: AbortSignal) {
   // Under Electron it is a node only with this, as the engine itself.
   const { ELECTRON_RUN_AS_NODE } = process.env;
   const env = ELECTRON_RUN_AS_NODE ? { ELECTRON_RUN_AS_NODE } : {};
   const limits = { timeout: most, killSignal: "SIGKILL" as const, maxBuffer: MOST_ANSWERED };
-  return new Promise((resolve) => {
+  const asked = JSON.stringify(sources);
+  const out = await new Promise<string>((resolve) => {
     const child = execFile(
       process.execPath,
       ["--max-old-space-size=1024", import.meta.filename],
       { env, ...limits, ...(signal && { signal }) },
-      // Only whole lines: the last may be cut off.
-      (_error, out) =>
-        resolve(
-          out
-            .split("\n")
-            .slice(0, -1)
-            .map((line) => JSON.parse(line)),
-        ),
+      (_error, said) => resolve(said),
     );
     child.stdin?.on("error", () => {}); // it ended first: told by what it didn't say
-    child.stdin?.end(JSON.stringify(sources));
+    child.stdin?.end(asked);
   });
+  // Only whole lines: the last may be cut off.
+  const lines = out.split("\n").slice(0, -1);
+  return lines.map((line) => JSON.parse(line) as Tests | null);
 }
 
 if (import.meta.main) {

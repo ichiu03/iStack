@@ -1,6 +1,7 @@
 // A check stays secret from whoever wrote the change (own-checks.ts): marks planted all through one, its
 // comments, names, code and file name, are looked for in every place a builder could read after a FAIL.
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -9,6 +10,7 @@ import {
   checked,
   checkRun,
   checkWorld,
+  GREETS,
   PASS,
   PLAN,
   problem,
@@ -23,6 +25,7 @@ import type { OpenPlace } from "../src/review/check-place.ts";
 import { freshAgent } from "../src/review/fresh-agent.ts";
 import { withoutTraces } from "../src/review/own-checks.ts";
 import { ReviewFailure, runReview } from "../src/review/port.ts";
+import { theirRuns } from "../src/review/their-runs.ts";
 
 const FLOW = { timeout: 90_000 };
 
@@ -345,5 +348,137 @@ const greetUser = zebraPage.pageTitle;`;
     ];
     for (const words of kept) expect(quiet(words)).toBe(words);
     expect(quiet("zebraPage in greets.mjs")).toBe("(a name in the check) in (a name in the check)");
+  });
+});
+
+/** A test of the change's own, that fails: it greets by another word. */
+const THEIRS = `import assert from "node:assert";
+import { execFileSync } from "node:child_process";
+import { test } from "node:test";
+const said = execFileSync("node", [new URL("greet.mjs", import.meta.url).pathname, "Ada"]);
+test("greets", () => assert.equal(String(said).trim(), "Good day, Ada!"));
+`;
+const LOADS = "await import(process.argv[2]);\n";
+/** One of the agent's own, which says what it wanted as it fails. */
+const WANTS = 'throw new Error("it wanted Quokka-77");\n';
+const SAID = "Error: it wanted Quokka-77";
+
+describe("what a run that failed printed", FLOW, () => {
+  const files = { "greet.mjs": GREETS, "greet.test.mjs": THEIRS, "load.mjs": LOADS };
+  const shows = async (command: string, output: string, acts: CheckerScript["acts"] = []) => {
+    const shown = { command, output };
+    const said = { did: "Greeted Ada.", happened: "It says Hello.", expected: "It says Good day." };
+    const findings = [problem({ ...said, shown })];
+    const runs = [...both("K1"), ...acts, { run: command }];
+    const answer = { ...PASS, verdict: "FAIL" as const, findings };
+    const { result } = await checked({ acts: runs, answer }, { files });
+    return result;
+  };
+
+  it.each<[string, string, string, string]>([
+    [
+      "a test it put in the version",
+      "$WORK/after/probe.test.mjs",
+      WANTS,
+      "node --test after/probe.test.mjs",
+    ],
+    [
+      "a program of its own, by a variable",
+      "$SCRATCH/own.mjs",
+      WANTS,
+      'node "$PICTURES/../own.mjs" after',
+    ],
+    [
+      "a program of its own, by a pattern",
+      "$SCRATCH/own.mjs",
+      WANTS,
+      "node ../run.*/own.mjs after",
+    ],
+    ["a file of the version it edited", "$WORK/after/greet.mjs", WANTS, "node after/greet.mjs Ada"],
+    [
+      "one the version's own program loads",
+      "$SCRATCH/own.mjs",
+      WANTS,
+      "node after/load.mjs $SCRATCH/own.mjs",
+    ],
+    [
+      "a command nobody foresaw",
+      "$SCRATCH/page.md",
+      "A page.",
+      `awk 'BEGIN { print "${SAID}"; exit 1 }' after/greet.mjs`,
+    ],
+  ])("is left out, and the rest told, for %s", async (_what, write, text, command) => {
+    const result = await shows(command, SAID, [{ write, text }]);
+    const [found] = result.findings;
+    expect(result.verdict).toBe("fix");
+    expect(found?.body).toContain("What was done: Greeted Ada.");
+    expect(found?.body).toContain("What happened: It says Hello.");
+    expect(found?.body).toContain("What should have happened: It says Good day.");
+    expect(found?.body).toContain("> (left out: ");
+    expect(marked(JSON.stringify(result))).toEqual([]);
+  });
+
+  it("is quoted for a test of the change as it was given", async () => {
+    const wanted = "expected: 'Good day, Ada!'";
+    const result = await shows("node --test after/greet.test.mjs", wanted);
+    expect(result.verdict).toBe("fix");
+    expect(result.findings[0]?.body).toContain(wanted);
+    expect(result.findings[0]?.body).toContain("Command: node --test after/greet.test.mjs");
+  });
+});
+
+describe("a command that ran the change's own program", () => {
+  const theirs = async (command: string, over: { changed?: string[]; first?: string } = {}) => {
+    const copy = await mkdtemp(join(tmpdir(), "istack-runs-"));
+    await mkdir(join(copy, "bin"));
+    for (const name of ["a.mjs", "a.test.mjs", "bin/a"]) await writeFile(join(copy, name), "");
+    const versions = { work: "/room/work", before: copy, after: copy, changed: over.changed ?? [] };
+    const ran = [...(over.first ? [{ command: over.first }] : []), { command }];
+    return (await theirRuns(ran, versions)).has(command);
+  };
+
+  it.each([
+    "node after/a.mjs",
+    "node ./after/a.mjs Ada 'two words' --as=x \"3\"",
+    "node /room/work/before/a.mjs page.md",
+    "node --no-warnings --test after/a.test.mjs before/a.test.mjs 2>&1",
+    "after/bin/a Ada",
+  ])("is known: %s", async (command) => {
+    expect(await theirs(command)).toBe(true);
+  });
+
+  it.each([
+    "node after/b.mjs",
+    "node after",
+    "node --test",
+    "node --test after",
+    "node --test after/a.test.mjs after/b.test.mjs",
+    "node --import ./own.mjs after/a.mjs",
+    "node after/../../run.out/a.mjs",
+    "node a.mjs after",
+    "node after/*.mjs",
+    "node after/a.mjs $X",
+    "node after/a.mjs ../run.out/own.mjs",
+    "node after/a.mjs --config=../run.out/own.mjs",
+    "node after/a.mjs -e 'x'",
+    "node after/a.mjs < own.mjs",
+    "node after/a.mjs\nnode own.mjs",
+    'node "after/a.mjs"own',
+    "X=1 node after/a.mjs",
+    "pnpm --dir after test",
+    "npx vitest run after/a.test.mjs",
+    "python3 after/a.mjs",
+    "",
+  ])("is no such: %s", async (command) => {
+    expect(await theirs(command)).toBe(false);
+  });
+
+  it("is no such once a file of that version changed, or it may have run elsewhere", async () => {
+    const command = "node after/a.mjs";
+    expect(await theirs(command, { changed: ["after/a.mjs"] })).toBe(false);
+    expect(await theirs(command, { changed: ["after/helper.mjs"] })).toBe(false);
+    expect(await theirs(command, { changed: ["before/a.mjs"] })).toBe(true);
+    expect(await theirs(command, { first: "cd ../run.out" })).toBe(false);
+    expect(await theirs("node /room/work/after/a.mjs", { first: "cd after" })).toBe(true);
   });
 });

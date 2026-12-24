@@ -53,7 +53,10 @@ interface Defined extends Span {
 }
 
 interface Body extends Span {
-  given: Set<string>;
+  /** What it is given first, by the name it has for the whole of it. */
+  context: string | undefined;
+  /** Whether it takes `skip` out of that. */
+  takesSkip: boolean;
 }
 
 /** So many words, at most, of a type are read back for what it is of. */
@@ -61,6 +64,10 @@ const LONGEST_TYPE = 50;
 const CONDITION = /^(?:[?:&|]|else|catch|case|if|while|switch)$/;
 /** What after a \`return\` is there all the same. */
 const HOISTED = /^(?:function|async|class|type|interface)$/;
+/** What a brace of its own, that is no function's, follows. */
+const PLAIN_BEFORE = /^(?:[{};)]|try|finally|do|)$/;
+/** What a value on the left of `&&` can't go back past. */
+const STARTS = /^(?:[&|;,{}(=?:[>]|return|await|void|else|do)$/;
 /** A sign that what it ends a line with goes on. */
 const GOES_ON = /^[-+*/%&|^=<>?:,.!~([{]$/;
 
@@ -119,7 +126,53 @@ class TestFile extends TestCalls {
 
   #isOfType(at: number): boolean {
     const one = this.tokens[at];
-    return one !== undefined && (one.kind !== "sign" || /^[.,<>|&\]})]$/.test(one.text));
+    const isArrows = one?.text === "=" && this.text(at + 1) === ">";
+    return (
+      isArrows || (one !== undefined && (one.kind !== "sign" || /^[.,<>|&\]})]$/.test(one.text)))
+    );
+  }
+
+  /** Whether every brace between `at` and `until` is one this knows: else it may be a function's. */
+  #isPlaced(at: number, until: number): boolean {
+    for (let i = this.tokens[at]?.within ?? -1; i > until; i = this.tokens[i]?.within ?? -1)
+      if (this.text(i) === "{" && !PLAIN_BEFORE.test(this.text(i - 1))) return false;
+    return true;
+  }
+
+  /** Whether what starts at `at` is never reached: in `if (false)`, or after `false &&`. */
+  #isNever(at: number): boolean {
+    for (let i = at; i >= 0; ) {
+      const on = this.#conditionOn(i);
+      if (on?.when && this.holds(on.when) === false) return true;
+      i = on ? on.from : this.#further(i);
+    }
+    return false;
+  }
+
+  /** The `if (...)`, or the `... &&`, right before `at`: where it starts, and what it asks. */
+  #conditionOn(at: number): { from: number; when?: Span } | undefined {
+    if (this.text(at - 1) === "&" && this.text(at - 2) === "&") {
+      const from = this.#leftOf(at - 2);
+      return { from, when: { from, to: at - 2 } };
+    }
+    const open = this.text(at - 1) === ")" ? (this.tokens[at - 1]?.pair ?? 0) : 0;
+    const control = this.text(open - 1);
+    if (!CONTROL.test(control)) return undefined;
+    return { from: open - 1, ...(control === "if" && { when: { from: open + 1, to: at - 1 } }) };
+  }
+
+  /** Where the value that ends before `at` starts. */
+  #leftOf(at: number): number {
+    let i = Math.min(at - 1, this.tokens[at - 1]?.pair ?? at - 1);
+    while (i > 0 && !STARTS.test(this.text(i - 1)) && !this.ends(i))
+      i = Math.min(i - 1, this.tokens[i - 1]?.pair ?? i - 1);
+    return i;
+  }
+
+  /** Where what holds what starts at `at` starts; -1 for nothing. */
+  #further(at: number): number {
+    const start = this.text(at - 1) === ")" ? at : this.#outward(at);
+    return start < at ? start : (this.tokens[at]?.within ?? -1);
   }
 
   /** Where what holds `at` starts, when no condition is on it, nor a loop unless `inLoops`; else null. */
@@ -160,19 +213,35 @@ class TestFile extends TestCalls {
 
   #look(chain: Chain): void {
     const { way, call } = this.#asked(chain);
-    if (!call || !this.#isSure(chain.from)) return;
-    while ((this.#around.at(-1)?.to ?? Infinity) <= chain.from) this.#around.pop();
+    if (!call) return;
+    this.#leave(chain.from);
+    const isNever = this.#isNever(chain.from);
     const args = this.parts(call.from);
-    if (!this.#isGiven(chain, args)) return;
-    if (!this.#defines(chain, args)) {
-      this.#tell(chain, this.#asRun(way, args), []);
-      return;
-    }
+    if (!(isNever || this.#isSure(chain.from)) || !this.#isGiven(chain, args)) return;
     const one: Defined = { ...call, args, ...this.#titled(chain, args) };
-    const its = way ?? this.#byOptions(args) ?? this.#byBody(one);
+    const defines = this.#defines(chain, args);
+    if (isNever) this.#neverRuns(chain, defines ? one : undefined);
+    else if (defines) this.#define(chain, one, way);
+    else this.#tell(chain, this.#asRun(way, args), []);
+  }
+
+  /** Goes out of the groups, and the test, that end before `at`. */
+  #leave(at: number): void {
+    while ((this.#around.at(-1)?.to ?? Infinity) <= at) this.#around.pop();
+  }
+
+  #define(chain: Chain, one: Defined, way: Way | undefined): void {
+    const its = way ?? this.#byOptions(one.args) ?? this.#byBody(one, chain);
     this.#tell(chain, its, [one.title], !one.isHook);
     one.isOff = this.#around.at(-1)?.isOff === true || (its?.how === "skip" && its.sure);
     this.#around.push(one);
+  }
+
+  /** Notes a test, or a group, that is never reached: once, for all that is in it. */
+  #neverRuns(chain: Chain, one: Defined | undefined): void {
+    if (!one || one.isHook) return;
+    if (!this.#around.at(-1)?.isOff) this.#tell(chain, { how: "skip", sure: true }, [one.title]);
+    this.#around.push({ ...one, isOff: true });
   }
 
   /** Notes what was found of a test, or of what is around it. */
@@ -248,10 +317,29 @@ class TestFile extends TestCalls {
     return isNamed || !isPlaywrights || args.some((one) => this.#bodyOf(one));
   }
 
-  /** `{ skip: true }` among what it is given. */
+  /** `{ skip: true }` among what it is given, also by a name. */
   #byOptions(args: Span[]): Way | undefined {
-    const options = args.flatMap(({ from }) => (this.text(from) === "{" ? this.parts(from) : []));
-    const all = options.map(({ from, to }) => ({
+    const isRunNext = (at: number) => args.slice(at + 1).some((one) => this.#bodyOf(one));
+    const all = args.map((one, at) => this.#optionsOf(one, at > 0 && isRunNext(at)));
+    const sure = all.find((one) => one?.sure);
+    return sure ?? all.find((one) => one);
+  }
+
+  /** What one of them says; `isOptions` where it stands before what the test does, so is nothing else. */
+  #optionsOf({ from, to }: Span, isOptions: boolean): Way | undefined {
+    if (this.text(from) === "{") return this.#said(from);
+    if (to - from !== 1 || this.tokens[from]?.kind !== "name") return undefined;
+    const name = this.text(from);
+    const values = this.names.starts(name);
+    const ways = values.flatMap((at) => (this.text(at) === "{" ? (this.#said(at) ?? []) : []));
+    if (this.names.isOne(name) && values.length) return ways[0];
+    const [way = isOptions ? ({ how: "skip" } as const) : undefined] = ways;
+    return way && { ...way, sure: false };
+  }
+
+  /** What the object at `open` says of whether a test runs. */
+  #said(open: number): Way | undefined {
+    const all = this.parts(open).map(({ from, to }) => ({
       name: (this.tokens[from]?.text ?? "").replace(/^["']|["']$/g, ""),
       holds: this.holds({ from: to - from > 2 ? from + 2 : from, to }),
     }));
@@ -261,43 +349,62 @@ class TestFile extends TestCalls {
     return by(true) ?? (maybe && { ...maybe, sure: false });
   }
 
-  /** A function's names for what it is given, and what it does; undefined for anything else. */
+  /** What a function is given and does; undefined for anything else. */
   #bodyOf({ from, to }: Span): Body | undefined {
     const isFunction = /^(?:async|function)$/.test(this.text(from));
     for (let i = from; i < to; i = this.past(i) + 1) {
       const isArrow = this.text(i) === "=" && this.text(i + 1) === ">";
       const isBrace = isFunction && this.text(i) === "{" && this.past(i) === to - 1;
       if (!isArrow && !isBrace) continue;
-      const given = new Set(this.tokens.slice(from, i).map(({ text }) => text));
-      return { given, from: isArrow ? i + 2 : i, to };
+      return { ...this.#givenIn(from, i), from: isArrow ? i + 2 : i, to };
     }
     return undefined;
+  }
+
+  /** What the function whose names are between `from` and `to` has for the first it is given. */
+  #givenIn(from: number, to: number): Pick<Body, "context" | "takesSkip"> {
+    let open = from;
+    while (open < to && this.text(open) !== "(") open += 1;
+    if (open === to) return { context: this.text(to - 1), takesSkip: false }; // `ctx => ...`
+    const [first] = this.parts(open);
+    if (!first) return { context: undefined, takesSkip: false };
+    const taken = this.text(first.from) === "{" ? this.parts(first.from) : [];
+    const takesSkip = taken.some(
+      (one) => one.to - one.from === 1 && this.text(one.from) === "skip",
+    );
+    return { context: taken.length ? undefined : this.text(first.from), takesSkip };
   }
 
   /** Whether it stops itself, whatever holds: by a `skip()` of its own, or a `return` before its end. */
-  #byBody({ args, isHook }: Defined): Way | undefined {
+  #byBody({ args, isHook }: Defined, chain: Chain): Way | undefined {
     const [body] = args.flatMap((one) => this.#bodyOf(one) ?? []);
     if (!body) return undefined;
-    const isBlock = this.text(body.from) === "{";
-    for (let at = body.from; at < (isBlock ? body.to : body.from + 1); at += 1) {
-      const how = this.#stopsAt(at, body, isHook);
-      if (how && (!isBlock || this.#isSure(at, body.from))) return { how, sure: true };
+    // What one of `each` is given first is a row.
+    if (namesOf(chain).some((name) => /^(?:each|for)$/.test(name)))
+      Object.assign(body, { context: undefined, takesSkip: false });
+    if (this.text(body.from) !== "{") return this.#stopsAt(body.from, body, isHook);
+    const ways: Way[] = [];
+    for (let at = body.from; at < body.to; at += 1) {
+      const way = this.#stopsAt(at, body, isHook);
+      if (way && this.#isSure(at, body.from)) ways.push(way);
     }
-    return undefined;
+    return ways.find(({ sure }) => sure) ?? ways[0];
   }
 
-  #stopsAt(at: number, { from, given }: Body, isHook: boolean): Off["how"] | undefined {
-    if (this.#skipsItself(at, given)) return "skip";
-    return !isHook && this.#returnsEarly(at, from) ? "cut" : undefined;
+  #stopsAt(at: number, body: Body, isHook: boolean): Way | undefined {
+    const isSkip = this.#skipsItself(at, body);
+    if (!isSkip && (isHook || !this.#returnsEarly(at, body.from))) return undefined;
+    return { how: isSkip ? "skip" : "cut", sure: this.#isPlaced(at, body.from) };
   }
 
-  /** `ctx.skip()`, or `skip()` for a test given it by name. */
-  #skipsItself(at: number, given: Set<string>): boolean {
-    if (!given.has(this.text(at)) || this.text(at - 1) === ".") return false;
+  /** `ctx.skip()`, or `skip()` for a test that takes it out of what it is given. */
+  #skipsItself(at: number, { context, takesSkip }: Body): boolean {
+    if (this.text(at - 1) === ".") return false;
     const words = [0, 1, 2, 3].map((n) => this.text(at + n)).join("");
-    const open = words.startsWith("skip(") ? at + 1 : words.endsWith(".skip(") ? at + 3 : -1;
-    if (open < 0) return false;
-    const [when] = this.parts(open);
+    const isBare = takesSkip && words.startsWith("skip(");
+    const isAsked = context !== undefined && words === `${context}.skip(`;
+    if (!isBare && !isAsked) return false;
+    const [when] = this.parts(at + (isBare ? 1 : 3));
     return !when || this.holds(when) === true;
   }
 

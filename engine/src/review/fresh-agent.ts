@@ -5,7 +5,7 @@
 // (check-proof.ts) and every trace of its check code (own-checks.ts). It takes over from the reader
 // (claude.ts): the same port, budget and setting (`review.adapter: claude`).
 import { lstat, readFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AT_LIMIT, SIGNED_OUT } from "../claude-words.ts";
 import { ALONE } from "./check-alone.ts";
@@ -17,7 +17,7 @@ import { quotable } from "./ci-log.ts";
 import { type ClaudeOptions, REVIEW_EFFORT, REVIEW_MODEL, ticketText } from "./claude.ts";
 import { safePath } from "./comment.ts";
 import { skippedTests } from "./dodges.ts";
-import { codeIn, hidden, isProgram, withoutEncoded, withoutTraces } from "./own-checks.ts";
+import { hidden, isProgram, withoutEncoded, withoutTraces } from "./own-checks.ts";
 import {
   type AdapterAnswer,
   type Reviewer,
@@ -26,6 +26,7 @@ import {
   shortSummary,
 } from "./port.ts";
 import type { ReviewerOutput } from "./result.ts";
+import { theirRuns } from "./their-runs.ts";
 
 /** The most skipped tests a review names, so what else is wrong has room. */
 const MOST_SKIPPED = 20;
@@ -155,7 +156,8 @@ const saysRefactor = ({ ticket }: ReviewInput) =>
 async function judged(
   input: ReviewInput,
   { answer, ran, changed }: Checked,
-  rest: Pick<Witness, "plan" | "command" | "clean" | "isItsOwn">,
+  rest: Pick<Witness, "plan" | "command" | "clean">,
+  work: string,
 ) {
   const { raw, model, costUsd } = answer;
   const problem = answerProblem(raw);
@@ -167,7 +169,14 @@ async function judged(
   const { sure, asks } = await skippedTests(input);
   const skipped = { sure: sure.slice(0, MOST_SKIPPED), asks: asks.slice(0, MOST_SKIPPED) };
   const seen = { lines, ran, changed, skipped, refactor: saysRefactor(input) };
-  const where = { whence: whence(input), isTheirs: isTheirs(input) };
+  const theirs = await theirRuns(ran, {
+    work,
+    before: input.pr.before,
+    after: input.pr.clone,
+    changed,
+  });
+  const isItsOwn = (command: string) => !theirs.has(command);
+  const where = { isItsOwn, whence: whence(input), isTheirs: isTheirs(input) };
   return provenAnswer(raw as CheckAnswer, { ...rest, ...seen, ...where });
 }
 
@@ -219,11 +228,8 @@ async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<Adapter
     });
     const command: Witness["command"] = (check, version) => commandOf(check, version, place);
     const clean = outgoing(place, secret);
-    // By its folder, whole or not, by its name, or typed into the shell.
-    const own = [`${basename(place.given)}/`, `${basename(place.scratch)}/`, ...secret.files];
-    const isItsOwn = (said: string) =>
-      own.some((name) => said.includes(name)) || codeIn(said).some((code) => code !== "");
-    const { output, ran } = await judged(input, checked, { plan, command, clean, isItsOwn });
+    const rest = { plan, command, clean };
+    const { output, ran } = await judged(input, checked, rest, dirname(place.before));
     const { model, costUsd } = checked.answer;
     return { raw: output, model, costUsd: plus(spent, costUsd), ran, pictures: checked.pictures };
   } catch (error) {

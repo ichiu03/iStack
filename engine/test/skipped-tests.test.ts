@@ -3,14 +3,14 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { checked, GREETS } from "../../test-support/check-world.ts";
 import type { ChangedFile } from "../src/review/diff.ts";
 import { changedFiles } from "../src/review/diff.ts";
-import { skippedTests } from "../src/review/dodges.ts";
+import { MOST_IN_ALL, skippedTests } from "../src/review/dodges.ts";
 import { PLANTED_CHANGES } from "../src/review/planted-changes.ts";
 import type { ReviewInput } from "../src/review/port.ts";
-import { readTests } from "../src/review/read-tests.ts";
+import { LIMITS_MS, readTests } from "../src/review/read-tests.ts";
 
 const FLOW = { timeout: 60_000 };
 type Files = Record<string, string>;
@@ -62,6 +62,20 @@ describe("a test that was off before", FLOW, () => {
   it("is the user's to judge under a new name", async () => {
     const renamed = await found({ "a.test.ts": off("a") }, { "a.test.ts": off("a again") });
     expect(renamed).toEqual({ sure: [], asks: ['Yours to judge: "a again" never runs'] });
+  });
+
+  // Each was looked for in a list of all: 8,000 stopped the engine for 17 seconds.
+  it("is told apart from 20,000 others at once, whatever their names", {
+    timeout: 30_000,
+  }, async () => {
+    const many = (name: string) =>
+      Array.from({ length: 20_000 }, (_, at) => off(`${name}${at}`)).join("");
+    const renamed = await found({ "a.test.ts": many("a") }, { "a.test.ts": many("b") });
+    expect([renamed.sure.length, renamed.asks.length]).toEqual([0, 20_000]);
+    const kept = { "a.test.ts": many("a") };
+    const turned = many("a").split("\n").toReversed().join("\n");
+    expect(await found(kept, { "a.test.ts": turned })).toEqual(NONE);
+    expect(await found(kept, { "b.test.ts": turned })).toEqual(NONE);
   });
 
   it("covers no other: not one that ran, one more, nor one of its name in another group or file", async () => {
@@ -135,6 +149,39 @@ describe("a test file that can't be read", FLOW, () => {
   it("is asked about once more when there was no time for it, so honest ones are read", async () => {
     const [read] = await readTests([test("a")], { limits: [1, 60_000] });
     expect(read).toEqual({ off: [], on: [["a"]] });
+  });
+
+  it("has a second try that is longer than its first", () => {
+    expect(LIMITS_MS).toHaveLength(2);
+    const [first = 0, second = 0] = LIMITS_MS;
+    expect(second).toBeGreaterThan(first);
+  });
+
+  it("is not read, and no review breaks, when it can't be handed over", async () => {
+    const files = { "greet.mjs": GREETS, "greet.test.mjs": off("a") };
+    const real = JSON.stringify;
+    // As V8 says it of a text over half a gigabyte.
+    const spy = vi.spyOn(JSON, "stringify").mockImplementation((...given: unknown[]) => {
+      if (Array.isArray(given[0]) && given[0].includes(off("a")))
+        throw new RangeError("Invalid string length");
+      return real(...(given as Parameters<typeof real>));
+    });
+    onTestFinished(() => spy.mockRestore());
+    const { result } = await checked({}, { files });
+    expect(result.verdict).toBe("block");
+    expect(result.findings).toMatchObject([
+      { title: "greet.test.mjs couldn't be read for skipped tests" },
+    ]);
+  });
+
+  it("is one of those past the most that is read of all, which are the user's to look at", async () => {
+    const long = `// ${"a".repeat(2 ** 20 - 100)}\n`;
+    const many = MOST_IN_ALL / 2 ** 20 + 2;
+    const files = Array.from({ length: many }, (_, at) => [`${100 + at}.test.ts`, long + off("a")]);
+    const { sure, asks } = await found({}, Object.fromEntries(files));
+    expect(sure.length).toBeGreaterThan(60);
+    expect(asks.at(-1)).toBe(`${99 + many}.test.ts couldn't be read for skipped tests`);
+    expect(sure.length + asks.length).toBe(many);
   });
 
   it("is ended once it takes too long, or the review is stopped", async () => {

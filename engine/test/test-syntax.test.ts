@@ -131,6 +131,19 @@ const ROUNDABOUT = [
   'it("t", async () => { return done\n expect(1).toBe(2); })',
   'fit("t", () => {})',
   'it("t", { skip: true || x }, f)',
+  'if (false) { it("t", () => { go(); }) }',
+  'if (false) it("t", f)',
+  'if (false) {\n  describe("t", () => { it("a", f); it.skip; });\n}',
+  'describe("g", () => { if (!true) { it("t", f) } })',
+  'if (false) { for (const a of b) { it("t", f) } }',
+  'false && it("t", f)',
+  'a();\nfalse && it("t", f)',
+  'win && false && it("t", f)',
+  'false && win && it("t", f)',
+  'false && describe("t", () => { it("a", f) })',
+  'const o = { skip: true }; it("t", o, f)',
+  'const o = { timeout: 5, skip: true } as const; it("t", o, () => {})',
+  'const o = { skip: true }; it("t", f, o)',
 ];
 
 /** Each may be meant so, or can't be told: the user's to judge. */
@@ -143,6 +156,11 @@ const UNSURE = [
   'let n = 3; n -= 1; it.skipIf(n)("t", f)',
   'const ok = true; const g = (ok) => ok; it.skipIf(ok)("t", f)',
   'let off = false; off = true; it("t", { skip: off }, f)',
+  'it("a", () => { const o = { skip: true }; }); const o = { timeout: 1 }; it("t", o, () => {})',
+  'import { SLOW } from "./options.ts"; it("t", SLOW, () => {})',
+  // A brace it doesn't know the start of: it may be a function's.
+  'it("t", () => { class A { static { return; } } go(); })',
+  `it("t", () => { function f(): ${"A | ".repeat(60)}B { return x; } go(); })`,
 ];
 
 /** More that run, or are skipped only where something holds. */
@@ -177,6 +195,32 @@ const HONEST = [
   'it("t", () => { if (a) return b; else return c; })',
   'it("t", () => { return { a: 1,\n b: 2 }; })',
   'it("t", () => { return a &&\n b; })',
+  // What is taken out of what a test is given isn't the test.
+  'it("t", async ({ player }) => { player.skip(); expect(1); })',
+  'it("t", ({ player }) => player.skip())',
+  'it("t", ({ ctx: { player } }) => { player.skip(); go(); })',
+  'it("t", ({ skip }) => { track.skip(); go(); })',
+  'it.each(rows)("t", (row) => { row.skip(); go(); })',
+  'it.each(rows)("t", ({ skip }) => { skip(); go(); })',
+  'it.for(rows)("t", ({ skip }) => skip())',
+  'it("t", (a, b) => { b.skip(); go(); })',
+  'it("t", () => { function greeter(): (name: string) => string { return x; }\n expect(greeter()); })',
+  'it("t", () => { function f(): (a: A) => (b: B) => void { return x; }\n expect(f()); })',
+  'it("t", () => { const o = { f(): () => A { return x; } }; expect(o); })',
+  'if (win) { it("t", f) }',
+  'win && it("t", f)',
+  'false || it("t", f)',
+  'if (false) go(); it("t", f)',
+  'if (false) { go(); }\nit("t", f)',
+  'if (false) { go(); } else { it("t", f) }',
+  'go(false && a); it("t", f)',
+  "if (false) { beforeEach(() => {}) }",
+  "if (false) { test.skip(); }",
+  'const SLOW = { timeout: 60_000 }; it("t", SLOW, () => {})',
+  'const SLOW = 60_000; it("t", SLOW, () => {})',
+  'import { SLOW } from "./times.ts"; it("t", () => {}, SLOW)',
+  'const o = { skip: win }; it("t", o, f)',
+  'const o = { skip: false }; it("t", o, f)',
 ];
 
 describe("a test that never runs", () => {

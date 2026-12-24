@@ -84,7 +84,7 @@ export interface Witness {
   isTheirs(file: string): Promise<boolean>;
   /** The tests turned off that the engine found by itself (dodges.ts), and those the user is to judge. */
   skipped: Skipped;
-  /** Whether a command runs a program of the agent's own, and not one of the change's alone. */
+  /** Whether a command ran anything but a file of a version as it was given (their-runs.ts). */
   isItsOwn(command: string): boolean;
   /** Text as it may leave the engine: no check code, no secret or home folder. Before any cut. */
   clean(text: string): string;

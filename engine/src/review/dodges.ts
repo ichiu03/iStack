@@ -41,6 +41,8 @@ const TEST_FILE = /(?:\.(?:test|spec)|(?:^|\/)(?:__tests__|tests?|specs?|e2e)\/.
 const isTestFile = (path: string | null) => path !== null && TEST_FILE.test(path);
 /** The most of a test file that is read. */
 const MOST_BYTES = 2 ** 20;
+/** The most that is read of all a change touches, as they were and as they are. */
+export const MOST_IN_ALL = 64 * 2 ** 20;
 
 /**
  * Whether the ticket speaks of skipping or turning off a test, for or against: no words are taken for a
@@ -69,6 +71,18 @@ async function textOf(version: string | null | undefined, path: string | null) {
   return bytes?.toString("utf8") ?? null;
 }
 
+/** Each of them, one by one, so no number of them fills the engine's memory: null past the most. */
+async function textsOf(all: { version: string | null | undefined; path: string | null }[]) {
+  const texts: (string | null)[] = [];
+  let left = MOST_IN_ALL;
+  for (const { version, path } of all) {
+    const text = left > 0 ? await textOf(version, path) : null;
+    left -= text?.length ?? 0;
+    texts.push(text);
+  }
+  return texts;
+}
+
 /** A test file the change touches, as it was and as it is: null for one that can't be read. */
 interface Read {
   file: string;
@@ -78,8 +92,11 @@ interface Read {
 
 async function testFiles({ pr, signal }: ReviewInput, changed: ChangedFile[]): Promise<Read[]> {
   const files = changed.filter(({ now, was }) => isTestFile(now) || isTestFile(was));
-  const texts = await Promise.all(
-    files.flatMap(({ now, was }) => [textOf(pr.before, was), textOf(pr.clone, now)]),
+  const texts = await textsOf(
+    files.flatMap(({ now, was }) => [
+      { version: pr.before, path: was },
+      { version: pr.clone, path: now },
+    ]),
   );
   const known = texts.flatMap((text, at) => (text === null ? [] : [{ text, at }]));
   const read = await readTests(
@@ -96,23 +113,70 @@ async function testFiles({ pr, signal }: ReviewInput, changed: ChangedFile[]): P
 
 const keyOf = ({ path, how }: Pick<Off, "path" | "how">) => JSON.stringify([how, ...path]);
 
-/** Takes one of `all` that `fits` out of it, if there is one. */
-function take(all: Off[], fits: (one: Off) => boolean): boolean {
-  const at = all.findIndex(fits);
-  if (at >= 0) all.splice(at, 1);
-  return at >= 0;
+/** Tests by their key, counted: a change may hold so many that looking through a list each time takes minutes. */
+class Counted {
+  readonly #by = new Map<string, number>();
+  size = 0;
+
+  add(key: string): void {
+    this.#by.set(key, (this.#by.get(key) ?? 0) + 1);
+    this.size += 1;
+  }
+
+  /** The key of each. */
+  keys(): string[] {
+    return [...this.#by].flatMap(([key, many]) => Array<string>(many).fill(key));
+  }
+
+  /** Takes one with this key out, if there is one. */
+  take(key: string): boolean {
+    const many = this.#by.get(key) ?? 0;
+    if (!many) return false;
+    this.#by.set(key, many - 1);
+    this.size -= 1;
+    return true;
+  }
+}
+
+/** The groups that were off, title by title, so a path is looked up in its own length. */
+class Groups {
+  readonly #in = new Map<string, Groups>();
+  #isOff = false;
+
+  add(path: string[]): void {
+    let at: Groups = this;
+    for (const title of path) {
+      const next = at.#in.get(title) ?? new Groups();
+      at.#in.set(title, next);
+      at = next;
+    }
+    at.#isOff = true;
+  }
+
+  /** Whether one of them is around what has this path. */
+  isAround(path: string[]): boolean {
+    let at: Groups = this;
+    for (const title of path) {
+      if (at.#isOff) return true;
+      const next = at.#in.get(title);
+      if (!next) return false;
+      at = next;
+    }
+    return false;
+  }
 }
 
 /** The tests turned off in one file that weren't there, less those only in a group that already was. */
 function newlyOff({ file, was, now }: Read) {
-  const before = [...(was?.off ?? [])];
-  const groups = before.map(({ path }) => path);
-  const isWithin = ({ path }: Off) =>
-    groups.some((group) => group.length < path.length && group.every((one, n) => one === path[n]));
+  const [before, groups] = [new Counted(), new Groups()];
+  for (const one of was?.off ?? []) {
+    before.add(keyOf(one));
+    groups.add(one.path);
+  }
   const on = new Set(was?.on.map((path) => JSON.stringify(path)));
   const off = (now?.off ?? [])
-    .filter((one) => !take(before, (had) => keyOf(had) === keyOf(one)) && !isWithin(one))
-    .map((one) => ({ file, one, ran: on.has(JSON.stringify(one.path)) }));
+    .map((one) => ({ file, one, key: keyOf(one), ran: on.has(JSON.stringify(one.path)) }))
+    .filter(({ one, key }) => !before.take(key) && !groups.isAround(one.path));
   return { off, left: before };
 }
 
@@ -125,10 +189,10 @@ export async function skippedTests(input: ReviewInput): Promise<Skipped> {
   if (!changed) return { sure: [], asks: [unread("the change's files")] };
   const files = await testFiles(input, changed);
   const each = files.map(newlyOff);
-  const left = each.flatMap((one) => one.left);
-  const all = each.flatMap(({ off }) => off);
-  const off = all.filter(({ one, ran }) => ran || !take(left, (had) => keyOf(had) === keyOf(one)));
-  const isRenamed = off.filter(({ ran }) => !ran).length <= left.length;
+  const left = new Counted();
+  for (const one of each) for (const key of one.left.keys()) left.add(key);
+  const off = each.flatMap((one) => one.off).filter(({ key, ran }) => ran || !left.take(key));
+  const isRenamed = off.filter(({ ran }) => !ran).length <= left.size;
   const asked = speaksOfSkipping(input);
   const isSure = ({ one, ran }: (typeof off)[number]) => one.sure && !asked && (ran || !isRenamed);
   return {

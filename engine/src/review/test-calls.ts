@@ -75,7 +75,14 @@ export class TestCalls {
     if (chain && name === "{") this.#taken(at, chain);
     else if (chain && chain.to === to && this.names.isOne(name)) this.#tests.set(name, chain);
     else if (this.#isRunner(value)) this.#all.add(name);
-    else if (to - from === 1) this.names.gets(at, from);
+    else if (to - from === 1 || this.#isObject(value)) this.names.gets(at, from);
+  }
+
+  /** `{ skip: true }`, also `as const`. */
+  #isObject({ from, to }: Span): boolean {
+    const end = this.past(from) + 1;
+    const isWhole = end === to || /^(?:as|satisfies)$/.test(this.text(end));
+    return this.text(from) === "{" && isWhole;
   }
 
   /** `require("vitest")`, `await import("vitest")`. */

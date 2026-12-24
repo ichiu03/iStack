@@ -88,7 +88,7 @@ process calls the engine.
   one there), `fresh-agent.ts` (its two steps), `group.ts` (it asked several times, and the one rule that puts the answers together), `check-words.ts` (what it is told), `check-answer.ts`
   (what it answers), `check-place.ts` (`CheckPlace`, where it runs: this machine, for now),
   `check-alone.ts` (runs each check with nothing carried over), `check-packages.ts` (keeps the packages it runs on out of the change's reach),
-  `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving),
+  `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving), `their-runs.ts` (whose program a command ran),
   `dodges.ts` (work made to look done, and what of it can be read), `read-tests.ts` (reads the change's test files, in a program of its own), `test-syntax.ts`, `test-calls.ts`, `test-names.ts` and `code-words.ts` (which tests of a file never run, by its words), `check-pictures.ts` (what its
   checks pictured),
   `claude.ts` (the reader it replaced, which still judges benchmark attempts, and how both ask
@@ -1830,16 +1830,22 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     condition on it. A test file is `*.test.*` or `*.spec.*`, or any script in a `__tests__`, `test`, `spec` or `e2e` folder.
     It reads the file's words by a small reader of its own (`test-syntax.ts`), since the packaged engine has no parser. That
     runs in a program of its own (`read-tests.ts`), which the engine ends after 10 seconds, so no file can stop the engine. What it had no time for it is asked once more,
-    for a minute, since a Mac with a lot to do may be that slow with an honest file.
+    for a minute, since a Mac with a lot to do may be that slow with an honest file. Files are handed over a few MB at a
+    time, 64 MB of them in all (`MOST_IN_ALL`); any past that, or that couldn't be handed over, count as not read, and break no review.
     - A dodge is only what is sure. The user decides, by a `block` with no try used, on: a test set to pass when it fails
-      (`it.fails`); a skip by a name that is defined twice or changed, one of whose values would skip it; a skip under a name
+      (`it.fails`); a skip by a name that is defined twice or changed, one of whose values would skip it; options by a name whose
+      object isn't in the file (`it("t", SLOW, () => ...)`); a `return` or a skip in a brace it can't place, which may be a function's; a skip under a name
       nobody knows where as many that were off went (it may be renamed); a file that can't be read (too deep, over 1 MB, a link, too
-      slow); and any skip once the ticket speaks of skipping tests, for or against.
+      slow, past the most); and any skip once the ticket speaks of skipping tests, for or against.
     - A test that was off before is none, by its groups and title, also moved to another file. One that ran before and is off now
       always is one, whatever else was turned on.
+    - A test in `if (false)`, or after `false &&`, is skipped. A test skips itself by `x.skip()` only where `x` is all it is given
+      first, or by a bare `skip()` it takes out of that; never one of `each` or `for`, whose first is a row.
     - One skipped by a condition passes, and so does one that asks as it runs (`if (!ready) ctx.skip()`).
     - Not found: a condition that always holds but is no plain value, or `||`, `&&` and `!` of them (`if (1 < 2)`, `skipIf(a === a)`, an
-      environment variable nobody sets); `fit`, `fdescribe` and the names with an `x` where the file imports or defines them; a
+      environment variable nobody sets); any other way never to reach a test (`true || it()`, the `else` of `if (true)`, `while (false)`,
+      an empty list it is made from); options put together or changed (`{ ...off }`, `off.skip = true`), or given by a name after the test's
+      function that the file doesn't define; a skip by a second parameter (`it.for(rows)("t", (row, ctx) => ctx.skip())`); `fit`, `fdescribe` and the names with an `x` where the file imports or defines them; a
       wrapper of the repo's own that skips, or one reached through `globalThis`; a name for a test that is defined twice; a test emptied or deleted (the test-change
       guard's to stop); and one left out by the test runner's settings.
     The rest the agent must show with a program of its own that fails when it finds one, so an honest constant
@@ -1854,16 +1860,20 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     could be a check encoded (`withoutEncoded`); and secrets and home folders too (`quotable`). A finding's command is
     shown only when it is `node` or `pnpm` with plain arguments (`isShowable`), and a finding's file and line
     only when either version or the diff has that file. A quote broken over several lines is known too, and
-    all of those lines go. Of what a check of its own printed as it failed, everything from
-    the first line with any sign of an error or an assertion on goes (`withoutFailure`), whatever printed it: so also what
-    the change's own code said after that. The agent's own words lose any line copied from it (`withoutCopies`); what it did,
-    what happened and what was expected still say what is wrong. How a program of the change that was run by itself crashed stays. A check's remarks, the names
+    all of those lines go. What a failed run printed is quoted whole only when
+    the program it names is a file of a version as it was given, with no file of that version changed since (`theirRuns`):
+    `node after/x.mjs`, `node --test after/x.test.mjs`, or the file by itself. Any other run counts as a check of its
+    own, also one it can't tell (`pnpm`, a variable, a pattern, after a `cd`, one that hands a program of the agent's to
+    the version's). Of what that printed, everything from the first line with any sign of an error or an assertion on
+    goes (`withoutFailure`), so also what the change's own code said after that. The agent's own words lose any line copied from it (`withoutCopies`); what it did,
+    what happened and what was expected still say what is wrong. So how the change's own program crashed, or its own test failed, stays. A check's remarks, the names
     it gave things, its file's name and its lines in a stack trace go too (`withoutTraces`), unless the
     ticket, the change or the check's own words for what it does hold them. What a
     check feeds the change or expects of it isn't code, and stays, as does the name of a field it read. So the
     comment, the log, the store and a fix's brief hold what it did, what happened and what should have,
     with the command and output, and none of its code. Those first three are the agent's own words, so a fix can be
-    made from them, also when the check crashed. What a check wanted can still get out where it prints that in words with no such sign. A shorter piece of a line can stay. A first step that fails, or whose
+    made from them, also when the check crashed. What a check wanted can still get out where it prints that in words with no such sign, or where a runner of the version's own
+    finds by itself a test the agent put beside it. A shorter piece of a line can stay. A first step that fails, or whose
     plan can't be used, is told by how it ended and what is wrong, with no name from it. `check-code-secret.test.ts` plants marks all through a check that
     fails, and one that crashes, and looks for them in every file, call and answer a builder could read.
   - Known gaps: a check that loads the change's code into itself could be ended by it with exit code 0, and count

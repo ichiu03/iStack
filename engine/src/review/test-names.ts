@@ -7,7 +7,7 @@ interface Named {
   /** How often it is defined: also as what a function is given, or imported. */
   times: number;
   isChanged: boolean;
-  /** Where each plain value it is defined by starts. */
+  /** Where each plain value, or object, it is defined by starts. */
   values: number[];
 }
 
@@ -94,7 +94,7 @@ export class Names {
     return isLoops || (/^[-+]$/.test(before) && last === before);
   }
 
-  /** Notes that the name at `at` is defined by the plain value at `value`. */
+  /** Notes that the name at `at` is defined by the plain value, or the object, at `value`. */
   gets(at: number, value: number): void {
     this.#of(at).values.push(value);
   }
@@ -109,8 +109,12 @@ export class Names {
     return one?.times === 1 && !one.isChanged;
   }
 
-  /** The plain values a name may stand for; the only one it can, where `isOne`. */
+  /** Where each value a name may stand for starts; the only one it can, where `isOne`. */
+  starts(name: string): number[] {
+    return this.#named.get(name)?.values ?? [];
+  }
+
   values(name: string): Token[] {
-    return (this.#named.get(name)?.values ?? []).flatMap((at) => this.#tokens[at] ?? []);
+    return this.starts(name).flatMap((at) => this.#tokens[at] ?? []);
   }
 }
