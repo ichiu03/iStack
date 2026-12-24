@@ -20,6 +20,7 @@ import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { startLimits } from "./dispatch.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
+import { cantBeUndone } from "./risk.ts";
 import { routingInput, toUser } from "./route.ts";
 import { ownerRuns, processStart, type Runner } from "./run.ts";
 import { secretInPr } from "./secrets.ts";
@@ -319,6 +320,9 @@ export class Reviews {
     const same = running?.head === head && running.base === pr.baseRefName;
     if (running && (pr.state !== "OPEN" || !same)) running.abort.abort();
     if (pr.state !== "OPEN") return this.#settled(ticket, number, pr.state === "MERGED");
+    // Noted before a fix run can rewrite the description.
+    const said = { tickets: [], body: pr.body, files: [] };
+    this.#withStore((store) => cantBeUndone(store, { repo, pr: number }, said));
     if (ticket.state === "needs_user") return; // until the user asks for another review
     const last = await this.#lastReview(ticket, number, head);
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);
