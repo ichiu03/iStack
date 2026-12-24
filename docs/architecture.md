@@ -1173,7 +1173,8 @@ process calls the engine.
   finding; otherwise a criterion, or a safety fact, that is unproven gives `block`, the summary
   starting with which and why. A criterion with no row in the PR, or whose row names no proof or has a
   doubt in it (`rowProblem`, the done check's own rule), is unproven, whatever the reviewer says; and
-  so is a safety fact the reviewer left out, unless the ticket's risk is `low`. A benchmark's attempt has no CI run that could prove a criterion, so
+  so is a safety fact the reviewer left out, unless the ticket's risk is `low` or it is a benchmark's
+  attempt. A benchmark's attempt has no CI run that could prove a criterion, so
   there an unproven one holds nothing. Any throw, timeout or schema failure is
   `error`, never `ship`. `costUsd` is null when a reviewer ran and didn't say, 0 only when it
   never started.

@@ -292,9 +292,12 @@ function lineUpCriteria({ ticket, pr, proof }: ReviewInput, given: CriterionResu
   });
 }
 
-/** What makes the change safe: at any risk but low, one the reviewer left out is unproven. */
+/**
+ * What makes the change safe: at any risk but low, one the reviewer left out is unproven. Not in the
+ * benchmark, whose verdicts would then turn on that alone.
+ */
 function safetyFact(input: ReviewInput, { safety }: ReviewerOutput): SafetyFact | undefined {
-  if (safety || input.ticket?.risk === "low") return safety;
+  if (safety || input.ticket?.risk === "low" || isBenchmark(input.proof.ci)) return safety;
   const why = "the reviewer didn't say, and must unless the ticket's risk is low";
   return { status: "unproven", fact: "none given", why };
 }

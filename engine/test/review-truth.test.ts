@@ -214,8 +214,15 @@ describe("what a review says of a PR", () => {
     risk: string | null,
     ids: string[],
     proof: string,
+    runId: number | null = 42,
   ) {
-    const base = await reviewInput();
+    const base = await reviewInput({
+      proof: {
+        ci: { ...GREEN, runId },
+        testGuard: "success",
+        claims: { criteria: null, testChanges: null },
+      },
+    });
     const criteria = ids.map((id) => ({ id, text: "it adds" }));
     const ticket = { ...(base.ticket as ReviewTicket), risk, criteria };
     const pr = { ...base.pr, body: `Closes #3\n\n## Done criteria and proof\n${proof}` };
@@ -236,6 +243,12 @@ describe("what a review says of a PR", () => {
       expect((await judged({}, "low", ["C1"], shows)).verdict).toBe("ship");
     },
   );
+
+  it("isn't held in the benchmark for not saying it", async () => {
+    const { verdict, safety } = await judged({}, "medium", ["C1"], shows, null);
+    expect(verdict).toBe("ship");
+    expect(safety).toBeUndefined();
+  });
 
   it("may rest on a screenshot alone, whose file the done check looks for", async () => {
     expect((await judged({}, "low", ["C1"], "- C1 `page.png`")).verdict).toBe("ship");
