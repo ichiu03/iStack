@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { Attempt } from "../api.ts";
 import { readPublicKey } from "./cloud-seal.ts";
 import { DECISIONS_LIMIT } from "./decision-log.ts";
+import { isShownPath, SHOWN_LIMITS } from "./evidence.ts";
 import { PR_LIMITS, PUSH_LIMITS } from "./isolation.ts";
 
 /**
@@ -43,6 +44,13 @@ export interface CloudRequest {
   minutes?: string;
   /** "yes" for a run that may change nothing: a last look, or one that only plans (claude-worker.ts). */
   look?: string;
+}
+
+/** What a run showed (evidence.ts), as it crosses: each file by its path in the evidence folder, in base64. */
+export interface CloudEvidence {
+  files: Record<string, string>;
+  /** What of it isn't here, in the job's words. */
+  note: string | null;
 }
 
 /** What a run hands back. */
@@ -82,6 +90,8 @@ export interface CloudResult {
   plan?: string | null;
   /** Its decision log (decisionsFile). */
   decisions?: string | null;
+  /** What it showed; the job leaves it out when the rest of the result has no room for it. */
+  evidence?: CloudEvidence | null;
   /** Claude Code's own file of the conversation, to go on from (conversations.ts): gzip, in base64. */
   transcript?: string | null;
   /** It went on with the conversation it was sent. */
@@ -114,6 +124,8 @@ export const whyUnopened = (json: string): string | undefined =>
 
 /** The most the conversation's own file may weigh in a result, zipped: a longer one stays behind. */
 export const TRANSCRIPT_BYTES = 8 * 1024 * 1024;
+/** The most what a run showed may weigh in a result, in base64: evidence.ts keeps no more of it. */
+export const EVIDENCE_BYTES = Math.ceil(SHOWN_LIMITS.bytes / 3) * 4;
 /** The most of the agent's output a result carries: its last bytes. */
 export const CONVERSATION_BYTES = 8 * 1024 * 1024;
 /** The most a sealed file may weigh. The job cuts the conversation until its file fits. */
@@ -159,6 +171,19 @@ const optional =
   (check: Check): Check =>
   (value) =>
     value === undefined || value === null || value === "" || check(value);
+
+const isEvidence: Check = (value) => {
+  if (typeof value !== "object" || value === null) return false;
+  const { files, note } = value as Partial<CloudEvidence>;
+  if (typeof files !== "object" || files === null) return false;
+  const all = Object.entries(files);
+  const size = all.reduce((sum, [, bytes]) => sum + String(bytes).length, 0);
+  return (
+    orNull(text(1024))(note ?? null) &&
+    size <= EVIDENCE_BYTES &&
+    all.every(([path, bytes]) => isShownPath(path) && base64(SHOWN_LIMITS.bytes)(bytes))
+  );
+};
 
 const isKey: Check = (value) => {
   try {
@@ -210,6 +235,7 @@ const RESULT: Record<keyof CloudResult, Check> = {
   looked: optional(text(PR_LIMITS.body)),
   plan: optional(text(PR_LIMITS.body)),
   decisions: optional(text(DECISIONS_LIMIT)),
+  evidence: optional(isEvidence),
   transcript: optional(base64(TRANSCRIPT_BYTES)),
   resumed: optional((value) => typeof value === "boolean"),
 };
