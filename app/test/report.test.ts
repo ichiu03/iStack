@@ -17,16 +17,26 @@ const about = (number: number, more: object = {}) => ({
 });
 const waits = (number: number, what: string, more: object = {}) =>
   about(number, {
-    ...{ for: what, why: `Why ${number}`, notes: [], not_merged: null, merging: false },
+    ...{ for: what, what: `What ${number}.`, goal: null, todo: `Do ${number}.`, risk: "low" },
+    ...{ recommended: { pick: "Do it.", why: `Because ${number}.` }, said: null },
+    ...{ why: `Why ${number}`, notes: [], not_merged: null },
     ...more,
   });
+
+const plan = (dollars: number) => ({ plan: dollars, money: 0, unknown: 0 });
 
 const report = (id: string, more: object = {}): CatchUp =>
   ({
     ...{ id, reason: "requested", since: AT, made_at: AT, seen: false, empty: false },
-    ...{ summary: "1 merged by iStack.", stale: null, merged: [], shipped: [], stopped: [] },
-    ...{ failed: [], waiting: [], working: [], auto_merge: { auto_merge: "on", held: null } },
-    spent: { usd: 1.5, today_usd: 3, daily_limit_usd: null },
+    ...{ summary: "1 merged by iStack.", stale: null, merged: [], shipped: [], ready: [] },
+    ...{
+      stuck: [],
+      sent_back: [],
+      waiting: [],
+      working: [],
+      auto_merge: { auto_merge: "on", held: null },
+    },
+    spent: { usd: 1.5, by: plan(1.5), today_usd: 3, daily_limit_usd: null },
     ...more,
   }) as CatchUp;
 
@@ -52,15 +62,18 @@ const done = [
   { id: "C1", text: "It works", status: "proven", why: "", proof: [{ name: "e2e" }] },
   { id: "C2", text: "Offline too", status: "unproven", why: "nothing names it", proof: [] },
 ];
+const NEXT = "It passed everything: iStack merges it next.";
+const READY = { risk: "low", why: "Its checks passed.", next: NEXT };
 const FULL = report("full", {
-  ...{ waiting: [waits(1, "yes")], shipped: [about(3)], stopped: [about(4, { why: "Too big" })] },
+  ...{ waiting: [waits(1, "yes")], shipped: [about(3)], ready: [about(4, READY)] },
   merged: [
     about(2, {
       ...{ risk: "low", done, notes: ["a flag"] },
       review: { verdict: "ship", summary: "Fine.", findings: [{ severity: "minor", title: "x" }] },
     }),
   ],
-  failed: [about(5, { why: "Opus 5.5: it crashed" })],
+  stuck: [about(5, { why: "Opus 5.5: it crashed", said: "No file.", doing: "A run is going." })],
+  sent_back: [about(7, { why: "The review asked for 1 fix.", said: null, doing: "In line." })],
   working: [about(6, { model: "Opus 5.5", doing: "A run is going." })],
 });
 
@@ -70,18 +83,25 @@ it("is read from what waits down to the money, without empty groups", () => {
     ["Waits for you", ["#1"]],
     ["Merged by itself", ["#2"]],
     ["Merged by you", ["#3"]],
-    ["Stopped or failed", ["#4", "#5"]],
+    ["Ready to try", ["#4"]],
+    ["Got stuck", ["#5"]],
+    ["Sent back for fixes", ["#7"]],
     ["Being worked on", ["#6"]],
   ]);
-  expect(groups[3]?.entries.map((one) => [one.tag?.split(" Dec")[0], one.why])).toEqual([
-    ["Stopped", "Too big"],
-    ["Run failed", "Opus 5.5: it crashed"],
-  ]);
+  expect(groups.slice(3, 6).map(({ entries: [one] }) => [one?.why, one?.said, one?.notes])).toEqual(
+    [
+      ["Its checks passed.", null, [NEXT]],
+      ["Opus 5.5: it crashed", "The agent's own words: “No file.”", ["Now: A run is going."]],
+      ["The review asked for 1 fix.", null, ["Now: In line."]],
+    ],
+  );
   expect([summary, spent]).toEqual([
     "1 merged by iStack.",
-    "Spent: $1.50 in this time. Today so far: $3.00.",
+    "Spent: $1.50 in this time (plan usage, not real money). Today so far: $3.00.",
   ]);
-  const limited = report("limit", { spent: { usd: 0, today_usd: 3, daily_limit_usd: 200 } });
+  const limited = report("limit", {
+    spent: { usd: 0, by: plan(0), today_usd: 3, daily_limit_usd: 200 },
+  });
   expect(shownOf(limited).spent).toContain("Today so far: $3.00, of your $200.00 daily limit.");
   expect(shownOf(limited).groups).toEqual([]);
 });
@@ -101,13 +121,14 @@ it("says what to do about each ticket that waits, and why it wasn't merged", () 
   const more = { notes: ["a flag"], not_merged: "Not merged: high risk." };
   const all = report("waits", { waiting: kinds.map((one, i) => waits(i + 1, one, more)) });
   const entries = shownOf(all, "paused").groups[0]?.entries ?? [];
-  const todo = ["Say yes", "why it stopped", "Check the pull request", "tests-approved", "Resume"];
-  expect(entries.map((one, i) => one.todo?.includes(todo[i] ?? "?"))).toEqual(
-    kinds.map(() => true),
+  const said = (one: (n: number) => string) => kinds.map((_, i) => one(i + 1));
+  expect(entries.map((one) => one.what)).toEqual(said((n) => `What ${n}.`));
+  expect(entries.map((one) => one.todo)).toEqual(said((n) => `You can: Do ${n}.`));
+  expect(entries.map((one) => one.why)).toEqual(said((n) => `Why ${n}`));
+  expect(entries.map((one) => one.advice)).toEqual(
+    kinds.map((_, i) => ({ pick: "Recommended: Do it.", why: `Because ${i + 1}.` })),
   );
-  const ready = "It is ready to start and needs your yes."; // not why it would go to its model
-  const whys = [ready, ...kinds.slice(1).map((_, i) => `Why ${i + 2}`)];
-  expect(entries.map((one) => one.why)).toEqual(whys);
+  expect(entries.map((one) => one.risk)).toEqual(said(() => "Risk: low"));
   expect(entries[2]?.notes).toEqual(["a flag", "Not merged: high risk."]);
   const buttons = (i: number) => entries[i]?.buttons.map((one) => one.intent);
   expect(buttons(0)).toEqual([
@@ -150,13 +171,43 @@ it("says where a ticket that waited has got to since, and no longer what to do a
   for (const [kind, now] of still) expect(seen(kind, now)[1]).toMatch(/[a-z]/);
 });
 
-it("doesn't ask the user to merge what iStack is merging", () => {
-  const note = "It passed everything: iStack merges it next.";
-  const all = report("merging", {
-    waiting: [waits(1, "check", { not_merged: note, merging: true })],
+it("doesn't ask the user to merge what iStack is merging, and says once it has", () => {
+  const all = report("merging", { ready: [about(1, READY)] });
+  const shown = (now: TicketState) => {
+    const [group] = shownOf(all, "on", now).groups;
+    const [one] = group?.entries ?? [];
+    return [group?.id, one?.todo, one?.advice, one?.why, one?.notes];
+  };
+  expect(shown("in_review")).toEqual(["ready", null, null, "Its checks passed.", [NEXT]]);
+  expect(shown("merged")).toEqual(["ready", null, null, "Merged since this report.", []]);
+});
+
+it("says when there is no recommendation or no risk label, and nothing twice", () => {
+  const shown = (more: object) =>
+    shownOf(report("one", { waiting: [waits(1, "yes", more)] })).groups[0]?.entries[0];
+  const none = shown({ recommended: { pick: null, why: "It is high risk." }, risk: null });
+  expect(none).toMatchObject({
+    advice: { pick: "No recommendation:", why: "It is high risk." },
+    risk: "Risk: not known, as its ticket has no risk label",
   });
-  const one = shownOf(all, "on", "in_review").groups[0]?.entries[0];
-  expect([one?.todo, one?.why, one?.notes]).toEqual([null, "Why 1", [note]]);
+  const full = { goal: "Dates show.", why: "Because 1.", said: "No file." };
+  expect(shown(full)).toMatchObject({
+    ...{ what: "What 1. Dates show.", why: null },
+    said: "The agent's own words: “No file.”",
+  });
+});
+
+it("says whether what was spent is plan usage or real money, or that it can't tell", () => {
+  const spent = (usd: number, by: object) =>
+    shownOf(report("spent", { spent: { usd, by, today_usd: 0, daily_limit_usd: null } })).spent;
+  const none = plan(0);
+  expect(spent(0, none)).toMatch(/^Spent: \$0\.00 in this time\. /);
+  expect(spent(2, plan(2))).toContain("$2.00 in this time (plan usage, not real money).");
+  expect(spent(2, { ...none, money: 2 })).toContain("$2.00 in this time (real money).");
+  expect(spent(2, { ...none, unknown: 2 })).toContain("(iStack can't tell if this is plan usage");
+  expect(spent(6, { plan: 3, money: 2, unknown: 1 })).toContain(
+    "($3.00 plan usage, not real money; $2.00 real money; $1.00 iStack can't tell",
+  );
 });
 
 it("without news is one friendly line, what waits, and what may be out of date", () => {
@@ -208,7 +259,11 @@ it("the switch says who merges, and why nothing is merged while it is held", () 
 });
 
 /** The panel's part, with an engine whose last report is `last` and that makes `made` next. */
-function panel(last: CatchUp | null, made: () => Promise<CatchUp> = async () => report("made")) {
+function panel(
+  last: CatchUp | null,
+  made: () => Promise<CatchUp> = async () => report("made"),
+  behind: { behind?: true } = {},
+) {
   const state = stateOf(null);
   state.report.read = false;
   const calls: string[] = [];
@@ -218,7 +273,7 @@ function panel(last: CatchUp | null, made: () => Promise<CatchUp> = async () => 
     bridge: {
       catchUp: async () => {
         calls.push("read");
-        return { report: last };
+        return { report: last, ...behind };
       },
       makeCatchUp: async () => {
         calls.push("make");
@@ -239,10 +294,10 @@ function panel(last: CatchUp | null, made: () => Promise<CatchUp> = async () => 
     state.panel = null;
   };
   const shown = () => reportPanelView(state).report?.id;
-  /** The report it began with was read, and marked as seen, each once. */
+  /** The report it began with was marked as seen, once; it is read each time it is opened unread. */
   const marked = async () => {
     await vi.waitFor(() => expect(state.report.last?.seen).toBe(true));
-    expect(calls).toEqual(["read", "seen unread"]);
+    expect(calls.filter((one) => one !== "read")).toEqual(["seen unread"]);
   };
   return { state, calls, engine, part, open, close, shown, marked };
 }
@@ -355,5 +410,23 @@ it("one the engine couldn't be told was seen stays new, and is told again", asyn
   close();
   expect(hasNews(state)).toBe(true);
   await open();
-  expect(calls).toEqual(["read", "seen unread", "seen unread"]);
+  expect(calls).toEqual(["read", "seen unread", "read", "seen unread"]);
+});
+
+it("one from before a night the window slept through is made anew, not shown as if it were all", async () => {
+  const { part, calls, open, shown } = panel(report("unread"), undefined, { behind: true });
+  await part.read();
+  await open();
+  expect(shown()).toBe("made");
+  expect(calls).toEqual(["read", "read", "make", "seen made"]);
+});
+
+it("one from before the night is still shown when a new one can't be made", async () => {
+  const fail = async () => {
+    throw new Error("fetch failed");
+  };
+  const { open, shown, state } = panel(report("unread"), fail, { behind: true });
+  await open();
+  expect(shown()).toBe("unread");
+  expect(reportPanelView(state).error).toMatch(/^Couldn't make a new report/);
 });

@@ -43,7 +43,9 @@ process calls the engine.
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
-  `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
+  `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
+  message, from its run's log), `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts`
+  (`pnpm conductor sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
   brief and the reviewer's system prompt carry, as both run with skills off.
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
@@ -1245,14 +1247,37 @@ process calls the engine.
   `auto_merge`). Its line says who merges, or `held`, which is read again each time the settings open.
 
 ## Catch-up report
+- It opens with what waits on the user, most urgent first (`byUrgency`): paused reviews, which hold up
+  the rest; finished PRs; what stopped; another try or a fix; a first yes; what they sent back. Of two
+  alike the riskier, then the longest waiting. Each says what it is, one recommended pick and why
+  (`CatchUpPick`), its risk, all the user can do, and its links. Then what changed: merged by iStack,
+  by the user, ready to try, stuck, sent back, being worked on, and the cost. This order, and the rule
+  that an unknown is said to be one, follow Lauren Tan's `ketchup` skill (pstack 0.15.51, MIT):
+  https://github.com/cursor/plugins/tree/main/pstack/skills/ketchup
+- The pick is plain rules over facts the engine has (`catch-up-picks.ts`), each naming its fact. With
+  no good basis `pick` is null and `why` says so: a PR GitHub couldn't be read for, a high-risk first
+  yes, changed tests, a reason no rule knows. `STOPPED` matches reasons as `route.ts`, `verdict.ts`
+  and the rest write them: a new reason there needs a rule here, or it gets no pick.
+- Each ticket is in one list, once (`place`): shipped; else what waits; else `ready` (it passed, and
+  iStack merges it next); else its last setback since, a failed run (`stuck`) or a `fix` verdict
+  (`sent_back`), with where it is now; else `working`. So a ticket that failed and waits for another
+  yes is only in `waiting`, and one that failed twice is one entry.
+- An agent's own reason (`said`) is the first sentences of its final message in the run's log. The
+  board's sentence for the failure stands beside it.
+- Dollars are split by what they are (`PaidBy`): a run's by its agent's `cost_kind:` in `agents.yaml`
+  (`plan_share` is plan usage, `real_money` a charge, anything else unknown), Claude's reviews as plan
+  usage, another reviewer's as unknown. A report from before the split counts as plan usage.
+- `catchUp(source, reason)` makes and keeps one with no window or server: the engine's `Runner` has all
+  a `source` needs but the repo. A night's run is to call it with `night_end`, which HTTP refuses.
 - In the window it is "What you missed", behind its own button in the bar. Opening it shows an unread
   report that has news, else asks for a new one; "Make a new one" asks again. After "Show ticket" the
   same report is still there on the way back, for 5 minutes and until the user acts on a ticket. A
   report never changes, so what waited in it is checked against the board: a ticket that has moved on
-  says where to, and one iStack is merging (`merging`) isn't given to the user to merge. A report on
-  show is marked as seen, once. The window reads the last one at its start and after the panel's own
-  actions, and never polls for it; an unread one with news gives the button a "New" mark and is offered
-  by the notice, after any problem.
+  says where to. An unread one may be from as the app quit, before all of a night, so opening it asks
+  first whether it is `behind` (`GET /catch-up`), and has a new one made if so. A report on show is
+  marked as seen, once. The window reads the last one at its start and after the panel's own actions,
+  and never polls for it; an unread one with news gives the button a "New" mark and is offered by the
+  notice, after any problem.
 - As the app quits (`session-end.ts`, on Electron's `before-quit`, so whichever way it came about) with
   merging by itself on, it asks for a `session_end` report once, hides the window and holds the quit
   back until the answer, an error or 6 s. Off, a quit asks for nothing and waits for nothing. It goes
@@ -1261,18 +1286,19 @@ process calls the engine.
   is offered at the next open. A shutdown or logout (`powerMonitor`) is never held up: the engine is
   asked, and nobody waits.
 - `POST /catch-up {reason?}` makes one (`CatchUp` in `api.ts`): `requested`, or `session_end` when the
-  app quits. Nothing else does, so no PR ever costs one, and no model is asked. `GET /catch-up`
-  answers the last one, and `POST /catch-up/seen {id}` notes that the user has seen it.
+  app quits. No PR ever makes one, and no model is asked. `GET /catch-up` answers the last one, and
+  `POST /catch-up/seen {id}` notes that the user has seen it.
 - It covers the time since the last report the user has *seen*: an unread one's news is told again. A
-  `session_end` report doesn't replace an unread one when nothing has happened since that was made:
-  no ticket moved, no run ended, reviews didn't pause and nothing was spent.
+  `session_end` or `night_end` report doesn't replace an unread one when nothing has happened since
+  that was made: no ticket moved, no run ended, reviews didn't pause and nothing was spent.
 - What happened comes from `moves` (migration 8: every change of a ticket's state, written by
   `setState`; a ticket from before has one, to the state it was in) and the attempts that ended. A
   merge is iStack's when `merges` has what it went by, kept from the moment it merged. The dollars are
   what the repo's runs and reviews came to in all, less what they had when the last seen one was made.
 - Where things stand is the board's, with `readiness` run now on each reviewed PR (one at a time, 30 s
-  in all, 5 s at a session's end). What wasn't read in time is told as of iStack's last look, from the
-  review's notes and the `merges` row, and `stale` says so. It is made without `agents.yaml` too.
+  in all, 5 s at a session's end). A kept report has a `format`; one of another is told again, not
+  read. What wasn't read in time is told as of iStack's last look, from the review's notes and the
+  `merges` row, and `stale` says so. It is made without `agents.yaml` too.
 - While reviews are paused, a PR that needs one waits for the user (`for: "resume"`).
 - All its text goes through `scrub`: nothing shaped like a secret, nor this Mac's home folder. What iStack
   or a run said also goes through `told`: no local path, raw gh error, or agent or model id. A failed

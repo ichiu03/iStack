@@ -196,8 +196,8 @@ function view(look: Look, more: Partial<View> = {}, cards = CARDS): View {
 const MISSED = "What you missed";
 
 const missed = (n: number, title: string, more: Partial<ReportEntry> = {}): ReportEntry => ({
-  ...{ id: `e${n}`, number: `#${n}`, title, tag: null, todo: null, why: null },
-  ...{ notes: [], proof: null },
+  ...{ id: `e${n}`, number: `#${n}`, title, tag: null, what: null, advice: null, risk: null },
+  ...{ todo: null, why: null, said: null, notes: [], proof: null },
   buttons: [
     {
       ...{ id: "ticket", label: `Show ticket #${n}` },
@@ -225,14 +225,21 @@ const GROUPS: ReportGroup[] = [
     ...{ id: "waiting", label: "Waits for you" },
     entries: [
       missed(12, waiting.title, {
-        ...{
-          todo: "Say yes to it, or send it back.",
-          why: "It is ready to start and needs your yes.",
+        what: "It is ready to start and needs your yes. The bot is run by one file, not three.",
+        advice: {
+          pick: "Recommended: Say yes.",
+          why: "It says what done means, with 3 checks, and it is low risk.",
         },
+        ...{ risk: "Risk: low", todo: "You can: Say yes to it, or send it back." },
       }),
       missed(7, ready.title, {
-        ...{ todo: "Check the pull request, then merge it on GitHub.", id: "e7-check" },
-        why: "Its checks and its review passed.",
+        ...{ id: "e7-check", what: "It is finished, and waits for you to try and merge it." },
+        advice: {
+          pick: "Recommended: Try it, then merge it.",
+          why: "Its checks and its review passed. It is high risk, so see it work first.",
+        },
+        risk: "Risk: high",
+        todo: "You can: Try it, then merge its pull request on GitHub.",
         notes: ["Not merged: this is a high-risk ticket, so it waits for you."],
       }),
     ],
@@ -248,9 +255,31 @@ const GROUPS: ReportGroup[] = [
     entries: [missed(2, "Sort lists by name", { tag: "Dec 21, 7:05 PM" })],
   },
   {
-    ...{ id: "stopped", label: "Stopped or failed" },
+    ...{ id: "ready", label: "Ready to try" },
     entries: [
-      missed(5, LONG, { tag: "Stopped Dec 21, 8:12 PM", why: "It ran into its time limit twice." }),
+      missed(4, "Pick a colour for each list", {
+        ...{ tag: "low risk", why: "Its checks and its review passed." },
+        notes: ["It passed everything: iStack merges it next."],
+      }),
+    ],
+  },
+  {
+    ...{ id: "stuck", label: "Got stuck" },
+    entries: [
+      missed(5, LONG, {
+        ...{ tag: "Dec 21, 8:12 PM", why: "Opus 5.5: it ended without a pull request." },
+        said: "The agent's own words: “The sample file the ticket names isn't in the repo.”",
+        notes: ["Now: Approved. It is about to start."],
+      }),
+    ],
+  },
+  {
+    ...{ id: "sent_back", label: "Sent back for fixes" },
+    entries: [
+      missed(6, "Remember the last list", {
+        ...{ tag: "Dec 21, 8:40 PM", why: "The review asked for 1 fix." },
+        notes: ["Now: A run is going."],
+      }),
     ],
   },
   {
@@ -261,8 +290,10 @@ const GROUPS: ReportGroup[] = [
 
 const REPORT: ReportView = {
   ...{ id: "r1", stale: null, groups: GROUPS, period: "From Dec 20, 6:00 PM to Dec 21, 9:14 PM" },
-  summary: "1 merged by iStack; 1 merged by you; 1 stopped; 2 wait for you; $4.20 spent.",
-  spent: "Spent: $4.20 in this time. Today so far: $6.75, of your $200.00 daily limit.",
+  summary:
+    "2 wait for you (1 finished, 1 for your yes); 1 merged by iStack; 1 merged by you; 1 ready to try; 1 got stuck; 1 sent back for fixes; 1 in progress; $4.20 spent.",
+  spent:
+    "Spent: $4.20 in this time (plan usage, not real money). Today so far: $6.75, of your $200.00 daily limit.",
 };
 
 /** As much and as long as a report gets: many entries, and words without a space to break at. */
@@ -275,6 +306,7 @@ const LONG_REPORT: ReportView = {
       missed(20 + i, i % 2 ? "x".repeat(140) : `${LONG}, ${LONG}`, {
         ...{ ...group.entries[0], id: `${group.id}-${i}`, number: `#${1200 + i}` },
         ...{ title: i % 2 ? "x".repeat(140) : `${LONG}, ${LONG}`, why: `${LONG}. ${LONG}.` },
+        ...{ what: `${LONG}. ${LONG}.`, said: `${LONG}. ${"z".repeat(120)}` },
         notes: [LONG, `path/${"y".repeat(120)}`],
       }),
     ),

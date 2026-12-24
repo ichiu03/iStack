@@ -51,8 +51,8 @@ it("when it hit its own limit, on the ticket that comes to the user", FLOW, asyn
   const why = `the review of PR #${PR} didn't complete: the review cost more than it may`;
   expect((await shown()).ticket).toMatchObject({ state: "needs_user", reason: why });
   expect(w.ticket().route?.reason).toContain("claude ended error_max_budget_usd");
-  const { stopped } = await report();
-  expect(stopped).toMatchObject([{ number: TICKET, why }]);
+  const { waiting } = await report();
+  expect(waiting).toMatchObject([{ number: TICKET, for: "stopped", why }]);
 });
 
 it("when the reviewer can't run, on the pause of them all", FLOW, async () => {
