@@ -1,10 +1,11 @@
 // The existing tests a ticket names as changing, in its `**Changes tests:**` line, which the user's yes to
 // it covers: read here, and told to its worker. okayed-tests.ts holds a finished PR to them.
 import type { NamedTest } from "../api.ts";
-import { section, withoutComments } from "../review/markdown.ts";
+import { section } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 
 const LABEL = /^\*\*Changes tests:\*\*/;
+const COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
 /** The line written any way, anywhere. */
 const SAID = /^[^\w\n]*changes tests[^\w\n]*:/gim;
 /** Where its wrapped text ends: an empty line, or one that starts something else. */
@@ -20,7 +21,7 @@ const ANOTHER = /`[^`\s]+`[\s*_]*:|(?:^|\s)[^\s`/]+\/[^\s`]+:(?=\s|$)/;
  * never taken for okayed.
  */
 function changedTests(ticket: string): NamedTest[] | null {
-  if (!withoutComments(ticket).match(SAID)) return [];
+  if (!ticket.replace(COMMENT, "").match(SAID)) return [];
   const under = section(ticket, "### Risk reason") ?? [];
   const at = under.findIndex((line) => LABEL.test(line));
   if (at < 0 || under.filter((line) => LABEL.test(line)).length > 1) return null;

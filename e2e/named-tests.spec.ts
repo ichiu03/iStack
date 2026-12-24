@@ -1,6 +1,6 @@
 // The existing tests a ticket changes are on show where the user says yes to it, in every look: on the
 // waiting ticket, as its issue has them now, and on Alfred's drafts.
-import type { Page } from "@playwright/test";
+import type { ElectronApplication, Page } from "@playwright/test";
 import { alfredWorld, draft } from "../test-support/alfred-bridge-fake.ts";
 import { issue } from "../test-support/github-fake.ts";
 import { DOCS_TICKET } from "../test-support/worker-fake.ts";
@@ -19,6 +19,14 @@ const ticket = (number: number, title: string, line: string) => ({
   body: `${BODY}\n### Risk reason\nDocs. Can be undone.\n${line}\n`,
 });
 
+/** The window at its smallest, with nothing moving. */
+async function small(app: ElectronApplication, page: Page): Promise<void> {
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1100, 720),
+  );
+  await page.emulateMedia({ reducedMotion: "reduce" });
+}
+
 /** At the smallest size it fits and reads. */
 async function fitsAndReads(page: Page, where: string): Promise<void> {
   expect(await misfits(page), where).toEqual(FITS);
@@ -36,10 +44,7 @@ for (const look of LOOKS) {
         ticket(23, "Fix a typo", ""),
       ];
       const s = await open({ look, issues });
-      await s.app.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows()[0]?.setContentSize(1100, 720),
-      );
-      await s.page.emulateMedia({ reducedMotion: "reduce" });
+      await small(s.app, s.page);
       await s.select(21);
       await expect(s.action("approve")).toBeVisible();
       await expect(s.by(IDS.test)).toHaveText(TESTS.map(({ path, why }) => `${path}: ${why}`));
@@ -66,11 +71,8 @@ for (const look of LOOKS) {
       const app = await launchApp({ ...world.env, ISTACK_NO_FOCUS: "1" });
       try {
         const page = await app.firstWindow();
+        await small(app, page);
         await expect(page.getByTestId(IDS.window)).toBeVisible({ timeout: 20_000 });
-        await app.evaluate(({ BrowserWindow }) =>
-          BrowserWindow.getAllWindows()[0]?.setContentSize(1100, 720),
-        );
-        await page.emulateMedia({ reducedMotion: "reduce" });
         world.alfred.replies = [{ drafts: [draft("Count in the title", { tests: TESTS })] }];
         await page.getByTestId(IDS.input).fill("Count in the title");
         await page.getByTestId(IDS.input).press("Enter");
