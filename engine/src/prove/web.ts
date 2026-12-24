@@ -4,7 +4,7 @@
 // `start`, on a free port that it is told as PORT. No other port is ever guessed: it could be another
 // run's app.
 import { spawn } from "node:child_process";
-import { constants, existsSync, realpathSync } from "node:fs";
+import { constants, existsSync, lstatSync, realpathSync } from "node:fs";
 import { cp, mkdtemp, readFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -39,12 +39,17 @@ const answers = (port: number): Promise<boolean> =>
 /**
  * The app's files in a folder of the proof's own, as dev servers write beside what they serve, and the
  * worker's clone isn't theirs to change. Without git's folder and earlier proofs. An old version's packages
- * are a link to the clone's, so those come along whole.
+ * are a link to the clone's, so those come along whole. Nothing but files, folders and links: an agent's
+ * sandbox on a GitHub machine puts a device nobody may read in place of what it guards, such as `.idea`.
  */
 async function copyApp(root: string, to: string): Promise<void> {
   const how = { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE };
   const left = [".git", ".verify", "node_modules"];
-  const filter = (path: string) => !left.includes(relative(root, path));
+  const filter = (path: string) => {
+    const is = lstatSync(path);
+    const plain = is.isFile() || is.isDirectory() || is.isSymbolicLink();
+    return plain && !left.includes(relative(root, path));
+  };
   await cp(root, to, { ...how, filter });
   const modules = join(root, "node_modules");
   if (existsSync(modules)) await cp(realpathSync(modules), join(to, "node_modules"), how);

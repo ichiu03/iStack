@@ -47,6 +47,10 @@ jobs:
         with:
           claude: "true"
       - run: exec /opt/istack/bin/node test-support/cloud-app-proof.ts "$(git rev-parse HEAD)" "$RUNNER_TEMP/shown"
+      # The same of a web app in another repo, once the first agent's files are gone.
+      - run: |
+          sudo find /home/agent -mindepth 1 -delete
+          exec /opt/istack/bin/node test-support/cloud-web-proof.ts "$RUNNER_TEMP/shown/web"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -61,7 +65,7 @@ jobs:
     steps:
       - run: |
           for kind in mac-arm64 linux64; do
-            curl -sSfo "$kind.zip" "https://cdn.playwright.dev/builds/cft/160.0.8195.19/$kind/chrome-headless-shell-$kind.zip"
+            curl -sSfLo "$kind.zip" -w "%{url_effective}\n" "https://cdn.playwright.dev/builds/cft/160.0.8195.19/$kind/chrome-headless-shell-$kind.zip"
             ls -l "$kind.zip"; sha256sum "$kind.zip"
           done
 
@@ -112,6 +116,9 @@ jobs:
       # A run that only plans can write its plan, and nothing else.
       - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/look-proof.ts
       - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/mac-proof.ts "$RUNNER_TEMP/shown"
+      # The same of a web app in another repo, and of a fresh agent that opens it.
+      - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/web-mac-proof.ts "$RUNNER_TEMP/shown/web"
+      - run: pnpm exec playwright test --trace off e2e/prove-web.spec.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

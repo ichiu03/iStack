@@ -1,7 +1,7 @@
 // The engine's own tool that proves a change (engine/src/prove) on a web app in another repo: started, opened
 // in a real browser, used by short lines or a Playwright script, filmed and closed. On a Mac's lock and
 // GitHub's machine: test-support/shown/.
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -59,6 +59,8 @@ see text:Milk
 `;
 
 test("opens a web app, uses it and films it, and leaves its repo as it was", () => {
+  // An agent's sandbox puts what is no file in its clone, which can't be copied (web.ts, copyApp).
+  execFileSync("mkfifo", [join(repo, ".idea")]);
   const shown = prove("add", ADD);
   expect(shown.stdout).toContain("It worked.");
   expect(shown.status).toBe(0);
