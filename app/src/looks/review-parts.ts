@@ -2,7 +2,7 @@
 // why it needs them, what was built, how to try it, the proof for each check, the risky parts, then the
 // rest, with the buttons under it. Each look draws the parts; their order is here.
 import { type Child, h, type VNode } from "../window/h.ts";
-import { type Act, IDS, type ResultsView, type TicketView } from "../window/view.ts";
+import { type Act, IDS, type TicketView } from "../window/view.ts";
 import { CHECKERS } from "./agent-parts.ts";
 import { CHECKS, checksBody, SEE } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
@@ -57,7 +57,3 @@ const riskyBody = ({ because, review, tests, checks }: TicketView, act: Act): VN
       !checks &&
       h("p", null, `iStack found nothing ${because ? "else " : ""}risky in it.`),
   );
-
-/** Among the results: how long the user looks before a yes, and which of those went wrong later. */
-export const approvalsLine = ({ approvals }: ResultsView, name: string): Child =>
-  approvals && h("p", { key: "approvals", class: name, "data-testid": IDS.approvals }, approvals);

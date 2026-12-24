@@ -19,8 +19,7 @@ import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
 import { modelRows } from "./model-rows.ts";
 import { nameForm } from "./name-form.ts";
-import { makeReport, reportBody } from "./report-parts.ts";
-import { approvalsLine } from "./review-parts.ts";
+import { approvalsLine, makeReport, reportBody } from "./report-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
 /** A tick each for up to this many shipped tickets; more would be wallpaper. */

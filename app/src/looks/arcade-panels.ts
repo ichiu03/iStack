@@ -22,8 +22,7 @@ import { alfredFace, box, icon } from "./arcade-art.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { modelRows } from "./model-rows.ts";
 import { nameForm } from "./name-form.ts";
-import { makeReport, openReport, reportBody } from "./report-parts.ts";
-import { approvalsLine } from "./review-parts.ts";
+import { approvalsLine, makeReport, openReport, reportBody } from "./report-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
 export const press = (act: Act, intent: Intent) => ({ type: "button", onclick: () => act(intent) });
