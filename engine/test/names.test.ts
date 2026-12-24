@@ -190,19 +190,16 @@ describe("a run's name", () => {
     expect((await w.shown(7)).builder).toEqual({ name: "Zed", working: true });
   });
 
-  it("is a new one for a retry, and none is shown for the run that failed", async () => {
+  it("stays for its next try, and none is shown for the run that failed", async () => {
     const w = await withTickets(7);
     await names(w, "Ann", "Ben");
     alwaysFirst();
     const first = await start(w, 7);
     await w.end(7, "it broke");
     expect((await w.shown(7)).builder).toBeUndefined(); // it built nothing
-    if (w.state(7) === "needs_user") {
-      await w.post(ROUTES.conductorRequeue, { repo: FAKE_REPO, number: 7 });
-      await w.sync();
-    }
-    const second = await start(w, 7);
-    expect([first?.name, second?.name]).toEqual(["Ann", "Ben"]);
+    await w.poll(); // it starts by itself
+    const second = (await w.shown(7)).builder;
+    expect([first?.name, second?.name]).toEqual(["Ann", "Ann"]); // the same agent
   });
 
   it("isn't a reviewer's at work, nor a reviewer's that of a run at work", async () => {
@@ -287,7 +284,7 @@ describe("a review's name", { timeout: 60_000 }, () => {
     expect((await shown()).reviewer).toBeUndefined(); // nobody has seen that commit
     w.github.ci = "red"; // which asks for a fix without a reviewer
     await w.review();
-    expect(await shown()).toMatchObject({ state: "awaiting_approval", builder });
+    expect(await shown()).toMatchObject({ state: "approved", builder });
     expect((await shown()).reviewer).toBeUndefined();
   });
 

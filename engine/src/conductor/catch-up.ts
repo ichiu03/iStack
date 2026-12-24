@@ -25,7 +25,7 @@ import {
 import type { Gh } from "../gh.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
-import { plainNames, readBoard } from "./board.ts";
+import { clockTime, plainNames, readBoard } from "./board.ts";
 import type { Made } from "./catch-up-rows.ts";
 import { settlesItself } from "./clashes.ts";
 import { startLimits, today } from "./dispatch.ts";
@@ -34,13 +34,13 @@ import { plainWhy } from "./last-try.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
-  LABEL_WHY,
   type Readiness,
   readiness,
   SETTLE_MS,
   waitsForLabel,
   withdrawn,
 } from "./merges.ts";
+import { LABEL_WHY } from "./pr-waits.ts";
 import { noPaths } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
@@ -162,7 +162,8 @@ function stopped({ store, input, board, since, until }: Reading): CatchUpStopped
 function whyStopped(store: TicketStore, ticket: BoardTicket, input: RoutingInput): string {
   const { agent = null, model = null } = store.attempts(ticket.repo, ticket.number).at(-1) ?? {};
   const reason = ticket.reason ?? "it was sent to you, with no reason kept";
-  const why = [reason, ticket.last_try?.why].filter(Boolean).join(" ");
+  const { last_try, last_look } = ticket;
+  const why = [reason, last_look?.found ?? last_try?.why].filter(Boolean).join(" ");
   return told(why, input, { agent, model, reason: ticket.route?.reason ?? "" });
 }
 
@@ -199,10 +200,6 @@ function finished(ticket: BoardTicket, live: Readiness | undefined): boolean {
   // With reviews off no review makes it done: CI's result does (ticketCategory).
   return live && !ticket.run?.ci ? live.page.done : ready;
 }
-
-/** When iStack looks at a PR again, on this Mac's clock. */
-const clockTime = (at: string) =>
-  new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
 const NEXT = "It passed everything: iStack merges it next.";
 const ASKED = "iStack asked GitHub to merge it and is waiting for the answer.";

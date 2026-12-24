@@ -16,6 +16,7 @@ import type {
   TicketState,
 } from "../api.ts";
 import type { ReviewResult } from "../review/result.ts";
+import { AGAIN_TABLES, type AgainStore, againStore } from "./again-rows.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
 import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
 import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
@@ -37,11 +38,14 @@ export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
   new: ["awaiting_approval", "needs_user"],
   awaiting_approval: ["approved", "needs_user", "new", "in_review"],
   approved: ["running", "awaiting_approval"],
-  running: ["in_review", "awaiting_approval", "needs_user"],
-  in_review: ["merged", "awaiting_approval", "needs_user"],
+  running: ["in_review", "awaiting_approval", "approved", "needs_user"],
+  in_review: ["merged", "awaiting_approval", "approved", "needs_user"],
   merged: [],
   needs_user: ["new", "awaiting_approval", "in_review"],
 };
+
+/** Where nothing of a yes is left to use: the user has the ticket, or it is over. */
+const USERS: readonly TicketState[] = ["new", "needs_user", "merged"];
 
 /** The ticket's GitHub facts: everything sync writes. State and timestamps are the store's. */
 export type TicketFacts = Omit<Ticket, "state" | "created_at" | "updated_at">;
@@ -250,7 +254,8 @@ export interface TicketStore
     MergeStore,
     OneWayStore,
     CatchUpStore,
-    KeptStore {
+    KeptStore,
+    AgainStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
@@ -258,7 +263,8 @@ export interface TicketStore
   upsert(facts: TicketFacts, now: Date): Change;
   /**
    * Moves a ticket along `TRANSITIONS`; throws on any other move. Drops what held only where it was:
-   * its queued start, and CI's result on the PR it had in review.
+   * its queued start, CI's result on the PR it had in review, and a last look that never started; and
+   * the user's yes, once the ticket is theirs again.
    */
   setState(repo: string, number: number, to: TicketState, now: Date): Ticket;
   /** Every ticket with its route, or null when it has none; ordered as `tickets()`. */
@@ -297,6 +303,13 @@ export interface TicketStore
   heldSince(since: string, hard?: number): number;
   /** The ticket's failed attempts since it was last requeued. */
   failedAttempts(repo: string, number: number): number;
+  /**
+   * Its failed tries since then, of which `max_failed_attempts` are the most: those, and the runs whose
+   * PR its checks or its review sent back.
+   */
+  failedTries(repo: string, number: number): number;
+  /** The runs `failedAttempts` counts, oldest first. */
+  failedRuns(repo: string, number: number): Attempt[];
   /** Stops counting the ticket's failures and reviews so far: the user requeued it. */
   forgetFailures(repo: string, number: number): void;
   /** Keeps the issue's body as GitHub has it now. */
@@ -388,9 +401,10 @@ function connect(file: string): DatabaseSync {
     db.exec(ALFRED_TABLES);
     db.exec(NAMES_TABLE);
     db.exec(SENT_BACK_TABLE);
-    db.exec(KEPT_TABLES);
     db.exec(AWAITED_TABLE);
+    db.exec(KEPT_TABLES);
     db.exec(ONE_WAYS_TABLE);
+    db.exec(AGAIN_TABLES);
     return db;
   } catch (error) {
     db.close();
@@ -459,7 +473,7 @@ export function openStore(file: string): TicketStore {
   const daySince = (since: string, hard = 1) =>
     day.get({ since, hard }) as { spent: number; held: number };
   const failed = db.prepare(
-    `SELECT count(*) AS n FROM attempts ${key} AND counted = 1 AND ${FAILED}`,
+    `SELECT * FROM attempts ${key} AND counted = 1 AND ${FAILED} ORDER BY attempt`,
   );
   const forget = db.prepare(`UPDATE attempts SET counted = 0 ${key}`);
   const putBody = db.prepare(
@@ -478,6 +492,7 @@ export function openStore(file: string): TicketStore {
   const reviews = reviewStore(db);
   const starts = startStore(db);
   const catchUps = catchUpStore(db);
+  const agains = againStore(db);
   /** An attempts row as an Attempt: without its `counted` flag. */
   const asAttempts = (rows: unknown[]) =>
     rows.map((row) => {
@@ -515,6 +530,7 @@ export function openStore(file: string): TicketStore {
     ...alfredStore(db),
     ...nameStore(db),
     ...keptStore(db),
+    ...agains,
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {
@@ -532,6 +548,8 @@ export function openStore(file: string): TicketStore {
       // First, so a crash in between loses these rather than leaving them behind.
       starts.dropStart({ repo, number });
       reviews.setCiResult({ repo, number }, null);
+      if (to !== "running") agains.dropLastLook({ repo, number });
+      if (USERS.includes(to)) agains.dropYes({ repo, number });
       const at = now.toISOString();
       catchUps.noteMove({ repo, number, state: to, at });
       move.run({ repo, number, to, now: at });
@@ -567,7 +585,10 @@ export function openStore(file: string): TicketStore {
       return spent + held;
     },
     heldSince: (since, hard) => daySince(since, hard).held,
-    failedAttempts: (repo, number) => count(failed.get({ repo, number })),
+    failedAttempts: (repo, number) => failed.all({ repo, number }).length,
+    failedTries: (repo, number) =>
+      failed.all({ repo, number }).length + reviews.fixRounds(repo, number),
+    failedRuns: (repo, number) => asAttempts(failed.all({ repo, number })),
     forgetFailures(repo, number) {
       forget.run({ repo, number });
       reviews.forgetReviews(repo, number);

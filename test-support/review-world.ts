@@ -83,6 +83,8 @@ export class ReviewGithub {
   /** What the reviews and the conductor wrote; CI's own proof comment is made per head. */
   readonly comments: Comment[] = [];
   readonly calls: string[][] = [];
+  /** The labels on the PR, and who put each on, as its events say. */
+  labels: { name: string; by: string }[] = [];
   /** Throws for a call it wants to fail. */
   fail: (args: string[]) => void = () => {};
   /** Runs after GitHub has answered a fix run's last look at the PR, before its push. */
@@ -158,6 +160,7 @@ export class ReviewGithub {
     return {
       ...{ number: PR, headRefOid: this.head, baseRefName: "main", ...this.pr },
       baseRefOid: this.git("rev-parse", "refs/heads/main"),
+      labels: this.labels.map(({ name }) => ({ name })),
       closingIssuesReferences: [...this.pr.body.matchAll(/Closes #(\d+)/g)].map(([, n]) => ({
         number: Number(n),
         repository,
@@ -210,8 +213,27 @@ export class ReviewGithub {
         statuses: [{ context: "test-guard", state: "success", description, target_url: "" }],
       };
     }
-    const comments = path.replace("?per_page=100", "") === `issues/${PR}/comments`;
-    return comments ? [[this.#proofComment(), ...this.comments]] : undefined;
+    const lists: Record<string, () => unknown[]> = {
+      [`issues/${PR}/comments`]: () => [this.#proofComment(), ...this.comments],
+      [`pulls/${PR}/files`]: () => this.#changed(),
+      [`issues/${PR}/events`]: () =>
+        this.labels.map(({ name, by }) => ({
+          ...{ event: "labeled", label: { name }, actor: { type: by } },
+          created_at: "2026-12-18T00:00:00Z",
+        })),
+    };
+    const list = lists[path.replace("?per_page=100", "")];
+    return list && [list()];
+  }
+
+  /** What the PR changes, as GitHub lists its files. */
+  #changed() {
+    const status: Record<string, string> = { A: "added", M: "modified", D: "removed" };
+    const lines = this.git("diff", "--name-status", "--no-renames", `main...${this.head}`);
+    return lines.split("\n").flatMap((line) => {
+      const [letter = "", filename] = line.split("\t");
+      return filename ? [{ filename, status: status[letter] ?? "changed" }] : [];
+    });
   }
 
   #api(args: string[]): string {
@@ -449,12 +471,15 @@ export async function reviewWorld(options: WorldOptions = {}) {
       await post(ROUTES.conductorSync);
       await post(ROUTES.conductorRoute);
     },
-    /** The user's approval and Run, and the run to its end. */
+    /**
+     * The user's approval and Run, and the run to its end. One that goes on by itself needs no
+     * approval: its yes is the first one's.
+     */
     async run() {
-      const approved = await approve();
+      const approved = (await waiting()) ? (await approve()).status : 200;
       const started = await post(ROUTES.conductorDispatch, key);
       await runner.idle();
-      return [approved.status, started.status];
+      return [approved, started.status];
     },
     /** One poll of the watch, with whatever review it starts to its end. */
     async review() {

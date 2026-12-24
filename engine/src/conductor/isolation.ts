@@ -225,6 +225,46 @@ export const defaultRules = (clone: Clone, env: NodeJS.ProcessEnv): Promise<stri
   return git(["-C", clone.mirror, ...SAFE, "show", file], hardened(env)).catch(() => null);
 };
 
+/** The default branch's commit, as the mirror has it. */
+export const defaultTip = async (clone: Clone, env: NodeJS.ProcessEnv): Promise<string> =>
+  (
+    await git(
+      ["-C", clone.mirror, ...SAFE, "rev-parse", `refs/heads/${clone.defaultBranch}`],
+      hardened(env),
+    )
+  ).trim();
+
+/** The most of what changed since that a run is told by name. */
+const MOST_NEWS = 40;
+
+/**
+ * What came into the default branch after its commit `from`: the changes' titles and the files they
+ * touched, the newest first and at most MOST_NEWS of each; "" for nothing, null when git can't say.
+ */
+export async function changedSince(
+  clone: Clone,
+  from: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string | null> {
+  if (!/^[0-9a-f]{40}$/.test(from)) return null;
+  const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
+  try {
+    const tip = await defaultTip(clone, env);
+    if (tip === from) return "";
+    await g("merge-base", "--is-ancestor", from, tip);
+    const titles = await g("log", "--first-parent", "--format=%h %s", `${from}..${tip}`);
+    const files = await g("diff", "--name-only", "--no-ext-diff", from, tip);
+    const some = (text: string) => {
+      const lines = text.split("\n").filter(Boolean);
+      const more = lines.length - MOST_NEWS;
+      return [...lines.slice(0, MOST_NEWS), ...(more > 0 ? [`and ${more} more`] : [])].join("\n");
+    };
+    return `Changes:\n${some(titles)}\n\nFiles:\n${some(files)}`;
+  } catch {
+    return null;
+  }
+}
+
 /** Files pnpm reads its packages, settings and code from, in any folder. */
 const PACKAGE_FILE = /^(package\.(json5?|yaml)|pnpm-[^/]*|\.npmrc|\.pnpmfile\.[^/]*)$/i;
 

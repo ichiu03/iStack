@@ -164,7 +164,7 @@ describe("a PR not all of which is proven", FLOW, () => {
 
   it("still goes back to be fixed when there is something to fix too", async () => {
     const said = answer("ship", ["major"], { ...c1("unproven"), safety: UNSAFE });
-    expect((await reviewed(said)).state).toBe("awaiting_approval");
+    expect((await reviewed(said)).state).toBe("approved");
   });
 });
 

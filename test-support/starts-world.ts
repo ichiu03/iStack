@@ -6,15 +6,15 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
-import { type Board, type BoardTicket, ROUTES } from "../engine/src/api.ts";
+import { type Board, type BoardTicket, ROUTES, UNDO_MS } from "../engine/src/api.ts";
 import { Runner } from "../engine/src/conductor/run.ts";
 import { Starts } from "../engine/src/conductor/starts.ts";
 import { openStore, type TicketStore } from "../engine/src/conductor/store.ts";
 import type { WorkerAdapter, WorkerContext } from "../engine/src/conductor/worker.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import { startEngine } from "../engine/src/server.ts";
-import { FAKE_REPO, world } from "./github-fake.ts";
-import { fakeRunGh, REGISTRY, type RunIssue } from "./worker-fake.ts";
+import { FAKE_REPO, issue, world } from "./github-fake.ts";
+import { DOCS_TICKET, fakeRunGh, REGISTRY, type RunIssue } from "./worker-fake.ts";
 
 /** One run the fake worker was given, and how the test ends it. */
 interface GivenRun {
@@ -145,6 +145,13 @@ export async function startsWorld(...issues: RunIssue[]) {
       const version = (await shown(number)).waiting?.version;
       return post(ROUTES.conductorApprove, { repo: FAKE_REPO, number, version, ...extra });
     },
+    /** That press, and the run it starts once its undo time is over. */
+    async start(number: number) {
+      const { status } = await this.approve(number);
+      this.pass(UNDO_MS);
+      await this.poll();
+      if (state(number) !== "running") throw new Error(`#${number} didn't start: ${status}`);
+    },
     unapprove: (number: number) => post(ROUTES.conductorUnapprove, { repo: FAKE_REPO, number }),
     /** The Run button. */
     run: (number: number) => post(ROUTES.conductorDispatch, { repo: FAKE_REPO, number }),
@@ -166,3 +173,7 @@ export async function startsWorld(...issues: RunIssue[]) {
 }
 
 export type StartsWorld = Awaited<ReturnType<typeof startsWorld>>;
+
+/** The same, with docs tickets of these numbers. */
+export const docsWorld = (...numbers: number[]) =>
+  startsWorld(...numbers.map((number) => issue(number, DOCS_TICKET)));

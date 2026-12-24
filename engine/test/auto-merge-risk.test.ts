@@ -281,7 +281,7 @@ describe("two open PRs that changed the same file", FLOW, () => {
     await m.w.review();
     await look();
     expect(m.asked()).toEqual([]);
-    expect(m.state()).toBe("awaiting_approval"); // of a fix
+    expect(m.state()).toBe("approved"); // of a fix
   });
 
   it("clash by the name a file had before too, and on a first PR too big to list", async () => {
