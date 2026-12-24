@@ -5,8 +5,8 @@ import type { Failure, FileRun, TestRun } from "./results.ts";
 
 /**
  * "inconclusive" is never a pass: the check fails on it too, and says what it couldn't show.
- * "apart" is for a test the old code can't be asked about, though nothing is wrong with it: it
- * doesn't fail the check, and is never counted among the proved.
+ * "apart" is for a test nothing is known to be wrong with, though something about it wasn't shown,
+ * which its words say: it doesn't fail the check, and is never counted among the proved.
  */
 export type Result = "proved" | "failed" | "inconclusive" | "apart";
 
@@ -43,7 +43,7 @@ export const sharesName = (count: number) =>
 
 /** Vitest's and Node's words for code that isn't there. */
 const NOT_THERE =
-  /Cannot find (module|package)|does not provide an export|is not a (function|constructor)|is not defined|Cannot read properties of undefined|ERR_MODULE_NOT_FOUND/;
+  /Cannot find (module|package)|does not provide an export|is not a (function|constructor)|is not iterable|is not defined|Cannot read properties of undefined|ERR_MODULE_NOT_FOUND/;
 const TOO_SLOW = /timed out|Timeout .*exceeded/i;
 
 /** Which kind of failure it was. */
@@ -84,6 +84,10 @@ function notSeen(old: FileRun | undefined, name: string): Finding | null {
   return inconclusive("The old code has no test by this name, so it wasn't seen failing there.");
 }
 
+/** Whether a test failed there only for want of new code, so not one check in it was heard. */
+export const onlyNotThere = (failures: Failure[]) =>
+  failures.length > 0 && failures.every((one) => !one.assertion && NOT_THERE.test(one.message));
+
 /** For work that changes something: the test must fail on the old code. */
 export function onOldCode(old: FileRun | undefined, name: string): Finding {
   if (old?.loadError) {
@@ -100,10 +104,6 @@ export function onOldCode(old: FileRun | undefined, name: string): Finding {
     return failed("Proves nothing: it skips itself on the old code instead of failing there.");
   return failed("Passes on the old code, so it doesn't show that this PR changed anything.");
 }
-
-/** A new row of a table whose list is in the code: the old code has other rows, not this one. */
-export const newRow = () =>
-  apart("The old code's list has no such row, so there is nothing there to compare it with.");
 
 /** For work where nothing should change: why the test isn't passing on the old code, or null. */
 export function mustPassOnOld(old: FileRun | undefined, name: string): Finding | null {
@@ -124,39 +124,79 @@ export interface Tries {
   tried: number;
   /** Breaks that only crashed it or ran out its time. */
   crashed: number;
-  /** Whether time or the limit on tries ran out first. */
-  stopped: boolean;
+  /** What ran out first, if anything: the time for them all, or this test's number of tries. */
+  stopped: "time" | "tries" | null;
 }
 
-/**
- * For work where nothing should change: whether the test catches the code it covers breaking.
- * `fresh` is what it tests that the old code doesn't have, so it wasn't run there, or null.
- */
-export function onBrokenCode(tries: Tries | null, fresh: string | null): Finding {
-  const start = fresh
-    ? `The old code has no ${fresh}, so it can't be run there`
-    : "It passes on the old code";
+/** Why a test runs on broken code: what the old code did with it, and what a break it notices then
+ * makes it. */
+export interface Why {
+  start: string;
+  noticed: "proved" | "apart";
+  /** What honest work may leave unshown here without a red check: it is then "apart". */
+  excused: (tries: Tries) => boolean;
+}
+
+const never = () => false;
+
+/** Refactor work: the test passes on the old code, as it must. */
+export const passesThere: Why = {
+  start: "It passes on the old code",
+  noticed: "proved",
+  excused: never,
+};
+
+/** Refactor work: `code` is new, so the test can't run on the old code. */
+export const needsNew = (code: string): Why => ({
+  start: `The old code has no ${code}, so it can't run there, and whatever else it checks wasn't compared`,
+  noticed: "apart",
+  excused: never,
+});
+
+/** Out of time, or a test of the whole app, which reaches far more code than there are tries for. */
+const tooMuch = (app: boolean) => (tries: Tries) =>
+  tries.stopped === "time" || (tries.stopped === "tries" && app);
+
+/** A new row of a table whose list is in the code: the old code has other rows, not this one. */
+export const newRow = (app: boolean): Why => ({
+  start: "The old code's list has no such row, so there is nothing there to compare it with",
+  noticed: "apart",
+  excused: tooMuch(app),
+});
+
+/** It fails on the old code, but no check in it did, so it could be checking nothing. It may run
+ * none of the code (a test of a new workflow, say), unless it names new code and never runs it. */
+export const noCheckFailed = (failures: Failure[], app: boolean, code: string | null): Why => ({
+  start: `Fails on the old code before any check in it: ${kindOf(failures)}`,
+  noticed: "proved",
+  excused: (tries) => tooMuch(app)(tries) || (tries.tried === 0 && !code),
+});
+
+/** Whether a check in the test notices the code it covers breaking. */
+export function onBrokenCode(tries: Tries | null, { start, noticed, excused }: Why): Finding {
   if (!tries) return inconclusive(`${start}, and it doesn't pass in the copy made to be broken.`);
-  const { noticed, reached, tried, crashed, stopped } = tries;
-  if (noticed) {
-    const why = `${start}, and it fails once the code is broken: ${noticed}.`;
-    return fresh ? apart(why) : proved(why);
+  if (tries.noticed) {
+    const why = `${start}, and it fails once the code is broken: ${tries.noticed}.`;
+    return noticed === "apart" ? apart(why) : proved(why);
   }
+  const { reached, tried, crashed, stopped } = tries;
+  const unshown = excused(tries) ? apart : inconclusive;
   const cant = `${start}, but whether it can catch anything isn't shown:`;
   if (stopped)
-    return inconclusive(
+    return unshown(
       `${cant} it noticed none of ${tried} breaks, and there wasn't time for the rest of ${reached}.`,
     );
-  if (tried === 0)
-    return inconclusive(`${cant} there was no sensible way to break the code it covers.`);
+  if (tried === 0) return unshown(`${cant} there was no sensible way to break the code it covers.`);
   if (crashed > 0)
     return inconclusive(`${cant} breaking the code only crashed it, and no check in it noticed.`);
-  return failed(`Proves nothing: it still passes with the code it covers broken, ${tried} ways.`);
+  return failed(
+    `Proves nothing. ${start}, but it still passes with the code it covers broken, ${tried} ways.`,
+  );
 }
 
 const HEADLINES: Record<Result, string> = {
   proved: "Every new test proves something.",
-  apart: "Nothing is wrong, but some new tests couldn't be compared with the old code: see APART.",
+  apart: "Not everything is proved: APART says what wasn't shown, for a person to look at.",
   failed: "Failed: some new tests don't prove anything.",
   inconclusive: "Inconclusive, which isn't a pass: some new tests couldn't be judged.",
 };
@@ -213,7 +253,7 @@ export function report(verdicts: Verdict[], scope: Scope): string {
     ...(moved > 0 ? [`${moved} moved or retitled, not new.`] : []),
     ...(unloaded > 0
       ? [
-          `${unloaded} only couldn't load there: that shows their code is new, not that they check it.`,
+          `${unloaded} only couldn't load there: that shows their code is new, not that they check it. Any of them that test older code weren't compared with it.`,
         ]
       : []),
     ...findings(verdicts),

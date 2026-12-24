@@ -28,7 +28,7 @@ ${ADDS}it("new title", () => { expect(label(1)).toBe("cheap"); });
 it("says steep", () => { expect(label(101)).toBe("steep"); });
 it("taxes", () => { expect(tax(1)).toBe(2); });
 it("adds three", () => { expect(total([1, 2, 3])).toBe(6); });
-it("is slow there", async () => { await new Promise((r) => tax && r(0)); expect(1).toBe(1); }, 50);
+it("is slow there", async () => { await new Promise((r) => tax && r(0)); expect(tax(1)).toBe(2); }, 500);
 it.skip("comes later", () => { expect(tax(2)).toBe(4); });
 it("only runs", () => { tax(1); });
 it("skips itself", (t) => { if (!tax) t.skip(); expect(tax(1)).toBe(2); });
@@ -55,7 +55,7 @@ test("shows nothing", () => { label(1); });
   it("fails, in plain words, and leaves nothing behind", () => {
     expect(pr.result).toBe("failed");
     expect(pr.text).toMatch(/^Failed: some new tests don't prove anything\.\n/);
-    expect(pr.left.filter((name) => !name.endsWith("-results.json"))).toEqual([]);
+    expect(pr.left).toEqual([]);
   });
 
   it.each([
@@ -77,9 +77,9 @@ test("shows nothing", () => { label(1); });
     ["shows steep", /^ok: Fails on the old code: a check in it didn't hold/],
     [
       "taxes",
-      /^ok: Fails on the old code: what it tests isn't there yet \(tax is not a function\)/,
+      /^ok: Fails on the old code before any check in it: what it tests isn't there yet \(tax is not a function\), and it fails once the code is broken: src\/price/,
     ],
-    ["is slow there", /^ok: Fails on the old code: it ran out of time/],
+    ["is slow there", /^ok: Fails on the old code before any check in it: it ran out of time/],
     [
       "parses",
       /^ok: Fails on the old code: it can't load there, because what it tests doesn't exist/,
@@ -105,17 +105,18 @@ describe("work where nothing should change", () => {
 
   beforeAll(async () => {
     pr = await judged(
-      { "src/price.ts": `${PRICE}export const RATE = 2;\n` },
+      { "src/price.ts": `${PRICE}export const RATE = 2;\nexport const MARK = Symbol.for("m");\n` },
       {
         "src/price.ts":
-          `${PRICE.replace("(sum, one) => sum + one", "(a, b) => a + b")}export const RATE = 2;\nexport const extra = 1;\n`.replace(
+          `${PRICE.replace("(sum, one) => sum + one", "(a, b) => a + b")}export const RATE = 2;\nexport const MARK = Symbol.for("m");\nexport const extra = 1;\n`.replace(
             "  return",
             '  if (price === 5) return "middling";\n  return',
           ),
         "test/price.test.ts": `${VITEST}import { execFileSync } from "node:child_process";
-import { extra, label, RATE, total } from "../src/price.ts";
+import { extra, label, MARK, RATE, total } from "../src/price.ts";
 ${ADDS}it("calls it", () => { total([1]); expect(1).toBe(1); });
 it("reads a number", () => { expect(RATE).toBe(2); });
+it("reads a symbol", () => { expect(MARK).toBe(Symbol.for("m")); });
 it("is new", () => { expect(extra).toBe(1); });
 it("wants another answer", () => { expect(label(5)).toBe("middling"); });
 it("runs it apart", () => {
@@ -147,16 +148,13 @@ test("shows cheap", () => { expect(label(1)).toBe("cheap"); });
   });
 
   it.each([
-    ["calls it", /^FAILED: Proves nothing: it still passes with the code it covers broken/],
+    ["calls it", /^FAILED: Proves nothing\. .* it still passes with the code it covers broken/],
     [
       "wants another answer",
       /^FAILED: Nothing should change here, so it must pass on the old code, but it fails/,
     ],
-    [
-      "is new",
-      /^UNPROVEN: The old code has no extra in src\/price\.ts, .* isn't shown: there was no sensible/,
-    ],
-    ["reads a number", /^UNPROVEN: .*there was no sensible way to break the code it covers\./],
+    ["is new", /^FAILED: Nothing should change here, .* it fails there: a check in it didn't hold/],
+    ["reads a symbol", /^UNPROVEN: .*there was no sensible way to break the code it covers\./],
   ])("doesn't pass %s", (test, words) => {
     expect(pr.said(test)).toMatch(words);
   });
@@ -164,10 +162,10 @@ test("shows cheap", () => { expect(label(1)).toBe("cheap"); });
 
 it("is inconclusive, not a pass, when all that's wrong is that it can't tell", async () => {
   const { result, text } = await judged(
-    { "src/rate.ts": "export const RATE = 2;\n" },
+    { "src/rate.ts": 'export const RATE = Symbol.for("rate");\n' },
     {
       "test/rate.test.ts": `${VITEST}import { RATE } from "../src/rate.ts";
-it("reads a number", () => { expect(RATE).toBe(2); });
+it("reads a symbol", () => { expect(RATE).toBe(Symbol.for("rate")); });
 `,
     },
     "ticket 4 is a refactor",

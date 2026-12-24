@@ -1,6 +1,6 @@
 // What a test run found, in one shape for Vitest and Playwright, so the rest of the new-tests check
 // doesn't care which ran. The two reporters beside this file write it as JSON.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 /** One reason a test failed; `assertion` when a check in the test didn't hold, not a crash. */
 export interface Failure {
@@ -34,11 +34,32 @@ export interface FileRun {
   tests: TestRun[];
 }
 
-/** Where a reporter writes its results: the path the check put in the run's environment. */
+/** Where a reporter writes its results, and the key that shows they are its own. */
+export interface Place {
+  path: string;
+  key: string;
+}
+
 export const RESULTS_VARIABLE = "NEW_TESTS_RESULTS";
 
-export function writeResults(files: FileRun[]): void {
-  const path = process.env[RESULTS_VARIABLE];
-  if (!path) throw new Error(`${RESULTS_VARIABLE} isn't set`);
-  writeFileSync(path, JSON.stringify(files));
+/** Takes the place out of the environment. A reporter does this as it loads, before any test does,
+ * so no test's process is given the key and results written by one are refused. */
+export function takePlace(): Place {
+  const place = process.env[RESULTS_VARIABLE];
+  delete process.env[RESULTS_VARIABLE];
+  if (!place) throw new Error(`${RESULTS_VARIABLE} isn't set`);
+  return JSON.parse(place) as Place;
+}
+
+export const writeResults = ({ path, key }: Place, files: FileRun[]) =>
+  writeFileSync(path, JSON.stringify({ key, files }));
+
+/** What the reporter wrote, or null when it wrote nothing or something else did. */
+export function readResults({ path, key }: Place): FileRun[] | null {
+  try {
+    const wrote = JSON.parse(readFileSync(path, "utf8")) as { key?: string; files: FileRun[] };
+    return wrote.key === key ? wrote.files : null;
+  } catch {
+    return null;
+  }
 }

@@ -1,10 +1,11 @@
-// Breaks code on purpose, for work where nothing should change: a new test there passes on the old
-// code, so what shows it can catch anything is that it fails once the code it covers is broken.
+// Breaks code on purpose, for the new tests that can't be seen failing a check on the old code: for
+// work where nothing should change they pass there, and others only crash there. What shows one can
+// catch anything is that a check in it fails once the code it covers is broken.
 //
 // Every place that can be broken gets a switch, all in one copy of the code. A run reads which one
 // is on (none, at first) from a file, so processes the tests start follow it too, and notes which
-// ones it reached: the code a test covers. A break keeps the code running with a wrong answer of
-// the same kind, a condition turned round, or a step left out. A crash wouldn't do: it fails any
+// ones it reached: the code a test covers. A break keeps the code running with a wrong answer or
+// constant of the same kind, a condition turned round, or a step left out. A crash wouldn't do: it fails any
 // test that calls the code, even one that checks nothing.
 import { type Node, nodes } from "./syntax.ts";
 
@@ -23,13 +24,38 @@ export interface Switch {
 }
 
 const WRONG = "an answer made wrong";
+export const WRONG_VALUE = "a constant made wrong";
 const TURNED = "a condition turned round";
 const LEFT_OUT = "a step left out";
 
 const STEPS = /^(CallExpression|AwaitExpression|AssignmentExpression|UpdateExpression)$/;
 
-/** How to break `node`: what that does, and the node its switch goes round. */
-function breakable(node: Node): { what: string; at: Node } | null {
+/** What to break, and the node its switch goes round. */
+interface Place {
+  what: string;
+  at: Node;
+}
+
+const PLAIN = /^(Literal|TemplateLiteral|ArrayExpression|ObjectExpression)$/;
+const TYPED = /^TS(As|Satisfies)Expression$/;
+
+/** A constant's value, less `as const` and the like, when it is written out. */
+const written = (value: Node): boolean =>
+  TYPED.test(value.type) ? written(value.expression as Node) : PLAIN.test(value.type);
+
+/** The constants a module exports with their values written out: tables, lists, limits. */
+function constants(node: Node): Place[] {
+  const { kind, declarations = [] } = (node.declaration ?? {}) as {
+    kind?: string;
+    declarations?: Node[];
+  };
+  if (node.type !== "ExportNamedDeclaration" || kind !== "const") return [];
+  const values = declarations.map((one) => one.init as Node);
+  return values.filter(written).map((at) => ({ what: WRONG_VALUE, at }));
+}
+
+/** How to break `node`, if it can be. */
+function breakable(node: Node): Place | null {
   const inside = (node.argument ?? node.expression ?? node.test) as Node | null;
   if (node.type === "ReturnStatement" && inside) return { what: WRONG, at: inside };
   if (node.type === "ArrowFunctionExpression" && node.expression === true)
@@ -72,6 +98,7 @@ function breaker(path: string) {
       (value: Map<unknown, unknown>) =>
         new Map(wrongList([...value], ["broken", "broken"]) as Pairs),
     ],
+    [RegExp, (value: RegExp) => new RegExp("(?!)", value.flags)],
     [Date, (value: Date) => new Date(value.getTime() + 86_400_000)],
   ];
   const wrongInside = (value: unknown, depth: number): unknown => {
@@ -127,14 +154,14 @@ export function withSwitches(
   const breaks: Break[] = [];
   for (const node of nodes(source)) {
     const found = breakable(node);
-    if (!found) continue;
-    const { what, at } = found;
-    const id = first + breaks.length;
-    const [open, close] = wrap(what, id);
-    // Outer nodes come first, so an inner one opens after it and closes before it.
-    before.set(at.start, (before.get(at.start) ?? "") + open);
-    after.set(at.end, close + (after.get(at.end) ?? ""));
-    breaks.push({ id, file, line: source.slice(0, at.start).split("\n").length, what });
+    for (const { what, at } of found ? [found] : constants(node)) {
+      const id = first + breaks.length;
+      const [open, close] = wrap(what, id);
+      // Outer nodes come first, so an inner one opens after it and closes before it.
+      before.set(at.start, (before.get(at.start) ?? "") + open);
+      after.set(at.end, close + (after.get(at.end) ?? ""));
+      breaks.push({ id, file, line: source.slice(0, at.start).split("\n").length, what });
+    }
   }
   if (breaks.length === 0) return { code: source, breaks };
   const cuts = [...new Set([0, ...before.keys(), ...after.keys(), source.length])].sort(

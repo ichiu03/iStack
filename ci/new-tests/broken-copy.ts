@@ -2,7 +2,7 @@
 // them or there are none left it reaches. See breaks.ts for what a break is.
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Break, type Switch, withSwitches } from "./breaks.ts";
+import { type Break, type Switch, WRONG_VALUE, withSwitches } from "./breaks.ts";
 import { type Copies, readCopy } from "./copies.ts";
 import { type Asked, runTests } from "./runs.ts";
 import { type Tries, testIn } from "./verdicts.ts";
@@ -74,22 +74,36 @@ export class BrokenCopy {
     return failures.length > 0 ? "crashed" : "passed";
   }
 
-  /** Tries the breaks `name` reaches until a check in it notices one; null if it can't run here. */
-  async try(one: OneTest): Promise<Tries | null> {
-    const ids = await this.#reaches(one);
-    if (!ids) return null;
+  /** Tries breaks until a check in the test notices one, or its tries or the time are used up. */
+  async #tryAll(ids: number[], one: OneTest): Promise<Tries> {
     const met: string[] = [];
-    const tries = (noticed: string | null, stopped: boolean): Tries => {
+    const tries = (noticed: string | null, stopped: Tries["stopped"]): Tries => {
       const crashed = met.filter((how) => how === "crashed").length;
       return { noticed, reached: ids.length, tried: met.length, crashed, stopped };
     };
     for (const id of ids) {
-      if (met.length === PER_TEST || Date.now() > this.#until) return tries(null, true);
+      if (met.length === PER_TEST) return tries(null, "tries");
+      if (Date.now() > this.#until) return tries(null, "time");
       const how = await this.#meet(id, one);
-      if (how === "noticed") return tries(this.#say(id), false);
+      if (how === "noticed") return tries(this.#say(id), null);
       if (how) met.push(how);
     }
-    return tries(null, false);
+    return tries(null, null);
+  }
+
+  /** What the test makes of the code it reaches broken; null if it can't run here. */
+  async try(one: OneTest): Promise<Tries | null> {
+    const ids = await this.#reaches(one);
+    if (!ids) return null;
+    const isConstant = (id: number) => this.#breaks.get(id)?.what === WRONG_VALUE;
+    const code = await this.#tryAll(
+      ids.filter((id) => !isConstant(id)),
+      one,
+    );
+    if (code.noticed) return code;
+    // A module's constants are all reached when it loads, so one that goes unnoticed says nothing.
+    const { noticed } = await this.#tryAll(ids.filter(isConstant), one);
+    return { ...code, noticed };
   }
 
   #run = async (one: OneTest) => testIn((await runTests(this.dir, [one]))[0], one.name);

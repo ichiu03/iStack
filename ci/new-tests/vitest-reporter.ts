@@ -1,7 +1,7 @@
 // A Vitest reporter that writes a run's results in the check's own shape (results.ts). The built-in
 // JSON one drops why a `beforeAll` failed, which would make its tests look merely skipped.
 import type { Reporter, TestCase, TestModule } from "vitest/node";
-import { type Failure, type FileRun, type TestRun, writeResults } from "./results.ts";
+import { type Failure, type FileRun, type TestRun, takePlace, writeResults } from "./results.ts";
 
 // The run is started with `expect.requireAssertions`, which fails a test that made none with this.
 const NO_ASSERTION = /^expected any number of assertion, but got none/;
@@ -38,8 +38,10 @@ function fileRun(module: TestModule): FileRun {
   return { file: module.relativeModuleId, loadError, tests };
 }
 
+const PLACE = takePlace();
+
 export default class implements Reporter {
   onTestRunEnd(modules: readonly TestModule[]): void {
-    writeResults(modules.map(fileRun));
+    writeResults(PLACE, modules.map(fileRun));
   }
 }

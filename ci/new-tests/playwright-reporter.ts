@@ -9,7 +9,7 @@ import type {
   TestError,
   TestStep,
 } from "@playwright/test/reporter";
-import { type TestRun, writeResults } from "./results.ts";
+import { type TestRun, takePlace, writeResults } from "./results.ts";
 
 const said = (error: TestError) =>
   stripVTControlCharacters(error.message ?? error.value ?? "").replace(/^Error: /, "");
@@ -49,6 +49,8 @@ function testRun(test: TestCase): TestRun {
   };
 }
 
+const PLACE = takePlace();
+
 export default class implements Reporter {
   #suite: Suite | undefined;
   #error: string | null = null;
@@ -66,6 +68,6 @@ export default class implements Reporter {
     const tests = this.#suite?.allTests() ?? [];
     const loadError = tests.length > 0 ? null : this.#error;
     // The check knows which file it asked for.
-    writeResults([{ file: "", loadError, tests: tests.map(testRun) }]);
+    writeResults(PLACE, [{ file: "", loadError, tests: tests.map(testRun) }]);
   }
 }

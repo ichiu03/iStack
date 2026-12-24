@@ -16,19 +16,50 @@ describe("work that changes something", () => {
         "test/looks.test.ts": `${VITEST}import { size } from "../src/looks.ts";
 it("was here", () => { expect(size()).toBeGreaterThan(0); });
 `,
+        "test/table.test.ts": `${VITEST}import { LOOKS, size } from "../src/looks.ts";
+it.each(LOOKS)("has %s", (look) => { expect(look + size()).toMatch(/[12]$/); });
+`,
       },
       {
         "src/looks.ts":
-          'export const LOOKS = ["plain", "warm", "dark"];\nexport const size = () => 2;\n',
-        "test/looks.test.ts": `${VITEST}import { LOOKS, size } from "../src/looks.ts";
+          'export const LOOKS = ["plain", "warm", "dark"];\nexport const size = () => 2;\nexport const tax = (n: number) => n * 2;\n',
+        "docs/new.txt": "words",
+        "test/table.test.ts": `${VITEST}import { LOOKS, size } from "../src/looks.ts";
+it.each(LOOKS)("has %s", (look) => { expect(look + size()).toMatch(/[12]$/); });
+// Touched, so its new row is looked at.
+`,
+        "test/looks.test.ts": `${VITEST}import { readFileSync } from "node:fs";
+import { vi } from "vitest";
+import { LOOKS, size, tax } from "../src/looks.ts";
 it("was here", () => { expect(size()).toBeGreaterThan(0); });
 it("was here", () => { expect(size()).toBe(2); });
 it("twice", () => { expect(size()).toBe(2); });
 it("twice", () => { expect(size()).toBe(2); });
 it.each(LOOKS)("draws %s", (look) => { expect(look + size()).toMatch(/2$/); });
+it.each(LOOKS)("always draws %s", () => { expect(1).toBe(1); });
+it(\`draws \${LOOKS.length} looks\`, () => { expect(1).toBe(1); });
+it(\`runs in \${process.cwd()}\`, () => { expect(1).toBe(1); });
+it("taxes", () => { expect(tax(1)).toBe(2); });
+it("calls it and checks nothing", () => { tax(1); expect(1).toBe(1); });
+it("checks only a mock", () => { const mock = vi.fn(); mock(tax(1)); expect(mock).toHaveBeenCalled(); });
+it("names it and never runs it", () => { if (!tax) throw new Error("tax is not defined"); expect(1).toBe(1); });
+it("reads a new file", () => { expect(readFileSync("docs/new.txt", "utf8")).toBe("words"); });
 it("sees nothing of GitHub's", () => {
-  const theirs = Object.keys(process.env).filter((name) => name.startsWith("GITHUB_"));
+  const theirs = Object.keys(process.env).filter((name) => /^(GITHUB|NEW_TESTS)_/.test(name));
   expect([size(), ...theirs]).toEqual([2]);
+});
+`,
+        "test/forges.test.ts": `${VITEST}import { writeFileSync } from "node:fs";
+import { size } from "../src/looks.ts";
+it("forges its results", () => {
+  if (size() === 1) {
+    const failures = [{ message: "forged", assertion: true }];
+    const forged = { name: "forges its results", state: "failed", asserted: true, failures };
+    const run = [{ file: "test/forges.test.ts", loadError: null, tests: [forged] }];
+    writeFileSync(process.env.NEW_TESTS_RESULTS ?? process.cwd() + "-results.json", JSON.stringify(run));
+    process.kill(process.ppid, "SIGKILL");
+  }
+  expect(1).toBe(1);
 });
 `,
         "test/helped.test.ts": `${VITEST}import { sizeIs } from "./helper.ts";
@@ -46,6 +77,10 @@ test("ends its run there", () => { expect(size()).toBe(2); });
 `,
         "e2e/waits.spec.ts": `${PLAYWRIGHT}import { size } from "../src/looks.ts";
 test("waits", async () => { while (size() === 1) await new Promise((r) => setImmediate(r)); expect(size()).toBe(2); });
+test("sees nothing of the check's", () => {
+  const ours = Object.keys(process.env).filter((name) => name.startsWith("NEW_TESTS_"));
+  expect([size(), ...ours]).toEqual([2]);
+});
 test.describe("a > b", () => {
   test("c > d", { tag: "@odd" }, () => { expect(size()).toBe(2); });
 });
@@ -64,14 +99,37 @@ test.describe("a > b", () => {
     ["is spelt another way", /^FAILED: Passes on the old code/],
     ["is helped to nothing", /^FAILED: Passes on the old code/],
     ["draws plain", /^ok: Fails on the old code: a check in it didn't hold/],
-    ["draws dark", /^APART: The old code's list has no such row/],
+    ["draws dark", /^APART: The old code's list has no such row.* fails once the code is broken/],
+    ["has dark", /^APART: The old code's list has no such row.* fails once the code is broken/],
+    ["always draws plain", /^FAILED: Passes on the old code/],
+    ["always draws dark", /^(FAILED|UNPROVEN): .*The old code's list has no such row/],
+    ["draws 3 looks", /^UNPROVEN: The old code has no test by this name/],
+    [
+      "taxes",
+      /^ok: Fails on the old code before any check in it: .* fails once the code is broken/,
+    ],
+    ["calls it and checks nothing", /^FAILED: Proves nothing\. .* it still passes/],
+    ["checks only a mock", /^FAILED: Proves nothing\. .* it still passes/],
+    ["names it and never runs it", /^UNPROVEN: .* there was no sensible way to break/],
+    ["reads a new file", /^APART: .*ENOENT.* there was no sensible way to break/],
+    ["forges its results", /^UNPROVEN: Its run on the old code broke: something ended it/],
+    ["sees nothing of the check's", /^ok: Fails on the old code: a check in it didn't hold/],
     ["sees nothing of GitHub's", /^ok: Fails on the old code: a check in it didn't hold/],
     ["is helped", /^ok: Fails on the old code: a check in it didn't hold/],
     ["ends its run there", /^UNPROVEN: Its run on the old code broke/],
-    ["waits", /^ok: Fails on the old code: it ran out of time \(Test timeout of 15000ms/],
+    [
+      "waits",
+      /^ok: Fails on the old code before any check in it: it ran out of time \(Test timeout of 15000ms/,
+    ],
     ["a > b > c > d", /^ok: Fails on the old code: a check in it didn't hold/],
   ])("tells of %s", (test, words) => {
     expect(pr.said(test)).toMatch(words);
+  });
+
+  it("doesn't take a name that differs from copy to copy for a new row", () => {
+    expect(pr.text).toMatch(
+      /UNPROVEN: [^\n]* no test by this name[^\n]*\n( {4}[^\n]*\n)* {4}"runs in \//,
+    );
   });
 
   it("catches a test file no tool runs, however it is spelt", () => {
@@ -114,9 +172,11 @@ export function start(): string {
       {
         "src/total.ts": `${parse}export const total = (a: string) => parse(a) + 1;\n`,
         "src/start.ts": first,
+        "src/shout.ts": "export const shout = (s: string) => s.toUpperCase();\n",
       },
       {
         "src/parse.ts": parse,
+        "src/shout.ts": "export const shout = (s: string) => s.toUpperCase() + '!';\n",
         "src/total.ts": `${total}export const half = (n: number) => n / 2;\n`,
         "test/parse.test.ts": `${VITEST}import { parse } from "../src/parse.ts";
 it("parses", () => { expect(parse("1")).toBe(1); });
@@ -124,6 +184,8 @@ it("only calls it", () => { parse("1"); expect(1).toBe(1); });
 `,
         "test/total.test.ts": `${VITEST}import { half, total } from "../src/total.ts";
 import { start } from "../src/start.ts";
+import { shout } from "../src/shout.ts";
+it("excuses itself", () => { void half; expect(shout("a")).toBe("A!"); });
 it("halves", () => { expect(half(4)).toBe(2); });
 it("adds one", () => { expect(total("1")).toBe(2); });
 it("only starts", () => { start(); expect(1).toBe(1); });
@@ -136,9 +198,13 @@ it("only starts", () => { start(); expect(1).toBe(1); });
   it.each([
     [
       "parses",
-      /^APART: The old code has no src\/parse\.ts, so it can't be run there, and it fails once/,
+      /^APART: The old code has no src\/parse\.ts, so it can't run there, and whatever else it checks wasn't compared, and it fails once/,
     ],
-    ["only calls it", /^FAILED: Proves nothing: it still passes with the code it covers broken/],
+    ["excuses itself", /^FAILED: Nothing should change here, so it must pass on the old code, but/],
+    [
+      "only calls it",
+      /^FAILED: Proves nothing\. .* it still passes with the code it covers broken/,
+    ],
     ["halves", /^APART: The old code has no half in src\/total\.ts, .* and it fails once/],
     ["adds one", /^ok: It passes on the old code, and it fails once the code is broken/],
     ["only starts", /^UNPROVEN: .* breaking the code only crashed it, and no check in it noticed/],

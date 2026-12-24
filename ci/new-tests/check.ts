@@ -1,6 +1,7 @@
 // The new-tests check: the agent that wrote a change says its tests prove it, and this finds out.
 // It runs each test a PR adds against the old code, where it must fail; for work where nothing should
-// change it must pass there instead, and fail once the code it covers is broken. A test that can't
+// change it must pass there instead. One no check of which failed there must also fail once the code
+// it covers is broken. A test that can't
 // fail (skipped, focused with .only, no assertion) proves nothing. AGENTS.md has the rule.
 //
 // It runs the PR's code, so it lives in its own read-only workflow, never in the test-change guard.
@@ -14,16 +15,21 @@ import {
   type Finding,
   inconclusive,
   mustPassOnOld,
+  needsNew,
   newRow,
+  noCheckFailed,
   onBrokenCode,
+  onlyNotThere,
   onOldCode,
   overall,
+  passesThere,
   provesNothing,
   type Result,
   report,
   sharesName,
   testIn,
   type Verdict,
+  type Why,
 } from "./verdicts.ts";
 
 export interface Ask {
@@ -77,6 +83,12 @@ interface NewTest extends Touched {
   call: TestCall | undefined;
 }
 
+/** A test that has to be seen noticing broken code, and why. */
+interface Doubted {
+  one: NewTest;
+  why: Why;
+}
+
 /** The least time a test gets on another copy, and how much longer than on the PR's own code. */
 const LEAST_MS = 15_000;
 const TIMES_LONGER = 3;
@@ -91,6 +103,9 @@ class Check {
   readonly #touched: Touched[];
   readonly #verdicts: Verdict[] = [];
   #moved = 0;
+  /** The tests listed in the old files, and in the PR's, before anything ran. */
+  #had: FileRun[] = [];
+  #has: FileRun[] = [];
 
   constructor(ask: Ask) {
     this.#unchanged = ask.unchanged;
@@ -122,11 +137,11 @@ class Check {
   async #judge(touched: Touched[]): Promise<void> {
     const [now, old] = [this.#copies.make("now", "head"), this.#copies.make("old", "base")];
     const before = touched.flatMap((one) => (one.old && canRun(one.old) ? [one.old] : []));
-    const had = await listTests(old, before);
+    this.#had = await listTests(old, before);
     this.#copies.layTests(this.#changes, now, old);
     const files = touched.map((one) => one.file);
-    const has = await listTests(now, files);
-    const added = this.#added(touched, had, has);
+    this.#has = await listTests(now, files);
+    const added = this.#added(touched);
     if (needsApp(added) && !(await this.#built([now, old]))) return;
 
     // Only the new tests run, alike on both copies: one that needs its neighbours fails here too.
@@ -149,13 +164,13 @@ class Check {
   }
 
   /** The tests the old files don't have, less the ones only moved and the ones that share a name. */
-  #added(touched: Touched[], had: FileRun[], has: FileRun[]): NewTest[] {
+  #added(touched: Touched[]): NewTest[] {
     const gone = takenOut(this.#copies, this.#changes);
     return touched.flatMap((one) => {
-      const run = runOf(has, one.file);
+      const run = runOf(this.#has, one.file);
       this.#judgeFile(one, run);
       const [calls, tests] = [testCalls(one.source), run?.tests ?? []];
-      const old = (one.old && runOf(had, one.old)?.tests) || [];
+      const old = this.#before(one);
       const fresh = tests.filter(({ name }) => times(tests, name) > times(old, name));
       const kept = fresh.filter((test) => !gone.has(callOf(one.source, calls, test)?.body ?? ""));
       this.#moved += fresh.length - kept.length;
@@ -166,6 +181,8 @@ class Check {
         .map((test) => ({ ...one, test, call: callOf(one.source, calls, test) }));
     });
   }
+
+  #before = ({ old }: Touched) => (old && runOf(this.#had, old)?.tests) || [];
 
   /** The test, if it could prove something; if not, it gets its verdict here. */
   #worthRunning(one: NewTest, run: FileRun | undefined): NewTest[] {
@@ -199,43 +216,66 @@ class Check {
       asked.some((one) => one.file === file && one.tests.some((t) => isMissing(ran, file, t))),
     );
     const listed = await listTests(old, missing);
-    const toBreak: { one: NewTest; fresh: string | null }[] = [];
+    const toBreak: Doubted[] = [];
     for (const one of worth) {
       const { file, test } = one;
       const run = runOf(ran, file);
-      const otherRows = runOf(listed, file)?.tests.some((row) => sameCall(row, test)) ?? false;
-      if (isMissing(ran, file, test) && otherRows) this.#say(file, test.name, newRow());
-      else if (!this.#unchanged) this.#say(file, test.name, onOldCode(run, test.name));
-      else toBreak.push(...this.#passingThere(one, run));
+      const isRow = isMissing(ran, file, test) && this.#isNewRow(one, run, runOf(listed, file));
+      const verdict = isRow ? newRow(needsApp([one])) : this.#onOld(one, run);
+      if ("start" in verdict) toBreak.push({ one, why: verdict });
+      else this.#say(file, test.name, verdict);
     }
     if (toBreak.length > 0) await this.#breakCode(toBreak);
   }
 
-  /** The test, if it passes on the old code or `fresh` says why it couldn't; if not, its verdict. */
-  #passingThere(one: NewTest, run: FileRun | undefined) {
-    const problem = mustPassOnOld(run, one.test.name);
-    const fresh = problem ? this.#freshCode(one, run) : null;
-    if (!problem || fresh) return [{ one, fresh }];
-    this.#say(one.file, one.test.name, problem);
-    return [];
+  /** What the test's run on the old code shows, or why it has to run on broken code too. */
+  #onOld(one: NewTest, run: FileRun | undefined): Finding | Why {
+    const { name } = one.test;
+    const failures = testIn(run, name)?.failures ?? [];
+    if (!this.#unchanged) {
+      const crashed = failures.length > 0 && !failures.some((failure) => failure.assertion);
+      return crashed
+        ? noCheckFailed(failures, needsApp([one]), this.#newCodeIn(one))
+        : onOldCode(run, name);
+    }
+    const problem = mustPassOnOld(run, name);
+    if (!problem) return passesThere;
+    // Only for want of the new code: a check that failed there is a change, whatever else it names.
+    if (run?.loadError) return this.#excuse([...this.#newCode(one).values()][0], problem);
+    return this.#excuse(onlyNotThere(failures) ? this.#newCodeIn(one) : null, problem);
   }
 
-  /** What the old code lacks that kept this test from running there: anything its file imports when
-   * the file can't load, or what the test itself names. */
-  #freshCode({ file, source, call }: NewTest, run: FileRun | undefined): string | null {
-    const fresh = [...newCode(this.#copies, file, source)];
-    if (run?.loadError) return fresh[0]?.[1] ?? null;
-    const used = fresh.find(([local]) => call?.body.split(/[^\w$]+/).includes(local));
-    return used?.[1] ?? null;
+  #excuse = (code: string | null | undefined, problem: Finding) =>
+    code ? needsNew(code) : problem;
+
+  /**
+   * Whether a test the old copy doesn't have is a new row of a table built from a list in the code:
+   * the same call must give both copies another row alike, one that was there before the PR or that
+   * ran on the old code. Any test can have a name that differs from copy to copy.
+   */
+  #isNewRow(one: NewTest, ran: FileRun | undefined, listed: FileRun | undefined): boolean {
+    const rows = (run: FileRun | undefined) =>
+      (run?.tests ?? []).filter((row) => sameCall(row, one.test)).map((row) => row.name);
+    const there = new Set(rows(listed));
+    const alike = rows(runOf(this.#has, one.file)).filter((name) => there.has(name));
+    return alike.some((name) => testIn(ran, name) || times(this.#before(one), name) > 0);
   }
 
-  async #breakCode(tests: { one: NewTest; fresh: string | null }[]): Promise<void> {
+  #newCode = ({ file, source }: NewTest) => newCode(this.#copies, file, source);
+
+  /** The code the old one lacks that the test itself names, or null. */
+  #newCodeIn(one: NewTest): string | null {
+    const words = one.call?.body.split(/[^\w$]+/) ?? [];
+    return [...this.#newCode(one)].find(([local]) => words.includes(local))?.[1] ?? null;
+  }
+
+  async #breakCode(tests: Doubted[]): Promise<void> {
     const broken = new BrokenCopy(this.#copies);
     if (needsApp(tests.map(({ one }) => one)) && !(await this.#built([broken.dir]))) return;
-    for (const { one, fresh } of tests) {
+    for (const { one, why } of tests) {
       const { file, test } = one;
       const ask: OneTest = { file, tests: [test], testMs: patience([test]), name: test.name };
-      this.#say(file, test.name, onBrokenCode(await broken.try(ask), fresh));
+      this.#say(file, test.name, onBrokenCode(await broken.try(ask), why));
     }
   }
 }

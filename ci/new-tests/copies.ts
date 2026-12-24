@@ -6,6 +6,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -125,8 +126,11 @@ export class Copies {
     }
   }
 
+  /** Takes the copies away, and all the runs left beside them. */
   remove(): void {
     for (const dir of this.#made) git(this.repo, ["worktree", "remove", "--force", dir]);
+    for (const left of readdirSync(this.scratch))
+      rmSync(join(this.scratch, left), { recursive: true, force: true });
   }
 }
 

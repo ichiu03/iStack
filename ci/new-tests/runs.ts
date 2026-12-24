@@ -1,8 +1,15 @@
 // Runs test files in a copy of the repo and reads back what happened, test by test.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { type FileRun, RESULTS_VARIABLE, type TestRun } from "./results.ts";
+import {
+  type FileRun,
+  type Place,
+  RESULTS_VARIABLE,
+  readResults,
+  type TestRun,
+} from "./results.ts";
 
 const START_MS = 2 * 60_000;
 /** The most a test is likely to take: an e2e test may set itself two minutes. */
@@ -34,9 +41,16 @@ const isPlaywright = ({ file }: { file: string }) => file.startsWith("e2e/");
 /** Whether these files open the built app, as Playwright's do. */
 export const needsApp = (files: { file: string }[]) => files.some(isPlaywright);
 
+/** How a tool's run ended: all it said last, and its exit code (null for a signal or a late end). */
+interface Ended {
+  output: string;
+  code: number | null;
+  late: boolean;
+}
+
 /** Runs a tool in a process group of its own, ending all of it with the tool or after `ms`. */
 function tool(dir: string, name: string, args: string[], ms: number, env = environment()) {
-  return new Promise<{ output: string; late: boolean }>((done) => {
+  return new Promise<Ended>((done) => {
     const child = spawn(join(dir, "node_modules/.bin", name), args, {
       cwd: dir,
       env,
@@ -57,16 +71,16 @@ function tool(dir: string, name: string, args: string[], ms: number, env = envir
       late = true;
       end();
     }, ms);
-    const finish = (said = "") => {
+    const finish = (code: number | null, said = "") => {
       clearTimeout(timer);
       end();
       child.stdout.destroy();
       child.stderr.destroy();
-      done({ output: output + said, late });
+      done({ output: output + said, code, late });
     };
-    child.on("error", (error) => finish(error.message));
+    child.on("error", (error) => finish(null, error.message));
     // Not "close": a process a test left behind can hold the output open.
-    child.on("exit", () => finish());
+    child.on("exit", (code) => finish(code));
   });
 }
 
@@ -81,16 +95,26 @@ export function limitOf(asked: Asked[]): number {
   );
 }
 
-/** Runs one tool on `asked`; each file is marked broken when the run gave no results. */
+/** Why a run's results can't be used, or null. Vitest and Playwright end with 0 or 1 when they ran
+ * their tests; any other end, a signal's too, is something else's doing. */
+function brokenBy({ output, code, late }: Ended, limit: number): string | null {
+  if (late) return `it was stopped after ${Math.round(limit / 60_000)} minutes`;
+  if (code === null) return "something ended it before it was done";
+  if (code === 0 || code === 1) return null;
+  return output.trim().split("\n").slice(-3).join(" ") || `it ended without a word, with ${code}`;
+}
+
+/** Runs one tool on `asked`; each file is marked broken when the run gave no results of its own. */
 async function results(dir: string, name: string, args: string[], asked: Asked[]) {
-  const path = `${dir}-results.json`;
-  rmSync(path, { force: true });
+  const place: Place = { path: `${dir}-results.json`, key: randomUUID() };
+  rmSync(place.path, { force: true });
   const limit = limitOf(asked);
-  const env = environment({ [RESULTS_VARIABLE]: path });
-  const { output, late } = await tool(dir, name, args, limit, env);
-  if (!late && existsSync(path)) return JSON.parse(readFileSync(path, "utf8")) as FileRun[];
-  const last = output.trim().split("\n").slice(-3).join(" ") || "it ended without a word";
-  const broke = late ? `it was stopped after ${Math.round(limit / 60_000)} minutes` : last;
+  const env = environment({ [RESULTS_VARIABLE]: JSON.stringify(place) });
+  const ended = await tool(dir, name, args, limit, env);
+  const why = brokenBy(ended, limit);
+  const wrote = why ? null : readResults(place);
+  if (wrote) return wrote;
+  const broke = why ?? `it gave no results: ${ended.output.trim().split("\n").slice(-3).join(" ")}`;
   return asked.map(({ file }): FileRun => ({ file, loadError: null, broke, tests: [] }));
 }
 

@@ -3,19 +3,27 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { deserialize } from "node:v8";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../test-support/ledger-fixtures.ts";
 import { withSwitches } from "../new-tests/breaks.ts";
 import { parseChangedLines, parseChanges } from "../new-tests/copies.ts";
-import type { TestRun } from "../new-tests/results.ts";
+import {
+  RESULTS_VARIABLE,
+  readResults,
+  type TestRun,
+  takePlace,
+  writeResults,
+} from "../new-tests/results.ts";
 import { limitOf } from "../new-tests/runs.ts";
 import { closes, saysRefactor } from "../new-tests/says-refactor.ts";
 import { focusedLines } from "../new-tests/syntax.ts";
 import {
   newRow,
+  noCheckFailed,
   onBrokenCode,
   onOldCode,
   overall,
+  passesThere,
   report,
   type Tries,
 } from "../new-tests/verdicts.ts";
@@ -61,6 +69,8 @@ describe("places to break code", () => {
       "}",
       "const same = (n: number) => n;",
       "return_();",
+      "export const LOOKS = ['a'] as const, made = make();",
+      "const inner = 5;",
     ].join("\n");
     expect(
       withSwitches(source, "a.ts", 1, "/s").breaks.map(({ line, what }) => [line, what]),
@@ -70,6 +80,7 @@ describe("places to break code", () => {
       [3, "an answer made wrong"],
       [5, "an answer made wrong"],
       [6, "a step left out"],
+      [7, "a constant made wrong"],
     ]);
   });
 });
@@ -80,6 +91,7 @@ describe("a wrong answer", () => {
     ["a set", "new Set([1, 2])", new Set([1])],
     ["an empty set", "new Set()", new Set(["broken"])],
     ["a map", "new Map([[1, 2], [3, 4]])", new Map([[1, 2]])],
+    ["a pattern", "/a/i", /(?!)/i],
     ["a date", "new Date(0)", new Date(86_400_000)],
     ["a set inside an answer", "{ seen: new Set([1]) }", { seen: new Set() }],
   ])("is of the same kind: %s", async (_kind, answer, wrong) => {
@@ -140,11 +152,11 @@ describe("the words", () => {
     const at = { file: "a.test.ts", why: "Why." };
     const [ok, row] = [
       { ...at, test: "a", result: "proved" as const },
-      { ...at, ...newRow(), test: "b" },
+      { ...at, test: "b", result: "apart" as const },
     ];
     expect([overall([ok]), overall([ok, row])]).toEqual(["proved", "apart"]);
     const lines = report([ok, row], scope).split("\n");
-    expect(lines[0]).toMatch(/^Nothing is wrong, but some new tests couldn't be compared/);
+    expect(lines[0]).toMatch(/^Not everything is proved: APART says/);
     expect(lines.filter((line) => /^(ok|APART): /.test(line))).toHaveLength(2);
   });
 
@@ -158,12 +170,57 @@ describe("the words", () => {
     expect(lines.join()).toContain("what it tests doesn't exist yet (Cannot find module 'x')");
   });
 
+  const tries: Tries = { noticed: null, reached: 30, tried: 25, crashed: 0, stopped: null };
+  const crash = [{ message: "tax is not a function", assertion: false }];
+
   it("never passes a test whose breaking wasn't noticed", () => {
-    const tries: Tries = { noticed: null, reached: 3, tried: 3, crashed: 0, stopped: false };
-    expect(onBrokenCode(tries, null).result).toBe("failed");
-    expect(onBrokenCode({ ...tries, crashed: 1 }, null).result).toBe("inconclusive");
-    expect(onBrokenCode({ ...tries, stopped: true }, null).result).toBe("inconclusive");
-    expect(onBrokenCode({ ...tries, reached: 0, tried: 0 }, null).result).toBe("inconclusive");
+    const said = (change: Partial<Tries>) => onBrokenCode({ ...tries, ...change }, passesThere);
+    expect(said({}).result).toBe("failed");
+    const unsure: Partial<Tries>[] = [
+      { crashed: 1 },
+      { stopped: "time" },
+      { stopped: "tries" },
+      { tried: 0 },
+    ];
+    for (const change of unsure) expect(said(change).result).toBe("inconclusive");
+    expect(said({ noticed: "a.ts:1" }).result).toBe("proved");
+  });
+
+  it.each<[string, Partial<Tries>, boolean, string | null, string]>([
+    ["a unit test out of tries", { stopped: "tries" }, false, null, "inconclusive"],
+    ["a test of the whole app out of tries", { stopped: "tries" }, true, null, "apart"],
+    ["one there was no time for", { stopped: "time" }, false, null, "apart"],
+    ["one that runs none of the code", { tried: 0 }, false, null, "apart"],
+    ["one that names new code and never runs it", { tried: 0 }, false, "tax", "inconclusive"],
+    ["one that notices nothing", {}, true, null, "failed"],
+    ["one that only crashes", { crashed: 25 }, true, null, "inconclusive"],
+  ])(
+    "says what isn't shown of a test that only crashed on the old code: %s",
+    (_what, change, app, code, result) => {
+      const found = onBrokenCode({ ...tries, ...change }, noCheckFailed(crash, app, code));
+      expect(found.result).toBe(result);
+    },
+  );
+
+  it("never proves a new row, however it goes", () => {
+    const said = (change: Partial<Tries>) => onBrokenCode({ ...tries, ...change }, newRow(false));
+    const all = [said({ noticed: "a.ts:1" }), said({}), said({ tried: 0 })];
+    expect(all.map(({ result }) => result)).toEqual(["apart", "failed", "inconclusive"]);
+  });
+});
+
+describe("a run's results", () => {
+  it("are believed only with the key the reporter took, which the tests can't see", async () => {
+    const place = { path: join(await tempDir(), "results.json"), key: "k" };
+    vi.stubEnv(RESULTS_VARIABLE, JSON.stringify(place));
+    expect(takePlace()).toEqual(place);
+    expect(process.env[RESULTS_VARIABLE]).toBeUndefined();
+    vi.unstubAllEnvs();
+    expect(readResults(place)).toBeNull();
+    await writeFile(place.path, JSON.stringify({ key: "guess", files: [] }));
+    expect(readResults(place)).toBeNull();
+    writeResults(place, []);
+    expect(readResults(place)).toEqual([]);
   });
 });
 
