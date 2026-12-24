@@ -24,13 +24,15 @@ afterEach(async () => {
   await x.close();
 });
 
+/** The engine's, or one nothing listens on. */
+const port = () => (server ? (server.address() as AddressInfo).port : 1);
+
 /** Runs the script as a call does, against the engine that is up, if any: its code and all it said. */
 function script(...args: string[]) {
-  const port = server ? (server.address() as AddressInfo).port : 1;
   const env = {
     ...process.env,
     ISTACK_SETTINGS: x.file("settings"),
-    ISTACK_ENGINE_PORT: `${port}`,
+    ISTACK_ENGINE_PORT: `${port()}`,
   };
   return new Promise<{ code: number; said: string }>((done) =>
     execFile(SCRIPT, args, { env }, (error, out, err) =>
@@ -90,8 +92,7 @@ it("puts the user's text in a draft's place, and drops one", async () => {
 
 it("the engine's routes answer with the drafts, and with why not in plain words", async () => {
   const { id, version } = await open();
-  const { port } = server?.address() as AddressInfo;
-  const base = `http://127.0.0.1:${port}`;
+  const base = `http://127.0.0.1:${port()}`;
   const post = async (path: string, body: object) => {
     const headers = { "content-type": "application/json" };
     const res = await fetch(base + path, { method: "POST", headers, body: JSON.stringify(body) });

@@ -263,11 +263,11 @@ button {
   width: fit-content;
   margin: 10px 0;
 }
-.reported + .reported {
-  border-top: 1px solid rgb(127 127 127 / 0.45);
-}
 .reported {
   padding: 6px 0 8px;
+}
+.reported + .reported {
+  border-top: 1px solid rgb(127 127 127 / 0.45);
 }
 .reported-fold {
   display: flex;

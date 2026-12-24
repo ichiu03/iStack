@@ -1,6 +1,8 @@
 // What must never come of an agent's words, or of an engine that dies: a draft that says one thing to the
 // user and another to iStack, a secret or a path of this Mac in a public ticket, and a draft written or
 // filed twice. The store, git and the filing script are real; `claude` and `gh` are fakes.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +13,9 @@ import {
   WHY,
   written,
 } from "../../test-support/problems-world.ts";
+import { processStart } from "../src/conductor/run.ts";
+import { gatherProblems } from "../src/problems/gather.ts";
+import type { Problem } from "../src/problems/rows.ts";
 
 let x: ProblemsWorld;
 afterEach(() => x?.close());
@@ -129,6 +134,9 @@ describe("a filed ticket is public", () => {
   });
 });
 
+/** An engine that is gone. */
+const DEAD = { owner_pid: 999_999, owner_started: "then" };
+
 describe("a restart, or two engines", () => {
   const claudeRuns = () =>
     vi.waitFor(async () => expect(await readFile(x.file("pids.txt"), "utf8")).not.toBe(""), 10_000);
@@ -156,16 +164,26 @@ describe("a restart, or two engines", () => {
   });
 
   it("carry on with a draft whose engine died, and stop what it left running", async () => {
-    x = await problemsWorld([{ hang: true }, { answer: written() }]);
+    x = await problemsWorld([{ answer: written() }]);
     x.wrong();
-    const gone = x.engine({ owner: async () => ({ pid: 999_999, started: "then" }) });
-    await gone.poll();
-    await claudeRuns();
-    expect(x.problems.look().drafts).toMatchObject([{ state: "writing", said: WHY }]);
-    expect(await x.first()).toMatchObject({ state: "ready" });
-    await gone.idle(); // its claude was stopped
+    x.store((s) => gatherProblems(s, REPO, x.clock.now));
+    const [row] = x.problems.look().drafts;
+    // As a dead engine leaves it: the claude it had started runs on.
+    const left = spawn("sleep", ["1000"]);
+    const died = once(left, "exit");
+    const pid = left.pid as number;
+    const run = { pid, pid_started: await processStart(pid), work: "w", writes: 1 };
+    x.store((s) => {
+      const problem = s.problem(row?.id ?? "") as Problem;
+      const at = x.clock.now.toISOString();
+      s.putProblem({ ...problem, ...DEAD, ...run, state: "writing" }, at);
+      s.startAlfredRun(`${problem.id}/1`, 1, at);
+    });
     expect(await x.first()).toMatchObject({ state: "ready", changes: 7 });
-    expect(await x.claudeCalls()).toHaveLength(2);
+    expect(await died).toEqual([null, "SIGKILL"]);
+    expect(await x.claudeCalls()).toHaveLength(1);
+    // What the dead one may have spent stays counted, beside this one's.
+    expect(x.store((s) => s.spentSince("2026-01-01"))).toBeCloseTo(2.25);
   });
 
   it("find what a yes cut short had filed, instead of filing it again", async () => {
@@ -194,13 +212,7 @@ describe("a restart, or two engines", () => {
     await x.setGithub({
       issues: [{ ...issue(7), title: row?.draft?.title ?? "", body: row?.draft?.body ?? "" }],
     });
-    const cut = {
-      state: "filing",
-      work: "w",
-      tries: 1,
-      owner_pid: 999_999,
-      owner_started: "then",
-    } as const;
+    const cut = { ...DEAD, state: "filing", work: "w", tries: 1 } as const;
     x.store((s) => row && s.putProblem({ ...row, ...cut }, "now"));
     const back = await x.first();
     expect(back).toMatchObject({ state: "ready", note: expect.stringContaining("iStack closed") });
