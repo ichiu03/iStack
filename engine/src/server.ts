@@ -21,6 +21,8 @@ import {
   ROUTES,
   type Runs,
   type Settings,
+  type TasteAnswer,
+  type TastePick,
   type TicketKey,
 } from "./api.ts";
 import { answerCall, readCalls } from "./calls/calls.ts";
@@ -28,6 +30,8 @@ import {
   approvalQueue,
   approve,
   changeEffort,
+  changePlan,
+  prOf,
   reassign,
   sendBack,
   stopTicket,
@@ -42,10 +46,12 @@ import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { liveReads } from "./conductor/live-reads.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
 import { readPage } from "./conductor/page.ts";
+import { noteHead } from "./conductor/pr-waits.ts";
 import { evidence } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
+import { draftedTaste, pickTaste } from "./conductor/taste.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
 import { ADAPTERS } from "./conductor/workers.ts";
 import type { Gh } from "./gh.ts";
@@ -360,6 +366,40 @@ const postApprove = decision(async (store, key, { version, start = false }, opti
   return approve(store, key, version, input, clock(options), start);
 });
 
+/** What the user wants changed in a waiting plan: its agent plans again, once the undo time is up. */
+const postPlanChange = decision(async (store, key, { version, text }, options) => {
+  if (typeof version !== "string" || typeof text !== "string") {
+    throw new Refusal(400, "version must be the queue's, and text what to change in the plan");
+  }
+  canRun(options.dispatch);
+  return changePlan(store, key, { version, text }, await routing(options), clock(options));
+});
+
+/**
+ * The user's pick of another answer to a question of taste. GitHub says whether its PR is still open, as it
+ * may have merged since the store last heard.
+ */
+const postTaste = decision(async (store, key, { attempt, place, choice }, options) => {
+  if (![attempt, place, choice].every(Number.isInteger)) {
+    throw new Refusal(400, "attempt and place must name a question, and choice one of its options");
+  }
+  const pick = { attempt, place, choice } as TastePick;
+  const pr = prOf(store, key);
+  const over = store.ticket(key.repo, key.number)?.state === "merged";
+  const view = over || !pr ? null : await viewPr(inWords(options.gh), key.repo, pr);
+  if (view?.state === "CLOSED") throw new Refusal(409, `PR #${pr} was closed without merging`);
+  if (!over && view?.state !== "MERGED") {
+    canRun(options.dispatch);
+    // Said beside the answers from now on; what GitHub can't say now, the review watch does.
+    if (view) await noteHead(store, options.gh, key, view.headRefOid).catch(() => {});
+    return pickTaste(store, key, pick, clock(options)) satisfies TasteAnswer;
+  }
+  const { one, draft } = draftedTaste(store, key, pick);
+  const alfred = await alfredOf(options).draft(draft);
+  store.pickTaste(key, one, pick.choice, "drafted");
+  return { alfred } satisfies TasteAnswer;
+});
+
 const postReassign = decision(async (store, key, { agent, model = "default" }, options) => {
   if (typeof agent !== "string" || typeof model !== "string") {
     throw new Refusal(400, "agent and model must be names from .istack/agents.yaml");
@@ -649,6 +689,8 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.conductorBoard}`]: getBoard,
   [`GET ${ROUTES.conductorDecisions}`]: getDecisions,
   [`POST ${ROUTES.conductorApprove}`]: postApprove,
+  [`POST ${ROUTES.conductorPlanChange}`]: postPlanChange,
+  [`POST ${ROUTES.conductorTaste}`]: postTaste,
   [`POST ${ROUTES.conductorUnapprove}`]: decision(async (store, key) =>
     unapprove(store, key, new Date()),
   ),
