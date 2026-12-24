@@ -15,12 +15,13 @@ import {
   reviewBudget,
 } from "../registry.ts";
 import { markStale, postReview } from "../review/comment.ts";
-import { doneCheck } from "../review/done-check.ts";
+import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
+import { reviewerNamed } from "../review/reviewers.ts";
 import { readNames } from "../settings.ts";
 import { NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
@@ -137,6 +138,17 @@ export async function evidence(
   return doneCheck(facts, review?.pr === pr ? review.result : null);
 }
 
+/** Sends a ticket still in review to the user: its PR passed its review, and isn't all proven. */
+export function unproven(
+  store: TicketStore,
+  { repo, number, pr }: Pick<NewReview, "repo" | "number" | "pr">,
+  why: string,
+  now: Date,
+): void {
+  if (store.ticket(repo, number)?.state !== "in_review") return;
+  toUser(store, { repo, number }, `PR #${pr} passed its review, but isn't all proven: ${why}`, now);
+}
+
 /** Stands in where none is asked: CI red is a `fix` before any reviewer is. */
 const NONE: Reviewer = {
   name: "none",
@@ -234,6 +246,7 @@ export class Reviews {
   async poll(): Promise<void> {
     try {
       const { repo } = this.#deps;
+      this.#dropRetired(); // before anything is awaited: as the engine starts, before it can merge
       this.#trial ??= this.#withStore((store) => store.reviewPause(repo) !== undefined);
       await this.#dropAbandoned();
       // Settings that can't be read, as while they are being edited, stop no review that is running.
@@ -251,6 +264,21 @@ export class Reviews {
     } catch (error) {
       this.#say("reviews", message(error));
     }
+  }
+
+  /**
+   * Withdraws the `ship` of a reviewer this engine no longer has from each ticket still in review, so
+   * its PR is checked again: a reader's word doesn't pass what is now to be run.
+   */
+  #dropRetired(): void {
+    const { repo, reviewers } = this.#deps;
+    this.#withStore((store) => {
+      for (const { number, state } of store.tickets().filter((one) => one.repo === repo)) {
+        const last = state === "in_review" ? store.latestReview(repo, number) : undefined;
+        const ours = reviewers.some(({ name }) => name === last?.adapter);
+        if (last?.verdict === "ship" && !ours) store.withdrawReview(last);
+      }
+    });
   }
 
   #say(about: string, what: string): void {
@@ -468,7 +496,10 @@ export class Reviews {
     }
   }
 
-  /** After `ship`: the done check, stored; again every `recheckMs` while it says not done. */
+  /**
+   * After `ship`: the done check, stored; again every `recheckMs` while it says not done. What it finds
+   * unproven that no wait will settle sends the ticket to the user, with why.
+   */
   async #checkDone(review: Review | NewReview): Promise<void> {
     const { repo, pr } = review;
     const had = this.#withStore((store) => store.review(review));
@@ -480,7 +511,11 @@ export class Reviews {
       const page = await evidence(store, this.#gh, repo, pr);
       const tests = await testsNote(store, this.#gh, review, page);
       const notes = [...page.reasons, ...page.flags, ...tests];
-      store.setReviewDone(review, page.done, notes, now.toISOString());
+      const why = page.pr.head === review.head ? leftToUser(page) : null;
+      store.transaction(() => {
+        store.setReviewDone(review, page.done, notes, now.toISOString());
+        if (why !== null) unproven(store, review, why, now);
+      });
     } finally {
       store.close();
     }
@@ -544,7 +579,8 @@ export class Reviews {
     const green = await this.#ciPassed(repo, pr);
     if (green === null) return;
     const ci = green ? "green" : "red";
-    const asked = green ? this.#toAsk(settings.adapter) : { reviewer: NONE, trial: false };
+    const none = { reviewer: { ...NONE, name: settings.adapter }, trial: false };
+    const asked = green ? this.#toAsk(settings.adapter) : none;
     if (!asked || this.#running.size >= settings.concurrency) return;
     const [owner, context, { names }] = await Promise.all([
       this.#deps.runner.owner(),
@@ -554,7 +590,11 @@ export class Reviews {
     const review: NewReview = {
       ...{ repo, number, head: pr.headRefOid, attempt: watched.attempt.attempt, pr: watched.pr },
       base: pr.baseRefName,
-      ...{ adapter: settings.adapter, owner_pid: owner.pid, owner_started: owner.started },
+      ...{
+        adapter: asked.reviewer.name,
+        owner_pid: owner.pid,
+        owner_started: owner.started,
+      },
       started_at: this.#now().toISOString(),
     };
     this.#checkLater(review);
@@ -607,7 +647,7 @@ export class Reviews {
    * The reviewer the setting names. One there isn't pauses reviews, since every review would fail.
    */
   #reviewer(name: string): Reviewer | undefined {
-    const found = this.#deps.reviewers.find((one) => one.name === name);
+    const found = reviewerNamed(this.#deps.reviewers, name);
     const why = `no reviewer is named ${name} (review.adapter in .istack/agents.yaml)`;
     if (!found) this.#withStore((store) => this.#pause(store, why));
     return found;

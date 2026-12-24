@@ -45,6 +45,11 @@ describe("what the code is kept from, in words", () => {
     expect(lockProfile({ env, own: ['/a"b\\c'] })).toContain('(subpath "/a\\"b\\\\c")');
   });
 
+  it("shuts the final check's folder, which holds its checks, wherever the tickets are kept", () => {
+    const env = { HOME: "/elsewhere/home", ISTACK_DB: "/moved/conductor.db" };
+    expect(lockProfile({ env, own: [] })).toContain('(subpath "/moved/checks")');
+  });
+
   it("opens no folder that holds a home, wherever node is", () => {
     const env = { HOME: "/elsewhere/home" };
     const profile = lockProfile({ env, own: ["/copy"], node: "/elsewhere/home/node" });

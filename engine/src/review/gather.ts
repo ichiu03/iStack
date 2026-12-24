@@ -76,7 +76,7 @@ interface IssueView {
 }
 
 /** A ticket's facts with the body to judge it by. */
-export type TicketText = Pick<ReviewTicket, "number" | "title" | "risk" | "size"> & {
+export type TicketText = Pick<ReviewTicket, "number" | "title" | "type" | "risk" | "size"> & {
   body: string;
 };
 
@@ -106,6 +106,7 @@ export async function readTicket(gh: Gh, repo: string, body: string): Promise<Re
     number: issue.number,
     title: issue.title,
     body: issue.body ?? "",
+    type: labelValue(issue.labels, "type"),
     risk: labelValue(issue.labels, "risk"),
     size: labelValue(issue.labels, "size"),
   });
@@ -193,12 +194,14 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     head,
     dir: request.dir,
     env: request.env,
+    both: true,
   });
   const claims = sections(pr.body, "##");
   return {
     pr: {
       ...{ repo, number, title: pr.title, body: pr.body, baseRef: pr.baseRefName },
       ...{ base: copy.mergeBase, head, diff: copy.diff, clone: copy.clone },
+      ...{ before: copy.before, unsafePackages: copy.unsafePackages },
     },
     ticket,
     proof: {

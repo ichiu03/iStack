@@ -208,14 +208,14 @@ describe("while automatic reviews are paused or off", FLOW, () => {
 
   it("doesn't say nobody reviewed a PR that was, and says what its done check found", async () => {
     m = await mergeWorld();
-    m.w.github.pr.body = m.w.github.pr.body.replace(/Closes #\d+/, "");
+    m.w.github.proofPosted = false;
     await m.w.review();
     const registry = m.w.file("agents.yaml");
     await writeFile(registry, switchReviews(await readFile(registry, "utf8"), false));
     await m.w.review();
     const said = {
       why: "CI passed. Its review passed, but the done check didn't.",
-      notes: [expect.stringMatching(/^the PR closes no ticket/)],
+      notes: ["CI's proof comment is missing from the PR"],
     };
     expect((await m.catchUp()).waiting).toMatchObject([said]);
     m.offline();
