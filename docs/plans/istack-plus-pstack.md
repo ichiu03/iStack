@@ -1,6 +1,7 @@
 # iStack on top of pstack
 
-Status: draft. We are agreeing it one layer at a time; nothing here is approved to build yet.
+Status: all eight layers agreed 2026-12-23, and approved to build the same night. The reviewers'
+suggestions, and what was done with each, are under "What the three reviews suggested".
 
 ## Ask
 Use pstack and its playbooks, with Alfred's front end, delegation and ticketing. pstack is the base at
@@ -203,7 +204,8 @@ whether runs use my Claude plan or cost real money, since that can differ in the
 - Each time I correct an agent, the mistake becomes a check it can't get past (`correct`, `reflect`).
 
 Already ticked, before we went layer by layer: my yes is still needed for new tickets, plans for risky
-work, merging risky work, and changes to existing tests.
+work, merging risky work, and changes to existing tests. While autopilot is on, layer 6 replaces this for
+risky plans and merges.
 
 ## What the "too much" audit found, by layer (2026-12-23)
 Read, not run: every saving here is a guess until it's measured. Each item is a proposal for when we
@@ -217,11 +219,12 @@ playbook and three principles would need about 900.
   Leave both out. The `migration-to-codex` rule can never match.
 - **4 Doing the work:** keep pstack's proof rules and "reproduce first". Leave out the mandatory
   bake-off, the comment-deleting agent and naming principles in replies. A bake-off stays as an offer
-  for choices that are expensive to undo.
+  for choices that are expensive to undo. (I turned down the middle two: layer 4 keeps both.)
 - **4, bugs in iStack today:** a worker's "this ticket is broken" never reaches me: it counts as a
   failure and offers a retry (`brief.ts`). `AGENTS.md` tells workers to run e2e, which they can't.
 - **5 Verifying:** keep pstack's method whole: run the real thing, inconclusive is not a pass, only a
-  finding a run proves survives. One check per finished change, not a swarm.
+  finding a run proves survives. One check per finished change, not a swarm. (I kept the group for
+  contested designs, high risk and autopilot: layer 5.)
 - **6 Merging:** after red CI the fixer gets a step's name but not its error. The reviewer must file a
   major finding for anything it can't prove, which forces another round. It never sees the ticket's
   "Decisions already made".
@@ -231,6 +234,59 @@ playbook and three principles would need about 900.
 ## Vision lines this would change (need my approval)
 - Non-goal "Duplex real-time voice in v1": Alfred would be a voice call.
 - Goal "Alfred: reframes every request, then grills": five kinds of job would skip the grilling.
+- "I approve the plan for medium and high risk": layer 3 asks for a plan only on high risk.
+- "High-risk ones reach me with a plan I approved": with autopilot on, the group's pass replaces that.
+
+## What the three reviews suggested (2026-12-23)
+Three fresh agents read this plan: one against pstack, one for how the whole flow holds together, one
+against the unhobbling repo. All three said it mostly holds. Nothing they said changed a decision of mine
+without being listed here.
+
+**Taken, because they fill a gap or follow what I already said:**
+- *A yes means one ticket.* A yes or a go on a ticket starts that ticket, and it stops asking questions.
+  Autopilot turns on only by name or when I say I'm going to bed, covers the tickets approved by then,
+  shows on screen, and ends when they finish or I turn it off. All three raised this: as written, a go on
+  a typo could have let risky work merge by itself.
+- *What a failed try is.* A finished attempt that fails its check, or a run that ends with nothing to
+  show. A crash, a clash with another ticket, an outside failure and an experiment that was measured and
+  undone don't count. After the second, the agent tests the assumption both fixes shared, once, and
+  reports that.
+- *Clean-up work.* A test that captures behaviour that must stay the same passes on the old code by
+  design, so for those the script checks that it fails on a deliberately broken copy instead.
+- *After a FAIL* the builder hears what was done, what happened and what should have happened. It never
+  sees the check's code.
+- *A PASS belongs to the exact change that was checked.* If `main` moved, it is tested again only when
+  the new code could affect it (pstack).
+- *Unproven blocks a merge.* Today only "unmet" does, which breaks "inconclusive is not a pass".
+- *What always asks me* is pstack's list by name: deleting data, deploys, force-pushing a shared branch,
+  messages to other people. Plus changes to existing tests.
+- *Can't be undone* gets marked on the ticket and confirmed against the finished change. Either can
+  raise it; only I can lower it.
+- *Hard-to-see bugs:* force the bug to show before giving up on it (pstack's bug-fix step 1).
+- *No playbook fits:* use pstack's `figure-it-out`.
+- *A short "in iStack" note* sits on top of each playbook: who does which step here, whose PR headings
+  win, which Cursor-only steps to skip. The playbooks themselves stay word for word.
+- *Corrections:* logged the first time, made into a check the second (what pstack's `correct` really
+  says). Edits to skills wait as drafts.
+- *Clashes* are found from the files each branch really changed, since the likely-files list is gone.
+- *Who runs the kitchen:* plain rules in iStack decide merge order, clashes and stuck tickets. A fresh
+  agent is called only when something needs judgement.
+- *The checker keeps the old reviewer's safety job:* the PR is untrusted, planted instructions get
+  reported, and the change runs without my logins.
+- *Files that set the limits and the risk rules* get the same lock as tests.
+- *Work saved as it goes*, and an agent that goes quiet is noticed.
+
+**Not taken; they go against something I chose, so they wait for me:**
+1. Send the group only to risky or contested tickets, not to everything while autopilot is on. Cheaper;
+   small overnight tickets get one check instead of several.
+2. Keep the comment-deleting agent to new comments that only repeat the code. About one line in six of
+   the engine is a comment, many giving safety reasons.
+3. Fill in the planning worksheet only when several agents write code.
+4. Let iStack undo a broken merge by itself at night even though the undo deletes that merge's new tests.
+   Needs a narrow exception to the lock on existing tests. Until then it prepares the undo and tells me.
+5. Agree expected test changes when I approve the ticket, so fewer wait for me in the morning.
+6. For how-it-looks work, offer to let me try it before it merges.
+7. After about 20 feature tickets, compare pstack's steps with a goal-only version.
 
 ## Log
 - 2026-12-23: Layer 1 answered. The "don't do too much" rule added for every layer.
@@ -247,3 +303,4 @@ playbook and three principles would need about 900.
 - 2026-12-23: Layer 8 answered on a call. Once I say go, agents don't wait on questions.
 - 2026-12-23: My go, on a call at bedtime: build it overnight, with no daily money limit for this build.
   What layer 6 says always needs my yes still does.
+- 2026-12-23: Three reviews in. Suggestions sorted into taken and waiting for me.
