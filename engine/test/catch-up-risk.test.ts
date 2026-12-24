@@ -3,7 +3,7 @@
 // reads it, over a fake GitHub (test-support/merge-world.ts), so its words are the ones merges.ts writes.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type MergeWorld, mergeWorld } from "../../test-support/merge-world.ts";
-import { TICKET } from "../../test-support/review-world.ts";
+import { answer, TICKET } from "../../test-support/review-world.ts";
 
 const PASSED = "Its checks and its review passed.";
 const TRY_FIRST = "Try it, then merge it.";
@@ -71,6 +71,38 @@ describe.each(["off", "on"] as const)("with merging by itself %s", (auto) => {
     m.github.files = files;
     expect((await waits())?.recommended).toEqual({
       ...{ pick: null, why: "It changes more files than GitHub lists, so it waits for you." },
+    });
+  });
+});
+
+describe("a PR that came back with something unproven", () => {
+  const criteria = [{ id: "C1", status: "unproven" as const, proof: "", why: "no run shows it" }];
+  beforeEach(async () => {
+    await m.close();
+    m = await mergeWorld([answer("ship", [], { criteria })]);
+    await m.w.review();
+  });
+  const LOOK = "Look at what isn't proven first.";
+
+  it("says it can't be undone, also without GitHub, and never to merge it", async () => {
+    m.w.github.pr.body += "\n**Door:** one-way (it drops the old rows; cannot be undone)\n";
+    const final = "it can't be undone (its pull request says so)";
+    const expected = {
+      for: "stopped",
+      recommended: { pick: LOOK, why: expect.stringContaining(final) },
+      notes: [expect.stringContaining(final)],
+      todo: "Look at its pull request on GitHub, or ask for another review.",
+    };
+    expect(await waits()).toMatchObject(expected);
+    m.offline();
+    expect(await waits()).toMatchObject(expected);
+  });
+
+  it("shows the risk of what it really changes, not its ticket's label", async () => {
+    m.github.files = [{ filename: "engine/src/settings.ts", status: "modified" }];
+    expect(await waits()).toMatchObject({
+      risk: "high",
+      notes: [expect.stringMatching(/engine\/src\/settings\.ts, which is high risk/)],
     });
   });
 });

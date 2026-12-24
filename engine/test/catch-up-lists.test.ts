@@ -140,16 +140,16 @@ describe("why iStack hasn't merged one that passed everything", FLOW, () => {
   it("says what came of asking GitHub, and when it tries again", async () => {
     await reviewed("on");
     const one = async () => ours((await m.catchUp()).waiting);
-    const why = async () => (await one())?.not_merged;
+    const next = async () => ours((await m.catchUp()).ready)?.next;
     m.github.merge = async () => {
       throw new Error("Merge commits are not allowed on this repository.");
     };
     await m.merges.poll();
     const refused =
       /^iStack asked GitHub to merge it, but it didn't: this repository doesn't allow merge commits\. iStack tries again at \d+:\d\d\s[AP]M\.$/;
-    expect(await why()).toMatch(refused);
+    expect([await next(), await one()]).toEqual([expect.stringMatching(refused), undefined]);
     m.offline();
-    expect(await why()).toMatch(refused);
+    expect(await next()).toMatch(refused);
     m.online();
 
     // Looked at since, and held back for something else: that is why, not the refusal.
@@ -157,7 +157,6 @@ describe("why iStack hasn't merged one that passed everything", FLOW, () => {
     m.pass(5 * MINUTE);
     await m.merges.poll();
     m.github.view.isDraft = false;
-    const next = async () => ours((await m.catchUp()).ready)?.next;
     expect(await next()).toBe("It passed everything: iStack merges it next.");
 
     m.github.merge = async () => {
@@ -169,6 +168,19 @@ describe("why iStack hasn't merged one that passed everything", FLOW, () => {
     expect([await next(), await one()]).toEqual([pending, undefined]);
     await m.set("off");
     expect(await next()).toBe(pending); // turning it off doesn't take that back
+  });
+
+  it("leaves one GitHub is still working out to iStack, unless iStack doesn't merge", async () => {
+    await reviewed("on");
+    m.github.view.mergeStateStatus = "UNKNOWN";
+    const report = async () => {
+      const { waiting, ready } = await m.catchUp();
+      return [ours(waiting)?.recommended, ours(ready)?.next];
+    };
+    const why = "GitHub is still working out whether it can merge.";
+    expect(await report()).toEqual([undefined, `Not merged: ${why}`]);
+    await m.set("off");
+    expect(await report()).toEqual([{ pick: "Don't merge it yet.", why }, undefined]);
   });
 });
 

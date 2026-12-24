@@ -2,8 +2,9 @@
 // over what the engine already knows, no model. Each rule names the fact it goes by. Where nothing
 // known speaks for one answer, there is no pick, and it says so. See docs/architecture.md, "Catch-up
 // report".
-import type { BoardTicket, CatchUpPick, CatchUpWaiting, GithubStatus } from "../api.ts";
+import type { BoardTicket, CatchUpPick, CatchUpWaiting, GithubStatus, LastTry } from "../api.ts";
 import { settlesItself } from "./clashes.ts";
+import type { Cause } from "./last-try.ts";
 import type { Readiness } from "./merges.ts";
 import { TRIAGE_LABEL } from "./sync.ts";
 
@@ -17,17 +18,21 @@ export interface Known {
   agentOff: string | null;
   /** The route's reason as the engine wrote it, not as it is shown. */
   reason: string;
-  /** Why its last run ended, as the engine wrote it. */
-  ended: string;
+  /** What ended its last run; null when it had none. */
+  cause: Cause | null;
   /** That run left words of its own. */
   said: boolean;
   /** Failed runs before a ticket comes back to the user; null when the settings can't be read. */
   mostFailures: number | null;
+  /** Why its PR can't be undone, when it has one and that was found; else null. */
+  one_way: string | null;
 }
 
 const pick = (what: string, why: string): CatchUpPick => ({ pick: what, why });
 const none = (why: string): CatchUpPick => ({ pick: null, why });
 
+/** The pick for a finished PR nothing speaks against. */
+export const MERGE = "Merge it.";
 const NOT_YET = "Don't merge it yet.";
 const TRY_FIRST = "Try it, then merge it.";
 const CHANGE = "Change what its ticket asks for, then try again.";
@@ -78,26 +83,58 @@ function start({ brief }: BoardTicket, { risk }: Known): CatchUpPick {
   return pick("Say yes.", `It ${says}, and it is ${risk} risk.`);
 }
 
-/** Another yes, after a run that opened no pull request: by how that one ended. */
-function again({ last_try }: BoardTicket, { ended, said, mostFailures }: Known): CatchUpPick {
-  const { outcome = "failed", failures = 0 } = last_try ?? {};
-  if (outcome === "stopped") {
-    return none("You stopped it yourself, so only you know whether it should go on.");
-  }
-  if (outcome === "killed") {
-    const why = "It ran into its limit, and another try has the same one.";
-    return pick("Send it back, and ask for a smaller piece.", why);
-  }
-  if (outcome === "orphaned" || outcome === "unstarted") {
-    return pick("Try again.", "It was cut short: nothing was wrong with the work itself.");
-  }
-  if (said && /^it ended without asking for /.test(ended)) {
-    const why = "The agent stopped by itself and said why; another try gets the same ticket.";
-    return pick("Send it back, and say what to change.", why);
-  }
+/** What another try has that the last one hadn't. */
+const goesOn = ({ saved }: LastTry) =>
+  saved ? " What it had done is saved, so another try can go on from it." : "";
+
+/** One whose agent said what is wrong with the ticket. */
+const answered = ({ changed }: LastTry): CatchUpPick =>
+  changed
+    ? pick("Try again.", "Its ticket has changed since its agent said what was wrong with it.")
+    : pick(
+        "Answer it on the ticket, then try again.",
+        "Its agent can't do it as it is written, and another try would get the same ticket.",
+      );
+
+/** A run that failed by itself: another try, by how many it gets. */
+function failedPick(last: LastTry, { mostFailures }: Known): CatchUpPick {
   const most = mostFailures ? `, and a ticket gets ${mostFailures} tries` : "";
-  return pick("Try again.", `It has failed ${times(failures)}${most}.`);
+  const said = last.failures ? `It has failed ${times(last.failures)}${most}.` : "It failed.";
+  return pick("Try again.", `${said}${goesOn(last)}`);
 }
+
+/** Another yes, after a run that opened no pull request: by what ended it (last-try.ts). */
+const AGAIN: Record<Cause, (last: LastTry, known: Known) => CatchUpPick> = {
+  user: () => none("You stopped it yourself, so only you know whether it should go on."),
+  problem: answered,
+  limit: (last) =>
+    pick(
+      "Try again once your Claude plan's limit has reset.",
+      `Until then it would only be cut short again.${goesOn(last)}`,
+    ),
+  login: (last) =>
+    pick(
+      "Sign in to Claude Code, then try again.",
+      `Until then it would only be cut short again.${goesOn(last)}`,
+    ),
+  cut: (last) =>
+    pick("Try again.", `It was cut short: nothing was wrong with the work itself.${goesOn(last)}`),
+  budget: (last) =>
+    last.saved
+      ? pick("Try again.", `It ran into its limit.${goesOn(last)}`)
+      : pick(
+          "Send it back, and ask for a smaller piece.",
+          "It ran into its limit with nothing to go on from, and another try has the same one.",
+        ),
+  silent: (last, known) =>
+    known.said
+      ? pick(
+          "Send it back, and say what to change.",
+          "The agent stopped by itself and said why; another try gets the same ticket.",
+        )
+      : failedPick(last, known),
+  own: failedPick,
+};
 
 /** What iStack writes when it holds a PR only because not all of it is proven (review/port.ts). */
 const UNPROVEN =
@@ -128,13 +165,6 @@ const STOPPED: [RegExp, CatchUpPick][] = [
     pick(
       "Switch an agent on in the settings, then try again.",
       "None that may take it is on and working.",
-    ),
-  ],
-  [
-    UNPROVEN,
-    pick(
-      "Look at what isn't proven first.",
-      "Its review found nothing that must be fixed, so whether that is enough is yours to weigh.",
     ),
   ],
   [
@@ -170,9 +200,20 @@ const STOPPED: [RegExp, CatchUpPick][] = [
   ],
 ];
 
-const stopped = (known: Known): CatchUpPick =>
-  STOPPED.find(([pattern]) => pattern.test(known.reason))?.[1] ??
-  none("iStack has no rule for why this one stopped.");
+/** A PR that came back only because not all of it is proven. */
+function unproven({ one_way }: Known): CatchUpPick {
+  const final = undone(one_way);
+  const but = final ? `, but ${final}` : "";
+  const why = `Its review found nothing that must be fixed${but}, so whether that is enough is yours to weigh.`;
+  return pick("Look at what isn't proven first.", why);
+}
+
+function stopped({ last_try }: BoardTicket, known: Known): CatchUpPick {
+  if (last_try && known.cause === "problem") return answered(last_try);
+  if (isUnproven(known.reason)) return unproven(known);
+  const found = STOPPED.find(([pattern]) => pattern.test(known.reason))?.[1];
+  return found ?? none("iStack has no rule for why this one stopped.");
+}
 
 /** Why automatic reviews are paused (review-words.ts), and what helps first. */
 export function resumePick(paused: string): CatchUpPick {
@@ -201,16 +242,28 @@ const HIGH = "it is high risk";
 const undone = (one_way: string | null) => one_way && `it can't be undone (${one_way})`;
 
 /** The pick for a PR that clashes with another while iStack doesn't merge, so won't sort it out. */
-function clash({ why, recheck }: Readiness): CatchUpPick {
+function clash({ why, recheck }: Readiness, first: boolean): CatchUpPick {
   const what = sentence((why ?? "").replace(/, so [^,]*$/, ""));
-  const first = recheck
-    ? "Update its branch on GitHub first, so that it is checked with them."
-    : "Merge that one first.";
-  return pick(NOT_YET, `${what} ${first}`);
+  if (recheck)
+    return pick(
+      NOT_YET,
+      `${what} Update its branch on GitHub first, so that it is checked with them.`,
+    );
+  const other = /^PR (#\d+)/.exec(why ?? "")?.[1] ?? "That one";
+  return pick(
+    NOT_YET,
+    `${what} ${first ? "Merge that one first." : `${other} goes first, once it is ready.`}`,
+  );
+}
+
+/** The ticket whose PR a finished one waits for, by why it isn't merged; or null. */
+export function waitsBehind(why: string | null): number | null {
+  const number = /^PR #\d+ \(ticket #(\d+)\) was opened first /.exec(why ?? "")?.[1];
+  return number ? Number(number) : null;
 }
 
 /** The pick for a finished PR that something besides its risk holds back, as GitHub shows it; or null. */
-function heldBack(now: Readiness, merges: boolean): CatchUpPick | null {
+function heldBack(now: Readiness, { merges, first }: Finished): CatchUpPick | null {
   const { page, why } = now;
   if (page.ci.state === "failure") return pick(NOT_YET, "CI failed.");
   if (!page.verdict?.current) {
@@ -220,7 +273,7 @@ function heldBack(now: Readiness, merges: boolean): CatchUpPick | null {
   if (!why || onlyTheirs(now)) return null;
   // The user's to decide, by what no rule here knows how to weigh.
   if (why.endsWith(FOR_YOU)) return none(sentence(why));
-  return !merges && settlesItself(why) ? clash(now) : pick(NOT_YET, sentence(why));
+  return !merges && settlesItself(why) ? clash(now, first) : pick(NOT_YET, sentence(why));
 }
 
 /** What a finished PR is weighed by. */
@@ -233,25 +286,28 @@ export interface Finished {
   one_way: string | null;
   /** iStack merges by itself now. */
   merges: boolean;
+  /** The PR it waits for, if it does, is itself one to merge. */
+  first: boolean;
 }
 
 /** A finished PR nothing holds back, and that can be undone: by its risk. */
 function weighed({ risk: { level, raised } }: Readiness, passed: string): CatchUpPick {
   const risky = raised ?? (level === "high" ? HIGH : null);
   const all = risky ? `${passed} ${sentence(risky)}` : passed;
-  if (level === "low" || level === "medium") return pick("Merge it.", all);
+  if (level === "low" || level === "medium") return pick(MERGE, all);
   const why = sentence(`${risky ?? "it is of unknown risk"}, so see it work first`);
   return pick(TRY_FIRST, `${passed} ${why}`);
 }
 
 /** A finished PR: by what GitHub shows of it now. */
-export function checkPick({ now, passed, one_way, merges }: Finished): CatchUpPick {
+export function checkPick(finished: Finished): CatchUpPick {
+  const { now, passed, one_way } = finished;
   const final = undone(one_way);
   if (!now) {
     const unread = "GitHub couldn't be read, so iStack can't say whether it still passes.";
     return none(final ? `${unread} ${sentence(final)}` : unread);
   }
-  const held = heldBack(now, merges);
+  const held = heldBack(now, finished);
   if (held) return held;
   if (final) return none(`${passed} But ${final}, so whether to merge it is yours to weigh.`);
   return weighed(now, passed);
@@ -273,18 +329,19 @@ export function ticketPick(
 ): CatchUpPick {
   if (known.withdrawn) return leave(known.withdrawn, ticket, what === "yes");
   if (what === "sent_back") return none("You sent it back, so only you know what should change.");
-  if (what === "stopped") return stopped(known);
+  if (what === "stopped") return stopped(ticket, known);
   if (known.agentOff) return pick("Give it another model, then say yes.", sentence(known.agentOff));
-  if (ticket.last_try) return again(ticket, known);
+  if (ticket.last_try) return AGAIN[known.cause ?? "own"](ticket.last_try, known);
   return fix ? pick("Say yes to the fix.", fix) : start(ticket, known);
 }
 
 /** What the user can do about each thing that waits. */
-const TODO: Record<CatchUpWaiting["for"] | "again" | "unproven", string> = {
+const TODO: Record<CatchUpWaiting["for"] | "again" | "unproven" | "problem", string> = {
   yes: "Say yes to it, or send it back.",
   again: "Try again, or send it back.",
   stopped: "Try again, or change its ticket first.",
-  unproven: "Look at its pull request on GitHub and merge it there, or ask for another review.",
+  problem: "Change its ticket, then try again.",
+  unproven: "Look at its pull request on GitHub, or ask for another review.",
   check: "Try it, then merge its pull request on GitHub.",
   label: "Look at the test changes, then add the tests-approved label on GitHub.",
   resume: "Resume the automatic reviews.",
@@ -299,9 +356,11 @@ export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
 }
 
 /** What each thing that waits is, in a sentence. */
-export const WHAT: Record<CatchUpWaiting["for"] | "again" | "fix", string> = {
+export const WHAT: Record<CatchUpWaiting["for"] | "again" | "saved" | "fix" | "problem", string> = {
   yes: "It is ready to start and needs your yes.",
   again: "Its last try ended with nothing to show, so it needs your yes to try again.",
+  saved: "Its last try ended before it was finished, so it needs your yes to go on.",
+  problem: "Its agent couldn't do it, and left it for you to settle.",
   fix: "Its pull request was sent back for fixes, and making them needs your yes.",
   stopped: "Work on it stopped, and it came back to you.",
   check: "It is finished, and waits for you to try and merge it.",

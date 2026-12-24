@@ -7,10 +7,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
-import { seedInReview } from "../../test-support/review-seed.ts";
+import { seededReview, seedInReview } from "../../test-support/review-seed.ts";
 import { answer, BRANCH, PR, TICKET } from "../../test-support/review-world.ts";
 import type { CatchUpReady, CatchUpWaiting } from "../src/api.ts";
 import { Merges } from "../src/conductor/merges.ts";
+import type { ReviewResult } from "../src/review/result.ts";
 
 const FLOW = { timeout: 60_000 };
 
@@ -357,9 +358,10 @@ describe("two open PRs that changed the same file", FLOW, () => {
     await look();
     await m.set("off");
     const pick = "Don't merge it yet.";
+    // Nobody has reviewed that one, so it isn't one to merge.
     expect((await inReport())?.recommended).toEqual({
       pick,
-      why: "PR #105 (ticket #5) was opened first and changes shared.md too. Merge that one first.",
+      why: "PR #105 (ticket #5) was opened first and changes shared.md too. #105 goes first, once it is ready.",
     });
     await firstMerges();
     expect((await inReport())?.recommended).toEqual({
@@ -368,6 +370,45 @@ describe("two open PRs that changed the same file", FLOW, () => {
         /^Since it was checked, main gained changes to shared\.md too\. Update its branch on GitHub/,
       ),
     });
+  });
+
+  it("name the first as the one to merge only when it is, and never one that can't be undone", async () => {
+    await look();
+    await m.set("off");
+    // GitHub shows of ticket #5 and its PR what it shows of #7 and its own, but for these.
+    const about = m.github.answer;
+    const own = { headRefName: "istack/5/claude-code/1", isDraft: false };
+    let more = "";
+    m.github.answer = async (args) => {
+      const asked = args.join(" ");
+      if (!/^(?:pr view 105|issue view 5) |\/issues\/105\//.test(asked)) return about(args);
+      const seven = args.map((one) => one.replace(/^5$/, "7").replace(/\b105\b/, "107"));
+      const said = JSON.parse(await m.gh(seven));
+      if (Array.isArray(said)) return said;
+      return { ...said, ...("isDraft" in said && own), body: `${said.body ?? ""}${more}` };
+    };
+    m.w.inStore((store) => {
+      const claim = seededReview(FAKE_REPO, 5, m.w.github.head);
+      const result = store.latestReview(FAKE_REPO, TICKET)?.result as ReviewResult;
+      store.startReview({ ...claim, base: "main" }, 0);
+      store.endReview(claim, { result, comment: "posted", usd: 1, ended_at: claim.started_at });
+    });
+    const picks = async () => {
+      const { waiting } = await m.catchUp();
+      return [5, TICKET].map((of) => waiting.find((one) => one.number === of)?.recommended);
+    };
+    expect(await picks()).toEqual([
+      expect.objectContaining({ pick: "Merge it." }),
+      expect.objectContaining({ why: expect.stringMatching(/ Merge that one first\.$/) }),
+    ]);
+    const later = expect.objectContaining({
+      why: expect.stringMatching(/ #105 goes first, once it is ready\.$/),
+    });
+    own.isDraft = true;
+    expect(await picks()).toEqual([expect.objectContaining({ why: "It is a draft." }), later]);
+    own.isDraft = false;
+    more = "\n**Door:** one-way\n";
+    expect(await picks()).toEqual([expect.objectContaining({ pick: null }), later]);
   });
 
   it.each([

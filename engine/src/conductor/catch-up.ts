@@ -38,16 +38,18 @@ import {
   isUnproven,
   type Known,
   labelPick,
+  MERGE,
   resumePick,
   ticketPick,
   todoFor,
   WHAT,
+  waitsBehind,
 } from "./catch-up-picks.ts";
 import type { Basis, Made, Payer, Whose } from "./catch-up-rows.ts";
 import { settlesItself } from "./clashes.ts";
 import { dayStart } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
-import { plainWhy } from "./last-try.ts";
+import { CANT_DO, causeOf, plainWhy, workWords } from "./last-try.ts";
 import { firstSentences, lastWords } from "./last-words.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
@@ -56,6 +58,7 @@ import {
   type Readiness,
   readiness,
   SETTLE_MS,
+  WORKING_IT_OUT,
   waitsForLabel,
   withdrawn,
 } from "./merges.ts";
@@ -96,18 +99,25 @@ function told(text: string, input: RoutingInput, of?: Named): string {
   if (text.startsWith("Command failed")) return ghProblem(new Error(text)).why;
   // Left whole, for `scrub` to hide: cut short, a secret may no longer look like one.
   if (findSecret(text)) return text;
-  const named = plainNames(noHome(text), of ?? { agent: null, model: null, reason: "" }, input);
-  return noPaths(plain(named, BLOCK));
+  return plain(hidden(text, input, of), BLOCK);
 }
 
-/** How much of an agent's last words is told. */
+/** The text with agents and models named plainly and no path of this Mac: before it is ever cut short. */
+const hidden = (text: string, input: RoutingInput, of: Named = NOBODY): string =>
+  noPaths(plainNames(noHome(text), of, input));
+
+const NOBODY: Named = { agent: null, model: null, reason: "" };
+
+/** How much of an agent's last words is told; and of what it says is wrong with its ticket. */
 const SAID = { sentences: 3, characters: 320 };
+const PROBLEM = { sentences: 10, characters: 800 };
 
 /** An agent's own words for the user: the first of them, or all for `scrub` to hide. */
-const quoted = (words: string, input: RoutingInput, of: Named): string =>
-  findSecret(words)
-    ? words
-    : told(firstSentences(words, SAID.sentences, SAID.characters), input, of);
+function quoted(words: string, input: RoutingInput, of: Named, most = SAID): string {
+  if (findSecret(words)) return words;
+  const all = plain(hidden(words, input, of), BLOCK, true);
+  return firstSentences(all, most.sentences, most.characters);
+}
 
 const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 
@@ -186,36 +196,56 @@ function shipped({ store, board, tickets, since, until }: Reading) {
 /** What a review that blocked a PR said of it, after the engine's own words (verdict.ts). */
 const BLOCKED = /^(the review of PR #\d+ was blocked): (.+)$/s;
 
-/** The reason a ticket came to the user in iStack's own words, and apart, what the reviewer said. */
-function apart(store: TicketStore, { repo, number }: BoardTicket, reason: string) {
-  const [, blocked, found] = BLOCKED.exec(reason) ?? [];
-  if (!found) return { own: reason, found: null };
-  if (!isUnproven(reason)) return { own: blocked, found };
+/** What iStack says of a PR held only because not all of it is proven, whatever that is. */
+const HELD = "It waits for you, as not all of it is proven.";
+
+/**
+ * The reason a ticket came to the user in iStack's own words, and apart, what the reviewer said: as the
+ * engine wrote it, since what is shown of it has its paths replaced.
+ */
+function apart(store: TicketStore, { repo, number, route, reason }: BoardTicket) {
+  const [, blocked, found] = BLOCKED.exec(route?.reason ?? "") ?? [];
+  if (!found) return { own: reason ?? "it was sent to you, with no reason kept", found: null };
+  if (!isUnproven(route?.reason ?? null)) return { own: blocked, found };
   // What isn't proven is iStack's own line, with the reviewer's under it (review/port.ts, `judge`).
   const summary = store.latestReview(repo, number)?.result?.summary ?? "";
-  if (plain(summary) !== found) return { own: reason, found: null };
+  if (plain(summary) !== found) return { own: `${blocked}: ${HELD}`, found: null };
   const [line, ...rest] = summary.split("\n");
-  return { own: `${blocked}: ${line}`, found: rest.join(" ") || null };
+  return { own: `${blocked}: ${line}`, found: rest.join("\n") || null };
 }
 
 /**
  * Why a ticket was sent to the user, which dropped its route: its last run still names its agent. What
- * a reviewer said is apart from what iStack says.
+ * a reviewer or its agent said is apart from what iStack says.
  */
-function whyStopped(store: TicketStore, ticket: BoardTicket, input: RoutingInput) {
+function whyStopped({ store, input }: Reading, ticket: BoardTicket, run: Attempt | undefined) {
   const { agent = null, model = null } = store.attempts(ticket.repo, ticket.number).at(-1) ?? {};
-  const reason = ticket.reason ?? "it was sent to you, with no reason kept";
-  const { own, found } = apart(store, ticket, reason);
-  const why = [own, ticket.last_try?.why].filter(Boolean).join(" ");
+  const { own, found } = apart(store, ticket);
+  const last = triedWhy(store, ticket, run);
+  // Its reason already says what its last try did, when that is why it came back.
+  const why = [own, last?.replace(own, "").trim()].filter(Boolean).join(" ");
   const of = { agent, model, reason: ticket.route?.reason ?? "" };
   return { why: told(why, input, of), reviewer_said: found ? quoted(found, input, of) : null };
 }
 
-/** What the agent of a run that opened no PR said last, for the user. */
+/** What iStack writes in place of what an agent said of its ticket, when it has none of it. */
+const UNSAID = /^(?:It gave a reason iStack couldn't read: |It didn't say what is wrong\.$)/;
+
+/** Why a ticket's last try ended, in iStack's words alone: what its agent said of the ticket is apart. */
+function triedWhy(store: TicketStore, { last_try }: BoardTicket, run: Attempt | undefined) {
+  if (run?.outcome !== "ticket_problem") return last_try?.why ?? null;
+  const unsaid = UNSAID.test(run.reason ?? "") && "iStack couldn't read why.";
+  return [CANT_DO, unsaid, workWords(store, run)].filter(Boolean).join(" ");
+}
+
+/** What the agent of a run that opened no PR said last, or of its ticket, for the user. */
 function saidBy({ words, input }: Reading, run: Attempt | undefined): string | null {
-  const said = run && words.get(run.log);
-  if (!said) return null;
-  return quoted(said, input, { agent: run.agent, model: run.model, reason: "" });
+  if (!run) return null;
+  const of = { agent: run.agent, model: run.model, reason: "" };
+  const problem = run.outcome === "ticket_problem" ? (run.reason ?? "") : null;
+  if (problem !== null) return UNSAID.test(problem) ? null : quoted(problem, input, of, PROBLEM);
+  const said = words.get(run.log);
+  return said ? quoted(said, input, of) : null;
 }
 
 const FAILED: readonly RunOutcome[] = ["failed", "killed", "orphaned", "unstarted", "outside"];
@@ -268,13 +298,19 @@ const ON_IT: readonly string[] = [NEXT, ASKED];
 /** Whether the engine merges by itself now, so that a clash is its to sort out and not the user's. */
 const merges = ({ auto }: Reading) => auto.auto_merge === "on" && !auto.held;
 const onIt = (reading: Reading, said: string) =>
-  ON_IT.includes(said) || (merges(reading) && settlesItself(said));
+  ON_IT.includes(said) || (merges(reading) && passes(said));
+
+/** What GitHub said when it turned a merge down, which iStack asks for again by itself. */
+const TURNED_DOWN = "iStack asked GitHub to merge it, but it didn't: ";
+/** Whether what holds a merge up is soon over with nobody doing anything, while iStack merges. */
+const passes = (said: string) =>
+  settlesItself(said) || said.includes(WORKING_IT_OUT) || said.startsWith(TURNED_DOWN);
 
 /** What came of asking GitHub to merge a PR at its reviewed head, if it was and it hasn't merged it. */
 function asked(row: MergeRow | undefined): string | null {
   if (row?.state === "merging") return ASKED;
   if (row?.state !== "waiting" || !row.claimed_at) return null;
-  return `iStack asked GitHub to merge it, but it didn't: ${row.why}. iStack tries again at ${clockTime(row.next_at)}.`;
+  return `${TURNED_DOWN}${row.why}. iStack tries again at ${clockTime(row.next_at)}.`;
 }
 
 /** Why the engine hasn't merged a PR while it may: what GitHub shows, else what it last kept. */
@@ -288,10 +324,9 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
 }
 
 /** What the user should know before they merge a PR themselves: more risk than its ticket says. */
-function warning(live: Readiness | undefined): string {
-  const { risk, one_way } = live ?? {};
-  const all = [one_way && `it can't be undone (${one_way})`, risk?.raised].filter(Boolean);
-  return all.length ? ` Look closely: ${all.join("; ")}.` : "";
+function warnings(live: Readiness | undefined, one_way = live?.one_way): string[] {
+  const all = [one_way && `it can't be undone (${one_way})`, live?.risk.raised].filter(Boolean);
+  return all.length ? [`Look closely: ${all.join("; ")}.`] : [];
 }
 
 /** Why a PR that needs the user's label isn't merged: the label, once no clash is the engine's to settle. */
@@ -302,6 +337,8 @@ function unlabelled(reading: Reading, ticket: BoardTicket): string {
   return `Not merged: ${stays ? (live?.label_why ?? LABEL_WHY) : why}.`;
 }
 
+const OFF = "Merging by itself is off, so it waits for you to merge it.";
+
 /** Why a PR that is ready for the user isn't merged. */
 function notMerged(reading: Reading, ticket: BoardTicket, label: boolean): string {
   const { auto } = reading;
@@ -309,7 +346,7 @@ function notMerged(reading: Reading, ticket: BoardTicket, label: boolean): strin
   if (row?.state !== "merging") {
     if (label) return unlabelled(reading, ticket);
     if (auto.auto_merge === "off")
-      return `Merging by itself is off, so it waits for you to merge it.${warning(reading.live.get(ticket.number))}`;
+      return [OFF, ...warnings(reading.live.get(ticket.number))].join(" ");
     if (auto.held) return auto.held;
   }
   return asked(row?.state === "merging" ? row : undefined) ?? stuck(reading, ticket, row);
@@ -383,7 +420,7 @@ function entryOf({ store }: Reading, ticket: BoardTicket) {
   const { goal } = ticket.brief;
   return {
     ...about(store, ticket),
-    ...{ risk: ticket.risk, goal: goal && firstSentences(goal, 1, 200) },
+    ...{ risk: ticket.risk, goal: goal && firstSentences(noHome(goal), 1, 200) },
     ...{ at: null, why: null, said: null, reviewer_said: null, notes: [], not_merged: null },
   };
 }
@@ -392,14 +429,14 @@ function entryOf({ store }: Reading, ticket: BoardTicket) {
 const riskNow = ({ risk }: BoardTicket, live: Readiness | undefined): string | null =>
   live ? live.risk.level : risk;
 
-/** Whose a PR is once the clash that holds it up is sorted out, which `not_merged` leaves out; or "". */
-function afterClash(
+/** Whose a PR is once what holds it up for now is over, which `not_merged` leaves out; or "". */
+function afterThat(
   not_merged: string,
   label: boolean,
   risk: string | null,
   one_way: string | null,
 ) {
-  if (!settlesItself(not_merged)) return "";
+  if (!passes(not_merged)) return "";
   if (label) return " After that it needs your tests-approved label.";
   const theirs = one_way !== null || (risk !== "low" && risk !== "medium");
   return theirs ? " After that it waits for you to merge it." : "";
@@ -426,7 +463,7 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
   const risk = riskNow(ticket, now);
   const one_way = now?.one_way ?? keptOneWay(reading, ticket);
   if (onIt(reading, not_merged)) {
-    const next = `${not_merged}${afterClash(not_merged, label, risk, one_way)}`;
+    const next = `${not_merged}${afterThat(not_merged, label, risk, one_way)}`;
     return { ...about(reading.store, ticket), risk, why: passed, next };
   }
   const kind = label ? ("label" as const) : ("check" as const);
@@ -435,11 +472,20 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
     ...{ notes, not_merged, todo: todoFor(kind, ticket.github) },
   };
   if (!label) {
-    const recommended = checkPick({ now, passed, one_way, merges: merges(reading) });
+    const first = mergesFirst(reading, now);
+    const recommended = checkPick({ now, passed, one_way, merges: merges(reading), first });
     return { ...entry, recommended, why: passed };
   }
   const changes = now ? "It changes existing tests or checks." : CHANGED;
   return { ...entry, recommended: labelPick(one_way), why: `${changes} ${ONLY_YOU}` };
+}
+
+/** Whether a PR waits for another that is one to merge itself: opened earlier, so this ends. */
+function mergesFirst(reading: Reading, now: Readiness | undefined): boolean {
+  const number = waitsBehind(now?.why ?? null);
+  const ticket = reading.board.tickets.find((one) => one.number === number);
+  const one = ticket && yours(reading, ticket);
+  return one !== undefined && one !== null && "for" in one && one.recommended.pick === MERGE;
 }
 
 /** Why a PR can't be undone, as was found the last time it was looked at. */
@@ -466,7 +512,8 @@ function known(reading: Reading, ticket: BoardTicket, run: Attempt | undefined):
     ...{ risk: ticket.risk, withdrawn: withdrawn(ticket.github) },
     agentOff: off ? told(off, input) : null,
     reason: ticket.route?.reason ?? "",
-    ...{ ended: run?.reason ?? "", said: words.has(run?.log ?? "") },
+    ...{ cause: run ? causeOf(run) : null, said: words.has(run?.log ?? "") },
+    one_way: reading.live.get(ticket.number)?.one_way ?? keptOneWay(reading, ticket),
     mostFailures: limits?.max_failed_attempts ?? null,
   };
 }
@@ -490,24 +537,37 @@ function toStart(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const fix = fixOf(reading, ticket);
   return {
     ...{ ...entryOf(reading, ticket), for: "yes", at: cameAt(reading, ticket) },
-    what: WHAT[last_try ? "again" : fix ? "fix" : "yes"],
+    what: WHAT[last_try ? (last_try.saved ? "saved" : "again") : fix ? "fix" : "yes"],
     todo: todoFor(last_try ? "again" : "yes", ticket.github),
     recommended: ticketPick("yes", ticket, known(reading, ticket, run), fix),
-    ...{ why: last_try?.why ?? fix, said: saidBy(reading, run) },
+    ...{ why: triedWhy(reading.store, ticket, run) ?? fix, said: saidBy(reading, run) },
     ...(last_try && { again: true }),
   };
+}
+
+/** What a ticket that stopped waits for, more closely: an answer, a look at what isn't proven, or null. */
+function stoppedFor({ sent_back, route, last_try }: BoardTicket): "problem" | "unproven" | null {
+  if (sent_back) return null;
+  if (last_try?.outcome === "ticket_problem") return last_try.changed ? null : "problem";
+  return isUnproven(route?.reason ?? null) ? "unproven" : null;
 }
 
 /** A ticket that is with the user: it stopped, or they sent it back. */
 function withUser(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const kind = ticket.sent_back ? "sent_back" : "stopped";
+  const more = stoppedFor(ticket);
   const run = ticket.last_try && reading.store.lastAttempt(ticket.repo, ticket.number);
-  const todo = kind === "stopped" && isUnproven(ticket.reason) ? "unproven" : kind;
+  const live = reading.live.get(ticket.number);
+  const by = known(reading, ticket, run);
   return {
     ...{ ...entryOf(reading, ticket), for: kind, at: cameAt(reading, ticket) },
-    ...{ what: WHAT[kind], todo: todoFor(todo, ticket.github) },
-    recommended: ticketPick(kind, ticket, known(reading, ticket, run), null),
-    ...(!ticket.sent_back && whyStopped(reading.store, ticket, reading.input)),
+    ...{ what: WHAT[more === "problem" ? more : kind], todo: todoFor(more ?? kind, ticket.github) },
+    recommended: ticketPick(kind, ticket, by, null),
+    ...(!ticket.sent_back && whyStopped(reading, ticket, run)),
+    ...(more === "unproven" && {
+      risk: riskNow(ticket, live),
+      notes: warnings(live, by.one_way),
+    }),
     said: saidBy(reading, run),
   };
 }
@@ -583,7 +643,6 @@ function setbacks(reading: Reading) {
 }
 
 type Setback = "stuck" | "sent_back";
-const NOBODY: Named = { agent: null, model: null, reason: "" };
 
 /** The lists of what nobody has to do anything about, and what waits. */
 type Now = Pick<CatchUp, "waiting" | "ready" | "stuck" | "sent_back" | "working">;
@@ -631,14 +690,24 @@ const IN_LINE = "It is back in line, for iStack to hand out.";
 const inTime = <T>(work: Promise<T>, up: Promise<null>): Promise<T | null> =>
   Promise.race([work.catch(() => null), up]);
 
-/** The PRs in review something has finished on, so they may wait on the user: their tickets. */
-const finishedOn = (store: TicketStore, repo: string): TicketKey[] =>
-  store.tickets().filter(({ repo: of, number, state }) => {
-    if (of !== repo || state !== "in_review" || prOf(store, { repo, number }) === null)
-      return false;
-    const reviewed = store.latestReview(repo, number)?.verdict === "ship";
-    return reviewed || store.ciResult(repo, number) !== null;
-  });
+/**
+ * The PRs the user may be asked to look at: their tickets. In review, those something has finished on;
+ * and those that came back with something unproven, last, as less rests on them.
+ */
+const finishedOn = (store: TicketStore, repo: string): TicketKey[] => {
+  const all = store.routedTickets().filter((one) => one.repo === repo && prOf(store, one) !== null);
+  const back = all.filter(
+    ({ state, route }) => state === "needs_user" && isUnproven(route?.reason ?? null),
+  );
+  return [...all.filter((one) => reviewedOn(store, one)), ...back];
+};
+
+/** Whether something has finished on a ticket's PR in review. */
+function reviewedOn(store: TicketStore, { repo, number, state }: RoutedTicket): boolean {
+  if (state !== "in_review") return false;
+  const reviewed = store.latestReview(repo, number)?.verdict === "ship";
+  return reviewed || store.ciResult(repo, number) !== null;
+}
 
 /** What GitHub shows now of those PRs, for as long as there is time: one at a time, as each asks a lot. */
 async function look(store: TicketStore, { repo, gh }: CatchUpDeps, ms: number) {

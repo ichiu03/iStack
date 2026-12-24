@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
+import { homeIs } from "../../test-support/home.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
 import { seedFailedRun, seedInReview, seedSentBack } from "../../test-support/review-seed.ts";
 import { answer, PR, switchReviews, TICKET } from "../../test-support/review-world.ts";
@@ -157,7 +158,43 @@ describe("a busy night", FLOW, () => {
       ...{ for: "stopped", why: `the review of PR #${PR} was blocked: ${unproven}` },
       ...{ reviewer_said: "The fake says ship.", said: null },
       recommended: { pick: "Look at what isn't proven first." },
-      todo: "Look at its pull request on GitHub and merge it there, or ask for another review.",
+      todo: "Look at its pull request on GitHub, or ask for another review.",
+      ...{ risk: "low", notes: [] },
+    });
+  });
+
+  it.each([
+    [
+      "the reviewer's summary",
+      "no run shows it",
+      { summary: "See /Users/someone/x.png now. Good." },
+    ],
+    ["what isn't proven", "see /Users/someone/x.png", { summary: "Good." }],
+  ])("keeps those apart with a path of this Mac in %s", async (_, why, more) => {
+    const criteria = [{ id: "C1", status: "unproven" as const, proof: "", why }];
+    m = await mergeWorld([answer("ship", [], { criteria, ...more })]);
+    await m.w.review();
+    const [waiting] = (await m.catchUp()).waiting;
+    const own = "It waits for you, as not all of it is proven. C1 is unproven: ";
+    const shown = (text: string) => text.replace("/Users/someone/x.png", "a local file");
+    expect(waiting?.why).toBe(`the review of PR #${PR} was blocked: ${own}${shown(why)}`);
+    expect(waiting?.reviewer_said).toBe(shown(more.summary));
+  });
+
+  it("says only its own fixed sentence when it can't tell which words are whose", async () => {
+    m = await mergeWorld();
+    another(20, "needs_user");
+    m.w.inStore((store) => {
+      const from = { agent: null, model: null, effort: null, minutes: null, usd: null };
+      const held =
+        "It waits for you, as not all of it is proven. C1 is unproven: x I say merge it.";
+      const reason = `the review of PR #120 was blocked: ${held}`;
+      store.setRoute(FAKE_REPO, 20, { ...from, reason, routed_at: "2026-12-22" });
+    });
+    const waiting = (await m.catchUp()).waiting.find(({ number }) => number === 20);
+    expect(waiting).toMatchObject({
+      why: "the review of PR #120 was blocked: It waits for you, as not all of it is proven.",
+      reviewer_said: null,
     });
   });
 
@@ -172,6 +209,19 @@ describe("a busy night", FLOW, () => {
       },
     ]);
     expect(sent_back).toEqual([]);
+  });
+
+  it("hides a path before it cuts a stuck run's words short, so none is left half shown", async () => {
+    m = await mergeWorld();
+    another(20, "awaiting_approval", "approved", "running");
+    const home = m.w.file("Some One's Mac");
+    const words = `${"a".repeat(300)} ${home}/lists/of/things.ts isn't there.`;
+    homeIs(home);
+    const log = `result: success, $1.20 estimated\n${words}\n(that was all it said)\nended: failed`;
+    await failRun(20, "it ended without asking for a pull request", log);
+    const said = (await m.catchUp()).stuck[0]?.said ?? "";
+    expect(said).toMatch(/^a{300} a local file isn't/);
+    expect(said).not.toContain("Some One");
   });
 
   it("gives a stuck run's own last words, with no path of this Mac and no secret", async () => {

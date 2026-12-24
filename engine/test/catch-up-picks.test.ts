@@ -1,7 +1,13 @@
 // What iStack recommends about each thing that waits (engine/src/conductor/catch-up-picks.ts): plain
 // rules, each going by a fact it names, and none where nothing speaks for one answer.
 import { describe, expect, it } from "vitest";
-import type { BoardTicket, CatchUpWaiting, GithubStatus, RunOutcome } from "../src/api.ts";
+import {
+  type BoardTicket,
+  type CatchUpWaiting,
+  type GithubStatus,
+  RUN_OUTCOMES,
+  type RunOutcome,
+} from "../src/api.ts";
 import {
   byUrgency,
   checkPick,
@@ -11,16 +17,23 @@ import {
   resumePick,
   ticketPick,
   todoFor,
+  waitsBehind,
 } from "../src/conductor/catch-up-picks.ts";
+import { causeOf } from "../src/conductor/last-try.ts";
 import type { Readiness } from "../src/conductor/merges.ts";
 
 const known = (more: Partial<Known> = {}): Known => ({
-  ...{ risk: "low", withdrawn: null, agentOff: null, reason: "", ended: "", said: false },
-  ...{ mostFailures: 2, ...more },
+  ...{ risk: "low", withdrawn: null, agentOff: null, reason: "", cause: null, said: false },
+  ...{ mostFailures: 2, one_way: null, ...more },
 });
 const BRIEF = { goal: "Dates show.", text: "x", done: [{ id: "C1", text: "They show" }] };
 const ticket = (more: object = {}) => ({ brief: BRIEF, ...more }) as unknown as BoardTicket;
-const tried = (outcome: RunOutcome, failures = 1) => ticket({ last_try: { outcome, failures } });
+/** A ticket whose last run ended so, and what is known of it, as the report reads both. */
+function tried(outcome: RunOutcome, reason: string, last: object = {}) {
+  const cause = causeOf({ outcome, reason });
+  const waits = ticket({ last_try: { outcome, failures: 1, ...last } });
+  return (more: Partial<Known> = {}) => ticketPick("yes", waits, known({ cause, ...more }), null);
+}
 
 describe("a first yes", () => {
   const start = (more: Partial<Known> = {}, brief: object = {}) =>
@@ -61,23 +74,72 @@ describe("a first yes", () => {
 });
 
 describe("another try", () => {
+  const SMALLER = "Send it back, and ask for a smaller piece.";
+  const CUT = "It was cut short: nothing was wrong with the work itself.";
+  const FAILED = "It has failed once, and a ticket gets 2 tries.";
+  const SAVED = " What it had done is saved, so another try can go on from it.";
+  const LIMIT = "cut short by a usage limit: Claude AI usage limit reached";
+
   it.each([
-    ["failed", {}, "Try again.", "It has failed once, and a ticket gets 2 tries."],
-    ["killed", {}, "Send it back, and ask for a smaller piece.", /same one/],
-    ["orphaned", {}, "Try again.", /cut short/],
-    ["unstarted", {}, "Try again.", /cut short/],
-    ["stopped", {}, null, /You stopped it yourself/],
-    [
-      "failed",
-      { ended: "it ended without asking for a PR", said: true },
-      "Send it back, and say what to change.",
-      /said why/,
-    ],
-  ] as const)("after one that %s goes by how that ended: %j", (outcome, more, pick, why) => {
-    const found = ticketPick("yes", tried(outcome), known(more), null);
-    expect(found).toEqual({
-      pick,
-      why: typeof why === "string" ? why : expect.stringMatching(why),
+    ["failed", "claude exited with 1", "Try again.", FAILED],
+    ["failed", "words of a later engine", "Try again.", FAILED],
+    ["killed", "past its time budget (45 min)", SMALLER, /nothing to go on from/],
+    ["killed", "past its dollar budget, by Claude Code's count", SMALLER, /ran into its limit/],
+    ["killed", "claude crashed (SIGSEGV)", "Try again.", CUT],
+    ["orphaned", "the engine stopped or restarted mid-run", "Try again.", CUT],
+    ["unstarted", "couldn't start: no clone", "Try again.", CUT],
+    ["outside", "couldn't open its PR: no route to host", "Try again.", CUT],
+    ["outside", "cut short by an API outage: Overloaded", "Try again.", CUT],
+    ["outside", LIMIT, /^Try again once your Claude plan's limit has reset\.$/, /cut short again/],
+    ["outside", "cut short by a refused login: 401", /^Sign in to Claude Code, then/, /cut short/],
+    ["stopped", "you stopped it", null, /You stopped it yourself/],
+    ["ticket_problem", "No such page.", /^Answer it on the ticket, then/, /can't do it as it is/],
+  ] as const)("after one that %s goes by what ended it: %s", (outcome, reason, pick, why) => {
+    // An `outside` or cut-short run isn't a failed try, so there is no count to tell.
+    const failures = outcome === "failed" || outcome === "killed" ? 1 : 0;
+    const found = tried(outcome, reason, { failures })();
+    if (pick === null) expect(found.pick).toBeNull();
+    else expect(found.pick).toMatch(pick);
+    expect(found.why).toMatch(why);
+  });
+
+  it.each(RUN_OUTCOMES)(
+    "after any run, %s too, never says less than a whole sentence",
+    (outcome) => {
+      for (const reason of ["", "words of a later engine", "past its time budget"]) {
+        for (const last of [{ failures: 0 }, { failures: 0, saved: true }, { failures: 3 }]) {
+          const { pick, why } = tried(outcome, reason, last)();
+          expect([pick, why].filter(Boolean).join(" ")).toMatch(/^[A-Z].*\.$/);
+          expect(why).not.toMatch(/ ,|undefined|null|failed\s*[,.] and| {2}/);
+        }
+      }
+    },
+  );
+
+  it("goes on from what the last one had done, when that is saved", () => {
+    const saved = { failures: 0, saved: true };
+    const killed = (reason: string) => tried("killed", reason, saved)();
+    expect(killed("past its time budget")).toEqual({
+      ...{ pick: "Try again.", why: `It ran into its limit.${SAVED}` },
+    });
+    expect(killed("claude crashed (SIGSEGV)").why).toBe(`${CUT}${SAVED}`);
+    expect(tried("outside", LIMIT, saved)().why).toContain(SAVED);
+    expect(tried("failed", "claude exited with 1", { saved: true })().why).toBe(
+      `${FAILED}${SAVED}`,
+    );
+  });
+
+  it("isn't asked for as it is when the agent stopped by itself and said why", () => {
+    const silent = tried("failed", "it ended without asking for a PR");
+    expect(silent({ said: true })).toEqual({
+      ...{ pick: "Send it back, and say what to change.", why: expect.stringMatching(/said why/) },
+    });
+    expect(silent()).toEqual({ pick: "Try again.", why: FAILED });
+  });
+
+  it("is for one whose agent said what was wrong only once its ticket has changed", () => {
+    expect(tried("ticket_problem", "No such page.", { changed: true })()).toEqual({
+      ...{ pick: "Try again.", why: expect.stringMatching(/^Its ticket has changed since/) },
     });
   });
 });
@@ -131,7 +193,14 @@ describe("a finished pull request", () => {
       },
     }) as unknown as Readiness;
   const pickOf = (now: Readiness | undefined, more: Partial<Finished> = {}) =>
-    checkPick({ now, passed: PASSED, one_way: now?.one_way ?? null, merges: false, ...more });
+    checkPick({
+      now,
+      passed: PASSED,
+      one_way: now?.one_way ?? null,
+      merges: false,
+      first: false,
+      ...more,
+    });
   const risk = (level: string | null, raised: string | null = null) => ({
     risk: { level, raised },
   });
@@ -177,6 +246,17 @@ describe("a finished pull request", () => {
     ["it isn't done", live({ done: false, reasons: ["no ticket"] }), "No ticket."],
   ])("isn't to be merged when %s", (_, now, why) => {
     expect(pickOf(now)).toEqual({ pick: "Don't merge it yet.", why });
+  });
+
+  it("waits for one opened first, which is named as the one to merge only when it is", () => {
+    const what = "PR #105 (ticket #5) was opened first and changes a.md too";
+    const behind = live({}, `${what}, so it waits for that one to merge`);
+    const waits = (then: string) => ({ pick: "Don't merge it yet.", why: `${what}. ${then}` });
+    expect(pickOf(behind)).toEqual(waits("#105 goes first, once it is ready."));
+    expect(pickOf(behind, { first: true })).toEqual(waits("Merge that one first."));
+    expect([waitsBehind(behind.why), waitsBehind("it is a draft"), waitsBehind(null)]).toEqual([
+      ...[5, null, null],
+    ]);
   });
 
   it("has no recommendation when GitHub couldn't be read, or nobody reviewed it", () => {

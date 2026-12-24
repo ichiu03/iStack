@@ -1,12 +1,15 @@
 // The last words of an agent whose run ended without a pull request, from the run's log: Claude Code's
-// final message, which the log has after its `result:` line (claude-worker.ts, `resultLines`). It is
-// where an agent says why it stopped. Untrusted text: whoever shows it hides paths and secrets first.
+// final message, which the log has between its `result:` line and `SAID_ALL` (claude-worker.ts,
+// `resultLines`), so nothing the engine writes later is ever taken for it. It is where an agent says why
+// it stopped. Untrusted text: whoever shows it hides paths and secrets first.
 import { tail } from "../lines.ts";
 
-const RESULT = /^result: .+, \$\S+ estimated$/;
-/** What the engine and its adapter write once the agent is done (run.ts, claude-adapter.ts). */
+const RESULT = /^result: .+, \$\S+ estimated\b/;
+/** What the log says right after an agent's final message, also when that was empty. */
+export const SAID_ALL = "(that was all it said)";
+/** What the engine wrote after it in a log from before that line: no new words need adding. */
 const CLOSING =
-  /^(?:snapshot: |stderr: |stdin: |killed \d+ process|couldn't (?:open its PR|push to|check its|update PR|remove its clone)|its PR #\d|PR #\d+ .*so nothing was pushed$|ledger: \$|no ledger row: |ended(?:: | elsewhere$))/;
+  /^(?:snapshot: |stderr: |stdin: |killed \d+ process|couldn't (?:open its PR|push to|check its|update PR|remove its clone)|its PR #\d|PR #\d+ .*so nothing was pushed$|ledger: \$|no ledger row: |ended(?:: | elsewhere$)|it says the ticket has a problem$|it listed \d+ other problem|(?:saved|couldn't save all) its work: )/;
 
 /** An agent's final message; null when its run never got to one, or it said nothing. */
 export async function lastWords(log: string): Promise<string | null> {
@@ -14,7 +17,8 @@ export async function lastWords(log: string): Promise<string | null> {
   const from = lines.findLastIndex((line) => RESULT.test(line)) + 1;
   if (from === 0) return null;
   const rest = lines.slice(from);
-  const to = rest.findIndex((line) => CLOSING.test(line));
+  const marked = rest.lastIndexOf(SAID_ALL);
+  const to = marked < 0 ? rest.findIndex((line) => CLOSING.test(line)) : marked;
   return (to < 0 ? rest : rest.slice(0, to)).join("\n").trim() || null;
 }
 

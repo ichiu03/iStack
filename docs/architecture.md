@@ -1416,17 +1416,26 @@ even a line nothing reads now, like the `effort=` an older version saved.
   no good basis `pick` is null and `why` says so: a PR GitHub couldn't be read for, a high-risk first
   yes, changed tests, a reason no rule knows. A finished PR goes by its real risk and by whether it can
   be undone (`Readiness`): one that can't is never "Merge it.", a high-risk one is to be tried first, and
-  one that waits for the user for any reason but those two gets no pick. One held only because not all of
-  it is proven came back to the user as a `block`: it is to be looked at first, and its reason is
-  iStack's own line, with the reviewer's summary apart (`apart`, by the stored review). An approved ticket held by another is
+  one that waits for the user for any reason but those two gets no pick. One that waits for a PR opened
+  first names that one as the one to merge only when its own pick is to merge it. One held only because
+  not all of it is proven came back to the user as a `block`: it is to be looked at first, with its real
+  risk and whether it can be undone, and its reason is iStack's own line, with the reviewer's summary
+  apart (`apart`, by the stored review; a fixed sentence when the two can't be told apart). An approved ticket held by another is
   being worked on, with what it waits for; one that can never start as written is with the user, to have its
   issue corrected. `STOPPED` matches reasons as `route.ts`, `verdict.ts`
   and the rest write them: a new reason there needs a rule here, or it gets no pick.
+- After a run with no PR the pick goes by what ended it (`causeOf` in `last-try.ts`, beside the words for
+  each reason) and by what is saved of its work, never by the outcome alone: a plan limit waits for its
+  reset, a crash is just tried again, a budget stop with nothing saved is to be made smaller, and a
+  ticket its agent says can't be done is to be answered on the ticket. A reason not known there still
+  gets a pick: a failure of its own when the engine calls it `failed`, else something that cut it short.
 - Each ticket is in one list, once (`place`): shipped; else what waits; else `ready` (it passed, and
-  iStack merges it next); else its last setback since, a failed run (`stuck`) or a `fix` verdict
+  iStack merges it next, or by itself once a clash, GitHub still working it out or a refused merge is over); else its last setback since, a failed run (`stuck`) or a `fix` verdict
   (`sent_back`), with where it is now; else `working`. So a ticket that failed and waits for another
   yes is only in `waiting`, and one that failed twice is one entry.
-- An agent's own reason (`said`) is the first sentences of its final message in the run's log. The
+- An agent's own reason (`said`) is the first sentences of its final message in the run's log, which
+  `SAID_ALL` closes there, so no line the engine writes later is taken for the agent's; or what it said is
+  wrong with its ticket. Paths are hidden before either is cut short. The
   board's sentence for the failure stands beside it. What a reviewer said of a PR it sent back or
   blocked is apart too (`reviewer_said`), so neither ever speaks as iStack.
 - Dollars are split by what they are (`PaidBy`): a run's by its agent's `cost_kind:` in `agents.yaml`
