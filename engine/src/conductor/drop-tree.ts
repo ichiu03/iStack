@@ -18,12 +18,15 @@ const tool = (path: string, args: string[]) =>
 
 /** Lets its owner remove a folder and all in it, whatever ran there did to stop that. */
 async function unlock(dir: string): Promise<void> {
+  const open = () => tool("/bin/chmod", ["-R", "u+rwx", dir]).catch(() => {});
+  // First too: a shut folder keeps what is in it from the next two.
+  await open();
   if (process.platform === "darwin") {
     // Its files' own flags, and its access lists.
     await tool("/usr/bin/chflags", ["-R", "-P", "nouchg,nouappnd", dir]).catch(() => {});
     await tool("/bin/chmod", ["-R", "-P", "-N", dir]).catch(() => {});
   }
-  await tool("/bin/chmod", ["-R", "u+rwx", dir]).catch(() => {});
+  await open();
 }
 
 /** Deletes what is at `path`; the system's `rm` follows no link, and takes a tree of any depth. */

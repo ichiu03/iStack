@@ -292,10 +292,10 @@ describe("what it says where the builder reads it", FLOW, () => {
         }),
       ],
     });
-    const spaced = /\$GIVEN\/checks\/greets\.mjs \$WORK\/\w+/;
+    const spaced = /\$GIVEN\/alone\.mjs \$GIVEN\/checks\/greets\.mjs \$WORK\/\w+/;
     const quoted = acts.map((one) =>
       "run" in one
-        ? { run: one.run.replace(spaced, (paths) => `'${paths.replace(" ", "' '")}'`) }
+        ? { run: one.run.replace(spaced, (paths) => `'${paths.replaceAll(" ", "' '")}'`) }
         : one,
     );
     const { result } = await checked({ plan, acts: quoted, answer }, { home: "a home" });

@@ -7,6 +7,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { ALONE } from "./check-alone.ts";
 import { answerProblem, type CheckAnswer, type CheckPlan, planProblem } from "./check-answer.ts";
 import { type Checked, type CheckPlace, type OpenPlace, onThisMachine } from "./check-place.ts";
 import { commandOf, provenAnswer, type Witness } from "./check-proof.ts";
@@ -67,6 +68,8 @@ function outgoing({ before, given, scratch, wrote }: CheckPlace, code: string[])
     ...both(`${given}/checks/`).map((folder) => [folder, "(its own check)"]),
     ...both(`${scratch}/`).map((folder) => [folder, "(a script of its own)"]),
   ];
+  // What runs a check alone is no part of what was run: the check is.
+  const alone = both(join(given, ALONE)).flatMap((path) => [`'${path}' `, `${path} `]);
   const folders = [
     ...both(`${work}/`).map((folder) => [folder, ""]),
     ...both(dirname(work)).map((folder) => [folder, "(its folder)"]),
@@ -74,7 +77,7 @@ function outgoing({ before, given, scratch, wrote }: CheckPlace, code: string[])
   return (text: string) => {
     const named = files.reduce(
       (all, [folder = "", as = ""]) => withoutFiles(all, folder, as),
-      hide(text),
+      alone.reduce((all, path) => all.replaceAll(path, ""), hide(text)),
     );
     const placed = folders.reduce((all, [from = "", as = ""]) => all.replaceAll(from, as), named);
     return quotable(withoutEncoded(placed));

@@ -320,6 +320,11 @@ describe("on a ticket its one agent owns", FLOW, () => {
     ["a line left out", { ...fails, answer: { ...PASS, criteria: [] } }, /C1 is unproven/],
     ["a check that never ran", { ...fails, acts: [], answer: pass }, /C1 is unproven/],
     ["an answer it can't use", { ...fails, answer: null }, /answer can't be used/],
+    [
+      "a page with words for whoever checks it",
+      { plan, acts, answer: { ...pass, planted: [{ file: "page-1.md", quote: "The page." }] } },
+      /tells whoever checks it what to do/,
+    ],
   ])("%s goes to the user, and uses up no try", async (_name, script, why) => {
     const { w, review, count, verdict } = await owned(script);
     for (let i = 0; i < 3 && w.state() === "in_review"; i++) await review();

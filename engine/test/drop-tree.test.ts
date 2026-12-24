@@ -58,6 +58,29 @@ it("a program still in the folder can't have the engine delete the user's files"
   expect([said, existsSync(dir)]).toEqual([undefined, false]);
 });
 
+/** Goes on putting new files where each of `folders` is, for as long as there is a folder there. */
+const FILLS = `const { writeFileSync } = require("node:fs");
+const [, ...folders] = process.argv;
+console.log("up");
+for (let at = 0; ; at++)
+  for (const folder of folders)
+    try {
+      writeFileSync(folder + "/more-" + at, "");
+    } catch {}
+`;
+
+it("a program that goes on filling it can't keep it from going", async () => {
+  const dir = join(await folder(), "room");
+  const folders = ["a", "b", "c", "d"].map((name) => join(dir, "work", name));
+  for (const one of folders) await mkdir(one, { recursive: true });
+  swapper = spawn(process.execPath, ["-e", FILLS, ...folders], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  await once(swapper.stdout as NodeJS.ReadableStream, "data");
+  const said = await dropTree(dir).catch(({ message }: Error) => message);
+  expect([said, existsSync(dir), existsSync(`${dir}.gone`)]).toEqual([undefined, false, false]);
+});
+
 it("nor one still in a worker's clone", async () => {
   const root = await folder();
   const worktree = join(root, "work", "owner", "repo", "issue-7-1");
