@@ -21,6 +21,8 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # For ci/new-tests/own-space.ts's test, as the windows job does for the app.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pnpm lint
       - run: pnpm dupes
       - run: pnpm test

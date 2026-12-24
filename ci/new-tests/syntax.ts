@@ -79,7 +79,8 @@ export function focusedLines(source: string): number[] {
   return [...new Set(focused.map((node) => lineOf(source, node.start)))];
 }
 
-/** A name a file takes from another by a relative import; `name` is null for the whole module. */
+/** A name a file takes from another by a relative import; `name` is null for the whole module.
+ * `local` is what stands for it there: a name, `ns.name`, or an `import()`'s own path. */
 export interface Import {
   from: string;
   name: string | null;
@@ -88,17 +89,87 @@ export interface Import {
 
 const nameOf = (node: Node) => String(node.name ?? node.value);
 
-export function imports(source: string): Import[] {
-  return nodes(source).flatMap((node) => {
-    const from = String((node.source as Node | null)?.value ?? "");
-    if (node.type !== "ImportDeclaration" || node.importKind === "type" || !from.startsWith("."))
-      return [];
-    return (node.specifiers as Node[]).map((one) => ({
-      from,
-      name: one.type === "ImportSpecifier" ? nameOf(one.imported as Node) : null,
-      local: nameOf(one.local as Node),
-    }));
+const WRAPPERS = ["AwaitExpression", "ChainExpression", "TSAsExpression", "TSNonNullExpression"];
+/** What is inside an `await`, an `as` or a `!`. */
+const bare = (node: Node | null): Node | null =>
+  node && WRAPPERS.includes(node.type)
+    ? bare((node.argument ?? node.expression) as Node | null)
+    : node;
+
+/** The file a module's source names, if it is a relative one. */
+function relative(source: unknown): string | null {
+  const text = source as Node | null;
+  const [first] = (text?.quasis as Node[] | undefined) ?? [];
+  const from = String(text?.value ?? (first?.value as { cooked?: string } | undefined)?.cooked);
+  return from.startsWith(".") ? from : null;
+}
+
+/** The names a pattern or a name takes out of the module `from`, by what they are called after. */
+function taken(target: Node, from: string): Import[] {
+  if (target.type === "Identifier") return [{ from, name: null, local: nameOf(target) }];
+  const parts = target.type === "ObjectPattern" ? (target.properties as Node[]) : [];
+  return parts.flatMap(({ type, key, value, argument }) => {
+    if (type === "RestElement") return taken(argument as Node, from);
+    const to = value as Node;
+    const local = (to.type === "AssignmentPattern" ? to.left : to) as Node;
+    return local.type === "Identifier"
+      ? [{ from, name: nameOf(key as Node), local: nameOf(local) }]
+      : [];
   });
+}
+
+/** Where a value is given a name, or taken apart: `const a = b`, `a = b`, `b.then((a) => …)`. */
+function given(node: Node): [Node, Node | null] | null {
+  if (node.type === "VariableDeclarator") return [node.id as Node, bare(node.init as Node | null)];
+  if (node.type === "AssignmentExpression") return [node.left as Node, bare(node.right as Node)];
+  const callee = node.type === "CallExpression" ? (node.callee as Node) : null;
+  if (callee?.type !== "MemberExpression" || nameOf(callee.property as Node) !== "then")
+    return null;
+  const [param] = ((node.arguments as Node[])[0]?.params as Node[] | undefined) ?? [];
+  return param ? [param, bare(callee.object as Node)] : null;
+}
+
+/** What an `import … from` takes; types are nothing a test can run. */
+function declared(node: Node): Import[] {
+  const from = relative(node.source);
+  if (node.importKind === "type" || !from) return [];
+  return (node.specifiers as Node[]).map((one) => ({
+    from,
+    name: one.type === "ImportSpecifier" ? nameOf(one.imported as Node) : null,
+    local: nameOf(one.local as Node),
+  }));
+}
+
+/** Every name a file takes from its own project's: also through a whole module, and by `import()`. */
+export function imports(source: string): Import[] {
+  const all = nodes(source);
+  const found = all.flatMap((node) => {
+    if (node.type === "ImportDeclaration") return declared(node);
+    const from = node.type === "ImportExpression" ? relative(node.source) : null;
+    return from ? [{ from, name: null, local: from }] : [];
+  });
+  /** The module a value is: an `import()`, or a name that stands for one. */
+  const moduleOf = (value: Node | null): string | null => {
+    if (value?.type === "ImportExpression") return relative(value.source);
+    if (value?.type !== "Identifier") return null;
+    const known = found.find((one) => one.name === null && one.local === nameOf(value));
+    return known?.from ?? null;
+  };
+  for (const node of all) {
+    const [target, value] = given(node) ?? [];
+    const from = moduleOf(value ?? null);
+    if (target && from) found.push(...taken(target, from));
+  }
+  const members = all.flatMap((node) => {
+    const object = node.type === "MemberExpression" ? bare(node.object as Node) : null;
+    const from = moduleOf(object);
+    if (!object || !from) return [];
+    const name = nameOf(node.property as Node);
+    return [
+      { from, name, local: object.type === "Identifier" ? `${nameOf(object)}.${name}` : name },
+    ];
+  });
+  return [...found, ...members];
 }
 
 /** The names an `export` statement gives: what it declares, or lists in braces. */

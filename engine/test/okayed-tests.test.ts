@@ -13,7 +13,7 @@ import {
   mergeWorld,
   NEEDS_LABEL,
 } from "../../test-support/merge-world.ts";
-import { PR, TICKET, TICKET_BODY } from "../../test-support/review-world.ts";
+import { answer, PR, TICKET, TICKET_BODY } from "../../test-support/review-world.ts";
 import type { Attempt } from "../src/api.ts";
 import { buildBrief } from "../src/conductor/brief.ts";
 import { namedTests, shownTests, withoutComments } from "../src/conductor/named-tests.ts";
@@ -183,7 +183,8 @@ it("counts what the guard protects, each name of a rename by itself", () => {
 describe("a finished PR", { timeout: 60_000 }, () => {
   let m: MergeWorld;
   beforeEach(async () => {
-    m = await mergeWorld();
+    const ship = answer("ship");
+    m = await mergeWorld([ship, ship, ship]); // high risk by its files, some of them: a group checks it
     Object.assign(m.w.runner.deps, { gh: m.gh }); // so the review watch asks this GitHub too
     m.wantLabel();
     holds([A, B]);
@@ -365,6 +366,8 @@ describe("a finished PR", { timeout: 60_000 }, () => {
 
   it("says nothing of okayed when the guard asks and GitHub lists no test", async () => {
     approved(ONE);
-    expect(await why(["modified", "a.md"])).toBe(`it changes existing tests, ${LABEL}`);
+    expect(await why(["modified", "a.md"])).toBe(
+      `the test-change guard asks for your yes, ${LABEL}`,
+    );
   });
 });

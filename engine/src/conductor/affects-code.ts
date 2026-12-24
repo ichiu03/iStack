@@ -2,7 +2,7 @@
 // every way it has to reach another file is written out in it. Anything else, from a name built as it runs
 // to a sign that can't be read, makes it one nobody can tell of (`sure` is false): there is no list of what
 // is suspicious here, only of what is known to reach nothing.
-import { type Token, tokensOf } from "../review/code-words.ts";
+import { type Token, tokensOf, Unreadable } from "../review/code-words.ts";
 
 /** A file asked for by its name in full: as a module, by its address from the script, or from the repo's top. */
 export interface Load {
@@ -80,11 +80,7 @@ const NOT_ESCAPED = /(?<=(?:^|[^\\])(?:\\\\)*)\$\{/g;
 
 /** The words of the expressions in a text that is built, each up to its `}`. */
 function inside({ text }: Token): Token[][] {
-  return [...text.matchAll(NOT_ESCAPED)].map(({ index }) => {
-    const all = tokensOf(text.slice(index + 2));
-    const end = all.findIndex((one) => one.text === "}" && one.pair === undefined);
-    return end < 0 ? all : all.slice(0, end);
-  });
+  return [...text.matchAll(NOT_ESCAPED)].map(({ index }) => tokensOf(text.slice(index + 2), true));
 }
 
 /** One run of words: a file's, or an expression's in a text. */
@@ -252,6 +248,15 @@ const AMBIENT = /\bdeclare\s+(?:global|module|namespace)\b/;
 
 /** What the script at `path` uses. */
 export function readScript(path: string, source: string): Script {
+  try {
+    return whatItUses(path, source);
+  } catch (error) {
+    if (!(error instanceof Unreadable)) throw error;
+    return { sure: false, loads: [], names: [], ambient: true };
+  }
+}
+
+function whatItUses(path: string, source: string): Script {
   const text = source.replace(/^\uFEFF?(?:#!.*)?/, "");
   const all = [tokensOf(text)];
   for (const tokens of all) for (const one of tokens) if (isBuilt(one)) all.push(...inside(one));

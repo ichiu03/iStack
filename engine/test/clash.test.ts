@@ -162,6 +162,9 @@ describe("a finished PR that clashes with what merged since", { timeout: 60_000 
     await w.looks(2);
     expect(w.runs(7)).toHaveLength(1);
     expect(w.state(7)).toBe("merged");
+    // No agent had judged that commit wrong, so one is enough: nobody's word stands against another's.
+    expect(w.read((store) => store.latestReview(FAKE_REPO, 7))).toMatchObject({ verdict: "ship" });
+    expect(w.read((store) => store.contested(FAKE_REPO, 7))).toBeNull();
   });
 });
 

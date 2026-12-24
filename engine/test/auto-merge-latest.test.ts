@@ -14,9 +14,9 @@ import type { MergeRow } from "../src/conductor/merge-rows.ts";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // real git, on a Mac that may be busy
 
 const AGAIN = "so iStack updates its branch and checks it again";
-const USED = "changes to src/used.ts, which src/work.ts here uses";
+const USED = "changes to engine/src/used.ts, which engine/src/work.ts here uses";
 const WAITS = `since it was checked, main gained ${USED}, ${AGAIN}`;
-const used = (n: number) => ({ "src/used.ts": `export const used = ${n};\n` });
+const used = (n: number) => ({ "engine/src/used.ts": `export const used = ${n};\n` });
 
 let m: MergeWorld;
 /** What GitHub does when asked to bring the PR's branch up to date, and how often it was. */
@@ -33,9 +33,9 @@ beforeEach(async () => {
     update();
     return {};
   };
-  m.w.github.gain({ ...used(0), "src/other.ts": "export const other = 0;\n" });
+  m.w.github.gain({ ...used(0), "engine/src/other.ts": "export const other = 0;\n" });
   m.w.github.update();
-  await m.w.push({ "src/work.ts": 'export { used } from "./used.ts";\n' });
+  await m.w.push({ "engine/src/work.ts": 'export { used } from "./used.ts";\n' });
   m.w.inStore((store) => store.keepOwnCommit(m.w.key, m.w.github.head, 1));
   await m.w.review();
   await m.set("on");
@@ -82,7 +82,7 @@ describe("main moved after a PR passed", () => {
     expect(updates).toBe(1);
     const both = m.w.github.head;
     expect(both).not.toBe(old);
-    expect(m.w.github.git("show", `${both}:src/used.ts`)).toContain("= 1");
+    expect(m.w.github.git("show", `${both}:engine/src/used.ts`)).toContain("= 1");
     await look(); // nobody has checked the two together yet
     expect(m.asked()).toEqual([]);
 
@@ -97,7 +97,10 @@ describe("main moved after a PR passed", () => {
   });
 
   it("in what it doesn't: it goes in as it passed, and the report says why", async () => {
-    m.w.github.gain({ "src/other.ts": "export const other = 1;\n", "docs/more.md": "more\n" });
+    m.w.github.gain({
+      "engine/src/other.ts": "export const other = 1;\n",
+      "docs/more.md": "more\n",
+    });
     const tip = m.w.github.git("rev-parse", "--short=7", "main");
     expect(await look()).toBeNull();
     expect([m.asked().length, m.state(), updates, m.seen.length]).toEqual([1, "merged", 0, 1]);
@@ -134,7 +137,7 @@ describe("main moved after a PR passed", () => {
     await m.w.review();
     expect(await look()).toBe(WAITS);
     expect([updates, m.asked().length]).toEqual([2, 0]);
-    m.w.github.gain({ "src/other.ts": "export const other = 1;\n" });
+    m.w.github.gain({ "engine/src/other.ts": "export const other = 1;\n" });
     await m.w.review();
     expect(await look()).toBeNull();
     expect([updates, m.asked().length]).toEqual([2, 1]);
@@ -205,7 +208,7 @@ describe("a branch the user pushed to", () => {
   const PUSHED = `since it was checked, main gained ${USED}, and you pushed to its branch, which iStack then leaves alone. Update it on GitHub to have it checked again, so it waits for you`;
 
   it("isn't updated: it waits and says so, and goes in once they have updated it", async () => {
-    await m.w.push({ "src/mine.ts": "export const mine = 1;\n" });
+    await m.w.push({ "engine/src/mine.ts": "export const mine = 1;\n" });
     await m.w.review();
     m.w.github.gain(used(1));
     expect(await look()).toBe(PUSHED);
@@ -237,7 +240,7 @@ describe("main taken back to before what a PR was checked with", () => {
 
   it("holds it after another update too: its branch still has what was dropped", async () => {
     m.w.github.git("update-ref", "refs/heads/main", "main~1");
-    m.w.github.update({ "src/new.ts": "export const more = 2;\n" });
+    m.w.github.update({ "engine/src/new.ts": "export const more = 2;\n" });
     await m.w.review();
     expect(await look()).toBe(BACK);
     expect(m.asked()).toEqual([]);
@@ -298,7 +301,7 @@ describe("bringing a branch up to date", () => {
   it("isn't asked for when the two conflict: it says so, and waits", async () => {
     m.github.view = Object.assign(m.github.view, { mergeStateStatus: "DIRTY" });
     m.w.github.pr.mergeable = "CONFLICTING";
-    m.w.github.gain({ "src/work.ts": "export const used = 9;\n" });
+    m.w.github.gain({ "engine/src/work.ts": "export const used = 9;\n" });
     expect(await look()).toBe("it has conflicts with the branch it goes into");
     expect([updates, m.asked()]).toEqual([0, []]);
   });
@@ -307,16 +310,17 @@ describe("bringing a branch up to date", () => {
 describe("one at a time", () => {
   it("another engine's merge between the look at main and this one's holds it for a new look", async () => {
     let once = true;
+    const answers = m.github.answer;
     m.github.before = async (args) => {
       if (!once || !args.some((one) => one.includes("/compare/"))) return;
       once = false;
       const sha = m.w.github.git("rev-parse", "main");
       m.w.github.gain(used(1)); // after what this look sees, as GitHub answers with what came before
-      m.github.answer = async () => ({ ahead_by: 0, merge_base_commit: { sha } });
+      m.github.answer = async (asked) =>
+        asked === args ? { ahead_by: 0, merge_base_commit: { sha } } : answers(asked);
       m.pass(1);
       other();
     };
-    const answers = m.github.answer;
     await look();
     expect([once, m.row(), m.asked()]).toEqual([false, undefined, []]);
     m.github.answer = answers;
@@ -433,7 +437,7 @@ describe("what going first won't help is kept as such", () => {
     m.github.answer = async (args) => {
       if (args.join(" ").startsWith("pr view 105 ")) return { state: "OPEN" };
       if (args.some((one) => one.includes("/pulls/105/files")))
-        return [[{ filename: "src/work.ts", status: "added" }]];
+        return [[{ filename: "engine/src/work.ts", status: "added" }]];
       return reads(args);
     };
     expect(await look()).toContain("so it waits for that one to merge");
@@ -481,15 +485,15 @@ describe("what going first won't help is kept as such", () => {
 
 describe("behind an older pull request nobody works on any more", () => {
   const LEFT =
-    "PR #105 (ticket #5) is still open and changes src/work.ts too, though nobody works on it any more, so close or merge it first";
-  /** #105 of ticket #5, put away with its issue closed, changes `src/work.ts` as #7's does. */
+    "PR #105 (ticket #5) is still open and changes engine/src/work.ts too, though nobody works on it any more, so close or merge it first";
+  /** #105 of ticket #5, put away with its issue closed, changes `engine/src/work.ts` as #7's does. */
   function leftOver() {
     const older = { state: "OPEN" };
     const updating = m.github.answer;
     m.github.answer = async (args) => {
       if (args.join(" ").startsWith("pr view 105 ")) return older;
       if (args.some((one) => one.includes("/pulls/105/files")))
-        return [[{ filename: "src/work.ts", status: "added" }]];
+        return [[{ filename: "engine/src/work.ts", status: "added" }]];
       return updating(args);
     };
     m.w.inStore((store) => {
@@ -532,7 +536,7 @@ it("a PR is never merged when git can't compare it, and the user is told it is t
     ...["-c", "user.name=t", "-c", "user.email=t@example.com"],
     ...["commit-tree", "main^{tree}", "-m", "Shares no past with the PR"],
   );
-  m.github.files = [{ filename: "src/work.ts", status: "added" }];
+  m.github.files = [{ filename: "engine/src/work.ts", status: "added" }];
   sqlOn(m.w.file("conductor.db"), "DELETE FROM seen_tips"); // its review is from before they were kept
   m.w.github.git("update-ref", "refs/heads/main", alone);
   m.github.answer = async (args) =>

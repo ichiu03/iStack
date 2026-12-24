@@ -3,12 +3,11 @@
 // (latest.ts), so they go in one at a time.
 // See docs/architecture.md, "Merging by itself".
 import type { Ticket, TicketKey, TicketState } from "../api.ts";
-import { forRepo, type Gh } from "../gh.ts";
+import { forRepo, type Gh, listed } from "../gh.ts";
 import { viewPr } from "../review/gather.ts";
 import { plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
 import { lacksRoom } from "./clash-turns.ts";
-import { listed } from "./okayed-tests.ts";
 import { type ChangedFile, MOST_FILES, pathsOf } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 

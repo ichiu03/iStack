@@ -31,6 +31,7 @@ import { PLANTED_TABLE, type PlantStore, plantStore } from "./planted-rows.ts";
 import { RETESTS_TABLE, type RetestStore, retestStore } from "./retest-rows.ts";
 import {
   CI_TABLE,
+  CONTESTED_TABLE,
   REVIEW_BASE,
   REVIEWS_MIGRATION,
   type ReviewStore,
@@ -38,6 +39,7 @@ import {
 } from "./review-rows.ts";
 import { SENT_BACK_TABLE, type SentBackStore, sentBackStore } from "./sent-back-rows.ts";
 import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
+import { CHECKS_OFF_TABLE, type ChecksOffStore, checksOffStore } from "./switched-off-rows.ts";
 import { SINCE_PICK, TASTE_TABLES, type TasteStore, tasteStore } from "./taste-rows.ts";
 import { UNDO_TABLES, type UndoStore, undoStore } from "./undo-rows.ts";
 import { AWAITED_TABLE, type WaitStore, waitStore } from "./wait-rows.ts";
@@ -270,6 +272,7 @@ export interface TicketStore
     MergeStore,
     OneWayStore,
     RetestStore,
+    ChecksOffStore,
     DecisionStore,
     CatchUpStore,
     UndoStore,
@@ -433,9 +436,11 @@ function connect(file: string): DatabaseSync {
     db.exec(ONE_WAYS_TABLE);
     db.exec(RETESTS_TABLE);
     db.exec(MERGE_FACTS_TABLE);
+    db.exec(CHECKS_OFF_TABLE);
     db.exec(UNDO_TABLES);
     db.exec(AGAIN_TABLES);
     db.exec(PLAN_TABLES);
+    db.exec(CONTESTED_TABLE);
     db.exec(TASTE_TABLES);
     db.exec(PROBLEM_TABLE);
     db.exec(ROUGH_TABLE);
@@ -569,6 +574,7 @@ export function openStore(file: string): TicketStore {
     ...sentBackStore(db),
     ...oneWayStore(db),
     ...retestStore(db),
+    ...checksOffStore(db),
     ...mergeStore(db),
     ...undos,
     ...catchUps,

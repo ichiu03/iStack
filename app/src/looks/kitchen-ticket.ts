@@ -11,13 +11,13 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
-import { planPart, tastePart } from "./agent-parts.ts";
+import { checkersPart, planPart, tastePart } from "./agent-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { toRough } from "./rough-parts.ts";
-import { doneResults, SEE, seeBody } from "./see-parts.ts";
+import { CHECKS, checksBody, doneResults, SEE, seeBody } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
 export function drawTicket({ ticket, status }: View, act: Act): VNode {
@@ -86,14 +86,13 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
       ),
     planPart(ticket.plan, act, "k-soft"),
     toDrafts(ticket, act, "k-soft", "k-go"),
-    ticket.finished &&
-      part("What was done", h("p", { "data-testid": IDS.finished }, ticket.finished)),
-    ticket.see && part(SEE, seeBody(ticket.see)),
+    drawFinished(ticket, act),
     tastePart(ticket.taste, act, "k-soft"),
     ...toRough(ticket, act, "k-soft"),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),
+    checkersPart(ticket, part),
     tests && part(TESTS, testsPart(tests)),
     text !== null && h("p", { "data-testid": IDS.text, class: "k-text" }, text),
     decisionLine(ticket, act, "k-soft"),
@@ -101,6 +100,13 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     drawModel(ticket, act),
   ];
 }
+
+/** On finished work: what was done, what it does to the tests and checks and how to see it for oneself. */
+const drawFinished = ({ finished, checks, see }: TicketView, act: Act): Child => [
+  finished && part("What was done", h("p", { "data-testid": IDS.finished }, finished)),
+  checks && part(CHECKS, checksBody(checks, act)),
+  see && part(SEE, seeBody(see)),
+];
 
 /** Who cooked it and who tasted it, written on the slip as a waiter's name would be. */
 function drawCooks({ agents }: TicketView): Child {

@@ -18,6 +18,7 @@ import { syncTickets } from "../engine/src/conductor/sync.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import { ASKS, COMMITS, ends, storeAt } from "./cant-do-world.ts";
 import { FAKE_REPO, world } from "./github-fake.ts";
+import { Switches } from "./github-switches.ts";
 import {
   answer,
   PR_BODY,
@@ -46,6 +47,8 @@ export const GOES_ON = `git checkout -q saved-work -- ${SHARED}\n${HANDS_IN}`;
 /** Shell that hands a clash in as it found it. */
 export const LEAVES_IT = HANDS_IN;
 
+const ROOT = `repos/${FAKE_REPO}/`;
+
 /** GitHub with a PR per ticket: which clash, and what a merge or an update of a branch makes of them. */
 class ClashGithub {
   readonly prs: ReviewGithub[];
@@ -56,6 +59,8 @@ class ClashGithub {
   readonly unsure = new Set<number>();
   /** Every call it got. */
   readonly calls: string[][] = [];
+  /** Which of its checks are on. */
+  readonly switches = new Switches(FAKE_REPO);
 
   constructor(origin: string, prsFile: string, tickets: number[]) {
     this.prs = tickets.map((ticket) => new ReviewGithub(origin, prsFile, ticket));
@@ -145,6 +150,12 @@ class ClashGithub {
     const command = args.slice(0, 2).join(" ");
     const known = /^(issue \w+|pr (create|list|diff)|api user)$/.test(command);
     if (known) return this.#issues(args);
+    const asked = args.find((arg) => arg.startsWith(ROOT))?.slice(ROOT.length) ?? "";
+    const checks = args.includes("--method") ? undefined : this.switches.answer(asked);
+    return checks === undefined ? this.#ofPr(command, args) : JSON.stringify(checks);
+  };
+
+  async #ofPr(command: string, args: string[]): Promise<string> {
     const pr = this.#about(args);
     if (command === "pr merge") {
       this.merge(pr.number - 100);
@@ -164,7 +175,7 @@ class ClashGithub {
     const mergeStateStatus = pr.pr.mergeable === "MERGEABLE" ? "CLEAN" : "DIRTY";
     const more = { isDraft: false, isCrossRepository: false, mergeStateStatus, mergedAt: null };
     return JSON.stringify({ ...JSON.parse(said), ...more, headRefName: pr.branch });
-  };
+  }
 }
 
 /** What claude does, by ticket and attempt (`7/1`), in shell; CHANGES in a first one that isn't named. */

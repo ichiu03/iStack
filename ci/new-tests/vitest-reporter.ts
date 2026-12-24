@@ -41,6 +41,25 @@ function fileRun(module: TestModule): FileRun {
 const PLACE = takePlace();
 
 export default class implements Reporter {
+  readonly #files = new Map<string, FileRun>();
+  readonly #ended: string[] = [];
+
+  onTestCaseResult(test: TestCase): void {
+    const file = test.module.relativeModuleId;
+    const { tests } = this.#files.get(file) ?? { tests: [] };
+    this.#keep({ file, loadError: null, tests: [...tests, testRun(test)] });
+  }
+
+  onTestModuleEnd(module: TestModule): void {
+    this.#ended.push(module.relativeModuleId);
+    this.#keep(fileRun(module));
+  }
+
+  #keep(run: FileRun): void {
+    this.#files.set(run.file, run);
+    writeResults(PLACE, [...this.#files.values()], this.#ended);
+  }
+
   onTestRunEnd(modules: readonly TestModule[]): void {
     writeResults(PLACE, modules.map(fileRun));
   }

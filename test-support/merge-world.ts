@@ -13,7 +13,9 @@ import { Runner } from "../engine/src/conductor/run.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import { startEngine } from "../engine/src/server.ts";
 import { FAKE_REPO } from "./github-fake.ts";
-import { answer, BRANCH, openedWorld, PR, type WorldOptions } from "./review-world.ts";
+import { Switches } from "./github-switches.ts";
+import { seededReview, seedInReview } from "./review-seed.ts";
+import { answer, BRANCH, openedWorld, PR, TICKET, type WorldOptions } from "./review-world.ts";
 
 export const MINUTE = 60_000;
 
@@ -39,11 +41,15 @@ export async function mergeWorld(
       labels: [] as { name: string }[],
     },
     /** The PR's changed files as GitHub lists them; null for what its branch really changes. */
-    files: null as { filename: string; previous_filename?: string; status: string }[] | null,
+    files: null as
+      | { filename: string; previous_filename?: string; status: string; patch?: string }[]
+      | null,
     /** Who put labels on it, and when. */
     events: [] as { event: string; label: { name: string }; actor: object; created_at: string }[],
     mergedAt: null as string | null,
     guard: { state: "success", description: "No existing tests or checks changed." },
+    /** Which of its checks are on. */
+    switches: new Switches(FAKE_REPO),
     calls: [] as string[][],
     /** Runs before each call: throws to fail it, or changes what it will find. */
     before: async (_args: string[]): Promise<unknown> => undefined,
@@ -94,16 +100,30 @@ export async function mergeWorld(
       statuses: [{ context: "test-guard", target_url: "", ...github.guard }],
     });
   };
+  /** Keeps the call, and answers what GitHub says of its checks. Those reads, with the default
+   * branch's name, are kept apart: `calls` has the rest. */
+  const ofChecks = (args: string[]) => {
+    const asked = args.find((arg) => arg.startsWith(`repos/${FAKE_REPO}`)) ?? "";
+    const path = asked.slice(`repos/${FAKE_REPO}/`.length);
+    const said = args.includes("--method") ? undefined : github.switches.answer(path);
+    if (said !== undefined || args.includes(".default_branch")) github.switches.asked.push(path);
+    else github.calls.push(args);
+    return said;
+  };
+  const answered = async (args: string[]) => {
+    if (args[1] === `repos/${FAKE_REPO}/commits/main`) return w.github.git("rev-parse", "main");
+    const found = (await github.answer(args)) ?? compared(args);
+    return found === undefined ? read(args) : JSON.stringify(found);
+  };
   const gh: Gh = async (args) => {
-    github.calls.push(args);
+    const said = ofChecks(args);
     await github.before(args);
+    if (said !== undefined) return JSON.stringify(said);
     if (args[0] === "pr" && args[1] === "merge") {
       await github.merge(args[args.indexOf("--match-head-commit") + 1] ?? "");
       return "";
     }
-    if (args[1] === `repos/${FAKE_REPO}/commits/main`) return w.github.git("rev-parse", "main");
-    const found = (await github.answer(args)) ?? compared(args);
-    return found === undefined ? read(args) : JSON.stringify(found);
+    return answered(args);
   };
   const newMerges = (deps: Partial<{ gh: Gh; pollMs: number }> = {}) => {
     const runner = new Runner({ ...w.runner.deps, gh: deps.gh ?? gh });
@@ -154,9 +174,33 @@ export async function mergeWorld(
     pass(ms: number) {
       clock.ahead += ms;
     },
+    /** A person has put `tests-approved` on the PR, so that nothing waits for it. */
+    userApproves() {
+      const [actor, name] = [{ type: "User" }, "tests-approved"];
+      github.events.push({
+        ...{ event: "labeled", created_at: "2026-12-22T00:00:00Z" },
+        ...{ label: { name }, actor },
+      });
+      github.view.labels.push({ name });
+    },
+    /** The ticket's issue says this risk from now on. */
+    rate(risk: string) {
+      const kept = w.github.issue.labels.filter((label) => !/^risk:/.test(label));
+      w.github.issue.labels = [...kept, `risk:${risk}`];
+    },
     /** The calls that asked GitHub for a merge. */
     asked: () => github.calls.filter(([noun, verb]) => noun === "pr" && verb === "merge"),
     row: () => w.inStore((store) => store.merge(FAKE_REPO, PR)),
+    /** One more ticket is ready to merge, its PR (`number + 100`) reviewed as the first one's was. */
+    readyToo: (number: number) =>
+      w.inStore((store) => {
+        const result = store.latestReview(FAKE_REPO, TICKET)?.result;
+        if (!result) throw new Error("the first one has no review yet");
+        seedInReview(store, FAKE_REPO, w.dir, number, `Ticket ${number}`);
+        const claim = seededReview(FAKE_REPO, number, w.github.head);
+        store.startReview({ ...claim, base: "main" }, 0);
+        store.endReview(claim, { result, comment: "posted", usd: 1, ended_at: claim.started_at });
+      }),
     state: () => w.ticket().state,
     /** Makes a report, as the user or the quitting app does. */
     catchUp: async (reason?: string) =>

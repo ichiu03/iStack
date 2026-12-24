@@ -74,6 +74,15 @@ export const CI_TABLE = `CREATE TABLE ci_results (
 /** In migration 8: the branch the review judged the PR against; null for one from before it. */
 export const REVIEW_BASE = "ALTER TABLE reviews ADD COLUMN base TEXT";
 
+/** Made when missing as a store is opened: the tickets whose check is contested, and why (group.ts). */
+export const CONTESTED_TABLE = `CREATE TABLE IF NOT EXISTS contested (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    why TEXT NOT NULL,
+    PRIMARY KEY (repo, number),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT`;
+
 export type ReviewKey = TicketKey & { head: string };
 
 /** A review as it is claimed: the PR's head, the run that opened or fixed it, and its owner engine. */
@@ -135,6 +144,11 @@ export interface ReviewEnd {
 export interface ReviewStore {
   /** The ticket's last review with a verdict since it was last requeued; stale ones included. */
   latestReview(repo: string, number: number): Review | undefined;
+  /** All of those, newest first. */
+  judgedReviews(repo: string, number: number): Review[];
+  /** Keeps why the ticket's check is contested; the first reason stands. */
+  contest(key: TicketKey, why: string): void;
+  contested(repo: string, number: number): string | null;
   /** This head's review, whatever became of it. */
   review(key: ReviewKey): Review | undefined;
   /** Every review that hasn't ended, in any repo. */
@@ -166,6 +180,8 @@ export interface ReviewStore {
   fixRounds(repo: string, number: number): number;
   /** Those runs, oldest first, each with the last such verdict on it. */
   fixesAskedOf(repo: string, number: number): { attempt: number; result: ReviewResult }[];
+  /** Every review that sent the ticket's PR back, also one that no longer counts. */
+  allSentBack(repo: string, number: number): ReviewResult[];
   /**
    * The runs whose PR was sent back for what others merged, not for their work: it clashes with that
    * (CLASH), or it passed its review and what it clashes with came in as iStack brought its branch up to
@@ -233,8 +249,10 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     AND owner_started = :owner_started`;
   const latest = db.prepare(
     `SELECT * FROM reviews WHERE ${ticket} AND verdict IS NOT NULL AND counted = 1
-      ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+      ORDER BY started_at DESC, rowid DESC`,
   );
+  const contest = db.prepare("INSERT OR IGNORE INTO contested VALUES (:repo, :number, :why)");
+  const isContested = db.prepare(`SELECT why FROM contested WHERE ${ticket}`);
   const one = db.prepare(`SELECT * FROM reviews ${at}`);
   const open = db.prepare("SELECT * FROM reviews WHERE ended_at IS NULL ORDER BY repo, number");
   const start = db.prepare(
@@ -295,6 +313,9 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     `SELECT attempt, result, max(rowid) AS last ${sentBack} GROUP BY attempt
       ORDER BY attempt`,
   );
+  const everSentBack = db.prepare(
+    `SELECT result FROM reviews WHERE ${ticket} AND verdict = 'fix' ORDER BY rowid`,
+  );
   const clashes = db.prepare(`SELECT attempt ${asked} AND ${clashed} ORDER BY rowid`);
   const key = ({ repo, number, head }: ReviewKey) => ({ repo, number, head });
   const owned = (review: NewReview) => ({
@@ -304,6 +325,10 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   });
   return {
     latestReview: (repo, number) => asReview(latest.get({ repo, number })),
+    judgedReviews: (repo, number) =>
+      latest.all({ repo, number }).flatMap((row) => asReview(row) ?? []),
+    contest: ({ repo, number }, reason) => contest.run({ repo, number, why: reason }),
+    contested: (repo, number) => why(isContested.get({ repo, number })) ?? null,
     review: (of) => asReview(one.get(key(of))),
     openReviews: () => open.all().flatMap((row) => asReview(row) ?? []),
     startReview: (review, charge) => start.run({ ...review, base: review.base ?? null, charge }),
@@ -323,6 +348,10 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       checked.run({ ...key(of), done: Number(done), notes: JSON.stringify(notes), checked_at }),
     staleReviews: (of, marked) => stale.run({ ...key(of), stale: marked ? 1 : 2 }),
     fixRounds: (repo, number) => (fixes.get({ repo, number }) as { n: number }).n,
+    allSentBack: (repo, number) =>
+      everSentBack
+        .all({ repo, number })
+        .map((row) => JSON.parse((row as { result: string }).result) as ReviewResult),
     fixesAskedOf: (repo, number) =>
       (askedOf.all({ repo, number }) as { attempt: number; result: string }[]).map((row) => ({
         attempt: row.attempt,

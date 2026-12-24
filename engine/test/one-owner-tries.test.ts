@@ -292,7 +292,8 @@ describe("the tries of a ticket", { timeout: 60_000 }, () => {
       args.indexOf("--allowedTools") + 1,
       args.indexOf("--disallowedTools"),
     );
-    expect(allowed.filter((one) => /^(?:Edit|Write)/.test(one))).toEqual([`Write(/${box}/**)`]);
+    const writes = allowed.filter((one) => /^(?:Edit|Write)/.test(one));
+    expect(writes).toEqual([`Edit(/${box}/**)`, `Write(/${box}/**)`]);
     expect(allowed.filter((one) => /git (?:add|commit|push|restore)|gh /.test(one))).toEqual([]);
     const { filesystem } = JSON.parse(flagOf(args, "--settings") ?? "").sandbox;
     expect(filesystem.denyWrite).toContain(look?.cwd);

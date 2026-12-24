@@ -1,6 +1,13 @@
 // What a finished ticket's work looks like, for a user who wants to see it for themselves: the app to
 // try, a command with what it prints, or a check from before and after; and how far trying it is.
-import type { BoardTicket, Proof, ShownRun, ToSee, TryState } from "../../../engine/src/api.ts";
+import type {
+  BoardTicket,
+  CriterionEvidence,
+  Proof,
+  ShownRun,
+  ToSee,
+  TryState,
+} from "../../../engine/src/api.ts";
 import { plainText } from "./core-names.ts";
 import { proofOf, type State } from "./core-state.ts";
 import type { DoneRow, SeeView, TicketAction } from "./view.ts";
@@ -92,13 +99,30 @@ const claimWords = (claim: string) =>
     .replace(/\*\*|`/g, "")
     .trim();
 
+type Checked = Pick<CriterionEvidence, "proof"> & Partial<CriterionEvidence>;
+
+/**
+ * What iStack's own check of it did and what came out, then each picture it took. The change's code ran in
+ * the same place, and check-pictures.ts can't tell a picture that code put there, so the words say so.
+ */
+const ownCheck = ({ checked, pictures = [] }: Checked) => [
+  ...(checked ? [{ text: `iStack tried it on this version. ${checked}` }] : []),
+  ...pictures.map((picture, at) => ({
+    ...{
+      text: `Picture ${at + 1} of ${pictures.length} from that try, where the change ran too and could have altered it:`,
+      picture,
+    },
+  })),
+];
+
 /** How one part of the definition of done was checked and what came out, a line for each. */
 export function results(
-  { proof, claim, review }: { proof: Proof[]; claim?: string | null; review?: string | null },
+  { proof, claim, review, ...own }: Checked,
   state: State,
 ): NonNullable<DoneRow["results"]> {
   const said = claim ? claimWords(claim) : "";
   const lines: { text: string; picture?: string }[] = [
+    ...ownCheck({ proof, ...own }),
     ...proof.map((one) => ({ text: cameOut(one), ...(one.picture && { picture: one.picture }) })),
     ...(said ? [{ text: `Its pull request says: ${said}` }] : []),
     ...(review ? [{ text: `The reviewer says: ${review}` }] : []),

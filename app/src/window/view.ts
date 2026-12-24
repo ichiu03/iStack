@@ -2,7 +2,14 @@
 // state, polling, keys, undo and every engine call; a look (app/src/looks/) turns a View into
 // markup and nothing else: no fetches, timers, state or decisions of its own. Types and constants
 // only. See docs/plans/app-looks-v1.md, "Decisions".
-import type { AlfredPhase, Category, Effort, Look, ReportWindow } from "../../../engine/src/api.ts";
+import type {
+  AlfredPhase,
+  Category,
+  CheckersView,
+  Effort,
+  Look,
+  ReportWindow,
+} from "../../../engine/src/api.ts";
 import type { VNode } from "./h.ts";
 
 /** A look: its markup for a view. Its CSS is app/static/looks/<id>.css, all under `[data-look=<id>]`. */
@@ -277,6 +284,8 @@ export interface TicketView {
   text: string | null;
   /** On finished work: what was done, and how far its checks, review and proof got. */
   finished?: string | null;
+  /** On finished work: what it does to the tests and checks; null for nothing, or not known yet. */
+  checks?: ChecksView | null;
   /** On finished work: how to see it for oneself; null or left out until that has been read. */
   see?: SeeView | null;
   /** What iStack would do, "Recommended: Say yes.", and why; null or left out when it isn't the user's. */
@@ -308,6 +317,8 @@ export interface TicketView {
   place?: string | null;
   /** Its last run is over but has a log to read: `openLog` stands beside `because`. */
   hasLog?: boolean;
+  /** What each of the group of fresh agents came to; left out for a ticket that got one. */
+  checkers?: CheckersView;
   /** Once a run has ended: the button for its decision log (`openDecisions`), or that there is none. */
   decisions?: { kept: boolean; text: string } | null;
   /** Its buttons in order, one of them the main one at most; empty while there is nothing to press. */
@@ -318,6 +329,26 @@ export interface TicketView {
   still?: string | null;
   /** A write is on its way: buttons are disabled. */
   busy: boolean;
+}
+
+/** What a change does to the tests and checks: plain facts and its own lines, no word on which is
+ * looser. `says` quotes the agent that made it. */
+export interface ChecksView {
+  intro: string;
+  /** Empty when GitHub couldn't say. */
+  files: {
+    file: string;
+    facts: string[];
+    /** On the lines while they are folded away, for being many: how many. */
+    fold: string | null;
+    /** What the lines beside a change are called. */
+    beside: { above: string; below: string };
+    /** Each null for none; "" is one blank line. */
+    changes: Record<"above" | "before" | "after" | "below", string | null>[];
+  }[];
+  says: string | null;
+  /** The page on GitHub with all the pull request changes. */
+  link: string;
 }
 
 /** A plan and what is asked about it. Its okay is the ticket's Approve. */
@@ -683,6 +714,11 @@ export const IDS = {
   testsWarning: "changed-tests-warning",
   text: "ticket-text",
   finished: "ticket-finished",
+  /** The tests and checks it changes: one `checksFile` each, then the agent's words. */
+  checks: "ticket-checks",
+  checksFile: "checks-file",
+  checksSays: "checks-says",
+  checksLink: "checks-link",
   /** How to see finished work for oneself, and in it how far trying it is, with `data-tone`. */
   see: "ticket-see",
   trying: "ticket-trying",
@@ -725,6 +761,9 @@ export const IDS = {
   openLog: "open-log",
   openDecisions: "open-decisions",
   noDecisions: "no-decisions",
+  /** What each of the group of fresh agents came to, and one line of it. */
+  checkers: "checkers",
+  checker: "checker",
   openIssue: "open-issue",
   /** One per action, with `data-action`. */
   action: "ticket-action",

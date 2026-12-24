@@ -6,9 +6,11 @@ import type { Attempt, RoutedTicket } from "../api.ts";
 import { forRepo } from "../gh.ts";
 import { tail } from "../lines.ts";
 import { type ReviewSettings, reviewBudget } from "../registry.ts";
+import type { LinePicture } from "../review/check-pictures.ts";
 import { linkablePaths, renderReview } from "../review/comment.ts";
 import { gatherInput, type TicketText, viewPr } from "../review/gather.ts";
-import { errorResult, type Reviewer, tryReview } from "../review/port.ts";
+import { type Asked, askGroup } from "../review/group.ts";
+import { errorResult, type Reviewer, type ReviewInput, tryReview } from "../review/port.ts";
 import { LIMITS, type ReviewResult } from "../review/result.ts";
 import { clashesSettled, type Settled } from "./clash-run.ts";
 import { toolEnv } from "./claude-worker.ts";
@@ -31,6 +33,8 @@ export interface Job {
   /** CI's result when it was claimed. */
   ci: "green" | "red";
   reviewer: Reviewer;
+  /** What to ask of the group of fresh agents; null for a ticket that gets one. */
+  group: Asked | null;
   /** A temp folder for the PR's copy. */
   dir: string;
   signal: AbortSignal;
@@ -47,7 +51,10 @@ export interface Bill {
  * What a review came to: its result and comment; `dropped`, since the commit, the base or the CI
  * result it was claimed on isn't what would be judged; or `broken`, why the reviewer can't review at all for now.
  */
-export type Judged = { result: ReviewResult; comment: string } | "dropped" | { broken: string };
+export type Judged =
+  | { result: ReviewResult; comment: string; pictures?: LinePicture[] }
+  | "dropped"
+  | { broken: string };
 
 /**
  * The ticket with the body the user approved. Approved before the store kept the text, it is the
@@ -91,6 +98,13 @@ async function settledIn(
 /** What its reviewer is told of it. Nothing at all when it is none, as in a change that is wrong on purpose (plant.ts). */
 const toldOf = ({ lines }: Settled) => (lines.length ? { settled: lines } : {});
 
+/** The answer of the one reviewer, or of the group, and what it cost. */
+async function ask({ reviewer, group, started }: Job, input: ReviewInput) {
+  if (group) return askGroup(reviewer, input, group, started);
+  const tried = await tryReview(reviewer, input, { started });
+  return { ...tried, usd: tried.result.costUsd };
+}
+
 /**
  * Has the reviewer judge the PR at the claimed head, as the ticket the user approved asks, keeping
  * `bill`. With CI red no reviewer runs. Throws when the input can't be gathered.
@@ -112,13 +126,13 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
   const same = head === review.head && baseRef === review.base && ci.state === job.ci;
   if (!same || signal.aborted) return "dropped";
   if (ci.state === "green") Object.assign(bill, { ran: true, usd: null });
-  const { result, broken } = await tryReview(job.reviewer, input, { started: job.started });
-  if (bill.ran) bill.usd = result.costUsd;
+  const { result, broken, usd, pictures } = await ask(job, input);
+  if (bill.ran) bill.usd = usd;
   if (signal.aborted || (await moved(deps, review))) return "dropped";
   if (broken) return { broken: result.summary };
   // Whatever the reviewer makes of it, the user is told what an agent handed in as it found it.
   result.findings = [...settled.kept, ...result.findings].slice(0, LIMITS.findings);
   const diff = await readFile(input.pr.diff, "utf8");
   const linkable = await linkablePaths(result.findings, diff, input.pr.clone);
-  return { result, comment: renderReview(result, review.repo, ci.runId, linkable) };
+  return { result, comment: renderReview(result, review.repo, ci.runId, linkable), pictures };
 }
