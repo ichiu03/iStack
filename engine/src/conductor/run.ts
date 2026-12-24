@@ -7,6 +7,7 @@ import { createWriteStream, type WriteStream } from "node:fs";
 import { chmod, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
+import { rowOf } from "../alfred/correction-rows.ts";
 import type { Attempt, RoutedTicket, RunOutcome, Ticket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { type AttemptRow, appendRow, SCHEMA_VERSION } from "../ledger/ledger.ts";
@@ -326,6 +327,7 @@ export class Runner {
         live.usd = usd;
         this.#checkBudget(live);
       },
+      corrected: () => this.#withStore((s) => s.corrections(attempt.repo).map(rowOf)),
       engineFiles: [
         deps.isolation.mirrorsDir,
         ...[store, `${store}-wal`, `${store}-shm`],

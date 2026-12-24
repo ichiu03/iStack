@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { type Board, type BoardTicket, type EvidencePage, LOOKS } from "../../engine/src/api.ts";
 import { lookViews } from "../../test-support/look-views.ts";
 import { drawView, words } from "../../test-support/markup.ts";
+import { pageLists } from "../../test-support/page-lists.ts";
 import { firstState, proofKey } from "../src/window/core-state.ts";
 import { buildView } from "../src/window/core-view.ts";
 import { IDS } from "../src/window/view.ts";
@@ -36,7 +37,14 @@ function says(page: object | null, more: object = {}, review: object | null = RE
     ...more,
   } as unknown as BoardTicket;
   const reviews = { state: "on" as const, why: null };
-  const board: Board = { repo: "octo/demo", tickets: [ticket], shipped: 0, choices: [], reviews };
+  const board: Board = {
+    repo: "octo/demo",
+    tickets: [ticket],
+    ...pageLists([ticket]),
+    shipped: 0,
+    choices: [],
+    reviews,
+  };
   const state = { ...firstState(), status: null, board };
   const read = page && ({ ...PAGE, ...page } as unknown as EvidencePage);
   if (read) {

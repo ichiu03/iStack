@@ -1,15 +1,10 @@
 // A ticket whose last run failed or was stopped, and one with a run going: what the window says of
 // them and offers, and that every look shows it.
 import { describe, expect, it } from "vitest";
-import {
-  type Board,
-  type BoardTicket,
-  type LastTry,
-  LOOKS,
-  type TicketState,
-} from "../../engine/src/api.ts";
+import { type BoardTicket, type LastTry, LOOKS, type TicketState } from "../../engine/src/api.ts";
 import { lookViews } from "../../test-support/look-views.ts";
 import { drawView } from "../../test-support/markup.ts";
+import { boardOf } from "../../test-support/page-lists.ts";
 import { logPaths } from "../src/run-log.ts";
 import { firstState, type State } from "../src/window/core-state.ts";
 import { buildView } from "../src/window/core-view.ts";
@@ -36,9 +31,7 @@ const ticket = (state: TicketState, more: object) =>
 
 function shown(state: TicketState, more: object, busy = false) {
   const one = ticket(state, more);
-  const reviews = { state: "on" as const, why: null };
-  const board: Board = { repo: "octo/demo", tickets: [one], shipped: 0, choices: [], reviews };
-  const all: State = { ...firstState(), status: null, board };
+  const all: State = { ...firstState(), status: null, board: boardOf([one]) };
   if (busy) all.busy.add("octo/demo#9");
   const { ticket: page, groups } = buildView(all, { bar: {}, alfred: {} } as never, NOW);
   return { page, card: groups.flatMap(({ cards }) => cards)[0] };

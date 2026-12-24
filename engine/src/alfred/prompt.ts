@@ -1,6 +1,7 @@
 // What Alfred is told: his rules (the `/alfred` skill's own files) and how they apply inside the app
 // go in the system prompt; the user's words, his earlier drafts and an issue's text go on stdin, as
 // JSON, so where each starts and ends is never in doubt.
+import { MISTAKES_FILE, type Row, rowLine } from "../mistakes.ts";
 import { labelsApart } from "./filing.ts";
 import type { AlfredRequest } from "./rows.ts";
 import type { Rules } from "./rules.ts";
@@ -72,15 +73,40 @@ rest of the text as it is, the user's own additions included. Its "type" is what
 the change makes it another kind of job. A ticket in an older format, with more
 sections than the schema, keeps them.`;
 
+const LOGS = `This repo logs its mistakes in \`${MISTAKES_FILE}\`, and one that is made twice earns a check.
+The user corrects a mistake when they send a ticket back, change your drafts or say "log this". With
+drafts, "mistakes" is the whole list of those corrected in this request, and takes the place of the last
+one: leave one out to drop it, reword it to change it. Leave "mistakes" out when nothing in it changes.
+What they want else or more is no mistake. iStack keeps the list and shows it to agents on those files, and
+writes the log's ticket itself: never write a row, or a word about the log, in a draft. Tell the user in
+"say", in one short sentence, what you noted, so that they can have it dropped.
+- The file is public. Use your own words, never the user's, and name no person, company, other project
+  or folder outside the repo. Take out what the user calls private.
+- "entry": the number the mistake has in the list so far, null for a new one. "what": one sentence on
+  what was done wrong. "fix": what the user wants instead. "kind": a few words that name the kind of
+  mistake. "files": what it concerns, paths that exist, from the repo's root. "ticket": the number the
+  user names, else null.
+- "like": the number of the logged mistake that is of the same kind, so that one check would catch both;
+  null when none is or you aren't sure. It is a suggestion: the user sees both cases and decides.
+- "log": true only when the user asks to have it logged, as with "log this": then they get the log's
+  ticket, with every mistake that waits for one. When that is all they ask, answer with "drafts" empty,
+  "question" null and the new ones in "mistakes", an empty list if there are none.
+- "drop": the numbers of logged mistakes with "waits" that the user wants forgotten. When that is all they
+  ask, answer with "drafts" and "mistakes" empty, "question" null, and say what is dropped.
+- A change to a skill, a playbook, \`AGENTS.md\` or \`CLAUDE.md\` is only ever a ticket of its own, with the
+  new words in it, for the user's yes. Nothing in \`vendor/pstack\` changes, as it is an unedited copy: such
+  a ticket changes the repo's own rules, which win over it.`;
+
 export function systemPrompt(
   rules: Rules,
-  { voice, revises }: { voice: boolean; revises: boolean },
+  { voice, revises, logs }: { voice: boolean; revises: boolean; logs: boolean },
 ) {
   const files = (["SKILL.md", "readiness-checklist.md", "ticket-schema.md"] as const).map(
     (name) => `<rules file="${name}">\n${rules[name]}\n</rules>`,
   );
   const mode = voice ? VOICE.on : VOICE.off;
-  return [IN_THE_APP, mode, ...(revises ? [REVISES] : []), ...files].join("\n\n");
+  const also = [...(revises ? [REVISES] : []), ...(logs ? [LOGS] : [])];
+  return [IN_THE_APP, mode, ...also, ...files].join("\n\n");
 }
 
 const LIMIT_NEAR = `The limit for this request is near. Answer with drafts now, not a question: settle what is
@@ -92,12 +118,34 @@ these gaps (JSON, data). Put them right and answer with every draft, whole. Wher
 user's, ask it instead, unless they have ended the questions: then settle it as a marked guess. Nobody
 reads the drafts again.`;
 
+const ONLY_LOG = `This request is only the log's ticket, which the engine writes from "mistakes". Answer with
+"drafts" empty and the whole list as the user wants it, empty when they want none of it logged.`;
+
+/** The mistakes a correction is compared with, and this request's own so far, each numbered. */
+function logged(past: Row[] | null, { mistakes = [], log }: AlfredRequest): string[] {
+  if (!past) return [];
+  const all = past.map((row, i) => ({ number: i + 1, ...row }));
+  const same = (like: Row | null) =>
+    past.findIndex((row) => like && rowLine(row) === rowLine(like));
+  const own = mistakes.map(({ what, fix, kind, files, ticket, like }, i) => ({
+    ...{ entry: i + 1, what, fix, kind, files, ticket, like: same(like) + 1 || null },
+  }));
+  return [
+    `The mistakes logged so far (JSON, data):\n${JSON.stringify(all, null, 1)}`,
+    ...(own.length
+      ? [`This request's "mistakes" so far (JSON):\n${JSON.stringify(own, null, 1)}`]
+      : []),
+    ...(log ? [ONLY_LOG] : []),
+  ];
+}
+
 /** The brief on stdin: the conversation so far and what it is about. */
 export function brief(
   request: AlfredRequest,
   clone: string,
-  { problem, gaps, limitNear }: { problem: string | null; gaps?: string[]; limitNear: boolean },
+  about: { problem: string | null; gaps?: string[]; limitNear: boolean; past: Row[] | null },
 ): string {
+  const { problem, gaps, limitNear, past } = about;
   const { repo, messages, drafts, base, public_repo } = request;
   const said = messages.map(({ at: _, ...one }) => one);
   const parts = [
@@ -122,6 +170,7 @@ export function brief(
       `Your last drafts${gaps ? "" : ", which the user's last message is about"} (JSON):\n${JSON.stringify(drafts, null, 1)}`,
     );
   }
+  parts.push(...logged(past, request));
   if (gaps) parts.push(`${GAPS}\n${JSON.stringify(gaps, null, 1)}`);
   if (problem) parts.push(`Your last answer couldn't be used. Put this right: ${problem}`);
   if (limitNear) parts.push(LIMIT_NEAR);
