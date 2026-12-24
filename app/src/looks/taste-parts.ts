@@ -13,18 +13,23 @@ interface Drawn {
 const optionOf = ({ id, label, on, mark }: TasteOption, { act, button, canPick }: Drawn): VNode =>
   h(
     "li",
-    { key: id, class: on ? "taste-now" : "" },
+    { key: id, class: "taste-answer" },
     mark !== null
       ? h(
           "p",
-          { "data-testid": on ? IDS.tasteNow : IDS.tasteNext, "data-id": id },
+          { class: "taste-kept", "data-testid": on ? IDS.tasteNow : IDS.tasteNext, "data-id": id },
           h("b", null, label),
           h("span", { class: "taste-mark" }, mark),
         )
       : h(
           "button",
           {
-            ...{ type: "button", class: button, "data-testid": IDS.tastePick, "data-id": id },
+            ...{
+              type: "button",
+              class: `${button} taste-other`,
+              "data-testid": IDS.tastePick,
+              "data-id": id,
+            },
             ...{ disabled: !canPick, onclick: () => act({ do: "pickTaste", option: id }) },
           },
           label,
@@ -51,7 +56,7 @@ export const tastePart = (
         h("h4", null, question),
         h(
           "ul",
-          { "aria-label": question },
+          { class: "taste-answers", "aria-label": question },
           options.map((option) => optionOf(option, { act, button, canPick: taste.canPick })),
         ),
         note !== null && h("p", { class: "taste-note", "data-testid": IDS.tasteNote }, note),

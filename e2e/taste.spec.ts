@@ -6,18 +6,16 @@ import { issue } from "../test-support/github-fake.ts";
 import { TASTE } from "../test-support/taste-file.ts";
 import { seedShipped } from "../test-support/window-seed.ts";
 import { DOCS_TICKET } from "../test-support/worker-fake.ts";
-import { FITS, legible, misfits } from "./checks.ts";
+import { readable } from "./readable.ts";
 import { BODY, expect, IDS, LOOKS, REPO, type Shown, test } from "./window.ts";
 
 const TICKET = { ...issue(31, DOCS_TICKET, { title: "Give Save a button" }), body: BODY };
 const LONG = { timeout: 60_000 };
 
 /** The questions in sight, whole and readable. */
-async function readable(s: Shown, where: string) {
+async function seen(s: Shown, where: string) {
   await s.by(IDS.taste).scrollIntoViewIfNeeded();
-  await s.shoot(where);
-  await legible(s.page, where);
-  expect(await misfits(s.page), where).toEqual(FITS);
+  await readable(s, where);
 }
 
 for (const look of LOOKS) {
@@ -41,13 +39,13 @@ for (const look of LOOKS) {
     await expect(s.by(IDS.tasteNow)).toContainText("Blue");
     for (const kept of ["octocat", "src/", "**", "<b>"])
       await expect(taste).not.toContainText(kept);
-    await readable(s, "taste");
+    await seen(s, "taste");
 
     await taste.getByRole("button", { name: "Green" }).focus();
     await s.page.keyboard.press("Enter");
     await expect(s.by(IDS.note)).toContainText("Your pick is kept. The change starts in");
     await expect(s.by(IDS.tasteNext)).toContainText("Green");
-    await readable(s, "taste-picked");
+    await seen(s, "taste-picked");
     await s.page.keyboard.press("z");
     await expect(s.action("openPr")).toBeVisible();
     await expect(s.by(IDS.tasteNow)).toContainText("Blue");
@@ -77,7 +75,7 @@ for (const look of LOOKS) {
     await s.page.emulateMedia({ reducedMotion: "reduce" });
     await s.select(32);
     await expect(s.by(IDS.tasteSays)).toContainText("Alfred drafts a new ticket for it");
-    await readable(s, "taste-shipped");
+    await seen(s, "taste-shipped");
     await s.by(IDS.taste).getByRole("button", { name: "Green" }).click();
     await expect(s.panel("alfred")).toBeVisible();
     await expect(s.by(IDS.draft)).toContainText('Change "Blue" to "Green"');

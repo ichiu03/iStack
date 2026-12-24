@@ -5,13 +5,13 @@ import type { TastePick } from "../../engine/src/api.ts";
 import { closeCore, coreWindow, wait } from "../../test-support/core-window.ts";
 import { TASTE } from "../../test-support/taste-file.ts";
 
-const { drawing } = vi.hoisted(() => ({ drawing: () => import("../../test-support/drawn.ts") }));
-vi.mock("../src/looks/index.ts", async () => (await drawing()).drawn);
-vi.mock("../src/window/h.ts", async () => (await drawing()).nothingDrawn);
+const fakes = vi.hoisted(() => import("../../test-support/drawn.ts"));
+vi.mock("../src/window/h.ts", async () => (await fakes).nothingDrawn);
+vi.mock("../src/looks/index.ts", async () => (await fakes).drawn);
 
-let shown: Awaited<ReturnType<typeof coreWindow>>;
 /** Every pick the engine was given. */
 let given: [number, TastePick][];
+let shown: Awaited<ReturnType<typeof coreWindow>>;
 /** What it does with one: starts the change, has it drafted, or refuses it for this reason. */
 let does: "starts" | "drafts" | string;
 beforeEach(async () => {

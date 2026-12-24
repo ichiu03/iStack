@@ -1552,7 +1552,7 @@
   font-weight: 500;
   color: #dde7f1;
 }
-[data-look="midnight"] .taste ul {
+[data-look="midnight"] .taste-answers {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1561,11 +1561,11 @@
   padding: 0;
   list-style: none;
 }
-[data-look="midnight"] .taste li {
+[data-look="midnight"] .taste-answer {
   max-width: 100%;
   margin: 0;
 }
-[data-look="midnight"] .taste li p {
+[data-look="midnight"] .taste-kept {
   border-radius: 12px;
   background: #20303f;
   padding: 9px 16px;
@@ -1575,7 +1575,7 @@
   font-size: var(--small);
   color: var(--quiet);
 }
-[data-look="midnight"] .taste li button {
+[data-look="midnight"] .taste-other {
   min-height: 44px;
   padding: 8px 16px;
   max-width: 100%;

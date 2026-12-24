@@ -2,7 +2,7 @@
 // and only then built. In every look, at 1100×720.
 import { issue } from "../test-support/github-fake.ts";
 import { DOCS_TICKET } from "../test-support/worker-fake.ts";
-import { FITS, legible, misfits } from "./checks.ts";
+import { readable } from "./readable.ts";
 import { BODY, expect, IDS, LOOKS, REPO, type Shown, test } from "./window.ts";
 
 const labels = DOCS_TICKET.map((one) => one.replace("risk:low", "risk:high"));
@@ -11,13 +11,6 @@ const FIRST = { timeout: 60_000 };
 
 const attempts = (s: Shown) =>
   s.store((store) => store.attempts(REPO, 31)).map(({ outcome }) => outcome);
-
-/** Takes a picture first, so one that doesn't fit shows how. */
-async function readable(s: Shown, where: string) {
-  await s.shoot(where);
-  await legible(s.page, where);
-  expect(await misfits(s.page), where).toEqual(FITS);
-}
 
 for (const look of LOOKS) {
   test(`${look}: a high-risk ticket is planned, changed, okayed and then built`, async ({

@@ -1888,7 +1888,7 @@
 [data-look="arcade"] .taste h4 {
   color: var(--ink);
 }
-[data-look="arcade"] .taste ul {
+[data-look="arcade"] .taste-answers {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1897,11 +1897,11 @@
   padding: 0;
   list-style: none;
 }
-[data-look="arcade"] .taste li {
+[data-look="arcade"] .taste-answer {
   max-width: 100%;
   margin: 0;
 }
-[data-look="arcade"] .taste li p {
+[data-look="arcade"] .taste-kept {
   border: 3px solid var(--ink);
   background: var(--paper);
   padding: 3px 12px;
@@ -1910,7 +1910,7 @@
   margin-left: 8px;
   color: var(--soft-ink);
 }
-[data-look="arcade"] .taste li button {
+[data-look="arcade"] .taste-other {
   height: auto;
   min-height: 34px;
   padding-block: 4px;
