@@ -5,6 +5,7 @@ import type {
   Board,
   BoardTicket,
   CatchUp,
+  CloudSetting,
   EvidencePage,
   Look,
   NamesSetting,
@@ -93,6 +94,8 @@ export interface State {
   voice: VoiceSetting | null;
   agents: NamedSwitch[];
   autoMerge: AutoMergeSetting | null;
+  /** Whether tickets run in the cloud; the settings leave its switch out until it is read. */
+  cloud: CloudSetting | null;
   report: ReportState;
   /** The names agents go by, once read; what the user is typing beside them, and what went wrong. */
   names: NamesSetting | null;
@@ -119,7 +122,7 @@ export const firstState = (): State => ({
   },
   results: { window: "30d", read: null, error: null },
   ...{ voice: null, agents: [], saving: false, settingsError: null },
-  ...{ autoMerge: null, names: null, nameText: "", namesError: null },
+  ...{ autoMerge: null, cloud: null, names: null, nameText: "", namesError: null },
   sync: { at: null, running: false, error: null },
   report: { last: null, read: false, making: false, error: null, left: null },
   ...{ log: "Loading…", decisions: NOT_READ, noAlfred: null },

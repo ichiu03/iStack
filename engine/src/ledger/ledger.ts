@@ -68,6 +68,13 @@ export async function appendLine(path: string, line: LedgerLine | object): Promi
   await appendFile(path, `${JSON.stringify(line)}\n`);
 }
 
+/** Appends a line to the ledger, once it is one that can be read back: one that isn't would spoil it all. */
+export async function appendRow(path: string, row: LedgerLine): Promise<void> {
+  const error = fieldError(JSON.parse(JSON.stringify(row)), FIELDS[row.kind]);
+  if (error) throw new Error(`it can't go in the ledger: ${error}`);
+  await appendLine(path, row);
+}
+
 export async function readLedger(path: string): Promise<LedgerLine[]> {
   return (await readLines(path)).map((line, index) =>
     checkedLine<LedgerLine>("Ledger", SCHEMA_VERSION, FIELDS, line, index + 1),
