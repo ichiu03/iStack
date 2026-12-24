@@ -38,8 +38,9 @@ process calls the engine.
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
   made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
-  part on the two pstack skills every run follows, and a PR's text made public), `decision-log.ts` (a
-  run's decision log: taken, checked and read), `decision-rows.ts` (its `decision_logs` table),
+  part on the two pstack skills every run follows), `public-text.ts` (a PR's text made public),
+  `decision-log.ts` (a run's decision log: taken, checked and read), `decision-rows.ts` (its
+  `decision_logs` table),
   `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
@@ -1095,10 +1096,11 @@ even a line nothing reads now, like the `effort=` an older version saved.
     script run with `node` rewrote the copy, on Linux and on a Mac; an `Edit` denial alone doesn't
     stop that), and `Edit` and `Write` rules deny it to the file tools.
 - Comment step: the brief (`pstack-steps.ts`) has the worker follow pstack's `no-comments`, unedited, from
-  its copy, before it hands in, with Comment Sicko as a subagent. Its scope is `git diff <the commit
-  the run started from>`, so only the run's own lines. pstack's rules alone say what stays, by the
-  user's choice: what an outside system forces, a public API's docs, licences, lint notes and links to
-  an issue. A comment on a surprise in our own code goes, even one on a lock or a race, unless it is one
+  its copy, before it hands in, with Comment Sicko as a subagent. That spawn is required, whatever the
+  ticket's size: the step says it wins over AGENTS.md, where a subagent never is. The scope is the run's
+  diff (`git diff <the commit it started from>`), and pstack's rules alone say what stays in it, by the
+  user's choice (`docs/plans/istack-plus-pstack.md`): what an outside system forces, a public API's docs,
+  licences, lint notes and links to an issue. A comment on a surprise in our own code goes, even one on a lock or a race, unless it is one
   of those. Nobody is there to approve, so it takes the skill's unattended way, and the PR lists what it
   may not delete and what it left open. Only the brief asks for all this; the engine can't check it.
 - Decision log: the brief has the worker follow pstack's `show-me-your-work`, unedited, with its TSV at
@@ -1191,8 +1193,11 @@ even a line nothing reads now, like the `effort=` an older version saved.
      snapshot's commit.
   2. The outbox, read as untrusted (`readOutboxFile`: `O_NOFOLLOW`, regular files with one
      link only, the title at most 1 KB and the body 64 KB, else the run fails with the reason).
-  3. Checks: the title and body hold no secret (`findSecret`), and are made public (`publicText`: paths
-     in the clone as in the repo, no home folder, no link to this machine); then `checkIncoming`: at least
+  3. Checks: the title and body hold no secret (`findSecret`), and are made public (`publicText`: files
+     of the clone as in the repo and `~` for the home folder, also percent-encoded or escaped for a
+     shell; the words alone of an inline markdown link to a file on this machine or a local server,
+     outside code, which is quoted as it is). It leaves other paths, like `/private/tmp`, a bare local
+     address, reference links and HTML; then `checkIncoming`: at least
      one commit past the base, the tip descending from it, no merge (a second parent could bring
      a whole other history), at most 100 commits and 20 MB of new objects (`rev-list
      --disk-usage`), and no secret in anything pushed: every object the range adds, read whole

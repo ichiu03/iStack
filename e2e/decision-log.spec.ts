@@ -2,6 +2,7 @@
 // log says so. A real engine and a fake claude, in every look, at 1100×720.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { ROUTES } from "../engine/src/api.ts";
 import { PSTACK } from "../engine/src/conductor/playbooks.ts";
 import { FITS, legible, misfits } from "./checks.ts";
 import { expect, IDS, LOOKS, type Shown, TICKETS, test } from "./window.ts";
@@ -80,5 +81,14 @@ for (const look of LOOKS) {
     await expect(s.panel("decisions").getByText("The run left none.")).toBeInViewport();
     await s.page.keyboard.press("Escape");
     await expect(button).toBeFocused();
+
+    // Closed on GitHub with its log open: another ticket takes its place, and its own log with it.
+    await button.click();
+    await expect(rows).toHaveCount(12);
+    await s.issues(...TICKETS.slice(1));
+    await s.engine(ROUTES.conductorSync);
+    const title = s.panel("decisions").getByText(/^#2[23] decision log$/);
+    await expect(title).toBeVisible({ timeout: 20_000 });
+    await expect(rows).toHaveCount(0);
   });
 }

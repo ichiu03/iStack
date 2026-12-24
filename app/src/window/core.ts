@@ -163,6 +163,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     // From the first check of GitHub on, the ticket on show stays when others come before it.
     if (left === "gone" || state.sync.at || state.sync.error) pin();
     arrive();
+    followDecisions();
+  }
+
+  /** Reads the logs of the ticket on show when their panel is open on one that is gone from there. */
+  function followDecisions(): void {
+    const on = selectedTicket(state);
+    if (on && idOf(on) !== state.decisions.of) readDecisions();
   }
 
   /** Shows the ticket just filed or changed once the board has it, unless Alfred asks about another. */

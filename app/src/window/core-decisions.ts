@@ -1,5 +1,5 @@
 // A ticket's decision logs: when the window reads them, and what a look draws of them. They are only
-// written as a run ends, so they are read as their panel opens and as another ticket is chosen.
+// written as a run ends, so they are read as their panel opens and as another ticket comes on show.
 import type { BoardTicket, DecisionRow } from "../../../engine/src/api.ts";
 import type { IstackBridge } from "../bridge.ts";
 import { plainLog } from "./core-names.ts";
@@ -62,9 +62,11 @@ const row = (state: State, one: DecisionRow, i: number): DecisionView => {
 
 export function decisionsView(state: State, ticket: BoardTicket | null): DecisionsView | null {
   if (state.panel !== "decisions") return null;
-  const { runs, error } = state.decisions;
+  // Those of another ticket stay unread for a moment when it took this one's place by itself.
+  const of = ticket && idOf(ticket);
+  const { runs, error } = state.decisions.of === of ? state.decisions : NOT_READ;
   const title = ticket ? `#${ticket.number} decision log` : "Decision log";
-  const waiting = runs || error ? null : "Loading…";
+  const waiting = runs || error || !ticket ? null : "Loading…";
   return {
     ...{ title, waiting, error },
     runs: (runs ?? []).map(({ attempt, note, rows }) => ({

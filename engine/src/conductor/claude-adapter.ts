@@ -51,7 +51,8 @@ import {
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
 import { placePlaybooks, playbookSection } from "./playbooks.ts";
-import { pstackSteps, publicText } from "./pstack-steps.ts";
+import { pstackSteps } from "./pstack-steps.ts";
+import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
 import {
   type Fix,

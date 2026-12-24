@@ -2,6 +2,7 @@
 // other problems it spotted. Untrusted text that the user reads and that may become a public issue, so
 // plain, length capped, with no path of this Mac and nothing that looks like a secret.
 import { homedir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { BLOCK, plain } from "../review/plain.ts";
 import { noPaths } from "./review-words.ts";
 import { findSecret } from "./secrets.ts";
@@ -15,19 +16,30 @@ export interface Draft {
 /** The most of a run's list that is kept. */
 export const MOST_DRAFTS = 50;
 
+/** A pattern for `path` as text may have it: plain, in a file's URL, or escaped for a shell. */
+function anyForm(path: string): string {
+  const escaped = path.replace(/[^\p{L}\p{N}_/.,:@%+=-]/gu, "\\$&");
+  const forms = new Set([path, pathToFileURL(path).pathname, escaped]);
+  const patterns = [...forms].map((form) => form.replace(/[^\w/]/g, "\\$&"));
+  return `(?:file://)?(?:${patterns.join("|")})`;
+}
+
 /** `text` with `~` for the home folder, whose name can hold a space, where noPaths ends a path. */
 export function noHome(text: string): string {
   const home = homedir();
   if (home.length < 2) return text;
-  const here = new RegExp(`${home.replace(/[^\w/]/g, "\\$&")}(?![\\w-])`, "g");
-  return text.replace(here, "~");
+  return text.replace(new RegExp(`${anyForm(home)}(?![\\w-])`, "g"), "~");
 }
+
+/** `text` with the files of the run's `clone` named as in the repo. */
+export const inRepo = (text: string, clone: string) =>
+  text.replace(new RegExp(`${anyForm(clone)}/`, "g"), "");
 
 /** `text` for the user; `clone` is the run's folder, so a file in it keeps its path in the repo. */
 export function handedText(text: string, clone: string, max = BLOCK): string {
   const secret = findSecret(text);
   if (secret) return `(left out: it holds what looks like ${secret})`;
-  return noPaths(plain(noHome(text.replaceAll(`${clone}/`, "")), max, true)).trim();
+  return noPaths(plain(noHome(inRepo(text, clone)), max, true)).trim();
 }
 
 /** Why a ticket can't be done, as its worker says it; a fixed sentence when that holds no word. */
