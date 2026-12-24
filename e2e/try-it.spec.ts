@@ -81,7 +81,7 @@ for (const look of LOOKS) {
     // The picture that proves the other part is under it, and shows.
     const picture = s
       .by(IDS.doneResults, '[data-id="C2"]')
-      .locator("li", { hasText: "answer.png" });
+      .locator("li", { hasText: "answer.png: GitHub took this" });
     await expect(picture.locator("img")).toHaveJSProperty("naturalWidth", 240);
     await picture.scrollIntoViewIfNeeded();
     await fits(s, "try-it-picture");
