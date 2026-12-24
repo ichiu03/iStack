@@ -738,6 +738,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     proof: () => readProof(true),
     sync,
     paused: resumeReviews,
+    main: () => {},
     report: () => showPanel("report"),
     left: () => {},
     off: () => {},

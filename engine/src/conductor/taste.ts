@@ -87,10 +87,14 @@ const same = (question: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
-/** The questions behind what the ticket's pull request holds; one asked again counts as its later run has it. */
+/**
+ * The questions behind what the ticket's pull request holds; one asked again counts as its later run has it.
+ * Those on one whose merge was undone stand too: what does that work again was told to keep their answers.
+ */
 function tastesNow(store: TicketStore, key: TicketKey): Taste[] {
-  const pr = lastBuilt(store, key)?.pr;
-  const runs = store.attempts(key.repo, key.number).filter((run) => run.pr === pr);
+  const undone = store.undoneMerges(key).map(({ pr }) => pr);
+  const prs = [lastBuilt(store, key)?.pr, ...undone];
+  const runs = store.attempts(key.repo, key.number).filter(({ pr }) => pr && prs.includes(pr));
   const from = new Set(runs.map(({ attempt }) => attempt));
   const left = store.tastes(key.repo, key.number).filter(({ attempt }) => from.has(attempt));
   return [...new Map(left.map((one) => [same(one.question), one])).values()];

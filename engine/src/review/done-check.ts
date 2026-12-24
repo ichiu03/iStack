@@ -32,7 +32,7 @@ export const NO_VERDICT = "no review verdict yet";
  * labelled, and labelled at a commit protected changes have since moved past. engine/test keeps
  * them in step with the guard's own messages.
  */
-const NEEDS_LABEL = /(?:add the tests-approved label|add it again) to pass this check\.$/;
+export const NEEDS_LABEL = /(?:add the tests-approved label|add it again) to pass this check\.$/;
 
 /** The commands CI runs each kind of test file with; a test counts when that step passed. */
 const RUNNERS = [

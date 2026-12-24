@@ -40,6 +40,7 @@ import {
   type Known,
   labelPick,
   MERGE,
+  mainPick,
   pickOf,
   planWaits,
   resumePick,
@@ -81,6 +82,7 @@ import { type RoutingInput, routingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import { openStore, type TicketStore } from "./store.ts";
 import { isOpen, tasteView } from "./taste.ts";
+import { mainStands } from "./undo-words.ts";
 import { fixesAsked } from "./verdict.ts";
 
 export interface CatchUpDeps {
@@ -201,15 +203,26 @@ function proofOf(store: TicketStore, repo: string, pr: number | null, at: string
   return row.state === "merged" || soon ? row.proof : null;
 }
 
-/** The tickets merged in the period: by the engine, with what it went by, and by the user. */
+/** Whether a merge broke main and is being undone, or was: the report says so instead of calling it merged. */
+function broke(store: TicketStore, repo: string, pr: number | null): boolean {
+  const state = pr === null ? undefined : store.mainWatch(repo, pr)?.state;
+  return state === "broke" || state === "undone";
+}
+
+/**
+ * The tickets merged in the period: by the engine, with what it went by, and by the user. One whose
+ * merge broke main or was undone since isn't, nor twice when it was merged again.
+ */
 function shipped({ store, board, tickets, since, until }: Reading) {
   const merged: CatchUpMerged[] = [];
   const byUser: CatchUpShipped[] = [];
   const moves = store.moves(board.repo, since, until).filter((one) => one.state === "merged");
+  const last = new Map(moves.map(({ number, at }) => [number, at]));
   for (const { number, at } of moves) {
     const ticket = tickets.find((one) => one.number === number);
-    if (!ticket) continue;
+    if (ticket?.state !== "merged" || last.get(number) !== at) continue;
     const entry = { ...about(store, ticket), at };
+    if (broke(store, board.repo, entry.pr)) continue;
     const proof = proofOf(store, board.repo, entry.pr, at);
     if (proof) merged.push({ ...entry, risk: ticket.risk, ...proof });
     else byUser.push(entry);
@@ -770,14 +783,42 @@ type Now = Pick<CatchUp, "waiting" | "ready" | "stuck" | "sent_back" | "working"
 
 const NONE: Now = { waiting: [], ready: [], stuck: [], sent_back: [], working: [] };
 
+/** How things are with main, as the window says it; null while it is fine. */
+const mainNow = ({
+  store,
+  board,
+  until,
+  auto,
+}: Pick<Reading, "store" | "board" | "until" | "auto">) =>
+  mainStands(store, board.repo, new Date(until), auto.auto_merge === "on");
+
+/** What is wrong with main, when only the user can end it: under the ticket whose merge that is about. */
+function forMain(reading: Reading): CatchUpWaiting[] {
+  const { store, board } = reading;
+  const stand = mainNow(reading);
+  const ticket = stand?.yours && store.routedTicket(board.repo, stand.row.number);
+  if (!ticket) return [];
+  const { undo_pr } = stand.row;
+  const pr_link = `https://github.com/${board.repo}/pull/${undo_pr}`;
+  return [
+    {
+      ...{ ...about(store, ticket), ...(undo_pr !== null && { pr: undo_pr, pr_link }) },
+      ...{ for: "main", what: stand.says, todo: todoFor("main", ticket.github), goal: null },
+      ...{ recommended: mainPick(stand.broken), risk: ticket.risk, at: null, why: null },
+      ...{ said: null, reviewer_said: null, notes: [], not_merged: null },
+    },
+  ];
+}
+
 /**
  * What waits for the user, most urgent first, each with its pick, and the PRs that passed and iStack
  * merges. The one place that works it out: for a report and for the page (page.ts).
  */
 export function forYou(reading: Reading): Pick<Now, "waiting" | "ready"> {
   const all = reading.board.tickets.flatMap((ticket) => yours(reading, ticket) ?? []);
+  const main = forMain(reading);
   return {
-    waiting: byUrgency(all.filter((one) => "for" in one)),
+    waiting: byUrgency([...main, ...all.filter((one) => "for" in one)]),
     ready: all.filter((one) => "next" in one),
   };
 }
@@ -880,6 +921,8 @@ interface Period {
   first: boolean;
   /** Automatic reviews paused in it, and still are. */
   paused: boolean;
+  /** What is wrong with main, in a sentence or more; null while it is fine. */
+  main: string | null;
 }
 
 /** What waits, in counts: "3 wait for you (1 finished, 1 stopped, 1 for your yes)". */
@@ -887,6 +930,7 @@ function waitsWords(all: CatchUpWaiting[]): string[] {
   const of = (...kinds: CatchUpWaiting["for"][]) =>
     all.filter((one) => kinds.includes(one.for)).length;
   const kinds = [
+    ...count(of("main"), "about main", "about main"),
     ...count(of("resume", "clash", "limit"), "held up", "held up"),
     ...count(of("check", "label"), "finished", "finished"),
     ...count(of("stopped"), "stopped", "stopped"),
@@ -898,8 +942,11 @@ function waitsWords(all: CatchUpWaiting[]): string[] {
   );
 }
 
-/** The report's one line. */
-function summed(parts: Parts, usd: number, { empty, first, paused }: Period) {
+/** The report's one line, after what is wrong with main. */
+const summed = (parts: Parts, usd: number, period: Period) =>
+  [period.main, counted(parts, usd, period)].filter(Boolean).join(" ");
+
+function counted(parts: Parts, usd: number, { empty, first, paused }: Period) {
   const waits = waitsWords(parts.waiting);
   const going = count(parts.working.length, "in progress", "in progress");
   if (empty) {
@@ -985,21 +1032,23 @@ function spentSince(
 /**
  * Where the board has each ticket that hasn't shipped, why the engine hasn't merged it, and whether it is
  * held up: what may change with no ticket moving, such as a PR that becomes finished or gains conflicts.
+ * And how main is.
  */
-const stands = ({ tickets }: BoardTickets): string =>
-  JSON.stringify(
-    tickets
-      .filter(({ state }) => state !== "merged")
-      .map((ticket) => {
-        const { number, category, run } = ticket;
-        return [number, category, run?.merge_wait ?? null, ...(heldUp(ticket) ? ["held up"] : [])];
-      }),
-  );
+function stands({ store, board, until }: Lately & { board: BoardTickets }): string {
+  const main = mainStands(store, board.repo, new Date(until), true)?.says;
+  const tickets = board.tickets
+    .filter(({ state }) => state !== "merged")
+    .map((ticket) => {
+      const { number, category, run } = ticket;
+      return [number, category, run?.merge_wait ?? null, ...(heldUp(ticket) ? ["held up"] : [])];
+    });
+  return JSON.stringify(main ? [...tickets, main] : tickets);
+}
 
 /** What a report has the user do, and iStack merge, to compare two by. */
 const asks = ({ waiting, ready }: CatchUp): string =>
   JSON.stringify([
-    waiting.map((one) => [one.number, one.for, one.recommended]),
+    waiting.map((one) => [one.number, one.for, one.what, one.recommended]),
     ready.map(({ number }) => number),
   ]);
 
@@ -1036,7 +1085,7 @@ export async function readAll(
   const now = deps.now();
   const until = now.toISOString();
   const board = await readBoard(store, repo, input, registryFile, now);
-  const auto = await autoMergeSetting(store, repo, deps);
+  const auto = await autoMergeSetting(store, repo, deps, now);
   const limits = await startLimits(deps).catch(() => null);
   const words = await readWords(store, ours());
   return {
@@ -1072,13 +1121,15 @@ export async function makeCatchUp(
   const { board, auto, limits, until } = reading;
   deps.seen?.keep(board.tickets, live, deps.now());
   const parts: Parts = { ...standing(reading), ...shipped(reading) };
-  const basis: Basis = { payers: store.payers(repo), stood: stands(board) };
+  const basis: Basis = { payers: store.payers(repo), stood: stands(reading) };
   const spent = spentSince(basis.payers, costs, last);
-  const empty = quiet(reading, last) && !newlyTheirs(parts, last);
-  const paused = pausedSince(reading, since);
+  const stand = mainNow(reading);
+  // A broken main is news for as long as it is.
+  const empty = quiet(reading, last) && !newlyTheirs(parts, last) && !stand?.broken;
+  const period = { empty, first: since === null, paused: pausedSince(reading, since) };
   const made: CatchUp = scrubbed({
     ...{ id: randomUUID(), reason, since, made_at: until, seen: false, empty },
-    summary: summed(parts, spent.usd, { empty, first: since === null, paused }),
+    summary: summed(parts, spent.usd, { ...period, main: stand?.says ?? null }),
     ...parts,
     spent: {
       ...spent,
@@ -1101,7 +1152,7 @@ export async function makeCatchUp(
 
 /** Whether the store has more to tell than the report `last` did. */
 const movedOn = (now: Lately & { board: BoardTickets }, last: Made | undefined): boolean =>
-  !quiet(now, last) || last?.basis?.stood !== stands(now.board);
+  !quiet(now, last) || last?.basis?.stood !== stands(now);
 
 /** Where a report comes from: what the engine's Runner has, and the repo. */
 export interface CatchUpSource {
