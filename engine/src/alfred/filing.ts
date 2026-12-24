@@ -65,21 +65,20 @@ export async function runScript(
   const drafts = join(dir, "drafts");
   await mkdir(drafts, { recursive: true, mode: 0o700 });
   const write = (name: string, text: string) => writeFile(join(dir, name), text, { mode: 0o600 });
-  for (const [index, { title }] of request.drafts.entries()) {
-    const text = `---\ntitle: ${title}\n---\n${filedBody(request, index)}\n`;
+  for (const [index, { title, type = request.base?.labels.type }] of request.drafts.entries()) {
+    const front = `title: ${title}${type ? `\ntype: ${type}` : ""}`;
+    const text = `---\n${front}\n---\n${filedBody(request, index)}\n`;
     await write(`drafts/${place(index)}-ticket.md`, text);
   }
   const filed = Object.entries(file?.filed ?? {}).map(([at, number]) => `${at} ${number}\n`);
   await write("drafts/filed.txt", filed.join(""));
-  // Never the repo the script stands in, as it would look for by itself: here there is none.
-  if (request.risk !== null) await write("risk.yaml", request.risk);
   await runGroup({
     ...{ command: "bash", cwd: dir, stdin: "", signal, started },
     args: [await placeScript(rules, join(dir, "rules")), drafts, ...(file ? ["--file"] : [])],
     env: {
       ...env,
       ...{ PATH: ghPath(env.PATH), GH_REPO: request.repo, GH_PROMPT_DISABLED: "1" },
-      ...{ ISTACK_RISK_FILE: join(dir, "risk.yaml"), TMPDIR: dir },
+      TMPDIR: dir,
     },
   });
 }
@@ -100,6 +99,10 @@ function labelOf(body: string, name: string): string | null {
   return first?.split(/\s+/)[0]?.replace(/[^A-Za-z0-9_-]+$/, "") || null;
 }
 
+/** The label a draft asks for: its type is beside its text, but for one in the format before this. */
+const asked = ({ type, body }: Draft, prefix: keyof Labels, name: string) =>
+  (prefix === "type" && type) || labelOf(body, name);
+
 /** The labels of an issue that say something else than its text: someone set them on GitHub. */
 export const labelsApart = ({ body, labels }: Base): string[] =>
   LABELS.filter(([prefix, name]) => {
@@ -114,7 +117,7 @@ export const labelsApart = ({ body, labels }: Base): string[] =>
 function labelsAfter(draft: Draft, { body, labels }: Base): Labels {
   const after = { ...labels };
   for (const [prefix, name] of LABELS) {
-    const said = labelOf(draft.body, name);
+    const said = asked(draft, prefix, name);
     if (said && (said !== labelOf(body, name) || !labels[prefix])) after[prefix] = said;
   }
   return after;

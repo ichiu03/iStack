@@ -169,9 +169,9 @@ process calls the engine.
   (`GET`/`PUT /settings`), `engine/src/settings.ts`. Same file and `voice=on|off` line as Alfred's
   `voice-mode.sh`: `~/.istack/settings`, or `ISTACK_SETTINGS`; `engine/test/alfred-interop.test.ts`
   keeps the two in step, and `engine/test/settings-lock-mkdir.test.ts` checks their shared lock.
-- Agent switches and default effort: `app/static/index.html`, `app/src/renderer.ts`,
-  `engine/src/server.ts` (`GET /settings/agents`, `PUT /settings/agents/<name>`,
-  `GET`/`PUT /settings/effort`), `engine/src/settings.ts`, `engine/src/registry.ts`, and
+- Agent switches: `app/static/index.html`, `app/src/renderer.ts`,
+  `engine/src/server.ts` (`GET /settings/agents`, `PUT /settings/agents/<name>`),
+  `engine/src/settings.ts`, `engine/src/registry.ts`, and
   conductor routing (`engine/src/conductor/route.ts`), which obeys them.
 - Ledger panel: `app/src/renderer.ts`, `engine/src/server.ts` (`GET /ledger/report?window=`),
   serving `buildReport` from `engine/src/ledger/report.ts`, the code behind `pnpm ledger report`.
@@ -289,8 +289,12 @@ process calls the engine.
 - Benchmark runs (both arms on the golden set): `engine/src/bench/`, see "Benchmark runs" below.
 - Benchmark scoring and blinded review timer: `engine/src/bench/`, see "Benchmark results" below.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
-  `.claude/skills/alfred/ticket-schema.md` (same sections). Labels: `type:`, `risk:`,
-  `complexity:`, `size:` (derived from those sections by `file-drafts.sh`) and `status:triage`.
+  `.claude/skills/alfred/ticket-schema.md` (same sections; the engine finds Goal, Why, Done criteria and
+  the label sections by name). Labels: `risk:`, `complexity:`, `size:` (derived from those sections by
+  `file-drafts.sh`), `type:` and `status:triage`. Tickets from before 2026-12-24 have more sections,
+  which still work. A ticket that can't be undone has a line `**Door:** one-way: <what>` under Risk
+  reason, and no other ticket has it. The type is only a label, from the draft's front matter; a
+  `type:research` ticket's done criteria name the report that is its result.
 - CI proof comment (Layer 5): when CI finishes on a PR, `.github/workflows/proof.yml` runs
   `ci/post-proof.ts`, which posts one comment on the PR, starting with the marker
   `<!-- istack:ci-proof -->`, and on every later run updates that comment instead of adding one.
@@ -608,11 +612,9 @@ process calls the engine.
 
 ## Settings file
 `~/.istack/settings`, or `ISTACK_SETTINGS`: one `key=value` per line, shared with Alfred's
-`voice-mode.sh`. Every writer replaces only its own key's line and keeps the rest.
+`voice-mode.sh`. Every writer replaces only its own key's line and keeps the rest,
+even a line nothing reads now, like the `effort=` an older version saved.
 - `voice=on|off`: Alfred's voice mode. Missing or other values read as unset.
-- `effort=low|medium|high`: the usual effort, never higher. Missing or other values read as
-  medium. The engine refuses to write anything else (400). Routing doesn't read it: a ticket's
-  complexity sets its effort.
 - `look=arcade|kitchen|midnight`: how the one-page window looks. Missing or other values read as
   midnight; the engine refuses to write anything else (400).
 - `auto_merge=on|off`: whether the engine merges by itself. Only a valid `on` turns it on; the
@@ -753,7 +755,7 @@ process calls the engine.
   - Claude does every ticket for now (the user, 2026-12-23): the repo's one rule sends any ticket
     to `claude-code`. Codex and Devin stay registered but off, and get no work.
   - Effort (`effortFor`): the ticket's complexity, low, medium or high; medium with no
-    `complexity:` label. Risk, type, size and the settings' `effort=` don't change it; the user can,
+    `complexity:` label. Risk, type and size don't change it; the user can,
     at approval. A ticket coming back after a run never gets less than that run used (`last`), so a
     raise by the user holds, and gets one step more, up to high, after a counted failure (see
     "Runs", End) or a `fix` verdict (`harder`).
@@ -1493,10 +1495,17 @@ process calls the engine.
 ## Alfred
 - In a terminal he is the `/alfred` skill; in the app, `Alfred` (`engine/src/alfred/alfred.ts`), by
   the same files in `.claude/skills/alfred/`. `prompt.ts` holds only what differs in the app.
-- Both reframe every request, then grill one question at a time until no decision is open
-  (`SKILL.md`, adapted from two MIT skills credited there). In the app the reframe opens the first
-  question's text, so it shares that text's cap (`CAPS.question`). A change to drafts or to a filed
-  ticket gets no reframe, only the questions it opens.
+- Both let the user finish, reframe each job, then grill until none of the user's choices is open: one
+  question at a time in voice mode, a checklist when they type (`SKILL.md`, adapted from two MIT skills
+  credited there). Five kinds of job skip the grilling, never the user's go. In the app a checklist is
+  one question's text, with choices that answer all of it. The reframe opens the first question's text,
+  so it shares that text's cap (`CAPS.question`). A change to drafts or to a filed ticket gets no
+  reframe, only the questions it opens.
+- In a terminal, unfinished drafts and their open questions (`open.md`) wait in `.alfred/drafts/`, and the
+  next session opens by reading them. In the app the request itself waits in the store.
+- Each ticket takes its own yes. In a terminal `file-drafts.sh --file --only <NN>` files the one that has
+  it. In the window File it counts a yes per draft (`yesFor` in `alfred-view.ts`) and only the last one
+  sends `POST /alfred/file`, so until then any draft can still be changed, which starts the count again.
 - One request at a time per repo: `thinking` to `asking` or `drafted`, to `filing`, to `filed`, or
   `cancelled` or `failed`. Each write is one store transaction that gives the request a new piece of
   work (`work`, an id) and answers at once; the work changes the request only while it still has that
@@ -1538,8 +1547,14 @@ process calls the engine.
   cap is refused (409). He has no ledger row.
 - His answer: schema, then `readAnswer` (one question or drafts; choices by voice mode; plain text
   with no invisible characters and none of this Mac's paths; the secret scan; the sections the window
-  shows), then a dry run of `file-drafts.sh`, which checks labels, sections and `.istack/risk.yaml`'s
-  path rules (as in the copy). A failure goes back to him once.
+  shows), then a dry run of `file-drafts.sh`, which checks labels and sections. A failure goes back to
+  him once. Risk is only what the ticket states: tickets list no files, so the script says it is checked
+  against the files the finished change touches.
+- One fresh reader (`reader.ts`) reads a request's first drafts: a claude of its own, run as he is, that
+  gets only the drafts, the repo and `readiness-checklist.md`, for at most 3 minutes and $0.75 of what the
+  request has left. What it finds goes back to him once: he puts it right, or asks the user while the
+  drafts wait in the row. Drafts are never lost to it: when it can't run, or he can't answer it, the user
+  gets them as he wrote them, and his words say so. Later changes aren't read again.
 - Filing (`filing.ts`) runs only from `POST /alfred/file`, for the version (a hash of the drafts) the
   user saw. New tickets go through `file-drafts.sh`, copied to a private temp folder: `GH_REPO` names
   the repo and `filed.txt` what is filed already. Each body ends with an HTML comment naming the
@@ -1551,7 +1566,7 @@ process calls the engine.
   can't fail its checks. To link `#T<NN>` references it reads the issue's text just before writing it.
 - A change to a `needs_user` ticket is written by `gh issue edit` (title, body, labels) only while the
   issue's title, body and `type:`, `risk:`, `size:` and `complexity:` labels are what he read. A label
-  changes only when the draft changes its section, or it is missing, so one the user set by hand
+  changes only when the draft changes its section or its type, or it is missing, so one the user set by hand
   stays; he is told when a label and the text differ. GitHub has no conditional edit, so an edit in the second
   between that check and the write is kept only in the issue's history on GitHub. Then the ticket is
   requeued.

@@ -1,12 +1,11 @@
 # Settings and looks
 
-One panel sets how iStack looks and works: three looks, voice mode, which agents take work, the usual
-effort and the agents' names. Every change is saved at once and is still there after a restart.
+One panel sets how iStack looks and works: three looks, voice mode, which agents take work, and
+the agents' names. Every change is saved at once and is still there after a restart.
 
 ## Sub-features
 - `look` changes the whole window at once and keeps the open ticket.
 - `switches` turns voice mode, merging by itself and each agent on or off.
-- `effort` sets the usual effort.
 - `names` adds and removes agents' names, and puts the first ones back.
 - `sync` asks GitHub for tickets now.
 
@@ -23,7 +22,6 @@ Preconditions:
   `kitchen`. `settings` says `look=kitchen`.
 - **A switch.** `click settings-toggle:voice`, `attr settings-toggle:voice aria-checked true`. `settings`
   says `voice=on`.
-- **Effort.** `click settings-effort:high`, `attr settings-effort:high aria-pressed true`.
 - **A name.** `type settings-name-input "Zelda"`, `press Enter`, `see settings-name:Zelda`. Then
   `click settings-name-remove:Zelda`, `gone settings-name:Zelda`.
 - **A bad name.** `long settings-name-input 300`, `press Enter`, `see settings-names-error`. It says how

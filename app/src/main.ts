@@ -10,7 +10,6 @@ import {
   buildId,
   type CatchUp,
   type CatchUpAnswer,
-  type Effort,
   engineLogPath,
   enginePort,
   type Look,
@@ -90,8 +89,6 @@ handle("agents:get", async () => named(await engine.getAgents(await url())));
 handle("agents:set", async (name: string, enabled: boolean) =>
   named(await engine.putAgent(await url(), name, enabled)),
 );
-handle("effort:get", async () => engine.getEffort(await url()));
-handle("effort:set", async (effort: Effort) => engine.putEffort(await url(), effort));
 handle("look:get", async () => engine.getLook(await url()));
 handle("look:set", async (look: Look) => engine.putLook(await url(), look));
 handle("names:get", async () => engine.getNames(await url()));

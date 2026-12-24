@@ -1,6 +1,6 @@
 // Alfred's half of the window against a fake Alfred: what the bar and panel show in each phase,
 // what each press sends, and the races (late answers, double presses, a failure part-way).
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AlfredState } from "../../engine/src/api.ts";
 import { draft, FakeAlfred, Refused, type Reply } from "../../test-support/alfred-bridge-fake.ts";
 import { type AlfredBridge, type AlfredPart, alfredPart } from "../src/window/alfred.ts";
@@ -47,6 +47,18 @@ const say = (text: string) => press({ do: "type", text }, { do: "send" });
 async function step() {
   await fake.step();
   await part.poll();
+}
+
+/** Time passes after a press, so the next one is no longer a double press. */
+const later = () => vi.setSystemTime(Date.now() + 1_000);
+afterEach(() => void vi.useRealTimers());
+
+/** The user's yes to each draft on screen, one press each, the last of which files them. */
+async function yesToEach() {
+  for (const _ of fake.state.drafts) {
+    later();
+    await press({ do: "file" });
+  }
 }
 
 /** Drafts on screen, asked for in one clear sentence. */
@@ -273,10 +285,9 @@ test("once drafted, sending asks for a change to the drafts", async () => {
 
 test("C10: File it sends the drafts the user saw, once for a double press", async () => {
   await drafted(draft("One"), draft("Two"));
-  expect(shown.alfred.fileLabel).toBe("File all 2");
   const { request, version } = fake.state;
-  await press({ do: "file" }, { do: "file" });
-  await press({ do: "file" }); // while it files
+  await yesToEach();
+  await press({ do: "file" }, { do: "file" }); // while it files
   expect(fake.sent("alfredFile")).toEqual([{ request, version }]);
   expect(shown.alfred).toMatchObject({ phase: "filing", canFile: false, canCancel: false });
   expect(shown.bar.busy).toBe(true);
@@ -284,6 +295,50 @@ test("C10: File it sends the drafts the user saw, once for a double press", asyn
   expect(shown.alfred).toMatchObject({ phase: "filed", status: "2 tickets filed: #14, #15" });
   await press({ do: "file" });
   expect(fake.sent("alfredFile")).toHaveLength(1);
+});
+
+test("each of several drafts takes its own yes, and one yes never files them all", async () => {
+  await drafted(draft("One"), draft("Two"), draft("Three"));
+  expect(shown.alfred).toMatchObject({
+    ...{ fileLabel: "Yes to 1 of 3", status: "Ticket 1 of 3: One.", canFile: true },
+  });
+  await press({ do: "file" }, { do: "file" }); // a double press is one yes
+  expect(shown.alfred).toMatchObject({
+    // It stays, as Cancel would take its place under the pointer.
+    ...{ fileLabel: "Yes to 2 of 3", phase: "drafted", canFile: true, yesFor: 1 },
+    status: "Nothing is filed yet. Ticket 2 of 3: Two.",
+  });
+  later();
+  await press({ do: "file" });
+  expect(shown.alfred.fileLabel).toBe("Yes to 3 of 3");
+  await press({ do: "file" }); // too soon after the last one
+  expect(fake.sent("alfredFile")).toEqual([]);
+  later();
+  await press({ do: "file" });
+  expect(fake.sent("alfredFile")).toHaveLength(1);
+});
+
+test("a change to the drafts drops the yeses given to them before", async () => {
+  await drafted(draft("One"), draft("Two"));
+  await press({ do: "file" });
+  expect(shown.alfred.fileLabel).toBe("Yes to 2 of 2");
+  fake.replies = [{ drafts: [draft("One"), draft("Another")] }];
+  await say("Not Two: Another");
+  await step();
+  expect(shown.alfred).toMatchObject({ fileLabel: "Yes to 1 of 2", status: "Ticket 1 of 2: One." });
+  expect(fake.sent("alfredFile")).toEqual([]);
+});
+
+test("a yes to several drafts that were replaced before they were drawn doesn't count", async () => {
+  await drafted(draft("One"), draft("Two"));
+  const slowCore = await openSlow();
+  slowCore.view();
+  fake.state = { ...fake.state, version: "v9", drafts: [draft("Another"), draft("Two")] };
+  await slowCore.poll();
+  slowCore.handle({ do: "file" });
+  await settle();
+  expect(slowCore.view().alfred.fileLabel).toBe("Yes to 1 of 2");
+  expect(fake.sent("alfredFile")).toEqual([]);
 });
 
 test("C10: nothing is filed when the drafts changed since: it says so and shows them", async () => {
@@ -328,7 +383,7 @@ test("C10: a version read but not drawn yet is not the one filed", async () => {
 test("C10, C11: after a failure part-way it says which were filed, and files the rest", async () => {
   await drafted(draft("One"), draft("Two"), draft("Three"));
   fake.refuse.add("Two");
-  await press({ do: "file" });
+  await yesToEach();
   await step();
   expect(shown.alfred).toMatchObject({
     ...{ phase: "drafted", error: 'GitHub refused "Two"', canFile: true },

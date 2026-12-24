@@ -477,3 +477,14 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - 2026-12-23: You approved GitHub's machines, the vision edits and the risk rules, and saved the Claude token
   in the `istack-agents` environment, limited to `main` (checked through GitHub's API). Items 1, 2, 3, 5 and 6
   of "Only you can do these" are done. Nothing uses the token until the cloud job's security review passes.
+- 2026-12-24: In `build/pstack` so far: playbooks (#118: 3.1 to 3.3), real risk (#120: 1.3), unproven can't merge
+  (#121: 1.1, 1.6), Alfred and the short ticket (#123: 4.1 to 4.3), waiting tickets (#125: 5.3), Claude for every
+  ticket (#126: 2.6), and the unused "Usual effort" setting removed (#129, decided without you). Draft #130 tests
+  them together.
+- 2026-12-24: Started: a ticket names the tests it may change (half of 8.7), the comment step and decision log
+  (3.4, 8.5), the call's drafts on screen (4.5) and tick-all checklists (4.6).
+- 2026-12-24: Known gap from #121: when only the final done check finds something unproven, the PR doesn't merge
+  and the reason is kept, but the ticket stays under Working. To fix once 5.1 and 5.2 are in, as they change the
+  same files.
+- 2026-12-24: The test locks (#119) hold against every trick from two rounds of attack. A third round closes
+  added config files that switch checks off, and stops failing honest PRs that only add tests.

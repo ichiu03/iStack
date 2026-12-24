@@ -12,7 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { tempSettingsFile } from "../../test-support/helpers.ts";
-import { withLock, writeEffort } from "../src/settings.ts";
+import { withLock, writeLook } from "../src/settings.ts";
 
 const script = resolve(import.meta.dirname, "../../.claude/skills/alfred/voice-mode.sh");
 const which = (name: string) =>
@@ -69,7 +69,7 @@ it(
   async () => {
     const file = await tempSettingsFile();
     const bin = await fakeBin();
-    await writeEffort(file, "high");
+    await writeLook(file, "arcade");
     let alfred: Promise<unknown> = Promise.resolve();
     let duringLock = "";
     await withLock(file, async () => {
@@ -82,8 +82,8 @@ it(
       duringLock = await readFile(file, "utf8");
     });
     await alfred;
-    expect(duringLock).toBe("effort=high\n"); // nothing written while the engine held the lock
-    expect(await readFile(file, "utf8")).toBe("effort=high\nvoice=on\n");
+    expect(duringLock).toBe("look=arcade\n"); // nothing written while the engine held the lock
+    expect(await readFile(file, "utf8")).toBe("look=arcade\nvoice=on\n");
   },
   timeout,
 );
@@ -117,7 +117,7 @@ it(
     const alfred = voiceMode(file, bin, "on", { PAUSE_IN_LOCK: "1" });
     await until(() => exists(join(bin, "locked")));
     let engineDone = false;
-    const engine = writeEffort(file, "high").then(() => {
+    const engine = writeLook(file, "arcade").then(() => {
       engineDone = true;
     });
     // No event marks the engine waiting, so this gives a broken lock time to show itself; the
@@ -127,7 +127,7 @@ it(
     await writeFile(join(bin, "go"), "");
     await Promise.all([alfred, engine]);
     expect(beforeGo).toEqual({ engineDone: false, written: false });
-    expect(await readFile(file, "utf8")).toBe("voice=on\neffort=high\n");
+    expect(await readFile(file, "utf8")).toBe("voice=on\nlook=arcade\n");
   },
   timeout,
 );

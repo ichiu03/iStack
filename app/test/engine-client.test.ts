@@ -13,13 +13,11 @@ import {
   getAgents,
   getAutoMerge,
   getCatchUp,
-  getEffort,
   getResults,
   getSettings,
   makeCatchUp,
   putAgent,
   putAutoMerge,
-  putEffort,
   putVoice,
   seenCatchUp,
 } from "../src/engine-client.ts";
@@ -200,7 +198,7 @@ describe("control and ledger calls", () => {
     return `http://127.0.0.1:${port}`;
   }
 
-  it("reads and saves agent switches and the default effort through the engine", async () => {
+  it("reads and saves agent switches through the engine", async () => {
     const url = await engineUrl();
     const devinOff = { name: "devin", enabled: false };
     expect((await getAgents(url)).agents).toContainEqual(devinOff);
@@ -208,9 +206,9 @@ describe("control and ledger calls", () => {
       name: "codex",
       enabled: false,
     });
-    expect(await getEffort(url)).toEqual({ effort: "medium" });
-    expect(await putEffort(url, "low")).toEqual({ effort: "low" });
-    await expect(putEffort(url, "max" as "low")).rejects.toThrow(/Engine answered 400/);
+    await expect(putAgent(url, "codex", "off" as unknown as boolean)).rejects.toThrow(
+      /Engine answered 400/,
+    );
   });
 
   it("turns merging by itself on and off, and says why it is held back", async () => {
