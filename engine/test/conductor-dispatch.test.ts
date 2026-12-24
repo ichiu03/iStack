@@ -853,6 +853,7 @@ describe("the worker's sandbox", () => {
         blockWritesOutsideWorkingDirectories: true,
         disableBypassPermissionsMode: "disable",
       },
+      disableAllHooks: true, // a plugin's would run outside the sandbox
       disableAutoMode: "disable",
       attribution: { commit: "", pr: "" },
     });
