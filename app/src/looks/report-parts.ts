@@ -1,5 +1,6 @@
-// "What you missed": the parts every look shares. Each look frames and colours them its own way; its
-// CSS styles the `report-` classes here. All the report's text is a child, so it is only ever text.
+// "What you missed", and the results' line on what the user approved: the parts every look shares. Each look
+// frames and colours them its own way; its CSS styles the `report-` classes here. All the report's text is a
+// child, so it is only ever text.
 import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
@@ -9,6 +10,7 @@ import {
   type ReportPanelView,
   type ReportProof,
   type ReportView,
+  type ResultsView,
   type View,
 } from "../window/view.ts";
 
@@ -157,3 +159,7 @@ const drawProof = ({ done, review, notes }: ReportProof, id: string): VNode =>
     h("p", { class: "report-why" }, h("b", null, "Review: "), review[0]),
     lines([...review.slice(1), ...notes]),
   );
+
+/** Among the results: how long the user looks before a yes, and which of those went wrong later. */
+export const approvalsLine = ({ approvals }: ResultsView, name: string): Child =>
+  approvals && h("p", { key: "approvals", class: name, "data-testid": IDS.approvals }, approvals);

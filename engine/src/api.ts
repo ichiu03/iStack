@@ -196,6 +196,40 @@ export interface Results {
   current: ResultNumbers;
   /** The window of the same length before it; null for `all`. */
   previous: ResultNumbers | null;
+  /** What the user approved in the window; left out while they approved nothing in it. */
+  approvals?: Approvals;
+}
+
+/** The changes the user approved: how long they looked first, and which went wrong later. */
+export interface Approvals {
+  approved: number;
+  /** How many of them they looked at in the window, and the mean minutes of those; null for none. */
+  looked: number;
+  minutes: number | null;
+  /** Those undone or fixed within 30 days, first approved first. */
+  wrong: ApprovedWrong[];
+  /** The code's history couldn't be read: only what the ticket store and the ledger know is in `wrong`. */
+  no_history?: true;
+}
+
+/** A change the user approved that was undone or fixed later (docs/architecture.md says what counts). */
+export interface ApprovedWrong {
+  /** The ticket's number. */
+  number: number;
+  how: "undone" | "fixed";
+  /** The ticket or pull request that did it; null when none is known. */
+  by: number | null;
+}
+
+/** One visit of the user's to a ticket's page while it waits for their yes, as long as it is by now. */
+export interface LookedAt {
+  /** Names the visit: a name never used before. */
+  visit: string;
+  /** The pull request the page showed. */
+  pr: number;
+  /** What the page waited for: their merge, or their label. */
+  waits: "check" | "label";
+  ms: number;
 }
 
 /**
@@ -1237,6 +1271,8 @@ export interface CatchUpWaiting extends CatchUpTicket {
   notes: string[];
   /** For `check` and `label`: why the engine hasn't merged it; else null. */
   not_merged: string | null;
+  /** For `check` and `label`: what makes merging it risky, a sentence each; empty when nothing does. */
+  risky?: string[];
 }
 
 /** A PR that passed everything, which iStack merges by itself: to try, with nothing to decide. */
@@ -1629,7 +1665,8 @@ export interface RoughView {
  *   or Alfred. An empty list puts the starting names back
  * - GET `${ledgerReport}?window=7d|30d|all`: LedgerReport; 500 with the reader's error, naming
  *   the line, when the ledger can't be read
- * - GET `${ledgerResults}?window=7d|30d|all`: Results, the same ledger's; errors as ledgerReport's
+ * - GET `${ledgerResults}?window=7d|30d|all`: Results, the same ledger's, with what became of the
+ *   changes the user approved; errors as ledgerReport's
  * - POST conductorSync {}: SyncResult. Pulls open `status:triage` issues through `gh` into the
  *   ticket store; 500 saying in plain words why gh failed (gh-words.ts), leaving the store unchanged
  * - POST conductorRoute {}: RouteResult. Routes the repo's `new` tickets whose issue is open, by
@@ -1680,6 +1717,9 @@ export interface RoughView {
  *     pushed, no failure counted, and nothing starts it again but another approval. A second one waits
  *     for the same end. A run already handing in its work ends as it would have. 409 when no run is
  *     going, or another engine has it
+ *   - POST conductorLooked {repo, number, ...LookedAt}: how long the user's visit to a finished ticket's
+ *     page is by now; told again as it goes on, and the longest it was told counts. 400 unless `pr` is
+ *     one of the ticket's
  *   - POST conductorReviewAgain {repo, number}: a `needs_user` ticket back to `in_review`, its
  *     earlier reviews no longer counted; 409 unless its PR is open and reviews are on
  * - POST conductorResumeReviews {}: ReviewsState. Ends a pause of automatic reviews
@@ -1764,6 +1804,7 @@ export const ROUTES = {
   conductorUnapprove: "/conductor/unapprove",
   conductorDispatch: "/conductor/dispatch",
   conductorStop: "/conductor/stop",
+  conductorLooked: "/conductor/looked",
   conductorRuns: "/conductor/runs",
   evidence: "/evidence",
   tryStart: "/try/start",

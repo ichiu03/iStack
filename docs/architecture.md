@@ -79,7 +79,10 @@ process calls the engine.
   of it), `plan.ts`, `plan-rows.ts` and `brief-plan.ts` (a high-risk ticket's plan: its rules, its table
   and its brief), `taste.ts` and `taste-rows.ts` (questions of taste), `agent-words.ts` (what an agent
   wrote, as the user may read it), `planted.ts` (`Plants`: the final check tested with a change that is
-  wrong on purpose), `planted-rows.ts` (its `planted_checks` table), `cli.ts` (`pnpm conductor
+  wrong on purpose), `planted-rows.ts` (its `planted_checks` table), `look-rows.ts` (how long the user
+  looked at a finished ticket: the `looks` table), `review-minutes.ts` (`ReviewMinutes`: puts that in the
+  ledger), `approvals.ts` (which of the changes they approved went wrong later), `history.ts` (whose
+  lines each commit changed), `risky.ts` (what makes a merge risky, in words), `cli.ts` (`pnpm conductor
   sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
   brief and the reviewer's system prompt carry, as neither has the `Skill` tool.
@@ -309,6 +312,8 @@ process calls the engine.
   - A ticket that is ready or shipped also has "See it for yourself" (`core-see.ts`, drawn for every
     look by `looks/see-parts.ts`) and, under each done item, how it was checked and what came out:
     "Trying a pull request" below.
+  - A finished ticket that waits for a yes is read from top to bottom, in one order in every look, and its
+    page is timed: "Review time and approvals" below.
   - The look: `GET`/`PUT /settings/look`.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
@@ -890,7 +895,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
     `output`, `cache_read`, `cache_write_5m`, `cache_write_1h`), `usd`, `started_at`, `ended_at`,
     `wall_clock_s`, `outcome` (`merged`, `closed`, `open`, `reverted`, or `failed` for a run
     with no PR), `review_minutes` (or
-    null), `sessions` (transcript session ids).
+    null; "Review time and approvals" below), `sessions` (transcript session ids).
   - `outcome`: `recorded_at`, `pr`, `outcome`. A later fact, such as a revert.
 - Folding: the latest attempt line per PR, with its outcome set by the latest line about that PR.
   Rows with no PR are never merged: each is its own attempt.
@@ -2528,6 +2533,52 @@ Tickets forming, from your calls and your agents. A look only places and draws t
   in `core-focus.ts`; it stays as it is while the user is in it).
 - **Large text.** The looks are laid out for 1100 by 720, in `var(--vh)` and `var(--vw)`, never `vh` and
   `vw`. With the text zoomed fewer pixels than that fit, and the page scrolls (`base.css`).
+
+## Review time and approvals
+What the user reads before their yes, how long they look at it, and what became of what they approved. It
+measures iStack, not them, so no page shows the time while it is read.
+
+- **One read.** A finished ticket that waits for the user, or for iStack to merge it, has its page in this
+  order in every look (`readingOrder`, `looks/review-parts.ts`): why it needs the user (`because`: what the
+  done check flags and why iStack didn't merge it), in sight without a scroll, what was done, how to try it, the
+  definition of done with how iStack checked each line, what a group of fresh agents came to (`checkers`), the
+  risky parts, then the rest, with the advice and the buttons under it all and never scrolled away. A part's
+  key in `FIRST` there puts it among the first in every look. Any other ticket keeps its own order
+  (`TicketView.review` is null).
+- **The risky parts** are the rest, and don't repeat that: what can't be undone, the risk (`risky` on a
+  waiting entry, `conductor/risky.ts`), the existing tests its ticket says it changes, and what the
+  test-change guard asks about, line by line ("Changed tests and checks" above). While GitHub hasn't been
+  read, it says that there may be more.
+- **The timer** (`core-looking.ts`). A visit starts when the page comes up with the window in front
+  (`app/src/present.ts`: focused, shown, screen not locked) and no panel over it. It counts up to the user's last
+  touch of the window: a pointer that moves, a scroll, a key, a press. More than two minutes without one, or a
+  computer that slept, doesn't count. Leaving ends the visit; coming back is another.
+- The window tells the engine each second how long the visit is by now (`POST conductorLooked`), and the
+  store keeps the longest it was told (`looks`), so a retry or a restart changes nothing. Up to a second is
+  lost when the app is killed.
+- Once the user has answered (the PR merged, was closed, or gave way to another), `ReviewMinutes` adds the
+  PR's visits up and writes its attempt's line once more, with `review_minutes`. Minutes that are there stay:
+  `pnpm ledger record --review-minutes` wins.
+- **Approved** is a ticket that merged on the user's word: iStack made no merge of it, or made it after they
+  looked at a page that waited for their label. It goes by ticket: every visit since the ticket's last yes
+  counts, on whichever PR.
+- **Undone**: the ledger or the watch of main says so, or a commit titled Revert names it, its commit or
+  changed its lines.
+- **Fixed**, within 30 days: a new ticket names it or its PR, or a fix does or changed its lines. A fix is a
+  `bugfix` ticket's PR, or a commit whose title starts with "fix", "hotfix" or "revert". Any later change to
+  the same lines would be too much: in this repo, that is 59 of 74 merged PRs, as later work builds on
+  earlier.
+- `history.ts` reads the default branch from the engine's mirror (`git log -p` along the first parents) and
+  keeps who last wrote each line. It never fetches. Without it, the count is of what the store and the
+  ledger know, and the results say so.
+- The results have both numbers in one line, for the window of time asked for (`Results.approvals`), in place
+  of the ledger's bare minutes; with no approval in it, those stay.
+- **What it misses.** Time: reading the PR on GitHub, and what is read after the last touch; a yes given
+  without opening the page has no time. The count: a fix that isn't called one and names nothing; what the
+  mirror hasn't fetched since the last run; a PR whose commit doesn't carry its number (a rebase merge);
+  a change to files other than those it touched; anything after 30 days. A label given without ever opening
+  the ticket isn't counted as an approval. And it counts too much when a new ticket names an old one only to
+  build on it.
 
 ## Catch-up report
 - It opens with what waits on the user, most urgent first (`byUrgency`): a broken main, then paused

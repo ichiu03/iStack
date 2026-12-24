@@ -24,9 +24,9 @@ import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
+import { PART, readingOrder, testsPart } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
-import { CHECKS, checksBody, doneResults, SEE, seeBody } from "./see-parts.ts";
-import { TESTS, testsPart } from "./tests-part.ts";
+import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
 export const arcade: LookModule = {
   id: "arcade",
@@ -283,46 +283,66 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
       "data-category": ticket.category,
       inert: ON_BOARD.has(open), // it is behind that panel
     },
-    h("header", { class: "arc-head" }, heading(ticket, act), controls(ticket, act)),
-    adviceLine(ticket, "arc-advice"),
+    h(
+      "header",
+      { class: "arc-head" },
+      heading(ticket, act),
+      !ticket.review && controls(ticket, act),
+    ),
+    !ticket.review && adviceLine(ticket, "arc-advice"),
     h(
       "div",
       { class: "arc-body", tabindex: "0", role: "group", "aria-label": "Ticket text" },
-      finishedParts(ticket, act),
-      ticket.because &&
-        h(
-          "div",
-          { class: ticket.calm ? "arc-because arc-calm" : "arc-because" },
-          !ticket.calm && mark("bang"),
-          h("p", { "data-testid": IDS.because }, ticket.because),
-          ticket.hasLog && fullLog(act),
-        ),
-      planPart(ticket.plan, act, "arc-button arc-small"),
-      tastePart(ticket.taste, act, "arc-button arc-small"),
-      toDrafts(ticket, act, "arc-button arc-small", "arc-button arc-main"),
-      ...toRough(ticket, act, "arc-button arc-small"),
-      ticket.see && section(SEE, "arc-see", seeBody(ticket.see)),
-      ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
-      sections(ticket),
-      checkersPart(ticket, (title, body) => section(title, "arc-tests", body)),
-      ticket.tests && section(TESTS, "arc-tests", testsPart(ticket.tests)),
-      decisionLine(ticket, act, "arc-button arc-small"),
-      ticket.model || ticket.why ? footer(ticket, act) : null,
+      ...readingOrder(ticket, text(ticket, act), act, (name, body) =>
+        section(name, "arc-risky", body),
+      ),
     ),
+    // Read first, then pressed.
+    ticket.review &&
+      h("footer", { class: "arc-yes" }, adviceLine(ticket, "arc-advice"), controls(ticket, act)),
   );
 }
 
 /** On finished work: what was done, and what it does to the tests and checks. */
-const finishedParts = ({ finished, checks }: TicketView, act: Act): Child => [
+const finishedParts = ({ finished, checks }: TicketView, act: Act): Child[] => [
   finished &&
     h(
       "div",
-      { class: "arc-because arc-finished" },
-      h("h3", null, "What was done"),
+      { key: PART.built, class: "arc-because arc-finished" },
+      h("h3", null, PART.built),
       h("p", { "data-testid": IDS.finished }, finished),
     ),
   checks &&
-    h("div", { class: "arc-because arc-checks" }, h("h3", null, CHECKS), checksBody(checks, act)),
+    h(
+      "div",
+      { key: PART.checks, class: "arc-because arc-checks" },
+      h("h3", null, PART.checks),
+      checksBody(checks, act),
+    ),
+];
+
+/** All that is said of it under its title. */
+const text = (ticket: TicketView, act: Act): Child[] => [
+  ...finishedParts(ticket, act),
+  ticket.because &&
+    h(
+      "div",
+      { key: PART.because, class: ticket.calm ? "arc-because arc-calm" : "arc-because" },
+      !ticket.calm && mark("bang"),
+      h("p", { "data-testid": IDS.because }, ticket.because),
+      ticket.hasLog && fullLog(act),
+    ),
+  planPart(ticket.plan, act, "arc-button arc-small"),
+  tastePart(ticket.taste, act, "arc-button arc-small"),
+  toDrafts(ticket, act, "arc-button arc-small", "arc-button arc-main"),
+  ...toRough(ticket, act, "arc-button arc-small"),
+  ticket.see && section(PART.see, "arc-see", seeBody(ticket.see)),
+  ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
+  ...sections(ticket),
+  checkersPart(ticket, (title, body) => section(title, "arc-tests", body)),
+  ticket.tests && section(PART.tests, "arc-tests", testsPart(ticket.tests)),
+  decisionLine(ticket, act, "arc-button arc-small"),
+  ticket.model || ticket.why ? footer(ticket, act) : null,
 ];
 
 /** Long titles are set smaller, so they stay whole. The longest are long ones too. */
@@ -419,16 +439,23 @@ const action = (button: ActionButton, busy: boolean, act: Act): VNode =>
     button.key && h("kbd", { class: "arc-key", "aria-hidden": "true" }, button.key),
   );
 
-function sections({ goal, reasoning, done }: TicketView): VNode | null {
-  if (!goal && !reasoning && !done.length) return null;
-  return h(
-    "div",
-    { class: "arc-sections" },
+/** Side by side; before a yes, what proves it stands by itself, as it is read before the others. */
+function sections({ goal, reasoning, done, review }: TicketView): VNode[] {
+  const what = done.length > 0 && section(PART.done, "arc-done", h("ul", null, done.map(doneRow)));
+  const why = [
     goal && section("Goal", "arc-goal", h("p", { "data-testid": IDS.goal }, goal)),
     reasoning &&
       section("Reasoning", "arc-reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
-    done.length > 0 && section("Definition of done", "arc-done", h("ul", null, done.map(doneRow))),
-  );
+  ];
+  const rows: [string, Child[]][] = review
+    ? [
+        [PART.done, [what]],
+        ["why", why],
+      ]
+    : [["all", [...why, what]]];
+  return rows
+    .filter(([, row]) => row.some(Boolean))
+    .map(([key, row]) => h("div", { key, class: "arc-sections" }, row));
 }
 
 function doneRow({ id, text, check, proof, results }: DoneRow): VNode {

@@ -1,5 +1,7 @@
 // The results and settings panels' part of the View.
 import type {
+  Approvals,
+  ApprovedWrong,
   AutoMergeSetting,
   CloudSetting,
   CostKind,
@@ -43,6 +45,30 @@ const FIGURES: [Figure["id"], string, Say, string][] = [
   ["review", "Your review time per ticket", minutes, "Not tracked yet"],
 ];
 
+/** "#38 (fixed by #52)" */
+const wrongly = ({ number, how, by }: ApprovedWrong) =>
+  `#${number} (${how}${by === null ? "" : ` by #${by}`})`;
+
+const looked = ({ approved, looked: timed, minutes: mean }: Approvals): string => {
+  if (mean === null) return "How long you look before your yes hasn't been timed yet.";
+  const some = timed < approved ? `, timed for ${timed} of ${approved}` : "";
+  return `You looked for ${mean.toFixed(1)} min on average before your yes${some}.`;
+};
+
+const wentWrong = ({ approved, wrong }: Approvals): string => {
+  const which = `later fixed or undone${wrong.length ? `: ${wrong.map(wrongly).join(", ")}` : ""}.`;
+  if (approved === 1) return `The 1 change you approved was ${wrong.length ? "" : "not "}${which}`;
+  const some = `${wrong.length || "None"} of the ${approved} changes you approved`;
+  return `${some} ${wrong.length > 1 ? "were" : "was"} ${which}`;
+};
+
+/** Both numbers on the user's own yes, in one line. */
+const approvalsLine = (all: Approvals): string =>
+  [
+    ...[looked(all), wentWrong(all)],
+    ...(all.no_history ? ["iStack couldn't read the code's history, so there may be more."] : []),
+  ].join(" ");
+
 export function resultsView({ results }: State): ResultsView {
   const { window, read, error } = results;
   const windows = options(WINDOWS, window);
@@ -58,7 +84,11 @@ export function resultsView({ results }: State): ResultsView {
     const compared = was && `was ${was} the ${WINDOWS[window]} before`;
     return { id, label, value: say(current) ?? none, compared };
   });
-  return { window, windows, figures, empty: null };
+  // Both numbers on the user's yes stand in for the ledger's bare minutes, once there was one.
+  if (!read.approvals) return { window, windows, figures, empty: null };
+  const others = figures.filter(({ id }) => id !== "review");
+  const line = approvalsLine(read.approvals);
+  return { window, windows, figures: others, approvals: line, empty: null };
 }
 
 const MINUTE = 60_000;
