@@ -13,6 +13,7 @@ import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts"
 import { CATEGORIES, ordered, partOf, selectedTicket } from "./core-order.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { planSection } from "./core-plan.ts";
+import { missCards, missNotice } from "./core-planted.ts";
 import { adviceOf, hasNews, reportPanelView } from "./core-report-view.ts";
 import { roughButtons } from "./core-rough.ts";
 import { results, seeView } from "./core-see.ts";
@@ -33,12 +34,13 @@ const LABELS: Record<Category, string> = {
 function groups(state: State, now: number): Group[] {
   const on = selectedTicket(state);
   return CATEGORIES.map((category) => {
-    const cards = ordered(state, category).map((one): Card => {
+    const tickets = ordered(state, category).map((one): Card => {
       const { line, tag, tone } = stand(one, state, now);
       const names = { id: idOf(one), number: `#${one.number}`, title: one.title };
       const at = { place: placeOf(one), agent: atWork(one) };
       return { ...names, selected: one === on, line, tag, tone, ...at };
     });
+    const cards = category === "needs_yes" ? [...missCards(state), ...tickets] : tickets;
     const count = category === "shipped" ? (state.board?.shipped ?? 0) : cards.length;
     const elsewhere = category === "ready" ? finishedWaits(state) : 0;
     return { category, label: LABELS[category], count, cards, ...(elsewhere && { elsewhere }) };
@@ -127,8 +129,9 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
   };
 }
 
+/** One notice, and which it is, so the core knows what its button does. */
 interface Notice {
-  kind: "failed" | "proof" | "sync" | "paused" | "main" | "left" | "report" | "off";
+  kind: "failed" | "planted" | "proof" | "sync" | "paused" | "main" | "left" | "report" | "off";
   notice: View["notice"];
 }
 
@@ -161,15 +164,21 @@ function lesserNotice(state: State, because: string | null): Notice | null {
   return { kind: "off", notice: { text, tone: "error", action: null } };
 }
 
-/** The one notice shown, worst first, and which it is, so the core knows what its button does. */
+/** The one notice shown: what the user opened or did comes first, then the worst. */
 export function noticeOf(state: State): Notice | null {
+  if (!state.failed) return missNotice(state) ?? troubles(state);
+  const text = plainText(state, state.failed);
+  return { kind: "failed", notice: { text, tone: "error", action: "OK" } };
+}
+
+/** The worst of what is wrong, else what is new. */
+function troubles(state: State): Notice | null {
   const ticket = selectedTicket(state);
   const proof = ticket && proofOf(state, ticket);
   const { state: reviews, why: because } = state.board?.reviews ?? { state: "on", why: null };
   const error = (text: string, action: string | null) => ({
     ...{ text: plainText(state, text), tone: "error" as const, action },
   });
-  if (state.failed) return { kind: "failed", notice: error(state.failed, "OK") };
   if (proof?.state === "failed") {
     const text = `Couldn't read the proof of #${ticket?.number}: ${proof.error}`;
     return { kind: "proof", notice: error(text, "Try again") };
