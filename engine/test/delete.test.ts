@@ -3,7 +3,7 @@
 // Electron takes for a folder. That last one runs under the real Electron, as the packaged engine does.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import {
   copyFile,
   mkdir,
@@ -102,16 +102,16 @@ describe("a folder that its owner has no right to change", () => {
     chmodSync(theirs, 0o700);
   });
 
-  // What a Mac refuses and its two tools are played here; no Mac runs this one for real.
-  it("on a Mac loses the flags and access lists that keep it, none through a link", async () => {
-    const copy = await copyAt(join(own, "issue-7-1"));
-    chmodSync(join(copy, "src"), 0);
-    await symlink(theirs, join(copy, "link"));
+  /**
+   * Has the child do as on a Mac, on which these names can't be deleted before they are freed. What a Mac
+   * refuses and its two tools are played here, and each use of them is said; no Mac runs this for real.
+   */
+  const played = (names: string[]) => {
     const code = `import child from "node:child_process";
       import fs from "node:fs";
       import { syncBuiltinESMExports } from "node:module";
       Object.defineProperty(process, "platform", { value: "darwin" });
-      const kept = new Set(["a.ts", "src", "link"]);
+      const kept = new Set(${JSON.stringify(names)});
       for (const name of ["unlinkSync", "rmdirSync"]) {
         const real = fs[name];
         fs[name] = (path) => {
@@ -126,15 +126,48 @@ describe("a folder that its owner has no right to change", () => {
         if (what === "-N") for (const name of names) kept.delete(name.slice(2));
       };
       syncBuiltinESMExports();`;
-    const first = `data:text/javascript,${encodeURIComponent(code)}`;
-    const said = deleted(own, "issue-7-1", "--import", first).trim().split("\n");
-    const freed = (name: string) => [
-      `/usr/bin/chflags -h nouchg,nouappnd . ./${name}`,
-      `/bin/chmod -h -N . ./${name}`,
-    ];
-    const all = ["/bin/chmod -h 700 ./src", ...["a.ts", "src", "link"].flatMap(freed)];
-    expect(said.sort()).toEqual(all.sort());
+    return ["--import", `data:text/javascript,${encodeURIComponent(code)}`];
+  };
+  const freed = (...names: string[]) => [
+    `/usr/bin/chflags -h nouchg,nouappnd ${names.join(" ")}`,
+    `/bin/chmod -h -N ${names.join(" ")}`,
+  ];
+
+  it("on a Mac loses the flags and access lists that keep it, none through a link", async () => {
+    const copy = await copyAt(join(own, "issue-7-1"));
+    chmodSync(join(copy, "src"), 0);
+    await symlink(theirs, join(copy, "link"));
+    const said = deleted(own, "issue-7-1", ...played(["a.ts", "src", "link"]))
+      .trim()
+      .split("\n");
+    const each = ["a.ts", "src", "link"].flatMap((name) => freed(".", `./${name}`));
+    expect(said.sort()).toEqual(["/bin/chmod -h 700 ./src", ...each].sort());
     expect([await readdir(own), await mine()]).toEqual([[], "mine"]);
+  });
+
+  it("on a Mac loses them itself, and never the folder it is in", async () => {
+    await copyAt(join(own, "issue-7-1"));
+    const said = deleted(own, "issue-7-1", ...played(["issue-7-1"]))
+      .trim()
+      .split("\n");
+    expect(said).toEqual(freed("./issue-7-1"));
+    expect(await readdir(own)).toEqual([]);
+  });
+
+  it("on a Mac keeps those of a file that has another name elsewhere, and says it couldn't go", async () => {
+    const copy = await copyAt(join(own, "issue-7-1"));
+    linkSync(join(theirs, "mine.txt"), join(copy, "src", "same.txt"));
+    let failed: unknown;
+    try {
+      deleted(own, "issue-7-1", ...played(["same.txt"]));
+    } catch (error) {
+      failed = error;
+    }
+    expect(failed).toMatchObject({
+      stdout: `${freed(".").join("\n")}\n`,
+      stderr: "issue-7-1/src/same.txt: no\n",
+    });
+    expect([await readdir(join(copy, "src")), await mine()]).toEqual([["same.txt"], "mine"]);
   });
 
   /** What is done with src as the child is about to go into it, or to open it to give it the rights. */
@@ -145,7 +178,36 @@ describe("a folder that its owner has no right to change", () => {
     "a link to where it was moved":
       'chmodSync("src", 0o700); rename("src", MOVED); chmodSync(MOVED, MODE); symlinkSync(MOVED, "src");',
   };
-  it.each([
+  /** On another system, has the child do as on a Mac, whose chmod is played: it changes a link itself. */
+  const MAC = `if (process.platform !== "darwin") {
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      child.spawnSync = (_, [how, mode, name]) => {
+        const passes = how === "-h" && lstatSync(name).isSymbolicLink();
+        if (mode === "700" && !passes) chmodSync(name, 0o700);
+      };
+    }`;
+  /** Has the child do this with src, once, at a call of this: the first with it, or the second look at it. */
+  const swapping = (step: string, swap: string, what: [string, string, number]) => {
+    const atSecond = step === "lstatSync";
+    return `import child from "node:child_process";
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const { chmodSync, lstatSync, renameSync: rename, symlinkSync } = fs;
+      const [THEIRS, MOVED, MODE] = ${JSON.stringify(what)};
+      const from = "${step}" === "chdir" ? process : fs;
+      const real = from.${step};
+      let left = ${atSecond ? 2 : 1};
+      ${atSecond ? MAC : ""}
+      from.${step} = (path, ...more) => {
+        if (path === "src" && --left === 0) {
+          console.log("swapped");
+          ${swap}
+        }
+        return real(path, ...more);
+      };
+      syncBuiltinESMExports();`;
+  };
+  const cases = [
     ["chdir", "500", "a link to a folder of the user's", "theirs"],
     ["chdir", "500", "that folder itself", "src"],
     ["openSync", "400", "a link to a folder of the user's", "theirs"],
@@ -154,7 +216,13 @@ describe("a folder that its owner has no right to change", () => {
     ["openSync", "000", "a link to a folder of the user's", "theirs"],
     ["openSync", "000", "that folder itself", "src"],
     ["openSync", "000", "a link to where it was moved", "moved"],
-  ] as const)(
+    // A Mac can't open that one: it is looked at again, and then gets the rights by its name.
+    ["lstatSync", "000", "a link to a folder of the user's", "theirs"],
+    ["lstatSync", "000", "that folder itself", "src"],
+    ["lstatSync", "000", "a link to where it was moved", "moved"],
+  ] as const;
+  const onMac = process.platform === "darwin";
+  it.each(cases.filter(([step, rights]) => !(onMac && step === "openSync" && rights === "000")))(
     "gets no rights when at %s it isn't that folder any more (mode %s): it is %s",
     async (step, rights, swap, where) => {
       const mode = Number.parseInt(rights, 8);
@@ -162,25 +230,13 @@ describe("a folder that its owner has no right to change", () => {
       const moved = join(dirname(theirs), "moved");
       chmodSync(join(copy, "src"), mode);
       chmodSync(theirs, 0o500);
-      const code = `import fs from "node:fs";
-        import { syncBuiltinESMExports } from "node:module";
-        const { chmodSync, renameSync: rename, symlinkSync } = fs;
-        const [THEIRS, MOVED, MODE] = ${JSON.stringify([theirs, moved, mode])};
-        const from = "${step}" === "chdir" ? process : fs;
-        const real = from.${step};
-        let done = false;
-        from.${step} = (path, ...more) => {
-          if (path === "src" && !done) {
-            done = true;
-            ${swaps[swap]}
-          }
-          return real(path, ...more);
-        };
-        syncBuiltinESMExports();`;
+      const code = swapping(step, swaps[swap], [theirs, moved, mode]);
       const first = `data:text/javascript,${encodeURIComponent(code)}`;
       try {
-        deleted(own, "issue-7-1", "--import", first); // a link it goes on from: it deletes that as a link
+        // From a link it goes on, and deletes that as a link.
+        expect(deleted(own, "issue-7-1", "--import", first)).toBe("swapped\n");
       } catch (error) {
+        expect(error).toMatchObject({ stdout: "swapped\n" });
         expect(String(error)).toMatch(/issue-7-1\/src: it changed while it was being deleted/);
       }
       const at = { theirs, moved, src: join(copy, "src") }[where];
@@ -446,7 +502,9 @@ it("is the only way the engine deletes a folder that an agent could write in", a
     const text = await readFile(join(src, name), "utf8");
     if (/\b(?:rm|rmSync|rmdir)\([^;]*?recursive|["']-rf["']/.test(text)) own.push(name);
   }
-  // Kept conversations are in a folder of the engine's own that no agent may write in; what check-alone.ts
-  // holds runs in the sandbox of the code it cleans up after, not in the engine.
-  expect(own.sort()).toEqual(["conductor/conversations.ts", "review/check-alone.ts"]);
+  // Kept conversations and rough versions are in folders of the engine's own that no agent may write in; what
+  // check-alone.ts holds runs in the sandbox of the code it cleans up after, not in the engine.
+  expect(own.sort()).toEqual([
+    ...["conductor/conversations.ts", "review/check-alone.ts", "rough/kept.ts"],
+  ]);
 });

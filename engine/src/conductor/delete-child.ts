@@ -47,20 +47,34 @@ const FREES = [
   ["/bin/chmod", "-h", "-N"],
 ] as const;
 
+/** A file with another name elsewhere, which may be the user's: what is freed here is so there too. */
+const isShared = (name: string) => {
+  const it = lstatSync(name);
+  return !it.isDirectory() && it.nlink > 1;
+};
+
 /**
- * Does `work` on what is called `name` in the folder this is in. When a Mac refuses that, it is done once
- * more without the flags and access lists of both.
+ * Does `work` in the folder this is in. When a Mac refuses that, it is done once more without the flags and
+ * access lists of `names` there, which keep a file or folder, or what is in one, from being deleted.
  */
-function forced<T>(name: string, work: () => T): T {
+function forced<T>(names: string[], work: () => T): T {
   try {
     return work();
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (!MAC || (code !== "EPERM" && code !== "EACCES")) throw error;
-    for (const [tool, ...args] of FREES) spawnSync(tool, [...args, ".", `./${name}`]);
+    const free = names.filter((name) => !isShared(name));
+    if (!free.length) throw error;
+    for (const [tool, ...args] of FREES) spawnSync(tool, [...args, ...free]);
     return work();
   }
 }
+
+/**
+ * What may be freed for what is called `name` here and `path` in all: it, and the folder it is in, but not
+ * the one that what is deleted is in, which stays.
+ */
+const freed = (name: string, path: string) => [...(path === name ? [] : ["."]), `./${name}`];
 
 const look = (path: string) => lstatSync(path, { bigint: true });
 const same = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.ino === b.ino;
@@ -92,28 +106,30 @@ class Walk {
     this.#try(path, () => {
       const it = look(name);
       if (it.isDirectory()) this.#inside(name, it, here, path);
-      else if (this.#deletes) forced(name, () => unlinkSync(name));
+      else if (this.#deletes) forced(freed(name, path), () => unlinkSync(name));
     });
   }
 
   #inside(name: string, it: BigIntStats, here: BigIntStats, path: string): void {
     if (it.dev !== here.dev) throw new Stop(`${path}: another disk is mounted there`, MOUNTED);
     const lacks = (it.mode & RIGHTS) !== RIGHTS;
-    if (lacks) forced(name, () => this.#open(name, it));
-    forced(name, () => process.chdir(name));
+    const its = freed(name, path);
+    if (lacks) forced(its, () => this.#open(name, it));
+    forced(its, () => process.chdir(name));
     this.#expect(it, path);
-    if (lacks) forced(".", () => chmodSync(".", 0o700));
+    if (lacks) forced(["."], () => chmodSync(".", 0o700));
     const before = this.failed.length;
     this.#try(path, () => {
-      for (const one of forced(".", () => readdirSync(".", { withFileTypes: true }))) {
+      for (const one of forced(["."], () => readdirSync(".", { withFileTypes: true }))) {
         const at = join(path, one.name);
         if (one.isDirectory()) this.folder(one.name, it, at);
-        else if (this.#deletes) this.#try(at, () => forced(one.name, () => unlinkSync(one.name)));
+        else if (this.#deletes)
+          this.#try(at, () => forced(freed(one.name, at), () => unlinkSync(one.name)));
       }
     });
     process.chdir("..");
     this.#expect(here, path);
-    if (this.#deletes && this.failed.length === before) forced(name, () => rmdirSync(name));
+    if (this.#deletes && this.failed.length === before) forced(its, () => rmdirSync(name));
   }
 
   /** Gives its owner the rights to a folder that may not be entered, once that is the one looked at. */

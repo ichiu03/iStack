@@ -5,6 +5,7 @@ import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { LATER } from "../../test-support/cleanup-world.ts";
 import { commitFiles, gitIn, type RunClone, runClone } from "../../test-support/run-clone.ts";
 import { withoutMentions } from "../src/conductor/commit-words.ts";
 import { harvest, pushIncoming, saveWork } from "../src/conductor/isolation.ts";
@@ -205,6 +206,22 @@ describe("a copy", HEAVY, () => {
     expect(await look()).toBe("2 other repositories (lib/one, two)");
   });
 
+  it("holds what git keeps of a submodule that was taken out, whose commits may be nowhere else", async () => {
+    const lib = join(run.dir, "lib");
+    git("init", "-q", lib);
+    await commitFiles(lib, [["a.md", "a\n"]]);
+    git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "vendor/lib");
+    await commitFiles(join(run.clone.dir, "vendor/lib"), [["mine.md", "mine\n"]]);
+    git("rm", "-qf", "--cached", "vendor/lib", ".gitmodules");
+    for (const one of ["vendor", ".gitmodules"])
+      await rm(join(run.clone.dir, one), { recursive: true });
+    git("config", "--remove-section", "submodule.vendor/lib");
+    expect(await look()).toBe("1 other repository (.git/modules/vendor)");
+    const before = await print();
+    await put(".git/modules/vendor/lib/refs/heads/more", `${git("rev-parse", "HEAD")}\n`);
+    expect(await print()).not.toBe(before);
+  });
+
   it.each(["300", "100", "400", "000"])(
     "holds a folder nobody can look into, which git passes over (mode %s)",
     async (rights) => {
@@ -218,7 +235,7 @@ describe("a copy", HEAVY, () => {
       await rm(join(run.clone.dir, "later.md"));
       await chmod(join(run.clone.dir, packages), mode); // an install makes it again
       await chmod(notes, mode);
-      expect(await look()).toBe("1 folder iStack can't open (docs/notes)");
+      expect(await look()).toBe(`1 folder iStack can't open (docs/notes; ${LATER})`);
       const seen = new Set([before, await print()]);
       expect(seen.size).toBe(2);
       await chmod(notes, 0o700);
@@ -544,11 +561,71 @@ describe("what is at a new run's path", HEAVY, () => {
     expect([await again(), await names()]).toEqual([null, []]);
   });
 
+  const takenOver = () =>
+    makeRoom({ ...places(), workDir: join(run.dir, "work") }, run.attempt, process.env, true);
+  /** Has the copy be a clone whose engine was killed: it has what git keeps, and no file yet. */
+  async function halfMade() {
+    await rm(run.clone.dir, { recursive: true });
+    const how = ["clone", "--quiet", "--no-local", "--no-checkout", "--single-branch"];
+    gitIn(run.dir, ...how, run.clone.mirror, run.clone.dir);
+    await put(".git/index.lock", "");
+  }
+
   it("goes when the engine that made it was killed before it was whole, and that run is taken over", async () => {
-    await rm(join(run.clone.dir, ".git/config"));
-    const { attempt } = run;
-    const work = { ...places(), workDir: join(run.dir, "work") };
-    expect(await makeRoom(work, attempt, process.env, true)).toBeNull();
+    await halfMade();
+    expect(await takenOver()).toBeNull();
     expect(await names()).toEqual([]);
+    await mkdir(run.clone.dir); // before git had even begun
+    expect(await takenOver()).toBeNull();
+    expect(await names()).toEqual([]);
+  });
+
+  const lose = (name: string) => rm(join(run.clone.dir, name), { recursive: true });
+  it.each<[string, () => unknown]>([
+    ["a file of the user's", () => put("by-hand.md")],
+    ["the user's commit", () => git("commit", "--allow-empty", "-qm", "Mine")],
+    [
+      "the user's commit, which git then packed",
+      () => {
+        git("commit", "--allow-empty", "-qm", "Mine");
+        git("gc", "--quiet");
+      },
+    ],
+    [
+      "a commit that only its id tells of",
+      async () => {
+        git("commit-tree", "-m", "Mine", "HEAD^{tree}");
+        await lose(".git/logs");
+      },
+    ],
+    ["a git folder not all of which can be read", () => chmod(join(run.clone.dir, ".git/refs"), 0)],
+    [
+      "a link for a git folder",
+      async () => {
+        await rename(join(run.clone.dir, ".git"), join(run.dir, "elsewhere"));
+        await symlink(join(run.dir, "elsewhere"), join(run.clone.dir, ".git"));
+      },
+    ],
+  ])("stays when it was half made and then got %s", async (_, change) => {
+    await halfMade();
+    await lose(".git/index.lock");
+    await change();
+    expect(await takenOver()).toContain("which holds work iStack can't list");
+    const [aside = "", ...more] = await names();
+    expect([aside, more]).toEqual([expect.stringMatching(/^run\.kept-/), []]);
+    await chmod(join(run.dir, "work", aside, ".git/refs"), 0o700).catch(() => {}); // for afterEach
+  });
+
+  it.each<[string, () => unknown]>([
+    ["its git settings were changed", () => git("config", "user.name", "Me")],
+    ["not all of its git folder can be read", () => chmod(join(run.clone.dir, ".git/info"), 0)],
+    ["its git folder was changed", () => put(".git/shallow", `${run.clone.base}\n`)],
+  ])("stays when someone worked in it and %s, and that run is taken over", async (why, change) => {
+    await put("by-hand.md");
+    await change();
+    expect(await takenOver()).toContain(`which holds work iStack can't list, because ${why}`);
+    const [aside = ""] = await names();
+    await chmod(join(run.dir, "work", aside, ".git/info"), 0o700);
+    expect(existsSync(join(run.dir, "work", aside, "by-hand.md"))).toBe(true);
   });
 });

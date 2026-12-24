@@ -127,6 +127,16 @@ describe("looking for leftovers", RUNS, () => {
     );
   });
 
+  it("lists nothing of Alfred's rough versions, and cleaning up leaves them", async () => {
+    await w.twoRuns();
+    const roughs = await w.roughs();
+    await old(join(w.temp, "istack-review-abc123"));
+    const found = await find();
+    expect(names(found)).toEqual([["A review: temp files", "clean", null]]);
+    await clean(found, found);
+    expect([await find(), roughs()]).toEqual([[], [true, true, true, true, true]]);
+  });
+
   it("counts work that is only in the mirror as not on GitHub", async () => {
     await w.outOfMoney(); // its copy went, its work is saved; an engine that stopped left it
     const git = (...args: string[]) => execFileSync("git", args, { stdio: "ignore" });

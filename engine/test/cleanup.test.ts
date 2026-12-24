@@ -15,6 +15,7 @@ import {
   cleanupWorld,
   HOLDS,
   KEY,
+  LATER,
   REFUSED,
 } from "../../test-support/cleanup-world.ts";
 import { lock } from "../../test-support/lock.ts";
@@ -144,6 +145,15 @@ describe("a ticket whose PR has merged", RUNS, () => {
     w.merged();
     await look();
     expect([w.left(), readdirSync(real)]).toEqual([[], ["ist-01234567"]]);
+  });
+
+  it("leaves the rough versions Alfred made, is making or was asked for", async () => {
+    await w.twoRuns();
+    const roughs = await w.roughs();
+    merged7();
+    await look();
+    expect(w.left()).not.toContain("issue-7-1");
+    expect(roughs()).toEqual([true, true, true, true, true]);
   });
 
   it("leaves the Claude Code temp folders of other iStacks' runs, in this test run's own place for them", async () => {
@@ -432,7 +442,7 @@ describe("a copy that holds something nowhere else", RUNS, () => {
     await chmod(notes, 0o300);
     await look();
     expect(await readFile(join(notes, "plan.md"), "utf8")).toBe("mine\n");
-    const what = "1 commit and 1 folder iStack can't open (notes)";
+    const what = `1 commit and 1 folder iStack can't open (notes; ${LATER})`;
     expect(w.kept()).toEqual([{ ...one, what }]);
     w.answer("delete");
     await look();
@@ -560,7 +570,7 @@ describe("a copy an ended run left", RUNS, () => {
     expect((await x.run(`echo done > done.txt\n${COMMITS}${notes}${ASKS}${ends()}`)).outcome).toBe(
       "pr",
     );
-    expect(w.kept()).toMatchObject([{ what: "1 folder iStack can't open (notes)" }]);
+    expect(w.kept()).toMatchObject([{ what: `1 folder iStack can't open (notes; ${LATER})` }]);
     expect(existsSync(join(w.copyOf(), "notes/plan.md"))).toBe(true);
     await chmod(join(w.copyOf(), "notes"), 0o700);
   });

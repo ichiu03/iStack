@@ -46,7 +46,7 @@ export interface CopyCheck {
   env: NodeJS.ProcessEnv;
   /** Its ticket's saved work (savedRef) stays, so what is in it isn't only in the copy. */
   saved: boolean;
-  /** An agent may have worked in it; else one git hadn't finished making holds nothing. */
+  /** An agent may have worked in it; else one that git hadn't finished making holds nothing (isHalfMade). */
   begun?: boolean;
   /** Its agent worked on another machine: the engine moved its branch on, and never its files. */
   elsewhere?: boolean;
@@ -372,7 +372,8 @@ class Look {
     const listed = async (...args: string[]) =>
       names(await this.#aside.git(["ls-files", "-z", ...args], own, [...paths, ...ignore]));
     await this.#aside.git(["read-tree", base], own, [...paths, ...ignore]);
-    const repos = [...(await innerRepos(worktree)), ...(await this.#inSubmodules(listed))]
+    const inside = [...(await innerRepos(worktree)), ...(await this.#inSubmodules(listed))];
+    const repos = [...inside, ...(await this.#keptModules())]
       .filter((one, i, all) => all.indexOf(one) === i)
       .filter((one, _, all) => !all.some((other) => one.startsWith(`${other}/`)))
       .toSorted();
@@ -405,6 +406,15 @@ class Look {
     const inside = (path: string) => filesBelow(worktree, path, (one) => !isPackages(one));
     const filled = await Promise.all(paths.map(async (path) => (await inside(path)).length > 0));
     return paths.filter((_, i) => filled[i]);
+  }
+
+  /** The repositories git keeps of submodules, also of one whose folder was taken out: with its commits. */
+  async #keptModules(): Promise<string[]> {
+    const found = (await this.#each(["modules"])).map(async (path) => {
+      const names = await readdir(join(this.#gitDir, path)).catch(() => []);
+      return names.map((name) => join(".git", path, name));
+    });
+    return (await Promise.all(found)).flat();
   }
 
   /** What it had put in git's index that neither commit has: it may be in no file any more. */
@@ -468,6 +478,11 @@ const NONE: Counted = {
   ...{ files: [], repos: [], shut: [], begun: [] },
 };
 
+/** What it holds is only told by the folder itself, so a yes to deleting it is one to anything in it. */
+const shutWords = (shut: string[]) =>
+  `${count(shut.length, "folder")} iStack can't open (${named(shut)}; ` +
+  `deleting ${shut.length === 1 ? "it" : "them"} also deletes what is put in there later)`;
+
 /** "2 commits, 1 stash and 4 changed or new files (a.ts, b.ts, c.ts and 1 more)"; "" for nothing. */
 function words({ commits, stashes, tags, files, repos, shut, begun }: Counted): string {
   const parts = [
@@ -478,11 +493,32 @@ function words({ commits, stashes, tags, files, repos, shut, begun }: Counted): 
     ...(repos.length
       ? [`${count(repos.length, "other repository", "other repositories")} (${named(repos)})`]
       : []),
-    ...(shut.length ? [`${count(shut.length, "folder")} iStack can't open (${named(shut)})`] : []),
+    ...(shut.length ? [shutWords(shut)] : []),
     ...begun.map((one) => `an unfinished ${one}`),
   ];
   const last = parts.pop() ?? "";
   return parts.length ? `${parts.join(", ")} and ${last}` : last;
+}
+
+/** All that is in the git folder of a clone before its first file is checked out; git locks one with `.lock`. */
+const HALF_CLONE =
+  /^(?:(?:HEAD|branches|config|description|hooks|info|logs|objects|packed-refs|refs)(?:\.lock)?|index\.lock)$/;
+/** And in its `objects`: it has only packs, so an object by itself was added by hand. */
+const HALF_OBJECTS = /^(?:info|pack|tmp_.*)$/;
+
+/**
+ * Whether a copy that can't be read is one git was still making when its engine was killed: no file is in
+ * it yet, and its git folder has nothing that a clone doesn't begin with, such as someone's commit.
+ */
+async function isHalfMade(copy: string): Promise<boolean> {
+  const all = await readdir(copy);
+  if (!all.length) return true;
+  const gitDir = join(copy, ".git");
+  if (all.some((name) => name !== ".git") || !(await lstat(gitDir)).isDirectory()) return false;
+  if ((await shutBelow(gitDir, () => true, true)).length) return false;
+  const objects = await readdir(join(gitDir, "objects")).catch(() => []);
+  const own = await readdir(gitDir);
+  return own.every((one) => HALF_CLONE.test(one)) && objects.every((one) => HALF_OBJECTS.test(one));
 }
 
 /** Whether anything of a run's is at `path`: a link there is removed as one, and what it names stays. */
@@ -541,12 +577,18 @@ export async function unsavedIn(check: CopyCheck): Promise<Held | null> {
       return await look.holds();
     } catch (error) {
       if (!(error instanceof Odd)) throw error;
-      // Another engine may have deleted it meanwhile (remove).
-      if (check.begun === false || !(await isCopy(worktree))) return null;
-      const what = `work iStack can't list, because ${error.message}`;
-      return { what, print: await printOfAll(worktree) };
+      return unlisted(check, error);
     }
   });
+}
+
+/** The same of a copy that can't be read, for this reason: all of it, but nothing for one that isn't there or whole yet. */
+async function unlisted({ attempt, begun }: CopyCheck, { message }: Odd): Promise<Held | null> {
+  const { worktree } = attempt;
+  // Another engine may have deleted it meanwhile (remove).
+  if (!(await isCopy(worktree))) return null;
+  if (begun === false && (await isHalfMade(worktree))) return null;
+  return { what: `work iStack can't list, because ${message}`, print: await printOfAll(worktree) };
 }
 
 /** What the ticket's tries saved in the mirror (saveWork) that isn't on GitHub; throws as unsavedIn does. */

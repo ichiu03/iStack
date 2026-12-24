@@ -2,11 +2,14 @@
 // a pretend `claude` and GitHub (cant-do-world.ts), what they leave on the disk, and what an engine that
 // was killed would have left of them.
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, rename, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Attempt } from "../engine/src/api.ts";
 import { claudeTemp } from "../engine/src/conductor/claude-worker.ts";
+import { askedFolder } from "../engine/src/rough/asked.ts";
+import { filesOf, pageOf, roughHome } from "../engine/src/rough/kept.ts";
 import { ASKS, COMMITS, cantDoWorld, ends, KEY, OUT_OF_MONEY, WORK } from "./cant-do-world.ts";
 
 export { KEY };
@@ -15,6 +18,8 @@ import { filesUnder } from "./one-owner-world.ts";
 
 /** A run whose work may not be pushed or saved, so its commit is nowhere but in its copy. */
 export const REFUSED = `echo 'token = ghp_${"b".repeat(36)}' > leak.txt\n${COMMITS}${ASKS}${ends()}`;
+/** What a question says of a folder iStack can't open. */
+export const LATER = "deleting it also deletes what is put in there later";
 /** What that copy holds. */
 export const HOLDS = "1 commit";
 
@@ -41,6 +46,24 @@ export async function cleanupWorld() {
       execFileSync("git", ["clone", "-q", x.w.origin, at]);
       execFileSync("git", ["-C", at, "remote", "remove", "origin"]);
       await writeFile(join(at, ".git/config"), "[core]\n\tbare = false\n");
+    },
+    /** Alfred's rough versions: one kept, one asked for, and one he is making; answers what is there of them. */
+    async roughs() {
+      const settings = x.file("settings");
+      const id = "0".repeat(8);
+      const [home, asked] = [roughHome(settings), askedFolder(settings)];
+      const at = [
+        ...[pageOf(home, id), join(filesOf(home, id), "page.html"), join(asked, `${id}.json`)],
+        join(temp, `istack-alfred-${randomUUID()}`, "desk", "page.html"),
+        join(claudeTemp(randomUUID()), "file.txt"),
+      ];
+      const old = new Date(Date.now() - 30 * 24 * 60 * 60_000);
+      for (const file of at) {
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, "x\n");
+        for (const at of [dirname(file), dirname(dirname(file))]) await utimes(at, old, old);
+      }
+      return () => at.map((file) => existsSync(file));
     },
     /** GitHub can't be reached by git; answers what undoes it. */
     async offline() {
