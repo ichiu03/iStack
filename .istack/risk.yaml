@@ -19,6 +19,9 @@ levels:
       - "engine/src/conductor/cloud-*.ts"    # runs beside the Claude sign-in
       - "engine/src/conductor/dispatch.ts"   # enforces the money limits
       - "engine/src/conductor/merges.ts"     # merging
+      - "engine/src/conductor/undo.ts"       # undoes a merge that broke main
+      - "engine/src/conductor/undo-git.ts"   # says whether an undo is exact
+      - "engine/src/conductor/main-checks.ts"     # says whether main is broken
       - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
       - "engine/src/conductor/group.ts"      # who several fresh agents check, and whether they passed
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk

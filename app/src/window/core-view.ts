@@ -133,26 +133,42 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
   };
 }
 
+interface Notice {
+  kind: "failed" | "proof" | "sync" | "paused" | "main" | "left" | "report" | "off";
+  notice: View["notice"];
+}
+
+/** What a merge of the engine's did to the default branch, in the engine's words. */
+function mainNotice({ board }: State, broken: boolean): Notice | null {
+  const main = board?.main;
+  if (main?.broken !== broken) return null;
+  return {
+    kind: "main",
+    notice: { text: main.says, tone: broken ? "error" : "info", action: null },
+  };
+}
+
 /** That private conversations no longer needed are still on this Mac. */
-function leftNotice({ board }: State) {
+function leftNotice({ board }: State): Notice | null {
   const whose = board?.left_conversations?.map((number) => `#${number}`).join(", ");
   if (!whose) return null;
   const text = `iStack couldn't delete the saved conversation of ${whose}, which is private and no longer needed. It is only on this Mac, and iStack keeps trying.`;
-  return { kind: "left" as const, notice: { text, tone: "error" as const, action: null } };
+  return { kind: "left", notice: { text, tone: "error", action: null } };
 }
 
-/** That there is a report the user hasn't read. */
-function newsNotice(state: State) {
-  if (!hasNews(state)) return null;
-  const text = "There is a new report of what you missed.";
-  return { kind: "report" as const, notice: { text, tone: "info" as const, action: "Read it" } };
+/** The notices of what is no trouble now, or not much. */
+function lesserNotice(state: State, because: string | null): Notice | null {
+  if (hasNews(state)) {
+    const text = "There is a new report of what you missed.";
+    return { kind: "report", notice: { text, tone: "info", action: "Read it" } };
+  }
+  if (!because) return mainNotice(state, false);
+  const text = plainText(state, `Automatic reviews are off: ${because}`);
+  return { kind: "off", notice: { text, tone: "error", action: null } };
 }
 
 /** The one notice shown, worst first, and which it is, so the core knows what its button does. */
-export function noticeOf(state: State): {
-  kind: "failed" | "proof" | "sync" | "paused" | "left" | "report" | "off";
-  notice: View["notice"];
-} | null {
+export function noticeOf(state: State): Notice | null {
   const ticket = selectedTicket(state);
   const proof = ticket && proofOf(state, ticket);
   const { state: reviews, why: because } = state.board?.reviews ?? { state: "on", why: null };
@@ -169,15 +185,12 @@ export function noticeOf(state: State): {
     return { kind: "sync", notice: error(text, "Try again") };
   }
   if (reviews === "paused") {
-    const text = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
-    return { kind: "paused", notice: error(text, "Resume") };
+    // Beside a broken main, never instead of it: only the pause has a button.
+    const main = mainNotice(state, true)?.notice?.text;
+    const paused = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
+    return { kind: "paused", notice: error([main, paused].filter(Boolean).join(" "), "Resume") };
   }
-  const off = `Automatic reviews are off: ${because}`;
-  return (
-    leftNotice(state) ??
-    newsNotice(state) ??
-    (because ? { kind: "off", notice: error(off, null) } : null)
-  );
+  return mainNotice(state, true) ?? leftNotice(state) ?? lesserNotice(state, because);
 }
 
 /** The engine's status; else, until the first check of GitHub ends, that an empty board may be early. */
