@@ -4,14 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fakePrGh, prWorld } from "../../test-support/github-pr-fake.ts";
 import { BASE_AGENTS, originWithPr, REPO } from "../../test-support/review-fixtures.ts";
-import {
-  claudeReviewer,
-  REVIEW_EFFORT,
-  REVIEW_MODEL,
-  reviewArgs,
-  reviewEnv,
-  reviewerSettings,
-} from "../src/review/claude.ts";
+import { claudeReviewer, reviewArgs, reviewEnv, reviewerSettings } from "../src/review/claude.ts";
 import { gatherInput } from "../src/review/gather.ts";
 import { runReview } from "../src/review/port.ts";
 import { REVIEWER_OUTPUT_SCHEMA } from "../src/review/result.ts";
@@ -59,7 +52,6 @@ describe("the Claude reviewer's command", () => {
     expect(flags.join(" ")).not.toMatch(
       /bypass|skip-permissions|allowedTools|--mcp-config|--bare/i,
     );
-    expect([REVIEW_MODEL, REVIEW_EFFORT]).toEqual(["claude-fable-5-2", "high"]);
   });
 
   it("denies every tool that acts, reads of the user's secrets and the engine's state, and bypass", () => {

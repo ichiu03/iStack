@@ -41,9 +41,6 @@ import { seededRandom, shuffle } from "./stats.ts";
 
 export const DEFAULTS = { repeats: 3, capUsd: 600, concurrency: 2 };
 
-/** The model both arms run, pinned (the plan's "held equal"). */
-export const PINNED_MODEL = "claude-opus-5-5";
-
 export interface HarnessOptions {
   /** The checkout the cases' base commits are fetched from, read only. */
   repo: string;
@@ -460,7 +457,7 @@ class Harness {
   ): Promise<Ran | null> {
     const { o } = this;
     const others = [...this.sessions].filter((one) => one !== session).map(claudeTemp);
-    const { effort } = effortFor(key.arm, golden, o.routing, key.attempt > 1);
+    const { effort } = effortFor(key.arm, golden, o.routing);
     const input = {
       key,
       golden,

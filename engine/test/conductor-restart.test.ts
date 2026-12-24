@@ -109,7 +109,7 @@ async function expectRecovered(pids: number[]) {
   const ticket = stored();
   expect(ticket).toMatchObject({
     attempts: [{ outcome: "orphaned" }, { outcome: "pr" }],
-    route: { effort: "low" },
+    route: { effort: "medium" },
   });
   expect(ticket.route?.reason).toMatch(/^retry after attempt 1 orphaned: the engine stopped/);
 }
@@ -136,7 +136,7 @@ describe("an engine restart mid-run", () => {
     const ticket = stored();
     expect(ticket).toMatchObject({
       state: "approved", // it goes on once an engine is back
-      route: { effort: "low" },
+      route: { effort: "medium" },
       attempts: [{ outcome: "orphaned", reason: "the engine stopped" }],
     });
     await expectRecovered(first);
