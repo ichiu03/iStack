@@ -166,8 +166,6 @@ export interface GatherRequest {
   url?: string;
   env: NodeJS.ProcessEnv;
   transcript: string | null;
-  /** The files the PR settled a clash in (ReviewInput). */
-  settled?: string[];
   /** The ticket to judge by, with the body the user approved; else the issue the PR closes. */
   ticket?: TicketText;
   /** The review's budget for a ticket of this size (null: no ticket, or no `size:` label). */
@@ -203,7 +201,6 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     pr: {
       ...{ repo, number, title: pr.title, body: pr.body, baseRef: pr.baseRefName },
       ...{ base: copy.mergeBase, head, diff: copy.diff, clone: copy.clone },
-      settled: request.settled ?? [],
       ...{ before: copy.before, unsafePackages: copy.unsafePackages },
     },
     ticket,

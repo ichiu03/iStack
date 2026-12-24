@@ -18,7 +18,7 @@ import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { seedInReview } from "../../test-support/review-seed.ts";
 import { switchReviews } from "../../test-support/review-world.ts";
 import { TASTE_FILE } from "../../test-support/taste-file.ts";
-import type { Ticket } from "../src/api.ts";
+import type { Ticket, TicketState } from "../src/api.ts";
 import { settles } from "../src/conductor/clash-turns.ts";
 import { pickTaste } from "../src/conductor/taste.ts";
 import type { WatchRow } from "../src/conductor/undo-rows.ts";
@@ -275,24 +275,42 @@ describe("the clash of a finished PR", { timeout: 60_000 }, () => {
     expect(w.runs(7)).toHaveLength(2);
   });
 
-  it.each(["before", "after"])(
-    "is the user's while reviews are off, %s its first review",
-    async (when) => {
-      w = await clashWorld({ "7/2": SETTLES }, [7]);
-      const registry = w.file("agents.yaml");
-      const off = async () =>
-        writeFile(registry, switchReviews(await readFile(registry, "utf8"), false));
-      await w.finish(7);
-      if (when === "before") w.github.of(7).ci = "pending";
-      else await w.reviews.poll();
-      await w.reviews.idle();
-      await off();
-      await w.push(SHARED, someones("someone"), "Say it better (#55)");
-      await w.looks(3);
-      expect([w.state(7), w.runs(7), said()]).toEqual(["in_review", [["pr", null]], 0]);
-      if (when === "before") expect(w.waits(7)).toMatch(/the PR has conflicts/);
-    },
-  );
+  const pause = () =>
+    w.read((store) =>
+      store.pauseReviews(FAKE_REPO, "a login was refused", w.clock.now.toISOString()),
+    );
+  const switchOff = async () => {
+    const registry = w.file("agents.yaml");
+    await writeFile(registry, switchReviews(await readFile(registry, "utf8"), false));
+  };
+
+  it("is left to the user when reviews are paused as it is looked at", async () => {
+    await clashing({ "7/2": SETTLES });
+    w.github.of(7).fail = (args) => {
+      if (args.at(-1)?.includes("pulls/107/files")) pause();
+    };
+    await w.looks(3);
+    expect([w.state(7), w.runs(7), said()]).toEqual(["in_review", [["pr", null]], 0]);
+  });
+
+  it.each([
+    ["off", "before"],
+    ["off", "after"],
+    ["paused", "before"],
+    ["paused", "after"],
+  ])("is the user's while reviews are %s, %s its first review", async (how, when) => {
+    w = await clashWorld({ "7/2": SETTLES }, [7]);
+    const off = async () => (how === "off" ? switchOff() : pause());
+    await w.finish(7);
+    if (when === "before") w.github.of(7).ci = "pending";
+    else await w.reviews.poll();
+    await w.reviews.idle();
+    await off();
+    await w.push(SHARED, someones("someone"), "Say it better (#55)");
+    await w.looks(3);
+    expect([w.state(7), w.runs(7), said()]).toEqual(["in_review", [["pr", null]], 0]);
+    if (when === "before") expect(w.waits(7)).toMatch(/the PR has conflicts/);
+  });
 
   it("goes to the user once it has come back more than three times", async () => {
     const acts = Object.fromEntries([2, 3, 4, 5].map((attempt) => [`7/${attempt}`, SETTLES]));
@@ -321,6 +339,31 @@ describe("the clash of a finished PR", { timeout: 60_000 }, () => {
     await w.reviews.poll();
     await w.reviews.idle();
     expect([w.state(7), said()]).toEqual(["needs_user", 0]);
+  });
+
+  it("tells the user, the reviewer and the pull request what its agent handed in as it was left", async () => {
+    const draws = (what: string) => `printf '\\0${what}' > pic.bin\n`;
+    const why = `printf '\\nKept pic.bin: ours is newer than theirs\\n' >> "$here/pr-body-7.md"\n`;
+    const acts = { "7/1": `${draws("ours")}${LEAVES_IT}`, "7/2": `${why}${LEAVES_IT}` };
+    w = await clashWorld(acts, [7], { "pic.bin": "\0one" });
+    await w.finish(7);
+    await w.push("pic.bin", "\0theirs", "Draw it better (#55)");
+    await writeFile(w.file("settings"), "daily_limit=off\nauto_merge=off\n");
+    await w.looks(4);
+    const told = 'Its agent says why: "ours is newer than theirs"';
+    expect(w.seen.at(-1)?.pr.settled).toEqual([expect.stringContaining(told)]);
+    const notes = (await w.shown(7))?.run?.review?.notes;
+    expect(notes).toContainEqual(
+      expect.stringMatching(/^pic\.bin was handed in as the merge left it/),
+    );
+    expect(notes?.join()).toContain(told);
+    expect(w.github.of(7).comments.at(-1)?.body).toMatch(
+      /pic\\\.bin was handed in as the merge left it/,
+    );
+    // The same words again are no reason for the next time.
+    await w.push("pic.bin", "\0theirs again", "Draw it again (#56)");
+    await w.looks(2);
+    expect(w.runs(7).at(-1)).toEqual(["failed", 107]);
   });
 
   it("is told to the reviewer of the PR that settled it, with the files, and to no other", async () => {
@@ -472,6 +515,51 @@ describe("PRs that would redo each other's work", { timeout: 60_000 }, () => {
     ]);
     await w.looks(6);
     expect([w.state(7), w.state(8)]).toEqual(["merged", "merged"]);
+  });
+
+  /** Both PRs clash, on a file each; #7's was taken on before, and its yes taken back since. */
+  async function bothClash() {
+    const eight = `echo 8 > eight.md\n${LEAVES_IT}`;
+    w = await clashWorld({ "7/2": SETTLES, "8/1": eight, "8/2": eight });
+    await w.finish(7, 8);
+    await w.push(SHARED, someones("someone"), "Say it better (#55)");
+    await reviewsLook();
+    put(7, "awaiting_approval");
+    await w.push("eight.md", "someone\n", "Say eight (#56)");
+  }
+  const put = (number: number, ...states: TicketState[]) =>
+    w.read((store) => {
+      for (const state of states) store.setState(FAKE_REPO, number, state, w.clock.now);
+    });
+  /** What another engine does while this one asks GitHub what #8's PR changes. */
+  function meanwhile(act: () => void) {
+    let done = false;
+    w.github.of(8).fail = (args) => {
+      if (done || !args.at(-1)?.includes("pulls/108/files")) return;
+      done = true;
+      act();
+    };
+    return () => expect(done).toBe(true);
+  }
+
+  it("are settled one at a time, also when two engines take one on at once", async () => {
+    await bothClash();
+    const did = meanwhile(() => put(7, "approved"));
+    await reviewsLook();
+    did();
+    expect([w.state(7), w.state(8)]).toEqual(["approved", "in_review"]);
+    expect(w.waits(8)).toMatch(/ticket #7's clash is being settled/);
+  });
+
+  it("start one at a time, also when two engines start one at once", async () => {
+    await bothClash();
+    await reviewsLook();
+    expect(w.state(8)).toBe("approved");
+    const did = meanwhile(() => put(7, "approved", "running"));
+    await w.run();
+    did();
+    expect(w.runs(8)).toEqual([["pr", null]]);
+    expect((await w.shown(8))?.start?.why).toMatch(/ticket #7's clash is being settled/);
   });
 
   it("wait for one that nobody works on any more, until the user closes it", async () => {

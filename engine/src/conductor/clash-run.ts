@@ -9,11 +9,13 @@ import {
   git,
   hardened,
   type Left,
+  MERGE_STYLE,
   SAFE,
   SAVER,
   tryMerge,
   type Unsettled,
 } from "./isolation.ts";
+import { type ByHand, type Kept, lookedOver, whyKept } from "./settled.ts";
 
 /** The tag the newest base has in the clone of a run that settles a clash. */
 export const NEWEST_TAG = "newest-base";
@@ -55,7 +57,9 @@ export async function prClash(
   const files: ClashingFile[] = [];
   for (const one of (await tryMerge(mirror, head, commit, env)).files) {
     const log = ["log", "--first-parent", `-n${MOST_NAMED}`, "--format=%h%x00%s"];
-    const range = [`${head}..${commit}`, "--", `:(literal)${one.file}`];
+    // Where one side made a folder of the file, git keeps the file as `<name>~<side>`.
+    const paths = [one.file, one.file.replace(/~[^~/]*$/, "")].map((name) => `:(literal)${name}`);
+    const range = [`${head}..${commit}`, "--", ...new Set(paths)];
     const lines = (await git([...at, ...log, ...range], hardened(env))).split("\n");
     files.push({ ...one, by: [...new Set(lines.filter(Boolean).map(changeNamed))] });
   }
@@ -73,7 +77,7 @@ const LEFT: Record<Left, (branch: string) => string> = {
   "deleted here": (branch) => `deleted here, changed on ${branch}: put back as it is on ${branch}`,
   "no text": (branch) =>
     `changed on both, and git can't merge it: left as it is here, without what ${branch} changed`,
-  moved: (branch) => `moved or deleted here and on ${branch}, not the same way`,
+  moved: (branch) => `moved, deleted or made a folder here and on ${branch}, not the same way`,
 };
 
 /** What changed a file on the branch, and how the merge left one it put no markers in, in sentences. */
@@ -104,29 +108,76 @@ export function clashResult(head: string, { branch, commit, files }: PrClash): R
   };
 }
 
-/** The most merges of a PR that are looked at for clashes, the newest first. */
+/** The most merges of a PR that are looked at for clashes, the newest first, and files changed by hand in one. */
 const MOST_MERGES = 5;
+const MOST_BY_HAND = 100;
+
+/** What a PR's reviewer and the user are told of the clashes settled in it. */
+export interface Settled {
+  /** For its reviewer: each file that clashed or was changed by hand, one line each. */
+  lines: string[];
+  /** For the user too: what was handed in just as the merge left it. */
+  kept: Finding[];
+}
+
+/** The category of a finding of the engine's own: a file handed in as the merge left it. */
+export const KEPT = "kept-as-left";
+
+/** Why a file is as the merge left it, as the user and the reviewer read it. */
+function reasonOf(file: string, body: string): string {
+  const why = whyKept({ body, before: "" }, file);
+  return why ? `Its agent says why: "${plain(why, 500)}"` : "Its pull request doesn't say why";
+}
+
+function keptFinding({ file, left }: Kept, branch: string, reason: string): Finding {
+  return {
+    ...{ file: namable(file) ? file : null, line: null, severity: "nit", category: KEPT },
+    title: `${plain(file, 100)} was handed in as the merge left it`,
+    body: `It clashed: ${LEFT[left](branch)}. ${reason}.`,
+  };
+}
+
+const byHandLine = ({ file, undoes }: ByHand) =>
+  `${plain(file, 300)}: it didn't clash, and was changed by hand in the merge${undoes ? ", which takes back something others changed there" : ""}.`;
+
+/** Those that take others' work back come first, as a long list is cut. */
+function byHandLines(all: ByHand[]): string[] {
+  const named = [...all].sort((a, b) => Number(b.undoes) - Number(a.undoes)).slice(0, MOST_BY_HAND);
+  const more = all.length - named.length;
+  return [
+    ...named.map(byHandLine),
+    ...(more ? [`${more} more files that didn't clash were changed by hand in the merge.`] : []),
+  ];
+}
 
 /**
- * The files a PR's `head` settled a clash in, one line each, by the merges of `branch` it holds: how
- * each clashed, for its reviewer. None when git settled all of it.
+ * What a PR's `head` settled, by the merges of `branch` it holds: how each file clashed, which are as git
+ * left them, with the reason its `body` gives, and what was changed by hand besides. Nothing when git settled
+ * all of it.
  */
 export async function clashesSettled(
   mirror: string,
-  head: string,
-  branch: string,
+  { head, branch, body }: { head: string; branch: string; body: string },
   env: NodeJS.ProcessEnv,
-): Promise<string[]> {
+): Promise<Settled> {
   const list = ["rev-list", "--first-parent", "--merges", "--parents", `-n${MOST_MERGES}`, head];
   const merges = await git(
     ["-C", mirror, ...SAFE, ...list, `^refs/heads/${branch}`],
     hardened(env),
   );
-  const found: string[] = [];
+  const found: Settled = { lines: [], kept: [] };
   for (const line of merges.split("\n").filter(Boolean)) {
-    const [, onto = "", commit = ""] = line.split(" ");
-    const { files } = await prClash(mirror, onto, { branch, commit }, env);
-    found.push(...files.map((one) => `${plain(one.file, 300)}: ${changedBy(one, branch)}`));
+    const [now = "", ours = "", theirs = ""] = line.split(" ");
+    const { files } = await prClash(mirror, ours, { branch, commit: theirs }, env);
+    const { kept, byHand } = await lookedOver({ mirror, ours, theirs, now }, head, env);
+    const reasons = new Map(kept.map(({ file }) => [file, reasonOf(file, body)]));
+    found.kept.push(...kept.map((one) => keptFinding(one, branch, reasons.get(one.file) ?? "")));
+    for (const one of files) {
+      const reason = reasons.get(one.file);
+      const said = reason ? ` Handed in just as the merge left it. ${reason}.` : "";
+      found.lines.push(`${plain(one.file, 300)}: ${changedBy(one, branch)}${said}`);
+    }
+    found.lines.push(...byHandLines(byHand));
   }
   return found;
 }
@@ -151,7 +202,7 @@ type InClone = (args: string[], vars: NodeJS.ProcessEnv) => Promise<string>;
  * then, by an index of its own at `index`: work that adds nothing to it is none.
  */
 export async function startMerge(g: InClone, commit: string, index: string): Promise<string> {
-  const how = ["-c", "merge.conflictStyle=diff3", "merge", "--quiet", "--no-ff", "--no-commit"];
+  const how = [...MERGE_STYLE, "merge", "--quiet", "--no-ff", "--no-commit"];
   const failed = await g([...how, commit], SAVER).then(
     () => null,
     (error: Error) => error, // as it does when files clash, too: the next line tells

@@ -5,8 +5,9 @@
 // worker's config. See docs/architecture.md, "Runs".
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { chmod, lstat, mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
 import { claudeTemp, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
 import { checkPaths } from "./commit-paths.ts";
@@ -603,7 +604,7 @@ async function parentsOf(g: InMirror, tip: string, merged?: string): Promise<str
 }
 
 /** Whether git has the commit `one` in the history of `other`. */
-const isIn = (g: InMirror, one: string, other: string) =>
+export const isIn = (g: InMirror, one: string, other: string) =>
   g("merge-base", "--is-ancestor", one, other).then(
     () => true,
     () => false,
@@ -718,23 +719,15 @@ export const ownCommits = ({ base, merged }: Clone, tip: string): string[] => [
 ];
 
 /** Refuses any merge in the range but one of the newest base, on top of the run's own commits. */
-async function checkMerges(
-  { mirror, base, merged }: Clone,
-  range: string[],
-  env: NodeJS.ProcessEnv,
-) {
+async function checkMerges({ mirror, merged }: Clone, range: string[], env: NodeJS.ProcessEnv) {
   const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], hardened(env));
   const [merge, ...more] = (await g("rev-list", "--merges", "--parents", ...range))
     .split("\n")
     .filter(Boolean);
   if (!merge) return;
-  const [, onto = "", ...others] = merge.split(" ");
+  const [, , ...others] = merge.split(" ");
   const ours = !more.length && merged !== undefined && others.join(" ") === merged;
-  const refuse = () => {
-    throw new Error("its branch has a merge");
-  };
-  if (!ours) refuse();
-  await g("merge-base", "--is-ancestor", base, onto).catch(refuse);
+  if (!ours) throw new Error("its branch has a merge");
 }
 
 /**
@@ -786,11 +779,6 @@ export async function scanObjects(
   known?: string,
 ) {
   const g = (...args: string[]) => gitBytes(["-C", mirror, ...SAFE, ...args], hardened(env));
-  const newIn = async (body: string, at: string | undefined, path: string | null | undefined) => {
-    if (!at || !path || !findSecret(body)) return findSecret(body);
-    const had = await g("cat-file", "blob", `${at}:${path}`).catch(() => null);
-    return findNewSecret(body, had?.toString("latin1") ?? null);
-  };
   const log = ["log", "-z", "--format=", "--name-only", "--no-renames", ...byHand(range)];
   const names = await g(...log);
   const paths = names.toString("utf8").split("\0");
@@ -807,13 +795,51 @@ export async function scanObjects(
   const batch = ["-C", mirror, ...SAFE, "cat-file", "--batch"];
   let n = 0;
   for (const { type, body } of objects(await gitBytes(batch, hardened(env), 120_000, input))) {
-    const path = type === "blob" ? found[n]?.[2] : null;
-    const secret = type === "tree" ? null : await newIn(body, known, path);
-    if (secret) return `${secret} in ${path ?? `a ${type} message`}`;
+    const [, id = "", path] = found[n] ?? [];
+    const secret = await secretOf(g, { range, known }, { type, body, id });
+    if (secret) return `${secret} in ${type === "blob" ? path : `a ${type} message`}`;
     n += 1;
   }
   return null;
 }
+
+/** Every file, of any commit in the range, whose content is `blob`. */
+async function pathsOf(
+  g: (...args: string[]) => Promise<Buffer>,
+  range: string[],
+  blob: string,
+): Promise<Set<string>> {
+  const commits = (await g("rev-list", ...range)).toString("utf8").split("\n").filter(Boolean);
+  const paths = new Set<string>();
+  for (const commit of commits)
+    for (const line of (await g("ls-tree", "-r", "-z", commit)).toString("utf8").split("\0")) {
+      const [what = "", path = ""] = line.split(/\t([\s\S]*)/);
+      if (what.endsWith(` ${blob}`)) paths.add(path);
+    }
+  return paths;
+}
+
+/**
+ * The first secret in an object of the range, but for one that its file holds at the commit `known` too. Git
+ * lists a file's content once, however many paths have it, so it is old only where each of them had it.
+ */
+async function secretOf(
+  g: (...args: string[]) => Promise<Buffer>,
+  { range, known }: { range: string[]; known: string | undefined },
+  { type, body, id }: { type: string; body: string; id: string },
+): Promise<string | null> {
+  const first = type === "tree" ? null : findSecret(body);
+  if (first === null || known === undefined || type !== "blob") return first;
+  for (const path of await pathsOf(g, range, id)) {
+    const had = await g("cat-file", "blob", `${known}:${path}`).catch(() => null);
+    const secret = findNewSecret(body, had?.toString("latin1") ?? null);
+    if (secret) return secret;
+  }
+  return null;
+}
+
+/** How a merge that an agent settles shows both sides: with what was there before them. */
+export const MERGE_STYLE = ["-c", "merge.conflictStyle=diff3"];
 
 /** How a merge left a file it couldn't settle and put no markers in: which side's version is there. */
 export type Left = "deleted there" | "deleted here" | "no text" | "moved";
@@ -825,7 +851,7 @@ export interface Unsettled {
 }
 
 /** Each file of a commit or tree, as git's name for its content and kind. */
-async function filesOf(mirror: string, tree: string, env: NodeJS.ProcessEnv) {
+export async function filesOf(mirror: string, tree: string, env: NodeJS.ProcessEnv) {
   const list = ["-C", mirror, ...SAFE, "ls-tree", "-r", "-z", tree];
   const lines = (await gitBytes(list, hardened(env))).toString("utf8").split("\0").filter(Boolean);
   return new Map(
@@ -846,6 +872,26 @@ function leftBy(stages: Map<string, string>, is: string | undefined): Left | und
 }
 
 /**
+ * What `merge-tree` says of a merge of `commit` into `head`. It names the sides, and so a file it has to put
+ * under another name ("thing~HEAD", when one side made a folder of `thing`), by what it is asked for. So
+ * it is asked for HEAD, as the clone's own merge is, in a git folder that has nothing of its own but that.
+ */
+async function mergedAt(mirror: string, head: string, commit: string, env: NodeJS.ProcessEnv) {
+  const apart = await mkdtemp(join(tmpdir(), "istack-merge-"));
+  try {
+    await writeFile(join(apart, "HEAD"), `${head}\n`);
+    // From stdin, a clash is an answer; as arguments, it would be a failure like any other.
+    const ask = [...SAFE, ...MERGE_STYLE, "merge-tree", "--stdin", "--no-messages"];
+    const at = { GIT_DIR: apart, GIT_COMMON_DIR: resolve(mirror) };
+    // The repo's own .gitattributes hold, as in a clone.
+    const own = { ...hardened(env), ...at, GIT_ATTR_SOURCE: head };
+    return await gitBytes(ask, own, 120_000, `HEAD ${commit}\n`);
+  } finally {
+    await rm(apart, { recursive: true, force: true });
+  }
+}
+
+/**
  * What a merge of `commit` into `head`, both in the mirror, can't settle by itself: no files when it can.
  * Nothing is checked out and no ref moves. `tree` is what it leaves, as the clone's own merge does.
  */
@@ -855,10 +901,7 @@ export async function tryMerge(
   commit: string,
   env: NodeJS.ProcessEnv,
 ): Promise<{ tree: string; files: Unsettled[] }> {
-  // From stdin, a clash is an answer; as arguments, it would be a failure like any other.
-  const ask = ["-C", mirror, ...SAFE, "merge-tree", "--stdin", "--no-messages"];
-  const own = { ...hardened(env), GIT_ATTR_SOURCE: head }; // the repo's own .gitattributes hold, as in a clone
-  const said = await gitBytes(ask, own, 120_000, `${head} ${commit}\n`);
+  const said = await mergedAt(mirror, head, commit, env);
   const [clean, tree = "", ...rest] = said.toString("utf8").split("\0");
   if (clean !== "0") return { tree, files: [] };
   const all = new Map<string, Map<string, string>>();
@@ -873,71 +916,6 @@ export async function tryMerge(
     return left ? { file, left } : { file };
   });
   return { tree, files };
-}
-
-/** Git's own markers at a line's start, whatever their size and label: `=======` can be a heading's line. */
-const MARKERS = /^(?:<{7,}|\|{7,}|>{7,})(?: .*)?$/gm;
-const markersIn = (text: string) => text.match(MARKERS) ?? [];
-
-/** A file of `tip` that holds one of git's markers which it has neither at `base` nor at `merged`. */
-async function heldBoth({ mirror, base, merged = "" }: Clone, tip: string, env: NodeJS.ProcessEnv) {
-  const g = (...args: string[]) => gitBytes(["-C", mirror, ...SAFE, ...args], hardened(env));
-  const [ours, theirs, now] = (await Promise.all(
-    [base, merged, tip].map((one) => filesOf(mirror, one, env)),
-  )) as [Map<string, string>, Map<string, string>, Map<string, string>];
-  const text = async (is: string | undefined) => {
-    const [, type, name = ""] = is?.split(" ") ?? [];
-    return type === "blob" ? (await g("cat-file", "blob", name)).toString("latin1") : "";
-  };
-  // A file as one side has it can hold nothing new; one that moved is held against where it was.
-  const gone = [ours, theirs].flatMap((side) => [...side].filter(([path]) => !now.has(path)));
-  for (const [path, is] of now) {
-    if (is === ours.get(path) || is === theirs.get(path)) continue;
-    const found = markersIn(await text(is));
-    if (!found.length) continue;
-    const from = [ours.get(path), theirs.get(path), ...gone.map(([, was]) => was)];
-    const had = new Set((await Promise.all(from.map(text))).flatMap(markersIn));
-    if (found.some((line) => !had.has(line))) return path;
-  }
-  return null;
-}
-
-/** Whether a PR's body says why a file is handed in as the merge left it: `Kept <file>: <why>`. */
-export function saysWhyKept(body: string, file: string): boolean {
-  const start = `kept ${file}:`.toLowerCase();
-  return body.split("\n").some((line) => {
-    const said = line.replaceAll("`", "").replace(/^[\s*>-]+/, "");
-    return said.toLowerCase().startsWith(start) && /\w+\W+\w+/.test(said.slice(start.length));
-  });
-}
-
-/**
- * Refuses the work of a run that was to settle a clash and didn't: it lacks the newest base, still holds
- * the markers of its merge, or has a file with none just as the merge left it, one side's change dropped,
- * with no word in the PR's `body` on why.
- */
-export async function checkSettled(
-  clone: Clone,
-  tip: string,
-  body: string,
-  env: NodeJS.ProcessEnv,
-): Promise<void> {
-  const { mirror, base, merged } = clone;
-  if (!merged) return;
-  const refuse = (what: string) => {
-    throw new Error(`it didn't settle the clash: ${what}`);
-  };
-  const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], hardened(env));
-  if (!(await isIn(g, merged, tip))) refuse("the newest changes aren't in its work");
-  const held = await heldBoth(clone, tip, env);
-  if (held) refuse(`${held} still holds both sides`);
-  const { tree, files } = await tryMerge(mirror, base, merged, env);
-  const [was, now] = await Promise.all([tree, tip].map((one) => filesOf(mirror, one, env)));
-  const kept = files.find(
-    ({ file, left }) =>
-      left && was?.has(file) && was.get(file) === now?.get(file) && !saysWhyKept(body, file),
-  );
-  if (kept) refuse(`${kept.file} is as the merge left it, and its PR doesn't say why`);
 }
 
 /** The objects in `cat-file --batch` output, their bytes as latin1 text. Anything else throws. */

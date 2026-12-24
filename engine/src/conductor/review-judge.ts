@@ -9,8 +9,8 @@ import { type ReviewSettings, reviewBudget } from "../registry.ts";
 import { linkablePaths, renderReview } from "../review/comment.ts";
 import { gatherInput, type TicketText, viewPr } from "../review/gather.ts";
 import { errorResult, type Reviewer, tryReview } from "../review/port.ts";
-import type { ReviewResult } from "../review/result.ts";
-import { clashesSettled } from "./clash-run.ts";
+import { LIMITS, type ReviewResult } from "../review/result.ts";
+import { clashesSettled, type Settled } from "./clash-run.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { mirrorNow } from "./isolation.ts";
 import type { NewReview } from "./review-rows.ts";
@@ -75,11 +75,17 @@ export function failedReview(review: NewReview, why: string) {
   return { result, comment: renderReview(result, review.repo, null, new Set()) };
 }
 
-/** The files the PR settled a clash in, for the reviewer: none for one into another branch. */
-async function settledIn(deps: RunnerDeps, { repo, head, base }: NewReview): Promise<string[]> {
+/** What the PR settled a clash in, for the reviewer and the user: nothing for one into another branch. */
+async function settledIn(
+  deps: RunnerDeps,
+  { repo, head, base }: NewReview,
+  body: string,
+): Promise<Settled> {
   const env = toolEnv(deps.env);
   const { mirror, branch } = await mirrorNow(deps.isolation, repo, env);
-  return branch === base ? clashesSettled(mirror, head, branch, env) : [];
+  return branch === base
+    ? clashesSettled(mirror, { head, branch, body }, env)
+    : { lines: [], kept: [] };
 }
 
 /**
@@ -93,10 +99,11 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
   const transcript = (await tail(job.attempt.log, TRANSCRIPT_LINES)).join("\n") || null;
   const input = await gatherInput({
     ...{ gh: deps.gh, repo: review.repo, pr: review.pr, dir: job.dir, env: deps.env, signal },
-    settled: await settledIn(deps, review),
     ...{ url: deps.isolation.remote?.(review.repo), ticket: approved, transcript },
     budgetFor: (size) => reviewBudget(settings, size),
   });
+  const settled = await settledIn(deps, review, input.pr.body);
+  input.pr.settled = settled.lines;
   const { ci } = input.proof;
   const { head, baseRef } = input.pr;
   const same = head === review.head && baseRef === review.base && ci.state === job.ci;
@@ -106,6 +113,8 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
   if (bill.ran) bill.usd = result.costUsd;
   if (signal.aborted || (await moved(deps, review))) return "dropped";
   if (broken) return { broken: result.summary };
+  // Whatever the reviewer makes of it, the user is told what an agent handed in as it found it.
+  result.findings = [...settled.kept, ...result.findings].slice(0, LIMITS.findings);
   const diff = await readFile(input.pr.diff, "utf8");
   const linkable = await linkablePaths(result.findings, diff, input.pr.clone);
   return { result, comment: renderReview(result, review.repo, ci.runId, linkable) };

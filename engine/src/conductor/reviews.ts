@@ -23,7 +23,7 @@ import type { Reviewer } from "../review/port.ts";
 import { CLASH, type ReviewResult } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { readNames } from "../settings.ts";
-import { clashResult, prClash } from "./clash-run.ts";
+import { clashResult, KEPT, prClash } from "./clash-run.ts";
 import { settledFirst } from "./clash-turns.ts";
 import { clashWaits, NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
@@ -240,6 +240,12 @@ export class Reviews {
   /** Whether automatic reviews are switched on: while they aren't, nothing is written to GitHub. */
   async #enabled(): Promise<boolean> {
     return (await readReviewSettings(this.#deps.runner.deps.registryFile)).enabled;
+  }
+
+  /** Whether the repo's reviews go by themselves now: on, and not paused. */
+  async #reviewing(repo: string): Promise<boolean> {
+    if (!(await this.#enabled())) return false;
+    return this.#withStore((store) => store.reviewPause(repo) === undefined);
   }
 
   /** Resolves once every review this watch started has ended and been recorded. */
@@ -467,14 +473,14 @@ export class Reviews {
   }
 
   /**
-   * While reviews are on, takes a PR that clashes with what has merged since as one to fix, whatever was
+   * While reviews are on and not paused, takes a PR that clashes with what has merged since as one to fix, whatever was
    * said of its commit before: CI doesn't run on it, and it can't merge. No reviewer is asked. Throws why
    * when it waits its turn. False when it doesn't clash, as when it is only behind.
    */
   async #clashed(watched: Watched, pr: PrView): Promise<boolean> {
-    if (pr.mergeable !== "CONFLICTING" || !(await this.#enabled())) return false;
     const { ticket } = watched;
     const { repo } = ticket;
+    if (pr.mergeable !== "CONFLICTING" || !(await this.#reviewing(repo))) return false;
     const { isolation, env } = this.#deps.runner.deps;
     const { mirror, branch } = await mirrorNow(isolation, repo, toolEnv(env));
     if (branch !== pr.baseRefName) return false;
@@ -492,7 +498,7 @@ export class Reviews {
     const files = new Set(clash.files.map(({ file }) => file));
     const comment = renderReview(result, repo, null, files);
     const context = { ...(await this.#verdictContext()), held: await this.#held(review, result) };
-    if (!(await this.#enabled())) return true; // as before a review: the user may have switched them off
+    if (!(await this.#reviewing(repo))) return true; // as before a review: they may be off or paused by now
     const end = { result, comment, usd: 0, ended_at: this.#now().toISOString() };
     const { kept, first } = this.#withStore((store) => keepClash(store, review, end, context));
     if (first) throw new Error(first);
@@ -588,7 +594,9 @@ export class Reviews {
     try {
       const page = await evidence(store, this.#gh, repo, pr);
       const tests = await testsNote(store, this.#gh, review, page);
-      const notes = [...page.reasons, ...page.flags, ...tests];
+      const kept = (had?.result?.findings ?? []).filter(({ category }) => category === KEPT);
+      const asLeft = kept.map(({ title, body }) => `${title}. ${body.replace(/\.$/, "")}`);
+      const notes = [...page.reasons, ...page.flags, ...tests, ...asLeft];
       const why = page.pr.head === review.head ? leftToUser(page) : null;
       store.transaction(() => {
         store.setReviewDone(review, page.done, notes, now.toISOString());

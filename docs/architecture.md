@@ -62,6 +62,7 @@ process calls the engine.
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file, whose clash is settled first, and what is done about one that
   has to be checked again), `clash-run.ts` (what a PR clashes on or settled, and the merge its agent ends),
+  `settled.ts` (whether it is settled, and what was done by hand),
   `clash-turns.ts` (whose clash is settled next), `latest.ts` (whether a PR's verdict still stands on the newest code), `affects.ts`
   (the rules for that), `retest-rows.ts` (its `retests` table),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
@@ -325,7 +326,7 @@ process calls the engine.
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/` and, in
-  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `latest.ts`, `affects.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`,
+  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `latest.ts`, `affects.ts`, `settled.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`,
   `risk.ts`, `verdict.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
@@ -1559,7 +1560,7 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 
 ## Settling a clash
 - A finished PR that GitHub says clashes (`CONFLICTING`) with what has merged since goes back to its own
-  agent, like one CI is red on. While reviews are on, the review watch (`Reviews`, `#clashed`) looks which
+  agent, like one CI is red on. While reviews are on and not paused, the review watch (`Reviews`, `#clashed`) looks which
   files clash (`prClash`, `conductor/clash-run.ts`: `git merge-tree` in the engine's mirror, no checkout)
   and which PRs changed them on the default branch, and keeps a `fix` with one blocker per file, its adapter `clash`
   (`keepClash`). No reviewer runs, so it costs nothing. It takes the place of a `ship` on that commit.
@@ -1590,14 +1591,27 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   is refused. What the base brought isn't the run's, but whatever was changed by hand in the merge is
   (`--diff-merges=remerge`), so `.github` and secrets are looked for there too. It is an ordinary push:
   never a rebase, never forced. Taking mentions out of its messages (`commit-words.ts`) leaves the base's commits as they are. A merge writes a file both sides changed anew, so a secret-shaped string that the
-  same file has on the base already, word for word, isn't the run's (`findNewSecret`); any other is refused.
-- Not pushed, and the run has failed (`checkSettled`, `isolation.ts`): work that lacks the newest base; a file
-  with one of git's markers (any size or label, `=======` alone aside) that neither side had in it; and a
-  file with no markers handed in just as the merge left it, unless the PR's body has a line
-  `Kept <file>: <why>`.
+  same file has on the base already, word for word, isn't the run's (`findNewSecret`); any other is refused, and
+  so is that one in another file, though git lists the two as one.
+- Not pushed, and the run has failed (`checkSettled`, `conductor/settled.ts`), by the same merge tried again under the names the
+  clone's had:
+  - work that lacks the newest base;
+  - a file with a line of git's markers that neither side had in it, whatever its label, from the smallest size
+    up that git uses by default (7) or that a `.gitattributes` of either side or of the work sets for it. A file
+    that moved is held only against the one it was;
+  - a file that clashed with more lines of exactly `=======`, in one of those sizes, than both sides' own
+    headings come to;
+  - a file with no markers handed in just as the merge left it, unless the PR's body has a line
+    `Kept <file>: <why>` of three words or more that anyone sees (not in a comment, code or a quote) and that
+    it didn't have before the run.
+- Not found: markers an agent wrote another way, or both sides kept without any. The review looks for those.
 - After the push, CI and the review run on the new head. The reviewer is told which files the PR settled a
   clash in (`clashesSettled`: the merges the PR holds, tried again), to look for others' work undone: a side
-  dropped whole shows in the diff only as a change taken back.
+  dropped whole shows in the diff only as a change taken back. `clash.md` says too which it handed in just as
+  the merge left them, with its reason, and which it changed by hand though they didn't clash, marked where that takes back a line
+  the others added or puts back one they took out. Those are named, not refused.
+- What was handed in as it was left is the user's to know as well: the engine adds a `nit` to the review for each, so it
+  is on the PR, in the ticket's notes and with what merged by itself.
 - With reviews off or paused it is the user's: the catch-up and the page ask them to settle its conflicts. They
   do once its agent couldn't, too, and then to ask for another review (`clash_stuck`).
 - Tries: the clash itself is others' doing and no failed try; a run that doesn't settle it is one of the

@@ -29,6 +29,7 @@ levels:
       - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do
       - "engine/src/conductor/secrets.ts"    # the secret scan
       - "engine/src/conductor/isolation.ts"  # deletes agents' copies
+      - "engine/src/conductor/settled.ts"    # says whether an agent settled a clash
       - "engine/src/review/**"   # the checking agents
       - "engine/src/work-skills.ts"          # the checking agents' rules
       - "ci/**"                  # judges every change

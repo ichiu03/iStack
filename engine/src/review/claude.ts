@@ -189,8 +189,9 @@ export const clashNote = ({ pr }: ReviewInput): string[] =>
   pr.settled?.length
     ? [
         `- clash.md: this PR clashed with what others had merged into ${pr.baseRef}, and its worker settled it in`,
-        "  a merge: the files it did that in. Check each for others' work undone, which shows in the diff only",
-        "  as a change taken back: what the ticket doesn't ask for and the PR doesn't explain is a blocker",
+        "  a merge. Look there for others' work undone, which shows in the diff only as a change taken back: what",
+        "  the ticket doesn't ask for and the PR doesn't explain is a blocker. It names the files that clashed,",
+        "  those handed in just as the merge left them, and those changed by hand though they didn't clash",
       ]
     : [];
 

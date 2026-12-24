@@ -53,7 +53,6 @@ import {
   type Clone,
   changedSince,
   checkIncoming,
-  checkSettled,
   defaultRules,
   defaultTip,
   discard,
@@ -77,6 +76,7 @@ import { placePlaybooks, playbookSection } from "./playbooks.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
+import { checkSettled } from "./settled.ts";
 import {
   type Fix,
   Outside,
@@ -969,11 +969,11 @@ export class ClaudeRun implements WorkerRun {
    * Pushes what the run asked for in its outbox (see prFiles). First one snapshot of its branch
    * into the mirror (harvest); everything after reads the mirror, so nothing the worker still
    * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
-   * ancestry, size, secrets); `ready`, for a last check; and the push from the mirror. Answers the
+   * ancestry, size, secrets; checkSettled, by the body its PR has `before`); `ready`, for a last check; and the push from the mirror. Answers the
    * title it wrote and the file holding the PR body to send (prBody), recorded beside the log, out
    * of the worker's reach; null when it asked for nothing.
    */
-  async #pushAsked(ready: (clone: Clone) => Promise<void> = async () => {}) {
+  async #pushAsked(before = "", ready: (clone: Clone) => Promise<void> = async () => {}) {
     const clone = this.clone;
     const { attempt, deps, log } = this.context;
     if (!clone) throw new Error("it has no clone");
@@ -990,7 +990,7 @@ export class ClaudeRun implements WorkerRun {
         throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
       await checkIncoming(clone, made, env);
       const tip = await withoutMentions(clone, made, env);
-      await checkSettled(clone, tip, body, env);
+      await checkSettled(clone, tip, { body, before }, env);
       await ready(clone);
       await this.#noteStart({ pushed: tip });
       this.context.pushing?.(tip);
@@ -1033,7 +1033,10 @@ export class ClaudeRun implements WorkerRun {
           : now.headRefOid !== clone.base && `got other commits (now ${now.headRefOid})`;
       if (moved) throw new Superseded(`PR #${pr} ${moved} while it ran, so nothing was pushed`);
     };
-    const asked = await this.#pushAsked(still).catch(async (error) => {
+    const settles = this.clone?.merged !== undefined;
+    const said = settles ? await github(gh(["pr", "view", String(pr), "--json", "body"])) : "{}";
+    const { body = "" } = JSON.parse(said) as { body?: string };
+    const asked = await this.#pushAsked(body, still).catch(async (error) => {
       const moved = this.clone && (await still(this.clone).catch((one) => one));
       throw moved instanceof Superseded ? moved : error;
     });
