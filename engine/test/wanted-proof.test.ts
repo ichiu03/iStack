@@ -87,13 +87,11 @@ describe("a ticket that says what proof the user wants", () => {
         /^The user leaves.*\n\nAlready known:\nDecided: .*\nGuesses: .*\n\nLimits:\nThe Dock badge/s,
       ),
     });
-  });
-
-  it("gives no part of its own to a section the user left empty", () => {
-    const body = `### Goal\nG\n\n### Why\nW\n\n### Done criteria\n- [ ] D\n\n### Proof wanted\n_No response_\n\n### Already known\n_No response_\n\n### Limits\nNone.\n`;
-    const { proof_wanted, reasoning } = ticketBrief(body);
+    // A section the user left empty in GitHub's form is no part of its own.
+    const empty = `### Goal\nG\n\n### Why\nW\n\n### Done criteria\n- [ ] D\n\n### Proof wanted\n_No response_\n\n### Already known\n_No response_\n\n### Limits\nNone.\n`;
+    const { proof_wanted, reasoning } = ticketBrief(empty);
     expect([proof_wanted, reasoning]).toEqual([undefined, "W"]);
-    expect(briefFor(body)).not.toContain(TOLD);
+    expect(briefFor(empty)).not.toContain(TOLD);
   });
 });
 
@@ -126,8 +124,10 @@ describe("the fresh agent's check", { timeout: 60_000 }, () => {
   });
 });
 
-describe("a ticket from before tickets said it, with a size and a complexity", () => {
-  it("is filed with its labels and runs by them, with nothing said of proof in its brief", async () => {
+describe("a ticket from before tickets said it, with a size and a complexity", {
+  timeout: 60_000,
+}, () => {
+  it("is filed with its labels, runs by them and is checked, with nothing said of proof on the way", async () => {
     const { ticket, text, labels } = await filed("ticket-sized.md");
     expect(labels?.toSorted()).toEqual(
       ["type:feature", "risk:medium", "complexity:low", "size:S", "status:triage"].toSorted(),
@@ -139,13 +139,11 @@ describe("a ticket from before tickets said it, with a size and a complexity", (
     expect(ticketBrief(text)).not.toHaveProperty("proof_wanted");
     expect(ticketBrief(text)).toMatchObject({ text: null });
     expect(briefFor(text)).not.toContain(TOLD);
-  });
-
-  it("is checked as before, whatever the fresh agent says of its proof", async () => {
+    // Whatever the fresh agent says of its proof counts for nothing.
     const proof = { status: "other", why: "None." } as const;
-    const { result, ticket, told } = await check(await fixture("ticket-sized.md"), proof);
+    const { result, ticket: given, told } = await check(text, proof);
     expect(result).toMatchObject({ verdict: "ship", findings: [] });
-    expect(ticket).not.toContain("Proof the user wants");
+    expect(given).not.toContain("Proof the user wants");
     expect(told).not.toContain(ASKED);
   });
 });
