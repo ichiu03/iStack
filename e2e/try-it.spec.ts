@@ -156,6 +156,7 @@ test("one press opens the pull request's own version on sample data, and closing
     settings: await readFile(s.file("settings"), "utf8"),
     tickets: s.store((store) => store.routedTicket(REPO, 32)),
   });
+  await expect(s.card(32)).toContainText("Issue 32"); // GitHub was read: its title is that one's
   const before = await mine();
   await s.select(32);
   await s.action("tryIt").click();

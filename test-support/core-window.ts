@@ -5,9 +5,10 @@ import { vi } from "vitest";
 import type { IstackBridge } from "../app/src/bridge.ts";
 import { startCore } from "../app/src/window/core.ts";
 import type { Intent, TicketAction } from "../app/src/window/view.ts";
-import type { TicketKey, TicketState } from "../engine/src/api.ts";
+import type { BoardTicket, TicketKey, TicketState } from "../engine/src/api.ts";
 import { FakeAlfred } from "./alfred-bridge-fake.ts";
 import { page } from "./drawn.ts";
+import { pageLists } from "./page-lists.ts";
 
 export const REPO = "octo/demo";
 export const idOf = (number: number) => `${REPO}#${number}`;
@@ -49,7 +50,9 @@ class SmallEngine extends FakeAlfred {
         brief: { goal: null, reasoning: null, done: [], text: null },
         ...(state === "needs_user" && { sent_back: true }),
       }));
-    return { repo: REPO, tickets, shipped: 0, choices: [], reviews: { state: "on", why: null } };
+    const lists = pageLists(tickets as unknown as BoardTicket[]);
+    const reviews = { state: "on", why: null };
+    return { repo: REPO, tickets, ...lists, shipped: 0, choices: [], reviews };
   }
 
   #to = (verb: string, state: TicketState) => async (key: TicketKey) => {
@@ -104,6 +107,8 @@ export async function openWith(unsent: string, ...numbers: number[]) {
 export async function windowOn(engine: SmallEngine) {
   vi.useFakeTimers();
   const heard: Record<string, (event: object) => void> = {};
+  /** What the page itself listens for: a pointer that moves, a wheel, a key. */
+  const onRoot: Record<string, () => void> = {};
   const listen = (name: string, listener: (event: object) => void) => {
     heard[name] = listener;
   };
@@ -126,7 +131,12 @@ export async function windowOn(engine: SmallEngine) {
     },
   });
   const bridge = Object.assign(engine, engine.settings) as unknown as IstackBridge;
-  startCore({ addEventListener: () => {} } as unknown as Element, bridge);
+  const root = {
+    addEventListener(name: string, on: () => void) {
+      onRoot[name] = on;
+    },
+  };
+  startCore(root as unknown as Element, bridge);
   await wait(2_000);
   const press = async (...intents: Intent[]) => {
     for (const intent of intents) page.act(intent);
@@ -147,6 +157,8 @@ export async function windowOn(engine: SmallEngine) {
       heard.keydown?.({ key, target: null });
       await wait();
     },
+    /** The user moves the pointer over the page, scrolls it or types in it. */
+    uses: (how: "pointermove" | "wheel" | "keydown") => onRoot[how]?.(),
     has: (id: string) => on.focused.includes(id),
   };
 }

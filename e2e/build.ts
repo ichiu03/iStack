@@ -15,5 +15,5 @@ const target = packaged
 export const engineEntry = packaged ? join(import.meta.dirname, "packaged-engine.ts") : undefined;
 
 /** Opens it. No GPU: on headless CI Chromium's GPU process crashes at start-up and can swallow a click. */
-export const launchApp = (env: Record<string, string>) =>
-  electron.launch({ ...target, args: [...target.args, "--disable-gpu"], env });
+export const launchApp = (env: Record<string, string>, more: string[] = []) =>
+  electron.launch({ ...target, args: [...target.args, "--disable-gpu", ...more], env });

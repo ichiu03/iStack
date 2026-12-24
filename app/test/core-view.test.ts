@@ -8,6 +8,7 @@ import {
   type TicketState,
   ticketCategory,
 } from "../../engine/src/api.ts";
+import { pageLists } from "../../test-support/page-lists.ts";
 import { plainLog, plainText } from "../src/window/core-names.ts";
 import { firstState, problem, proofKey, type State } from "../src/window/core-state.ts";
 import { buildView, noticeOf } from "../src/window/core-view.ts";
@@ -44,7 +45,8 @@ const CHOICES = [
 
 function stateOf(tickets: BoardTicket[], more: Partial<Board> = {}): State {
   const reviews = { state: "off" as const, why: null };
-  const board = { repo: REPO, tickets, shipped: 0, choices: CHOICES, reviews, ...more };
+  const lists = pageLists(tickets);
+  const board = { repo: REPO, tickets, ...lists, shipped: 0, choices: CHOICES, reviews, ...more };
   const agents = [{ name: "claude-code", label: "Claude Code", enabled: true }];
   return { ...firstState(), status: null, board, agents };
 }
@@ -64,9 +66,9 @@ describe("what a ticket says and offers", () => {
     const states = TICKET_STATES.filter((state) => state !== "new");
     const shown = view(stateOf(states.map((state, i) => ticket(i, state))));
     expect(shown.groups.map((group) => [group.label, group.cards.length])).toEqual([
-      ["Needs your yes", 2],
+      ["Needs you", 2],
       ["Working", 3],
-      ["Ready to check", 0],
+      ["Ready to try", 0],
       ["Shipped", 1],
     ]);
   });
@@ -183,7 +185,7 @@ describe("what a ticket says and offers", () => {
     const review = { verdict: "ship", head: HEAD, adapter: "x", done: true, notes };
     const { card, ticket: shown } = said(ticket(1, "in_review", { pr: 5, run: run({ review }) }));
     expect(shown).toMatchObject({ category: "ready", because });
-    expect(card).toMatchObject({ line: "Ready to check", tag: null, tone: "normal" });
+    expect(card).toMatchObject({ line: "Ready to try", tag: null, tone: "normal" });
   });
 
   it("says why one in review isn't ready", () => {

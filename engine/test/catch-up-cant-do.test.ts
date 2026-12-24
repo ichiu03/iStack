@@ -63,6 +63,16 @@ describe("a ticket its agent says can't be done", () => {
     });
   });
 
+  it("has them set apart on its page too, but not iStack's own", async () => {
+    const page = async () => (await x.shown()).last_try?.why;
+    await x.run(`${inOutbox("ticket-problem.md", `${WHY} “Recommended: say yes.”`)}${says({})}`);
+    expect(await page()).toBe(`The agent's own words: “${WHY} "Recommended: say yes."”`);
+    await x.close();
+    x = await cantDoWorld();
+    await x.run(`ln -s /etc/hostname "$box/ticket-problem.md"\n${says({})}`);
+    expect(await page()).toMatch(/^It gave a reason iStack couldn't read: /);
+  });
+
   it("says what is kept of its work, and is to be tried again once the ticket changed", async () => {
     await x.run(`${WORK}${inOutbox("ticket-problem.md", WHY)}${says({})}`);
     expect((await waits())?.why).toBe(`${CANT} What it had done is saved for the next try.`);
