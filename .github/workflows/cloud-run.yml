@@ -1,4 +1,6 @@
 name: Cloud run
+# How the engine finds the run it asked for. The id is the engine's own and says nothing else.
+run-name: Cloud run ${{ inputs.request_id || format('on PR {0}', github.event.number) }}
 
 # Runs one ticket's agent on a GitHub machine and hands its work back to the engine, sealed: the
 # engine (engine/src/conductor/cloud-run.ts) starts it, fetches the file, scans what is in it and
@@ -7,29 +9,35 @@ name: Cloud run
 # The repo is public, so this log and the artifact are too. Everything the run returns (commits, PR
 # text, conversation, cost) is one file encrypted to `public_key`, whose private half only the
 # engine has, and the job's script (engine/src/conductor/cloud-job.ts) prints only fixed words. Keep
-# the inputs and the PR's description out of `run-name`, `env`, `with` and every `if`: GitHub prints
-# those in the log. The script reads them from the event's file instead.
+# the other inputs and the PR's description out of `run-name`, `env`, `with` and every `if`: GitHub
+# prints those in the log. The script reads them from the event's file instead.
 #
-# For now it runs a PRETEND Claude: no model, no login, no secrets.
+# For now it runs a PRETEND Claude: no model, no login, no secrets. (The `claude-sandbox` job runs the
+# real Claude Code, asking a pretend API on the same machine, with a made-up login.)
 #
-# Not switched on: where the real Claude token goes. In a GitHub environment named `istack-agents`,
+# Not switched on: where the real Claude login goes. In a GitHub environment named `istack-agents`,
 # limited to the branch `main`, as its secret `CLAUDE_CODE_OAUTH_TOKEN`; never a plain repo secret,
 # which any branch's workflow could read and print before anyone reviewed it. Then:
-#   - the environment's limit to `main` is what guards the token: a pull request's copy of this
-#     file could name the environment, and GitHub then refuses to run the job. Here only a job of
-#     its own names it, started by `workflow_dispatch` on `main`:
-#         agent:
-#           if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+#   - a job of its own names the environment. A pull request's copy of this file could name it too,
+#     and GitHub then refuses to run that job, by the environment's own limit. But a workflow with
+#     `actions: write` can start this one on `main`, as github-actions[bot], so the job also takes
+#     only runs the repo's owner started, and started again:
+#         agent-on-main:
+#           if: >-
+#             github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+#             github.actor == github.repository_owner &&
+#             github.triggering_actor == github.repository_owner
 #           environment: istack-agents
-#     and the job below keeps to `pull_request`, with the pretend Claude and no environment.
-#   - only the step that runs the agent gets it, by name, never on a command line (every user on
-#     the machine can read those):
+#     (The engine pushes no work that touches .github/ either: checkIncoming in isolation.ts.)
+#     The `agent` job below then keeps to `pull_request`.
+#   - it prepares its machine as `claude-sandbox` does (cloud-machine, with `claude: true`) and runs
+#     /opt/istack/bin/claude in place of the pretend one.
+#   - only the step that runs the job's script gets the login:
 #         env:
 #           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-#     The script then has to hand it to the agent's user over stdin, and Claude Code keeps it from
-#     the commands it runs (sandbox `credentials`, engine/src/conductor/claude-worker.ts).
-#   - GitHub masks a secret in the log only in the exact form it was stored; the sealed file is
-#     what keeps the agent's output, and a token in it, out of the log.
+#     The script never hands it on. The agent's Claude Code gets a placeholder and a proxy on
+#     127.0.0.1 that swaps it (engine/src/conductor/cloud-proxy.ts); `claude-sandbox` proves that
+#     what the agent runs can't find it, in the sandbox or out of it.
 
 on:
   # Works once this file is on the default branch.
@@ -47,6 +55,15 @@ on:
       branch:
         description: The branch the work is done on
         required: true
+      model:
+        description: The agent's model
+        required: true
+      effort:
+        description: The agent's effort (low, medium or high)
+        required: true
+      usd:
+        description: The agent's spending limit, in dollars
+        required: true
       brief:
         description: The agent's brief
         required: true
@@ -57,7 +74,9 @@ on:
     types: [opened, synchronize, reopened, edited]
     paths:
       - .github/workflows/cloud-run.yml
-      - engine/src/conductor/cloud-job.ts
+      - .github/actions/cloud-machine/**
+      - engine/src/conductor/cloud-*.ts
+      - test-support/*cloud*.ts
 
 permissions:
   contents: read
@@ -79,16 +98,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      # A user with no sudo and no way into the runner's own files or memory. Its home starts empty:
-      # the image's template for one holds toolchains, which take half a minute to copy.
-      - run: |
-          sudo useradd --no-create-home --shell /bin/bash agent
-          sudo install -d -m 700 -o agent -g agent /home/agent
+      - uses: ./.github/actions/cloud-machine
       # `exec`, so GitHub's cancel signals the script itself, not a shell around it. Shorter than
       # the job's own time limit, so a run out of time still has its saved work uploaded.
       - name: Run the agent
         timeout-minutes: 30
-        run: exec node engine/src/conductor/cloud-job.ts test-support/pretend-cloud-claude.ts
+        run: exec /opt/istack/bin/node engine/src/conductor/cloud-job.ts test-support/pretend-cloud-claude.ts
         env:
           CLOUD_JOB_USER: agent
           CLOUD_JOB_HOME: /home/agent
@@ -104,6 +119,26 @@ jobs:
           archive: false
           if-no-files-found: ignore
           retention-days: 14
+
+  # The real Claude Code as the agent, against a pretend API, with a made-up login: that it works
+  # behind the login's proxy, in its own sandbox, and that nothing the agent's user runs, in that
+  # sandbox or out of it, finds the login.
+  claude-sandbox:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/cloud-machine
+        with:
+          claude: "true"
+      - name: The login is out of the agent's reach
+        run: exec /opt/istack/bin/node test-support/cloud-login-proof.ts
 
   # The agent has no login to push with. This tries with the best one a job here has, the job's own
   # token, and passes only if GitHub refuses it.
