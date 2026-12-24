@@ -58,8 +58,10 @@ for (const look of LOOKS) {
 
     it("reads from what was built, how to try it, the proof and the risky parts to the buttons", () => {
       const shown = view({ risky: ["It is high risk."] });
-      const first = [IDS.finished, IDS.see, IDS.done, IDS.risky];
-      rising(placed(shown, [...first, IDS.goal, IDS.reasoning, IDS.advice, IDS.action]));
+      const first = [IDS.finished, IDS.see, IDS.done, IDS.checkers, IDS.risky];
+      const checkers = { title: "Two fresh agents checked it.", lines: ["Passed."] };
+      const last = [IDS.goal, IDS.reasoning, IDS.advice, IDS.action];
+      rising(placed(shown, [...first, ...last], { checkers }));
     });
 
     it("has all that is risky in one place, once", () => {

@@ -9,7 +9,7 @@ import {
   type TicketView,
   type WhyView,
 } from "../window/view.ts";
-import { planPart, tastePart } from "./agent-parts.ts";
+import { checkersPart, planPart, tastePart } from "./agent-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
@@ -193,6 +193,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
           written("Reasoning", IDS.reasoning, ticket.reasoning),
           ticket.done.length > 0 &&
             part(PART.done, h("ul", { class: "done" }, ticket.done.map(doneRow))),
+          checkersPart(ticket, part),
           ticket.tests && part(PART.tests, testsPart(ticket.tests)),
           written("Ticket", IDS.text, ticket.text),
           decisionLine(ticket, act, "soft small"),

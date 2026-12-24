@@ -111,6 +111,13 @@ function advice(ticket: BoardTicket, state: State): TicketView["advice"] {
   return { pick, why: plainText(state, why) };
 }
 
+/** The group of fresh agents on it, whose words may hold a name to put plainly. */
+function checkersOf({ checkers }: BoardTicket, state: State): Pick<TicketView, "checkers"> {
+  if (!checkers) return {};
+  const said = (text: string) => plainText(state, text);
+  return { checkers: { title: said(checkers.title), lines: checkers.lines.map(said) } };
+}
+
 function ticketView(ticket: BoardTicket, board: Board, state: State, now: number): TicketView {
   const said = stand(ticket, state, now);
   const category = partOf(ticket, board);
@@ -127,6 +134,7 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
     ...(ticket.rough && { rough: roughButtons(ticket.rough) }),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     decisions: decisionsOf(ticket),
+    ...checkersOf(ticket, state),
     ...{ still, spent, place: placeSaid(ticket), hasLog, actions: buttons(said) },
     busy: state.busy.has(idOf(ticket)),
   };

@@ -16,7 +16,7 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
-import { planPart, tastePart } from "./agent-parts.ts";
+import { checkersPart, planPart, tastePart } from "./agent-parts.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { callCard } from "./call-parts.ts";
@@ -339,6 +339,7 @@ const text = (ticket: TicketView, act: Act): Child[] => [
   ticket.see && section(PART.see, "arc-see", seeBody(ticket.see)),
   ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
   ...sections(ticket),
+  checkersPart(ticket, (title, body) => section(title, "arc-tests", body)),
   ticket.tests && section(PART.tests, "arc-tests", testsPart(ticket.tests)),
   decisionLine(ticket, act, "arc-button arc-small"),
   ticket.model || ticket.why ? footer(ticket, act) : null,

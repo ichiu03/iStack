@@ -3,6 +3,7 @@
 // buttons under it. Each look draws the parts; their order is here.
 import { type Child, h, type VNode } from "../window/h.ts";
 import { type Act, IDS, type ResultsView, type TicketView } from "../window/view.ts";
+import { CHECKERS } from "./agent-parts.ts";
 import { CHECKS, checksBody, SEE } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
@@ -11,13 +12,13 @@ export { testsPart }; // a part of the page as well
 /** The keys of the parts that have a place of their own here; all but `because` are their headings too. */
 export const PART = {
   ...{ built: "What was done", see: SEE, done: "Definition of done" },
-  ...{ checks: CHECKS, tests: TESTS },
+  ...{ checkers: CHECKERS, checks: CHECKS, tests: TESTS },
   because: "because",
 };
 const RISKY = "The risky parts";
 
-/** The parts that come first, by their keys. More proof of the checks goes right after `done`. */
-const FIRST = [PART.built, PART.see, PART.done];
+/** The parts that come first, by their keys: the proof is `done` and what fresh agents found of it. */
+const FIRST = [PART.built, PART.see, PART.done, PART.checkers];
 /** What `riskyBody` says, so it isn't said by itself as well. */
 const IN_RISKY = [PART.because, PART.tests, PART.checks];
 

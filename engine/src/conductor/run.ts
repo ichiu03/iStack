@@ -16,6 +16,7 @@ import { type RunLimits, readRunLimits } from "../registry.ts";
 import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
+import { proofsFolder } from "../try/kept-pictures.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, readPlan } from "./agent-words.ts";
 import { isOver } from "./clashes.ts";
@@ -386,6 +387,7 @@ export class Runner {
         deps.ledgerFile,
         deps.settingsFile,
         join(dirname(store), "checks"), // the fresh agent's checks, which no builder may see
+        proofsFolder({ ticketsFile: store }), // nor what they pictured
         this.conversations.folder,
         this.evidence.folder,
         this.#cloudFolder,

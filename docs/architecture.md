@@ -53,9 +53,9 @@ process calls the engine.
   `cloud-words.ts` (a conversation cut to its words), `needs-mac.ts` (how a ticket says it needs the Mac), `cloud-rows.ts` (the `cloud_runs` and `cloud_refusals` tables), `cloud-run.ts` (GitHub
   asked to start, find, stop and hand over a run), `cloud-job.ts` (the script GitHub runs), `cloud-result.ts`
   and `cloud-seal.ts` (what the two send each other, and its encryption), `brief-again.ts` (the brief of a run that goes on with one, and of a last
-  look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `commit-words.ts` (a run's commit messages, with no mention), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
+  look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `group.ts` (who gets several fresh agents, and whether they passed), `commit-words.ts` (a run's commit messages, with no mention), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
-  `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
+  `reviews`, `review_pauses`, `review_waits`, `ci_results` and `contested` tables), `launch.ts` (a run from
   issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
   the watch of those approvals), `start-rows.ts` (their `starts` table), `waits.ts` (the tickets a
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
@@ -93,10 +93,12 @@ process calls the engine.
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
   fixed verdict rule), `reviewers.ts` (the reviewers the engine offers: the fresh agent alone; add
-  one there), `fresh-agent.ts` (its two steps), `check-words.ts` (what it is told), `check-answer.ts`
+  one there), `fresh-agent.ts` (its two steps), `group.ts` (it asked several times, and the one rule that puts the answers together), `check-words.ts` (what it is told), `check-answer.ts`
   (what it answers), `check-place.ts` (`CheckPlace`, where it runs: this machine, for now),
   `check-alone.ts` (runs each check with nothing carried over), `check-packages.ts` (keeps the packages it runs on out of the change's reach),
-  `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving),
+  `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving), `their-runs.ts` (whose program a command ran),
+  `dodges.ts` (work made to look done, and what of it can be read), `read-tests.ts` (reads the change's test files, in a program of its own), `test-syntax.ts`, `test-calls.ts`, `test-names.ts` and `code-words.ts` (which tests of a file never run, by its words), `check-pictures.ts` (what its
+  checks pictured),
   `claude.ts` (the reader it replaced, which still judges benchmark attempts, and how both ask
   claude), `fake.ts`, `gather.ts` and `clone.ts` (the input
   from gh and git), `planted-changes.ts` (the changes that are wrong on purpose: data, for any test of
@@ -111,7 +113,8 @@ process calls the engine.
   `pull.ts` (which ones it takes), `app.ts` (the copy, its environment, opening and deleting it),
   `lock.ts` (what its code is kept from), `page.ts`, `pictures.ts` and `notes.ts` (the page). For the
   window: `runner.ts` (runs that command for the button), `see.ts` (what there is to see, from the
-  PR's description) and `finished.ts` (a finished ticket's page, and keeping it). See "Trying a pull
+  PR's description) `finished.ts` (a finished ticket's page, and keeping it) and
+  `kept-pictures.ts` (the fresh agent's pictures of its lines, and the limit on all of them). See "Trying a pull
   request" below.
 - `engine/src/alfred/`: Alfred, the intake agent, for the app. `alfred.ts` (`Alfred`: his requests,
   limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
@@ -281,6 +284,8 @@ process calls the engine.
     again", until the issue's body changes (`changed`). `why` also says what became of the run's work,
     and `saved` that new work is kept for the next try. A denied action is given as why only of a run that ended by itself without
     asking for its PR; one that crashed "ended with an error".
+  - `checkers` (`CheckersView`, by `checkersView`): what each of the group of fresh agents came to, one line
+    each, and why several looked ("The group"). In the window: `core-view.ts`, `looks/agent-parts.ts`.
   - Errors reach the window as sentences: a gh command that failed goes through `errorWords`
     (`gh-words.ts`) in the 500 answer and on a start that is retried, and an engine that doesn't
     answer through the window's `whyNot`. The raw text is in the engine's log. What the reviewer, gh or
@@ -1693,7 +1698,7 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
 
 ## High risk: a plan first
 - A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,
-  noted by `prWaits` as a fix is judged, and again by `launch` before any fix of a PR whose CI hasn't passed starts,
+  noted by `realRisk` before its review and as a fix is judged, and again by `launch` before any fix of a PR whose CI hasn't passed starts,
   one the user said yes to as well; the start waits while GitHub can't say). Its first run plans; it builds once the user okays that plan. Low and medium risk
   start as ever. `planStep` (`plan.ts`) says what a ticket's next run may do, `plan`, `okay` or `build`, from
   the store and inside the transaction that acts on it, so a restart or two engines agree.
@@ -1896,7 +1901,7 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
     them. Each run of a check starts from nothing (`check-alone.ts`): a read-only program of the engine's,
     which `commandOf` names, gives it empty folders of its own (`TMPDIR`, the `XDG_*` ones and the one it runs in), under a name
     nobody can guess, and deletes them as it ends. So a file the old version saved can't pass a change that saves
-    nothing, nor trip up an honest one. Only what a check puts in `PICTURES`, or a
+    nothing, nor trip up an honest one. Only what a check puts in `PICTURES`, a folder for each check and version, or a
     program in its version's own folder, stays, and step 1 is told so. A check runs as `node --disable-sigusr1`: with that signal another program can have Node
     open its debugger, and end the check as it likes.
   - What counts (`provenAnswer`) is Claude Code's own record of what ran, never the agent's word. A
@@ -1923,14 +1928,59 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
     in words found nowhere is filed too, saying its place couldn't be found. With nothing worse shown it is
     a `block`: an honest test may hold such text, which its builder can't put right, so no try is used and
     the user decides, by merging on GitHub: Review again would stop at it again. It isn't pasted into either prompt.
+  - It hunts for dodges (`dodges.ts`): a hand-written answer, behaviour only under test, a hidden error, a skipped
+    test. Each is a FAIL, titled "Dodge: …". One the engine finds itself (`skippedTests`): in every test file the
+    change touches, by git's own list (`changedFiles`: also one git takes for no text, deleted or oddly named), as it was
+    and as it is, it looks for a test newly skipped, run alone, or ended by a `return` before its last line, with no
+    condition on it. A test file is `*.test.*` or `*.spec.*`, or any script in a `__tests__`, `test`, `spec` or `e2e` folder.
+    It reads the file's words by a small reader of its own (`test-syntax.ts`), since the packaged engine has no parser. That
+    runs in a program of its own (`read-tests.ts`), which the engine ends after 10 seconds, so no file can stop the engine. What it had no time for it is asked once more,
+    for a minute, since a Mac with a lot to do may be that slow with an honest file. Files are handed over a few MB at a
+    time, 64 MB of them in all (`MOST_IN_ALL`); any past that, or that couldn't be handed over, count as not read, and break no review.
+    - A dodge is only what is sure. The user decides, by a `block` with no try used, on: a test set to pass when it fails
+      (`it.fails`); a skip by a name that is defined twice or changed, one of whose values would skip it; options by a name whose
+      object isn't in the file (`it("t", SLOW, () => ...)`); a `return` or a skip in a brace it can't place, which may be a function's; a skip under a name
+      nobody knows where as many that were off went (it may be renamed); a file that can't be read (too deep, over 1 MB, a link, too
+      slow, past the most); and any skip once the ticket speaks of skipping tests, for or against.
+    - A test that was off before is none, by its groups and title, also moved to another file. One that ran before and is off now
+      always is one, whatever else was turned on.
+    - A test in `if (false)`, or after `false &&`, is skipped. A test skips itself by `x.skip()` only where `x` is all it is given
+      first, or by a bare `skip()` it takes out of that; never one of `each` or `for`, whose first is a row.
+    - One skipped by a condition passes, and so does one that asks as it runs (`if (!ready) ctx.skip()`).
+    - Not found: a condition that always holds but is no plain value, or `||`, `&&` and `!` of them (`if (1 < 2)`, `skipIf(a === a)`, an
+      environment variable nobody sets); any other way never to reach a test (`true || it()`, the `else` of `if (true)`, `while (false)`,
+      an empty list it is made from); options put together or changed (`{ ...off }`, `off.skip = true`), or given by a name after the test's
+      function that the file doesn't define; a skip by a second parameter (`it.for(rows)("t", (row, ctx) => ctx.skip())`); `fit`, `fdescribe` and the names with an `x` where the file imports or defines them; a
+      wrapper of the repo's own that skips, or one reached through `globalThis`; a name for a test that is defined twice; a test emptied or deleted (the test-change
+      guard's to stop); and one left out by the test runner's settings.
+    The rest the agent must show with a program of its own that fails when it finds one, so an honest constant
+    or a fair `try`/`catch` is no dodge. When that run ended well, what it says is an ordinary finding of its own severity, as
+    a hidden error ends well too; a FAIL that rests on a small one alone is a `block`. The user hears of each dodge on the
+    ticket and in the catch-up, also after it was put right or they asked for another review (`dodgesFound`; a review again
+    of the same commit takes the place of the one before it). Findings are sorted worst first before the most a review
+    may hold is taken, so no number of small ones hides a big one.
   - What it says leaves only through `outgoing`, before anything is cut or quoted: any line that holds
     a line of a program it wrote, typed into the shell (also after `<<<`) or gave to `-e` or `-p`, or 16 letters of one with a
     sign of code in them, and those programs' paths; any line with 65 letters or more without a space, which
     could be a check encoded (`withoutEncoded`); and secrets and home folders too (`quotable`). A finding's command is
-    shown only when it is `node` or `pnpm` with plain arguments (`isShowable`). What a
-    check feeds the change or expects of it isn't code, and stays. So the
+    shown only when it is `node` or `pnpm` with plain arguments (`isShowable`), and a finding's file and line
+    only when either version or the diff has that file. A quote broken over several lines is known too, and
+    all of those lines go. What a failed run printed is quoted whole only when
+    the program it names is a file of a version as it was given, with no file of that version changed since (`theirRuns`):
+    `node after/x.mjs`, `node --test after/x.test.mjs`, or the file by itself. Any other run counts as a check of its
+    own, also one it can't tell (`pnpm`, a variable, a pattern, after a `cd`, one that hands a program of the agent's to
+    the version's). Of what that printed, everything from the first line with any sign of an error or an assertion on
+    goes (`withoutFailure`), so also what the change's own code said after that. The agent's own words lose any line copied from it (`withoutCopies`); what it did,
+    what happened and what was expected still say what is wrong. So how the change's own program crashed, or its own test failed, stays. A check's remarks, the names
+    it gave things, its file's name and its lines in a stack trace go too (`withoutTraces`), unless the
+    ticket, the change or the check's own words for what it does hold them. What a
+    check feeds the change or expects of it isn't code, and stays, as does the name of a field it read. So the
     comment, the log, the store and a fix's brief hold what it did, what happened and what should have,
-    with the command and output, and none of its code. A shorter piece of a line can stay.
+    with the command and output, and none of its code. Those first three are the agent's own words, so a fix can be
+    made from them, also when the check crashed. What a check wanted can still get out where it prints that in words with no such sign, or where a runner of the version's own
+    finds by itself a test the agent put beside it. A shorter piece of a line can stay. A first step that fails, or whose
+    plan can't be used, is told by how it ended and what is wrong, with no name from it. `check-code-secret.test.ts` plants marks all through a check that
+    fails, and one that crashes, and looks for them in every file, call and answer a builder could read.
   - Known gaps: a check that loads the change's code into itself could be ended by it with exit code 0, and count
     as held (step 1 is told to run it as a program of its own); and step 1's checks can be wrong, which
     leaves the line to the user. The change's code can read the checks while it runs, so one that means to can
@@ -1953,6 +2003,8 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
     display, so a window on a display doesn't open; one with none does (`--ozone-platform=headless`), and
     Playwright can use and picture it. The agent is told so. The verify-istack skill's own `launch.ts`
     can't run there: it talks to its window over a Unix socket. On a Mac nobody has tried a window yet.
+- The group: the same fresh agent asked several times, for a high-risk or a contested ticket. See "The
+  group".
 - The reader (`claude.ts`), for benchmark attempts only: `claude -p --output-format json --restricted --tools
   Read,Glob,Grep --permission-mode dontAsk --permission-prompts none --strict-mcp-config
   --disable-slash-commands --settings <reviewerSettings> --add-dir <clone> --json-schema
@@ -1997,6 +2049,9 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
     same code, with the next two free numbers, the template's sections in the ticket and the pull request, the
     CI and guard results of the last commit it passed, and a small ticket's budget. Every copy of a change, real or not, has
     `planted-changes.ts` left blank unless the change is to that file, so no other file may repeat what is in it.
+  - The hidden checks, the hunt for dodges and the skipped-test reader work on it as on real work: its copy has the
+    same list of touched files (`writeChange`), and what they find counts as the checker's own. No finding or
+    picture of it is kept: only the summary, with no check code in it. `planted-check.test.ts` holds this.
   - Its verdict is only written down: `fix` is `caught`, `block` is `held` (left to the user), `ship` is
     `missed`, anything else `unknown`. It pauses no reviews and uses up no ticket's tries. A miss is a card
     under "Needs you" until the user presses Got it (`POST /settings/planted/seen`), and is in the next
@@ -2008,8 +2063,52 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   - Known gaps: a planted change is always a small new file and its test, on the default branch, that nothing uses yet, so a
     checker that knows of these could suspect any such change; and iStack's own code, which it can read when
     it checks iStack, says that some are planted, though not which. There are four, so with the same
-    model and enough of them, the count says more of these four than of every way to cheat.
+    model and enough of them, the count says more of these four than of every way to cheat. The one that skips its test
+    is found by the engine itself, whoever checks it, so catching it says nothing of the agent.
 - Proof: `docs/proof/reviewer-core/`.
+
+## The group
+- Who gets it (`groupFor`, `conductor/group.ts`), whatever the switches say; every other ticket gets one
+  fresh agent:
+  - High risk: by its `risk:high` label or by the files its PR changes (`realRisk`, read from GitHub before
+    each review and kept, `raiseRisk`), so also a PR whose files GitHub doesn't list whole.
+  - Contested, by what the engine already has, with no model asked. (1) The builder disputes a finding: a line
+    of the PR's description starts with `**Disputed:**` and says something (a fix's brief asks for it).
+    (2) A fresh agent failed this very commit and it is to be checked again as it is, as when the user
+    presses Review again: one more agent's word would only stand against the first one's. CI's failure, a
+    commit that only couldn't be proven, and a check that didn't finish aren't. Noted in `contested`, and it
+    stays so.
+- It is one review: one row, one claim, one comment, one verdict. `askGroup` (`review/group.ts`) asks the
+  same reviewer from three angles, one after the other: what the ticket asks, trying to break it, and what
+  else it touches. Each does the whole of the final check, both steps, in a room of its own, with its angle
+  added; none is given another's answer. The angles and most of their words are pstack's (`interrogate`,
+  `swarm`, `autopilot-full`).
+- The one rule (`together`) is the worst of the answers: one `fix`, which takes a problem a run showed, makes
+  it a `fix`, with every problem any of them found; else a missing answer makes it an `error`; else one
+  `block` a `block`; `ship` takes a pass from all. A line of the ticket is as the one who thought worst of it
+  has it, with the pictures that one's checks took of it (`picturesOf`), as many in all as one page takes.
+- Each of them hunts for dodges and keeps its checks secret as one alone does; `group-dodges.test.ts` holds that.
+- One that crashed, ran out or answered what can't be read is asked once more. After that the ticket goes to
+  the user, who is told which one and why; no try of the builder's is used up. When claude can't review at all
+  (signed out, say), twice, nobody else is asked and reviews pause, as for one fresh agent.
+- After a small fix one looks again: at most 3 files and 50 lines (added and removed, tests included) since
+  the last commit the whole group judged, as GitHub's comparison of the two shows them, so several small
+  fixes count together. Only when the whole group had answered there, each with a pass or a proven problem,
+  the new commit is on top of it, it goes into the same branch, and GitHub shows all of it; else the whole
+  group looks again, also when GitHub can't say. That one also gets the problems found before, as it runs the
+  change. A branch brought up to date with its base counts by the same measure, with what that brought.
+  The new commit gets all any other does: CI has to finish on it first, and its done check comes after.
+- `groupPassed(store, ticket, {pr, head})` says whether it passed at that commit: what a switch that merges
+  high-risk work asks, on top of `readiness`. It is false for what one fresh agent passed, and for a small
+  fix once what the whole group judged no longer counts. While no such switch is on, high risk waits for the
+  user (`risky`), the group's pass or not.
+- Money: the claim counts all it may cost, each of the three asked twice at the size's budget (S $30, M $60;
+  after a small fix $10 or $20), so it fits today's limit or waits, and never stops halfway for money. What
+  it cost takes its place at the end; one that never said counts its whole budget. A group is one of
+  `review.concurrency`.
+- `engine/src/conductor/group.ts` is protected and high risk, as all of `review/` is.
+- Not proven without a real model: whether the angles find different problems, and how often three agents
+  are too strict on a sound change.
 
 ## Trying a pull request
 - `node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>]`
@@ -2078,6 +2177,16 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   - Else the check from "**Before:**" and from "**After:**", in a line or in the blocks under them.
 - A done item proven by a screenshot has the picture itself under its line (`picture`, a `data:` address,
   which the window's CSP allows for images).
+- Each line of what done means also shows how iStack checked it and what came out, first of all: the fresh
+  agent's own words and output (`checked`, from the stored review of this commit, once met) and up to four
+  pictures its checks took of it (`pictures`). The words are the review's, already on the PR. The pictures never
+  go to GitHub: `kept-pictures.ts` keeps those of a PR's last review in `proofs/<owner>/<repo>/pr-<n>.pictures/`, before its
+  verdict shows. A picture is a PNG of 4 MB at most, never one a link leads to; a page has 24 MB of them. Once all that is
+  kept comes to 300 MB, the oldest pictures go (`dropTree`; a kept page stays, without its pictures) and the words
+  stay. Step 1 is told to print what it saw and to use made-up sample data only. Not shown: a video. Known gap: the
+  change's code runs beside the checks, as the same user, and could put a picture of its own in their place, also in
+  the folder a check with a clean environment uses. A hash the check prints as it takes one wouldn't help: that code can
+  print too, or write the file first. So no verdict rests on a picture, and the window says that the change could have altered it.
 - A finished ticket's page is kept, pictures included, in `proofs/<owner>/<repo>/pr-<n>.json` beside
   the ticket store each time it is read (`finished.ts`), since GitHub deletes a run's pictures after a while. Once the
   ticket has shipped, the kept page is shown when GitHub can't be read or proves less of the same
@@ -2320,7 +2429,8 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   itself through `prWaits`, which lets a fix go on when all it changes of the guarded files are tests its
   ticket names. The merge of those still waits for the label.
 - Risk is apart from it. A switch that lets high-risk work merge, as autopilot will, asks `readiness` too: it
-  may pass over a `why` that is only the risk (`risky`), and never a PR whose `always` isn't null.
+  may pass over a `why` that is only the risk (`risky`) once `groupPassed` says the group passed that commit
+  ("The group"), and never a PR whose `always` isn't null.
 - The undo of a merge that broke `main` isn't asked it: it only gives back what stood before a merge that
   was ("When main breaks"), and the guard passes it only when it is exact.
 - The ticket, the PR's description and the finished change can each mark a PR, and none can take that back.
@@ -2398,9 +2508,9 @@ measures iStack, not them, so no page shows the time while it is read.
 
 - **One read.** A finished ticket that waits for the user, or for iStack to merge it, has its page in this
   order in every look (`readingOrder`, `looks/review-parts.ts`): what was done, how to try it, the
-  definition of done with its proof, the risky parts, then the rest, with the advice and the buttons under it
-  all and never scrolled away. More proof of the checks goes right after the definition of done: a part's key
-  in `FIRST` there puts it in every look. Any other ticket keeps its own order (`TicketView.review` is null).
+  definition of done with how iStack checked each line, what a group of fresh agents came to (`checkers`), the
+  risky parts, then the rest, with the advice and the buttons under it all and never scrolled away. A part's
+  key in `FIRST` there puts it among the first in every look. Any other ticket keeps its own order (`TicketView.review` is null).
 - **The risky parts** are what the done check flags and why iStack didn't merge it, what can't be undone, the
   risk (`risky` on a waiting entry, `conductor/risky.ts`), the existing tests its ticket says it changes, and
   what the test-change guard asks about, line by line ("Changed tests and checks" above). While

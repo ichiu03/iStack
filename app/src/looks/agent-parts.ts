@@ -11,6 +11,7 @@ import {
   type PlanSection,
   type TasteOption,
   type TasteSection,
+  type TicketView,
 } from "../window/view.ts";
 
 const partOf = ({ id, label, lines, missing }: PlanPart): VNode =>
@@ -153,3 +154,29 @@ export const tastePart = (
       ),
     ),
   );
+
+/** The heading over what the group of fresh agents came to. */
+export const CHECKERS = "Fresh agents";
+
+/** What each of the group of fresh agents came to, in the look's own `section`; null for a ticket that got one. */
+export const checkersPart = (
+  { checkers }: TicketView,
+  section: (heading: string, body: VNode) => VNode,
+): VNode | null =>
+  checkers
+    ? section(
+        CHECKERS,
+        h(
+          "div",
+          { class: "checkers", "data-testid": IDS.checkers },
+          h("p", null, checkers.title),
+          h(
+            "ul",
+            { class: "tests" },
+            checkers.lines.map((line, i) =>
+              h("li", { key: String(i), "data-testid": IDS.checker }, line),
+            ),
+          ),
+        ),
+      )
+    : null;
