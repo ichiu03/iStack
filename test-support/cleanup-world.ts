@@ -20,6 +20,16 @@ import { filesUnder } from "./one-owner-world.ts";
 export const REFUSED = `echo 'token = ghp_${"b".repeat(36)}' > leak.txt\n${COMMITS}${ASKS}${ends()}`;
 /** What a question says of a folder iStack can't open. */
 export const LATER = "deleting it also deletes what is put in there later";
+/** Makes these files, all of them and their folders old; answers what is there of them. */
+async function oldFiles(files: string[]) {
+  const old = new Date(Date.now() - 30 * 24 * 60 * 60_000);
+  for (const file of files) {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, "x\n");
+    for (const at of [dirname(file), dirname(dirname(file))]) await utimes(at, old, old);
+  }
+  return () => files.map((file) => existsSync(file));
+}
 /** What that copy holds. */
 export const HOLDS = "1 commit";
 
@@ -52,18 +62,32 @@ export async function cleanupWorld() {
       const settings = x.file("settings");
       const id = "0".repeat(8);
       const [home, asked] = [roughHome(settings), askedFolder(settings)];
-      const at = [
+      return oldFiles([
         ...[pageOf(home, id), join(filesOf(home, id), "page.html"), join(asked, `${id}.json`)],
         join(temp, `istack-alfred-${randomUUID()}`, "desk", "page.html"),
         join(claudeTemp(randomUUID()), "file.txt"),
-      ];
-      const old = new Date(Date.now() - 30 * 24 * 60 * 60_000);
-      for (const file of at) {
-        await mkdir(dirname(file), { recursive: true });
-        await writeFile(file, "x\n");
-        for (const at of [dirname(file), dirname(dirname(file))]) await utimes(at, old, old);
-      }
-      return () => at.map((file) => existsSync(file));
+      ]);
+    },
+    /**
+     * What a run showed (evidence.ts): in its outbox, as the engine took that, half deleted there, and in
+     * the answers of the app opened for it (proof-desk.ts). Answers what is there of them.
+     */
+    waitingProofs(attempt: number) {
+      const beside = (end: string) => logOf(attempt).replace(/log$/, end);
+      return oldFiles([
+        beside("out/evidence/page/proof.json"),
+        beside("out.taken/evidence/page/proof.json"),
+        beside(`out.taken/evidence.gone-${randomUUID()}/page/proof.json`),
+        beside("desk/answers/one/proof.json"),
+      ]);
+    },
+    /** What is kept of what the first run showed, with what is half written and half deleted, and a ticket's page. */
+    keptProofs() {
+      const run = x.file(`evidence/${KEY.repo}/7/1`);
+      return oldFiles([
+        ...["", ".new", `.gone-${randomUUID()}`].map((end) => join(`${run}${end}`, "shown.json")),
+        x.file(`proofs/${KEY.repo}/pr-9.json`),
+      ]);
     },
     /** GitHub can't be reached by git; answers what undoes it. */
     async offline() {

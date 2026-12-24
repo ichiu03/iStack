@@ -110,12 +110,15 @@ it("goes whatever its modes are, and takes along what an engine left half delete
   expect(await readdir(root)).toEqual([]);
 });
 
-it("a tree too deep for a path to name goes too", async () => {
+it.each([
+  ["for a path to name", 60, 200],
+  ["for a program that calls itself for each folder", 20_000, 1],
+])("a tree too deep %s goes too", { timeout: 60_000 }, async (_, folders, long) => {
   const root = await folder();
   const deep = `const { mkdirSync } = require("node:fs");
-const name = "d".repeat(200);
+const name = "d".repeat(${long});
 process.chdir(process.argv[1]);
-for (let at = 0; at < 60; at++) { mkdirSync(name); process.chdir(name); }`;
+for (let at = 0; at < ${folders}; at++) { mkdirSync(name); process.chdir(name); }`;
   await mkdir(join(root, "room"));
   const made = spawn(process.execPath, ["-e", deep, join(root, "room")], { stdio: "inherit" });
   expect(await once(made, "exit")).toEqual([0, null]);

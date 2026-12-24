@@ -11,13 +11,13 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, constants, existsSync, openSync } from "node:fs";
-import { cp, open, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { open, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { preinstall, preinstallEnv } from "../conductor/claude-adapter.ts";
 import { runEnv } from "../conductor/claude-worker.ts";
+import { ELECTRON, electronVars } from "../conductor/electron.ts";
 import { makeTemp } from "../conductor/isolation.ts";
 import type { Gh } from "../gh.ts";
 import { packageRoot } from "../registry.ts";
@@ -197,29 +197,16 @@ async function step(what: string, command: string[], copy: Copy, signal: AbortSi
   if (code !== 0) throw new Error(`${what} failed: ${await lastLines(copy)}`);
 }
 
-/** Where Electron's download script keeps what it got, in the user's home folder. */
-const electronCache = () =>
-  join(homedir(), process.platform === "darwin" ? "Library/Caches/electron" : ".cache/electron");
-
-/**
- * The commit's files with their packages, no script of theirs run but Electron's own download, the one
- * pnpm-workspace.yaml allows. It gets a copy of the user's downloads of Electron (which on a Mac
- * shares their blocks), never the folder itself: whatever it put there, the user's own builds would
- * use.
- */
+/** The commit's files with their packages, no script of theirs run but Electron's own download (electron.ts). */
 async function install(copy: Copy, tmp: string, signal: AbortSignal): Promise<void> {
-  const cache = join(tmp, "electron");
-  if (existsSync(electronCache())) {
-    await cp(electronCache(), cache, { recursive: true, mode: constants.COPYFILE_FICLONE });
-  }
   const said = await preinstall(
     { dir: copy.root, tmp, lock: copy.lock, keep: false },
     copy.env,
     signal,
   );
-  const electron = join(copy.root, "node_modules/electron/install.js");
+  const electron = join(copy.root, ELECTRON);
   if (!existsSync(electron)) throw new Error(`Its packages couldn't be installed: ${said}`);
-  const env = { ...copy.env, electron_config_cache: cache };
+  const env = { ...copy.env, ...(await electronVars(tmp)) };
   await step("Getting Electron", [copy.node, electron], { ...copy, env }, signal);
 }
 

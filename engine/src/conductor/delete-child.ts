@@ -12,6 +12,7 @@ import {
   chmodSync,
   closeSync,
   constants,
+  type Dirent,
   fchmodSync,
   fstatSync,
   lstatSync,
@@ -21,7 +22,6 @@ import {
   statSync,
   unlinkSync,
 } from "node:fs";
-import { join } from "node:path";
 
 /** How it ends when a disk is mounted in the folder; delete.ts knows it. */
 const MOUNTED = 3;
@@ -70,66 +70,106 @@ function forced<T>(names: string[], work: () => T): T {
   }
 }
 
-/**
- * What may be freed for what is called `name` here and `path` in all: it, and the folder it is in, but not
- * the one that what is deleted is in, which stays.
- */
-const freed = (name: string, path: string) => [...(path === name ? [] : ["."]), `./${name}`];
+/** What may be freed for `name`: it, and the folder it is in, but not the one that what is deleted is in. */
+const freed = (name: string, isTop: boolean) => [...(isTop ? [] : ["."]), `./${name}`];
 
 const look = (path: string) => lstatSync(path, { bigint: true });
 const same = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.ino === b.ino;
 
+/** The most that is said of where something is: a tree can be deeper than any path may be long. */
+const SAID = 300;
+
+/** A folder it is in, or one of those above it. */
+interface Level {
+  name: string;
+  /** The folder itself, and the one it is in. */
+  it: BigIntStats;
+  above: BigIntStats;
+  /** What is in it that it has yet to come to, the last first. */
+  rest: Dirent[];
+  /** How much had failed when it went in: with more by the end, the folder isn't empty. */
+  failures: number;
+}
+
+/** Goes through all of a folder, which may be thousands deep: so with a list of its own, not by calling itself. */
 class Walk {
   /** False while it only looks for a disk. */
   readonly #deletes: boolean;
-  /** Why something couldn't be deleted, the first first. */
-  readonly failed: string[] = [];
+  /** The folders it is in, the outermost first. */
+  readonly #in: Level[] = [];
+  #failures = 0;
+  /** Why the first thing that couldn't be deleted couldn't. */
+  failed?: string;
 
   constructor(deletes: boolean) {
     this.#deletes = deletes;
   }
 
-  /** Does `work` on what is at `path`; what fails is noted, and the rest goes on. */
-  #try(path: string, work: () => void): void {
+  /** Where `name`, in the folder this is in, is. */
+  #path(name: string): string {
+    const path = [...this.#in.map((level) => level.name), name].join("/").replace(/\/\.$/, "");
+    return path.length > SAID ? `${path.slice(0, SAID)}…` : path;
+  }
+
+  /** Does `work` on `name`; what fails is noted, and the rest goes on. */
+  #try(name: string, work: () => void): void {
     try {
       work();
     } catch (error) {
       if (error instanceof Stop) throw error;
       const { code, message } = error as NodeJS.ErrnoException;
       if (code === "ENOENT") return; // another engine had it
-      this.failed.push(`${path}: ${/^\w+: ([^,]+),/.exec(message)?.[1] ?? message}`);
+      this.#failures += 1;
+      this.failed ??= `${this.#path(name)}: ${/^\w+: ([^,]+),/.exec(message)?.[1] ?? message}`;
     }
   }
 
   /** What is called `name` in the folder this is in, which is `here`. */
-  folder(name: string, here: BigIntStats, path: string): void {
-    this.#try(path, () => {
-      const it = look(name);
-      if (it.isDirectory()) this.#inside(name, it, here, path);
-      else if (this.#deletes) forced(freed(name, path), () => unlinkSync(name));
+  all(name: string, here: BigIntStats): void {
+    this.#try(name, () => this.#one(name, here));
+    for (let level = this.#in.at(-1); level; level = this.#in.at(-1)) {
+      const { it, rest } = level;
+      const next = rest.pop();
+      if (!next) this.#leave(level);
+      else if (next.isDirectory()) this.#try(next.name, () => this.#one(next.name, it));
+      else if (this.#deletes) this.#try(next.name, () => this.#unlink(next.name));
+    }
+  }
+
+  #one(name: string, here: BigIntStats): void {
+    const it = look(name);
+    if (it.isDirectory()) this.#enter(name, it, here);
+    else if (this.#deletes) this.#unlink(name);
+  }
+
+  #unlink(name: string): void {
+    forced(freed(name, !this.#in.length), () => unlinkSync(name));
+  }
+
+  #enter(name: string, it: BigIntStats, above: BigIntStats): void {
+    if (it.dev !== above.dev)
+      throw new Stop(`${this.#path(name)}: another disk is mounted there`, MOUNTED);
+    const lacks = (it.mode & RIGHTS) !== RIGHTS;
+    const its = freed(name, !this.#in.length);
+    if (lacks) forced(its, () => this.#open(name, it));
+    forced(its, () => process.chdir(name));
+    this.#expect(it, name);
+    // It is in there now, so whatever fails from here on, it has to come out again.
+    const level: Level = { name, it, above, rest: [], failures: this.#failures };
+    this.#in.push(level);
+    this.#try(".", () => {
+      if (lacks) forced(["."], () => chmodSync(".", 0o700));
+      level.rest = forced(["."], () => readdirSync(".", { withFileTypes: true })).reverse();
     });
   }
 
-  #inside(name: string, it: BigIntStats, here: BigIntStats, path: string): void {
-    if (it.dev !== here.dev) throw new Stop(`${path}: another disk is mounted there`, MOUNTED);
-    const lacks = (it.mode & RIGHTS) !== RIGHTS;
-    const its = freed(name, path);
-    if (lacks) forced(its, () => this.#open(name, it));
-    forced(its, () => process.chdir(name));
-    this.#expect(it, path);
-    if (lacks) forced(["."], () => chmodSync(".", 0o700));
-    const before = this.failed.length;
-    this.#try(path, () => {
-      for (const one of forced(["."], () => readdirSync(".", { withFileTypes: true }))) {
-        const at = join(path, one.name);
-        if (one.isDirectory()) this.folder(one.name, it, at);
-        else if (this.#deletes)
-          this.#try(at, () => forced(freed(one.name, at), () => unlinkSync(one.name)));
-      }
-    });
-    process.chdir("..");
-    this.#expect(here, path);
-    if (this.#deletes && this.failed.length === before) forced(its, () => rmdirSync(name));
+  /** Comes out of a folder, and deletes it when all in it went. */
+  #leave({ name, above, failures }: Level): void {
+    this.#in.pop();
+    this.#try(name, () => process.chdir(".."));
+    this.#expect(above, name);
+    if (!this.#deletes || this.#failures !== failures) return;
+    this.#try(name, () => forced(freed(name, !this.#in.length), () => rmdirSync(name)));
   }
 
   /** Gives its owner the rights to a folder that may not be entered, once that is the one looked at. */
@@ -152,9 +192,10 @@ class Walk {
     }
   }
 
-  #expect(it: BigIntStats, path: string): void {
-    if (!same(statSync(".", { bigint: true }), it)) {
-      throw new Stop(`${path}: it changed while it was being deleted`);
+  #expect(it: BigIntStats, name: string): void {
+    const at = statSync(".", { bigint: true, throwIfNoEntry: false });
+    if (!at || !same(at, it)) {
+      throw new Stop(`${this.#path(name)}: it changed while it was being deleted`);
     }
   }
 }
@@ -163,10 +204,10 @@ function main([parent = "", name = ""]: string[]): void {
   process.chdir(parent);
   const here = statSync(".", { bigint: true });
   try {
-    new Walk(false).folder(name, here, name);
+    new Walk(false).all(name, here);
     const walk = new Walk(true);
-    walk.folder(name, here, name);
-    if (walk.failed[0]) throw new Stop(walk.failed[0]);
+    walk.all(name, here);
+    if (walk.failed) throw new Stop(walk.failed);
   } catch (error) {
     if (!(error instanceof Stop)) throw error;
     console.error(error.message);

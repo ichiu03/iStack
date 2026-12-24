@@ -83,6 +83,14 @@ async function leaveMore() {
     await old(join(w.temp, `istack-${kind}-abc123`));
 }
 
+/** Has one more thing to list, which is all that is listed, and cleans that up. */
+async function cleansReview() {
+  await old(join(w.temp, "istack-review-abc123"));
+  const found = await find();
+  expect(names(found)).toEqual([["A review: temp files", "clean", null]]);
+  await clean(found, found);
+}
+
 describe("looking for leftovers", RUNS, () => {
   it("lists what iStack left, with sizes, and what each holds that is nowhere else", async () => {
     await x.run(REFUSED);
@@ -130,12 +138,22 @@ describe("looking for leftovers", RUNS, () => {
   it("lists nothing of Alfred's rough versions, and cleaning up leaves them", async () => {
     await w.twoRuns();
     const roughs = await w.roughs();
-    await old(join(w.temp, "istack-review-abc123"));
-    const found = await find();
-    expect(names(found)).toEqual([["A review: temp files", "clean", null]]);
-    await clean(found, found);
+    await cleansReview();
     expect([await find(), roughs()]).toEqual([[], [true, true, true, true, true]]);
   });
+
+  it.each([
+    ["goes on", async () => await x.start("exec sleep 1000\n")],
+    ["is over", async () => await x.run("exit 1\n")],
+  ])(
+    "lists nothing of what a run showed when that %s, and cleaning up leaves it",
+    async (_, run) => {
+      await run();
+      const [waiting, kept] = [await w.waitingProofs(1), await w.keptProofs()];
+      await cleansReview();
+      expect([waiting(), kept()].flat()).toEqual(Array(8).fill(true));
+    },
+  );
 
   it("counts work that is only in the mirror as not on GitHub", async () => {
     await w.outOfMoney(); // its copy went, its work is saved; an engine that stopped left it

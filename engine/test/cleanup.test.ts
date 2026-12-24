@@ -22,8 +22,13 @@ import { lock } from "../../test-support/lock.ts";
 import type { GithubStatus, Ticket } from "../src/api.ts";
 import { CLOSED_MS, Cleanups } from "../src/conductor/cleanup.ts";
 import { CLAUDE_TEMP } from "../src/conductor/isolation.ts";
+import { endLeft } from "../src/try/left.ts";
+
+vi.mock("../src/try/left.ts", { spy: true });
 
 const RUNS = { timeout: 60_000 };
+/** All four of what a helper made are there. */
+const EACH = [true, true, true, true];
 let w: CleanupWorld;
 let x: CleanupWorld["x"];
 let cleanups: Cleanups;
@@ -154,6 +159,41 @@ describe("a ticket whose PR has merged", RUNS, () => {
     await look();
     expect(w.left()).not.toContain("issue-7-1");
     expect(roughs()).toEqual([true, true, true, true, true]);
+  });
+
+  it("leaves what a run showed until the ticket is over, and then what is kept of it", async () => {
+    await w.twoRuns();
+    const [waiting, kept] = [await w.waitingProofs(1), await w.keptProofs()];
+    await look();
+    // The app opened for a run is of no more use once that has ended.
+    expect([waiting(), kept()]).toEqual([[true, true, true, false], EACH]);
+    merged7();
+    await look();
+    expect([waiting(), kept()]).toEqual([[false, false, false, false], EACH]);
+    expect([w.left(), failure()]).toEqual([[], undefined]);
+  });
+
+  it("leaves what a run that is going on showed, whatever became of its ticket", async () => {
+    await w.outOfMoney();
+    await x.start("exec sleep 1000\n");
+    const [waiting, kept] = [await w.waitingProofs(2), await w.keptProofs()];
+    merged7();
+    await look();
+    expect(x.attempts().map(({ ended_at }) => ended_at === null)).toEqual([false, true]);
+    expect([waiting(), kept()]).toEqual([EACH, EACH]);
+  });
+
+  it("ends what still runs in the app opened for a run before it deletes that", async () => {
+    await w.twoRuns();
+    await w.waitingProofs(1);
+    const desk = w.logOf().replace(/log$/, "desk");
+    await mkdir(join(desk, "in/room"), { recursive: true });
+    vi.mocked(endLeft).mockResolvedValueOnce("Something of it still runs");
+    await look();
+    expect([existsSync(desk), failure()]).toEqual([true, "Something of it still runs"]);
+    expect(vi.mocked(endLeft)).toHaveBeenCalledWith(join(desk, "in/mark"));
+    await newCleanups().look();
+    expect([existsSync(desk), failure()]).toEqual([false, undefined]);
   });
 
   it("leaves the Claude Code temp folders of other iStacks' runs, in this test run's own place for them", async () => {

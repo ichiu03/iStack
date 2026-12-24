@@ -19,6 +19,7 @@ import {
   UNNAMED,
   unname,
 } from "./isolation.ts";
+import { dropDesk } from "./proof-desk.ts";
 
 type RunKey = TicketKey & { attempt: number };
 
@@ -74,11 +75,13 @@ export async function copiesIn({ workDir }: IsolationPlaces): Promise<CopyFound[
 }
 
 /** Temp files beside a run's log; the rest there is its record. */
-const RUN_TEMP = /\.(?:tmp|playbooks)$/;
+const RUN_TEMP = /\.(?:tmp|playbooks|desk)$/;
+/** What the app was opened in for a run on a Mac: something may still run there, and is ended first. */
+const DESK = /\.desk$/;
 
 /**
  * Something else a run left, and how it goes: `temp` is of no use once the run has ended, `record` (its log,
- * brief and outbox) and `saved` (its work, in the mirror) until its ticket is over.
+ * brief and outbox, with a proof that is still in it) and `saved` (its work, in the mirror) until its ticket is over.
  */
 export interface Trace {
   run: RunKey;
@@ -96,7 +99,10 @@ async function besideLogs(places: IsolationPlaces): Promise<Trace[]> {
     if (!run) return [];
     const path = join(dir, name);
     const kind = RUN_TEMP.test(nameOf(name)) ? "temp" : "record";
-    return [{ run, kind, path, remove: () => remove(path, place) }];
+    const drop = DESK.test(name)
+      ? () => dropDesk(path.replace(DESK, ".log"))
+      : () => remove(path, place);
+    return [{ run, kind, path, remove: drop }];
   });
 }
 

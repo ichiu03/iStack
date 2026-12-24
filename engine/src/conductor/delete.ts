@@ -96,13 +96,26 @@ const renamed = (from: string, to: string) =>
     await rename(from, to);
   });
 
+/**
+ * Moves what is at `from` to `to`; whether there was anything. Of a link put in its place only the link
+ * moves, so what arrives has to be looked at (`isFolder`) before anything goes through it.
+ */
+export const moveAway = (from: string, to: string): Promise<boolean> =>
+  renamed(from, to).then(
+    () => true,
+    (error) => orNull(error) !== null,
+  );
+
+/** Whether a real folder is at `path`, not a link to one. */
+export const isFolder = async (path: string) =>
+  (await lstat(path).catch(() => null))?.isDirectory() === true;
+
 /** Gives what is at `from` the name `to`, which it answers; null when it is gone. */
 const moved = (from: string, to: string, path: string): Promise<string | null> =>
-  renamed(from, to).then(
-    () => to,
-    (error) => {
-      if (isMissing(error)) return null;
-      throw failed(path, reason(error as Error));
+  moveAway(from, to).then(
+    (was) => (was ? to : null),
+    (error: Error) => {
+      throw failed(path, reason(error));
     },
   );
 
