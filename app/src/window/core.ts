@@ -21,6 +21,7 @@ import {
   toTop,
 } from "./core-focus.ts";
 import { plainLog } from "./core-names.ts";
+import { problemsPart } from "./core-problems.ts";
 import { reportPart } from "./core-report.ts";
 import { stand } from "./core-stand.ts";
 import {
@@ -92,7 +93,22 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   });
 
   const report = reportPart({ state, bridge, changed: () => draw() });
-  const calls = callPart({ bridge, changed: () => draw() });
+  const problems = problemsPart({ bridge, changed: () => draw(), focus: (one) => focus.to(one) });
+  const calls = callPart({ bridge, problems, changed: () => draw() });
+
+  /** The board's own name for a ticket it has. */
+  const onBoard = (number: number) => {
+    const ticket = state.board?.tickets.find((one) => one.number === number);
+    return ticket ? idOf(ticket) : null;
+  };
+
+  /** With what the calls saved and agents reported, and on the ticket's page the way to that. */
+  function withDrafts(view: View, now: number): View {
+    const number = selectedTicket(state)?.number;
+    const reported = number === undefined ? null : problems.on(number);
+    const ticket = view.ticket && { ...view.ticket, reported };
+    return { ...view, ticket, call: calls.view(now, onBoard) };
+  }
   const readDecisions = decisionsPart({
     ...{ state, bridge, ticket: () => selectedTicket(state), changed: () => draw() },
   });
@@ -101,7 +117,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     document.documentElement.dataset.look = state.look;
     // Alfred's part takes its view as what the user now sees, so it is asked for only here.
     const now = Date.now();
-    const view: View = { ...buildView(state, alfred.view(), now), call: calls.view(now) };
+    const view = withDrafts(buildView(state, alfred.view(), now), now);
     render(root, looks[state.look].render(view, act));
     fitBar();
     openOnDrafts(view);
@@ -732,6 +748,12 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     toggle: ({ id }) => toggle(id),
     ...names,
     ...calls.handlers,
+    ...problems.handlers,
+    showDrafts: (intent) => {
+      showPanel(null); // it may lie over them
+      calls.unfold();
+      problems.handlers.showDrafts(intent);
+    },
     // What GitHub said may be longer than the line it replaces, and end out of view.
     syncNow: () => sync().then(() => reveal(`:has(> ${byTestId(IDS.sync)})`)),
     makeReport: report.make,
@@ -825,7 +847,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   async function poll(): Promise<void> {
-    await Promise.all([refresh(), alfred.poll(), readLog(), calls.poll()]);
+    await Promise.all([refresh(), alfred.poll(), readLog(), calls.poll(), problems.poll()]);
     readProof();
     setTimeout(poll, POLL_MS);
   }

@@ -263,13 +263,16 @@ describe("a run on GitHub", () => {
     await expect(start()).rejects.toThrow("GitHub started no run: this login may not do it");
   });
 
-  it("fails in a few words of ours, never gh's own, which hold the whole command", async () => {
+  it("fails in a few words of ours, never gh's own, which hold the brief and the key", async () => {
+    // Words a reason is known by, in the brief: they mustn't be taken for GitHub's.
+    const brief = `Fix the rate limit conflict. HTTP 403. ${"x".repeat(30_000)}`;
+    const all = { ...request, ...inputs, brief };
     for (const start of [late, { gh: "" }, "<html><h1>Unicorn!</h1></html>", '{"message":"x"}']) {
       const { start: go } = starting(start, []);
-      const error: Error = await go().then(String, (thrown) => thrown);
+      const error: Error = await go(all).then(String, (thrown) => thrown);
       expect(error).toBeInstanceOf(StartUnknown);
       expect(error.message.length).toBeLessThan(200);
-      expect(error.message).not.toMatch(/Command failed|gh api|c2VhbGVk|Unicorn/);
+      expect(error.message).not.toMatch(/Command failed|gh api|rate limit|xxx|c2VhbGVk|Unicorn/);
     }
   });
 
