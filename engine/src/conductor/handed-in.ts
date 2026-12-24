@@ -1,6 +1,7 @@
 // What a worker hands in besides its PR, as the engine keeps it: why its ticket can't be done, and the
 // other problems it spotted. Untrusted text that the user reads and that may become a public issue, so
 // plain, length capped, with no path of this Mac and nothing that looks like a secret.
+import { bare } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { anyForm, noHome, noPaths } from "./review-words.ts";
 import { findSecret } from "./secrets.ts";
@@ -13,6 +14,9 @@ export interface Draft {
 
 /** How the title of a problem starts that is a part of the run's own ticket, left for the user's yes. */
 export const NEEDS_YES = "Needs your yes:";
+
+/** Whether a problem's title says it is such a part, in any markup and case. */
+export const needsYes = (title: string) => /^\W*needs your yes\b/i.test(bare(title));
 
 /** The most of a run's list that is kept. */
 export const MOST_DRAFTS = 50;

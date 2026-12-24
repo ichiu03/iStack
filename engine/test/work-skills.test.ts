@@ -114,6 +114,12 @@ const SMELLS = [
 ];
 
 describe("the reviewer's prompt", () => {
+  it("has a part left for the user's yes unproven, never unmet or a finding", () => {
+    expect(flat(promptFor("low"))).toContain(
+      "A criterion the PR marks as waiting for the user's yes is unproven, never unmet, and what is missing for it is no finding",
+    );
+  });
+
   it.each(["low", "medium", "high"])("has both axes and the stance at %s risk", (risk) => {
     const prompt = flat(promptFor(risk));
     for (const rule of [

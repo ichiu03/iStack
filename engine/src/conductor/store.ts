@@ -36,7 +36,7 @@ import {
 } from "./review-rows.ts";
 import { SENT_BACK_TABLE, type SentBackStore, sentBackStore } from "./sent-back-rows.ts";
 import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
-import { TASTE_TABLES, type TasteStore, tasteStore } from "./taste-rows.ts";
+import { SINCE_PICK, TASTE_TABLES, type TasteStore, tasteStore } from "./taste-rows.ts";
 import { AWAITED_TABLE, type WaitStore, waitStore } from "./wait-rows.ts";
 
 /** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
@@ -318,7 +318,7 @@ export interface TicketStore
   spentSince(since: string, hard?: number): number;
   /** The part of `spentSince` that isn't spent: only set aside for what still runs. */
   heldSince(since: string, hard?: number): number;
-  /** The ticket's failed attempts since it was last requeued. */
+  /** The ticket's failed attempts since it was last requeued, or changed to the user's pick (SINCE_PICK). */
   failedAttempts(repo: string, number: number): number;
   /**
    * Its failed tries since then, of which `max_failed_attempts` are the most: those, and the runs whose
@@ -495,7 +495,8 @@ export function openStore(file: string): TicketStore {
   const daySince = (since: string, hard = 1) =>
     day.get({ since, hard }) as { spent: number; held: number };
   const failed = db.prepare(
-    `SELECT * FROM attempts ${key} AND counted = 1 AND ${FAILED} ORDER BY attempt`,
+    `SELECT * FROM attempts ${key} AND counted = 1 AND ${FAILED} AND ${SINCE_PICK}
+      ORDER BY attempt`,
   );
   const forget = db.prepare(`UPDATE attempts SET counted = 0 ${key}`);
   const forgetOne = db.prepare(`UPDATE attempts SET counted = 0 ${attemptKey}`);
