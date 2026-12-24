@@ -554,6 +554,12 @@ export const modelName = (id: string): string => plainName(id.replace(/^claude-(
 
 /** A run as the window shows it, for a ticket running or in review; RunView has the raw names. */
 export interface BoardRun extends Pick<RunView, "attempt" | "log_tail" | "review" | "review_wait"> {
+  /**
+   * Why the engine hasn't merged its reviewed PR by itself, in plain words: what makes it risky, that it
+   * can't be undone, or which PR it waits for. From its last look, so only worth showing while
+   * `auto_merge` is on; null when it hasn't looked.
+   */
+  merge_wait: string | null;
   /** The attempt's model, in plain words. */
   model: string;
   /**
