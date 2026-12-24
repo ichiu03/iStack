@@ -6,14 +6,21 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { both, CHECK_CODE, checkRun, PASS, PLAN } from "../../test-support/check-world.ts";
 import { type CheckerScript, checkerBin } from "../../test-support/fake-checker.ts";
+import { MARKER } from "../../test-support/fake-resuming-claude.ts";
+import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
+import { oneOwnerWorld } from "../../test-support/one-owner-world.ts";
 import {
   answer,
+  BRANCH,
   fixClaude,
   PR_BODY,
   scripted,
+  TICKET,
+  TICKET_BODY,
   type World,
 } from "../../test-support/review-world.ts";
+import { Reviews } from "../src/conductor/reviews.ts";
 import type { CheckAnswer } from "../src/review/check-answer.ts";
 import { freshAgent } from "../src/review/fresh-agent.ts";
 import type { Reviewer } from "../src/review/port.ts";
@@ -22,7 +29,8 @@ import { reviewers } from "../src/review/reviewers.ts";
 const FLOW = { timeout: 90_000 };
 
 let m: MergeWorld;
-afterEach(() => m.close());
+let open: { close(): Promise<unknown> } | undefined;
+afterEach(() => open?.close());
 
 /** The world's fresh agent, whose claude follows `script`: known once the world's folder is. */
 function later() {
@@ -31,7 +39,7 @@ function later() {
     ...{ name: "fresh-agent", replaces: "claude" },
     review: (input, started) => (real.agent as Reviewer).review(input, started),
   };
-  const place = async (w: World, script: CheckerScript) => {
+  const place = async (w: Pick<World, "file">, script: CheckerScript) => {
     const { command, calls } = await checkerBin(w.file("checker"), script);
     const made = { command, checksDir: w.file("checks"), env: process.env };
     Object.assign(real, { agent: freshAgent(made), calls });
@@ -84,6 +92,17 @@ function leaky(): CheckAnswer {
   };
 }
 
+/** It runs its check, which fails, and two scripts of its own. */
+const fails: CheckerScript = {
+  plan: { ...PLAN, checks: K1 ? [K1] : [] },
+  acts: [
+    ...both("K1"),
+    { write: "$SCRATCH/more.mjs", text: SCRATCH },
+    { run: `node $SCRATCH/more.mjs after <<'END'\n${TYPED}\nEND` },
+  ],
+  answer: leaky(),
+};
+
 /** Every file under `dir`, as text. */
 async function allText(dir: string): Promise<string> {
   const files = await readdir(dir, { recursive: true, withFileTypes: true });
@@ -103,15 +122,10 @@ describe("after a FAIL", FLOW, () => {
   it("whoever fixes it gets what's wrong and how to see it, and none of the check code, in the PR, the log or the brief", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     const agent = later();
-    m = await mergeWorld([], { reviewers: [agent.reviewer], realFixes: true });
+    open = m = await mergeWorld([], { reviewers: [agent.reviewer], realFixes: true });
     const { w } = m;
     await w.push({ "show.mjs": SHOW });
-    const own = [
-      ...both("K1"),
-      { write: "$SCRATCH/more.mjs", text: SCRATCH },
-      { run: `node $SCRATCH/more.mjs after <<'END'\n${TYPED}\nEND` },
-    ];
-    await agent.place(w, { plan: { ...PLAN, checks: K1 ? [K1] : [] }, acts: own, answer: leaky() });
+    await agent.place(w, fails);
     await w.review();
     // Its check really ran and really failed, printing a line of itself.
     expect(agent.calls().map(({ step }) => step)).toEqual(["plan", "check"]);
@@ -161,7 +175,7 @@ describe("the old reader", FLOW, () => {
     const reader = scripted("claude", [answer("ship")]);
     const agent = later();
     const all: Reviewer[] = [reader.reviewer];
-    m = await mergeWorld([], { reviewers: all });
+    open = m = await mergeWorld([], { reviewers: all });
     await m.w.push({ "show.mjs": SHOW });
     await m.w.review();
     expect(m.w.ticket().state).toBe("in_review");
@@ -191,12 +205,12 @@ describe("the old reader", FLOW, () => {
   });
 
   it("said things that still read as it said them", async () => {
-    m = await mergeWorld([answer("fix", ["major"])]);
+    open = m = await mergeWorld([answer("fix", ["major"])]);
     await m.w.review();
     const { result } = last() ?? {};
     expect(result).toMatchObject({ verdict: "fix", adapter: "claude", findings: [{}] });
     expect(result).not.toHaveProperty("ran");
-    expect(m.w.ticket().state).toBe("awaiting_approval");
+    expect(m.w.ticket().state).toBe("approved"); // its own agent goes on with it by itself
     expect(m.w.github.comments[0]?.body).toContain("### iStack review: fix");
     expect((await m.w.evidence()).verdict).toMatchObject({ verdict: "fix", adapter: "claude" });
   });
@@ -206,7 +220,7 @@ describe("the old reader", FLOW, () => {
     expect(more).toEqual([]);
     expect(only).toMatchObject({ name: "fresh-agent", replaces: "claude" });
     const agent = later();
-    m = await mergeWorld([], { reviewers: [agent.reviewer] });
+    open = m = await mergeWorld([], { reviewers: [agent.reviewer] });
     const settings = await readFile(m.w.file("agents.yaml"), "utf8");
     expect(settings).toMatch(/^ {2}adapter: claude$/m);
     await m.w.push({ "show.mjs": SHOW });
@@ -228,7 +242,7 @@ describe(
     const why = "C1 is unproven: engine/test/none.test.ts: not in the head commit";
 
     it("comes to the user with that reason, and isn't under Working", async () => {
-      m = await mergeWorld([answer("ship")]);
+      open = m = await mergeWorld([answer("ship")]);
       m.w.github.pr.body = PR_BODY.replace(/^- C1 .*/m, NO_FILE);
       await m.w.review();
       await m.w.review();
@@ -245,7 +259,7 @@ describe(
     });
 
     it("stays in review while what it lacks may still come by itself", async () => {
-      m = await mergeWorld([answer("ship")]);
+      open = m = await mergeWorld([answer("ship")]);
       m.w.github.proofPosted = false;
       await m.w.review();
       await m.w.review();
@@ -257,3 +271,87 @@ describe(
     });
   },
 );
+
+describe("on a ticket its one agent owns", FLOW, () => {
+  /** Ticket #7 with its one yes given, its agent's PR open, and a fresh agent that follows `script`. */
+  async function owned(script: CheckerScript) {
+    const agent = later();
+    const w = await oneOwnerWorld("pr", "pr");
+    open = w;
+    w.github.issue.body = TICKET_BODY;
+    await w.sync();
+    await w.approve();
+    await agent.place(w, script);
+    const reviews = new Reviews({
+      ...{ runner: w.runner, repo: FAKE_REPO, reviewers: [agent.reviewer] },
+      timing: { pollMs: 20, recheckMs: 0 },
+    });
+    const review = async () => {
+      await reviews.poll();
+      await reviews.idle();
+    };
+    const count = () =>
+      w.read((store) => ({
+        failed: store.failedTries(FAKE_REPO, TICKET),
+        clashes: store.clashes(FAKE_REPO, TICKET),
+      }));
+    await w.go();
+    expect(w.state()).toBe("in_review");
+    return { w, review, count, verdict: () => w.read((s) => s.latestReview(FAKE_REPO, TICKET)) };
+  }
+  it("a failed line goes back to that agent, which goes on with its memory and sees none of the check code", async () => {
+    const { w, review, count } = await owned(fails);
+    await review();
+    expect([w.state(), count()]).toEqual(["approved", { failed: 1, clashes: [] }]);
+    await w.go();
+    const [, next] = await w.calls();
+    expect(next?.args).toContain("--resume");
+    expect(next?.before).toContain(MARKER);
+    expect(next?.brief).toContain("What happened: It doesn't greet at all.");
+    const seen = bare(`${next?.brief}${next?.before}${next?.args}`);
+    expect(secretLines.filter((line) => seen.includes(bare(line)))).toEqual([]);
+    expect(next?.args.join(" ")).toContain(w.file("checks")); // denied to its shell
+    // Sent back twice by the same run's work: still one failed try a run.
+    await review();
+    expect(count().failed).toBe(2);
+  });
+
+  it.each<[string, CheckerScript, RegExp]>([
+    ["a line left out", { ...fails, answer: { ...PASS, criteria: [] } }, /C1 is unproven/],
+    ["a check that never ran", { ...fails, acts: [], answer: pass }, /C1 is unproven/],
+    ["an answer it can't use", { ...fails, answer: null }, /answer can't be used/],
+  ])("%s goes to the user, and uses up no try", async (_name, script, why) => {
+    const { w, review, count, verdict } = await owned(script);
+    for (let i = 0; i < 3 && w.state() === "in_review"; i++) await review();
+    expect(w.state()).toBe("needs_user");
+    expect(verdict()?.result?.summary).toMatch(why);
+    expect(count()).toEqual({ failed: 0, clashes: [] });
+    await w.go(2);
+    expect(await w.calls()).toHaveLength(1);
+  });
+
+  it("a failed line on commits that aren't iStack's is no failed try, and waits", async () => {
+    const { w, review, count, verdict } = await owned(fails);
+    w.git("fetch", "-q", "origin");
+    w.git("checkout", "-q", "-B", "mine", `origin/${BRANCH}`);
+    w.git("commit", "-q", "--allow-empty", "-m", "mine");
+    w.git("push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`);
+    await review();
+    expect(verdict()).toMatchObject({ verdict: "fix", adapter: "fresh-agent" });
+    expect([w.state(), count()]).toEqual(["awaiting_approval", { failed: 0, clashes: [] }]);
+  });
+
+  it("one the old reader had passed is a failed try, not a clash with what others merged", async () => {
+    const { w, review, count } = await owned(fails);
+    const reader = scripted("claude", [answer("ship")]);
+    const before = new Reviews({
+      ...{ runner: w.runner, repo: FAKE_REPO, reviewers: [reader.reviewer] },
+      timing: { pollMs: 20, recheckMs: 0 },
+    });
+    await before.poll();
+    await before.idle();
+    expect(w.state()).toBe("in_review");
+    await review();
+    expect([w.state(), count()]).toEqual(["approved", { failed: 1, clashes: [] }]);
+  });
+});

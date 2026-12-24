@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { runCli } from "../cli-run.ts";
+import { conversationsBeside } from "../conductor/conversations.ts";
 import { storePath } from "../conductor/store.ts";
 import { type Gh, runGh } from "../gh.ts";
 import { readRepo, readReviewSettings, registryPath, reviewBudget } from "../registry.ts";
@@ -22,8 +23,10 @@ const USAGE =
   "Usage: pnpm review --pr <n> [--adapter fake|fresh-agent] [--post] [--model <id>] [--effort <level>] [--transcript <file>]";
 
 /** The engine's state files that ISTACK_* moves out of `~/.istack`, denied to the reviewer. */
-const engineFiles = (env: NodeJS.ProcessEnv) =>
-  ["ISTACK_SETTINGS", "ISTACK_LEDGER", "ISTACK_DB"].flatMap((name) => env[name] ?? []);
+const engineFiles = (env: NodeJS.ProcessEnv) => [
+  ...["ISTACK_SETTINGS", "ISTACK_LEDGER", "ISTACK_DB"].flatMap((name) => env[name] ?? []),
+  conversationsBeside(storePath(env)),
+];
 
 function adapter(name: string, model?: string, effort?: string): Reviewer {
   if (name === "fake") return fakeReviewer();

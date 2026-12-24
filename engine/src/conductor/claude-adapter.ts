@@ -5,15 +5,23 @@
 // it asked for opened by the engine. A stop reaches its whole process tree: Claude Code starts
 // its Bash commands in process groups of their own. See docs/architecture.md, "Runs".
 import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { forRepo, ticketLabels } from "../gh.ts";
-import { claudeCodeReader, type Entry, findTranscript, Totals } from "../ledger/claude-code.ts";
+import {
+  claudeCodeReader,
+  type Entry,
+  findTranscript,
+  messageIds,
+  Totals,
+} from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
 import { type LockPlaces, locked } from "../try/lock.ts";
-import { buildBrief } from "./brief.ts";
+import { type BriefInput, buildBrief } from "./brief.ts";
+import { lookBrief, type News, resumedBrief } from "./brief-again.ts";
 import {
   apiFailure,
   claudeArgs,
@@ -21,6 +29,7 @@ import {
   denial,
   deniedActions,
   logLines,
+  lookFile,
   outbox,
   parseEvent,
   playbooksDir,
@@ -30,14 +39,17 @@ import {
   type StreamEvent,
   saidFiles,
   sandboxFor,
+  startFile,
   toolEnv,
   workerScripts,
 } from "./claude-worker.ts";
 import {
   bringSaved,
   type Clone,
+  changedSince,
   checkIncoming,
   defaultRules,
+  defaultTip,
   discard,
   harvest,
   isolatedClone,
@@ -52,7 +64,7 @@ import {
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
 import { placePlaybooks, playbookSection } from "./playbooks.ts";
-import { pstackSteps } from "./pstack-steps.ts";
+import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
 import {
@@ -367,6 +379,24 @@ async function isWorker(pid: number, session: string): Promise<boolean> {
   return line.includes(session);
 }
 
+/** What a run's start is noted with beside its log (startFile), for the ticket's next run and a takeover. */
+interface StartNote {
+  /** The default branch's commit then, and a hash of the ticket's text. */
+  main?: string;
+  ticket?: string;
+  /** The commit its clone started at, and the last one it was to push. */
+  base?: string;
+  pushed?: string;
+  /** The messages of the conversation it goes on with, which it doesn't pay for. */
+  earlier?: string[];
+}
+
+const readNote = (log: string): Promise<StartNote> =>
+  readFile(startFile(log), "utf8").then(
+    (text) => JSON.parse(text) as StartNote,
+    () => ({}),
+  );
+
 /** One run of headless Claude Code in its private clone. */
 class ClaudeRun implements WorkerRun {
   readonly #context: WorkerContext;
@@ -377,6 +407,13 @@ class ClaudeRun implements WorkerRun {
   /** The process tree a stop signalled, for the SIGKILL that follows. */
   #tree?: number[];
   #totals = new Totals();
+  /** The dollars of `#totals`; undefined once they can't be priced. */
+  #usd: number | undefined = 0;
+  #note: StartNote = {};
+  /** The messages of the conversation it goes on with, while it does: none of them is this run's. */
+  #old?: ReadonlySet<string>;
+  /** What it logged before it said anything of its own, while it goes on with one (see #log). */
+  #unsaid?: string[];
   #denials: string[] = [];
   #result?: StreamEvent;
   #exit?: { code: number | null; signal: string | null };
@@ -392,7 +429,9 @@ class ClaudeRun implements WorkerRun {
 
   /**
    * Its private clone (isolatedClone), copy of the playbooks, brief and outbox, then claude in the
-   * clone, sandboxed (sandboxFor), with its own temp folder (runEnv).
+   * clone, sandboxed (sandboxFor), with its own temp folder (runEnv). With a conversation to go on with
+   * (Resume), claude goes on with a copy of it and is told only what is new; when it can't be read, or
+   * Claude Code refuses it, claude starts afresh with the whole brief.
    */
   async start(): Promise<{ ended: Promise<void> }> {
     const { attempt, deps, hard, title, body } = this.#context;
@@ -413,35 +452,148 @@ class ClaudeRun implements WorkerRun {
     const agents = await defaultRules(clone, tools);
     const playbooks = playbooksDir(attempt.log);
     await placePlaybooks(playbooks);
-    const brief = buildBrief({
-      attempt,
-      title,
-      body,
-      agents,
-      hardMultiplier: hard,
-      scripts,
-      packages,
+    const input: BriefInput = {
+      ...{ attempt, title, body, agents, scripts, packages, fix, saved, hardMultiplier: hard },
       playbook: await playbookSection(await this.#ticketType(), playbooks),
       steps: pstackSteps({ dir: playbooks, log: attempt.log, base: clone.base }),
-      fix,
-      saved,
-    });
-    await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief, { mode: 0o600 });
+    };
+    const news = await this.#news(clone, playbooks);
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
-    const sandbox = sandboxFor(clone.dir, clone.tmp, this.#context.engineFiles, [playbooks]);
-    const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox, { playbooks });
+    const { look, resume } = this.#context;
+    const readOnly = [playbooks, ...(look ? [clone.dir] : [])];
+    const sandbox = sandboxFor(clone.dir, clone.tmp, this.#context.engineFiles, readOnly);
+    const start = async (told?: News) => {
+      const whole = () => (told ? resumedBrief(input, told) : buildBrief(input));
+      const brief = look ? lookBrief(input, look.tries, told) : whole();
+      const options = { playbooks, look: look !== undefined, resume: told && resume?.file };
+      const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox, options);
+      await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief, { mode: 0o600 });
+      return this.#spawn(clone, args, env, brief);
+    };
+    const { ended } = await start(news);
+    if (!news) return { ended };
+    this.#context.resumed?.(true);
+    return { ended: ended.then(() => this.#orAfresh(() => start())) };
+  }
+
+  /** Starts claude and gives it its brief; resolves once it runs, with a promise of its end. */
+  async #spawn(clone: Clone, args: string[], env: NodeJS.ProcessEnv, brief: string) {
     if (this.#install.signal.aborted) throw new Error("stopped before claude started");
+    const { attempt, log } = this.#context;
     const id = `${attempt.repo}#${attempt.number}/${attempt.attempt}`;
-    this.#context.log(`run ${id}: claude in ${clone.dir} on ${attempt.branch} from ${clone.base}`);
+    log(`run ${id}: claude in ${clone.dir} on ${attempt.branch} from ${clone.base}`);
     const child = spawn("claude", args, { cwd: clone.dir, env, detached: true });
     this.#child = child; // at once, so a stop while it starts finds it
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
       child.once("error", reject);
     });
-    child.stdin?.on("error", (error) => this.#context.log(`stdin: ${error.message}`));
+    child.stdin?.on("error", (error) => this.#log(`stdin: ${error.message}`));
     child.stdin?.end(brief);
-    return { ended: this.#watch(child) };
+    const ended = this.#watch(child);
+    return { ended };
+  }
+
+  /**
+   * What is new to the agent whose conversation the run goes on with; undefined when there is none, or
+   * it isn't one, which the log says in the engine's words. Notes beside the log what this run starts
+   * from, for the next one.
+   */
+  async #news(clone: Clone, playbooks: string): Promise<News | undefined> {
+    const { attempt, deps, title, body, resume, log } = this.#context;
+    const env = toolEnv(deps.env);
+    const ticket = createHash("sha256").update(`${title}\n${body}`).digest("hex");
+    await this.#noteStart({ main: await defaultTip(clone, env), ticket, base: clone.base });
+    if (!resume) return undefined;
+    try {
+      await this.#goOnWith(await messageIds(resume.file));
+    } catch (error) {
+      log(`starts over, with the whole brief: its earlier conversation: ${message(error)}`);
+      this.#context.resumed?.(false);
+      return undefined;
+    }
+    const then = await readNote(resume.log);
+    log(`goes on with the conversation of attempt ${resume.attempt}`);
+    const mine = then.pushed ?? then.base ?? "";
+    return {
+      ...{ resume, dir: clone.dir, playbooks },
+      steps: stepsAgain({ dir: playbooks, log: attempt.log, base: clone.base }),
+      changed: await changedSince(clone, then.main ?? "", env),
+      ...(attempt.fix_pr && { onPr: await changedSince(clone, mine, env, clone.base) }),
+      rewritten: then.ticket !== ticket,
+    };
+  }
+
+  async #noteStart(more: StartNote): Promise<void> {
+    this.#note = { ...this.#note, ...more };
+    const file = startFile(this.#context.attempt.log);
+    await writeFile(file, JSON.stringify(this.#note), { mode: 0o600 });
+  }
+
+  /**
+   * Counts none of an earlier run's messages as this one's; undefined once it starts afresh. Noted
+   * before claude starts, so an engine that takes the run over counts as this one does.
+   */
+  async #goOnWith(old: ReadonlySet<string> | undefined): Promise<void> {
+    await this.#noteStart({ earlier: old && [...old] });
+    this.#without(old);
+    this.#unsaid = old && [];
+  }
+
+  #without(old: ReadonlySet<string> | undefined): void {
+    this.#old = old;
+    this.#totals = new Totals(old);
+    this.#usd = 0;
+  }
+
+  /**
+   * Starts claude afresh when it ended without going on with the conversation: it reported an error or
+   * exited badly before a word of its own, and not for anything outside it, such as the plan's limit.
+   */
+  async #orAfresh(start: () => Promise<{ ended: Promise<void> }>): Promise<void> {
+    if (this.#totals.seen.size > 0) return;
+    const { attempt, deps, log, resumed, moved } = this.#context;
+    // What claude said without a word of its own stays out of the log: it may quote the conversation.
+    this.#unsaid = undefined;
+    const failed = this.#result?.is_error || (this.#exit?.code ?? 0) !== 0;
+    if (!failed || apiFailure(this.#result) || this.#install.signal.aborted) {
+      log("it ended before it said anything of its own");
+      return;
+    }
+    log(
+      "starts over, with the whole brief: Claude Code couldn't go on with its earlier conversation",
+    );
+    resumed?.(false);
+    this.#result = undefined;
+    this.#exit = undefined;
+    this.#denials = [];
+    try {
+      // The copy it may have begun has this run's session id, which it wouldn't use twice.
+      const begun = await findTranscript(deps.claudeProjects, attempt.session);
+      if (begun) await rm(begun, { force: true });
+      await this.#goOnWith(undefined);
+      const { ended } = await start();
+      if (this.pid) moved?.(this.pid);
+      await ended;
+    } catch (error) {
+      log(`couldn't start claude again: ${message(error)}`);
+      this.#exit = { code: 1, signal: null };
+    }
+  }
+
+  /**
+   * Logs what claude says, but for a run that goes on with a conversation only once it has said
+   * something of its own: until then it may be refused, for a reason that quotes the conversation.
+   */
+  #log(...lines: string[]): void {
+    if (this.#unsaid) this.#unsaid.push(...lines);
+    else this.#context.log(...lines);
+  }
+
+  #saidSo(): void {
+    const lines = this.#unsaid ?? [];
+    this.#unsaid = undefined;
+    this.#context.log(...lines);
   }
 
   /** For a fix run: the review it answers, its clone checked to start at the commit reviewed. */
@@ -493,7 +645,7 @@ class ClaudeRun implements WorkerRun {
       this.#onLine(line),
     );
     createInterface({ input: child.stderr as NodeJS.ReadableStream }).on("line", (line) =>
-      this.#context.log(`stderr: ${line}`),
+      this.#log(`stderr: ${line}`),
     );
     return new Promise((resolve) =>
       child.once("close", (code, signal) => {
@@ -506,10 +658,10 @@ class ClaudeRun implements WorkerRun {
   #onLine(line: string): void {
     const event = parseEvent(line);
     if (!event) {
-      this.#context.log(line);
+      this.#log(line);
       return;
     }
-    this.#context.log(...logLines(event));
+    this.#log(...logLines(event, this.#old !== undefined));
     if (event.type === "system" && event.subtype === "permission_denied") {
       this.#denials.push(denial(event));
     }
@@ -521,13 +673,18 @@ class ClaudeRun implements WorkerRun {
   #count(event: StreamEvent): void {
     try {
       this.#totals.add(event as Entry);
+      if (this.#totals.seen.size > 0) this.#saidSo();
     } catch (error) {
       this.#context.log(`can't count this message: ${message(error)}`);
     }
     this.#context
       .prices()
-      .then((prices) => this.#context.spent(costUsd(prices, this.#totals.byModel)))
+      .then((prices) => {
+        this.#usd = costUsd(prices, this.#totals.byModel);
+        this.#context.spent(this.#usd);
+      })
       .catch((error) => {
+        this.#usd = undefined;
         // The time budget and --max-budget-usd still hold; say so once.
         if (this.#priceError) return;
         this.#priceError = true;
@@ -540,7 +697,13 @@ class ClaudeRun implements WorkerRun {
    * worker still runs (its command line carries the session id, so a reused pid is never killed).
    */
   async recover(): Promise<void> {
-    const { pid, session } = this.#context.attempt;
+    const { pid, session, log, usd } = this.#context.attempt;
+    this.#note = await readNote(log);
+    const { earlier } = this.#note;
+    if (earlier) {
+      this.#without(new Set(earlier));
+      this.#usd = usd > 0 ? usd : undefined; // as last seen live; $0 may be a cost nobody could tell
+    }
     if (!pid || !(await isWorker(pid, session))) return;
     const tree = [pid, ...(await descendants(pid))];
     signal(tree, "SIGTERM", tree);
@@ -588,7 +751,8 @@ class ClaudeRun implements WorkerRun {
   outcome(): WorkerOutcome {
     const result = this.#result;
     const denied = deniedActions(result, this.#denials);
-    const said = { denied, usd: result?.total_cost_usd };
+    // Claude's own figure is the whole conversation's, so a run that goes on with one says what it saw.
+    const said = { denied, usd: this.#old ? this.#usd : result?.total_cost_usd };
     const cutOff = apiFailure(result);
     if (cutOff) return { failure: `cut short by ${cutOff}`, cause: "outside", ...said };
     if (result?.is_error && result.subtype === "error_max_budget_usd") {
@@ -623,16 +787,31 @@ class ClaudeRun implements WorkerRun {
     return { problem, drafts: await read(files.drafts, "It listed problems") };
   }
 
+  async looked(): Promise<string | null> {
+    const read = readOutboxFile(lookFile(this.#context.attempt.log), PR_LIMITS.body);
+    return read.catch(() => null);
+  }
+
+  /** Its transcript, once it holds an answer that the conversation it went on with doesn't. */
+  async conversation(): Promise<string | null> {
+    const { attempt, deps } = this.#context;
+    const file = await findTranscript(deps.claudeProjects, attempt.session);
+    if (!file) return null;
+    const now = await messageIds(file).catch(() => new Set<string>());
+    return [...now].some((one) => !this.#old?.has(one)) ? file : null;
+  }
+
   /** Its work, saved in the mirror (saveWork), once claude has run. */
   async save(): Promise<Saved | null> {
     const clone = this.#clone;
     const { attempt, deps } = this.#context;
-    if (!clone || !this.#child) return null;
+    if (!clone || !this.#child || this.#context.look) return null;
     return serial(clone.mirror, () => saveWork(clone, attempt, toolEnv(deps.env), deps.fetchMs));
   }
 
   async pr(opened: boolean): Promise<number | null> {
     const { fix_pr } = this.#context.attempt;
+    if (this.#context.look) return null; // whatever its outbox holds
     // Its PR is already there, so only a push makes it this run's.
     if (fix_pr) return opened ? this.#pushFix(fix_pr) : null;
     const found = await this.#findPr();
@@ -684,6 +863,8 @@ class ClaudeRun implements WorkerRun {
         throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
       await checkIncoming(clone, tip, env);
       await ready(clone);
+      await this.#noteStart({ pushed: tip });
+      this.#context.pushing?.(tip);
       await github(pushIncoming(clone, attempt, tip, env));
       return { title: publicText(title, clone.dir), body: publicText(body, clone.dir) };
     });
@@ -749,7 +930,9 @@ class ClaudeRun implements WorkerRun {
     const { attempt, deps } = this.#context;
     const transcript = await findTranscript(deps.claudeProjects, attempt.session);
     if (!transcript) throw new Error(`no transcript for session ${attempt.session}`);
-    const used = await claudeCodeReader(deps.claudeProjects).read({ transcript });
+    const used = await claudeCodeReader(deps.claudeProjects).read({
+      ...{ transcript, without: this.#old },
+    });
     const usd = costUsd(await this.#context.prices(), used.byModel);
     const { models, effort, tokens, sessions } = used;
     return { models, effort, tokens, usd, sessions };

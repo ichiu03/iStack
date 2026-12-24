@@ -40,9 +40,11 @@ process calls the engine.
   made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
   part on the two pstack skills every run follows), `public-text.ts` (a PR's text made public),
   `decision-log.ts` (a run's decision log: taken, checked and read), `decision-rows.ts` (its
-  `decision_logs` table),
-  `reviews.ts` (`Reviews`: the watch that has each in-review PR
-  reviewed), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
+  `decision_logs` table), `reviews.ts` (`Reviews`: the watch that has each in-review PR
+  reviewed), `again.ts` (a ticket's next try, last look, and when neither starts by itself),
+  `again-rows.ts` (its `yeses`, `last_looks`, `resumed_runs`, `own_commits` and `left_conversations` tables), `conversations.ts` (where a
+  ticket's conversation is kept), `brief-again.ts` (the brief of a run that goes on with one, and of a last
+  look), `pr-waits.ts` (what makes a PR the user's own to settle), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
   `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
   issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
@@ -220,6 +222,8 @@ process calls the engine.
     run now: split it." The `reason` of a retry that an agent takes, which the window shows as why
     this model once it is approved, is "Another try: " and the route's facts, without how the run
     before ended. The stored reasons are as they were.
+  - `again`, `yes_again` and `last_look` (`last-try.ts`, `board.ts`): that the ticket goes on by itself,
+    which try it is and why; why it didn't; and what its used-up tries came to. See "One agent per ticket".
     The sentences are made from the reasons `judge` (`run.ts`) writes (`plainWhy`), so a new one there
     needs its sentence. Only a `ticket_problem` shows the agent's own words, for they are what the user
     must answer: the window marks it "Ticket problem" and offers "Say what to change" in place of "Try
@@ -718,7 +722,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
 ## Name tags
 - Each coding run and each AI review is given a name from the user's list as it starts, in the
   transaction that claims it: a random one no agent working now has and, while there is one, that no
-  earlier agent on the ticket had, so a retry is someone new. With all in use, the lowest number is
+  earlier agent on the ticket had. A run that goes on by itself is the same agent, so it keeps its name
+  while nobody else at work has it. With all in use, the lowest number is
   added ("Bob 2").
 - Names live in their own table (`conductor/name-rows.ts`), made when missing, not by a numbered
   migration. They are kept off the attempt and review rows on purpose: those feed the ledger, the
@@ -917,21 +922,21 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | `approved` | `running` | a run starts, once every ticket it waits for has merged, within concurrency and the daily money limit (4) |
   | `approved` | `awaiting_approval` | the user un-approves it (3), or rerouted before it starts, e.g. its agent was switched off (4) |
   | `running` | `in_review` | the run's branch has a PR, however it ended (4) |
-  | `in_review` | `awaiting_approval` | a `fix` verdict: a run on the same PR, one effort step up |
+  | `running`, `in_review` | `approved` | a run that ended without a PR, or a `fix` verdict: the next try, or the last look, by itself ("One agent per ticket") |
+  | `in_review` | `awaiting_approval` | a `fix` verdict whose next try needs a new yes |
   | `in_review` | `needs_user` | a passed review whose done check finds something unproven; the `fix` past `max_review_rounds`, `block` or `error`; its PR was closed unmerged, or holds a secret |
   | `awaiting_approval` | `in_review` | the PR it would fix merged or got commits its review never saw, or CI, whose failure asked for the fix, now passes |
   | `needs_user` | `in_review` | the user's Review again, while its PR is open; or its PR merged (then `merged`, in one transaction) |
-  | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, one effort step up after a failed try (4) |
+  | `running` | `awaiting_approval` | a run that ended without a PR, whose next try needs a new yes (4) |
   | `running` | `awaiting_approval` | the user's Stop (4) |
   | `running` | `needs_user` | its agent says the ticket is wrong, unclear or impossible, on the first run too |
-  | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
+  | `running`, `in_review` | `needs_user` | its last look is over, or the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) when it can have none (4) |
   | `running` | `needs_user` | a run that ended without a PR, the user's Stop included, when no agent can take the retry (4) |
   | `in_review` | `merged` | the review watch saw its PR merged, or the engine merged it itself |
   | `needs_user` | `awaiting_approval` | the user's Send back is undone, its route as it was |
   | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
 
-  - `merged` is final. On engine restart, an orphaned `running` ticket goes back for approval;
-    only a failed try counts toward `max_failed_attempts` ("End", in Runs).
+  - `merged` is final. On engine restart, an orphaned `running` ticket goes on by itself; only a failed try counts toward `max_failed_attempts` ("End", in Runs).
   - `approved` → `needs_user` (through `awaiting_approval`, in one transaction): Run on an issue
     filed by someone other than the repo's owner or gh's login (4), and a start of a ticket that waits
     for others and never could start (see "Runs", Waiting for other tickets).
@@ -976,7 +981,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
     ends, at what it cost. A run may still end past its budget by the message it was stopped in.
   - A cost that can't be learned makes no room: a run that ends with no transcript, or that used a
     model `prices.yaml` leaves out, counts at the total its agent reports, else at all it set aside. One
-    whose agent never started counts at nothing.
+    whose agent never started counts at nothing. A run taken over counts as known only what was seen above $0.
   - Today is what started since local midnight. The amounts set aside are never stored: `spentSince`
     and `heldSince` (`store.ts`) work them out from the rows, so a crash leaves none behind.
   - Switched off, no start waits for it. A ticket's own budgets of time and money hold either way. The
@@ -1001,7 +1006,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
     longer fits goes back or to the user, as with Run, and its row goes with it.
   - One approval never starts two runs: the claim re-reads the row inside its transaction and
     refuses unless it has the `id` it was made for, so a Run, an un-approve, a second approval or
-    another engine that got there first wins. A run that fails needs a new yes.
+    another engine that got there first wins. A next try queues a row of its own.
   - The rows are the only memory, so a restarted engine carries on. A stopping engine claims
     nothing more (`main.ts` stops the watch before the runs), and a run claimed but still without
     its worker never gets one: `Runner.shutdown` waits until it is recorded as `orphaned`.
@@ -1270,12 +1275,11 @@ even a line nothing reads now, like the `effort=` an older version saved.
   Code's, or its `claude` died of a signal the engine didn't send, with no result) or `orphaned`; `outside` (Claude's API cut it short, by its result event; or the network or
   GitHub failed a call of the engine's own, `isOutside`, never by what a worker wrote); `failed` (non-zero exit,
   an error result, no PR asked for, or GitHub refused the PR), its reason naming any denied action.
-  A failed try, the only kind that counts toward `max_failed_attempts`, is a `failed` run, or a
-  `killed` one with no new work saved (`FAILED` in `store.ts`). The ticket reroutes to
-  `awaiting_approval` for the user to approve again, one effort step up only after a counted
-  failure; the attempt that reaches `max_failed_attempts` sends it to `needs_user` with no
-  agent, and the engine labels the issue `status:needs-user` (`gh issue edit --add-label`; a
-  failure there is logged, not fatal). The ledger row comes from the session's transcript
+  A failed run is a `failed` one, or a `killed` one with no new work saved, unless Claude Code crashed
+  (`CRASHED`), which never counts (`FAILED` in `store.ts`).
+  The ticket then goes on ("One agent per ticket"), one effort step up only after a failed try. When it
+  ends with the user, it has no agent and the engine labels the issue `status:needs-user` (`gh issue
+  edit --add-label`; a failure there is logged, not fatal). The ledger row comes from the session's transcript
   (`findTranscript` under `CLAUDE_CONFIG_DIR`/`~/.claude` `projects/`), through the same reader
   as `pnpm ledger record`; no transcript, no usage or a model with no price, no row.
 - Engine stop and restart: on SIGINT or SIGTERM the engine stops its runs and waits (up to
@@ -1321,6 +1325,76 @@ even a line nothing reads now, like the `effort=` an older version saved.
   The sandbox limits a hostile worker but isn't a boundary (Claude Code's docs say so). A
   container would be.
 
+## One agent per ticket
+- The user's one yes covers a ticket until it merges or comes back to them: after a try that came to
+  nothing, the same agent goes on by itself with its memory. `nextTry` (`again.ts`) decides, inside the
+  transaction that moves the ticket: it keeps the last run's agent, model and budget, moves the ticket to
+  `approved` and queues a row in `starts`. So a next try is an ordinary start: every limit, slot, wait for
+  another ticket and restart rule holds for it, and a claim happens once.
+- The yes (`yeses`): kept as the user approves, with the ticket's title and labels then and its last run.
+  Gone once they undo it or press Stop (at the press), and whenever the ticket goes to `needs_user`, `new`
+  or `merged`. An approval that is undone before its run brings back what `yes_again` said (`waited`). A
+  next try needs a new one, which `yes_again` explains, when:
+  - the ticket's title, text or labels changed since, its issue isn't open for work, or its agent or
+    model is no longer there. Looked at as it is queued and again, on GitHub's newest facts, at the claim;
+  - its PR waits for the user (`prWaits`, by merging by itself's own rules: their label, high or unknown
+    risk, or what can't be undone). Looked at with the verdict, so the window says it at once, and again
+    by `launch` before the claim, which never goes on without GitHub's answer;
+  - the fix would go on top of commits iStack didn't put on the PR (`onOthers`, below);
+  - the PR holds what looks like a secret: at once, and with no last look, for someone must replace it.
+    However the run ended: the finding comes first in the reason its end is kept with (`withSecret`), so a
+    quit in the middle of the scan, or an engine that takes the run over, doesn't lose it;
+  - it was cut short more than `MOST_CUT_SHORT` (3) times since that yes.
+- High risk and what can't be undone, with no PR yet: the one yes covers the next try too. It was given
+  knowing the risk, and nothing leaves the clone without a PR. Once there is one, they wait as above.
+- Whose commits (`own_commits`): the adapter says a commit is the run's as it pushes it (`pushing`), or the
+  Runner reads the PR's head for an adapter that doesn't. When iStack has GitHub bring the branch up to
+  date, the head it was asked at is noted, and the merge of two parents made on top of it is the run's too
+  (`noteUpdate`). Any other head is someone else's: a `fix` there is no failed try and no clash, and waits.
+- Stop (`stopTicket`) looks at the ticket and takes back its yes in one transaction, queued next try
+  included, so another engine that ends the run in between leaves nothing queued.
+- Tries: a failed try is a failed run, or a run whose own commits CI or its review sent back, once a run
+  at most (`failedTries`). What is no failed try goes on too, up to that cap: `orphaned`, `unstarted`, `outside`,
+  `superseded`, a crash, `killed` with new work saved, and a clash (`clashes`: a `fix` on a PR whose same run had a
+  `ship` before, so what came into its branch since broke it). After `unstarted` or `outside` the next
+  start waits 10 minutes, then 1 hour, then 5.
+- Last look: at `max_failed_attempts` one more run (`last_looks`), in `LAST_LOOK`'s fixed budget, is asked
+  what the tries took for granted and to test it once. It has no `Edit`, no writing git, a `Write` only for
+  its outbox and a clone its shell can't write to; neither its adapter nor the Runner takes a PR from it.
+  Its outcome is `looked`, its answer (`last-look.md`) the attempt's `reason`, and the ticket goes to the
+  user whatever it says. One that was cut short is done again, within the cap. There is none without a
+  standing yes.
+- The conversation (`conversations.ts`): as a run ends, however it ends, a copy of its transcript goes to
+  `conversations/<owner>/<name>/<ticket>/<attempt>.jsonl` beside the store (folders 0700, files 0600, over
+  32 MB not kept), in place of the one before. It holds the account's email and this Mac's paths: the
+  folder is in `engineFiles`, so no worker's tool or shell reads or writes it, and nothing thrown or logged
+  about it quotes it. `Starts` deletes it within 30 s once the ticket merged, or was closed, unlabelled or
+  deleted with nothing going on. One it can't delete doesn't keep the others: it is noted
+  (`left_conversations`), never gone on with, tried again each time, and the board names its ticket
+  (`Board.left_conversations`), which every look shows until it is gone. A last look's is never kept, for it
+  was told to change nothing: the next run goes on with the one before it, and is told what it found. The
+  benchmark's attempts are denied the folder too (`liveFiles`). A runner elsewhere implements the same `Conversations` interface
+  (`RunnerDeps.conversations`). Claude Code's own copy under `~/.claude/projects` stays, as for any session.
+- Going on with it: `claude --resume <file> --fork-session --session-id <the attempt's>`, so the kept copy
+  isn't changed and the run's transcript is its own. All other flags are given again: Claude Code keeps
+  only the system prompt, so the resumed brief says that the clone and paths have changed. It tells what is
+  new: where its new decision log is, how the runs since ended, the review or CI's error, what came into the default branch since that run
+  started, and what others put on the PR's branch since it pushed (`<log>.start.json` beside each log keeps
+  the commits, a hash of the ticket and the ids of the messages it went on from).
+- The window is told whether a run remembers (`AgainView.same`) only once that is known: null in set-up.
+- Starting over, with the whole brief and a log line that says why: no kept conversation, another agent's,
+  one too long or that can't be read, or one Claude Code refused. A refusal is an error before any message
+  of the run's own that isn't the API's doing (`apiFailure`); then claude starts again in the same attempt.
+  What claude printed up to its first own message stays out of the log until then, for a refusal may quote.
+- What it costs: a resumed session's transcript and its `total_cost_usd` hold the whole conversation, so
+  the reader leaves out the messages the kept copy has (`Totals`, `messageIds`): in the live figure, the
+  ledger row and so the day's total, also when another engine ends the run after a crash (the ids in
+  `<log>.start.json`). With no transcript, its cost is what it was seen to spend itself, $0 when it said
+  nothing, never `total_cost_usd`. Claude Code's `--max-budget-usd` counts the new call alone
+  (https://code.claude.com/docs/en/cli-reference).
+- Engines: any engine still running takes over what one that is gone left (`Runner.recover`, every 30 s from
+  `Starts`): an open run, and a run whose end was recorded but whose ticket hadn't moved.
+
 ## Reviewer
 - `pnpm review --pr <n> [--adapter fake|fresh-agent] [--post] [--model] [--effort] [--transcript]`
   reviews one PR of the registry's repo and prints the `ReviewResult` as JSON, by hand.
@@ -1351,7 +1425,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
     head after the reviewer answers.
   - Verdict (`applyVerdict`), recorded and acted on in one transaction, then the comment is posted
     (retried each poll until it is): `ship` stays `in_review` and runs the done check, again every
-    5 minutes until it passes; `fix` goes to `awaiting_approval`; `block` and `error` to
+    5 minutes until it passes; `fix` starts the next try ("One agent per ticket"); `block` and `error` to
     `needs_user`. A PR with nothing to fix but something unproven is a `block`, so it waits for the
     user, with what is unproven, and starts no fix round. One only the done check finds unproven (a
     named test that isn't in the head, a screenshot CI didn't take, a row edited since, a PR that
@@ -1359,7 +1433,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
     review's check or the merge's own last look; while what is missing may still come by itself (CI, the
     guard, CI's proof comment) it stays `in_review`. CI red is a `fix` and counts as a round, though no reviewer ran; if CI is re-run
     to green on that commit before the fix starts, the round is withdrawn and the head reviewed.
-    Fix rounds don't count toward `max_failed_attempts`; a fix run that fails does.
+    A `fix` is a failed try of the run whose PR it judged, so at the default limits `max_review_rounds` is
+    never reached; it stops a repo whose `max_failed_attempts` is higher.
   - The reason on a `fix` holds counts only, never the reviewer's words; `block` and `error` carry
     the summary through `plain`.
   - Criterion 7: one issue comment is everything a review writes to GitHub. A review that ends in
@@ -1675,13 +1750,16 @@ even a line nothing reads now, like the `effort=` an older version saved.
   and the rest write them: a new reason there needs a rule here, or it gets no pick.
 - After a run with no PR the pick goes by what ended it (`causeOf` in `last-try.ts`, beside the words for
   each reason) and by what is saved of its work, never by the outcome alone: a plan limit waits for its
-  reset, a crash is just tried again, a budget stop with nothing saved is to be made smaller, and a
-  ticket its agent says can't be done is to be answered on the ticket. A reason not known there still
+  reset, a crash is just tried again, a budget stop with nothing saved is to be made smaller, a
+  secret on its PR is to be seen to first, and a ticket its agent says can't be done is to be answered on
+  the ticket. Its `why` also says why no next try started by itself (`yes_again`). A reason not known there still
   gets a pick: a failure of its own when the engine calls it `failed`, else something that cut it short.
 - Each ticket is in one list, once (`place`): shipped; else what waits; else `ready` (it passed, and
   iStack merges it next, or by itself once a clash, GitHub still working it out or a refused merge is over); else its last setback since, a failed run (`stuck`) or a `fix` verdict
   (`sent_back`), with where it is now; else `working`. So a ticket that failed and waits for another
-  yes is only in `waiting`, and one that failed twice is one entry.
+  yes is only in `waiting`, one whose next try or last look starts by itself is only in `stuck` or
+  `sent_back`, which says so, and one that failed twice is one entry.
+- What a last look found is the agent's words too, so it is in `said`, never in `why`.
 - An agent's own reason (`said`) is the first sentences of its final message in the run's log, which
   `SAID_ALL` closes there, so no line the engine writes later is taken for the agent's; or what it said is
   wrong with its ticket. Paths are hidden before either is cut short. The

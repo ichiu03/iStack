@@ -85,6 +85,8 @@ export class ReviewGithub {
   /** What the reviews and the conductor wrote; CI's own proof comment is made per head. */
   readonly comments: Comment[] = [];
   readonly calls: string[][] = [];
+  /** The labels on the PR, and who put each on, as its events say. */
+  labels: { name: string; by: string }[] = [];
   /** Throws for a call it wants to fail. */
   fail: (args: string[]) => void = () => {};
   /** Runs after GitHub has answered a fix run's last look at the PR, before its push. */
@@ -108,6 +110,31 @@ export class ReviewGithub {
     if (now) this.#head = now;
     this.git("update-ref", `refs/pull/${PR}/head`, this.#head);
     return this.#head;
+  }
+
+  /** Brings the PR's branch up to date as GitHub does when asked: a merge of `main`, once it has `files`. */
+  update(files: Record<string, string> = {}): string {
+    const env = { ...process.env, GIT_INDEX_FILE: join(this.origin, "updating") };
+    const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    const git = (args: string[], input?: string) =>
+      execFileSync("git", ["-C", this.origin, ...who, ...args], {
+        ...{ encoding: "utf8", env, input },
+      }).trim();
+    const commit = (branch: string, title: string, ...parents: string[]) => {
+      git(["read-tree", parents[0] as string]);
+      for (const [name, text] of Object.entries(files)) {
+        const blob = git(["hash-object", "-w", "--stdin"], text);
+        git(["update-index", "--add", "--cacheinfo", `100644,${blob},${name}`]);
+      }
+      const from = parents.flatMap((one) => ["-p", one]);
+      const made = git(["commit-tree", git(["write-tree"]), "-m", title, ...from]);
+      git(["update-ref", `refs/heads/${branch}`, made]);
+      return made;
+    };
+    const [main, before] = [this.git("rev-parse", "refs/heads/main"), this.head];
+    const theirs = Object.keys(files).length ? commit("main", "What someone merged", main) : main;
+    commit(BRANCH, "Merge branch 'main'", before, theirs);
+    return this.head;
   }
 
   /** Merges the PR as the user does on GitHub: into main, its branch deleted. */
@@ -160,6 +187,7 @@ export class ReviewGithub {
     return {
       ...{ number: PR, headRefOid: this.head, baseRefName: "main", ...this.pr },
       baseRefOid: this.git("rev-parse", "refs/heads/main"),
+      labels: this.labels.map(({ name }) => ({ name })),
       closingIssuesReferences: [...this.pr.body.matchAll(/Closes #(\d+)/g)].map(([, n]) => ({
         number: Number(n),
         repository,
@@ -206,19 +234,44 @@ export class ReviewGithub {
     const sha = /[0-9a-f]{40}/.exec(path)?.[0] ?? "";
     if (path.startsWith("actions/runs?")) return { workflow_runs: [this.#run(sha)] };
     if (path.startsWith("actions/runs/900/jobs")) return { jobs: this.#jobs(this.head) };
+    if (path === `commits/${sha}`) {
+      const parents = this.git("rev-list", "--parents", "-n1", sha).split(" ").slice(1);
+      return { parents: parents.map((one) => ({ sha: one })) };
+    }
     if (path === `commits/${sha}/status`) {
       const description = "No existing tests or checks changed.";
       return {
         statuses: [{ context: "test-guard", state: "success", description, target_url: "" }],
       };
     }
-    const comments = path.replace("?per_page=100", "") === `issues/${PR}/comments`;
+    const lists: Record<string, () => unknown[]> = {
+      [`issues/${PR}/comments`]: () => [
+        ...(this.proofPosted ? [this.#proofComment()] : []),
+        ...this.comments,
+      ],
+      [`pulls/${PR}/files`]: () => this.#changed(),
+      [`issues/${PR}/events`]: () =>
+        this.labels.map(({ name, by }) => ({
+          ...{ event: "labeled", label: { name }, actor: { type: by } },
+          created_at: "2026-12-18T00:00:00Z",
+        })),
+    };
     if (path === `git/trees/${sha}?recursive=1`) {
       const files = this.git("ls-tree", "-r", "--name-only", sha).split("\n");
       return { truncated: false, tree: files.map((name) => ({ path: name, type: "blob" })) };
     }
-    const proof = this.proofPosted ? [this.#proofComment()] : [];
-    return comments ? [[...proof, ...this.comments]] : undefined;
+    const list = lists[path.replace("?per_page=100", "")];
+    return list && [list()];
+  }
+
+  /** What the PR changes, as GitHub lists its files. */
+  #changed() {
+    const status: Record<string, string> = { A: "added", M: "modified", D: "removed" };
+    const lines = this.git("diff", "--name-status", "--no-renames", `main...${this.head}`);
+    return lines.split("\n").flatMap((line) => {
+      const [letter = "", filename] = line.split("\t");
+      return filename ? [{ filename, status: status[letter] ?? "changed" }] : [];
+    });
   }
 
   #api(args: string[]): string {
@@ -310,6 +363,8 @@ export interface WorldOptions {
   registry?: (text: string) => string;
   /** Fix runs go through the real Claude Code adapter, with the `claude` fixClaude puts on PATH. */
   realFixes?: boolean;
+  /** What each run's PR changes besides its page. */
+  files?: Record<string, string>;
   /** The watch's clock, with the waits the engine really has; without it, none between checks. */
   now?: () => Date;
 }
@@ -350,7 +405,7 @@ export async function reviewWorld(options: WorldOptions = {}) {
   /** What each run was started with, and the failures to give, by attempt. */
   const runs: WorkerContext[] = [];
   const failing = new Set<number>();
-  const files: Record<string, string> = {};
+  const files: Record<string, string> = { ...options.files };
   const worker = (context: WorkerContext): WorkerRun => {
     const { attempt } = context;
     return {
@@ -456,12 +511,15 @@ export async function reviewWorld(options: WorldOptions = {}) {
       await post(ROUTES.conductorSync);
       await post(ROUTES.conductorRoute);
     },
-    /** The user's approval and Run, and the run to its end. */
+    /**
+     * The user's approval and Run, and the run to its end. One that goes on by itself needs no
+     * approval: its yes is the first one's.
+     */
     async run() {
-      const approved = await approve();
+      const approved = (await waiting()) ? (await approve()).status : 200;
       const started = await post(ROUTES.conductorDispatch, key);
       await runner.idle();
-      return [approved.status, started.status];
+      return [approved, started.status];
     },
     /** One poll of the watch, with whatever review it starts to its end. */
     async review() {

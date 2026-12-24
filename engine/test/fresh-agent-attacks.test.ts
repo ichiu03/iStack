@@ -22,6 +22,7 @@ import {
   script,
 } from "../../test-support/check-world.ts";
 import type { Act } from "../../test-support/fake-checker.ts";
+import { liveFiles } from "../src/bench/run-command.ts";
 import type { CheckAnswer, CheckFinding, PlannedCheck } from "../src/review/check-answer.ts";
 import { renderReview } from "../src/review/comment.ts";
 import { hidden } from "../src/review/own-checks.ts";
@@ -390,4 +391,11 @@ describe("what the change's code leaves behind", FLOW, () => {
     expect(existsSync(room)).toBe(false);
     await gone(join(own, "pid"));
   });
+});
+
+it("the checks' folder is denied to the benchmark's attempts before there is one, also where the store was moved", async () => {
+  const home = await mkdtemp(join(tmpdir(), "istack-live-"));
+  const files = await liveFiles(home, { ISTACK_DB: join(home, "elsewhere", "conductor.db") });
+  expect(files).toContain(join(home, ".istack", "checks"));
+  expect(files).toContain(join(home, "elsewhere", "checks"));
 });
